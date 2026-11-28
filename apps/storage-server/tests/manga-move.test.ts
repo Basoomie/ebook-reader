@@ -829,6 +829,44 @@ describe('moving books to the manga library', () => {
     expect(env.service.move.heldList(lib, st.run).total).toBe(2);
   });
 
+  it('the wait leaves the card as soon as the run ends, also when the library copy is unchanged', async () => {
+    await addBooks();
+    const lib = env.libraryId();
+    env.service.move.setMode('analyse');
+    await runPass();
+    const first = getMoveState(env.cleanupDb).progress;
+    // Done, with the library's copy as the round read it (nothing new to select).
+    saveMoveProgress(env.cleanupDb, { ...first, phase: 'done' });
+    const now = Date.now();
+    const run = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO calibre_arrival_runs (trigger, mode, state, phase, started_at, progress_json, library_id)
+           VALUES ('schedule', 'on', 'running', 'add', ?, '{}', ?)`,
+        )
+        .run(now, lib).lastInsertRowid,
+    );
+    env.cleanupDb
+      .prepare('UPDATE calibre_arrivals_state SET current_run = ? WHERE library_id = ?')
+      .run(run, lib);
+    expect(await runPass()).toBe('idle');
+    expect(getMoveState(env.cleanupDb).progress.write.waiting).toBe(ARRIVALS_WAIT);
+
+    // Live 2026-11-28: the run ended with nothing added, the copy unchanged; the card kept the
+    // wait for hours because it was cleared without being saved.
+    env.cleanupDb
+      .prepare('UPDATE calibre_arrivals_state SET current_run = NULL WHERE library_id = ?')
+      .run(lib);
+    env.cleanupDb
+      .prepare(`UPDATE calibre_arrival_runs SET state = 'done', finished_at = ? WHERE id = ?`)
+      .run(now, run);
+    expect(await runPass()).toBe('idle');
+    const st = getMoveState(env.cleanupDb).progress;
+    expect(st.phase).toBe('done');
+    expect(st.snapshotMtimeMs).toBe(first.snapshotMtimeMs);
+    expect(st.write.waiting).toBeNull();
+  });
+
   it('a field batch written before the move is not undone on a moved book', async () => {
     const { A } = await addBooks();
     const lib = env.libraryId();

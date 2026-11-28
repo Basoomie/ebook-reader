@@ -40,7 +40,7 @@ import { getLibrary } from '../../calibre/libraries';
 import { resolveInside, statFile } from '../../calibre/source-fs';
 import type { Stage3Reader } from '../../counts/book-text-worker';
 import type { AiRunner } from '../../ai/runner';
-import type { DiskLock } from '../disk-lock';
+import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { readFileMetadata } from '../file-metadata';
 import { getSettings, type ArrivalPair } from '../settings';
 import {
@@ -102,9 +102,10 @@ import { waitsForCount } from '../move/select';
 import type { InheritPass } from '../inherit/pass';
 import { getMoveState, moveArrivalsAnalysisId } from '../move/state';
 
-export const DISK_OWNER = 'calibreArrivals';
+/** The names shown on /cleanup's disk line (a run is one library's at a time). */
+export const DISK_OWNER: string = DISK_OWNERS.calibreArrivals;
 /** The linking sidecar's archive batches hold the disk under their own name. */
-export const ARCHIVE_OWNER = 'calibreArrivalsArchives';
+export const ARCHIVE_OWNER: string = DISK_OWNERS.calibreArrivalsArchives;
 
 export type RunPhase =
   | 'scan'
@@ -1727,14 +1728,19 @@ export class BookArrivals {
     // A slice with nothing settled: on to the next slice (they were marked with this run).
     if (!todo.length) return 'more';
     if (c.total === 0) {
+      // The files this step reads: new ones and those an earlier run left waiting, once settled
+      // (counting only 'pending' showed "550 of 12" when a first run's waiting files settled:
+      // manga-library, 2026-11-28).
       const t = this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_arrival_files
-           WHERE outcome = 'pending' AND pair_key IN (${ph}) AND kind = 'epub' AND gone_at IS NULL`,
+          `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
+           WHERE outcome IN ('pending', 'waiting') AND pair_key IN (${ph}) AND kind = 'epub' AND gone_at IS NULL
+             AND NOT (outcome = 'waiting' AND run_id IS ?)
+             AND first_seen_at <= ? AND mtime_ms <= ?`,
         )
-        .get(...keys) as { n: number };
+        .get(...keys, run.id, now - settleMs, now - settleMs) as { n: number };
       // Counted by files: the OPF is read, not the whole file.
-      c.total = t.n;
+      c.total = c.done + t.n;
     }
     const pacer = new SourcePacer(settings.pacing.readMbPerSecond * 1024 * 1024);
     // Files you removed, by size: only a file of one of these sizes is hashed here (the rest
@@ -2134,6 +2140,11 @@ export class BookArrivals {
         return 'more';
       }
       p.waiting = 'Looking for identical copies in the library';
+      // The bar moves during the batch (a batch of 200 can take many minutes when the library's
+      // books of the same sizes were never hashed: manga-library's first run, 2026-11-28). Each
+      // file's result is written as it is decided, so the saved cursor is safe to resume from.
+      let savedAt = Date.now();
+      this.save(run.id, p);
       const ok = await slice(async () => {
         for (const f of part) {
           if (shouldStop()) return false;
@@ -2162,6 +2173,10 @@ export class BookArrivals {
             );
           cmp.cursor = f.id;
           c.done++;
+          if (Date.now() - savedAt >= PROGRESS_SAVE_MS) {
+            savedAt = Date.now();
+            this.save(run.id, p);
+          }
         }
         return true;
       });

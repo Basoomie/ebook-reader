@@ -174,7 +174,13 @@ export class MovePass {
       }
       return 'idle';
     }
-    if (p.write.waiting === ARRIVALS_WAIT) p.write.waiting = null;
+    if (p.write.waiting === ARRIVALS_WAIT) {
+      // Saved at once: a finished pass whose library copy is unchanged returns below without
+      // saving, and the card kept the wait after the run had ended (live 2026-11-28: the line
+      // stood from 18:05Z, when run 12 started, for hours after it ended).
+      p.write.waiting = null;
+      saveMoveProgress(this.db, p);
+    }
     if (p.phase === 'done') {
       // Books tagged since (by hand in Calibre, or by a new-arrivals run) are selected when the
       // library's snapshot changes: a new round, counted on its own.
