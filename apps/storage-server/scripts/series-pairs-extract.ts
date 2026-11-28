@@ -7,7 +7,7 @@
  * (Stage4Analysis.seriesBook and loadOnline), as the series order sees them.
  *
  *   npx ts-node --transpile-only scripts/series-pairs-extract.ts --db <copy/cleanup.db>
- *     --metadata <copy of cache/calibre/<library>.db> --out <folder>
+ *     --metadata <copy of cache/calibre/<library>.db> --library <library id> --out <folder>
  *
  * Writes <folder>/pairs.jsonl (one pair per line) and <folder>/counts.json.
  */
@@ -40,8 +40,8 @@ const t0 = performance.now();
 const outDir = arg('out')!;
 fs.mkdirSync(outDir, { recursive: true });
 const db = new Database(arg('db')!, { readonly: true, fileMustExist: true });
-const p = getStage(db, 4).progress as unknown as Stage4Progress;
-const lib = p.libraryId;
+const lib = arg('library')!;
+const p = getStage(db, lib, 4).progress as unknown as Stage4Progress;
 const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'series-pairs-'));
 const snapFile = path.join(cacheDir, SNAPSHOT_DIRNAME, `${lib}.db`);
 fs.mkdirSync(path.dirname(snapFile), { recursive: true });
@@ -50,6 +50,7 @@ fs.copyFileSync(arg('metadata')!, snapFile);
 const snap = readStage2Snapshot(snapFile);
 const extras = readStage4Extras(snapFile);
 const analysis = new Stage4Analysis({
+  libraryId: lib,
   cleanup: db,
   // Never read for these calls.
   main: null as never,
