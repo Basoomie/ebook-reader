@@ -33,7 +33,7 @@ export const PAIR_VIEWS: { id: string; label: string }[] = [
   { id: 'keep_both', label: 'Both stay' },
   { id: 'never', label: 'Never the same book' },
   { id: 'different', label: 'Different books' },
-  { id: 'image_only', label: 'Picture books' },
+  { id: 'pictures', label: 'Picture books (same pages)' },
   { id: 'spread', label: 'Extra text inside the chapters' },
   { id: 'errors', label: 'Couldn’t be compared' }
 ];
@@ -80,7 +80,8 @@ export function pct(share: number | null | undefined, digits = 1): string {
 
 const PHASES: Record<string, string> = {
   text: 'Reading every book’s text',
-  candidates: 'Finding books that share text',
+  pictures: 'Reading the picture books’ pages',
+  candidates: 'Finding books that share text or pages',
   compare: 'Comparing those books word for word',
   quality: 'Comparing pictures, covers and layout',
   group: 'Choosing the copy that stays'
@@ -88,10 +89,11 @@ const PHASES: Record<string, string> = {
 
 const PHASE_STEP: Record<string, number> = {
   text: 1,
-  candidates: 2,
-  compare: 3,
-  quality: 4,
-  group: 5
+  pictures: 2,
+  candidates: 3,
+  compare: 4,
+  quality: 5,
+  group: 6
 };
 
 function progressOf(stage: CleanupStage, status: Stage3Status | undefined): Stage3Progress | null {
@@ -107,13 +109,17 @@ export function stage3Progress(
 ): ProgressBar | null {
   const p = progressOf(stage, status);
   if (!p || stage.mode === 'off' || p.phase === 'done') return null;
-  const step = `Step ${PHASE_STEP[p.phase] ?? '?'} of 5 · ${PHASES[p.phase] ?? p.phase}`;
+  const step = `Step ${PHASE_STEP[p.phase] ?? '?'} of 6 · ${PHASES[p.phase] ?? p.phase}`;
   const bar = (done: number, total: number, what: string): ProgressBar => ({
     label: `${step}: ${n(done)} of ${n(total)} ${what}`,
     fraction: total > 0 ? Math.min(1, done / total) : 0,
     eta: eta(done, total, p.phaseStartedAt ?? null, p.phaseStartDone ?? 0, now)
   });
   if (p.phase === 'text' && p.textTotal > 0) return bar(p.textDone, p.textTotal, 'books');
+  if (p.phase === 'pictures' && (p.picturesTotal ?? 0) > 0) {
+    const b = bar(p.picturesDone ?? 0, p.picturesTotal ?? 0, 'picture books');
+    return p.picturesWait ? { ...b, label: `${b.label} · ${p.picturesWait}`, eta: null } : b;
+  }
   if (p.phase === 'compare' && p.compareTotal > 0)
     return bar(p.compareDone + p.compareErrors, p.compareTotal, 'pairs');
   if (p.phase === 'quality' && p.qualityTotal > 0)
@@ -164,6 +170,14 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
         secondsPerBook(p) ? `, ${secondsPerBook(p)}` : ''
       }.`
     );
+    // (An analysis made before manga part D1 has no picture step.)
+    if (p.picturesTotal !== undefined)
+      done(
+        'pictures',
+        `${n(p.picturesDone ?? 0)} picture books’ pages ready (${n(p.picturesRead ?? 0)} read now${
+          p.picturesErrors ? `, ${n(p.picturesErrors)} couldn’t be read` : ''
+        }).`
+      );
     done('candidates', `${n(p.candidates)} pairs to compare.`);
     done(
       'compare',
@@ -190,6 +204,10 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
       ` · for review: ${n(p.review)} · both stay: ${n(c.keep_both)} · never the same book: ${n(c.never)}` +
       ` · different books: ${n(c.different)}.`
   );
+  if (p.pictureStats)
+    lines.push(
+      `Picture books: ${n(p.pictureStats.books)} compared by their ${n(p.pictureStats.pages)} pages; ${n(p.pictureStats.pairs)} pairs share pages (counted in the classes above).`
+    );
   const extras: string[] = [];
   const has = (count: number) => (count === 1 ? 'has' : 'have');
   if (p.omnibusByText) extras.push(`${n(p.omnibusByText)} omnibus files found by their text`);
@@ -300,6 +318,12 @@ export function bookFactsLine(b: PairBookFacts): string {
 
 /** "98.2 % of the left copy is in the right one, 100.0 % the other way". */
 export function overlapLine(p: Stage3Pair): string | null {
+  // Manga part D1: a picture pair's shares are of pages.
+  if (p.source === 'pictures' && p.pictures) {
+    const s = p.pictures.same;
+    const lacks = (k: number) => (k === 1 ? '1 page' : `${n(k)} pages`);
+    return `${pct(s.aInB, 0)} of the left copy’s ${n(s.pagesA)} pages are in the right one, ${pct(s.bInA, 0)} of the right copy’s ${n(s.pagesB)} the other way; the left has ${lacks(p.pictures.present.unmatchedCountA)} the right lacks, the right ${lacks(p.pictures.present.unmatchedCountB)}. Pages ${n(s.sideA)} / ${n(s.sideB)} px.`;
+  }
   if (p.aInB === null || p.bInA === null) {
     if (p.estAInB === null || p.estBInA === null) return null;
     return `About ${pct(p.estAInB, 0)} of the left copy is in the right one, ${pct(p.estBInA, 0)} the other way (estimate; not measured word for word).`;

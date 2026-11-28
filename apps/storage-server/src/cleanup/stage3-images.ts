@@ -85,6 +85,21 @@ export function jpegQuantization(bytes: Buffer): number | null {
   return null;
 }
 
+/** Mean over the pixels of the largest difference between their channels (0 for grey). */
+export function chromaOfPixels(px: Uint8Array | Buffer, channels: number): number {
+  if (channels < 3) return 0;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i + 2 < px.length; i += channels) {
+    const r = px[i];
+    const g = px[i + 1];
+    const b = px[i + 2];
+    sum += Math.max(r, g, b) - Math.min(r, g, b);
+    n++;
+  }
+  return n ? Math.round((sum / n) * 10) / 10 : 0;
+}
+
 /** The facts of one image, or null when sharp can't read it. */
 export async function imageFactOf(bytes: Buffer): Promise<ImageFact | null> {
   try {
@@ -96,10 +111,17 @@ export async function imageFactOf(bytes: Buffer): Promise<ImageFact | null> {
       .resize(N, N, { fit: 'fill' })
       .raw()
       .toBuffer({ resolveWithObject: true });
+    const rgb = await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .removeAlpha()
+      .toColourspace('srgb')
+      .resize(16, 16, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
     return {
       phash: phashOfPixels(data),
       side: Math.max(meta.width, meta.height),
       quant: meta.format === 'jpeg' ? jpegQuantization(bytes) : null,
+      chroma: chromaOfPixels(rgb.data, rgb.info.channels),
     };
   } catch {
     return null;

@@ -1,0 +1,355 @@
+/**
+ * Manga part D1: new picture books checked by their pages before they are added (the arrivals'
+ * compare, part "pictures"). Stage 3's own picture code on the new files: their page facts read
+ * (calibre_arrival_quality, by path, size and mtime), the page index over the stored picture
+ * facts of every library (the regenerable cache's pictures table) with the new files given, each
+ * pair measured and classified with stage 3's picture rules. A library picture book without
+ * current page facts is read first (as stage 3's pictures phase reads it), so a new file is
+ * compared with every picture book.
+ *
+ * Library books are read only through source-fs (read-only); source files through the sources
+ * mount (read-only). Nothing here decides what to do with the result: the run's decide does.
+ */
+import type Database from 'better-sqlite3';
+import { resolveInside, statFile } from '../../calibre/source-fs';
+import type { Stage3Reader } from '../../counts/book-text-worker';
+import type { SnapshotBook } from '../stage1';
+import { openStage3Cache, readerPictureMatch, readerPictures, stage3CacheFile } from '../stage3';
+import { asMeasure, type MatchedPicturePair } from '../stage3-picture-work';
+import {
+  classifyPictures,
+  colourShare,
+  DEFAULT_PICTURE_RULES,
+  isPage,
+  type PictureVerdict,
+} from '../stage3-pictures';
+import type { BestCopy, ImageFact } from '../stage3-rules';
+import type { MeasuredPair } from './compare';
+import type { SourcePacer } from './sources-fs';
+
+export interface PictureLibrary {
+  libraryId: string;
+  libDir: string;
+  books: Map<number, SnapshotBook>;
+}
+
+interface FactRow {
+  calibre_id: number;
+  calibre_uuid: string;
+  size: number | null;
+  mtime_ms: number | null;
+  file_title: string | null;
+  quality_size: number | null;
+  quality_mtime_ms: number | null;
+  images_json: string | null;
+}
+
+/** A library's picture books now: image-only, read by stage 3, in Calibre. */
+function pictureRows(db: Database.Database, lib: PictureLibrary): FactRow[] {
+  return (
+    db
+      .prepare(
+        `SELECT calibre_id, calibre_uuid, size, mtime_ms, file_title, quality_size,
+                quality_mtime_ms, images_json
+           FROM text_facts WHERE library_id = ? AND image_only = 1 AND error IS NULL`,
+      )
+      .all(lib.libraryId) as FactRow[]
+  ).filter((f) => lib.books.get(f.calibre_id)?.uuid === f.calibre_uuid);
+}
+
+/** Saves a library book's page facts where stage 3 keeps them (text_facts and the cache). */
+function saveLibraryPictures(
+  db: Database.Database,
+  cache: Database.Database,
+  libraryId: string,
+  id: number,
+  st: { size: number; mtimeMs: number },
+  images: ImageFact[],
+  vertical: boolean | null,
+  coverSide: number | null,
+): void {
+  const mtime = Math.round(st.mtimeMs);
+  const json = JSON.stringify(images);
+  db.prepare(
+    `UPDATE text_facts SET
+       sha256 = CASE WHEN quality_size = ? AND quality_mtime_ms = ? THEN sha256 ELSE NULL END,
+       quality_size = ?, quality_mtime_ms = ?, vertical = ?, cover_side = ?, images_json = ?,
+       quality_at = ?, quality_error = NULL
+     WHERE library_id = ? AND calibre_id = ?`,
+  ).run(
+    st.size,
+    mtime,
+    st.size,
+    mtime,
+    vertical === null ? null : vertical ? 1 : 0,
+    coverSide,
+    json,
+    Date.now(),
+    libraryId,
+    id,
+  );
+  cache
+    .prepare(
+      `INSERT OR REPLACE INTO pictures (library_id, calibre_id, size, mtime_ms, facts) VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(libraryId, id, st.size, mtime, json);
+}
+
+/**
+ * Every picture book of the library has page facts in the cache for the index: copied from
+ * text_facts where they are current, read now where not (paced; `limit` books at most a call).
+ * `refresh` books are read again whatever they have (their colour was not measured). Returns
+ * the books still left, or null when stopped.
+ */
+export async function ensureLibraryPictures(
+  db: Database.Database,
+  cacheDir: string,
+  reader: Stage3Reader,
+  lib: PictureLibrary,
+  pacer: SourcePacer,
+  shouldStop: () => boolean,
+  opts: { limit: number; refresh?: Set<number> },
+): Promise<number | null> {
+  const cache = openStage3Cache(cacheDir);
+  try {
+    const stored = new Map(
+      (
+        cache
+          .prepare('SELECT calibre_id, size, mtime_ms FROM pictures WHERE library_id = ?')
+          .all(lib.libraryId) as { calibre_id: number; size: number; mtime_ms: number }[]
+      ).map((r) => [r.calibre_id, r]),
+    );
+    const read: FactRow[] = [];
+    const copy = cache.prepare(
+      `INSERT OR REPLACE INTO pictures (library_id, calibre_id, size, mtime_ms, facts) VALUES (?, ?, ?, ?, ?)`,
+    );
+    cache.transaction(() => {
+      for (const f of pictureRows(db, lib)) {
+        const current =
+          f.images_json !== null && f.quality_size === f.size && f.quality_mtime_ms === f.mtime_ms;
+        if (!current || opts.refresh?.has(f.calibre_id)) {
+          read.push(f);
+          continue;
+        }
+        const c = stored.get(f.calibre_id);
+        if (!c || c.size !== f.quality_size || c.mtime_ms !== f.quality_mtime_ms)
+          copy.run(lib.libraryId, f.calibre_id, f.quality_size, f.quality_mtime_ms, f.images_json);
+      }
+    })();
+    for (const f of read.slice(0, opts.limit)) {
+      if (shouldStop()) return null;
+      const book = lib.books.get(f.calibre_id)!;
+      const file = resolveInside(lib.libDir, book.filePath) as string;
+      const st = await statFile(file).catch(() => null);
+      if (!st) continue;
+      const out = await readerPictures(reader, file);
+      if (!out.ok) continue;
+      await pacer.take(out.data.bytesRead);
+      saveLibraryPictures(
+        db,
+        cache,
+        lib.libraryId,
+        f.calibre_id,
+        st,
+        out.data.images,
+        out.data.vertical,
+        out.data.coverSide,
+      );
+    }
+    return Math.max(0, read.length - opts.limit);
+  } finally {
+    cache.close();
+  }
+}
+
+/** A new file to check: its key (-catalog id), titles, and page facts. */
+export interface NewPictureBook {
+  key: number;
+  titles: string[];
+  pictures: ImageFact[];
+}
+
+/** One verdict of a new file against a library book or another new file. */
+export type PictureVerdictOf = MeasuredPair & {
+  basis: 'pictures';
+  /** The library of a library book (null: another new file). */
+  library: string | null;
+};
+
+/** The colour share of a book's pages, or null when not measured (facts read before). */
+function colourOf(pictures: ImageFact[]): number | null {
+  const pages = pictures.map((_, i) => i).filter((i) => isPage(pictures[i]));
+  return colourShare({ id: 0, pictures }, pages);
+}
+
+/**
+ * The new files' pairs with every library's picture books and with each other, each measured
+ * and classified. A pair whose library copy's colour was not measured yet is classified after
+ * `refreshColour` reads that copy again (the caller gives it; it saves the book's facts).
+ */
+export async function matchNewPictures(
+  db: Database.Database,
+  cacheDir: string,
+  reader: Stage3Reader,
+  libs: PictureLibrary[],
+  news: NewPictureBook[],
+  refreshColour: (library: string, id: number) => Promise<ImageFact[] | null>,
+): Promise<Map<number, PictureVerdictOf[]>> {
+  const out = new Map<number, PictureVerdictOf[]>();
+  if (!news.length) return out;
+  const libIds = libs.map((l) => ({
+    libraryId: l.libraryId,
+    ids: pictureRows(db, l).map((f) => f.calibre_id),
+  }));
+  const cache = openStage3Cache(cacheDir);
+  try {
+    cache.pragma('wal_checkpoint(PASSIVE)');
+  } finally {
+    cache.close();
+  }
+  const rules = DEFAULT_PICTURE_RULES;
+  const res = await readerPictureMatch(reader, {
+    cacheFile: stage3CacheFile(cacheDir),
+    libraries: libIds,
+    extra: news.map((n) => ({ key: n.key, pictures: n.pictures })),
+    only: news.map((n) => String(n.key)),
+    rules: { ...rules, commonBooks: 50, minShared: 3 },
+  });
+  if (!res.ok) throw new Error(`The picture index failed: ${res.message}`);
+  const newOf = new Map(news.map((n) => [n.key, n]));
+  const titleOf = new Map<string, string[]>();
+  for (const l of libs) {
+    for (const f of pictureRows(db, l)) {
+      const b = l.books.get(f.calibre_id);
+      if (b)
+        titleOf.set(
+          `${l.libraryId}:${f.calibre_id}`,
+          [b.title, f.file_title ?? ''].filter(Boolean),
+        );
+    }
+  }
+  const titles = (r: MatchedPicturePair['a']) =>
+    r.library === null
+      ? (newOf.get(r.id)?.titles ?? [])
+      : (titleOf.get(`${r.library}:${r.id}`) ?? []);
+  for (const m of res.data.pairs) {
+    // Each verdict is kept by the new file (a): the other copy is b.
+    const flip = m.a.library !== null;
+    const a = flip ? m.b : m.a;
+    const b = flip ? m.a : m.b;
+    const sameM = asMeasure(m.same);
+    const presentM = asMeasure(m.present);
+    const swap = <T extends { aInB: number; bInA: number }>(x: T): T =>
+      flip ? { ...x, aInB: x.bInA, bInA: x.aInB } : x;
+    const same = flip ? swapMeasure(sameM) : sameM;
+    const present = flip ? swapMeasure(presentM) : presentM;
+    let colour = flip ? { a: m.colour.b, b: m.colour.a } : m.colour;
+    if (colour.b === null && b.library !== null) {
+      const fresh = await refreshColour(b.library, b.id);
+      if (fresh) colour = { a: colour.a, b: colourOf(fresh) };
+    }
+    const v: PictureVerdict = classifyPictures(titles(a), titles(b), same, present, rules, colour);
+    if (v.cls === 'different') continue;
+    let keep: MeasuredPair['keep'] = null;
+    if (v.cls === 'duplicate') {
+      if (v.keep === 'a') keep = 'new';
+      else if (v.keep === 'b') keep = 'other';
+      // The same pages at the same quality: the library's copy stays; of two new files, the
+      // one found first (the lower catalog id) is added and the other is its copy.
+      else keep = b.library !== null ? 'other' : -a.id < -b.id ? 'new' : 'other';
+    }
+    const best: BestCopy | null =
+      v.cls === 'duplicate'
+        ? {
+            keep: keep === 'new' ? 'a' : 'b',
+            by: v.keep === 'tie' ? 'tie' : 'measures',
+            measures: [
+              {
+                name: 'images',
+                winner: v.keep === 'tie' ? 'tie' : keep === 'new' ? 'a' : 'b',
+                detail: v.reason,
+              },
+            ],
+            reason: v.reason,
+          }
+        : null;
+    const verdict: PictureVerdictOf = {
+      newKey: a.id,
+      otherKey: b.id,
+      ...swap({ aInB: m.same.aInB, bInA: m.same.bInA }),
+      cls: v.cls === 'never' ? 'never' : v.cls === 'duplicate' ? 'duplicate' : 'review',
+      rule: `pictures:${v.rule}`,
+      reason: v.reason,
+      keep,
+      best,
+      basis: 'pictures',
+      library: b.library,
+    };
+    out.set(a.id, [...(out.get(a.id) ?? []), verdict]);
+    // A pair of two new files: the other one's verdict too.
+    if (b.library === null) {
+      const back: PictureVerdictOf = {
+        ...verdict,
+        newKey: b.id,
+        otherKey: a.id,
+        aInB: verdict.bInA,
+        bInA: verdict.aInB,
+        keep: keep === 'new' ? 'other' : keep === 'other' ? 'new' : null,
+        best: best ? { ...best, keep: best.keep === 'a' ? 'b' : 'a' } : null,
+      };
+      out.set(b.id, [...(out.get(b.id) ?? []), back]);
+    }
+  }
+  return out;
+}
+
+function swapMeasure<T extends ReturnType<typeof asMeasure>>(m: T): T {
+  return {
+    ...m,
+    pagesA: m.pagesB,
+    pagesB: m.pagesA,
+    aInB: m.bInA,
+    bInA: m.aInB,
+    unmatchedA: m.unmatchedB,
+    unmatchedB: m.unmatchedA,
+    extraAt: { a: m.extraAt.b, b: m.extraAt.a },
+    sharper: { a: m.sharper.b, b: m.sharper.a, tradeoff: m.sharper.tradeoff },
+    sideA: m.sideB,
+    sideB: m.sideA,
+  };
+}
+
+/** For the library books a match read again for their colour (stage 3's own facts updated). */
+export async function readLibraryPictures(
+  db: Database.Database,
+  cacheDir: string,
+  reader: Stage3Reader,
+  lib: PictureLibrary,
+  id: number,
+  pacer: SourcePacer,
+): Promise<ImageFact[] | null> {
+  const book = lib.books.get(id);
+  if (!book) return null;
+  const file = resolveInside(lib.libDir, book.filePath) as string;
+  const st = await statFile(file).catch(() => null);
+  if (!st) return null;
+  const out = await readerPictures(reader, file);
+  if (!out.ok) return null;
+  await pacer.take(out.data.bytesRead);
+  const cache = openStage3Cache(cacheDir);
+  try {
+    saveLibraryPictures(
+      db,
+      cache,
+      lib.libraryId,
+      id,
+      st,
+      out.data.images,
+      out.data.vertical,
+      out.data.coverSide,
+    );
+  } finally {
+    cache.close();
+  }
+  return out.data.images;
+}

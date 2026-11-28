@@ -11,6 +11,8 @@ import {
   type CompareResult,
   type IndexResult,
   type LibIndexResult,
+  type PictureMatchResult,
+  type PicturesResult,
   type Stage3Request,
   type TextMeasureResult,
   type TextResult,
@@ -25,6 +27,10 @@ export type {
   IndexResult,
   LibIndexRequest,
   LibIndexResult,
+  PictureMatchRequest,
+  PictureMatchResult,
+  PicturesRequest,
+  PicturesResult,
   Stage3Request,
   TextMeasureRequest,
   TextMeasureResult,
@@ -39,7 +45,14 @@ export type Stage3ChildMessage =
       type: 'result';
       id: number;
       ok: true;
-      data: TextResult | CompareResult | IndexResult | LibIndexResult | TextMeasureResult;
+      data:
+        | TextResult
+        | CompareResult
+        | IndexResult
+        | LibIndexResult
+        | TextMeasureResult
+        | PicturesResult
+        | PictureMatchResult;
     }
   | { type: 'result'; id: number; ok: false; code: string; message: string };
 

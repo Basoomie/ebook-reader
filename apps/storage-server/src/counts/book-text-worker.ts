@@ -14,6 +14,9 @@ import type {
   IndexResult,
   LibIndexRequest,
   LibIndexResult,
+  PictureMatchRequest,
+  PictureMatchResult,
+  PicturesResult,
   Stage3ChildMessage,
   Stage3Request,
   TextMeasureRequest,
@@ -41,6 +44,12 @@ export interface Stage3Reader {
   textMeasure?(
     req: Omit<TextMeasureRequest, 'id' | 'type' | 'options'>,
   ): Promise<Outcome<TextMeasureResult>>;
+  /** Manga part D1: one book's picture facts (a stand-in may not have it: done in-process). */
+  pictures?(file: string): Promise<Outcome<PicturesResult>>;
+  /** Manga part D1: the page index and its measured pairs (likewise). */
+  pictureMatch?(
+    req: Omit<PictureMatchRequest, 'id' | 'type'>,
+  ): Promise<Outcome<PictureMatchResult>>;
   close(): void;
 }
 
@@ -334,6 +343,32 @@ export class Stage3Worker implements Stage3Reader {
     }
   }
 
+  async pictures(file: string): Promise<Outcome<PicturesResult>> {
+    const r = await this.acquire();
+    try {
+      return await r.request<PicturesResult>(
+        (id) => ({ id, type: 'pictures', file }),
+        this.opts.timeoutMs(),
+      );
+    } finally {
+      this.release(r);
+    }
+  }
+
+  async pictureMatch(
+    req: Omit<PictureMatchRequest, 'id' | 'type'>,
+  ): Promise<Outcome<PictureMatchResult>> {
+    const r = await this.acquire();
+    try {
+      return await r.request<PictureMatchResult>(
+        (id) => ({ id, type: 'pictureMatch', ...req }),
+        INDEX_TIMEOUT_MS,
+      );
+    } finally {
+      this.release(r);
+    }
+  }
+
   close(): void {
     this.closed = true;
     for (const r of this.readers) r.close();
@@ -388,6 +423,16 @@ export class InProcessReader implements Stage3Reader {
     req: Omit<TextMeasureRequest, 'id' | 'type' | 'options'>,
   ): Promise<Outcome<TextMeasureResult>> {
     return this.run({ id: 0, type: 'textMeasure', options: this.importOptions, ...req });
+  }
+
+  pictures(file: string): Promise<Outcome<PicturesResult>> {
+    return this.run({ id: 0, type: 'pictures', file });
+  }
+
+  pictureMatch(
+    req: Omit<PictureMatchRequest, 'id' | 'type'>,
+  ): Promise<Outcome<PictureMatchResult>> {
+    return this.run({ id: 0, type: 'pictureMatch', ...req });
   }
 
   close(): void {}

@@ -85,6 +85,14 @@ import {
 } from './compare';
 import { SourcePacer, hashSource, insideSources, lstatSource, sourcesWritable } from './sources-fs';
 import {
+  ensureLibraryPictures,
+  matchNewPictures,
+  readLibraryPictures,
+  type NewPictureBook,
+  type PictureLibrary,
+  type PictureVerdictOf,
+} from './pictures';
+import {
   hasReaderData,
   libraryHashesOfSize,
   proposeStage3Removal,
@@ -268,7 +276,14 @@ export interface PhaseCount {
 }
 
 /** The compare phase's stages (each resumable from the catalog). */
-export type CompareStage = 'library' | 'identical' | 'text' | 'pairs' | 'measure' | 'decide';
+export type CompareStage =
+  | 'library'
+  | 'identical'
+  | 'text'
+  | 'pairs'
+  | 'measure'
+  | 'pictures'
+  | 'decide';
 /** The compare step's parts in the order they run (the card shows "part N of 6"). */
 export const COMPARE_STAGES: CompareStage[] = [
   'library',
@@ -276,6 +291,7 @@ export const COMPARE_STAGES: CompareStage[] = [
   'text',
   'pairs',
   'measure',
+  'pictures',
   'decide',
 ];
 
@@ -344,7 +360,14 @@ export interface RunProgress {
   /** Pairs measured in compare: file id -> the library copy it lost to or beat. */
   betterOf: Record<string, { calibreId: number; uuid: string; pair: Record<string, unknown> }>;
   /** The compare phase's stage and its own start (the bar's pace). */
-  cmp?: { stage: CompareStage; cursor: number; startedAt: number; startDone: number };
+  cmp?: {
+    stage: CompareStage;
+    cursor: number;
+    startedAt: number;
+    startDone: number;
+    /** Manga part D1: every library's picture books have page facts for the index. */
+    picLibraries?: boolean;
+  };
   /**
    * Manga part B: the check against the other libraries after the run's own (p.otherLibraries):
    * which library, its part, the cursor, and its candidate pairs (new book, library book).
@@ -2353,7 +2376,7 @@ export class BookArrivals {
         if (shouldStop()) return 'wait';
       }
       if (!owners.length) {
-        stage('decide', 0, countNew(`AND json_extract(facts_json, '$.compared') IS NULL`));
+        stage('pictures', 0, countNew(`AND json_extract(facts_json, '$.text.imageOnly') = 1`));
         return 'more';
       }
       p.waiting = `Measuring the pairs with the same text (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')} books)`;
@@ -2408,6 +2431,22 @@ export class BookArrivals {
       return 'more';
     }
 
+    if (cmp.stage === 'pictures') {
+      const r = await this.picturesStage(run, p, libraryId, libDir, books, srcPacer, {
+        rows,
+        facts,
+        setFacts,
+        slice,
+        endStream,
+        inFlight,
+        saveNow,
+        count: c,
+      });
+      if (r !== 'done') return r;
+      stage('decide', 0, countNew(`AND json_extract(facts_json, '$.compared') IS NULL`));
+      return 'more';
+    }
+
     // decide
     const part = rows(`AND json_extract(facts_json, '$.compared') IS NULL`, 500);
     if (!part.length) {
@@ -2433,6 +2472,13 @@ export class BookArrivals {
       const lostTo = vs.find((v) => v.keep === 'other');
       const tie = lostTo ? undefined : sameTextNoWinner(vs, f.id);
       const beat = vs.filter((v) => v.keep === 'new' && v.otherKey > 0);
+      // Manga part D1: the same pages as a library book with no copy clearly better: not added
+      // until you choose (a copy found only by its pages is never added by itself).
+      const toLook = vs.find(
+        (v) =>
+          v.basis === 'pictures' && v.cls === 'review' && v.otherKey > 0 && books.get(v.otherKey),
+      );
+      const what = (v: MeasuredPair) => (v.basis === 'pictures' ? 'pages' : 'text');
       if (tie) {
         const isLib = tie.otherKey > 0;
         set.run(
@@ -2450,8 +2496,8 @@ export class BookArrivals {
         set.run(
           'duplicate',
           isLib
-            ? `The same text as Calibre book ${lostTo.otherKey}, which is as good or better (${lostTo.reason})`
-            : `The same text as ${-lostTo.otherKey} in this run, which is better`,
+            ? `The same ${what(lostTo)} as Calibre book ${lostTo.otherKey}, which is as good or better (${lostTo.reason})`
+            : `The same ${what(lostTo)} as ${-lostTo.otherKey} in this run, which is as good or better`,
           isLib ? lostTo.otherKey : null,
           b?.uuid ?? null,
           factsPlus,
@@ -2505,6 +2551,37 @@ export class BookArrivals {
           );
           p.betterOf[String(f.id)] = { calibreId: target.otherKey, uuid: b.uuid, pair };
         }
+      } else if (toLook) {
+        const b = books.get(toLook.otherKey)!;
+        set.run(
+          'better_review',
+          `The same pages as Calibre book ${toLook.otherKey}: ${toLook.reason}`,
+          toLook.otherKey,
+          b.uuid,
+          factsPlus,
+          Date.now(),
+          f.id,
+        );
+        this.addReview(
+          run.id,
+          `better:${f.id}:${b.uuid}`,
+          'better_copy',
+          f.id,
+          toLook.otherKey,
+          b.uuid,
+          {
+            pair: {
+              aInB: toLook.aInB,
+              bInA: toLook.bInA,
+              cls: toLook.cls,
+              rule: toLook.rule,
+              reason: toLook.reason,
+              best: toLook.best,
+              basis: 'pictures',
+            },
+            title: b.title,
+          },
+        );
       } else {
         set.run('new', null, null, null, factsPlus, Date.now(), f.id);
       }
@@ -2522,6 +2599,169 @@ export class BookArrivals {
    * better than that library's copy goes to review (nothing is removed from one library because
    * of a book in another). Resumable: the part and the cursor are kept in the run.
    */
+  /**
+   * Manga part D1, the compare's "pictures" part: every library's picture books given page
+   * facts (read where stage 3 has none), then each new picture book's pages read, then all of
+   * them matched at once against every library and each other; the verdicts go with the files
+   * (own library and new files: verdicts; another library: crossVerdicts) for the decide steps.
+   */
+  private async picturesStage(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    libDir: string,
+    books: Map<number, SnapshotBook>,
+    srcPacer: SourcePacer,
+    h: {
+      rows: (
+        where: string,
+        limit: number,
+        ...args: unknown[]
+      ) => { id: number; pair_key: string; rel_path: string; facts_json: string | null }[];
+      facts: (r: { facts_json: string | null }) => CompareFacts;
+      setFacts: Database.Statement;
+      slice: <T>(fn: () => Promise<T>) => Promise<T | null>;
+      endStream: () => boolean;
+      inFlight: number;
+      saveNow: () => void;
+      count: PhaseCount;
+    },
+  ): Promise<'more' | 'wait' | 'done'> {
+    void run;
+    const cmp = p.cmp!;
+    const reader = this.deps.reader();
+    const libs: PictureLibrary[] = [{ libraryId, libDir, books }];
+    for (const other of p.otherLibraries ?? []) {
+      const row = getLibrary(this.deps.main, other);
+      if (!row || !this.deps.calibreDir || !fs.existsSync(snapshotFile(this.deps.cacheDir, other)))
+        continue;
+      libs.push({
+        libraryId: other,
+        libDir: path.join(this.deps.calibreDir, row.folder),
+        books: this.snapshotBooks(other),
+      });
+    }
+    // 1. The libraries' picture books (stage 3 read most of them; the rest now, 200 at a time).
+    if (!cmp.picLibraries) {
+      p.waiting = "Reading the library's picture books stage 3 has not read yet";
+      const left = await h.slice(async () => {
+        let n = 0;
+        for (const l of libs) {
+          const r = await ensureLibraryPictures(
+            this.db,
+            this.deps.cacheDir,
+            reader,
+            l,
+            srcPacer,
+            h.endStream,
+            { limit: 200 },
+          );
+          if (r === null) return null;
+          n += r;
+        }
+        return n;
+      });
+      if (left === null || this.stopRequested) return 'wait';
+      if (left > 0) return 'more';
+      cmp.picLibraries = true;
+      return 'more';
+    }
+    // 2. The new picture books' pages (kept by path, size and mtime).
+    const part = h.rows(
+      `AND json_extract(facts_json, '$.text.imageOnly') = 1 AND json_extract(facts_json, '$.pictures') IS NULL`,
+      h.inFlight * 20,
+    );
+    if (part.length) {
+      p.waiting = `Reading the new picture books' pages (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`;
+      const ok = await h.slice(() =>
+        inPool(part, h.inFlight, h.endStream, async (f) => {
+          const fx = h.facts(f);
+          const q = await qualityOfFile(this.sourcePath(f.pair_key, f.rel_path), {
+            calibreId: -f.id,
+            chars: fx.text?.chars ?? 0,
+            ruby: 0,
+            tocEntries: 0,
+            customTags: 0,
+            addedAt: null,
+            pacer: srcPacer,
+            cache: this.db,
+          });
+          // 'read' (the pages are in calibre_arrival_quality) or 'unreadable' (no picture check).
+          fx.pictures = q ? 'read' : 'unreadable';
+          h.setFacts.run(JSON.stringify(fx), f.id);
+          h.count.done++;
+          h.saveNow();
+        }),
+      );
+      if (ok === null || this.stopRequested) return 'wait';
+      return 'more';
+    }
+    // 3. All of them matched at once (the index of every library's pages, in a reader process).
+    const all: { id: number; pair_key: string; rel_path: string; facts_json: string | null }[] = [];
+    for (let after = 0; ; ) {
+      const page = h.rows(
+        `AND json_extract(facts_json, '$.pictures') = 'read' AND id > ?`,
+        2000,
+        after,
+      );
+      if (!page.length) break;
+      all.push(...page);
+      after = page[page.length - 1].id;
+    }
+    if (!all.length) return 'done';
+    p.waiting = `Comparing the new picture books' pages with the libraries' (${all.length.toLocaleString('en-US')} books)`;
+    const news: NewPictureBook[] = [];
+    for (const f of all) {
+      const fx = h.facts(f);
+      const q = await qualityOfFile(this.sourcePath(f.pair_key, f.rel_path), {
+        calibreId: -f.id,
+        chars: 0,
+        ruby: 0,
+        tocEntries: 0,
+        customTags: 0,
+        addedAt: null,
+        pacer: srcPacer,
+        cache: this.db,
+      });
+      if (!q) continue;
+      news.push({
+        key: -f.id,
+        titles: [
+          fx.title ?? '',
+          fx.text?.fileTitle ?? '',
+          path.posix.basename(f.rel_path, '.epub'),
+        ].filter(Boolean),
+        pictures: q.images,
+      });
+    }
+    const byLib = new Map(libs.map((l) => [l.libraryId, l]));
+    const verdicts = await h.slice(() =>
+      matchNewPictures(this.db, this.deps.cacheDir, reader, libs, news, (lib, id) =>
+        readLibraryPictures(this.db, this.deps.cacheDir, reader, byLib.get(lib)!, id, srcPacer),
+      ),
+    );
+    if (verdicts === null) return 'wait';
+    this.db.transaction(() => {
+      for (const f of all) {
+        const fx = h.facts(f);
+        const vs: PictureVerdictOf[] = verdicts.get(-f.id) ?? [];
+        const own = vs.filter((v) => v.library === null || v.library === libraryId);
+        const cross = vs.filter((v) => v.library !== null && v.library !== libraryId);
+        fx.verdicts = [...(fx.verdicts ?? []), ...own];
+        fx.crossVerdicts = [
+          ...(fx.crossVerdicts ?? []),
+          ...cross.map((v) => ({ ...v, library: v.library! })),
+        ];
+        fx.pictures = 'matched';
+        h.setFacts.run(JSON.stringify(fx), f.id);
+      }
+    })();
+    this.log?.(
+      `new arrivals: ${news.length} picture books compared by their pages (${[...verdicts.values()].reduce((a, v) => a + v.length, 0)} pairs)`,
+    );
+    return 'done';
+  }
+
   private async crossStep(
     run: RunRow & { p: RunProgress },
     p: RunProgress,
@@ -2769,13 +3009,16 @@ export class BookArrivals {
         const json = JSON.stringify(fx);
         const lostTo = vs.find((v) => v.keep === 'other');
         const tie = lostTo ? undefined : sameTextNoWinner(vs, r.id);
-        const beat = vs.find((v) => v.keep === 'new' && books.get(v.otherKey));
+        const beat =
+          vs.find((v) => v.keep === 'new' && books.get(v.otherKey)) ??
+          // Manga part D1: the same pages with no copy clearly better: review, never added.
+          vs.find((v) => v.basis === 'pictures' && v.cls === 'review' && books.get(v.otherKey));
         const named = lostTo ?? tie;
         if (named && books.get(named.otherKey)) {
           set.run(
             'duplicate',
             lostTo
-              ? `The same text as ${name} book ${lostTo.otherKey}, which is as good or better (${lostTo.reason})`
+              ? `The same ${lostTo.basis === 'pictures' ? 'pages' : 'text'} as ${name} book ${lostTo.otherKey}, which is as good or better (${lostTo.reason})`
               : `The same text as ${name} book ${named.otherKey}; neither copy is better on every measure`,
             named.otherKey,
             books.get(named.otherKey)!.uuid,
@@ -4215,19 +4458,30 @@ export class BookArrivals {
         started_at: number;
       }
     ).started_at;
+    // Manga part D1: only this run's library's folders (a file another library's run decided
+    // meanwhile counted here too).
+    const lib = (
+      this.db.prepare('SELECT library_id FROM calibre_arrival_runs WHERE id = ?').get(runId) as
+        | { library_id: string | null }
+        | undefined
+    )?.library_id;
+    const ofLib = lib
+      ? ' AND pair_key IN (SELECT pair_key FROM calibre_arrival_pairs WHERE library_id = ?)'
+      : '';
+    const libArgs = lib ? [lib] : [];
     for (const r of this.db
       .prepare(
         `SELECT outcome, COUNT(*) AS n FROM calibre_arrival_files
-         WHERE (run_id = ? OR decided_at >= ?) AND gone_at IS NULL GROUP BY outcome`,
+         WHERE (run_id = ? OR decided_at >= ?) AND gone_at IS NULL${ofLib} GROUP BY outcome`,
       )
-      .all(runId, started) as { outcome: string; n: number }[])
+      .all(runId, started, ...libArgs) as { outcome: string; n: number }[])
       outcomes[r.outcome] = r.n;
     for (const r of this.db
       .prepare(
         `SELECT COALESCE(format, kind) AS f, COUNT(*) AS n FROM calibre_arrival_files
-         WHERE (run_id = ? OR decided_at >= ?) AND gone_at IS NULL GROUP BY f`,
+         WHERE (run_id = ? OR decided_at >= ?) AND gone_at IS NULL${ofLib} GROUP BY f`,
       )
-      .all(runId, started) as { f: string; n: number }[])
+      .all(runId, started, ...libArgs) as { f: string; n: number }[])
       formats[r.f] = r.n;
     const newReview = (
       this.db

@@ -67,6 +67,8 @@ export interface MeasuredPair {
   /** For a duplicate or superset: the copy stage 3 would keep (null: a trade-off, both stay). */
   keep: 'new' | 'other' | null;
   best: BestCopy | null;
+  /** Manga part D1: found by the pages (a picture book); the shares are of pages. */
+  basis?: 'pictures';
 }
 
 export interface CompareDeps {

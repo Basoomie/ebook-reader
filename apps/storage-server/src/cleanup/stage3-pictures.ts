@@ -319,6 +319,10 @@ export interface PictureRuleSettings {
   presentBits: number;
   /** At least this many pages matched before two copies count as the same book (10). */
   minPages: number;
+  /** A page is in colour from this chroma (5; measured: black-and-white pages 0-0.3). */
+  colourChroma: number;
+  /** Shares of coloured pages this far apart: a colour and a black-and-white edition (0.2). */
+  colourApart: number;
 }
 
 export const DEFAULT_PICTURE_RULES: PictureRuleSettings = {
@@ -328,6 +332,8 @@ export const DEFAULT_PICTURE_RULES: PictureRuleSettings = {
   samePageBits: 4,
   presentBits: 10,
   minPages: 10,
+  colourChroma: 5,
+  colourApart: 0.2,
 };
 
 export type PictureClass = 'duplicate' | 'review' | 'never' | 'different';
@@ -341,6 +347,11 @@ export interface PictureVerdict {
    * ('tie' = the same pages at the same quality: stage 1's tie rule picks).
    */
   keep?: 'a' | 'b' | 'tie';
+  /**
+   * duplicate: whether both copies' colour was known. A removal waits for it (the quality step
+   * reads it for the books of such pairs): unknown after that = review.
+   */
+  colourKnown?: boolean;
 }
 
 const pct = (x: number) => `${Math.round(x * 100)} %`;
@@ -355,6 +366,8 @@ export function classifyPictures(
   same: PictureMeasure,
   present: PictureMeasure,
   s: PictureRuleSettings = DEFAULT_PICTURE_RULES,
+  /** Each copy's share of coloured pages (colourShare), null when not known. */
+  colour: { a: number | null; b: number | null } = { a: null, b: null },
 ): PictureVerdict {
   const shares = `${pct(same.aInB)} / ${pct(same.bInA)} of the pages in common`;
   const hi = Math.max(same.aInB, same.bInA);
@@ -392,6 +405,13 @@ export function classifyPictures(
     };
   }
   const describe = `${shares}; ${same.pagesA} / ${same.pagesB} pages`;
+  if (colour.a !== null && colour.b !== null && Math.abs(colour.a - colour.b) >= s.colourApart) {
+    return {
+      cls: 'never',
+      rule: 'colour',
+      reason: `The same pages, but ${pct(colour.a)} / ${pct(colour.b)} of them in colour: a colour and a black-and-white edition, both stay`,
+    };
+  }
   const { a: sharpA, b: sharpB, tradeoff } = present.sharper;
   if (tradeoff > 0 || (sharpA > 0 && sharpB > 0)) {
     return {
@@ -422,6 +442,7 @@ export function classifyPictures(
   }
   return {
     cls: 'duplicate',
+    colourKnown: colour.a !== null && colour.b !== null,
     rule: keep === 'tie' ? 'same_pages' : 'better_copy',
     reason:
       keep === 'tie'
@@ -429,4 +450,20 @@ export function classifyPictures(
         : `The same book (${describe}); the kept copy has every page of the other and is at least as sharp`,
     keep,
   };
+}
+
+/**
+ * A book's share of coloured pages among its counted pages whose colour is known; null when the
+ * colour of fewer than 80 % of them is known (facts read before the colour measure).
+ */
+export function colourShare(
+  book: PictureBook,
+  counted: number[],
+  s: Pick<PictureRuleSettings, 'colourChroma'> = DEFAULT_PICTURE_RULES,
+): number | null {
+  const known = counted
+    .map((at) => book.pictures[at]?.chroma)
+    .filter((c): c is number => typeof c === 'number');
+  if (counted.length === 0 || known.length < 0.8 * counted.length) return null;
+  return known.filter((c) => c >= s.colourChroma).length / known.length;
 }

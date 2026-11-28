@@ -456,7 +456,7 @@ export interface AuthorReading {
 /** Stage 3's analysis progress (the server's Stage3Progress, without the gate). */
 export interface Stage3Progress {
   analysisId: string;
-  phase: 'text' | 'candidates' | 'compare' | 'quality' | 'group' | 'done';
+  phase: 'text' | 'pictures' | 'candidates' | 'compare' | 'quality' | 'group' | 'done';
   startedAt: number;
   finishedAt: number | null;
   error: string | null;
@@ -470,6 +470,20 @@ export interface Stage3Progress {
   textPrepMs?: number;
   textErrors: number;
   imageOnly: number;
+  /** Manga part D1: the picture books' pages (older servers leave these out). */
+  picturesTotal?: number;
+  picturesDone?: number;
+  picturesRead?: number;
+  picturesErrors?: number;
+  picturesWait?: string | null;
+  pictureStats?: {
+    books: number;
+    pages: number;
+    commonPages: number;
+    candidates: number;
+    pairs: number;
+    ms: number;
+  } | null;
   readerCompared: number;
   readerDiffering: number;
   candidates: number;
@@ -585,7 +599,7 @@ export interface PairBookFacts {
 /** A measured pair of books (stage 3). a and b are ordered by Calibre id. */
 export interface Stage3Pair {
   id: number;
-  source: 'index' | 'gate' | 'image_only';
+  source: 'index' | 'gate' | 'image_only' | 'pictures';
   class: string | null;
   rule: string | null;
   reason: string | null;
@@ -601,8 +615,34 @@ export interface Stage3Pair {
   best: { keep: 'a' | 'b' | null; by: string; measures: PairMeasure[]; reason: string } | null;
   /** Your decision on the pair (survives a new analysis). */
   decision: 'keep_both' | 'remove_a' | 'remove_b' | null;
+  /** Manga part D1: a picture pair's page measures (null for a text pair). */
+  pictures?: PicturePairFacts | null;
   a: PairBookFacts;
   b: PairBookFacts;
+}
+
+/** One measure of a picture pair's pages (manga part D1). */
+export interface PictureMeasureFacts {
+  pagesA: number;
+  pagesB: number;
+  matched: number;
+  aInB: number;
+  bInA: number;
+  /** The first pages each copy has that the other lacks (by place among its pictures). */
+  unmatchedA: number[];
+  unmatchedB: number[];
+  unmatchedCountA: number;
+  unmatchedCountB: number;
+  sideA: number;
+  sideB: number;
+  sharper: { a: number; b: number; tradeoff: number };
+}
+
+export interface PicturePairFacts {
+  /** Pages the same within 4 bits (the same book), and present within 10 (every page). */
+  same: PictureMeasureFacts;
+  present: PictureMeasureFacts;
+  colour: { a: number | null; b: number | null };
 }
 
 export type PairDecision = 'keep_both' | 'remove_a' | 'remove_b' | 'clear';
@@ -2196,6 +2236,19 @@ export class CleanupApi {
   }
 
   /** Stage 3's pairs: view = review, a class, image_only, errors, spread or examples (class). */
+  /** Manga part D1: one page of a pair's copy (a small JPEG) as an object URL for an <img>. */
+  async stage3PairPage(pairId: number, side: 'a' | 'b', at: number): Promise<string> {
+    const lib = this.library ? `&library=${encodeURIComponent(this.library)}` : '';
+    const response = await send(
+      this.fetchImpl,
+      `${this.serverUrl}/api/v1/cleanup/stage3/pairs/${pairId}/page?side=${side}&at=${at}${lib}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+      { timeoutSeconds: this.timeoutSeconds }
+    );
+    if (!response.ok) throw await errorFrom(response);
+    return URL.createObjectURL(await response.blob());
+  }
+
   stage3Pairs(
     view: string,
     { cls, offset = 0, limit = 50 }: { cls?: string; offset?: number; limit?: number } = {}
@@ -2668,7 +2721,9 @@ export class CleanupApi {
   async arrivalsNotImportedFile(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/arrivals/not-imported.csv`,
+      `${this.serverUrl}/api/v1/cleanup/arrivals/not-imported.csv${
+        this.library ? `?library=${encodeURIComponent(this.library)}` : ''
+      }`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );

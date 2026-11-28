@@ -11,6 +11,7 @@ import { existsSync } from 'fs';
 import path from 'path';
 import { snapshotFile } from '../calibre/indexer';
 import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
+import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
 import { BatchService, REMOVAL_STAGES } from './batches';
@@ -227,12 +228,13 @@ function str(v: unknown, max = 500): string | null {
 
 /**
  * Phases of the Calibre analyses that read book files (WP21a: they take the shared disk lock).
- * Stage 1 stat + hash, stage 2 read, stage 3 text + quality; the others work in the databases.
+ * Stage 1 stat + hash, stage 2 read, stage 3 text + pictures + quality; the others work in the
+ * databases.
  */
 export const DISK_PHASES: Record<number, readonly string[]> = {
   1: ['stat', 'hash'],
   2: ['read'],
-  3: ['text', 'quality'],
+  3: ['text', 'pictures', 'quality'],
   4: ['read'],
 };
 
@@ -556,6 +558,8 @@ export class CleanupService {
           reader: () => this.stage3Reader(),
           counterBuild: opts.counterBuild ?? counterBuild(),
           log: this.log,
+          // Manga part D1: the picture phase reads nothing while a batch is written.
+          calibreWriting: () => !!this.batches?.open(),
         })
       : null;
     const analysis4 = opts.calibreDir
@@ -3253,6 +3257,18 @@ export class CleanupService {
       this.runAnalysis3(target);
       return;
     }
+    // Manga part D1: picture rules newer than the finished analysis: the picture books' pages it
+    // lacks are read and the picture pairs made again (the text pairs stay).
+    if (P.analysis3.needsPictures(progress) && !this.batches.open()) {
+      if (P.analysing || P.analysing2) {
+        P.waiting3 = "Waiting for stage 1's or stage 2's analysis to finish";
+        return;
+      }
+      P.analysis3.startPictures();
+      P.waiting3 = 'Analysing';
+      this.runAnalysis3(target);
+      return;
+    }
     if (stage.mode !== 'on') {
       P.waiting3 = 'Preview: nothing is changed in Calibre';
       return;
@@ -3790,6 +3806,8 @@ export class CleanupService {
       // keep both), so this list and the page's count agree.
       where.push(STAGE3_WAITING_SQL);
     } else if (view === 'image_only') where.push(`p.source = 'image_only'`);
+    // Manga part D1: the picture books' pairs found by their pages.
+    else if (view === 'pictures') where.push(`p.source = 'pictures'`);
     else if (view === 'errors') where.push('p.error IS NOT NULL');
     else if (view === 'spread') {
       where.push(
@@ -3866,12 +3884,51 @@ export class CleanupService {
         error: r.error,
         spread: r.spread_json ? JSON.parse(r.spread_json) : null,
         best: r.best_json ? JSON.parse(r.best_json) : null,
+        // Manga part D1: a picture pair's page measures (which pages each copy lacks).
+        pictures: r.pictures_json ? JSON.parse(r.pictures_json) : null,
         decision: mine,
         a: side(r.a_id),
         b: side(r.b_id),
       };
     });
     return { total, items };
+  }
+
+  /**
+   * Manga part D1: one page of a stage-3 pair's copy as a small JPEG, for the review row (the
+   * picture at that place among the book's pictures). Read from Calibre's library (read only)
+   * and kept in the cache by file version.
+   */
+  async stage3PairPage(
+    target: string | null,
+    pairId: number,
+    side: 'a' | 'b',
+    at: number,
+  ): Promise<Buffer> {
+    target = target ?? this.targetLibrary();
+    const P = this.lp(target);
+    const p = P.analysis3?.progress();
+    if (!target || !p || !P.analysis3) throw new Error('Stage 3 has no analysis');
+    const pair = this.db
+      .prepare(
+        'SELECT a_id, a_uuid, b_id, b_uuid FROM content_pairs WHERE id = ? AND analysis_id = ?',
+      )
+      .get(pairId, p.analysisId) as
+      | { a_id: number; a_uuid: string; b_id: number; b_uuid: string }
+      | undefined;
+    if (!pair) throw new Error('No such pair in the current analysis');
+    const id = side === 'a' ? pair.a_id : pair.b_id;
+    const book = P.analysis3.loadBooks(target).get(id);
+    if (!book || book.uuid !== (side === 'a' ? pair.a_uuid : pair.b_uuid))
+      throw new Error('The copy is no longer in the library');
+    const lib = getLibrary(this.opts.main, target);
+    if (!lib || !this.opts.calibreDir) throw new Error('The library is not set up');
+    return pageThumbnail(
+      path.join(this.opts.calibreDir, lib.folder),
+      book.filePath,
+      at,
+      path.join(this.opts.cacheDir, 'cleanup', 'pages'),
+    );
   }
 
   /** Stage 3's books of one sort: omnibus files, unreadable files, image-only books. */

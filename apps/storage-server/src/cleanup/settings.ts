@@ -51,6 +51,11 @@ export interface GateSettings {
    */
   duplicatePairsFile: string;
   /**
+   * Manga part D1: the labeled picture pairs; empty =
+   * <DB_DIR>/cleanup/reference-sample/manga-picture-pairs.json.
+   */
+  picturePairsFile: string;
+  /**
    * Audiobooks stage 3: the labeled pairs (labels.json); empty =
    * <DB_DIR>/cleanup/reference-sample/audio/labels.json.
    */
@@ -586,6 +591,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     minBooks: 20,
     labeledBooksFile: '',
     duplicatePairsFile: '',
+    picturePairsFile: '',
     audiobookPairsFile: '',
     audiobookEbookPairsFile: '',
     audiobookMetaPercent: 95,
@@ -1537,6 +1543,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         minBooks: num('Smallest group checked (books)', v.minBooks, 1, 800, true),
         labeledBooksFile: text('Labeled books file', v.labeledBooksFile, 1000),
         duplicatePairsFile: text('Measured duplicate pairs file', v.duplicatePairsFile, 1000),
+        picturePairsFile: text('Labeled picture pairs file', v.picturePairsFile ?? '', 1000),
         audiobookPairsFile: text('Labeled audiobook pairs file', v.audiobookPairsFile, 1000),
         audiobookEbookPairsFile: text(
           'Labeled audiobook-ebook pairs file',

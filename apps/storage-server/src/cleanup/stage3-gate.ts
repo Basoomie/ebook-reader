@@ -78,6 +78,16 @@ export interface Stage3Gate {
     results: GatePairResult[];
   } | null;
   spread: { ok: boolean | null; detail: string } | null;
+  /** Manga part D1: the labeled picture pairs (absent in gates checked before). */
+  pictures?: {
+    file: string;
+    total: number;
+    /** Pairs whose two books are in this library. */
+    checked: number;
+    right: number;
+    review: number;
+    wrong: { a: string; b: string; label: string; got: string }[];
+  } | null;
   kinds: {
     guards: number;
     recognized: number;

@@ -10,12 +10,22 @@
  *   libIndex the library's sketches written as one sorted lookup file (new arrivals, WP20g)
  *   textMeasure  one new book read (as text), its library candidates looked up in that file and
  *            measured against it at once (as compare), so the book is not read a second time
+ *   pictures, pictureMatch  manga part D1: a book's picture facts, and the page index with its
+ *            measured pairs (stage3-picture-work.ts)
  *
  * Calibre files are opened only through calibre/source-fs (read-only).
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import { openSourceBlob } from '../calibre/source-fs';
+import {
+  matchPictures,
+  readPictures,
+  type PictureMatchRequest,
+  type PictureMatchResult,
+  type PicturesRequest,
+  type PicturesResult,
+} from './stage3-picture-work';
 import {
   buildLookup,
   candidatePairs,
@@ -112,7 +122,11 @@ export type Stage3Request =
   | CompareRequest
   | IndexRequest
   | LibIndexRequest
-  | TextMeasureRequest;
+  | TextMeasureRequest
+  | PicturesRequest
+  | PictureMatchRequest;
+
+export type { PictureMatchRequest, PictureMatchResult, PicturesRequest, PicturesResult };
 
 export interface TextResult {
   characters: number;
@@ -172,7 +186,14 @@ export interface TextMeasureResult {
 export type WorkResult =
   | {
       ok: true;
-      data: TextResult | CompareResult | IndexResult | LibIndexResult | TextMeasureResult;
+      data:
+        | TextResult
+        | CompareResult
+        | IndexResult
+        | LibIndexResult
+        | TextMeasureResult
+        | PicturesResult
+        | PictureMatchResult;
     }
   | { ok: false; code: string; message: string };
 
@@ -377,6 +398,22 @@ export async function doWork(reader: BookTextModule, req: Stage3Request): Promis
       return { ok: true, data };
     } catch (err) {
       return { ok: false, code: 'measure_failed', message: describe(err) };
+    }
+  }
+
+  if (req.type === 'pictures') {
+    try {
+      return { ok: true, data: await readPictures(req.file) };
+    } catch (err) {
+      return { ok: false, code: errorCode(err), message: describe(err) };
+    }
+  }
+
+  if (req.type === 'pictureMatch') {
+    try {
+      return { ok: true, data: matchPictures(req) };
+    } catch (err) {
+      return { ok: false, code: 'index_failed', message: describe(err) };
     }
   }
 
