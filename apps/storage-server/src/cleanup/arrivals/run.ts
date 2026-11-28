@@ -2134,6 +2134,11 @@ export class BookArrivals {
         return 'more';
       }
       p.waiting = 'Looking for identical copies in the library';
+      // The bar moves during the batch (a batch of 200 can take many minutes when the library's
+      // books of the same sizes were never hashed: manga-library's first run, 2026-11-28). Each
+      // file's result is written as it is decided, so the saved cursor is safe to resume from.
+      let savedAt = Date.now();
+      this.save(run.id, p);
       const ok = await slice(async () => {
         for (const f of part) {
           if (shouldStop()) return false;
@@ -2162,6 +2167,10 @@ export class BookArrivals {
             );
           cmp.cursor = f.id;
           c.done++;
+          if (Date.now() - savedAt >= PROGRESS_SAVE_MS) {
+            savedAt = Date.now();
+            this.save(run.id, p);
+          }
         }
         return true;
       });
