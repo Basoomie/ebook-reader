@@ -128,6 +128,45 @@ export async function imageFactOf(bytes: Buffer): Promise<ImageFact | null> {
   }
 }
 
+/** Pictures whose colour is read when the page facts were read before the colour measure. */
+export const COLOUR_SAMPLE = 16;
+
+/**
+ * Manga part D1: the colour of up to COLOUR_SAMPLE evenly spaced pictures (of `min` px and more)
+ * of a book whose page facts were read before the colour measure, set in a copy of those facts.
+ * `entries` are the book's picture entries in the facts' order (manifest order). A picture whose
+ * place doesn't match (the facts' count differs) is left as it was.
+ */
+export async function sampleChroma(
+  file: string,
+  entries: string[],
+  facts: ImageFact[],
+  counted?: { bytes: number },
+  min = 200,
+): Promise<ImageFact[]> {
+  const out = facts.map((f) => ({ ...f }));
+  if (entries.length !== facts.length) return out;
+  const pages = out.map((f, i) => (f.side >= min ? i : -1)).filter((i) => i >= 0);
+  const step = Math.max(1, pages.length / COLOUR_SAMPLE);
+  const pick = new Set<number>();
+  for (let k = 0; k < pages.length && pick.size < COLOUR_SAMPLE; k += step)
+    pick.add(pages[Math.floor(k)]);
+  const zip = await ZipFile.open(file, openSourceFile);
+  try {
+    for (const i of pick) {
+      const entry = zip.get(entries[i]);
+      if (!entry || entry.size === 0 || entry.size > MAX_IMAGE_BYTES) continue;
+      const bytes = await zip.readBytes(entry, MAX_IMAGE_BYTES);
+      if (counted) counted.bytes += bytes.length;
+      const fact = await imageFactOf(bytes);
+      if (fact && fact.phash === out[i].phash) out[i].chroma = fact.chroma;
+    }
+  } finally {
+    await zip.close();
+  }
+  return out;
+}
+
 /**
  * The facts of the named image entries of an EPUB (unreadable ones left out). `counted`
  * gets the bytes read, for pacing.

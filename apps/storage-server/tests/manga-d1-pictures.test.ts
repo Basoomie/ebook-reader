@@ -487,6 +487,42 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
     expect(pair('LO', 'HI')).toMatchObject({ class: 'duplicate', keep_id: ids.HI });
   }, 180_000);
 
+  it('page facts read before the colour measure: the colour of sampled pages, the file hash kept', async () => {
+    // As the 3,914 books stage 3's Preview hashed: pages and file hash, no colour.
+    const strip = env.cleanupDb.prepare(
+      `UPDATE text_facts SET images_json = (SELECT json_group_array(json_remove(value, '$.chroma'))
+         FROM json_each(text_facts.images_json)) WHERE calibre_id = ?`,
+    );
+    for (const k of ['LO', 'HI', 'COL']) strip.run(ids[k]);
+    const sha = (k: string) =>
+      (
+        env.cleanupDb.prepare('SELECT sha256 FROM text_facts WHERE calibre_id = ?').get(ids[k]) as {
+          sha256: string;
+        }
+      ).sha256;
+    const before = sha('HI');
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+    env.cleanupDb
+      .prepare(
+        `UPDATE stages SET progress_json = json_set(progress_json, '$.picturesVersion', 0) WHERE stage = 3`,
+      )
+      .run();
+    await settle();
+    expect(pair('LO', 'HI')).toMatchObject({ class: 'duplicate', keep_id: ids.HI });
+    expect(pair('HI', 'COL')).toMatchObject({ class: 'never', rule: 'colour' });
+    const chroma = JSON.parse(
+      (
+        env.cleanupDb
+          .prepare('SELECT images_json FROM text_facts WHERE calibre_id = ?')
+          .get(ids.HI) as {
+          images_json: string;
+        }
+      ).images_json,
+    ) as { chroma?: number }[];
+    expect(chroma.filter((c) => typeof c.chroma === 'number').length).toBe(12);
+    expect(sha('HI')).toBe(before);
+  }, 180_000);
+
   it('stage 3’s labeled books count only in their own library (an id in another library is another book)', async () => {
     // A label naming book LO's id as an omnibus: in its own library (the primary) it counts.
     const ref = path.join(env.dbDir, 'cleanup', 'reference-sample', 'gold800.json');

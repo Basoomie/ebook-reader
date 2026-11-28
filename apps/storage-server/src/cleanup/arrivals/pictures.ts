@@ -13,7 +13,9 @@
 import type Database from 'better-sqlite3';
 import { resolveInside, statFile } from '../../calibre/source-fs';
 import type { Stage3Reader } from '../../counts/book-text-worker';
+import { readFileMetadata } from '../file-metadata';
 import type { SnapshotBook } from '../stage1';
+import { sampleChroma } from '../stage3-images';
 import { openStage3Cache, readerPictureMatch, readerPictures, stage3CacheFile } from '../stage3';
 import { asMeasure, type MatchedPicturePair } from '../stage3-picture-work';
 import {
@@ -333,23 +335,53 @@ export async function readLibraryPictures(
   const file = resolveInside(lib.libDir, book.filePath) as string;
   const st = await statFile(file).catch(() => null);
   if (!st) return null;
-  const out = await readerPictures(reader, file);
-  if (!out.ok) return null;
-  await pacer.take(out.data.bytesRead);
+  // Facts read before the colour measure: the colour of 16 sampled pages, not the whole book.
+  const f = db
+    .prepare(
+      `SELECT quality_size, quality_mtime_ms, images_json, vertical, cover_side FROM text_facts
+       WHERE library_id = ? AND calibre_id = ?`,
+    )
+    .get(lib.libraryId, id) as
+    | {
+        quality_size: number | null;
+        quality_mtime_ms: number | null;
+        images_json: string | null;
+        vertical: number | null;
+        cover_side: number | null;
+      }
+    | undefined;
+  let images: ImageFact[];
+  let vertical: boolean | null;
+  let coverSide: number | null;
+  if (
+    f?.images_json &&
+    f.quality_size === st.size &&
+    f.quality_mtime_ms === Math.round(st.mtimeMs)
+  ) {
+    const meta = await readFileMetadata(file, { text: false, cover: false, layout: true });
+    const counted = { bytes: 0 };
+    images = await sampleChroma(
+      file,
+      (meta.layout?.images ?? []).map((i) => i.entry),
+      JSON.parse(f.images_json) as ImageFact[],
+      counted,
+    );
+    await pacer.take(counted.bytes);
+    vertical = f.vertical === null ? null : f.vertical === 1;
+    coverSide = f.cover_side;
+  } else {
+    const out = await readerPictures(reader, file);
+    if (!out.ok) return null;
+    await pacer.take(out.data.bytesRead);
+    images = out.data.images;
+    vertical = out.data.vertical;
+    coverSide = out.data.coverSide;
+  }
   const cache = openStage3Cache(cacheDir);
   try {
-    saveLibraryPictures(
-      db,
-      cache,
-      lib.libraryId,
-      id,
-      st,
-      out.data.images,
-      out.data.vertical,
-      out.data.coverSide,
-    );
+    saveLibraryPictures(db, cache, lib.libraryId, id, st, images, vertical, coverSide);
   } finally {
     cache.close();
   }
-  return out.data.images;
+  return images;
 }

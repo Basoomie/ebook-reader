@@ -33,7 +33,7 @@ import { calibreNameBytes, NAME_MAX_BYTES } from './stage2-rules';
 import { hashSourceFile, Pacer, readSnapshotBooks, type SnapshotBook } from './stage1';
 import type { CompareResult, ComparedPair } from '../counts/book-text-child';
 import { loadGatePairs, type GatePairResult, type Stage3Gate } from './stage3-gate';
-import { epubImageFacts } from './stage3-images';
+import { epubImageFacts, sampleChroma } from './stage3-images';
 import {
   asMeasure,
   matchPictures,
@@ -1526,6 +1526,12 @@ export class Stage3Analysis {
     p.picturesBytes = 0;
     p.picturesErrors = 0;
     p.picturesWait = null;
+    // The quality step again, only for the books missing something (a new pair's file hash, a
+    // picture book's colour): a full pass would stat every pair's books on the hard disk.
+    p.qualityCursor = 0;
+    p.qualityDone = 0;
+    p.qualityErrors = 0;
+    p.qualityMissingOnly = true;
     p.finishedAt = null;
     p.phaseStartedAt = Date.now();
     p.phaseStartDone = 0;
@@ -2206,8 +2212,10 @@ export class Stage3Analysis {
       (
         this.deps.cleanup
           .prepare(
+            // Manga part D1: a picture book's facts need its colour too (sampled, not re-read).
             `SELECT calibre_id FROM text_facts WHERE library_id = ? AND sha256 IS NOT NULL
-               AND quality_size IS NOT NULL`,
+               AND quality_size IS NOT NULL
+               AND (image_only = 0 OR instr(COALESCE(images_json, ''), '"chroma"') > 0)`,
           )
           .all(p.libraryId) as { calibre_id: number }[]
       ).map((r) => r.calibre_id),
@@ -2301,7 +2309,13 @@ export class Stage3Analysis {
       const st = await statFile(file).catch(() => null);
       if (!st) return { id, row: { id, error: 'The file is gone' } };
       const mtime = Math.round(st.mtimeMs);
-      if (f.quality_size === st.size && f.quality_mtime_ms === mtime && f.sha256) {
+      const current = f.quality_size === st.size && f.quality_mtime_ms === mtime;
+      const kept = current && f.images_json ? (JSON.parse(f.images_json) as ImageFact[]) : null;
+      // Manga part D1: a picture book in a pair needs its colour (read from sampled pages when
+      // its facts were read before the colour measure: not the whole file again).
+      const colourKnown =
+        f.image_only !== 1 || (kept !== null && kept.some((i) => typeof i.chroma === 'number'));
+      if (current && f.sha256 && colourKnown) {
         return { id, row: null };
       }
       const started = Date.now();
@@ -2313,20 +2327,17 @@ export class Stage3Analysis {
           layout: true,
           counted,
         });
-        const hashed = await hashSourceFile(file, pipe.pacerFor(), () => pipe.stopped);
+        const hashed =
+          current && f.sha256
+            ? { sha256: f.sha256 }
+            : await hashSourceFile(file, pipe.pacerFor(), () => pipe.stopped);
         if (!hashed) return null;
-        const kept =
-          f.quality_size === st.size && f.quality_mtime_ms === mtime && f.images_json
-            ? (JSON.parse(f.images_json) as ImageFact[])
-            : null;
-        const images =
-          kept && kept.every((i) => typeof i.chroma === 'number')
+        const entries = (meta.layout?.images ?? []).map((i) => i.entry);
+        const images = !kept
+          ? await epubImageFacts(file, entries, counted)
+          : colourKnown
             ? kept
-            : await epubImageFacts(
-                file,
-                (meta.layout?.images ?? []).map((i) => i.entry),
-                counted,
-              );
+            : await sampleChroma(file, entries, kept, counted);
         await pipe.pace(counted.bytes);
         return {
           id,

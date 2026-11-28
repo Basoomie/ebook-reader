@@ -453,8 +453,9 @@ export function classifyPictures(
 }
 
 /**
- * A book's share of coloured pages among its counted pages whose colour is known; null when the
- * colour of fewer than 80 % of them is known (facts read before the colour measure).
+ * A book's share of coloured pages among its counted pages whose colour is known: every page
+ * when its facts were read with the colour, else the 16 sampled pages (sampleChroma); null when
+ * fewer than 12 (or 80 % of a shorter book's pages) are known.
  */
 export function colourShare(
   book: PictureBook,
@@ -464,6 +465,7 @@ export function colourShare(
   const known = counted
     .map((at) => book.pictures[at]?.chroma)
     .filter((c): c is number => typeof c === 'number');
-  if (counted.length === 0 || known.length < 0.8 * counted.length) return null;
+  if (counted.length === 0 || known.length < Math.min(12, Math.ceil(0.8 * counted.length)))
+    return null;
   return known.filter((c) => c >= s.colourChroma).length / known.length;
 }
