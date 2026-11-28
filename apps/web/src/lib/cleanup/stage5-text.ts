@@ -89,11 +89,22 @@ export function stage5GateLines(g: Stage5Gate): { title: string; lines: string[]
     setLine('Genres', v.genres, g.test.genres),
     setLine('Tags', v.tags, g.test.tags)
   ];
-  return [
+  const out = [
     { title: 'As written (every source, per book)', lines: view(g.final) },
     { title: 'Both models alone (as the genre test measured)', lines: view(g.models) },
     { title: 'Without RanobeDB', lines: view(g.noRanobedb) }
   ];
+  const m = g.manga;
+  if (m && (m.books.genres > 0 || m.books.tags > 0))
+    out.push({
+      title: 'Manga and image-only books, as written',
+      lines: [mangaLine('Genres', m.final.genres), mangaLine('Tags', m.final.tags)]
+    });
+  return out;
+}
+
+function mangaLine(name: string, s: Stage5SetScore): string {
+  return `${name}: ${pct(s.foundPercent)} found, ${pct(s.rightPercent)} right, ${n(s.full)} of ${n(s.books)} books fully right`;
 }
 
 /** The gate in one line for the card. */
@@ -103,7 +114,8 @@ export function stage5GateSummary(g: Stage5Gate | null | undefined): string | nu
     return 'No labeled books for the gate: nothing is written';
   const f = g.final;
   const base = `On the labeled books: genres ${pct(f.genres.rightPercent)} right, ${pct(f.genres.foundPercent)} found; tags ${pct(f.tags.rightPercent)} right, ${pct(f.tags.foundPercent)} found`;
-  if (g.below.length) return `${base} · held back: ${g.below.join('; ')}`;
+  const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
+  if (below.length) return `${base} · held back: ${below.join('; ')}`;
   return `${base} · passes`;
 }
 

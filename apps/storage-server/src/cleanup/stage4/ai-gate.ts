@@ -10,6 +10,7 @@
  */
 import { SCORED_FIELDS, fieldRight, percent, type ScoredField, type Stage4Gold } from './score';
 import { isConfirmed, type Stage4AiValues } from './ai-decide';
+import { isMangaGid, labelGroup } from '../format-gate';
 
 /** E on check D after the audit (library-cleanup-plan.md section 6), % right with no review. */
 export const MEASURED_E_D: Record<ScoredField, number> = {
@@ -41,6 +42,12 @@ export interface AiGate {
   all: AiGateGroup;
   the600: AiGateGroup;
   checkD: AiGateGroup;
+  /**
+   * Manga D2: by the label's format. The text group decides the text books' fields, the manga
+   * group the manga and image-only books' (gold800's manga-format labels with the manga sample).
+   */
+  text: AiGateGroup;
+  manga: AiGateGroup;
   /** Labeled books the models were not asked about (labeledOnly off and not yet asked, errors). */
   notAsked: number;
 }
@@ -80,13 +87,16 @@ export function scoreAiGate(
   const all = emptyGroup();
   const the600 = emptyGroup();
   const checkD = emptyGroup();
+  const text = emptyGroup();
+  const manga = emptyGroup();
   let notAsked = 0;
   for (const b of books) {
     if (!b.ai || !b.ai.asked) {
       notAsked++;
       continue;
     }
-    const groups = [all, b.gold.sample === 'D' ? checkD : the600];
+    const groups = [all, (labelGroup(b.gold.fmt) ?? 'text') === 'manga' ? manga : text];
+    if (!isMangaGid(b.gid)) groups.push(b.gold.sample === 'D' ? checkD : the600);
     let bookRight = true;
     for (const g of groups) g.books++;
     for (const f of SCORED_FIELDS) {
@@ -112,7 +122,7 @@ export function scoreAiGate(
     }
     if (bookRight) for (const g of groups) g.everyFieldRight++;
   }
-  for (const g of [all, the600, checkD]) {
+  for (const g of [all, the600, checkD, text, manga]) {
     g.everyFieldPercent = percent(g.everyFieldRight, g.books);
     for (const f of SCORED_FIELDS) {
       const s = g.fields[f];
@@ -120,5 +130,5 @@ export function scoreAiGate(
       s.allPercent = percent(s.allRight, s.scored);
     }
   }
-  return { books: all.books, all, the600, checkD, notAsked };
+  return { books: all.books, all, the600, checkD, text, manga, notAsked };
 }

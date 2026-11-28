@@ -22,6 +22,7 @@ import { runSpend } from '../../ai/spend';
 import { dropOtherItems, itemDesigns, valueCounts, writeDecisions } from '../ai-decide/values';
 import { getSettings, stage4Bar } from '../settings';
 import { pauseField, resumeField } from '../stage2-gate';
+import { setMangaPause } from '../format-gate';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
 import {
   STAGE4_AI_DECIDE_VERSION,
@@ -30,7 +31,7 @@ import {
   decisionRows,
   storedAiValues,
 } from './ai-decide';
-import { scoreAiGate, type AiGate } from './ai-gate';
+import { scoreAiGate, type AiGate, type AiGateField } from './ai-gate';
 import {
   STAGE4_EVIDENCE_VERSION,
   STAGE4_PROMPT_VERSION,
@@ -1050,9 +1051,13 @@ export class Stage4Ai {
       if (g.books > 0) {
         for (const f of SCORED_FIELDS) {
           const name = FIELD_NAMES[f];
-          const s = g.all.fields[f];
+          // Manga D2: the text group holds the text books' field, the manga group the manga
+          // and image-only books' (format-gate.ts).
+          const s = g.text.fields[f];
           const bar = stage4Bar(settings, name);
-          if (s.autoPercent !== null && s.auto >= settings.gate.minBooks && s.autoPercent < bar) {
+          const under = (x: AiGateField) =>
+            x.autoPercent !== null && x.auto >= settings.gate.minBooks && x.autoPercent < bar;
+          if (under(s)) {
             below.push(name);
             pauseField(
               this.db,
@@ -1060,9 +1065,19 @@ export class Stage4Ai {
               STAGE,
               name,
               'gate',
-              `${s.autoPercent.toFixed(1)} % right on the labeled books after the AI check (bar ${bar} %)`,
+              `${s.autoPercent!.toFixed(1)} % right on the labeled books after the AI check (bar ${bar} %)`,
             );
           } else resumeField(this.db, this.deps.libraryId, STAGE, name);
+          const m = g.manga.fields[f];
+          if (under(m)) below.push(`${name} (manga)`);
+          setMangaPause(
+            this.db,
+            STAGE,
+            name,
+            under(m)
+              ? `Manga and image-only books: ${m.autoPercent!.toFixed(1)} % right on the labeled manga after the AI check (bar ${bar} %)`
+              : null,
+          );
         }
       }
       ai.gate = { ...g, at: Date.now(), passed: g.books > 0 && below.length === 0, below };

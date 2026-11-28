@@ -1,0 +1,272 @@
+/**
+ * Manga D2 (2026-11-28): stages 4 and 5 measured on a labeled manga sample and fixed where they
+ * failed (decisions.md "Manga part D2"). Each case here failed on the code before the fix.
+ */
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { migrateCleanup } from '../src/cleanup/cleanup-db';
+import {
+  heldByGroup,
+  inManga,
+  labelGroup,
+  mangaBooks,
+  pausesByGroup,
+  setMangaPause,
+} from '../src/cleanup/format-gate';
+import { listFieldPauses, pauseField } from '../src/cleanup/stage2-gate';
+import { scoreAiGate } from '../src/cleanup/stage4/ai-gate';
+import { novelListingForComic } from '../src/cleanup/stage4/bookmeter-rules';
+import { sameBookFails } from '../src/cleanup/stage4/bookmeter-same';
+import { parseBwCredits, parseBwDetail } from '../src/cleanup/stage4/parse';
+import { closeTitles } from '../src/cleanup/stage4/pick';
+import type { RefRecord } from '../src/cleanup/stage4/rules-v3';
+import { decideStage4, mangaCreditRole } from '../src/cleanup/stage4/stage4-rules';
+import { judgeBookmeter, type BookmeterHit } from '../src/cleanup/stage4/store-links';
+import { tagChange } from '../src/cleanup/stage5/decide';
+
+/** A BookWalker book page's credits block as the store serves it (cut from a cached page). */
+const BW_PAGE = `<html><head><script type="application/ld+json">{"name":"異世界のんびり農家 1","description":"…"}</script></head><body>
+<dl class="t-c-product-main-data__authors">
+  <dt>原作</dt>
+  <dd><a href="https://bookwalker.jp/author/1/">内藤騎之介</a></dd>
+  <dt>漫画</dt>
+  <dd><a href="https://bookwalker.jp/author/2/">剣 康之</a></dd>
+  <dt>キャラクター原案</dt>
+  <dd><a href="https://bookwalker.jp/author/3/">やすも</a></dd>
+</dl></body></html>`;
+
+const mangaRecord = (credits: boolean): RefRecord =>
+  ({
+    calibre: {
+      cal_title: '異世界のんびり農家 1',
+      cal_authors: '内藤騎之介',
+      cal_tags: '',
+      has_cover: 1,
+    },
+    file: {
+      opf_title: '異世界のんびり農家 1',
+      creators: [{ name: '内藤騎之介', role: 'aut' }],
+      chars: 300,
+      images: 180,
+      front_text: '',
+      colophon_text: '',
+    },
+    amazon: {
+      product: {
+        title: '異世界のんびり農家 1 (ドラゴンコミックスエイジ)',
+        asin: 'B07AAAAAAA',
+        authors: [
+          { name: '内藤騎之介', role: 'その他' },
+          { name: 'やすも', role: 'その他' },
+          { name: '剣康之', role: 'イラスト' },
+        ],
+        series: '異世界のんびり農家 (ドラゴンコミックスエイジ) (1巻)',
+        breadcrumbs: ['Kindleストア', 'Kindle本', 'マンガ'],
+        rank_categories: ['青年マンガ'],
+      },
+      picked_from_search: false,
+    },
+    ranobedb: {},
+    bookwalker: {
+      detail: {
+        title: '異世界のんびり農家 1',
+        keywords: '',
+        ...(credits ? { credits: parseBwCredits(BW_PAGE) } : {}),
+      },
+    },
+  }) as unknown as RefRecord;
+
+describe('A: a manga credits the 原作 writer and the 漫画 artist, never the キャラクター原案', () => {
+  it('reads the credits with their roles from a BookWalker book page', () => {
+    expect(parseBwCredits(BW_PAGE)).toEqual([
+      { role: '原作', name: '内藤騎之介' },
+      { role: '漫画', name: '剣 康之' },
+      { role: 'キャラクター原案', name: 'やすも' },
+    ]);
+    expect(parseBwDetail(BW_PAGE).credits).toHaveLength(3);
+    expect(parseBwCredits('<html></html>')).toEqual([]);
+  });
+
+  it('sorts the roles: writer and artist are authors, cover art illustrators, the rest neither', () => {
+    for (const r of ['原作', '漫画', '作画', 'マンガ', '著者', '原案', 'ストーリー'])
+      expect(mangaCreditRole(r)).toBe('author');
+    for (const r of ['イラスト', 'カバーイラスト', '表紙'])
+      expect(mangaCreditRole(r)).toBe('illustrator');
+    for (const r of ['キャラクター原案', 'キャラクターデザイン', '監修', '翻訳', '編集', '協力'])
+      expect(mangaCreditRole(r)).toBeNull();
+  });
+
+  it('takes the authors from the page when it is the book; Amazon backs one of them', () => {
+    const d = decideStage4(mangaRecord(true));
+    expect(d.values.fmt).toBe('manga');
+    expect(d.values.au).toEqual(['内藤騎之介', '剣康之']);
+    expect(d.values.il).toEqual([]);
+    expect(d.auto.au).toBe(true);
+  });
+
+  it("without the roles, Amazon's その他 and イラスト people leave the credits unconfirmed", () => {
+    const d = decideStage4(mangaRecord(false));
+    expect(d.values.fmt).toBe('manga');
+    expect(d.auto.au).toBe(false);
+    expect(d.auto.il).toBe(false);
+  });
+});
+
+describe('B: stage 5 writes one format tag', () => {
+  it('replaces another format tag with the decided one', () => {
+    const ch = tagChange(['comedy'], 'manga', ['ライトノベル', 'コメディ'], [], []);
+    expect(ch.add).toEqual(['マンガ']);
+    expect(ch.remove).toEqual(['ライトノベル']);
+  });
+  it('without a decided format, the format tags are left as they are', () => {
+    const ch = tagChange(['comedy'], null, ['ライトノベル', 'コメディ'], [], []);
+    expect(ch.remove).toEqual([]);
+  });
+});
+
+describe('C: a BOOK☆WALKER page is taken only for a close title', () => {
+  it('keeps the volumes of the series, drops another series with the same number', () => {
+    const cands: [string, string][] = [
+      ['a', '真夜中ハートチューン（６）'],
+      ['b', '真夜中ハートチューン（６） (週刊少年マガジンコミックス)'],
+      ['c', 'ハートの国のアリス（６）'],
+      ['d', '魔法少女まどか☆マギカ 6'],
+    ];
+    expect(closeTitles('真夜中ハートチューン（６）', cands).map((c) => c[0])).toEqual(['a', 'b']);
+  });
+});
+
+describe("D: a comic never takes the novel's Bookmeter listing", () => {
+  it("knows a novel label the comic's title lacks", () => {
+    expect(novelListingForComic('魔女の旅々 3 (GAノベル)', ['魔女の旅々 3'])).toBe(true);
+    expect(novelListingForComic('魔女の旅々 3 (ガンガンコミックスUP!)', ['魔女の旅々 3'])).toBe(
+      false,
+    );
+    expect(novelListingForComic('魔女の旅々 3', ['魔女の旅々 3'])).toBe(false);
+    // A label inside the comic's own title is no novel label: 「…ノベル」 as a title word.
+    expect(novelListingForComic('ノベルゲームの世界 2', ['ノベルゲームの世界 2'])).toBe(false);
+  });
+
+  it('judges the novel listing out for a comic, the comic listing in', () => {
+    const hit = (id: string, title: string): BookmeterHit => ({
+      id,
+      title,
+      authors: ['白石定規'],
+      pages: 200,
+      registrations: id === 'n' ? 900 : 40,
+    });
+    const hits = [
+      hit('n', '魔女の旅々 3 (GAノベル)'),
+      hit('c', '魔女の旅々 3 (ガンガンコミックスUP!)'),
+    ];
+    const j = judgeBookmeter(hits, {
+      title: '魔女の旅々 3',
+      authors: ['白石定規'],
+      chosen: { series: '魔女の旅々', ix: 3, fmt: 'manga', calTitle: '魔女の旅々 3' },
+    } as never);
+    expect(j.guard).toEqual(['novel', null]);
+    expect(
+      sameBookFails(hits[0], {
+        title: '魔女の旅々 3',
+        authors: ['白石定規'],
+        series: '魔女の旅々',
+        fmt: 'manga',
+        own: ['魔女の旅々 3'],
+      }),
+    ).toContain('novel');
+  });
+});
+
+describe('The manga group of the gates', () => {
+  const lib = 'jp-lib';
+  const manga = 'manga-lib';
+  const db = () => {
+    const d = new Database(':memory:');
+    migrateCleanup(d);
+    d.pragma('foreign_keys = OFF');
+    return d;
+  };
+
+  it('groups a label by its format', () => {
+    expect(labelGroup('manga')).toBe('manga');
+    expect(labelGroup('image-only')).toBe('manga');
+    expect(labelGroup('light novel')).toBe('text');
+    expect(labelGroup(undefined)).toBeNull();
+  });
+
+  it('scores the text and manga labels apart', () => {
+    const v = (au: string[]) =>
+      ({
+        asked: true,
+        au: { value: au, source: 'rules' },
+        t: { value: 'x', source: 'rules' },
+      }) as never;
+    const gold = (fmt: string, au: string[]) => ({ t: 'x', au, il: [], se: null, ix: null, fmt });
+    const g = scoreAiGate([
+      { gid: '1', gold: gold('novel', ['A']), ai: v(['A']) },
+      { gid: 'm2', gold: gold('manga', ['B', 'C']), ai: v(['B']) },
+    ]);
+    expect(g.text.fields.au.autoRight).toBe(1);
+    expect(g.manga.fields.au.auto).toBe(1);
+    expect(g.manga.fields.au.autoRight).toBe(0);
+    // The 600 and check D stay gold800's own.
+    expect(g.the600.books).toBe(1);
+  });
+
+  it('a manga pause holds manga books only; a text pause text books only; failures both', () => {
+    const d = db();
+    setMangaPause(d, 4, 'authors', 'Manga and image-only books: 80 % right');
+    pauseField(d, '', 4, 'title', 'gate', 'below');
+    pauseField(d, lib, 4, 'series', 'failures', 'many failed');
+    const g = pausesByGroup(listFieldPauses(d, lib, 4));
+    expect(g.text.sort()).toEqual(['series', 'title']);
+    expect(g.manga.sort()).toEqual(['authors', 'series']);
+    setMangaPause(d, 4, 'authors', null);
+    expect(pausesByGroup(listFieldPauses(d, lib, 4)).manga).toEqual(['series']);
+  });
+
+  it("judges a book manga by its decided format, every book of the move's target library", () => {
+    const d = db();
+    const ins = d.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, 'format', 'null', ?, 'rules', '{}', ?, 'proposed', 'a', 0, 0)`,
+    );
+    ins.run(lib, 1, 'u-manga', '"manga"', 'auto');
+    ins.run(lib, 2, 'u-image', '"image-only"', 'review');
+    ins.run(lib, 3, 'u-novel', '"novel"', 'auto');
+    const set = mangaBooks(d, lib);
+    expect(inManga(set, 'u-manga')).toBe(true);
+    expect(inManga(set, 'u-image')).toBe(true);
+    expect(inManga(set, 'u-novel')).toBe(false);
+    d.prepare(
+      `INSERT INTO calibre_moves (change_id, batch_id, from_library_id, from_calibre_id, from_uuid,
+         to_library_id, to_calibre_id, to_uuid, state, moved_at)
+       VALUES (1, 'b', ?, 9, 'u9', ?, 1, 'v1', 'moved', 0)`,
+    ).run(lib, manga);
+    expect(mangaBooks(d, manga)).toBe('all');
+  });
+
+  it('the planner holds a manga book of japanese-library by the manga pause, a text book not', () => {
+    const d = db();
+    const ins = d.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, 'format', 'null', ?, 'rules', '{}', 'auto', 'proposed', 'a', 0, 0)`,
+    );
+    ins.run(lib, 1, 'u-manga', '"manga"');
+    ins.run(lib, 2, 'u-novel', '"light novel"');
+    setMangaPause(d, 4, 'number', 'Manga and image-only books: 90 % right');
+    const expand = (f: string) => (f === 'number' ? ['series'] : [f]);
+    let held = heldByGroup(d, lib, listFieldPauses(d, lib, 4), expand);
+    expect(held('u-manga', 'series')).toBe(true);
+    expect(held('u-novel', 'series')).toBe(false);
+    expect(held('u-manga', 'title')).toBe(false);
+    // The text group's pause holds the text book only.
+    setMangaPause(d, 4, 'number', null);
+    pauseField(d, lib, 4, 'title', 'gate', 'below');
+    held = heldByGroup(d, lib, listFieldPauses(d, lib, 4), expand);
+    expect(held('u-novel', 'title')).toBe(true);
+    expect(held('u-manga', 'title')).toBe(false);
+  });
+});

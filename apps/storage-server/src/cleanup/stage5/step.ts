@@ -24,7 +24,24 @@ import { runSpend } from '../../ai/spend';
 import { writeDecisions } from '../ai-decide/values';
 import { recordMarks } from '../marks';
 import { getSettings } from '../settings';
-import { mapLabeledIds, pauseField, resumeField } from '../stage2-gate';
+import {
+  defaultReferenceFile,
+  loadGold,
+  mapLabeledIds,
+  pauseField,
+  resumeField,
+} from '../stage2-gate';
+import {
+  inManga,
+  labelGroup,
+  loadMangaLabels,
+  mangaBooks,
+  mangaLabelsFile,
+  mapMangaLabels,
+  MANGA_GID_PREFIX,
+  setMangaPause,
+  type FormatGroup,
+} from '../format-gate';
 import type { Stage2Book } from '../stage2-snapshot';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
 import { storedAiValues } from '../stage4/ai-decide';
@@ -103,6 +120,18 @@ export interface Stage5Gate {
   /** Sets below their bars (held back). */
   below: string[];
   held: { genres: boolean; tags: boolean };
+  /**
+   * Manga D2: the manga and image-only books' own group (manga-labels.json with gold800's
+   * manga-format labels), the same bars; its held sets hold those books' terms. The views above
+   * are the text group's.
+   */
+  manga?: {
+    books: { genres: number; tags: number };
+    models: GateView;
+    final: GateView;
+    below: string[];
+    held: { genres: boolean; tags: boolean };
+  };
   passed: boolean;
   /** Labeled books not asked (labeledOnly left the models out, or no answer). */
   notAsked: number;
@@ -581,8 +610,11 @@ export class Stage5 {
       for (const r of this.db
         .prepare(
           // Format proposals are never written (stage 5 makes the format a tag): always proposed.
+          // Only an automatic one: a format stage 4 holds for review is a best guess, never written
+          // (rules 8; manga D2: 70 manga-library books would have had a guessed format as a tag).
           `SELECT calibre_uuid, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
-           WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?`,
+           WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?
+             AND class = 'auto'`,
         )
         .all(p4.libraryId, p4.analysisId) as { calibre_uuid: string; new_json: string }[]) {
         const v = JSON.parse(r.new_json) as unknown;
@@ -630,6 +662,44 @@ export class Stage5 {
     return f ? loadGenreLabels(f) : null;
   }
 
+  /** The manga labels (manga D2, format-gate.ts), or null without the file. */
+  private mangaLabels() {
+    return loadMangaLabels(mangaLabelsFile(getSettings(this.db), this.deps.dbDir ?? undefined))
+      .labels;
+  }
+
+  /**
+   * The genre labels with the manga labels' (gate ids `m<id>`), and each label's group: its
+   * format in gold800 or the manga labels (format-gate.ts); a label without one is text.
+   */
+  private allLabels(): (GenreLabels & { group: Map<string, FormatGroup> }) | null {
+    const L = this.labels();
+    const set = getSettings(this.db).gate.labeledBooksFile;
+    const file = set || (this.deps.dbDir ? defaultReferenceFile(this.deps.dbDir) : null);
+    const gold = file ? loadGold(file).gold : null;
+    const M = this.mangaLabels();
+    if (!L && !M) return null;
+    const out = { genres: { ...(L?.genres ?? {}) }, tags: { ...(L?.tags ?? {}) } };
+    const group = new Map<string, FormatGroup>();
+    for (const gid of [...Object.keys(out.genres), ...Object.keys(out.tags)])
+      group.set(gid, labelGroup(gold?.[gid]?.fmt) ?? 'text');
+    if (M) {
+      for (const [id, v] of Object.entries(M.genres)) out.genres[`${MANGA_GID_PREFIX}${id}`] = v;
+      for (const [id, v] of Object.entries(M.tags)) out.tags[`${MANGA_GID_PREFIX}${id}`] = v;
+      for (const id of new Set([...Object.keys(M.genres), ...Object.keys(M.tags)]))
+        group.set(`${MANGA_GID_PREFIX}${id}`, labelGroup(M.books[id]?.fmt) ?? 'manga');
+    }
+    return { ...out, group };
+  }
+
+  /** The books of the library judged manga (format-gate.ts), once per stage-4 analysis. */
+  private mangaNow(p4: Stage4Progress): 'all' | Set<string> {
+    const key = `${p4.analysisId}|${p4.finishedAt}|${this.deps.stage4Ai.progress()?.finishedAt}`;
+    if (this.manga?.key !== key) this.manga = { key, books: mangaBooks(this.db, p4.libraryId) };
+    return this.manga.books;
+  }
+  private manga: { key: string; books: 'all' | Set<string> } | null = null;
+
   /** The labeled books (their Calibre ids now): asked first, and alone with labeledOnly. */
   private labeledSet(p4: Stage4Progress): { ids: Set<number>; gids: Map<string, number> } {
     const key = `${p4.analysisId}|${p4.finishedAt}`;
@@ -640,6 +710,12 @@ export class Stage5 {
           ...new Set([...Object.keys(L.genres), ...Object.keys(L.tags)]),
         ])
       : new Map<string, number>();
+    const M = this.mangaLabels();
+    if (M)
+      for (const [gid, id] of mapMangaLabels(this.db, p4.libraryId, [
+        ...new Set([...Object.keys(M.genres), ...Object.keys(M.tags)]),
+      ]))
+        gids.set(gid, id);
     const ids = new Set<number>(gids.values());
     this.labeled = { key, ids, gids };
     return this.labeled;
@@ -843,7 +919,7 @@ export class Stage5 {
     await new Promise((r) => setImmediate(r));
     const own = this.ownTermsAll(p4);
     await new Promise((r) => setImmediate(r));
-    const L = this.labels() ?? { genres: {}, tags: {} };
+    const L = this.allLabels() ?? { genres: {}, tags: {}, group: new Map<string, FormatGroup>() };
     const { gids } = this.labeledSet(p4);
     const snap = this.deps.analysis.loadSnapshot(p4.libraryId);
     const uuidOf = (gid: string) => {
@@ -852,10 +928,22 @@ export class Stage5 {
     };
     let notAsked = 0;
     const asked = new Set<string>();
-    const view = (pick: (gid: string) => Set<string> | null): GateView => ({
-      genres: scoreSet(L.genres, pick, (x) => GENRE_IDS.has(x) || SUBJECT_IDS.has(x)),
-      tags: scoreSet(L.tags, pick, (x) => TAG_IDS.has(x)),
-    });
+    // Manga D2: each group scored on its own labels (format-gate.ts); `view` is the text group's.
+    const only = (m: Record<string, [string[], string[]]>, group: FormatGroup) =>
+      Object.fromEntries(
+        Object.entries(m).filter(([gid]) => (L.group.get(gid) ?? 'text') === group),
+      );
+    const viewOf =
+      (group: FormatGroup) =>
+      (pick: (gid: string) => Set<string> | null): GateView => ({
+        genres: scoreSet(
+          only(L.genres, group),
+          pick,
+          (x) => GENRE_IDS.has(x) || SUBJECT_IDS.has(x),
+        ),
+        tags: scoreSet(only(L.tags, group), pick, (x) => TAG_IDS.has(x)),
+      });
+    const view = viewOf('text');
     const ownOf = (gid: string, keep: (sources: string[]) => boolean) => {
       const u = uuidOf(gid);
       const o = u ? own.get(u) : undefined;
@@ -932,6 +1020,13 @@ export class Stage5 {
       genres: below.some((b) => b.startsWith('genres')),
       tags: below.some((b) => b.startsWith('tags')),
     };
+    const mangaView = viewOf('manga');
+    const m = { models: mangaView(fromParts('models')), final: mangaView(fromParts('final')) };
+    const mBelow = belowBars(m.final, settings.gate.stage5);
+    const mHeld = {
+      genres: mBelow.some((b) => b.startsWith('genres')),
+      tags: mBelow.some((b) => b.startsWith('tags')),
+    };
     for (const set of ['genres', 'tags'] as const) {
       if (held[set])
         pauseField(
@@ -943,6 +1038,14 @@ export class Stage5 {
           below.filter((b) => b.startsWith(set)).join('; '),
         );
       else resumeField(this.db, this.deps.libraryId, STAGE, set);
+      setMangaPause(
+        this.db,
+        STAGE,
+        set,
+        mHeld[set]
+          ? `Manga and image-only books: ${mBelow.filter((b) => b.startsWith(set)).join('; ')}`
+          : null,
+      );
     }
     p.gate = {
       at: Date.now(),
@@ -951,7 +1054,17 @@ export class Stage5 {
       test: TEST_SCORES,
       below,
       held,
-      passed: g.final.genres.books > 0 && g.final.tags.books > 0 && below.length === 0,
+      manga: {
+        books: { genres: m.final.genres.books, tags: m.final.tags.books },
+        ...m,
+        below: mBelow,
+        held: mHeld,
+      },
+      passed:
+        g.final.genres.books > 0 &&
+        g.final.tags.books > 0 &&
+        below.length === 0 &&
+        mBelow.length === 0,
       notAsked,
     };
     p.cost = runSpend(this.db, 'calibre5', p.analysisId) as Stage5Progress['cost'];
@@ -970,7 +1083,10 @@ export class Stage5 {
     const union = this.unionNow(p4, p);
     const formats = this.formatOf(p4);
     const in4 = new Set(this.books(p4).map((b) => b.calibre_uuid));
-    const held = p.gate?.held ?? { genres: false, tags: false };
+    const textHeld = p.gate?.held ?? { genres: false, tags: false };
+    const mangaHeld = p.gate?.manga?.held ?? textHeld;
+    const differ = textHeld.genres !== mangaHeld.genres || textHeld.tags !== mangaHeld.tags;
+    const manga = differ ? this.mangaNow(p4) : null;
     const rows = this.slice(all, p.cursor, SLICE * 4).map((x) => x.book);
     if (!rows.length) return { finished: true, items: 0 };
     const now = Date.now();
@@ -1016,6 +1132,7 @@ export class Stage5 {
           continue;
         }
         const inside = in4.has(b.uuid);
+        const held = manga && inManga(manga, b.uuid) ? mangaHeld : textHeld;
         const u = inside ? (union.get(b.calibreId) ?? {}) : null;
         const ids = u
           ? Object.keys(u).filter((id) => {

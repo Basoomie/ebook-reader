@@ -79,6 +79,8 @@ export type V3Auto = Record<keyof V3Values, boolean>;
 
 /** Everything decide() worked out on the way, for the decided rules and the evidence. */
 export interface V3Trace {
+  /** Set by stage4-rules.ts for a manga: its credits from BookWalker's roles, or unsure. */
+  mangaCredits?: 'bookwalker' | 'unsure';
   amazonIdentified: boolean;
   amazonByAsin: boolean;
   ranobedbIdentified: boolean;

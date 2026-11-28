@@ -29,7 +29,12 @@ import {
 import type { Format } from '../stage4/rules-v3';
 
 /** Raised when a decision rule or the mapping changes (decided again, nobody asked). */
-export const STAGE5_RULES_VERSION = 2;
+/**
+ * 3 (manga D2, 2026-11-28): the decided format tag replaces the book's other format tags (one
+ * book held ライトノベル and 小説: 130 in japanese-library), and only a format stage 4 decided
+ * automatically is a tag (a best guess is never written).
+ */
+export const STAGE5_RULES_VERSION = 3;
 
 export type Source = 'models' | 'ranobedb' | 'store';
 
@@ -172,14 +177,29 @@ export function tagChange(
       const l = list ? list.label(id) : label(id);
       if (l) labels.add(l);
     }
+  let formatLabel: string | null = null;
   if (ids && format) {
-    const fl = list ? list.format(format) : (FORMAT_TAGS[format]?.ja ?? null);
-    if (fl) labels.add(fl);
+    formatLabel = list ? list.format(format) : (FORMAT_TAGS[format]?.ja ?? null);
+    if (formatLabel) labels.add(formatLabel);
   }
   const add = [...labels]
     .filter((l) => !have.has(l.toLowerCase()) && !removedByUser.has(l.toLowerCase()))
     .sort();
-  const remove = current.filter((t) => isRemovedTag(t) && !isCustomTag(t, [...customTags]));
+  // The book's format is one tag: the decided format's label replaces the other format labels it
+  // holds (stage 5's own vocabulary or the list's), never a custom tag.
+  const formatLabels = new Set(
+    (Object.keys(FORMAT_TAGS) as Format[])
+      .flatMap((f) => [FORMAT_TAGS[f].ja, list ? list.format(f) : null])
+      .filter((x): x is string => !!x)
+      .map((x) => x.toLowerCase()),
+  );
+  const otherFormat = (t: string) =>
+    formatLabel !== null &&
+    formatLabels.has(t.toLowerCase()) &&
+    t.toLowerCase() !== formatLabel.toLowerCase();
+  const remove = current.filter(
+    (t) => (isRemovedTag(t) || otherFormat(t)) && !isCustomTag(t, [...customTags]),
+  );
   return { add, remove };
 }
 
