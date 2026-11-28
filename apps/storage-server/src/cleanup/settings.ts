@@ -390,6 +390,10 @@ export const CALIBRE_FETCH_SITES = [
   'natively',
   'ndl',
   'sudachi',
+  // Store ids on several books (shared-store-ids.md, 2026-11-28): an ISBN's record (NDL Search)
+  // and a google id's volume (Google Books' book page). Fetcher 1.5.0 and later only.
+  'ndlsearch',
+  'googlebooks',
 ] as const;
 /** The audiobook cleanup's sites (WP21c): Audible, kikubon, audiobook.jp and their samples. */
 export const AUDIO_FETCH_SITES = [
@@ -715,6 +719,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       natively: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       ndl: { enabled: true, intervalSeconds: 30, inFlight: 1 },
       sudachi: { enabled: true, intervalSeconds: 0, inFlight: 1 },
+      ndlsearch: { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },

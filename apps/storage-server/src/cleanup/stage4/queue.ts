@@ -33,6 +33,9 @@ export const LABELED_PRIORITY = 10;
 
 /** The first fetcher that handles several requests of one site at once. */
 export const MULTI_IN_FLIGHT_VERSION = '1.4.0';
+/** The first fetcher allowed NDL Search and Google Books' pages (shared store ids, 2026-11-28). */
+export const RECORD_SITES_VERSION = '1.5.0';
+const RECORD_SITES = new Set<string>(['ndlsearch', 'googlebooks']);
 
 /** True when version a.b.c is at least min (an unknown version counts as older). */
 export function versionAtLeast(v: string | null, min: string): boolean {
@@ -269,15 +272,15 @@ export class FetchQueue {
    * Puts an answered request back in line to be asked again (store ratings read a page again
    * when its figures are old). A request still waiting keeps its place (its priority raised).
    */
-  requeue(id: number, priority: number, now = Date.now()): void {
+  requeue(id: number, priority: number, now = Date.now(), nextAt = 0): void {
     this.db
       .prepare(
-        `UPDATE fetch_requests SET state = 'queued', attempts = 0, next_at = 0, priority = ?,
+        `UPDATE fetch_requests SET state = 'queued', attempts = 0, next_at = ?, priority = ?,
            status = NULL, outcome = NULL, error = NULL, lease_token = NULL, lease_until = NULL,
            updated_at = ?
          WHERE id = ? AND state IN ('done', 'gone', 'failed')`,
       )
-      .run(priority, now, id);
+      .run(nextAt, priority, now, id);
     this.db
       .prepare(
         `UPDATE fetch_requests SET priority = MAX(priority, ?), updated_at = ?
@@ -408,10 +411,10 @@ export class FetchQueue {
     const fv = this.db.prepare('SELECT version FROM fetcher_status WHERE id = 1').get() as
       | { version: string | null }
       | undefined;
-    const multi = versionAtLeast(
-      version !== undefined ? version : (fv?.version ?? null),
-      MULTI_IN_FLIGHT_VERSION,
-    );
+    const fetcherVersion = version !== undefined ? version : (fv?.version ?? null);
+    const multi = versionAtLeast(fetcherVersion, MULTI_IN_FLIGHT_VERSION);
+    // An older fetcher refuses these hosts: their requests wait for 1.5.0.
+    const recordSites = versionAtLeast(fetcherVersion, RECORD_SITES_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
     // (found live 2026-11-18: 50 searches answered in a day, 30,103 waiting).
@@ -427,6 +430,7 @@ export class FetchQueue {
       .sort((a, b) => a.last - b.last || a.i - b.i)
       .map((x) => x.site);
     for (const site of order) {
+      if (!recordSites && RECORD_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {
         if (b.until) soonest = Math.min(soonest, b.until);

@@ -25,6 +25,7 @@ describe('series under two names: the pass', () => {
   let planned: string[];
   let pass: SeriesPairs;
   let wait: string | null;
+  let stamp: number | null;
 
   const book = (
     calibreId: number,
@@ -45,7 +46,11 @@ describe('series under two names: the pass', () => {
   const make = () =>
     new SeriesPairs({
       db,
-      source: { books: () => books, facts: (_lib, uuid) => facts.get(uuid) ?? null },
+      source: {
+        books: () => books,
+        facts: (_lib, uuid) => facts.get(uuid) ?? null,
+        stamp: () => stamp,
+      },
       batches: {
         plan: async (_lib: string, o: { analysisId?: string }) => {
           const n = db
@@ -92,6 +97,7 @@ describe('series under two names: the pass', () => {
     db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
     planned = [];
     wait = null;
+    stamp = 1;
     facts = new Map();
     books = [
       // 十津川警部 / 十津川警部シリーズ: one author, one Amazon series, no clash: merge.
@@ -291,6 +297,37 @@ describe('series under two names: the pass', () => {
         .prepare(`SELECT DISTINCT analysis_id FROM proposed_changes WHERE source = 'series-pairs'`)
         .all(),
     ).toEqual([{ analysis_id: seriesPairsAnalysisId(2) }]);
+  });
+
+  it('looks again by itself when the library brings a pair it never saw', async () => {
+    pass.setMode('on');
+    await run();
+    await run();
+    expect(pass.state().progress.phase).toBe('done');
+    const run1 = pass.state().progress.run;
+    // The snapshot as the run saw it: nothing to do.
+    expect(await run()).toBe('idle');
+    expect(pass.state().progress.run).toBe(run1);
+    // New arrivals bring a pair (2026-11-28: 美しい彼 / 「美しい彼」シリーズ came after the run).
+    books.push(
+      book(50, '美しい彼', '美しい彼', 1, ['凪良ゆう']),
+      book(51, '憎らしい彼', '「美しい彼」シリーズ', 2, ['凪良ゆう']),
+    );
+    // Not until the snapshot changes (one stat per round, no library read).
+    expect(await run()).toBe('idle');
+    expect(pass.state().progress.run).toBe(run1);
+    stamp = 2;
+    await run();
+    await run();
+    expect(pass.state().progress.run).toBe(run1 + 1);
+    expect(pairOf('美しい彼')).toBeDefined();
+    // The decisions and merges of the first run stay.
+    expect(pairOf('十津川警部').answer).toBe('merge');
+    // A snapshot change that brings no new pair starts nothing.
+    books.push(book(60, '別の本', '別の本', 1));
+    stamp = 3;
+    expect(await run()).toBe('idle');
+    expect(pass.state().progress.run).toBe(run1 + 1);
   });
 
   it('a merged book is never proposed again after Undo', async () => {

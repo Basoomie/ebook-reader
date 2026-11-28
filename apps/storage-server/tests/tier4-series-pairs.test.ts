@@ -127,9 +127,14 @@ describe('libraryPairs', () => {
       { name: '刑', books: 1 },
       { name: 'ホーンテッド・キャンパス', books: 24 },
       { name: 'ホーンテッド!', books: 4 },
-      // A 2-letter short name is not a pair (the report's list; the editor suggests it).
+      // A 2-letter short name pairs only with itself + シリーズ (2026-11-28: 物語 / 〈物語〉シリーズ,
+      // 花嫁 / 花嫁シリーズ were never found), never with the other names it starts.
       { name: '物語', books: 4 },
       { name: '〈物語〉シリーズ', books: 31 },
+      { name: '物語の黒幕に転生して', books: 6 },
+      { name: '花嫁', books: 3 },
+      { name: '花嫁シリーズ', books: 24 },
+      { name: '花嫁は夜汽車に消える', books: 1 },
     ];
     const pairs = libraryPairs(series);
     const names = pairs.map((p) => `${p.short} / ${p.long}`).sort();
@@ -140,12 +145,18 @@ describe('libraryPairs', () => {
         'ホーンテッド! / ホーンテッド・キャンパス',
         '十津川警部 / 十津川警部シリーズ',
         '顔のない刑事 / 「顔のない刑事」シリーズ',
+        '物語 / 〈物語〉シリーズ',
+        '花嫁 / 花嫁シリーズ',
       ].sort(),
     );
+    expect(pairs.find((p) => p.short === '花嫁')?.group).toBe('series_word');
+    // (〈物語〉: the names as written don't nest, as with 「顔のない刑事」シリーズ.)
+    expect(pairs.find((p) => p.short === '物語')?.group).toBe('spelled');
     // Every pair the editor suggests for a name is found (3 letters and more).
+    const two = new Set(['物語', '花嫁']);
     for (const s of series)
       for (const other of seriesPairsOf(s.name, series, new Set()).filter(
-        (o) => o.name !== '物語' && s.name !== '物語',
+        (o) => !two.has(o.name) && !two.has(s.name),
       ))
         expect(
           pairs.some(

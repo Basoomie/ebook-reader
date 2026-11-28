@@ -22,6 +22,7 @@ import type {
   BookmeterStatus
 } from './bookmeter-text';
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
+import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
 import { errorFrom, send, type RequestOptions } from '$lib/library/api';
 
@@ -2771,6 +2772,52 @@ export class CleanupApi {
       `/cleanup/links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(site)}`,
       { verdict }
     ) as Promise<{ counts: LinksStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Ids on several books
+
+  sharedIds(): Promise<SidStatus> {
+    return this.request('GET', '/cleanup/shared-ids') as Promise<SidStatus>;
+  }
+
+  setSharedIdsMode(mode: SidMode): Promise<SidStatus> {
+    return this.request('PUT', '/cleanup/shared-ids/mode', { mode }) as Promise<SidStatus>;
+  }
+
+  sharedIdsAgain(): Promise<SidStatus> {
+    return this.request('POST', '/cleanup/shared-ids/again', {}) as Promise<SidStatus>;
+  }
+
+  sharedIdsList(
+    outcome: SidOutcome,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: SidGroup[] }> {
+    const q = new URLSearchParams({ outcome, offset: String(offset), limit: String(limit) });
+    return this.request('GET', `/cleanup/shared-ids/list?${q}`) as Promise<{
+      total: number;
+      items: SidGroup[];
+    }>;
+  }
+
+  sharedIdsSpot(): Promise<{ items: SidSpotItem[]; counts: SidStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/shared-ids/spot') as Promise<{
+      items: SidSpotItem[];
+      counts: SidStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setSharedIdsVerdict(
+    uuid: string,
+    key: string,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: SidStatus['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/shared-ids/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
+      { verdict }
+    ) as Promise<{ counts: SidStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Bookmeter links

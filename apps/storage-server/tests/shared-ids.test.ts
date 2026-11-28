@@ -1,0 +1,538 @@
+/**
+ * Store ids on several books (shared-store-ids.md): the rules, the record readers, the fetch
+ * sites, and the pass end to end on a cleanup.db and a stand-in for the reader's index.
+ */
+import Database from 'better-sqlite3';
+import path from 'path';
+import { brotliCompressSync } from 'zlib';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { getSettings } from '../src/cleanup/settings';
+import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
+import { FetchQueue } from '../src/cleanup/stage4/queue';
+import {
+  lookupRequest,
+  parseGoogleBooksPage,
+  parseNdlSearch,
+} from '../src/cleanup/shared-ids/records';
+import {
+  bookKey,
+  decideGroup,
+  matchKeys,
+  otherVolume,
+  recordKeys,
+  sameAsRecord,
+  sameBook,
+  type SidBook,
+} from '../src/cleanup/shared-ids/rules';
+import { SharedIdsPass, idsWithout, sidSpotShares } from '../src/cleanup/shared-ids/pass';
+import { allowedUrl } from '../../cleanup-fetch/src/hosts';
+import { makeTempDir } from './helpers/spawn-server';
+
+const none = () => null;
+const book = (over: Partial<SidBook> & { uuid: string }): SidBook => ({
+  calibreId: 1,
+  titles: [over.uuid],
+  series: null,
+  index: null,
+  evidence: {},
+  printedIsbns: [],
+  ...over,
+});
+
+describe('shared ids: which books are one book', () => {
+  it('reads editions, marks and volume forms as one title', () => {
+    expect(bookKey('スパイ教室04 特装版 《夢語》のティア')).toBe(
+      bookKey('スパイ教室04 《夢語》のティア'),
+    );
+    expect(bookKey('ミニスカ宇宙海賊 08')).toBe(bookKey('ミニスカ宇宙海賊8'));
+    expect(bookKey('中央諸国編Ⅰ')).toBe(bookKey('中央諸国編1'));
+  });
+
+  it('compares two titles with their readings: 「斬（ざん）」 and its copy are one book', () => {
+    const a = book({ uuid: 'a', titles: ['斬（ざん）'] });
+    const b = book({ uuid: 'b', titles: ['斬（ざん）'] });
+    expect(sameBook(a, b, none)).toBe(true);
+    // A record without the reading still matches the book with it, and the other way.
+    const w = book({ uuid: 'w', titles: ['ワールドエンドの探索指南3'] });
+    expect(sameAsRecord(matchKeys(w), recordKeys(['ワールドエンドの探索指南(あるきかた) 3']))).toBe(
+      true,
+    );
+    expect(bookKey('ゲーム世界転生〈ダン活〉 Lv.04')).toBe(bookKey('ゲーム世界転生〈ダン活〉04'));
+  });
+
+  it('one series and one number is one book; two numbers are two', () => {
+    const a = book({ uuid: 'a', titles: ['生徒会の六花'], series: '生徒会の一存', index: 6 });
+    const b = book({
+      uuid: 'b',
+      titles: ['生徒会の六花 碧陽学園生徒会議事録6'],
+      series: '生徒会の一存',
+      index: 6,
+    });
+    const c = book({ uuid: 'c', titles: ['生徒会の六花'], series: '生徒会の一存', index: 7 });
+    expect(sameBook(a, b, () => 'different')).toBe(true);
+    expect(sameBook(a, c, none)).toBe(false);
+  });
+
+  it('an omnibus is never one of its volumes', () => {
+    const a = book({ uuid: 'a', titles: ['ゴエティア・ショック 上・下 合冊版'] });
+    const b = book({
+      uuid: 'b',
+      titles: ['ゴエティア・ショック 上・下 合冊版'.replace(' 合冊版', '')],
+    });
+    expect(sameBook(a, b, () => 'same')).toBe(false);
+  });
+});
+
+describe('shared ids: a record and the books', () => {
+  it('matches a record by title, by series and number, and by a title that goes on', () => {
+    const v22 = book({
+      uuid: 'v22',
+      titles: ['魔法科高校の劣等生(22) 動乱の序章編〈下〉'],
+      series: '魔法科高校の劣等生',
+      index: 22,
+    });
+    const rec = recordKeys(['魔法科高校の劣等生 22']);
+    expect(sameAsRecord(matchKeys(v22), rec)).toBe(true);
+    const v7 = book({ uuid: 'v7', titles: ['魔法使いで引きこもり？7 ～モフモフと守る小さな命～'] });
+    expect(sameAsRecord(matchKeys(v7), recordKeys(['魔法使いで引きこもり? 7']))).toBe(true);
+    // 7 never starts 70.
+    const v70 = book({ uuid: 'v70', titles: ['魔法使いで引きこもり？70'] });
+    expect(sameAsRecord(matchKeys(v70), recordKeys(['魔法使いで引きこもり? 7']))).toBe(false);
+    // A record without a volume never starts every volume.
+    const v2 = book({ uuid: 'v2', titles: ['特級ギルドへようこそ！2〜看板娘〜'] });
+    expect(sameAsRecord(matchKeys(v2), recordKeys(['特級ギルドへようこそ!']))).toBe(false);
+  });
+
+  it('tells another volume of the same title', () => {
+    const rec = recordKeys(['落第騎士の英雄譚(キャバルリィ)19 画集&タペストリー付き特装版 19']);
+    const v4 = book({ uuid: 'v4', titles: ['落第騎士の英雄譚＜キャバルリィ＞4【電子特装版】'] });
+    expect(otherVolume(matchKeys(v4), rec)).toBe(true);
+    const v1 = book({
+      uuid: 'v1',
+      titles: ['探偵はもう、死んでいる。'],
+      series: '探偵はもう、死んでいる。',
+      index: 1,
+    });
+    expect(otherVolume(matchKeys(v1), recordKeys(['探偵はもう、死んでいる。3']))).toBe(true);
+    // 1 and 19 share a first digit: still two volumes.
+    const v1b = book({ uuid: 'v1b', titles: ['X物語1'] });
+    expect(otherVolume(matchKeys(v1b), recordKeys(['X物語19']))).toBe(true);
+    expect(otherVolume(matchKeys(v1b), recordKeys(['Y物語19']))).toBe(false);
+  });
+
+  const vols = (n: number[]) =>
+    n.map((i) =>
+      book({
+        uuid: `v${i}`,
+        calibreId: i,
+        titles: [`探偵はもう、死んでいる。${i === 1 ? '' : i}`],
+        series: '探偵はもう、死んでいる。',
+        index: i,
+      }),
+    );
+
+  it('the book a record is keeps the value; the others lose it', () => {
+    const d = decideGroup('isbn', '9784000000001', vols([1, 3]), none, [
+      '探偵はもう、死んでいる。 3',
+    ]);
+    expect(d).toMatchObject({ kind: 'settled', how: 'record', keep: ['v3'], lose: ['v1'] });
+  });
+
+  it('a record of a volume none of them is: every holder loses it', () => {
+    const d = decideGroup(
+      'google',
+      'G',
+      vols([1, 2, 4]),
+      none,
+      ['探偵はもう、死んでいる。3'],
+      null,
+      false,
+    );
+    expect(d).toMatchObject({ kind: 'settled', how: 'elsewhere', keep: [] });
+    expect((d as { lose: string[] }).lose.sort()).toEqual(['v1', 'v2', 'v4']);
+  });
+
+  it("Google's title without a volume is never proof among volumes of one title", () => {
+    const g = [
+      book({
+        uuid: 'a',
+        titles: ['特級ギルドへようこそ！〜看板娘の愛されエルフ〜'],
+        series: '特級ギルドへようこそ!',
+        index: 1,
+      }),
+      book({
+        uuid: 'b',
+        titles: ['特級ギルドへようこそ！2〜看板娘の愛されエルフ〜'],
+        series: '特級ギルドへようこそ!',
+        index: 2,
+      }),
+    ];
+    const rec = [
+      '特級ギルドへようこそ!: 看板娘の愛されエルフ',
+      '特級ギルドへようこそ! 看板娘の愛されエルフ',
+    ];
+    expect(decideGroup('google', 'G', g, none, rec, null, false)).toMatchObject({
+      kind: 'review',
+      why: 'Its record names no volume',
+    });
+    // NDL's printed title without a volume is the book printed without one.
+    expect(decideGroup('isbn', '9784000000002', g, none, rec, null, true)).toMatchObject({
+      kind: 'settled',
+      keep: ['a'],
+    });
+  });
+
+  it("a book's own evidence settles it before any record; two owners are review", () => {
+    const a = book({ uuid: 'a', titles: ['A'], evidence: { bookwalker: ['bw1'] } });
+    const b = book({ uuid: 'b', titles: ['B'] });
+    expect(decideGroup('bookwalker', 'bw1', [a, b], none)).toMatchObject({
+      kind: 'settled',
+      how: 'evidence',
+      keep: ['a'],
+      lose: ['b'],
+    });
+    const c = book({ uuid: 'c', titles: ['C'], evidence: { bookwalker: ['bw1'] } });
+    expect(decideGroup('bookwalker', 'bw1', [a, c], none).kind).toBe('review');
+    expect(decideGroup('honto', 'h1', [b, c], none)).toMatchObject({ kind: 'review' });
+    expect(decideGroup('isbn', '9784000000003', [b, c], none)).toEqual({ kind: 'lookup' });
+    // A printed ISBN is the book's own (10 and 13 digits alike).
+    const p = book({ uuid: 'p', titles: ['P'], printedIsbns: ['9784040744759'] });
+    expect(decideGroup('isbn', '4040744757', [p, b], none)).toMatchObject({ keep: ['p'] });
+  });
+
+  it('a record of several volumes never takes the value off every holder', () => {
+    expect(
+      decideGroup('isbn', '9784000000004', vols([1, 2]), none, [
+        '探偵はもう、死んでいる。 3-5巻セット',
+      ]).kind,
+    ).toBe('review');
+  });
+});
+
+describe('shared ids: the records', () => {
+  it('reads NDL Search: the title with its volume, the subtitle forms', () => {
+    const rss = (items: string, total = 1) =>
+      `<rss version="2.0"><channel><openSearch:totalResults>${total}</openSearch:totalResults>${items}</channel></rss>`;
+    expect(
+      parseNdlSearch(
+        rss(
+          '<item><title>ソード・オラトリア : ダンジョンに出会いを求めるのは間違っているだろうか外伝</title><dcndl:volume>13</dcndl:volume></item>',
+        ),
+      ),
+    ).toEqual([
+      'ソード・オラトリア : ダンジョンに出会いを求めるのは間違っているだろうか外伝 13',
+      'ソード・オラトリア 13',
+      'ダンジョンに出会いを求めるのは間違っているだろうか外伝 13',
+      'ソード・オラトリア 13 ダンジョンに出会いを求めるのは間違っているだろうか外伝',
+    ]);
+    expect(parseNdlSearch(rss('<item><title>わたしを変えた夏</title></item>'))).toEqual([
+      'わたしを変えた夏',
+    ]);
+    expect(parseNdlSearch(rss('', 0))).toEqual([]);
+    expect(parseNdlSearch('<html>maintenance</html>')).toBeNull();
+  });
+
+  it("reads Google Books' page: og:title and the title with its subtitle", () => {
+    const page =
+      '<html><head><title>特級ギルドへようこそ!: 看板娘の愛されエルフ - 阿井りいあ - Google ブックス</title>' +
+      '<meta property="og:title" content="特級ギルドへようこそ!"></head></html>';
+    expect(parseGoogleBooksPage(page)).toEqual([
+      '特級ギルドへようこそ!',
+      '特級ギルドへようこそ!: 看板娘の愛されエルフ',
+      '特級ギルドへようこそ! 看板娘の愛されエルフ',
+    ]);
+    expect(parseGoogleBooksPage('<html></html>')).toBeNull();
+  });
+
+  it('looks each key up at its own site, allowed by the fetcher', () => {
+    const n = lookupRequest('isbn', '4040744757', -3)!;
+    expect(n).toMatchObject({ site: 'ndlsearch', key: 'isbn:9784040744759' });
+    const g = lookupRequest('google', 'SPqXzQEACAAJ', -3)!;
+    expect(g.url).toBe('https://books.google.co.jp/books?id=SPqXzQEACAAJ&hl=ja');
+    const a = lookupRequest('amazon_jp', 'B0ABCDEFGH', -3)!;
+    expect(a).toMatchObject({ site: 'amazon-dp', key: 'B0ABCDEFGH' });
+    for (const r of [n, g, a]) expect(allowedUrl(r.url)).not.toBeNull();
+    expect(allowedUrl('https://books.google.co.jp/elsewhere')).toBeNull();
+    expect(lookupRequest('honto', 'x', -3)).toBeNull();
+  });
+});
+
+describe('shared ids: small parts', () => {
+  it('takes off only a key still holding the value', () => {
+    expect(idsWithout({ isbn: '1', google: 'g', x: 'y' }, { isbn: '1', google: 'other' })).toEqual({
+      ids: { google: 'g', x: 'y' },
+      removed: { isbn: '1' },
+    });
+  });
+
+  it('draws the spot check across the slots, each at least once', () => {
+    const s = sidSpotShares(
+      { 'isbn:record': 300, 'google:elsewhere': 60, 'store:evidence': 2 },
+      50,
+    );
+    expect(Object.values(s).reduce((a, b) => a + b, 0)).toBe(50);
+    expect(s['store:evidence']).toBeGreaterThanOrEqual(1);
+    expect(sidSpotShares({ a: 3, b: 0 }, 50)).toEqual({ a: 3, b: 0 });
+  });
+});
+
+// ------------------------------------------------------------------ the pass
+
+const LIB = 'L';
+const answer = (s: string, status = 200) => ({
+  status,
+  ms: 10,
+  error: null,
+  body: brotliCompressSync(Buffer.from(s)),
+  encoding: 'br' as const,
+});
+
+describe('shared ids: the pass', () => {
+  let dir: string;
+  let db: Database.Database;
+  let main: Database.Database;
+  let q: FetchQueue;
+  let clock = 1_000_000;
+  const tick = () => (clock += 60_000);
+  const planned: string[] = [];
+
+  // Books: X 1, X 2, X 3 of one series, X 3's copy (same number), and Y.
+  const BOOKS: (SidBook & { ids: Record<string, string> })[] = [
+    {
+      ...book({ uuid: 'x1', calibreId: 1, titles: ['X物語'], series: 'X物語', index: 1 }),
+      ids: { isbn: '9784000000017', google: 'GGGG11AAAA', bookwalker: 'BW' },
+    },
+    {
+      ...book({
+        uuid: 'x2',
+        calibreId: 2,
+        titles: ['X物語2'],
+        series: 'X物語',
+        index: 2,
+        evidence: { bookwalker: ['BW'] },
+      }),
+      ids: { isbn: '9784000000017', google: 'GGGG11AAAA', bookwalker: 'BW' },
+    },
+    {
+      ...book({ uuid: 'x3', calibreId: 3, titles: ['X物語3'], series: 'X物語', index: 3 }),
+      ids: { google: 'GGGG11AAAA', isbn: '9784000000024' },
+    },
+    {
+      ...book({ uuid: 'x3c', calibreId: 4, titles: ['X物語3 特装版'], series: 'X物語', index: 3 }),
+      ids: { isbn: '9784000000024' },
+    },
+    {
+      ...book({ uuid: 'y', calibreId: 5, titles: ['Y'] }),
+      ids: { honto: 'H', isbn: '9784000000031' },
+    },
+    {
+      ...book({ uuid: 'z', calibreId: 6, titles: ['Z'] }),
+      ids: { honto: 'H', isbn: '9784000000031' },
+    },
+  ];
+
+  const analysis = {
+    loadSnapshot: () => ({}),
+    prepareSharedIds: async () => undefined,
+    textPair: () => none,
+    sidBook: (_l: string, u: string) => BOOKS.find((b) => b.uuid === u) ?? null,
+    sidElsewhere: () => () => [],
+    snapshotBook: (_l: string, u: string) => {
+      const b = BOOKS.find((x) => x.uuid === u);
+      return b
+        ? { uuid: b.uuid, calibreId: b.calibreId, title: b.titles[0], identifiers: b.ids }
+        : null;
+    },
+    calibreExtras: (_l: string, id: number) => {
+      const b = BOOKS.find((x) => x.calibreId === id);
+      return b?.series ? { series: b.series, seriesIndex: b.index } : null;
+    },
+  } as unknown as Stage4Analysis;
+
+  beforeEach(() => {
+    dir = makeTempDir('shared-ids-');
+    db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    main = new Database(':memory:');
+    main.exec(`
+      CREATE TABLE book_sources (book_id INTEGER, kind TEXT, library_id TEXT, calibre_uuid TEXT, missing_at INTEGER);
+      CREATE TABLE book_identifiers (book_id INTEGER, type TEXT, value TEXT);
+      CREATE INDEX book_identifiers_type_value ON book_identifiers (type, value);
+      CREATE INDEX book_sources_book ON book_sources (book_id);
+    `);
+    BOOKS.forEach((b, i) => {
+      main
+        .prepare(`INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, NULL)`)
+        .run(i + 1, LIB, b.uuid);
+      for (const [k, v] of Object.entries(b.ids))
+        main.prepare('INSERT INTO book_identifiers VALUES (?, ?, ?)').run(i + 1, k, v);
+    });
+    q = new FetchQueue(db, path.join(dir, 'cache'), () => getSettings(db).fetch);
+    planned.length = 0;
+  });
+  afterEach(() => {
+    db.close();
+    main.close();
+  });
+
+  const makePass = () =>
+    new SharedIdsPass({
+      db,
+      main,
+      analysis,
+      queue: q,
+      batches: {
+        plan: async (_lib: string, o: { analysisId: string }) => {
+          const n = (
+            db
+              .prepare(
+                `SELECT COUNT(*) AS n FROM proposed_changes WHERE analysis_id = ? AND state = 'proposed'`,
+              )
+              .get(o.analysisId) as { n: number }
+          ).n;
+          if (!n) return { batch: null, reason: 'Nothing left to write' };
+          db.prepare(`UPDATE proposed_changes SET state = 'applied' WHERE analysis_id = ?`).run(
+            o.analysisId,
+          );
+          planned.push(o.analysisId);
+          return { batch: { id: 'b1' }, reason: null };
+        },
+      } as never,
+      libraryId: LIB,
+      stage4Done: () => true,
+      writeWait: () => null,
+    });
+
+  const NDL = (title: string, vol: string) =>
+    `<rss version="2.0"><channel><openSearch:totalResults>1</openSearch:totalResults><item><title>${title}</title><dcndl:volume>${vol}</dcndl:volume></item></channel></rss>`;
+
+  /** The fetcher (1.5.0): answers every claimed request by its address. */
+  const fetchAll = (by: (url: string) => string) => {
+    for (let i = 0; i < 50; i++) {
+      const got = q.claim(tick(), 0, '1.5.0').requests;
+      if (!got.length) return;
+      for (const c of got) q.report(c.id, c.leaseToken, answer(by(c.url)), clock);
+    }
+  };
+
+  const run = async (p: SharedIdsPass, until: (phase: string) => boolean) => {
+    for (let i = 0; i < 500; i++) {
+      if (until(p.state().progress.phase)) return;
+      const r = await p.step();
+      if (r === 'idle') return;
+      if (r === 'wait')
+        fetchAll((url) =>
+          url.includes('isbn=9784000000017')
+            ? NDL('X物語', '2')
+            : '<html><title>X物語5 - a - Google ブックス</title><meta property="og:title" content="X物語5"></html>',
+        );
+    }
+  };
+
+  it('finds, decides, looks up, proposes, checks and writes', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    const groups = db
+      .prepare('SELECT key, value, outcome, how, why FROM shared_ids_groups ORDER BY key, value')
+      .all();
+    expect(groups).toEqual([
+      { key: 'bookwalker', value: 'BW', outcome: 'settled', how: 'evidence', why: null },
+      { key: 'google', value: 'GGGG11AAAA', outcome: 'settled', how: 'elsewhere', why: null },
+      {
+        key: 'honto',
+        value: 'H',
+        outcome: 'review',
+        how: null,
+        why: 'No record shows whose it is',
+      },
+      { key: 'isbn', value: '9784000000017', outcome: 'settled', how: 'record', why: null },
+      // X 3 and its copy: one book (one number).
+      { key: 'isbn', value: '9784000000024', outcome: 'same', how: null, why: null },
+      // Y and Z: looked up, the record never answered with a title (the stand-in's page).
+      {
+        key: 'isbn',
+        value: '9784000000031',
+        outcome: 'review',
+        how: null,
+        why: 'Its record could not be read',
+      },
+    ]);
+    const props = db
+      .prepare(
+        `SELECT calibre_uuid, old_json, new_json FROM proposed_changes WHERE analysis_id = 'shared-ids:1' ORDER BY calibre_uuid`,
+      )
+      .all() as { calibre_uuid: string; old_json: string; new_json: string }[];
+    expect(props.map((r) => [r.calibre_uuid, JSON.parse(r.new_json)])).toEqual([
+      ['x1', {}],
+      ['x2', { isbn: '9784000000017', bookwalker: 'BW' }],
+      ['x3', { isbn: '9784000000024' }],
+    ]);
+    expect(p.status()).toMatchObject({ spot: { size: 5, open: 5 } });
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    for (const s of p.listSpot()) p.setVerdict(s.uuid, s.key, 'right');
+    p.setMode('on');
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.phase).toBe('done');
+    expect(planned).toEqual(['shared-ids:1']);
+  });
+
+  it('never touches a book whose store links are yours, nor one you undid', async () => {
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'x1', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    const who = (
+      db
+        .prepare(`SELECT calibre_uuid FROM proposed_changes WHERE analysis_id = 'shared-ids:1'`)
+        .all() as {
+        calibre_uuid: string;
+      }[]
+    ).map((r) => r.calibre_uuid);
+    expect(who).not.toContain('x1');
+    expect(p.state().progress.propose.yours).toBe(1);
+    // x2's change undone by the user: the next run never proposes it again.
+    db.prepare(`UPDATE proposed_changes SET state = 'undone' WHERE calibre_uuid = 'x2'`).run();
+    p.again();
+    await run(p, (ph) => ph === 'spot' || ph === 'done');
+    expect(
+      db
+        .prepare(
+          `SELECT 1 FROM proposed_changes WHERE analysis_id = 'shared-ids:2' AND calibre_uuid = 'x2'`,
+        )
+        .get(),
+    ).toBeUndefined();
+    expect(p.state().progress.propose.undone).toBe(1);
+  });
+
+  it('puts a lookup the site kept refusing back in line, never deciding it from no record', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    for (let i = 0; i < 100 && p.state().progress.phase !== 'lookup'; i++) await p.step();
+    await p.step();
+    // NDL refused every try: the queue gave the request up.
+    const g = db
+      .prepare(
+        `SELECT request_id FROM shared_ids_groups WHERE key = 'isbn' AND value = '9784000000017'`,
+      )
+      .get() as { request_id: number };
+    db.prepare(`UPDATE fetch_requests SET state = 'failed' WHERE id = ?`).run(g.request_id);
+    await p.step();
+    const after = db
+      .prepare(
+        `SELECT g.outcome, g.tries, r.state, r.next_at FROM shared_ids_groups g JOIN fetch_requests r ON r.id = g.request_id
+         WHERE g.key = 'isbn' AND g.value = '9784000000017'`,
+      )
+      .get() as { outcome: string; tries: number; state: string; next_at: number };
+    expect(after).toMatchObject({ outcome: 'lookup', tries: 1, state: 'queued' });
+    expect(after.next_at).toBeGreaterThan(Date.now() + 9 * 60_000);
+  });
+
+  it('asks NDL Search and Google Books only of a 1.5.0 fetcher', () => {
+    q.enqueue(lookupRequest('isbn', '9784000000017', -3)!, null);
+    expect(q.claim(tick(), 0, '1.4.0').requests).toEqual([]);
+    expect(q.claim(tick(), 0, '1.5.0').requests.map((r) => r.site)).toEqual(['ndlsearch']);
+  });
+});

@@ -33,6 +33,7 @@
   import MoveCard from '$lib/components/cleanup/cleanup-move.svelte';
   import FormatsCard from '$lib/components/cleanup/cleanup-formats.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
+  import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
   import TitleFits from '$lib/components/cleanup/cleanup-title-fits.svelte';
   import CleanupDetails from '$lib/components/cleanup/cleanup-details.svelte';
   import {
@@ -705,6 +706,7 @@
     {/if}
     {#if stage4 && api}
       <SeriesPairsCard {api} />
+      <SharedIdsCard {api} />
     {/if}
     {#if stage5 && api}
       <Stage5Card

@@ -139,6 +139,18 @@ export interface ProposalInput {
    */
   mergedSeries?: ReadonlyMap<string, ReadonlySet<string>> | null;
   /**
+   * The merged-away names' keys -> the kept name as written: a decision naming a merged-away
+   * series writes the kept name, whatever Calibre holds (a new copy has no series at all).
+   */
+  mergedInto?: ReadonlyMap<string, string> | null;
+  /**
+   * The series Calibre holds under two spellings or more now: key -> the one spelling. A name of
+   * such a series is written in it, whichever way it was decided or written before.
+   */
+  calibreSplit?: ReadonlyMap<string, string> | null;
+  /** Another book of the library, not this one's copy or edition, holds the value. */
+  heldElsewhere?: ((key: string, value: string) => boolean) | null;
+  /**
    * The series step's choice for this book (series-order.ts, stage4_series_order): its number,
    * a title with its number, a best guess with its reason, or a problem for review.
    */
@@ -649,8 +661,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     ((input.applied.get('series') ?? {}) as { name?: string | null }).name === oldName
       ? oldName
       : null;
+  // (Not a name merged away since it was written: new arrivals wrote 忘却探偵シリーズ after the
+  // merge into 忘却探偵, and keeping it would hold the books outside the merged series.)
   const keepWritten =
-    !!writtenName && !!decidedSeries && seriesKey(decidedSeries) === seriesKey(writtenName);
+    !!writtenName &&
+    !!decidedSeries &&
+    seriesKey(decidedSeries) === seriesKey(writtenName) &&
+    !input.mergedInto?.has(seriesKey(writtenName));
   // A name merged into the book's current one (series under two names): Calibre's name stays,
   // only the number may change.
   const keepMerged =
@@ -659,14 +676,40 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     !!decidedSeries &&
     fse.ai?.source !== 'user' &&
     !!input.mergedSeries?.get(seriesKey(oldName))?.has(seriesKey(decidedSeries));
-  const series = keepWritten ? writtenName : keepMerged ? oldName : respell(decidedSeries);
-  const spelling = keepWritten
-    ? { spelling: { asDecided: writtenName } }
+  // A decision naming a series merged into another name, the book under neither: the kept name
+  // (as the merge wrote it, in the library's chosen spelling).
+  const mergedName =
+    !keepWritten && !keepMerged && !!decidedSeries && fse.ai?.source !== 'user'
+      ? (input.mergedInto?.get(seriesKey(decidedSeries)) ?? null)
+      : null;
+  const keptMerged =
+    mergedName !== null && oldName !== null && seriesKey(oldName) === seriesKey(mergedName)
+      ? oldName
+      : mergedName !== null
+        ? respell(mergedName)
+        : null;
+  const named = keepWritten
+    ? writtenName
     : keepMerged
-      ? { spelling: { asDecided: decidedSeries, merged: true } }
-      : series !== decidedSeries
-        ? { spelling: { asDecided: decidedSeries } }
-        : undefined;
+      ? oldName
+      : keptMerged !== null
+        ? keptMerged
+        : respell(decidedSeries);
+  // A series Calibre holds under two spellings: the one spelling, whichever way the name came
+  // (2026-11-28: each side was kept as written, 最強少年はチートな(元)/（元）貴族だった stayed split).
+  const unsplit =
+    named && fse.ai?.source !== 'user' ? (input.calibreSplit?.get(seriesKey(named)) ?? null) : null;
+  const series = unsplit ?? named;
+  const spelling =
+    unsplit !== null && unsplit !== named
+      ? { spelling: { asDecided: decidedSeries, split: true } }
+      : keepWritten
+        ? { spelling: { asDecided: writtenName } }
+        : keepMerged || keptMerged !== null
+          ? { spelling: { asDecided: decidedSeries, merged: true } }
+          : series !== decidedSeries
+            ? { spelling: { asDecided: decidedSeries } }
+            : undefined;
   // The series step's choice (series-order.ts): the number from what the series' sources print,
   // a best guess marked with its reason, or a problem for review.
   const so = series ? (input.seriesOrder ?? null) : null;
@@ -737,12 +780,31 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !convention &&
       !titlePrints &&
       (newSeries.index !== decidedN || writtenIndex);
+    // The series Calibre holds kept (only its number changes), the number from the book itself
+    // (its own title, its 上/中/下, an omnibus' range) or Amazon's list agreeing: whether the
+    // name is confirmed is no matter (2026-11-28: 鳴門秘帖 05 剣山の巻, its title printing 5,
+    // waited as "a best guess" over Calibre's 3 because the models' name was flagged; a list
+    // place alone in a flagged series is not enough: 無責任シリーズ's RanobeDB places, Amazon's
+    // differing, and ダマスカス・ハート〈下〉's recount stay in review).
+    const ownNumber =
+      !!so &&
+      (so.from === 'its own title' ||
+        so.from === 'its own title (上/中/下)' ||
+        so.from.startsWith('an omnibus of volumes up to ') ||
+        !!so.storeAgrees);
+    const nameKept =
+      ownNumber &&
+      newSeries.name !== null &&
+      oldSeries.name !== null &&
+      seriesKey(newSeries.name) === seriesKey(oldSeries.name);
+    const nameAuto = fse.auto || nameKept;
+    const nameUnconfirmed = fse.unconfirmed && !nameKept;
     const auto =
       !removesWritten &&
       !loneNumber &&
-      (so ? fse.auto && !so.review : fse.auto && (newSeries.name === null || fix.auto));
+      (so ? nameAuto && !so.review : fse.auto && (newSeries.name === null || fix.auto));
     const unconfirmed = so
-      ? fse.unconfirmed || so.guess
+      ? nameUnconfirmed || so.guess
       : fse.unconfirmed || (newSeries.name !== null && fix.unconfirmed);
     const both = {
       unconfirmed,
@@ -765,13 +827,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           ),
           reason: removesWritten
             ? 'Would remove a series the cleanup wrote'
-            : loneNumber && !so?.review && !so?.guess && !fse.unconfirmed
+            : loneNumber && !so?.review && !so?.guess && !nameUnconfirmed
               ? writtenIndex && newSeries.index === decidedN
                 ? 'Would replace a number the cleanup wrote'
                 : `The series order gives ${newSeries.index ?? 'no number'}; the book's own sources give ${decidedN ?? 'none'}`
               : so
                 ? (so.review ??
-                  (fse.unconfirmed || !fse.auto ? fse.reason : so.guess ? so.reason : null))
+                  (nameUnconfirmed || !nameAuto ? fse.reason : so.guess ? so.reason : null))
                 : auto && !unconfirmed
                   ? null
                   : fse.unconfirmed || !fse.auto
@@ -943,34 +1005,22 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   }
 
   // Identifiers: the fixed keys, ids only from accepted matches (decided 2026-11-15).
-  const accepted = d.auto.t && d.auto.au && d.auto.fmt && (d.auto.ix || v.se === null);
   const ids: Record<string, string> = { ...book.identifiers };
   const added: Record<string, string> = {};
-  const add = (k: string, val: string | null | undefined) => {
-    if (!val || ids[k] === val) return;
-    if (ids[k] && ids[k] !== val) return; // never replace an id Calibre already has
+  // Never a value another book of the library holds unless the two are one book (the user,
+  // 2026-11-28: the same id only on the same book; 読書メーター's store list had given one ISBN to
+  // several volumes).
+  const elsewhere: Record<string, string> = {};
+  for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
+    if (!val || ids[k] === val) continue;
+    if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
+    if (input.heldElsewhere?.(k, val)) {
+      elsewhere[k] = val;
+      continue;
+    }
     ids[k] = val;
     added[k] = val;
-  };
-  const prod = record.amazon?.product as { asin?: string | null } | null | undefined;
-  if (d.trace.amazonIdentified && accepted) add(AMAZON_JP, prod?.asin ?? null);
-  if (d.trace.ranobedbIdentified && accepted)
-    add('ranobedb', record.ranobedb?.book?.id != null ? String(record.ranobedb.book.id) : null);
-  const bwUrl = (record.bookwalker?.detail as { url?: string } | null | undefined)?.url;
-  const bwId = bwUrl ? /bookwalker\.jp\/de([0-9a-f-]{36})/.exec(bwUrl)?.[1] : null;
-  if (accepted && bwId && d.trace.cleaned.bookwalker && N(d.trace.cleaned.bookwalker) === N(v.t))
-    add('bookwalker', bwId);
-  if (input.bookmeter) {
-    add('bookmeter', input.bookmeter.id);
-    const st = input.bookmeter.stores;
-    add('isbn', st.isbn);
-    add('rakuten', st.rakuten);
-    add('honto', st.honto);
-    add('ebookjapan', st.ebookjapan);
-    add('unext', st.unext);
-    if (!ids.bookwalker) add('bookwalker', st.bookwalker);
   }
-  add('natively', input.natively);
   if (Object.keys(added).length) {
     push(
       {
@@ -980,7 +1030,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         class: 'auto',
         source: Object.keys(added).join(','),
         reason: null,
-        evidence: { added },
+        evidence: Object.keys(elsewhere).length ? { added, heldElsewhere: elsewhere } : { added },
       },
       book.identifiers,
     );
@@ -1110,4 +1160,45 @@ export interface AuthorReading {
   ambiguous?: boolean;
   /** The reading as stored before NDL's notes were left out (READINGS_VERSION 1). */
   noted?: string | null;
+}
+
+/**
+ * The store ids stage 4's own evidence gives a book, in the order they are added: its accepted
+ * Amazon, RanobeDB and BOOK☆WALKER records, its 読書メーター listing and that listing's store
+ * list, Natively's id. Shared by the identifiers proposal and the pass over shared ids
+ * (shared-ids/pass.ts: a book owns a value its own evidence gives).
+ */
+export function evidenceStoreIds(
+  d: Stage4Decision,
+  record: RefRecord,
+  v: { t: string | null; se: string | null },
+  bookmeter: { id: string; stores: StoreIds } | null,
+  natively: string | null,
+): [string, string | null | undefined][] {
+  const out: [string, string | null | undefined][] = [];
+  const accepted = d.auto.t && d.auto.au && d.auto.fmt && (d.auto.ix || v.se === null);
+  const prod = record.amazon?.product as { asin?: string | null } | null | undefined;
+  if (d.trace.amazonIdentified && accepted) out.push([AMAZON_JP, prod?.asin ?? null]);
+  if (d.trace.ranobedbIdentified && accepted)
+    out.push([
+      'ranobedb',
+      record.ranobedb?.book?.id != null ? String(record.ranobedb.book.id) : null,
+    ]);
+  const bwUrl = (record.bookwalker?.detail as { url?: string } | null | undefined)?.url;
+  const bwId = bwUrl ? /bookwalker\.jp\/de([0-9a-f-]{36})/.exec(bwUrl)?.[1] : null;
+  const bwOk =
+    accepted && !!bwId && !!d.trace.cleaned.bookwalker && N(d.trace.cleaned.bookwalker) === N(v.t);
+  if (bwOk) out.push(['bookwalker', bwId]);
+  if (bookmeter) {
+    out.push(['bookmeter', bookmeter.id]);
+    const st = bookmeter.stores;
+    out.push(['isbn', st.isbn]);
+    out.push(['rakuten', st.rakuten]);
+    out.push(['honto', st.honto]);
+    out.push(['ebookjapan', st.ebookjapan]);
+    out.push(['unext', st.unext]);
+    if (!bwOk) out.push(['bookwalker', st.bookwalker]);
+  }
+  out.push(['natively', natively]);
+  return out;
 }

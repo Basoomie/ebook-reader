@@ -1,0 +1,386 @@
+/**
+ * Store ids on books that are not the same book (plan `shared-store-ids.md`, approved by the user
+ * 2026-11-28: "two books carry the same id only when they are the same book, as with series
+ * numbers"). Pure: no database, no network.
+ *
+ * A value on 2+ books of a library: the books are grouped into "same book" clusters (copies by
+ * stage 3, or the same title once edition words and marks are set aside and the volume read the
+ * same way, neither an omnibus of the other). One cluster: nothing to do. Several: the value
+ * belongs to the cluster whose own evidence gives it (stage 4's accepted record or 読書メーター
+ * listing, the book's own printed ISBN), else to the one a looked-up record of the value is;
+ * the other clusters lose it. Anything no evidence settles is listed for review, never removed.
+ */
+import { nfkc } from '../title-rules';
+
+/** Stage 3's answer for two books: one text, two texts, or never compared (null). */
+export type TextPair = (a: string, b: string) => 'same' | 'different' | null;
+
+/** The ids this pass looks at (every key Calibre holds in the library may be shared). */
+export const SID_KEYS = [
+  'isbn',
+  'google',
+  'amazon_jp',
+  'amazon',
+  'asin',
+  'mobi-asin',
+  'bookwalker',
+  'ranobedb',
+  'bookmeter',
+  'honto',
+  'rakuten',
+  'ebookjapan',
+  'unext',
+  'natively',
+  'jdcn',
+] as const;
+export type SidKey = (typeof SID_KEYS)[number];
+
+/** Keys whose record is looked up when no book's own evidence gives the value. */
+export const LOOKUP_SITE: Partial<Record<SidKey, 'ndlsearch' | 'googlebooks' | 'amazon-dp'>> = {
+  isbn: 'ndlsearch',
+  google: 'googlebooks',
+  amazon_jp: 'amazon-dp',
+  amazon: 'amazon-dp',
+  asin: 'amazon-dp',
+  'mobi-asin': 'amazon-dp',
+};
+
+/** One Calibre book holding a shared value, with what tells whose the value is. */
+export interface SidBook {
+  uuid: string;
+  calibreId: number;
+  /** Calibre's title (the first) and, for matching a looked-up record, the file's own. */
+  titles: string[];
+  /** Calibre's series and number (books of one series on two numbers are two books). */
+  series: string | null;
+  index: number | null;
+  /** The values stage 4's own evidence gives this book (and the book it replaced), by key. */
+  evidence: Partial<Record<string, string[]>>;
+  /** ISBNs printed in the book itself (its colophon), digits only. */
+  printedIsbns: string[];
+}
+
+const ROMAN: Record<string, number> = {
+  Ⅰ: 1,
+  Ⅱ: 2,
+  Ⅲ: 3,
+  Ⅳ: 4,
+  Ⅴ: 5,
+  Ⅵ: 6,
+  Ⅶ: 7,
+  Ⅷ: 8,
+  Ⅸ: 9,
+  Ⅹ: 10,
+  Ⅺ: 11,
+  Ⅻ: 12,
+};
+const ASCII_ROMAN: Record<string, number> = (() => {
+  const units = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+  const r: Record<string, number> = {};
+  for (let t = 0; t < 4; t++)
+    for (let u = 0; u < 10; u++) if (t || u) r['X'.repeat(t) + units[u]] = t * 10 + u;
+  return r;
+})();
+
+/** Words of an edition or a store's extra, not of the book (decision 1: editions are one book). */
+const EDITION_WORDS =
+  /特装版|限定版|新装版|電子特別版|電子版|特別版|通常版|完全版|愛蔵版|決定版|改訂版|文庫版|立ち読み版|試し読み版|立ち読み|試し読み|小冊子付き特装版|小冊子付き|BOOK☆WALKER限定書き下ろしショートストーリー付き|特典SS付き?|電子書籍限定特典付き?|電子限定特典付き?|イラスト付き?|カラーイラスト収録/gu;
+const EDITION_BRACKET =
+  /[【［[〔(（]([^】］\]〕)）]*(?:版|特典|限定|付き?|電子|SS|特装|特別|イラスト|カラー|BOOK☆WALKER|書き?下ろし|文庫|ノベルス|ノベル|ブックス|BOOKS|新書|コミックス|出版|書房|シリーズ)[^】］\]〕)）]*)[】］\]〕)）]/gu;
+/** An omnibus or set of several volumes. */
+const OMNIBUS =
+  /合本|合冊|全\s*\d+\s*(?:巻|冊)|\d+\s*[-－~～〜]\s*\d+\s*(?:巻|セット|】)|セット版?/u;
+
+/** Whether a title is an omnibus or a set. */
+export function isOmnibus(title: string): boolean {
+  return OMNIBUS.test(nfkc(title));
+}
+
+/**
+ * The words a book's title says once editions, store marks, punctuation and the way the volume is
+ * written are set aside: 「スパイ教室04 特装版 《夢語》のティア」 and 「スパイ教室04 《夢語》のティア」,
+ * 「ミニスカ宇宙海賊 08」 and 「ミニスカ宇宙海賊8」, 「中央諸国編1」 and 「中央諸国編Ⅰ」 read the same.
+ */
+export function bookKey(title: string, dropReadings = false): string {
+  let t = nfkc(title);
+  t = t.replace(EDITION_BRACKET, ' ').replace(EDITION_WORDS, ' ');
+  // A reading in brackets (NDL's 「ワールドエンドの探索指南(あるきかた) 3」, Calibre's
+  // 「人形剣士＜ドールブレイブ＞は…」): kana only. Set aside only for matching a record (one side
+  // may print it, the other not); two books' titles are compared with it (「斬（ざん）」 alone
+  // would be one character).
+  if (dropReadings) t = t.replace(/[(（〈<＜《]\s*[ぁ-ゖァ-ヺー・\s]+\s*[)）〉>＞》]/gu, ' ');
+  // How the volume is introduced: 「Lv.04」, 「Vol.3」, 「No.2」, 「第3巻」 read as the number.
+  t = t.replace(/(?<![A-Za-z])(?:vol|lv|no)\.?\s*(?=\d)/giu, ' ');
+  t = t.replace(/第\s*(\d+)\s*巻/gu, ' $1 ');
+  t = t.replace(/[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]/gu, (c) => ` ${ROMAN[c]} `);
+  t = t.replace(/(?<![A-Za-z])([IVX]{1,6})(?![A-Za-z])/gu, (m, r: string) =>
+    r in ASCII_ROMAN ? ` ${ASCII_ROMAN[r]} ` : m,
+  );
+  t = t.replace(/\d+/gu, (d) => ` ${String(parseInt(d, 10))} `);
+  return t
+    .replace(
+      /[\s~～〜\-‐―—–─・:：!！?？、。,.'"“”‘’「」『』()（）[\]［］【】<>＜＞〈〉《》*＊#＃/／&＆]/gu,
+      '',
+    )
+    .toLowerCase();
+}
+
+/** Two books are the same book: one text (stage 3), or one title read as above, both or neither an omnibus. */
+export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
+  // Calibre's titles only: a file's own title can be the series' name alone.
+  const ta = a.titles[0] ?? '';
+  const tb = b.titles[0] ?? '';
+  // An omnibus and a volume are two books, whatever text they share (ゴエティア・ショック 上・下
+  // 合冊版 and its 上).
+  if (isOmnibus(ta) !== isOmnibus(tb)) return false;
+  // One series, one number: one book (the user, 2026-11-28: "the same series number means the same
+  // book"), whatever their titles and texts say (生徒会の六花 and 生徒会の六花 碧陽学園生徒会議事録6).
+  if (
+    a.series !== null &&
+    b.series !== null &&
+    bookKey(a.series) === bookKey(b.series) &&
+    a.index !== null &&
+    b.index !== null &&
+    a.index === b.index
+  )
+    return true;
+  // Stage 3 compared their texts: its answer stands (探偵はもう、死んでいる。 1-4, titled alike).
+  const measured = textPair(a.uuid, b.uuid);
+  if (measured === 'same') return true;
+  if (measured === 'different') return false;
+  // One series, two numbers: two volumes, however alike their titles (探偵はもう、死んでいる。
+  // 1-4 are titled alike in Calibre; 2026-11-28).
+  if (
+    a.series !== null &&
+    b.series !== null &&
+    bookKey(a.series) === bookKey(b.series) &&
+    a.index !== null &&
+    b.index !== null &&
+    a.index !== b.index
+  )
+    return false;
+  const ka = bookKey(ta);
+  return ka.length >= 2 && ka === bookKey(tb);
+}
+
+/** The books in clusters of one book each (union of every same-book pair). */
+export function clusters(books: SidBook[], textPair: TextPair): SidBook[][] {
+  const parent = books.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < books.length; i++)
+    for (let j = i + 1; j < books.length; j++)
+      if (sameBook(books[i], books[j], textPair)) parent[find(i)] = find(j);
+  const out = new Map<number, SidBook[]>();
+  books.forEach((b, i) => out.set(find(i), [...(out.get(find(i)) ?? []), b]));
+  return [...out.values()];
+}
+
+/** Digits of an ISBN (the 10- and 13-digit forms are the same book). */
+export function isbnDigits(v: string): string {
+  const d = nfkc(v)
+    .replace(/[^\dXx]/gu, '')
+    .toUpperCase();
+  if (d.length === 10) {
+    const core = `978${d.slice(0, 9)}`;
+    let s = 0;
+    for (let i = 0; i < 12; i++) s += Number(core[i]) * (i % 2 ? 3 : 1);
+    return core + String((10 - (s % 10)) % 10);
+  }
+  return d;
+}
+
+/** ISBNs printed in a text (a colophon): 「ISBN978-4-04-xxxxxx-x」, digits only, 13 digits. */
+export function printedIsbns(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const out = new Set<string>();
+  for (const m of nfkc(text).matchAll(
+    /ISBN\s*[:：]?\s*((?:97[89][-\s]?)?\d[-\s\d]{8,15}[\dXx])/giu,
+  )) {
+    const d = isbnDigits(m[1]);
+    if (d.length === 13) out.add(d);
+  }
+  return [...out];
+}
+
+/** Whether the book's own evidence gives the value. */
+export function owns(b: SidBook, key: string, value: string): boolean {
+  if (key === 'isbn') {
+    const v = isbnDigits(value);
+    if (b.printedIsbns.includes(v)) return true;
+    return (b.evidence.isbn ?? []).some((x) => isbnDigits(x) === v);
+  }
+  return (b.evidence[key] ?? []).includes(value);
+}
+
+export type SidHow = 'evidence' | 'record' | 'elsewhere';
+export type SidDecision =
+  | { kind: 'same' }
+  | {
+      kind: 'settled';
+      keep: string[];
+      lose: string[];
+      how: SidHow;
+      /** 'elsewhere': the library's book the record is, which does not hold the value. */
+      elsewhere?: string[];
+    }
+  | { kind: 'lookup' }
+  | { kind: 'review'; why: string };
+
+const NUMBERED = /[\dⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ①-⑳]/u;
+
+/**
+ * The keys a book is matched with a looked-up record by: each of its titles, its series' name
+ * with its (whole) number, and a title without any number read with that number (Calibre titles
+ * 探偵はもう、死んでいる。 1-4 alike; the record of vol 3 is 「探偵はもう、死んでいる。3」).
+ */
+export function matchKeys(
+  b: Pick<SidBook, 'titles' | 'index'> & { series?: string | null },
+): string[] {
+  const out = new Set<string>();
+  const add = (t: string, min: number) => {
+    for (const k of [bookKey(t), bookKey(t, true)]) if (k.length >= min) out.add(k);
+  };
+  for (const t of b.titles) add(t, 2);
+  if (b.index !== null && Number.isInteger(b.index) && b.index > 0) {
+    const t0 = b.titles[0] ?? '';
+    if (!NUMBERED.test(nfkc(t0))) add(`${t0} ${b.index}`, 2);
+    if (b.series) add(`${b.series} ${b.index}`, 3);
+  }
+  return [...out];
+}
+
+/** A record's titles as keys. */
+export function recordKeys(record: string[]): Set<string> {
+  return new Set(
+    record.flatMap((t) => [bookKey(t), bookKey(t, true)]).filter((k) => k.length >= 2),
+  );
+}
+
+/** A key ends with a volume (a number, or 上/中/下/前/後). */
+const VOLUME_END = /(?:\d|[上中下前後])$/u;
+
+/**
+ * A book is the record's book: a key of the book equal to one of the record's, or, for a record
+ * that ends with its volume, a key of the book that starts with it and goes on with no further
+ * digit (「魔法使いで引きこもり? 7」 and 「魔法使いで引きこもり？7 ～モフモフと守る小さな命～」).
+ */
+export function sameAsRecord(bookKeys: string[], record: Set<string>): boolean {
+  for (const hk of bookKeys) {
+    if (record.has(hk)) return true;
+    for (const rk of record)
+      if (
+        VOLUME_END.test(rk) &&
+        rk.length >= 3 &&
+        hk.startsWith(rk) &&
+        !/^\d/.test(hk.slice(rk.length))
+      )
+        return true;
+  }
+  return false;
+}
+
+/**
+ * A book is another volume than the record's: one of its keys and one of the record's share at
+ * least 3 characters and then each goes on with a number, the two numbers different
+ * (「落第騎士の英雄譚キャバルリィ4」 and the record's 「…キャバルリィ19 画集&タペストリー付き特装版」).
+ */
+export function otherVolume(bookKeys: string[], record: Set<string>): boolean {
+  for (const hk of bookKeys)
+    for (const rk of record) {
+      let i = 0;
+      while (i < hk.length && i < rk.length && hk[i] === rk[i]) i++;
+      // Back to the start of a number both share the first digits of (1 and 19).
+      while (i > 0 && /\d/.test(hk[i - 1])) i--;
+      if (i < 3) continue;
+      const a = /^\d+/.exec(hk.slice(i));
+      const b = /^\d+/.exec(rk.slice(i));
+      if (a && b && Number(a[0]) !== Number(b[0])) return true;
+    }
+  return false;
+}
+
+/**
+ * A shared value, decided from the books' own evidence: one book (or copies of one) or the
+ * cluster whose evidence gives it keeps it. `record`: the looked-up record's titles, when there
+ * is one (null: not looked up yet; [] : looked up, nothing found).
+ */
+export function decideGroup(
+  key: string,
+  value: string,
+  books: SidBook[],
+  textPair: TextPair,
+  record: string[] | null = null,
+  /** The library's books a record's keys match (any book of the library, holders or not). */
+  elsewhere: ((keys: Set<string>) => SidBook[]) | null = null,
+  /**
+   * Whether a record's title without a volume is the book printed without one. True for NDL
+   * Search (the printed title); false for Google Books, whose pages drop the number of later
+   * volumes (だから僕は、Hができない。 2 is 「だから僕は、Hができない。」 there).
+   */
+  bareTitleIsVolume = true,
+): SidDecision {
+  const cs = clusters(books, textPair);
+  if (cs.length < 2) return { kind: 'same' };
+  const byOwner = cs.filter((c) => c.some((b) => owns(b, key, value)));
+  const settle = (keep: SidBook[], how: SidHow): SidDecision => ({
+    kind: 'settled',
+    keep: keep.map((b) => b.uuid),
+    lose: cs
+      .filter((c) => c !== keep)
+      .flat()
+      .map((b) => b.uuid),
+    how,
+  });
+  if (byOwner.length === 1) return settle(byOwner[0], 'evidence');
+  if (byOwner.length > 1)
+    return { kind: 'review', why: 'The records of two different books give it' };
+  if (!LOOKUP_SITE[key as SidKey]) return { kind: 'review', why: 'No record shows whose it is' };
+  if (record === null) return { kind: 'lookup' };
+  if (!record.length) return { kind: 'review', why: 'Its record was not found' };
+  const keys = recordKeys(record);
+  const numbered = [...keys].some((k) => /\d|[上中下]/u.test(k));
+  const matched = cs.filter((c) => c.some((b) => sameAsRecord(matchKeys(b), keys)));
+  if (matched.length === 1) {
+    // A record without a volume that could be any volume of the holders' title (Google's
+    // 「特級ギルドへようこそ!: 看板娘の愛されエルフは…」 and vol 2's 「特級ギルドへようこそ！2〜看板娘の
+    // 愛されエルフは…〜」): not proof.
+    const bare = (k: string) => k.replace(/\d+/gu, '');
+    const ambiguous =
+      !bareTitleIsVolume &&
+      !numbered &&
+      cs.some(
+        (c) => c !== matched[0] && c.some((b) => matchKeys(b).some((k) => keys.has(bare(k)))),
+      );
+    if (!ambiguous) return settle(matched[0], 'record');
+    return { kind: 'review', why: 'Its record names no volume' };
+  }
+  // The record is a volume none of the holders is, each of them provably another volume of the
+  // same title (異世界はスマートフォンとともに。 26's google id on vols 3, 7 and 9): every holder
+  // loses it. Never for a record of several volumes.
+  if (
+    !matched.length &&
+    !record.some(isOmnibus) &&
+    books.every((b) => otherVolume(matchKeys(b), keys))
+  )
+    return { kind: 'settled', keep: [], lose: books.map((b) => b.uuid), how: 'elsewhere' };
+  // The record is none of the holders but one other book of the library (探偵はもう、死んでいる。
+  // vol 3's google id on vols 1, 2 and 4): every holder loses it.
+  if (!matched.length && elsewhere && (bareTitleIsVolume || numbered)) {
+    const held = new Set(books.map((b) => b.uuid));
+    const other = elsewhere(keys).filter((b) => !held.has(b.uuid));
+    if (other.length && clusters(other, textPair).length === 1)
+      return {
+        kind: 'settled',
+        keep: [],
+        lose: books.map((b) => b.uuid),
+        how: 'elsewhere',
+        elsewhere: other.map((b) => b.uuid),
+      };
+  }
+  return {
+    kind: 'review',
+    why: matched.length
+      ? 'Its record matches two different books'
+      : 'Its record matches none of the books',
+  };
+}

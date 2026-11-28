@@ -66,6 +66,7 @@ import { NEXT_STEPS, type FollowUps } from './eta';
 import { ASIN_RE, pickByVolume, pyQuote, queryTitle, sim } from './pick';
 import { amazonFacts, bwFacts, isMangaRecord, replaces, type BookFacts } from './record-judge';
 import {
+  evidenceStoreIds,
   proposeStage4,
   type AuthorReading,
   type CalibreCoverNow,
@@ -76,8 +77,15 @@ import { FetchQueue, LABELED_PRIORITY } from './queue';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
 import type { RefRecord } from './rules-v3';
-import { seriesKey, spellingOf } from './series-spelling';
+import { chooseSpellings, seriesKey, spellingOf } from './series-spelling';
 import { commonName } from '../series-pairs/pairs';
+import {
+  matchKeys,
+  printedIsbns,
+  sameBook,
+  type SidBook,
+  type TextPair,
+} from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
 import { seriesChoiceOf } from './series-order-store';
@@ -604,6 +612,17 @@ export interface RefEvidence {
   error: string | null;
   /** The file's own cover (stage 2's facts when it read the book, else read here); null = none. */
   cover?: { width: number; height: number; dhash: string | null } | null;
+}
+
+/** Stage 3's pair answers are read again after this long, a page at a time (shared ids). */
+const PAIRS_MAX_AGE_MS = 10 * 60_000;
+const PAIRS_PAGE = 5000;
+type PairRow = { id: number; a_uuid: string; b_uuid: string; class: string };
+function putPair(map: Map<string, 'same' | 'different'>, r: PairRow): void {
+  map.set(
+    [r.a_uuid, r.b_uuid].sort().join('|'),
+    r.class === 'duplicate' || r.class === 'keep_both' ? 'same' : 'different',
+  );
 }
 
 export class Stage4Analysis {
@@ -2218,6 +2237,9 @@ export class Stage4Analysis {
       spelling: this.snapshot ? spellingLookup(this.snapshot.names) : undefined,
       seriesSpelling: this.seriesSpelling(p),
       mergedSeries: this.mergedSeries(p.libraryId),
+      mergedInto: this.mergedInto(p.libraryId),
+      calibreSplit: this.calibreSplit(p.libraryId),
+      heldElsewhere: this.heldElsewhere(p.libraryId, uuid),
       seriesOrder: seriesChoiceOf(this.db, p.libraryId, uuid),
       sameDistance: settings.covers.sameDistance,
       smallCoverPx: settings.fetch.smallCoverPx,
@@ -2225,7 +2247,12 @@ export class Stage4Analysis {
     return { proposals, decision };
   }
 
-  private mergedCache: { lib: string; stamp: string; map: Map<string, Set<string>> } | null = null;
+  private mergedCache: {
+    lib: string;
+    stamp: string;
+    map: Map<string, Set<string>>;
+    into: Map<string, string>;
+  } | null = null;
   /**
    * The series merged into another name (tier 4, Part 3: series under two names, and the series
    * editor's merges): the kept name's key -> the merged names' keys. Read again when a merge is
@@ -2234,13 +2261,16 @@ export class Stage4Analysis {
   mergedSeries(libraryId: string): Map<string, Set<string>> | null {
     const stamp = this.db
       .prepare(
-        `SELECT COUNT(*) || ':' || IFNULL(MAX(decided_at), 0) AS s FROM series_pair_decisions
-         WHERE library_id = ? AND decision = 'merged'`,
+        `SELECT COUNT(*) || ':' || IFNULL(MAX(decided_at), 0) || ':' ||
+           (SELECT COUNT(*) || ':' || IFNULL(MAX(since), 0) FROM user_fields
+             WHERE library_id = ? AND field = 'series') AS s
+         FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
       )
-      .get(libraryId) as { s: string };
+      .get(libraryId, libraryId) as { s: string };
     if (this.mergedCache?.lib === libraryId && this.mergedCache.stamp === stamp.s)
       return this.mergedCache.map;
     const map = new Map<string, Set<string>>();
+    const into = new Map<string, string>();
     for (const r of this.db
       .prepare(
         `SELECT name_a, name_b FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
@@ -2250,12 +2280,250 @@ export class Stage4Analysis {
         seriesKey(r.name_a).length <= seriesKey(r.name_b).length
           ? [r.name_a, r.name_b]
           : [r.name_b, r.name_a];
-      const kept = seriesKey(commonName(short, long).name);
+      const keptName = commonName(short, long).name;
+      const kept = seriesKey(keptName);
       const other = kept === seriesKey(short) ? seriesKey(long) : seriesKey(short);
       map.set(kept, (map.get(kept) ?? new Set()).add(other));
+      into.set(other, keptName);
     }
-    this.mergedCache = { lib: libraryId, stamp: stamp.s, map };
+    // A merged-away name the user set on a book since is theirs: new books are not pushed into
+    // the kept name against it (2026-11-28: the user set ヘルモード ～…～ back on all 10 merged
+    // books, and 朝倉恭介VS川瀬雅彦 on its 5; a new copy must follow them, not the merge).
+    for (const r of this.db
+      .prepare(`SELECT value_json FROM user_fields WHERE library_id = ? AND field = 'series'`)
+      .all(libraryId) as { value_json: string | null }[]) {
+      const name = r.value_json
+        ? ((JSON.parse(r.value_json) as { name?: string | null } | null)?.name ?? null)
+        : null;
+      if (name) into.delete(seriesKey(name));
+    }
+    this.mergedCache = { lib: libraryId, stamp: stamp.s, map, into };
     return map;
+  }
+
+  private textPairCache: {
+    lib: string;
+    at: number;
+    map: Map<string, 'same' | 'different'>;
+  } | null = null;
+  /**
+   * Stage 3's answers for pairs of the library (`<uuid>|<uuid>`, sorted): one text (duplicate,
+   * both kept) or two (different, never the same book). Read again after 10 minutes; the
+   * shared-ids pass reads them in slices first (`prepareSharedIds`), so only stage 4's own check
+   * of a value another book holds ever reads them in one go (85 ms on the live copy).
+   */
+  textPairs(libraryId: string, now = Date.now()): Map<string, 'same' | 'different'> {
+    if (this.textPairCache?.lib === libraryId && now - this.textPairCache.at < PAIRS_MAX_AGE_MS)
+      return this.textPairCache.map;
+    const map = new Map<string, 'same' | 'different'>();
+    const page = this.pairPage();
+    for (let after = 0; ; ) {
+      const rows = page.all(after, libraryId) as PairRow[];
+      if (!rows.length) break;
+      for (const r of rows) putPair(map, r);
+      after = rows[rows.length - 1].id;
+    }
+    this.textPairCache = { lib: libraryId, at: now, map };
+    return map;
+  }
+
+  private pairPage() {
+    return this.db.prepare(
+      `SELECT id, a_uuid, b_uuid, class FROM content_pairs WHERE id > ? AND library_id = ?
+         AND class IN ('duplicate', 'keep_both', 'different', 'never') ORDER BY id LIMIT ${PAIRS_PAGE}`,
+    );
+  }
+
+  /**
+   * Shared ids: stage 3's answers and the library's title index read in slices with a turn of
+   * the event loop between them (a library-wide loop on the main thread: the server's stalls),
+   * before the pass's steps read them.
+   */
+  async prepareSharedIds(libraryId: string, now = Date.now()): Promise<void> {
+    if (
+      !(this.textPairCache?.lib === libraryId && now - this.textPairCache.at < PAIRS_MAX_AGE_MS)
+    ) {
+      const map = new Map<string, 'same' | 'different'>();
+      const page = this.pairPage();
+      for (let after = 0; ; ) {
+        const rows = page.all(after, libraryId) as PairRow[];
+        if (!rows.length) break;
+        for (const r of rows) putPair(map, r);
+        after = rows[rows.length - 1].id;
+        await new Promise((res) => setImmediate(res));
+      }
+      this.textPairCache = { lib: libraryId, at: now, map };
+    }
+    const snap = this.loadSnapshot(libraryId);
+    const stamp = this.snapshotMtime;
+    if (this.sidIndex?.lib === libraryId && this.sidIndex.stamp === stamp) return;
+    const map = new Map<string, string[]>();
+    let t0 = performance.now();
+    for (const b of snap.books.values()) {
+      this.indexSidBook(map, b);
+      if (performance.now() - t0 > 20) {
+        await new Promise((res) => setImmediate(res));
+        // The snapshot changed meanwhile: the next call starts again from it.
+        if (this.snapshotMtime !== stamp) return;
+        t0 = performance.now();
+      }
+    }
+    this.sidIndex = { lib: libraryId, stamp, map };
+  }
+
+  private indexSidBook(map: Map<string, string[]>, b: Stage2Book): void {
+    const ex = this.extras?.get(b.calibreId);
+    for (const k of matchKeys({
+      titles: [b.title],
+      series: ex?.series ?? null,
+      index: ex?.series ? (ex.seriesIndex ?? null) : null,
+    })) {
+      const g = map.get(k);
+      if (g) g.push(b.uuid);
+      else map.set(k, [b.uuid]);
+    }
+  }
+
+  /** The rules' reading of stage 3's answers. */
+  textPair(libraryId: string): TextPair {
+    const m = this.textPairs(libraryId);
+    return (a, b) => m.get([a, b].sort().join('|')) ?? null;
+  }
+
+  /**
+   * The Calibre books of the library holding a value under a key (the reader's index). The plan
+   * is fixed: the planner's own walked every present source of the library per call (213 ms on
+   * the live copy, 0.2 ms this way).
+   */
+  holdersOf(libraryId: string, key: string, value: string): string[] {
+    if (!this.deps.main) return [];
+    return (
+      this.deps.main
+        .prepare(
+          `SELECT bs.calibre_uuid AS u FROM book_identifiers bi INDEXED BY book_identifiers_type_value
+           CROSS JOIN book_sources bs INDEXED BY book_sources_book ON bs.book_id = bi.book_id
+           WHERE bi.type = ? AND bi.value = ? AND bs.kind = 'calibre' AND bs.library_id = ?
+             AND bs.missing_at IS NULL AND bs.calibre_uuid IS NOT NULL`,
+        )
+        .all(key, value, libraryId) as { u: string }[]
+    ).map((r) => r.u);
+  }
+
+  /** One book as the shared-ids rules read it, or null when the snapshot has none. */
+  sidBook(libraryId: string, uuid: string): SidBook | null {
+    this.loadSnapshot(libraryId);
+    const book = this.book(uuid);
+    if (!book) return null;
+    const ref = this.loadRef(libraryId, uuid);
+    const ev = this.loadOnline(libraryId, uuid);
+    const evidence: Record<string, string[]> = {};
+    const titles = [book.title];
+    if (typeof ref?.file?.opf_title === 'string' && ref.file.opf_title)
+      titles.push(ref.file.opf_title);
+    if (ref?.file && ev) {
+      const record = this.record(book, ref.file, ev);
+      const d = decideStage4(record);
+      const accepted = ev.bookmeter.accepted;
+      const asin =
+        (d.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
+        book.identifiers.amazon_jp ??
+        null;
+      for (const [k, v] of evidenceStoreIds(
+        d,
+        record,
+        { t: d.values.t, se: d.values.se },
+        accepted ? { id: accepted.id, stores: ev.bookmeter.stores ?? {} } : null,
+        this.nativelyFor(asin, ev.bookmeter.stores?.isbn ?? null),
+      ))
+        if (v) evidence[k] = [...(evidence[k] ?? []), v];
+    }
+    const colophon = [ref?.file?.colophon_text, ref?.file?.front_text]
+      .filter((t): t is string => typeof t === 'string')
+      .join(' ');
+    const ex = this.extras?.get(book.calibreId);
+    return {
+      uuid,
+      calibreId: book.calibreId,
+      titles,
+      series: ex?.series ?? null,
+      index: ex?.series ? (ex.seriesIndex ?? null) : null,
+      evidence,
+      printedIsbns: printedIsbns(colophon),
+    };
+  }
+
+  private sidIndex: { lib: string; stamp: number; map: Map<string, string[]> } | null = null;
+  /**
+   * Shared ids: the library's books by the keys a looked-up record is matched with (matchKeys of
+   * Calibre's title and series number), read again with the snapshot. The books a record's keys
+   * match, as the rules read them.
+   */
+  sidElsewhere(libraryId: string): (keys: Set<string>) => SidBook[] {
+    const snap = this.loadSnapshot(libraryId);
+    const stamp = this.snapshotMtime;
+    if (!this.sidIndex || this.sidIndex.lib !== libraryId || this.sidIndex.stamp !== stamp) {
+      const map = new Map<string, string[]>();
+      for (const b of snap.books.values()) this.indexSidBook(map, b);
+      this.sidIndex = { lib: libraryId, stamp, map };
+    }
+    const map = this.sidIndex.map;
+    return (keys) => {
+      const uuids = new Set<string>();
+      for (const k of keys) for (const u of map.get(k) ?? []) uuids.add(u);
+      return [...uuids].map((u) => this.sidBook(libraryId, u)).filter((b): b is SidBook => !!b);
+    };
+  }
+
+  /**
+   * Whether another book of the library holds the value and is not this book's copy or edition
+   * (stage 4 never adds such a value: the user, 2026-11-28).
+   */
+  heldElsewhere(libraryId: string, uuid: string): (key: string, value: string) => boolean {
+    return (key, value) => {
+      const others = this.holdersOf(libraryId, key, value).filter((u) => u !== uuid);
+      if (!others.length) return false;
+      const me = this.sidBook(libraryId, uuid);
+      if (!me) return false;
+      const pair = this.textPair(libraryId);
+      return others.some((o) => {
+        const ob = this.sidBook(libraryId, o);
+        return !!ob && !sameBook(me, ob, pair);
+      });
+    };
+  }
+
+  private splitCache: {
+    extras: Map<number, Stage4Extras> | null;
+    map: Map<string, string>;
+  } | null = null;
+  /**
+   * The series Calibre holds under two spellings or more now, by key -> the one spelling (one
+   * spelling per series's own rules over Calibre's names: whole names first, then most books). A
+   * series written under two spellings stayed split, each side kept as written (2026-11-28:
+   * 最強少年はチートな(元)/（元）貴族だった 5/3, のんべんだらりな転生者 ~/～ 5/1, the user's ？ on 2 of
+   * 3 辺境モブ貴族…, Ｓ＆Ｍシリーズ 9 / S&Mシリーズ 1). Read again with the snapshot.
+   */
+  calibreSplit(libraryId: string): Map<string, string> {
+    this.loadSnapshot(libraryId);
+    const extras = this.extras;
+    if (this.splitCache && this.splitCache.extras === extras) return this.splitCache.map;
+    const books: { after: string | null; now: string | null }[] = [];
+    for (const ex of extras?.values() ?? [])
+      if (ex.series) books.push({ after: ex.series, now: ex.series });
+    const map = chooseSpellings(books);
+    this.splitCache = { extras, map };
+    return map;
+  }
+
+  /**
+   * The merged-away names' keys -> the kept name as written (series_pair_decisions 'merged'). A
+   * decision naming a merged-away series writes the kept name, whatever Calibre holds now: new
+   * arrivals' copies, which have no series, were written under the merged-away name after the
+   * merge (2026-11-28: 27 books in 5 pairs, e.g. 忘却探偵シリーズ and all of ヘルモード).
+   */
+  mergedInto(libraryId: string): Map<string, string> | null {
+    this.mergedSeries(libraryId);
+    return this.mergedCache?.lib === libraryId ? this.mergedCache.into : null;
   }
 
   /**
@@ -2770,6 +3038,12 @@ export class Stage4Analysis {
         book.identifiers.amazon_jp ??
         null,
     };
+  }
+
+  /** Calibre's series and the other extras of a book (loads the snapshot when it changed). */
+  calibreExtras(libraryId: string, calibreId: number): Stage4Extras | null {
+    this.loadSnapshot(libraryId);
+    return this.extras?.get(calibreId) ?? null;
   }
 
   /** The reader's snapshot record of a book (loads the snapshot when it changed). */

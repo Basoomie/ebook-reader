@@ -1235,6 +1235,19 @@ export function linksOnCopy(books: number): ConfirmCopy {
   };
 }
 
+/** Ids on several books: switching it On. */
+export function sharedIdsOnCopy(books: number): ConfirmCopy {
+  return {
+    title: 'Take the ids off the books they do not belong to?',
+    message: [
+      `${books.toLocaleString()} ${books === 1 ? 'book loses' : 'books lose'} a store id or ISBN that another book of the library holds and that belongs to that other book (by the books' own pages, their printed ISBN, or the id's own record). Nothing is added, an id no record settles is left as it is, and store links you edited are never touched.`,
+      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
 /** Bookmeter links: switching it On. */
 export function listingsOnCopy(books: number): ConfirmCopy {
   return {

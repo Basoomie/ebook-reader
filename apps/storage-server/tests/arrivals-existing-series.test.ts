@@ -91,3 +91,52 @@ describe('new arrivals: books already in Calibre in the series a run touches', (
     expect(row).toEqual({ idx: 3, src: 'its own title' });
   });
 });
+
+describe('new arrivals: the spelling of a series the library holds', () => {
+  const spellingOf = async (
+    rows: { uuid: string; after: string | null; now: string | null }[],
+    run: string[],
+  ) => {
+    const s = initCleanupDatabase(makeTempDir('arrivals-spelling'));
+    if (!s.ok) throw new Error(s.error);
+    const analysis = { seriesAfterOn: () => rows, proposeWithAi: async () => true };
+    const step = new ArrivalStage4Ai({
+      db: s.db,
+      runner: cleanupRunner(s.db, makeAiCore().core),
+      analysis: analysis as never,
+    });
+    const view = { analysisId: 'arrivals:9', libraryId: 'lib' } as Record<string, unknown>;
+    const ai = { ...emptyArrivalAi('E'), phase: 'spelling' as const };
+    await step.step(view as never, ai, run, null, () => false);
+    return (view.ai as { seriesSpelling: { names: Record<string, string> } }).seriesSpelling.names;
+  };
+  const key = (n: string) =>
+    n
+      .normalize('NFKC')
+      .replace(/[\s~～〜()（）!！?？]/gu, '')
+      .toLowerCase();
+
+  it('the new books join it, however many they are (2026-11-28: 最強少年 5 new (元) vs 3 （元）)', async () => {
+    const lib = '最強少年はチートな（元）貴族だった';
+    const fresh = '最強少年はチートな(元)貴族だった';
+    const rows = [
+      ...[1, 2, 3].map((i) => ({ uuid: `old${i}`, after: lib, now: lib })),
+      ...[4, 5, 6, 7, 8].map((i) => ({ uuid: `new${i}`, after: fresh, now: null })),
+    ];
+    const names = await spellingOf(
+      rows,
+      rows.filter((r) => r.uuid.startsWith('new')).map((r) => r.uuid),
+    );
+    expect(Object.entries(names).find(([k]) => k === key(lib))?.[1]).toBe(lib);
+  });
+
+  it('a series new to the library: the new books’ own choice', async () => {
+    const rows = [
+      { uuid: 'n1', after: 'のんべんだらりな転生者~貧乏農家を満喫す~', now: null },
+      { uuid: 'n2', after: 'のんべんだらりな転生者~貧乏農家を満喫す~', now: null },
+      { uuid: 'n3', after: 'のんべんだらりな転生者～貧乏農家を満喫す～', now: null },
+    ];
+    const names = await spellingOf(rows, ['n1', 'n2', 'n3']);
+    expect(Object.values(names)).toEqual(['のんべんだらりな転生者~貧乏農家を満喫す~']);
+  });
+});

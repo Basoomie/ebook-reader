@@ -1,0 +1,224 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+/**
+ * Ids on several books: the card's types and words on /cleanup. The server's pass is
+ * cleanup/shared-ids/pass.ts (GET /cleanup/shared-ids, its lists and the spot check).
+ */
+import { etaText, n, type ProgressBar } from './cleanup-text';
+
+export type SidMode = 'off' | 'analyse' | 'on';
+export type SidPhase = 'groups' | 'decide' | 'lookup' | 'propose' | 'spot' | 'write' | 'done';
+export type SidOutcome = 'same' | 'settled' | 'lookup' | 'review';
+export type SidHow = 'evidence' | 'record' | 'elsewhere';
+
+export interface SidStatus {
+  mode: SidMode;
+  pausedReason: string | null;
+  pausedDetail: string | null;
+  stage4Done: boolean;
+  progress: {
+    run: number;
+    phase: SidPhase;
+    groups: { rows: number; totalRows: number; values: number };
+    decide: { done: number; total: number };
+    lookup: { asked: number; answered: number; total: number };
+    /** Values by "outcome" or "settled:<how>". */
+    outcomes: Record<string, number>;
+    propose: {
+      total: number;
+      done: number;
+      proposed: number;
+      held: number;
+      nothing: number;
+      yours: number;
+      undone: number;
+    };
+    spot: { drawnAt: number | null; size: number };
+    write: { rebuilt: boolean; batches: string[]; waiting: string | null };
+    finishedAt: number | null;
+  };
+  bar: { phase: SidPhase; done: number; total: number | null; leftMs: number | null };
+  /** Removals by "key:how:outcome". */
+  removals: Record<string, number>;
+  proposals: Record<string, number>;
+  spot: { size: number; right: number; wrong: number; open: number };
+  spotPassed: boolean;
+  spotSize: number;
+}
+
+export interface SidGroup {
+  key: string;
+  value: string;
+  outcome: SidOutcome;
+  how: SidHow | null;
+  why: string | null;
+  record: string[] | null;
+  books: {
+    uuid: string;
+    calibreId: number | null;
+    title: string | null;
+    series: string | null;
+    number: number | null;
+    keeps: boolean;
+    proposal: string | null;
+  }[];
+  elsewhere: { uuid: string; calibreId: number | null; title: string | null }[];
+}
+
+export interface SidSpotItem {
+  uuid: string;
+  key: string;
+  verdict: 'right' | 'wrong' | null;
+  group: SidGroup | null;
+}
+
+export const SID_MODE_LABELS: Record<SidMode, string> = {
+  off: 'Off',
+  analyse: 'Preview',
+  on: 'On'
+};
+
+export const SID_HINTS: Record<SidMode, string> = {
+  off: 'Off: nothing is looked at.',
+  analyse:
+    'Preview: finds the store ids and ISBNs that two or more books hold, and works out whose each one is from the books’ own pages, their printed ISBN, or the id’s own record (NDL Search, Google Books, Amazon). Nothing is written.',
+  on: 'On: an id is taken off the books it does not belong to, in batches through stage 4. Nothing is added, and an id no record settles is only listed.'
+};
+
+export const SID_PHASES: Record<SidPhase, string> = {
+  groups: 'Finding ids that two or more books hold',
+  decide: 'Working out whose each id is',
+  lookup: 'Looking up the ids’ own records',
+  propose: 'Preparing the changes',
+  spot: 'The spot check waits for you',
+  write: 'Writing the changes to Calibre',
+  done: 'Done'
+};
+
+export const SID_HOW_LABELS: Record<SidHow, string> = {
+  evidence: 'the book’s own page or printed ISBN',
+  record: 'the id’s own record',
+  elsewhere: 'the id’s record is another book of the library'
+};
+
+const KEY_LABELS: Record<string, string> = {
+  isbn: 'ISBN',
+  google: 'Google Books',
+  amazon_jp: 'Amazon',
+  amazon: 'Amazon',
+  asin: 'Amazon (asin)',
+  'mobi-asin': 'Amazon (mobi-asin)',
+  bookwalker: 'BOOK☆WALKER',
+  ranobedb: 'RanobeDB',
+  bookmeter: '読書メーター',
+  honto: 'honto',
+  rakuten: '楽天Kobo',
+  ebookjapan: 'ebookjapan',
+  unext: 'U-NEXT',
+  natively: 'Natively'
+};
+
+export const keyLabel = (k: string): string => KEY_LABELS[k] ?? k;
+
+/** The page an id's record is on, where the pass looks it up. */
+export function recordUrl(key: string, value: string): string | null {
+  if (key === 'isbn')
+    return `https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=${encodeURIComponent(value)}`;
+  if (key === 'google') return `https://books.google.co.jp/books?id=${encodeURIComponent(value)}`;
+  if (['amazon_jp', 'amazon', 'asin', 'mobi-asin'].includes(key))
+    return `https://www.amazon.co.jp/dp/${encodeURIComponent(value)}`;
+  return null;
+}
+
+/** The step's bar: "Step 1 of 4: … (1,200 of 52,120)" with the time left. */
+export function sidBar(s: SidStatus | null): ProgressBar | null {
+  const b = s?.bar;
+  if (!s || !b || s.mode === 'off') return null;
+  const order: SidPhase[] = ['groups', 'decide', 'lookup', 'propose'];
+  const step = order.indexOf(b.phase);
+  if (step < 0 && b.phase !== 'write') return null;
+  const label =
+    (step < 0
+      ? SID_PHASES[b.phase]
+      : `Step ${step + 1} of ${order.length}: ${SID_PHASES[b.phase]}`) +
+    (b.total ? ` (${n(b.done)} of ${n(b.total)})` : b.done ? ` (${n(b.done)})` : '');
+  return {
+    label,
+    fraction: b.total ? Math.min(1, b.done / b.total) : 0,
+    eta: b.leftMs === null ? null : etaText(b.leftMs)
+  };
+}
+
+/** Removals per key, all ways of deciding together. */
+export function removalsByKey(s: SidStatus): { key: string; n: number }[] {
+  const by = new Map<string, number>();
+  for (const [k, v] of Object.entries(s.removals)) {
+    const key = k.split(':')[0];
+    by.set(key, (by.get(key) ?? 0) + v);
+  }
+  return [...by.entries()].map(([key, v]) => ({ key, n: v })).sort((a, b) => b.n - a.n);
+}
+
+/** The card's lines: what was found, how it was decided, what was written. */
+export function sidLines(s: SidStatus | null): string[] {
+  if (!s) return [];
+  const p = s.progress;
+  const o = p.outcomes;
+  const out: string[] = [];
+  if (!s.stage4Done && s.mode !== 'off')
+    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (p.groups.values > 0) out.push(`${n(p.groups.values)} ids are held by two or more books.`);
+  const settled =
+    (o['settled:evidence'] ?? 0) + (o['settled:record'] ?? 0) + (o['settled:elsewhere'] ?? 0);
+  if (p.phase !== 'groups' && p.phase !== 'decide' && p.groups.values > 0) {
+    const parts = [
+      o.same ? `${n(o.same)} are on copies or editions of one book (left alone)` : null,
+      settled ? `${n(settled)} belong to one of the books (the others lose them)` : null,
+      o.review ? `${n(o.review)} could not be settled (listed, never changed)` : null,
+      o.lookup ? `${n(o.lookup)} wait for their record` : null
+    ].filter((x): x is string => x !== null);
+    if (parts.length) out.push(`Of them: ${parts.join('; ')}.`);
+  }
+  if (p.lookup.asked > 0)
+    out.push(`Records looked up: ${n(p.lookup.answered)} of ${n(p.lookup.asked)} answered.`);
+  const keys = removalsByKey(s);
+  if (keys.length)
+    out.push(`To take off: ${keys.map((k) => `${keyLabel(k.key)} ${n(k.n)}`).join(', ')}.`);
+  const pr = s.proposals;
+  if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)
+    out.push(
+      `Books: ${n((pr.proposed ?? 0) + (pr.queued ?? 0))} to write, ${n(pr.applied ?? 0)} written` +
+        ((pr.skipped ?? 0) ? `, ${n(pr.skipped)} set aside` : '') +
+        ((pr.undone ?? 0) ? `, ${n(pr.undone)} undone` : '') +
+        '.'
+    );
+  const left = [
+    p.propose.held
+      ? `${n(p.propose.held)} wait: another change of their store links is open`
+      : null,
+    p.propose.yours ? `${n(p.propose.yours)} with store links you edited` : null,
+    p.propose.undone ? `${n(p.propose.undone)} you undid before` : null
+  ].filter((x): x is string => x !== null);
+  if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
+  return out;
+}
+
+/** The spot check's line. */
+export function sidSpotLine(s: SidStatus | null): string {
+  if (!s || s.spot.size === 0) return '';
+  const marked = s.spot.size - s.spot.open;
+  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  if (s.spot.wrong > 0)
+    return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
+  if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
+  return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
+}
+
+/** "Series 3" or "". */
+export function sidSeriesText(b: SidGroup['books'][number]): string {
+  return b.series ? `${b.series}${b.number !== null ? ` ${b.number}` : ''}` : '';
+}

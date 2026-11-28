@@ -410,3 +410,53 @@ describe('a value the cleanup wrote as a best guess (2026-11-23, (仮)花嫁)', 
     expect(p?.class).toBe('review');
   });
 });
+
+describe('a flagged series name kept as Calibre has it (2026-11-28)', () => {
+  // The models flagged the series name; the name stays Calibre's, only the number changes.
+  const flagged = (
+    so: Partial<SeriesChoice> & { index: number | null; from: string },
+    calibre = { series: '〈物語〉シリーズ', seriesIndex: 13 },
+  ) =>
+    proposeStage4({
+      book: book(null),
+      extras: { comments: null, ...calibre } as never,
+      record,
+      decision: decision(['青木邦子'], calibre.series, calibre.seriesIndex),
+      bookmeter: null,
+      natively: null,
+      readings: new Map(),
+      cover: null,
+      applied: new Map() as never,
+      sameDistance: 5,
+      smallCoverPx: 800,
+      ai: {
+        asked: true,
+        se: {
+          value: { name: calibre.series },
+          source: 'secondary_guess',
+          flagged: true,
+          reason: 'The online sources do not confirm the series',
+        },
+      } as never,
+      seriesOrder: { uuid: 'u1', guess: false, reason: null, ...so },
+    }).find((p) => p.field === 'series');
+  it("a list place Amazon's list agrees with is written (憑物語 13 -> 14)", () => {
+    const p = flagged({ index: 14, from: RDB_PLACE_SURE, storeAgrees: true });
+    expect(p).toMatchObject({ class: 'auto', new: { name: '〈物語〉シリーズ', index: 14 } });
+  });
+  it("the book's own title (上/中/下) is written", () => {
+    const p = flagged(
+      { index: 3, from: 'its own title (上/中/下)' },
+      { series: '徳川幕閣盛衰記', seriesIndex: 2 },
+    );
+    expect(p).toMatchObject({ class: 'auto', new: { index: 3 } });
+  });
+  it('a list place alone stays a best guess (無責任シリーズ: Amazon differs)', () => {
+    const p = flagged({ index: 18, from: RDB_PLACE_SURE });
+    expect(p).toMatchObject({ class: 'review' });
+  });
+  it('a recount alone stays a best guess (ダマスカス・ハート〈下〉)', () => {
+    const p = flagged({ index: 3, from: 'the reading order (a volume in parts)' });
+    expect(p).toMatchObject({ class: 'review' });
+  });
+});

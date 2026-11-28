@@ -19,12 +19,17 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'api.audible.co.jp',
   'samples.audible.com',
   'kikubon.jp',
-  'audiobook.jp'
+  'audiobook.jp',
+  // Store ids on several books (1.5.0, 2026-11-28): NDL Search's ISBN records.
+  'ndlsearch.ndl.go.jp'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */
 export const ALLOWED_PREFIXES: readonly { host: string; path: string }[] = [
-  { host: 'storage.googleapis.com', path: '/otobank-abjp-core-prod.appspot.com/audios/sample/' }
+  { host: 'storage.googleapis.com', path: '/otobank-abjp-core-prod.appspot.com/audios/sample/' },
+  // Google Books' book pages (1.5.0, 2026-11-28: a google id's volume; its API refuses requests
+  // without a key).
+  { host: 'books.google.co.jp', path: '/books' }
 ];
 
 /** The request goes to an allowed host over https (no login part, default port). */

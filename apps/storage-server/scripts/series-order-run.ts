@@ -68,9 +68,13 @@ if (arg('from-facts')) {
       console.log(JSON.stringify({ ...b, pool: b.pool.length, choice: choiceBy.get(b.uuid) }));
   process.exit(0);
 }
-const db = new Database(arg('db')!, { readonly: true, fileMustExist: true });
+// A working copy: getStage fills in the stages' library on first read (stages.ts).
+const db = new Database(arg('db')!, { fileMustExist: true });
 const main = new Database(arg('main')!, { readonly: true, fileMustExist: true });
+// Manga part B: one stage row per library (--library, default japanese-library's id).
+const LIB = arg('library') ?? '6efee4ba-c851-4f7b-9804-998f52a5d024';
 const analysis = new Stage4Analysis({
+  libraryId: LIB,
   cleanup: db,
   main,
   calibreDir: '',
@@ -79,7 +83,7 @@ const analysis = new Stage4Analysis({
   queue: {} as FetchQueue,
   log,
 });
-const p = getStage(db, 4).progress as unknown as Stage4Progress;
+const p = getStage(db, LIB, 4).progress as unknown as Stage4Progress;
 let t0 = Date.now();
 const after = analysis.seriesStateAfterOn(p);
 log(`after On: ${after.size} books (${Date.now() - t0} ms)`);

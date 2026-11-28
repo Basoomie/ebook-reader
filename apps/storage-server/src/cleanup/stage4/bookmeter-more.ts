@@ -1176,8 +1176,12 @@ export class BookmeterMore {
       .get(lib, uuid);
     const hit = JSON.parse(row.hit_json) as BmHit;
     const stores = (row.stores_json ? JSON.parse(row.stores_json) : {}) as StoreIds;
-    const { ids, added } = addedIds(book.identifiers, hit.id, stores, (isbn) =>
-      this.deps.analysis.nativelyId(hit.asin ?? null, isbn),
+    const { ids, added } = addedIds(
+      book.identifiers,
+      hit.id,
+      stores,
+      (isbn) => this.deps.analysis.nativelyId(hit.asin ?? null, isbn),
+      this.deps.analysis.heldElsewhere(lib, uuid),
     );
     const now = Date.now();
     let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';
@@ -1813,18 +1817,22 @@ export function nearMultiEvidence(f: BookmeterFacts, hit: BmHit): NearMultiEvide
 /**
  * Stage 4's own identifiers for a Bookmeter match (proposals.ts): add-only, never an id Calibre
  * already has; BOOK☆WALKER's only when the book has none; Natively's by the ISBN (or the ASIN).
+ * Never an id another book of the library holds that is not this book's copy or edition (the
+ * user, 2026-11-28: two books carry the same id only when they are the same book).
  */
 export function addedIds(
   current: Record<string, string>,
   bookmeterId: string,
   st: StoreIds,
   natively: (isbn: string | null) => string | null,
+  heldElsewhere: (key: string, value: string) => boolean = () => false,
 ): { ids: Record<string, string>; added: Record<string, string> } {
   const ids: Record<string, string> = { ...current };
   const added: Record<string, string> = {};
   const add = (k: string, val: string | null | undefined) => {
     if (!val || ids[k] === val) return;
     if (ids[k] && ids[k] !== val) return;
+    if (heldElsewhere(k, val)) return;
     ids[k] = val;
     added[k] = val;
   };

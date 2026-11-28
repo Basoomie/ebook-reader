@@ -53,7 +53,7 @@ import {
 } from '../stage4/ai-prompt';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { FIELD_NAMES, SCORED_FIELDS } from '../stage4/score';
-import { chooseSpellings, seriesKey } from '../stage4/series-spelling';
+import { balanced, chooseSpellings, seriesKey } from '../stage4/series-spelling';
 import { orderSeries, type SeriesBook } from '../stage4/series-order';
 import { writeSeriesOrder, type SeriesOrderRow } from '../stage4/series-order-store';
 
@@ -341,6 +341,21 @@ export class ArrivalStage4Ai {
           (b.now !== null && keys.has(seriesKey(b.now))),
       ),
     );
+    // A series the library holds already keeps its spelling: the new books join it (2026-11-28:
+    // five new 最強少年はチートな(元)貴族だった outnumbered the library's three （元）, and the series was
+    // left split, the library's books kept as stage 4 wrote them). Only a cut-off name (an
+    // unbalanced one) yields to the new books' whole name.
+    const library = new Map<string, { after: string | null; now: string | null }[]>();
+    for (const b of books)
+      if (!mine.has(b.uuid) && b.now !== null && keys.has(seriesKey(b.now)))
+        library.set(seriesKey(b.now), [
+          ...(library.get(seriesKey(b.now)) ?? []),
+          { after: b.now, now: b.now },
+        ]);
+    for (const [k, held] of library) {
+      const name = chooseSpellings(held).get(k) ?? held[0].now!;
+      if (balanced(name) || !map.has(k)) map.set(k, name);
+    }
     const v = view as Stage4Progress & {
       ai?: { seriesSpelling?: { at: number; names: Record<string, string> } | null };
     };
@@ -411,6 +426,7 @@ export class ArrivalStage4Ai {
           title: c?.title ?? a.title,
           titleSrc: c?.title !== undefined ? (c.titleFrom ?? null) : null,
           review: c?.review ?? null,
+          storeAgrees: !!c?.storeAgrees,
         });
         if (mine.has(b.uuid)) {
           out.newBooks++;

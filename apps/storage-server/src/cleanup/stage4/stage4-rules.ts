@@ -67,8 +67,16 @@ import {
  * missing between, its date agreeing and both neighbours on their numbers, is automatic.
  * 13 (2026-11-25): a count of weeks (「2週間でわかる」) is no volume number; new arrivals propose the
  * series changes of books already in Calibre under stage 4's own analysis (arrivals/stage4-ai.ts).
+ * 14 (2026-11-28): a merged-away series name is written as the kept name; one spelling for a series
+ * Calibre holds under two; a later part after the full name's subtitle; parts the stores count
+ * straight through not counted twice; one work in parts not recounted; Latin units glued to a
+ * number (55Minutes, 3LDK); a part of one work after its subtitle (PART 1); a side book follows a
+ * later volume the list doesn't hold; side books never take the next volume's number; a record of
+ * another volume does not number the unnumbered first volume; a "bonus" with no volume of its
+ * number is that volume; a flagged series name kept as Calibre has it does not hold a number from
+ * the book's own title or one Amazon's list agrees with (cleanup.db 43).
  */
-export const STAGE4_RULES_VERSION = 13;
+export const STAGE4_RULES_VERSION = 14;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';

@@ -126,6 +126,7 @@ function standIn(books: Map<string, Book>): Stage4Analysis {
     snapshotBook: (_lib: string, uuid: string) => facts(uuid)?.book ?? null,
     nativelyId: (_asin: string | null, isbn: string | null) =>
       isbn === '9784000000001' ? 'nat1' : null,
+    heldElsewhere: () => () => false,
   } as unknown as Stage4Analysis;
 }
 
@@ -314,6 +315,17 @@ describe('More Bookmeter coverage: pure parts', () => {
     );
     expect(r.added).toEqual({ bookmeter: '123', honto: '5', natively: 'nat' });
     expect(r.ids).toMatchObject({ isbn: '9780000000000', bookwalker: 'old', bookmeter: '123' });
+  });
+
+  it('never adds an id another book of the library holds (one id, one book)', () => {
+    const r = addedIds(
+      {},
+      '123',
+      { isbn: '9784000000001', honto: '5' },
+      () => null,
+      (k, v) => k === 'isbn' && v === '9784000000001',
+    );
+    expect(r.added).toEqual({ bookmeter: '123', honto: '5' });
   });
 
   it('times only the questions outside batches; none while only a batch at a provider is left', () => {

@@ -19,6 +19,8 @@ export interface SeriesOrderRow {
   title: string | null;
   titleSrc: string | null;
   review: string | null;
+  /** Amazon's list puts the book on this number too. */
+  storeAgrees?: boolean;
 }
 
 export function clearSeriesOrder(db: Database.Database, libraryId: string): void {
@@ -33,12 +35,13 @@ export function writeSeriesOrder(
 ): void {
   const ins = db.prepare(
     `INSERT INTO stage4_series_order (library_id, calibre_uuid, calibre_id, series, series_key, idx,
-       src, guess, reason, title, title_src, review, run_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       src, guess, reason, title, title_src, review, run_at, store_agrees)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET calibre_id = excluded.calibre_id,
        series = excluded.series, series_key = excluded.series_key, idx = excluded.idx,
        src = excluded.src, guess = excluded.guess, reason = excluded.reason, title = excluded.title,
-       title_src = excluded.title_src, review = excluded.review, run_at = excluded.run_at`,
+       title_src = excluded.title_src, review = excluded.review, run_at = excluded.run_at,
+       store_agrees = excluded.store_agrees`,
   );
   db.transaction(() => {
     for (const r of rows)
@@ -56,6 +59,7 @@ export function writeSeriesOrder(
         r.titleSrc,
         r.review,
         now,
+        r.storeAgrees ? 1 : 0,
       );
   })();
 }
@@ -68,7 +72,7 @@ export function seriesChoiceOf(
 ): SeriesChoice | null {
   const r = db
     .prepare(
-      `SELECT idx, src, guess, reason, title, title_src, review FROM stage4_series_order
+      `SELECT idx, src, guess, reason, title, title_src, review, store_agrees FROM stage4_series_order
        WHERE library_id = ? AND calibre_uuid = ?`,
     )
     .get(libraryId, uuid) as
@@ -80,6 +84,7 @@ export function seriesChoiceOf(
         title: string | null;
         title_src: string | null;
         review: string | null;
+        store_agrees: number;
       }
     | undefined;
   if (!r || r.src === 'calibre') return null;
@@ -92,6 +97,7 @@ export function seriesChoiceOf(
     // The title column holds the title after On; title_src says whether this step changed it.
     ...(r.title !== null && r.title_src !== null ? { title: r.title, titleFrom: r.title_src } : {}),
     ...(r.review !== null ? { review: r.review } : {}),
+    ...(r.store_agrees === 1 ? { storeAgrees: true } : {}),
   };
 }
 

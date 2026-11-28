@@ -228,6 +228,60 @@ describe('series proposals with the chosen spelling', () => {
   });
 });
 
+describe('a series Calibre holds under two spellings (2026-11-28)', () => {
+  // 最強少年はチートな(元)/（元）貴族だった: each side written by stage 4 and kept as written.
+  const full = '最強少年はチートな（元）貴族だった';
+  const half = '最強少年はチートな(元)貴族だった';
+  const split = new Map([[seriesKey(half), half]]);
+  it('a name written in the other spelling is brought to the one spelling, number kept', () => {
+    const p = seriesOf(
+      proposeStage4({
+        ...input(full, { series: full, seriesIndex: 3 }),
+        applied: new Map<string, unknown>([['series', { name: full, index: 3 }]]),
+        calibreSplit: split,
+      }),
+    );
+    expect(p).toMatchObject({
+      class: 'auto',
+      new: { name: half, index: 3 },
+      evidence: { spelling: { split: true } },
+    });
+  });
+  it('a book already in the one spelling: nothing', () => {
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input(full, { series: half, seriesIndex: 3 }),
+          applied: new Map<string, unknown>([['series', { name: half, index: 3 }]]),
+          calibreSplit: split,
+        }),
+      ),
+    ).toBeUndefined();
+  });
+  it('a series Calibre holds in one spelling keeps the written-name rule', () => {
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input(half, { series: full, seriesIndex: 3 }),
+          applied: new Map<string, unknown>([['series', { name: full, index: 3 }]]),
+          calibreSplit: new Map(),
+        }),
+      ),
+    ).toBeUndefined();
+  });
+  it('a value the user set is never respelled', () => {
+    const user = { value: { name: full }, source: 'user', flagged: false, reason: null };
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input(full, { series: null, seriesIndex: null }, { asked: true, se: user } as never),
+          calibreSplit: split,
+        }),
+      )?.new,
+    ).toMatchObject({ name: full });
+  });
+});
+
 describe('a series merged into another name (series under two names)', () => {
   const merged = new Map([[seriesKey('十津川警部'), new Set([seriesKey('十津川警部シリーズ')])]]);
   it("keeps Calibre's name when the decision names the series merged into it", () => {
@@ -248,6 +302,78 @@ describe('a series merged into another name (series under two names)', () => {
         proposeStage4(input('十津川警部シリーズ', { series: '十津川警部', seriesIndex: 3 })),
       ),
     ).toMatchObject({ new: { name: '十津川警部シリーズ' } });
+  });
+
+  // New arrivals' copies have no series; deciding the merged-away name wrote it back after the
+  // merge (2026-11-28: 27 books in 5 pairs, 忘却探偵シリーズ, ヘルモード ～…～).
+  const into = new Map([[seriesKey('十津川警部シリーズ'), '十津川警部']]);
+  it('a book under neither name gets the kept name', () => {
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input('十津川警部シリーズ', { series: null, seriesIndex: null }),
+          mergedSeries: merged,
+          mergedInto: into,
+        }),
+      ),
+    ).toMatchObject({
+      class: 'auto',
+      new: { name: '十津川警部', index: 3 },
+      evidence: { spelling: { asDecided: '十津川警部シリーズ', merged: true } },
+    });
+  });
+  it('a merged-away name stage 4 wrote after the merge moves to the kept name', () => {
+    const p = seriesOf(
+      proposeStage4({
+        ...input('十津川警部シリーズ', { series: '十津川警部シリーズ', seriesIndex: 3 }),
+        applied: new Map<string, unknown>([['series', { name: '十津川警部シリーズ', index: 3 }]]),
+        mergedSeries: merged,
+        mergedInto: into,
+      }),
+    );
+    expect(p).toMatchObject({ new: { name: '十津川警部', index: 3 } });
+  });
+  it('the kept name already held: nothing to do', () => {
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input('十津川警部シリーズ', { series: '十津川警部', seriesIndex: 3 }),
+          mergedSeries: merged,
+          mergedInto: into,
+        }),
+      ),
+    ).toBeUndefined();
+  });
+  it('a value the user set is never moved', () => {
+    const user = {
+      value: { name: '十津川警部シリーズ' },
+      source: 'user',
+      flagged: false,
+      reason: null,
+    };
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input('十津川警部シリーズ', { series: null, seriesIndex: null }, {
+            asked: true,
+            se: user,
+          } as never),
+          mergedSeries: merged,
+          mergedInto: into,
+        }),
+      )?.new,
+    ).toMatchObject({ name: '十津川警部シリーズ' });
+  });
+  it('another series is not touched', () => {
+    expect(
+      seriesOf(
+        proposeStage4({
+          ...input('古典部シリーズ', { series: null, seriesIndex: null }),
+          mergedSeries: merged,
+          mergedInto: into,
+        }),
+      )?.new,
+    ).toMatchObject({ name: '古典部シリーズ' });
   });
 });
 

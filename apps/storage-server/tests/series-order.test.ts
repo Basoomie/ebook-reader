@@ -17,6 +17,7 @@ import {
   subSeriesNumber,
   arcOf,
   copyBooks,
+  nextSide,
   printedNumber,
   laterPart,
   PART_PLACE,
@@ -957,6 +958,54 @@ describe("RanobeDB's places and side books counted among its volumes (rules 11, 
     expect(b(70080).index).toBe(15.6); // ドクターピッグ＋ (was 13.6)
     expect(b(70353).index).toBe(15.5); // ビーチクイーン＋ stays (was 13.5)
   });
+  it('parts the stores count straight through are not counted twice (2026-11-28)', () => {
+    // ウィザーズ・ブレイン: the stores number every part (IV＜下＞ 5 … VII＜中＞ 12); VII＜中＞ was
+    // counted again from its store number, 22, and the store's parts went to review.
+    const c = choose('ウィザーズ・ブレイン');
+    expect(c(9888)).toMatchObject({ index: 12 });
+    expect(c(9889)).toMatchObject({ index: 13 });
+    expect(c(9881)).toMatchObject({ index: 5 });
+    expect(c(26324)).toMatchObject({ index: 11 });
+    expect(c(26322)).toMatchObject({ index: 20 }); // X
+    expect(c(26326)).toMatchObject({ index: 20.5 }); // アンコール, after X
+    const books = fx['ウィザーズ・ブレイン'];
+    expect(orderSeries(books).filter((x) => x.review)).toEqual([]);
+  });
+  it('a side book follows a later volume the list does not hold (2026-11-28)', () => {
+    // 番外編2 (2026-01): RanobeDB's list ends at volume 4; 5 and 6 came out in 2023 and 2024.
+    expect(
+      choose('異世界ゆるっとサバイバル生活~学校の皆と異世界の無人島に転移したけど俺だけ楽勝です~')(
+        33151,
+      ).index,
+    ).toBe(6.5);
+    // ○EX (2016-07) after volume 11 (2016-02), not after the list's 8.
+    expect(choose('下ネタという概念が存在しない退屈な世界')(6089).index).toBe(11.5);
+  });
+  it('a "bonus" with no volume of its number to belong to is that volume (2026-11-28)', () => {
+    expect(
+      choose('愛の獣よ、神の掟に背いて禁断の果実を貪れ 常務(秋善)編 アドベンチャーゲームブック')(
+        20403,
+      ).index,
+    ).toBe(3);
+  });
+  it('a record of another volume does not number the unnumbered first volume (2026-11-28)', () => {
+    expect(choose('ふつつかな悪女ではございますが')(69851).index).toBe(1);
+  });
+  it('ブギーポップ: PART 1 of リターンズ is no volume 1 (2026-11-28)', () => {
+    const c = choose('ブギーポップ');
+    expect(c(15458).index).toBe(1); // ブギーポップは笑わない (was moved to 34)
+    expect(c(4508).index).toBe(2);
+    expect(c(76537).index).toBe(3);
+  });
+  it('a sixth side book after volume 12 is no volume 13 (2026-11-28)', () => {
+    const c = choose('法律事務所×家事手伝い');
+    expect(c(60273).index).toBe(12.91);
+  });
+  it('one work in parts is not recounted beside a part Calibre holds (2026-11-28)', () => {
+    // あの頃 青い鳥と (中) numbered 2 by its mark; Calibre's own （下） on 2 made it look like a
+    // volume in parts, and (中) was recounted 3.
+    expect(choose('あの頃 青い鳥と')(50201).index).toBe(2);
+  });
   it('a book whose own title numbers it is no side book', () => {
     expect(choose('ハード・デイズ・ナイツ')(27413).index).toBe(6); // ハード・デイズ・ナイツ6 アンコール… (was 7.5)
     expect(choose('キネマ探偵カレイドミステリー')(49609).index).toBe(2); // ～再演奇縁のアンコール～ (was 1.5)
@@ -993,6 +1042,58 @@ describe('a later part counted straight through (rules 12)', () => {
     expect(laterPart('ニンジャスレイヤー第1部 ネオサイタマ炎上2', 'ニンジャスレイヤー')).toBe(
       false,
     );
+  });
+  it('a part of one work after its subtitle is no series volume (2026-11-28)', () => {
+    expect(
+      printedNumber('ブギーポップ・リターンズ VSイマジネーター PART 1', 'ブギーポップ'),
+    ).toBeNull();
+    // Right after the name it is the volume.
+    expect(
+      printedNumber(
+        'アメリカの小学校教科書ドリルでおもしろいほど英語が身につく! Part 2',
+        'アメリカの小学校教科書ドリルでおもしろいほど英語が身につく!',
+      ),
+    ).toBe(2);
+  });
+  it('side books never take the next volume’s number (2026-11-28)', () => {
+    const used = new Set<number | null>([12, 12.5, 12.6, 12.7, 12.8, 12.9]);
+    expect(nextSide(12, used)).toBe(12.91);
+    expect(nextSide(12, new Set([12]))).toBe(12.5);
+    expect(nextSide(3, new Set([3.5, 3.6]))).toBe(3.7);
+  });
+  it('a Latin unit glued to a number is no volume (2026-11-28)', () => {
+    expect(printedNumber('文豪ストレイドッグス 55Minutes', '文豪ストレイドッグス')).toBeNull();
+    expect(
+      printedNumber('文豪ストレイドッグス　５５Ｍｉｎｕｔｅｓ', '文豪ストレイドッグス'),
+    ).toBeNull();
+    expect(
+      printedNumber(
+        '今日も生きててえらい！ ～甘々完璧美少女と過ごす3LDK同棲生活～',
+        '今日も生きててえらい!',
+      ),
+    ).toBeNull();
+    // With a space it is the volume and its subtitle, and other words glued to it stay volumes.
+    expect(printedNumber('東京レイヴンズ5 days in nest II & GIRL AGAIN', '東京レイヴンズ')).toBe(5);
+    expect(printedNumber('東京レイヴンズEX2 seasons in nest', '東京レイヴンズEX')).toBe(2);
+    expect(printedNumber('半分の月がのぼる空6life goes on', '半分の月がのぼる空')).toBe(6);
+  });
+  it("a later part after the full name's subtitle, under the short name (2026-11-28)", () => {
+    // Under 本好きの下剋上 its 〜subtitle〜 stands between the name and the part: the part's own
+    // Ⅴ / II / Ⅰ were read as the series' 5, 2, 1 (the only 3 of 52,286 titles this changes).
+    const t = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜 第三部 領主の養女Ⅴ';
+    expect(printedNumber(t, '本好きの下剋上')).toBeNull();
+    expect(laterPart(t, '本好きの下剋上')).toBe(true);
+    // A number before the part is the volume (レ・ミゼラブル 08 第五部), and the first part's count
+    // is the series' still.
+    expect(printedNumber('レ・ミゼラブル 08 第五部 ジャン・ヴァルジャン', 'レ・ミゼラブル')).toBe(
+      8,
+    );
+    expect(
+      printedNumber(
+        '本好きの下剋上 〜司書になるためには手段を選んでいられません〜 第一部 兵士の娘Ⅲ',
+        '本好きの下剋上',
+      ),
+    ).toBe(3);
   });
   it('a count of weeks is no volume number (なれる！SE 2週間でわかる？SE入門 is volume 1)', () => {
     expect(printedNumber('なれる！SE 2週間でわかる？SE入門', 'なれる!SE')).toBeNull();
@@ -1048,8 +1149,6 @@ describe('side books placed by the series list (rules 12, 90 labeled side books)
     expect(k(6160)).toMatchObject({ index: 9.5, from: `${SURE}9` }); // 賢者の孫SP (was 12)
   });
   it('not sure where the volume it follows was moved, or the next volume is a title (99.9)', () => {
-    // ウィザーズ・ブレイン アンコール (2024-02-09, after X): another choice moved VII下 to 23.
-    expect(choose('ウィザーズ・ブレイン')(26326).from).not.toMatch(SIDE_LISTED_SURE);
     // 「安達としまむら99.9」 is a book's title: SS2 was placed after "volume 99".
     expect(choose('安達としまむら')(13912).from).not.toMatch(SIDE_LISTED_SURE);
   });

@@ -118,6 +118,8 @@ export interface SeriesChoice {
   titleFrom?: string;
   /** A problem a person decides (the series name, a title, two books printing one number). */
   review?: string;
+  /** Amazon's list puts the book on this number too (a store of its own agrees). */
+  storeAgrees?: boolean;
 }
 
 const KANJI: Record<string, number> = {
@@ -244,9 +246,13 @@ function numberInsideName(t: string, name: string): string | null {
   return null;
 }
 
-/** Words after a number that make it something other than a volume (16人, 18禁, 2001年). */
+/**
+ * Words after a number that make it something other than a volume (16人, 18禁, 2001年), and Latin
+ * units glued to it (2026-11-28: 「55Minutes」 was read as 文豪ストレイドッグス 55, 「3LDK」 and
+ * 「4seasons」 too; 「EX2 seasons」 and 「5 days in nest」, with a space, stay volumes).
+ */
 const NOT_VOLUME =
-  /^(?:人|禁|歳|才|年|月|週|日|時|分|秒|億|万|千|円|%|％|回|個|つ|名|匹|頭|世紀|階|号|度|倍|色|kg|km|cm|分の)/u;
+  /^(?:人|禁|歳|才|年|月|週|日|時|分|秒|億|万|千|円|%|％|回|個|つ|名|匹|頭|世紀|階|号|度|倍|色|kg|km|cm|分の|(?:[Mm]inutes?|[Hh]ours?|[Dd]ays?|[Ww]eeks?|[Yy]ears?|[Ss]easons?)(?![a-z])|S?L?DK(?![A-Za-z]))/u;
 /**
  * Words that make a book a side book of its series (after the series name only). Also read by
  * audiobook stage 8 (ebook-pair.ts): a side book is never paired with a main volume.
@@ -318,6 +324,14 @@ export function onlyNumber(rest: string): number | null {
     const v = parseFloat(m[1]);
     // 「14+」: a book after a volume; 「1+2」: an omnibus. Neither prints a number of its own.
     if (/^\s*\+/u.test(after) || /\+\s*$/u.test(r.slice(0, m.index ?? 0))) return null;
+    // 「VSイマジネーター PART 1」: a part of one work after its subtitle, not the series' volume
+    // (ブギーポップ・リターンズ was read as 1 and pushed ブギーポップは笑わない off 1; 2026-11-28).
+    // (Right after the name it is the volume: 「…英語が身につく! Part 2」.)
+    {
+      const head = r.slice(0, m.index ?? 0);
+      const p = /(?<![A-Za-z])part\s*\.?\s*$/iu.exec(head);
+      if (p && /[^\s・:：\-‐―─~～〜,、?？!！]/u.test(head.slice(0, p.index))) continue;
+    }
     if (v < 500 && !NOT_VOLUME.test(after)) found.add(v);
   }
   for (const m of r.matchAll(/(?<![A-Za-z])([IVX]{1,5})(?![A-Za-z])/gu))
@@ -364,8 +378,13 @@ export function printedNumber(title: string, name: string): number | null {
 /** The part of 「第N部 <subtitle><volume>」 right after the name, or null. */
 function partThenVolume(rest: string): number | null {
   const r = nfkc(rest).replace(/^[\s・:：\-‐―─~～〜,、?？!！]+/u, '');
-  const part = /^第?(\d+|[〇零一二三四五六七八九十百壱弐参]+)(?=部)/u.exec(r);
-  if (!part || !PART_THEN_VOLUME.test(r.slice(part[0].length))) return null;
+  // Right after the name, or after a subtitle the name's full form adds (「本好きの下剋上 〜司書に
+  // なるためには…〜 第五部 女神の化身VI」 under 本好きの下剋上: its VI was read as the series' 6,
+  // 2026-11-28), there with 第 written and no number before it.
+  const part =
+    /^第?(\d+|[〇零一二三四五六七八九十百壱弐参]+)(?=部)/u.exec(r) ??
+    /^[^\d]*?第(\d+|[〇零一二三四五六七八九十百壱弐参]+)(?=部)/u.exec(r);
+  if (!part || !PART_THEN_VOLUME.test(r.slice(part.index + part[0].length))) return null;
   return /^\d/u.test(part[1]) ? parseInt(part[1], 10) : kanjiNumber(part[1]);
 }
 
@@ -660,6 +679,23 @@ export function subSeriesNumber(title: string, name: string): { g: string; n: nu
 
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 
+/**
+ * The first free number after a volume for a book that is not one: N.5, N.6 … N.9, then N.91 …
+ * N.99, never the next volume's number (2026-11-28: a sixth side book after 法律事務所×家事手伝い 12
+ * was numbered 13, as if it were volume 13).
+ */
+export function nextSide(base: number, used: ReadonlySet<number | null>): number {
+  for (let t = 5; t <= 9; t++) {
+    const n = Math.round((base + t / 10) * 10) / 10;
+    if (!used.has(n)) return n;
+  }
+  for (let t = 91; t <= 99; t++) {
+    const n = Math.round((base + t / 100) * 100) / 100;
+    if (!used.has(n)) return n;
+  }
+  return Math.round((base + 0.999) * 1000) / 1000;
+}
+
 /** The choices for one series (its books share a seriesKey). */
 export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
   if (!books.length) return [];
@@ -693,6 +729,20 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     }
   }
 
+  // A record's number far past the series for a book whose own title prints none, the others
+  // starting at 2 with nothing on 1: the book is the unnumbered first volume (rule 4 below) and
+  // the record another volume's (ふつつかな悪女ではございますが【特典SS付】 beside 2-5 matched volume
+  // 11's record, its subtitle the same as every volume's, and was numbered 11; 2026-11-28).
+  const ownNumbers = new Map<string, number | null>();
+  for (const b of books) ownNumbers.set(b.uuid, b.own[0] ? printedNumber(b.own[0], name) : null);
+  const farRecord = (b: SeriesBook, n: number) => {
+    if (ownNumbers.get(b.uuid) !== null) return false;
+    const o = books
+      .filter((x) => x !== b && (x.kind === 'full' || x.kind === 'special edition'))
+      .map((x) => ownNumbers.get(x.uuid))
+      .filter((x): x is number => x !== null && x !== undefined);
+    return o.length > 0 && Math.min(...o) === 2 && n > Math.max(...o) + 1;
+  };
   const works: Work[] = books.map((b) => {
     const ours = b.indexFrom !== 'calibre' && b.indexFrom !== 'user';
     let printed: number | null = null;
@@ -713,17 +763,18 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     // (the picker took volume 1), while a number the rules took from a store was right on every
     // measured series (97/97).
     const key = subKey(b.own[0] ?? b.title, name);
-    if (printed === null && b.indexFrom !== 'store')
+    if (printed === null && b.indexFrom !== 'store') {
+      // Only a record with the book's own subtitle (a title that is just the series name
+      // tells no volume apart, unless it is volume 1).
       for (const t of b.records) {
         const n = printedNumber(t, name);
-        // Only a record with the book's own subtitle (a title that is just the series name
-        // tells no volume apart, unless it is volume 1).
-        if (n !== null && subKey(t, name) === key && (key !== '' || n === 1)) {
+        if (n !== null && subKey(t, name) === key && (key !== '' || n === 1) && !farRecord(b, n)) {
           printed = n;
           printedFrom = "its store record's title";
           break;
         }
       }
+    }
     if (printed === null && key) {
       // A store result with the book's own subtitle, when that subtitle is one volume's.
       const nums = poolByKey.get(key);
@@ -895,7 +946,10 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
           !parts[i] || !parts[j] || rankOf[parts[i]!] >= rankOf[parts[j]!] || w.index! < o.index!,
       ),
     );
-  if (mains.length > 1 && parts.every((x) => x !== null)) {
+  // One work in parts, numbered here by its marks: never recounted below as volumes in parts
+  // (あの頃 青い鳥と(中) was numbered 2, then recounted 3 beside Calibre's own （下） on 2).
+  const oneWork = mains.length > 1 && parts.every((x) => x !== null);
+  if (oneWork) {
     // Counted up from the lowest number among them (the work may be the series' second book);
     // numbers already in order stay. Either way the parts' order is printed: dates never
     // reorder them (オトナな副社長と秘密の恋: the 下 file's colophon has the earlier date).
@@ -921,6 +975,21 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
   // A store bonus: the number of the volume it belongs to + 0.1 (the agreed rule).
   for (const w of works)
     if (w.b.kind === 'bonus' && w.ours && w.printed !== null) {
+      // No volume with its number anywhere (the series' other books, its store results): it is
+      // that volume itself (愛の獣よ… アドベンチャーゲームブック vol.3 ショートストーリー, the
+      // gamebook's third volume, was numbered 3.1; 2026-11-28).
+      const p = w.printed;
+      const storeWords = [...w.b.own.slice(0, 1), w.b.title, ...w.b.records].some((t) =>
+        /特典|限定|購入|書き?下ろし|BOOK☆WALKER|SS付|店舗|フェア/u.test(nfkc(t)),
+      );
+      const volume =
+        storeWords ||
+        works.some((o) => o !== w && o.b.kind !== 'bonus' && (o.printed === p || o.index === p)) ||
+        poolList.some((e) => printedNumber(e.title, name) === p && subKey(e.title, name) !== w.key);
+      if (!volume) {
+        if (w.index !== p) set(w, p, w.printedFrom ?? 'its own title', false, null);
+        continue;
+      }
       const n = Math.floor(w.printed) === w.printed ? w.printed + 0.1 : w.printed;
       if (w.index !== n)
         set(w, Math.round(n * 10) / 10, `a store bonus for volume ${fmt(w.printed)}`, false, null);
@@ -1078,7 +1147,7 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       // 「1 最強のスライム誕生！？（上）（中）（下）」 is another edition, not volume 1 in parts.
       mains.every((o) => o.index !== w.index || partRank(o.b.title) > 0),
   );
-  if (split && mains.every((w) => w.index !== null)) {
+  if (split && !oneWork && mains.every((w) => w.index !== null)) {
     // Positions in the whole series, not only the books in the library (adding a missing part
     // later never moves the others): each volume takes one place, or as many as it has parts,
     // known from the books and from every store result of the series (a 中 anywhere: three).
@@ -1089,7 +1158,14 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       if (v === null || rank === 0 || Math.floor(v) !== v) return;
       ranksOf.set(v, (ranksOf.get(v) ?? new Set<number>()).add(rank));
     };
-    for (const w of mains) note(w.index, partRank(w.b.title));
+    // Each book by its own volume number where its title prints one: a number the stores gave
+    // can count the parts already (ウィザーズ・ブレインIV＜下＞ on the store's 5, VII＜中＞ on 12),
+    // and read as a volume number it was counted twice (VII＜中＞ 22; 2026-11-28).
+    const vol = (w: Work) =>
+      w.printed !== null && Math.floor(w.printed) === w.printed && w.printed >= 1
+        ? w.printed
+        : w.index!;
+    for (const w of mains) note(vol(w), partRank(w.b.title));
     for (const e of poolList) note(printedNumber(e.title, name), partRank(e.title));
     const places = (v: number) => {
       const r = ranksOf.get(v);
@@ -1102,7 +1178,7 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     };
 
     for (const w of mains) {
-      const v = w.index!;
+      const v = vol(w);
       const r = partRank(w.b.title);
       let pos: number;
       if (v < 1) pos = v;
@@ -1112,6 +1188,12 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       else pos = start(v) + (r === 0 || r === 1 ? 1 : r === 2 ? 2 : places(v));
 
       const parts = r > 0;
+      // Already on its place (a store's number that counts the parts): the reading order is
+      // where it comes from, so its printed volume (IV of IV＜下＞ on 5) is no problem to review.
+      if (pos === w.index && v !== w.index && w.ours)
+        w.from = parts
+          ? 'the reading order (a volume in parts)'
+          : 'the reading order (the series has volumes in parts)';
       if (pos !== w.index)
         set(
           w,
@@ -1415,6 +1497,22 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
             (!before || m.index! > before.index!)
           )
             before = m;
+        // A later volume the list doesn't hold, published before the side book, is the one it
+        // follows (異世界ゆるっとサバイバル生活 番外編2, 2026-01: the list ends at volume 4, and 5 and
+        // 6 came out in 2023 and 2024; it was placed 4.5; 2026-11-28).
+        if (before && w.b.date !== null) {
+          let later: Work | null = null;
+          for (const m of numbered)
+            if (
+              m.listOrder === null &&
+              m.b.date !== null &&
+              m.b.date <= w.b.date &&
+              m.index! > before.index! &&
+              (!later || m.index! > later.index!)
+            )
+              later = m;
+          if (later) before = null;
+        }
         if (before) {
           how = 'listed';
           // Sure where the list holds every place between that volume and the side book in the
@@ -1508,8 +1606,7 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       const base = before
         ? Math.floor(before.index!)
         : Math.max(0, ...numbered.map((m) => Math.floor(m.index!)));
-      let n = base + 0.5;
-      while (used.has(n) && n < base + 0.95) n = Math.round((n + 0.1) * 10) / 10;
+      const n = nextSide(base, used);
       used.add(n);
       set(
         w,
@@ -1761,8 +1858,7 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       let n = Math.floor(lo) + 1;
       while (taken.has(n) && n < hi) n++;
       if (taken.has(n) || n >= hi) {
-        n = Math.floor(lo) + 0.5;
-        while (taken.has(n)) n = Math.round((n + 0.1) * 10) / 10;
+        n = nextSide(Math.floor(lo), taken);
       }
       taken.add(n);
       placed.add(w);
@@ -1893,6 +1989,9 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
         guess: w.guess,
         reason: w.guess ? w.reason : null,
       };
+      // Amazon's list puts the book on the same number: a store of its own agrees.
+      if (w.index !== null && w.b.lists?.amazon != null && w.index === w.b.lists.amazon)
+        c.storeAgrees = true;
       // A name Calibre holds already is listed, not held for review: holding the numbers back
       // doesn't take the name out of Calibre (自薦短編シリーズ kept 15 books on 1).
       const inCalibre = !!w.b.calibreName && squash(w.b.calibreName) === squash(name);

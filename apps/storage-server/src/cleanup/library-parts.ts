@@ -18,6 +18,7 @@ import type { LinkDiscovery } from './stage4/link-discovery';
 import type { BookmeterListings } from './stage4/bookmeter-listing';
 import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
+import type { SharedIdsPass } from './shared-ids/pass';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -43,6 +44,10 @@ export class LibraryParts {
   /** Replaced books (inherit/pass.ts): this library's pass and its running loop. */
   inherit: InheritPass | null = null;
   inheritRunning: Promise<void> | null = null;
+  /** Ids on several books (shared-ids/pass.ts): this library's pass, its loop and its card. */
+  sharedIds: SharedIdsPass | null = null;
+  sharedIdsRunning: Promise<void> | null = null;
+  sharedIdsCache: Cache = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;

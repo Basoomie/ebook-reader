@@ -21,6 +21,9 @@ import { seriesKey } from '../stage4/series-spelling';
 
 /** The shorter key must be at least this long (the WP20e report's list). */
 export const MIN_KEY = 3;
+/** A shorter key pairs only with itself + シリーズ (the series_word group). */
+export const SERIES_WORD_MIN_KEY = 2;
+const SERIES_WORD = 'シリーズ';
 
 /** The WP20e report's five groups (wp20e-series-pairs.md). */
 export type PairGroup =
@@ -58,7 +61,9 @@ export function libraryPairs(series: { name: string; books: number }[]): NamePai
   const byKey = new Map<string, { name: string; books: number }[]>();
   for (const s of series) {
     const k = seriesKey(s.name);
-    if (codepoints(k).length < MIN_KEY) continue;
+    // A two-letter name pairs only with itself + シリーズ (物語 / 〈物語〉シリーズ, 花嫁 / 花嫁シリーズ:
+    // 2026-11-28, six such pairs were never found), not with every name it starts (物語の黒幕…).
+    if (codepoints(k).length < SERIES_WORD_MIN_KEY) continue;
     const list = byKey.get(k);
     if (list) list.push(s);
     else byKey.set(k, [s]);
@@ -66,7 +71,8 @@ export function libraryPairs(series: { name: string; books: number }[]): NamePai
   const out: NamePair[] = [];
   for (const [k, longs] of byKey) {
     const cps = codepoints(k);
-    for (let n = MIN_KEY; n < cps.length; n++) {
+    for (let n = SERIES_WORD_MIN_KEY; n < cps.length; n++) {
+      if (n < MIN_KEY && cps.slice(n).join('') !== SERIES_WORD) continue;
       const shorts = byKey.get(cps.slice(0, n).join(''));
       if (!shorts) continue;
       for (const s of shorts) for (const l of longs) out.push(makePair(s, l));

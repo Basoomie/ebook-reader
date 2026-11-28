@@ -62,6 +62,11 @@ export interface SeriesPairsSource {
   /** Every book of the library with its series now; null when the snapshot isn't ready. */
   books(libraryId: string): SpLibraryBook[] | null;
   facts(libraryId: string, uuid: string): SpFacts | null;
+  /**
+   * The library snapshot's version (its file time), or null when unknown: a finished run looks
+   * again for new pairs only when it changes.
+   */
+  stamp?(libraryId: string): number | null;
 }
 
 export interface SeriesPairsDeps {
@@ -229,6 +234,8 @@ export class SeriesPairs {
   private library: { at: number; byName: Map<string, SpLibraryBook[]> } | null = null;
   /** Each book's pair facts, read once per run (a big pair is read over several slices). */
   private facts = new Map<string, PairBook>();
+  /** The snapshot version a finished run last looked for new pairs at. */
+  private checkedStamp: number | null = null;
 
   constructor(private readonly deps: SeriesPairsDeps) {
     this.db = deps.db;
@@ -279,7 +286,20 @@ export class SeriesPairs {
       this.library = null;
       this.facts.clear();
     }
-    if (p.phase === 'done') return 'idle';
+    // A finished run (or a Preview waiting at its write) looks again when the library brings a
+    // pair it never saw: names that new arrivals or a later write bring (2026-11-28: 美しい彼 /
+    // 「美しい彼」シリーズ, 「RIKO」 / 「RIKO」シリーズ came after the run of 2026-11-23 and were never
+    // paired). The new run keeps every decision and every written merge.
+    if (p.phase === 'done' || (p.phase === 'write' && st.mode !== 'on')) {
+      if (p.phase === 'done' || !this.openWrite(p)) {
+        if (this.newPairs(lib)) {
+          this.deps.log?.('Series under two names: new pairs in the library, looking again');
+          this.again();
+          return 'more';
+        }
+      }
+      if (p.phase === 'done') return 'idle';
+    }
     p.startedAt ??= Date.now();
     p.phaseStartedAt ??= Date.now();
     let r: SpStep = 'idle';
@@ -305,6 +325,46 @@ export class SeriesPairs {
       saveProgress(this.db, this.lib(), p);
     }
     return r;
+  }
+
+  /** Merge proposals of this run not yet written (a Preview's list stays until they are). */
+  private openWrite(p: SpProgress): boolean {
+    if (!p.libraryId) return false;
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM proposed_changes WHERE source = 'series-pairs' AND library_id = ?
+           AND analysis_id = ? AND state IN ('proposed', 'queued') LIMIT 1`,
+      )
+      .get(p.libraryId, seriesPairsAnalysisId(p.run));
+  }
+
+  /**
+   * Whether the library now holds a pair this run never listed. Read only when the snapshot's
+   * version changed since the last look (one stat per round otherwise).
+   */
+  private newPairs(lib: string): boolean {
+    let stamp: number | null = null;
+    try {
+      stamp = this.deps.source.stamp?.(lib) ?? null;
+    } catch {
+      return false; // no snapshot yet
+    }
+    if (stamp === null || stamp === this.checkedStamp) return false;
+    const books = this.deps.source.books(lib);
+    if (!books) return false;
+    this.checkedStamp = stamp;
+    const counts = new Map<string, number>();
+    for (const b of books) if (b.series) counts.set(b.series, (counts.get(b.series) ?? 0) + 1);
+    const known = new Set(
+      (
+        this.db
+          .prepare('SELECT short_name, long_name FROM series_pairs WHERE library_id = ?')
+          .all(lib) as { short_name: string; long_name: string }[]
+      ).map((r) => `${r.short_name}|${r.long_name}`),
+    );
+    return libraryPairs([...counts].map(([name, n]) => ({ name, books: n }))).some(
+      (q) => !known.has(`${q.short}|${q.long}`),
+    );
   }
 
   private next(p: SpProgress, phase: SpPhase): void {

@@ -62,6 +62,7 @@ import {
 } from './stage4/bookmeter-more';
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
+import { SharedIdsPass } from './shared-ids/pass';
 import { MovePass } from './move/pass';
 import { recentPaceLeftMs } from './move/pace';
 import { moveAnalysisId } from './move/state';
@@ -612,6 +613,7 @@ export class CleanupService {
           source: {
             books: (lib) => a4.seriesPairBooks(lib),
             facts: (lib, uuid) => a4.seriesPairFacts(lib, uuid),
+            stamp: (lib) => a4.snapshotStamp(lib),
           },
           batches: this.batches.stage4,
           targetLibrary: () => libraryId,
@@ -657,6 +659,19 @@ export class CleanupService {
       links,
       listings,
     );
+    // Ids on several books: this library's pass (shared-ids/pass.ts).
+    if (a4)
+      parts.sharedIds = new SharedIdsPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
       {
@@ -707,6 +722,7 @@ export class CleanupService {
     // More Bookmeter coverage's pass waits on its own answers, and so does Bookmeter links'.
     this.runBookmeter();
     this.runListings();
+    this.runSharedIds();
     if (this.stopped) return;
     for (const lib of this.cleanupLibraries()) {
       if (this.lp(lib).analysing4) continue;
@@ -1353,6 +1369,7 @@ export class CleanupService {
     this.runInherit();
     this.runLinks();
     this.runListings();
+    this.runSharedIds();
   }
 
   /**
@@ -1483,6 +1500,60 @@ export class CleanupService {
   /** After the user's change on the page: work at once. */
   inheritChanged(target: string | null): void {
     if (target) this.runInheritOf(target);
+  }
+
+  /**
+   * Ids on several books: each library's pass in its own loop (each step works about 25 ms).
+   * Woken by the 5 s round, by answers (its lookups) and by the card.
+   */
+  runSharedIds(): void {
+    for (const lib of this.cleanupLibraries()) this.runSharedIdsOf(lib);
+  }
+
+  private runSharedIdsOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.sharedIds;
+    if (P.sharedIdsRunning || this.stopped || !pass) return;
+    P.sharedIdsRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: ids on several books failed:', err);
+      } finally {
+        P.sharedIdsRunning = null;
+        P.sharedIdsCache = null;
+      }
+    })();
+  }
+
+  /** Ids on several books: a library's pass (null: no such cleanup library, or none set up). */
+  sharedIdsOf(target: string | null): SharedIdsPass | null {
+    if (!target) return null;
+    return this.lp(target).sharedIds;
+  }
+
+  /** Its card; cached 5 s (its counts read covering indexes). */
+  sharedIdsStatus(target: string | null, now = Date.now()): unknown {
+    if (!target) return null;
+    const P = this.lp(target);
+    const pass = P.sharedIds;
+    if (!pass) return null;
+    if (P.sharedIdsCache && now - P.sharedIdsCache.at < 5_000) return P.sharedIdsCache.value;
+    const value = pass.status(now);
+    P.sharedIdsCache = { at: now, value };
+    return value;
+  }
+
+  /** Drops the card's cached status (after the user's change on the page) and works at once. */
+  sharedIdsChanged(target: string | null): void {
+    if (!target) return;
+    this.lp(target).sharedIdsCache = null;
+    this.runSharedIdsOf(target);
   }
 
   /** A library's pass (null: no such cleanup library, or none set up). */

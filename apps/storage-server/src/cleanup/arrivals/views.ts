@@ -18,7 +18,7 @@ import {
 
 export const LIST_OUTCOMES: Record<string, string[]> = {
   new: ['new', 'better'],
-  added: ['added'],
+  added: ['added', 'better'],
   identical: ['identical'],
   duplicate: ['duplicate'],
   better: ['better', 'better_review'],
@@ -27,6 +27,17 @@ export const LIST_OUTCOMES: Record<string, string[]> = {
   waiting: ['waiting', 'downloading'],
   removed: ['removed_by_you', 'undone'],
   failed: ['failed'],
+};
+
+/**
+ * A better copy keeps the outcome 'better' once added (the removal step reads it) and records the
+ * book it became in `$.addedAs`: it is added, not still to add (2026-11-28: the card said "1,057 to
+ * be added at the next run" for run 7's better copies, all in Calibre since).
+ */
+const ADDED_AS = `json_extract(facts_json, '$.addedAs') IS NOT NULL`;
+const LIST_WHERE: Record<string, string> = {
+  new: ` AND NOT (outcome = 'better' AND ${ADDED_AS})`,
+  added: ` AND (outcome = 'added' OR ${ADDED_AS})`,
 };
 
 export interface Bar {
@@ -126,15 +137,6 @@ export function arrivalsStatus(
       const row = db.prepare('SELECT * FROM calibre_arrival_pairs WHERE pair_key = ?').get(key) as
         | { first_run_id: number | null; first_done_at: number | null }
         | undefined;
-      const n = (outcomes: string[]) =>
-        (
-          db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-             WHERE outcome IN (${outcomes.map(() => '?').join(', ')}) AND pair_key = ? AND gone_at IS NULL`,
-            )
-            .get(...outcomes, key) as { n: number }
-        ).n;
       const waiting = (
         db
           .prepare(
@@ -158,11 +160,18 @@ export function arrivalsStatus(
             .prepare(
               `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
              WHERE outcome IN ('new', 'better') AND pair_key = ? AND gone_at IS NULL
-               AND json_extract(facts_json, '$.compared') IS NOT NULL`,
+               AND json_extract(facts_json, '$.compared') IS NOT NULL${LIST_WHERE.new}`,
             )
             .get(key) as { n: number }
         ).n,
-        added: n(['added']),
+        added: (
+          db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
+               WHERE outcome IN ('added', 'better') AND pair_key = ? AND gone_at IS NULL${LIST_WHERE.added}`,
+            )
+            .get(key) as { n: number }
+        ).n,
         // Books and archives not looked at yet (waiting to settle): a first run is done without any.
         waiting,
         settleMinutes: settings.arrivals.settleMinutes,
@@ -246,7 +255,7 @@ export function arrivalsList(
       db
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-           WHERE outcome IN (${ph}) AND gone_at IS NULL${ofPairs('pair_key')}`,
+           WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}`,
         )
         .get(...outs, ...L) as { n: number }
     ).n;
@@ -257,7 +266,7 @@ export function arrivalsList(
            run_id, decided_at, archive_id, json_extract(facts_json, '$.title') AS title,
            json_extract(facts_json, '$.addedAs.calibreId') AS added_as
          FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-         WHERE outcome IN (${ph}) AND gone_at IS NULL${ofPairs('pair_key')}
+         WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}
          ORDER BY outcome, pair_key, id LIMIT ? OFFSET ?`,
       )
       .all(...outs, ...L, lim, off);

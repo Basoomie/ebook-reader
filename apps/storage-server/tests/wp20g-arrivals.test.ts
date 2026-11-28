@@ -1456,6 +1456,30 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .set(auth(env.userToken()))
       .expect(200);
     expect(runs.body.items[0].trigger).toBe('files settled');
+    // A better copy once added keeps the outcome 'better' with the book it became: added, not
+    // still to add (2026-11-28: "1,057 to be added" for run 7's better copies, all in Calibre).
+    env.cleanupDb
+      .prepare(
+        `UPDATE calibre_arrival_files SET outcome = 'better',
+           facts_json = json_set(facts_json, '$.addedAs', json('{"calibreId":1,"uuid":"u"}'))
+         WHERE id IN (SELECT id FROM calibre_arrival_files ORDER BY id LIMIT 5)`,
+      )
+      .run();
+    const st2 = await request(env.app)
+      .get('/api/v1/cleanup/arrivals')
+      .set(auth(env.userToken()))
+      .expect(200);
+    expect(st2.body.pairs[0]).toMatchObject({ wouldAdd: N - 5, added: 5 });
+    const wouldAdd = await request(env.app)
+      .get('/api/v1/cleanup/arrivals/lists/new')
+      .set(auth(env.userToken()))
+      .expect(200);
+    expect(wouldAdd.body.total).toBe(N - 5);
+    const added = await request(env.app)
+      .get('/api/v1/cleanup/arrivals/lists/added')
+      .set(auth(env.userToken()))
+      .expect(200);
+    expect(added.body.total).toBe(5);
   }, 300_000);
 });
 

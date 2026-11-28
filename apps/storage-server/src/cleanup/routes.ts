@@ -1356,6 +1356,79 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 
+  // ---- Ids on several books: the pass over the values two books or more hold ----
+
+  const sharedIdsOr503 = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    const pass = service.sharedIdsOf(lib);
+    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    return { service, pass, lib };
+  };
+
+  router.get('/cleanup/shared-ids', (req, res) => {
+    const { service, lib } = sharedIdsOr503(req);
+    res.json(service.sharedIdsStatus(lib));
+  });
+
+  router.put('/cleanup/shared-ids/mode', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    try {
+      pass.setMode(mode);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+    res.json(service.sharedIdsStatus(lib));
+  });
+
+  router.post('/cleanup/shared-ids/again', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+    res.json(service.sharedIdsStatus(lib));
+  });
+
+  router.get('/cleanup/shared-ids/list', (req, res) => {
+    const { pass } = sharedIdsOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    const outcome =
+      q.outcome === 'settled' || q.outcome === 'same' || q.outcome === 'lookup'
+        ? q.outcome
+        : 'review';
+    const key = typeof q.key === 'string' && /^[\w-]{1,30}$/.test(q.key) ? q.key : null;
+    const how = q.how === 'evidence' || q.how === 'record' || q.how === 'elsewhere' ? q.how : null;
+    res.json(pass.listGroups({ outcome, key, how }, offset, limit));
+  });
+
+  router.get('/cleanup/shared-ids/spot', (req, res) => {
+    const { pass } = sharedIdsOr503(req);
+    res.json({ items: pass.listSpot(), counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
+  router.put('/cleanup/shared-ids/spot/:uuid/:key', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    const v = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    try {
+      pass.setVerdict(String(req.params.uuid), String(req.params.key), v);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+    res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
   // ---- More direct links: the pass over stage 4's stored store records ----
 
   const linksOr503 = (req: Request) => {

@@ -3202,6 +3202,77 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         ON proposed_changes (library_id, analysis_id, state, field, class) WHERE source = 'inherit';
     `,
   },
+  {
+    version: 43,
+    name: "Series order: Amazon's list agrees with the step's number",
+    // A series number the step took from a list place or the reading order, the models having
+    // flagged the series name, waited in review even where the series name stays as Calibre has
+    // it; Amazon's own list putting the book on the same number is a store of its own agreeing
+    // (2026-11-28: 〈物語〉シリーズ 撫物語 22, 本好き 第四部Ⅳ 16, 身代わり伯爵 婚前旅行Ⅱ 17).
+    sql: `
+      ALTER TABLE stage4_series_order ADD COLUMN store_agrees INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 44,
+    name: 'Store ids on several books (shared-store-ids.md)',
+    // The user's rule (2026-11-28): two books carry the same id only when they are the same book.
+    // shared_ids_state: the pass's Off/Preview/On and progress per library. shared_ids_groups:
+    // each value on 2+ books, what was decided and why (the looked-up record's request and
+    // titles). shared_ids_removals: a value a book loses. shared_ids_spot: the removals drawn for
+    // the spot check before On and the user's verdicts.
+    sql: `
+      CREATE TABLE shared_ids_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        paused_reason TEXT,
+        paused_detail TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE shared_ids_groups (
+        library_id   TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        value        TEXT NOT NULL,
+        holders_json TEXT NOT NULL CHECK (json_valid(holders_json)),
+        outcome      TEXT NOT NULL CHECK (outcome IN ('open', 'same', 'settled', 'lookup', 'review')),
+        how          TEXT,
+        why          TEXT,
+        keep_json    TEXT CHECK (keep_json IS NULL OR json_valid(keep_json)),
+        request_id   INTEGER,
+        tries        INTEGER NOT NULL DEFAULT 0,
+        record_json  TEXT CHECK (record_json IS NULL OR json_valid(record_json)),
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, key, value)
+      );
+      CREATE INDEX shared_ids_groups_outcome
+        ON shared_ids_groups (library_id, outcome, key, how);
+      CREATE TABLE shared_ids_removals (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        value        TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        how          TEXT NOT NULL,
+        proposed     INTEGER NOT NULL DEFAULT 0,
+        outcome      TEXT,
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, key)
+      );
+      CREATE INDEX shared_ids_removals_group ON shared_ids_removals (library_id, key, value);
+      CREATE INDEX shared_ids_removals_counts
+        ON shared_ids_removals (library_id, proposed, key, how, outcome);
+      CREATE TABLE shared_ids_spot (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        position     INTEGER NOT NULL,
+        verdict      TEXT CHECK (verdict IN ('right', 'wrong')),
+        decided_at   INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid, key)
+      );
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

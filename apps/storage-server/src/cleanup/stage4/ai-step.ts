@@ -967,6 +967,7 @@ export class Stage4Ai {
             title: c?.title ?? a.title,
             titleSrc: c?.title !== undefined ? (c.titleFrom ?? null) : null,
             review: c?.review ?? null,
+            storeAgrees: !!c?.storeAgrees,
           });
           if (!c) continue;
           so.choices++;

@@ -157,7 +157,9 @@ export const SITE_NAMES: Record<string, string> = {
   bookmeter: 'Bookmeter',
   natively: 'Natively',
   ndl: 'Web NDL Authorities (author readings)',
-  sudachi: 'Generated readings (Sudachi)'
+  sudachi: 'Generated readings (Sudachi)',
+  ndlsearch: 'NDL Search (ISBN records)',
+  googlebooks: 'Google Books (book pages)'
 };
 
 export const FIELD_NAMES: Record<string, string> = {
