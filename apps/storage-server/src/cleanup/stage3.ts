@@ -27,7 +27,7 @@ import { getLibrary } from '../calibre/libraries';
 import { resolveInside, statFile } from '../calibre/source-fs';
 import { tagsToCopy } from './batches';
 import { readFileMetadata } from './file-metadata';
-import { booksWithReaderData, findCalibreSource } from './handoff';
+import { booksWithReaderData } from './handoff';
 import { getSettings, isCustomTag } from './settings';
 import { calibreNameBytes, NAME_MAX_BYTES } from './stage2-rules';
 import { hashSourceFile, Pacer, readSnapshotBooks, type SnapshotBook } from './stage1';
@@ -1861,6 +1861,7 @@ export class Stage3Analysis {
     facts: Map<number, FactRow>,
     books: Map<number, Stage3Book>,
     customTags: string[],
+    memo: Map<number, number | null> = new Map(),
   ): { cls: string; rule: string; reason: string; keep: number | null; best: BestCopy } {
     const stored = x.pictures_json
       ? (JSON.parse(x.pictures_json) as { verdict: PictureVerdict })
@@ -1880,13 +1881,19 @@ export class Stage3Analysis {
       return fail('pictures_unread', "A copy's pages couldn't be read");
     if (!fa.sha256 || !fb.sha256 || fa.quality_error || fb.quality_error)
       return fail('pictures_unread', "A copy's file couldn't be read again before the choice");
-    const imagesOf = (f: FactRow) =>
-      f.images_json ? (JSON.parse(f.images_json) as ImageFact[]) : [];
-    const ia = imagesOf(fa);
-    const ib = imagesOf(fb);
-    const pagesOf = (xs: ImageFact[]) => xs.map((_, i) => i).filter((i) => isPage(xs[i]));
-    const ca = colourShare({ id: x.a_id, pictures: ia }, pagesOf(ia));
-    const cb = colourShare({ id: x.b_id, pictures: ib }, pagesOf(ib));
+    // Each book's colour worked out once per copy choice (a book is in many pairs).
+    const colourOf = (f: FactRow): number | null => {
+      if (memo.has(f.calibre_id)) return memo.get(f.calibre_id)!;
+      const xs = f.images_json ? (JSON.parse(f.images_json) as ImageFact[]) : [];
+      const share = colourShare(
+        { id: f.calibre_id, pictures: xs },
+        xs.map((_, i) => i).filter((i) => isPage(xs[i])),
+      );
+      memo.set(f.calibre_id, share);
+      return share;
+    };
+    const ca = colourOf(fa);
+    const cb = colourOf(fb);
     if (ca === null || cb === null)
       return fail('colour_unknown', "The same pages, but a copy's colour couldn't be read");
     if (Math.abs(ca - cb) >= DEFAULT_PICTURE_RULES.colourApart) {
@@ -2476,6 +2483,7 @@ export class Stage3Analysis {
     // set it was in look undecided after the removals (79 became 7,953 in the 2026-11-17
     // rehearsal, nothing more removed).
     const present = (id: number, uuid: string) => books.get(id)?.uuid === uuid;
+    const colourMemo = new Map<number, number | null>();
     db.transaction(() => {
       for (const x of pairs) {
         if (!present(x.a_id, x.a_uuid) || !present(x.b_id, x.b_uuid)) continue;
@@ -2509,7 +2517,7 @@ export class Stage3Analysis {
         if (x.class !== 'duplicate' && x.class !== 'superset') continue;
         if (x.source === 'pictures') {
           // Manga part D1: decided from the pages, the colour read by the quality step.
-          const d = this.pictureDecision(x, facts, books, settings.customTags);
+          const d = this.pictureDecision(x, facts, books, settings.customTags, colourMemo);
           x.class = d.cls as PairClass;
           x.rule = d.rule;
           x.reason = d.reason;
@@ -2558,8 +2566,21 @@ export class Stage3Analysis {
     })();
 
     const sets = decideSets(edges);
-    const readerBook = (uuid: string) =>
-      findCalibreSource(this.deps.main, p.libraryId, uuid)?.bookId;
+    // findCalibreSource's query, prepared once and asked once per book (manga part D1: it
+    // compiled the statement on every call, twice per book: 1.9 s of a 3.5 s step for
+    // manga-library's 1,319 removals on the PC). The same rows.
+    const sourceOf = this.deps.main.prepare(
+      `SELECT book_id FROM book_sources WHERE library_id = ? AND kind = 'calibre' AND calibre_uuid = ?`,
+    );
+    const readerOf = new Map<string, string | undefined>();
+    const readerBook = (uuid: string) => {
+      if (!readerOf.has(uuid))
+        readerOf.set(
+          uuid,
+          (sourceOf.get(p.libraryId, uuid) as { book_id: string } | undefined)?.book_id,
+        );
+      return readerOf.get(uuid);
+    };
     const allReader: string[] = [];
     for (const set of sets) {
       for (const id of set.members) {
