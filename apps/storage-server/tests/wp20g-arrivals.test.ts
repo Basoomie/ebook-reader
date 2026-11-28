@@ -1436,6 +1436,9 @@ describe('wp20g: the settle time on a folder’s first look', () => {
     expect(mid.p.cmp?.stage).toBe('text');
     // The books kept when it handed over are the ones the saved bar counts.
     expect(atTurn).toBe(mid.p.counts.compare!.done);
+    // The files the first run left waiting are counted in the read step's total (it showed
+    // "550 of 12" on the NAS when only never-seen files were counted).
+    expect(mid.p.counts.identify).toEqual({ done: N, total: N });
     const bar = runBar(mid.p, Date.now() + 1000);
     expect(bar).toMatchObject({ phase: 'compare', total: N });
     expect(bar.secondsLeft).not.toBeNull();
