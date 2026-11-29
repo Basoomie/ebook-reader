@@ -4022,7 +4022,7 @@ export class CleanupService {
       path.join(this.opts.calibreDir, lib.folder),
       book.filePath,
       at,
-      path.join(this.opts.cacheDir, 'cleanup', 'pages'),
+      this.opts.cacheDir,
     );
   }
 

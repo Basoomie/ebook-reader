@@ -23,6 +23,8 @@ import { testCalibreConfig, testConfig } from './test-app';
 
 export interface CleanupEnv {
   dbDir: string;
+  /** CACHE_DIR of the test server. */
+  cacheDir: string;
   root: CalibreRoot;
   lib: LibraryFixture;
   db: Database.Database;
@@ -121,6 +123,7 @@ export async function makeCleanupEnv({
   };
   const env: CleanupEnv = {
     dbDir: config.dbDir,
+    cacheDir: calibre.cacheDir,
     root,
     lib,
     db,
