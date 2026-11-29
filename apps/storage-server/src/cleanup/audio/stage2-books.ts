@@ -429,7 +429,7 @@ export class AudioStage2 {
       source: string;
     }[];
     const filesOf = db.prepare(
-      `SELECT f.id, f.rel_path, h.duration, h.tags_json, bf.disc FROM audio_book_files bf
+      `SELECT f.id, f.rel_path, h.duration, bf.disc FROM audio_book_files bf
        JOIN audio_files f ON f.id = bf.file_id LEFT JOIN audio_file_health h ON h.file_id = f.id
        WHERE bf.book_id = ? ORDER BY bf.position`,
     );
@@ -525,7 +525,7 @@ export class AudioStage2 {
       source: string;
     }[];
     const filesOf = db.prepare(
-      `SELECT f.id, f.rel_path, h.duration, bf.disc FROM audio_book_files bf
+      `SELECT f.id, f.rel_path, h.duration, h.tags_json, bf.disc FROM audio_book_files bf
        JOIN audio_files f ON f.id = bf.file_id LEFT JOIN audio_file_health h ON h.file_id = f.id
        WHERE bf.book_id = ? ORDER BY bf.position`,
     );

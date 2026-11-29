@@ -731,3 +731,64 @@ describe('WP22a units from the live rehearsal (U2b, U2c)', () => {
     expect(siblingFolderParts(['A (1 of 3)', 'A (3 of 3)'])).toEqual([]);
   });
 });
+
+describe('WP22a stage 2 on the database (U2b, U2c)', () => {
+  it('joins full-length files by their title tags and sibling part folders into one book', async () => {
+    const { AudioStage2 } = await import('../src/cleanup/audio/stage2-books');
+    const db = freshDb();
+    const fileRow = db.prepare(
+      `INSERT INTO audio_files (id, library, root, rel_path, ext, kind, size, mtime_ms, dev, ino,
+         nlink, first_seen_at, seen_at) VALUES (?, 'english', 'torrents', ?, '.mp3', 'audio', 1, 1, 1, ?, 1, 1, 1)`,
+    );
+    const health = db.prepare(
+      `INSERT INTO audio_file_health (file_id, size, mtime_ms, duration, tags_json, checked_at)
+       VALUES (?, 1, 1, ?, ?, 1)`,
+    );
+    const book = db.prepare(
+      `INSERT INTO audio_books (id, analysis_id, book_key, root, unit_rel_path, unit_kind, source,
+         name_raw, file_count, library) VALUES (?, 'a', ?, 'torrents', ?, 'folder', 'other', ?, ?, 'english')`,
+    );
+    const link = db.prepare(
+      'INSERT INTO audio_book_files (book_id, file_id, position, disc) VALUES (?, ?, ?, NULL)',
+    );
+    // Mistborn 3: names mark nothing, the title tags mark the parts; each file full length.
+    const m3 = 'GA/Mistborn 03';
+    book.run(1, `en:torrents:${m3}`, m3, 'Mistborn 03', 3);
+    for (const n of [1, 2, 3]) {
+      fileRow.run(n, `${m3}/MISTBORN030${n}.mp3`, n);
+      health.run(n, 26000, JSON.stringify({ title: `Mistborn 3 - The Hero of Ages (${n} of 3) ` }));
+      link.run(1, n, n - 1);
+    }
+    // Mistborn 1: three sibling folders "(N of 3)" of short files, nothing else in the parent.
+    const m1 = 'GA/1 Mistborn - The Final Empire';
+    for (const n of [1, 2, 3]) {
+      const dir = `${m1}/Mistborn 1 - The Final Empire (${n} of 3)`;
+      book.run(10 + n, `en:torrents:${dir}`, dir, `Mistborn 1 - The Final Empire (${n} of 3)`, 2);
+      for (const k of [1, 2]) {
+        const id = 100 + n * 10 + k;
+        fileRow.run(id, `${dir}/P0${k}.mp3`, id);
+        health.run(id, 3600, '{}');
+        link.run(10 + n, id, k - 1);
+      }
+    }
+    const self = {
+      deps: { db },
+      library: ENGLISH_AUDIO,
+      namedParts: new Set<number>(),
+      groupReasons: new Map(),
+    };
+    const p = { analysisId: 'a' } as never;
+    (
+      AudioStage2.prototype as unknown as {
+        groupEnglishFolders: (this: unknown, p: unknown, f: number, m: number, c: number) => void;
+      }
+    ).groupEnglishFolders.call(self, p, 120, 60, 3);
+    const books = db
+      .prepare('SELECT book_key, unit_rel_path, file_count FROM audio_books ORDER BY book_key')
+      .all();
+    expect(books).toEqual([
+      { book_key: `en:torrents:${m1}`, unit_rel_path: m1, file_count: 6 },
+      { book_key: `en:torrents:${m3}`, unit_rel_path: m3, file_count: 3 },
+    ]);
+  });
+});
