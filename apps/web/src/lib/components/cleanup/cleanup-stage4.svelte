@@ -33,6 +33,7 @@
     STAGE4_MODE_HINTS,
     aiBooksLine,
     aiGateRows,
+    aiMangaGateRows,
     aiBar,
     writeBar,
     writtenLine,
@@ -41,6 +42,7 @@
     lookupBar,
     fieldCounts,
     gateRows,
+    mangaGateRows,
     nativelyLine,
     readingsLine,
     siteLine,
@@ -459,6 +461,16 @@
               </li>
             {/each}
             {#if aiBooksLine(status.ai)}<li>{aiBooksLine(status.ai)}</li>{/if}
+            {#if aiMangaGateRows(status.ai).length}
+              <li class="font-medium">
+                Manga and image-only books ({n(status.ai.gate.manga?.books ?? 0)} labeled)
+              </li>
+              {#each aiMangaGateRows(status.ai) as row (row.field)}
+                <li class={row.below ? 'font-bold' : ''}>
+                  {row.field}: {row.confirmed} · {row.all}{row.below ? ' · paused for manga' : ''}
+                </li>
+              {/each}
+            {/if}
             <li>
               Answers not in the evidence (dropped): {n(status.ai.invented)}
               {#if status.ai.flaggedAgainstRules}
@@ -484,6 +496,16 @@
                   : ''}
               </li>
             {/each}
+            {#if mangaGateRows(gate).length}
+              <li class="font-medium">
+                Manga and image-only books ({n(gate.mangaBooks ?? 0)} labeled)
+              </li>
+              {#each mangaGateRows(gate) as row (row.field)}
+                <li class={row.below ? 'font-bold' : ''}>
+                  {row.field}: {row.percent} · {row.auto}{row.below ? ' · paused for manga' : ''}
+                </li>
+              {/each}
+            {/if}
             <li>
               Edition: {gate.kind.percent === null ? '–' : `${gate.kind.percent.toFixed(1)} %`} right
               ({n(gate.kind.right)} of {n(gate.kind.all)})

@@ -13,11 +13,12 @@
  *   last volume it covers (1-5 -> 5.9), unknown range = no number. v3's auto/review classes are
  *   kept, so the measured numbers stay comparable; WP20e's flagged fields use these guesses.
  */
-import { N, nfkc } from '../title-rules';
+import { N, NA, nfkc } from '../title-rules';
 import { editionKind, type EditionKind } from '../stage3-kinds';
 import { nums } from './pick';
 import {
   decide,
+  fixName,
   titleNumber,
   type Format,
   type RefRecord,
@@ -75,8 +76,11 @@ import {
  * another volume does not number the unnumbered first volume; a "bonus" with no volume of its
  * number is that volume; a flagged series name kept as Calibre has it does not hold a number from
  * the book's own title or one Amazon's list agrees with (cleanup.db 43).
+ * 15 (manga D2, 2026-11-28): a manga's credits from BookWalker's roles (原作 and 漫画/作画 authors,
+ * キャラクター原案 not credited; mangaCredits), its authors and illustrators not automatic without
+ * them where Amazon's roles can't tell; BookWalker picks need a close title (REPICK_VERSION 4).
  */
-export const STAGE4_RULES_VERSION = 14;
+export const STAGE4_RULES_VERSION = 15;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';
@@ -139,6 +143,8 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
     values.fmt = 'light novel' as Format;
   }
 
+  mangaCredits(values, auto, trace, r);
+
   const titles = [r.file.opf_title, r.calibre.cal_title];
   const k = editionKind(titles);
   values.kind = KIND_NAME[k.kind];
@@ -146,6 +152,77 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
 
   const numberGuess = guessNumber(values, trace, r, k.kind);
   return { values, auto, numberGuess, amazonRejected, kindMarker: k.marker, trace };
+}
+
+/**
+ * A manga's credits (manga D2, the user's rule at stop 0): 原作 and 漫画/作画 are both authors,
+ * キャラクター原案 (the novel's illustrator on a comic adaptation), 監修 and 協力 are not credited,
+ * and only cover or illustration roles make illustrators. Amazon gives the 原作 writer and the
+ * キャラクター原案 the same role (「その他」) and often a 作画 artist 「イラスト」, so the roles come from
+ * the BookWalker page when that page is the book (its cleaned title is the decided one).
+ */
+const MANGA_AUTHOR_ROLE =
+  /原作|原案|漫画|マンガ|まんが|作画|脚本|シナリオ|ストーリー|^作$|^画$|^著$|^著者$|^文$/u;
+const NOT_CREDITED_ROLE = /キャラクター|監修|協力|翻訳|訳|編集|^編$|構成|デザイン/u;
+const GENERIC_ROLE = /^(?:著|著者|作者|作家)$/u;
+const ILLUSTRATOR_ROLE = /イラスト|装画|表紙|カバー|挿絵|挿画/u;
+
+/** A credit role: an author, an illustrator, credited as neither ('none'), or unknown (null). */
+export function mangaCreditRole(role: string): 'author' | 'illustrator' | 'none' | null {
+  const r = nfkc(role).trim();
+  if (NOT_CREDITED_ROLE.test(r)) return 'none';
+  if (MANGA_AUTHOR_ROLE.test(r)) return 'author';
+  if (ILLUSTRATOR_ROLE.test(r)) return 'illustrator';
+  return null;
+}
+
+function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefRecord): void {
+  if (values.fmt !== 'manga') return;
+  const detail = r.bookwalker?.detail as { credits?: { role: string; name: string }[] } | null;
+  const credits = detail?.credits ?? [];
+  const bwIsBook =
+    !!trace.cleaned.bookwalker && N(trace.cleaned.bookwalker) === N(values.t) && credits.length > 0;
+  const amazon = trace.amazonIdentified ? (r.amazon?.product?.authors ?? []) : [];
+  // Roles that say who did what (原作, 漫画, キャラクター原案, イラスト…): with only 「著者」/「著」 for
+  // everyone the page tells nothing Amazon doesn't (manga D2 rehearsal: 臼井儀人, the cover's
+  // キャラクター原案, listed 「著者」 beside the artist; a company 「著」 beside マキアヴェッリ).
+  const telling = credits.some((c) => !GENERIC_ROLE.test(nfkc(c.role).trim()));
+  if (bwIsBook && telling) {
+    const authors: string[] = [];
+    const illustrators: string[] = [];
+    // A role the map doesn't know (「絵」 beside 「作」 in a コミックノベル) is nobody dropped: the
+    // credits are taken, unconfirmed (manga D2 rehearsal: 圭島ユウ, 「絵」, dropped as confirmed).
+    let unknown = false;
+    for (const c of credits) {
+      const kind = mangaCreditRole(c.role);
+      if (kind === null) unknown = true;
+      const name = fixName(c.name);
+      const list = kind === 'author' ? authors : kind === 'illustrator' ? illustrators : null;
+      if (list && !list.some((x) => NA(x) === NA(name))) list.push(name);
+    }
+    if (!authors.length) return;
+    const ils = illustrators.filter((x) => !authors.some((a) => NA(a) === NA(x)));
+    // A second source names one of them: Amazon (any role) or the file's creators.
+    const others = new Set(
+      [...amazon.map((a) => a.name), ...(r.file.creators ?? []).map((c) => c.name)].map((x) =>
+        NA(x),
+      ),
+    );
+    const seen = !unknown && authors.some((a) => others.has(NA(a)));
+    values.au = authors;
+    values.il = ils;
+    auto.au = seen;
+    auto.il = seen;
+    trace.mangaCredits = 'bookwalker';
+    return;
+  }
+  // No roles to go by: a person Amazon lists as 「その他」 or 「イラスト」 may be the 原作 writer, a
+  // キャラクター原案 or the 作画 artist, so neither list is sure.
+  if (amazon.some((a) => a.role === 'その他' || a.role.includes('イラスト'))) {
+    auto.au = false;
+    auto.il = false;
+    trace.mangaCredits = 'unsure';
+  }
 }
 
 /** Half-width digits (with a decimal) out of a title part. */

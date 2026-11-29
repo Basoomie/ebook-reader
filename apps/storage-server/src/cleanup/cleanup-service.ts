@@ -3098,6 +3098,8 @@ export class CleanupService {
                   all: ai.gate.all,
                   the600: ai.gate.the600,
                   checkD: ai.gate.checkD,
+                  text: ai.gate.text,
+                  manga: ai.gate.manga,
                 }
               : null,
             error: ai.error,

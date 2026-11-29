@@ -460,3 +460,32 @@ describe('a flagged series name kept as Calibre has it (2026-11-28)', () => {
     expect(p).toMatchObject({ class: 'review' });
   });
 });
+
+describe('author_sort follows the authors Calibre will hold (manga D2)', () => {
+  it('authors held for review (a value the cleanup wrote) keep the reading of the names Calibre has', () => {
+    const b = book('マルクス・アウレーリウス', ['マルクス・アウレーリウス']);
+    const props = proposeStage4({
+      book: b,
+      extras: { comments: null, series: null, seriesIndex: null } as never,
+      record,
+      decision: decision(['神谷美恵子']),
+      bookmeter: null,
+      natively: null,
+      readings: new Map<string, AuthorReading>([
+        ['神谷美恵子', { reading: 'カミヤ, ミエコ', source: 'ndl' }],
+        ['マルクス・アウレーリウス', { reading: 'マルクス・アウレーリウス', source: 'ndl' }],
+      ]),
+      cover: null,
+      applied: new Map([['authors', ['マルクス・アウレーリウス']]]) as never,
+      sameDistance: 5,
+      smallCoverPx: 800,
+      ai: null,
+    });
+    expect(props.find((p) => p.field === 'authors')).toMatchObject({
+      class: 'review',
+      reason: 'Would replace a value the cleanup wrote',
+    });
+    // Before the fix: 「カミヤ, ミエコ」 automatic beside マルクス・アウレーリウス.
+    expect(props.find((p) => p.field === 'author_sort')).toBeUndefined();
+  });
+});

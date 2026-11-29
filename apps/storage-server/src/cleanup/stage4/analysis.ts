@@ -19,6 +19,17 @@
  * Writes nothing but cleanup.db and the fetch cache.
  */
 import { saveGatePart, unionOfParts } from '../gate-parts';
+import {
+  labelGroup,
+  loadMangaLabels,
+  mangaLabelsFile,
+  mapMangaLabels,
+  isMangaBook,
+  isMangaGid,
+  isMangaLibrary,
+  MANGA_GID_PREFIX,
+  setMangaPause,
+} from '../format-gate';
 import type Database from 'better-sqlite3';
 import { calibreAsFound, type Stage4Write } from './as-found';
 import { randomUUID } from 'crypto';
@@ -63,8 +74,23 @@ import {
 } from './parse';
 import { bwAsAmazon, bwIdentified, bwSettles, STANDIN, titleStem } from './bw-standin';
 import { NEXT_STEPS, type FollowUps } from './eta';
-import { ASIN_RE, pickByVolume, pyQuote, queryTitle, sim } from './pick';
-import { amazonFacts, bwFacts, isMangaRecord, replaces, type BookFacts } from './record-judge';
+import {
+  ASIN_RE,
+  closeTitles,
+  pickByVolume,
+  pyQuote,
+  queryTitle,
+  sim,
+  TEXT_BOOK_CHARS,
+} from './pick';
+import {
+  amazonFacts,
+  bwFacts,
+  isMangaRecord,
+  clearlyNotTheBook,
+  replaces,
+  type BookFacts,
+} from './record-judge';
 import {
   evidenceStoreIds,
   proposeStage4,
@@ -210,6 +236,10 @@ export interface Stage4Progress {
     manga?: number;
     /** Books proposed again that version 2 had marked "evidence missing" (version 3). */
     healed?: number;
+    /** BookWalker pages that are not the book, set aside (version 4). */
+    notBook?: number;
+    /** Manga pages read again for their credits (version 4). */
+    credits?: number;
   };
   /**
    * The author readings found in NDL read again from the stored answers without NDL's notes
@@ -533,8 +563,11 @@ export const READINGS_VERSION = 1;
  * The fixed picker's one-time pass (repickStep). 2 (2026-11-22): a record that is the book is
  * kept, BookWalker's series lists are read whole (version 1 replaced 142 records that were right).
  * 3: the snapshot loaded first; the books version 2 marked "evidence missing" proposed again.
+ * 4 (manga D2, 2026-11-28): BookWalker picks need a title close to the book's (closeTitles); a
+ * stored BookWalker page that is not the book and has nothing better is set aside; a manga's own
+ * page is read again (from the cache) for its credits (parseBwCredits).
  */
-export const REPICK_VERSION = 3;
+export const REPICK_VERSION = 4;
 
 /** A BookWalker result that is a book page (a volume), not a series. */
 const isBwBook = (c: [string, string]) => c[0].includes('/de');
@@ -581,9 +614,7 @@ function setAsideBw(ev: OnlineEvidence, seriesKey: string | null): void {
  */
 function nextBw(ev: OnlineEvidence): [string, string] | null {
   if ((ev.bookwalker.rejected ?? []).length >= MANGA_TRIES * 2) return null;
-  const close = notRejected(ev, ev.bookwalker.search_candidates ?? []).filter(
-    (c) => sim(ev.query.title, c[1].replace(/[(（][^()（）]*[)）]\s*$/u, '')) >= 0.7,
-  );
+  const close = closeTitles(ev.query.title, notRejected(ev, ev.bookwalker.search_candidates ?? []));
   return pickByVolume(ev.query.title, close, ev.query.text_book, isBwBook);
 }
 
@@ -824,6 +855,27 @@ export class Stage4Analysis {
     return this.deps.dbDir ? defaultReferenceFile(this.deps.dbDir) : null;
   }
 
+  /**
+   * gold800's labels with the manga labels (manga D2, manga-labels.json; gate ids `m<id>`), and
+   * each labeled book's Calibre id in this library now.
+   */
+  allLabels(
+    libraryId: string,
+    gold: Record<string, Stage4Gold>,
+  ): { gold: Record<string, Stage4Gold>; mapped: Map<string, number> } {
+    const mapped = mapLabeledIds(this.db, libraryId, Object.keys(gold));
+    const all: Record<string, Stage4Gold> = { ...gold };
+    const { labels } = loadMangaLabels(
+      mangaLabelsFile(getSettings(this.db), this.deps.dbDir ?? undefined),
+    );
+    if (labels) {
+      for (const [gid, id] of mapMangaLabels(this.db, libraryId, Object.keys(labels.books)))
+        mapped.set(gid, id);
+      for (const [id, l] of Object.entries(labels.books)) all[`${MANGA_GID_PREFIX}${id}`] = l;
+    }
+    return { gold: all, mapped };
+  }
+
   private libraryDir(libraryId: string): string {
     const lib = getLibrary(this.deps.main, libraryId);
     if (!lib) throw new Error('The chosen library is not in the reader any more');
@@ -1019,7 +1071,7 @@ export class Stage4Analysis {
         : { gold: null, error: 'No labeled-books file is set' };
       p.labelsError = error;
       if (gold) {
-        const mapped = mapLabeledIds(this.db, p.libraryId, Object.keys(gold));
+        const { mapped } = this.allLabels(p.libraryId, gold as Record<string, Stage4Gold>);
         p.labeledIds = [...new Set([...mapped.values()])]
           .filter((id) => snap.books.get(id)?.filePath)
           .sort((a, b) => a - b);
@@ -1138,7 +1190,7 @@ export class Stage4Analysis {
     if (author.toLowerCase() === 'unknown') author = '';
     const ev: OnlineEvidence = {
       v: ONLINE_VERSION,
-      query: { title, author, text_book: (ref.chars ?? 0) >= 5000 },
+      query: { title, author, text_book: (ref.chars ?? 0) >= TEXT_BOOK_CHARS },
       amazon: {},
       ranobedb: {},
       bookwalker: {},
@@ -1701,7 +1753,12 @@ export class Stage4Analysis {
         }
         const items = parseBwList(body);
         ev.bookwalker.search_candidates = items.slice(0, 8);
-        const pick = pickByVolume(ev.query.title, notRejected(ev, items.slice(0, 8)), tb, isBwBook);
+        const pick = pickByVolume(
+          ev.query.title,
+          closeTitles(ev.query.title, notRejected(ev, items.slice(0, 8))),
+          tb,
+          isBwBook,
+        );
         if (pick && pick[0].includes('/series/')) {
           q.enqueue(
             { site: 'bookwalker', key: pick[0], url: pick[0], priority: prio },
@@ -1726,7 +1783,11 @@ export class Stage4Analysis {
         // The whole list (it was cut at 40: the pass that picked again from it missed every older
         // volume of a long series, the live run of 2026-11-22). 400 keeps a record small.
         ev.bookwalker.series_candidates = vols.slice(0, 400);
-        const pick = pickByVolume(ev.query.title, notRejected(ev, vols), tb);
+        const pick = pickByVolume(
+          ev.query.title,
+          closeTitles(ev.query.title, notRejected(ev, vols)),
+          tb,
+        );
         if (pick && pick[0] === ev.bookwalker.previous?.detail.url) {
           // The pick is the record the book has.
           this.keepPreviousBw(ev);
@@ -3795,9 +3856,14 @@ ${f?.colophon_text ?? ''}`,
       )
       .all(p.libraryId, r0.cursor) as { calibre_uuid: string; labeled: number }[];
     const slicer = new Slicer(p);
+    const mangaLibrary = isMangaLibrary(this.db, p.libraryId);
     for (const r of rows) {
       await slicer.maybeYield();
       r0.cursor = r.calibre_uuid;
+      // A book no longer in Calibre (moved out, removed) is left as it is: reopened, it could
+      // never be answered and proposed, and the lookups would wait for it for ever (manga D2:
+      // 202 of manga-library's 925 books gone from Calibre since their move, on a live copy).
+      if (!this.book(r.calibre_uuid)) continue;
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
       if (!ev) continue;
       const q = this.deps.queue;
@@ -3893,18 +3959,22 @@ ${f?.colophon_text ?? ''}`,
         }
         const s = ev.bookwalker.rejected?.length
           ? nextBw(ev)
-          : pickByVolume(qt, bwSearch.slice(0, 8), tb, isBwBook);
+          : pickByVolume(qt, closeTitles(qt, bwSearch.slice(0, 8)), tb, isBwBook);
         const cur = ev.bookwalker.detail ?? null;
         const curUrl = cur?.url ?? null;
         const oldSeries = this.requestKey(ev.requests['bookwalker-series']);
         const stored = ev.bookwalker.series_candidates ?? [];
-        let fetch: { url: string; step: 'bookwalker-series' | 'bookwalker-detail' } | null = null;
+        let fetch: {
+          url: string;
+          step: 'bookwalker-series' | 'bookwalker-detail';
+          reread?: boolean;
+        } | null = null;
         if (s && s[0].includes('/series/')) {
           // A list stored cut (exactly 40) is read whole again; another series is read.
           if (s[0] !== oldSeries || stored.length === 40)
             fetch = { url: s[0], step: 'bookwalker-series' };
           else {
-            const v = pickByVolume(qt, stored, tb);
+            const v = pickByVolume(qt, closeTitles(qt, stored), tb);
             if (
               v &&
               v[0] !== curUrl &&
@@ -3920,8 +3990,28 @@ ${f?.colophon_text ?? ''}`,
         ) {
           fetch = { url: s[0], step: 'bookwalker-detail' };
         }
+        if (
+          !fetch &&
+          cur &&
+          curUrl &&
+          isMangaBook(this.db, p.libraryId, r.calibre_uuid, mangaLibrary) &&
+          clearlyNotTheBook(bookFacts(), qt, bwFacts(cur))
+        ) {
+          // A manga's page that is clearly another book (picked before closeTitles), with no close
+          // result among the search's: set aside, the book goes on without BookWalker. Text books'
+          // pages stay as they are (manga D2 rehearsal: 6,704 of japanese-library's are another
+          // book, but asked again without them the models got two labeled illustrators wrong;
+          // their own measurement first).
+          setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+          changedBw = true;
+          r0.notBook = (r0.notBook ?? 0) + 1;
+        } else if (!fetch && !tb && cur && curUrl && cur.credits === undefined) {
+          // A manga's own page, parsed before its credits were read: read again (the cache answers).
+          fetch = { url: curUrl, step: 'bookwalker-detail', reread: true };
+          r0.credits = (r0.credits ?? 0) + 1;
+        }
         if (fetch) {
-          if (cur)
+          if (cur && !fetch.reread)
             ev.bookwalker.previous = {
               detail: cur,
               request: ev.requests['bookwalker-detail'] ?? null,
@@ -3934,7 +4024,7 @@ ${f?.colophon_text ?? ''}`,
             { site: 'bookwalker', key: fetch.url, url: fetch.url, priority: prio },
             w(fetch.step),
           );
-          r0.bookwalker++;
+          if (!fetch.reread) r0.bookwalker++;
         }
       }
 
@@ -3958,7 +4048,7 @@ ${f?.colophon_text ?? ''}`,
     if (rows.length < 200) {
       r0.phase = 'done';
       this.log(
-        `Stage 4: picks made again with the fixed picker (version ${REPICK_VERSION}): ${r0.reopened} books wait for another record (Amazon ${r0.amazon}, RanobeDB ${r0.ranobedb}, BookWalker ${r0.bookwalker}; BookWalker manga editions set aside for text books: ${r0.manga ?? 0})`,
+        `Stage 4: picks made again with the fixed picker (version ${REPICK_VERSION}): ${r0.reopened} books wait for another record (Amazon ${r0.amazon}, RanobeDB ${r0.ranobedb}, BookWalker ${r0.bookwalker}; BookWalker manga editions set aside for text books: ${r0.manga ?? 0}; BookWalker pages that are not the book set aside: ${r0.notBook ?? 0}; manga pages read again for their credits: ${r0.credits ?? 0})`,
       );
       if (r0.reopened > 0) {
         p.phase = 'lookups';
@@ -4023,13 +4113,14 @@ ${f?.colophon_text ?? ''}`,
   labeledBooks(p: Stage4Progress): { gid: string; uuid: string; gold: Stage4Gold }[] {
     const file = this.referenceFile();
     if (!file) return [];
-    const { gold } = loadGold(file);
-    if (!gold) return [];
+    const { gold: gold800 } = loadGold(file);
+    if (!gold800) return [];
     const snap = this.loadSnapshot(p.libraryId);
     const out: { gid: string; uuid: string; gold: Stage4Gold }[] = [];
-    for (const [gid, calibreId] of mapLabeledIds(this.db, p.libraryId, Object.keys(gold))) {
+    const { gold, mapped } = this.allLabels(p.libraryId, gold800 as Record<string, Stage4Gold>);
+    for (const [gid, calibreId] of mapped) {
       const book = snap.books.get(calibreId);
-      if (book) out.push({ gid, uuid: book.uuid, gold: (gold as Record<string, Stage4Gold>)[gid] });
+      if (book) out.push({ gid, uuid: book.uuid, gold: gold[gid] });
     }
     return out;
   }
@@ -4037,10 +4128,10 @@ ${f?.colophon_text ?? ''}`,
   async gateNow(p: Stage4Progress): Promise<Record<string, unknown> | null> {
     const file = this.referenceFile();
     if (!file) return null;
-    const { gold } = loadGold(file);
-    if (!gold) return null;
+    const { gold: gold800 } = loadGold(file);
+    if (!gold800) return null;
     const settings = getSettings(this.db);
-    const mapped = mapLabeledIds(this.db, p.libraryId, Object.keys(gold));
+    const { gold, mapped } = this.allLabels(p.libraryId, gold800 as Record<string, Stage4Gold>);
     // One gate across the libraries: this library's labeled books are saved, then the gate is
     // scored over every library's (each labeled book is in one library; one library = as before).
     const mine: GateBook4[] = [];
@@ -4059,25 +4150,43 @@ ${f?.colophon_text ?? ''}`,
       });
     }
     saveGatePart(this.db, STAGE, 'rules', this.deps.libraryId, mine);
-    const groups = { ABC: emptyScores(), D: emptyScores(), all: emptyScores() };
+    // Manga D2: the text and manga groups apart, by the label's format (format-gate.ts); the
+    // 600 and check D are gold800's samples as before.
+    const groups = {
+      ABC: emptyScores(),
+      D: emptyScores(),
+      all: emptyScores(),
+      text: emptyScores(),
+      manga: emptyScores(),
+    };
     const kind = { right: 0, all: 0 };
     let books = 0;
+    let mangaBooks = 0;
     for (const b of unionOfParts<GateBook4>(this.db, STAGE, 'rules', this.deps.libraryId)) {
-      const g = (gold as Record<string, Stage4Gold>)[b.gid];
+      const g = gold[b.gid];
       if (!g) continue;
       books += 1;
-      addScore(groups[g.sample === 'D' ? 'D' : 'ABC'], b.gid, b.values, b.auto as never, g);
+      if (!isMangaGid(b.gid))
+        addScore(groups[g.sample === 'D' ? 'D' : 'ABC'], b.gid, b.values, b.auto as never, g);
       addScore(groups.all, b.gid, b.values, b.auto as never, g);
+      const group = labelGroup(g.fmt) ?? 'text';
+      if (group === 'manga') mangaBooks += 1;
+      addScore(groups[group], b.gid, b.values, b.auto as never, g);
       kind.all += 1;
       if (g.kind === b.kind) kind.right += 1;
     }
     const fields: Record<string, unknown> = {};
     for (const f of SCORED_FIELDS) {
       const name = FIELD_NAMES[f];
-      const all = groups.all[f];
+      // The text group decides text books (and is the field's line on the page), the manga
+      // group manga and image-only books.
+      const all = groups.text[f];
       const pct = percent(all.right, all.auto);
       const bar = stage4Bar(settings, name);
       const below = pct !== null && all.auto >= settings.gate.minBooks && pct < bar;
+      const m = groups.manga[f];
+      const mPct = percent(m.right, m.auto);
+      const mBelow = mPct !== null && m.auto >= settings.gate.minBooks && mPct < bar;
       fields[name] = {
         auto: all.auto,
         scored: all.scored,
@@ -4085,6 +4194,14 @@ ${f?.colophon_text ?? ''}`,
         percent: pct,
         bar,
         below,
+        manga: {
+          auto: m.auto,
+          scored: m.scored,
+          right: m.right,
+          percent: mPct,
+          below: mBelow,
+          wrong: m.wrong.slice(0, 50),
+        },
         the600: {
           auto: groups.ABC[f].auto,
           right: groups.ABC[f].right,
@@ -4109,10 +4226,19 @@ ${f?.colophon_text ?? ''}`,
           `${pct!.toFixed(1)} % right on the labeled books (bar ${bar} %)`,
         );
       else resumeField(this.db, this.deps.libraryId, STAGE, name);
+      setMangaPause(
+        this.db,
+        STAGE,
+        name,
+        mBelow
+          ? `Manga and image-only books: ${mPct!.toFixed(1)} % right on the labeled manga (bar ${bar} %)`
+          : null,
+      );
     }
     const precision = {
       gate: {
         books,
+        mangaBooks,
         at: Date.now(),
         fields,
         kind: { ...kind, percent: percent(kind.right, kind.all) },

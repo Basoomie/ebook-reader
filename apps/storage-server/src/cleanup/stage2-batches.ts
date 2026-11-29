@@ -31,6 +31,7 @@ import { coverForCalibre, readCoverBytes } from './file-metadata';
 import { presentBookCount } from './handoff';
 import { getSettings } from './settings';
 import { listFieldPauses } from './stage2-gate';
+import { heldByGroup } from './format-gate';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, readStage2Snapshot, type Stage2Book } from './stage2-snapshot';
 import { readStage4Extras, type Stage4Extras } from './stage4/snapshot4';
@@ -572,11 +573,15 @@ export class Stage2Batches {
     this.reviewSplitNames(libraryId);
     this.liftNameHolds(libraryId);
     const settings = getSettings(this.db);
-    const paused = new Set(
-      listFieldPauses(this.db, libraryId, this.stage).flatMap((p) =>
-        this.stage === 4 ? (STAGE4_PAUSED_FIELDS[p.field] ?? [p.field]) : [p.field],
-      ),
-    );
+    const pauses = listFieldPauses(this.db, libraryId, this.stage);
+    const expand = (f: string) => (this.stage === 4 ? (STAGE4_PAUSED_FIELDS[f] ?? [f]) : [f]);
+    // Manga D2: stages 4 and 5 hold a field by its group's gate (format-gate.ts): the text
+    // group's pause holds text books, the manga group's manga and image-only books.
+    const plain = new Set(pauses.map((p) => p.field).flatMap(expand));
+    const isHeld =
+      this.stage === 4 || this.stage === 5
+        ? heldByGroup(this.db, libraryId, pauses, expand)
+        : (_uuid: string, field: string) => plain.has(field);
     const written: ReadonlySet<string> | null =
       this.stage === 4
         ? new Set<string>(STAGE4_WRITTEN_FIELDS)
@@ -624,7 +629,7 @@ export class Stage2Batches {
     const twice: { id: number; reason: string }[] = [];
     const twoValues = new Set<string>();
     for (const r of rows) {
-      if (paused.has(r.field)) continue;
+      if (isHeld(r.calibre_uuid, r.field)) continue;
       if (written && !written.has(r.field)) continue;
       const key = `${r.calibre_uuid}|${r.field}`;
       if (twoValues.has(key)) {

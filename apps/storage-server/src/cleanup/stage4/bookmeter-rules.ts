@@ -215,6 +215,27 @@ export interface Options {
 
 export const COMIC_LABEL = /コミックス|COMICS|Comics|コミック|ＣＯＭＩＣＳ|マンガ|漫画/u;
 
+/** A novel's label in a listing (「オーバーラップ文庫」, 「ヒーロー文庫」, 「HJ NOVELS」, 「カドカワBOOKS」). */
+export const NOVEL_LABEL =
+  /文庫|ノベルス|ノベルズ|ノベル|NOVELS|Novels|novels|新書|BOOKS|ブックス|新文芸/u;
+
+/**
+ * A novel's listing for a book that is a comic (manga D2, 2026-11-28): the comic's own adaptation
+ * of a light novel took the novel's listing (more registrations: 弱小ソシャゲ部 2, 寝取り魔法使いの
+ * 冒険 1, ポーション 第3話). A novel label outside the book's own title words, and no comic label.
+ */
+export function novelListingForComic(listing: string, bookTitles: readonly string[]): boolean {
+  let rest = nfkc(listing);
+  if (COMIC_LABEL.test(rest)) return false;
+  for (const t of bookTitles) {
+    const w = nfkc(t)
+      .replace(/\s*[0-9IVX０-９]+\s*$/u, '')
+      .trim();
+    if (w.length >= 2) rest = rest.split(w).join(' ');
+  }
+  return NOVEL_LABEL.test(rest);
+}
+
 const VOLUME_ONLY =
   /^(?:第?[0-9０-９一二三四五六七八九十百]+[巻話部]?|[上中下]|前編|中編|後編|上巻|中巻|下巻)$/u;
 

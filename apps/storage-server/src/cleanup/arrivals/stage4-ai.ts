@@ -26,6 +26,7 @@
  * labeled books keep their E values), scored against the bars. A field below its bar is decided
  * with E for the arrivals (E's gate is the library's, which passed).
  */
+import { MANGA_FORMATS } from '../format-gate';
 import type Database from 'better-sqlite3';
 import type { AiRunner } from '../../ai/runner';
 import { waitNeedsUser, waitText } from '../../ai/waits';
@@ -200,7 +201,9 @@ export class ArrivalStage4Ai {
         if (!inp) continue;
         items.push({
           key: itemKeyOf(view.libraryId, uuid),
-          evidence: stage4Evidence(inp.base),
+          evidence: stage4Evidence(inp.base, {
+            manga: MANGA_FORMATS.has(inp.decision.values.fmt),
+          }),
           labeled: false,
         });
       }

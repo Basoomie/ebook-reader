@@ -20,6 +20,7 @@ import {
   COMIC_LABEL,
   adaptationListing,
   makeRules,
+  novelListingForComic,
   type BookRow,
 } from './bookmeter-rules';
 import { clean } from './rules-v3';
@@ -34,7 +35,7 @@ export interface SameBook {
   own: string[];
 }
 
-export type SameFail = 'author' | 'volume' | 'title' | 'set' | 'comic' | 'adaptation';
+export type SameFail = 'author' | 'volume' | 'title' | 'set' | 'comic' | 'adaptation' | 'novel';
 
 /** How the title was found to be the same (kept in the decision). */
 export type SameHow = 'as-written' | 'reading' | 'subtitle' | 'order';
@@ -269,6 +270,8 @@ export function sameBook(
   if (!how) fails.push(volKey(hit.title) === volKey(book.title) ? 'title' : 'volume');
   const set = SET_WORD.exec(H);
   if (set && !own.some((t) => t.includes(set[0]))) fails.push('set');
+  if (book.fmt === 'manga' && novelListingForComic(hit.title, [book.series ?? '', book.title]))
+    fails.push('novel');
   if (book.fmt !== 'manga' && book.fmt !== 'image-only') {
     // A comic label outside the book's own title words (エロマンガ先生 is not a comic).
     let rest = H;
