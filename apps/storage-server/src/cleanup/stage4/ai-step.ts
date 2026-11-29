@@ -22,7 +22,7 @@ import { runSpend } from '../../ai/spend';
 import { dropOtherItems, itemDesigns, valueCounts, writeDecisions } from '../ai-decide/values';
 import { getSettings, stage4Bar } from '../settings';
 import { pauseField, resumeField } from '../stage2-gate';
-import { setMangaPause } from '../format-gate';
+import { MANGA_FORMATS, setMangaPause } from '../format-gate';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
 import {
   STAGE4_AI_DECIDE_VERSION,
@@ -680,7 +680,9 @@ export class Stage4Ai {
         if (!inp) continue;
         items.push({
           key: this.itemKey(p.libraryId, r.calibre_uuid),
-          evidence: stage4Evidence(inp.base),
+          evidence: stage4Evidence(inp.base, {
+            manga: MANGA_FORMATS.has(inp.decision.values.fmt),
+          }),
           labeled: r.labeled === 1,
         });
       }

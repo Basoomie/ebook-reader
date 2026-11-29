@@ -12,7 +12,6 @@ import { systemPrompt } from '../ai-decide/prompt-blocks';
 import type { AiStageSpec } from '../../ai/types';
 import type { AiField } from '../ai-decide/types';
 import type { RefRecord } from './rules-v3';
-import { TEXT_BOOK_CHARS } from './pick';
 
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const STAGE4_PROMPT_VERSION = 'calibre4-v1';
@@ -163,7 +162,7 @@ const pyStr = (v: unknown) => (v === null || v === undefined ? 'None' : String(v
  * The evidence of one book, from the sources as stage 4 fetched them (`baseRecord`: Amazon's
  * own page, not BOOK☆WALKER standing in for it; the model sees BOOK☆WALKER in its own section).
  */
-export function stage4Evidence(r: RefRecord): Stage4AiEvidence {
+export function stage4Evidence(r: RefRecord, opts: { manga?: boolean } = {}): Stage4AiEvidence {
   const f = (r.file ?? {}) as RefRecord['file'] & { publisher?: string[]; asin?: string | null };
   const a = r.amazon?.product ?? null;
   const rb = r.ranobedb ?? null;
@@ -214,9 +213,10 @@ export function stage4Evidence(r: RefRecord): Stage4AiEvidence {
       ? {
           title: bw.title,
           keywords: bw.keywords ?? null,
-          // A manga's credits only (manga D2): a text book's evidence stays as it was (with them,
-          // the models read a cover credit as the book's illustrator; check D, 2 books).
-          ...(Array.isArray(bw.credits) && bw.credits.length && (f.chars ?? 0) < TEXT_BOOK_CHARS
+          // A manga's or image-only book's credits only (manga D2; `opts.manga`: the rules'
+          // decided format): a text book's evidence stays as it was (with them, the models read a
+          // cover credit as a bonus short story's illustrator; check D, 2 books).
+          ...(opts.manga && Array.isArray(bw.credits) && bw.credits.length
             ? {
                 credits: (bw.credits as { name: string; role: string }[]).map((x) => ({
                   name: x.name,

@@ -121,7 +121,7 @@ describe('A: a manga credits the 原作 writer and the 漫画 artist, never the 
 
   it("the models see a manga's credits; a text book's evidence stays as it was", () => {
     const manga = mangaRecord(true);
-    expect(stage4Evidence(manga).bookwalker?.credits).toHaveLength(3);
+    expect(stage4Evidence(manga, { manga: true }).bookwalker?.credits).toHaveLength(3);
     const text = mangaRecord(true);
     text.file.chars = 120_000;
     expect(stage4Evidence(text).bookwalker).not.toHaveProperty('credits');
