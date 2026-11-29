@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 3f1a54dfa2bcbb7e
+ * build: 6a9acf49cf687901
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -965,7 +965,7 @@ function libraryOverview(books, states, opts) {
       }
     }
     if (book.series) {
-      const key = `${book.library}\0${book.series}`;
+      const key = `${book.library}\0${book.series.normalize("NFKC").toLowerCase()}`;
       seriesSet.add(key);
       let s = series.get(key);
       if (!s) {
@@ -975,10 +975,12 @@ function libraryOverview(books, states, opts) {
           started: false,
           lastDay: "",
           main: [],
-          all: []
+          all: [],
+          names: /* @__PURE__ */ new Map()
         };
         series.set(key, s);
       }
+      s.names.set(book.series, (s.names.get(book.series) ?? 0) + 1);
       if (facts.started) s.started = true;
       if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
       s.all.push({ id: book.id, index: book.index, added: book.added });
@@ -1018,15 +1020,15 @@ function libraryOverview(books, states, opts) {
   for (const s of series.values()) {
     if (!s.started) continue;
     seriesStarted += 1;
-    const numbered = s.main.filter((v) => v.index !== null);
-    const caughtUp = s.main.length > 0 && (numbered.length > 0 ? numbered.reduce((top, v) => v.index > top.index ? v : top).finished : s.main.every((v) => v.finished));
+    const caughtUp = s.main.length > 0 && s.main.every((v) => v.finished);
     if (caughtUp) seriesCaughtUp += 1;
+    const name = [...s.names].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
     startedList.push({
-      name: s.name,
+      name,
       library: s.library,
       finished: s.main.filter((v) => v.finished).length,
       total: s.main.length,
-      query: exactQuery("series", s.name),
+      query: exactQuery("series", name),
       bookIds: [...s.all].sort(
         (a, b) => (a.index ?? Infinity) - (b.index ?? Infinity) || a.added - b.added || (a.id < b.id ? -1 : 1)
       ).map((v) => v.id),

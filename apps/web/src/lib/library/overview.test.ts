@@ -97,6 +97,53 @@ describe('library overview: the books behind Arrivals and Series', () => {
 });
 
 describe('library overview: rules', () => {
+  it('a series is one per folded name, and caught up only when every volume is finished', () => {
+    const vol = (id: string, series: string, index: number): OverviewBook => ({
+      id,
+      library: 'L',
+      series,
+      index,
+      chars: 1,
+      level: null,
+      added: Date.parse('2026-01-01T00:00:00Z'),
+      tags: [],
+      authors: []
+    });
+    const fin = (day: string): OverviewState => ({
+      status: 'completed',
+      readThroughs: [{ finished: true, finishedOn: day, startedOn: null }]
+    });
+    const books = [
+      // "?" on volume 1, "？" on 2 and 3 (as Calibre had 辺境モブ貴族…).
+      vol('a1', '良い嫁なんだが?', 1),
+      vol('a2', '良い嫁なんだが？', 2),
+      vol('a3', '良い嫁なんだが？', 3),
+      // Every book numbered 1 (近代麻雀戦術シリーズ).
+      vol('b1', '戦術', 1),
+      vol('b2', '戦術', 1),
+      vol('b3', '戦術', 1),
+      // The last volume finished first.
+      vol('c1', '順番', 1),
+      vol('c2', '順番', 2)
+    ];
+    const states = new Map<string, OverviewState>([
+      ['a1', fin('2026-11-01')],
+      ['b1', fin('2026-11-02')],
+      ['c2', fin('2026-11-03')]
+    ]);
+    const got = run(books, states);
+    expect(got.series).toBe(3);
+    expect(got.seriesCaughtUp).toBe(0);
+    expect(got.startedSeries.map((x) => [x.name, x.finished, x.total, x.caughtUp])).toEqual([
+      ['順番', 1, 2, false],
+      ['戦術', 1, 3, false],
+      ['良い嫁なんだが？', 1, 3, false]
+    ]);
+    states.set('b2', fin('2026-11-04'));
+    states.set('b3', fin('2026-11-05'));
+    expect(run(books, states).seriesCaughtUp).toBe(1);
+  });
+
   it("an Unread book with only Start over's empty read-through is not started", () => {
     const books: OverviewBook[] = [
       {

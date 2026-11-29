@@ -20,8 +20,9 @@ import { FORMAT_LABELS, GENRE_LABELS } from './tag-kinds';
  * - A book with two format tags counts once, under the first of FORMAT_LABELS.
  * - Your level: the median Natively level of your last `levelBooks` finished books that have
  *   one (newest finished day first), at least 5 of them, rounded.
- * - Series (one library each): started when a book is; caught up when the highest-numbered
- *   main volume (not N.1 bonus or N.9 omnibus) is finished; partway = started, not caught up.
+ * - Series (one library each, by folded name as the Library groups them: "?" and "？" are one
+ *   series): started when a book is; caught up when every main volume here (not N.1 bonus or
+ *   N.9 omnibus) is finished; partway = started, not caught up.
  * - Authors: "Unknown" (Calibre's word for no author) is left out.
  * - Months: the last 12, the current one last, in the caller's day keys (its time zone).
  */
@@ -306,6 +307,8 @@ export function libraryOverview(
       lastDay: string;
       main: { index: number | null; finished: boolean }[];
       all: { id: string; index: number | null; added: number }[];
+      /** Each spelling and its books: the one most books have is shown. */
+      names: Map<string, number>;
     }
   >();
   const unfinished: OverviewBook[] = [];
@@ -368,7 +371,9 @@ export function libraryOverview(
       }
     }
     if (book.series) {
-      const key = `${book.library}\u0000${book.series}`;
+      // One series per library and folded name, as the Library groups it (a name Calibre has
+      // with "?" on one volume and "？" on the next is one series).
+      const key = `${book.library}\u0000${book.series.normalize('NFKC').toLowerCase()}`;
       seriesSet.add(key);
       let s = series.get(key);
       if (!s) {
@@ -378,10 +383,12 @@ export function libraryOverview(
           started: false,
           lastDay: '',
           main: [],
-          all: []
+          all: [],
+          names: new Map()
         };
         series.set(key, s);
       }
+      s.names.set(book.series, (s.names.get(book.series) ?? 0) + 1);
       if (facts.started) s.started = true;
       if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
       s.all.push({ id: book.id, index: book.index, added: book.added });
@@ -429,19 +436,18 @@ export function libraryOverview(
   for (const s of series.values()) {
     if (!s.started) continue;
     seriesStarted += 1;
-    const numbered = s.main.filter((v) => v.index !== null);
-    const caughtUp =
-      s.main.length > 0 &&
-      (numbered.length > 0
-        ? numbered.reduce((top, v) => (v.index! > top.index! ? v : top)).finished
-        : s.main.every((v) => v.finished));
+    // Caught up: every main volume here finished. (Only the highest number finished counted
+    // before: a series whose books all carry one number, or whose last volume you read first,
+    // showed as caught up.)
+    const caughtUp = s.main.length > 0 && s.main.every((v) => v.finished);
     if (caughtUp) seriesCaughtUp += 1;
+    const name = [...s.names].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
     startedList.push({
-      name: s.name,
+      name,
       library: s.library,
       finished: s.main.filter((v) => v.finished).length,
       total: s.main.length,
-      query: exactQuery('series', s.name),
+      query: exactQuery('series', name),
       bookIds: [...s.all]
         .sort(
           (a, b) =>
