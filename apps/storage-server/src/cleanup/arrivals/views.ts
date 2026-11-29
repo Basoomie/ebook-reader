@@ -174,6 +174,16 @@ export function arrivalsStatus(
         ).n,
         // Books and archives not looked at yet (waiting to settle): a first run is done without any.
         waiting,
+        // Manga part D1: the folder's files not imported now, whichever run found them (the
+        // "Not imported" list's count; a run's report counts only what that run decided).
+        notImported: (
+          db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
+               WHERE outcome IN ('not_imported', 'unreadable') AND pair_key = ? AND gone_at IS NULL`,
+            )
+            .get(key) as { n: number }
+        ).n,
         settleMinutes: settings.arrivals.settleMinutes,
       };
     });
@@ -375,14 +385,22 @@ const csvCell = (v: unknown) => {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** The "Not imported" list (file, format, reason) as CSV, for the page's download. */
-export function notImportedCsv(db: Database.Database): string {
+/**
+ * The "Not imported" list (file, format, reason) as CSV, for the page's download: the same files
+ * as the list (manga part D1: it added the too-long files, which have their own list, and took
+ * every library's).
+ */
+export function notImportedCsv(db: Database.Database, libraryId: string | null = null): string {
   const rows = db
     .prepare(
       `SELECT pair_key, rel_path, size, format, outcome, detail FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-       WHERE outcome IN ('not_imported', 'unreadable', 'too_long') AND gone_at IS NULL ORDER BY outcome, pair_key, id`,
+       WHERE outcome IN ('not_imported', 'unreadable') AND gone_at IS NULL${
+         libraryId
+           ? ' AND pair_key IN (SELECT pair_key FROM calibre_arrival_pairs WHERE library_id = ?)'
+           : ''
+       } ORDER BY outcome, pair_key, id`,
     )
-    .all() as {
+    .all(...(libraryId ? [libraryId] : [])) as {
     pair_key: string;
     rel_path: string;
     size: number;

@@ -219,7 +219,7 @@ describe('wp20g: files and formats', () => {
       } as never,
       now,
     );
-    expect(cmp.part).toEqual({ index: 4, count: 6, stage: 'measure' });
+    expect(cmp.part).toEqual({ index: 4, count: 7, stage: 'measure' });
     expect(cmp.secondsLeft).toBe(840);
     // While the run waits for another stage's analysis, no time left (the pace would count the
     // wait as work).

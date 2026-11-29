@@ -172,8 +172,24 @@ describe('the new arrivals card', () => {
         report
       }
     };
+    // The run's own not-imported count is not the card's: the folder's is (manga part D1: run 14
+    // decided 4 of the 31; the 27 others were decided by run 13).
     expect(arrivalsSummary(s)).toBe(
-      'Last run: 3 would be added (Preview), 12 copies of library books, 5 not imported, 1 waiting, 1 to look at.'
+      'Last run: 3 would be added (Preview), 12 copies of library books, 1 waiting, 1 to look at.'
+    );
+    const folder = {
+      key: 'mg|manga',
+      id: 'mg',
+      source: 'manga',
+      libraryId: 'manga-library',
+      firstRunId: 13,
+      firstDoneAt: 1,
+      wouldAdd: 501,
+      added: 0,
+      notImported: 31
+    };
+    expect(arrivalsSummary({ ...s, pairs: [folder] })).toBe(
+      'Last run: 3 would be added (Preview), 12 copies of library books, 1 waiting, 1 to look at. Not imported: 31 files (the list below).'
     );
     const lines = arrivalsReportLines(s);
     expect(lines[0]).toBe('Files looked at by format: EPUB 16, AZW3 5.');

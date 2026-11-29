@@ -3273,6 +3273,24 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       );
     `,
   },
+  {
+    version: 45,
+    name: 'Manga part D1: picture books compared by their pages',
+    // Stage 3's picture pairs (source 'pictures') keep their page measures and verdict; the
+    // pairs' lists filter by source (polled: lessons 3). The page facts themselves stay in
+    // text_facts.images_json and the regenerable cache.
+    sql: `
+      ALTER TABLE content_pairs ADD COLUMN pictures_json TEXT
+        CHECK (pictures_json IS NULL OR json_valid(pictures_json));
+      CREATE INDEX content_pairs_source ON content_pairs (analysis_id, source, class);
+      -- New picture books decided "new" before their pages were compared (the manga pair's 501
+      -- in its Preview): compared again by the next run, so none is added unchecked.
+      UPDATE calibre_arrival_files SET facts_json = json_remove(facts_json, '$.compared')
+        WHERE outcome = 'new' AND gone_at IS NULL AND facts_json IS NOT NULL
+          AND json_extract(facts_json, '$.text.imageOnly') = 1
+          AND json_extract(facts_json, '$.pictures') IS NULL;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

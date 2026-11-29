@@ -22,11 +22,15 @@
     spreadLine
   } from '$lib/cleanup/stage3-text';
   import { tagsText } from '$lib/cleanup/cleanup-text';
+  import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import PairPages from './cleanup-pair-pages.svelte';
 
   export let pair: Stage3Pair;
   /** Show the decision buttons. */
   export let decide = false;
   export let busy = false;
+  /** Manga part D1: shows a picture pair's pages (left out where no api is given). */
+  export let api: CleanupApi | null = null;
 
   const dispatch = createEventDispatcher<{
     decide: { pair: Stage3Pair; decision: PairDecision };
@@ -44,7 +48,7 @@
 
 <li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="cleanup-pair">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <span class="font-bold">{classText(pair.class)}</span>
+    <span class="font-bold">{classText(pair.class, pair.source)}</span>
     <span class="text-c-muted">{pair.reason ?? pair.error ?? ''}</span>
   </div>
   <div class="grid gap-2 sm:grid-cols-2">
@@ -63,6 +67,7 @@
     {/each}
   </div>
   {#if overlap}<p>{overlap}</p>{/if}
+  {#if api && pair.source === 'pictures' && pair.pictures}<PairPages {api} {pair} />{/if}
   {#if spread}<p data-testid="cleanup-pair-spread">{spread}</p>{/if}
   {#if measures.length}
     <ul class="flex flex-col" data-testid="cleanup-pair-measures">

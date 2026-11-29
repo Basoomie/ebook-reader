@@ -85,6 +85,21 @@ export function jpegQuantization(bytes: Buffer): number | null {
   return null;
 }
 
+/** Mean over the pixels of the largest difference between their channels (0 for grey). */
+export function chromaOfPixels(px: Uint8Array | Buffer, channels: number): number {
+  if (channels < 3) return 0;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i + 2 < px.length; i += channels) {
+    const r = px[i];
+    const g = px[i + 1];
+    const b = px[i + 2];
+    sum += Math.max(r, g, b) - Math.min(r, g, b);
+    n++;
+  }
+  return n ? Math.round((sum / n) * 10) / 10 : 0;
+}
+
 /** The facts of one image, or null when sharp can't read it. */
 export async function imageFactOf(bytes: Buffer): Promise<ImageFact | null> {
   try {
@@ -96,14 +111,60 @@ export async function imageFactOf(bytes: Buffer): Promise<ImageFact | null> {
       .resize(N, N, { fit: 'fill' })
       .raw()
       .toBuffer({ resolveWithObject: true });
+    const rgb = await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .removeAlpha()
+      .toColourspace('srgb')
+      .resize(16, 16, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
     return {
       phash: phashOfPixels(data),
       side: Math.max(meta.width, meta.height),
       quant: meta.format === 'jpeg' ? jpegQuantization(bytes) : null,
+      chroma: chromaOfPixels(rgb.data, rgb.info.channels),
     };
   } catch {
     return null;
   }
+}
+
+/** Pictures whose colour is read when the page facts were read before the colour measure. */
+export const COLOUR_SAMPLE = 16;
+
+/**
+ * Manga part D1: the colour of up to COLOUR_SAMPLE evenly spaced pictures (of `min` px and more)
+ * of a book whose page facts were read before the colour measure, set in a copy of those facts.
+ * `entries` are the book's picture entries in the facts' order (manifest order). A picture whose
+ * place doesn't match (the facts' count differs) is left as it was.
+ */
+export async function sampleChroma(
+  file: string,
+  entries: string[],
+  facts: ImageFact[],
+  counted?: { bytes: number },
+  min = 200,
+): Promise<ImageFact[]> {
+  const out = facts.map((f) => ({ ...f }));
+  if (entries.length !== facts.length) return out;
+  const pages = out.map((f, i) => (f.side >= min ? i : -1)).filter((i) => i >= 0);
+  const step = Math.max(1, pages.length / COLOUR_SAMPLE);
+  const pick = new Set<number>();
+  for (let k = 0; k < pages.length && pick.size < COLOUR_SAMPLE; k += step)
+    pick.add(pages[Math.floor(k)]);
+  const zip = await ZipFile.open(file, openSourceFile);
+  try {
+    for (const i of pick) {
+      const entry = zip.get(entries[i]);
+      if (!entry || entry.size === 0 || entry.size > MAX_IMAGE_BYTES) continue;
+      const bytes = await zip.readBytes(entry, MAX_IMAGE_BYTES);
+      if (counted) counted.bytes += bytes.length;
+      const fact = await imageFactOf(bytes);
+      if (fact && fact.phash === out[i].phash) out[i].chroma = fact.chroma;
+    }
+  } finally {
+    await zip.close();
+  }
+  return out;
 }
 
 /**

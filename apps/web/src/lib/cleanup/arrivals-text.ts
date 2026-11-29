@@ -55,6 +55,8 @@ export interface ArrivalsPair {
   /** Books and archives not looked at yet (waiting to settle); older servers leave it out. */
   waiting?: number;
   settleMinutes?: number;
+  /** Manga part D1: the folder's files not imported now, whichever run found them. */
+  notImported?: number;
 }
 
 export interface ArrivalsStatus {
@@ -223,13 +225,13 @@ export function arrivalsSummary(s: ArrivalsStatus | null): string {
     sum(o, ['identical', 'duplicate'])
       ? `${n(sum(o, ['identical', 'duplicate']))} copies of library books`
       : null,
-    sum(o, ['not_imported', 'unreadable'])
-      ? `${n(sum(o, ['not_imported', 'unreadable']))} not imported`
-      : null,
     sum(o, ['waiting', 'downloading']) ? `${n(sum(o, ['waiting', 'downloading']))} waiting` : null,
     r.newReview ? `${n(r.newReview)} to look at` : null
   ].filter((x): x is string => x !== null);
-  return `Last run: ${parts.join(', ')}.`;
+  // Manga part D1: the folders' files not imported now, whichever run found them (the last
+  // run's own count showed 4 where the list had 31: the other 27 were found by the run before).
+  const notImported = (s.pairs ?? []).reduce((a, p) => a + (p.notImported ?? 0), 0);
+  return `Last run: ${parts.join(', ')}.${notImported ? ` Not imported: ${n(notImported)} files (the list below).` : ''}`;
 }
 
 function seconds(s: number): string {

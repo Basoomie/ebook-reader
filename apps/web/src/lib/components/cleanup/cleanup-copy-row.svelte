@@ -50,8 +50,9 @@
     </div>
     <div class="text-c-muted">
       {#if ev.rule === 'stage3' && ev.stage3}
-        {classText(ev.stage3.class)}: {pct(ev.stage3.removedInKept)} of the removed copy’s text is in
-        the copy that stays, {pct(ev.stage3.keptInRemoved)} the other way.
+        {classText(ev.stage3.class, ev.stage3.basis ?? null)}: {pct(ev.stage3.removedInKept)} of the
+        removed copy’s {ev.stage3.basis === 'pictures' ? 'pages are' : 'text is'} in the copy that stays,
+        {pct(ev.stage3.keptInRemoved)} the other way.
         {ev.stage3.byUser
           ? 'You chose this copy to go.'
           : ev.stage3.decidedBy === 'claude'

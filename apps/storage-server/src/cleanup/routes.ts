@@ -1265,6 +1265,25 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     }
   });
 
+  // Manga part D1: one page of a picture pair's copy (a small JPEG) for the review row.
+  router.get(
+    '/cleanup/stage3/pairs/:id/page',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const side = req.query.side === 'b' ? 'b' : 'a';
+      const at = Math.max(0, Math.floor(Number(req.query.at) || 0));
+      let jpeg: Buffer;
+      try {
+        jpeg = await service.stage3PairPage(libOf(service, req), Number(req.params.id), side, at);
+      } catch (err) {
+        throw new ApiError(404, 'not_found', (err as Error).message);
+      }
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(jpeg);
+    }),
+  );
+
   router.get('/cleanup/stage3/gate', (req, res) => {
     const service = serviceOr503(options);
     res.json({ gate: service.stage3Gate(libOf(service, req)) });
@@ -1967,11 +1986,13 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     }
   });
 
-  router.get('/cleanup/arrivals/not-imported.csv', (_req, res) => {
+  router.get('/cleanup/arrivals/not-imported.csv', (req, res) => {
     const service = serviceOr503(options);
+    const library =
+      typeof req.query.library === 'string' && req.query.library ? req.query.library : null;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="not-imported.csv"');
-    res.send('\ufeff' + notImportedCsv(service.db));
+    res.send('\ufeff' + notImportedCsv(service.db, library));
   });
 
   router.post('/cleanup/arrivals/reviews/:id', (req, res) => {
