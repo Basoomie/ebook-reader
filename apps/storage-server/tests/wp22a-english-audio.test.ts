@@ -114,8 +114,8 @@ describe('books from files (U1-U5)', () => {
     expect(byTitle.get('Carrie')).toMatchObject({ files: [2], kind: 'single' });
     // Short among other titles: its own book, not parts of the folder.
     expect(byTitle.get('Mile 81')).toMatchObject({ files: [3], kind: 'single' });
-    // Two files of one title, numbered only and the same length: copies, each its own book.
-    expect(g.filter((x) => x.title.startsWith('The Eyes of the Dragon')).length).toBe(2);
+    // Numbered only and about as long: still the parts of one book (decision 5; Pet Sematary).
+    expect(byTitle.get('The Eyes of the Dragon')).toMatchObject({ files: [6, 7], kind: 'parts' });
     expect(g.reduce((a, x) => a + x.files.length, 0)).toBe(files.length);
   });
 

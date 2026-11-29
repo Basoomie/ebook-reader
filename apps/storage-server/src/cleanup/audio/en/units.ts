@@ -10,9 +10,9 @@
  *      marks' order (GraphicAudio's "Part 1 of 3" too: one book per novel, decided 2026-11-28).
  *   U3 every other file is its own book when the folder holds more than one title, or when it
  *      is full length; a folder of short files of one title (chapter files) is one book in parts.
- *   U4 never parts: files that each carry their own ASIN; two files of one title marked only by
- *      a bare number ("(2)", "- 2", "02 ") whose lengths are within the copies hint: copies, each
- *      its own book (stage 3 compares them). Explicit marks ("1 of 2", Part, Disc, CD) are parts.
+ *   U4 never parts: files that each carry their own ASIN. A bare number ("(2)", "- 2") marks
+ *      parts too (decision 5), even when the two halves are about as long: Pet Sematary (1)/(2)
+ *      are the two halves of one recording (WP22a stop 1, checked by fingerprints).
  */
 import { idsInNamesEn } from './names';
 
@@ -94,8 +94,8 @@ export function partMark(name: string): Mark | null {
 export function englishFolderGroups(
   files: UnitFileIn[],
   fullMinutes: number,
-  copyMinutes: number,
-  copyPercent: number,
+  _copyMinutes: number,
+  _copyPercent: number,
 ): FileGroup[] {
   const all = files.map((_, i) => i);
   if (files.length <= 1) {
@@ -163,23 +163,6 @@ export function englishFolderGroups(
       continue;
     }
     const explicit = ms.every((m) => m!.kind === 'explicit');
-    if (!explicit && idx.length === 2) {
-      const [a, b] = idx.map((i) => files[i].seconds);
-      if (typeof a === 'number' && typeof b === 'number') {
-        const longest = Math.max(a, b);
-        const similar = longest - Math.min(a, b) <= (longest * copyPercent) / 100;
-        if (similar && Math.min(a, b) >= copyMinutes * 60) {
-          for (const i of idx)
-            out.push(
-              single(
-                i,
-                'Two files of one title of the same length, numbered only: copies, each its own book (stage 3 compares them)',
-              ),
-            );
-          continue;
-        }
-      }
-    }
     const ordered = [...idx].sort((x, y) => marks[x]!.n - marks[y]!.n);
     out.push({
       files: ordered,
