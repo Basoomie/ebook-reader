@@ -381,3 +381,17 @@ describe('manga credits: generic roles, and no author as illustrator', () => {
     ]);
   });
 });
+
+describe("a manga's artist Amazon credits as an author is never only its illustrator", () => {
+  it('drops the illustrator value; nobody is added to the authors', async () => {
+    const { decideStage4Ai } = await import('../src/cleanup/stage4/ai-decide');
+    const d = decideStage4(mangaRecord(true));
+    d.values.au = ['岩船晶'];
+    d.values.il = ['戸部淑'];
+    d.trace.amazonIdentified = true;
+    d.trace.amazon = { ...d.trace.amazon!, au: ['岩船晶', '戸部淑'] };
+    const out = decideStage4Ai(d, { primary: null, secondary: null }, '');
+    expect(out.il.decision.value).toEqual([]);
+    expect(out.au.decision.value).toEqual(['岩船晶']);
+  });
+});
