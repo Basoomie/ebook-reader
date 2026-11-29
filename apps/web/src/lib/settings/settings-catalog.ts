@@ -163,6 +163,16 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
       'How many of a series’ volume 1 readers on 読書メーター went on to volume 2, for the Series tab’s sort and the kept: search, and when a series gets none. The same on every device.',
     keywords: 'went on to vol 2 kept: series retention readers 読書メーター sort'
   },
+  // The Library's Overview tab (2026-11-28): after "Went on to vol 2".
+  {
+    id: 'library-overview',
+    tab: 'Library',
+    jp: '概要',
+    title: 'Overview',
+    description:
+      'The Library’s Overview tab: what the library holds next to what you have read. The same on every device. Which sections show is chosen with Edit on the tab itself.',
+    keywords: 'overview statistics library stats your level pace genres authors arrivals'
+  },
   {
     id: 'library-book-page',
     tab: 'Library',
@@ -669,6 +679,28 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     title: 'Clear recently viewed',
     description: 'Empties the list on every device. The books stay in your library.',
     keywords: 'recently viewed history delete forget clear'
+  },
+  {
+    id: 'overview-on-collections',
+    section: 'library-overview',
+    title: 'Overview tab on collections',
+    description: 'Each collection gets the same tab, counted inside that collection.',
+    keywords: 'overview collections tab'
+  },
+  {
+    id: 'overview-level-books',
+    section: 'library-overview',
+    title: '“Your level” is worked out from your last',
+    description:
+      'Finished books that have a Natively level. The middle level of these marks your level (at least 5 are needed).',
+    keywords: 'your level natively difficulty finished'
+  },
+  {
+    id: 'overview-pace-days',
+    section: 'library-overview',
+    title: '“At your pace” uses your reading of the last',
+    description: 'Your reading speed and time per day over these days, from your Stats.',
+    keywords: 'pace reading speed time per day years'
   },
   {
     id: 'series-kept-min-readers',

@@ -34,6 +34,9 @@ import {
 import { catalogVersion } from '../catalog/catalog-version';
 import { BOOK_SORT_KEYS, GROUP_SORT_KEYS, parseBookSort, parseGroupSort } from '../catalog/sort';
 import { InvalidQueryError } from '../catalog/query-parser';
+import { catalogTimeZone, setCatalogTimeZone } from '../catalog/search-sql';
+import { overviewFor, type OverviewData } from '../catalog/overview';
+import { readSettings, serverTimeZone } from '../notifications/settings';
 import { RegexTimeoutError, SearchRunner } from '../catalog/search-runner';
 import { figureNeeds, prepareFigures } from '../catalog/series-figures';
 import { UUID_RE } from '../sync/kinds';
@@ -96,6 +99,22 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
   const router = express.Router();
   const countSpec = () => catalog.counts?.spec ?? null;
   const countCache = new Map<string, { version: string; count: number }>();
+
+  // added: days and the Overview's months are in the Notifications time zone (read at most
+  // once a minute).
+  let zoneReadAt = 0;
+  router.use((_req, _res, next) => {
+    const now = Date.now();
+    if (now - zoneReadAt > 60_000) {
+      zoneReadAt = now;
+      try {
+        setCatalogTimeZone(readSettings(db).digest.timeZone ?? serverTimeZone());
+      } catch {
+        setCatalogTimeZone(serverTimeZone());
+      }
+    }
+    next();
+  });
 
   router.get('/libraries', (_req, res) => {
     const { user } = getAuth(res);
@@ -317,6 +336,57 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
       } catch (err) {
         searchErrors(err);
       }
+    }),
+  );
+
+  // The Library's Overview tab (docs/design/library-overview.md): every library choice counted
+  // in one pass of the search worker; a collection (?scope= its search, ?collection= its list)
+  // counts its own books only.
+  router.get(
+    '/overview',
+    asyncHandler(async (req, res) => {
+      const user = askingUser(res);
+      const scope = queryString(req.query.scope);
+      const collection = collectionId(req);
+      let bookIds: string[] | null = null;
+      if (scope || collection) {
+        try {
+          bookIds = (await run(planIds(db, user, { scope, collection }))).ids;
+        } catch (err) {
+          searchErrors(err);
+        }
+      }
+      const zone = catalogTimeZone();
+      const answer = await overviewFor(
+        db,
+        user.id,
+        { key: `${collection ?? ''}|${scope ?? ''}`, bookIds },
+        zone,
+        catalog.search ?? null,
+      );
+      // Next volume waiting (next-in-series.ts), per library, inside the collection.
+      const inScope = bookIds ? new Set(bookIds) : null;
+      const next = nextInSeriesIds(db, user.id).filter((id) => !inScope || inScope.has(id));
+      const libOf = new Map(
+        (
+          db
+            .prepare(
+              'SELECT id, library_id FROM books WHERE id IN (SELECT value FROM json_each(?))',
+            )
+            .all(JSON.stringify(next)) as { id: string; library_id: string }[]
+        ).map((r) => [r.id, r.library_id]),
+      );
+      const withNext = (data: OverviewData, library: string | null) => ({
+        ...data,
+        nextWaiting: next.filter((id) => library === null || libOf.get(id) === library).length,
+      });
+      res.json({
+        timeZone: zone,
+        all: withNext(answer.all, null),
+        byLibrary: Object.fromEntries(
+          Object.entries(answer.byLibrary).map(([lib, data]) => [lib, withNext(data, lib)]),
+        ),
+      });
     }),
   );
 

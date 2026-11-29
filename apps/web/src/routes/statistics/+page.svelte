@@ -888,6 +888,24 @@
       </section>
     {/if}
   {/if}
+  <!-- The Library's Overview (docs/design/library-overview.md): one line at the bottom. -->
+  <p
+    class="mt-8 flex flex-wrap items-center justify-center gap-x-2.5 border-t pt-4 text-sm"
+    style="border-color: var(--c-line)"
+    data-testid="stats-overview-link"
+  >
+    <span class="text-c-muted">How your reading compares with what's on the shelves:</span>
+    <a
+      class="c-link inline-flex min-h-[var(--c-btn-h-sm)] items-center font-medium"
+      href="{pagePath}/library?tab=overview{filter.library
+        ? `&lib=${encodeURIComponent(filter.library)}`
+        : '&lib='}">Your library →</a
+    >
+  </p>
+  <p class="pt-1 text-center text-xs text-c-muted">
+    Opens the Library's Overview tab, for the library the filters show (all of them when none is
+    picked).
+  </p>
 </div>
 
 <AppBottomBar />

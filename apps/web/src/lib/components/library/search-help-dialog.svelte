@@ -21,6 +21,10 @@
     ['ratings:>=100', 'At least 100 people rated it on the stores'],
     ['readers:>=1k', 'At least 1,000 people logged it on 読書メーター'],
     ['kept:>=70', 'At least 70 % of its series’ vol 1 readers went on to vol 2'],
+    [
+      'added:2026-11',
+      'Added to the library in November 2026 (also added:2026, >=2026-09, 2026-09..2026-11)'
+    ],
     ['myrating:>=4', 'You rated it 4 stars or higher (in Calibre)'],
     ['status:reading', 'Unread, reading, completed or dropped (commas for either)'],
     ['favorite:yes', 'Your favorites'],

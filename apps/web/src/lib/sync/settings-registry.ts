@@ -265,6 +265,16 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   seriesKeptMaxPercent: g('Number'),
   seriesKeptMinMonths: g('Number'),
 
+  // --- lib/library/overview-settings.ts (the Library's Overview tab, 2026-11-28): the tab on
+  // collections, "Your level" (the server reads it) and the pace window on every device; the
+  // sections and the two sort switches per device, like Home's rows ---
+  overviewOnCollections: g('Boolean'),
+  overviewLevelBooks: g('Number'),
+  overviewPaceDays: g('Number'),
+  libraryOverviewSections: d('Array'),
+  libraryOverviewGenreSort: d('String'),
+  libraryOverviewAuthorSort: d('String'),
+
   // --- lib/calibre-edit/settings.ts (per device: Calibre metadata editing, Settings > Library) ---
   bookEditAs: d('String'),
   seriesEditAs: d('String'),

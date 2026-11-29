@@ -102,6 +102,8 @@ describe('Settings › Library (calibre-metadata-display.md)', () => {
       'Recently viewed',
       // Series figures (2026-11-26): after Recently viewed.
       'Went on to vol 2',
+      // The Library's Overview tab (2026-11-28): after "Went on to vol 2".
+      'Overview',
       'Book page',
       // Bookmeter sync (2026-11-25): after Book page.
       '読書メーター',
