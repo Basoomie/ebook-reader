@@ -18,6 +18,7 @@
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
   import AddBooksDialog from '$lib/components/tier-lists/add-books-dialog.svelte';
+  import RankDialog, { type RankAnswer } from '$lib/components/tier-lists/rank-dialog.svelte';
   import TierImageDialog from '$lib/components/tier-lists/tier-image-dialog.svelte';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { deleteTierRankCopy, startOverTierListCopy } from '$lib/confirm/confirm-copy';
@@ -44,7 +45,6 @@
     deleteRank,
     itemCount,
     MAX_LIST_NAME,
-    MAX_RANK_NAME,
     MAX_RANKS,
     moveAcross,
     moveItem,
@@ -65,8 +65,6 @@
     type TierList
   } from '$lib/tier-lists/tier-lists';
   import {
-    faArrowDown,
-    faArrowUp,
     faEllipsis,
     faImage,
     faPlus,
@@ -87,11 +85,10 @@
   /** Looked up and not in the library any more: not drawn, dropped on the next edit. */
   let gone = new Set<string>();
   let selected: string | null = null;
-  let editing: { kind: 'name' } | { kind: 'subtitle' } | { kind: 'rank'; index: number } | null =
-    null;
+  let editing: { kind: 'name' } | { kind: 'subtitle' } | null = null;
   let draft = '';
-  let rankMenu: number | null = null;
-  let shelfOpen = false;
+  /** Wide screens: the shelf is a column beside the board, with the selected book in it. */
+  let wide = true;
   let saveError = '';
   let notice = '';
   /** An edit not written yet (a list from another device then waits). */
@@ -99,6 +96,7 @@
   /** Writes run one after another, so an older version never lands after a newer one. */
   let saving: Promise<void> = Promise.resolve();
   let stopListening: (() => void) | null = null;
+  let stopWide: (() => void) | null = null;
   let destroyed = false;
   let canDrag = true;
 
@@ -114,6 +112,13 @@
 
   onMount(async () => {
     canDrag = typeof matchMedia !== 'function' || !matchMedia('(any-pointer: none)').matches;
+    if (typeof matchMedia === 'function') {
+      const query = matchMedia('(min-width: 1024px)');
+      wide = query.matches;
+      const onWide = () => (wide = query.matches);
+      query.addEventListener?.('change', onWide);
+      stopWide = () => query.removeEventListener?.('change', onWide);
+    }
     catalog = await openTierCatalog(Number($libraryRequestTimeoutSeconds$) || 0).catch(() => null);
     await load();
     api
@@ -132,6 +137,7 @@
   onDestroy(() => {
     destroyed = true;
     stopListening?.();
+    stopWide?.();
   });
 
   async function load() {
@@ -184,12 +190,8 @@
   async function startEdit(target: NonNullable<typeof editing>) {
     if (!list) return;
     editing = target;
-    draft =
-      target.kind === 'name'
-        ? list.name
-        : target.kind === 'subtitle'
-          ? list.subtitle
-          : (list.ranks[target.index]?.name ?? '');
+    selected = null;
+    draft = target.kind === 'name' ? list.name : list.subtitle;
     await tick();
     const el = document.querySelector<HTMLInputElement>('[data-tier-edit]');
     el?.focus();
@@ -201,8 +203,7 @@
     const target = editing;
     editing = null;
     if (target.kind === 'name') change(renameList(list, draft));
-    else if (target.kind === 'subtitle') change(setSubtitle(list, draft));
-    else change(renameRank(list, target.index, draft));
+    else change(setSubtitle(list, draft));
   }
 
   function onEditKeydown(event: KeyboardEvent) {
@@ -220,12 +221,20 @@
 
   function select(item: string) {
     selected = selected === item ? null : item;
-    rankMenu = null;
   }
 
   function place(item: string, to: Place) {
     if (!list) return;
     change(moveItem(list, item, to));
+  }
+
+  /**
+   * A rank picked for the selected book. Narrow screens: the book is then let go, so the
+   * bar of ranks closes and the next book can be picked; wide screens keep it (for the keys).
+   */
+  function pick(item: string, to: Place) {
+    place(item, to);
+    if (!wide) selected = null;
   }
 
   function removeFromList(item: string) {
@@ -289,8 +298,26 @@
 
   // ---- ranks ---------------------------------------------------------------
 
+  /** A rank's name and actions, in one dialog (a sheet on phones). */
+  async function openRank(index: number) {
+    if (!list) return;
+    const rank = list.ranks[index];
+    if (!rank) return;
+    const answer = await dialogManager.open<RankAnswer>(RankDialog, {
+      name: rank.name,
+      count: rank.items.length,
+      canUp: index > 0,
+      canDown: index < list.ranks.length - 1,
+      canDelete: list.ranks.length > 1
+    });
+    if (!answer || !list) return;
+    if (answer.action === 'rename') change(renameRank(list, index, answer.name));
+    else if (answer.action === 'delete') await removeRank(index);
+    else if (answer.action === 'clear') change(clearRank(list, index));
+    else change(moveRank(list, index, answer.action === 'up' ? -1 : 1));
+  }
+
   async function removeRank(index: number) {
-    rankMenu = null;
     if (!list) return;
     const rank = list.ranks[index];
     if (!rank) return;
@@ -303,13 +330,6 @@
     )
       return;
     if (list) change(deleteRank(list, index));
-  }
-
-  function rankAction(index: number, action: 'up' | 'down' | 'clear') {
-    rankMenu = null;
-    if (!list) return;
-    if (action === 'clear') change(clearRank(list, index));
-    else change(moveRank(list, index, action === 'up' ? -1 : 1));
   }
 
   async function doStartOver() {
@@ -400,15 +420,9 @@
 
   $: visible = (items: string[]): string[] =>
     gone.size ? items.filter((i) => !gone.has(i)) : items;
-
-  function onWindowPointerDown(event: PointerEvent) {
-    if (rankMenu !== null && !(event.target as HTMLElement)?.closest?.('[data-rank-menu]')) {
-      rankMenu = null;
-    }
-  }
 </script>
 
-<svelte:window on:keydown={onKeydown} on:pointerdown={onWindowPointerDown} />
+<svelte:window on:keydown={onKeydown} />
 
 <svelte:head>
   <title>{formatPageTitle(list?.name ?? 'Tier list')}</title>
@@ -416,7 +430,11 @@
 
 <AppHeader title={list?.name ?? 'Tier list'} />
 
-<div class="{pxScreen} pb-48 pt-16 lg:pb-32 xl:pt-14" data-testid="tier-board-page">
+<!-- Room at the bottom for the narrow screens' bar of ranks, so it never hides the last rank. -->
+<div
+  class="{pxScreen} pt-16 xl:pt-14 {!wide && selected ? 'pb-80' : 'pb-24'} lg:pb-32"
+  data-testid="tier-board-page"
+>
   <div class="flex flex-wrap items-center gap-x-4 pt-6">
     <a class="c-link inline-flex min-h-[2.75rem] items-center" href="{pagePath}/tier-lists">
       ← Tier lists
@@ -436,7 +454,7 @@
     <div class="flex flex-col gap-1 pb-4">
       {#if editing?.kind === 'name'}
         <input
-          class="c-tier-edit font-mincho text-3xl font-bold"
+          class="c-tier-edit font-mincho text-2xl font-bold sm:text-3xl"
           data-tier-edit
           maxlength={MAX_LIST_NAME}
           aria-label="List name"
@@ -449,7 +467,7 @@
         <h1>
           <button
             type="button"
-            class="c-tier-title font-mincho text-3xl font-bold sm:text-[2.75rem]"
+            class="c-tier-title font-mincho text-2xl font-bold sm:text-[2.75rem]"
             title="Rename"
             data-testid="tier-name"
             on:click={() => startEdit({ kind: 'name' })}>{list.name}</button
@@ -479,25 +497,23 @@
       {/if}
     </div>
 
-    <!-- Toolbar: starting ranks (while they are a preset's), Start over, the image. -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
-      style="border-color: var(--c-gold)"
-    >
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Starting ranks">
-        {#if preset}
+    <!-- Toolbar: starting ranks (while they are a preset's; one row that scrolls sideways on
+         phones), Start over, the image. -->
+    <div class="c-tier-toolbar border-b pb-3" style="border-color: var(--c-gold)">
+      {#if preset}
+        <div class="c-tier-presets" role="group" aria-label="Starting ranks">
           {#each PRESETS as p (p.id)}
             <button
               type="button"
-              class="c-btn c-btn-ghost c-btn-sm px-3"
+              class="c-btn c-btn-ghost c-btn-sm shrink-0 px-3"
               aria-pressed={preset === p.id}
               data-testid="tier-preset-{p.id}"
               on:click={() => list && change(applyPreset(list, p.id))}>{p.label}</button
             >
           {/each}
-        {/if}
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
+        </div>
+      {/if}
+      <div class="ml-auto flex shrink-0 items-center gap-2">
         <button
           type="button"
           class="c-btn c-btn-ghost c-btn-sm px-3"
@@ -538,87 +554,23 @@
         {#each list.ranks as rank, r (r)}
           <div class="c-tier-rank" data-testid="tier-rank">
             <div class="c-tier-label">
-              {#if editing?.kind === 'rank' && editing.index === r}
-                <input
-                  class="c-tier-edit w-full text-center"
-                  data-tier-edit
-                  maxlength={MAX_RANK_NAME}
-                  aria-label="Rank name"
-                  data-testid="tier-rank-input"
-                  bind:value={draft}
-                  on:keydown={onEditKeydown}
-                  on:blur={commitEdit}
-                />
-              {:else}
-                <button
-                  type="button"
-                  class="c-tier-rank-name"
-                  class:c-tier-rank-top={r === 0}
-                  class:c-tier-rank-stacked={stackedRankName(rank.name)}
-                  class:c-tier-rank-long={[...rank.name].length > 3 && !stackedRankName(rank.name)}
-                  title="Rename"
-                  data-testid="tier-rank-name"
-                  on:click={() => startEdit({ kind: 'rank', index: r })}>{rank.name}</button
-                >
-              {/if}
-              {#if selected && selectedPlace?.place !== r}
-                <button
-                  type="button"
-                  class="c-btn c-btn-secondary c-btn-sm mt-1 px-2 text-xs"
-                  data-testid="tier-rank-here"
-                  on:click={() => selected && place(selected, r)}>Put here</button
-                >
-              {/if}
-              <span class="relative" data-rank-menu>
-                <button
-                  type="button"
-                  class="c-btn c-btn-ghost c-btn-icon c-btn-sm"
-                  aria-label="Rank {rank.name}: more"
-                  aria-haspopup="menu"
-                  aria-expanded={rankMenu === r}
-                  data-testid="tier-rank-menu"
-                  on:click={() => (rankMenu = rankMenu === r ? null : r)}
-                  ><Fa icon={faEllipsis} /></button
-                >
-                {#if rankMenu === r}
-                  <div
-                    class="c-panel absolute left-0 top-full z-30 mt-1 w-44 rounded py-1"
-                    role="menu"
-                  >
-                    <button
-                      type="button"
-                      class="c-tier-menu-item"
-                      role="menuitem"
-                      disabled={r === 0}
-                      on:click={() => rankAction(r, 'up')}><Fa icon={faArrowUp} />Move up</button
-                    >
-                    <button
-                      type="button"
-                      class="c-tier-menu-item"
-                      role="menuitem"
-                      disabled={r === list.ranks.length - 1}
-                      on:click={() => rankAction(r, 'down')}
-                      ><Fa icon={faArrowDown} />Move down</button
-                    >
-                    <button
-                      type="button"
-                      class="c-tier-menu-item"
-                      role="menuitem"
-                      disabled={!rank.items.length}
-                      data-testid="tier-rank-clear"
-                      on:click={() => rankAction(r, 'clear')}>Back to shelf</button
-                    >
-                    <button
-                      type="button"
-                      class="c-tier-menu-item"
-                      role="menuitem"
-                      disabled={list.ranks.length <= 1}
-                      data-testid="tier-rank-delete"
-                      on:click={() => removeRank(r)}><Fa icon={faXmark} />Delete rank</button
-                    >
-                  </div>
-                {/if}
-              </span>
+              <button
+                type="button"
+                class="c-tier-rank-name"
+                class:c-tier-rank-top={r === 0}
+                class:c-tier-rank-stacked={stackedRankName(rank.name)}
+                class:c-tier-rank-long={[...rank.name].length > 3 && !stackedRankName(rank.name)}
+                title="Rename or change this rank"
+                data-testid="tier-rank-name"
+                on:click={() => openRank(r)}>{rank.name}</button
+              >
+              <button
+                type="button"
+                class="c-btn c-btn-ghost c-btn-icon c-btn-sm"
+                aria-label="Rank {rank.name}: rename, move or delete"
+                data-testid="tier-rank-menu"
+                on:click={() => openRank(r)}><Fa icon={faEllipsis} /></button
+              >
             </div>
             <div
               class="c-tier-items"
@@ -659,25 +611,15 @@
         {/if}
       </section>
 
-      <!-- The shelf: a column on wide screens, a sheet under the board on phones. -->
-      <aside
-        class="c-tier-shelf"
-        class:c-tier-shelf-open={shelfOpen}
-        aria-label="Shelf"
-        data-testid="tier-shelf"
-      >
+      <!-- The shelf: a column beside the board on wide screens; above the board on narrow
+           ones, its covers in one row that scrolls sideways. -->
+      <aside class="c-tier-shelf" aria-label="Shelf" data-testid="tier-shelf">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-c-line p-3">
-          <button
-            type="button"
-            class="c-tier-shelf-head"
-            aria-expanded={shelfOpen}
-            data-testid="tier-shelf-toggle"
-            on:click={() => (shelfOpen = !shelfOpen)}
-          >
+          <span class="flex items-baseline gap-2">
             <span class="font-mincho text-lg font-bold">Shelf</span>
             <span class="c-count" data-testid="tier-shelf-count">{visible(list.shelf).length}</span>
             <span class="text-sm text-c-muted">to rank</span>
-          </button>
+          </span>
           <button
             type="button"
             class="c-btn c-btn-primary c-btn-sm ml-auto px-3"
@@ -687,57 +629,63 @@
           >
         </div>
 
-        {#if selected && selectedPlace}
-          <div class="flex flex-col gap-2 border-b border-c-line p-3" data-testid="tier-selected">
-            <div class="flex items-start gap-2">
-              <span class="min-w-0 flex-1 font-medium" data-testid="tier-selected-title"
-                >{title(selected) || 'This book'}</span
-              >
-              <button
-                type="button"
-                class="c-btn c-btn-ghost c-btn-icon c-btn-sm -my-1"
-                aria-label="Deselect"
-                on:click={() => (selected = null)}><Fa icon={faXmark} /></button
-              >
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              {#each list.ranks as rank, r (r)}
+        {#if wide && selected && selectedPlace}
+          <div class="border-b border-c-line p-3">
+            <div class="flex flex-col gap-2" data-testid="tier-selected">
+              <div class="flex items-start gap-2">
+                <span
+                  class="line-clamp-2 min-w-0 flex-1 font-medium"
+                  data-testid="tier-selected-title">{title(selected) || 'This book'}</span
+                >
                 <button
                   type="button"
-                  class="c-chip"
-                  aria-pressed={selectedPlace.place === r}
-                  title="Key {r + 1}"
-                  data-testid="tier-selected-rank"
-                  on:click={() => selected && place(selected, r)}>{rank.name}</button
+                  class="c-btn c-btn-ghost c-btn-icon c-btn-sm -my-1"
+                  aria-label="Deselect"
+                  data-testid="tier-selected-close"
+                  on:click={() => (selected = null)}><Fa icon={faXmark} /></button
                 >
-              {/each}
-            </div>
-            <div class="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-              {#if selectedPlace.place !== 'shelf'}
+              </div>
+              <div class="c-tier-chips">
+                {#each list.ranks as rank, r (r)}
+                  <button
+                    type="button"
+                    class="c-chip shrink-0"
+                    aria-pressed={selectedPlace.place === r}
+                    title="Key {r + 1}"
+                    data-testid="tier-selected-rank"
+                    on:click={() => selected && pick(selected, r)}>{rank.name}</button
+                  >
+                {/each}
+                {#if selectedPlace.place !== 'shelf'}
+                  <button
+                    type="button"
+                    class="c-chip shrink-0"
+                    data-testid="tier-selected-shelf"
+                    on:click={() => selected && pick(selected, 'shelf')}>Shelf</button
+                  >
+                {/if}
+              </div>
+              <div class="flex flex-wrap gap-x-4 text-sm">
                 <button
                   type="button"
                   class="c-link min-h-[2.75rem]"
-                  data-testid="tier-selected-shelf"
-                  on:click={() => selected && place(selected, 'shelf')}>Back to shelf</button
+                  data-testid="tier-selected-remove"
+                  on:click={() => selected && removeFromList(selected)}>Remove from list</button
                 >
-              {/if}
-              <button
-                type="button"
-                class="c-link min-h-[2.75rem]"
-                data-testid="tier-selected-remove"
-                on:click={() => selected && removeFromList(selected)}>Remove from list</button
-              >
-              {#if selectedBook}
-                <a
-                  class="c-link inline-flex min-h-[2.75rem] items-center"
-                  href={bookDetailsHref(pagePath, selectedBook.id)}>Book details</a
-                >
+                {#if selectedBook}
+                  <a
+                    class="c-link inline-flex min-h-[2.75rem] items-center"
+                    href={bookDetailsHref(pagePath, selectedBook.id)}>Book details</a
+                  >
+                {/if}
+              </div>
+              {#if wide}
+                <p class="text-xs text-c-muted">
+                  Keys: 1-{list.ranks.length} rank · 0 shelf · ←/→ move · ↑/↓ rank above or below · Delete
+                  remove · Esc
+                </p>
               {/if}
             </div>
-            <p class="hidden text-xs text-c-muted md:block">
-              Keys: 1-{list.ranks.length} rank · 0 shelf · ←/→ move · ↑/↓ rank above or below · Delete
-              remove · Esc
-            </p>
           </div>
         {/if}
 
@@ -791,6 +739,67 @@
         </div>
       </aside>
     </div>
+
+    <!-- Narrow screens: the selected book's ranks in a bar at the bottom (above the phone
+         bar), so they are in reach wherever the book is. -->
+    {#if !wide && selected && selectedPlace}
+      <div class="c-tier-placebar" data-testid="tier-placebar">
+        <div class="flex flex-col gap-2" data-testid="tier-selected">
+          <div class="flex items-start gap-2">
+            <span class="line-clamp-2 min-w-0 flex-1 font-medium" data-testid="tier-selected-title"
+              >{title(selected) || 'This book'}</span
+            >
+            <button
+              type="button"
+              class="c-btn c-btn-ghost c-btn-icon c-btn-sm -my-1"
+              aria-label="Deselect"
+              data-testid="tier-selected-close"
+              on:click={() => (selected = null)}><Fa icon={faXmark} /></button
+            >
+          </div>
+          <div class="c-tier-chips">
+            {#each list.ranks as rank, r (r)}
+              <button
+                type="button"
+                class="c-chip shrink-0"
+                aria-pressed={selectedPlace.place === r}
+                title="Key {r + 1}"
+                data-testid="tier-selected-rank"
+                on:click={() => selected && pick(selected, r)}>{rank.name}</button
+              >
+            {/each}
+            {#if selectedPlace.place !== 'shelf'}
+              <button
+                type="button"
+                class="c-chip shrink-0"
+                data-testid="tier-selected-shelf"
+                on:click={() => selected && pick(selected, 'shelf')}>Shelf</button
+              >
+            {/if}
+          </div>
+          <div class="flex flex-wrap gap-x-4 text-sm">
+            <button
+              type="button"
+              class="c-link min-h-[2.75rem]"
+              data-testid="tier-selected-remove"
+              on:click={() => selected && removeFromList(selected)}>Remove from list</button
+            >
+            {#if selectedBook}
+              <a
+                class="c-link inline-flex min-h-[2.75rem] items-center"
+                href={bookDetailsHref(pagePath, selectedBook.id)}>Book details</a
+              >
+            {/if}
+          </div>
+          {#if wide}
+            <p class="text-xs text-c-muted">
+              Keys: 1-{list.ranks.length} rank · 0 shelf · ←/→ move · ↑/↓ rank above or below · Delete
+              remove · Esc
+            </p>
+          {/if}
+        </div>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -800,6 +809,7 @@
   .c-tier-title {
     text-align: left;
     border-radius: 6px;
+    overflow-wrap: anywhere;
   }
 
   .c-tier-title:hover {
@@ -808,6 +818,8 @@
   }
 
   .c-tier-edit {
+    width: 100%;
+    min-width: 0;
     min-height: var(--c-btn-h);
     max-width: 40rem;
     padding: 0 0.5rem;
@@ -817,30 +829,58 @@
     color: var(--c-ink);
   }
 
+  .c-tier-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .c-tier-presets {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    gap: 0.25rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
   .c-tier-layout {
     display: grid;
-    gap: 1.5rem;
+    gap: 1rem;
     align-items: start;
+  }
+
+  /* Narrow screens: the shelf above the board. */
+  .c-tier-shelf {
+    order: -1;
+    min-width: 0;
+    border: 1px solid var(--c-line);
+    border-radius: 10px;
+    background: var(--c-raised);
+  }
+
+  .c-tier-board {
+    min-width: 0;
+    border: 1px solid var(--c-line);
+    border-radius: 10px;
+    background: var(--c-raised);
+    overflow: hidden;
   }
 
   @media (min-width: 1024px) {
     .c-tier-layout {
       grid-template-columns: minmax(0, 1fr) 20rem;
+      gap: 1.5rem;
     }
 
     .c-tier-shelf {
+      order: 0;
       position: sticky;
       top: 4.5rem;
       max-height: calc(100vh - 6rem);
       overflow: auto;
     }
-  }
-
-  .c-tier-board {
-    border: 1px solid var(--c-line);
-    border-radius: 10px;
-    background: var(--c-raised);
-    overflow: hidden;
   }
 
   .c-tier-rank {
@@ -850,20 +890,20 @@
 
   .c-tier-label {
     display: flex;
-    width: 6.5rem;
+    width: 4.25rem;
     flex: none;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.25rem;
-    padding: 0.75rem 0.25rem;
+    gap: 0.15rem;
+    padding: 0.5rem 0.15rem;
     border-right: 1px solid var(--c-line);
   }
 
   .c-tier-rank-name {
     max-width: 100%;
     font-family: var(--font-mincho, 'Shippori Mincho', serif);
-    font-size: 2.6rem;
+    font-size: 2rem;
     font-style: italic;
     font-weight: 600;
     line-height: 1.05;
@@ -872,11 +912,11 @@
   }
 
   .c-tier-rank-long {
-    font-size: 1.15rem;
+    font-size: 0.95rem;
   }
 
   .c-tier-rank-stacked {
-    font-size: 1.9rem;
+    font-size: 1.45rem;
     font-style: normal;
     font-weight: 700;
     writing-mode: vertical-rl;
@@ -888,12 +928,52 @@
 
   .c-tier-items {
     display: flex;
-    min-height: 8.5rem;
+    min-width: 0;
+    min-height: 6.4rem;
     flex: 1 1 auto;
     flex-wrap: wrap;
     align-content: flex-start;
-    gap: 0.5rem;
-    padding: 0.6rem;
+    gap: 0.4rem;
+    padding: 0.5rem;
+  }
+
+  @media (min-width: 640px) {
+    .c-tier-label {
+      width: 6.5rem;
+      gap: 0.25rem;
+      padding: 0.75rem 0.25rem;
+    }
+
+    .c-tier-rank-name {
+      font-size: 2.6rem;
+    }
+
+    .c-tier-rank-long {
+      font-size: 1.15rem;
+    }
+
+    .c-tier-rank-stacked {
+      font-size: 1.9rem;
+    }
+
+    .c-tier-items {
+      min-height: 8.5rem;
+      gap: 0.5rem;
+      padding: 0.6rem;
+    }
+  }
+
+  /* The selected book's ranks: they wrap beside the board, one scrolling row in the bar. */
+  .c-tier-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .c-tier-placebar .c-tier-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
   }
 
   .c-tier-target {
@@ -901,52 +981,48 @@
     outline-offset: -4px;
   }
 
-  .c-tier-shelf {
-    border: 1px solid var(--c-line);
-    border-radius: 10px;
-    background: var(--c-raised);
-  }
-
-  .c-tier-shelf-head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.6rem;
-    min-height: 2.75rem;
-  }
-
-  .c-tier-shelf-items {
-    min-height: 6rem;
-  }
-
-  /* Narrow screens: the shelf is a sheet fixed at the bottom (above the phone bar); it
-     opens to half the screen. */
+  /* Narrow screens: the shelf's covers in one row that scrolls sideways. */
   @media (max-width: 1023px) {
-    .c-tier-shelf {
-      position: fixed;
-      inset: auto 0 0 0;
-      z-index: 20;
-      max-height: 6.5rem;
-      overflow: hidden;
-      border-radius: 10px 10px 0 0;
-      box-shadow: 0 -4px 18px rgb(0 0 0 / 0.18);
+    .c-tier-shelf-items {
+      min-height: 0;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
     }
 
-    .c-tier-shelf-open {
-      max-height: 55vh;
-      overflow: auto;
+    .c-tier-shelf-items:empty {
+      display: none;
     }
   }
 
+  @media (min-width: 1024px) {
+    .c-tier-shelf-items {
+      min-height: 6rem;
+    }
+  }
+
+  .c-tier-placebar {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 25;
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--c-line);
+    background: var(--c-raised);
+    box-shadow: 0 -4px 18px rgb(0 0 0 / 0.18);
+  }
+
+  /* Above the phone's bottom bar (shown below 640 px). */
   @media (max-width: 639px) {
-    .c-tier-shelf {
+    .c-tier-placebar {
       bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+      padding-bottom: 0.75rem;
     }
   }
 
   .c-tier-card {
     position: relative;
     display: block;
-    width: 4.6rem;
+    width: 3.9rem;
     flex: none;
     aspect-ratio: 2 / 3;
     overflow: hidden;
@@ -984,23 +1060,5 @@
 
   :global(.c-tier-ghost) {
     opacity: 0.35;
-  }
-
-  .c-tier-menu-item {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: 0.6rem;
-    min-height: 2.75rem;
-    padding: 0 1rem;
-    text-align: left;
-  }
-
-  .c-tier-menu-item:hover:not(:disabled) {
-    background: var(--c-soft-bg);
-  }
-
-  .c-tier-menu-item:disabled {
-    opacity: 0.45;
   }
 </style>

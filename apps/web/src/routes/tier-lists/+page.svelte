@@ -127,16 +127,16 @@
       </p>
     </div>
   {:else}
-    <ul class="grid gap-3 py-4 md:grid-cols-2" data-testid="tier-lists">
+    <ul class="grid grid-cols-1 gap-3 py-4 md:grid-cols-2" data-testid="tier-lists">
       {#each $lists as list (list.id)}
-        <li class="c-panel flex flex-col gap-3 rounded p-4" data-testid="tier-list-row">
+        <li class="c-panel flex min-w-0 flex-col gap-3 rounded p-4" data-testid="tier-list-row">
           <a
-            class="c-focus flex flex-col gap-3"
+            class="c-focus flex min-w-0 flex-col gap-3"
             href={tierListHref(list.id)}
             data-testid="tier-list-open"
           >
             <span class="flex flex-wrap items-baseline justify-between gap-x-3">
-              <span class="font-mincho text-xl font-bold">{list.name}</span>
+              <span class="min-w-0 break-words font-mincho text-xl font-bold">{list.name}</span>
               <span class="text-sm text-c-muted">
                 {plural(list.ranks.length, 'rank', 'ranks')} · {plural(
                   itemCount(list),
@@ -148,7 +148,7 @@
             {#if list.subtitle}
               <span class="-mt-2 text-sm text-c-muted">{list.subtitle}</span>
             {/if}
-            <span class="flex h-[4.5rem] gap-1.5 overflow-hidden" aria-hidden="true">
+            <span class="flex h-[4.5rem] min-w-0 gap-1.5 overflow-hidden" aria-hidden="true">
               {#each allItems(list).slice(0, PREVIEW) as id (id)}
                 <span class="c-tier-mini">
                   {#if thumb(id)}<img src={thumb(id)} alt="" loading="lazy" />{/if}
