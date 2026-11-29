@@ -188,11 +188,44 @@ export function needsUpgrade(out: UnitOutcome, design: 'F' | 'J'): boolean {
 
 const rulesOut = <V>(r: RulesValue<V> | null) => (r ? { value: r.value, auto: r.auto } : null);
 
+/**
+ * WP22a: a library's own rules for `decideUnit` (the English library's in en/meta.ts). Missing =
+ * the Japanese library's, exactly as before.
+ */
+export interface MetaRulesProfile {
+  metaRules: (ev: MetaEvidence, record: RecordBrief | null, confirmed: boolean) => MetaRules;
+  fields: typeof META_FIELDS;
+  isNotPerson: (listed: string, publisher: string | null) => boolean;
+  isImprintSeries: (name: string) => boolean;
+  onlyEditionOrNumberChange: (rules: string, model: string) => boolean;
+  storeFields: typeof storeFields;
+  /** The language of a recording without a store record. */
+  language: string;
+  /** "Multiple narrators" from the narrators decided (null = the count rule). */
+  multiNarrators?: (
+    narrators: string[] | null,
+    record: RecordBrief | null,
+    min: number,
+  ) => boolean | null;
+  /** More fields from the record (English: abridged, genres, category paths), by rules alone. */
+  extra?: (ev: MetaEvidence, record: RecordBrief | null) => Record<string, unknown>;
+}
+
+const JAPANESE_RULES: MetaRulesProfile = {
+  metaRules,
+  fields: META_FIELDS,
+  isNotPerson,
+  isImprintSeries,
+  onlyEditionOrNumberChange,
+  storeFields,
+  language: 'ja',
+};
+
 export function decideUnit(
   ev: MetaEvidence,
   answers: { primary: Answer; secondary: Answer },
   evidenceText: string,
-  opts: { multiNarratorMin: number },
+  opts: { multiNarratorMin: number; rules?: MetaRulesProfile },
   /**
    * WP21f-1: an upgrade (F or J) with the stronger pair's answers. Without any answer of the
    * stronger pair the item is decided as E (an item with nothing to re-check is never asked).
@@ -201,6 +234,13 @@ export function decideUnit(
 ): UnitOutcome {
   const fields: UnitOutcome['fields'] = {};
   let invented = 0;
+  const P = opts.rules ?? JAPANESE_RULES;
+  const META_FIELDS = P.fields;
+  const metaRules = P.metaRules;
+  const isNotPerson = P.isNotPerson;
+  const isImprintSeries = P.isImprintSeries;
+  const onlyEditionOrNumberChange = P.onlyEditionOrNumberChange;
+  const storeFields = P.storeFields;
   const ans = <V>(f: (typeof META_FIELDS)[keyof typeof META_FIELDS], a: Answer): V | undefined => {
     const r = answerOf(f as never, a, evidenceText);
     if (r.invented) invented++;
@@ -321,7 +361,11 @@ export function decideUnit(
   const narr = n.value as string[] | null;
   fields.multi_narr = {
     decision: {
-      value: narr ? narr.length >= opts.multiNarratorMin : null,
+      value: P.multiNarrators
+        ? P.multiNarrators(narr, record, opts.multiNarratorMin)
+        : narr
+          ? narr.length >= opts.multiNarratorMin
+          : null,
       source: n.source,
       flagged: n.flagged,
       reason: n.reason,
@@ -362,13 +406,17 @@ export function decideUnit(
   else
     // Without a record: the Japanese library's language, as sure as the folder it is in.
     fields.language = {
-      decision: { value: 'ja', source: 'rules', flagged: false, reason: null },
-      rules: { value: 'ja', auto: true },
+      decision: { value: P.language, source: 'rules', flagged: false, reason: null },
+      rules: { value: P.language, auto: true },
       primary: null,
       secondary: null,
     };
   put('store_id', sf.storeId);
   put('description', sf.description);
   put('cover', sf.cover);
+  // WP22a: the library's other fields from the record (English: abridged, genres, categories).
+  if (P.extra)
+    for (const [name, value] of Object.entries(P.extra(ev, record)))
+      put(name as MetaValueField, value);
   return { fields, record, recordConfirmed: confirmed, invented };
 }

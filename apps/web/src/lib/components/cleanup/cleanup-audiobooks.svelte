@@ -54,6 +54,7 @@
   } from '$lib/cleanup/audio-dup-text';
   import {
     STAGE4_HINTS,
+    STAGE4_HINTS_EN,
     audioStage4Bar,
     audioStage4Lines,
     onlineFoundLines,
@@ -104,6 +105,12 @@
   } from '$lib/cleanup/audio-meta-text';
 
   export let api: CleanupApi;
+  /**
+   * WP22a: the audiobook library shown ('japanese' or 'english'). The English library has stages
+   * 1-5 (analysis only); its build, switch and daily run come later.
+   */
+  export let library = 'japanese';
+  $: english = library === 'english';
 
   const POLL_MS = 5000;
   const PAGE = 50;
@@ -258,7 +265,7 @@
     if (stage.stage === 6) return STAGE6_HINTS[stage.mode];
     const mode = stage.mode === 'on' ? 'analyse' : stage.mode;
     if (stage.stage === 5) return STAGE5_HINTS[mode];
-    if (stage.stage === 4) return STAGE4_HINTS[mode];
+    if (stage.stage === 4) return english ? STAGE4_HINTS_EN[mode] : STAGE4_HINTS[mode];
     return stage.stage === 3 ? STAGE3_HINTS[mode] : (AUDIO_STAGE_HINTS[stage.stage]?.[mode] ?? '');
   }
   $: p1 = status?.stage1.progress ?? null;
@@ -798,6 +805,12 @@
       {/if}
     {/each}
 
+    {#if english}
+      <p class="max-w-prose text-sm" data-testid="audio-english-later">
+        The English library is only analysed for now: building it, its daily run and its changes
+        come later.
+      </p>
+    {/if}
     {#if stage7 && status.stage7?.available}
       <CleanupAudioArrivals
         {api}

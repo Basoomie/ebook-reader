@@ -745,7 +745,7 @@ export class LibraryChanges {
       }
     const ledger = this.ledger();
     const libIno = this.db.prepare(
-      `SELECT ino FROM audio_files WHERE root = 'library' AND rel_path = ? AND gone_at IS NULL`,
+      `SELECT ino FROM audio_files WHERE library = 'japanese' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
     );
     const candidates: LedgerBook[] = [];
     const planOf = new Map<number, PlannedBook>();
@@ -897,7 +897,7 @@ export class LibraryChanges {
     if (!media) throw new Error('The library view (CLEANUP_AUDIO_MEDIA_DIR) is not mounted');
     const inoOf = this.db.prepare('SELECT ino FROM audio_files WHERE id = ?');
     const libIno = this.db.prepare(
-      `SELECT ino FROM audio_files WHERE root = 'library' AND rel_path = ? AND gone_at IS NULL`,
+      `SELECT ino FROM audio_files WHERE library = 'japanese' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
     );
     const byIno = (plans: PlannedBook[]) => {
       const m = new Map<number, PlannedBook>();

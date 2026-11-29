@@ -1055,6 +1055,9 @@ export interface AudioSwitchStatus {
 export interface AudioStatus {
   available: boolean;
   error?: string;
+  /** WP22a: the audiobook library this status is about, and the libraries the page can show. */
+  library?: string;
+  libraries?: string[];
   roots: { ok: boolean; problem: string | null; checkedAt: number };
   stages: AudioStageRow[];
   lock: DiskLockState;
@@ -2105,6 +2108,25 @@ export class CleanupApi {
   withLibrary(libraryId: string | null): CleanupApi {
     const api = new CleanupApi(this.serverUrl, this.token, this.timeoutSeconds, this.fetchImpl);
     api.library = libraryId;
+    api.audioLibrary = this.audioLibrary;
+    return api;
+  }
+
+  /**
+   * WP22a: the audiobook library this client's /cleanup/audio requests are about ('english');
+   * null = the Japanese library, as before.
+   */
+  private audioLibrary: string | null = null;
+
+  get audioLibraryKey(): string | null {
+    return this.audioLibrary;
+  }
+
+  /** The same client for another audiobook library's stages and lists (WP22a). */
+  withAudioLibrary(key: string | null): CleanupApi {
+    const api = new CleanupApi(this.serverUrl, this.token, this.timeoutSeconds, this.fetchImpl);
+    api.library = this.library;
+    api.audioLibrary = key === 'japanese' ? null : key;
     return api;
   }
 
@@ -2116,11 +2138,14 @@ export class CleanupApi {
   ): Promise<unknown> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    // The Calibre cleanup's routes take ?library= (the audiobook cleanup's ignore it).
+    // The Calibre cleanup's routes take ?library= (its reader library); the audiobook cleanup's
+    // take ?library= too, naming the audiobook library (WP22a: 'english').
     const scoped =
       this.library && path.startsWith('/cleanup/') && !path.startsWith('/cleanup/audio')
         ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.library)}`
-        : path;
+        : this.audioLibrary && path.startsWith('/cleanup/audio')
+          ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.audioLibrary)}`
+          : path;
     const response = await send(
       this.fetchImpl,
       `${this.serverUrl}/api/v1${scoped}`,

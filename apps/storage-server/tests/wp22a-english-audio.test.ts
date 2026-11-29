@@ -1,0 +1,664 @@
+/**
+ * WP22a: the English audiobook library (stages 1-5, analysis only) on the same pipeline as the
+ * Japanese one. The English rules (english-audiobooks.md U1-U6, T1-T9, N1-N5, S1-S4, D, genres),
+ * cleanup.db 46 on a Japanese database, the two libraries side by side (files, stage rows, keys,
+ * the disk), the routes' ?library=, the fetcher's Audible US/UK hosts and the queue's version
+ * gate. Every WP21 test file runs unchanged beside this one (the Japanese library's proof).
+ */
+import Database from 'better-sqlite3';
+import express from 'express';
+import fs from 'fs';
+import http from 'http';
+import type { AddressInfo } from 'net';
+import path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { allowedUrl } from '../../cleanup-fetch/src/hosts';
+import { VERSION as FETCHER_VERSION } from '../../cleanup-fetch/src/fetcher';
+import {
+  getAudioStage,
+  listAudioStages,
+  setAudioStageMode,
+  updateAudioStage,
+} from '../src/cleanup/audio/audio-stages';
+import { yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
+import { buildUnits } from '../src/cleanup/audio/book-units';
+import { englishFolderGroups, partMark } from '../src/cleanup/audio/en/units';
+import {
+  authorOf,
+  idsInNamesEn,
+  nameFacts,
+  narratorOf,
+  personKeyEn,
+  storeTitleFacts,
+  subtitleIsSeriesOrGenre,
+} from '../src/cleanup/audio/en/names';
+import { evaluateEn, exactTitleEn, sameProduction } from '../src/cleanup/audio/en/match';
+import {
+  genresOf,
+  labelAgreesEn,
+  META_SPEC_EN,
+  metaRulesEn,
+  multiNarratorsEn,
+  parseMetaAnswerEn,
+} from '../src/cleanup/audio/en/meta';
+import { ENGLISH_AUDIO, JAPANESE_AUDIO, stageOfRow, stageRow } from '../src/cleanup/audio/library';
+import { META_SPEC } from '../src/cleanup/audio/meta-prompt';
+import { nameGroups } from '../src/cleanup/audio/meta-names';
+import type { MetaEvidence, RecordBrief } from '../src/cleanup/audio/meta-evidence';
+import type { StoreRecord } from '../src/cleanup/audio/online-pages';
+import { parseAudibleProduct } from '../src/cleanup/audio/online-pages';
+import { audibleIntlProduct, audibleIntlSearch } from '../src/cleanup/audio/online-requests';
+import { AudioStage1 } from '../src/cleanup/audio/stage1-identity';
+import { walkRoots } from '../src/cleanup/audio/walk';
+import { SHARED_RULES, systemPrompt } from '../src/cleanup/ai-decide/prompt-blocks';
+import {
+  AUDIO_LIBRARIES_VERSION,
+  CLEANUP_MIGRATIONS,
+  CLEANUP_SCHEMA_VERSION,
+  initCleanupDatabase,
+  openCleanupDatabase,
+} from '../src/cleanup/cleanup-db';
+import { DiskLock } from '../src/cleanup/disk-lock';
+import { createCleanupRouter } from '../src/cleanup/routes';
+import { errorHandler } from '../src/api/errors';
+import { getSettings } from '../src/cleanup/settings';
+import { FetchQueue } from '../src/cleanup/stage4/queue';
+import { makeTempDir } from './helpers/spawn-server';
+
+function freshDb(): Database.Database {
+  const s = initCleanupDatabase(makeTempDir('wp22a-db'));
+  if (!s.ok) throw new Error(s.error);
+  return s.db;
+}
+
+function put(root: string, rel: string, data: Buffer | string): string {
+  const p = path.join(root, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, data);
+  return p;
+}
+
+const min = (m: number) => m * 60;
+
+// ---------------------------------------------------------------------------------------
+describe('books from files (U1-U5)', () => {
+  it('reads the part marks of English file names', () => {
+    expect(partMark('It (1 of 2)')).toMatchObject({ n: 1, kind: 'explicit', rest: 'It' });
+    expect(partMark('The Final Empire (Part 2 of 3) [GraphicAudio]')).toMatchObject({
+      n: 2,
+      kind: 'explicit',
+    });
+    expect(partMark('Misery Part 2')).toMatchObject({ n: 2, kind: 'explicit', rest: 'Misery' });
+    expect(partMark('The Stand (2)')).toMatchObject({ n: 2, kind: 'bare', rest: 'The Stand' });
+    expect(partMark('Cujo - 02')).toMatchObject({ n: 2, kind: 'bare', rest: 'Cujo' });
+    // A book number of a series is not a file mark.
+    expect(partMark('The Dark Tower, Book 1 of 7')?.kind).not.toBe('explicit');
+    expect(partMark('Carrie')).toBeNull();
+  });
+
+  it("splits Stephen King's folder into books and joins each book's parts", () => {
+    const files = [
+      { name: 'It (1 of 2)', seconds: min(1000), disc: null },
+      { name: 'It (2 of 2)', seconds: min(900), disc: null },
+      { name: 'Carrie', seconds: min(400), disc: null },
+      { name: 'Mile 81', seconds: min(80), disc: null },
+      { name: 'The Stand (1)', seconds: min(1000), disc: null },
+      { name: 'The Stand (2)', seconds: min(850), disc: null },
+      { name: 'The Eyes of the Dragon (1)', seconds: min(600), disc: null },
+      { name: 'The Eyes of the Dragon (2)', seconds: min(601), disc: null },
+    ];
+    const g = englishFolderGroups(files, 120, 60, 3);
+    const byTitle = new Map(g.map((x) => [x.title, x]));
+    expect(byTitle.get('It')).toMatchObject({ files: [0, 1], kind: 'parts' });
+    expect(byTitle.get('The Stand')).toMatchObject({ files: [4, 5], kind: 'parts' });
+    expect(byTitle.get('Carrie')).toMatchObject({ files: [2], kind: 'single' });
+    // Short among other titles: its own book, not parts of the folder.
+    expect(byTitle.get('Mile 81')).toMatchObject({ files: [3], kind: 'single' });
+    // Two files of one title, numbered only and the same length: copies, each its own book.
+    expect(g.filter((x) => x.title.startsWith('The Eyes of the Dragon')).length).toBe(2);
+    expect(g.reduce((a, x) => a + x.files.length, 0)).toBe(files.length);
+  });
+
+  it('joins GraphicAudio parts per novel, keeps disc folders and chapter files whole', () => {
+    const ga = englishFolderGroups(
+      [1, 2, 3].map((n) => ({
+        name: `Mistborn 1 - The Final Empire (Part ${n} of 3) [GraphicAudio-256]`,
+        seconds: min(360),
+        disc: null,
+      })),
+      120,
+      60,
+      3,
+    );
+    expect(ga).toHaveLength(1);
+    expect(ga[0]).toMatchObject({ kind: 'parts', files: [0, 1, 2] });
+    expect(
+      englishFolderGroups(
+        [
+          { name: 'Part A', seconds: min(300), disc: '1' },
+          { name: 'Part B', seconds: min(300), disc: '2' },
+        ],
+        120,
+        60,
+        3,
+      ),
+    ).toHaveLength(1);
+    const chapters = englishFolderGroups(
+      [1, 2, 3, 4].map((n) => ({ name: `0${n} - Chapter ${n}`, seconds: min(40), disc: null })),
+      120,
+      60,
+      3,
+    );
+    expect(chapters).toEqual([expect.objectContaining({ kind: 'parts', files: [0, 1, 2, 3] })]);
+  });
+
+  it('never joins files that each name their own ASIN', () => {
+    const g = englishFolderGroups(
+      [
+        { name: 'Book (1 of 2) [B00AAAAAAA]', seconds: min(500), disc: null },
+        { name: 'Book (2 of 2) [B00BBBBBBB]', seconds: min(500), disc: null },
+      ],
+      120,
+      60,
+      3,
+    );
+    expect(g.map((x) => x.kind)).toEqual(['single', 'single']);
+  });
+
+  it('finds ASINs: B0… anywhere, the 10-digit form only in brackets', () => {
+    expect(
+      idsInNamesEn(['Atomic Habits B07RFSSYBH', 'Dune [0593372301]', '1984 1234567890']).asins,
+    ).toEqual(['B07RFSSYBH', '0593372301']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('titles and names (T1-T9, N1-N5)', () => {
+  it('takes rip markers, years, series prefixes, authors and narrators out of names', () => {
+    const a = nameFacts(
+      'Brandon Sanderson - Mistborn 01 - The Final Empire (Unabridged) [V0] {Michael Kramer}',
+    );
+    expect(a).toMatchObject({
+      title: 'The Final Empire',
+      author: 'Brandon Sanderson',
+      narrator: 'Michael Kramer',
+      series: { name: 'Mistborn', number: '1' },
+      unabridged: true,
+    });
+    const b = nameFacts('The Stand (1978) [64k] ReRip');
+    expect(b.title).toBe('The Stand');
+    expect(b.years).toEqual(['1978']);
+    const c = nameFacts('Wyrd Sisters (Discworld, Book 6) BBC Radio 4 Dramatisation');
+    expect(c.series).toEqual({ name: 'Discworld', number: '6' });
+    expect(c.dramatized).toBe(true);
+    expect(c.producer).toBe('BBC Radio');
+    expect(nameFacts('The Way of Kings [GraphicAudio-256]')).toMatchObject({
+      title: 'The Way of Kings',
+      dramatized: true,
+      producer: 'GraphicAudio',
+    });
+    expect(nameFacts('Meditations (Abridged)').abridged).toBe(true);
+  });
+
+  it("keeps a store's real subtitle, drops series lines and genre lines", () => {
+    expect(
+      subtitleIsSeriesOrGenre('An Easy & Proven Way to Build Good Habits & Break Bad Ones'),
+    ).toBe(false);
+    expect(subtitleIsSeriesOrGenre('Mistborn, Book 1')).toBe(true);
+    expect(subtitleIsSeriesOrGenre('A Discworld Novel')).toBe(true);
+    expect(subtitleIsSeriesOrGenre('A Novel')).toBe(true);
+    expect(storeTitleFacts('Mistborn (Dramatized Adaptation)')).toMatchObject({
+      title: 'Mistborn',
+      dramatized: true,
+    });
+    expect(storeTitleFacts('Wyrd Sisters (Abridged)')).toMatchObject({
+      title: 'Wyrd Sisters',
+      abridged: true,
+    });
+  });
+
+  it('keeps authors as printed and drops translators, editors and producers', () => {
+    expect(authorOf('J.K. Rowling')).toBe('J.K. Rowling');
+    expect(authorOf('Gregory Hays - translator')).toBeNull();
+    expect(authorOf('GraphicAudio')).toBeNull();
+    expect(narratorOf('Full Cast')).toBeNull();
+    expect(narratorOf('Michael Kramer')).toBe('Michael Kramer');
+    expect(personKeyEn('J. K. Rowling')).toBe(personKeyEn('J.K. Rowling'));
+    expect(personKeyEn('Anne Brontë')).toBe(personKeyEn('Anne Bronte'));
+  });
+
+  it('spells one person one way: most recordings, else dotted initials without spaces', () => {
+    const g = nameGroups(
+      [
+        { key: 'a', authors: ['J. K. Rowling'], narrators: null },
+        { key: 'b', authors: ['J.K. Rowling'], narrators: null },
+      ],
+      personKeyEn,
+    );
+    expect([...g.values()][0].canonical).toBe('J.K. Rowling');
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+const rec = (over: Partial<StoreRecord>): StoreRecord => ({
+  source: 'audible-us',
+  id: 'B002V0QCYU',
+  title: 'The Final Empire',
+  subtitle: null,
+  authors: ['Brandon Sanderson'],
+  narrators: ['Michael Kramer'],
+  seconds: min(1479),
+  publisher: 'Macmillan Audio',
+  releaseDate: '2009-01-01',
+  series: [
+    { name: 'The Mistborn Saga', sequence: '1', sort: null, id: 'S1' },
+    { name: 'The Cosmere', sequence: '', sort: null, id: 'S2' },
+  ],
+  extra: {},
+  ...over,
+});
+const facts = {
+  title: 'The Final Empire',
+  otherTitles: [],
+  seriesTitles: [],
+  authors: ['Brandon Sanderson'],
+  narrators: ['Michael Kramer'],
+  volume: '1',
+  drama: null,
+  seconds: min(1479.5),
+  files: 1,
+  titleBracket: null,
+  fullTitle: 'The Final Empire',
+};
+const M = { runtimeMinutes: 2, titleScore: 0.8, titleMinChars: 3, titleMinShare: 0.25 };
+
+describe("stage 4's checks (Audible US and UK)", () => {
+  it('passes the right record, fails another book, length or narrator', () => {
+    expect(evaluateEn(facts, rec({}), M).pass).toBe(true);
+    expect(evaluateEn({ ...facts, volume: '2' }, rec({}), M).failed).toContain('volume');
+    expect(evaluateEn(facts, rec({ seconds: min(300) }), M).failed).toContain('runtime');
+    expect(evaluateEn(facts, rec({ narrators: ['Someone Else'] }), M).failed).toEqual(['narrator']);
+    // "Atomic Habits" agrees with the store's title and subtitle.
+    expect(
+      evaluateEn(
+        { ...facts, title: 'Atomic Habits', volume: null, authors: [], narrators: [] },
+        rec({
+          title: 'Atomic Habits',
+          subtitle: 'An Easy & Proven Way to Build Good Habits & Break Bad Ones',
+          series: [],
+        }),
+        M,
+      ).checks.title.ok,
+    ).toBe(true);
+  });
+
+  it('counts a US and a UK record of one production as one edition', () => {
+    expect(sameProduction(rec({}), rec({ source: 'audible-uk', id: 'B0UKUKUKUK' }))).toBe(true);
+    expect(sameProduction(rec({}), rec({ narrators: ['Other Reader'] }))).toBe(false);
+    expect(exactTitleEn(facts, rec({}))).toBe(true);
+  });
+
+  it('asks the US and UK hosts with the regional sites', () => {
+    expect(audibleIntlProduct('us', 'B002V0QCYU')).toMatchObject({ site: 'audible-us' });
+    expect(audibleIntlProduct('uk', '1427213651').url).toMatch(/^https:\/\/api\.audible\.co\.uk\//);
+    expect(audibleIntlSearch('us', { title: 'The Stand', author: 'Stephen King' }).url).toContain(
+      'title=The+Stand&author=Stephen+King',
+    );
+    expect(() => audibleIntlProduct('us', 'not-an-asin')).toThrow();
+    const r = parseAudibleProduct(
+      JSON.stringify({ product: { asin: 'B002V0QCYU', title: 'The Final Empire' } }),
+      'audible-uk',
+    );
+    expect(r?.source).toBe('audible-uk');
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+const brief = (over: Partial<RecordBrief>): RecordBrief => ({
+  id: 'audible-us:B002V0QCYU',
+  source: 'audible-us',
+  title: 'The Final Empire',
+  subtitle: 'Mistborn, Book 1',
+  authors: ['Brandon Sanderson'],
+  narrators: ['Michael Kramer'],
+  minutes: 1479,
+  publisher: 'Macmillan Audio',
+  releaseDate: '2009-01-01',
+  language: 'english',
+  format: 'unabridged',
+  categories: [
+    'Science Fiction & Fantasy > Fantasy > Epic',
+    'Literature & Fiction > Genre Fiction > Epic',
+  ],
+  series: [
+    { name: 'The Mistborn Saga', sequence: '1', sort: null, id: 'S1' },
+    { name: 'The Cosmere', sequence: '', sort: null, id: 'S2' },
+  ],
+  description: '',
+  cover: null,
+  fromSearchPage: false,
+  ...over,
+});
+const ev = (over: Partial<MetaEvidence> = {}): MetaEvidence => ({
+  kind: 'record',
+  name: 'The Final Empire',
+  minutes: 1479,
+  files: 1,
+  copies: 1,
+  stage4: { class: 'auto', reason: null, detail: null },
+  title: 'The Final Empire',
+  otherTitles: [],
+  seriesTitles: [],
+  volume: '1',
+  drama: false,
+  dramaNumber: null,
+  nameAuthors: [],
+  tagNarrators: [],
+  paths: [],
+  tags: null,
+  record: brief({}),
+  candidates: [],
+  ...over,
+});
+
+describe("stage 5's rules (S1-S4, D, genres)", () => {
+  it('takes the printed numbers, every series, and the title without its series subtitle', () => {
+    const r = metaRulesEn(ev(), brief({}), true);
+    expect(r.title).toMatchObject({ value: 'The Final Empire', auto: true });
+    expect(r.series.value).toEqual([
+      { name: 'The Mistborn Saga', position: 1, label: '1' },
+      { name: 'The Cosmere', position: null, label: '' },
+    ]);
+    expect(r.series.final).toBe(true);
+    expect(r.drama).toMatchObject({ value: false, auto: true });
+  });
+
+  it("files an abridged recording in the main series, a dramatization in its producer's", () => {
+    const ab = metaRulesEn(
+      ev(),
+      brief({ series: [{ name: 'Discworld (abridged)', sequence: '6', sort: null, id: 'D' }] }),
+      true,
+    );
+    expect(ab.series.value).toEqual([{ name: 'Discworld', position: 6, label: '6' }]);
+    const ga = metaRulesEn(
+      ev({
+        en: {
+          names: { ...nameFacts('The Final Empire [GraphicAudio]') },
+          searchAuthor: null,
+        },
+      }),
+      brief({ publisher: 'GraphicAudio' }),
+      true,
+    );
+    expect(ga.drama).toMatchObject({ value: true, final: true });
+    expect(ga.series.value).toEqual([
+      { name: 'The Mistborn Saga (GraphicAudio)', position: 1, label: '1' },
+      { name: 'The Mistborn Saga', position: null, label: null },
+      { name: 'The Cosmere (GraphicAudio)', position: null, label: '' },
+      { name: 'The Cosmere', position: null, label: null },
+    ]);
+  });
+
+  it('gives the first and the last name of each category path as genres', () => {
+    expect(genresOf(brief({}).categories)).toEqual([
+      'Science Fiction & Fantasy',
+      'Epic',
+      'Literature & Fiction',
+    ]);
+    expect(multiNarratorsEn(['A'], brief({ narrators: ['Full Cast'] }), 2)).toBe(true);
+    expect(multiNarratorsEn(['A'], brief({}), 2)).toBe(false);
+  });
+
+  it('asks the models in English, without the Japanese name blocks', () => {
+    expect(META_SPEC_EN.stage).toBe('audio5en');
+    expect(META_SPEC_EN.system).not.toContain('Japanese names without spaces');
+    expect(META_SPEC_EN.system).toContain('Never invent');
+    expect(parseMetaAnswerEn({ dramatized: true, series: [] })).toMatchObject({ drama: true });
+    expect(labelAgreesEn('authors', { authors: ['J. K. Rowling'] }, ['J.K. Rowling'])).toBe(true);
+    expect(labelAgreesEn('title', { title: 'The Stand' }, 'Stand')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('the Japanese library is unchanged', () => {
+  it('keeps its keys, stage rows, prompt and names', () => {
+    expect(buildUnits('torrents', [{ fileId: 1, rel: 'A/b.m4b' }])[0].bookKey).toBe('torrents:A');
+    expect(
+      buildUnits('torrents', [{ fileId: 1, rel: 'A/b.m4b' }], ENGLISH_AUDIO.keyPrefix)[0].bookKey,
+    ).toBe('en:torrents:A');
+    for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 8]) expect(stageRow(JAPANESE_AUDIO, n)).toBe(n);
+    expect(stageOfRow(13)).toEqual({ library: ENGLISH_AUDIO, stage: 3 });
+    expect(META_SPEC.stage).toBe('audio5');
+    // The default system prompt is the one every Japanese answer was asked with.
+    expect(META_SPEC.system).toContain(SHARED_RULES[0]);
+    expect(systemPrompt({ intro: 'x', rules: [], answerFormat: 'y' })).toBe(
+      systemPrompt({ intro: 'x', rules: [], answerFormat: 'y', shared: SHARED_RULES }),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('cleanup.db 46', () => {
+  it('keeps every Japanese row of a v45 file and adds the English library', () => {
+    const dir = makeTempDir('wp22a-mig');
+    const file = path.join(dir, 'cleanup.db');
+    const v45 = new Database(file);
+    for (const m of CLEANUP_MIGRATIONS.filter((x) => x.version < AUDIO_LIBRARIES_VERSION)) {
+      v45.exec(m.sql);
+      v45.pragma(`user_version = ${m.version}`);
+    }
+    v45.pragma('foreign_keys = ON');
+    v45
+      .prepare(
+        `UPDATE audio_stages SET mode = 'analyse', progress_json = '{"x":1}' WHERE stage = 4`,
+      )
+      .run();
+    for (let i = 1; i <= 3; i++)
+      v45
+        .prepare(
+          `INSERT INTO audio_files (id, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink,
+             sha256, first_seen_at, seen_at) VALUES (?, 'torrents', ?, '.m4b', 'audio', ?, 1, 1, ?, 1, ?, 1, 1)`,
+        )
+        .run(i, `B/${i}.m4b`, 100 * i, i, `sha${i}`);
+    v45
+      .prepare(
+        `INSERT INTO audio_identity (analysis_id, file_id, class) VALUES ('a', 2, 'original')`,
+      )
+      .run();
+    v45
+      .prepare(
+        `INSERT INTO audio_file_health (file_id, size, mtime_ms, header_ok, checked_at) VALUES (3, 300, 1, 1, 1)`,
+      )
+      .run();
+    const before = {
+      files: v45.prepare('SELECT * FROM audio_files ORDER BY id').all(),
+      stages: v45.prepare('SELECT * FROM audio_stages ORDER BY stage').all(),
+    };
+    v45.close();
+    const db = openCleanupDatabase(file);
+    expect(db.pragma('user_version', { simple: true })).toBe(CLEANUP_SCHEMA_VERSION);
+    const files = db.prepare('SELECT * FROM audio_files ORDER BY id').all() as Record<
+      string,
+      unknown
+    >[];
+    expect(files.map(({ library, ...rest }) => ({ library, rest }))).toEqual(
+      before.files.map((r) => ({ library: 'japanese', rest: r })),
+    );
+    expect(db.prepare('SELECT * FROM audio_stages ORDER BY stage').all()).toEqual(before.stages);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(listAudioStages(db, ENGLISH_AUDIO).map((s) => [s.stage, s.mode])).toEqual([
+      [11, 'off'],
+      [12, 'off'],
+      [13, 'off'],
+      [14, 'off'],
+      [15, 'off'],
+    ]);
+    // The same path in both libraries is two rows.
+    db.prepare(
+      `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink,
+         first_seen_at, seen_at) VALUES ('english', 'torrents', 'B/1.m4b', '.m4b', 'audio', 1, 1, 1, 9, 1, 1, 1)`,
+    ).run();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM audio_files').get()).toEqual({ n: 4 });
+    db.close();
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('two libraries in one cleanup.db', () => {
+  it("keeps each library's stage rows: modes, progress and the refusals", () => {
+    const db = freshDb();
+    setAudioStageMode(db, stageRow(ENGLISH_AUDIO, 1), 'analyse');
+    updateAudioStage(db, stageRow(ENGLISH_AUDIO, 1), { progress: { analysisId: 'en1' } });
+    expect(getAudioStage(db, 11)).toMatchObject({ stage: 11, mode: 'analyse' });
+    expect(getAudioStage(db, 1).mode).toBe('off');
+    expect(getAudioStage(db, 1).progress).toEqual({});
+    expect(() => setAudioStageMode(db, 11, 'on')).toThrow(/switched on/);
+    expect(() => getAudioStage(db, 16)).toThrow(/No audiobook stage/);
+    expect(listAudioStages(db).map((s) => s.stage)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("walks each library's roots into its own rows and never marks the other's gone", async () => {
+    const db = freshDb();
+    const base = makeTempDir('wp22a-roots');
+    const ja = { torrents: path.join(base, 'jt'), library: path.join(base, 'jl') };
+    const en = { torrents: path.join(base, 'et'), library: path.join(base, 'el') };
+    put(ja.torrents, 'X/a.m4b', 'japanese a');
+    put(ja.library, 'X/a.m4b', 'japanese a');
+    put(en.torrents, 'X/a.m4b', 'english a, another file');
+    put(en.torrents, 'Y/b.m4b', 'english b');
+    put(en.library, 'Stephen King/It (1 of 2).m4b', 'english it 1');
+    await walkRoots(db, ja, { library: 'japanese' });
+    await walkRoots(db, en, { library: 'english', decodeNames: false });
+    // A second English walk with a file gone marks only the English file.
+    fs.rmSync(path.join(en.torrents, 'X', 'a.m4b'));
+    await new Promise((r) => setTimeout(r, 10));
+    await walkRoots(db, en, { library: 'english', decodeNames: false });
+    const rows = db
+      .prepare(
+        'SELECT library, root, rel_path, gone_at IS NOT NULL AS gone FROM audio_files ORDER BY library, root, rel_path',
+      )
+      .all();
+    expect(rows).toEqual([
+      { library: 'english', root: 'library', rel_path: 'Stephen King/It (1 of 2).m4b', gone: 0 },
+      { library: 'english', root: 'torrents', rel_path: 'X/a.m4b', gone: 1 },
+      { library: 'english', root: 'torrents', rel_path: 'Y/b.m4b', gone: 0 },
+      { library: 'japanese', root: 'library', rel_path: 'X/a.m4b', gone: 0 },
+      { library: 'japanese', root: 'torrents', rel_path: 'X/a.m4b', gone: 0 },
+    ]);
+  });
+
+  it("finds each library's copies by hashing only its own files", async () => {
+    const db = freshDb();
+    const base = makeTempDir('wp22a-s1');
+    const en = { torrents: path.join(base, 'et'), library: path.join(base, 'el') };
+    put(en.torrents, 'King/Carrie.m4b', 'carrie audio bytes');
+    put(en.library, 'Stephen King/Carrie.m4b', 'carrie audio bytes');
+    const s1 = new AudioStage1({ db, roots: en, lock: new DiskLock(5), library: ENGLISH_AUDIO });
+    s1.restart();
+    while (!(await s1.step(() => false)));
+    const p = s1.progress()!;
+    expect(p.counts).toMatchObject({ 'library.copy': 1, 'torrents.original': 1 });
+    expect(getAudioStage(db, 1).progress).toEqual({});
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM audio_identity WHERE library = 'english'`).get(),
+    ).toEqual({ n: 2 });
+  });
+
+  it('gives the disk to the other library first, as to Calibre', async () => {
+    const base = new DiskLock(5);
+    let other: string | null = "the Japanese library's stage 1";
+    const view = yieldingLock(base, () => other);
+    expect(view.calibreBusy()).toBe(true);
+    expect(view.tryAcquire('en1', 'audio')).toBe(false);
+    const got = view.acquire('en1', 'audio');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(base.holds('en1')).toBe(false);
+    other = null;
+    expect(await got).toBe(true);
+    expect(view.shouldYield('en1')).toBe(false);
+    other = "the Japanese library's stage 3";
+    expect(view.shouldYield('en1')).toBe(true);
+    view.release('en1');
+    expect(base.state().holder).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('the routes pick the library', () => {
+  let server: http.Server | null = null;
+  afterEach(() => {
+    server?.close();
+    server = null;
+  });
+
+  it('?library=english reaches the English service; the build and switch are refused there', async () => {
+    const calls: string[] = [];
+    const fake = (name: string) =>
+      ({
+        status: () => ({ library: name }),
+        reanalyse: (n: number) => calls.push(`${name}:analyse:${n}`),
+      }) as never;
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/api/v1',
+      createCleanupRouter({
+        service: null,
+        audio: fake('japanese'),
+        audioLibraries: { english: fake('english') },
+      }),
+    );
+    app.use(errorHandler);
+    server = app.listen(0);
+    const port = (server.address() as AddressInfo).port;
+    const get = async (p: string) => {
+      const r = await fetch(`http://127.0.0.1:${port}/api/v1${p}`);
+      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+    };
+    expect((await get('/cleanup/audio/status')).body).toMatchObject({
+      library: 'japanese',
+      libraries: ['japanese', 'english'],
+    });
+    expect((await get('/cleanup/audio/status?library=english')).body).toMatchObject({
+      library: 'english',
+    });
+    expect((await get('/cleanup/audio/status?library=klingon')).status).toBe(400);
+    expect((await get('/cleanup/audio/build?library=english')).status).toBe(400);
+    const r = await fetch(
+      `http://127.0.0.1:${port}/api/v1/cleanup/audio/stages/2/analyse?library=english`,
+      {
+        method: 'POST',
+      },
+    );
+    expect(r.status).toBe(200);
+    expect(calls).toEqual(['english:analyse:2']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+describe('the fetch container 1.6.0 and the queue', () => {
+  it('allows Audible US and UK and is version 1.6.0', () => {
+    expect(FETCHER_VERSION).toBe('1.6.0');
+    expect(allowedUrl('https://api.audible.com/1.0/catalog/products/B002V0QCYU')).not.toBeNull();
+    expect(allowedUrl('https://api.audible.co.uk/1.0/catalog/products?title=x')).not.toBeNull();
+    expect(allowedUrl('https://www.audible.com/pd/x')).toBeNull();
+  });
+
+  it('gives the Audible US and UK requests only to fetcher 1.6.0 or later', () => {
+    const db = freshDb();
+    const q = new FetchQueue(db, makeTempDir('wp22a-cache'), () => getSettings(db).fetch);
+    q.enqueue(
+      { site: 'audible-us', key: 'k1', url: 'https://api.audible.com/1.0/x', accept: '*/*' },
+      null,
+    );
+    q.enqueue(
+      { site: 'audible', key: 'k2', url: 'https://api.audible.co.jp/1.0/x', accept: '*/*' },
+      null,
+    );
+    const older = q.claim(Date.now(), 0, '1.5.0').requests.map((r) => r.site);
+    expect(older).toEqual(['audible']);
+    const newer = q.claim(Date.now() + 60_000, 0, '1.6.0').requests.map((r) => r.site);
+    expect(newer).toContain('audible-us');
+  });
+});

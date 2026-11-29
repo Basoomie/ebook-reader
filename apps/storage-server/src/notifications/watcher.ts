@@ -20,6 +20,7 @@ import { AI_LIMIT_EVENT } from '../ai/limit-event';
 import { AI_BATCHES_EVENT } from '../ai/batch-event';
 import { BATCH_HEALTH_KEY, type ModelBatchHealth } from '../ai/batch-health';
 import { AUDIO_STAGE_NAMES } from '../cleanup/audio/audio-stages';
+import { stageOfRow } from '../cleanup/audio/library';
 import { STAGE_NAMES } from '../cleanup/stages';
 import {
   clip,
@@ -623,11 +624,26 @@ export class NotificationWatcher {
         'SELECT stage, pause_reason, pause_detail FROM audio_stages WHERE pause_reason IS NOT NULL',
       )
       .all() as { stage: number; pause_reason: string; pause_detail: string | null }[];
+    // WP22a: the English library's stages (rows 11-15 as audio-stages.ts numbers them).
+    try {
+      for (const r of db
+        .prepare(
+          `SELECT stage + 10 AS stage, pause_reason, pause_detail FROM audio_library_stages
+           WHERE library = 'english' AND pause_reason IS NOT NULL`,
+        )
+        .all() as { stage: number; pause_reason: string; pause_detail: string | null }[])
+        rows.push(r);
+    } catch {
+      // A cleanup.db before WP22a has no such table.
+    }
     const active = new Set<string>();
     for (const r of rows) {
       const key = `audio_stage_paused:${r.stage}`;
       active.add(key);
-      const summary = `Audiobook cleanup stage ${r.stage} (${AUDIO_STAGE_NAMES[r.stage] ?? 'stage'}) paused: ${r.pause_reason.replace(/_/g, ' ')}`;
+      // WP22a: the English library's stages are rows 11-15 (named by their own number).
+      const { library, stage } = stageOfRow(r.stage);
+      const which = library.primary ? '' : ` (${library.label} library)`;
+      const summary = `Audiobook cleanup${which} stage ${stage} (${AUDIO_STAGE_NAMES[r.stage] ?? 'stage'}) paused: ${r.pause_reason.replace(/_/g, ' ')}`;
       if (
         this.service.observe(key, 'audio_stage_paused', {
           waitMs: 0,
@@ -719,6 +735,17 @@ export class NotificationWatcher {
         | undefined;
     } catch {
       audio = undefined;
+    }
+    // WP22a: the English library's stage 4 counts too.
+    if (!audio || audio.mode === 'off') {
+      try {
+        const en = db
+          .prepare("SELECT mode FROM audio_library_stages WHERE library = 'english' AND stage = 4")
+          .get() as { mode: string } | undefined;
+        if (en && en.mode !== 'off') audio = en;
+      } catch {
+        // A cleanup.db before WP22a has no such table.
+      }
     }
     let bm: { mode: string } | undefined;
     try {

@@ -215,14 +215,14 @@ export function importDryRun(
          dev, ino, nlink, sha256, hashed_at, hash_source, first_seen_at, seen_at, gone_at)
        VALUES (@root, @rel_path, @rel_path_raw, @decoded_path, @ext, @kind, @size, @mtime_ms, @dev, @ino,
          @nlink, @sha256, @hashed_at, CASE WHEN @sha256 IS NULL THEN NULL ELSE 'dry_run' END, @now, 0, @now)
-       ON CONFLICT(root, rel_path) DO UPDATE SET sha256 = excluded.sha256,
+       ON CONFLICT(library, root, rel_path) DO UPDATE SET sha256 = excluded.sha256,
          hashed_at = excluded.hashed_at, hash_source = 'dry_run'
        WHERE audio_files.sha256 IS NULL AND excluded.sha256 IS NOT NULL
          AND audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
          AND audio_files.dev = excluded.dev AND audio_files.ino = excluded.ino`,
     );
     const liveId = live.prepare(
-      `SELECT id FROM audio_files WHERE root = ? AND rel_path = ? AND size = ? AND mtime_ms = ?`,
+      `SELECT id FROM audio_files WHERE library = 'japanese' AND root = ? AND rel_path = ? AND size = ? AND mtime_ms = ?`,
     );
     const putCheck = live.prepare(
       `INSERT INTO audio_file_health (file_id, size, mtime_ms, format, format_long, codec, profile,

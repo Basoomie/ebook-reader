@@ -16,7 +16,9 @@
  */
 import { unescapeHtml } from '../stage4/ref-text';
 
-export type StoreSource = 'audible' | 'kikubon' | 'audiobookjp';
+export type StoreSource = 'audible' | 'kikubon' | 'audiobookjp' | 'audible-us' | 'audible-uk';
+/** WP22a: the Audible stores the English library looks up (the same catalog API). */
+export type AudibleSource = 'audible' | 'audible-us' | 'audible-uk';
 
 export interface SeriesRef {
   name: string;
@@ -110,7 +112,7 @@ function names(list: { name?: string }[] | undefined): string[] {
     .filter((x) => x !== '');
 }
 
-function audibleRecord(p: AudibleProduct): StoreRecord | null {
+function audibleRecord(p: AudibleProduct, source: AudibleSource = 'audible'): StoreRecord | null {
   if (typeof p.asin !== 'string' || typeof p.title !== 'string' || p.title.trim() === '')
     return null;
   // The series relationship has both the printed label (sequence) and the reading-order
@@ -135,7 +137,7 @@ function audibleRecord(p: AudibleProduct): StoreRecord | null {
     });
   }
   return {
-    source: 'audible',
+    source,
     id: p.asin,
     title: p.title.trim(),
     subtitle: typeof p.subtitle === 'string' && p.subtitle.trim() ? p.subtitle.trim() : null,
@@ -150,17 +152,23 @@ function audibleRecord(p: AudibleProduct): StoreRecord | null {
 }
 
 /** The product answer (`/1.0/catalog/products/<ASIN>`); null = Audible doesn't sell it. */
-export function parseAudibleProduct(body: Buffer | string): StoreRecord | null {
+export function parseAudibleProduct(
+  body: Buffer | string,
+  source: AudibleSource = 'audible',
+): StoreRecord | null {
   try {
     const j = JSON.parse(text(body)) as { product?: AudibleProduct };
-    return j.product ? audibleRecord(j.product) : null;
+    return j.product ? audibleRecord(j.product, source) : null;
   } catch {
     return null;
   }
 }
 
 /** The search answer (`/1.0/catalog/products?title=…`): results with a title. */
-export function parseAudibleSearch(body: Buffer | string): SearchHit[] {
+export function parseAudibleSearch(
+  body: Buffer | string,
+  source: AudibleSource = 'audible',
+): SearchHit[] {
   let j: { products?: AudibleProduct[] };
   try {
     j = JSON.parse(text(body)) as { products?: AudibleProduct[] };
@@ -169,10 +177,10 @@ export function parseAudibleSearch(body: Buffer | string): SearchHit[] {
   }
   const out: SearchHit[] = [];
   for (const p of j.products ?? []) {
-    const r = audibleRecord(p);
+    const r = audibleRecord(p, source);
     if (!r) continue;
     out.push({
-      source: 'audible',
+      source,
       id: r.id,
       title: r.title,
       authors: r.authors,

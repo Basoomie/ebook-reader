@@ -50,6 +50,8 @@ export interface ServerConfig {
    * Optional: without them only the audiobook part of /cleanup is off.
    */
   cleanupAudio?: { torrentsDir: string; libraryDir: string; mediaDir: string | null } | null;
+  /** WP22a: the English audiobook library's two roots (read only), or null. */
+  cleanupAudioEn?: { torrentsDir: string; libraryDir: string } | null;
   /**
    * WP20g: the Calibre import's source folders: /mnt/disk1/data/torrents mounted read-only
    * (CLEANUP_BOOK_SOURCES_DIR). Optional: without it books added by hand still go through
@@ -447,6 +449,7 @@ export function loadConfig(env: Env): LoadedConfig {
       logs: parseLogConfig(env, warnings),
       audio: parseAudioConfig(env, warnings),
       cleanupAudio: parseCleanupAudio(env, warnings),
+      cleanupAudioEn: parseCleanupAudioEn(env, warnings),
       cleanupBookSources: (env.CLEANUP_BOOK_SOURCES_DIR ?? '').trim()
         ? path.resolve((env.CLEANUP_BOOK_SOURCES_DIR ?? '').trim())
         : null,
@@ -718,6 +721,26 @@ export function parseCleanupAudio(
     libraryDir: path.resolve(l),
     mediaDir: m ? path.resolve(m) : null,
   };
+}
+
+/**
+ * WP22a: the English audiobook library's roots (torrents/audiobooks/english and
+ * media/audiobooks/english, read only, from /mnt/disk1 like the Japanese ones), both or neither.
+ */
+export function parseCleanupAudioEn(
+  env: Env,
+  warnings: string[],
+): { torrentsDir: string; libraryDir: string } | null {
+  const t = (env.CLEANUP_AUDIO_EN_TORRENTS_DIR ?? '').trim();
+  const l = (env.CLEANUP_AUDIO_EN_LIBRARY_DIR ?? '').trim();
+  if (!t && !l) return null;
+  if (!t || !l) {
+    warnings.push(
+      'Set both CLEANUP_AUDIO_EN_TORRENTS_DIR and CLEANUP_AUDIO_EN_LIBRARY_DIR for the English audiobook cleanup; it stays off',
+    );
+    return null;
+  }
+  return { torrentsDir: path.resolve(t), libraryDir: path.resolve(l) };
 }
 
 /** WP15 settings; like the other WP1+ settings, a bad value is reported and the default used. */

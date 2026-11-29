@@ -4,7 +4,7 @@
  * (see the EXPLAIN test); the counts over the whole queue are limited to the audio sites.
  */
 import type Database from 'better-sqlite3';
-import { getSettings, AUDIO_FETCH_SITES, type AudioFetchSite } from '../settings';
+import { getSettings, JAPANESE_AUDIO_FETCH_SITES, type AudioFetchSite } from '../settings';
 import { paceSeconds } from '../stage4/eta';
 import { backoffKey } from '../stage4/queue';
 import { slotStateRow } from '../stage4/fetch-slots';
@@ -20,6 +20,12 @@ export const REFERENCE_PER_UNIT: Record<AudioFetchSite, number> = {
   kikubon: 0.08,
   audiobookjp: 0.1,
   'audiobookjp-sample': 0.002,
+  // WP22a: the English library's estimate before its own run has measured them (a search and a
+  // product on each store per recording, as Audible JP's title searches).
+  'audible-us': 2,
+  'audible-uk': 2,
+  'audible-us-sample': 0.01,
+  'audible-uk-sample': 0.01,
 };
 /** Units decided before the live run's own ratios are used. */
 const MEASURE_AFTER_UNITS = 200;
@@ -51,9 +57,10 @@ export function audioSiteLines(
   db: Database.Database,
   p: AudioStage4Progress | null,
   now = Date.now(),
+  /** WP22a: the library's own sites (default the Japanese library's). */
+  sites: readonly AudioFetchSite[] = JAPANESE_AUDIO_FETCH_SITES,
 ): { sites: AudioSiteLine[]; secondsLeft: number | null; ratios: string } {
   const s = getSettings(db).fetch;
-  const sites = AUDIO_FETCH_SITES as readonly AudioFetchSite[];
   const marks = sites.map(() => '?').join(', ');
   const counts = db
     .prepare(

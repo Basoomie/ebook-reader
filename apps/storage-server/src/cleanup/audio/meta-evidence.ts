@@ -77,6 +77,8 @@ export interface MetaEvidence {
   record: RecordBrief | null;
   /** Review only: the records a model may choose from (the best guess first). */
   candidates: CandidateBrief[];
+  /** WP22a: the English library's name facts (English recordings only; absent for Japanese). */
+  en?: UnitInputs['en'];
 }
 
 const TAG_KEYS = [
@@ -286,6 +288,8 @@ export class EvidenceBuilder {
       tags,
       record,
       candidates,
+      // Only for the English library: a Japanese evidence record stays byte for byte as it was.
+      ...(inputs.en ? { en: inputs.en } : {}),
     };
   }
 }

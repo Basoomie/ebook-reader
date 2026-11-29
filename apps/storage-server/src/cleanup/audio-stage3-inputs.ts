@@ -43,6 +43,39 @@ export function audioLabelsReader(
   };
 }
 
+/**
+ * WP22a: the English library's labels (books and copy pairs, the same form as the Japanese
+ * library's): `<DB_DIR>/cleanup/reference-sample/audio-en/labels.json`, unless Settings names
+ * another file.
+ */
+export function defaultEnglishLabelsFile(dbDir: string): string {
+  return path.join(dbDir, 'cleanup', 'reference-sample', 'audio-en', AUDIO_LABELS_FILENAME);
+}
+
+export function englishLabelsReader(
+  cleanupDb: Database.Database,
+  dbDir: string | null,
+): () => { text: string | null; error: string | null } {
+  return () => {
+    const configured = getSettings(cleanupDb).gate.audiobookEnLabelsFile;
+    const file = configured || (dbDir ? defaultEnglishLabelsFile(dbDir) : '');
+    if (!file)
+      return { text: null, error: 'No database folder: the English labels can’t be found' };
+    try {
+      return { text: fs.readFileSync(file, 'utf8'), error: null };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return {
+        text: null,
+        error:
+          code === 'ENOENT'
+            ? `The English labels are not there: ${file}`
+            : `${file}: ${(err as Error).message}`,
+      };
+    }
+  };
+}
+
 export const EBOOK_LABELS_FILENAME = 'ebook-pairs.json';
 
 /** Stage 8 (WP21g): the labeled audiobook-ebook pairs (the gate's file). */

@@ -24,6 +24,17 @@ export function cleanupDbPath(dbDir: string): string {
 
 /** Manga part B: the migration that gives every stage, pass and import run its library. */
 export const LIBRARY_SCOPE_VERSION = 38;
+/** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
+export const AUDIO_LIBRARIES_VERSION = 46;
+/** Migrations that rebuild a table other tables refer to: run with foreign keys off, checked. */
+const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION]);
+/** The tables that refer to a rebuilt table (audio_files): checked after the rebuild. */
+const REBUILT_REFERENCES = [
+  'audio_identity',
+  'audio_book_files',
+  'audio_file_health',
+  'audio_full_decodes',
+];
 
 export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[] = [
   {
@@ -3291,6 +3302,81 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
           AND json_extract(facts_json, '$.pictures') IS NULL;
     `,
   },
+  {
+    version: AUDIO_LIBRARIES_VERSION,
+    name: 'WP22a: the audiobook cleanup for two libraries (Japanese and English)',
+    // english-audiobooks.md (approved 2026-11-28). The Japanese library's rows stay as they are
+    // (audio_stages untouched; library 'japanese' elsewhere); the English library's stages are
+    // their own table. audio_files is rebuilt (SQLite can't change a UNIQUE), with the same ids,
+    // so every reference stays valid; foreign keys are off for this migration and checked before
+    // it commits (migrateCleanup). The other per-library tables get a column only.
+    sql: `
+      CREATE TABLE audio_library_stages (
+        library        TEXT NOT NULL,
+        stage          INTEGER NOT NULL CHECK (stage BETWEEN 0 AND 9),
+        mode           TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        state          TEXT NOT NULL DEFAULT 'idle',
+        pause_reason   TEXT,
+        pause_detail   TEXT,
+        paused_at      INTEGER,
+        progress_json  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at     INTEGER NOT NULL,
+        PRIMARY KEY (library, stage)
+      );
+      INSERT INTO audio_library_stages (library, stage, updated_at)
+        VALUES ('english', 1, 0), ('english', 2, 0), ('english', 3, 0), ('english', 4, 0),
+               ('english', 5, 0);
+
+      CREATE TABLE audio_files_v46 (
+        id             INTEGER PRIMARY KEY,
+        library        TEXT NOT NULL DEFAULT 'japanese',
+        root           TEXT NOT NULL CHECK (root IN ('torrents', 'library')),
+        rel_path       TEXT NOT NULL,
+        rel_path_raw   TEXT,
+        decoded_path   TEXT,
+        ext            TEXT NOT NULL,
+        kind           TEXT NOT NULL CHECK (kind IN ('audio', 'archive', 'other', 'link')),
+        size           INTEGER NOT NULL,
+        mtime_ms       INTEGER NOT NULL,
+        dev            INTEGER NOT NULL,
+        ino            INTEGER NOT NULL,
+        nlink          INTEGER NOT NULL,
+        sha256         TEXT,
+        hashed_at      INTEGER,
+        hash_error     TEXT,
+        hash_source    TEXT,
+        first_seen_at  INTEGER NOT NULL,
+        seen_at        INTEGER NOT NULL,
+        gone_at        INTEGER,
+        UNIQUE (library, root, rel_path)
+      );
+      INSERT INTO audio_files_v46 (id, library, root, rel_path, rel_path_raw, decoded_path, ext,
+          kind, size, mtime_ms, dev, ino, nlink, sha256, hashed_at, hash_error, hash_source,
+          first_seen_at, seen_at, gone_at)
+        SELECT id, 'japanese', root, rel_path, rel_path_raw, decoded_path, ext, kind, size,
+          mtime_ms, dev, ino, nlink, sha256, hashed_at, hash_error, hash_source, first_seen_at,
+          seen_at, gone_at FROM audio_files;
+      DROP TABLE audio_files;
+      ALTER TABLE audio_files_v46 RENAME TO audio_files;
+      CREATE INDEX audio_files_size ON audio_files (library, size, root);
+      CREATE INDEX audio_files_sha ON audio_files (sha256);
+      CREATE INDEX audio_files_inode ON audio_files (dev, ino);
+      CREATE INDEX audio_files_seen ON audio_files (library, gone_at, seen_at);
+
+      ALTER TABLE audio_identity ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_identity_library ON audio_identity (library, analysis_id);
+      ALTER TABLE audio_books ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_books_library ON audio_books (library, analysis_id);
+      ALTER TABLE audio_evidence ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_evidence_library ON audio_evidence (library, kind);
+      ALTER TABLE audio_fetch_waiters ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_fetch_waiters_library ON audio_fetch_waiters (library);
+      ALTER TABLE audio_online_units ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_online_units_library ON audio_online_units (library, analysis_id);
+      ALTER TABLE audio_meta_units ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_meta_units_library ON audio_meta_units (library, analysis_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
@@ -3361,16 +3447,39 @@ export function migrateCleanup(db: Database.Database, opts: CleanupMigrateOption
           'cleanup.db still holds the AI keys and spending: the server must move them to ttsu.db first',
         );
     }
-    db.transaction(() => {
-      if (migration.version === LIBRARY_SCOPE_VERSION) {
-        db.exec('CREATE TEMP TABLE IF NOT EXISTS _cleanup_primary (library_id TEXT)');
-        db.exec('DELETE FROM _cleanup_primary');
-        const primary = opts.primaryLibrary?.(db) ?? null;
-        if (primary) db.prepare('INSERT INTO _cleanup_primary VALUES (?)').run(primary);
-      }
-      db.exec(migration.sql);
-      db.pragma(`user_version = ${migration.version}`);
-    })();
+    // A table rebuild (create, copy with the same ids, drop, rename) needs foreign keys off: the
+    // drop would otherwise delete the rows other tables refer to. They are checked before commit.
+    const rebuild = REBUILD_VERSIONS.has(migration.version);
+    const fkWasOn = rebuild && (db.pragma('foreign_keys', { simple: true }) as number) === 1;
+    if (fkWasOn) db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        if (migration.version === LIBRARY_SCOPE_VERSION) {
+          db.exec('CREATE TEMP TABLE IF NOT EXISTS _cleanup_primary (library_id TEXT)');
+          db.exec('DELETE FROM _cleanup_primary');
+          const primary = opts.primaryLibrary?.(db) ?? null;
+          if (primary) db.prepare('INSERT INTO _cleanup_primary VALUES (?)').run(primary);
+        }
+        // Only references this migration breaks count (an older orphan elsewhere is not its own).
+        const check = () =>
+          REBUILT_REFERENCES.reduce(
+            (n, t) => n + (db.pragma(`foreign_key_check(${t})`) as unknown[]).length,
+            0,
+          );
+        const badBefore = rebuild ? check() : 0;
+        db.exec(migration.sql);
+        if (rebuild) {
+          const bad = check();
+          if (bad > badBefore)
+            throw new Error(
+              `cleanup.db migration ${migration.version} would break ${bad - badBefore} reference(s); nothing changed`,
+            );
+        }
+        db.pragma(`user_version = ${migration.version}`);
+      })();
+    } finally {
+      if (fkWasOn) db.pragma('foreign_keys = ON');
+    }
     console.log(`cleanup.db: applied migration ${migration.version} (${migration.name})`);
   }
   return cleanupSchemaVersion(db);

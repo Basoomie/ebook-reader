@@ -66,6 +66,38 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The primary library's status, for the Settings tab (its library lists). */
   let settingsStatus: CleanupStatus | null = null;
+  /** WP22a: the audiobook library shown on the Audiobooks tab, and the ones the server has. */
+  let audioLib = 'japanese';
+  let audioLibraries: string[] = ['japanese'];
+  const AUDIO_LIBRARY_LABELS: Record<string, string> = {
+    japanese: 'Japanese',
+    english: 'English'
+  };
+  $: audioApi = api && audioLib !== 'japanese' ? api.withAudioLibrary(audioLib) : api;
+
+  async function loadAudioLibraries() {
+    if (!api) return;
+    try {
+      const s = await api.audioStatus();
+      audioLibraries = s.libraries?.length ? s.libraries : ['japanese'];
+      if (!audioLibraries.includes(audioLib)) audioLib = 'japanese';
+    } catch {
+      // The tab's own card says what is wrong.
+    }
+  }
+
+  function pickAudio(key: string) {
+    audioLib = key;
+    const q = new URLSearchParams($page.url.searchParams);
+    q.set('tab', 'audiobooks');
+    if (key === 'japanese') q.delete('audio');
+    else q.set('audio', key);
+    void goto(`${pagePath}/cleanup?${q.toString()}`, {
+      replaceState: true,
+      keepFocus: true,
+      noScroll: true
+    });
+  }
 
   /** Each library's client, made once (a column or the picked library keeps its own). */
   const clients = new Map<string, CleanupApi>();
@@ -112,11 +144,13 @@
   onMount(async () => {
     tab = tabFrom($page.url.searchParams.get('tab'));
     chosen = $page.url.searchParams.get('library');
+    audioLib = $page.url.searchParams.get('audio') ?? 'japanese';
     connection = (await getLibraryStore().getConnection()) ?? null;
     if (!connection) return;
     const timeout = Math.max(0, Number($libraryRequestTimeoutSeconds$) || 0);
     api = new CleanupApi(connection.serverUrl, connection.token, timeout);
     await loadLibraries();
+    await loadAudioLibraries();
     if (tab === 'settings') await loadSettingsStatus();
   });
 
@@ -263,7 +297,29 @@
         {/if}
       {/if}
     {:else if tab === 'audiobooks'}
-      <CleanupAudiobooks {api} />
+      {#if audioLibraries.length > 1}
+        <div
+          class="mt-6 flex flex-wrap gap-2"
+          role="group"
+          aria-label="Audiobook library"
+          data-testid="audio-library-picker"
+        >
+          {#each audioLibraries as key (key)}
+            <button
+              type="button"
+              class="c-btn-secondary c-btn-sm"
+              aria-pressed={audioLib === key}
+              data-testid="audio-library-{key}"
+              on:click={() => pickAudio(key)}>{AUDIO_LIBRARY_LABELS[key] ?? key}</button
+            >
+          {/each}
+        </div>
+      {/if}
+      {#if audioApi}
+        {#key audioLib}
+          <CleanupAudiobooks api={audioApi} library={audioLib} />
+        {/key}
+      {/if}
     {:else}
       <section class="mt-6 flex flex-col gap-3" data-testid="cleanup-settings-tab">
         <SettingsSection jp="設定" title="Settings" />

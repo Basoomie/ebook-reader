@@ -32,6 +32,8 @@ import {
 } from './probe';
 import { librarySwitched } from './switch-state';
 import { walkRoots, type AudioRoots, type WalkResult } from './walk';
+import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
+import { englishFolderGroups } from './en/units';
 
 export type Stage2Phase = 'walk' | 'units' | 'health' | 'classify' | 'done';
 
@@ -90,6 +92,8 @@ export interface Stage2Deps {
    * listing and checking nothing; otherwise healthWorkers files at once, unpaced.
    */
   calibreBusy?: () => boolean;
+  /** WP22a: the library these roots belong to (default Japanese). */
+  library?: AudioLibrary;
   log?: (m: string) => void;
 }
 
@@ -150,7 +154,7 @@ export function reuseTwinHealth(db: Database.Database): number {
 const STALE_SQL = `
   SELECT f.id, f.root, f.rel_path, f.rel_path_raw, f.size, f.mtime_ms FROM audio_files f
   LEFT JOIN audio_file_health h ON h.file_id = f.id
-  WHERE f.kind = 'audio' AND f.gone_at IS NULL
+  WHERE f.library = @library AND f.kind = 'audio' AND f.gone_at IS NULL
     AND (h.file_id IS NULL OR h.size <> f.size OR h.mtime_ms <> f.mtime_ms
       OR ((h.start_decode_ok = 0 OR h.end_decode_ok = 0) AND h.checked_at < @since)
       OR (h.tags_version IS NULL AND f.id IN (
@@ -164,16 +168,26 @@ const STALE_SQL = `
 
 export class AudioStage2 {
   private version: string | null | undefined;
+  readonly library: AudioLibrary;
+  private readonly row: number;
 
-  constructor(private readonly deps: Stage2Deps) {}
+  constructor(private readonly deps: Stage2Deps) {
+    this.library = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.library, STAGE2);
+  }
+
+  /** WP22a: garbled Shift-JIS names are repaired in the Japanese library only. */
+  private decoded(name: string): string | null {
+    return this.library.language === 'ja' ? decodeMojibake(name) : null;
+  }
 
   progress(): AudioStage2Progress | null {
-    const p = getAudioStage(this.deps.db, STAGE2).progress as unknown as AudioStage2Progress;
+    const p = getAudioStage(this.deps.db, this.row).progress as unknown as AudioStage2Progress;
     return p && typeof p.analysisId === 'string' ? p : null;
   }
 
   private save(p: AudioStage2Progress, state?: string): void {
-    updateAudioStage(this.deps.db, STAGE2, {
+    updateAudioStage(this.deps.db, this.row, {
       progress: p as unknown as Record<string, unknown>,
       ...(state ? { state } : {}),
     });
@@ -211,6 +225,8 @@ export class AudioStage2 {
     const walk = await walkRoots(this.deps.db, this.deps.roots, {
       shouldStop,
       shouldPause: () => this.deps.calibreBusy?.() ?? false,
+      library: this.library.key,
+      decodeNames: this.library.language === 'ja',
     });
     if (!walk) return p;
     p.walk = walk;
@@ -222,15 +238,19 @@ export class AudioStage2 {
     const db = this.deps.db;
     const files = db
       .prepare(
-        `SELECT id, root, rel_path FROM audio_files WHERE kind = 'audio' AND gone_at IS NULL`,
+        `SELECT id, root, rel_path FROM audio_files
+         WHERE library = ? AND kind = 'audio' AND gone_at IS NULL`,
       )
-      .all() as { id: number; root: RootName; rel_path: string }[];
+      .all(this.library.key) as { id: number; root: RootName; rel_path: string }[];
     db.transaction(() => {
-      db.prepare('DELETE FROM audio_books WHERE analysis_id <> ?').run(p.analysisId);
+      db.prepare('DELETE FROM audio_books WHERE library = ? AND analysis_id <> ?').run(
+        this.library.key,
+        p.analysisId,
+      );
       db.prepare('DELETE FROM audio_books WHERE analysis_id = ?').run(p.analysisId);
       const putBook = db.prepare(
         `INSERT INTO audio_books (analysis_id, book_key, root, unit_rel_path, unit_kind, source,
-           name_raw, name_decoded, file_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           name_raw, name_decoded, file_count, library) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const putFile = db.prepare(
         'INSERT INTO audio_book_files (book_id, file_id, position, disc) VALUES (?, ?, ?, ?)',
@@ -240,6 +260,7 @@ export class AudioStage2 {
         const units = buildUnits(
           root,
           files.filter((f) => f.root === root).map((f) => ({ fileId: f.id, rel: f.rel_path })),
+          this.library.keyPrefix,
         );
         for (const u of units) {
           const r = putBook.run(
@@ -250,8 +271,9 @@ export class AudioStage2 {
             u.unitKind,
             u.source,
             u.nameRaw,
-            decodeMojibake(u.nameRaw),
+            this.decoded(u.nameRaw),
             u.files.length,
+            this.library.key,
           );
           const bookId = Number(r.lastInsertRowid);
           for (const f of u.files) putFile.run(bookId, f.fileId, f.position, f.disc);
@@ -264,14 +286,16 @@ export class AudioStage2 {
     const stale = (
       db
         .prepare(`SELECT COUNT(*) AS n FROM (${STALE_SQL})`)
-        .get({ since: p.startedAt, analysis: p.analysisId }) as {
+        .get({ since: p.startedAt, analysis: p.analysisId, library: this.library.key }) as {
         n: number;
       }
     ).n;
     const all = (
       db
-        .prepare(`SELECT COUNT(*) AS n FROM audio_files WHERE kind = 'audio' AND gone_at IS NULL`)
-        .get() as { n: number }
+        .prepare(
+          `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND kind = 'audio' AND gone_at IS NULL`,
+        )
+        .get(this.library.key) as { n: number }
     ).n;
     p.healthTotal = all;
     p.healthDone = all - stale;
@@ -292,7 +316,7 @@ export class AudioStage2 {
       .prepare(
         `${STALE_SQL} ORDER BY f.root, f.rel_path LIMIT ${Math.max(HEALTH_CHUNK, s.healthWorkers * 4)}`,
       )
-      .all({ since: p.startedAt, analysis: p.analysisId }) as {
+      .all({ since: p.startedAt, analysis: p.analysisId, library: this.library.key }) as {
       id: number;
       root: RootName;
       rel_path: string;
@@ -411,7 +435,7 @@ export class AudioStage2 {
     );
     const putBook = db.prepare(
       `INSERT INTO audio_books (analysis_id, book_key, root, unit_rel_path, unit_kind, source,
-         name_raw, name_decoded, file_count) VALUES (?, ?, ?, ?, 'file', ?, ?, ?, 1)`,
+         name_raw, name_decoded, file_count, library) VALUES (?, ?, ?, ?, 'file', ?, ?, ?, 1, ?)`,
     );
     const putFile = db.prepare(
       'INSERT INTO audio_book_files (book_id, file_id, position, disc) VALUES (?, ?, 0, NULL)',
@@ -451,6 +475,7 @@ export class AudioStage2 {
             b.source,
             name,
             decodeMojibake(name),
+            this.library.key,
           );
           putFile.run(Number(r.lastInsertRowid), f.id);
         }
@@ -470,12 +495,112 @@ export class AudioStage2 {
 
   /** Folders the parts rule kept as one book (filled by splitFullLengthFolders). */
   private namedParts = new Set<number>();
+  /** WP22a: the English rules' class and reason per book they made or kept. */
+  private groupReasons = new Map<number, { cls: 'single' | 'parts'; reason: string }>();
+
+  /**
+   * WP22a (rules U1-U4): the English library's folders of several files become the books their
+   * names make (en/units.ts): parts named as one book join, every other file is its own book.
+   * A book of several files made inside a folder of other titles is keyed by its first file
+   * (`<root>:<first file>`, unit kind 'file', its name the shared name without the part mark).
+   */
+  private groupEnglishFolders(
+    p: AudioStage2Progress,
+    fullMinutes: number,
+    copyMinutes: number,
+    copyPercent: number,
+  ): Set<number> {
+    const db = this.deps.db;
+    const prefix = this.library.keyPrefix;
+    const folders = db
+      .prepare(
+        `SELECT id, book_key, root, unit_rel_path, source FROM audio_books
+         WHERE analysis_id = ? AND unit_kind = 'folder' AND file_count > 1`,
+      )
+      .all(p.analysisId) as {
+      id: number;
+      book_key: string;
+      root: RootName;
+      unit_rel_path: string;
+      source: string;
+    }[];
+    const filesOf = db.prepare(
+      `SELECT f.id, f.rel_path, h.duration, bf.disc FROM audio_book_files bf
+       JOIN audio_files f ON f.id = bf.file_id LEFT JOIN audio_file_health h ON h.file_id = f.id
+       WHERE bf.book_id = ? ORDER BY bf.position`,
+    );
+    const putBook = db.prepare(
+      `INSERT INTO audio_books (analysis_id, book_key, root, unit_rel_path, unit_kind, source,
+         name_raw, name_decoded, file_count, library) VALUES (?, ?, ?, ?, 'file', ?, ?, NULL, ?, ?)`,
+    );
+    const putFile = db.prepare(
+      'INSERT INTO audio_book_files (book_id, file_id, position, disc) VALUES (?, ?, ?, NULL)',
+    );
+    const baseOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.[^.]+$/, '');
+    let split = 0;
+    db.transaction(() => {
+      for (const b of folders) {
+        const files = filesOf.all(b.id) as {
+          id: number;
+          rel_path: string;
+          duration: number | null;
+          disc: string | null;
+        }[];
+        const groups = englishFolderGroups(
+          files.map((f) => ({ name: baseOf(f.rel_path), seconds: f.duration, disc: f.disc })),
+          fullMinutes,
+          copyMinutes,
+          copyPercent,
+        );
+        if (groups.length === 1 && groups[0].files.length === files.length) {
+          const g = groups[0];
+          if (g.kind === 'parts') this.namedParts.add(b.id);
+          this.groupReasons.set(b.id, { cls: g.kind, reason: g.reason });
+          continue;
+        }
+        // ON DELETE CASCADE removes the folder's file rows.
+        db.prepare('DELETE FROM audio_books WHERE id = ?').run(b.id);
+        db.prepare(`DELETE FROM audio_evidence WHERE book_key = ? AND kind = 'files'`).run(
+          b.book_key,
+        );
+        for (const g of groups) {
+          const first = files[g.files[0]];
+          const r = putBook.run(
+            p.analysisId,
+            `${prefix}${b.root}:${first.rel_path}`,
+            b.root,
+            first.rel_path,
+            b.source,
+            g.kind === 'parts' ? g.title : baseOf(first.rel_path),
+            g.files.length,
+            this.library.key,
+          );
+          const id = Number(r.lastInsertRowid);
+          g.files.forEach((fi, pos) => putFile.run(id, files[fi].id, pos));
+          if (g.kind === 'parts') this.namedParts.add(id);
+          this.groupReasons.set(id, { cls: g.kind, reason: g.reason });
+        }
+        split++;
+      }
+    })();
+    p.splitFolders = split;
+    p.books = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM audio_books WHERE analysis_id = ?')
+        .get(p.analysisId) as { n: number }
+    ).n;
+    return new Set();
+  }
 
   private async classifyStep(p: AudioStage2Progress): Promise<AudioStage2Progress> {
     const db = this.deps.db;
     const s = getSettings(db).audiobooks;
     this.namedParts = new Set();
-    const mixed = this.splitFullLengthFolders(p, s.fullBookMinutes);
+    this.groupReasons = new Map();
+    const mixed =
+      this.library.language === 'en'
+        ? this.groupEnglishFolders(p, s.fullBookMinutes, s.copyHintMinMinutes, s.copyHintPercent)
+        : this.splitFullLengthFolders(p, s.fullBookMinutes);
     p.namedPartsFolders = this.namedParts.size;
     const books = db
       .prepare('SELECT * FROM audio_books WHERE analysis_id = ? ORDER BY id')
@@ -500,10 +625,32 @@ export class AudioStage2 {
       'UPDATE audio_books SET total_seconds = ?, multi_class = ?, class_reason = ? WHERE id = ?',
     );
     const putEvidence = db.prepare(
-      `INSERT INTO audio_evidence (book_key, kind, version, data, created_at) VALUES (?, 'files', ?, ?, ?)
+      `INSERT INTO audio_evidence (book_key, kind, version, data, created_at, library)
+       VALUES (?, 'files', ?, ?, ?, ?)
        ON CONFLICT(book_key, kind) DO UPDATE SET version = excluded.version, data = excluded.data,
          created_at = excluded.created_at`,
     );
+    // WP22a (U6): every non-audio file of the library's folders, by folder.
+    const otherFiles = new Map<string, { name: string; ext: string; size: number }[]>();
+    if (this.library.language === 'en') {
+      for (const o of db
+        .prepare(
+          `SELECT root, rel_path, ext, size FROM audio_files
+           WHERE library = ? AND kind IN ('other', 'archive') AND gone_at IS NULL`,
+        )
+        .all(this.library.key) as { root: string; rel_path: string; ext: string; size: number }[]) {
+        const dir = `${o.root}:${o.rel_path.split('/').slice(0, -1).join('/')}`;
+        otherFiles.set(dir, [
+          ...(otherFiles.get(dir) ?? []),
+          { name: o.rel_path.split('/').pop() ?? o.rel_path, ext: o.ext, size: o.size },
+        ]);
+      }
+    }
+    const folderOf = (b: { unit_rel_path: string; unit_kind: string }) =>
+      b.unit_kind === 'folder'
+        ? b.unit_rel_path
+        : b.unit_rel_path.split('/').slice(0, -1).join('/');
+    const othersOf = (root: string, folder: string) => otherFiles.get(`${root}:${folder}`) ?? [];
     const rows: {
       id: number;
       total: number | null;
@@ -532,12 +679,17 @@ export class AudioStage2 {
             cls: 'unclear' as const,
             reason: `Some files are full length and some are short: one book in parts, or several books? (${files.length} files)`,
           }
-        : this.namedParts.has(b.id)
+        : this.groupReasons.has(b.id) && files.length > 1
           ? {
               cls: 'parts' as const,
-              reason: `${files.length} full-length files named as parts of one book (Part, Disc, CD or track numbers, no store id of their own)`,
+              reason: this.groupReasons.get(b.id)!.reason,
             }
-          : classifyMulti(durations, s.copyHintMinMinutes, s.copyHintPercent);
+          : this.namedParts.has(b.id)
+            ? {
+                cls: 'parts' as const,
+                reason: `${files.length} full-length files named as parts of one book (Part, Disc, CD or track numbers, no store id of their own)`,
+              }
+            : classifyMulti(durations, s.copyHintMinMinutes, s.copyHintPercent);
       const { cls, reason } = multi;
       const total = durations.every((d) => typeof d === 'number')
         ? durations.reduce<number>((a, d) => a + (d ?? 0), 0)
@@ -546,7 +698,7 @@ export class AudioStage2 {
         ...b.unit_rel_path.split('/'),
         ...files.map((f) => f.rel_path.split('/').pop() ?? ''),
       ];
-      const decodedNames = names.map((n) => decodeMojibake(n) ?? n);
+      const decodedNames = names.map((n) => this.decoded(n) ?? n);
       const first = files[0];
       const evidence = {
         root: b.root,
@@ -569,6 +721,8 @@ export class AudioStage2 {
         })),
         tags: first?.tags_json ? (JSON.parse(first.tags_json) as unknown) : null,
         multi: { cls, reason },
+        // WP22a (U6): the folder's other files (PDF to be linked later; the rest stays).
+        ...(this.library.language === 'en' ? { others: othersOf(b.root, folderOf(b)) } : {}),
       };
       rows.push({
         id: b.id,
@@ -583,11 +737,11 @@ export class AudioStage2 {
     db.transaction(() => {
       for (const r of rows) {
         setClass.run(r.total, r.cls, r.reason, r.id);
-        putEvidence.run(r.key, EVIDENCE_VERSION, r.evidence, now);
+        putEvidence.run(r.key, EVIDENCE_VERSION, r.evidence, now, this.library.key);
       }
     })();
     p.absItems = await this.recordAbsItems(p.analysisId);
-    p.counts = booksCounts(db, p.analysisId);
+    p.counts = booksCounts(db, p.analysisId, this.library.key);
     p.phase = 'done';
     p.finishedAt = Date.now();
     this.deps.log?.(`Audiobooks stage 2: done (${JSON.stringify(p.counts)})`);
@@ -606,26 +760,33 @@ export class AudioStage2 {
     // WP21f-1: after the switch the library's metadata.json files are the cleanup's own output
     // (stage 5's values). Reading them back would make stage 3 and 4 use our own decisions as
     // "what Audiobookshelf had" (ABS ASINs), so the old library's items stay as recorded.
-    if (librarySwitched(db))
+    const lib = this.library.key;
+    if (this.library.primary && librarySwitched(db))
       return (
-        db.prepare(`SELECT COUNT(*) AS n FROM audio_evidence WHERE kind = 'abs_item'`).get() as {
-          n: number;
-        }
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM audio_evidence WHERE library = ? AND kind = 'abs_item'`,
+          )
+          .get(lib) as { n: number }
       ).n;
     const files = db
       .prepare(
         `SELECT f.id, f.rel_path, f.decoded_path, f.size, h.duration, h.format, h.codec,
            h.chapter_count, h.has_cover
          FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-         WHERE f.root = 'library' AND f.kind = 'audio' AND f.gone_at IS NULL`,
+         WHERE f.library = ? AND f.root = 'library' AND f.kind = 'audio' AND f.gone_at IS NULL`,
       )
-      .all() as AbsItemFile[];
+      .all(lib) as AbsItemFile[];
     const byId = new Map(files.map((f) => [f.id, f]));
     const items = buildUnits(
       'library',
       files.map((f) => ({ fileId: f.id, rel: f.rel_path })),
+      this.library.keyPrefix,
     );
-    const s1 = getAudioStage(db, 1).progress as { analysisId?: string; phase?: string };
+    const s1 = getAudioStage(db, stageRow(this.library, 1)).progress as {
+      analysisId?: string;
+      phase?: string;
+    };
     const stage1Id = s1.phase === 'done' && s1.analysisId ? s1.analysisId : null;
     const identity = db.prepare(
       'SELECT class, original_file_ids FROM audio_identity WHERE analysis_id = ? AND file_id = ?',
@@ -687,7 +848,7 @@ export class AudioStage2 {
         key: item.bookKey,
         data: JSON.stringify({
           folder: item.unitRelPath,
-          folderDecoded: decodePath(item.unitRelPath),
+          folderDecoded: this.library.language === 'ja' ? decodePath(item.unitRelPath) : null,
           files: itemFiles,
           torrentBooks: [...torrentBooks],
           absMetadata: abs,
@@ -696,12 +857,12 @@ export class AudioStage2 {
     }
     const now = Date.now();
     db.transaction(() => {
-      db.prepare(`DELETE FROM audio_evidence WHERE kind = 'abs_item'`).run();
+      db.prepare(`DELETE FROM audio_evidence WHERE library = ? AND kind = 'abs_item'`).run(lib);
       const put = db.prepare(
-        `INSERT INTO audio_evidence (book_key, kind, version, data, created_at)
-         VALUES (?, 'abs_item', ?, ?, ?)`,
+        `INSERT INTO audio_evidence (book_key, kind, version, data, created_at, library)
+         VALUES (?, 'abs_item', ?, ?, ?, ?)`,
       );
-      for (const r of records) put.run(r.key, EVIDENCE_VERSION, r.data, now);
+      for (const r of records) put.run(r.key, EVIDENCE_VERSION, r.data, now, lib);
     })();
     return records.length;
   }
@@ -721,7 +882,11 @@ interface AbsItemFile {
 }
 
 /** Counts for the page and the report. */
-export function booksCounts(db: Database.Database, analysisId: string): Record<string, number> {
+export function booksCounts(
+  db: Database.Database,
+  analysisId: string,
+  library = 'japanese',
+): Record<string, number> {
   const out: Record<string, number> = {};
   // Audiobookshelf's items: recorded, not book units.
   const abs = db
@@ -729,9 +894,9 @@ export function booksCounts(db: Database.Database, analysisId: string): Record<s
       `SELECT COUNT(*) AS items,
          COALESCE(SUM(json_array_length(data, '$.files') > 1), 0) AS multi,
          COALESCE(SUM(json_array_length(data, '$.torrentBooks') = 0), 0) AS no_torrent_book
-       FROM audio_evidence WHERE kind = 'abs_item'`,
+       FROM audio_evidence WHERE library = ? AND kind = 'abs_item'`,
     )
-    .get() as { items: number; multi: number; no_torrent_book: number };
+    .get(library) as { items: number; multi: number; no_torrent_book: number };
   out['library.abs_items'] = abs.items;
   out['library.abs_items.multi'] = abs.multi;
   out['library.abs_items.no_torrent_book'] = abs.no_torrent_book;
@@ -768,9 +933,9 @@ export function booksCounts(db: Database.Database, analysisId: string): Record<s
          SUM(h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))) AS ext_mismatch,
          SUM(h.tags_json LIKE '%_invalidUtf8%') AS invalid_utf8
        FROM audio_files f JOIN audio_file_health h ON h.file_id = f.id
-       WHERE f.kind = 'audio' AND f.gone_at IS NULL GROUP BY f.root`,
+       WHERE f.library = ? AND f.kind = 'audio' AND f.gone_at IS NULL GROUP BY f.root`,
     )
-    .all() as Record<string, number | string>[];
+    .all(library) as Record<string, number | string>[];
   for (const r of h) {
     for (const [k, v] of Object.entries(r))
       if (k !== 'root') out[`${r.root}.health.${k}`] = Number(v ?? 0);
@@ -779,9 +944,9 @@ export function booksCounts(db: Database.Database, analysisId: string): Record<s
     .prepare(
       `SELECT f.root || '.format.' || COALESCE(h.format, 'unknown') || '/' || COALESCE(h.codec, '-') AS k, COUNT(*) AS n
        FROM audio_files f JOIN audio_file_health h ON h.file_id = f.id
-       WHERE f.kind = 'audio' AND f.gone_at IS NULL GROUP BY k`,
+       WHERE f.library = ? AND f.kind = 'audio' AND f.gone_at IS NULL GROUP BY k`,
     )
-    .all() as { k: string; n: number }[]) {
+    .all(library) as { k: string; n: number }[]) {
     out[r.k] = r.n;
   }
   return out;

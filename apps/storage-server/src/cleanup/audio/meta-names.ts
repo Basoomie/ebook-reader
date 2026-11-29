@@ -33,16 +33,25 @@ export interface NameGroup {
 }
 
 const dots = (s: string) => (s.match(/[・･·•]/gu) ?? []).length;
+const latinDots = (s: string) => (s.match(/\./g) ?? []).length;
 const spaces = (s: string) => (s.match(/[\s\u00a0\u3000]/gu) ?? []).length;
 
 /** Every person with more than one spelling in the library, and the spelling that stands. */
-export function nameGroups(units: NameUnit[]): Map<string, NameGroup> {
+/**
+ * WP22a: `key` groups the spellings (the English library's folds dots, spaces, hyphens, case and
+ * accents; its tie takes dotted initials without spaces: "J.K."); missing = the Japanese one.
+ */
+export function nameGroups(
+  units: NameUnit[],
+  key: (n: string) => string = personKey,
+): Map<string, NameGroup> {
+  const english = key !== personKey;
   const counts = new Map<string, Map<string, number>>();
   for (const u of units) {
     const mine = new Set<string>();
     for (const n of [...(u.authors ?? []), ...(u.narrators ?? [])]) mine.add(n);
     for (const n of mine) {
-      const k = personKey(n);
+      const k = key(n);
       if (!k) continue;
       const m = counts.get(k) ?? new Map<string, number>();
       m.set(n, (m.get(n) ?? 0) + 1);
@@ -57,8 +66,8 @@ export function nameGroups(units: NameUnit[]): Map<string, NameGroup> {
       .sort(
         (a, b) =>
           b.recordings - a.recordings ||
-          dots(b.name) - dots(a.name) ||
-          spaces(b.name) - spaces(a.name) ||
+          (english ? latinDots(b.name) - latinDots(a.name) : dots(b.name) - dots(a.name)) ||
+          (english ? spaces(a.name) - spaces(b.name) : spaces(b.name) - spaces(a.name)) ||
           (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
       );
     out.set(k, { canonical: spellings[0].name, spellings });
@@ -67,15 +76,19 @@ export function nameGroups(units: NameUnit[]): Map<string, NameGroup> {
 }
 
 /** A list with each name in its group's spelling; a person named twice stays once. */
-export function respell(list: string[], groups: Map<string, NameGroup>): string[] | null {
+export function respell(
+  list: string[],
+  groups: Map<string, NameGroup>,
+  key: (n: string) => string = personKey,
+): string[] | null {
   let changed = false;
   const out: string[] = [];
   const seen = new Set<string>();
   for (const n of list) {
-    const g = groups.get(personKey(n));
+    const g = groups.get(key(n));
     const next = g ? g.canonical : n;
     if (next !== n) changed = true;
-    const k = personKey(next);
+    const k = key(next);
     if (seen.has(k)) {
       changed = true;
       continue;
@@ -90,12 +103,13 @@ export function respell(list: string[], groups: Map<string, NameGroup>): string[
 export function respellAll(
   units: NameUnit[],
   groups = nameGroups(units),
+  key: (n: string) => string = personKey,
 ): Map<string, { authors?: string[]; narrators?: string[] }> {
   const out = new Map<string, { authors?: string[]; narrators?: string[] }>();
   if (!groups.size) return out;
   for (const u of units) {
-    const a = u.authors && !u.userAuthors ? respell(u.authors, groups) : null;
-    const n = u.narrators && !u.userNarrators ? respell(u.narrators, groups) : null;
+    const a = u.authors && !u.userAuthors ? respell(u.authors, groups, key) : null;
+    const n = u.narrators && !u.userNarrators ? respell(u.narrators, groups, key) : null;
     if (a || n) out.set(u.key, { ...(a ? { authors: a } : {}), ...(n ? { narrators: n } : {}) });
   }
   return out;

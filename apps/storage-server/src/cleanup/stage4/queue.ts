@@ -36,6 +36,14 @@ export const MULTI_IN_FLIGHT_VERSION = '1.4.0';
 /** The first fetcher allowed NDL Search and Google Books' pages (shared store ids, 2026-11-28). */
 export const RECORD_SITES_VERSION = '1.5.0';
 const RECORD_SITES = new Set<string>(['ndlsearch', 'googlebooks']);
+/** The first fetcher allowed Audible US and UK (WP22a, the English audiobook library). */
+export const AUDIBLE_INTL_VERSION = '1.6.0';
+const AUDIBLE_INTL_SITES = new Set<string>([
+  'audible-us',
+  'audible-uk',
+  'audible-us-sample',
+  'audible-uk-sample',
+]);
 
 /** True when version a.b.c is at least min (an unknown version counts as older). */
 export function versionAtLeast(v: string | null, min: string): boolean {
@@ -415,6 +423,8 @@ export class FetchQueue {
     const multi = versionAtLeast(fetcherVersion, MULTI_IN_FLIGHT_VERSION);
     // An older fetcher refuses these hosts: their requests wait for 1.5.0.
     const recordSites = versionAtLeast(fetcherVersion, RECORD_SITES_VERSION);
+    // An older fetcher refuses Audible US and UK: their requests wait for 1.6.0 (WP22a).
+    const intlSites = versionAtLeast(fetcherVersion, AUDIBLE_INTL_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
     // (found live 2026-11-18: 50 searches answered in a day, 30,103 waiting).
@@ -431,6 +441,7 @@ export class FetchQueue {
       .map((x) => x.site);
     for (const site of order) {
       if (!recordSites && RECORD_SITES.has(site)) continue;
+      if (!intlSites && AUDIBLE_INTL_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {
         if (b.until) soonest = Math.min(soonest, b.until);
