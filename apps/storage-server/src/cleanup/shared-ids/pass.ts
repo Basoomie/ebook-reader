@@ -86,7 +86,21 @@ export interface SidProgress {
     undone: number;
   };
   spot: { drawnAt: number | null; size: number };
-  write: { rebuilt: boolean; batches: string[]; waiting: string | null; finishedAt: number | null };
+  write: {
+    /**
+     * Before writing, every settled value is decided again with today's data (stage 3's answers,
+     * the library, the stored records): one whose decision changed since is listed instead and
+     * its removals withdrawn (a manga part D1 deploy re-measured stage 3 under a finished
+     * Preview, 2026-11-29). `rechecked` once the last value was looked at; `changed` how many.
+     */
+    rechecked?: boolean;
+    recheckCursor?: string;
+    changed?: number;
+    rebuilt: boolean;
+    batches: string[];
+    waiting: string | null;
+    finishedAt: number | null;
+  };
   times: Record<string, number>;
   longestStepMs: number;
   finishedAt: number | null;
@@ -106,7 +120,15 @@ export function emptySidProgress(run = 1, libraryId: string | null = null): SidP
     outcomes: {},
     propose: { total: 0, done: 0, proposed: 0, held: 0, nothing: 0, yours: 0, undone: 0 },
     spot: { drawnAt: null, size: 0 },
-    write: { rebuilt: false, batches: [], waiting: null, finishedAt: null },
+    write: {
+      rechecked: false,
+      recheckCursor: '',
+      changed: 0,
+      rebuilt: false,
+      batches: [],
+      waiting: null,
+      finishedAt: null,
+    },
     times: {},
     longestStepMs: 0,
     finishedAt: null,
@@ -329,7 +351,10 @@ export class SharedIdsPass {
     const phase = p.phase;
     // Read before the step is timed: the snapshot (stage 4's own, once per change) and, in slices,
     // stage 3's answers and the title index.
-    if (phase === 'decide' || phase === 'lookup') {
+    const recheck = phase === 'write' && st.mode === 'on' && !p.write.rechecked;
+    if (phase === 'decide' || phase === 'lookup' || recheck) {
+      // The recheck starts from stage 3's answers as they are now, not as cached.
+      if (recheck && !p.write.recheckCursor) this.deps.analysis.forgetTextPairs();
       this.deps.analysis.loadSnapshot(this.lib);
       await this.deps.analysis.prepareSharedIds(this.lib);
     }
@@ -407,19 +432,31 @@ export class SharedIdsPass {
       if (k === null) ck = '';
       else [ck, cv] = [k, ''];
     }
-    const rows = ck
-      ? (main
-          .prepare(
-            `SELECT bi.type AS k, bi.value AS v, bs.calibre_uuid AS u
-             FROM book_identifiers bi INDEXED BY book_identifiers_type_value
-             CROSS JOIN book_sources bs INDEXED BY book_sources_book ON bs.book_id = bi.book_id
-             WHERE bi.type = ? AND bi.value > ?
-               AND bs.kind = 'calibre' AND bs.library_id = ? AND bs.missing_at IS NULL
-               AND bs.calibre_uuid IS NOT NULL
-             ORDER BY bi.value LIMIT ${GROUP_ROWS}`,
-          )
-          .all(ck, cv, this.lib) as { k: string; v: string; u: string }[])
-      : [];
+    // Read row by row: past the slice's time, the read stops where the next value begins (a value
+    // is read whole), so a cold disk never holds a step (804 ms for 1,000 rows on the NAS right
+    // after a 5.5 GB copy, 2026-11-29).
+    const rows: { k: string; v: string; u: string }[] = [];
+    let stopped = false;
+    if (ck) {
+      const t0 = performance.now();
+      for (const r of main
+        .prepare(
+          `SELECT bi.type AS k, bi.value AS v, bs.calibre_uuid AS u
+           FROM book_identifiers bi INDEXED BY book_identifiers_type_value
+           CROSS JOIN book_sources bs INDEXED BY book_sources_book ON bs.book_id = bi.book_id
+           WHERE bi.type = ? AND bi.value > ?
+             AND bs.kind = 'calibre' AND bs.library_id = ? AND bs.missing_at IS NULL
+             AND bs.calibre_uuid IS NOT NULL
+           ORDER BY bi.value LIMIT ${GROUP_ROWS}`,
+        )
+        .iterate(ck, cv, this.lib) as IterableIterator<{ k: string; v: string; u: string }>) {
+        if (rows.length && r.v !== rows[rows.length - 1].v && performance.now() - t0 > SLICE_MS) {
+          stopped = true;
+          break;
+        }
+        rows.push(r);
+      }
+    }
     if (!rows.length) {
       // This key is read: on to the next one, or to the decisions when it was the last.
       const k = ck ? nextKey(ck) : null;
@@ -435,7 +472,9 @@ export class SharedIdsPass {
       this.next(p, 'decide');
       return 'more';
     }
-    const full = rows.length === GROUP_ROWS;
+    // Stopped at a value's start: every value read is whole. Stopped by the limit: the last value
+    // may go on, so it is read again from its start next time.
+    const full = !stopped && rows.length === GROUP_ROWS;
     const last = rows[rows.length - 1];
     // A full slice of one value only: taken whole (no value has 2,000 books; never loops).
     const cut =
@@ -905,8 +944,105 @@ export class SharedIdsPass {
 
   // ------------------------------------------------------------ writing (On)
 
+  /**
+   * One slice of the recheck before writing: each settled value decided again from today's data
+   * and its stored record. A decision that changed is not written: the value is listed (review)
+   * and its removals withdrawn, with the open proposals of books left with none.
+   */
+  private recheckChunk(p: SidProgress): boolean {
+    const db = this.db;
+    const [ck, cv] = p.write.recheckCursor
+      ? (JSON.parse(p.write.recheckCursor) as [string, string])
+      : ['', ''];
+    const rows = db
+      .prepare(
+        `SELECT g.key, g.value, g.holders_json, g.record_json, g.how, g.keep_json, r.site
+         FROM shared_ids_groups g LEFT JOIN fetch_requests r ON r.id = g.request_id
+         WHERE g.library_id = ? AND g.outcome = 'settled' AND (g.key > ? OR (g.key = ? AND g.value > ?))
+         ORDER BY g.key, g.value LIMIT 200`,
+      )
+      .all(this.lib, ck, ck, cv) as {
+      key: string;
+      value: string;
+      holders_json: string;
+      record_json: string | null;
+      how: SidHow;
+      keep_json: string;
+      site: string | null;
+    }[];
+    if (!rows.length) return false;
+    const a = this.deps.analysis;
+    const pair = a.textPair(this.lib);
+    const elsewhere = a.sidElsewhere(this.lib);
+    const aid = sidAnalysisId(p.run);
+    const sameSet = (x: string[], y: string[]) =>
+      x.length === y.length && [...x].sort().join(',') === [...y].sort().join(',');
+    const t0 = performance.now();
+    for (const r of rows) {
+      if (performance.now() - t0 > SLICE_MS) break;
+      p.write.recheckCursor = JSON.stringify([r.key, r.value]);
+      const holders = JSON.parse(r.holders_json) as string[];
+      const record = r.record_json ? (JSON.parse(r.record_json) as string[]) : null;
+      const d = decideGroup(
+        r.key,
+        r.value,
+        this.books(holders),
+        pair,
+        record,
+        record ? elsewhere : null,
+        r.site !== 'googlebooks',
+      );
+      const was = JSON.parse(r.keep_json) as { keep: string[]; lose: string[] };
+      if (
+        d.kind === 'settled' &&
+        d.how === r.how &&
+        sameSet(d.keep, was.keep) &&
+        sameSet(d.lose, was.lose)
+      )
+        continue;
+      p.write.changed = (p.write.changed ?? 0) + 1;
+      const now = Date.now();
+      db.transaction(() => {
+        db.prepare(
+          `UPDATE shared_ids_groups SET outcome = 'review', how = NULL, keep_json = NULL,
+             why = 'Its decision changed after the spot check: look again from the start', updated_at = ?
+           WHERE library_id = ? AND key = ? AND value = ?`,
+        ).run(now, this.lib, r.key, r.value);
+        db.prepare(
+          'DELETE FROM shared_ids_removals WHERE library_id = ? AND key = ? AND value = ?',
+        ).run(this.lib, r.key, r.value);
+        for (const u of was.lose) {
+          const left = db
+            .prepare('SELECT 1 FROM shared_ids_removals WHERE library_id = ? AND calibre_uuid = ?')
+            .get(this.lib, u);
+          // The book's other removals stand: its change made again without this one.
+          if (left) {
+            this.proposeOne(p.run, u);
+            continue;
+          }
+          db.prepare(
+            `DELETE FROM proposed_changes WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'
+               AND analysis_id = ? AND state = 'proposed' AND batch_id IS NULL`,
+          ).run(this.lib, u, aid);
+        }
+      })();
+      this.deps.log?.(
+        `Ids on several books: ${r.key} ${r.value} decided otherwise now; listed, not written`,
+      );
+    }
+    return true;
+  }
+
   private async writeStep(st: SidState, p: SidProgress): Promise<SidStep> {
     if (st.mode !== 'on') return 'idle';
+    if (!p.write.rechecked) {
+      if (this.recheckChunk(p)) return 'more';
+      p.write.rechecked = true;
+      this.tally(p);
+      if (p.write.changed)
+        this.deps.log?.(`Ids on several books: ${p.write.changed} values decided otherwise now`);
+      return 'more';
+    }
     if (!p.write.rebuilt) {
       if (this.proposeChunk(p)) return 'more';
       p.write.rebuilt = true;

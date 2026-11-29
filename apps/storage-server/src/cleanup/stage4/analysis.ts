@@ -617,12 +617,24 @@ export interface RefEvidence {
 /** Stage 3's pair answers are read again after this long, a page at a time (shared ids). */
 const PAIRS_MAX_AGE_MS = 10 * 60_000;
 const PAIRS_PAGE = 5000;
-type PairRow = { id: number; a_uuid: string; b_uuid: string; class: string };
+type PairRow = { id: number; a_uuid: string; b_uuid: string; class: string; rule: string | null };
+/**
+ * What a stage-3 pair says of two books: one text (duplicate, both kept) or two (different, an
+ * omnibus and a volume). "Never the same book" from a title's word alone (a store-bonus SS, a
+ * sample), its text never measured, says nothing: a full book whose title names its bundled
+ * short story is filed so (ふつつかな悪女ではございますが 2 and its copy, 141,725 characters each,
+ * 2026-11-29).
+ */
+export function stage3PairAnswer(r: {
+  class: string;
+  rule: string | null;
+}): 'same' | 'different' | null {
+  if (r.class === 'never' && (r.rule === 'bonus' || r.rule === 'sample')) return null;
+  return r.class === 'duplicate' || r.class === 'keep_both' ? 'same' : 'different';
+}
 function putPair(map: Map<string, 'same' | 'different'>, r: PairRow): void {
-  map.set(
-    [r.a_uuid, r.b_uuid].sort().join('|'),
-    r.class === 'duplicate' || r.class === 'keep_both' ? 'same' : 'different',
-  );
+  const a = stage3PairAnswer(r);
+  if (a) map.set([r.a_uuid, r.b_uuid].sort().join('|'), a);
 }
 
 export class Stage4Analysis {
@@ -2306,6 +2318,12 @@ export class Stage4Analysis {
     at: number;
     map: Map<string, 'same' | 'different'>;
   } | null = null;
+
+  /** Stage 3's answers are read again on the next use (the shared-ids recheck before writing). */
+  forgetTextPairs(): void {
+    this.textPairCache = null;
+  }
+
   /**
    * Stage 3's answers for pairs of the library (`<uuid>|<uuid>`, sorted): one text (duplicate,
    * both kept) or two (different, never the same book). Read again after 10 minutes; the
@@ -2329,7 +2347,7 @@ export class Stage4Analysis {
 
   private pairPage() {
     return this.db.prepare(
-      `SELECT id, a_uuid, b_uuid, class FROM content_pairs WHERE id > ? AND library_id = ?
+      `SELECT id, a_uuid, b_uuid, class, rule FROM content_pairs WHERE id > ? AND library_id = ?
          AND class IN ('duplicate', 'keep_both', 'different', 'never') ORDER BY id LIMIT ${PAIRS_PAGE}`,
     );
   }
@@ -2460,17 +2478,36 @@ export class Stage4Analysis {
    */
   sidElsewhere(libraryId: string): (keys: Set<string>) => SidBook[] {
     const snap = this.loadSnapshot(libraryId);
-    const stamp = this.snapshotMtime;
-    if (!this.sidIndex || this.sidIndex.lib !== libraryId || this.sidIndex.stamp !== stamp) {
+    // The index prepareSharedIds builds in slices, even from the snapshot before (its next call
+    // builds it again): built here in one go only when there is none (a rebuild on the main
+    // thread held a step 868 ms, 2026-11-29). A book the old index misses only leaves a value
+    // listed: the holders' loss never rests on it.
+    if (!this.sidIndex || this.sidIndex.lib !== libraryId) {
       const map = new Map<string, string[]>();
       for (const b of snap.books.values()) this.indexSidBook(map, b);
-      this.sidIndex = { lib: libraryId, stamp, map };
+      this.sidIndex = { lib: libraryId, stamp: this.snapshotMtime, map };
     }
     const map = this.sidIndex.map;
     return (keys) => {
       const uuids = new Set<string>();
       for (const k of keys) for (const u of map.get(k) ?? []) uuids.add(u);
-      return [...uuids].map((u) => this.sidBook(libraryId, u)).filter((b): b is SidBook => !!b);
+      return [...uuids].map((u) => this.sidBookTitles(u)).filter((b): b is SidBook => !!b);
+    };
+  }
+
+  /** A book as the shared-ids rules compare it, without its store evidence (cheap). */
+  private sidBookTitles(uuid: string): SidBook | null {
+    const book = this.book(uuid);
+    if (!book) return null;
+    const ex = this.extras?.get(book.calibreId);
+    return {
+      uuid,
+      calibreId: book.calibreId,
+      titles: [book.title],
+      series: ex?.series ?? null,
+      index: ex?.series ? (ex.seriesIndex ?? null) : null,
+      evidence: {},
+      printedIsbns: [],
     };
   }
 

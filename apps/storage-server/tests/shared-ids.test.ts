@@ -8,7 +8,7 @@ import { brotliCompressSync } from 'zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
-import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
+import { stage3PairAnswer, type Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import {
   lookupRequest,
@@ -72,6 +72,20 @@ describe('shared ids: which books are one book', () => {
     const c = book({ uuid: 'c', titles: ['生徒会の六花'], series: '生徒会の一存', index: 7 });
     expect(sameBook(a, b, () => 'different')).toBe(true);
     expect(sameBook(a, c, none)).toBe(false);
+  });
+
+  it("reads stage 3's answers; its never-the-same from a title word alone says nothing", () => {
+    expect(stage3PairAnswer({ class: 'duplicate', rule: 'both_ways' })).toBe('same');
+    expect(stage3PairAnswer({ class: 'keep_both', rule: 'spread_keep_both' })).toBe('same');
+    expect(stage3PairAnswer({ class: 'different', rule: 'different' })).toBe('different');
+    expect(stage3PairAnswer({ class: 'never', rule: 'omnibus' })).toBe('different');
+    // ふつつかな悪女ではございますが 2 and its copy: one title names its short story (2026-11-29).
+    expect(stage3PairAnswer({ class: 'never', rule: 'bonus' })).toBeNull();
+    expect(stage3PairAnswer({ class: 'never', rule: 'sample' })).toBeNull();
+    const t = 'ふつつかな悪女ではございますが: 2 雛宮蝶鼠とりかえ伝';
+    const a = book({ uuid: 'a', titles: [t], series: 'ふつつかな悪女ではございますが', index: 2 });
+    const b = book({ uuid: 'b', titles: [t] });
+    expect(sameBook(a, b, () => stage3PairAnswer({ class: 'never', rule: 'bonus' }))).toBe(true);
   });
 
   it('an omnibus is never one of its volumes', () => {
@@ -181,6 +195,51 @@ describe('shared ids: a record and the books', () => {
       kind: 'settled',
       keep: ['a'],
     });
+  });
+
+  it("上/中/下 inside a word is no volume: Google's page of vol 2 without its number (2026-11-29)", () => {
+    const sub = '～人類初の魔王候補、眷属少女と王座を目指して成り上がる～';
+    const g = [
+      book({
+        uuid: 'v1',
+        titles: [`魔王学園の反逆者 ${sub}`],
+        series: '魔王学園の反逆者',
+        index: 1,
+      }),
+      book({
+        uuid: 'v2',
+        titles: [`魔王学園の反逆者2 ${sub}【電子特別版】`],
+        series: '魔王学園の反逆者',
+        index: 2,
+      }),
+    ];
+    const rec = [
+      '魔王学園の反逆者',
+      '魔王学園の反逆者: 人類初の魔王候補、眷属少女と王座を目指して成り上がる',
+      '魔王学園の反逆者 人類初の魔王候補、眷属少女と王座を目指して成り上がる',
+    ];
+    expect(decideGroup('google', 'seI6zQEACAAJ', g, none, rec, null, false)).toMatchObject({
+      kind: 'review',
+      why: 'Its record names no volume',
+    });
+    // 下巻 closing the title is a volume.
+    const t = [
+      book({
+        uuid: 'm',
+        titles: ['『三国志』東夷伝 解釈論文集 中巻'],
+        series: '『三国志』東夷伝',
+        index: 2,
+      }),
+      book({
+        uuid: 'l',
+        titles: ['『三国志』東夷伝 解釈論文集 下巻'],
+        series: '『三国志』東夷伝',
+        index: 3,
+      }),
+    ];
+    expect(
+      decideGroup('google', 'QF', t, none, ['『三国志』東夷伝: 解釈論文集. 下巻'], null, false),
+    ).toMatchObject({ kind: 'settled', keep: ['l'] });
   });
 
   it("a book's own evidence settles it before any record; two owners are review", () => {
@@ -332,10 +391,13 @@ describe('shared ids: the pass', () => {
     },
   ];
 
+  // Stage 3's answers as the pass reads them (a test may change them between two phases).
+  let pairs: (a: string, b: string) => 'same' | 'different' | null = none;
   const analysis = {
     loadSnapshot: () => ({}),
     prepareSharedIds: async () => undefined,
-    textPair: () => none,
+    forgetTextPairs: () => undefined,
+    textPair: () => pairs,
     sidBook: (_l: string, u: string) => BOOKS.find((b) => b.uuid === u) ?? null,
     sidElsewhere: () => () => [],
     snapshotBook: (_l: string, u: string) => {
@@ -369,6 +431,7 @@ describe('shared ids: the pass', () => {
     });
     q = new FetchQueue(db, path.join(dir, 'cache'), () => getSettings(db).fetch);
     planned.length = 0;
+    pairs = none;
   });
   afterEach(() => {
     db.close();
@@ -475,6 +538,46 @@ describe('shared ids: the pass', () => {
     await run(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(planned).toEqual(['shared-ids:1']);
+  });
+
+  it('decides every value again before writing: one decided otherwise now is listed, not written', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    for (const s of p.listSpot()) p.setVerdict(s.uuid, s.key, 'right');
+    // Stage 3 measured X 1 and X 2 again after the spot check: one text (2026-11-29, the
+    // Haruhi copies re-measured by a manga part D1 deploy under a finished Preview).
+    pairs = (a, b) => ([a, b].sort().join() === 'x1,x2' ? 'same' : null);
+    p.setMode('on');
+    await run(p, (ph) => ph === 'done');
+    const groups = db
+      .prepare('SELECT key, value, outcome, how, why FROM shared_ids_groups ORDER BY key, value')
+      .all() as { key: string; value: string; outcome: string; why: string | null }[];
+    const changed = 'Its decision changed after the spot check: look again from the start';
+    expect(groups.find((g) => g.key === 'bookwalker')).toMatchObject({
+      outcome: 'review',
+      why: changed,
+    });
+    expect(groups.find((g) => g.value === '9784000000017')).toMatchObject({
+      outcome: 'review',
+      why: changed,
+    });
+    // Unchanged: still every holder's loss.
+    expect(groups.find((g) => g.key === 'google')).toMatchObject({
+      outcome: 'settled',
+      how: 'elsewhere',
+    });
+    const written = db
+      .prepare(
+        `SELECT calibre_uuid, new_json FROM proposed_changes WHERE analysis_id = 'shared-ids:1' AND state = 'applied' ORDER BY calibre_uuid`,
+      )
+      .all() as { calibre_uuid: string; new_json: string }[];
+    expect(written.map((r) => [r.calibre_uuid, JSON.parse(r.new_json)])).toEqual([
+      ['x1', { isbn: '9784000000017', bookwalker: 'BW' }],
+      ['x2', { isbn: '9784000000017', bookwalker: 'BW' }],
+      ['x3', { isbn: '9784000000024' }],
+    ]);
+    expect(p.state().progress.write.changed).toBe(2);
   });
 
   it('never touches a book whose store links are yours, nor one you undid', async () => {
