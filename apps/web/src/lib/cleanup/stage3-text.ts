@@ -56,7 +56,17 @@ const CLASS_TEXT: Record<string, string> = {
   different: 'Different books'
 };
 
-export function classText(cls: string | null): string {
+/** Manga part D1: a picture pair's class, said in pages. */
+const PICTURE_CLASS_TEXT: Record<string, string> = {
+  duplicate: 'Same pages',
+  review: 'For review',
+  never: 'Both stay (another edition)',
+  keep_both: 'Both copies stay'
+};
+
+export function classText(cls: string | null, basis: string | null = null): string {
+  if (cls && (basis === 'pictures' || basis === 'pages'))
+    return PICTURE_CLASS_TEXT[cls] ?? CLASS_TEXT[cls] ?? cls;
   return cls ? (CLASS_TEXT[cls] ?? cls) : 'Not measured yet';
 }
 
@@ -322,7 +332,13 @@ export function overlapLine(p: Stage3Pair): string | null {
   if (p.source === 'pictures' && p.pictures) {
     const s = p.pictures.same;
     const lacks = (k: number) => (k === 1 ? '1 page' : `${n(k)} pages`);
-    return `${pct(s.aInB, 0)} of the left copy’s ${n(s.pagesA)} pages are in the right one, ${pct(s.bInA, 0)} of the right copy’s ${n(s.pagesB)} the other way; the left has ${lacks(p.pictures.present.unmatchedCountA)} the right lacks, the right ${lacks(p.pictures.present.unmatchedCountB)}. Pages ${n(s.sideA)} / ${n(s.sideB)} px.`;
+    const la = p.pictures.present.unmatchedCountA;
+    const lb = p.pictures.present.unmatchedCountB;
+    const lacking =
+      la === 0 && lb === 0
+        ? 'every page of each copy is in the other'
+        : `the left has ${lacks(la)} the right lacks, the right ${lacks(lb)}`;
+    return `${pct(s.aInB, 0)} of the left copy’s ${n(s.pagesA)} pages are in the right one, ${pct(s.bInA, 0)} of the right copy’s ${n(s.pagesB)} the other way; ${lacking}. Pages ${n(s.sideA)} / ${n(s.sideB)} px on their longest side.`;
   }
   if (p.aInB === null || p.bInA === null) {
     if (p.estAInB === null || p.estBInA === null) return null;

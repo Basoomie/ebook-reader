@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CleanupStage, Stage3Pair, Stage3Progress, Stage3Status } from './cleanup-api';
 import {
+  classText,
   bookFactsLine,
   durationText,
   gateLines,
@@ -248,5 +249,41 @@ describe('stage 3 wording', () => {
     expect(turnOnContentDuplicatesCopy({ toRemove: null, review: null }).title).toBe(
       'Remove the copies whose text another copy has?'
     );
+  });
+});
+
+describe('manga D1: picture pairs in words', () => {
+  const measure = (over: Record<string, unknown> = {}) => ({
+    pagesA: 14,
+    pagesB: 14,
+    matched: 14,
+    aInB: 1,
+    bInA: 1,
+    unmatchedA: [],
+    unmatchedB: [],
+    unmatchedCountA: 0,
+    unmatchedCountB: 0,
+    sideA: 840,
+    sideB: 1400,
+    sharper: { a: 0, b: 14, tradeoff: 0 },
+    ...over
+  });
+  it('says pages, not text', () => {
+    expect(classText('duplicate', 'pictures')).toBe('Same pages');
+    expect(classText('duplicate')).toBe('Same text');
+    const pair = {
+      source: 'pictures',
+      aInB: 1,
+      bInA: 1,
+      pictures: { same: measure(), present: measure(), colour: { a: 0, b: 0 } }
+    } as unknown as Stage3Pair;
+    expect(overlapLine(pair)).toBe(
+      '100 % of the left copy’s 14 pages are in the right one, 100 % of the right copy’s 14 the other way; every page of each copy is in the other. Pages 840 / 1,400 px on their longest side.'
+    );
+    const lacking = {
+      ...pair,
+      pictures: { ...pair.pictures!, present: measure({ unmatchedCountA: 1 }) }
+    } as Stage3Pair;
+    expect(overlapLine(lacking)).toMatch(/the left has 1 page the right lacks, the right 0 pages/);
   });
 });

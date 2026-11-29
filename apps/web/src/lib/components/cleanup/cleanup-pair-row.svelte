@@ -48,7 +48,7 @@
 
 <li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="cleanup-pair">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <span class="font-bold">{classText(pair.class)}</span>
+    <span class="font-bold">{classText(pair.class, pair.source)}</span>
     <span class="text-c-muted">{pair.reason ?? pair.error ?? ''}</span>
   </div>
   <div class="grid gap-2 sm:grid-cols-2">

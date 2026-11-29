@@ -2037,6 +2037,8 @@ export interface CopyProposalEvidence {
   /** Stage 3 (WP20c): what the pair's comparison found. */
   stage3?: {
     pairId: number;
+    /** Manga part D1: 'pictures' when found by the pages (the shares are of pages). */
+    basis?: 'pictures' | 'text';
     class: string;
     rule: string;
     reason: string;
