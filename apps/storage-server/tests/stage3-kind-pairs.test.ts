@@ -220,6 +220,7 @@ describe('rules 5: stage 3 measures the pairs it decided from their titles', () 
       rule: string;
       a_in_b: number | null;
       b_in_a: number | null;
+      error: string | null;
     };
   const removals = () =>
     (
@@ -256,16 +257,17 @@ describe('rules 5: stage 3 measures the pairs it decided from their titles', () 
     expect(removals()).toEqual([ids.B2]);
   });
 
-  it('a finished analysis made with rules 4 measures its title-decided pairs, no book read again', async () => {
+  it('a finished analysis made with rules 4 measures its title-decided pairs, no book read again; a pair with a copy gone stays', async () => {
     // The state rules 4 left: the pairs decided from their titles, never measured.
     const db = env.cleanupDb;
     db.prepare(
       `UPDATE content_pairs SET class = 'never', rule = 'bonus', reason = 'old', a_in_b = NULL,
          b_in_a = NULL, spread_json = NULL WHERE id IN (?, ?)`,
     ).run(pair('B1', 'B2').id, pair('S1', 'S2').id);
+    // The preview's pair names a copy no longer in Calibre (another record under its id now).
     db.prepare(
       `UPDATE content_pairs SET class = 'never', rule = 'sample', reason = 'old', a_in_b = NULL,
-         b_in_a = NULL, spread_json = NULL WHERE id = ?`,
+         b_in_a = NULL, spread_json = NULL, b_uuid = 'gone' WHERE id = ?`,
     ).run(pair('P1', 'P2').id);
     db.prepare("DELETE FROM proposed_changes WHERE stage = 3 AND state = 'proposed'").run();
     const st = getStage(db, env.libraryId(), 3);
@@ -280,11 +282,17 @@ describe('rules 5: stage 3 measures the pairs it decided from their titles', () 
 
     expect(await settle()).toBe('ready');
     expect(reader.texts).toBe(texts);
-    expect(reader.compared - compared).toBe(3);
+    expect(reader.compared - compared).toBe(2);
     const b = pair('B1', 'B2');
     expect([b.class, b.rule, b.a_in_b]).toEqual(['duplicate', 'both_ways', 1]);
     expect([pair('S1', 'S2').class, pair('S1', 'S2').rule]).toEqual(['never', 'bonus']);
-    expect([pair('P1', 'P2').class, pair('P1', 'P2').rule]).toEqual(['never', 'sample']);
+    const gone = pair('P1', 'P2');
+    expect([gone.class, gone.rule, gone.a_in_b, gone.error]).toEqual([
+      'never',
+      'sample',
+      null,
+      null,
+    ]);
     expect(removals()).toEqual([ids.B2]);
     const p = env.service.analysis3!.progress()!;
     expect(p.error).toBeNull();

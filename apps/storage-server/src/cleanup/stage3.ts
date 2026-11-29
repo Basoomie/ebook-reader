@@ -1025,14 +1025,27 @@ export class Stage3Analysis {
       }
       // Rules 5 (2026-11-29): pairs decided "never" from a preview's or bonus story's titles
       // without being measured are measured now (the compare phase; classifyPair decides them).
-      reopened = db
+      // A pair with a copy no longer in Calibre stays as it is (out of the sets either way).
+      const reopen = db.prepare(
+        `UPDATE content_pairs SET class = NULL, rule = NULL, reason = NULL, container = NULL,
+           keep_id = NULL, measured_at = NULL WHERE id = ?`,
+      );
+      for (const x of db
         .prepare(
-          `UPDATE content_pairs SET class = NULL, rule = NULL, reason = NULL, container = NULL,
-             keep_id = NULL, measured_at = NULL
+          `SELECT id, a_id, a_uuid, b_id, b_uuid FROM content_pairs
            WHERE analysis_id = ? AND class = 'never' AND rule IN ('sample', 'bonus')
              AND a_in_b IS NULL AND error IS NULL AND source NOT IN ('image_only', 'pictures')`,
         )
-        .run(p.analysisId).changes;
+        .all(p.analysisId) as {
+        id: number;
+        a_id: number;
+        a_uuid: string;
+        b_id: number;
+        b_uuid: string;
+      }[]) {
+        if (books.get(x.a_id)?.uuid !== x.a_uuid || books.get(x.b_id)?.uuid !== x.b_uuid) continue;
+        reopened += reopen.run(x.id).changes;
+      }
     })();
     p.omnibusByText = 0;
     this.findOmnibusByText(p);
