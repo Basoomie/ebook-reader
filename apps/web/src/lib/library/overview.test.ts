@@ -58,6 +58,24 @@ describe('library overview: the shared fixture', () => {
   }
 });
 
+describe('library overview: the finished books behind each bar', () => {
+  it("lists each row's finished books, the most recently finished first", () => {
+    const got = run(fixtureBooks, fixtureStates);
+    expect(got.levels[3].finishedIds).toEqual(['b1']);
+    expect(got.levels[4].finishedIds).toEqual(['b4']);
+    expect(got.genres.find((g) => g.label === '恋愛')?.finishedIds).toEqual(['b4']);
+    expect(got.authorsByBooks[0].finishedIds).toEqual(['b1']);
+    expect(got.finishedDays).toEqual({ b1: '2026-11-10', b4: '' });
+    // Two finished books in one row: the newer day first.
+    const later = new Map(fixtureStates);
+    later.set('b2', {
+      status: 'completed',
+      readThroughs: [{ finished: true, finishedOn: '2026-11-15', startedOn: null }]
+    });
+    expect(run(fixtureBooks, later).lengths[2].finishedIds).toEqual(['b2', 'b1']);
+  });
+});
+
 describe('library overview: rules', () => {
   const book = (
     id: string,

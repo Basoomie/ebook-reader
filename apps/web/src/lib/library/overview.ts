@@ -65,6 +65,8 @@ export interface OverviewRow {
   finished: number;
   /** The Library search the row's name opens. */
   query: string;
+  /** The finished books counted in the row, the most recently finished first (the popup). */
+  finishedIds: string[];
 }
 
 export interface OverviewMonth {
@@ -121,6 +123,8 @@ export interface OverviewData {
   /** Characters of the books you haven't finished, and of those at your level. */
   unreadChars: number;
   unreadCharsAtLevel: number;
+  /** Each finished book's last finished day (YYYY-MM-DD, '' when unknown). */
+  finishedDays: Record<string, string>;
 }
 
 export const OVERVIEW_LEVEL_BANDS: readonly {
@@ -251,10 +255,20 @@ export function libraryOverview(
   let finished = 0;
   let reading = 0;
   let levelKnown = 0;
-  const levels = OVERVIEW_LEVEL_BANDS.map(() => ({ books: 0, finished: 0 }));
-  const lengths = OVERVIEW_LENGTH_BANDS.map(() => ({ books: 0, finished: 0 }));
-  const genres = new Map<string, { books: number; finished: number }>();
-  const authors = new Map<string, { books: number; finished: number }>();
+  type Tally = { books: number; finished: number; finishedIds: string[] };
+  const tally = (): Tally => ({ books: 0, finished: 0, finishedIds: [] });
+  const count = (t: Tally, id: string, done: boolean) => {
+    t.books += 1;
+    if (done) {
+      t.finished += 1;
+      t.finishedIds.push(id);
+    }
+  };
+  const levels = OVERVIEW_LEVEL_BANDS.map(tally);
+  const lengths = OVERVIEW_LENGTH_BANDS.map(tally);
+  const genres = new Map<string, Tally>();
+  const authors = new Map<string, Tally>();
+  const finishedDays: Record<string, string> = {};
   const monthKeys = lastMonths(opts.now, opts.dayKey);
   const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
   const finishedLevels: { level: number; on: string }[] = [];
@@ -274,8 +288,10 @@ export function libraryOverview(
 
   for (const book of books) {
     const facts = readingFacts(states.get(book.id));
-    if (facts.finished) finished += 1;
-    else unfinished.push(book);
+    if (facts.finished) {
+      finished += 1;
+      finishedDays[book.id] = facts.finishedOn;
+    } else unfinished.push(book);
     if (facts.reading) reading += 1;
 
     const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
@@ -286,33 +302,25 @@ export function libraryOverview(
       counted += 1;
       chars += book.chars;
       const band = bandOf(OVERVIEW_LENGTH_BANDS, book.chars);
-      if (band >= 0) {
-        lengths[band].books += 1;
-        if (facts.finished) lengths[band].finished += 1;
-      }
+      if (band >= 0) count(lengths[band], book.id, facts.finished);
     }
     if (book.level !== null) {
       levelKnown += 1;
       const band = bandOf(OVERVIEW_LEVEL_BANDS, book.level);
-      if (band >= 0) {
-        levels[band].books += 1;
-        if (facts.finished) levels[band].finished += 1;
-      }
+      if (band >= 0) count(levels[band], book.id, facts.finished);
       if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
     }
     for (const tag of new Set(book.tags)) {
       if (!genreSet.has(tag) || formatSet.has(tag)) continue;
-      const g = genres.get(tag) ?? { books: 0, finished: 0 };
-      g.books += 1;
-      if (facts.finished) g.finished += 1;
+      const g = genres.get(tag) ?? tally();
+      count(g, book.id, facts.finished);
       genres.set(tag, g);
     }
     for (const name of new Set(book.authors)) {
       authorSet.add(name);
       if (name === UNKNOWN_AUTHOR) continue;
-      const a = authors.get(name) ?? { books: 0, finished: 0 };
-      a.books += 1;
-      if (facts.finished) a.finished += 1;
+      const a = authors.get(name) ?? tally();
+      count(a, book.id, facts.finished);
       authors.set(name, a);
     }
     const month = months.get(opts.dayKey(book.added).slice(0, 7));
@@ -335,6 +343,15 @@ export function libraryOverview(
     }
   }
   authorSet.delete(UNKNOWN_AUTHOR);
+
+  // Each row's finished books: the most recently finished first.
+  const newestFirst = (a: string, b: string) => {
+    const da = finishedDays[a];
+    const db = finishedDays[b];
+    return da === db ? (a < b ? -1 : 1) : da > db ? -1 : 1;
+  };
+  for (const t of [...levels, ...lengths, ...genres.values(), ...authors.values()])
+    t.finishedIds.sort(newestFirst);
 
   // Your level.
   finishedLevels.sort((a, b) => (a.on === b.on ? 0 : a.on > b.on ? -1 : 1));
@@ -394,6 +411,7 @@ export function libraryOverview(
     label: name,
     books: a.books,
     finished: a.finished,
+    finishedIds: a.finishedIds,
     query: exactQuery('author', name)
   }));
 
@@ -436,6 +454,7 @@ export function libraryOverview(
       .sort((a, b) => b.finished - a.finished || byRow(a, b))
       .slice(0, TOP),
     unreadChars,
-    unreadCharsAtLevel
+    unreadCharsAtLevel,
+    finishedDays
   };
 }

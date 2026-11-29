@@ -31,6 +31,10 @@
   import { logger } from '$lib/data/logger';
   import { statsApi } from '$lib/sync/sync-service';
   import OverviewBars from './overview-bars.svelte';
+  import OverviewFinishedDialog from './overview-finished-dialog.svelte';
+  import { dialogManager } from '$lib/data/dialog-manager';
+  import type { BarRow } from '$lib/library/overview-text';
+  import { tick } from 'svelte';
 
   /**
    * The Library's Overview tab (docs/design/library-overview.md): what the library holds next
@@ -53,6 +57,8 @@
   export let nextHref: string;
   /** Edit mode (the page's Edit / Done button). */
   export let editing = false;
+  /** Back to this page: where it was scrolled to (once the figures are shown). */
+  export let restoreY: number | null = null;
 
   const STORE_KEY = 'libraryOverviewLast';
 
@@ -64,6 +70,8 @@
   let controller: AbortController | undefined;
   let pace: ReadingPace | null = null;
   let loadedKey = '';
+  let paceRead = false;
+  let restored = false;
 
   $: scopeKey = filter ? `${filter.collection ?? ''}|${filter.scope ?? ''}` : '';
   $: requestKey = `${offline ? 'off' : api ? 'on' : 'wait'}|${scopeKey}`;
@@ -141,7 +149,43 @@
       // Stats must never break the page: the line is just left out.
       logger.warn(`Overview: no reading pace: ${(err as Error).message}`);
       pace = null;
+    } finally {
+      paceRead = true;
     }
+  }
+
+  // Back to the Overview: the place it was left, once everything above it is drawn.
+  $: if (restoreY !== null && !restored && data && paceRead) {
+    restored = true;
+    const y = restoreY;
+    void tick().then(() => window.scrollTo(0, y));
+  }
+
+  /** A red bar: the finished books it counts, in a popup. */
+  function openFinished(
+    rows: BarRow[],
+    index: number,
+    name: (label: string) => string,
+    of: string
+  ) {
+    const row = rows[index];
+    if (!api || !row || row.finishedIds.length === 0 || !data) return;
+    void dialogManager.open(OverviewFinishedDialog, {
+      title: `Finished: ${name(row.label)}`,
+      subtitle: `${pluralBooks(row.finished)}, the most recently finished first · ${share(
+        row.finished,
+        row.books
+      )} of ${of}`,
+      ids: row.finishedIds,
+      finishedDays: data.finishedDays,
+      api
+    });
+  }
+
+  function countedLabel(ms: number) {
+    const d = new Date(ms);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
   onDestroy(() => controller?.abort());
@@ -393,6 +437,9 @@
               mark={data.yourBand}
               markLabel="your level"
               testid="overview-level"
+              canOpen={!!api && !offline}
+              on:open={(e) =>
+                openFinished(levelRows, e.detail, (l) => `level ${l}`, "this level's books")}
             />
             <p class="ov-hint">
               A row's name opens the Library with that search, e.g. <code>{exampleQuery}</code>.
@@ -424,6 +471,9 @@
               heads={['Characters', 'In the library', "You've finished"]}
               {hrefFor}
               testid="overview-length"
+              canOpen={!!api && !offline}
+              on:open={(e) =>
+                openFinished(lengthRows, e.detail, (l) => `${l} characters`, "this length's books")}
             />
           {/if}
         </section>
@@ -475,6 +525,8 @@
               caps={['Library', 'Your reading']}
               {hrefFor}
               testid="overview-genres"
+              canOpen={!!api && !offline}
+              on:open={(e) => openFinished(genreRows, e.detail, (l) => l, "this genre's books")}
             />
           {/if}
         </section>
@@ -612,6 +664,8 @@
               heads={['Author', 'In the library', "You've finished"]}
               {hrefFor}
               testid="overview-authors"
+              canOpen={!!api && !offline}
+              on:open={(e) => openFinished(authorRows, e.detail, (l) => l, 'their books here')}
             />
           {:else}
             <p class="ov-note pt-3">You haven't finished a book by any author here yet.</p>
@@ -619,9 +673,9 @@
         </section>
       {/if}
     {/each}
-    <p class="ov-foot">
-      Counted again when the library or your reading changes. Months and <code>added:</code> days
-      are in {answer.timeZone}.
+    <p class="ov-foot" data-testid="overview-foot">
+      Counted {countedLabel(answer.countedAt ?? savedAt ?? Date.now())} · counted again when the library
+      or your reading changes
     </p>
   {/if}
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createEventDispatcher } from 'svelte';
   import type { BarRow } from '$lib/library/overview-text';
 
   /**
@@ -15,6 +16,10 @@
   export let mark: number | null = null;
   export let markLabel = '';
   export let testid: string;
+  /** Clicking a finished bar lists its books (the popup); false offline. */
+  export let canOpen = false;
+
+  const dispatch = createEventDispatcher<{ open: number }>();
 </script>
 
 <div class="c-stats-card ov-card" data-testid={testid}>
@@ -41,10 +46,26 @@
       </div>
       <div class="ov-cell">
         <span class="ov-cap">{caps[1]}</span>
-        <span class="ov-hit" tabindex="0" role="img" aria-label={row.finTip}>
-          <span class="ov-track"><span class="ov-fill ov-fin" style:width={row.finWidth} /></span>
-          <span class="ov-tip" aria-hidden="true">{row.finTip}</span>
-        </span>
+        {#if canOpen && row.finished > 0}
+          <button
+            type="button"
+            class="ov-hit ov-open"
+            aria-label="{row.finTip}. Show these books"
+            data-testid="{testid}-open"
+            on:click={() => dispatch('open', i)}
+          >
+            <span class="ov-track"><span class="ov-fill ov-fin" style:width={row.finWidth} /></span>
+            <span class="ov-tip" aria-hidden="true"
+              >{`${row.finTip}
+Click to see them`}</span
+            >
+          </button>
+        {:else}
+          <span class="ov-hit" tabindex="0" role="img" aria-label={row.finTip}>
+            <span class="ov-track"><span class="ov-fill ov-fin" style:width={row.finWidth} /></span>
+            <span class="ov-tip" aria-hidden="true">{row.finTip}</span>
+          </span>
+        {/if}
         <span class="ov-num"
           >{row.finText}{#if row.more}<span
               class="ov-more"
@@ -65,7 +86,7 @@
   .ov-row {
     display: grid;
     grid-template-columns: 11rem minmax(0, 1fr) minmax(0, 1fr);
-    gap: 1.25rem;
+    gap: 1.25rem 3rem;
     align-items: center;
     padding: 0 1.125rem;
   }
@@ -150,6 +171,14 @@
     outline: none;
   }
 
+  .ov-open {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+
   .ov-hit:focus-visible {
     outline: 2px solid var(--c-link);
     outline-offset: 2px;
@@ -211,10 +240,10 @@
 
   .ov-num {
     flex: none;
-    width: 4.2rem;
+    width: 3.6rem;
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
-    text-align: right;
+    text-align: left;
   }
 
   .ov-more {

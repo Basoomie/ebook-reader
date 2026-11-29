@@ -53,6 +53,8 @@ export interface BarRow {
   finTip: string;
   /** Share rows (genres): the reading share is above the library's. */
   more: boolean;
+  /** The finished books counted in the row (the popup). */
+  finishedIds: string[];
 }
 
 /**
@@ -89,7 +91,8 @@ export function countRows(
       `${share(r.finished, r.books)} of these books`,
       `${share(r.finished, ctx.finishedAll)} of everything you've finished`
     ].join('\n'),
-    more: false
+    more: false,
+    finishedIds: r.finishedIds ?? []
   }));
 }
 
@@ -116,7 +119,8 @@ export function shareRows(rows: readonly OverviewRow[], books: number, finished:
       `${share(r.finished, finished)} of everything you've finished`,
       `${share(r.finished, r.books)} of this genre's books`
     ].join('\n'),
-    more: finished > 0 && finShare(r) > libShare(r) + 0.5
+    more: finished > 0 && finShare(r) > libShare(r) + 0.5,
+    finishedIds: r.finishedIds ?? []
   }));
 }
 

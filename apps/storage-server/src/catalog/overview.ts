@@ -20,6 +20,8 @@ export interface OverviewRow {
   books: number;
   finished: number;
   query: string;
+  /** The finished books counted in the row, the most recently finished first. */
+  finishedIds: string[];
 }
 
 export interface OverviewData {
@@ -47,6 +49,7 @@ export interface OverviewData {
   authorsByFinished: OverviewRow[];
   unreadChars: number;
   unreadCharsAtLevel: number;
+  finishedDays: Record<string, string>;
 }
 
 interface OverviewBook {
@@ -250,7 +253,7 @@ export async function overviewFor(
   timeZone: string,
   worker: OverviewWorker | null,
   now = Date.now(),
-): Promise<OverviewAnswer> {
+): Promise<{ answer: OverviewAnswer; countedAt: number }> {
   const levelBooks = levelBooksSetting(db, userId);
   const day = zonedDayKey(timeZone)(now);
   const key = [
@@ -271,12 +274,12 @@ export async function overviewFor(
   const cacheKey = `${userId}|${scope.key}`;
   const hit = cache.get(cacheKey);
   if (hit && hit.key === key && (hit.figures === figures || now - hit.at < FIGURES_STALE_MS)) {
-    return hit.answer;
+    return { answer: hit.answer, countedAt: hit.at };
   }
   const job: OverviewJob = { userId, levelBooks, now, timeZone, bookIds: scope.bookIds };
   const answer = worker ? await worker.overview(job) : computeOverview(db, job);
   cache.delete(cacheKey);
   cache.set(cacheKey, { key, figures, at: now, answer });
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value as string);
-  return answer;
+  return { answer, countedAt: now };
 }

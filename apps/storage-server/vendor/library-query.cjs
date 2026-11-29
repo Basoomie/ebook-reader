@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 5d47f928a49c5be1
+ * build: 0fbddedd17ae408c
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -888,10 +888,19 @@ function libraryOverview(books, states, opts) {
   let finished = 0;
   let reading = 0;
   let levelKnown = 0;
-  const levels = OVERVIEW_LEVEL_BANDS.map(() => ({ books: 0, finished: 0 }));
-  const lengths = OVERVIEW_LENGTH_BANDS.map(() => ({ books: 0, finished: 0 }));
+  const tally = () => ({ books: 0, finished: 0, finishedIds: [] });
+  const count = (t, id, done) => {
+    t.books += 1;
+    if (done) {
+      t.finished += 1;
+      t.finishedIds.push(id);
+    }
+  };
+  const levels = OVERVIEW_LEVEL_BANDS.map(tally);
+  const lengths = OVERVIEW_LENGTH_BANDS.map(tally);
   const genres = /* @__PURE__ */ new Map();
   const authors = /* @__PURE__ */ new Map();
+  const finishedDays = {};
   const monthKeys = lastMonths(opts.now, opts.dayKey);
   const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
   const finishedLevels = [];
@@ -901,8 +910,10 @@ function libraryOverview(books, states, opts) {
   const genreSet = new Set(GENRE_LABELS);
   for (const book of books) {
     const facts = readingFacts(states.get(book.id));
-    if (facts.finished) finished += 1;
-    else unfinished.push(book);
+    if (facts.finished) {
+      finished += 1;
+      finishedDays[book.id] = facts.finishedOn;
+    } else unfinished.push(book);
     if (facts.reading) reading += 1;
     const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
     if (format) formatCount.set(format, (formatCount.get(format) ?? 0) + 1);
@@ -911,33 +922,25 @@ function libraryOverview(books, states, opts) {
       counted += 1;
       chars += book.chars;
       const band = bandOf(OVERVIEW_LENGTH_BANDS, book.chars);
-      if (band >= 0) {
-        lengths[band].books += 1;
-        if (facts.finished) lengths[band].finished += 1;
-      }
+      if (band >= 0) count(lengths[band], book.id, facts.finished);
     }
     if (book.level !== null) {
       levelKnown += 1;
       const band = bandOf(OVERVIEW_LEVEL_BANDS, book.level);
-      if (band >= 0) {
-        levels[band].books += 1;
-        if (facts.finished) levels[band].finished += 1;
-      }
+      if (band >= 0) count(levels[band], book.id, facts.finished);
       if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
     }
     for (const tag of new Set(book.tags)) {
       if (!genreSet.has(tag) || formatSet.has(tag)) continue;
-      const g = genres.get(tag) ?? { books: 0, finished: 0 };
-      g.books += 1;
-      if (facts.finished) g.finished += 1;
+      const g = genres.get(tag) ?? tally();
+      count(g, book.id, facts.finished);
       genres.set(tag, g);
     }
     for (const name of new Set(book.authors)) {
       authorSet.add(name);
       if (name === UNKNOWN_AUTHOR) continue;
-      const a = authors.get(name) ?? { books: 0, finished: 0 };
-      a.books += 1;
-      if (facts.finished) a.finished += 1;
+      const a = authors.get(name) ?? tally();
+      count(a, book.id, facts.finished);
       authors.set(name, a);
     }
     const month = months.get(opts.dayKey(book.added).slice(0, 7));
@@ -960,6 +963,13 @@ function libraryOverview(books, states, opts) {
     }
   }
   authorSet.delete(UNKNOWN_AUTHOR);
+  const newestFirst = (a, b) => {
+    const da = finishedDays[a];
+    const db = finishedDays[b];
+    return da === db ? a < b ? -1 : 1 : da > db ? -1 : 1;
+  };
+  for (const t of [...levels, ...lengths, ...genres.values(), ...authors.values()])
+    t.finishedIds.sort(newestFirst);
   finishedLevels.sort((a, b) => a.on === b.on ? 0 : a.on > b.on ? -1 : 1);
   const recent = finishedLevels.slice(0, Math.max(1, opts.levelBooks));
   const yourLevel = recent.length >= MIN_LEVEL_BOOKS ? Math.round(median(recent.map((r) => r.level))) : null;
@@ -1005,6 +1015,7 @@ function libraryOverview(books, states, opts) {
     label: name,
     books: a.books,
     finished: a.finished,
+    finishedIds: a.finishedIds,
     query: exactQuery("author", name)
   }));
   return {
@@ -1043,7 +1054,8 @@ function libraryOverview(books, states, opts) {
     authorsByBooks: [...authorRows].sort(byRow).slice(0, TOP),
     authorsByFinished: authorRows.filter((a) => a.finished > 0).sort((a, b) => b.finished - a.finished || byRow(a, b)).slice(0, TOP),
     unreadChars,
-    unreadCharsAtLevel
+    unreadCharsAtLevel,
+    finishedDays
   };
 }
 // Annotate the CommonJS export names for ESM import in node:

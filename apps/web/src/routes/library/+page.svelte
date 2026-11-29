@@ -425,6 +425,8 @@
   );
   /** The Overview's Edit mode (the toolbar's Edit / Done). */
   let overviewEditing = false;
+  /** Back to the Overview: where it was left (null: from the top). */
+  let overviewRestoreY: number | null = null;
   $: if (tab !== 'overview') overviewEditing = false;
   $: builtin = collectionId ? builtinCollection(collectionId) : null;
   $: userCollection = collectionId
@@ -534,6 +536,14 @@
 
   // WP19c: keep the list when leaving (a book's details, the reader…) for back/forward.
   beforeNavigate(() => {
+    // The Overview: where it was scrolled to, for Back (sessionStorage: this tab only).
+    if (tab === 'overview') {
+      try {
+        sessionStorage.setItem(`overviewScroll:${snapshotKey()}`, String(window.scrollY));
+      } catch {
+        // Storage off: Back starts at the top.
+      }
+    }
     if (!connection || (!books.length && !groups.length)) return;
     saveListSnapshot<ListState>(snapshotKey(), window.scrollY, {
       books,
@@ -1326,6 +1336,15 @@
       return;
     }
     if (tab === 'overview') {
+      overviewRestoreY = null;
+      if (lastNavigation === 'popstate') {
+        try {
+          const y = Number(sessionStorage.getItem(`overviewScroll:${snapshotKey()}`));
+          if (Number.isFinite(y) && y > 0) overviewRestoreY = y;
+        } catch {
+          // Storage off: from the top.
+        }
+      }
       // No list: the Overview asks for its own figures.
       listController?.abort();
       books = [];
@@ -2812,6 +2831,7 @@
           collection: collectionId
         })}
         bind:editing={overviewEditing}
+        restoreY={overviewRestoreY}
       />
     {:else}
       {#if showingGroups && collectionSections}

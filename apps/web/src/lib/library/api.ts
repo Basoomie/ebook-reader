@@ -1854,6 +1854,8 @@ export type OverviewCounts = OverviewData & { nextWaiting: number };
 export interface OverviewAnswer {
   /** The time zone months and added: days are counted in. */
   timeZone: string;
+  /** When these figures were counted (ms). */
+  countedAt: number;
   all: OverviewCounts;
   byLibrary: Record<string, OverviewCounts>;
 }

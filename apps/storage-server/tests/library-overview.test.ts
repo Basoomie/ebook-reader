@@ -130,6 +130,10 @@ describe('library overview', () => {
       expect(res.body.byLibrary[lib]).toMatchObject(expected);
     }
     expect(res.body.all.nextWaiting).toBeTypeOf('number');
+    expect(res.body.countedAt).toBeTypeOf('number');
+    // The popup's books: each bar's finished books by id.
+    expect(res.body.all.levels[3].finishedIds).toEqual([env.ids.get('b1')]);
+    expect(res.body.all.finishedDays[env.ids.get('b1')!]).toBe('2026-11-10');
     expect(typeof res.body.timeZone).toBe('string');
   });
 

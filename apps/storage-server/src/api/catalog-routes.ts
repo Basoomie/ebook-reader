@@ -357,7 +357,7 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
         }
       }
       const zone = catalogTimeZone();
-      const answer = await overviewFor(
+      const { answer, countedAt } = await overviewFor(
         db,
         user.id,
         { key: `${collection ?? ''}|${scope ?? ''}`, bookIds },
@@ -382,6 +382,7 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
       });
       res.json({
         timeZone: zone,
+        countedAt,
         all: withNext(answer.all, null),
         byLibrary: Object.fromEntries(
           Object.entries(answer.byLibrary).map(([lib, data]) => [lib, withNext(data, lib)]),
