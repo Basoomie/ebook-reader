@@ -465,6 +465,18 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('image/jpeg');
     expect((await sharp(res.body as Buffer).metadata()).height).toBe(300);
+    // Kept only in CACHE_DIR/cleanup/pages, never beside the Calibre library.
+    const kept = fs.readdirSync(path.join(env.cacheDir, 'cleanup', 'pages'));
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^[0-9a-f]{40}\.jpg$/);
+    const jpgs: string[] = [];
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true }))
+        if (e.isDirectory()) walk(path.join(d, e.name));
+        else if (e.name.endsWith('.jpg') && e.name !== 'cover.jpg') jpgs.push(e.name);
+    };
+    walk(env.root.dir);
+    expect(jpgs).toEqual([]);
     const pairs = await request(env.app)
       .get('/api/v1/cleanup/stage3/pairs?view=pictures')
       .set(auth(user));

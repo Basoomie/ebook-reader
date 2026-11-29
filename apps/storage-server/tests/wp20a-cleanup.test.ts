@@ -1133,6 +1133,8 @@ describe('static guards', () => {
       if (path.basename(f) === 'cover-archive.ts') continue;
       // Books without an EPUB: the checked EPUBs, only under CACHE_DIR/cleanup/formats (below).
       if (path.basename(f) === 'epub-store.ts') continue;
+      // Manga part D1: stage 3's page thumbnails, only under CACHE_DIR/cleanup/pages (below).
+      if (path.basename(f) === 'stage3-picture-work.ts') continue;
       expect(WRITE.test(code), f).toBe(false);
     }
   });
@@ -1154,6 +1156,39 @@ describe('static guards', () => {
     expect(/return path\.join\(this\.root, libraryId, `\$\{uuid\}\.epub`\)/.test(code)).toBe(true);
     expect(/const final = this\.file\(/.test(code)).toBe(true);
     expect(/const tmp = `\$\{final\}\.part`/.test(code)).toBe(true);
+  });
+
+  it('stage 3 page thumbnails are written only inside their own folder (CACHE_DIR/cleanup/pages)', () => {
+    const f = files.find((x) => path.basename(x) === 'stage3-picture-work.ts')!;
+    const lines = fs.readFileSync(f, 'utf8').split('\n');
+    const writes = lines.filter((l) =>
+      /\b(writeFile|appendFile|rename|unlink|rm|rmdir|mkdir|copyFile|truncate|utimes|createWriteStream)\s*\(/.test(
+        l,
+      ),
+    );
+    // Exactly the folder and the thumbnail: no removal, rename or copy.
+    expect(writes.map((l) => l.trim())).toEqual([
+      'await fs.promises.mkdir(pagesDir, { recursive: true });',
+      'await fs.promises.writeFile(cached, jpeg);',
+    ]);
+    const code = lines.join('\n');
+    expect(code.match(/const pagesDir = /g)).toHaveLength(1);
+    expect(/const pagesDir = path\.join\(cacheRoot, 'cleanup', 'pages'\);/.test(code)).toBe(true);
+    // The file name is a SHA-1 in hex: it can't leave the folder.
+    expect(code.match(/const cached = /g)).toHaveLength(1);
+    expect(/const cached = path\.join\(pagesDir, `\$\{key\}\.jpg`\);/.test(code)).toBe(true);
+    expect(/const key = createHash\('sha1'\)[\s\S]{0,120}\.digest\('hex'\);/.test(code)).toBe(true);
+    // Its only caller hands it the cache root (CACHE_DIR), never a Calibre folder.
+    const callers = files.filter(
+      (x) => x !== f && /\bpageThumbnail\(/.test(fs.readFileSync(x, 'utf8')),
+    );
+    expect(callers.map((x) => path.basename(x))).toEqual(['cleanup-service.ts']);
+    const service = fs.readFileSync(callers[0], 'utf8');
+    expect(
+      /pageThumbnail\(\s*path\.join\(this\.opts\.calibreDir, lib\.folder\),\s*book\.filePath,\s*at,\s*this\.opts\.cacheDir,\s*\)/.test(
+        service,
+      ),
+    ).toBe(true);
   });
 
   it('the cover archive writes only inside its own folder (DB_DIR/covers), never deletes a picture', () => {

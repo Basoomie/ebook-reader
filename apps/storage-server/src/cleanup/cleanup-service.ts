@@ -3344,12 +3344,17 @@ export class CleanupService {
       P.waiting3 = `The analysis failed: ${progress.error}`;
       return;
     }
-    // New rules or new limits in the settings: the measured pairs are classified again
-    // (nothing read again), then the copies are chosen again.
-    if (P.analysis3.needsReclassify(progress) && !this.batches.open()) {
-      P.analysis3.reclassify();
+    // A reclassify (or the analysis's last step) still running: nothing is planned meanwhile.
+    if (P.analysing3) {
       P.waiting3 = 'Analysing';
-      this.runAnalysis3(target);
+      return;
+    }
+    // New rules or new limits in the settings: the measured pairs are classified again
+    // (nothing read again), then the copies are chosen again. In slices, as stage 3's analysis
+    // (until it saves its result, needsReclassify holds and no stage-3 batch is planned).
+    if (P.analysis3.needsReclassify(progress) && !this.batches.open()) {
+      P.waiting3 = 'Analysing';
+      this.runAnalysis3(target, { reclassify: true });
       return;
     }
     // Manga part D1: picture rules newer than the finished analysis: the picture books' pages it
@@ -3476,13 +3481,21 @@ export class CleanupService {
     return true;
   }
 
-  private runAnalysis3(target: string): void {
+  private runAnalysis3(
+    target: string,
+    { reclassify = false }: { reclassify?: boolean } = {},
+  ): void {
     const P = this.lp(target);
     if (P.analysing3 || !P.analysis3) return;
     const analysis = P.analysis3;
     const owner3 = this.diskOwner(3, target);
     P.analysing3 = (async () => {
       try {
+        if (reclassify) {
+          const stop3 = () => this.stopped || getStage(this.db, target, 3).mode === 'off';
+          // Nothing read from the disk; stopped, it starts again on a later round.
+          if (!(await analysis.reclassify(stop3))) return;
+        }
         for (;;) {
           if (this.stopped) break;
           if (getStage(this.db, target, 3).mode === 'off') break;
@@ -4022,7 +4035,7 @@ export class CleanupService {
       path.join(this.opts.calibreDir, lib.folder),
       book.filePath,
       at,
-      path.join(this.opts.cacheDir, 'cleanup', 'pages'),
+      this.opts.cacheDir,
     );
   }
 
