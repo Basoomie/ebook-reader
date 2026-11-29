@@ -77,7 +77,7 @@ import {
   amazonFacts,
   bwFacts,
   isMangaRecord,
-  recordFit,
+  clearlyNotTheBook,
   replaces,
   type BookFacts,
 } from './record-judge';
@@ -3849,6 +3849,10 @@ ${f?.colophon_text ?? ''}`,
     for (const r of rows) {
       await slicer.maybeYield();
       r0.cursor = r.calibre_uuid;
+      // A book no longer in Calibre (moved out, removed) is left as it is: reopened, it could
+      // never be answered and proposed, and the lookups would wait for it for ever (manga D2:
+      // 202 of manga-library's 925 books gone from Calibre since their move, on a live copy).
+      if (!this.book(r.calibre_uuid)) continue;
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
       if (!ev) continue;
       const q = this.deps.queue;
@@ -3975,9 +3979,9 @@ ${f?.colophon_text ?? ''}`,
         ) {
           fetch = { url: s[0], step: 'bookwalker-detail' };
         }
-        if (!fetch && cur && curUrl && recordFit(bookFacts(), bwFacts(cur)) === null) {
-          // The page stage 4 holds is not the book (picked before closeTitles) and nothing better
-          // is among the results: set aside, the book goes on without BookWalker.
+        if (!fetch && cur && curUrl && clearlyNotTheBook(bookFacts(), qt, bwFacts(cur))) {
+          // The page stage 4 holds is clearly another book (picked before closeTitles) and no
+          // close result is among the search's: set aside, the book goes on without BookWalker.
           setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
           changedBw = true;
           r0.notBook = (r0.notBook ?? 0) + 1;

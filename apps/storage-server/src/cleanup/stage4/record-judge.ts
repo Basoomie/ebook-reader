@@ -7,7 +7,16 @@
  * guide book 「Re：zeropedia」, and Amazon's book with an empty page of another format).
  */
 import { nfkc } from '../title-rules';
-import { COMIC, EDITION, nums, subtitleAfterNumber, titleKey, titleMatch } from './pick';
+import {
+  closeTitles,
+  COMIC,
+  EDITION,
+  nums,
+  subtitleAfterNumber,
+  titleKey,
+  titleMatch,
+} from './pick';
+import { unescapeHtml } from './ref-text';
 
 /** The book as its file shows it. */
 export interface BookFacts {
@@ -101,6 +110,26 @@ export function recordFit(book: BookFacts, rec: RecordFacts): number | null {
   const imps = imprintsOf(book.text);
   if (imps.size && [...imps].some((i) => title.includes(i) || words.includes(i))) fit += 1;
   return fit;
+}
+
+/**
+ * Manga D2: a record a book holds is clearly another book: the judge refuses it AND its title is
+ * not close to the query (closeTitles' bar) or it names another volume (the book's numbers none of
+ * the record's). The judge alone is not enough to take a page away: on a live copy 3 of 40 pages
+ * it refused were the book written another way (「9 TAILS III ─…─」 / 「9TAILS III ―…―」, parts in
+ * another order, 「COUNT&gt;DOWN」 stored with its entity).
+ */
+export function clearlyNotTheBook(book: BookFacts, query: string, rec: RecordFacts): boolean {
+  const title = unescapeHtml(rec.title ?? '');
+  if (!title.trim()) return false;
+  if (recordFit(book, { ...rec, title }) !== null) return false;
+  // A trailing bracket of the book's title is its label (「差がつく読書 (角川oneテーマ21)」: not
+  // volume 21), as closeTitles reads the store's.
+  const bare = (t: string) => t.replace(/[(（][^()（）]*[)）]\s*$/u, '').trim();
+  if (closeTitles(bare(query), [[null, title]]).length === 0) return true;
+  const qn = nums(bare(book.title));
+  const tn = nums(title);
+  return qn.size > 0 && tn.size > 0 && ![...qn].some((x) => tn.has(x));
 }
 
 /** Whether a new record should replace the one a book has: only one that fits it better. */

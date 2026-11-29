@@ -19,6 +19,7 @@ import { novelListingForComic } from '../src/cleanup/stage4/bookmeter-rules';
 import { sameBookFails } from '../src/cleanup/stage4/bookmeter-same';
 import { parseBwCredits, parseBwDetail } from '../src/cleanup/stage4/parse';
 import { closeTitles } from '../src/cleanup/stage4/pick';
+import { clearlyNotTheBook } from '../src/cleanup/stage4/record-judge';
 import type { RefRecord } from '../src/cleanup/stage4/rules-v3';
 import { decideStage4, mangaCreditRole } from '../src/cleanup/stage4/stage4-rules';
 import { judgeBookmeter, type BookmeterHit } from '../src/cleanup/stage4/store-links';
@@ -133,6 +134,41 @@ describe('C: a BOOK☆WALKER page is taken only for a close title', () => {
       ['d', '魔法少女まどか☆マギカ 6'],
     ];
     expect(closeTitles('真夜中ハートチューン（６）', cands).map((c) => c[0])).toEqual(['a', 'b']);
+  });
+
+  const book = (title: string) => ({ title, text: '', textBook: true });
+  const no = (q: string, t: string) => clearlyNotTheBook(book(q), q, { title: t });
+  it('keeps a page held that is the book written another way (cases from a live copy)', () => {
+    expect(
+      no(
+        '9 TAILS III ─ナイン・テイルズ 刻の終わりに─',
+        '9TAILS III ―ナイン・テイルズ 刻の終わりに―',
+      ),
+    ).toBe(false);
+    expect(
+      no(
+        'ホーンテッド・ナイト? スレイヤーズすぺしゃる14',
+        'スレイヤーズすぺしゃる14 ホーンテッド・ナイト?',
+      ),
+    ).toBe(false);
+    expect(no('東京レイヴンズ13 COUNT>DOWN', '東京レイヴンズ13 COUNT&gt;DOWN')).toBe(false);
+    // The label's number is no volume.
+    expect(no('差がつく読書 (角川oneテーマ21)', '差がつく読書')).toBe(false);
+  });
+  it('sets aside a held page of another book or another volume', () => {
+    expect(no('実現力 第3巻', '異世界転移、地雷付き。３')).toBe(true);
+    expect(
+      no(
+        '海外出版ブランディング: あなたの魅力が世界で輝く',
+        '週刊東洋経済 2026年8月1日-8月8日合併号',
+      ),
+    ).toBe(true);
+    expect(
+      no(
+        'ゼルトリーク戦記 追放された皇子が美女たちを娶り帝国を統一するまで(ノベル) : 1',
+        'ゼルトリーク戦記 追放された皇子が美女たちを娶り帝国を統一するまで（ノベル） ： 3',
+      ),
+    ).toBe(true);
   });
 });
 
