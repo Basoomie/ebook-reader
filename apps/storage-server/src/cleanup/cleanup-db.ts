@@ -11,6 +11,7 @@
  * Migrations work like ttsu.db's (src/db/migrations.ts): applied in order, tracked with
  * PRAGMA user_version, never edited once shipped; a newer file is refused.
  */
+import { setCacheSize } from '../db/cache-size';
 import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
@@ -3543,6 +3544,7 @@ export function openCleanupDatabase(
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
+    setCacheSize(db);
     migrateCleanup(db, opts);
     return db;
   } catch (err) {
