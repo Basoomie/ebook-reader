@@ -22,6 +22,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { performance } from 'perf_hooks';
 import { snapshotFile } from '../calibre/indexer';
 import { getLibrary } from '../calibre/libraries';
 import { resolveInside, statFile } from '../calibre/source-fs';
@@ -30,7 +31,14 @@ import { readFileMetadata } from './file-metadata';
 import { booksWithReaderData } from './handoff';
 import { getSettings, isCustomTag } from './settings';
 import { calibreNameBytes, NAME_MAX_BYTES } from './stage2-rules';
-import { hashSourceFile, Pacer, readSnapshotBooks, type SnapshotBook } from './stage1';
+import { allPages, forEachPage, SlicedWrites, Slicer, type SliceOptions } from './slices';
+import {
+  hashSourceFile,
+  Pacer,
+  readSnapshotBooks,
+  readSnapshotBooksAsync,
+  type SnapshotBook,
+} from './stage1';
 import type { CompareResult, ComparedPair } from '../counts/book-text-child';
 import { loadGatePairs, type GatePairResult, type Stage3Gate } from './stage3-gate';
 import { epubImageFacts, sampleChroma } from './stage3-images';
@@ -101,6 +109,11 @@ export interface Stage3Progress {
   phaseStartedAt: number;
   phaseStartDone: number;
   times: Partial<Record<Exclude<Stage3Phase, 'done'>, PhaseTime>>;
+  /**
+   * The copy choice's marks (a removal a name too long holds back) with what each pair was before,
+   * saved with the marks until the step is done: a restart puts them back first.
+   */
+  groupMarks?: { id: number; class: string | null; rule: string | null; reason: string | null }[];
   /** The step that failed (kept so the analysis can resume there: cli cleanup resume 3). */
   failedPhase?: Exclude<Stage3Phase, 'done'>;
   // text
@@ -200,6 +213,8 @@ export interface Stage3Deps {
    */
   calibreWriting?: () => boolean;
   log?: (m: string) => void;
+  /** The main-thread slices of the library-wide steps (tests set small pages and slices). */
+  slicing?: SliceOptions;
 }
 
 /** Books per compare request (each read once per request). */
@@ -207,6 +222,8 @@ const BOOKS_PER_COMPARE = 8;
 const COMPARE_CHUNK = 200;
 const MIN_RUN = 100;
 const MIN_CONTEXT = 500;
+/** Reader books per booksWithReaderData call in the copy choice (its own chunk size). */
+const READER_DATA_CHUNK = 400;
 const NOT_IN_LIBRARY = 'Not checked: a copy is no longer in the library';
 
 export function stage3CacheFile(cacheDir: string): string {
@@ -255,6 +272,58 @@ export function readStage3Books(file: string): Map<number, Stage3Book> {
     db.close();
   }
   return books;
+}
+
+/** Calibre book ids per slice of the first authors' read (readStage3BooksAsync). */
+const AUTHOR_IDS_PER_SLICE = 2000;
+
+/**
+ * readStage3Books in slices (readSnapshotBooksAsync, then the first authors a slice of Calibre ids
+ * at a time): the same books with the same first author (each book's first link by its id, as
+ * the whole query's order gives it).
+ */
+export async function readStage3BooksAsync(
+  file: string,
+  turn: () => Promise<void> = () => new Promise<void>((res) => setImmediate(res)),
+): Promise<Map<number, Stage3Book>> {
+  const books = (await readSnapshotBooksAsync(file, turn)) as Map<number, Stage3Book>;
+  const db = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    for (const b of books.values()) b.firstAuthor = 'Unknown';
+    const maxId = (
+      db.prepare('SELECT MAX(book) AS m FROM books_authors_link').get() as {
+        m: number | null;
+      }
+    ).m;
+    // CROSS JOIN: the slice's links first, by Calibre's index on the book.
+    const authorsIn = db.prepare(
+      `SELECT l.book, a.name FROM books_authors_link l CROSS JOIN authors a ON a.id = l.author
+       WHERE l.book > ? AND l.book <= ? ORDER BY l.id`,
+    );
+    const seen = new Set<number>();
+    for (let from = 0; maxId !== null && from < maxId; from += AUTHOR_IDS_PER_SLICE) {
+      for (const r of authorsIn.all(from, from + AUTHOR_IDS_PER_SLICE) as {
+        book: number;
+        name: string;
+      }[]) {
+        if (seen.has(r.book)) continue;
+        seen.add(r.book);
+        const b = books.get(r.book);
+        if (b) b.firstAuthor = r.name;
+      }
+      await turn();
+    }
+  } finally {
+    db.close();
+  }
+  return books;
+}
+
+/** The analysis was replaced (a new one started) while a sliced step ran: nothing more is written. */
+class Stage3Replaced extends Error {
+  constructor() {
+    super('Stage 3: the analysis was replaced while a step ran');
+  }
 }
 
 export function emptyStage3Progress(libraryId: string, now = Date.now()): Stage3Progress {
@@ -874,6 +943,63 @@ export class Stage3Analysis {
     return this.books;
   }
 
+  /** loadBooks read in slices (the same books; kept for loadBooks too). */
+  async loadBooksAsync(libraryId: string, sl?: Slicer): Promise<Map<number, Stage3Book>> {
+    const file = snapshotFile(this.deps.cacheDir, libraryId);
+    let key = file;
+    try {
+      const st = fs.statSync(file);
+      key = `${file}|${st.mtimeMs}|${st.size}`;
+    } catch {
+      // No snapshot: reading it below says so.
+    }
+    if (this.books && this.booksFor === key) return this.books;
+    const books = await readStage3BooksAsync(file, sl ? () => sl.turn() : undefined);
+    this.books = books;
+    this.booksFor = key;
+    return books;
+  }
+
+  private slicer(): Slicer {
+    return new Slicer(this.deps.slicing);
+  }
+
+  /** Throws Stage3Replaced when the saved analysis is no longer `analysisId` (a restart). */
+  private assertCurrent(analysisId: string): void {
+    const r = this.deps.cleanup
+      .prepare(
+        `SELECT json_extract(progress_json, '$.analysisId') AS id FROM stages
+         WHERE library_id = ? AND stage = 3`,
+      )
+      .get(this.deps.libraryId) as { id: string | null } | undefined;
+    if (r?.id !== analysisId) throw new Stage3Replaced();
+  }
+
+  /**
+   * The text facts of a library, read by Calibre id a page at a time (the same rows as facts()).
+   * `columns` narrows the read for steps that need only a few (the rest stay undefined).
+   */
+  private async factsAsync(
+    libraryId: string,
+    sl: Slicer,
+    columns = '*',
+  ): Promise<Map<number, FactRow>> {
+    const page = this.deps.cleanup.prepare(
+      `SELECT ${columns} FROM text_facts WHERE library_id = ? AND calibre_id > ?
+       ORDER BY calibre_id LIMIT ?`,
+    );
+    const out = new Map<number, FactRow>();
+    await forEachPage<FactRow>(
+      sl,
+      (limit, last) =>
+        page.all(libraryId, last?.calibre_id ?? Number.MIN_SAFE_INTEGER, limit) as FactRow[],
+      (r) => {
+        out.set(r.calibre_id, r);
+      },
+    );
+    return out;
+  }
+
   /** One unit of work. Returns true when finished (or failed). Never throws. */
   async step(shouldStop: () => boolean): Promise<boolean> {
     let p = this.progress();
@@ -887,7 +1013,9 @@ export class Stage3Analysis {
       else if (p.phase === 'candidates') p = await this.candidatesStep(p);
       else if (p.phase === 'compare') p = await this.compareStep(p, shouldStop);
       else if (p.phase === 'quality') p = await this.qualityStep(p, shouldStop);
-      else if (p.phase === 'group') p = this.groupStep(p);
+      else if (p.phase === 'group') p = await this.groupStep(p);
+      // A sliced step saves nothing over an analysis started while it ran.
+      this.assertCurrent(p.analysisId);
       const t = p.times[before as Exclude<Stage3Phase, 'done'>] ?? { ms: 0, items: 0 };
       t.ms += Date.now() - started;
       t.items += Math.max(0, phaseItems(p, before) - doneBefore);
@@ -899,6 +1027,8 @@ export class Stage3Analysis {
       this.save(p, p.phase === 'done' ? (p.error ? 'failed' : 'ready') : 'analysing');
       return p.phase === 'done';
     } catch (err) {
+      // The new analysis goes on from its own saved progress at the next step.
+      if (err instanceof Stage3Replaced) return false;
       p.error = (err as Error).message ?? String(err);
       p.failedPhase = before;
       p.phase = 'done';
@@ -941,96 +1071,171 @@ export class Stage3Analysis {
    * again: the kinds from the titles (omnibus by text found again), every measured pair's class
    * from its stored measures (pairs never measured go to the compare phase first: rules 5),
    * then the quality step (only books without facts are read; the pairs decided as removals are
-   * among them) and the sets. Returns the new progress.
+   * among them) and the sets. Returns the new progress, or null when there was nothing to do or
+   * it was stopped.
+   *
+   * In slices (2026-11-29: one synchronous call held the server 21-25 s on the NAS): reads by
+   * key a page at a time, writes one transaction per slice. The progress, and with it the rules
+   * key, is saved only at the end: until then needsReclassify holds (no stage-3 batch is
+   * planned), and a stop or restart mid-way starts it again from the stored measures with the
+   * same result (the kinds and classes it wrote are what it writes again; the pairs it reopened
+   * are counted by what the compare phase will measure).
    */
-  reclassify(): Stage3Progress | null {
+  async reclassify(shouldStop: () => boolean = () => false): Promise<Stage3Progress | null> {
     const p = this.progress();
     if (!p || p.error || (p.phase !== 'done' && p.phase !== 'quality' && p.phase !== 'group'))
       return null;
     const db = this.deps.cleanup;
-    let reopened = 0;
-    const books = this.loadBooks(p.libraryId);
-    const dup = getSettings(db).duplicates;
-    // Every book's title before stage 2 first changed it, read at once (2026-11-29: one lookup
-    // per book took 14 s on the NAS for 55,000 books, all on the main thread).
-    const before = new Map<string, string | null>();
-    for (const r of db
-      .prepare(
-        `SELECT calibre_uuid, old_json FROM field_undo WHERE library_id = ? AND field = 'title'
-         ORDER BY created_at`,
-      )
-      .iterate(p.libraryId) as Iterable<{ calibre_uuid: string; old_json: string }>) {
-      if (before.has(r.calibre_uuid)) continue;
-      let v: unknown = null;
-      try {
-        v = JSON.parse(r.old_json);
-      } catch {
-        v = null;
+    const sl = this.slicer();
+    const startedAt = Date.now();
+    const check = () => {
+      if (shouldStop()) throw new Stage3Replaced();
+      this.assertCurrent(p.analysisId);
+    };
+    try {
+      sl.part('books');
+      const books = await this.loadBooksAsync(p.libraryId, sl);
+      const dup = getSettings(db).duplicates;
+      sl.part('titles before');
+      // Every book's title before stage 2 first changed it: its earliest title undo record (the
+      // first of equal times), read by rowid ranges (2026-11-29: one lookup per book took 14 s
+      // on the NAS for 55,000 books, all on the main thread). The + keeps SQLite on the rowid
+      // range: by field_undo_book a range read every title of the library, 476 ms a page.
+      const before = new Map<string, { at: number; rid: number; v: string | null }>();
+      const undoMax =
+        (db.prepare('SELECT MAX(rowid) AS m FROM field_undo').get() as { m: number | null }).m ?? 0;
+      const undoIn = db.prepare(
+        `SELECT rowid AS rid, calibre_uuid, old_json, created_at FROM field_undo
+         WHERE rowid > ? AND rowid <= ? AND +library_id = ? AND +field = 'title'`,
+      );
+      for (let lo = 0, span = sl.pageRows; lo < undoMax; ) {
+        const t = performance.now();
+        const rows = undoIn.all(lo, lo + span, p.libraryId) as {
+          rid: number;
+          calibre_uuid: string;
+          old_json: string;
+          created_at: number;
+        }[];
+        lo += span;
+        span = sl.nextPage(span, performance.now() - t);
+        for (const r of rows) {
+          const cur = before.get(r.calibre_uuid);
+          if (cur && (cur.at < r.created_at || (cur.at === r.created_at && cur.rid < r.rid)))
+            continue;
+          let v: unknown = null;
+          try {
+            v = JSON.parse(r.old_json);
+          } catch {
+            v = null;
+          }
+          before.set(r.calibre_uuid, {
+            at: r.created_at,
+            rid: r.rid,
+            v: typeof v === 'string' ? v : null,
+          });
+        }
+        await sl.maybeTurn();
       }
-      before.set(r.calibre_uuid, typeof v === 'string' ? v : null);
-    }
-    const titleBefore = (uuid: string): string | null => before.get(uuid) ?? null;
-    const setKind = db.prepare(
-      `UPDATE text_facts SET kind = ?, kind_marker = ?, kind_by = 'title'
-       WHERE library_id = ? AND calibre_id = ?`,
-    );
-    const rows = db
-      .prepare(
+      const titleBefore = (uuid: string): string | null => before.get(uuid)?.v ?? null;
+
+      // The kinds from the titles; only what changes is written.
+      sl.part('kinds');
+      const setKind = db.prepare(
+        `UPDATE text_facts SET kind = ?, kind_marker = ?, kind_by = 'title'
+         WHERE library_id = ? AND calibre_id = ?`,
+      );
+      const kindsPage = db.prepare(
         `SELECT calibre_id, file_title, kind, kind_marker, kind_by FROM text_facts
-         WHERE library_id = ? AND error IS NULL`,
-      )
-      .all(p.libraryId) as {
-      calibre_id: number;
-      file_title: string | null;
-      kind: string | null;
-      kind_marker: string | null;
-      kind_by: string | null;
-    }[];
-    const update = db.prepare(
-      `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, container = ?, keep_id = NULL
-       WHERE id = ?`,
-    );
-    db.transaction(() => {
-      for (const r of rows) {
-        const book = books.get(r.calibre_id);
-        if (!book) continue;
-        const k = kindForBook(book, r.file_title, titleBefore);
-        // Only what changes is written (the same rows as before, far fewer writes).
-        if (r.kind !== k.kind || r.kind_marker !== k.marker || r.kind_by !== 'title')
-          setKind.run(k.kind, k.marker, p.libraryId, r.calibre_id);
-      }
-      const facts = this.facts(p.libraryId);
-      const pairs = db
-        .prepare(
-          `SELECT * FROM content_pairs WHERE analysis_id = ? AND source NOT IN ('image_only', 'pictures')
-             AND a_in_b IS NOT NULL AND b_in_a IS NOT NULL AND error IS NULL`,
-        )
-        .all(p.analysisId) as PairRow[];
-      for (const x of pairs) {
-        const spread = x.spread_json
-          ? (JSON.parse(x.spread_json) as { a: unknown; b: unknown })
-          : null;
-        const v = this.classify(
-          x,
-          {
-            aInB: x.a_in_b!,
-            bInA: x.b_in_a!,
-            extraA: spread?.a ?? null,
-            extraB: spread?.b ?? null,
-          },
-          facts,
-          dup,
-        );
-        update.run(v.cls, v.rule, v.reason, v.container ?? null, x.id);
-      }
+         WHERE library_id = ? AND error IS NULL AND calibre_id > ? ORDER BY calibre_id LIMIT ?`,
+      );
+      type KindRow = {
+        calibre_id: number;
+        file_title: string | null;
+        kind: string | null;
+        kind_marker: string | null;
+        kind_by: string | null;
+      };
+      const kinds = new SlicedWrites(db, sl, check);
+      await forEachPage<KindRow>(
+        sl,
+        (limit, last) =>
+          kindsPage.all(
+            p.libraryId,
+            last?.calibre_id ?? Number.MIN_SAFE_INTEGER,
+            limit,
+          ) as KindRow[],
+        async (r) => {
+          const book = books.get(r.calibre_id);
+          if (book) {
+            const k = kindForBook(book, r.file_title, titleBefore);
+            if (r.kind !== k.kind || r.kind_marker !== k.marker || r.kind_by !== 'title')
+              kinds.add(() => setKind.run(k.kind, k.marker, p.libraryId, r.calibre_id));
+          }
+          await kinds.maybeFlush();
+        },
+        kinds,
+      );
+      kinds.flush();
+
+      // Every measured pair's class from its stored measures, with the kinds just written.
+      sl.part('classes');
+      const facts = await this.factsAsync(p.libraryId, sl, 'calibre_id, kind, chars');
+      const update = db.prepare(
+        `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, container = ?, keep_id = NULL
+         WHERE id = ?`,
+      );
+      const pairsPage = db.prepare(
+        `SELECT id, a_id, b_id, a_in_b, b_in_a, spread_json FROM content_pairs
+         WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+           AND source NOT IN ('image_only', 'pictures')
+           AND a_in_b IS NOT NULL AND b_in_a IS NOT NULL AND error IS NULL
+         ORDER BY a_id, b_id LIMIT ?`,
+      );
+      type MeasuredRow = Pick<
+        PairRow,
+        'id' | 'a_id' | 'b_id' | 'a_in_b' | 'b_in_a' | 'spread_json'
+      >;
+      const classes = new SlicedWrites(db, sl, check);
+      await forEachPage<MeasuredRow>(
+        sl,
+        (limit, last) =>
+          pairsPage.all(
+            p.analysisId,
+            last?.a_id ?? Number.MIN_SAFE_INTEGER,
+            last?.b_id ?? Number.MIN_SAFE_INTEGER,
+            limit,
+          ) as MeasuredRow[],
+        async (x) => {
+          const spread = x.spread_json
+            ? (JSON.parse(x.spread_json) as { a: unknown; b: unknown })
+            : null;
+          const v = this.classify(
+            x,
+            {
+              aInB: x.a_in_b!,
+              bInA: x.b_in_a!,
+              extraA: spread?.a ?? null,
+              extraB: spread?.b ?? null,
+            },
+            facts,
+            dup,
+          );
+          classes.add(() => update.run(v.cls, v.rule, v.reason, v.container ?? null, x.id));
+          await classes.maybeFlush();
+        },
+        classes,
+      );
+      classes.flush();
+
       // Rules 5 (2026-11-29): pairs decided "never" from a preview's or bonus story's titles
       // without being measured are measured now (the compare phase; classifyPair decides them).
       // A pair with a copy no longer in Calibre stays as it is (out of the sets either way).
+      sl.part('reopen');
       const reopen = db.prepare(
         `UPDATE content_pairs SET class = NULL, rule = NULL, reason = NULL, container = NULL,
            keep_id = NULL, measured_at = NULL WHERE id = ?`,
       );
-      for (const x of db
+      const titled = db
         .prepare(
           `SELECT id, a_id, a_uuid, b_id, b_uuid FROM content_pairs
            WHERE analysis_id = ? AND class = 'never' AND rule IN ('sample', 'bonus')
@@ -1042,38 +1247,64 @@ export class Stage3Analysis {
         a_uuid: string;
         b_id: number;
         b_uuid: string;
-      }[]) {
+      }[];
+      const reopens = new SlicedWrites(db, sl, check);
+      for (const x of titled) {
         if (books.get(x.a_id)?.uuid !== x.a_uuid || books.get(x.b_id)?.uuid !== x.b_uuid) continue;
-        reopened += reopen.run(x.id).changes;
+        reopens.add(() => reopen.run(x.id));
+        await reopens.maybeFlush();
       }
-    })();
-    p.omnibusByText = 0;
-    this.findOmnibusByText(p);
-    if (reopened > 0) {
-      // The compare phase then moves on to the quality step below (missing facts only).
-      p.phase = 'compare';
-      p.compareTotal = reopened;
-      p.compareDone = 0;
-      p.compareErrors = 0;
-      this.comparePipe = null;
-    } else p.phase = 'quality';
-    p.qualityCursor = 0;
-    p.qualityDone = 0;
-    p.qualityErrors = 0;
-    // Only books without picture facts are read (files changed since are caught by the check
-    // before every batch, which compares each file again).
-    p.qualityMissingOnly = true;
-    p.qualityTotal = this.qualityBooks(p).length;
-    p.finishedAt = null;
-    p.phaseStartedAt = Date.now();
-    p.phaseStartDone = 0;
-    p.rulesKey = stage3RulesKey(dup);
-    this.qualityPipe = null;
-    this.save(p, 'analysing');
-    this.deps.log?.(
-      `Cleanup stage 3: the measured pairs were classified again (rules ${p.rulesKey})`,
-    );
-    return p;
+      reopens.flush();
+
+      p.omnibusByText = 0;
+      sl.part('omnibus');
+      await this.findOmnibusByTextAsync(p, sl, check);
+      sl.part('progress');
+      // What the compare phase will measure: the pairs reopened now (and by a reclassify stopped
+      // before it finished: they are no longer "never" by their titles).
+      const pending = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM content_pairs WHERE analysis_id = ? AND class IS NULL
+               AND error IS NULL`,
+          )
+          .get(p.analysisId) as { n: number }
+      ).n;
+      if (pending > 0) {
+        // The compare phase then moves on to the quality step below (missing facts only).
+        p.phase = 'compare';
+        p.compareTotal = pending;
+        p.compareDone = 0;
+        p.compareErrors = 0;
+        this.comparePipe = null;
+      } else p.phase = 'quality';
+      p.qualityCursor = 0;
+      p.qualityDone = 0;
+      p.qualityErrors = 0;
+      // Only books without picture facts are read (files changed since are caught by the check
+      // before every batch, which compares each file again).
+      p.qualityMissingOnly = true;
+      sl.part('quality books');
+      p.qualityTotal = (await this.qualityBooksAsync(p, sl)).length;
+      sl.part('save');
+      p.finishedAt = null;
+      p.phaseStartedAt = Date.now();
+      p.phaseStartDone = 0;
+      p.rulesKey = stage3RulesKey(dup);
+      this.qualityPipe = null;
+      check();
+      this.save(p, 'analysing');
+      this.deps.log?.(
+        `Cleanup stage 3: the measured pairs were classified again (rules ${p.rulesKey}) in ${Math.round((Date.now() - startedAt) / 1000)} s, ${sl.summary()}`,
+      );
+      return p;
+    } catch (err) {
+      if (!(err instanceof Stage3Replaced)) throw err;
+      this.deps.log?.(
+        'Cleanup stage 3: the reclassify stopped before it finished (it starts again from the stored measures)',
+      );
+      return null;
+    }
   }
 
   /**
@@ -1983,11 +2214,11 @@ export class Stage3Analysis {
     const settings = getSettings(this.deps.cleanup);
     let pipe = this.comparePipe;
     if (!pipe || pipe.analysisId !== p.analysisId || pipe.stopped) {
-      pipe = this.comparePipe = this.openComparePipe(p);
+      pipe = this.comparePipe = await this.openComparePipe(p);
       if (!pipe) {
-        this.findOmnibusByText(p);
+        await this.findOmnibusByTextAsync(p, this.slicer());
         p.phase = 'quality';
-        p.qualityTotal = this.qualityBooks(p).length;
+        p.qualityTotal = (await this.qualityBooksAsync(p, this.slicer())).length;
         return p;
       }
     }
@@ -2025,17 +2256,28 @@ export class Stage3Analysis {
   private compareFacts: Map<number, FactRow> | null = null;
 
   /** A pipeline over the pairs not measured yet, or null when there are none. */
-  private openComparePipe(p: Stage3Progress): WorkPipe<CompareDone> | null {
-    const pending = this.deps.cleanup
-      .prepare(
-        `SELECT * FROM content_pairs WHERE analysis_id = ? AND class IS NULL AND error IS NULL
-         ORDER BY a_id, b_id`,
-      )
-      .all(p.analysisId) as PairRow[];
+  private async openComparePipe(p: Stage3Progress): Promise<WorkPipe<CompareDone> | null> {
+    // Read by (a_id, b_id) a page at a time: the same rows in the same order.
+    const sl = this.slicer();
+    const page = this.deps.cleanup.prepare(
+      `SELECT * FROM content_pairs WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+         AND class IS NULL AND error IS NULL ORDER BY a_id, b_id LIMIT ?`,
+    );
+    const pending = await allPages<PairRow>(
+      sl,
+      (limit, last) =>
+        page.all(
+          p.analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as PairRow[],
+    );
     if (pending.length === 0) return null;
-    const books = this.loadBooks(p.libraryId);
+    const books = await this.loadBooksAsync(p.libraryId);
     const libDir = this.libraryDir(p.libraryId);
-    this.compareFacts = this.facts(p.libraryId);
+    // Only the kinds and lengths classify a pair (commitCompare).
+    this.compareFacts = await this.factsAsync(p.libraryId, sl, 'calibre_id, kind, chars');
 
     // Requests of at most BOOKS_PER_COMPARE books each, built COMPARE_CHUNK pairs at a time.
     const requests: { books: Set<number>; pairs: PairRow[] }[] = [];
@@ -2173,18 +2415,41 @@ export class Stage3Analysis {
     );
   }
 
-  /** P2: a book that holds two or more books that share nothing is an omnibus. */
-  private findOmnibusByText(p: Stage3Progress): void {
+  /**
+   * P2: a book that holds two or more books that share nothing is an omnibus. Read by key a
+   * page at a time (the text pairs and the kinds and lengths of the books); the kinds it finds
+   * and their pairs' classes are written in one transaction (a few dozen rows), after `check`.
+   */
+  private async findOmnibusByTextAsync(
+    p: Stage3Progress,
+    sl: Slicer,
+    check: () => void = () => this.assertCurrent(p.analysisId),
+  ): Promise<void> {
     const s = getSettings(this.deps.cleanup).duplicates;
-    const facts = this.facts(p.libraryId);
-    const pairs = this.deps.cleanup
-      .prepare(
-        `SELECT * FROM content_pairs WHERE analysis_id = ? AND source NOT IN ('image_only', 'pictures')`,
-      )
-      .all(p.analysisId) as PairRow[];
+    const facts = await this.factsAsync(p.libraryId, sl, 'calibre_id, kind, chars');
+    type OmniRow = Pick<
+      PairRow,
+      'id' | 'a_id' | 'b_id' | 'a_in_b' | 'b_in_a' | 'est_a_in_b' | 'est_b_in_a' | 'spread_json'
+    >;
+    const page = this.deps.cleanup.prepare(
+      `SELECT id, a_id, b_id, a_in_b, b_in_a, est_a_in_b, est_b_in_a, spread_json
+       FROM content_pairs WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+         AND source NOT IN ('image_only', 'pictures') ORDER BY a_id, b_id LIMIT ?`,
+    );
+    const pairs = await allPages<OmniRow>(
+      sl,
+      (limit, last) =>
+        page.all(
+          p.analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as OmniRow[],
+    );
     const overlapping = new Set<string>();
     const holds = new Map<number, number[]>();
     for (const x of pairs) {
+      await sl.maybeTurn();
       const most = Math.max(x.a_in_b ?? x.est_a_in_b ?? 0, x.b_in_a ?? x.est_b_in_a ?? 0);
       if (most >= s.reviewFloor) overlapping.add(`${x.a_id}:${x.b_id}`);
       if (x.a_in_b === null || x.b_in_a === null) continue;
@@ -2198,6 +2463,7 @@ export class Stage3Analysis {
       overlapping.has(`${Math.min(x, y)}:${Math.max(x, y)}`);
     const changed: number[] = [];
     for (const [container, held] of holds) {
+      await sl.maybeTurn();
       const f = facts.get(container);
       if (!f || f.kind === 'omnibus' || f.kind === 'sample' || f.kind === 'bonus') continue;
       const heldBooks = held.map((id) => this.pairBook(facts.get(id), id));
@@ -2211,24 +2477,36 @@ export class Stage3Analysis {
     const update = this.deps.cleanup.prepare(
       `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, container = ? WHERE id = ?`,
     );
+    // The facts as the kinds just written leave them (only those books' kinds change).
+    const now = new Map(facts);
+    for (const id of changed) {
+      const f = facts.get(id);
+      if (f) now.set(id, { ...f, kind: 'omnibus' });
+    }
+    // The pairs' classes a slice at a time, then the kinds in one transaction: a restart before
+    // the kinds are written finds the same omnibus files again (their kinds unchanged) and
+    // writes the same classes.
+    const ids = new Set(changed);
+    const writes = new SlicedWrites(this.deps.cleanup, sl, check);
+    for (const x of pairs) {
+      await writes.maybeFlush();
+      if (!ids.has(x.a_id) && !ids.has(x.b_id)) continue;
+      if (x.a_in_b === null || x.b_in_a === null) continue;
+      const spread = x.spread_json
+        ? (JSON.parse(x.spread_json) as { a: unknown; b: unknown })
+        : null;
+      const v = this.classify(
+        x,
+        { aInB: x.a_in_b, bInA: x.b_in_a, extraA: spread?.a ?? null, extraB: spread?.b ?? null },
+        now,
+        s,
+      );
+      writes.add(() => update.run(v.cls, v.rule, v.reason, v.container ?? null, x.id));
+    }
+    writes.flush();
+    check();
     this.deps.cleanup.transaction(() => {
       for (const id of changed) setKind.run(p.libraryId, id);
-      const now = this.facts(p.libraryId);
-      const ids = new Set(changed);
-      for (const x of pairs) {
-        if (!ids.has(x.a_id) && !ids.has(x.b_id)) continue;
-        if (x.a_in_b === null || x.b_in_a === null) continue;
-        const spread = x.spread_json
-          ? (JSON.parse(x.spread_json) as { a: unknown; b: unknown })
-          : null;
-        const v = this.classify(
-          x,
-          { aInB: x.a_in_b, bInA: x.b_in_a, extraA: spread?.a ?? null, extraB: spread?.b ?? null },
-          now,
-          s,
-        );
-        update.run(v.cls, v.rule, v.reason, v.container ?? null, x.id);
-      }
     })();
     p.omnibusByText = changed.length;
     this.deps.log?.(`Cleanup stage 3: ${changed.length} omnibus files found by their text`);
@@ -2236,43 +2514,72 @@ export class Stage3Analysis {
 
   // ---- quality ----
 
-  /** Books whose best-copy facts are needed: both sides of duplicate pairs, image-only pairs. */
-  private qualityBooks(p: Stage3Progress): number[] {
-    const all = this.qualityBooksAll(p);
-    if (!p.qualityMissingOnly) return all;
-    const has = new Set(
+  /**
+   * Books whose best-copy facts are needed: both sides of duplicate pairs and of pairs decided as
+   * a removal (either order of the pair); with qualityMissingOnly, those without facts yet. Read a
+   * page at a time (2026-11-29: as one query 1.4 s on the NAS, twice in a row after a
+   * reclassify): the same ids in the same order.
+   */
+  private async qualityBooksAsync(p: Stage3Progress, sl: Slicer): Promise<number[]> {
+    const db = this.deps.cleanup;
+    const removal = new Set(
       (
-        this.deps.cleanup
+        db
           .prepare(
-            // Manga part D1: a picture book's facts need its colour too (sampled, not re-read).
-            `SELECT calibre_id FROM text_facts WHERE library_id = ? AND sha256 IS NOT NULL
-               AND quality_size IS NOT NULL
-               AND (image_only = 0 OR instr(COALESCE(images_json, ''), '"chroma"') > 0)`,
+            `SELECT a_uuid, b_uuid FROM pair_decisions WHERE library_id = ?
+               AND decision IN ('remove_a', 'remove_b')`,
           )
-          .all(p.libraryId) as { calibre_id: number }[]
-      ).map((r) => r.calibre_id),
+          .all(p.libraryId) as { a_uuid: string; b_uuid: string }[]
+      ).map((d) => `${d.a_uuid}|${d.b_uuid}`),
+    );
+    const pairsPage = db.prepare(
+      `SELECT a_id, b_id, a_uuid, b_uuid, class FROM content_pairs
+       WHERE analysis_id = ? AND (a_id, b_id) > (?, ?) ORDER BY a_id, b_id LIMIT ?`,
+    );
+    type PairIds = Pick<PairRow, 'a_id' | 'b_id' | 'a_uuid' | 'b_uuid' | 'class'>;
+    const ids = new Set<number>();
+    await forEachPage<PairIds>(
+      sl,
+      (limit, last) =>
+        pairsPage.all(
+          p.analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as PairIds[],
+      (x) => {
+        if (
+          x.class === 'duplicate' ||
+          x.class === 'superset' ||
+          removal.has(`${x.a_uuid}|${x.b_uuid}`) ||
+          removal.has(`${x.b_uuid}|${x.a_uuid}`)
+        ) {
+          ids.add(x.a_id);
+          ids.add(x.b_id);
+        }
+      },
+    );
+    const all = [...ids].sort((x, y) => x - y);
+    if (!p.qualityMissingOnly) return all;
+    // Manga part D1: a picture book's facts need its colour too (sampled, not re-read).
+    const factsPage = db.prepare(
+      `SELECT calibre_id, (sha256 IS NOT NULL AND quality_size IS NOT NULL
+         AND (image_only = 0 OR instr(COALESCE(images_json, ''), '"chroma"') > 0)) AS has
+       FROM text_facts WHERE library_id = ? AND calibre_id > ? ORDER BY calibre_id LIMIT ?`,
+    );
+    const has = new Set<number>();
+    await forEachPage<{ calibre_id: number; has: number }>(
+      sl,
+      (limit, last) =>
+        factsPage.all(p.libraryId, last?.calibre_id ?? Number.MIN_SAFE_INTEGER, limit) as {
+          calibre_id: number;
+          has: number;
+        }[],
+      (r) => {
+        if (r.has) has.add(r.calibre_id);
+      },
     );
     return all.filter((id) => !has.has(id));
-  }
-
-  private qualityBooksAll(p: Stage3Progress): number[] {
-    const rows = this.deps.cleanup
-      .prepare(
-        `WITH decided AS (
-           SELECT c.a_id, c.b_id FROM content_pairs c JOIN pair_decisions d
-             ON d.library_id = c.library_id AND d.decision IN ('remove_a', 'remove_b')
-            AND ((d.a_uuid = c.a_uuid AND d.b_uuid = c.b_uuid)
-              OR (d.a_uuid = c.b_uuid AND d.b_uuid = c.a_uuid))
-           WHERE c.analysis_id = ?)
-         SELECT a_id AS id FROM content_pairs WHERE analysis_id = ?
-           AND class IN ('duplicate', 'superset')
-         UNION SELECT b_id FROM content_pairs WHERE analysis_id = ?
-           AND class IN ('duplicate', 'superset')
-         UNION SELECT a_id FROM decided UNION SELECT b_id FROM decided
-         ORDER BY id`,
-      )
-      .all(p.analysisId, p.analysisId, p.analysisId) as { id: number }[];
-    return rows.map((r) => r.id);
   }
 
   /**
@@ -2285,7 +2592,7 @@ export class Stage3Analysis {
     const settings = getSettings(this.deps.cleanup);
     let pipe = this.qualityPipe;
     if (!pipe || pipe.analysisId !== p.analysisId || pipe.stopped) {
-      pipe = this.qualityPipe = this.openQualityPipe(p);
+      pipe = this.qualityPipe = await this.openQualityPipe(p);
     }
     p.qualityTotal = pipe.total;
     pipe.limit = Math.max(4, settings.duplicates.textWorkers * 2);
@@ -2324,12 +2631,12 @@ export class Stage3Analysis {
   private qualityPipe: WorkPipe<QualityDone> | null = null;
 
   /** A pipeline over the quality books after the saved cursor. */
-  private openQualityPipe(p: Stage3Progress): WorkPipe<QualityDone> {
-    const books = this.loadBooks(p.libraryId);
+  private async openQualityPipe(p: Stage3Progress): Promise<WorkPipe<QualityDone>> {
+    const books = await this.loadBooksAsync(p.libraryId);
     const libDir = this.libraryDir(p.libraryId);
-    const all = this.qualityBooks(p);
+    const all = await this.qualityBooksAsync(p, this.slicer());
     const ids = all.filter((id) => id > p.qualityCursor);
-    const facts = this.facts(p.libraryId);
+    const facts = await this.factsAsync(p.libraryId, this.slicer());
     const pipe = new WorkPipe<QualityDone>(p.analysisId, all.length, ids);
     type Q = QualityDone;
     const one = async (id: number): Promise<Q | null> => {
@@ -2441,14 +2748,50 @@ export class Stage3Analysis {
     };
   }
 
-  private groupStep(p: Stage3Progress): Stage3Progress {
+  /**
+   * The copy choice: the better copy of each pair, the sets, the proposals (removals) and the
+   * gate. In slices (2026-11-29: one synchronous call held the server 16-22 s on the NAS): reads
+   * by key a page at a time, the pairs' choices written one transaction per slice, the proposals
+   * the same. The phase stays "group" until the last transaction, which also writes what the
+   * choice took out of the sets (a name too long) and saves the finished progress, so a restart
+   * mid-way does the whole step again from the same rows with the same result (the pairs'
+   * choices it wrote are what it writes again; the proposals it added are replaced). A decision
+   * made while it runs (on the page or by the review) makes it start again.
+   */
+  private async groupStep(p: Stage3Progress): Promise<Stage3Progress> {
     const db = this.deps.cleanup;
+    const sl = this.slicer();
+    const startedAt = Date.now();
+    const check = () => this.assertCurrent(p.analysisId);
+    // A step stopped after its marks (a restart): those pairs back as they were, first.
+    if (p.groupMarks?.length) {
+      const marked = p.groupMarks;
+      check();
+      const restore = db.prepare(
+        'UPDATE content_pairs SET class = ?, rule = ?, reason = ? WHERE id = ?',
+      );
+      db.transaction(() => {
+        for (const m of marked) restore.run(m.class, m.rule, m.reason, m.id);
+        delete p.groupMarks;
+        this.save(p, 'analysing');
+      })();
+    }
+    const decisionsStamp = () =>
+      JSON.stringify(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n, COALESCE(SUM(decided_at), 0) AS s,
+                    COALESCE(MAX(decided_at), 0) AS m FROM pair_decisions WHERE library_id = ?`,
+          )
+          .get(p.libraryId),
+      );
+    const stamp = decisionsStamp();
     const settings = getSettings(db);
-    const books = this.loadBooks(p.libraryId);
-    const facts = this.facts(p.libraryId);
-    const pairs = db
-      .prepare('SELECT * FROM content_pairs WHERE analysis_id = ?')
-      .all(p.analysisId) as PairRow[];
+    sl.part('books');
+    const books = await this.loadBooksAsync(p.libraryId, sl);
+    sl.part('facts');
+    const facts = await this.factsAsync(p.libraryId, sl);
+    sl.part('decisions');
     const decisions = new Map(
       (
         db
@@ -2509,37 +2852,60 @@ export class Stage3Analysis {
     // rehearsal, nothing more removed).
     const present = (id: number, uuid: string) => books.get(id)?.uuid === uuid;
     const colourMemo = new Map<number, number | null>();
-    db.transaction(() => {
-      for (const x of pairs) {
-        if (!present(x.a_id, x.a_uuid) || !present(x.b_id, x.b_uuid)) continue;
+    // The pairs by (a_id, b_id), a page at a time. Their order changes nothing: each pair's
+    // choice is its own, and the sets (decideSets) are the same for edges in any order (one
+    // pair per two books).
+    const pairsPage = db.prepare(
+      `SELECT * FROM content_pairs WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+       ORDER BY a_id, b_id LIMIT ?`,
+    );
+    sl.part('choices');
+    const choices = new SlicedWrites(db, sl, check);
+    await forEachPage<PairRow>(
+      sl,
+      (limit, last) =>
+        pairsPage.all(
+          p.analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as PairRow[],
+      async (x) => {
+        await choices.maybeFlush();
+        if (!present(x.a_id, x.a_uuid) || !present(x.b_id, x.b_uuid)) return;
         const decision = decisionOf(x);
         const key = `${x.a_id}:${x.b_id}`;
         pairOf.set(key, x);
         if (decision === 'keep_both') {
-          updateBest.run(
-            x.best_json,
-            null,
-            'keep_both',
-            decidedBy.get(`${x.a_uuid}|${x.b_uuid}`)?.by === 'claude' ? 'review' : 'user',
-            decidedBy.get(`${x.a_uuid}|${x.b_uuid}`)?.by === 'claude'
-              ? `Kept both in the review: ${decidedBy.get(`${x.a_uuid}|${x.b_uuid}`)?.note ?? ''}`
-              : 'You chose to keep both copies',
-            x.id,
+          const by = decidedBy.get(`${x.a_uuid}|${x.b_uuid}`);
+          const best = x.best_json;
+          choices.add(() =>
+            updateBest.run(
+              best,
+              null,
+              'keep_both',
+              by?.by === 'claude' ? 'review' : 'user',
+              by?.by === 'claude'
+                ? `Kept both in the review: ${by?.note ?? ''}`
+                : 'You chose to keep both copies',
+              x.id,
+            ),
           );
           x.class = 'keep_both';
-          continue;
+          return;
         }
         if (decision === 'remove_a' || decision === 'remove_b') {
           const keep = decision === 'remove_a' ? x.b_id : x.a_id;
-          updateBest.run(x.best_json, keep, x.class ?? 'review', x.rule, x.reason, x.id);
+          const row = [x.best_json, keep, x.class ?? 'review', x.rule, x.reason, x.id] as const;
+          choices.add(() => updateBest.run(...row));
           edges.push({ a: x.a_id, b: x.b_id, keep });
           userDecided.set(
             key,
             decidedBy.get(`${x.a_uuid}|${x.b_uuid}`) ?? { by: 'you', note: null },
           );
-          continue;
+          return;
         }
-        if (x.class !== 'duplicate' && x.class !== 'superset') continue;
+        if (x.class !== 'duplicate' && x.class !== 'superset') return;
         if (x.source === 'pictures') {
           // Manga part D1: decided from the pages, the colour read by the quality step.
           const d = this.pictureDecision(x, facts, books, settings.customTags, colourMemo);
@@ -2548,9 +2914,10 @@ export class Stage3Analysis {
           x.reason = d.reason;
           x.best_json = JSON.stringify(d.best);
           x.keep_id = d.keep;
-          updateBest.run(x.best_json, d.keep, d.cls, d.rule, d.reason, x.id);
+          const row = [x.best_json, d.keep, d.cls, d.rule, d.reason, x.id] as const;
+          choices.add(() => updateBest.run(...row));
           if (d.cls === 'duplicate') edges.push({ a: x.a_id, b: x.b_id, keep: d.keep });
-          continue;
+          return;
         }
         const fa = facts.get(x.a_id);
         const fb = facts.get(x.b_id);
@@ -2572,9 +2939,10 @@ export class Stage3Analysis {
             measures: [],
             reason: "A copy's pictures couldn't be read",
           };
-          updateBest.run(JSON.stringify(best), null, x.class, x.rule, x.reason, x.id);
+          const row = [JSON.stringify(best), null, x.class, x.rule, x.reason, x.id] as const;
+          choices.add(() => updateBest.run(...row));
           edges.push({ a: x.a_id, b: x.b_id, keep: null });
-          continue;
+          return;
         }
         const best: BestCopy = bestCopy(
           this.qualityOf(fa, ba, settings.customTags),
@@ -2583,14 +2951,20 @@ export class Stage3Analysis {
         );
         const keep = best.keep === 'a' ? x.a_id : best.keep === 'b' ? x.b_id : null;
         x.best_json = JSON.stringify(best);
-        updateBest.run(x.best_json, keep, x.class, x.rule, x.reason, x.id);
+        const row = [x.best_json, keep, x.class, x.rule, x.reason, x.id] as const;
+        choices.add(() => updateBest.run(...row));
         // The removals below carry this comparison in their evidence.
         x.keep_id = keep;
         edges.push({ a: x.a_id, b: x.b_id, keep });
-      }
-    })();
+      },
+      choices,
+    );
+    choices.flush();
+    await sl.maybeTurn();
 
+    sl.part('sets');
     const sets = decideSets(edges);
+    await sl.maybeTurn();
     // findCalibreSource's query, prepared once and asked once per book (manga part D1: it
     // compiled the statement on every call, twice per book: 1.9 s of a 3.5 s step for
     // manga-library's 1,319 removals on the PC). The same rows.
@@ -2606,27 +2980,52 @@ export class Stage3Analysis {
         );
       return readerOf.get(uuid);
     };
+    sl.part('reader books');
     const allReader: string[] = [];
     for (const set of sets) {
+      await sl.maybeTurn();
       for (const id of set.members) {
         const b = books.get(id);
         const rb = b ? readerBook(b.uuid) : undefined;
         if (rb) allReader.push(rb);
       }
     }
-    const withData = booksWithReaderData(this.deps.main, allReader);
-    const active = new Set(
-      (
-        db
-          .prepare(
-            `SELECT calibre_uuid AS uuid FROM proposed_changes
-             WHERE stage IN (1, 3) AND library_id = ? AND state IN ('queued', 'applied', 'undone', 'kept')
-             UNION SELECT restored_uuid AS uuid FROM undo_records
-             WHERE library_id = ? AND restored_uuid IS NOT NULL`,
-          )
-          .all(p.libraryId, p.libraryId) as { uuid: string }[]
-      ).map((r) => r.uuid),
+    // booksWithReaderData a chunk of books at a time: the same books (each is looked up alone).
+    const withData = new Set<string>();
+    const readerIds = [...new Set(allReader)];
+    for (let i = 0; i < readerIds.length; i += READER_DATA_CHUNK) {
+      await sl.maybeTurn();
+      for (const id of booksWithReaderData(
+        this.deps.main,
+        readerIds.slice(i, i + READER_DATA_CHUNK),
+      ))
+        withData.add(id);
+    }
+    // The copies a batch holds or held (stage 1 or 3, queued, applied, undone or kept) and the
+    // copies an Undo brought back: never proposed again. One stage and state at a time by the
+    // counts index (2026-11-29: as one UNION, SQLite walked every proposal of the library by
+    // proposed_changes_book, 9.7 s on the NAS), a turn between; the same set.
+    sl.part('active');
+    const active = new Set<string>();
+    const heldBy = db.prepare(
+      `SELECT calibre_uuid AS uuid FROM proposed_changes INDEXED BY proposed_changes_counts
+       WHERE stage = ? AND library_id = ? AND state = ?`,
     );
+    for (const stage of [1, 3])
+      for (const state of ['queued', 'applied', 'undone', 'kept']) {
+        await sl.maybeTurn();
+        for (const r of heldBy.all(stage, p.libraryId, state) as { uuid: string }[])
+          active.add(r.uuid);
+      }
+    await sl.maybeTurn();
+    for (const r of db
+      .prepare(
+        `SELECT restored_uuid AS uuid FROM undo_records
+         WHERE library_id = ? AND restored_uuid IS NOT NULL`,
+      )
+      .all(p.libraryId) as { uuid: string }[])
+      active.add(r.uuid);
+    await sl.maybeTurn();
     const insert = db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
          new_json, source, evidence_json, class, state, decided_by, decided_at, analysis_id,
@@ -2644,6 +3043,8 @@ export class Stage3Analysis {
     let bothWithData = 0;
     let tagsCopied = 0;
     const now = Date.now();
+    sl.part('replace proposals');
+    check();
     db.transaction(() => {
       db.prepare(
         `DELETE FROM proposed_changes WHERE stage = 3 AND library_id = ?
@@ -2653,140 +3054,183 @@ export class Stage3Analysis {
         `UPDATE proposed_changes SET state = 'skipped', review_reason = 'Replaced by a new analysis',
            updated_at = ? WHERE stage = 3 AND library_id = ? AND state = 'proposed'`,
       ).run(now, p.libraryId);
-      for (const set of sets) {
-        if (set.keeper === null) setsWithoutKeeper++;
-        for (const { id, keep: keepId } of set.removals) {
-          const keep = books.get(keepId);
-          const keepFacts = facts.get(keepId);
-          const copy = books.get(id);
-          const copyFacts = facts.get(id);
-          if (!keep || !keepFacts || !copy || !copyFacts || active.has(copy.uuid)) continue;
-          const keptReader = readerBook(keep.uuid);
-          const keptHasData = keptReader ? withData.has(keptReader) : false;
-          const key = `${Math.min(id, keepId)}:${Math.max(id, keepId)}`;
-          const pair = pairOf.get(key)!;
-          const removedReader = readerBook(copy.uuid);
-          const removedHasData = removedReader ? withData.has(removedReader) : false;
-          const evidence = {
-            sha256: copyFacts.sha256,
-            size: copyFacts.quality_size ?? copyFacts.size,
-            setSize: set.members.length,
-            rule: 'stage3',
-            title: copy.title,
-            kept: {
-              calibreId: keep.calibreId,
-              uuid: keep.uuid,
-              title: keep.title,
-              firstAuthor: keep.firstAuthor,
-              tags: keep.tags,
-              formats: keep.formats,
-              addedAt: keep.timestamp,
-              lastModified: keep.lastModified,
-              readerData: keptHasData,
-              sha256: keepFacts.sha256,
-              filePath: keep.filePath,
-              size: keepFacts.quality_size ?? keepFacts.size,
-              mtimeMs: keepFacts.quality_mtime_ms ?? keepFacts.mtime_ms,
-              chars: keepFacts.chars,
-              kind: keepFacts.kind,
-            },
-            removed: {
-              calibreId: copy.calibreId,
-              uuid: copy.uuid,
-              title: copy.title,
-              tags: copy.tags,
-              customTags: copy.tags.filter((t) => isCustomTag(t, settings.customTags)),
-              formats: copy.formats,
-              extraFormats: copy.formats.filter((f) => !keep.formats.includes(f)),
-              addedAt: copy.timestamp,
-              lastModified: copy.lastModified,
-              filePath: copy.filePath,
-              readerData: removedHasData,
-              size: copyFacts.quality_size ?? copyFacts.size,
-              mtimeMs: copyFacts.quality_mtime_ms ?? copyFacts.mtime_ms,
-              chars: copyFacts.chars,
-              kind: copyFacts.kind,
-            },
-            stage3: {
-              pairId: pair.id,
-              /** 'pictures': found by the pages (manga part D1); the shares are of pages. */
-              basis: pair.source === 'pictures' ? 'pictures' : 'text',
-              class: pair.class,
-              rule: pair.rule,
-              reason: pair.reason,
-              /** Share of the removed copy's text found in the kept one, and the other way. */
-              removedInKept: pair.a_id === id ? pair.a_in_b : pair.b_in_a,
-              keptInRemoved: pair.a_id === id ? pair.b_in_a : pair.a_in_b,
-              best: pair.best_json ? (JSON.parse(pair.best_json) as BestCopy) : null,
-              byUser: userDecided.get(key)?.by === 'you',
-              /** Decided in the review: who ('you' on the page, 'claude') and the reason. */
-              decidedBy: userDecided.get(key)?.by ?? null,
-              decisionNote: userDecided.get(key)?.note ?? null,
-            },
-          };
-          // P7: copying tags writes the kept copy, which renames its folder (every write
-          // renames): a name the disk would refuse goes to review instead.
-          const copied = tagsToCopy(
-            evidence as unknown as Parameters<typeof tagsToCopy>[0],
-            settings.customTags,
-          );
-          if (copied.length > 0) {
-            const bytes = calibreNameBytes(keep.calibreId, keep.title, keep.firstAuthor);
-            if (bytes > NAME_MAX_BYTES) {
-              markPair.run(
-                'name_too_long',
-                `Your tags would go to the copy that stays, but its folder name would be too long for Calibre's library (${bytes} bytes; the disk takes ${NAME_MAX_BYTES})`,
-                pair.id,
-              );
-              continue;
-            }
-            tagsCopied++;
-          }
-          if (removedHasData && keptHasData) bothWithData++;
-          else if (removedHasData) removedWithData++;
-          toRemove++;
-          const added = insert.run({
-            lib: p.libraryId,
-            id: copy.calibreId,
-            uuid: copy.uuid,
-            evidence: JSON.stringify(evidence),
-            by: userDecided.has(key)
-              ? userDecided.get(key)?.by === 'claude'
-                ? 'claude'
-                : 'user'
-              : null,
-            decidedAt: userDecided.has(key) ? now : null,
-            analysis: p.analysisId,
-            now,
-          });
-          // Manga part D1: a copy found by its pages (the shares are of pages, not text).
-          if (pair.source === 'pictures') setSource.run('stage3:pictures', added.lastInsertRowid);
-        }
-      }
     })();
-
-    const classes: Record<string, number> = {};
-    for (const r of db
-      .prepare(
-        `SELECT COALESCE(class, CASE WHEN error IS NOT NULL THEN 'error' ELSE 'pending' END) AS c,
-                COUNT(*) AS n FROM content_pairs WHERE analysis_id = ? GROUP BY c`,
-      )
-      .all(p.analysisId) as { c: string; n: number }[]) {
-      classes[r.c] = r.n;
+    await sl.maybeTurn();
+    // Pairs a removal can't go through (a name too long): marked in the last transaction, so a
+    // restart before it finds every pair as this step found it.
+    const marks: { rule: string; reason: string; id: number }[] = [];
+    sl.part('proposals');
+    const proposals = new SlicedWrites(db, sl, check);
+    for (const set of sets) {
+      await proposals.maybeFlush();
+      if (set.keeper === null) setsWithoutKeeper++;
+      for (const { id, keep: keepId } of set.removals) {
+        const keep = books.get(keepId);
+        const keepFacts = facts.get(keepId);
+        const copy = books.get(id);
+        const copyFacts = facts.get(id);
+        if (!keep || !keepFacts || !copy || !copyFacts || active.has(copy.uuid)) continue;
+        const keptReader = readerBook(keep.uuid);
+        const keptHasData = keptReader ? withData.has(keptReader) : false;
+        const key = `${Math.min(id, keepId)}:${Math.max(id, keepId)}`;
+        const pair = pairOf.get(key)!;
+        const removedReader = readerBook(copy.uuid);
+        const removedHasData = removedReader ? withData.has(removedReader) : false;
+        const evidence = {
+          sha256: copyFacts.sha256,
+          size: copyFacts.quality_size ?? copyFacts.size,
+          setSize: set.members.length,
+          rule: 'stage3',
+          title: copy.title,
+          kept: {
+            calibreId: keep.calibreId,
+            uuid: keep.uuid,
+            title: keep.title,
+            firstAuthor: keep.firstAuthor,
+            tags: keep.tags,
+            formats: keep.formats,
+            addedAt: keep.timestamp,
+            lastModified: keep.lastModified,
+            readerData: keptHasData,
+            sha256: keepFacts.sha256,
+            filePath: keep.filePath,
+            size: keepFacts.quality_size ?? keepFacts.size,
+            mtimeMs: keepFacts.quality_mtime_ms ?? keepFacts.mtime_ms,
+            chars: keepFacts.chars,
+            kind: keepFacts.kind,
+          },
+          removed: {
+            calibreId: copy.calibreId,
+            uuid: copy.uuid,
+            title: copy.title,
+            tags: copy.tags,
+            customTags: copy.tags.filter((t) => isCustomTag(t, settings.customTags)),
+            formats: copy.formats,
+            extraFormats: copy.formats.filter((f) => !keep.formats.includes(f)),
+            addedAt: copy.timestamp,
+            lastModified: copy.lastModified,
+            filePath: copy.filePath,
+            readerData: removedHasData,
+            size: copyFacts.quality_size ?? copyFacts.size,
+            mtimeMs: copyFacts.quality_mtime_ms ?? copyFacts.mtime_ms,
+            chars: copyFacts.chars,
+            kind: copyFacts.kind,
+          },
+          stage3: {
+            pairId: pair.id,
+            /** 'pictures': found by the pages (manga part D1); the shares are of pages. */
+            basis: pair.source === 'pictures' ? 'pictures' : 'text',
+            class: pair.class,
+            rule: pair.rule,
+            reason: pair.reason,
+            /** Share of the removed copy's text found in the kept one, and the other way. */
+            removedInKept: pair.a_id === id ? pair.a_in_b : pair.b_in_a,
+            keptInRemoved: pair.a_id === id ? pair.b_in_a : pair.a_in_b,
+            best: pair.best_json ? (JSON.parse(pair.best_json) as BestCopy) : null,
+            byUser: userDecided.get(key)?.by === 'you',
+            /** Decided in the review: who ('you' on the page, 'claude') and the reason. */
+            decidedBy: userDecided.get(key)?.by ?? null,
+            decisionNote: userDecided.get(key)?.note ?? null,
+          },
+        };
+        // P7: copying tags writes the kept copy, which renames its folder (every write
+        // renames): a name the disk would refuse goes to review instead.
+        const copied = tagsToCopy(
+          evidence as unknown as Parameters<typeof tagsToCopy>[0],
+          settings.customTags,
+        );
+        if (copied.length > 0) {
+          const bytes = calibreNameBytes(keep.calibreId, keep.title, keep.firstAuthor);
+          if (bytes > NAME_MAX_BYTES) {
+            marks.push({
+              rule: 'name_too_long',
+              reason: `Your tags would go to the copy that stays, but its folder name would be too long for Calibre's library (${bytes} bytes; the disk takes ${NAME_MAX_BYTES})`,
+              id: pair.id,
+            });
+            continue;
+          }
+          tagsCopied++;
+        }
+        if (removedHasData && keptHasData) bothWithData++;
+        else if (removedHasData) removedWithData++;
+        toRemove++;
+        const row = {
+          lib: p.libraryId,
+          id: copy.calibreId,
+          uuid: copy.uuid,
+          evidence: JSON.stringify(evidence),
+          by: userDecided.has(key)
+            ? userDecided.get(key)?.by === 'claude'
+              ? 'claude'
+              : 'user'
+            : null,
+          decidedAt: userDecided.has(key) ? now : null,
+          analysis: p.analysisId,
+          now,
+        };
+        const pictures = pair.source === 'pictures';
+        proposals.add(() => {
+          const added = insert.run(row);
+          // Manga part D1: a copy found by its pages (the shares are of pages, not text).
+          if (pictures) setSource.run('stage3:pictures', added.lastInsertRowid);
+        });
+      }
     }
-    p.classes = classes;
+    proposals.flush();
+    await sl.maybeTurn();
+
+    // A decision made meanwhile: the whole choice again from the progress as saved now (the
+    // review's decisions also ask for a reclassify there).
+    if (decisionsStamp() !== stamp) {
+      this.deps.log?.('Cleanup stage 3: a pair was decided while the copies were chosen; again');
+      const fresh = this.progress();
+      if (fresh && fresh.analysisId === p.analysisId) return { ...fresh, phase: 'group' };
+      return p;
+    }
+
+    // The marks, saved with what they replace: until the step is done, a restart puts those
+    // pairs back as they were (start of groupStep), so it finds every pair as this run did.
+    sl.part('marks');
+    check();
+    db.transaction(() => {
+      const was = db.prepare('SELECT class, rule, reason FROM content_pairs WHERE id = ?');
+      const before: NonNullable<Stage3Progress['groupMarks']> = [];
+      for (const m of marks) {
+        const r = was.get(m.id) as {
+          class: string | null;
+          rule: string | null;
+          reason: string | null;
+        };
+        before.push({ id: m.id, class: r.class, rule: r.rule, reason: r.reason });
+        markPair.run(m.rule, m.reason, m.id);
+      }
+      if (before.length > 0) this.save({ ...p, groupMarks: before }, 'analysing');
+    })();
+    await sl.maybeTurn();
+
+    // The counts and the gate from what the step leaves, read a page at a time.
+    sl.part('classes');
+    p.classes = await this.classCountsAsync(p.analysisId, sl);
     p.sets = sets.length;
     p.setsWithoutKeeper = setsWithoutKeeper;
     p.toRemove = toRemove;
-    p.review = this.reviewCount(p.analysisId);
+    sl.part('review');
+    p.review = await this.reviewCountAsync(p.analysisId, sl);
     p.removedWithData = removedWithData;
     p.bothWithData = bothWithData;
     p.tagsCopied = tagsCopied;
-    p.gate = this.evaluateGate(p);
+    await sl.maybeTurn();
+    sl.part('gate');
+    p.gate = await this.evaluateGate(p, facts, sl);
+    await sl.maybeTurn();
+    sl.part('finish');
+    check();
     p.phase = 'done';
     p.finishedAt = Date.now();
+    delete p.groupMarks;
+    this.save(p, 'ready');
     this.deps.log?.(
-      `Cleanup stage 3: analysis done: ${toRemove} copies to remove, ${p.review} pairs to review, gate ${p.gate.passed ? 'passed' : 'not passed'}`,
+      `Cleanup stage 3: analysis done: ${toRemove} copies to remove, ${p.review} pairs to review, gate ${p.gate?.passed ? 'passed' : 'not passed'} (copies chosen in ${Math.round((Date.now() - startedAt) / 1000)} s, ${sl.summary()})`,
     );
     return p;
   }
@@ -2807,6 +3251,68 @@ export class Stage3Analysis {
     ).n;
   }
 
+  /**
+   * reviewCount a page of pairs at a time (by (a_id, b_id)), with the same test on each page's
+   * pairs (2026-11-29: as one query, 3.1 s on the NAS). The same count.
+   */
+  private async reviewCountAsync(analysisId: string, sl: Slicer): Promise<number> {
+    const page = this.deps.cleanup.prepare(
+      `SELECT id, a_id, b_id FROM content_pairs WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+       ORDER BY a_id, b_id LIMIT ?`,
+    );
+    const waiting = this.deps.cleanup.prepare(
+      `SELECT COUNT(*) AS n FROM content_pairs p
+       WHERE p.id IN (SELECT value FROM json_each(?)) AND ${STAGE3_WAITING_SQL}`,
+    );
+    let n = 0;
+    type Row = { id: number; a_id: number; b_id: number };
+    await forEachPage<Row>(
+      sl,
+      (limit, last) => {
+        const rows = page.all(
+          analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as Row[];
+        if (rows.length > 0)
+          n += (waiting.get(JSON.stringify(rows.map((r) => r.id))) as { n: number }).n;
+        return rows;
+      },
+      () => {},
+    );
+    return n;
+  }
+
+  /** The pairs by class (an error or no class yet named so), a page at a time; in class order. */
+  private async classCountsAsync(analysisId: string, sl: Slicer): Promise<Record<string, number>> {
+    const page = this.deps.cleanup.prepare(
+      `SELECT a_id, b_id, COALESCE(class, CASE WHEN error IS NOT NULL THEN 'error' ELSE 'pending' END) AS c
+       FROM content_pairs WHERE analysis_id = ? AND (a_id, b_id) > (?, ?)
+       ORDER BY a_id, b_id LIMIT ?`,
+    );
+    const counts = new Map<string, number>();
+    type Row = { a_id: number; b_id: number; c: string };
+    await forEachPage<Row>(
+      sl,
+      (limit, last) =>
+        page.all(
+          analysisId,
+          last?.a_id ?? Number.MIN_SAFE_INTEGER,
+          last?.b_id ?? Number.MIN_SAFE_INTEGER,
+          limit,
+        ) as Row[],
+      (r) => {
+        counts.set(r.c, (counts.get(r.c) ?? 0) + 1);
+      },
+    );
+    // GROUP BY's order (the classes as text, byte by byte), as the saved progress had it.
+    const out: Record<string, number> = {};
+    for (const c of [...counts.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)))
+      out[c] = counts.get(c)!;
+    return out;
+  }
+
   // ---- gate ----
 
   labeledFile(): string | null {
@@ -2817,9 +3323,16 @@ export class Stage3Analysis {
       : null;
   }
 
-  evaluateGate(p: Stage3Progress): Stage3Gate {
+  /**
+   * The gate on the analysis as saved; `facts` = the library's text facts when already read.
+   * With `sl`, a turn between its parts (about 400 ms in all on the NAS).
+   */
+  async evaluateGate(
+    p: Stage3Progress,
+    facts = this.facts(p.libraryId),
+    sl?: Slicer,
+  ): Promise<Stage3Gate> {
     const problems: string[] = [];
-    const facts = this.facts(p.libraryId);
     const s = getSettings(this.deps.cleanup).duplicates;
     const gate: Stage3Gate = {
       checkedAt: Date.now(),
@@ -2963,6 +3476,7 @@ export class Stage3Analysis {
       }
     }
 
+    await sl?.maybeTurn();
     // 3 and 4. The labeled books.
     const labeled = this.labeledFile();
     type Label = { kind?: string; fmt?: string };
@@ -3025,6 +3539,7 @@ export class Stage3Analysis {
           `${differing.length} labeled books' text length differs from the reader's count`,
         );
     }
+    await sl?.maybeTurn();
     // Library-wide: stage 3's text length against the reader's own count of the same file.
     const books = this.loadBooks(p.libraryId);
     let compared = 0;
@@ -3043,6 +3558,7 @@ export class Stage3Analysis {
         `${differing} of ${compared} books' text length differs from the reader's own count (more than ${alarm} %)`,
       );
     }
+    await sl?.maybeTurn();
     // 5. Manga part D1: the labeled picture pairs (by UUID: they name manga-library's books).
     gate.pictures = this.pictureGate(p, problems);
 

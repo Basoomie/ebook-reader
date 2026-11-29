@@ -23,7 +23,7 @@ import { testCalibreConfig, testConfig } from './test-app';
 
 export interface CleanupEnv {
   dbDir: string;
-  /** CACHE_DIR of the test server. */
+  /** The indexer's cache folder (the reader's Calibre snapshots). */
   cacheDir: string;
   root: CalibreRoot;
   lib: LibraryFixture;
