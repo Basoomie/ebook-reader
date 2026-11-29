@@ -50,6 +50,7 @@ import { groupCopies, groupKey, type DupTest, type Edge } from './dup-groups';
 import { printedVolume, titleKey } from './dup-names';
 import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 import { idsInNamesEn, nameFacts, titleKeyEn } from './en/names';
+
 import { differsFromNames, orderParts, type OrderSource } from './story-order';
 import {
   decideGroup,
@@ -70,6 +71,9 @@ import {
   type ToolPaths,
 } from './probe';
 import type { AudioRoots } from './walk';
+
+/** WP22a: a trailing bare "(1)" / "(2)" on an English name: copies of one title (rule U4). */
+const BARE_COPY_MARK = /\s*[(（]\s*\d{1,2}\s*[)）]\s*$/;
 
 export const STAGE3 = 3;
 /** Pairs scored per step (the server answers requests between steps). */
@@ -342,8 +346,9 @@ export class AudioStage3 {
     if (this.library.language === 'en')
       return {
         ids: (n) => idsInNamesEn(n).asins,
-        titleKey: (n) => titleKeyEn(n),
-        volume: (n) => nameFacts(n).series?.number ?? null,
+        // A trailing bare "(1)" / "(2)" numbers copies of one title (stage 2's U4), not volumes.
+        titleKey: (n) => titleKeyEn(n.replace(BARE_COPY_MARK, '')),
+        volume: (n) => nameFacts(n.replace(BARE_COPY_MARK, '')).series?.number ?? null,
         decode: () => null,
         absAsin: /^(?:B0[0-9A-Z]{8}|[0-9]{9}[0-9X])$/,
       };
@@ -875,7 +880,15 @@ export class AudioStage3 {
       const rel = c.files[0].rel;
       return [`${c.files[0].root}:${rel.slice(0, Math.max(0, rel.lastIndexOf('/')))}`];
     })) {
-      if (list.length > 1) pairUp(list, 'in_folder', similar);
+      if (list.length < 2) continue;
+      if (this.library.language === 'en') {
+        // WP22a: English folders hold many books side by side (Stephen King/: about 60), so every
+        // file is compared with its neighbours by length, not only the first with the others.
+        const sorted = [...list].sort((x, y) => (x.seconds ?? 0) - (y.seconds ?? 0));
+        for (let i = 0; i < sorted.length; i++)
+          for (let j = i + 1; j < sorted.length && similar(sorted[i], sorted[j]); j++)
+            add(sorted[i], sorted[j], 'in_folder');
+      } else pairUp(list, 'in_folder', similar);
     }
     const rows = [...pairs.values()];
     db.transaction(() => {
