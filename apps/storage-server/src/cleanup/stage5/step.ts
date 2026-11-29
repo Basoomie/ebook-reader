@@ -479,6 +479,9 @@ export class Stage5 {
         p.stage4AiFinishedAt = ai4?.finishedAt ?? null;
         p.items = 0;
         p.labeledItems = 0;
+        // As a re-decide (below): the books whose evidence changed are asked (only those; the
+        // answers to the same evidence are kept), never decided without answers.
+        p.askKey = null;
         this.redo(p);
         this.next(p, 'evidence');
       } else if (p.askKey !== stage5AskKey(this.db)) {

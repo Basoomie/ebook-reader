@@ -280,13 +280,8 @@ async function main() {
         dbDir: arg('dbdir') ?? null,
         log,
       });
-      // A stage 5 that failed before is started again, as its card's "Run the analysis again"
-      // does (a failed stage 5 never starts by itself).
-      const err = s5.progress()?.error;
-      if (err) {
-        log(`${lib}: stage 5 had failed (${err}): started again`);
-        s5.restart(lib);
-      } else if ((arg('restart5') ?? '').split(',').includes(lib)) {
+      // A stage 5 that failed is taken up again by the stage itself (STAGE5_RETRY), as on the NAS.
+      if ((arg('restart5') ?? '').split(',').includes(lib)) {
         // A stage 5 decided by older code on this copy, started again (--restart5 <library>).
         log(`${lib}: stage 5 started again (--restart5)`);
         s5.restart(lib);

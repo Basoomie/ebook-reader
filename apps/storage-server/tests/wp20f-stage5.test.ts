@@ -652,6 +652,7 @@ describe('stage 5 from evidence to proposals', () => {
     // A run that failed (before a fix) is taken up again once, from its evidence, no question
     // asked again; failed again under the same retry, it stays failed.
     const done = s5.progress()!;
+    const callsBeforeRetry = standin.calls.length;
     updateStage(db, lib, 5, {
       progress: { ...done, error: 'FOREIGN KEY constraint failed' } as unknown as Record<
         string,
@@ -661,7 +662,7 @@ describe('stage 5 from evidence to proposals', () => {
     });
     expect(s5.needsWork(lib)).toBe(true);
     for (let i = 0; i < 50 && s5.needsWork(lib); i++) await s5.step(lib, () => false);
-    expect(standin.calls.length).toBe(calls);
+    expect(standin.calls.length).toBe(callsBeforeRetry);
     expect(s5.progress()).toMatchObject({ phase: 'done', error: null, retried: 1 });
     expect(getStage(db, lib, 5).state).toBe('ready');
     updateStage(db, lib, 5, {
