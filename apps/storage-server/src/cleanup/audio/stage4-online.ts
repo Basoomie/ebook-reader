@@ -146,6 +146,7 @@ import {
   type AudibleRegion,
 } from './online-requests';
 import { idsInNamesEn, looksLikePerson, nameFacts, narratorOf, type NameFacts } from './en/names';
+import { partMark, restKey } from './en/units';
 import { evaluateEn, exactTitleEn, hitWorthReadingEn, sameProduction } from './en/match';
 
 export const STAGE4 = 4;
@@ -975,7 +976,24 @@ export class AudioStage4 {
     };
     const folders: string[] = [];
     const folderAuthors: string[] = [];
+    // A recording in parts names its book by the files' shared title once the part marks are
+    // removed ("Mistborn 1 - The Final Empire (Part 2 of 3)"), not by a folder that only
+    // describes a collection ("BRANDON SANDERSON MISTBORN GRAPHIC AUDIO").
+    const partsTitle = (c: LoadedCopy): string | null => {
+      if (c.kind !== 'parts' || c.files.length < 2) return null;
+      const rests = c.files.map((f) => {
+        const base = segsOf(f)
+          .at(-1)!
+          .replace(/\.[^.]+$/, '');
+        return partMark(base)?.rest ?? null;
+      });
+      if (rests.some((r) => !r || !restKey(r))) return null;
+      return rests.every((r) => restKey(r!) === restKey(rests[0]!)) ? rests[0]! : null;
+    };
+    const repParts = partsTitle(rep);
+    if (repParts) add(repParts);
     for (const c of [rep, ...cs.filter((x) => x !== rep)]) {
+      add(partsTitle(c));
       add(c.name);
       for (const f of c.files) {
         const segs = segsOf(f);
@@ -988,7 +1006,7 @@ export class AudioStage4 {
         }
       }
     }
-    const repFacts = nameFacts(rep.name);
+    const repFacts = nameFacts(repParts ?? rep.name);
     // A name that says nothing once cleaned ("[B00ABCDEFG]", "01") takes its folder's title.
     const own =
       repFacts.title || (folders.length ? nameFacts(folders[folders.length - 1]).title : '');

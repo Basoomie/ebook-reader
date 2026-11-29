@@ -396,10 +396,10 @@ function recordSeries(record: RecordBrief, dramatized: boolean, producer: string
     const position = m ? Number(m[1]) : null;
     if (dramatized) {
       if (!out.some((x) => x.name === `${name} (${producer})`))
-        out.push({ name: `${name} (${producer})`, position, label: s.sequence ?? null });
+        out.push({ name: `${name} (${producer})`, position, label: s.sequence?.trim() || null });
       if (!out.some((x) => x.name === name)) out.push({ name, position: null, label: null });
     } else if (!out.some((x) => x.name === name)) {
-      out.push({ name, position, label: s.sequence ?? null });
+      out.push({ name, position, label: s.sequence?.trim() || null });
     }
   }
   return out;

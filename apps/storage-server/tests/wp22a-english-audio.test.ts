@@ -20,7 +20,7 @@ import {
   setAudioStageMode,
   updateAudioStage,
 } from '../src/cleanup/audio/audio-stages';
-import { yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
+import { AudioCleanupService, yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
 import { buildUnits } from '../src/cleanup/audio/book-units';
 import { englishFolderGroups, partMark } from '../src/cleanup/audio/en/units';
 import {
@@ -367,7 +367,7 @@ describe("stage 5's rules (S1-S4, D, genres)", () => {
     expect(r.title).toMatchObject({ value: 'The Final Empire', auto: true });
     expect(r.series.value).toEqual([
       { name: 'The Mistborn Saga', position: 1, label: '1' },
-      { name: 'The Cosmere', position: null, label: '' },
+      { name: 'The Cosmere', position: null, label: null },
     ]);
     expect(r.series.final).toBe(true);
     expect(r.drama).toMatchObject({ value: false, auto: true });
@@ -394,7 +394,7 @@ describe("stage 5's rules (S1-S4, D, genres)", () => {
     expect(ga.series.value).toEqual([
       { name: 'The Mistborn Saga (GraphicAudio)', position: 1, label: '1' },
       { name: 'The Mistborn Saga', position: null, label: null },
-      { name: 'The Cosmere (GraphicAudio)', position: null, label: '' },
+      { name: 'The Cosmere (GraphicAudio)', position: null, label: null },
       { name: 'The Cosmere', position: null, label: null },
     ]);
   });
@@ -563,6 +563,32 @@ describe('two libraries in one cleanup.db', () => {
     expect(
       db.prepare(`SELECT COUNT(*) AS n FROM audio_identity WHERE library = 'english'`).get(),
     ).toEqual({ n: 2 });
+  });
+
+  it("lists only each library's own files on the Files lists", async () => {
+    const db = freshDb();
+    const base = makeTempDir('wp22a-files');
+    const ja = { torrents: path.join(base, 'jt'), library: path.join(base, 'jl') };
+    const en = { torrents: path.join(base, 'et'), library: path.join(base, 'el') };
+    put(ja.torrents, 'X/broken.m4b', 'japanese broken');
+    put(ja.library, 'X/ok.m4b', 'japanese ok');
+    put(en.torrents, 'Y/broken.m4b', 'english broken');
+    put(en.library, 'Y/ok.m4b', 'english ok');
+    await walkRoots(db, ja, { library: 'japanese' });
+    await walkRoots(db, en, { library: 'english', decodeNames: false });
+    db.prepare(
+      `INSERT INTO audio_file_health (file_id, size, mtime_ms, header_ok, error, checked_at)
+       SELECT id, size, 0, 0, 'unreadable', 0 FROM audio_files WHERE rel_path LIKE '%broken%'`,
+    ).run();
+    const files = (library: typeof ENGLISH_AUDIO) =>
+      (
+        AudioCleanupService.prototype.files.call(
+          { db, stage1: null, library } as never,
+          'unreadable',
+        ) as { total: number; items: { rel_path: string }[] }
+      ).items.map((i) => i.rel_path);
+    expect(files(JAPANESE_AUDIO)).toEqual(['X/broken.m4b']);
+    expect(files(ENGLISH_AUDIO)).toEqual(['Y/broken.m4b']);
   });
 
   it('gives the disk to the other library first, as to Calibre', async () => {

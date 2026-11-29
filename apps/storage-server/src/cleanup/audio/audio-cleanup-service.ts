@@ -891,8 +891,9 @@ export class AudioCleanupService {
     }
     if (p.phase === 'done') {
       if (!p.error && !this.running5) {
-        if (p.askKey && p.askKey !== stage5AskKey(this.db)) this.stage5.reask();
-        else if (p.rulesKey && p.rulesKey !== stage5RulesKey(this.db)) this.stage5.redecide();
+        if (p.askKey && p.askKey !== stage5AskKey(this.db, this.stage5.prof)) this.stage5.reask();
+        else if (p.rulesKey && p.rulesKey !== stage5RulesKey(this.db, this.stage5.prof))
+          this.stage5.redecide();
         else {
           this.stage5.refreshGate();
           this.waiting5 = p.error
@@ -933,7 +934,12 @@ export class AudioCleanupService {
         for (;;) {
           if (stop()) break;
           const p = stage.progress();
-          if (p && p.phase === 'decide' && p.rulesKey && p.rulesKey !== stage5RulesKey(this.db))
+          if (
+            p &&
+            p.phase === 'decide' &&
+            p.rulesKey &&
+            p.rulesKey !== stage5RulesKey(this.db, this.stage5.prof)
+          )
             stage.redecide();
           const r = await stage.step(stop, stage4Id);
           this.waiting5 = this.waiting5Text();
@@ -1959,21 +1965,25 @@ export class AudioCleanupService {
         params.push(p1?.analysisId ?? '');
         break;
       case 'mojibake':
-        where = `f.decoded_path IS NOT NULL AND f.gone_at IS NULL`;
+        where = `f.library = ? AND f.decoded_path IS NOT NULL AND f.gone_at IS NULL`;
+        params.push(this.library.key);
         break;
       case 'raw_names':
-        where = `f.rel_path_raw IS NOT NULL AND f.gone_at IS NULL`;
+        where = `f.library = ? AND f.rel_path_raw IS NOT NULL AND f.gone_at IS NULL`;
+        params.push(this.library.key);
         break;
       case 'unreadable':
       case 'damaged':
       case 'ext_mismatch':
+        // Each library's own files only (WP22a: both libraries share audio_files).
         from = 'audio_files f JOIN audio_file_health h ON h.file_id = f.id';
         where =
           list === 'unreadable'
-            ? `f.gone_at IS NULL AND h.header_ok = 0`
+            ? `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 0`
             : list === 'damaged'
-              ? `f.gone_at IS NULL AND h.header_ok = 1 AND (h.start_decode_ok = 0 OR h.end_decode_ok = 0)`
-              : `f.gone_at IS NULL AND h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))`;
+              ? `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND (h.start_decode_ok = 0 OR h.end_decode_ok = 0)`
+              : `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))`;
+        params.push(this.library.key);
         break;
       default:
         throw new Error('No such list');

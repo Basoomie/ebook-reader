@@ -1231,6 +1231,28 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
     );
     return;
   }
+  // WP22a: the rehearsal, the comparison and the EXPLAIN report on copies (never the live
+  // cleanup.db).
+  if (
+    group === 'cleanup' &&
+    (command === 'audio-rehearse' || command === 'audio-compare' || command === 'audio-explain')
+  ) {
+    // Loaded only for these commands (the rest of the CLI never needs them).
+    const run =
+      command === 'audio-rehearse'
+        ? import('./cleanup/audio/rehearse').then((m) => m.runAudioRehearsal(rest, env))
+        : command === 'audio-explain'
+          ? import('./cleanup/audio/explain').then((m) => m.runAudioExplain(rest, env))
+          : import('./cleanup/audio/compare').then((m) => m.runAudioCompare(rest));
+    void run.then(
+      (code) => process.exit(code),
+      (err) => {
+        console.error(`${command} failed: ${(err as Error).message ?? err}`);
+        process.exit(1);
+      },
+    );
+    return;
+  }
   // The audiobook dry run never opens the live cleanup.db (WP21a).
   if (group === 'cleanup' && command === 'audio-dryrun') {
     void runAudioDryRun(rest, env).then(

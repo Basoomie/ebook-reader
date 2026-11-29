@@ -299,15 +299,16 @@
     {:else if tab === 'audiobooks'}
       {#if audioLibraries.length > 1}
         <div
-          class="mt-6 flex flex-wrap gap-2"
+          class="mt-6 flex flex-wrap items-center gap-2"
           role="group"
           aria-label="Audiobook library"
           data-testid="audio-library-picker"
         >
+          <span class="text-sm text-c-muted">Library</span>
           {#each audioLibraries as key (key)}
             <button
               type="button"
-              class="c-btn-secondary c-btn-sm"
+              class="c-btn c-btn-secondary"
               aria-pressed={audioLib === key}
               data-testid="audio-library-{key}"
               on:click={() => pickAudio(key)}>{AUDIO_LIBRARY_LABELS[key] ?? key}</button

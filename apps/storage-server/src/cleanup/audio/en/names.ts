@@ -61,10 +61,14 @@ const SERIES_PREFIX =
 const SERIES_SUFFIX =
   /^(.+?)\s*[([]\s*([^()[\]]+?)(?:,?\s*(?:book|#|vol\.?|volume)\s*|\s+)0*(\d{1,3}(?:\.\d)?)\s*[)\]]\s*$/i;
 
-/** Looks like a person's name: 2-5 words, letters and dots, no digits. */
+/** Words that say a folder is a collection or a format, never a person's name. */
+const NOT_NAME_WORDS =
+  /\b(?:audio|graphic|graphicaudio|collection|series|books?|audiobooks?|unabridged|abridged|complete|set|box|volume|vol|part|edition|saga|trilogy|stories|novels?|the|of|and|&)\b/i;
+
+/** Looks like a person's name: 2-5 words, letters and dots, no digits, no collection words. */
 export function looksLikePerson(s: string): boolean {
   const t = s.trim();
-  if (!t || /\d/.test(t)) return false;
+  if (!t || /\d/.test(t) || NOT_NAME_WORDS.test(t)) return false;
   const words = t.split(/\s+/);
   return (
     words.length >= 2 &&
