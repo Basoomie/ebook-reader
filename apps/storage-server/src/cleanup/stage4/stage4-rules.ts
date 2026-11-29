@@ -166,9 +166,10 @@ const MANGA_AUTHOR_ROLE =
 const NOT_CREDITED_ROLE = /キャラクター|監修|協力|翻訳|訳|編集|^編$|構成|デザイン/u;
 const ILLUSTRATOR_ROLE = /イラスト|装画|表紙|カバー|挿絵|挿画/u;
 
-export function mangaCreditRole(role: string): 'author' | 'illustrator' | null {
+/** A credit role: an author, an illustrator, credited as neither ('none'), or unknown (null). */
+export function mangaCreditRole(role: string): 'author' | 'illustrator' | 'none' | null {
   const r = nfkc(role).trim();
-  if (NOT_CREDITED_ROLE.test(r)) return null;
+  if (NOT_CREDITED_ROLE.test(r)) return 'none';
   if (MANGA_AUTHOR_ROLE.test(r)) return 'author';
   if (ILLUSTRATOR_ROLE.test(r)) return 'illustrator';
   return null;
@@ -184,8 +185,12 @@ function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefReco
   if (bwIsBook) {
     const authors: string[] = [];
     const illustrators: string[] = [];
+    // A role the map doesn't know (「絵」 beside 「作」 in a コミックノベル) is nobody dropped: the
+    // credits are taken, unconfirmed (manga D2 rehearsal: 圭島ユウ, 「絵」, dropped as confirmed).
+    let unknown = false;
     for (const c of credits) {
       const kind = mangaCreditRole(c.role);
+      if (kind === null) unknown = true;
       const name = fixName(c.name);
       const list = kind === 'author' ? authors : kind === 'illustrator' ? illustrators : null;
       if (list && !list.some((x) => NA(x) === NA(name))) list.push(name);
@@ -198,7 +203,7 @@ function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefReco
         NA(x),
       ),
     );
-    const seen = authors.some((a) => others.has(NA(a)));
+    const seen = !unknown && authors.some((a) => others.has(NA(a)));
     values.au = authors;
     values.il = ils;
     auto.au = seen;

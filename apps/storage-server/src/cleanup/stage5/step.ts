@@ -491,6 +491,12 @@ export class Stage5 {
         p.stage4AiFinishedAt = ai4?.finishedAt ?? null;
         p.items = 0;
         p.labeledItems = 0;
+        // Every book is queued again: the runner asks only where the evidence changed (a question
+        // already sent for the same evidence is never asked again). Without this the changed
+        // books were decided with no answers for their new evidence and lost the models' terms
+        // (manga D2 rehearsal: 896 manga-library books; japanese-library about 10,000 since the
+        // stage-4 re-decides of rules 9-14).
+        p.askKey = null;
         this.redo(p);
         this.next(p, 'evidence');
       } else return 'done';

@@ -94,7 +94,20 @@ describe('A: a manga credits the 原作 writer and the 漫画 artist, never the 
     for (const r of ['イラスト', 'カバーイラスト', '表紙'])
       expect(mangaCreditRole(r)).toBe('illustrator');
     for (const r of ['キャラクター原案', 'キャラクターデザイン', '監修', '翻訳', '編集', '協力'])
-      expect(mangaCreditRole(r)).toBeNull();
+      expect(mangaCreditRole(r)).toBe('none');
+    expect(mangaCreditRole('絵')).toBeNull();
+  });
+
+  it('a role it does not know leaves the credits unconfirmed (nobody dropped as sure)', () => {
+    const rec = mangaRecord(true);
+    (rec.bookwalker!.detail as { credits: unknown }).credits = [
+      { role: '原作', name: '内藤騎之介' },
+      { role: '絵', name: '剣康之' },
+    ];
+    const d = decideStage4(rec);
+    expect(d.values.au).toEqual(['内藤騎之介']);
+    expect(d.auto.au).toBe(false);
+    expect(d.auto.il).toBe(false);
   });
 
   it('takes the authors from the page when it is the book; Amazon backs one of them', () => {

@@ -239,7 +239,15 @@ async function main() {
     // Stage 5 of the libraries in turns, as stage 4's AI check.
     const s5s = parts.map(({ lib, analysis, ai }) => {
       setStageMode(db, lib, 5, 'analyse');
-      return { lib, s5: new Stage5({ db, libraryId: lib, runner, analysis, stage4Ai: ai, log }) };
+      const s5 = new Stage5({ db, libraryId: lib, runner, analysis, stage4Ai: ai, log });
+      // A stage 5 that failed before is started again, as its card's "Run the analysis again"
+      // does (a failed stage 5 never starts by itself).
+      const err = s5.progress()?.error;
+      if (err) {
+        log(`${lib}: stage 5 had failed (${err}): started again`);
+        s5.restart(lib);
+      }
+      return { lib, s5 };
     });
     const done5 = new Set<string>();
     while (!stopped && done5.size < s5s.length) {
