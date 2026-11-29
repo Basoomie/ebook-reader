@@ -4,6 +4,8 @@
   import { page } from '$app/stores';
   import type { AppUpdate } from '$lib/app-update/app-update';
   import AppUpdateNotice from '$lib/components/app-update-notice.svelte';
+  import { staleBuild as getStaleBuild, watchStaleBuild } from '$lib/app-update/stale-build';
+  import StaleBuildNotice from '$lib/components/stale-build-notice.svelte';
   import DomainHint from '$lib/components/domain-hint.svelte';
   import { basePath, clearConsoleOnReload } from '$lib/data/env';
   import { dialogManager, type Dialog } from '$lib/data/dialog-manager';
@@ -35,6 +37,7 @@
   let path = '';
   let dialogs: Dialog[] = [];
   let appUpdate: AppUpdate | undefined;
+  const staleBuild = getStaleBuild(version, base);
 
   $: if (browser) {
     isMobile$.next(isMobile(window));
@@ -136,6 +139,10 @@
     };
   });
 
+  // A page left open across a deploy: a part of the app it loads later is gone from
+  // the server. Shown as "The app was updated. Reload to continue."
+  onMount(() => watchStaleBuild(staleBuild));
+
   if (clearConsoleOnReload && import.meta.hot) {
     // eslint-disable-next-line no-console
     import.meta.hot.on('vite:beforeUpdate', () => console.clear());
@@ -193,3 +200,5 @@
 {#if appUpdate}
   <AppUpdateNotice {appUpdate} />
 {/if}
+
+<StaleBuildNotice {staleBuild} />
