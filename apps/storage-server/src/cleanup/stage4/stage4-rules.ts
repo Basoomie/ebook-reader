@@ -80,7 +80,7 @@ import {
  * キャラクター原案 not credited; mangaCredits), its authors and illustrators not automatic without
  * them where Amazon's roles can't tell; BookWalker picks need a close title (REPICK_VERSION 4).
  */
-export const STAGE4_RULES_VERSION = 15;
+export const STAGE4_RULES_VERSION = 16;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';

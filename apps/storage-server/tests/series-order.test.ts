@@ -238,6 +238,116 @@ describe('the order of a series', () => {
     expect(books.map((b) => c.get(b.uuid))).toEqual([2, 1, 3, 4, 7, 6, 5, 8]);
   });
 
+  it('a series numbering each part on its own place is not counted again (〈物語〉, 2026-11-29)', () => {
+    // As Calibre holds it: 化物語 上 1, 下 3 on their Amazon places, 終物語 中 and 下 both on 17
+    // (one mistake), 鳥物語 34 (Amazon 全34冊中34番目, RanobeDB's list too).
+    const name = '物語';
+    const at = (
+      title: string,
+      index: number,
+      place: number | null,
+      from: SeriesBook['indexFrom'],
+    ) =>
+      book({
+        name,
+        title,
+        index,
+        indexFrom: from,
+        lists: {
+          amazon: place,
+          amazonTotal: place === null ? null : 34,
+          ranobedb: null,
+          ranobedbType: null,
+          amazonList: place === null ? null : '物語',
+        },
+      });
+    const books = [
+      at('化物語 （上）', 1, 1, 'calibre'),
+      at('化物語 （下）', 3, 3, 'calibre'),
+      at('偽物語（上）', 5, 5, 'calibre'),
+      at('偽物語（下）', 6, 6, 'calibre'),
+      at('終物語 中', 17, 17, 'calibre'),
+      at('終物語 下', 17, 18, 'calibre'),
+      at('死物語 上', 29, 29, 'calibre'),
+      at('死物語 下', 30, 30, 'calibre'),
+      at('鳥物語', 34, 34, 'store'),
+    ];
+    const c = new Map(orderSeries(books).map((x) => [x.uuid, x.index]));
+    expect(c.get(books[8].uuid)).toBe(34);
+    // The volumes in parts (ホライゾン's parts share their volume's number) still count in order.
+    const name2 = 'GENESISシリーズ 境界線上のホライゾン';
+    const h = (s: string, index: number, place: number | null) =>
+      book({
+        name: name2,
+        title: `${name2}${s}`,
+        index,
+        indexFrom: 'models',
+        lists: {
+          amazon: place,
+          amazonTotal: 8,
+          ranobedb: null,
+          ranobedbType: null,
+          amazonList: name2,
+        },
+      });
+    const hs = [h('I＜上＞', 1, 1), h('I＜下＞', 1, 2), h('II＜上＞', 2, 3), h('II＜下＞', 2, 4)];
+    const ch = new Map(orderSeries(hs).map((x) => [x.uuid, x.index]));
+    expect(hs.map((b) => ch.get(b.uuid))).toEqual([1, 2, 3, 4]);
+  });
+
+  it("RanobeDB's list against a number Amazon's place backs: Amazon's list orders (2026-11-29)", () => {
+    // 医者恋シリーズ: Amazon lists 1, 2, 3; RanobeDB's list has them in reverse.
+    const name = '医者恋シリーズ';
+    const at = (
+      title: string,
+      index: number,
+      amz: number,
+      rdb: number,
+      from: SeriesBook['indexFrom'],
+    ) =>
+      book({
+        name,
+        title: `${name} ${title}`,
+        index,
+        indexFrom: from,
+        lists: {
+          amazon: amz,
+          amazonTotal: 3,
+          ranobedb: rdb,
+          ranobedbType: 'main',
+          amazonList: `3|${name}`,
+          ranobedbList: name,
+        },
+      });
+    const books = [
+      at('俺様ドクターのとろける独占愛', 1, 1, 3, 'guess'),
+      at('冷徹ドクターのイジワルな庇護愛', 2, 2, 2, 'store'),
+      at('エリート外科医の蜜甘求愛', 3, 3, 1, 'guess'),
+    ];
+    const c = new Map(orderSeries(books).map((x) => [x.uuid, x.index]));
+    expect(books.map((b) => c.get(b.uuid))).toEqual([1, 2, 3]);
+    // 朱雀の婚姻: （上）（下） 1 and 2 on Amazon's list, reversed in RanobeDB's.
+    const s = '朱雀の婚姻～俺様帝と溺愛寵妃～';
+    const part = (m: string, index: number, amz: number, rdb: number) =>
+      book({
+        name: '朱雀の婚姻',
+        title: `${s}(${m})`,
+        index,
+        indexFrom: 'models',
+        lists: {
+          amazon: amz,
+          amazonTotal: 2,
+          ranobedb: rdb,
+          ranobedbType: 'main',
+          amazonList: `2|${s}`,
+          ranobedbList: '朱雀の婚姻シリーズ',
+        },
+      });
+    const ps = [part('上', 1, 1, 2), part('下', 2, 2, 1)];
+    const cp = new Map(orderSeries(ps).map((x) => [x.uuid, x.index]));
+    expect(ps.map((b) => cp.get(b.uuid))).toEqual([1, 2]);
+  });
+
   it('a missing part keeps its place; another edition beside volume 1 is not a split volume', () => {
     const name = 'ゲート';
     const g = (s: string, i: number) =>
@@ -970,6 +1080,49 @@ describe("RanobeDB's places and side books counted among its volumes (rules 11, 
     expect(c(26326)).toMatchObject({ index: 20.5 }); // アンコール, after X
     const books = fx['ウィザーズ・ブレイン'];
     expect(orderSeries(books).filter((x) => x.review)).toEqual([]);
+  });
+  it('〈物語〉: every volume on its store place, side books by the list (2026-11-29)', () => {
+    // Amazon's 全34冊 list and RanobeDB's list agree; 混物語 sits between two volumes on their
+    // places (rules 12), 短物語 follows 戦物語 31 (not in the library), 鳥物語 is 34.
+    const c = choose('物語');
+    const want: Record<number, number> = {
+      6345: 1,
+      56358: 1,
+      6342: 2,
+      6344: 3,
+      56337: 3,
+      77295: 4,
+      56362: 5,
+      56361: 6,
+      80920: 6,
+      79307: 7,
+      56335: 8,
+      56356: 9,
+      56330: 10,
+      56334: 11,
+      80631: 12,
+      56346: 13,
+      72609: 14,
+      2641: 15,
+      79878: 16,
+      79880: 17,
+      79879: 18,
+      80963: 19,
+      78466: 20,
+      78987: 21,
+      78557: 22,
+      79884: 23,
+      78377: 24,
+      80937: 25,
+      12364: 26,
+      80919: 27,
+      80939: 28,
+      79020: 29,
+      79021: 30,
+      79653: 31.5,
+      34369: 34,
+    };
+    for (const [id, n] of Object.entries(want)) expect([id, c(Number(id)).index]).toEqual([id, n]);
   });
   it('a side book follows a later volume the list does not hold (2026-11-28)', () => {
     // 番外編2 (2026-01): RanobeDB's list ends at volume 4; 5 and 6 came out in 2023 and 2024.

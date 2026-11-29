@@ -468,6 +468,16 @@ export function partRank(title: string): number {
   return last;
 }
 
+/** A title without its part mark (化物語 （上） and 化物語（下） are one volume's parts). */
+export function partBase(title: string): string {
+  return squash(
+    plain(title).replace(
+      /(?:^|[\s(（〈＜<【［[「『」』〉＞>）)])(?:上巻|中巻|下巻|前編|中編|後編|上|中|下|前|後)(?=$|[\s)）〉＞>】］\]」』(（〈＜<])[)）〉＞>】］\]」』]?/gu,
+      '',
+    ),
+  );
+}
+
 /**
  * An edition of the same volume: one title is the other's with words added after it
  * (「デート・ア・ライブ 十香デッドエンド」 and its 「… BOOK☆WALKER special edition …」).
@@ -821,6 +831,9 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
   });
 
   let listPick: 'ranobedb' | 'amazon' | null = null;
+  let amazonOverRdb = false;
+  // Each book's place in the series' Amazon list, where that list numbers the series (above).
+  const amazonPlace = new Map<Work, number | null>();
   // The series' store list (changed-series measurement): RanobeDB's when it places at least half
   // the books, else Amazon's. Only an order: it places books no number places (and side books),
   // before dates, which for e-books are often one day for the whole series.
@@ -840,8 +853,30 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       const best = [...n].sort((a, c) => c[1] - a[1])[0];
       return best && best[1] >= 2 && best[1] * 2 >= full.length ? best[0] : null;
     };
-    const rdb = main('ranobedb');
-    const amz = rdb === null ? main('amazon') : null;
+    const rdbMain = main('ranobedb');
+    const amzMain = main('amazon');
+    // A book on its own place in Amazon's list (its number: two sources agree) that RanobeDB's
+    // list puts elsewhere: the series follows Amazon's list (the user: numbers follow the stores;
+    // 2026-11-29: RanobeDB lists 医者恋, 溺甘オフィス, 極上男子, 極甘結婚 in reverse, エグゼクティブ
+    // 男子 and NARUTO 秘伝 each on 1, and interleaves トリニティ・ブラッド's two arcs, which Amazon
+    // counts straight through). Only where nothing prints a number (step 6): the other steps keep
+    // the series list as before (applied to every step, 7 more series' reviews moved, some wrong).
+    amazonOverRdb =
+      rdbMain !== null &&
+      amzMain !== null &&
+      full.some(
+        (w) =>
+          listOf(w, 'ranobedb') === rdbMain &&
+          listOf(w, 'amazon') === amzMain &&
+          w.index !== null &&
+          w.index === w.b.lists!.amazon &&
+          w.b.lists!.ranobedb !== w.index,
+      );
+    if (amazonOverRdb)
+      for (const w of works)
+        amazonPlace.set(w, listOf(w, 'amazon') === amzMain ? w.b.lists!.amazon : null);
+    const rdb = rdbMain;
+    const amz = rdb === null ? amzMain : null;
     const pick = rdb !== null ? 'ranobedb' : amz !== null ? 'amazon' : null;
     listPick = pick;
     const list = rdb ?? amz;
@@ -1030,7 +1065,11 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     let open = mains.filter((w) => w.ours && w.b.indexFrom !== 'store');
     // RanobeDB's list places the books it has; the others go by date between them (below).
     // The book's own RanobeDB entry first (its matched record), else its subtitle in the list.
-    const place = (w: Work) => (listPick === 'ranobedb' ? w.listOrder : null) ?? w.rdbOrder;
+    // (Where Amazon's list numbers the series, its places; never RanobeDB's.)
+    const place = (w: Work) =>
+      amazonOverRdb
+        ? (amazonPlace.get(w) ?? null)
+        : ((listPick === 'ranobedb' ? w.listOrder : null) ?? w.rdbOrder);
     const listed = open.filter((w) => place(w) !== null);
     const listedAll = mains.filter((w) => place(w) !== null);
     if (listedAll.length && listedAll.length * 2 >= mains.length) {
@@ -1054,9 +1093,12 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
         set(
           w,
           place(w),
-          w.b.lists?.ranobedbList && onPlace.filter((o) => o !== w && sameList(o, w)).length >= 2
-            ? RDB_PLACE_SURE
-            : "its place in RanobeDB's series list",
+          amazonOverRdb
+            ? "its place in Amazon's series list"
+            : w.b.lists?.ranobedbList &&
+                onPlace.filter((o) => o !== w && sameList(o, w)).length >= 2
+              ? RDB_PLACE_SURE
+              : "its place in RanobeDB's series list",
           false,
           null,
         );
@@ -1129,24 +1171,49 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     mainList[1] >= 2 &&
     !!w.b.lists?.amazonList &&
     w.b.lists.amazonList !== mainList[0];
-  const split = mains.some(
+  // A series that numbers each part on its own, as its store list does (化物語 （上） 1 and （下） 3,
+  // each on its Amazon list place): two parts on one number there are a mistake on one book, not a
+  // volume in parts (2026-11-29: 終物語 中 and 下 both on 17 counted the 〈物語〉 series' parts
+  // again and moved 鳥物語 34 -> 38; Amazon and RanobeDB both list it 34).
+  const onPlace = (w: Work) =>
+    w.index !== null &&
+    !otherEdition(w) &&
+    w.b.lists?.amazon != null &&
+    w.index === w.b.lists.amazon;
+  const partsOnOwnPlaces = mains.some(
     (w) =>
-      w.index !== null &&
       partRank(w.b.title) > 0 &&
-      !otherEdition(w) &&
-      // Another book on the number with another part mark (each part may have its own subtitle:
-      // リビルドワールドI〈上〉 誘う亡霊 / I〈下〉 無理無茶無謀).
+      onPlace(w) &&
       mains.some(
         (o) =>
           o !== w &&
-          o.index === w.index &&
           partRank(o.b.title) > 0 &&
-          partRank(o.b.title) !== partRank(w.b.title),
-      ) &&
-      // Every book on the number is a part: 「転生したらスライムだった件 1」 beside a three-part
-      // 「1 最強のスライム誕生！？（上）（中）（下）」 is another edition, not volume 1 in parts.
-      mains.every((o) => o.index !== w.index || partRank(o.b.title) > 0),
+          partRank(o.b.title) !== partRank(w.b.title) &&
+          o.index !== w.index &&
+          onPlace(o) &&
+          partBase(o.b.title) === partBase(w.b.title),
+      ),
   );
+  const split =
+    !partsOnOwnPlaces &&
+    mains.some(
+      (w) =>
+        w.index !== null &&
+        partRank(w.b.title) > 0 &&
+        !otherEdition(w) &&
+        // Another book on the number with another part mark (each part may have its own subtitle:
+        // リビルドワールドI〈上〉 誘う亡霊 / I〈下〉 無理無茶無謀).
+        mains.some(
+          (o) =>
+            o !== w &&
+            o.index === w.index &&
+            partRank(o.b.title) > 0 &&
+            partRank(o.b.title) !== partRank(w.b.title),
+        ) &&
+        // Every book on the number is a part: 「転生したらスライムだった件 1」 beside a three-part
+        // 「1 最強のスライム誕生！？（上）（中）（下）」 is another edition, not volume 1 in parts.
+        mains.every((o) => o.index !== w.index || partRank(o.b.title) > 0),
+    );
   if (split && !oneWork && mains.every((w) => w.index !== null)) {
     // Positions in the whole series, not only the books in the library (adding a missing part
     // later never moves the others): each volume takes one place, or as many as it has parts,
@@ -1426,15 +1493,26 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     if (!entries.has(P)) return null;
     for (let o = 1; o < P; o++) if (!entries.has(o)) return null; // the list is not whole
     const rank = (o: number) => [...entries].filter(([k, t]) => k <= o && t === 'main').length;
+    // The main volumes sit on their counts among the list's main entries, or on the list's places
+    // themselves (the series numbers the side entries too: 〈物語〉's 混物語 on 26; then 短物語, listed
+    // 32 after 戦物語 31, which isn't in the library, follows 31, not 死物語 下 30; 2026-11-29).
     let on = 0;
+    let allCount = true;
+    let allPlace = true;
     for (const m of mains) {
       const mp = m.b.lists?.ranobedb ?? null;
       if (m.b.lists?.ranobedbList !== L || mp === null || m.index === null) continue;
       if (entries.get(mp) !== 'main') continue;
-      if (m.index === rank(mp)) on++;
-      else return null;
+      on++;
+      if (m.index !== rank(mp)) allCount = false;
+      if (m.index !== mp) allPlace = false;
     }
-    return on >= 2 ? rank(P - 1) : null;
+    if (on < 2) return null;
+    if (allCount) return rank(P - 1);
+    if (!allPlace) return null;
+    // Between two volumes on their places it is a volume itself (rules 12, SIDE_LIST_COUNTED).
+    const at = (o: number) => mains.some((m) => m.index === o && m.b.lists?.ranobedb === o);
+    return at(P - 1) && at(P + 1) ? null : P - 1;
   };
   if (sides.length) {
     const numbered = mains.filter((w) => w.index !== null);
@@ -1880,14 +1958,17 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
   if (confirmedListed.length < 2) {
     const guessed = works.filter((w) => w.ours && w.guess && isMain(w) && w.index !== null);
     const keyOf = new Map<Work, number>();
-    for (const w of guessed) if (w.listOrder !== null) keyOf.set(w, w.listOrder);
+    // (Where Amazon's list numbers the series against RanobeDB's, Amazon's places: 朱雀の婚姻
+    // （上）（下） are 1 and 2 there and reversed in RanobeDB's list.)
+    const listAt = (w: Work) => (amazonOverRdb ? (amazonPlace.get(w) ?? null) : w.listOrder);
+    for (const w of guessed) if (listAt(w) !== null) keyOf.set(w, listAt(w)!);
     for (const w of guessed) {
       if (keyOf.has(w) || !w.sub) continue;
-      const sibs = guessed.filter((o) => o.sub?.g === w.sub!.g && o.listOrder !== null);
+      const sibs = guessed.filter((o) => o.sub?.g === w.sub!.g && listAt(o) !== null);
       const below = sibs.filter((o) => o.sub!.n < w.sub!.n).sort((a, c) => c.sub!.n - a.sub!.n)[0];
       const above = sibs.filter((o) => o.sub!.n > w.sub!.n).sort((a, c) => a.sub!.n - c.sub!.n)[0];
-      if (below) keyOf.set(w, below.listOrder! + (w.sub.n - below.sub!.n) * 0.01);
-      else if (above) keyOf.set(w, above.listOrder! - (above.sub!.n - w.sub.n) * 0.01);
+      if (below) keyOf.set(w, listAt(below)! + (w.sub.n - below.sub!.n) * 0.01);
+      else if (above) keyOf.set(w, listAt(above)! - (above.sub!.n - w.sub.n) * 0.01);
     }
     const part = [...keyOf.keys()];
     const keys = part.map((w) => keyOf.get(w)!);

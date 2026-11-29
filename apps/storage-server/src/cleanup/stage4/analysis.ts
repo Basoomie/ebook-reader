@@ -491,6 +491,27 @@ export function firstColophonDate(text: string): number | null {
 }
 
 /**
+ * Whether stage 4's decided series is the book's series `name` (then the series step orders the
+ * book's number): the same name, or a name merged into it (series under two names), as
+ * proposals.ts keeps it (keepMerged). Read as Calibre's own, the step skipped every book of a
+ * merged series and the models' bare number came back (2026-11-29: 化物語（中） 2 -> 1 after
+ * 〈物語〉シリーズ was merged into 物語).
+ */
+export function decidedIsSeries(
+  decided: string | null,
+  decidedSpelled: string | null,
+  name: string,
+  merged: ReadonlyMap<string, ReadonlySet<string>> | null,
+): boolean {
+  if (!decidedSpelled) return false;
+  if (N(decidedSpelled) === N(name)) return true;
+  const into = merged?.get(seriesKey(name));
+  return (
+    !!into && (into.has(seriesKey(decidedSpelled)) || (!!decided && into.has(seriesKey(decided))))
+  );
+}
+
+/**
  * A book's place in its store's full series list (changed-series measurement): Amazon's
  * 「全12冊中6番目の本」 / 「全10巻中第5巻」 on its own product page, RanobeDB's sort order of its own
  * entry. Only from records matched to this book (the caller passes nothing otherwise).
@@ -2879,7 +2900,24 @@ export class Stage4Analysis {
     const decided = (ai?.se?.value as { name?: string | null } | null)?.name ?? d.values.se ?? null;
     const spell = this.seriesSpelling(p);
     const decidedSpelled = decided && spell ? spellingOf(spell, decided) : decided;
-    const ours = !!decidedSpelled && N(decidedSpelled) === N(after.name);
+    const ours = decidedIsSeries(
+      decided,
+      decidedSpelled,
+      seriesName,
+      this.mergedSeries(p.libraryId),
+    );
+    // The step starts from stage 4's decided number, never from a pending proposal's: that
+    // proposal carries the step's own earlier choice (proposals.ts reads stage4_series_order),
+    // and read back as the decided number it counted the 〈物語〉 series' parts again on every
+    // run (鳥物語 34 -> 38 -> 42, 2026-11-29; Amazon and RanobeDB list it 34).
+    const startIndex =
+      ours && after.proposedSeries
+        ? ai?.ix
+          ? ((ai.ix.value as { n?: number | null } | null)?.n ?? null)
+          : typeof d.values.ix === 'number'
+            ? d.values.ix
+            : null
+        : after.index;
     const tAi = ai?.t;
     const titleFrom: SeriesBook['titleFrom'] = !tAi
       ? 'file'
@@ -2935,7 +2973,7 @@ export class Stage4Analysis {
       uuid,
       calibreId: book.calibreId,
       name: seriesName,
-      index: after.index,
+      index: startIndex,
       indexFrom: ours ? fromAi('ix', d.auto.ix) : 'calibre',
       nameFrom: ours ? fromAi('se', d.auto.se) : 'calibre',
       kind: kinds[d.values.kind] ?? 'full',

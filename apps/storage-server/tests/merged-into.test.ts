@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
-import { Stage4Analysis } from '../src/cleanup/stage4/analysis';
+import { decidedIsSeries, Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import { seriesKey } from '../src/cleanup/stage4/series-spelling';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -78,5 +78,23 @@ describe('mergedInto', () => {
     // Other merges stay, and books already under a kept name are still kept there.
     expect(into.get(seriesKey('忘却探偵シリーズ'))).toBe('忘却探偵');
     expect(analysis.mergedSeries(LIB)!.get(seriesKey('ヘルモード'))?.size).toBe(1);
+  });
+});
+
+// The series step orders a book whose decided name was merged into its current one (2026-11-29:
+// 化物語（中） was read as Calibre's own after 〈物語〉シリーズ was merged into 物語, and the models'
+// bare 1 came back over the series step's 2).
+describe('decidedIsSeries', () => {
+  const merged = new Map([[seriesKey('物語'), new Set([seriesKey('〈物語〉シリーズ')])]]);
+  it('the same name, or a name merged into it, is the series', () => {
+    expect(decidedIsSeries('物語', '物語', '物語', null)).toBe(true);
+    expect(decidedIsSeries('〈物語〉シリーズ', '〈物語〉シリーズ', '物語', merged)).toBe(true);
+    expect(decidedIsSeries('〈物語〉シリーズ', '〈物語〉シリーズ', '物語', null)).toBe(false);
+  });
+  it('another series, or none, is not', () => {
+    expect(decidedIsSeries('戯言シリーズ', '戯言シリーズ', '物語', merged)).toBe(false);
+    expect(decidedIsSeries(null, null, '物語', merged)).toBe(false);
+    // The merge goes one way: the kept name decided for a book under the merged-away one.
+    expect(decidedIsSeries('物語', '物語', '〈物語〉シリーズ', merged)).toBe(false);
   });
 });
