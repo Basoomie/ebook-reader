@@ -92,8 +92,15 @@ export async function runAudioRehearsal(
           (x) =>
             [1, 2, 3, 4, 6, 7].includes(x.stage) && x.mode !== 'off' && x.state === 'analysing',
         );
+        // A Calibre stage On "between batches" (no batch open) is not counted: the user's choice
+        // at WP22a stop 1, when the live stage 5 held its manga fields at the gate (nothing could
+        // write, yet the lock reported it applying). An open batch still counts.
+        const applying =
+          l?.calibreApplying && /\(between batches\)$/.test(l.calibreApplying)
+            ? null
+            : (l?.calibreApplying ?? null);
         busy =
-          l?.calibreApplying ??
+          applying ??
           l?.holder?.owner ??
           l?.waiting?.[0]?.owner ??
           (stage ? `the live audiobook stage ${stage.stage}` : null);
