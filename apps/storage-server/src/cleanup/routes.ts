@@ -34,13 +34,7 @@ import { arrivalsList, arrivalsStatus, notImportedCsv } from './arrivals/views';
 import { ImportError, importQuarantineCover, quarantineCovers } from './edits/cover-import';
 import { MAX_COVER_BYTES } from './edits/edits';
 import { getSettings, SettingsError, updateSettings } from './settings';
-import {
-  CURRENT_PROPOSALS_SQL,
-  currentAnalysisId,
-  getStage,
-  resumeStage,
-  type StageMode,
-} from './stages';
+import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
 
 export interface CleanupOptions {
   service: CleanupService | null;
@@ -1087,8 +1081,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   router.post('/cleanup/stages/:stage/resume', (req, res) => {
     const service = serviceOr503(options);
     const stage = parseStage(req.params.stage);
-    resumeStage(service.db, libOf(service, req) ?? '', stage);
-    void service.tick();
+    service.resumeStage(libOf(service, req) ?? '', stage);
     res.json({ stage: getStage(service.db, libOf(service, req) ?? '', stage) });
   });
 

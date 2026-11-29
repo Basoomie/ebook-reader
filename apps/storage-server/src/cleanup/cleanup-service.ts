@@ -1321,6 +1321,29 @@ export class CleanupService {
     return p;
   }
 
+  /**
+   * Resumes a paused stage. Stage 3 after a failed batch: the copy choice runs again (fast; the
+   * measurements are kept), so the copies the batch could not remove are proposed again; each is
+   * checked against Calibre again before its batch (2026-11-29: Calibre's content server stalled
+   * and then refused the sidecar's helper, and all 63 proposals of the batch were left skipped).
+   */
+  resumeStage(libraryId: string, stage: number): void {
+    const before = getStage(this.db, libraryId, stage).pauseReason;
+    resumeStage(this.db, libraryId, stage);
+    if (stage === 3 && before === 'batch_failed' && libraryId) {
+      const p = this.lp(libraryId).analysis3?.progress();
+      if (p && p.phase === 'done' && !p.error) {
+        p.phase = 'group';
+        p.finishedAt = null;
+        updateStage(this.db, libraryId, 3, {
+          progress: p as unknown as Record<string, unknown>,
+          state: 'analysing',
+        });
+      }
+    }
+    void this.tick();
+  }
+
   /** Resume one paused field of stage 2. A gate pause lifts only when a new analysis passes. */
   resumeField(libraryId: string | null, stage: number, field: string): void {
     const target = this.libraryOr(libraryId);
