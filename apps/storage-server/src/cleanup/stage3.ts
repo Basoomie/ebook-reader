@@ -51,7 +51,7 @@ import {
   isPage,
   type PictureVerdict,
 } from './stage3-pictures';
-import { editionKind, type EditionKind } from './stage3-kinds';
+import { calibreBookKind, type EditionKind } from './stage3-kinds';
 import {
   bestCopy,
   classifyPair,
@@ -775,8 +775,11 @@ export function recordReviewDecisions(
  *     automatically.
  *   4 (2026-11-17): a set with no single winner still loses the copies every other copy
  *     beats; pairs with a copy no longer in Calibre stay out of the sets.
+ *   5 (2026-11-29): a preview or store-bonus copy is measured like any other; the same text both
+ *     ways (≥ superset) is decided as any two books. Katakana ツキ marks an attached bonus. The
+ *     finished analysis measures the pairs it had decided from their titles (reclassify).
  */
-export const STAGE3_RULES_VERSION = 4;
+export const STAGE3_RULES_VERSION = 5;
 
 /** What the saved classes depend on: the rules and the classifying settings. */
 export function stage3RulesKey(s: ReturnType<typeof getSettings>['duplicates']): string {
@@ -796,12 +799,7 @@ function kindForBook(
   fileTitle: string | null,
   titleBefore: (uuid: string) => string | null,
 ) {
-  return editionKind([
-    fileTitle,
-    book.title,
-    path.posix.basename(book.filePath, '.epub'),
-    titleBefore(book.uuid),
-  ]);
+  return calibreBookKind(fileTitle, book, titleBefore(book.uuid));
 }
 
 export class Stage3Analysis {
@@ -941,39 +939,53 @@ export class Stage3Analysis {
   /**
    * Classifies the measured pairs again with the current rules and settings, nothing read
    * again: the kinds from the titles (omnibus by text found again), every measured pair's class
-   * from its stored measures, then the quality step (only books without facts are read; the
-   * pairs decided as removals are among them) and the sets. Returns the new progress.
+   * from its stored measures (pairs never measured go to the compare phase first: rules 5),
+   * then the quality step (only books without facts are read; the pairs decided as removals are
+   * among them) and the sets. Returns the new progress.
    */
   reclassify(): Stage3Progress | null {
     const p = this.progress();
     if (!p || p.error || (p.phase !== 'done' && p.phase !== 'quality' && p.phase !== 'group'))
       return null;
     const db = this.deps.cleanup;
+    let reopened = 0;
     const books = this.loadBooks(p.libraryId);
     const dup = getSettings(db).duplicates;
-    const oldTitle = db.prepare(
-      `SELECT old_json FROM field_undo WHERE library_id = ? AND calibre_uuid = ? AND field = 'title'
-       ORDER BY created_at LIMIT 1`,
-    );
-    const titleBefore = (uuid: string): string | null => {
-      const r = oldTitle.get(p.libraryId, uuid) as { old_json: string } | undefined;
-      if (!r) return null;
+    // Every book's title before stage 2 first changed it, read at once (2026-11-29: one lookup
+    // per book took 14 s on the NAS for 55,000 books, all on the main thread).
+    const before = new Map<string, string | null>();
+    for (const r of db
+      .prepare(
+        `SELECT calibre_uuid, old_json FROM field_undo WHERE library_id = ? AND field = 'title'
+         ORDER BY created_at`,
+      )
+      .iterate(p.libraryId) as Iterable<{ calibre_uuid: string; old_json: string }>) {
+      if (before.has(r.calibre_uuid)) continue;
+      let v: unknown = null;
       try {
-        const v = JSON.parse(r.old_json) as unknown;
-        return typeof v === 'string' ? v : null;
+        v = JSON.parse(r.old_json);
       } catch {
-        return null;
+        v = null;
       }
-    };
+      before.set(r.calibre_uuid, typeof v === 'string' ? v : null);
+    }
+    const titleBefore = (uuid: string): string | null => before.get(uuid) ?? null;
     const setKind = db.prepare(
       `UPDATE text_facts SET kind = ?, kind_marker = ?, kind_by = 'title'
        WHERE library_id = ? AND calibre_id = ?`,
     );
     const rows = db
       .prepare(
-        'SELECT calibre_id, file_title FROM text_facts WHERE library_id = ? AND error IS NULL',
+        `SELECT calibre_id, file_title, kind, kind_marker, kind_by FROM text_facts
+         WHERE library_id = ? AND error IS NULL`,
       )
-      .all(p.libraryId) as { calibre_id: number; file_title: string | null }[];
+      .all(p.libraryId) as {
+      calibre_id: number;
+      file_title: string | null;
+      kind: string | null;
+      kind_marker: string | null;
+      kind_by: string | null;
+    }[];
     const update = db.prepare(
       `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, container = ?, keep_id = NULL
        WHERE id = ?`,
@@ -983,7 +995,9 @@ export class Stage3Analysis {
         const book = books.get(r.calibre_id);
         if (!book) continue;
         const k = kindForBook(book, r.file_title, titleBefore);
-        setKind.run(k.kind, k.marker, p.libraryId, r.calibre_id);
+        // Only what changes is written (the same rows as before, far fewer writes).
+        if (r.kind !== k.kind || r.kind_marker !== k.marker || r.kind_by !== 'title')
+          setKind.run(k.kind, k.marker, p.libraryId, r.calibre_id);
       }
       const facts = this.facts(p.libraryId);
       const pairs = db
@@ -1009,10 +1023,27 @@ export class Stage3Analysis {
         );
         update.run(v.cls, v.rule, v.reason, v.container ?? null, x.id);
       }
+      // Rules 5 (2026-11-29): pairs decided "never" from a preview's or bonus story's titles
+      // without being measured are measured now (the compare phase; classifyPair decides them).
+      reopened = db
+        .prepare(
+          `UPDATE content_pairs SET class = NULL, rule = NULL, reason = NULL, container = NULL,
+             keep_id = NULL, measured_at = NULL
+           WHERE analysis_id = ? AND class = 'never' AND rule IN ('sample', 'bonus')
+             AND a_in_b IS NULL AND error IS NULL AND source NOT IN ('image_only', 'pictures')`,
+        )
+        .run(p.analysisId).changes;
     })();
     p.omnibusByText = 0;
     this.findOmnibusByText(p);
-    p.phase = 'quality';
+    if (reopened > 0) {
+      // The compare phase then moves on to the quality step below (missing facts only).
+      p.phase = 'compare';
+      p.compareTotal = reopened;
+      p.compareDone = 0;
+      p.compareErrors = 0;
+      this.comparePipe = null;
+    } else p.phase = 'quality';
     p.qualityCursor = 0;
     p.qualityDone = 0;
     p.qualityErrors = 0;
@@ -1454,31 +1485,12 @@ export class Stage3Analysis {
     ).length;
     const pictured = await this.pictureCandidates(p, books, facts);
     if (pictured === null) return p;
-    const settings = s.duplicates;
-    const decideByKind = this.deps.cleanup.prepare(
-      `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, measured_at = ?
-       WHERE analysis_id = ? AND a_id = ? AND b_id = ?`,
-    );
     this.deps.cleanup.transaction(() => {
       for (const x of pairs) insert.run(x);
       this.insertPicturePairs(p, books, pictured);
-      // Decided without reading the text: a preview or store-bonus story against another kind
-      // (never a duplicate whatever the overlap).
-      const now = Date.now();
-      for (const x of pairs) {
-        const fa = facts.get(x.a as number);
-        const fb = facts.get(x.b as number);
-        if (!fa || !fb || fa.error || fb.error) continue;
-        const v = classifyPair(
-          { calibreId: fa.calibre_id, kind: fa.kind ?? 'full', chars: fa.chars ?? 0 },
-          { calibreId: fb.calibre_id, kind: fb.kind ?? 'full', chars: fb.chars ?? 0 },
-          { aInB: 0, bInA: 0, extraA: null, extraB: null },
-          settings,
-        );
-        if (v.cls === 'never' && (v.rule === 'sample' || v.rule === 'bonus')) {
-          decideByKind.run(v.cls, v.rule, v.reason, now, p.analysisId, x.a, x.b);
-        }
-      }
+      // Every pair is measured, a preview or store-bonus story's too (2026-11-29: decided from
+      // its title words alone, 23 identical copies were never compared; classifyPair keeps a
+      // real preview or bonus "never" from its measures).
       p.candidates = pairs.length + pictured.length;
       p.picturesVersion = PICTURES_VERSION;
       p.compareTotal = (

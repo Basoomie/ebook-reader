@@ -3106,6 +3106,7 @@ export class BookArrivals {
         {
           calibreId: b.calibreId,
           uuid: b.uuid,
+          title: b.title,
           filePath: b.filePath,
           lastModified: b.lastModified,
         },
@@ -3449,7 +3450,13 @@ export class BookArrivals {
       if (st && facts.text) {
         saveLibraryText(
           cd,
-          { calibreId: id, uuid: b.uuid, filePath: b.filePath, lastModified: b.lastModified },
+          {
+            calibreId: id,
+            uuid: b.uuid,
+            title: b.title,
+            filePath: b.filePath,
+            lastModified: b.lastModified,
+          },
           st,
           this.deps.counterBuild,
           {
@@ -3641,6 +3648,7 @@ export class BookArrivals {
               {
                 calibreId: b.calibreId,
                 uuid: b.uuid,
+                title: b.title,
                 filePath: b.filePath,
                 lastModified: b.lastModified,
               },

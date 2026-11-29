@@ -21,7 +21,7 @@ import { readFileMetadata } from '../file-metadata';
 import { getSettings, isCustomTag } from '../settings';
 import { openStage3Cache, stage3CacheFile } from '../stage3';
 import { epubImageFacts } from '../stage3-images';
-import { editionKind, type EditionKind } from '../stage3-kinds';
+import { calibreBookKind, editionKind, type EditionKind } from '../stage3-kinds';
 import {
   bestCopy,
   classifyPair,
@@ -602,11 +602,20 @@ export async function judgePair(
 /**
  * A book that joined the library (added by the import, or by hand) gets stage 3's text facts and
  * its sketch under its Calibre id, as stage 3's text phase would store them for its file: later
- * arrivals are compared with it, and stage 3's own next analysis reuses them.
+ * arrivals are compared with it, and stage 3's own next analysis reuses them. The edition kind is
+ * stage 3's own for the book in Calibre (its EPUB title, Calibre's title and file name), never the
+ * source file's name (2026-11-29: TMW's katakana names made 16 added full books "bonus" stories,
+ * kept until stage 3 read its books again).
  */
 export function saveLibraryText(
   deps: CompareDeps,
-  book: { calibreId: number; uuid: string; filePath: string; lastModified: string | null },
+  book: {
+    calibreId: number;
+    uuid: string;
+    title: string | null;
+    filePath: string;
+    lastModified: string | null;
+  },
   file: { size: number; mtimeMs: number },
   counterBuild: string,
   t: NewText,
@@ -617,6 +626,7 @@ export function saveLibraryText(
     .prepare('SELECT samples FROM sketches WHERE library_id = ? AND calibre_id = ?')
     .get(deps.libraryId, sketchFromKey) as { samples: Buffer } | undefined;
   const mtime = Math.round(file.mtimeMs);
+  const kind = calibreBookKind(t.fileTitle, book);
   if (row) {
     cache
       .prepare(
@@ -661,8 +671,8 @@ export function saveLibraryText(
       ruby: t.error ? null : t.ruby,
       toc: t.error ? null : t.toc,
       fileTitle: t.fileTitle,
-      kind: t.error ? null : t.kind,
-      marker: t.error ? null : t.marker,
+      kind: t.error ? null : kind.kind,
+      marker: t.error ? null : kind.marker,
       imageEntries: t.imageEntries.length,
       imageOnly: t.imageOnly ? 1 : 0,
       vertical: t.vertical === null ? null : t.vertical ? 1 : 0,
