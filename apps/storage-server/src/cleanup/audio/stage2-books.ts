@@ -33,7 +33,7 @@ import {
 import { librarySwitched } from './switch-state';
 import { walkRoots, type AudioRoots, type WalkResult } from './walk';
 import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
-import { englishFolderGroups } from './en/units';
+import { englishFolderGroups, partMark, siblingFolderParts } from './en/units';
 
 export type Stage2Phase = 'walk' | 'units' | 'health' | 'classify' | 'done';
 
@@ -429,7 +429,7 @@ export class AudioStage2 {
       source: string;
     }[];
     const filesOf = db.prepare(
-      `SELECT f.id, f.rel_path, h.duration, bf.disc FROM audio_book_files bf
+      `SELECT f.id, f.rel_path, h.duration, h.tags_json, bf.disc FROM audio_book_files bf
        JOIN audio_files f ON f.id = bf.file_id LEFT JOIN audio_file_health h ON h.file_id = f.id
        WHERE bf.book_id = ? ORDER BY bf.position`,
     );
@@ -537,17 +537,125 @@ export class AudioStage2 {
       'INSERT INTO audio_book_files (book_id, file_id, position, disc) VALUES (?, ?, ?, NULL)',
     );
     const baseOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.[^.]+$/, '');
+    const tagTitle = (json: string | null): string | null => {
+      try {
+        const t = JSON.parse(json ?? '{}') as Record<string, unknown>;
+        return typeof t.title === 'string' ? t.title : null;
+      } catch {
+        return null;
+      }
+    };
     let split = 0;
     db.transaction(() => {
+      // U2c: sibling folders that are the parts of one book become one folder book (the first
+      // part's key), their files in part order.
+      const allFolders = db
+        .prepare(
+          `SELECT id, unit_rel_path FROM audio_books WHERE analysis_id = ? AND unit_kind = 'folder'`,
+        )
+        .all(p.analysisId) as { id: number; unit_rel_path: string }[];
+      const byParent = new Map<string, { id: number; name: string }[]>();
+      for (const f of allFolders) {
+        const cut = f.unit_rel_path.lastIndexOf('/');
+        const parent = cut < 0 ? '' : f.unit_rel_path.slice(0, cut);
+        byParent.set(parent, [
+          ...(byParent.get(parent) ?? []),
+          { id: f.id, name: f.unit_rel_path.slice(cut + 1) },
+        ]);
+      }
+      const nextPos = db.prepare(
+        'SELECT COALESCE(MAX(position), -1) + 1 AS n FROM audio_book_files WHERE book_id = ?',
+      );
+      const moveFile = db.prepare(
+        'UPDATE audio_book_files SET book_id = ?, position = ? WHERE book_id = ? AND file_id = ?',
+      );
+      const filesIn = db.prepare(
+        'SELECT file_id FROM audio_book_files WHERE book_id = ? ORDER BY position',
+      );
+      for (const kids of byParent.values()) {
+        for (const set of siblingFolderParts(kids.map((k) => k.name))) {
+          const head = kids[set[0]].id;
+          for (const j of set.slice(1)) {
+            const other = kids[j].id;
+            for (const r of filesIn.all(other) as { file_id: number }[]) {
+              const n = (nextPos.get(head) as { n: number }).n;
+              moveFile.run(head, n, other, r.file_id);
+            }
+            const key = (
+              db.prepare('SELECT book_key FROM audio_books WHERE id = ?').get(other) as {
+                book_key: string;
+              }
+            ).book_key;
+            db.prepare('DELETE FROM audio_books WHERE id = ?').run(other);
+            db.prepare(`DELETE FROM audio_evidence WHERE book_key = ? AND kind = 'files'`).run(key);
+          }
+          const count = (
+            db
+              .prepare('SELECT COUNT(*) AS n FROM audio_book_files WHERE book_id = ?')
+              .get(head) as {
+              n: number;
+            }
+          ).n;
+          db.prepare('UPDATE audio_books SET file_count = ? WHERE id = ?').run(count, head);
+          // The set is the whole parent folder (nothing else in it holds audio): the parent is
+          // the book, as with disc folders (U1); else the first part's folder, named without
+          // its mark.
+          const headRow = db
+            .prepare('SELECT root, unit_rel_path, book_key FROM audio_books WHERE id = ?')
+            .get(head) as { root: string; unit_rel_path: string; book_key: string };
+          const cut = headRow.unit_rel_path.lastIndexOf('/');
+          const parent = cut < 0 ? '' : headRow.unit_rel_path.slice(0, cut);
+          const others = db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM audio_books WHERE analysis_id = ? AND id <> ?
+                 AND (unit_rel_path = ? OR unit_rel_path LIKE ? ESCAPE '\\')`,
+            )
+            .get(p.analysisId, head, parent, `${parent.replace(/[\\%_]/g, '\\$&')}/%`) as {
+            n: number;
+          };
+          if (parent && others.n === 0) {
+            db.prepare(`DELETE FROM audio_evidence WHERE book_key = ? AND kind = 'files'`).run(
+              headRow.book_key,
+            );
+            db.prepare(
+              'UPDATE audio_books SET book_key = ?, unit_rel_path = ?, name_raw = ? WHERE id = ?',
+            ).run(
+              `${prefix}${headRow.root}:${parent}`,
+              parent,
+              parent.slice(parent.lastIndexOf('/') + 1),
+              head,
+            );
+          } else {
+            const first = kids[set[0]].name;
+            db.prepare('UPDATE audio_books SET name_raw = ? WHERE id = ?').run(
+              partMark(first)?.rest ?? first,
+              head,
+            );
+          }
+          this.namedParts.add(head);
+          this.groupReasons.set(head, {
+            cls: 'parts',
+            reason: `${set.length} folders named as parts of one book`,
+          });
+        }
+      }
       for (const b of folders) {
+        if (!db.prepare('SELECT 1 FROM audio_books WHERE id = ?').get(b.id)) continue;
+        if (this.groupReasons.has(b.id)) continue;
         const files = filesOf.all(b.id) as {
           id: number;
           rel_path: string;
           duration: number | null;
+          tags_json: string | null;
           disc: string | null;
         }[];
         const groups = englishFolderGroups(
-          files.map((f) => ({ name: baseOf(f.rel_path), seconds: f.duration, disc: f.disc })),
+          files.map((f) => ({
+            name: baseOf(f.rel_path),
+            seconds: f.duration,
+            disc: f.disc,
+            tagTitle: tagTitle(f.tags_json),
+          })),
           fullMinutes,
           copyMinutes,
           copyPercent,

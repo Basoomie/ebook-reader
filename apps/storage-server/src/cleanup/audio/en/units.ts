@@ -21,6 +21,8 @@ export interface UnitFileIn {
   name: string;
   seconds: number | null;
   disc: string | null;
+  /** The file's title tag (U2b), when it has one. */
+  tagTitle?: string | null;
 }
 
 export interface FileGroup {
@@ -115,6 +117,19 @@ export function englishFolderGroups(
       },
     ];
   }
+  // U2b: names that mark nothing (MISTBORN0301, …) but title tags that mark the parts of one
+  // book ("Mistborn 3 - The Hero of Ages (1 of 3)", …): one book in parts by the tags.
+  const byTags = explicitSet(files.map((f) => f.tagTitle ?? ''));
+  if (byTags && files.every((f) => partMark(f.name)?.kind !== 'explicit')) {
+    return [
+      {
+        files: byTags.order,
+        kind: 'parts',
+        title: byTags.rest,
+        reason: `${files.length} files whose title tags mark the parts of one book`,
+      },
+    ];
+  }
   // U2: group by the name with its part mark removed.
   const marks = files.map((f) => partMark(f.name));
   const byKey = new Map<string, number[]>();
@@ -172,6 +187,43 @@ export function englishFolderGroups(
       title: marks[ordered[0]]!.rest,
       reason: `${idx.length} files named as parts of one book (${explicit ? 'part marks' : 'numbered'})`,
     });
+  }
+  return out;
+}
+
+/**
+ * Names that are exactly the parts 1..N of one book by an explicit "N of M" / Part mark, with
+ * the same name once the mark is removed: the order of the parts and that name; else null.
+ */
+export function explicitSet(names: string[]): { order: number[]; rest: string } | null {
+  if (names.length < 2) return null;
+  const ms = names.map((n) => (n ? partMark(n) : null));
+  if (ms.some((m) => !m || m.kind !== 'explicit')) return null;
+  const key = restKey(ms[0]!.rest);
+  if (!key || ms.some((m) => restKey(m!.rest) !== key)) return null;
+  const nums = ms.map((m) => m!.n).sort((a, b) => a - b);
+  if (nums.some((n, i) => n !== i + 1)) return null;
+  const order = names.map((_, i) => i).sort((a, b) => ms[a]!.n - ms[b]!.n);
+  return { order, rest: ms[order[0]]!.rest };
+}
+
+/**
+ * U2c: sibling folders that are the parts of one book ("Mistborn 1 - The Final Empire (1 of 3)",
+ * "(2 of 3)", "(3 of 3)"): groups of indexes into `names` (folder names under one parent), each
+ * in part order. Folders not in such a set are left out.
+ */
+export function siblingFolderParts(names: string[]): number[][] {
+  const byKey = new Map<string, number[]>();
+  names.forEach((n, i) => {
+    const m = partMark(n);
+    if (!m || m.kind !== 'explicit') return;
+    const k = restKey(m.rest);
+    if (k) byKey.set(k, [...(byKey.get(k) ?? []), i]);
+  });
+  const out: number[][] = [];
+  for (const idx of byKey.values()) {
+    const set = explicitSet(idx.map((i) => names[i]));
+    if (set) out.push(set.order.map((j) => idx[j]));
   }
   return out;
 }

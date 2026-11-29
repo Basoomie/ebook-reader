@@ -22,7 +22,7 @@ import {
 } from '../src/cleanup/audio/audio-stages';
 import { AudioCleanupService, yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
 import { buildUnits } from '../src/cleanup/audio/book-units';
-import { englishFolderGroups, partMark } from '../src/cleanup/audio/en/units';
+import { englishFolderGroups, partMark, siblingFolderParts } from '../src/cleanup/audio/en/units';
 import {
   authorOf,
   idsInNamesEn,
@@ -686,5 +686,48 @@ describe('the fetch container 1.6.0 and the queue', () => {
     expect(older).toEqual(['audible']);
     const newer = q.claim(Date.now() + 60_000, 0, '1.6.0').requests.map((r) => r.site);
     expect(newer).toContain('audible-us');
+  });
+});
+
+describe('WP22a units from the live rehearsal (U2b, U2c)', () => {
+  it('joins files whose names mark nothing by their title tags (Mistborn 3 GraphicAudio)', () => {
+    const g = englishFolderGroups(
+      ['MISTBORN0302', 'MISTBORN0301', 'MISTBORN0303'].map((name, i) => ({
+        name,
+        seconds: 26000,
+        disc: null,
+        tagTitle: `Mistborn 3 - The Hero of Ages (${[2, 1, 3][i]} of 3)`,
+      })),
+      120,
+      60,
+      3,
+    );
+    expect(g).toHaveLength(1);
+    expect(g[0].kind).toBe('parts');
+    expect(g[0].files).toEqual([1, 0, 2]);
+    expect(g[0].title).toBe('Mistborn 3 - The Hero of Ages');
+  });
+  it('leaves files apart when their tags are different books', () => {
+    const g = englishFolderGroups(
+      [
+        { name: 'Carrie', seconds: 26000, disc: null, tagTitle: 'Carrie' },
+        { name: 'Cujo', seconds: 40000, disc: null, tagTitle: 'Cujo' },
+      ],
+      120,
+      60,
+      3,
+    );
+    expect(g.map((x) => x.kind)).toEqual(['single', 'single']);
+  });
+  it('joins sibling folders that are the parts 1..N of one book, and nothing else', () => {
+    const names = [
+      'Mistborn 1 - The Final Empire (2 of 3)',
+      'Mistborn 1 - The Final Empire (1 of 3)',
+      'Mistborn 1 - The Final Empire (3 of 3)',
+      'Other (1 of 2)',
+      'Extras',
+    ];
+    expect(siblingFolderParts(names)).toEqual([[1, 0, 2]]);
+    expect(siblingFolderParts(['A (1 of 3)', 'A (3 of 3)'])).toEqual([]);
   });
 });
