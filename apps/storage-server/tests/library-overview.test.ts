@@ -145,7 +145,7 @@ describe('library overview', () => {
       timeZone: 'UTC',
       bookIds: null,
     });
-    expect(answer.all.months).toEqual(FIXTURE.expect.all.months);
+    expect(answer.all.months).toMatchObject(FIXTURE.expect.all.months);
   });
 
   it('a collection counts its own books only', async () => {

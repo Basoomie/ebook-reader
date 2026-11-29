@@ -76,6 +76,26 @@ describe('library overview: the finished books behind each bar', () => {
   });
 });
 
+describe('library overview: the books behind Arrivals and Series', () => {
+  it('lists each month’s opened books, every started series and each started book’s state', () => {
+    const got = run(fixtureBooks, fixtureStates);
+    expect(got.months.find((m) => m.key === '2026-09')?.openedIds).toEqual(['b7']);
+    expect(got.months.find((m) => m.key === '2026-11')?.openedIds).toEqual(['b1', 'b2']);
+    expect(got.startedSeries.map((s) => [s.name, s.caughtUp, s.bookIds])).toEqual([
+      ['U', false, ['b6', 'b7']],
+      ['S', false, ['b1', 'b2', 'b3']],
+      ['T', true, ['b4']]
+    ]);
+    expect(got.partway.map((p) => p.name)).toEqual(['U', 'S']);
+    expect(got.bookStates).toEqual({
+      b1: { state: 'finished', day: '2026-11-10' },
+      b2: { state: 'reading', day: '' },
+      b4: { state: 'finished', day: '' },
+      b7: { state: 'started', day: '2026-11-12' }
+    });
+  });
+});
+
 describe('library overview: rules', () => {
   const book = (
     id: string,

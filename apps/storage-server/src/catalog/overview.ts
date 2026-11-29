@@ -24,6 +24,16 @@ export interface OverviewRow {
   finishedIds: string[];
 }
 
+export interface OverviewSeries {
+  name: string;
+  library: string;
+  finished: number;
+  total: number;
+  query: string;
+  bookIds: string[];
+  caughtUp: boolean;
+}
+
 export interface OverviewData {
   books: number;
   textFormats: { label: string; books: number; query: string }[];
@@ -43,8 +53,10 @@ export interface OverviewData {
   seriesStarted: number;
   seriesPartway: number;
   seriesCaughtUp: number;
-  partway: { name: string; library: string; finished: number; total: number; query: string }[];
-  months: { key: string; added: number; opened: number; query: string }[];
+  partway: OverviewSeries[];
+  startedSeries: OverviewSeries[];
+  bookStates: Record<string, { state: string; day: string }>;
+  months: { key: string; added: number; opened: number; query: string; openedIds: string[] }[];
   authorsByBooks: OverviewRow[];
   authorsByFinished: OverviewRow[];
   unreadChars: number;

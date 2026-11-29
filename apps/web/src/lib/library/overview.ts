@@ -76,6 +76,8 @@ export interface OverviewMonth {
   /** Of those, the books you have opened (started) since. */
   opened: number;
   query: string;
+  /** Those opened books, the most recently read first (the popup). */
+  openedIds: string[];
 }
 
 export interface OverviewPartway {
@@ -84,6 +86,16 @@ export interface OverviewPartway {
   finished: number;
   total: number;
   query: string;
+  /** Every book of the series, in series order (the popup). */
+  bookIds: string[];
+  caughtUp: boolean;
+}
+
+/** A started book's state, for the popups ("Finished 2026-11-10", "Reading since …"). */
+export interface OverviewBookState {
+  state: 'finished' | 'reading' | 'dropped' | 'started';
+  /** The finished day, else the last day read ('' when unknown). */
+  day: string;
 }
 
 export interface OverviewFormat {
@@ -117,6 +129,10 @@ export interface OverviewData {
   seriesCaughtUp: number;
   /** Up to 5, the most recently read first. */
   partway: OverviewPartway[];
+  /** Every started series (partway and caught up), the most recently read first. */
+  startedSeries: OverviewPartway[];
+  /** Each started book's state. */
+  bookStates: Record<string, OverviewBookState>;
   months: OverviewMonth[];
   authorsByBooks: OverviewRow[];
   authorsByFinished: OverviewRow[];
@@ -270,7 +286,11 @@ export function libraryOverview(
   const authors = new Map<string, Tally>();
   const finishedDays: Record<string, string> = {};
   const monthKeys = lastMonths(opts.now, opts.dayKey);
-  const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
+  const months = new Map(
+    monthKeys.map((k) => [k, { added: 0, opened: 0, openedIds: [] as string[] }])
+  );
+  const bookStates: Record<string, OverviewBookState> = {};
+  const lastDays: Record<string, string> = {};
   const finishedLevels: { level: number; on: string }[] = [];
   const series = new Map<
     string,
@@ -280,6 +300,7 @@ export function libraryOverview(
       started: boolean;
       lastDay: string;
       main: { index: number | null; finished: boolean }[];
+      all: { id: string; index: number | null; added: number }[];
     }
   >();
   const unfinished: OverviewBook[] = [];
@@ -287,7 +308,17 @@ export function libraryOverview(
   const genreSet = new Set(GENRE_LABELS);
 
   for (const book of books) {
-    const facts = readingFacts(states.get(book.id));
+    const state = states.get(book.id);
+    const facts = readingFacts(state);
+    if (facts.started) {
+      const status = state?.status ?? 'unread';
+      bookStates[book.id] = facts.finished
+        ? { state: 'finished', day: facts.finishedOn }
+        : status === 'reading' || status === 'dropped'
+          ? { state: status, day: facts.lastDay }
+          : { state: 'started', day: facts.lastDay };
+      lastDays[book.id] = facts.lastDay;
+    }
     if (facts.finished) {
       finished += 1;
       finishedDays[book.id] = facts.finishedOn;
@@ -326,18 +357,29 @@ export function libraryOverview(
     const month = months.get(opts.dayKey(book.added).slice(0, 7));
     if (month) {
       month.added += 1;
-      if (facts.started) month.opened += 1;
+      if (facts.started) {
+        month.opened += 1;
+        month.openedIds.push(book.id);
+      }
     }
     if (book.series) {
       const key = `${book.library}\u0000${book.series}`;
       seriesSet.add(key);
       let s = series.get(key);
       if (!s) {
-        s = { name: book.series, library: book.library, started: false, lastDay: '', main: [] };
+        s = {
+          name: book.series,
+          library: book.library,
+          started: false,
+          lastDay: '',
+          main: [],
+          all: []
+        };
         series.set(key, s);
       }
       if (facts.started) s.started = true;
       if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
+      s.all.push({ id: book.id, index: book.index, added: book.added });
       if (book.index === null || isMainVolume(book.index))
         s.main.push({ index: book.index, finished: facts.finished });
     }
@@ -352,6 +394,12 @@ export function libraryOverview(
   };
   for (const t of [...levels, ...lengths, ...genres.values(), ...authors.values()])
     t.finishedIds.sort(newestFirst);
+  const lastReadFirst = (a: string, b: string) => {
+    const da = lastDays[a] ?? '';
+    const db = lastDays[b] ?? '';
+    return da === db ? (a < b ? -1 : 1) : da > db ? -1 : 1;
+  };
+  for (const m of months.values()) m.openedIds.sort(lastReadFirst);
 
   // Your level.
   finishedLevels.sort((a, b) => (a.on === b.on ? 0 : a.on > b.on ? -1 : 1));
@@ -372,7 +420,7 @@ export function libraryOverview(
   // Series.
   let seriesStarted = 0;
   let seriesCaughtUp = 0;
-  const partwayList: (OverviewPartway & { lastDay: string })[] = [];
+  const startedList: (OverviewPartway & { lastDay: string })[] = [];
   for (const s of series.values()) {
     if (!s.started) continue;
     seriesStarted += 1;
@@ -382,20 +430,26 @@ export function libraryOverview(
       (numbered.length > 0
         ? numbered.reduce((top, v) => (v.index! > top.index! ? v : top)).finished
         : s.main.every((v) => v.finished));
-    if (caughtUp) {
-      seriesCaughtUp += 1;
-      continue;
-    }
-    partwayList.push({
+    if (caughtUp) seriesCaughtUp += 1;
+    startedList.push({
       name: s.name,
       library: s.library,
       finished: s.main.filter((v) => v.finished).length,
       total: s.main.length,
       query: exactQuery('series', s.name),
+      bookIds: [...s.all]
+        .sort(
+          (a, b) =>
+            (a.index ?? Infinity) - (b.index ?? Infinity) ||
+            a.added - b.added ||
+            (a.id < b.id ? -1 : 1)
+        )
+        .map((v) => v.id),
+      caughtUp,
       lastDay: s.lastDay
     });
   }
-  partwayList.sort((a, b) =>
+  startedList.sort((a, b) =>
     a.lastDay === b.lastDay ? (a.name < b.name ? -1 : 1) : a.lastDay > b.lastDay ? -1 : 1
   );
 
@@ -446,7 +500,12 @@ export function libraryOverview(
     seriesStarted,
     seriesPartway: seriesStarted - seriesCaughtUp,
     seriesCaughtUp,
-    partway: partwayList.slice(0, PARTWAY).map(({ lastDay: _lastDay, ...p }) => p),
+    partway: startedList
+      .filter((p) => !p.caughtUp)
+      .slice(0, PARTWAY)
+      .map(({ lastDay: _lastDay, ...p }) => p),
+    startedSeries: startedList.map(({ lastDay: _lastDay, ...p }) => p),
+    bookStates,
     months: monthKeys.map((key) => ({ key, ...months.get(key)!, query: `added:${key}` })),
     authorsByBooks: [...authorRows].sort(byRow).slice(0, TOP),
     authorsByFinished: authorRows

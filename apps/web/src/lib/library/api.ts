@@ -1849,7 +1849,11 @@ export class LibraryApi {
 }
 
 /** GET /overview's answer: the counts plus the next volumes waiting (Next in your series). */
-export type OverviewCounts = OverviewData & { nextWaiting: number };
+export type OverviewCounts = OverviewData & {
+  nextWaiting: number;
+  /** The next volumes waiting (Next in your series), in that row's order. */
+  nextIds: string[];
+};
 
 export interface OverviewAnswer {
   /** The time zone months and added: days are counted in. */
