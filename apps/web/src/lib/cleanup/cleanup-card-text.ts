@@ -13,7 +13,7 @@
 import type { CleanupCheck, Stage3Gate, Stage4Gate, Stage4Status } from './cleanup-api';
 import type { GateRow } from './stage2-text';
 import { n } from './cleanup-text';
-import { gateRows as stage4GateRows } from './stage4-text';
+import { gateRows as stage4GateRows, mangaGateRows as stage4MangaRows } from './stage4-text';
 
 const plural = (k: number, one: string, many: string) => `${n(k)} ${k === 1 ? one : many}`;
 
@@ -40,9 +40,16 @@ export function stage3GateSummary(gate: Stage3Gate | null | undefined): string |
 /** Stage 4's check on the labeled books in one line: every field at its bar, or which aren't. */
 export function stage4GateSummary(gate: Stage4Gate | null | undefined): string | null {
   if (!gate) return null;
-  const below = stage4GateRows(gate).filter((r) => r.below);
+  const below = [
+    ...stage4GateRows(gate)
+      .filter((r) => r.below)
+      .map((r) => r.field),
+    ...stage4MangaRows(gate)
+      .filter((r) => r.below)
+      .map((r) => `${r.field} (manga)`)
+  ];
   return below.length
-    ? `Labeled books: ✗ ${below.map((r) => r.field).join(', ')} below the bar (${n(gate.books)} checked).`
+    ? `Labeled books: ✗ ${below.join(', ')} below the bar (${n(gate.books)} checked).`
     : `Labeled books: ✓ every field at or above its bar (${n(gate.books)} checked).`;
 }
 

@@ -564,21 +564,22 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       cls = 'review';
       reason = "A company's name, not a person's";
     }
-    if (cls === 'auto') authorsAfter = authors;
-    push(
-      withAi(
-        {
-          field: 'authors',
-          old: book.authors,
-          new: authors,
-          class: cls,
-          source: srcOf(fau, fau.auto && !fau.unconfirmed ? src : 'file'),
-          reason,
-        },
-        fau,
-      ),
-      book.authors,
+    const prop = withAi(
+      {
+        field: 'authors',
+        old: book.authors,
+        new: authors,
+        class: cls,
+        source: srcOf(fau, fau.auto && !fau.unconfirmed ? src : 'file'),
+        reason,
+      },
+      fau,
     );
+    push(prop, book.authors);
+    // After push's guards (a value the cleanup wrote kept, a best guess listed): a reading for
+    // authors held for review would not match the names Calibre shows (manga D2 rehearsal: 自省録
+    // would have had the translator's reading beside マルクス・アウレーリウス).
+    if (prop.class === 'auto') authorsAfter = authors;
   }
 
   // Illustrators (#illustrator)

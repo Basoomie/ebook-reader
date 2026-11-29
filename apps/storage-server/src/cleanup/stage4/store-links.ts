@@ -19,7 +19,13 @@ import { N, NA, nfkc, pyStrip } from '../title-rules';
 import { decodeIgnore, textOf, unescapeHtml } from './ref-text';
 import { clean } from './rules-v3';
 import { nums, pyQuote } from './pick';
-import { COMIC_LABEL, adaptationListing, chosenDecision, type ChosenBook } from './bookmeter-rules';
+import {
+  COMIC_LABEL,
+  adaptationListing,
+  chosenDecision,
+  novelListingForComic,
+  type ChosenBook,
+} from './bookmeter-rules';
 import { sameBook, type SameHow } from './bookmeter-same';
 
 // ---------------------------------------------------------------- Bookmeter
@@ -299,7 +305,7 @@ export type BookmeterBook = {
 };
 
 /** Why a hit that is not this book's listing was set aside by a guard. */
-export type BookmeterGuard = 'comic' | 'adaptation';
+export type BookmeterGuard = 'comic' | 'adaptation' | 'novel';
 
 export interface BookmeterJudged {
   /** Per hit, in the order given: the tier that takes it as this book (null: neither). */
@@ -339,7 +345,14 @@ export function judgeBookmeter(hits: BookmeterHit[], book: BookmeterBook): Bookm
   const fmt = book.chosen ? book.chosen.fmt : undefined;
   const textBook = book.chosen !== undefined && fmt !== 'manga' && fmt !== 'image-only';
   const bookComic = COMIC_LABEL.test(nfkc(book.title));
+  const comicBook = book.chosen !== undefined && fmt === 'manga';
   const guardOf = (h: BookmeterHit): BookmeterGuard | null => {
+    // A comic never takes the novel's listing (manga D2).
+    if (comicBook)
+      return novelListingForComic(h.listTitle ?? h.title, [book.title, ...own]) ||
+        novelListingForComic(h.title, [book.title, ...own])
+        ? 'novel'
+        : null;
     if (!textBook) return null;
     if (adaptationListing(book.authors, h.authors)) return 'adaptation';
     const listed = h.listTitle ?? h.title;

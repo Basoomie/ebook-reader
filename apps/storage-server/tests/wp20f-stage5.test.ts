@@ -626,6 +626,24 @@ describe('stage 5 from evidence to proposals', () => {
       )
       .get() as { new_json: string };
     expect(JSON.parse(r4.new_json)).toEqual({ add: [], remove: ['metadata-unmatched'] });
+    // Manga D2: decided again with a book's evidence changed (its description), that book alone
+    // is asked again (it was decided with no answers for its new evidence before).
+    const asked = (id: string) =>
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM ai_requests WHERE stage = 'calibre5' AND item_key = ? AND state = 'answered'`,
+          )
+          .get(`${lib}:${id}`) as { n: number }
+      ).n;
+    const before3 = asked('u3');
+    const before1 = asked('u1');
+    comments.set(3, '事件の物語。TVアニメ化決定！ 第二部の始まり。');
+    updateSettings(db, { customTags: [...CUSTOM] });
+    expect(s5.needsWork(lib)).toBe(true);
+    for (let i = 0; i < 50 && s5.needsWork(lib); i++) await s5.step(lib, () => false);
+    expect(asked('u3')).toBe(before3 + 2);
+    expect(asked('u1')).toBe(before1);
     expect(getStage(db, lib, 5).state).toBe('ready');
     expect(s5.progress()!.error).toBeNull();
     expect(db.prepare('SELECT state FROM proposed_changes WHERE id = ?').get(skipped)).toEqual({
@@ -634,6 +652,7 @@ describe('stage 5 from evidence to proposals', () => {
     // A run that failed (before a fix) is taken up again once, from its evidence, no question
     // asked again; failed again under the same retry, it stays failed.
     const done = s5.progress()!;
+    const callsBeforeRetry = standin.calls.length;
     updateStage(db, lib, 5, {
       progress: { ...done, error: 'FOREIGN KEY constraint failed' } as unknown as Record<
         string,
@@ -643,7 +662,7 @@ describe('stage 5 from evidence to proposals', () => {
     });
     expect(s5.needsWork(lib)).toBe(true);
     for (let i = 0; i < 50 && s5.needsWork(lib); i++) await s5.step(lib, () => false);
-    expect(standin.calls.length).toBe(calls);
+    expect(standin.calls.length).toBe(callsBeforeRetry);
     expect(s5.progress()).toMatchObject({ phase: 'done', error: null, retried: 1 });
     expect(getStage(db, lib, 5).state).toBe('ready');
     updateStage(db, lib, 5, {

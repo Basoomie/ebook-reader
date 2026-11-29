@@ -143,7 +143,15 @@ export interface Stage4AiEvidence {
     count: number;
     type: string | null;
   } | null;
-  bookwalker: { title: string; keywords: string | null } | null;
+  /**
+   * `credits` only when the page names roles (manga D2): absent otherwise, so the evidence (and its
+   * hash) of every other book is unchanged and only those books are asked again.
+   */
+  bookwalker: {
+    title: string;
+    keywords: string | null;
+    credits?: { name: string; role: string }[];
+  } | null;
 }
 
 /** Python's str slicing counts code points. */
@@ -154,7 +162,7 @@ const pyStr = (v: unknown) => (v === null || v === undefined ? 'None' : String(v
  * The evidence of one book, from the sources as stage 4 fetched them (`baseRecord`: Amazon's
  * own page, not BOOK☆WALKER standing in for it; the model sees BOOK☆WALKER in its own section).
  */
-export function stage4Evidence(r: RefRecord): Stage4AiEvidence {
+export function stage4Evidence(r: RefRecord, opts: { manga?: boolean } = {}): Stage4AiEvidence {
   const f = (r.file ?? {}) as RefRecord['file'] & { publisher?: string[]; asin?: string | null };
   const a = r.amazon?.product ?? null;
   const rb = r.ranobedb ?? null;
@@ -201,9 +209,33 @@ export function stage4Evidence(r: RefRecord): Stage4AiEvidence {
           type: me?.type ?? null,
         }
       : null,
-    bookwalker: bw?.title ? { title: bw.title, keywords: bw.keywords ?? null } : null,
+    bookwalker: bw?.title
+      ? {
+          title: bw.title,
+          keywords: bw.keywords ?? null,
+          // A manga's or image-only book's credits only (manga D2; `opts.manga`: the rules'
+          // decided format): a text book's evidence stays as it was (with them, the models read a
+          // cover credit as a bonus short story's illustrator; check D, 2 books).
+          ...(opts.manga && Array.isArray(bw.credits) && bw.credits.length
+            ? {
+                credits: (bw.credits as { name: string; role: string }[]).map((x) => ({
+                  name: x.name,
+                  role: x.role,
+                })),
+              }
+            : {}),
+        }
+      : null,
   };
 }
+
+/**
+ * Said with BookWalker's credits (manga D2, the user's rule at stop 0); in the evidence, not the
+ * system prompt, so only the books with credits are asked again.
+ */
+export const MANGA_CREDITS_NOTE =
+  '(for a manga: the 原作 writer and the 漫画/作画 artist are both authors; キャラクター原案, ' +
+  'キャラクターデザイン, 監修 and 協力 are neither authors nor illustrators)';
 
 /** The user message: bakeoff7.py's evidence(), line for line. Labels are never in it. */
 export function stage4UserText(e: Stage4AiEvidence): string {
@@ -244,9 +276,14 @@ export function stage4UserText(e: Stage4AiEvidence): string {
     );
   } else lines.push('no result');
   lines.push('## BookWalker');
-  if (e.bookwalker)
+  if (e.bookwalker) {
     lines.push(`title: ${e.bookwalker.title}`, `keywords: ${pyStr(e.bookwalker.keywords)}`);
-  else lines.push('no result');
+    if (e.bookwalker.credits?.length)
+      lines.push(
+        'credits: ' + e.bookwalker.credits.map((x) => `${x.name} (${x.role})`).join(', '),
+        MANGA_CREDITS_NOTE,
+      );
+  } else lines.push('no result');
   return lines.join('\n');
 }
 
