@@ -349,3 +349,35 @@ describe("a repick deploy keeps the new arrivals' AI values", () => {
     expect([...kept].sort()).toEqual(['lib:a1', 'lib:n1']);
   });
 });
+
+describe('manga credits: generic roles, and no author as illustrator', () => {
+  it('a page listing everyone as 著者 tells nothing new: the rules stand', () => {
+    const withRoles = decideStage4(mangaRecord(true));
+    const rec = mangaRecord(true);
+    (rec.bookwalker!.detail as { credits: unknown }).credits = [
+      { role: '著者', name: '内藤騎之介' },
+      { role: '著者', name: 'やすも' },
+    ];
+    const generic = decideStage4(rec);
+    expect(withRoles.values.au).toEqual(['内藤騎之介', '剣康之']);
+    // As without any credits: Amazon's その他 and イラスト people leave it unconfirmed.
+    expect(generic.auto.au).toBe(false);
+    expect(generic.values.au).toEqual(decideStage4(mangaRecord(false)).values.au);
+  });
+
+  it("an image-only book's author is not also its illustrator (an art book's artist)", async () => {
+    const { decideStage4Ai } = await import('../src/cleanup/stage4/ai-decide');
+    const d = decideStage4(mangaRecord(true));
+    d.values.fmt = 'image-only';
+    d.values.au = ['武田弘光'];
+    d.values.il = ['武田弘光'];
+    const out = decideStage4Ai(d, { primary: null, secondary: null }, '');
+    expect(out.au.decision.value).toEqual(['武田弘光']);
+    expect(out.il.decision.value).toEqual([]);
+    // A text book keeps an author who illustrates it.
+    d.values.fmt = 'novel';
+    expect(decideStage4Ai(d, { primary: null, secondary: null }, '').il.decision.value).toEqual([
+      '武田弘光',
+    ]);
+  });
+});

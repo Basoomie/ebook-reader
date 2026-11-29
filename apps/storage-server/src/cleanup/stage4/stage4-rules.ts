@@ -164,6 +164,7 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
 const MANGA_AUTHOR_ROLE =
   /原作|原案|漫画|マンガ|まんが|作画|脚本|シナリオ|ストーリー|^作$|^画$|^著$|^著者$|^文$/u;
 const NOT_CREDITED_ROLE = /キャラクター|監修|協力|翻訳|訳|編集|^編$|構成|デザイン/u;
+const GENERIC_ROLE = /^(?:著|著者|作者|作家)$/u;
 const ILLUSTRATOR_ROLE = /イラスト|装画|表紙|カバー|挿絵|挿画/u;
 
 /** A credit role: an author, an illustrator, credited as neither ('none'), or unknown (null). */
@@ -182,7 +183,11 @@ function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefReco
   const bwIsBook =
     !!trace.cleaned.bookwalker && N(trace.cleaned.bookwalker) === N(values.t) && credits.length > 0;
   const amazon = trace.amazonIdentified ? (r.amazon?.product?.authors ?? []) : [];
-  if (bwIsBook) {
+  // Roles that say who did what (原作, 漫画, キャラクター原案, イラスト…): with only 「著者」/「著」 for
+  // everyone the page tells nothing Amazon doesn't (manga D2 rehearsal: 臼井儀人, the cover's
+  // キャラクター原案, listed 「著者」 beside the artist; a company 「著」 beside マキアヴェッリ).
+  const telling = credits.some((c) => !GENERIC_ROLE.test(nfkc(c.role).trim()));
+  if (bwIsBook && telling) {
     const authors: string[] = [];
     const illustrators: string[] = [];
     // A role the map doesn't know (「絵」 beside 「作」 in a コミックノベル) is nobody dropped: the
