@@ -23,7 +23,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { METADATA_DB, readHeader, SourceStat, statFile } from './source-fs';
-import type { SnapshotJob, SnapshotJobResult } from './snapshot-worker';
+import { maxStepPagesFor, type SnapshotJob, type SnapshotJobResult } from './snapshot-worker';
 
 /** Pages of a backup's first step (4 KiB pages: 1 MiB); later steps are sized from its pace. */
 const FIRST_STEP_PAGES = 256;
@@ -42,6 +42,8 @@ export const CALIBRE_BUSY_TIMEOUT_MS = 10_000;
 let lockWarnMs = 5_000;
 /** A backup step is sized to hold the lock at most about this long (CALIBRE_LOCK_MAX_SECONDS). */
 let maxLockMs = 2_000;
+/** A page read from a cold, busy disk (CALIBRE_COLD_PAGE_MS): caps every step's pages. */
+let coldPageMs = 1.3;
 /** How long one copy tries before it is postponed (CALIBRE_COPY_TRY_SECONDS). */
 let tryBudgetMs = 120_000;
 let warn: (message: string) => void = (m) => console.warn(m);
@@ -55,9 +57,14 @@ export function configureSnapshotLockWarning(
   if (log) warn = log;
 }
 
-/** At start-up: CALIBRE_LOCK_MAX_SECONDS and CALIBRE_COPY_TRY_SECONDS. */
-export function configureSnapshotCopy(opts: { maxLockSeconds: number; trySeconds: number }): void {
+/** At start-up: CALIBRE_LOCK_MAX_SECONDS, CALIBRE_COLD_PAGE_MS and CALIBRE_COPY_TRY_SECONDS. */
+export function configureSnapshotCopy(opts: {
+  maxLockSeconds: number;
+  coldPageMs?: number;
+  trySeconds: number;
+}): void {
   maxLockMs = Math.round(opts.maxLockSeconds * 1000);
+  if (opts.coldPageMs) coldPageMs = opts.coldPageMs;
   tryBudgetMs = Math.round(opts.trySeconds * 1000);
 }
 
@@ -123,6 +130,8 @@ export interface SnapshotResult {
   lockFree: boolean;
   /** Longest time one backup step held metadata.db's read lock (ms); 0 when none ran. */
   lockMs: number;
+  /** The pages that step read. */
+  lockPages: number;
 }
 
 export interface SnapshotOptions {
@@ -259,6 +268,7 @@ export async function snapshotMetadataDb(
         source,
         tmp,
         maxLockMs: stepLockMs,
+        maxStepPages: maxStepPagesFor(stepLockMs, coldPageMs),
         firstStepPages: FIRST_STEP_PAGES,
         maxRestarts: MAX_STEP_RESTARTS,
         // Room left for quick_check and the checksum inside the time limit.
@@ -271,7 +281,7 @@ export async function snapshotMetadataDb(
     if ((result.ok || result.kind === 'postponed') && result.lockMs > lockWarnMs) {
       warn(
         `Calibre: copying ${source} held its database lock for ${(result.lockMs / 1000).toFixed(1)} s ` +
-          `in one step (Calibre gives up after ${CALIBRE_BUSY_TIMEOUT_MS / 1000} s; steps are sized ` +
+          `in one step of ${result.lockPages} pages (Calibre gives up after ${CALIBRE_BUSY_TIMEOUT_MS / 1000} s; steps are sized ` +
           `for ${stepLockMs / 1000} s, CALIBRE_LOCK_MAX_SECONDS; warning above ${lockWarnMs / 1000} s, ` +
           `CALIBRE_LOCK_WARN_SECONDS)`,
       );
@@ -300,6 +310,7 @@ export async function snapshotMetadataDb(
       checkMs: result.checkMs,
       lockFree: result.lockFree,
       lockMs: result.lockMs,
+      lockPages: result.lockPages,
     };
   } catch (err) {
     await removeQuietly(tmp);

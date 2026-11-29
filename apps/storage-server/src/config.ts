@@ -351,6 +351,13 @@ export interface CalibreConfig {
    */
   lockMaxSeconds: number;
   /**
+   * How long one page of metadata.db can take to read from a cold, busy disk (ms): no copy step
+   * reads more pages than fit in lockMaxSeconds at this pace (2026-11-29: steps that grew while
+   * the file was in memory read 16,384 pages, and a cold one held the lock 12.2 s; the NAS
+   * measured 0.75-1.3 ms a page cold).
+   */
+  coldPageMs: number;
+  /**
    * A copy that finds Calibre writing all this time is postponed and tried again later (1, 2,
    * 4, 8, then every 10 min), so repeated reads of a busy metadata.db don't slow Calibre.
    */
@@ -383,6 +390,7 @@ export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir'> = {
   snapshotTimeoutSeconds: 600,
   lockWarnSeconds: 5,
   lockMaxSeconds: 2,
+  coldPageMs: 1.3,
   copyTrySeconds: 120,
   coverReadsAtOnce: 4,
   maxMissingPercent: 20,
@@ -540,6 +548,7 @@ export function parseCalibreConfig(env: Env, warnings: string[]): CalibreConfig 
     ),
     lockWarnSeconds: num('CALIBRE_LOCK_WARN_SECONDS', d.lockWarnSeconds, 0.1, 600),
     lockMaxSeconds: num('CALIBRE_LOCK_MAX_SECONDS', d.lockMaxSeconds, 0.05, 5),
+    coldPageMs: num('CALIBRE_COLD_PAGE_MS', d.coldPageMs, 0.01, 1000),
     copyTrySeconds: num('CALIBRE_COPY_TRY_SECONDS', d.copyTrySeconds, 5, 3600),
     coverReadsAtOnce: num('CALIBRE_COVER_READS_AT_ONCE', d.coverReadsAtOnce, 1, 32, true),
     maxMissingPercent: num('CALIBRE_MAX_MISSING_PERCENT', d.maxMissingPercent, 0, 100),

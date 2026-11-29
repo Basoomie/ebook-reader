@@ -37,6 +37,12 @@ export interface SnapshotJob {
   tmp: string;
   /** A backup step is sized to hold metadata.db's read lock at most about this long (ms). */
   maxLockMs: number;
+  /**
+   * No step reads more pages than this: what fits in `maxLockMs` at a cold, busy disk's pace
+   * (`maxStepPagesFor`). A step sized from a pace measured while the file was in memory grew to
+   * 16,384 pages on the NAS, and read cold it held the lock 12.2 s (2026-11-29).
+   */
+  maxStepPages?: number;
   /** Pages of the first backup step (later steps are sized from its pace). */
   firstStepPages: number;
   /** A backup Calibre restarted this many times (it wrote between steps) is given up. */
@@ -68,6 +74,8 @@ export type SnapshotJobResult =
       readMs: number;
       /** Longest time one backup step held metadata.db's read lock; 0 when none ran. */
       lockMs: number;
+      /** The pages that step read. */
+      lockPages: number;
     }
   | { ok: false; kind: 'skipped' | 'failed' | 'error'; message: string }
   | {
@@ -78,6 +86,7 @@ export type SnapshotJobResult =
       lockFreeTries: number;
       backups: number;
       lockMs: number;
+      lockPages: number;
     };
 
 const CHUNK = 1 << 20;
@@ -111,10 +120,20 @@ function pause(ms: number): void {
  * The next step's pages: what the last step's pace says fits in half of `maxLockMs` (half: a
  * cold page can take longer than the ones before it), at most double the last step.
  */
-export function nextStepPages(lastPages: number, lastMs: number, maxLockMs: number): number {
+export function nextStepPages(
+  lastPages: number,
+  lastMs: number,
+  maxLockMs: number,
+  maxStepPages = MAX_STEP_PAGES,
+): number {
   const perPage = Math.max(lastMs, 0.05) / Math.max(lastPages, 1);
   const fits = Math.floor(maxLockMs / 2 / perPage);
-  return Math.max(MIN_STEP_PAGES, Math.min(fits, lastPages * 2, MAX_STEP_PAGES));
+  return Math.max(MIN_STEP_PAGES, Math.min(fits, lastPages * 2, maxStepPages, MAX_STEP_PAGES));
+}
+
+/** The most pages one step may read: all of them fit in `maxLockMs` at `coldPageMs` each. */
+export function maxStepPagesFor(maxLockMs: number, coldPageMs: number): number {
+  return Math.max(MIN_STEP_PAGES, Math.floor(maxLockMs / Math.max(coldPageMs, 0.001)));
 }
 
 function sha256Sync(file: string): string {
@@ -202,7 +221,13 @@ export function copyWithoutLock(source: string, tmp: string): boolean {
 }
 
 type BackupOutcome = { done: true } | { done: false; why: string };
-type BackupStats = { steps: number; restarts: number; lockMs: number; busySteps: number };
+type BackupStats = {
+  steps: number;
+  restarts: number;
+  lockMs: number;
+  lockPages: number;
+  busySteps: number;
+};
 
 const START_REFUSED = 'Calibre was committing as the copy began';
 
@@ -257,7 +282,7 @@ async function backupOnce(
         if (Date.now() >= deadline) throw new GiveUp('out of time');
         if (pages === 0) {
           // SQLite's first step copies no page: it only waited for and checked the lock.
-          pages = job.firstStepPages;
+          pages = Math.min(job.firstStepPages, job.maxStepPages ?? MAX_STEP_PAGES);
           stepFrom = Date.now();
           return pages;
         }
@@ -268,8 +293,11 @@ async function backupOnce(
           stepFrom = Date.now();
           return pages;
         }
-        stats.lockMs = Math.max(stats.lockMs, stepMs);
-        pages = nextStepPages(copied, stepMs, job.maxLockMs);
+        if (stepMs > stats.lockMs) {
+          stats.lockMs = stepMs;
+          stats.lockPages = copied;
+        }
+        pages = nextStepPages(copied, stepMs, job.maxLockMs, job.maxStepPages ?? MAX_STEP_PAGES);
         stepFrom = Date.now();
         return pages;
       },
@@ -283,7 +311,11 @@ async function backupOnce(
       pause(busyPauseMs());
       return { done: false, why: START_REFUSED };
     }
-    stats.lockMs = Math.max(stats.lockMs, Date.now() - stepFrom);
+    const lastMs = Date.now() - stepFrom;
+    if (lastMs > stats.lockMs) {
+      stats.lockMs = lastMs;
+      stats.lockPages = Math.min(pages, end.totalPages);
+    }
     return { done: true };
   } catch (err) {
     removeCopy(job.tmp);
@@ -300,7 +332,7 @@ async function backupOnce(
 export async function runSnapshotJob(job: SnapshotJob): Promise<SnapshotJobResult> {
   const started = Date.now();
   const deadline = started + job.budgetMs;
-  const stats: BackupStats = { steps: 0, restarts: 0, lockMs: 0, busySteps: 0 };
+  const stats: BackupStats = { steps: 0, restarts: 0, lockMs: 0, lockPages: 0, busySteps: 0 };
   let lockFree = false;
   let lockFreeTries = 0;
   let readMs = 0;
@@ -345,10 +377,11 @@ export async function runSnapshotJob(job: SnapshotJob): Promise<SnapshotJobResul
       lockFreeTries,
       backups,
       lockMs: stats.lockMs,
+      lockPages: stats.lockPages,
     };
   }
   // Given-up backups count too: their steps held the lock as well.
-  const { steps, restarts, lockMs } = stats;
+  const { steps, restarts, lockMs, lockPages } = stats;
   const copyMs = Date.now() - started;
 
   let libraryUuid: string;
@@ -392,6 +425,7 @@ export async function runSnapshotJob(job: SnapshotJob): Promise<SnapshotJobResul
     backups,
     readMs,
     lockMs,
+    lockPages,
   };
 }
 
