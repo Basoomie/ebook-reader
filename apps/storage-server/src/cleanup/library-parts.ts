@@ -19,6 +19,7 @@ import type { BookmeterListings } from './stage4/bookmeter-listing';
 import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
 import type { SharedIdsPass } from './shared-ids/pass';
+import type { SeriesLinksPass } from './series-links/pass';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -48,6 +49,9 @@ export class LibraryParts {
   sharedIds: SharedIdsPass | null = null;
   sharedIdsRunning: Promise<void> | null = null;
   sharedIdsCache: Cache = null;
+  seriesLinks: SeriesLinksPass | null = null;
+  seriesLinksRunning: Promise<void> | null = null;
+  seriesLinksCache: Cache = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;

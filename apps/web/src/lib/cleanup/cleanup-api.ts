@@ -23,6 +23,7 @@ import type {
 } from './bookmeter-text';
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
 import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
+import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
 import { errorFrom, send, type RequestOptions } from '$lib/library/api';
 
@@ -2890,6 +2891,58 @@ export class CleanupApi {
       `/cleanup/shared-ids/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
       { verdict }
     ) as Promise<{ counts: SidStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Store links in a series
+
+  seriesLinks(): Promise<SlStatus> {
+    return this.request('GET', '/cleanup/series-links') as Promise<SlStatus>;
+  }
+
+  setSeriesLinksMode(mode: SlMode): Promise<SlStatus> {
+    return this.request('PUT', '/cleanup/series-links/mode', { mode }) as Promise<SlStatus>;
+  }
+
+  seriesLinksAgain(): Promise<SlStatus> {
+    return this.request('POST', '/cleanup/series-links/again', {}) as Promise<SlStatus>;
+  }
+
+  seriesLinksList(
+    part: SlPart | null,
+    found: boolean,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: SlLink[] }> {
+    const q = new URLSearchParams({
+      found: found ? '1' : '0',
+      offset: String(offset),
+      limit: String(limit)
+    });
+    if (part) q.set('part', part);
+    return this.request('GET', `/cleanup/series-links/list?${q}`) as Promise<{
+      total: number;
+      items: SlLink[];
+    }>;
+  }
+
+  seriesLinksSpot(): Promise<{ items: SlSpotItem[]; counts: SlStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/series-links/spot') as Promise<{
+      items: SlSpotItem[];
+      counts: SlStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setSeriesLinksVerdict(
+    uuid: string,
+    part: SlPart,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: SlStatus['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/series-links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(part)}`,
+      { verdict }
+    ) as Promise<{ counts: SlStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Bookmeter links

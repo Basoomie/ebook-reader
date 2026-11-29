@@ -64,6 +64,7 @@ import {
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { SharedIdsPass } from './shared-ids/pass';
+import { SeriesLinksPass } from './series-links/pass';
 import { MovePass } from './move/pass';
 import { recentPaceLeftMs } from './move/pace';
 import { moveAnalysisId } from './move/state';
@@ -676,6 +677,19 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    // Store links in a series: this library's pass (series-links/pass.ts).
+    if (a4)
+      parts.seriesLinks = new SeriesLinksPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
       {
@@ -727,6 +741,7 @@ export class CleanupService {
     this.runBookmeter();
     this.runListings();
     this.runSharedIds();
+    this.runSeriesLinks();
     if (this.stopped) return;
     for (const lib of this.cleanupLibraries()) {
       if (this.lp(lib).analysing4) continue;
@@ -1374,6 +1389,7 @@ export class CleanupService {
     this.runLinks();
     this.runListings();
     this.runSharedIds();
+    this.runSeriesLinks();
   }
 
   /**
@@ -1558,6 +1574,60 @@ export class CleanupService {
     if (!target) return;
     this.lp(target).sharedIdsCache = null;
     this.runSharedIdsOf(target);
+  }
+
+  /**
+   * Store links in a series: each library's pass in its own loop (each step works about 25 ms).
+   * Woken by the 5 s round, by answers (its requests) and by the card.
+   */
+  runSeriesLinks(): void {
+    for (const lib of this.cleanupLibraries()) this.runSeriesLinksOf(lib);
+  }
+
+  private runSeriesLinksOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.seriesLinks;
+    if (P.seriesLinksRunning || this.stopped || !pass) return;
+    P.seriesLinksRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: store links in a series failed:', err);
+      } finally {
+        P.seriesLinksRunning = null;
+        P.seriesLinksCache = null;
+      }
+    })();
+  }
+
+  /** Store links in a series: a library's pass (null: no such cleanup library, or none set up). */
+  seriesLinksOf(target: string | null): SeriesLinksPass | null {
+    if (!target) return null;
+    return this.lp(target).seriesLinks;
+  }
+
+  /** Its card; cached 5 s. */
+  seriesLinksStatus(target: string | null, now = Date.now()): unknown {
+    if (!target) return null;
+    const P = this.lp(target);
+    const pass = P.seriesLinks;
+    if (!pass) return null;
+    if (P.seriesLinksCache && now - P.seriesLinksCache.at < 5_000) return P.seriesLinksCache.value;
+    const value = pass.status();
+    P.seriesLinksCache = { at: now, value };
+    return value;
+  }
+
+  /** Drops the card's cached status (after the user's change on the page) and works at once. */
+  seriesLinksChanged(target: string | null): void {
+    if (!target) return;
+    this.lp(target).seriesLinksCache = null;
+    this.runSeriesLinksOf(target);
   }
 
   /** A library's pass (null: no such cleanup library, or none set up). */

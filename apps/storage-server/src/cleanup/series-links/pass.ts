@@ -1,0 +1,1004 @@
+/**
+ * Store links in a series (design `series-store-links.md`; plan approved by the user 2026-11-29,
+ * "Approve the plan", order "Yes, that order"): books of one Calibre series carry the same kinds
+ * of store links. One pass per Calibre library with its own Off / Preview / On
+ * (series_links_state, cleanup.db 46).
+ *
+ * Phases, each resumable (cursors and rows in cleanup.db), in slices of about 25 ms:
+ *   select  every Calibre series of 2+ books (the reader's index, a slice of series at a time):
+ *           a book without an ISBN that a series-mate has, holding a 読書メーター id (its listing's
+ *           store list may name the ISBN); a book without an Amazon id that a series-mate has,
+ *           Amazon never asked by stage 4 (BOOK☆WALKER stood in).
+ *   ask     the listing's store list (`stores:<id>`, the key stage 4 and More Bookmeter use: one
+ *           read before is free) and Amazon's Kindle search for the book (stage 4's own request),
+ *           through the fetch queue behind everything else; a refused request is put back in
+ *           line, never decided from nothing.
+ *   decide  ISBN: the store list's 13-digit ISBN, when no other book holds it (or only the same
+ *           book). Amazon: link discovery's rule B, the book's own search results anchored by a
+ *           series-mate's saved Amazon id, exactly one Kindle entry with the book's title and
+ *           volume. Natively by the new ISBN or ASIN when the book has none.
+ *   propose one identifiers change per book (the new keys only, added), under this pass's
+ *           analysis id (stage 4's own On never plans them).
+ *   spot    50 new links drawn across ISBN and Amazon; the user marks each one. On needs every one
+ *           marked and none wrong.
+ *   write   On only: the proposals made again from the reader's current snapshot, then written
+ *           through stage 4's field batches (Undo per batch).
+ *
+ * Never: a key the book has is changed, a book whose identifiers are the user's is touched, a
+ * change the user undid is made again, a value another book holds is added (unless one book).
+ */
+import type Database from 'better-sqlite3';
+import { createHash } from 'crypto';
+import { performance } from 'perf_hooks';
+import type { Stage2Batches } from '../stage2-batches';
+import type { LinkFacts } from '../stage4/link-rules';
+import { KINDLE_ID, linkRules, seriesEntries, seriesPick } from '../stage4/link-rules';
+import type { Stage4Analysis } from '../stage4/analysis';
+import { parseAmazonSearch } from '../stage4/parse';
+import { pyQuote } from '../stage4/pick';
+import type { FetchQueue, RequestSpec } from '../stage4/queue';
+import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links';
+import { isbnDigits } from '../shared-ids/rules';
+import { sidSpotShares } from '../shared-ids/pass';
+
+export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
+export type SlPhase = (typeof SL_PHASES)[number];
+export type SlMode = 'off' | 'analyse' | 'on';
+export type SlPart = 'isbn' | 'amazon';
+export const SL_PARTS: readonly SlPart[] = ['isbn', 'amazon'];
+/** The Calibre identifier each part adds. */
+export const SL_KEY: Record<SlPart, string> = { isbn: 'isbn', amazon: 'amazon_jp' };
+
+export const SL_SPOT_SIZE = 50;
+export const SL_SPOT_MAX_WRONG = 0;
+/** Behind the daily arrivals, the stages and the other passes (shared ids -3, ratings -5). */
+export const SL_PRIORITY = -4;
+
+const SLICE_MS = 25;
+const SERIES_CHUNK = 200;
+const ROWS = 200;
+/** A request the site kept refusing: put back in line after 10 min, doubled, at most 2 h, 6 times. */
+const RETRY_MS = 10 * 60_000;
+const RETRY_MAX_MS = 2 * 3600_000;
+const TRIES = 6;
+const ANALYSIS_PREFIX = 'series-links:';
+export const slAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+
+export interface SlProgress {
+  run: number;
+  libraryId: string | null;
+  phase: SlPhase;
+  /** select: the last series id read; ask/propose: the last row's key. */
+  cursor: string;
+  startedAt: number | null;
+  phaseStartedAt: number | null;
+  select: { series: number; totalSeries: number; isbn: number; amazon: number };
+  ask: { asked: number; answered: number; total: number };
+  /** Rows by part and state once decided. */
+  outcomes: Record<string, number>;
+  propose: {
+    done: number;
+    proposed: number;
+    held: number;
+    nothing: number;
+    yours: number;
+    undone: number;
+  };
+  spot: { drawnAt: number | null; size: number };
+  write: { rebuilt: boolean; batches: string[]; waiting: string | null; finishedAt: number | null };
+  times: Record<string, number>;
+  longestStepMs: number;
+  finishedAt: number | null;
+}
+
+export function emptySlProgress(run = 1, libraryId: string | null = null): SlProgress {
+  return {
+    run,
+    libraryId,
+    phase: 'select',
+    cursor: '',
+    startedAt: null,
+    phaseStartedAt: null,
+    select: { series: 0, totalSeries: 0, isbn: 0, amazon: 0 },
+    ask: { asked: 0, answered: 0, total: 0 },
+    outcomes: {},
+    propose: { done: 0, proposed: 0, held: 0, nothing: 0, yours: 0, undone: 0 },
+    spot: { drawnAt: null, size: 0 },
+    write: { rebuilt: false, batches: [], waiting: null, finishedAt: null },
+    times: {},
+    longestStepMs: 0,
+    finishedAt: null,
+  };
+}
+
+export interface SlState {
+  libraryId: string;
+  mode: SlMode;
+  progress: SlProgress;
+  updatedAt: number;
+}
+
+export interface SeriesLinksDeps {
+  db: Database.Database;
+  /** ttsu.db (the reader's index of Calibre). */
+  main: Database.Database | null;
+  analysis: Stage4Analysis;
+  queue: FetchQueue;
+  batches: Stage2Batches;
+  libraryId: string;
+  /** Stage 4's analysis, one-time passes and AI check are done (its evidence is final). */
+  stage4Done: () => boolean;
+  /** Why a write must wait now (a batch open, stages 1-3 writing, the safety checks), else null. */
+  writeWait: (libraryId: string) => string | null;
+  log?: (m: string) => void;
+}
+
+export type SlStep = 'more' | 'wait' | 'idle';
+
+interface BookRow {
+  calibre_uuid: string;
+  calibre_id: number;
+  part: SlPart;
+  state: string;
+  series_id: number;
+  source: string | null;
+  request_id: number | null;
+  tries: number;
+  value: string | null;
+  natively: string | null;
+  how: string | null;
+  why: string | null;
+  title: string | null;
+}
+
+/** A new link as the page shows it. */
+export interface SlLinkView {
+  uuid: string;
+  calibreId: number;
+  part: SlPart;
+  state: string;
+  value: string | null;
+  natively: string | null;
+  why: string | null;
+  /** The store's own title for the link (Amazon's entry), when there is one. */
+  storeTitle: string | null;
+  title: string | null;
+  series: string | null;
+  number: number | null;
+  proposal: string | null;
+}
+
+/** The draw's order: a fixed hash of the run, the book and the part. */
+export function slSpotOrderKey(run: number, uuid: string, part: string): string {
+  return createHash('sha256').update(`sl-spot:${run}:${uuid}:${part}`).digest('hex');
+}
+
+/** The identifiers a book has once `add` is added (only keys it has none of). */
+export function idsWith(
+  current: Record<string, string>,
+  add: Record<string, string>,
+): { ids: Record<string, string>; added: Record<string, string> } {
+  const ids: Record<string, string> = { ...current };
+  const added: Record<string, string> = {};
+  for (const [k, v] of Object.entries(add))
+    if (v && !ids[k]) {
+      ids[k] = v;
+      added[k] = v;
+    }
+  return { ids, added };
+}
+
+/** A 13-digit ISBN from a store list's value, else null. */
+export function cleanIsbn(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const d = isbnDigits(v);
+  return /^97[89]\d{10}$/.test(d) ? d : null;
+}
+
+export class SeriesLinksPass {
+  private readonly db: Database.Database;
+  private readonly lib: string;
+
+  constructor(private readonly deps: SeriesLinksDeps) {
+    this.db = deps.db;
+    this.lib = deps.libraryId;
+  }
+
+  // ------------------------------------------------------------ state
+
+  state(): SlState {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO series_links_state (library_id, updated_at) VALUES (?, 0)`)
+      .run(this.lib);
+    const r = this.db
+      .prepare('SELECT * FROM series_links_state WHERE library_id = ?')
+      .get(this.lib) as { mode: SlMode; progress_json: string; updated_at: number };
+    const stored = JSON.parse(r.progress_json) as Partial<SlProgress>;
+    return {
+      libraryId: this.lib,
+      mode: r.mode,
+      progress: stored.phase ? { ...emptySlProgress(), ...stored } : emptySlProgress(),
+      updatedAt: r.updated_at,
+    };
+  }
+
+  private save(p: SlProgress): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO series_links_state (library_id, updated_at) VALUES (?, 0)`)
+      .run(this.lib);
+    this.db
+      .prepare(
+        'UPDATE series_links_state SET progress_json = ?, updated_at = ? WHERE library_id = ?',
+      )
+      .run(JSON.stringify(p), Date.now(), this.lib);
+  }
+
+  /** Off / Preview / On. On only after the spot check passed. */
+  setMode(mode: SlMode): void {
+    if (mode === 'on' && !this.spotPassed())
+      throw new Error('On needs the spot check first: every one of its links marked, none wrong');
+    this.state();
+    this.db
+      .prepare('UPDATE series_links_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+      .run(mode, Date.now(), this.lib);
+    this.deps.log?.(`Store links in a series: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  /** A new run from the start (books added or changed since). Refused while writing. */
+  again(): void {
+    const p = this.state().progress;
+    if (p.phase === 'write') throw new Error('The links are being written: wait for that to end');
+    this.startRun(emptySlProgress(p.run + 1, this.lib));
+    this.deps.log?.('Store links in a series: looking again from the start');
+  }
+
+  private startRun(fresh: SlProgress): void {
+    const db = this.db;
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
+           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+      ).run(this.lib);
+      db.prepare('DELETE FROM series_links_books WHERE library_id = ?').run(this.lib);
+      db.prepare('DELETE FROM series_links_spot WHERE library_id = ?').run(this.lib);
+      this.save(fresh);
+    })();
+  }
+
+  /** One step of the pass; 'idle' when there is nothing to do now, 'wait' on the requests. */
+  async step(): Promise<SlStep> {
+    const st = this.state();
+    if (st.mode === 'off' || !this.deps.main || !this.deps.stage4Done()) return 'idle';
+    const p = st.progress;
+    if (p.libraryId !== this.lib) {
+      this.startRun(emptySlProgress(p.run + (p.libraryId ? 1 : 0), this.lib));
+      return 'more';
+    }
+    if (p.phase === 'done') return 'idle';
+    p.startedAt ??= Date.now();
+    p.phaseStartedAt ??= Date.now();
+    const phase = p.phase;
+    // Read before the step is timed: the snapshot (stage 4's own, once per change) and, in slices,
+    // stage 3's answers and the title index (the shared-id guard, the link rules).
+    if (phase === 'select' || phase === 'decide' || phase === 'propose') {
+      this.deps.analysis.loadSnapshot(this.lib);
+      await this.deps.analysis.prepareSharedIds(this.lib);
+    }
+    const t = performance.now();
+    let r: SlStep;
+    try {
+      r = await this.phaseStep(st, p);
+    } finally {
+      const ms = performance.now() - t;
+      p.times[phase] = (p.times[phase] ?? 0) + ms;
+      if (phase !== 'write' && ms > p.longestStepMs) p.longestStepMs = Math.round(ms);
+      this.save(p);
+    }
+    return r;
+  }
+
+  private next(p: SlProgress, phase: SlPhase): void {
+    this.deps.log?.(`Store links in a series: ${p.phase} done; ${phase} next`);
+    p.phase = phase;
+    p.cursor = '';
+    p.phaseStartedAt = Date.now();
+    if (phase === 'done') p.finishedAt = Date.now();
+  }
+
+  private async phaseStep(st: SlState, p: SlProgress): Promise<SlStep> {
+    switch (p.phase) {
+      case 'select':
+        return this.selectStep(p);
+      case 'ask':
+        return this.askStep(p);
+      case 'decide':
+        return this.decideStep(p);
+      case 'propose':
+        return this.proposeStep(p);
+      case 'spot':
+        return this.spotStep(st, p);
+      case 'write':
+        return this.writeStep(st, p);
+      default:
+        return 'idle';
+    }
+  }
+
+  // ------------------------------------------------------------ select
+
+  private isYours(uuid: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM user_fields WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'`,
+      )
+      .get(this.lib, uuid);
+  }
+
+  private selectStep(p: SlProgress): SlStep {
+    const main = this.deps.main!;
+    if (p.cursor === '' && p.select.series === 0)
+      p.select.totalSeries = (
+        main.prepare('SELECT COUNT(*) AS n FROM series').get() as { n: number }
+      ).n;
+    const after = p.cursor ? Number(p.cursor) : -1;
+    const series = (
+      main
+        .prepare(`SELECT id FROM series WHERE id > ? ORDER BY id LIMIT ${SERIES_CHUNK}`)
+        .all(after) as { id: number }[]
+    ).map((r) => r.id);
+    if (!series.length) {
+      p.ask.total = (
+        this.db
+          .prepare(`SELECT COUNT(*) AS n FROM series_links_books WHERE library_id = ?`)
+          .get(this.lib) as { n: number }
+      ).n;
+      this.next(p, 'ask');
+      return 'more';
+    }
+    // One series at a time, the join forced from the series' books to their sources (the
+    // planner otherwise walked every present source of the library first: 30 s for 200 series
+    // on the NAS, 2026-11-29), until the slice's time is spent.
+    const booksOf = main.prepare(
+      `SELECT b.id AS bid, bs.calibre_uuid AS u, bs.calibre_id AS cid
+       FROM books b INDEXED BY books_series CROSS JOIN book_sources bs INDEXED BY book_sources_book
+         ON bs.book_id = b.id
+       WHERE b.series_id = ? AND bs.kind = 'calibre' AND bs.library_id = ?
+         AND bs.missing_at IS NULL AND bs.calibre_uuid IS NOT NULL`,
+    );
+    const put = this.db.prepare(
+      `INSERT OR IGNORE INTO series_links_books (library_id, calibre_uuid, calibre_id, part, state, series_id, source, updated_at)
+       VALUES (?, ?, ?, ?, 'open', ?, ?, ?)`,
+    );
+    const a = this.deps.analysis;
+    const t0 = performance.now();
+    for (const sid of series) {
+      if (performance.now() - t0 > SLICE_MS) break;
+      p.cursor = String(sid);
+      p.select.series++;
+      const list = booksOf.all(sid, this.lib) as { bid: string; u: string; cid: number }[];
+      if (list.length < 2) continue;
+      const ids = new Map<string, Record<string, string>>();
+      const bph = list.map(() => '?').join(', ');
+      for (const r of main
+        .prepare(
+          `SELECT book_id, type, value FROM book_identifiers WHERE book_id IN (${bph})
+             AND type IN ('isbn', 'amazon_jp', 'bookmeter')`,
+        )
+        .all(...list.map((b) => b.bid)) as { book_id: string; type: string; value: string }[])
+        (ids.get(r.book_id) ?? ids.set(r.book_id, {}).get(r.book_id)!)[r.type] = r.value;
+      const has = (k: string) => list.some((b) => ids.get(b.bid)?.[k]);
+      const now = Date.now();
+      this.db.transaction(() => {
+        for (const b of list) {
+          const own = ids.get(b.bid) ?? {};
+          if (has('isbn') && !own.isbn && own.bookmeter && !this.isYours(b.u)) {
+            put.run(this.lib, b.u, b.cid, 'isbn', sid, own.bookmeter, now);
+            p.select.isbn++;
+          }
+          if (has('amazon_jp') && !own.amazon_jp && !this.isYours(b.u)) {
+            const ev = a.loadOnline(this.lib, b.u);
+            if (ev && (ev.amazon.standin || !ev.amazon.asked) && ev.query?.title) {
+              put.run(
+                this.lib,
+                b.u,
+                b.cid,
+                'amazon',
+                sid,
+                `${ev.query.title} ${ev.query.author}`.trim(),
+                now,
+              );
+              p.select.amazon++;
+            }
+          }
+        }
+      })();
+    }
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ ask
+
+  private askStep(p: SlProgress): SlStep {
+    const db = this.db;
+    const t0 = performance.now();
+    // New rows: their requests (a list or search read before is answered at once).
+    const open = db
+      .prepare(
+        `SELECT calibre_uuid, part, source FROM series_links_books
+         WHERE library_id = ? AND state = 'open' LIMIT ${ROWS}`,
+      )
+      .all(this.lib) as { calibre_uuid: string; part: SlPart; source: string }[];
+    if (open.length) {
+      const upd = db.prepare(
+        `UPDATE series_links_books SET state = 'asked', request_id = ?, updated_at = ?
+         WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
+      );
+      db.transaction(() => {
+        for (const r of open) {
+          if (performance.now() - t0 > SLICE_MS) break;
+          const q = this.deps.queue.enqueue(this.request(r.part, r.source), null);
+          upd.run(q.id, Date.now(), this.lib, r.calibre_uuid, r.part);
+          p.ask.asked++;
+        }
+      })();
+      return 'more';
+    }
+    // Answered: kept for the decision; refused: put back in line (never decided from nothing).
+    const rows = db
+      .prepare(
+        `SELECT b.calibre_uuid, b.part, b.request_id, b.tries, r.state AS rstate
+         FROM series_links_books b JOIN fetch_requests r ON r.id = b.request_id
+         WHERE b.library_id = ? AND b.state = 'asked' AND r.state IN ('done', 'gone', 'failed')
+         LIMIT ${ROWS}`,
+      )
+      .all(this.lib) as {
+      calibre_uuid: string;
+      part: SlPart;
+      request_id: number;
+      tries: number;
+      rstate: string;
+    }[];
+    const set = db.prepare(
+      `UPDATE series_links_books SET state = ?, tries = ?, updated_at = ?
+       WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
+    );
+    db.transaction(() => {
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS) break;
+        if (r.rstate === 'failed' && r.tries + 1 < TRIES) {
+          const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** r.tries);
+          this.deps.queue.requeue(r.request_id, SL_PRIORITY, Date.now(), Date.now() + wait);
+          set.run('asked', r.tries + 1, Date.now(), this.lib, r.calibre_uuid, r.part);
+          continue;
+        }
+        set.run(
+          r.rstate === 'done' ? 'answered' : 'refused',
+          r.tries,
+          Date.now(),
+          this.lib,
+          r.calibre_uuid,
+          r.part,
+        );
+        p.ask.answered++;
+      }
+    })();
+    const waiting = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM series_links_books WHERE library_id = ? AND state = 'asked'`,
+        )
+        .get(this.lib) as { n: number }
+    ).n;
+    if (waiting) return rows.length ? 'more' : 'wait';
+    this.next(p, 'decide');
+    return 'more';
+  }
+
+  private request(part: SlPart, source: string): RequestSpec {
+    return part === 'isbn'
+      ? {
+          site: 'bookmeter',
+          key: `stores:${source}`,
+          url: bookmeterStoresUrl(source),
+          accept: 'application/json, text/javascript, */*; q=0.01',
+          priority: SL_PRIORITY,
+        }
+      : {
+          site: 'amazon-search',
+          key: source,
+          url: `https://www.amazon.co.jp/s?k=${pyQuote(source)}&i=digital-text`,
+          priority: SL_PRIORITY,
+        };
+  }
+
+  // ------------------------------------------------------------ decide
+
+  private decideStep(p: SlProgress): SlStep {
+    const db = this.db;
+    const rows = db
+      .prepare(
+        `SELECT * FROM series_links_books WHERE library_id = ? AND state IN ('answered', 'refused')
+         ORDER BY series_id LIMIT ${ROWS}`,
+      )
+      .all(this.lib) as BookRow[];
+    if (!rows.length) {
+      this.tally(p);
+      this.next(p, 'propose');
+      return 'more';
+    }
+    const a = this.deps.analysis;
+    a.loadSnapshot(this.lib);
+    const held = (uuid: string) => a.heldElsewhere(this.lib, uuid);
+    const set = db.prepare(
+      `UPDATE series_links_books SET state = ?, value = ?, natively = ?, how = ?, why = ?, title = ?, updated_at = ?
+       WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
+    );
+    const t0 = performance.now();
+    // One transaction per slice: a commit per row waits on the disk each time.
+    db.transaction(() => {
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS) break;
+        const out = (
+          state: string,
+          value: string | null,
+          why: string | null,
+          title: string | null = null,
+        ) => {
+          const nat = value && state === 'found' ? this.nativelyFor(r, value) : null;
+          set.run(
+            state,
+            value,
+            nat,
+            state === 'found' ? 'series' : null,
+            why,
+            title,
+            Date.now(),
+            this.lib,
+            r.calibre_uuid,
+            r.part,
+          );
+        };
+        if (r.state === 'refused') {
+          out('none', null, 'The site never answered');
+          continue;
+        }
+        const body = r.request_id ? this.deps.queue.readAnswer(r.request_id) : null;
+        if (!body) {
+          out('none', null, 'The answer could not be read');
+          continue;
+        }
+        if (r.part === 'isbn') {
+          const isbn = cleanIsbn(parseBookmeterStores(body).isbn);
+          if (!isbn) out('none', null, 'Its 読書メーター listing names no ISBN');
+          else if (held(r.calibre_uuid)('isbn', isbn))
+            out('none', isbn, 'Another book holds this ISBN');
+          else out('found', isbn, null);
+          continue;
+        }
+        // Amazon: rule B on the series, the book's own search results as its list.
+        const group = this.seriesFacts(r.series_id, r.calibre_uuid);
+        const f = group.find((x) => x.uuid === r.calibre_uuid);
+        if (!f) {
+          out('none', null, 'Stage 4 has no record of the book');
+          continue;
+        }
+        f.amazonList = parseAmazonSearch(body).filter(([id]) => KINDLE_ID.test(id));
+        const entries = seriesEntries(group, 'amazon');
+        const pick = seriesPick(
+          linkRules(),
+          f,
+          entries,
+          (id) => a.holdersOf(this.lib, 'amazon_jp', id).length > 0,
+        );
+        if (!pick)
+          out(
+            'none',
+            null,
+            f.amazonList.length ? 'No one Kindle result is this book' : 'Amazon found nothing',
+          );
+        else if (held(r.calibre_uuid)('amazon_jp', pick.id))
+          out('none', pick.id, 'Another book holds this id');
+        else out('found', pick.id, null, pick.title);
+      }
+    })();
+    return 'more';
+  }
+
+  /** The series' books as link discovery reads them (the reader's index of this Calibre series). */
+  private seriesFacts(seriesId: number, uuid: string): LinkFacts[] {
+    const uuids = (
+      this.deps
+        .main!.prepare(
+          `SELECT bs.calibre_uuid AS u FROM books b INDEXED BY books_series CROSS JOIN book_sources bs
+             INDEXED BY book_sources_book ON bs.book_id = b.id
+           WHERE b.series_id = ? AND bs.kind = 'calibre' AND bs.library_id = ? AND bs.missing_at IS NULL`,
+        )
+        .all(seriesId, this.lib) as { u: string }[]
+    ).map((r) => r.u);
+    // The book itself as link discovery reads it; its series-mates only for what rule B reads of
+    // them (their saved ids and authors, from the snapshot): stage 4's facts of every member took
+    // 1 s for a long series on the NAS (2026-11-29).
+    const a = this.deps.analysis;
+    return uuids
+      .map((u): LinkFacts | null => {
+        if (u === uuid) return a.linkFacts(this.lib, u);
+        const b = a.snapshotBook(this.lib, u);
+        if (!b) return null;
+        const ex = a.calibreExtras(this.lib, b.calibreId);
+        return {
+          uuid: u,
+          calibreId: b.calibreId,
+          decided: {
+            t: b.title,
+            au: b.authors,
+            se: ex?.series ?? null,
+            ix: ex?.seriesIndex ?? null,
+            fmt: null,
+          },
+          calibre: {
+            title: b.title,
+            authors: b.authors,
+            series: ex?.series ?? null,
+            index: ex?.seriesIndex ?? null,
+            ids: { ...b.identifiers },
+          },
+          opfTitle: null,
+          own: [b.title],
+          amazonRejected: null,
+          amazon: null,
+          amazonList: [],
+          ranobedb: null,
+          ranobedbList: [],
+          bookwalker: null,
+          bookwalkerList: [],
+        };
+      })
+      .filter((f): f is LinkFacts => !!f);
+  }
+
+  private nativelyFor(r: BookRow, value: string): string | null {
+    const ids = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers ?? {};
+    if (ids.natively) return null;
+    return r.part === 'isbn'
+      ? this.deps.analysis.nativelyId(ids.amazon_jp ?? null, value)
+      : this.deps.analysis.nativelyId(value, ids.isbn ?? null);
+  }
+
+  private tally(p: SlProgress): void {
+    const out: Record<string, number> = {};
+    for (const r of this.db
+      .prepare(
+        `SELECT part, state, COUNT(*) AS n FROM series_links_books WHERE library_id = ? GROUP BY part, state`,
+      )
+      .all(this.lib) as { part: string; state: string; n: number }[])
+      out[`${r.part}:${r.state}`] = r.n;
+    p.outcomes = out;
+  }
+
+  // ------------------------------------------------------------ propose
+
+  /**
+   * The book's identifiers change under the pass's analysis id, from the reader's current
+   * snapshot (only keys it has none of). Its earlier open row is replaced. Held while another
+   * identifiers change of the book is open; never for a book whose identifiers are the user's,
+   * nor after the user undid one of this pass's.
+   */
+  proposeOne(
+    run: number,
+    uuid: string,
+  ): 'proposed' | 'held' | 'nothing' | 'yours' | 'undone' | 'gone' | 'written' {
+    const db = this.db;
+    const lib = this.lib;
+    const found = db
+      .prepare(
+        `SELECT part, value, natively FROM series_links_books WHERE library_id = ? AND calibre_uuid = ? AND state = 'found'`,
+      )
+      .all(lib, uuid) as { part: SlPart; value: string; natively: string | null }[];
+    const book = this.deps.analysis.snapshotBook(lib, uuid);
+    const aid = slAnalysisId(run);
+    const rows = db
+      .prepare(
+        `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'`,
+      )
+      .all(lib, uuid) as { id: number; state: string; analysis_id: string | null }[];
+    const mine = rows.filter((r) => r.analysis_id === aid);
+    const dropMine = () => {
+      for (const m of mine)
+        if (m.state === 'proposed')
+          db.prepare(
+            'DELETE FROM proposed_changes WHERE id = ? AND state = ? AND batch_id IS NULL',
+          ).run(m.id, 'proposed');
+    };
+    if (!found.length || !book) {
+      dropMine();
+      return 'gone';
+    }
+    if (mine.some((m) => m.state === 'applied' || m.state === 'queued')) return 'written';
+    const ours = (r: { analysis_id: string | null }) =>
+      (r.analysis_id ?? '').startsWith(ANALYSIS_PREFIX);
+    const setOutcome = db.prepare(
+      `UPDATE series_links_books SET proposed = ?, outcome = ?, updated_at = ?
+       WHERE library_id = ? AND calibre_uuid = ? AND state = 'found'`,
+    );
+    if (rows.some((r) => ours(r) && r.state === 'undone')) {
+      dropMine();
+      setOutcome.run(0, 'undone', Date.now(), lib, uuid);
+      return 'undone';
+    }
+    const other = rows.some(
+      (r) => r.analysis_id !== aid && (r.state === 'proposed' || r.state === 'queued'),
+    );
+    const add: Record<string, string> = {};
+    for (const f of found) {
+      add[SL_KEY[f.part]] = f.value;
+      if (f.natively) add.natively = f.natively;
+    }
+    const { ids, added } = idsWith(book.identifiers, add);
+    const now = Date.now();
+    let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';
+    db.transaction(() => {
+      dropMine();
+      if (this.isYours(uuid)) out = 'yours';
+      else if (!Object.keys(added).length) out = 'nothing';
+      else if (other) out = 'held';
+      if (out !== 'proposed') {
+        setOutcome.run(0, out, now, lib, uuid);
+        return;
+      }
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'identifiers', ?, ?, 'series-links', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+      ).run(
+        lib,
+        book.calibreId,
+        uuid,
+        JSON.stringify(book.identifiers),
+        JSON.stringify(ids),
+        JSON.stringify({ added }),
+        aid,
+        now,
+        now,
+      );
+      setOutcome.run(1, 'proposed', now, lib, uuid);
+    })();
+    return out;
+  }
+
+  private proposeChunk(p: SlProgress): boolean {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT calibre_uuid FROM series_links_books
+         WHERE library_id = ? AND state = 'found' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT ${ROWS}`,
+      )
+      .all(this.lib, p.cursor) as { calibre_uuid: string }[];
+    if (p.cursor === '')
+      p.propose = { done: 0, proposed: 0, held: 0, nothing: 0, yours: 0, undone: 0 };
+    if (!rows.length) return false;
+    this.deps.analysis.loadSnapshot(this.lib);
+    const t0 = performance.now();
+    // One transaction per slice (each book's own is a savepoint inside it).
+    this.db.transaction(() => {
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS) break;
+        p.cursor = r.calibre_uuid;
+        p.propose.done++;
+        const o = this.proposeOne(p.run, r.calibre_uuid);
+        if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours' || o === 'undone')
+          p.propose[o]++;
+      }
+    })();
+    return true;
+  }
+
+  private proposeStep(p: SlProgress): SlStep {
+    if (this.proposeChunk(p)) return 'more';
+    this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ the spot check
+
+  private spotStep(st: SlState, p: SlProgress): SlStep {
+    if (p.spot.drawnAt === null) {
+      this.drawSpot(p);
+      return 'more';
+    }
+    if (st.mode === 'on' && this.spotPassed()) {
+      this.next(p, 'write');
+      return 'more';
+    }
+    return 'idle';
+  }
+
+  /** Draws the spot check's links from those proposed, across ISBN and Amazon. */
+  drawSpot(p: SlProgress): void {
+    const db = this.db;
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid, part FROM series_links_books WHERE library_id = ? AND state = 'found' AND proposed = 1`,
+      )
+      .all(this.lib) as { calibre_uuid: string; part: SlPart }[];
+    const by: Record<string, { calibre_uuid: string; part: SlPart }[]> = {};
+    for (const r of rows) (by[r.part] ??= []).push(r);
+    const shares = sidSpotShares(
+      Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
+      SL_SPOT_SIZE,
+    );
+    const put = db.prepare(
+      `INSERT OR REPLACE INTO series_links_spot (library_id, calibre_uuid, part, position, verdict, decided_at)
+       VALUES (?, ?, ?, ?, NULL, NULL)`,
+    );
+    let pos = 0;
+    db.transaction(() => {
+      db.prepare('DELETE FROM series_links_spot WHERE library_id = ?').run(this.lib);
+      for (const s of Object.keys(by).sort()) {
+        const pick = by[s]
+          .map((x) => ({ x, k: slSpotOrderKey(p.run, x.calibre_uuid, x.part) }))
+          .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
+          .slice(0, shares[s] ?? 0);
+        for (const { x } of pick) put.run(this.lib, x.calibre_uuid, x.part, pos++);
+      }
+    })();
+    p.spot.drawnAt = Date.now();
+    p.spot.size = pos;
+    this.deps.log?.(`Store links in a series: the spot check is ready (${pos} links)`);
+  }
+
+  spotCounts(): { size: number; right: number; wrong: number; open: number } {
+    const rows = this.db
+      .prepare(
+        'SELECT verdict, COUNT(*) AS n FROM series_links_spot WHERE library_id = ? GROUP BY verdict',
+      )
+      .all(this.lib) as { verdict: string | null; n: number }[];
+    const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
+    const size = rows.reduce((a, r) => a + r.n, 0);
+    return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
+  }
+
+  /** Every link of the spot check marked and none wrong. */
+  spotPassed(): boolean {
+    const c = this.spotCounts();
+    return c.size > 0 && c.open === 0 && c.wrong <= SL_SPOT_MAX_WRONG;
+  }
+
+  setVerdict(uuid: string, part: string, verdict: 'right' | 'wrong' | null): void {
+    const st = this.state();
+    if (st.progress.phase === 'write' || st.progress.phase === 'done')
+      throw new Error('The spot check is closed: its links are being written or were written');
+    const r = this.db
+      .prepare(
+        'UPDATE series_links_spot SET verdict = ?, decided_at = ? WHERE library_id = ? AND calibre_uuid = ? AND part = ?',
+      )
+      .run(verdict, verdict ? Date.now() : null, this.lib, uuid, part);
+    if (r.changes === 0) throw new Error('Not one of the spot check’s links');
+    if (st.mode === 'on' && !this.spotPassed()) this.setMode('analyse');
+  }
+
+  // ------------------------------------------------------------ writing (On)
+
+  private async writeStep(st: SlState, p: SlProgress): Promise<SlStep> {
+    if (st.mode !== 'on') return 'idle';
+    if (!p.write.rebuilt) {
+      if (this.proposeChunk(p)) return 'more';
+      p.write.rebuilt = true;
+      p.cursor = '';
+      return 'more';
+    }
+    const wait = this.deps.writeWait(this.lib);
+    if (wait) {
+      p.write.waiting = wait;
+      return 'wait';
+    }
+    const r = await this.deps.batches.plan(this.lib, { analysisId: slAnalysisId(p.run) });
+    if (r.batch) {
+      p.write.batches.push(r.batch.id);
+      p.write.waiting = 'A batch is being applied';
+      this.deps.log?.(`Store links in a series: batch ${r.batch.id} planned`);
+      return 'wait';
+    }
+    if (r.reason && !/nothing/i.test(r.reason)) {
+      p.write.waiting = r.reason;
+      return 'wait';
+    }
+    p.write.waiting = null;
+    p.write.finishedAt = Date.now();
+    this.next(p, 'done');
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ the page
+
+  /** The pass's state for the card (counts, the bar, the spot check). */
+  status(): {
+    mode: SlMode;
+    progress: SlProgress;
+    proposals: Record<string, number>;
+    spot: { size: number; right: number; wrong: number; open: number; passed: boolean };
+    bar: { phase: SlPhase; done: number; total: number | null } | null;
+  } {
+    const st = this.state();
+    const p = st.progress;
+    const proposals: Record<string, number> = {};
+    for (const r of this.db
+      .prepare(
+        `SELECT state, COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id = ? GROUP BY state`,
+      )
+      .all(this.lib, slAnalysisId(p.run)) as { state: string; n: number }[])
+      proposals[r.state] = r.n;
+    const c = this.spotCounts();
+    const bar =
+      p.phase === 'select'
+        ? { phase: p.phase, done: p.select.series, total: p.select.totalSeries || null }
+        : p.phase === 'ask'
+          ? { phase: p.phase, done: p.ask.answered, total: p.ask.total || null }
+          : p.phase === 'write'
+            ? {
+                phase: p.phase,
+                done: proposals.applied ?? 0,
+                total:
+                  (proposals.applied ?? 0) + (proposals.proposed ?? 0) + (proposals.queued ?? 0),
+              }
+            : null;
+    return {
+      mode: st.mode,
+      progress: p,
+      proposals,
+      spot: { ...c, passed: this.spotPassed() },
+      bar,
+    };
+  }
+
+  /** New links (state 'found') or the rest, a page at a time, with the books' titles. */
+  listLinks(
+    part: SlPart | null,
+    found: boolean,
+    offset: number,
+    limit: number,
+  ): { total: number; items: SlLinkView[] } {
+    const where = `library_id = ? AND ${found ? "state = 'found'" : "state != 'found'"}${part ? ' AND part = ?' : ''}`;
+    const args: unknown[] = part ? [this.lib, part] : [this.lib];
+    const total = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM series_links_books WHERE ${where}`)
+        .get(...args) as { n: number }
+    ).n;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM series_links_books WHERE ${where} ORDER BY series_id, calibre_id LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, offset) as (BookRow & { outcome: string | null })[];
+    return { total, items: rows.map((r) => this.view(r)) };
+  }
+
+  listSpot(): (SlLinkView & { verdict: string | null })[] {
+    const rows = this.db
+      .prepare(
+        `SELECT b.*, s.verdict FROM series_links_spot s JOIN series_links_books b
+           ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid AND b.part = s.part
+         WHERE s.library_id = ? ORDER BY s.position`,
+      )
+      .all(this.lib) as (BookRow & { outcome: string | null; verdict: string | null })[];
+    return rows.map((r) => ({ ...this.view(r), verdict: r.verdict }));
+  }
+
+  private view(r: BookRow & { outcome?: string | null }): SlLinkView {
+    const b = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid);
+    const ex = b ? this.deps.analysis.calibreExtras(this.lib, b.calibreId) : null;
+    return {
+      uuid: r.calibre_uuid,
+      calibreId: r.calibre_id,
+      part: r.part,
+      state: r.state,
+      value: r.value,
+      natively: r.natively,
+      why: r.why,
+      storeTitle: r.title,
+      title: b?.title ?? null,
+      series: ex?.series ?? null,
+      number: ex?.seriesIndex ?? null,
+      proposal: r.outcome ?? null,
+    };
+  }
+}

@@ -1,0 +1,67 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { slBar, slLines, slSpotLine, type SlStatus } from './series-links-text';
+
+const base = (
+  over: Partial<SlStatus['progress']> = {},
+  rest: Partial<SlStatus> = {}
+): SlStatus => ({
+  mode: 'analyse',
+  progress: {
+    run: 1,
+    phase: 'ask',
+    phaseStartedAt: 1000,
+    select: { series: 10, totalSeries: 10, isbn: 120, amazon: 30 },
+    ask: { asked: 150, answered: 50, total: 150 },
+    outcomes: {},
+    propose: { done: 0, proposed: 0, held: 0, nothing: 0, yours: 0, undone: 0 },
+    spot: { drawnAt: null, size: 0 },
+    write: { batches: [], waiting: null, finishedAt: null },
+    finishedAt: null,
+    ...over
+  },
+  proposals: {},
+  spot: { size: 0, right: 0, wrong: 0, open: 0, passed: false },
+  bar: { phase: 'ask', done: 50, total: 150 },
+  ...rest
+});
+
+describe('store links in a series: the card', () => {
+  it('shows the step, how far and the time left from its pace', () => {
+    // 50 of 150 in 10 minutes: 20 minutes left.
+    expect(slBar(base(), 1000 + 10 * 60_000)).toEqual({
+      label: 'Step 2 of 4: Reading 読書メーター’s store lists and Amazon’s searches (50 of 150)',
+      fraction: 1 / 3,
+      eta: 'about 20 min left'
+    });
+    expect(slBar(base({}, { bar: null }))).toBeNull();
+  });
+
+  it('says what was found and what waits', () => {
+    const s = base(
+      {
+        phase: 'spot',
+        outcomes: { 'isbn:found': 80, 'isbn:none': 40, 'amazon:found': 20, 'amazon:none': 10 },
+        propose: { done: 95, proposed: 90, held: 3, nothing: 0, yours: 2, undone: 0 }
+      },
+      {
+        proposals: { proposed: 90 },
+        spot: { size: 50, right: 10, wrong: 0, open: 40, passed: false }
+      }
+    );
+    expect(slLines(s)).toEqual([
+      'Books missing a link their series has: 120 without the ISBN (with a 読書メーター listing), 30 without the Amazon id (Amazon never asked).',
+      'Found: ISBN 80 (40 not found), Amazon 20 (10 not found).',
+      'Books: 90 to write, 0 written.',
+      'Left alone: 3 wait: another change of their store links is open, 2 with store links you edited.'
+    ]);
+    expect(slSpotLine(s)).toBe(
+      'Spot check: 10 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
+    );
+  });
+});
