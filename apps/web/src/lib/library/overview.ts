@@ -1,0 +1,441 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+import { FORMAT_LABELS, GENRE_LABELS } from './tag-kinds';
+
+/**
+ * The Library's Overview tab (docs/design/library-overview.md): what the library holds next to
+ * what you have read, counted from one list of books. Pure code, no imports but the tag labels:
+ * the storage server runs it from the query bundle (`pnpm build:server-query`) in its search
+ * worker, and the offline Library runs it on this device's catalog. Both pass the shared fixture
+ * apps/storage-server/tests/fixtures/library-overview.json: change both together.
+ *
+ * Rules:
+ * - Finished: status Completed or any finished read-through (Next in your series' rule).
+ * - Started: a status other than Unread, or any read-through. Reading now: status Reading.
+ * - A book with two format tags counts once, under the first of FORMAT_LABELS.
+ * - Your level: the median Natively level of your last `levelBooks` finished books that have
+ *   one (newest finished day first), at least 5 of them, rounded.
+ * - Series (one library each): started when a book is; caught up when the highest-numbered
+ *   main volume (not N.1 bonus or N.9 omnibus) is finished; partway = started, not caught up.
+ * - Authors: "Unknown" (Calibre's word for no author) is left out.
+ * - Months: the last 12, the current one last, in the caller's day keys (its time zone).
+ */
+
+export interface OverviewBook {
+  id: string;
+  library: string;
+  series: string | null;
+  index: number | null;
+  chars: number | null;
+  level: number | null;
+  /** When it came into the library (ms). */
+  added: number;
+  tags: readonly string[];
+  authors: readonly string[];
+}
+
+export interface OverviewReadThrough {
+  finished: boolean;
+  /** YYYY-MM-DD or null. */
+  finishedOn: string | null;
+  startedOn: string | null;
+}
+
+/** A book's reading facts; a book without any is unread and not started. */
+export interface OverviewState {
+  status: string | null;
+  readThroughs: readonly OverviewReadThrough[];
+}
+
+export interface OverviewOptions {
+  /** "Your level": how many recent finished books with a level it is worked out from. */
+  levelBooks: number;
+  now: number;
+  /** YYYY-MM-DD of a moment, in the time zone months are counted in. */
+  dayKey: (ms: number) => string;
+}
+
+export interface OverviewRow {
+  label: string;
+  books: number;
+  finished: number;
+  /** The Library search the row's name opens. */
+  query: string;
+}
+
+export interface OverviewMonth {
+  /** YYYY-MM */
+  key: string;
+  added: number;
+  /** Of those, the books you have opened (started) since. */
+  opened: number;
+  query: string;
+}
+
+export interface OverviewPartway {
+  name: string;
+  library: string;
+  finished: number;
+  total: number;
+  query: string;
+}
+
+export interface OverviewFormat {
+  label: string;
+  books: number;
+  query: string;
+}
+
+export interface OverviewData {
+  books: number;
+  /** Text formats (and books with no format tag, label ""), then picture formats. */
+  textFormats: OverviewFormat[];
+  pictureFormats: OverviewFormat[];
+  series: number;
+  authors: number;
+  /** Books with a character count, and their characters. */
+  counted: number;
+  chars: number;
+  finished: number;
+  reading: number;
+  levelKnown: number;
+  levels: OverviewRow[];
+  yourLevel: number | null;
+  /** Index of the level row your level falls in. */
+  yourBand: number | null;
+  lengths: OverviewRow[];
+  /** Every genre with a book, in GENRE_LABELS' order. */
+  genres: OverviewRow[];
+  seriesStarted: number;
+  seriesPartway: number;
+  seriesCaughtUp: number;
+  /** Up to 5, the most recently read first. */
+  partway: OverviewPartway[];
+  months: OverviewMonth[];
+  authorsByBooks: OverviewRow[];
+  authorsByFinished: OverviewRow[];
+  /** Characters of the books you haven't finished, and of those at your level. */
+  unreadChars: number;
+  unreadCharsAtLevel: number;
+}
+
+export const OVERVIEW_LEVEL_BANDS: readonly {
+  from: number | null;
+  to: number | null;
+  label: string;
+}[] = [
+  { from: null, to: 10, label: '10 or below' },
+  { from: 11, to: 15, label: '11–15' },
+  { from: 16, to: 20, label: '16–20' },
+  { from: 21, to: 25, label: '21–25' },
+  { from: 26, to: 30, label: '26–30' },
+  { from: 31, to: 35, label: '31–35' },
+  { from: 36, to: null, label: '36 and up' }
+];
+
+export const OVERVIEW_LENGTH_BANDS: readonly {
+  from: number | null;
+  to: number | null;
+  label: string;
+}[] = [
+  { from: null, to: 49_999, label: 'under 5万' },
+  { from: 50_000, to: 99_999, label: '5万–10万' },
+  { from: 100_000, to: 149_999, label: '10万–15万' },
+  { from: 150_000, to: 199_999, label: '15万–20万' },
+  { from: 200_000, to: 299_999, label: '20万–30万' },
+  { from: 300_000, to: null, label: '30万 and up' }
+];
+
+export const PICTURE_FORMATS: readonly string[] = ['マンガ', '画像のみ'];
+export const UNKNOWN_AUTHOR = 'Unknown';
+const TOP = 10;
+const PARTWAY = 5;
+const MIN_LEVEL_BOOKS = 5;
+
+function rangeQuery(field: string, from: number | null, to: number | null): string {
+  if (from === null) return `${field}:<=${to}`;
+  if (to === null) return `${field}:>=${from}`;
+  return `${field}:${from}-${to}`;
+}
+
+/** An exact name search ("" names never reach here). */
+export function exactQuery(field: string, name: string): string {
+  return `${field}:="${name.replace(/"/g, '')}"`;
+}
+
+function bandOf(
+  bands: readonly { from: number | null; to: number | null }[],
+  value: number
+): number {
+  return bands.findIndex(
+    (b) => (b.from === null || value >= b.from) && (b.to === null || value <= b.to)
+  );
+}
+
+function isMainVolume(index: number): boolean {
+  const frac = Math.round((index - Math.trunc(index)) * 1000) / 1000;
+  return frac !== 0.1 && frac !== 0.9;
+}
+
+function readingFacts(state: OverviewState | undefined): {
+  finished: boolean;
+  started: boolean;
+  reading: boolean;
+  finishedOn: string;
+  lastDay: string;
+} {
+  if (!state)
+    return { finished: false, started: false, reading: false, finishedOn: '', lastDay: '' };
+  let finishedOn = '';
+  let lastDay = '';
+  let finishedRead = false;
+  for (const rt of state.readThroughs) {
+    if (rt.finished) {
+      finishedRead = true;
+      if (rt.finishedOn && rt.finishedOn > finishedOn) finishedOn = rt.finishedOn;
+    }
+    for (const d of [rt.finishedOn, rt.startedOn]) if (d && d > lastDay) lastDay = d;
+  }
+  const status = state.status ?? 'unread';
+  return {
+    finished: status === 'completed' || finishedRead,
+    started: status !== 'unread' || state.readThroughs.length > 0,
+    reading: status === 'reading',
+    finishedOn,
+    lastDay
+  };
+}
+
+function median(values: number[]): number {
+  const s = [...values].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/** The last 12 month keys (YYYY-MM), the current one last. */
+export function lastMonths(now: number, dayKey: (ms: number) => string): string[] {
+  const current = dayKey(now).slice(0, 7);
+  let y = Number(current.slice(0, 4));
+  let m = Number(current.slice(5, 7));
+  const out: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    out.unshift(`${y}-${String(m).padStart(2, '0')}`);
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}
+
+const byRow = (a: OverviewRow, b: OverviewRow) =>
+  b.books - a.books || b.finished - a.finished || (a.label < b.label ? -1 : 1);
+
+/** Everything the Overview tab shows, for these books. */
+export function libraryOverview(
+  books: readonly OverviewBook[],
+  states: ReadonlyMap<string, OverviewState>,
+  opts: OverviewOptions
+): OverviewData {
+  const formatCount = new Map<string, number>();
+  let noFormat = 0;
+  const seriesSet = new Set<string>();
+  const authorSet = new Set<string>();
+  let counted = 0;
+  let chars = 0;
+  let finished = 0;
+  let reading = 0;
+  let levelKnown = 0;
+  const levels = OVERVIEW_LEVEL_BANDS.map(() => ({ books: 0, finished: 0 }));
+  const lengths = OVERVIEW_LENGTH_BANDS.map(() => ({ books: 0, finished: 0 }));
+  const genres = new Map<string, { books: number; finished: number }>();
+  const authors = new Map<string, { books: number; finished: number }>();
+  const monthKeys = lastMonths(opts.now, opts.dayKey);
+  const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
+  const finishedLevels: { level: number; on: string }[] = [];
+  const series = new Map<
+    string,
+    {
+      name: string;
+      library: string;
+      started: boolean;
+      lastDay: string;
+      main: { index: number | null; finished: boolean }[];
+    }
+  >();
+  const unfinished: OverviewBook[] = [];
+  const formatSet = new Set(FORMAT_LABELS);
+  const genreSet = new Set(GENRE_LABELS);
+
+  for (const book of books) {
+    const facts = readingFacts(states.get(book.id));
+    if (facts.finished) finished += 1;
+    else unfinished.push(book);
+    if (facts.reading) reading += 1;
+
+    const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
+    if (format) formatCount.set(format, (formatCount.get(format) ?? 0) + 1);
+    else noFormat += 1;
+
+    if (book.chars !== null && book.chars > 0) {
+      counted += 1;
+      chars += book.chars;
+      const band = bandOf(OVERVIEW_LENGTH_BANDS, book.chars);
+      if (band >= 0) {
+        lengths[band].books += 1;
+        if (facts.finished) lengths[band].finished += 1;
+      }
+    }
+    if (book.level !== null) {
+      levelKnown += 1;
+      const band = bandOf(OVERVIEW_LEVEL_BANDS, book.level);
+      if (band >= 0) {
+        levels[band].books += 1;
+        if (facts.finished) levels[band].finished += 1;
+      }
+      if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
+    }
+    for (const tag of new Set(book.tags)) {
+      if (!genreSet.has(tag) || formatSet.has(tag)) continue;
+      const g = genres.get(tag) ?? { books: 0, finished: 0 };
+      g.books += 1;
+      if (facts.finished) g.finished += 1;
+      genres.set(tag, g);
+    }
+    for (const name of new Set(book.authors)) {
+      authorSet.add(name);
+      if (name === UNKNOWN_AUTHOR) continue;
+      const a = authors.get(name) ?? { books: 0, finished: 0 };
+      a.books += 1;
+      if (facts.finished) a.finished += 1;
+      authors.set(name, a);
+    }
+    const month = months.get(opts.dayKey(book.added).slice(0, 7));
+    if (month) {
+      month.added += 1;
+      if (facts.started) month.opened += 1;
+    }
+    if (book.series) {
+      const key = `${book.library}\u0000${book.series}`;
+      seriesSet.add(key);
+      let s = series.get(key);
+      if (!s) {
+        s = { name: book.series, library: book.library, started: false, lastDay: '', main: [] };
+        series.set(key, s);
+      }
+      if (facts.started) s.started = true;
+      if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
+      if (book.index === null || isMainVolume(book.index))
+        s.main.push({ index: book.index, finished: facts.finished });
+    }
+  }
+  authorSet.delete(UNKNOWN_AUTHOR);
+
+  // Your level.
+  finishedLevels.sort((a, b) => (a.on === b.on ? 0 : a.on > b.on ? -1 : 1));
+  const recent = finishedLevels.slice(0, Math.max(1, opts.levelBooks));
+  const yourLevel =
+    recent.length >= MIN_LEVEL_BOOKS ? Math.round(median(recent.map((r) => r.level))) : null;
+  const yourBand = yourLevel === null ? null : bandOf(OVERVIEW_LEVEL_BANDS, yourLevel);
+
+  let unreadChars = 0;
+  let unreadCharsAtLevel = 0;
+  for (const b of unfinished) {
+    if (b.chars === null || b.chars <= 0) continue;
+    unreadChars += b.chars;
+    if (yourBand !== null && b.level !== null && bandOf(OVERVIEW_LEVEL_BANDS, b.level) === yourBand)
+      unreadCharsAtLevel += b.chars;
+  }
+
+  // Series.
+  let seriesStarted = 0;
+  let seriesCaughtUp = 0;
+  const partwayList: (OverviewPartway & { lastDay: string })[] = [];
+  for (const s of series.values()) {
+    if (!s.started) continue;
+    seriesStarted += 1;
+    const numbered = s.main.filter((v) => v.index !== null);
+    const caughtUp =
+      s.main.length > 0 &&
+      (numbered.length > 0
+        ? numbered.reduce((top, v) => (v.index! > top.index! ? v : top)).finished
+        : s.main.every((v) => v.finished));
+    if (caughtUp) {
+      seriesCaughtUp += 1;
+      continue;
+    }
+    partwayList.push({
+      name: s.name,
+      library: s.library,
+      finished: s.main.filter((v) => v.finished).length,
+      total: s.main.length,
+      query: exactQuery('series', s.name),
+      lastDay: s.lastDay
+    });
+  }
+  partwayList.sort((a, b) =>
+    a.lastDay === b.lastDay ? (a.name < b.name ? -1 : 1) : a.lastDay > b.lastDay ? -1 : 1
+  );
+
+  const textFormats: OverviewFormat[] = FORMAT_LABELS.filter((f) => !PICTURE_FORMATS.includes(f))
+    .filter((f) => (formatCount.get(f) ?? 0) > 0)
+    .map((f) => ({ label: f, books: formatCount.get(f)!, query: exactQuery('tag', f) }));
+  if (noFormat > 0) textFormats.push({ label: '', books: noFormat, query: '' });
+  const pictureFormats: OverviewFormat[] = PICTURE_FORMATS.filter(
+    (f) => (formatCount.get(f) ?? 0) > 0
+  ).map((f) => ({ label: f, books: formatCount.get(f)!, query: exactQuery('tag', f) }));
+
+  const authorRows = [...authors].map(([name, a]) => ({
+    label: name,
+    books: a.books,
+    finished: a.finished,
+    query: exactQuery('author', name)
+  }));
+
+  return {
+    books: books.length,
+    textFormats,
+    pictureFormats,
+    series: seriesSet.size,
+    authors: authorSet.size,
+    counted,
+    chars,
+    finished,
+    reading,
+    levelKnown,
+    levels: OVERVIEW_LEVEL_BANDS.map((b, i) => ({
+      label: b.label,
+      ...levels[i],
+      query: rangeQuery('level', b.from, b.to)
+    })),
+    yourLevel,
+    yourBand: yourBand !== null && yourBand >= 0 ? yourBand : null,
+    lengths: OVERVIEW_LENGTH_BANDS.map((b, i) => ({
+      label: b.label,
+      ...lengths[i],
+      query: rangeQuery('chars', b.from, b.to)
+    })),
+    genres: GENRE_LABELS.filter((g) => genres.has(g)).map((g) => ({
+      label: g,
+      ...genres.get(g)!,
+      query: exactQuery('tag', g)
+    })),
+    seriesStarted,
+    seriesPartway: seriesStarted - seriesCaughtUp,
+    seriesCaughtUp,
+    partway: partwayList.slice(0, PARTWAY).map(({ lastDay: _lastDay, ...p }) => p),
+    months: monthKeys.map((key) => ({ key, ...months.get(key)!, query: `added:${key}` })),
+    authorsByBooks: [...authorRows].sort(byRow).slice(0, TOP),
+    authorsByFinished: authorRows
+      .filter((a) => a.finished > 0)
+      .sort((a, b) => b.finished - a.finished || byRow(a, b))
+      .slice(0, TOP),
+    unreadChars,
+    unreadCharsAtLevel
+  };
+}

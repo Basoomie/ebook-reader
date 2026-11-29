@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: feb34807654c4a99
+ * build: 5d47f928a49c5be1
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,6 +34,8 @@ __export(server_entry_exports, {
   figureMatches: () => figureMatches,
   figureSortValue: () => figureSortValue,
   figureTermValue: () => figureTermValue,
+  lastMonths: () => lastMonths,
+  libraryOverview: () => libraryOverview,
   parseQuery: () => parseQuery,
   pickFigure: () => pickFigure,
   seriesFigures: () => seriesFigures,
@@ -78,9 +80,10 @@ var FIELDS = [
   "status",
   "favorite",
   "on",
-  "bookmeter"
+  "bookmeter",
+  "added"
 ];
-var FIELD_RE = /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter)[:：]/i;
+var FIELD_RE = /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 var FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 function isSpace(ch) {
   return ch !== void 0 && /\s/.test(ch);
@@ -328,12 +331,69 @@ function parseKeptRange(raw, start, end) {
       return { min: value, max: value };
   }
 }
+var ADDED_HELP = "Use added:2026-11, added:2026, added:>=2026-09 or added:2026-09..2026-11.";
+function daysInMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+var pad2 = (n) => String(n).padStart(2, "0");
+function dateBounds(raw) {
+  const m = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$/.exec(raw);
+  if (!m) return null;
+  const year = Number(m[1]);
+  if (m[2] === void 0) return [`${m[1]}-01-01`, `${m[1]}-12-31`];
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  const ym = `${m[1]}-${pad2(month)}`;
+  if (m[3] === void 0) return [`${ym}-01`, `${ym}-${pad2(daysInMonth(year, month))}`];
+  const day = Number(m[3]);
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  return [`${ym}-${pad2(day)}`, `${ym}-${pad2(day)}`];
+}
+function prevDay(day) {
+  const d = /* @__PURE__ */ new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+function nextDay(day) {
+  const d = /* @__PURE__ */ new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+function parseAddedRange(raw, start, end) {
+  if (raw === "") throw new QueryError(`added: needs a date. ${ADDED_HELP}`, start, end);
+  const range = /^(.+)\.\.(.+)$/.exec(raw);
+  if (range) {
+    const low = dateBounds(range[1]);
+    const high = dateBounds(range[2]);
+    if (!low || !high)
+      throw new QueryError(`"${raw}" isn't a date range. ${ADDED_HELP}`, start, end);
+    if (low[0] > high[1]) {
+      throw new QueryError("The first date of a range must be the earlier one.", start, end);
+    }
+    return { min: low[0], max: high[1] };
+  }
+  const compare = /^(<=|>=|<|>|=)?(.*)$/.exec(raw);
+  const bounds = dateBounds(compare[2]);
+  if (!bounds) throw new QueryError(`"${raw}" isn't a date. ${ADDED_HELP}`, start, end);
+  switch (compare[1]) {
+    case "<":
+      return { min: null, max: prevDay(bounds[0]) };
+    case "<=":
+      return { min: null, max: bounds[1] };
+    case ">":
+      return { min: nextDay(bounds[1]), max: null };
+    case ">=":
+      return { min: bounds[0], max: null };
+    default:
+      return { min: bounds[0], max: bounds[1] };
+  }
+}
 function parseWordList(raw) {
   return raw.split(",").map((w) => w.trim().toLowerCase()).filter((w) => w !== "");
 }
 function parseField(s, field, negated, start) {
   const valueStart = s.pos;
-  if (field === "chars" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter") {
+  if (field === "chars" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added") {
     const raw = s.readBare(false);
     const end = s.pos;
     if (field === "chars")
@@ -346,6 +406,8 @@ function parseField(s, field, negated, start) {
       return { type: field, negated, start, end, ...parseCountRange(raw, start, end, field) };
     if (field === "kept")
       return { type: "kept", negated, start, end, ...parseKeptRange(raw, start, end) };
+    if (field === "added")
+      return { type: "added", negated, start, end, ...parseAddedRange(raw, start, end) };
     const words = parseWordList(raw);
     if (field === "on") {
       if (words.length === 1 && words[0] === "device") {
@@ -631,6 +693,359 @@ function figureMatches(value, min, max, negated) {
   const inside = (min === null || value >= min) && (max === null || value <= max);
   return negated ? !inside : inside;
 }
+
+// src/lib/library/tag-kinds.ts
+var FORMAT_LABELS = [
+  "ライトノベル",
+  "小説",
+  "ノンフィクション",
+  "マンガ",
+  "画像のみ"
+];
+var GENRE_LABELS = [
+  "ファンタジー",
+  "異世界",
+  "恋愛",
+  "ラブコメ",
+  "コメディ",
+  "バトル・アクション",
+  "冒険",
+  "学園",
+  "日常",
+  "ヒューマンドラマ",
+  "青春",
+  "ミステリー・サスペンス",
+  "ホラー・怪異",
+  "SF",
+  "歴史・時代",
+  "戦記・ミリタリー",
+  "百合",
+  "ボーイズラブ",
+  "ティーンズラブ",
+  "お色気",
+  "官能",
+  "スポーツ"
+];
+var SUBJECT_LABELS = [
+  "ビジネス・経済",
+  "自己啓発",
+  "心理",
+  "恋愛・人間関係",
+  "歴史",
+  "哲学・思想",
+  "宗教",
+  "科学・技術",
+  "社会",
+  "評論・文学研究",
+  "エッセイ",
+  "暮らし・健康・料理",
+  "趣味・実用",
+  "学習・資格"
+];
+var STORY_TAG_LABELS = [
+  "男性主人公",
+  "女性主人公",
+  "転生",
+  "ハーレム",
+  "魔法",
+  "最強主人公",
+  "悪役令嬢",
+  "乙女ゲーム",
+  "ゲーム要素",
+  "ダンジョン",
+  "剣と魔法",
+  "ダーク",
+  "現代",
+  "貴族",
+  "ほのぼの",
+  "家族",
+  "強いヒロイン",
+  "モンスター",
+  "復讐",
+  "タイムトラベル",
+  "サバイバル",
+  "魔法学園",
+  "性転換",
+  "超能力",
+  "動物",
+  "幼なじみ",
+  "ドラゴン",
+  "騎士",
+  "悪魔・魔族・魔王",
+  "商売・経営",
+  "料理・グルメ",
+  "エルフ",
+  "ロボット・メカ",
+  "魔女",
+  "メイド",
+  "姫",
+  "結婚",
+  "吸血鬼",
+  "モンスター娘",
+  "スローライフ",
+  "犯罪",
+  "成長",
+  "友情"
+];
+var ADAPTATION_LABELS = ["アニメ化", "コミカライズ"];
+var RANK = new Map(
+  [GENRE_LABELS, SUBJECT_LABELS, STORY_TAG_LABELS, ADAPTATION_LABELS].flatMap(
+    (list, kind) => list.map((label, i) => [label, kind * 1e3 + i])
+  )
+);
+var FORMATS = new Set(FORMAT_LABELS);
+
+// src/lib/library/overview.ts
+var OVERVIEW_LEVEL_BANDS = [
+  { from: null, to: 10, label: "10 or below" },
+  { from: 11, to: 15, label: "11–15" },
+  { from: 16, to: 20, label: "16–20" },
+  { from: 21, to: 25, label: "21–25" },
+  { from: 26, to: 30, label: "26–30" },
+  { from: 31, to: 35, label: "31–35" },
+  { from: 36, to: null, label: "36 and up" }
+];
+var OVERVIEW_LENGTH_BANDS = [
+  { from: null, to: 49999, label: "under 5万" },
+  { from: 5e4, to: 99999, label: "5万–10万" },
+  { from: 1e5, to: 149999, label: "10万–15万" },
+  { from: 15e4, to: 199999, label: "15万–20万" },
+  { from: 2e5, to: 299999, label: "20万–30万" },
+  { from: 3e5, to: null, label: "30万 and up" }
+];
+var PICTURE_FORMATS = ["マンガ", "画像のみ"];
+var UNKNOWN_AUTHOR = "Unknown";
+var TOP = 10;
+var PARTWAY = 5;
+var MIN_LEVEL_BOOKS = 5;
+function rangeQuery(field, from, to) {
+  if (from === null) return `${field}:<=${to}`;
+  if (to === null) return `${field}:>=${from}`;
+  return `${field}:${from}-${to}`;
+}
+function exactQuery(field, name) {
+  return `${field}:="${name.replace(/"/g, "")}"`;
+}
+function bandOf(bands, value) {
+  return bands.findIndex(
+    (b) => (b.from === null || value >= b.from) && (b.to === null || value <= b.to)
+  );
+}
+function isMainVolume(index) {
+  const frac = Math.round((index - Math.trunc(index)) * 1e3) / 1e3;
+  return frac !== 0.1 && frac !== 0.9;
+}
+function readingFacts(state) {
+  if (!state)
+    return { finished: false, started: false, reading: false, finishedOn: "", lastDay: "" };
+  let finishedOn = "";
+  let lastDay = "";
+  let finishedRead = false;
+  for (const rt of state.readThroughs) {
+    if (rt.finished) {
+      finishedRead = true;
+      if (rt.finishedOn && rt.finishedOn > finishedOn) finishedOn = rt.finishedOn;
+    }
+    for (const d of [rt.finishedOn, rt.startedOn]) if (d && d > lastDay) lastDay = d;
+  }
+  const status = state.status ?? "unread";
+  return {
+    finished: status === "completed" || finishedRead,
+    started: status !== "unread" || state.readThroughs.length > 0,
+    reading: status === "reading",
+    finishedOn,
+    lastDay
+  };
+}
+function median(values) {
+  const s = [...values].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+function lastMonths(now, dayKey) {
+  const current = dayKey(now).slice(0, 7);
+  let y = Number(current.slice(0, 4));
+  let m = Number(current.slice(5, 7));
+  const out = [];
+  for (let i = 0; i < 12; i++) {
+    out.unshift(`${y}-${String(m).padStart(2, "0")}`);
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}
+var byRow = (a, b) => b.books - a.books || b.finished - a.finished || (a.label < b.label ? -1 : 1);
+function libraryOverview(books, states, opts) {
+  const formatCount = /* @__PURE__ */ new Map();
+  let noFormat = 0;
+  const seriesSet = /* @__PURE__ */ new Set();
+  const authorSet = /* @__PURE__ */ new Set();
+  let counted = 0;
+  let chars = 0;
+  let finished = 0;
+  let reading = 0;
+  let levelKnown = 0;
+  const levels = OVERVIEW_LEVEL_BANDS.map(() => ({ books: 0, finished: 0 }));
+  const lengths = OVERVIEW_LENGTH_BANDS.map(() => ({ books: 0, finished: 0 }));
+  const genres = /* @__PURE__ */ new Map();
+  const authors = /* @__PURE__ */ new Map();
+  const monthKeys = lastMonths(opts.now, opts.dayKey);
+  const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
+  const finishedLevels = [];
+  const series = /* @__PURE__ */ new Map();
+  const unfinished = [];
+  const formatSet = new Set(FORMAT_LABELS);
+  const genreSet = new Set(GENRE_LABELS);
+  for (const book of books) {
+    const facts = readingFacts(states.get(book.id));
+    if (facts.finished) finished += 1;
+    else unfinished.push(book);
+    if (facts.reading) reading += 1;
+    const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
+    if (format) formatCount.set(format, (formatCount.get(format) ?? 0) + 1);
+    else noFormat += 1;
+    if (book.chars !== null && book.chars > 0) {
+      counted += 1;
+      chars += book.chars;
+      const band = bandOf(OVERVIEW_LENGTH_BANDS, book.chars);
+      if (band >= 0) {
+        lengths[band].books += 1;
+        if (facts.finished) lengths[band].finished += 1;
+      }
+    }
+    if (book.level !== null) {
+      levelKnown += 1;
+      const band = bandOf(OVERVIEW_LEVEL_BANDS, book.level);
+      if (band >= 0) {
+        levels[band].books += 1;
+        if (facts.finished) levels[band].finished += 1;
+      }
+      if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
+    }
+    for (const tag of new Set(book.tags)) {
+      if (!genreSet.has(tag) || formatSet.has(tag)) continue;
+      const g = genres.get(tag) ?? { books: 0, finished: 0 };
+      g.books += 1;
+      if (facts.finished) g.finished += 1;
+      genres.set(tag, g);
+    }
+    for (const name of new Set(book.authors)) {
+      authorSet.add(name);
+      if (name === UNKNOWN_AUTHOR) continue;
+      const a = authors.get(name) ?? { books: 0, finished: 0 };
+      a.books += 1;
+      if (facts.finished) a.finished += 1;
+      authors.set(name, a);
+    }
+    const month = months.get(opts.dayKey(book.added).slice(0, 7));
+    if (month) {
+      month.added += 1;
+      if (facts.started) month.opened += 1;
+    }
+    if (book.series) {
+      const key = `${book.library}\0${book.series}`;
+      seriesSet.add(key);
+      let s = series.get(key);
+      if (!s) {
+        s = { name: book.series, library: book.library, started: false, lastDay: "", main: [] };
+        series.set(key, s);
+      }
+      if (facts.started) s.started = true;
+      if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
+      if (book.index === null || isMainVolume(book.index))
+        s.main.push({ index: book.index, finished: facts.finished });
+    }
+  }
+  authorSet.delete(UNKNOWN_AUTHOR);
+  finishedLevels.sort((a, b) => a.on === b.on ? 0 : a.on > b.on ? -1 : 1);
+  const recent = finishedLevels.slice(0, Math.max(1, opts.levelBooks));
+  const yourLevel = recent.length >= MIN_LEVEL_BOOKS ? Math.round(median(recent.map((r) => r.level))) : null;
+  const yourBand = yourLevel === null ? null : bandOf(OVERVIEW_LEVEL_BANDS, yourLevel);
+  let unreadChars = 0;
+  let unreadCharsAtLevel = 0;
+  for (const b of unfinished) {
+    if (b.chars === null || b.chars <= 0) continue;
+    unreadChars += b.chars;
+    if (yourBand !== null && b.level !== null && bandOf(OVERVIEW_LEVEL_BANDS, b.level) === yourBand)
+      unreadCharsAtLevel += b.chars;
+  }
+  let seriesStarted = 0;
+  let seriesCaughtUp = 0;
+  const partwayList = [];
+  for (const s of series.values()) {
+    if (!s.started) continue;
+    seriesStarted += 1;
+    const numbered = s.main.filter((v) => v.index !== null);
+    const caughtUp = s.main.length > 0 && (numbered.length > 0 ? numbered.reduce((top, v) => v.index > top.index ? v : top).finished : s.main.every((v) => v.finished));
+    if (caughtUp) {
+      seriesCaughtUp += 1;
+      continue;
+    }
+    partwayList.push({
+      name: s.name,
+      library: s.library,
+      finished: s.main.filter((v) => v.finished).length,
+      total: s.main.length,
+      query: exactQuery("series", s.name),
+      lastDay: s.lastDay
+    });
+  }
+  partwayList.sort(
+    (a, b) => a.lastDay === b.lastDay ? a.name < b.name ? -1 : 1 : a.lastDay > b.lastDay ? -1 : 1
+  );
+  const textFormats = FORMAT_LABELS.filter((f) => !PICTURE_FORMATS.includes(f)).filter((f) => (formatCount.get(f) ?? 0) > 0).map((f) => ({ label: f, books: formatCount.get(f), query: exactQuery("tag", f) }));
+  if (noFormat > 0) textFormats.push({ label: "", books: noFormat, query: "" });
+  const pictureFormats = PICTURE_FORMATS.filter(
+    (f) => (formatCount.get(f) ?? 0) > 0
+  ).map((f) => ({ label: f, books: formatCount.get(f), query: exactQuery("tag", f) }));
+  const authorRows = [...authors].map(([name, a]) => ({
+    label: name,
+    books: a.books,
+    finished: a.finished,
+    query: exactQuery("author", name)
+  }));
+  return {
+    books: books.length,
+    textFormats,
+    pictureFormats,
+    series: seriesSet.size,
+    authors: authorSet.size,
+    counted,
+    chars,
+    finished,
+    reading,
+    levelKnown,
+    levels: OVERVIEW_LEVEL_BANDS.map((b, i) => ({
+      label: b.label,
+      ...levels[i],
+      query: rangeQuery("level", b.from, b.to)
+    })),
+    yourLevel,
+    yourBand: yourBand !== null && yourBand >= 0 ? yourBand : null,
+    lengths: OVERVIEW_LENGTH_BANDS.map((b, i) => ({
+      label: b.label,
+      ...lengths[i],
+      query: rangeQuery("chars", b.from, b.to)
+    })),
+    genres: GENRE_LABELS.filter((g) => genres.has(g)).map((g) => ({
+      label: g,
+      ...genres.get(g),
+      query: exactQuery("tag", g)
+    })),
+    seriesStarted,
+    seriesPartway: seriesStarted - seriesCaughtUp,
+    seriesCaughtUp,
+    partway: partwayList.slice(0, PARTWAY).map(({ lastDay: _lastDay, ...p }) => p),
+    months: monthKeys.map((key) => ({ key, ...months.get(key), query: `added:${key}` })),
+    authorsByBooks: [...authorRows].sort(byRow).slice(0, TOP),
+    authorsByFinished: authorRows.filter((a) => a.finished > 0).sort((a, b) => b.finished - a.finished || byRow(a, b)).slice(0, TOP),
+    unreadChars,
+    unreadCharsAtLevel
+  };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   DEFAULT_KEPT_RULES,
@@ -642,6 +1057,8 @@ function figureMatches(value, min, max, negated) {
   figureMatches,
   figureSortValue,
   figureTermValue,
+  lastMonths,
+  libraryOverview,
   parseQuery,
   pickFigure,
   seriesFigures,

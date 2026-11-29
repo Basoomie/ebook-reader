@@ -16,6 +16,8 @@ import {
 } from '$lib/data/store';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ankiConnectKey$ } from '$lib/anki/settings';
+// The Overview tab's per-device settings (2026-11-28).
+import '$lib/library/overview-settings';
 import {
   BOTTOM_DEFAULT,
   TOP_DEFAULT,

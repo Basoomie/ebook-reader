@@ -108,6 +108,13 @@
   import { nextInSeriesApi, recentlyViewedApi, searchHistoryApi } from '$lib/sync/sync-service';
   import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
   import {
+    DEFAULT_OVERVIEW_LEVEL_BOOKS,
+    DEFAULT_OVERVIEW_PACE_DAYS,
+    overviewLevelBooks$,
+    overviewOnCollections$,
+    overviewPaceDays$
+  } from '$lib/library/overview-settings';
+  import {
     KEPT_LIMITS,
     seriesKeptMaxPercent$,
     seriesKeptMinMonths$,
@@ -1590,6 +1597,55 @@
                   KEPT_LIMITS.minMonths.max,
                   DEFAULT_KEPT_RULES.minMonths
                 )
+              )}
+          />
+        </SettingField>
+      </SettingRow>
+    </SettingsGroup>
+    <!-- The Library's Overview tab (2026-11-28): after "Went on to vol 2". -->
+    <SettingsGroup id="library-overview">
+      <SettingRow
+        id="overview-on-collections"
+        layout="inline"
+        settingKey="overviewOnCollections"
+        let:labelId
+      >
+        <SettingSwitch
+          bind:checked={$overviewOnCollections$}
+          labelledby={labelId}
+          testid="overview-on-collections"
+        />
+      </SettingRow>
+      <SettingRow id="overview-level-books" settingKey="overviewLevelBooks" let:labelId>
+        <SettingField unit="books">
+          <input
+            type="number"
+            step="1"
+            min="1"
+            max="1000"
+            aria-labelledby={labelId}
+            data-testid="overview-level-books"
+            bind:value={$overviewLevelBooks$}
+            on:change={() =>
+              overviewLevelBooks$.next(
+                clampSetting($overviewLevelBooks$, 1, 1000, DEFAULT_OVERVIEW_LEVEL_BOOKS)
+              )}
+          />
+        </SettingField>
+      </SettingRow>
+      <SettingRow id="overview-pace-days" settingKey="overviewPaceDays" let:labelId>
+        <SettingField unit="days">
+          <input
+            type="number"
+            step="1"
+            min="1"
+            max="3650"
+            aria-labelledby={labelId}
+            data-testid="overview-pace-days"
+            bind:value={$overviewPaceDays$}
+            on:change={() =>
+              overviewPaceDays$.next(
+                clampSetting($overviewPaceDays$, 1, 3650, DEFAULT_OVERVIEW_PACE_DAYS)
               )}
           />
         </SettingField>

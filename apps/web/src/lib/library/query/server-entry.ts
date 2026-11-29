@@ -31,3 +31,6 @@ export {
   DEFAULT_KEPT_RULES,
   DEFAULT_SCORE_PARAMS
 } from '../series-figures';
+
+// The Library's Overview tab (docs/design/library-overview.md): the same counting on both sides.
+export { libraryOverview, lastMonths } from '../overview';

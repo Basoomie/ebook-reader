@@ -30,6 +30,8 @@ export type QueryTerm =
   | (TermBase & { type: 'ratings' | 'readers'; min: number | null; max: number | null })
   /** kept: "Went on to vol 2" of the book's series, whole percent (series-figures.ts). */
   | (TermBase & { type: 'kept'; min: number | null; max: number | null })
+  /** added: inclusive day keys (YYYY-MM-DD) in the catalog's time zone (search-sql.ts). */
+  | (TermBase & { type: 'added'; min: string | null; max: string | null })
   | (TermBase & { type: 'status'; values: QueryStatus[] })
   | (TermBase & { type: 'favorite'; value: boolean })
   | (TermBase & { type: 'device' })

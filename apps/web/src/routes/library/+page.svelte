@@ -193,6 +193,8 @@
   import LibrarySearchHistory from '$lib/components/search-history/library-search-history.svelte';
   import { searchHistoryOn$ } from '$lib/search-history/settings';
   import SearchSuggestions from '$lib/components/library/search-suggestions.svelte';
+  import LibraryOverview from '$lib/components/library/overview/library-overview.svelte';
+  import { overviewOnCollections$ } from '$lib/library/overview-settings';
   import { openSearchPalette } from '$lib/search-palette/open';
   import { describeQuery } from '$lib/library/query/describe';
   import { searchReadsAsOn$, searchSuggestionsOn$ } from '$lib/library/search-settings';
@@ -217,12 +219,14 @@
    * Library's tabs, or as sections under headings (Settings › Library › Theme and display).
    */
 
-  type Tab = 'all' | 'series' | 'authors' | 'tags';
+  type Tab = 'all' | 'series' | 'authors' | 'tags' | 'overview';
   const TABS: { id: Tab; label: string; by: GroupBy | null }[] = [
     { id: 'all', label: 'All', by: null },
     { id: 'series', label: 'Series', by: 'series' },
     { id: 'authors', label: 'Authors', by: 'author' },
-    { id: 'tags', label: 'Tags', by: 'tag' }
+    { id: 'tags', label: 'Tags', by: 'tag' },
+    // The Overview (docs/design/library-overview.md): figures, not a list.
+    { id: 'overview', label: 'Overview', by: null }
   ];
   const BACK_LABEL: Record<GroupBy, string> = {
     series: 'Back to Series',
@@ -415,6 +419,13 @@
   $: libraryNames = new Map(libraries.map((l) => [l.id, l.name]));
   $: enabledLibraries = libraries.filter((l) => l.enabled);
   $: tabInfo = TABS.find((t) => t.id === tab) ?? TABS[0];
+  /** The tabs shown: a collection's Overview only with the setting on. */
+  $: shownTabs = TABS.filter(
+    (t) => t.id !== 'overview' || collectionId === null || $overviewOnCollections$
+  );
+  /** The Overview's Edit mode (the toolbar's Edit / Done). */
+  let overviewEditing = false;
+  $: if (tab !== 'overview') overviewEditing = false;
   $: builtin = collectionId ? builtinCollection(collectionId) : null;
   $: userCollection = collectionId
     ? (collectionList.find((c) => c.id === collectionId) ?? null)
@@ -1275,7 +1286,12 @@
     appliedQuery = params.get('q') ?? '';
     fromHome = params.get('from') === 'home';
     appliedLibrary = params.has('lib') ? (params.get('lib') ?? '') : $libraryFilter$;
-    const requested = TABS.find((t) => t.id === params.get('tab')) ?? TABS[0];
+    const requestedTab = TABS.find((t) => t.id === params.get('tab')) ?? TABS[0];
+    // A collection's Overview with the setting off: its books.
+    const requested =
+      requestedTab.id === 'overview' && params.get('collection') && !$overviewOnCollections$
+        ? TABS[0]
+        : requestedTab;
     const nextCollection = params.get('collection') || null;
     if (nextCollection !== collectionId) reorderMode = false;
     collectionId = nextCollection;
@@ -1306,6 +1322,17 @@
     if (params.get('search') === '1') setTimeout(() => searchInput?.focus(), 0);
     // WP19c: back from a book's details: the list as it was, at the same place.
     if (lastNavigation === 'popstate' && (await restoreSnapshot())) {
+      void loadSideCounts();
+      return;
+    }
+    if (tab === 'overview') {
+      // No list: the Overview asks for its own figures.
+      listController?.abort();
+      books = [];
+      groups = [];
+      nextCursor = null;
+      loading = false;
+      loadError = '';
       void loadSideCounts();
       return;
     }
@@ -1954,7 +1981,8 @@
   function go(q: string) {
     goto(
       urlFor({
-        tab,
+        // A search from the Overview lists its books.
+        tab: tab === 'overview' && q ? 'all' : tab,
         group,
         q,
         lib: appliedLibrary,
@@ -2605,7 +2633,7 @@
     >
       {#if collectionId === null || (collectionTabs && !collectionGone)}
         <nav class="c-strip -mx-1 flex max-w-full gap-1 px-1" aria-label="Browse by">
-          {#each TABS as t (t.id)}
+          {#each shownTabs as t (t.id)}
             <a
               class="c-focus flex min-h-[3rem] shrink-0 items-center gap-2 border-b-2 px-3 text-sm {t.id ===
               tab
@@ -2636,46 +2664,58 @@
         <span />
       {/if}
       <div class="flex flex-wrap items-center gap-2 text-sm sm:ml-auto sm:justify-end">
-        {#if collectionSections && !collectionGone && !group && !reorderMode}
-          <LibraryGroupByMenu value={tabInfo.by} on:change={(ev) => onGroupBy(ev.detail)} />
-        {/if}
-        {#if !reorderMode}
-          <LibrarySortMenu
-            context={sortContext}
-            value={sortValue}
-            shortOnPhone
-            on:change={(ev) => onSort(ev.detail)}
-          />
-        {/if}
-        <LibraryDisplayMenu />
-        {#if !showingGroups && !reorderMode}
+        {#if tab === 'overview'}
           <button
-            class="c-btn {selectMode ? 'c-btn-primary' : 'c-btn-ghost'} px-3"
-            data-testid="select-mode"
-            on:click={toggleSelectMode}
+            type="button"
+            class="c-btn {overviewEditing ? 'c-btn-primary' : 'c-btn-secondary'} px-3.5"
+            data-testid="overview-edit"
+            on:click={() => (overviewEditing = !overviewEditing)}
           >
-            <Fa icon={selectMode ? faCheck : faSquareCheck} />
-            {selectMode ? 'Done' : 'Select'}
+            <Fa icon={overviewEditing ? faCheck : faPen} />
+            {overviewEditing ? 'Done' : 'Edit'}
           </button>
-        {/if}
-        {#if uploadInfo?.enabled && collectionId === null && !selectMode}
-          <button
-            class="c-btn c-btn-primary px-4"
-            data-testid="upload-button"
-            on:click={() => uploadInput?.click()}
-          >
-            <Fa icon={faArrowUpFromBracket} />
-            Upload
-          </button>
-          <input
-            class="hidden"
-            type="file"
-            accept=".epub,application/epub+zip"
-            multiple
-            data-testid="upload-input"
-            bind:this={uploadInput}
-            on:change={onUploadFiles}
-          />
+        {:else}
+          {#if collectionSections && !collectionGone && !group && !reorderMode}
+            <LibraryGroupByMenu value={tabInfo.by} on:change={(ev) => onGroupBy(ev.detail)} />
+          {/if}
+          {#if !reorderMode}
+            <LibrarySortMenu
+              context={sortContext}
+              value={sortValue}
+              shortOnPhone
+              on:change={(ev) => onSort(ev.detail)}
+            />
+          {/if}
+          <LibraryDisplayMenu />
+          {#if !showingGroups && !reorderMode}
+            <button
+              class="c-btn {selectMode ? 'c-btn-primary' : 'c-btn-ghost'} px-3"
+              data-testid="select-mode"
+              on:click={toggleSelectMode}
+            >
+              <Fa icon={selectMode ? faCheck : faSquareCheck} />
+              {selectMode ? 'Done' : 'Select'}
+            </button>
+          {/if}
+          {#if uploadInfo?.enabled && collectionId === null && !selectMode}
+            <button
+              class="c-btn c-btn-primary px-4"
+              data-testid="upload-button"
+              on:click={() => uploadInput?.click()}
+            >
+              <Fa icon={faArrowUpFromBracket} />
+              Upload
+            </button>
+            <input
+              class="hidden"
+              type="file"
+              accept=".epub,application/epub+zip"
+              multiple
+              data-testid="upload-input"
+              bind:this={uploadInput}
+              on:change={onUploadFiles}
+            />
+          {/if}
         {/if}
       </div>
     </div>
@@ -2686,7 +2726,7 @@
         role="group"
         aria-label="Filters"
       >
-        {#each CHIPS as chip (chip.id)}
+        {#each tab === 'overview' ? [] : CHIPS as chip (chip.id)}
           <button
             class="c-chip px-4"
             aria-pressed={chips.has(chip.id)}
@@ -2749,253 +2789,280 @@
       </p>
     {/if}
 
-    {#if showingGroups && collectionSections}
-      {#if groups.length}
-        <div class="flex flex-col gap-8 pt-2" data-testid="group-sections">
-          {#each groups as g (groupKey(g))}
-            <section class="flex flex-col gap-3" data-testid="group-section">
-              <div
-                class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b pb-2"
-                style="border-color: var(--c-line)"
-                use:loadWhenVisible={{
-                  enabled: !sectionBooks.has(groupKey(g)),
-                  onVisible: () => void loadSection(g)
-                }}
-              >
-                <h2 class="min-w-0 break-words text-lg font-bold">
-                  <a class="hover:underline" href={groupHref(g)} data-testid="group-section-title"
-                    >{groupTitle(g)}</a
-                  >
-                  <span class="ml-2 text-sm font-normal text-c-muted">{sectionInfo(g, states)}</span
-                  >
-                </h2>
-                {#if g.bookCount > sectionList(sectionBooks.get(groupKey(g))).length}
-                  <a class="c-link text-sm" href={groupHref(g)} data-testid="group-section-all"
-                    >See all {g.bookCount.toLocaleString('en')}</a
-                  >
-                {/if}
-              </div>
-              {#if sectionBooks.get(groupKey(g)) === 'error'}
-                <p class="flex flex-wrap items-center gap-3 text-sm" role="alert">
-                  <span class="font-medium">Couldn't load these books.</span>
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm px-3"
-                    on:click={() => retrySection(g)}>Retry</button
-                  >
-                </p>
-              {:else if !Array.isArray(sectionBooks.get(groupKey(g)))}
-                <p class="text-sm text-c-muted" data-testid="group-section-loading">Loading…</p>
-              {:else}
-                <ul
-                  class={grid ? gridLayout.classes : ''}
-                  style={grid && gridLayout.style ? gridLayout.style : undefined}
-                  data-testid="group-section-books"
+    {#if tab === 'overview'}
+      <LibraryOverview
+        api={offline ? undefined : api}
+        {offline}
+        libraryId={collectionId === null ? appliedLibrary : ''}
+        {libraryNames}
+        filter={collectionId === null ? null : collectionFilter()}
+        hrefFor={(query) =>
+          urlFor({ tab: 'all', q: query, lib: appliedLibrary, collection: collectionId })}
+        seriesHref={urlFor({ tab: 'series', q: '', lib: appliedLibrary, collection: collectionId })}
+        authorsHref={urlFor({
+          tab: 'authors',
+          q: '',
+          lib: appliedLibrary,
+          collection: collectionId
+        })}
+        nextHref={urlFor({
+          tab: 'all',
+          q: 'status:next',
+          lib: appliedLibrary,
+          collection: collectionId
+        })}
+        bind:editing={overviewEditing}
+      />
+    {:else}
+      {#if showingGroups && collectionSections}
+        {#if groups.length}
+          <div class="flex flex-col gap-8 pt-2" data-testid="group-sections">
+            {#each groups as g (groupKey(g))}
+              <section class="flex flex-col gap-3" data-testid="group-section">
+                <div
+                  class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b pb-2"
+                  style="border-color: var(--c-line)"
+                  use:loadWhenVisible={{
+                    enabled: !sectionBooks.has(groupKey(g)),
+                    onVisible: () => void loadSection(g)
+                  }}
                 >
-                  {#each sectionList(sectionBooks.get(groupKey(g))) as book (book.id)}
-                    {#if grid}
-                      <LibraryBookCard
-                        {...sectionBookProps(
-                          book,
-                          states,
-                          positions,
-                          revealed,
-                          blurCtx,
-                          onDevice,
-                          audioOnDevice,
-                          infoLine
-                        )}
-                        on:open={(ev) => open(ev.detail)}
-                        on:reveal={(ev) => reveal(ev.detail.id)}
-                        on:state={(ev) => openBookState(ev.detail)}
-                        on:collect={(ev) => openAddToCollection(ev.detail)}
-                        on:remove={(ev) => removeFromDevice(ev.detail)}
-                      />
-                    {:else}
-                      <LibraryBookRow
-                        {...sectionBookProps(
-                          book,
-                          states,
-                          positions,
-                          revealed,
-                          blurCtx,
-                          onDevice,
-                          audioOnDevice,
-                          infoLine
-                        )}
-                        libraryName={enabledLibraries.length > 1
-                          ? (libraryNames.get(book.libraryId) ?? '')
-                          : ''}
-                        on:open={(ev) => open(ev.detail)}
-                        on:reveal={(ev) => reveal(ev.detail.id)}
-                        on:state={(ev) => openBookState(ev.detail)}
-                        on:collect={(ev) => openAddToCollection(ev.detail)}
-                        on:remove={(ev) => removeFromDevice(ev.detail)}
-                      />
-                    {/if}
-                  {/each}
-                </ul>
-              {/if}
-            </section>
-          {/each}
-        </div>
-      {:else if !loading && !loadError}
-        <p class="py-8 text-c-muted">{emptyText}</p>
-      {/if}
-    {:else if showingGroups}
-      {#if groups.length}
+                  <h2 class="min-w-0 break-words text-lg font-bold">
+                    <a class="hover:underline" href={groupHref(g)} data-testid="group-section-title"
+                      >{groupTitle(g)}</a
+                    >
+                    <span class="ml-2 text-sm font-normal text-c-muted"
+                      >{sectionInfo(g, states)}</span
+                    >
+                  </h2>
+                  {#if g.bookCount > sectionList(sectionBooks.get(groupKey(g))).length}
+                    <a class="c-link text-sm" href={groupHref(g)} data-testid="group-section-all"
+                      >See all {g.bookCount.toLocaleString('en')}</a
+                    >
+                  {/if}
+                </div>
+                {#if sectionBooks.get(groupKey(g)) === 'error'}
+                  <p class="flex flex-wrap items-center gap-3 text-sm" role="alert">
+                    <span class="font-medium">Couldn't load these books.</span>
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm px-3"
+                      on:click={() => retrySection(g)}>Retry</button
+                    >
+                  </p>
+                {:else if !Array.isArray(sectionBooks.get(groupKey(g)))}
+                  <p class="text-sm text-c-muted" data-testid="group-section-loading">Loading…</p>
+                {:else}
+                  <ul
+                    class={grid ? gridLayout.classes : ''}
+                    style={grid && gridLayout.style ? gridLayout.style : undefined}
+                    data-testid="group-section-books"
+                  >
+                    {#each sectionList(sectionBooks.get(groupKey(g))) as book (book.id)}
+                      {#if grid}
+                        <LibraryBookCard
+                          {...sectionBookProps(
+                            book,
+                            states,
+                            positions,
+                            revealed,
+                            blurCtx,
+                            onDevice,
+                            audioOnDevice,
+                            infoLine
+                          )}
+                          on:open={(ev) => open(ev.detail)}
+                          on:reveal={(ev) => reveal(ev.detail.id)}
+                          on:state={(ev) => openBookState(ev.detail)}
+                          on:collect={(ev) => openAddToCollection(ev.detail)}
+                          on:remove={(ev) => removeFromDevice(ev.detail)}
+                        />
+                      {:else}
+                        <LibraryBookRow
+                          {...sectionBookProps(
+                            book,
+                            states,
+                            positions,
+                            revealed,
+                            blurCtx,
+                            onDevice,
+                            audioOnDevice,
+                            infoLine
+                          )}
+                          libraryName={enabledLibraries.length > 1
+                            ? (libraryNames.get(book.libraryId) ?? '')
+                            : ''}
+                          on:open={(ev) => open(ev.detail)}
+                          on:reveal={(ev) => reveal(ev.detail.id)}
+                          on:state={(ev) => openBookState(ev.detail)}
+                          on:collect={(ev) => openAddToCollection(ev.detail)}
+                          on:remove={(ev) => removeFromDevice(ev.detail)}
+                        />
+                      {/if}
+                    {/each}
+                  </ul>
+                {/if}
+              </section>
+            {/each}
+          </div>
+        {:else if !loading && !loadError}
+          <p class="py-8 text-c-muted">{emptyText}</p>
+        {/if}
+      {:else if showingGroups}
+        {#if groups.length}
+          <ul
+            class={grid ? gridLayout.classes : ''}
+            style={grid && gridLayout.style ? gridLayout.style : undefined}
+            data-testid="group-list"
+          >
+            {#each groups as g (groupKey(g))}
+              <LibraryGroupCard
+                group={g}
+                href={groupHref(g)}
+                tiles={groupTiles(g, blurCtx, states, revealed)}
+                readCount={g.bookIds ? seriesReadCount(g.bookIds, states) : 0}
+                layout={grid ? 'grid' : 'list'}
+                {infoLine}
+                menu={g.name !== null}
+                figureText={groupFigureText(g, sortValue.key)}
+                on:reveal={(ev) => reveal(groupKey(ev.detail))}
+                on:menu={(ev) =>
+                  ev.detail.name !== null && editCoverRule(ev.detail.by, ev.detail.name)}
+              />
+            {/each}
+          </ul>
+        {:else if !loading && !loadError}
+          <p class="py-8 text-c-muted">{emptyText}</p>
+        {/if}
+      {:else if reorderMode && books.length}
+        <CollectionReorderList
+          {books}
+          busy={savingOrder}
+          thumbnailUrl={(book) => (book.thumbnail && api ? api.absolute(book.thumbnail) : '')}
+          blurred={(book) => bookBlurred(book, blurCtx, states, revealed)}
+          on:move={(ev) => moveInList(ev.detail.book, ev.detail.delta)}
+          on:drop={(ev) => dropInList(ev.detail.book, ev.detail.index)}
+          on:more={(ev) => listBookMenu(ev.detail)}
+        />
+      {:else if books.length}
+        <!-- svelte-ignore a11y-no-static-element-interactions -->
         <ul
+          bind:this={listElement}
           class={grid ? gridLayout.classes : ''}
           style={grid && gridLayout.style ? gridLayout.style : undefined}
-          data-testid="group-list"
+          class:select-none={selectMode}
+          data-testid="book-list"
+          on:pointerdown={onListPointerDown}
+          on:dragstart={onListDragStart}
         >
-          {#each groups as g (groupKey(g))}
-            <LibraryGroupCard
-              group={g}
-              href={groupHref(g)}
-              tiles={groupTiles(g, blurCtx, states, revealed)}
-              readCount={g.bookIds ? seriesReadCount(g.bookIds, states) : 0}
-              layout={grid ? 'grid' : 'list'}
-              {infoLine}
-              menu={g.name !== null}
-              figureText={groupFigureText(g, sortValue.key)}
-              on:reveal={(ev) => reveal(groupKey(ev.detail))}
-              on:menu={(ev) =>
-                ev.detail.name !== null && editCoverRule(ev.detail.by, ev.detail.name)}
-            />
+          {#each books as book (book.id)}
+            {#if grid}
+              <LibraryBookCard
+                {book}
+                sortKey={sortValue.key}
+                thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
+                state={states.get(book.id)}
+                progress={bookProgressLabel(
+                  book.id,
+                  states.get(book.id),
+                  positions.get(book.id) ?? [],
+                  book.charCount
+                )}
+                {infoLine}
+                blurred={bookBlurred(book, blurCtx, states, revealed)}
+                onDevice={onDevice.has(book.id)}
+                audioOnDevice={audioOnDevice.has(book.id)}
+                {selectMode}
+                selected={selected.has(book.id)}
+                {authorLink}
+                progressFraction={bookProgressFraction(
+                  book.id,
+                  states.get(book.id),
+                  positions.get(book.id) ?? [],
+                  book.charCount
+                )}
+                on:open={(ev) => open(ev.detail)}
+                on:reveal={(ev) => reveal(ev.detail.id)}
+                on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
+                on:state={(ev) => openBookState(ev.detail)}
+                on:collect={(ev) => openAddToCollection(ev.detail)}
+                on:remove={(ev) => removeFromDevice(ev.detail)}
+              />
+            {:else}
+              <LibraryBookRow
+                {book}
+                thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
+                onDevice={onDevice.has(book.id)}
+                audioOnDevice={audioOnDevice.has(book.id)}
+                state={states.get(book.id)}
+                progress={bookProgressLabel(
+                  book.id,
+                  states.get(book.id),
+                  positions.get(book.id) ?? [],
+                  book.charCount
+                )}
+                {infoLine}
+                blurred={bookBlurred(book, blurCtx, states, revealed)}
+                {selectMode}
+                selected={selected.has(book.id)}
+                libraryName={enabledLibraries.length > 1
+                  ? (libraryNames.get(book.libraryId) ?? '')
+                  : ''}
+                {authorLink}
+                progressFraction={bookProgressFraction(
+                  book.id,
+                  states.get(book.id),
+                  positions.get(book.id) ?? [],
+                  book.charCount
+                )}
+                on:open={(ev) => open(ev.detail)}
+                on:reveal={(ev) => reveal(ev.detail.id)}
+                on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
+                on:state={(ev) => openBookState(ev.detail)}
+                on:collect={(ev) => openAddToCollection(ev.detail)}
+                on:remove={(ev) => removeFromDevice(ev.detail)}
+              />
+            {/if}
           {/each}
         </ul>
-      {:else if !loading && !loadError}
+      {:else if !loading && !loadError && !queryError}
         <p class="py-8 text-c-muted">{emptyText}</p>
       {/if}
-    {:else if reorderMode && books.length}
-      <CollectionReorderList
-        {books}
-        busy={savingOrder}
-        thumbnailUrl={(book) => (book.thumbnail && api ? api.absolute(book.thumbnail) : '')}
-        blurred={(book) => bookBlurred(book, blurCtx, states, revealed)}
-        on:move={(ev) => moveInList(ev.detail.book, ev.detail.delta)}
-        on:drop={(ev) => dropInList(ev.detail.book, ev.detail.index)}
-        on:more={(ev) => listBookMenu(ev.detail)}
-      />
-    {:else if books.length}
-      <!-- svelte-ignore a11y-no-static-element-interactions -->
-      <ul
-        bind:this={listElement}
-        class={grid ? gridLayout.classes : ''}
-        style={grid && gridLayout.style ? gridLayout.style : undefined}
-        class:select-none={selectMode}
-        data-testid="book-list"
-        on:pointerdown={onListPointerDown}
-        on:dragstart={onListDragStart}
-      >
-        {#each books as book (book.id)}
-          {#if grid}
-            <LibraryBookCard
-              {book}
-              sortKey={sortValue.key}
-              thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
-              state={states.get(book.id)}
-              progress={bookProgressLabel(
-                book.id,
-                states.get(book.id),
-                positions.get(book.id) ?? [],
-                book.charCount
-              )}
-              {infoLine}
-              blurred={bookBlurred(book, blurCtx, states, revealed)}
-              onDevice={onDevice.has(book.id)}
-              audioOnDevice={audioOnDevice.has(book.id)}
-              {selectMode}
-              selected={selected.has(book.id)}
-              {authorLink}
-              progressFraction={bookProgressFraction(
-                book.id,
-                states.get(book.id),
-                positions.get(book.id) ?? [],
-                book.charCount
-              )}
-              on:open={(ev) => open(ev.detail)}
-              on:reveal={(ev) => reveal(ev.detail.id)}
-              on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
-              on:state={(ev) => openBookState(ev.detail)}
-              on:collect={(ev) => openAddToCollection(ev.detail)}
-              on:remove={(ev) => removeFromDevice(ev.detail)}
-            />
-          {:else}
-            <LibraryBookRow
-              {book}
-              thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
-              onDevice={onDevice.has(book.id)}
-              audioOnDevice={audioOnDevice.has(book.id)}
-              state={states.get(book.id)}
-              progress={bookProgressLabel(
-                book.id,
-                states.get(book.id),
-                positions.get(book.id) ?? [],
-                book.charCount
-              )}
-              {infoLine}
-              blurred={bookBlurred(book, blurCtx, states, revealed)}
-              {selectMode}
-              selected={selected.has(book.id)}
-              libraryName={enabledLibraries.length > 1
-                ? (libraryNames.get(book.libraryId) ?? '')
-                : ''}
-              {authorLink}
-              progressFraction={bookProgressFraction(
-                book.id,
-                states.get(book.id),
-                positions.get(book.id) ?? [],
-                book.charCount
-              )}
-              on:open={(ev) => open(ev.detail)}
-              on:reveal={(ev) => reveal(ev.detail.id)}
-              on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
-              on:state={(ev) => openBookState(ev.detail)}
-              on:collect={(ev) => openAddToCollection(ev.detail)}
-              on:remove={(ev) => removeFromDevice(ev.detail)}
-            />
-          {/if}
-        {/each}
-      </ul>
-    {:else if !loading && !loadError && !queryError}
-      <p class="py-8 text-c-muted">{emptyText}</p>
-    {/if}
 
-    <!-- WP19a: the next page loads when the end comes near; the button is the fallback
+      <!-- WP19a: the next page loads when the end comes near; the button is the fallback
          (setting off, no IntersectionObserver) and Retry after a failed page. -->
-    <div
-      use:loadWhenVisible={{
-        enabled: autoLoad && !!nextCursor && !loading && !moreError && !loadError,
-        onVisible: () => {
-          if (!loading && nextCursor) void loadPage(false);
-        }
-      }}
-      data-testid="load-sentinel"
-    />
-    {#if loading}
-      <p class="c-rule-text py-8 text-sm text-c-muted" data-testid="loading-more">Loading…</p>
-    {:else if moreError}
-      <div class="flex flex-wrap items-center justify-center gap-3 py-6" role="alert">
-        <span class="font-medium" data-testid="load-more-error">Couldn't load more.</span>
-        <button
-          class="c-btn c-btn-secondary px-6"
-          data-testid="load-more-retry"
-          on:click={() => loadPage(false)}
-        >
-          Retry
-        </button>
-      </div>
-    {:else if nextCursor && !autoLoad}
-      <div class="flex justify-center py-6">
-        <button
-          class="c-btn c-btn-secondary px-6"
-          data-testid="load-more"
-          on:click={() => loadPage(false)}
-        >
-          Load more
-        </button>
-      </div>
+      <div
+        use:loadWhenVisible={{
+          enabled: autoLoad && !!nextCursor && !loading && !moreError && !loadError,
+          onVisible: () => {
+            if (!loading && nextCursor) void loadPage(false);
+          }
+        }}
+        data-testid="load-sentinel"
+      />
+      {#if loading}
+        <p class="c-rule-text py-8 text-sm text-c-muted" data-testid="loading-more">Loading…</p>
+      {:else if moreError}
+        <div class="flex flex-wrap items-center justify-center gap-3 py-6" role="alert">
+          <span class="font-medium" data-testid="load-more-error">Couldn't load more.</span>
+          <button
+            class="c-btn c-btn-secondary px-6"
+            data-testid="load-more-retry"
+            on:click={() => loadPage(false)}
+          >
+            Retry
+          </button>
+        </div>
+      {:else if nextCursor && !autoLoad}
+        <div class="flex justify-center py-6">
+          <button
+            class="c-btn c-btn-secondary px-6"
+            data-testid="load-more"
+            on:click={() => loadPage(false)}
+          >
+            Load more
+          </button>
+        </div>
+      {/if}
     {/if}
   {/if}
 </div>

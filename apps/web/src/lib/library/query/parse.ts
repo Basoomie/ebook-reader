@@ -32,6 +32,8 @@
  *   favorite:= yes|no
  *   on      := device                       the books stored on the device that searches
                                               (WP15e; the server knows it from the token)
+ *   added   := D | D..D | [<|<=|>|>=]D     when the book came into the library; D: YYYY, YYYY-MM or
+ *                                            YYYY-MM-DD (a year or month is all its days)
  *   bookmeter:= read|reading|stacked|wish    the books on your 読書メーター lists ("," = any
  *                                            of; Bookmeter sync)
  *   regex   := /body/ or /body/i             JavaScript syntax, Unicode mode; the body may
@@ -102,6 +104,11 @@ export type QueryTerm =
   | (TermBase & { type: 'device' })
   /** on:audio: the books whose audio the device that asks has downloaded (Season 2 Phase 9). */
   | (TermBase & { type: 'deviceAudio' })
+  /**
+   * added: when the book came into the library, inclusive day keys (YYYY-MM-DD); null = open.
+   * The day is the server's time zone online and the device's offline.
+   */
+  | (TermBase & { type: 'added'; min: string | null; max: string | null })
   /** bookmeter: the books on these 読書メーター lists (any of them). */
   | (TermBase & { type: 'bookmeter'; values: QueryBookmeterList[] });
 
@@ -142,12 +149,13 @@ const FIELDS = [
   'status',
   'favorite',
   'on',
-  'bookmeter'
+  'bookmeter',
+  'added'
 ] as const;
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter)[:：]/i;
+  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 
@@ -449,6 +457,75 @@ function parseKeptRange(
   }
 }
 
+const ADDED_HELP = 'Use added:2026-11, added:2026, added:>=2026-09 or added:2026-09..2026-11.';
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** A year, month or day as its first and last day (YYYY-MM-DD), or null when it isn't one. */
+function dateBounds(raw: string): [string, string] | null {
+  const m = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$/.exec(raw);
+  if (!m) return null;
+  const year = Number(m[1]);
+  if (m[2] === undefined) return [`${m[1]}-01-01`, `${m[1]}-12-31`];
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  const ym = `${m[1]}-${pad2(month)}`;
+  if (m[3] === undefined) return [`${ym}-01`, `${ym}-${pad2(daysInMonth(year, month))}`];
+  const day = Number(m[3]);
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  return [`${ym}-${pad2(day)}`, `${ym}-${pad2(day)}`];
+}
+
+function prevDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function nextDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function parseAddedRange(
+  raw: string,
+  start: number,
+  end: number
+): { min: string | null; max: string | null } {
+  if (raw === '') throw new QueryError(`added: needs a date. ${ADDED_HELP}`, start, end);
+  const range = /^(.+)\.\.(.+)$/.exec(raw);
+  if (range) {
+    const low = dateBounds(range[1]);
+    const high = dateBounds(range[2]);
+    if (!low || !high)
+      throw new QueryError(`"${raw}" isn't a date range. ${ADDED_HELP}`, start, end);
+    if (low[0] > high[1]) {
+      throw new QueryError('The first date of a range must be the earlier one.', start, end);
+    }
+    return { min: low[0], max: high[1] };
+  }
+  const compare = /^(<=|>=|<|>|=)?(.*)$/.exec(raw)!;
+  const bounds = dateBounds(compare[2]);
+  if (!bounds) throw new QueryError(`"${raw}" isn't a date. ${ADDED_HELP}`, start, end);
+  switch (compare[1]) {
+    case '<':
+      return { min: null, max: prevDay(bounds[0]) };
+    case '<=':
+      return { min: null, max: bounds[1] };
+    case '>':
+      return { min: nextDay(bounds[1]), max: null };
+    case '>=':
+      return { min: bounds[0], max: null };
+    default:
+      return { min: bounds[0], max: bounds[1] };
+  }
+}
+
 function parseWordList(raw: string): string[] {
   return raw
     .split(',')
@@ -469,7 +546,8 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
     field === 'status' ||
     field === 'favorite' ||
     field === 'on' ||
-    field === 'bookmeter'
+    field === 'bookmeter' ||
+    field === 'added'
   ) {
     const raw = s.readBare(false);
     const end = s.pos;
@@ -483,6 +561,8 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
       return { type: field, negated, start, end, ...parseCountRange(raw, start, end, field) };
     if (field === 'kept')
       return { type: 'kept', negated, start, end, ...parseKeptRange(raw, start, end) };
+    if (field === 'added')
+      return { type: 'added', negated, start, end, ...parseAddedRange(raw, start, end) };
     const words = parseWordList(raw);
     if (field === 'on') {
       if (words.length === 1 && words[0] === 'device') {

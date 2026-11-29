@@ -69,11 +69,12 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
   status: 'Unread, reading, completed, dropped, or next (the next volume of your series)',
   favorite: 'Your favorites: yes or no',
   on: 'On this device: device or audio',
-  bookmeter: 'On your 読書メーター lists: read, reading, stacked or wish'
+  bookmeter: 'On your 読書メーター lists: read, reading, stacked or wish',
+  added: 'When it came into the library: 2026-11, 2026, >=2026-09'
 };
 
 const FIELD_AT =
-  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter)[:：]/i;
+  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -211,6 +212,10 @@ const EXAMPLES: Record<string, { value: string; detail: string }[]> = {
   kept: [
     { value: '>=70', detail: 'At least 70 % went on to vol 2' },
     { value: '<50', detail: 'Under half went on to vol 2' }
+  ],
+  added: [
+    { value: '2026-11', detail: 'Added in November 2026' },
+    { value: '>=2026-09', detail: 'Added in September 2026 or later' }
   ],
   myrating: [
     { value: '>=4', detail: 'You rated it 4 stars or higher' },
