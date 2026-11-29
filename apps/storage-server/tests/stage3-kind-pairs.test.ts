@@ -24,7 +24,7 @@ import {
   DEFAULT_DUPLICATE_SETTINGS,
   type PairBook,
 } from '../src/cleanup/stage3-rules';
-import { getStage } from '../src/cleanup/stages';
+import { getStage, pauseStage } from '../src/cleanup/stages';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, fakeText, makeTextEpub } from './helpers/stage3-fixture';
 
@@ -297,6 +297,55 @@ describe('rules 5: stage 3 measures the pairs it decided from their titles', () 
     const p = env.service.analysis3!.progress()!;
     expect(p.error).toBeNull();
     expect(p.phase).toBe('done');
+  });
+
+  it('Resume after a failed batch proposes its skipped copies again (2026-11-29)', async () => {
+    // The state the NAS's failed batch left: its proposals skipped, stage 3 paused.
+    const db = env.cleanupDb;
+    const lib = env.libraryId();
+    const change = db
+      .prepare(
+        "SELECT id FROM proposed_changes WHERE stage = 3 AND state = 'proposed' AND calibre_id = ?",
+      )
+      .get(ids.B2) as { id: number };
+    db.prepare(
+      `INSERT INTO batches (id, stage, library_id, kind, state, item_count, created_at, updated_at)
+       VALUES ('failed-batch', 3, ?, 'apply', 'failed', 1, 1, 1)`,
+    ).run(lib);
+    db.prepare(
+      `INSERT INTO batch_items (batch_id, change_id, position, state, detail, updated_at)
+       VALUES ('failed-batch', ?, 0, 'failed', 'calibredb list failed (exit 1): The username/password combination is incorrect', 1)`,
+    ).run(change.id);
+    db.prepare(
+      "UPDATE proposed_changes SET state = 'skipped', batch_id = 'failed-batch' WHERE id = ?",
+    ).run(change.id);
+    pauseStage(db, lib, 3, 'batch_failed', '1 of 1 items failed in the last batch.');
+    expect(removals()).toEqual([]);
+
+    await request(env.app).post('/api/v1/cleanup/stages/3/resume').set(auth(user)).expect(200);
+    expect(await settle()).toBe('ready');
+    expect(getStage(db, lib, 3).pauseReason).toBeNull();
+    expect(removals()).toEqual([ids.B2]);
+    // The failed one stays in its batch's history.
+    expect(
+      (
+        db.prepare('SELECT state FROM proposed_changes WHERE id = ?').get(change.id) as {
+          state: string;
+        }
+      ).state,
+    ).toBe('skipped');
+  });
+
+  it('Resume after another pause does not run the copy choice again', async () => {
+    const db = env.cleanupDb;
+    const lib = env.libraryId();
+    pauseStage(db, lib, 3, 'library_changed', 'test');
+    const before = env.service.analysis3!.progress()!;
+    await request(env.app).post('/api/v1/cleanup/stages/3/resume').set(auth(user)).expect(200);
+    const after = env.service.analysis3!.progress()!;
+    expect(after.phase).toBe('done');
+    expect(after.finishedAt).toBe(before.finishedAt);
+    expect(getStage(db, lib, 3).pauseReason).toBeNull();
   });
 });
 
