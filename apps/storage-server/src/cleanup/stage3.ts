@@ -4,8 +4,10 @@
  *   text        every EPUB's text as the reader counts it (reader processes), its sketch
  *               (cache), length checked against the reader's own count, edition kind,
  *               writing direction, image entries
- *   candidates  pairs from the sketches (index in a reader process), plus the gate's pairs
- *               and image-only books with the same title and author
+ *   pictures    manga part D1: every picture book's page facts (reader processes; kept by file
+ *               version in text_facts.images_json and the cache's pictures table)
+ *   candidates  pairs from the sketches (index in a reader process), plus the gate's pairs,
+ *               and picture books' pairs from their pages (stage3-pictures, in a reader process)
  *   compare     every candidate measured exactly (both ways) with the extra text of each side,
  *               then classified (stage3-rules); omnibus files found by their text
  *   quality     for books in a duplicate pair: SHA-256, cover, every picture's facts
@@ -25,13 +27,30 @@ import { getLibrary } from '../calibre/libraries';
 import { resolveInside, statFile } from '../calibre/source-fs';
 import { tagsToCopy } from './batches';
 import { readFileMetadata } from './file-metadata';
-import { booksWithReaderData, findCalibreSource } from './handoff';
+import { booksWithReaderData } from './handoff';
 import { getSettings, isCustomTag } from './settings';
 import { calibreNameBytes, NAME_MAX_BYTES } from './stage2-rules';
 import { hashSourceFile, Pacer, readSnapshotBooks, type SnapshotBook } from './stage1';
 import type { CompareResult, ComparedPair } from '../counts/book-text-child';
 import { loadGatePairs, type GatePairResult, type Stage3Gate } from './stage3-gate';
-import { epubImageFacts } from './stage3-images';
+import { epubImageFacts, sampleChroma } from './stage3-images';
+import {
+  asMeasure,
+  matchPictures,
+  PICTURES_TABLE_SQL,
+  readPictures,
+  type MatchedPicturePair,
+  type PictureMatchRequest,
+  type PictureMatchResult,
+  type PicturesResult,
+} from './stage3-picture-work';
+import {
+  classifyPictures,
+  colourShare,
+  DEFAULT_PICTURE_RULES,
+  isPage,
+  type PictureVerdict,
+} from './stage3-pictures';
 import { editionKind, type EditionKind } from './stage3-kinds';
 import {
   bestCopy,
@@ -47,9 +66,24 @@ import {
 } from './stage3-rules';
 import { sketchToBlob } from './stage3-sketch';
 import type { Outcome, Stage3Reader } from '../counts/book-text-worker';
-import { getStage, updateStage } from './stages';
+import { getStage, stageLibraries, updateStage } from './stages';
 
-export type Stage3Phase = 'text' | 'candidates' | 'compare' | 'quality' | 'group' | 'done';
+export type Stage3Phase =
+  | 'text'
+  | 'pictures'
+  | 'candidates'
+  | 'compare'
+  | 'quality'
+  | 'group'
+  | 'done';
+
+/**
+ * Manga part D1: the picture rules' version. A finished analysis made with another one reads the
+ * picture books' pages it lacks and makes the picture pairs again (startPictures; text pairs kept).
+ *   1 (2026-11-28): picture books compared by their pages (stop 0's answers, measured on 172
+ *     labeled pairs of manga-library).
+ */
+export const PICTURES_VERSION = 1;
 
 export interface PhaseTime {
   /** Wall time spent in the phase (ms) and the items it handled. */
@@ -88,6 +122,24 @@ export interface Stage3Progress {
   qualityMissingOnly?: boolean;
   textErrors: number;
   imageOnly: number;
+  // pictures (manga part D1)
+  picturesTotal?: number;
+  picturesDone?: number;
+  picturesRead?: number;
+  picturesBytes?: number;
+  picturesErrors?: number;
+  /** Why the picture reading waits (a Calibre batch being written), or null. */
+  picturesWait?: string | null;
+  /** The picture rules the picture pairs were made with (PICTURES_VERSION). */
+  picturesVersion?: number;
+  pictureStats?: {
+    books: number;
+    pages: number;
+    commonPages: number;
+    candidates: number;
+    pairs: number;
+    ms: number;
+  } | null;
   /** Books whose file the reader counted too, and how many lengths differ. */
   readerCompared: number;
   readerDiffering: number;
@@ -119,6 +171,7 @@ export interface Stage3Progress {
 /** Items a phase has handled so far (books read, pairs compared or measured). */
 function phaseItems(p: Stage3Progress, phase: Stage3Phase = p.phase): number {
   if (phase === 'text') return p.textDone;
+  if (phase === 'pictures') return p.picturesDone ?? 0;
   if (phase === 'candidates') return p.candidates;
   if (phase === 'compare') return p.compareDone;
   if (phase === 'quality') return p.qualityDone;
@@ -141,6 +194,11 @@ export interface Stage3Deps {
   reader: () => Stage3Reader;
   /** The counter bundle's build id: a file read with another build is read again. */
   counterBuild: string;
+  /**
+   * Manga part D1: whether a Calibre batch is being written now. The picture phase reads no
+   * file meanwhile (lessons 1-3: reads of disk1 slow Calibre's writes).
+   */
+  calibreWriting?: () => boolean;
   log?: (m: string) => void;
 }
 
@@ -161,6 +219,7 @@ export function openStage3Cache(cacheDir: string): Database.Database {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
+  db.prepare(PICTURES_TABLE_SQL).run();
   db.prepare(
     `CREATE TABLE IF NOT EXISTS sketches (
     library_id  TEXT NOT NULL,
@@ -217,6 +276,13 @@ export function emptyStage3Progress(libraryId: string, now = Date.now()): Stage3
     textPrepMs: 0,
     textErrors: 0,
     imageOnly: 0,
+    picturesTotal: 0,
+    picturesDone: 0,
+    picturesRead: 0,
+    picturesBytes: 0,
+    picturesErrors: 0,
+    picturesWait: null,
+    pictureStats: null,
     readerCompared: 0,
     readerDiffering: 0,
     candidates: 0,
@@ -290,6 +356,8 @@ export interface PairRow {
   best_json: string | null;
   keep_id: number | null;
   error: string | null;
+  /** Manga part D1 (cleanup.db 45): a picture pair's measures and verdict. */
+  pictures_json?: string | null;
 }
 
 /** Titles compared without width, spaces, brackets and their markers (image-only grouping). */
@@ -299,6 +367,54 @@ export function looseTitle(t: string): string {
     .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*\)|（[^）]*）/g, '')
     .replace(/[\s・:：~～\-‐ー]/g, '')
     .toLowerCase();
+}
+
+/** Manga part D1: one picture book's page facts read in the pictures phase. */
+interface PictureRow {
+  id: number;
+  size?: number;
+  mtime?: number;
+  vertical?: number | null;
+  cover?: number | null;
+  images?: string;
+  ms?: number;
+  bytes?: number;
+  error: string | null;
+}
+type PictureDone = { id: number; row: PictureRow | null };
+
+/** A picture pair the candidates step keeps, with its measure and verdict. */
+interface PicturePair {
+  a: Stage3Book;
+  b: Stage3Book;
+  m: MatchedPicturePair;
+  v: PictureVerdict;
+}
+
+/** A book's picture facts by the reader processes, or in this process for a stand-in reader. */
+export async function readerPictures(
+  reader: Stage3Reader,
+  file: string,
+): Promise<Outcome<PicturesResult>> {
+  if (reader.pictures) return reader.pictures(file);
+  try {
+    return { ok: true, data: await readPictures(file) };
+  } catch (err) {
+    return { ok: false, code: 'read_failed', message: (err as Error).message ?? String(err) };
+  }
+}
+
+/** The picture index and its measured pairs (likewise). */
+export async function readerPictureMatch(
+  reader: Stage3Reader,
+  req: Omit<PictureMatchRequest, 'id' | 'type'>,
+): Promise<Outcome<PictureMatchResult>> {
+  if (reader.pictureMatch) return reader.pictureMatch(req);
+  try {
+    return { ok: true, data: matchPictures(req) };
+  } catch (err) {
+    return { ok: false, code: 'index_failed', message: (err as Error).message ?? String(err) };
+  }
 }
 
 /** One book's result in the text phase. */
@@ -769,6 +885,7 @@ export class Stage3Analysis {
       const started = Date.now();
       const doneBefore = phaseItems(p);
       if (p.phase === 'text') p = await this.textStep(p, shouldStop);
+      else if (p.phase === 'pictures') p = await this.picturesStep(p, shouldStop);
       else if (p.phase === 'candidates') p = await this.candidatesStep(p);
       else if (p.phase === 'compare') p = await this.compareStep(p, shouldStop);
       else if (p.phase === 'quality') p = await this.qualityStep(p, shouldStop);
@@ -871,7 +988,7 @@ export class Stage3Analysis {
       const facts = this.facts(p.libraryId);
       const pairs = db
         .prepare(
-          `SELECT * FROM content_pairs WHERE analysis_id = ? AND source <> 'image_only'
+          `SELECT * FROM content_pairs WHERE analysis_id = ? AND source NOT IN ('image_only', 'pictures')
              AND a_in_b IS NOT NULL AND b_in_a IS NOT NULL AND error IS NULL`,
         )
         .all(p.analysisId) as PairRow[];
@@ -950,7 +1067,7 @@ export class Stage3Analysis {
       }
       if (pipe.finished()) {
         this.textPipe = null;
-        p.phase = 'candidates';
+        p.phase = 'pictures';
         return p;
       }
       if (pipe.stopped && pipe.inFlight === 0) {
@@ -1300,12 +1417,15 @@ export class Stage3Analysis {
     const gateFile = this.gateFile();
     const gate = gateFile ? loadGatePairs(gateFile) : { pairs: null, error: null };
     if (gate.pairs) {
-      const map = this.removalMap(p.libraryId);
+      const map = this.labeledIds(
+        p.libraryId,
+        gate.pairs.flatMap((g) => [g.a, g.b]),
+      );
       const have = new Set(pairs.map((x) => `${x.a}:${x.b}`));
       for (const g of gate.pairs) {
-        const ga = map.get(g.a) ?? g.a;
-        const gb = map.get(g.b) ?? g.b;
-        if (ga === gb) continue;
+        const ga = map.get(g.a);
+        const gb = map.get(g.b);
+        if (ga === undefined || gb === undefined || ga === gb) continue;
         const [x, y] = ga < gb ? [ga, gb] : [gb, ga];
         if (have.has(`${x}:${y}`)) continue;
         const a = books.get(x);
@@ -1327,37 +1447,13 @@ export class Stage3Analysis {
       }
     }
 
-    // Image-only books with the same title and first author: the review list (never auto).
-    const groups = new Map<string, number[]>();
-    for (const [id, f] of facts) {
-      if (f.image_only !== 1 || !books.has(id)) continue;
-      const b = books.get(id)!;
-      const key = `${looseTitle(b.title)}|${b.firstAuthor.normalize('NFKC').replace(/\s/g, '')}`;
-      groups.set(key, [...(groups.get(key) ?? []), id]);
-    }
+    // Manga part D1: picture books' pairs from their pages (the title groups they replace never
+    // held a copy in the labeled sample: 20 of 20 were other volumes).
     p.imageOnly = [...facts.values()].filter(
       (f) => f.image_only === 1 && books.has(f.calibre_id),
     ).length;
-    for (const ids of groups.values()) {
-      ids.sort((x, y) => x - y);
-      for (let i = 0; i < ids.length; i++) {
-        for (let j = i + 1; j < ids.length; j++) {
-          pairs.push({
-            analysis: p.analysisId,
-            lib: p.libraryId,
-            a: ids[i],
-            aUuid: books.get(ids[i])!.uuid,
-            b: ids[j],
-            bUuid: books.get(ids[j])!.uuid,
-            source: 'image_only',
-            shared: null,
-            estA: null,
-            estB: null,
-          });
-        }
-      }
-    }
-
+    const pictured = await this.pictureCandidates(p, books, facts);
+    if (pictured === null) return p;
     const settings = s.duplicates;
     const decideByKind = this.deps.cleanup.prepare(
       `UPDATE content_pairs SET class = ?, rule = ?, reason = ?, measured_at = ?
@@ -1365,22 +1461,11 @@ export class Stage3Analysis {
     );
     this.deps.cleanup.transaction(() => {
       for (const x of pairs) insert.run(x);
-      // Decided without reading the text: image-only pairs and a preview or store-bonus
-      // story against another kind (never a duplicate whatever the overlap).
+      this.insertPicturePairs(p, books, pictured);
+      // Decided without reading the text: a preview or store-bonus story against another kind
+      // (never a duplicate whatever the overlap).
       const now = Date.now();
       for (const x of pairs) {
-        if (x.source === 'image_only') {
-          decideByKind.run(
-            'review',
-            'image_only',
-            'Picture books with the same title and author (compared by their pictures)',
-            now,
-            p.analysisId,
-            x.a,
-            x.b,
-          );
-          continue;
-        }
         const fa = facts.get(x.a as number);
         const fb = facts.get(x.b as number);
         if (!fa || !fb || fa.error || fb.error) continue;
@@ -1394,7 +1479,8 @@ export class Stage3Analysis {
           decideByKind.run(v.cls, v.rule, v.reason, now, p.analysisId, x.a, x.b);
         }
       }
-      p.candidates = pairs.length;
+      p.candidates = pairs.length + pictured.length;
+      p.picturesVersion = PICTURES_VERSION;
       p.compareTotal = (
         this.deps.cleanup
           .prepare(
@@ -1412,6 +1498,450 @@ export class Stage3Analysis {
       `Cleanup stage 3: ${pairs.length} candidate pairs (${out.data.stats.postings} samples of ${out.data.stats.books} books, index ${out.data.stats.ms} ms)`,
     );
     return p;
+  }
+
+  // ---- pictures (manga part D1) ----
+
+  /** Whether a finished analysis lacks the picture pairs of the current picture rules. */
+  needsPictures(p: Stage3Progress): boolean {
+    return p.phase === 'done' && !p.error && (p.picturesVersion ?? 0) !== PICTURES_VERSION;
+  }
+
+  /**
+   * Makes a finished analysis read the picture books' pages it lacks and make its picture pairs
+   * again (the text pairs and their measures stay; the copy choice runs again after them).
+   */
+  startPictures(): Stage3Progress | null {
+    const p = this.progress();
+    if (!p || p.error || p.phase !== 'done') return null;
+    this.deps.cleanup
+      .prepare(
+        `DELETE FROM content_pairs WHERE analysis_id = ? AND source IN ('image_only', 'pictures')`,
+      )
+      .run(p.analysisId);
+    p.phase = 'pictures';
+    p.picturesTotal = 0;
+    p.picturesDone = 0;
+    p.picturesRead = 0;
+    p.picturesBytes = 0;
+    p.picturesErrors = 0;
+    p.picturesWait = null;
+    // The quality step again, only for the books missing something (a new pair's file hash, a
+    // picture book's colour): a full pass would stat every pair's books on the hard disk.
+    p.qualityCursor = 0;
+    p.qualityDone = 0;
+    p.qualityErrors = 0;
+    p.qualityMissingOnly = true;
+    p.finishedAt = null;
+    p.phaseStartedAt = Date.now();
+    p.phaseStartDone = 0;
+    this.picturePipe = null;
+    this.save(p, 'analysing');
+    this.deps.log?.('Cleanup stage 3: reading the picture books for the picture pairs');
+    return p;
+  }
+
+  private picturePipe: WorkPipe<PictureDone> | null = null;
+  /** Cache rows still to copy from images_json before the pages are read (no file read). */
+  private pictureSync: { analysisId: string; ids: number[] } | null = null;
+
+  /** The picture books of the library now: image-only, read, in Calibre. */
+  private pictureBooks(libraryId: string, facts: Map<number, FactRow>): number[] {
+    const books = this.loadBooks(libraryId);
+    return [...facts.values()]
+      .filter(
+        (f) =>
+          f.image_only === 1 &&
+          f.error === null &&
+          books.get(f.calibre_id)?.uuid === f.calibre_uuid,
+      )
+      .map((f) => f.calibre_id)
+      .sort((x, y) => x - y);
+  }
+
+  /**
+   * The pictures phase: each picture book's page facts, read only when the file's version has
+   * none (the quality step of an earlier analysis read many of them); every book's facts copied
+   * into the cache's pictures table for the index. No file is read while a Calibre batch is
+   * written (calibreWriting).
+   */
+  private async picturesStep(
+    p: Stage3Progress,
+    shouldStop: () => boolean,
+  ): Promise<Stage3Progress> {
+    const settings = getSettings(this.deps.cleanup);
+    const cache = this.cache();
+    if (
+      !this.picturePipe ||
+      this.picturePipe.analysisId !== p.analysisId ||
+      this.picturePipe.stopped
+    ) {
+      const facts = this.facts(p.libraryId);
+      const all = this.pictureBooks(p.libraryId, facts);
+      const stored = new Map(
+        (
+          cache
+            .prepare('SELECT calibre_id, size, mtime_ms FROM pictures WHERE library_id = ?')
+            .all(p.libraryId) as { calibre_id: number; size: number; mtime_ms: number }[]
+        ).map((r) => [r.calibre_id, r]),
+      );
+      const read: number[] = [];
+      const sync: number[] = [];
+      for (const id of all) {
+        const f = facts.get(id)!;
+        const current =
+          f.images_json !== null && f.quality_size === f.size && f.quality_mtime_ms === f.mtime_ms;
+        if (!current) read.push(id);
+        else {
+          const c = stored.get(id);
+          if (!c || c.size !== f.quality_size || c.mtime_ms !== f.quality_mtime_ms) sync.push(id);
+        }
+      }
+      p.picturesTotal = all.length;
+      p.picturesDone = all.length - read.length - sync.length;
+      this.pictureSync = { analysisId: p.analysisId, ids: sync };
+      this.picturePipe = this.openPicturePipe(p, read);
+    }
+    // First the cache rows of books already read (a few hundred per turn, the server answering).
+    const sync = this.pictureSync;
+    if (sync && sync.analysisId === p.analysisId && sync.ids.length) {
+      const part = sync.ids.splice(0, 300);
+      const get = this.deps.cleanup.prepare(
+        'SELECT quality_size, quality_mtime_ms, images_json FROM text_facts WHERE library_id = ? AND calibre_id = ?',
+      );
+      const put = cache.prepare(
+        `INSERT OR REPLACE INTO pictures (library_id, calibre_id, size, mtime_ms, facts) VALUES (?, ?, ?, ?, ?)`,
+      );
+      cache.transaction(() => {
+        for (const id of part) {
+          const r = get.get(p.libraryId, id) as
+            | { quality_size: number; quality_mtime_ms: number; images_json: string }
+            | undefined;
+          if (r?.images_json)
+            put.run(p.libraryId, id, r.quality_size, r.quality_mtime_ms, r.images_json);
+        }
+      })();
+      p.picturesDone = (p.picturesDone ?? 0) + part.length;
+      this.save(p, 'analysing');
+      return p;
+    }
+    const pipe = this.picturePipe!;
+    pipe.limit = Math.max(1, settings.duplicates.textWorkers);
+    pipe.setPace(settings.pacing.readMbPerSecond * 1024 * 1024);
+    const deadline = Date.now() + TEXT_STEP_MS;
+    let lastCommit = Date.now();
+    for (;;) {
+      if (shouldStop()) pipe.stopped = true;
+      const writing = this.deps.calibreWriting?.() ?? false;
+      p.picturesWait = writing
+        ? 'Waiting while a Calibre batch is written (reading the disk would slow it)'
+        : null;
+      if (!writing) pipe.fill();
+      else if (pipe.inFlight === 0 && pipe.ready() === 0) {
+        // Nothing read meanwhile: the step ends (the loop asks again in a moment).
+        this.save(p, 'analysing');
+        await new Promise((r) => setTimeout(r, 1_000));
+        return p;
+      }
+      const ready = pipe.ready();
+      if (
+        ready > 0 &&
+        (ready >= TEXT_COMMIT_BOOKS ||
+          Date.now() - lastCommit >= TEXT_COMMIT_MS ||
+          Date.now() >= deadline ||
+          pipe.stopped ||
+          pipe.launchedAll())
+      ) {
+        this.commitPictures(p, pipe.take());
+        lastCommit = Date.now();
+      }
+      if (pipe.finished()) {
+        this.picturePipe = null;
+        p.picturesWait = null;
+        p.phase = 'candidates';
+        return p;
+      }
+      if (pipe.stopped && pipe.inFlight === 0) {
+        this.picturePipe = null;
+        return p;
+      }
+      if (Date.now() >= deadline) return p;
+      await pipe.wait(
+        writing ? 5_000 : Math.min(deadline, lastCommit + TEXT_COMMIT_MS) - Date.now(),
+      );
+    }
+  }
+
+  private openPicturePipe(p: Stage3Progress, ids: number[]): WorkPipe<PictureDone> {
+    const books = this.loadBooks(p.libraryId);
+    const libDir = this.libraryDir(p.libraryId);
+    const pipe = new WorkPipe<PictureDone>(p.analysisId, ids.length, ids, false);
+    pipe.run = async (id: number): Promise<PictureDone | null> => {
+      if (pipe.stopped) return null;
+      const book = books.get(id);
+      if (!book) return { id, row: null };
+      const file = resolveInside(libDir, book.filePath);
+      const st = await statFile(file).catch(() => null);
+      if (!st) return { id, row: { id, error: 'The file is gone' } };
+      const out = await readerPictures(this.deps.reader(), file);
+      if (!out.ok) {
+        if (out.stopped) return null;
+        return { id, row: { id, error: out.message.slice(0, 500) } };
+      }
+      await pipe.pace(out.data.bytesRead);
+      return {
+        id,
+        row: {
+          id,
+          size: st.size,
+          mtime: Math.round(st.mtimeMs),
+          vertical: out.data.vertical === null ? null : out.data.vertical ? 1 : 0,
+          cover: out.data.coverSide,
+          images: JSON.stringify(out.data.images),
+          ms: out.data.durationMs,
+          bytes: out.data.bytesRead,
+          error: null,
+        },
+      };
+    };
+    return pipe;
+  }
+
+  /** Saves picture facts (text_facts and the cache's pictures table) with the progress. */
+  private commitPictures(p: Stage3Progress, done: PictureDone[]): void {
+    if (done.length === 0) return;
+    const db = this.deps.cleanup;
+    const put = db.prepare(
+      `UPDATE text_facts SET
+         sha256 = CASE WHEN quality_size = @size AND quality_mtime_ms = @mtime THEN sha256 ELSE NULL END,
+         quality_size = @size, quality_mtime_ms = @mtime, vertical = @vertical,
+         cover_side = @cover, images_json = @images, quality_ms = @ms, quality_at = @now,
+         quality_error = NULL
+       WHERE library_id = @lib AND calibre_id = @id`,
+    );
+    const fail = db.prepare(
+      `UPDATE text_facts SET quality_error = ?, quality_at = ? WHERE library_id = ? AND calibre_id = ?`,
+    );
+    const cachePut = this.cache().prepare(
+      `INSERT OR REPLACE INTO pictures (library_id, calibre_id, size, mtime_ms, facts) VALUES (?, ?, ?, ?, ?)`,
+    );
+    const now = Date.now();
+    const ok: PictureRow[] = [];
+    db.transaction(() => {
+      for (const d of done) {
+        if (d.row && d.row.error) {
+          fail.run(d.row.error, now, p.libraryId, d.id);
+          p.picturesErrors = (p.picturesErrors ?? 0) + 1;
+        } else if (d.row) {
+          put.run({ ...d.row, now, lib: p.libraryId });
+          ok.push(d.row);
+          p.picturesRead = (p.picturesRead ?? 0) + 1;
+          p.picturesBytes = (p.picturesBytes ?? 0) + (d.row.bytes ?? 0);
+        }
+        p.picturesDone = (p.picturesDone ?? 0) + 1;
+      }
+      this.save(p, 'analysing');
+    })();
+    this.cache().transaction(() => {
+      for (const r of ok) cachePut.run(p.libraryId, r.id, r.size, r.mtime, r.images);
+    })();
+  }
+
+  /**
+   * The picture books' pairs from their pages (a reader process builds the index and measures
+   * the candidates), each classified with the picture rules. Pairs of different books are not
+   * kept. Null when the reader was stopped.
+   */
+  private async pictureCandidates(
+    p: Stage3Progress,
+    books: Map<number, Stage3Book>,
+    facts: Map<number, FactRow>,
+  ): Promise<PicturePair[] | null> {
+    const ids = this.pictureBooks(p.libraryId, facts);
+    if (ids.length < 2) {
+      p.pictureStats = {
+        books: ids.length,
+        pages: 0,
+        commonPages: 0,
+        candidates: 0,
+        pairs: 0,
+        ms: 0,
+      };
+      return [];
+    }
+    const s = getSettings(this.deps.cleanup).duplicates;
+    this.cache().pragma('wal_checkpoint(PASSIVE)');
+    const rules = DEFAULT_PICTURE_RULES;
+    const out = await readerPictureMatch(this.deps.reader(), {
+      cacheFile: stage3CacheFile(this.deps.cacheDir),
+      libraries: [{ libraryId: p.libraryId, ids }],
+      extra: [],
+      only: null,
+      rules: { ...rules, commonBooks: s.commonWindowBooks, minShared: 3 },
+    });
+    if (!out.ok) {
+      if (out.stopped) return null;
+      throw new Error(`The picture index failed: ${out.message}`);
+    }
+    const res: PicturePair[] = [];
+    for (const m of out.data.pairs) {
+      const a = books.get(m.a.id);
+      const b = books.get(m.b.id);
+      if (!a || !b) continue;
+      const v = classifyPictures(
+        [a.title, facts.get(a.calibreId)?.file_title ?? ''].filter(Boolean),
+        [b.title, facts.get(b.calibreId)?.file_title ?? ''].filter(Boolean),
+        asMeasure(m.same),
+        asMeasure(m.present),
+        rules,
+        m.colour,
+      );
+      if (v.cls === 'different') continue;
+      res.push({ a, b, m, v });
+    }
+    p.pictureStats = {
+      books: out.data.books,
+      pages: out.data.pages,
+      commonPages: out.data.commonPages,
+      candidates: out.data.candidates,
+      pairs: res.length,
+      ms: out.data.durationMs,
+    };
+    this.deps.log?.(
+      `Cleanup stage 3: ${res.length} picture pairs (${out.data.candidates} candidates, ${out.data.pages} pages of ${out.data.books} books, ${out.data.durationMs} ms)`,
+    );
+    return res;
+  }
+
+  private insertPicturePairs(
+    p: Stage3Progress,
+    books: Map<number, Stage3Book>,
+    pairs: PicturePair[],
+  ): void {
+    void books;
+    const insert = this.deps.cleanup.prepare(
+      `INSERT OR IGNORE INTO content_pairs (analysis_id, library_id, a_id, a_uuid, b_id, b_uuid,
+         source, shared, a_in_b, b_in_a, class, rule, reason, pictures_json, measured_at)
+       VALUES (@analysis, @lib, @a, @aUuid, @b, @bUuid, 'pictures', @shared, @aInB, @bInA,
+         @cls, @rule, @reason, @json, @now)`,
+    );
+    const now = Date.now();
+    for (const x of pairs) {
+      insert.run({
+        analysis: p.analysisId,
+        lib: p.libraryId,
+        a: x.a.calibreId,
+        aUuid: x.a.uuid,
+        b: x.b.calibreId,
+        bUuid: x.b.uuid,
+        shared: x.m.same.matched,
+        aInB: x.m.same.aInB,
+        bInA: x.m.same.bInA,
+        cls: x.v.cls,
+        rule: x.v.rule,
+        reason: x.v.reason,
+        json: JSON.stringify({
+          same: x.m.same,
+          present: x.m.present,
+          colour: x.m.colour,
+          verdict: x.v,
+        }),
+        now,
+      });
+    }
+  }
+
+  /**
+   * A picture pair's decision in the copy choice: the class of its pages (stored), the colour
+   * of both copies now that the quality step read it, and the copy to keep (a tie: stage 1's
+   * rule, as the text pairs' tie).
+   */
+  private pictureDecision(
+    x: PairRow,
+    facts: Map<number, FactRow>,
+    books: Map<number, Stage3Book>,
+    customTags: string[],
+    memo: Map<number, number | null> = new Map(),
+  ): { cls: string; rule: string; reason: string; keep: number | null; best: BestCopy } {
+    const stored = x.pictures_json
+      ? (JSON.parse(x.pictures_json) as { verdict: PictureVerdict })
+      : null;
+    const fa = facts.get(x.a_id);
+    const fb = facts.get(x.b_id);
+    const ba = books.get(x.a_id);
+    const bb = books.get(x.b_id);
+    const fail = (rule: string, reason: string) => ({
+      cls: 'review',
+      rule,
+      reason,
+      keep: null,
+      best: { keep: null, by: 'tradeoff' as const, measures: [], reason },
+    });
+    if (!stored || !fa || !fb || !ba || !bb)
+      return fail('pictures_unread', "A copy's pages couldn't be read");
+    if (!fa.sha256 || !fb.sha256 || fa.quality_error || fb.quality_error)
+      return fail('pictures_unread', "A copy's file couldn't be read again before the choice");
+    // Each book's colour worked out once per copy choice (a book is in many pairs).
+    const colourOf = (f: FactRow): number | null => {
+      if (memo.has(f.calibre_id)) return memo.get(f.calibre_id)!;
+      const xs = f.images_json ? (JSON.parse(f.images_json) as ImageFact[]) : [];
+      const share = colourShare(
+        { id: f.calibre_id, pictures: xs },
+        xs.map((_, i) => i).filter((i) => isPage(xs[i])),
+      );
+      memo.set(f.calibre_id, share);
+      return share;
+    };
+    const ca = colourOf(fa);
+    const cb = colourOf(fb);
+    if (ca === null || cb === null)
+      return fail('colour_unknown', "The same pages, but a copy's colour couldn't be read");
+    if (Math.abs(ca - cb) >= DEFAULT_PICTURE_RULES.colourApart) {
+      const reason = `The same pages, but ${Math.round(ca * 100)} % / ${Math.round(cb * 100)} % of them in colour: a colour and a black-and-white edition, both stay`;
+      return {
+        cls: 'never',
+        rule: 'colour',
+        reason,
+        keep: null,
+        best: { keep: null, by: 'tradeoff', measures: [], reason },
+      };
+    }
+    const v = stored.verdict;
+    let side: 'a' | 'b' = v.keep === 'b' ? 'b' : 'a';
+    let by: BestCopy['by'] = 'measures';
+    let reason = v.reason;
+    if (v.keep === 'tie') {
+      // Stage 1's rule: more of your own tags, then the older record, then the lower id.
+      const tagsA = ba.tags.filter((t) => isCustomTag(t, customTags)).length;
+      const tagsB = bb.tags.filter((t) => isCustomTag(t, customTags)).length;
+      side =
+        tagsA !== tagsB
+          ? tagsA > tagsB
+            ? 'a'
+            : 'b'
+          : (ba.timestamp ?? Infinity) !== (bb.timestamp ?? Infinity)
+            ? (ba.timestamp ?? Infinity) < (bb.timestamp ?? Infinity)
+              ? 'a'
+              : 'b'
+            : x.a_id < x.b_id
+              ? 'a'
+              : 'b';
+      by = 'tie';
+      reason = `${v.reason}; ${tagsA !== tagsB ? 'the copy with more of your tags stays' : 'the older record stays'}`;
+    }
+    const keep = side === 'a' ? x.a_id : x.b_id;
+    return {
+      cls: 'duplicate',
+      rule: v.rule,
+      reason,
+      keep,
+      best: {
+        keep: side,
+        by,
+        measures: [{ name: 'images', winner: v.keep === 'tie' ? 'tie' : side, detail: v.reason }],
+        reason,
+      },
+    };
   }
 
   // ---- compare ----
@@ -1623,7 +2153,9 @@ export class Stage3Analysis {
     const s = getSettings(this.deps.cleanup).duplicates;
     const facts = this.facts(p.libraryId);
     const pairs = this.deps.cleanup
-      .prepare(`SELECT * FROM content_pairs WHERE analysis_id = ? AND source <> 'image_only'`)
+      .prepare(
+        `SELECT * FROM content_pairs WHERE analysis_id = ? AND source NOT IN ('image_only', 'pictures')`,
+      )
       .all(p.analysisId) as PairRow[];
     const overlapping = new Set<string>();
     const holds = new Map<number, number[]>();
@@ -1687,8 +2219,10 @@ export class Stage3Analysis {
       (
         this.deps.cleanup
           .prepare(
+            // Manga part D1: a picture book's facts need its colour too (sampled, not re-read).
             `SELECT calibre_id FROM text_facts WHERE library_id = ? AND sha256 IS NOT NULL
-               AND quality_size IS NOT NULL`,
+               AND quality_size IS NOT NULL
+               AND (image_only = 0 OR instr(COALESCE(images_json, ''), '"chroma"') > 0)`,
           )
           .all(p.libraryId) as { calibre_id: number }[]
       ).map((r) => r.calibre_id),
@@ -1706,9 +2240,9 @@ export class Stage3Analysis {
               OR (d.a_uuid = c.b_uuid AND d.b_uuid = c.a_uuid))
            WHERE c.analysis_id = ?)
          SELECT a_id AS id FROM content_pairs WHERE analysis_id = ?
-           AND (class IN ('duplicate', 'superset') OR source = 'image_only')
+           AND class IN ('duplicate', 'superset')
          UNION SELECT b_id FROM content_pairs WHERE analysis_id = ?
-           AND (class IN ('duplicate', 'superset') OR source = 'image_only')
+           AND class IN ('duplicate', 'superset')
          UNION SELECT a_id FROM decided UNION SELECT b_id FROM decided
          ORDER BY id`,
       )
@@ -1782,7 +2316,13 @@ export class Stage3Analysis {
       const st = await statFile(file).catch(() => null);
       if (!st) return { id, row: { id, error: 'The file is gone' } };
       const mtime = Math.round(st.mtimeMs);
-      if (f.quality_size === st.size && f.quality_mtime_ms === mtime && f.sha256) {
+      const current = f.quality_size === st.size && f.quality_mtime_ms === mtime;
+      const kept = current && f.images_json ? (JSON.parse(f.images_json) as ImageFact[]) : null;
+      // Manga part D1: a picture book in a pair needs its colour (read from sampled pages when
+      // its facts were read before the colour measure: not the whole file again).
+      const colourKnown =
+        f.image_only !== 1 || (kept !== null && kept.some((i) => typeof i.chroma === 'number'));
+      if (current && f.sha256 && colourKnown) {
         return { id, row: null };
       }
       const started = Date.now();
@@ -1794,13 +2334,17 @@ export class Stage3Analysis {
           layout: true,
           counted,
         });
-        const hashed = await hashSourceFile(file, pipe.pacerFor(), () => pipe.stopped);
+        const hashed =
+          current && f.sha256
+            ? { sha256: f.sha256 }
+            : await hashSourceFile(file, pipe.pacerFor(), () => pipe.stopped);
         if (!hashed) return null;
-        const images = await epubImageFacts(
-          file,
-          (meta.layout?.images ?? []).map((i) => i.entry),
-          counted,
-        );
+        const entries = (meta.layout?.images ?? []).map((i) => i.entry);
+        const images = !kept
+          ? await epubImageFacts(file, entries, counted)
+          : colourKnown
+            ? kept
+            : await sampleChroma(file, entries, kept, counted);
         await pipe.pace(counted.bytes);
         return {
           id,
@@ -1939,6 +2483,7 @@ export class Stage3Analysis {
     // set it was in look undecided after the removals (79 became 7,953 in the 2026-11-17
     // rehearsal, nothing more removed).
     const present = (id: number, uuid: string) => books.get(id)?.uuid === uuid;
+    const colourMemo = new Map<number, number | null>();
     db.transaction(() => {
       for (const x of pairs) {
         if (!present(x.a_id, x.a_uuid) || !present(x.b_id, x.b_uuid)) continue;
@@ -1970,6 +2515,18 @@ export class Stage3Analysis {
           continue;
         }
         if (x.class !== 'duplicate' && x.class !== 'superset') continue;
+        if (x.source === 'pictures') {
+          // Manga part D1: decided from the pages, the colour read by the quality step.
+          const d = this.pictureDecision(x, facts, books, settings.customTags, colourMemo);
+          x.class = d.cls as PairClass;
+          x.rule = d.rule;
+          x.reason = d.reason;
+          x.best_json = JSON.stringify(d.best);
+          x.keep_id = d.keep;
+          updateBest.run(x.best_json, d.keep, d.cls, d.rule, d.reason, x.id);
+          if (d.cls === 'duplicate') edges.push({ a: x.a_id, b: x.b_id, keep: d.keep });
+          continue;
+        }
         const fa = facts.get(x.a_id);
         const fb = facts.get(x.b_id);
         const ba = books.get(x.a_id);
@@ -2009,8 +2566,21 @@ export class Stage3Analysis {
     })();
 
     const sets = decideSets(edges);
-    const readerBook = (uuid: string) =>
-      findCalibreSource(this.deps.main, p.libraryId, uuid)?.bookId;
+    // findCalibreSource's query, prepared once and asked once per book (manga part D1: it
+    // compiled the statement on every call, twice per book: 1.9 s of a 3.5 s step for
+    // manga-library's 1,319 removals on the PC). The same rows.
+    const sourceOf = this.deps.main.prepare(
+      `SELECT book_id FROM book_sources WHERE library_id = ? AND kind = 'calibre' AND calibre_uuid = ?`,
+    );
+    const readerOf = new Map<string, string | undefined>();
+    const readerBook = (uuid: string) => {
+      if (!readerOf.has(uuid))
+        readerOf.set(
+          uuid,
+          (sourceOf.get(p.libraryId, uuid) as { book_id: string } | undefined)?.book_id,
+        );
+      return readerOf.get(uuid);
+    };
     const allReader: string[] = [];
     for (const set of sets) {
       for (const id of set.members) {
@@ -2042,6 +2612,7 @@ export class Stage3Analysis {
     const markPair = db.prepare(
       `UPDATE content_pairs SET class = 'review', rule = ?, reason = ? WHERE id = ?`,
     );
+    const setSource = db.prepare(`UPDATE proposed_changes SET source = ? WHERE id = ?`);
     let toRemove = 0;
     let setsWithoutKeeper = 0;
     let removedWithData = 0;
@@ -2113,6 +2684,8 @@ export class Stage3Analysis {
             },
             stage3: {
               pairId: pair.id,
+              /** 'pictures': found by the pages (manga part D1); the shares are of pages. */
+              basis: pair.source === 'pictures' ? 'pictures' : 'text',
               class: pair.class,
               rule: pair.rule,
               reason: pair.reason,
@@ -2147,7 +2720,7 @@ export class Stage3Analysis {
           if (removedHasData && keptHasData) bothWithData++;
           else if (removedHasData) removedWithData++;
           toRemove++;
-          insert.run({
+          const added = insert.run({
             lib: p.libraryId,
             id: copy.calibreId,
             uuid: copy.uuid,
@@ -2161,6 +2734,8 @@ export class Stage3Analysis {
             analysis: p.analysisId,
             now,
           });
+          // Manga part D1: a copy found by its pages (the shares are of pages, not text).
+          if (pair.source === 'pictures') setSource.run('stage3:pictures', added.lastInsertRowid);
         }
       }
     })();
@@ -2220,7 +2795,6 @@ export class Stage3Analysis {
   evaluateGate(p: Stage3Progress): Stage3Gate {
     const problems: string[] = [];
     const facts = this.facts(p.libraryId);
-    const map = this.removalMap(p.libraryId);
     const s = getSettings(this.deps.cleanup).duplicates;
     const gate: Stage3Gate = {
       checkedAt: Date.now(),
@@ -2245,9 +2819,15 @@ export class Stage3Analysis {
       );
       const results: GatePairResult[] = [];
       let same = 0;
+      // The labeled books are the primary library's; each counts where it is now (manga part
+      // D1: looked up by id in another library, they met unrelated books).
+      const map = this.labeledIds(
+        p.libraryId,
+        loaded.pairs.flatMap((g) => [g.a, g.b]),
+      );
       for (const g of loaded.pairs) {
-        const ga = map.get(g.a) ?? g.a;
-        const gb = map.get(g.b) ?? g.b;
+        const ga = map.get(g.a) ?? -1;
+        const gb = map.get(g.b) ?? -2;
         if (ga === gb) {
           same++;
           continue;
@@ -2379,8 +2959,10 @@ export class Stage3Analysis {
       let compared = 0;
       let equal = 0;
       const differing: { id: number; ours: number; reader: number }[] = [];
+      const labeledMap = this.labeledIds(p.libraryId, Object.keys(gold).map(Number));
       for (const [key, label] of Object.entries(gold)) {
-        const id = map.get(Number(key)) ?? Number(key);
+        const id = labeledMap.get(Number(key));
+        if (id === undefined) continue;
         const f = facts.get(id);
         if (!f || f.error) continue;
         const want = label.kind === 'special edition' ? 'special' : label.kind;
@@ -2436,7 +3018,133 @@ export class Stage3Analysis {
         `${differing} of ${compared} books' text length differs from the reader's own count (more than ${alarm} %)`,
       );
     }
+    // 5. Manga part D1: the labeled picture pairs (by UUID: they name manga-library's books).
+    gate.pictures = this.pictureGate(p, problems);
+
     gate.passed = problems.length === 0;
     return gate;
+  }
+
+  /**
+   * The labeled books' ids in this library: the primary library's labels count there unless the
+   * book moved out (and through stage 1/3 removals to the copy kept), and in a library a book
+   * moved into, under its new id (manga part B's rule for the other gates, mapLabeledIds).
+   */
+  private labeledIds(libraryId: string, ids: number[]): Map<number, number> {
+    const db = this.deps.cleanup;
+    const primary = stageLibraries(db)[0] ?? libraryId;
+    const removal = this.removalMap(libraryId);
+    const movedOut = new Set<number>();
+    const movedIn = new Map<number, number>();
+    for (const r of db
+      .prepare(
+        `SELECT from_calibre_id, to_library_id, to_calibre_id FROM calibre_moves
+         WHERE state = 'moved' AND from_library_id = ?`,
+      )
+      .all(primary) as {
+      from_calibre_id: number;
+      to_library_id: string;
+      to_calibre_id: number;
+    }[]) {
+      movedOut.add(r.from_calibre_id);
+      if (r.to_library_id === libraryId) movedIn.set(r.from_calibre_id, r.to_calibre_id);
+    }
+    const out = new Map<number, number>();
+    for (const n of ids) {
+      if (!Number.isInteger(n)) continue;
+      if (libraryId === primary) {
+        if (!movedOut.has(n)) out.set(n, removal.get(n) ?? n);
+      } else if (movedIn.has(n)) {
+        const t = movedIn.get(n)!;
+        out.set(n, removal.get(t) ?? t);
+      }
+    }
+    return out;
+  }
+
+  private picturePairsFile(): string | null {
+    const s = getSettings(this.deps.cleanup);
+    if (s.gate.picturePairsFile) return s.gate.picturePairsFile;
+    if (!this.deps.dbDir) return null;
+    return path.join(this.deps.dbDir, 'cleanup', 'reference-sample', 'manga-picture-pairs.json');
+  }
+
+  /**
+   * The labeled picture pairs found in this library (both books present by UUID): the outcome
+   * the analysis gives each against its label. Wrong = an automatic outcome other than the
+   * label (a removal of a copy that should stay, or of the better copy); review is never wrong.
+   */
+  private pictureGate(p: Stage3Progress, problems: string[]): Stage3Gate['pictures'] {
+    const file = this.picturePairsFile();
+    const loaded = file ? loadPictureLabels(file) : { pairs: null, error: 'No file is set' };
+    if (!loaded.pairs) {
+      // Without the labels no picture pair may be removed automatically; a library with none
+      // (no picture books, or none the same) needs no labels.
+      const auto = (
+        this.deps.cleanup
+          .prepare(
+            `SELECT COUNT(*) AS n FROM content_pairs INDEXED BY content_pairs_source
+             WHERE analysis_id = ? AND source = 'pictures' AND class = 'duplicate'`,
+          )
+          .get(p.analysisId) as { n: number }
+      ).n;
+      if (auto > 0) problems.push(`The labeled picture pairs: ${loaded.error}`);
+      return null;
+    }
+    const books = this.loadBooks(p.libraryId);
+    const byUuid = new Map([...books.values()].map((b) => [b.uuid, b.calibreId]));
+    const row = this.deps.cleanup.prepare(
+      'SELECT class, keep_id FROM content_pairs WHERE analysis_id = ? AND a_id = ? AND b_id = ?',
+    );
+    let checked = 0;
+    let right = 0;
+    let review = 0;
+    const wrong: { a: string; b: string; label: string; got: string }[] = [];
+    for (const l of loaded.pairs) {
+      const a = byUuid.get(l.aUuid);
+      const b = byUuid.get(l.bUuid);
+      if (a === undefined || b === undefined) continue;
+      checked++;
+      const [x, y] = a < b ? [a, b] : [b, a];
+      const r = row.get(p.analysisId, x, y) as
+        | { class: string | null; keep_id: number | null }
+        | undefined;
+      const got =
+        r?.class === 'duplicate' && r.keep_id !== null
+          ? r.keep_id === a
+            ? 'remove_b'
+            : 'remove_a'
+          : r?.class === 'review' || (r?.class === 'duplicate' && r.keep_id === null)
+            ? 'review'
+            : 'stay';
+      if (got === 'review') review++;
+      else if (got === l.truth || (l.truth === 'remove_either' && got.startsWith('remove')))
+        right++;
+      else wrong.push({ a: l.aUuid, b: l.bUuid, label: l.truth, got });
+    }
+    if (wrong.length)
+      problems.push(`${wrong.length} labeled picture pairs decided against their label`);
+    return { file: file!, total: loaded.pairs.length, checked, right, review, wrong };
+  }
+}
+
+/** The labeled picture pairs (manga part D1): {"pairs":[{aUuid,bUuid,truth,evidence}]}. */
+export function loadPictureLabels(file: string): {
+  pairs: { aUuid: string; bUuid: string; truth: string }[] | null;
+  error: string | null;
+} {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      pairs?: { aUuid?: unknown; bUuid?: unknown; truth?: unknown }[];
+    };
+    const ok = ['remove_a', 'remove_b', 'remove_either', 'review', 'stay'];
+    const pairs = (raw.pairs ?? []).filter(
+      (x): x is { aUuid: string; bUuid: string; truth: string } =>
+        typeof x.aUuid === 'string' && typeof x.bUuid === 'string' && ok.includes(String(x.truth)),
+    );
+    if (!pairs.length) return { pairs: null, error: `${file} has no labeled pairs` };
+    return { pairs, error: null };
+  } catch (err) {
+    return { pairs: null, error: `can't read ${file} (${(err as Error).message})` };
   }
 }

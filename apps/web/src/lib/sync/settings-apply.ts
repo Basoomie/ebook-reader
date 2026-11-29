@@ -5,6 +5,11 @@
  */
 
 import {
+  overviewLevelBooks$,
+  overviewOnCollections$,
+  overviewPaceDays$
+} from '$lib/library/overview-settings';
+import {
   addCharactersOnCompletion$,
   customThemes$,
   keepLocalStatisticsOnDeletion$,
@@ -110,7 +115,10 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   seriesKeptMinReaders: seriesKeptMinReaders$,
   seriesKeptNeighbourPercent: seriesKeptNeighbourPercent$,
   seriesKeptMaxPercent: seriesKeptMaxPercent$,
-  seriesKeptMinMonths: seriesKeptMinMonths$
+  seriesKeptMinMonths: seriesKeptMinMonths$,
+  overviewOnCollections: overviewOnCollections$,
+  overviewLevelBooks: overviewLevelBooks$,
+  overviewPaceDays: overviewPaceDays$
 };
 
 /** Applies one global setting. null (never set on the source device) leaves this device's value. */

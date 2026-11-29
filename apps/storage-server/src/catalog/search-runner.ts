@@ -10,14 +10,16 @@
  * Without a database file (in-memory test databases) queries run on the given
  * connection, unprotected.
  *
- * It also works out the series and author figures (series-figures.ts `figures`): a read of the
- * whole library that would hold the main thread for a second or two on the NAS.
+ * It also works out the series and author figures (series-figures.ts `figures`) and the Library's
+ * Overview (overview.ts): reads of the whole library that would hold the main thread for a second
+ * or two on the NAS.
  */
 import type Database from 'better-sqlite3';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresAnswer, type FiguresJob } from './series-figures';
+import { computeOverview, type OverviewAnswer, type OverviewJob } from './overview';
 
 export class RegexTimeoutError extends Error {}
 
@@ -88,6 +90,24 @@ export class SearchRunner {
       );
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       worker.postMessage({ id, figures: job });
+    });
+  }
+
+  /** The Library's Overview (overview.ts), counted on the worker's connection. */
+  overview(job: OverviewJob, timeoutMs = FIGURES_TIMEOUT_MS): Promise<OverviewAnswer> {
+    if (!this.opts.file) {
+      return Promise.resolve().then(() => computeOverview(this.opts.db, job));
+    }
+    if (this.closed) return Promise.reject(new Error('the search runner is closed'));
+    const worker = this.ensureWorker();
+    const id = this.nextId++;
+    return new Promise<OverviewAnswer>((resolve, reject) => {
+      const timer = setTimeout(
+        () => void this.stopWorker(new Error('counting the Overview took too long')),
+        timeoutMs,
+      );
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
+      worker.postMessage({ id, overview: job });
     });
   }
 

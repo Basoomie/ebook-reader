@@ -262,6 +262,13 @@ export function termSql(
   if (figure) return figure;
   // kept: needs the figures; a caller without them lists nothing for it.
   if (term.type === 'kept') return { sql: '0', params: [] };
+  if (term.type === 'added') {
+    const zone = catalogTimeZone();
+    const min = term.min === null ? null : zonedDayStart(term.min, zone);
+    const max = term.max === null ? null : zonedDayStart(nextDayKey(term.max), zone) - 1;
+    const range = charsSql(min, max, 'b.added_at');
+    return term.negated ? { sql: `NOT ${range.sql}`, params: range.params } : range;
+  }
   if (term.type === 'chars') {
     const range = charsSql(term.min, term.max);
     // A book without a count is never included, negated or not.
@@ -316,6 +323,55 @@ export function termSql(
       break;
   }
   return term.negated ? { sql: `NOT IFNULL(${cond.sql}, 0)`, params: cond.params } : cond;
+}
+
+// ---- added: days in the catalog's time zone ----------------------------------------------------
+
+/**
+ * The time zone `added:` days and the Overview's months are counted in: the Notifications time
+ * zone (the one zone the server knows the user by), else the container's. Set by the catalog
+ * routes (catalog-routes.ts) before each request.
+ */
+let zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+export function setCatalogTimeZone(next: string): void {
+  zone = next;
+}
+
+export function catalogTimeZone(): string {
+  return zone;
+}
+
+function nextDayKey(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Minutes the zone is ahead of UTC at `ms`. */
+function zoneOffsetMinutes(ms: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(ms);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
+  return Math.round((asUtc - Math.floor(ms / 60000) * 60000) / 60000);
+}
+
+/** The moment (ms) a day (YYYY-MM-DD) starts in a time zone. */
+export function zonedDayStart(day: string, timeZone: string): number {
+  const utc = Date.parse(`${day}T00:00:00Z`);
+  let guess = utc - zoneOffsetMinutes(utc, timeZone) * 60000;
+  // Once more, for a day whose offset differs from midnight UTC's (a clock change).
+  guess = utc - zoneOffsetMinutes(guess, timeZone) * 60000;
+  return guess;
 }
 
 /** All terms, ANDed. */

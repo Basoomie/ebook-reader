@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { OverviewData } from './overview';
 import type {
   CatalogBookDetail,
   CatalogGroupPage,
@@ -783,6 +784,20 @@ export class LibraryApi {
         names: NameCount[];
       }>
     ).then((r) => r.names);
+  }
+
+  /**
+   * The Library's Overview tab (docs/design/library-overview.md): every library together and
+   * each one; a collection (its search and/or list) counts its own books only.
+   */
+  async overview(
+    filter: { scope?: string; collection?: string },
+    options?: RequestOptions
+  ): Promise<OverviewAnswer> {
+    const params = new URLSearchParams();
+    if (filter.scope) params.set('scope', filter.scope);
+    if (filter.collection) params.set('collection', filter.collection);
+    return (await this.get(`/overview?${params.toString()}`, options)).json();
   }
 
   /**
@@ -1831,4 +1846,20 @@ export class LibraryApi {
     if (/^(blob|data):/.test(relative)) return relative;
     return `${this.serverUrl}${relative}`;
   }
+}
+
+/** GET /overview's answer: the counts plus the next volumes waiting (Next in your series). */
+export type OverviewCounts = OverviewData & {
+  nextWaiting: number;
+  /** The next volumes waiting (Next in your series), in that row's order. */
+  nextIds: string[];
+};
+
+export interface OverviewAnswer {
+  /** The time zone months and added: days are counted in. */
+  timeZone: string;
+  /** When these figures were counted (ms). */
+  countedAt: number;
+  all: OverviewCounts;
+  byLibrary: Record<string, OverviewCounts>;
 }

@@ -199,6 +199,12 @@ export interface ImageFact {
   side: number;
   /** Mean JPEG luminance quantization (lower = better); null for PNG/GIF/WebP. */
   quant: number | null;
+  /**
+   * Manga part D1: how coloured the picture is: the mean, over a 16×16 copy, of each pixel's
+   * largest channel difference (0-255; black-and-white pages measure 0-0.3, coloured ones 11 and
+   * more). Absent in facts read before.
+   */
+  chroma?: number;
 }
 
 export interface QualityFacts {

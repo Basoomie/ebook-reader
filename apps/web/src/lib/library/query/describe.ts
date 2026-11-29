@@ -154,6 +154,30 @@ function describeCount(raw: string, unit: 'ratings' | 'readers'): string {
 }
 
 /** kept: ("went on to vol 2: at least 70 %"). */
+/** added: as a sentence ("added in November 2026", "added from 2026-09-01"). */
+function describeAdded(min: string | null, max: string | null): string {
+  const monthName = (key: string) =>
+    new Date(`${key}T00:00:00Z`).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC'
+    });
+  const lastOfMonth = (key: string) =>
+    new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 0))
+      .toISOString()
+      .slice(0, 10);
+  if (min && max) {
+    if (min === max) return `added on ${min}`;
+    if (min.endsWith('-01-01') && max === `${min.slice(0, 4)}-12-31`)
+      return `added in ${min.slice(0, 4)}`;
+    if (min.endsWith('-01') && max === lastOfMonth(min)) return `added in ${monthName(min)}`;
+    return `added from ${min} to ${max}`;
+  }
+  if (min) return `added on or after ${min}`;
+  if (max) return `added on or before ${max}`;
+  return 'added';
+}
+
 function describeKept(raw: string): string {
   const value = raw.replace(/^[^:：]*[:：]/, '').replace(/[%％]/g, '');
   const what = 'went on to vol 2:';
@@ -204,6 +228,10 @@ function describeTerm(term: QueryTerm, text: string): string {
     case 'ratings':
     case 'readers': {
       const d = describeCount(raw, term.type);
+      return term.negated ? `not ${d}` : d;
+    }
+    case 'added': {
+      const d = describeAdded(term.min, term.max);
       return term.negated ? `not ${d}` : d;
     }
     case 'kept': {

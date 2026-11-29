@@ -185,6 +185,7 @@
     {:else}
       {#each pairs as pair (pair.id)}
         <PairRow
+          {api}
           {pair}
           {busy}
           decide={view === 'pairs' && (pairView === 'review' || !!pair.decision)}

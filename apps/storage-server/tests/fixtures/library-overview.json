@@ -1,0 +1,186 @@
+{
+  "comment": "The Library's Overview (docs/design/library-overview.md). Run by apps/web/src/lib/library/overview.test.ts and apps/storage-server/tests/library-overview.test.ts: change both sides together.",
+  "now": "2026-11-20T12:00:00Z",
+  "timeZone": "UTC",
+  "levelBooks": 20,
+  "books": [
+    {
+      "id": "b1",
+      "library": "L",
+      "series": "S",
+      "index": 1,
+      "chars": 120000,
+      "level": 22,
+      "added": "2026-11-05",
+      "tags": ["ライトノベル", "ファンタジー"],
+      "authors": ["A"]
+    },
+    {
+      "id": "b2",
+      "library": "L",
+      "series": "S",
+      "index": 2,
+      "chars": 130000,
+      "level": 23,
+      "added": "2026-11-05",
+      "tags": ["ライトノベル", "ファンタジー", "恋愛"],
+      "authors": ["A"]
+    },
+    {
+      "id": "b3",
+      "library": "L",
+      "series": "S",
+      "index": 2.9,
+      "chars": 400000,
+      "level": 24,
+      "added": "2026-10-01",
+      "tags": ["ライトノベル", "小説"],
+      "authors": ["A", "B"]
+    },
+    {
+      "id": "b4",
+      "library": "L",
+      "series": "T",
+      "index": 1,
+      "chars": 40000,
+      "level": 30,
+      "added": "2025-11-15",
+      "tags": ["小説", "恋愛"],
+      "authors": ["B"]
+    },
+    {
+      "id": "b5",
+      "library": "L",
+      "series": null,
+      "index": null,
+      "chars": null,
+      "level": null,
+      "added": "2026-11-06",
+      "tags": [],
+      "authors": ["Unknown"]
+    },
+    {
+      "id": "b6",
+      "library": "M",
+      "series": "U",
+      "index": 1,
+      "chars": null,
+      "level": 10,
+      "added": "2026-09-02",
+      "tags": ["マンガ", "ファンタジー"],
+      "authors": ["C"]
+    },
+    {
+      "id": "b7",
+      "library": "M",
+      "series": "U",
+      "index": 2,
+      "chars": null,
+      "level": null,
+      "added": "2026-09-02",
+      "tags": ["画像のみ"],
+      "authors": ["C"]
+    }
+  ],
+  "states": {
+    "b1": {
+      "status": "completed",
+      "readThroughs": [{ "finished": true, "finishedOn": "2026-11-10", "startedOn": null }]
+    },
+    "b2": { "status": "reading", "readThroughs": [] },
+    "b4": { "status": "completed", "readThroughs": [] },
+    "b7": {
+      "status": "reading",
+      "readThroughs": [{ "finished": false, "finishedOn": null, "startedOn": "2026-11-12" }]
+    }
+  },
+  "expect": {
+    "all": {
+      "books": 7,
+      "textFormats": [
+        { "label": "ライトノベル", "books": 3, "query": "tag:=\"ライトノベル\"" },
+        { "label": "小説", "books": 1, "query": "tag:=\"小説\"" },
+        { "label": "", "books": 1, "query": "" }
+      ],
+      "pictureFormats": [
+        { "label": "マンガ", "books": 1, "query": "tag:=\"マンガ\"" },
+        { "label": "画像のみ", "books": 1, "query": "tag:=\"画像のみ\"" }
+      ],
+      "series": 3,
+      "authors": 3,
+      "counted": 4,
+      "chars": 690000,
+      "finished": 2,
+      "reading": 2,
+      "levelKnown": 5,
+      "levels": [
+        { "label": "10 or below", "books": 1, "finished": 0, "query": "level:<=10" },
+        { "label": "11–15", "books": 0, "finished": 0, "query": "level:11-15" },
+        { "label": "16–20", "books": 0, "finished": 0, "query": "level:16-20" },
+        { "label": "21–25", "books": 3, "finished": 1, "query": "level:21-25" },
+        { "label": "26–30", "books": 1, "finished": 1, "query": "level:26-30" },
+        { "label": "31–35", "books": 0, "finished": 0, "query": "level:31-35" },
+        { "label": "36 and up", "books": 0, "finished": 0, "query": "level:>=36" }
+      ],
+      "yourLevel": null,
+      "yourBand": null,
+      "lengths": [
+        { "label": "under 5万", "books": 1, "finished": 1, "query": "chars:<=49999" },
+        { "label": "5万–10万", "books": 0, "finished": 0, "query": "chars:50000-99999" },
+        { "label": "10万–15万", "books": 2, "finished": 1, "query": "chars:100000-149999" },
+        { "label": "15万–20万", "books": 0, "finished": 0, "query": "chars:150000-199999" },
+        { "label": "20万–30万", "books": 0, "finished": 0, "query": "chars:200000-299999" },
+        { "label": "30万 and up", "books": 1, "finished": 0, "query": "chars:>=300000" }
+      ],
+      "genres": [
+        { "label": "ファンタジー", "books": 3, "finished": 1, "query": "tag:=\"ファンタジー\"" },
+        { "label": "恋愛", "books": 2, "finished": 1, "query": "tag:=\"恋愛\"" }
+      ],
+      "seriesStarted": 3,
+      "seriesPartway": 2,
+      "seriesCaughtUp": 1,
+      "partway": [
+        { "name": "U", "library": "M", "finished": 0, "total": 2, "query": "series:=\"U\"" },
+        { "name": "S", "library": "L", "finished": 1, "total": 2, "query": "series:=\"S\"" }
+      ],
+      "months": [
+        { "key": "2025-12", "added": 0, "opened": 0, "query": "added:2025-12" },
+        { "key": "2026-01", "added": 0, "opened": 0, "query": "added:2026-01" },
+        { "key": "2026-02", "added": 0, "opened": 0, "query": "added:2026-02" },
+        { "key": "2026-03", "added": 0, "opened": 0, "query": "added:2026-03" },
+        { "key": "2026-04", "added": 0, "opened": 0, "query": "added:2026-04" },
+        { "key": "2026-05", "added": 0, "opened": 0, "query": "added:2026-05" },
+        { "key": "2026-06", "added": 0, "opened": 0, "query": "added:2026-06" },
+        { "key": "2026-07", "added": 0, "opened": 0, "query": "added:2026-07" },
+        { "key": "2026-08", "added": 0, "opened": 0, "query": "added:2026-08" },
+        { "key": "2026-09", "added": 2, "opened": 1, "query": "added:2026-09" },
+        { "key": "2026-10", "added": 1, "opened": 0, "query": "added:2026-10" },
+        { "key": "2026-11", "added": 3, "opened": 2, "query": "added:2026-11" }
+      ],
+      "authorsByBooks": [
+        { "label": "A", "books": 3, "finished": 1, "query": "author:=\"A\"" },
+        { "label": "B", "books": 2, "finished": 1, "query": "author:=\"B\"" },
+        { "label": "C", "books": 2, "finished": 0, "query": "author:=\"C\"" }
+      ],
+      "authorsByFinished": [
+        { "label": "A", "books": 3, "finished": 1, "query": "author:=\"A\"" },
+        { "label": "B", "books": 2, "finished": 1, "query": "author:=\"B\"" }
+      ],
+      "unreadChars": 530000,
+      "unreadCharsAtLevel": 0
+    },
+    "byLibrary": {
+      "L": { "books": 5, "finished": 2, "series": 2, "authors": 2, "pictureFormats": [] },
+      "M": {
+        "books": 2,
+        "finished": 0,
+        "series": 1,
+        "counted": 0,
+        "textFormats": [],
+        "partway": [
+          { "name": "U", "library": "M", "finished": 0, "total": 2, "query": "series:=\"U\"" }
+        ]
+      }
+    }
+  }
+}

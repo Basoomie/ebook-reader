@@ -95,6 +95,12 @@ function fieldMatches(book: CatalogBook, field: TextField, matchers: readonly Ma
   return fieldNames(book, field).some((name) => anyMatcher(name, matchers));
 }
 
+/** YYYY-MM-DD of a moment in this device's time zone. */
+export function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boolean {
   switch (term.type) {
     case 'any':
@@ -134,6 +140,11 @@ function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boo
     case 'kept':
       // Answered in termHolds (series figures).
       return false;
+    case 'added': {
+      // The device's own day (the server uses its time zone).
+      const day = localDayKey(book.addedAt);
+      return (term.min === null || day >= term.min) && (term.max === null || day <= term.max);
+    }
     case 'device':
       return ctx.onDevice(book.id);
     case 'deviceAudio':

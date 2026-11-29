@@ -53,6 +53,16 @@ import {
 import type { ViewedEntry } from '$lib/recently-viewed/recently-viewed';
 import { currentKeep } from '$lib/recently-viewed/settings';
 import {
+  deleteList,
+  listsStore,
+  loadList,
+  loadLists,
+  onListsChanged,
+  saveList,
+  type TierListDeps
+} from '$lib/tier-lists/tier-lists-service';
+import type { TierList } from '$lib/tier-lists/tier-lists';
+import {
   hiddenStore,
   hideSeries,
   loadHidden,
@@ -1087,6 +1097,33 @@ export function recentlyViewedApi() {
 }
 
 export type RecentlyViewedApi = ReturnType<typeof recentlyViewedApi>;
+
+// ---------------------------------------------------------------------------
+// Tier lists (2026-11-28, docs/design/tier-lists.md)
+// ---------------------------------------------------------------------------
+
+const tierListDeps: TierListDeps = { getEngine: getSyncEngine, warn };
+
+let tierLists: Readable<TierList[] | null> | null = null;
+
+/**
+ * Tier lists (synced records, one per list). Reads never reject; save and remove reject
+ * when the change can't be written on this device.
+ */
+export function tierListsApi() {
+  if (!tierLists) tierLists = listsStore(tierListDeps);
+  return {
+    lists: tierLists,
+    loadAll: () => loadLists(tierListDeps),
+    load: (id: string) => loadList(id, tierListDeps),
+    save: (list: TierList) => saveList(list, tierListDeps),
+    remove: (id: string) => deleteList(id, tierListDeps),
+    onChanged: (callback: (ids: string[], remote: boolean) => void) =>
+      onListsChanged(callback, tierListDeps)
+  };
+}
+
+export type TierListsApi = ReturnType<typeof tierListsApi>;
 
 // ---------------------------------------------------------------------------
 // Next in your series (2026-11-25, docs/design/next-in-series.md)

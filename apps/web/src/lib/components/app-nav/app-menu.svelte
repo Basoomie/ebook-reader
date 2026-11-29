@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { faBars, faBug, faCog } from '@fortawesome/free-solid-svg-icons';
+  import { faBars, faBug, faCog, faRankingStar } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { pagePath } from '$lib/data/env';
   import { openBugReport } from './app-nav';
@@ -60,6 +60,16 @@
       role="menu"
       data-testid="app-menu"
     >
+      <a
+        class={item}
+        role="menuitem"
+        href="{pagePath}/tier-lists"
+        data-testid="app-menu-tier-lists"
+        on:click={() => (open = false)}
+      >
+        <Fa icon={faRankingStar} />
+        Tier lists
+      </a>
       <a class={item} role="menuitem" href="{pagePath}/settings" on:click={() => (open = false)}>
         <Fa icon={faCog} />
         Settings

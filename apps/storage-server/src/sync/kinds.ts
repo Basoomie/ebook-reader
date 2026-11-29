@@ -1503,6 +1503,85 @@ const deviceBooksKind: KindSpec = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Tier lists (2026-11-28, docs/design/tier-lists.md)
+// ---------------------------------------------------------------------------
+
+export const TIER_LIST_KIND = 'tier-list';
+export const TIER_LIST_MAX_RANKS = 8;
+export const TIER_LIST_MAX_ITEMS = 500;
+const MAX_TIER_LIST_NAME = 80;
+const MAX_TIER_RANK_NAME = 12;
+const TIER_UNITS = ['book', 'series'] as const;
+
+function tierText(value: unknown, field: string, min: number, max: number): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length < min || [...text].length > max) {
+    throw new RecordError('invalid_data', `${field} must be ${min}-${max} characters`);
+  }
+  return text;
+}
+
+function tierItems(value: unknown, field: string, seen: Set<string>): string[] {
+  if (!Array.isArray(value)) throw new RecordError('invalid_data', `${field} must be a list`);
+  for (const item of value) {
+    if (typeof item !== 'string' || !UUID_RE.test(item)) {
+      throw new RecordError('invalid_data', `${field} holds book ids only`);
+    }
+    if (seen.has(item)) throw new RecordError('invalid_data', `book ${item} is in the list twice`);
+    seen.add(item);
+  }
+  if (seen.size > TIER_LIST_MAX_ITEMS) {
+    throw new RecordError('invalid_data', `a tier list holds at most ${TIER_LIST_MAX_ITEMS} books`);
+  }
+  return value as string[];
+}
+
+/**
+ * kind "tier-list": one record per tier list, lww, deletable (Delete is a deletion marker
+ * stored as {}). id = a UUID made by the device. data { name, subtitle, unit, ranks:
+ * [{ name, items }], shelf, updatedAt }: items are book ids, in order. With unit "series"
+ * each item is the volume that stands for its series (its cover and series name are drawn).
+ * Books are not checked against the catalog: one that left the library is simply not drawn.
+ */
+const tierListKind: KindSpec = {
+  policy: () => 'lww',
+  deletable: true,
+  validate(id, data, deleted) {
+    if (!UUID_RE.test(id)) throw new RecordError('invalid_id', 'tier list ids are UUIDs');
+    if (deleted) return { bookId: null, data: {} };
+    const obj = requireObject(data);
+    const known = ['name', 'subtitle', 'unit', 'ranks', 'shelf', 'updatedAt'];
+    const extra = Object.keys(obj).find((k) => !known.includes(k));
+    if (extra) throw new RecordError('invalid_data', `unknown field ${extra}`);
+    const name = tierText(obj.name, 'name', 1, MAX_TIER_LIST_NAME);
+    const subtitle =
+      obj.subtitle === undefined ? '' : tierText(obj.subtitle, 'subtitle', 0, MAX_TIER_LIST_NAME);
+    const unit = oneOf(obj.unit, TIER_UNITS, 'unit');
+    if (
+      !Array.isArray(obj.ranks) ||
+      obj.ranks.length < 1 ||
+      obj.ranks.length > TIER_LIST_MAX_RANKS
+    ) {
+      throw new RecordError('invalid_data', `ranks must be 1-${TIER_LIST_MAX_RANKS}`);
+    }
+    const seen = new Set<string>();
+    const ranks = obj.ranks.map((rank, i) => {
+      const r = requireObject(rank);
+      return {
+        name: tierText(r.name, `rank ${i + 1}'s name`, 1, MAX_TIER_RANK_NAME),
+        items: tierItems(r.items, `rank ${i + 1}`, seen),
+      };
+    });
+    const shelf = tierItems(obj.shelf, 'shelf', seen);
+    const updatedAt = obj.updatedAt;
+    if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt) || updatedAt < 0) {
+      throw new RecordError('invalid_data', 'updatedAt must be a time');
+    }
+    return { bookId: null, data: { name, subtitle, unit, ranks, shelf, updatedAt } };
+  },
+};
+
 export const DEFAULT_KINDS: KindRegistry = {
   device: deviceKind,
   setting: settingKind,
@@ -1535,6 +1614,7 @@ export const DEFAULT_KINDS: KindRegistry = {
   [SEARCH_HISTORY_KIND]: searchHistoryKind,
   [RECENTLY_VIEWED_KIND]: recentlyViewedKind,
   [SERIES_NEXT_HIDE_KIND]: seriesNextHideKind,
+  [TIER_LIST_KIND]: tierListKind,
   'bookmeter-entry': bookmeterEntryKind,
   'bookmeter-applied': bookmeterAppliedKind,
 };

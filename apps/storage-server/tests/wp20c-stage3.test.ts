@@ -219,7 +219,7 @@ describe('stage 3: content duplicates', () => {
       .get('/api/v1/cleanup/stage3/pairs?view=review&limit=200')
       .set(auth(user));
     const all = [res.body.items];
-    for (const view of ['duplicate', 'superset', 'never', 'different', 'keep_both', 'image_only']) {
+    for (const view of ['duplicate', 'superset', 'never', 'different', 'keep_both', 'pictures']) {
       all.push(
         (
           await request(env.app)
@@ -281,7 +281,9 @@ describe('stage 3: content duplicates', () => {
     expect(h.best.measures.find((m: { name: string }) => m.name === 'direction').winner).toBe(
       'tradeoff',
     );
-    expect((await pairOf('I1', 'I2')).rule).toBe('image_only');
+    // Manga part D1: picture books are compared by their pages, never by title alone; two books
+    // of one picture each share too few pages to be the same book (at least 10).
+    expect(await pairOf('I1', 'I2')).toBeUndefined();
 
     const props = await request(env.app)
       .get('/api/v1/cleanup/proposals?stage=3&limit=50')
