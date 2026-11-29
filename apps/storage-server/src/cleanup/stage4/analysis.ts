@@ -72,7 +72,15 @@ import {
 } from './parse';
 import { bwAsAmazon, bwIdentified, bwSettles, STANDIN, titleStem } from './bw-standin';
 import { NEXT_STEPS, type FollowUps } from './eta';
-import { ASIN_RE, closeTitles, pickByVolume, pyQuote, queryTitle, sim } from './pick';
+import {
+  ASIN_RE,
+  closeTitles,
+  pickByVolume,
+  pyQuote,
+  queryTitle,
+  sim,
+  TEXT_BOOK_CHARS,
+} from './pick';
 import {
   amazonFacts,
   bwFacts,
@@ -1180,7 +1188,7 @@ export class Stage4Analysis {
     if (author.toLowerCase() === 'unknown') author = '';
     const ev: OnlineEvidence = {
       v: ONLINE_VERSION,
-      query: { title, author, text_book: (ref.chars ?? 0) >= 5000 },
+      query: { title, author, text_book: (ref.chars ?? 0) >= TEXT_BOOK_CHARS },
       amazon: {},
       ranobedb: {},
       bookwalker: {},

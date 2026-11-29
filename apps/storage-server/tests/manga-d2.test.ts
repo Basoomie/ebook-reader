@@ -18,6 +18,7 @@ import { scoreAiGate } from '../src/cleanup/stage4/ai-gate';
 import { novelListingForComic } from '../src/cleanup/stage4/bookmeter-rules';
 import { sameBookFails } from '../src/cleanup/stage4/bookmeter-same';
 import { parseBwCredits, parseBwDetail } from '../src/cleanup/stage4/parse';
+import { stage4Evidence } from '../src/cleanup/stage4/ai-prompt';
 import { closeTitles } from '../src/cleanup/stage4/pick';
 import { clearlyNotTheBook } from '../src/cleanup/stage4/record-judge';
 import type { RefRecord } from '../src/cleanup/stage4/rules-v3';
@@ -116,6 +117,14 @@ describe('A: a manga credits the 原作 writer and the 漫画 artist, never the 
     expect(d.values.au).toEqual(['内藤騎之介', '剣康之']);
     expect(d.values.il).toEqual([]);
     expect(d.auto.au).toBe(true);
+  });
+
+  it("the models see a manga's credits; a text book's evidence stays as it was", () => {
+    const manga = mangaRecord(true);
+    expect(stage4Evidence(manga).bookwalker?.credits).toHaveLength(3);
+    const text = mangaRecord(true);
+    text.file.chars = 120_000;
+    expect(stage4Evidence(text).bookwalker).not.toHaveProperty('credits');
   });
 
   it("without the roles, Amazon's その他 and イラスト people leave the credits unconfirmed", () => {

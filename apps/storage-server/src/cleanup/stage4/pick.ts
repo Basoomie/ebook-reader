@@ -102,6 +102,9 @@ export function norm(s: string | null | undefined): string {
  */
 export const BW_TITLE_SIM = 0.7;
 
+/** A book with at least this many characters of text is a text book (stage 4's query.text_book). */
+export const TEXT_BOOK_CHARS = 5000;
+
 /** The results whose title (a trailing bracket, the label, set aside) is close to the book's. */
 export function closeTitles<T extends [unknown, string]>(qtitle: string, cands: T[]): T[] {
   return cands.filter(

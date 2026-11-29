@@ -19,7 +19,7 @@ import path from 'path';
 import { SNAPSHOT_DIRNAME } from '../src/calibre/indexer';
 import { gateParts } from '../src/cleanup/gate-parts';
 import { getSettings } from '../src/cleanup/settings';
-import { getStage, setStageMode } from '../src/cleanup/stages';
+import { getStage, setStageMode, updateStage } from '../src/cleanup/stages';
 import { scoreAiGate } from '../src/cleanup/stage4/ai-gate';
 import { Stage4Ai } from '../src/cleanup/stage4/ai-step';
 import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analysis';
@@ -125,6 +125,18 @@ async function main() {
     });
   }
 
+  // --redo4 <library,...>: the AI step builds its evidence again (as after an evidence-build
+  // bump: answers kept, only changed evidence asked) and decides again, with this code.
+  for (const lib of (arg('redo4') ?? '').split(',').filter(Boolean)) {
+    const p = getStage(db, lib, 4).progress as Record<string, unknown> & {
+      ai?: Record<string, unknown>;
+    };
+    if (p.ai) {
+      p.ai.evidenceBuild = 0;
+      updateStage(db, lib, 4, { progress: p });
+      log(`${lib}: stage 4's AI step set to build its evidence again (--redo4)`);
+    }
+  }
   // Stage 4: the analysis of every library, then the AI step of every library.
   const givenUp: string[] = [];
   for (const { lib, analysis } of parts) {
@@ -245,6 +257,10 @@ async function main() {
       const err = s5.progress()?.error;
       if (err) {
         log(`${lib}: stage 5 had failed (${err}): started again`);
+        s5.restart(lib);
+      } else if ((arg('restart5') ?? '').split(',').includes(lib)) {
+        // A stage 5 decided by older code on this copy, started again (--restart5 <library>).
+        log(`${lib}: stage 5 started again (--restart5)`);
         s5.restart(lib);
       }
       return { lib, s5 };

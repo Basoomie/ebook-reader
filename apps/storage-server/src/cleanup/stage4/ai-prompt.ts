@@ -12,6 +12,7 @@ import { systemPrompt } from '../ai-decide/prompt-blocks';
 import type { AiStageSpec } from '../../ai/types';
 import type { AiField } from '../ai-decide/types';
 import type { RefRecord } from './rules-v3';
+import { TEXT_BOOK_CHARS } from './pick';
 
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const STAGE4_PROMPT_VERSION = 'calibre4-v1';
@@ -213,7 +214,9 @@ export function stage4Evidence(r: RefRecord): Stage4AiEvidence {
       ? {
           title: bw.title,
           keywords: bw.keywords ?? null,
-          ...(Array.isArray(bw.credits) && bw.credits.length
+          // A manga's credits only (manga D2): a text book's evidence stays as it was (with them,
+          // the models read a cover credit as the book's illustrator; check D, 2 books).
+          ...(Array.isArray(bw.credits) && bw.credits.length && (f.chars ?? 0) < TEXT_BOOK_CHARS
             ? {
                 credits: (bw.credits as { name: string; role: string }[]).map((x) => ({
                   name: x.name,
