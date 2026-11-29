@@ -367,6 +367,47 @@ describe('the batch queue cap', () => {
   });
 });
 
+describe('a stage that waits never holds the queue (manga D2 deploy)', () => {
+  it("another stage's step collects its ended batches, so the queue frees and the other sends", async () => {
+    const { opts, db, core, runner, advance } = await setup({ batchPolls: 1000 });
+    core.updateSettings({ batchSize: 10, batchQueueTokens: { 'gpt-6-luna': 500 } });
+    const B: AiStageSpec<Ev> = { ...SPEC, stage: 'test6' };
+    put(runner, 10);
+    expect((await step(runner)).sent).toBe(10);
+    // Stage test5's batch now fills the model's queue.
+    core.updateSettings({ batchQueueTokens: { 'gpt-6-luna': 100 } });
+    const items = [{ key: 'b0', evidence: { title: 'b' }, labeled: false }];
+    runner.putItems(B, items, 1);
+    runner.enqueue(B, 'secondary', ['b0'], 'runB');
+    advance(61_000);
+    expect((await runner.step(B, 'runB', () => false)).sent).toBe(0);
+    // Stage test5 waits (never steps again); its batch ends at the provider.
+    opts.batchPolls = 0;
+    advance(61_000);
+    const r = await runner.step(B, 'runB', () => false);
+    expect(r.sent).toBe(1);
+    const answered = db
+      .prepare(`SELECT COUNT(*) AS n FROM ai_requests WHERE stage = 'test5' AND state = 'answered'`)
+      .get() as { n: number };
+    expect(answered.n).toBe(10);
+  });
+
+  it("a bar's time left from the model's last hour while a run has no answers of its own", async () => {
+    const { opts, core, runner, advance, now } = await setup({ batchPolls: 0 });
+    core.updateSettings({ batchSize: 10 });
+    put(runner, 20);
+    expect(runner.batchSecondsLeft('gpt-6-luna')).toBeNull();
+    await step(runner);
+    advance(120_000);
+    await step(runner);
+    void opts;
+    // 10 answered over two minutes, 10 open: about two more minutes.
+    const left = runner.batchSecondsLeft('gpt-6-luna', now());
+    expect(left).not.toBeNull();
+    expect(left!).toBeGreaterThan(0);
+  });
+});
+
 describe('what counts as the provider capacity', () => {
   it('limits and rate limits do; a spent quota, billing or a bad file does not', () => {
     expect(isCapacityFailure('token_limit_exceeded', LIMIT_MSG)).toBe(true);
