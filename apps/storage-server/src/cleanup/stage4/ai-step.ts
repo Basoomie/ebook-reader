@@ -194,6 +194,27 @@ export function stage4AiRulesKey(): string {
   return sha([STAGE4_AI_DECIDE_VERSION, STAGE4_RULES_VERSION]);
 }
 
+/**
+ * The AI items whose values stay when the evidence has been built again: the analysis's books
+ * and the new arrivals' books of the library (their stage-4 rows are their run's, not the
+ * analysis's; manga D2 rehearsal: a repick deploy dropped the values of 6,200 of
+ * japanese-library's books the new arrivals had decided).
+ */
+export function aiItemsKept(
+  db: Database.Database,
+  libraryId: string,
+  analysisBooks: string[],
+): Set<string> {
+  const keys = new Set(analysisBooks.map((u) => `${libraryId}:${u}`));
+  for (const r of db
+    .prepare(
+      `SELECT calibre_uuid FROM stage4_books WHERE library_id = ? AND analysis_id LIKE 'arrivals:%'`,
+    )
+    .all(libraryId) as { calibre_uuid: string }[])
+    keys.add(`${libraryId}:${r.calibre_uuid}`);
+  return keys;
+}
+
 export function emptyStage4Ai(analysisId: string, now = Date.now()): Stage4AiProgress {
   return {
     analysisId,
@@ -666,8 +687,10 @@ export class Stage4Ai {
       const rows = this.books(p, ai.cursor, SLICE);
       ai.total = this.list?.rows.length ?? ai.total;
       if (!rows.length) {
-        const keys = new Set(
-          (this.list?.rows ?? []).map((r) => this.itemKey(p.libraryId, r.calibre_uuid)),
+        const keys = aiItemsKept(
+          this.db,
+          p.libraryId,
+          (this.list?.rows ?? []).map((r) => r.calibre_uuid),
         );
         dropOtherItems(this.db, 'calibre4', keys, `${p.libraryId}:`);
         return { finished: true, items: n };

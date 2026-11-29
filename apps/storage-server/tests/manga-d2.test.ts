@@ -332,3 +332,20 @@ describe('The manga group of the gates', () => {
     expect(held('u-manga', 'title')).toBe(false);
   });
 });
+
+describe("a repick deploy keeps the new arrivals' AI values", () => {
+  it("keeps the analysis's books and the library's new-arrivals books, nothing else", async () => {
+    const { aiItemsKept } = await import('../src/cleanup/stage4/ai-step');
+    const d = new Database(':memory:');
+    migrateCleanup(d);
+    const ins = d.prepare(
+      `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, updated_at)
+       VALUES (?, ?, ?, ?, 0, 'proposed', 1)`,
+    );
+    ins.run('lib', 'a1', 1, 'analysis');
+    ins.run('lib', 'n1', 2, 'arrivals:7');
+    ins.run('other', 'n2', 3, 'arrivals:7');
+    const kept = aiItemsKept(d, 'lib', ['a1']);
+    expect([...kept].sort()).toEqual(['lib:a1', 'lib:n1']);
+  });
+});
