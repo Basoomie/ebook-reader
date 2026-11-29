@@ -1429,3 +1429,35 @@ export function deleteSummaryItemCopy(): ConfirmCopy {
     irreversible: true
   };
 }
+
+// ---- Tier lists (2026-11-28, docs/design/tier-lists.md) ------------------------------
+
+/** The tier lists page: delete a list. */
+export function deleteTierListCopy(name: string): ConfirmCopy {
+  return {
+    title: `Delete the tier list ${quoted(name)}?`,
+    message: ['It goes from every device. The books themselves stay in your library.'],
+    confirmLabel: 'Delete',
+    irreversible: true
+  };
+}
+
+/** A tier list: Start over (every book back to the shelf). */
+export function startOverTierListCopy(ranked: number): ConfirmCopy {
+  return {
+    title: 'Start over?',
+    message: [
+      `${books(ranked)} ${ranked === 1 ? 'goes' : 'go'} back to the shelf. Your ranks and their names stay.`
+    ],
+    confirmLabel: 'Start over'
+  };
+}
+
+/** A tier list: delete a rank that holds books (they go back to the shelf). */
+export function deleteTierRankCopy(name: string, count: number): ConfirmCopy {
+  return {
+    title: `Delete the rank ${quoted(name)}?`,
+    message: [`Its ${books(count)} ${count === 1 ? 'goes' : 'go'} back to the shelf.`],
+    confirmLabel: 'Delete rank'
+  };
+}

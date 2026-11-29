@@ -178,11 +178,14 @@
     faEyeSlash,
     faMagnifyingGlass,
     faPen,
+    faRankingStar,
     faRotateRight,
     faSquareCheck,
     faThumbtack
   } from '@fortawesome/free-solid-svg-icons';
   import { onDestroy, onMount, tick } from 'svelte';
+  import { MAX_ITEMS as TIER_MAX_ITEMS } from '$lib/tier-lists/tier-lists';
+  import { startTierList } from '$lib/tier-lists/start';
   import SeriesEdit from '$lib/components/calibre-edit/series-edit.svelte';
   import { CalibreEditApi } from '$lib/calibre-edit/api';
   import { seriesEditAs$ } from '$lib/calibre-edit/settings';
@@ -1195,6 +1198,31 @@
       testid: 'remove-from-collection-confirm',
       confirmTestid: 'remove-from-collection-confirm-button'
     });
+  }
+
+  // ---- tier lists (2026-11-28, docs/design/tier-lists.md) ------------------
+
+  /** Make a tier list: the open collection's books on its shelf, in the collection's order. */
+  async function tierListFromCollection() {
+    const a = source();
+    const filter = collectionFilter();
+    if (!a || !filter || !collectionName) return;
+    try {
+      const ids = isList ? listIds : await a.bookIds({ ...filter });
+      await startTierList({ name: collectionName, items: ids.slice(0, TIER_MAX_ITEMS) });
+    } catch (error) {
+      showMessage('No tier list made', describe(error));
+    }
+  }
+
+  /** Select mode: a tier list of the selected books. */
+  async function tierListFromSelection() {
+    if (!selected.size) return;
+    try {
+      await startTierList({ items: [...selected].slice(0, TIER_MAX_ITEMS) });
+    } catch (error) {
+      showMessage('No tier list made', describe(error));
+    }
   }
 
   // ---- collection header ----------------------------------------------------
@@ -2297,6 +2325,17 @@
                     Blur covers
                   </button>
                 {/if}
+                {#if collectionName && (isList ? listIds.length : true)}
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm px-3 text-sm"
+                    title="Make a tier list from this collection's books"
+                    data-testid="collection-tier-list"
+                    on:click={tierListFromCollection}
+                  >
+                    <Fa icon={faRankingStar} />
+                    Tier list
+                  </button>
+                {/if}
                 {#if userCollection}
                   {#if isList && tab === 'all'}
                     <button
@@ -3012,6 +3051,15 @@
             Remove from collection
           </button>
         {/if}
+        <button
+          class="c-btn c-btn-secondary"
+          disabled={!selected.size || !!selectBusy}
+          title="Make a tier list of the selected books"
+          data-testid="select-tier-list"
+          on:click={tierListFromSelection}
+        >
+          Tier list
+        </button>
         <button
           class="c-btn c-btn-secondary"
           disabled={!selected.size || !!selectBusy}
