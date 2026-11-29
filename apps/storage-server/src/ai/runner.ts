@@ -149,11 +149,49 @@ export class AiRunner {
   private waiters = new Set<() => void>();
   /** The last sweep of collected batches' provider data. */
   private lastSweep = 0;
+  /**
+   * Every stage this runner has served (its answers' reader), so any stage's step collects every
+   * stage's finished batches (manga D2 deploy, 2026-11-29: stage 5's batches, sent before it began
+   * waiting for stage 4, filled the model's queue cap while only stage 5 could collect them;
+   * stage 4 could send nothing: a deadlock).
+   */
+  private specs = new Map<string, AiStageSpec<unknown>>();
 
   constructor(private readonly deps: AiRunnerDeps) {
     this.startedAt = this.now();
     this.repairLedger();
     this.rebuildHolds();
+  }
+
+  /** A stage's spec, so its batches are collected by any stage's step (from its constructor). */
+  register<E>(spec: AiStageSpec<E>): void {
+    this.specs.set(spec.stage, spec as unknown as AiStageSpec<unknown>);
+  }
+
+  /**
+   * Seconds until a model's open questions (every stage's, they share its queue) are answered
+   * at the pace its batches ended in the last hour; null without a batch ended in that hour.
+   * For a progress bar while a run has no answers of its own yet (they wait behind others').
+   */
+  batchSecondsLeft(model: string, now = this.now()): number | null {
+    const since = now - 3_600_000;
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(requests), 0) AS n, MIN(submitted_at) AS first FROM ai_batches
+         WHERE model = ? AND state = 'collected' AND ended_at >= ?`,
+      )
+      .get(model, since) as { n: number; first: number | null };
+    if (!r.n || r.first === null) return null;
+    const open = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ai_requests INDEXED BY ai_requests_model
+           WHERE model = ? AND state IN ('queued', 'sent')`,
+        )
+        .get(model) as { n: number }
+    ).n;
+    const elapsed = now - Math.max(r.first, since);
+    return elapsed > 0 ? Math.round((open * elapsed) / r.n / 1000) : null;
   }
 
   get core(): AiCore {
@@ -283,6 +321,7 @@ export class AiRunner {
 
   /** Stores the items' evidence; returns how many changed. */
   putItems<E>(spec: AiStageSpec<E>, items: AiItem<E>[], version: number): number {
+    this.register(spec);
     const now = this.now();
     const get = this.db.prepare(
       'SELECT evidence_hash, labeled FROM ai_items WHERE stage = ? AND item_key = ?',
@@ -467,8 +506,13 @@ export class AiRunner {
     runId: string,
     shouldStop: () => boolean,
   ): Promise<AiStepResult> {
+    this.register(spec);
     this.requeueOrphans(spec.stage);
     let answered = await this.collect(spec);
+    // Every other stage's finished batches too (each at most every batchPollSeconds): a stage
+    // that waits must never hold a model's queue for the others.
+    for (const other of this.specs.values())
+      if (other.stage !== spec.stage) await this.collect(other);
     let sent = 0;
     let wait: AiWait | null = null;
     const s = this.settings();

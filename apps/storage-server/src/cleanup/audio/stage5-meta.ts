@@ -179,7 +179,9 @@ export class AudioStage5 {
     key: string | null;
   } | null = null;
 
-  constructor(private readonly deps: Stage5Deps) {}
+  constructor(private readonly deps: Stage5Deps) {
+    deps.runner.register(META_SPEC);
+  }
 
   private get db(): Database.Database {
     return this.deps.db;

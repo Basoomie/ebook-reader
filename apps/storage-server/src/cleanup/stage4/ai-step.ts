@@ -284,7 +284,10 @@ export class Stage4Ai {
   /** WP20g: the design each item keeps (new arrivals decided with J), read once per decide. */
   private designs: Map<string, string> | null = null;
 
-  constructor(private readonly deps: Stage4AiDeps) {}
+  constructor(private readonly deps: Stage4AiDeps) {
+    // Its batches are collected by any stage's step (a waiting stage never holds the queue).
+    deps.runner.register(STAGE4_SPEC);
+  }
 
   private get db(): Database.Database {
     return this.deps.db;
@@ -404,8 +407,14 @@ export class Stage4Ai {
         if (!c.left) continue;
         const elapsed = start ? now - start.at : 0;
         const n = c.done - (start?.done[model] ?? 0);
-        if (n <= 0 || elapsed <= 0) secs = null;
-        else if (secs !== null) secs = Math.max(secs, Math.round((c.left * elapsed) / n / 1000));
+        // No answers of this run yet (its questions wait behind other stages' in the model's
+        // queue): the model's own pace over the last hour.
+        const own =
+          n > 0 && elapsed > 0
+            ? Math.round((c.left * elapsed) / n / 1000)
+            : this.deps.runner.batchSecondsLeft(model, now);
+        if (own === null) secs = null;
+        else if (secs !== null) secs = Math.max(secs, own);
       }
       return { phase: ai.phase, done, total, secondsLeft: secs };
     }
