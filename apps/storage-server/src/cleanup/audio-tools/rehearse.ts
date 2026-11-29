@@ -34,8 +34,8 @@ import { DiskLock } from '../disk-lock';
 import type { SecretStore } from '../secrets';
 import { getSettings, updateSettings } from '../settings';
 import { FetchQueue } from '../stage4/queue';
-import { AudioCleanupService } from './audio-cleanup-service';
-import { getAudioStage, setAudioStageMode } from './audio-stages';
+import { AudioCleanupService } from '../audio/audio-cleanup-service';
+import { getAudioStage, setAudioStageMode } from '../audio/audio-stages';
 
 function arg(args: string[], name: string): string | null {
   const i = args.indexOf(name);
@@ -180,7 +180,7 @@ export async function runAudioRehearsal(
   if (english) {
     // Loaded only here: main's code has no library module (the Japanese run builds on it too).
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require(String('./library')) as { ENGLISH_AUDIO: unknown };
+    const mod = require(String('../audio/library')) as { ENGLISH_AUDIO: unknown };
     opts.library = mod.ENGLISH_AUDIO;
   }
   const svc = new AudioCleanupService(

@@ -24,8 +24,8 @@ import { DiskLock } from '../disk-lock';
 import type { SecretStore } from '../secrets';
 import { getSettings } from '../settings';
 import { FetchQueue } from '../stage4/queue';
-import { AudioCleanupService } from './audio-cleanup-service';
-import { ENGLISH_AUDIO, JAPANESE_AUDIO } from './library';
+import { AudioCleanupService } from '../audio/audio-cleanup-service';
+import { ENGLISH_AUDIO, JAPANESE_AUDIO } from '../audio/library';
 
 function arg(args: string[], name: string): string | null {
   const i = args.indexOf(name);

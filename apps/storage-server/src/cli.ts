@@ -1240,10 +1240,10 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
     // Loaded only for these commands (the rest of the CLI never needs them).
     const run =
       command === 'audio-rehearse'
-        ? import('./cleanup/audio/rehearse').then((m) => m.runAudioRehearsal(rest, env))
+        ? import('./cleanup/audio-tools/rehearse').then((m) => m.runAudioRehearsal(rest, env))
         : command === 'audio-explain'
-          ? import('./cleanup/audio/explain').then((m) => m.runAudioExplain(rest, env))
-          : import('./cleanup/audio/compare').then((m) => m.runAudioCompare(rest));
+          ? import('./cleanup/audio-tools/explain').then((m) => m.runAudioExplain(rest, env))
+          : import('./cleanup/audio-tools/compare').then((m) => m.runAudioCompare(rest));
     void run.then(
       (code) => process.exit(code),
       (err) => {
