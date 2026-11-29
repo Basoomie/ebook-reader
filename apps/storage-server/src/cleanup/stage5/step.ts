@@ -58,6 +58,12 @@ import {
 import { BY_ID, FORMAT_TAGS, GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
 
 const STAGE = 5;
+/**
+ * A run that failed is taken up again once per value (from its evidence, the answers kept: no new
+ * question), so a fix deployed for its error lets it finish (2026-11-29: the FOREIGN KEY failure of
+ * the re-propose after stage 4 decided again). Bump with a fix for a stage-5 failure.
+ */
+const STAGE5_RETRY = 1;
 const SLICE = 50;
 /** The longest stretch the step keeps the server (lessons 3). */
 const YIELD_MS = 30;
@@ -128,6 +134,8 @@ export interface Stage5Progress {
   /** The stage-4 analysis and AI check it builds on (a newer one starts stage 5 over). */
   stage4AnalysisId: string;
   stage4AiFinishedAt: number | null;
+  /** The last STAGE5_RETRY a failed run was taken up again under (once per value). */
+  retried?: number;
   phase: Stage5Phase;
   startedAt: number;
   finishedAt: number | null;
@@ -312,7 +320,8 @@ export class Stage5 {
     const p4 = this.stage4();
     if (!p || !p4 || p.libraryId !== libraryId || p.stage4AnalysisId !== p4.analysisId) return true;
     if (p.phase !== 'done') return !p.error;
-    if (p.error) return false;
+    // A failed run is taken up again once per STAGE5_RETRY (a fix deployed for its error).
+    if (p.error) return (p.retried ?? 0) < STAGE5_RETRY;
     const ai4 = this.deps.stage4Ai.progress();
     return (
       p.askKey !== stage5AskKey(this.db) ||
@@ -431,9 +440,19 @@ export class Stage5 {
       p = this.restart(libraryId);
       if (!p) return 'wait';
     } else if (p.phase === 'done') {
-      if (p.error) return 'done';
       const ai4 = this.deps.stage4Ai.progress();
-      if (p.askKey !== stage5AskKey(this.db)) {
+      if (p.error) {
+        if ((p.retried ?? 0) >= STAGE5_RETRY) return 'done';
+        this.deps.log?.(`Stage 5: taken up again after "${p.error}"`);
+        p.retried = STAGE5_RETRY;
+        p.error = null;
+        p.finishedAt = null;
+        p.stage4AiFinishedAt = ai4?.finishedAt ?? null;
+        p.items = 0;
+        p.labeledItems = 0;
+        this.redo(p);
+        this.next(p, 'evidence');
+      } else if (p.askKey !== stage5AskKey(this.db)) {
         p.askKey = null;
         this.redo(p);
         this.next(p, 'models');
@@ -976,9 +995,12 @@ export class Stage5 {
           .all(p4.libraryId, ...uuids) as { calibre_uuid: string }[]
       ).map((r) => r.calibre_uuid),
     );
+    // Never one a batch item still points at (skipped in a batch that failed): deleting it broke
+    // the item's reference and failed stage 5 (FOREIGN KEY, 2026-11-28; stage 2 already spares them).
     const del = this.db.prepare(
       `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
-       WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state IN ('proposed', 'skipped')`,
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state IN ('proposed', 'skipped')
+         AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
     );
     const ins = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,

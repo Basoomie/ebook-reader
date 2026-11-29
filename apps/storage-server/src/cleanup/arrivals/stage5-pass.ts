@@ -202,7 +202,8 @@ export class ArrivalStage5 {
     const del = this.db.prepare(
       `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5
-         AND state IN ('proposed', 'skipped') AND analysis_id = ?`,
+         AND state IN ('proposed', 'skipped') AND analysis_id = ?
+         AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
     );
     const ins = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
