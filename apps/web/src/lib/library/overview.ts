@@ -15,7 +15,8 @@ import { FORMAT_LABELS, GENRE_LABELS } from './tag-kinds';
  *
  * Rules:
  * - Finished: status Completed or any finished read-through (Next in your series' rule).
- * - Started: a status other than Unread, or any read-through. Reading now: status Reading.
+ * - Started: a status other than Unread, or a finished read-through (an Unread book's open
+ *   read-through is the empty one "Start over" makes, not a read). Reading now: status Reading.
  * - A book with two format tags counts once, under the first of FORMAT_LABELS.
  * - Your level: the median Natively level of your last `levelBooks` finished books that have
  *   one (newest finished day first), at least 5 of them, rounded.
@@ -213,17 +214,21 @@ function readingFacts(state: OverviewState | undefined): {
   let finishedOn = '';
   let lastDay = '';
   let finishedRead = false;
+  const status = state.status ?? 'unread';
   for (const rt of state.readThroughs) {
     if (rt.finished) {
       finishedRead = true;
       if (rt.finishedOn && rt.finishedOn > finishedOn) finishedOn = rt.finishedOn;
     }
+    // An Unread book's open read-through is Start over's empty one (planStartOver): not a read.
+    if (status === 'unread' && !rt.finished) continue;
     for (const d of [rt.finishedOn, rt.startedOn]) if (d && d > lastDay) lastDay = d;
   }
-  const status = state.status ?? 'unread';
   return {
     finished: status === 'completed' || finishedRead,
-    started: status !== 'unread' || state.readThroughs.length > 0,
+    // Unread with only an open read-through is not started: setting a book back to Unread
+    // starts an empty read-through ("Start over", lib/sync/book-state.ts planStartOver).
+    started: status !== 'unread' || finishedRead,
     reading: status === 'reading',
     finishedOn,
     lastDay

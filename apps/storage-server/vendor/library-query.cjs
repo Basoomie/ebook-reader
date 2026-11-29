@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 6ff4aeed72064c59
+ * build: 3f1a54dfa2bcbb7e
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -841,17 +841,20 @@ function readingFacts(state) {
   let finishedOn = "";
   let lastDay = "";
   let finishedRead = false;
+  const status = state.status ?? "unread";
   for (const rt of state.readThroughs) {
     if (rt.finished) {
       finishedRead = true;
       if (rt.finishedOn && rt.finishedOn > finishedOn) finishedOn = rt.finishedOn;
     }
+    if (status === "unread" && !rt.finished) continue;
     for (const d of [rt.finishedOn, rt.startedOn]) if (d && d > lastDay) lastDay = d;
   }
-  const status = state.status ?? "unread";
   return {
     finished: status === "completed" || finishedRead,
-    started: status !== "unread" || state.readThroughs.length > 0,
+    // Unread with only an open read-through is not started: setting a book back to Unread
+    // starts an empty read-through ("Start over", lib/sync/book-state.ts planStartOver).
+    started: status !== "unread" || finishedRead,
     reading: status === "reading",
     finishedOn,
     lastDay

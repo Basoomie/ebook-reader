@@ -91,12 +91,41 @@ describe('library overview: the books behind Arrivals and Series', () => {
       b1: { state: 'finished', day: '2026-11-10' },
       b2: { state: 'reading', day: '' },
       b4: { state: 'finished', day: '' },
-      b7: { state: 'started', day: '2026-11-12' }
+      b7: { state: 'reading', day: '2026-11-12' }
     });
   });
 });
 
 describe('library overview: rules', () => {
+  it("an Unread book with only Start over's empty read-through is not started", () => {
+    const books: OverviewBook[] = [
+      {
+        id: 'u',
+        library: 'L',
+        series: 'S',
+        index: 1,
+        chars: 1,
+        level: null,
+        added: Date.parse('2026-11-05T08:00:00Z'),
+        tags: [],
+        authors: []
+      }
+    ];
+    const states = new Map<string, OverviewState>([
+      [
+        'u',
+        {
+          status: 'unread',
+          readThroughs: [{ finished: false, finishedOn: null, startedOn: '2026-11-25' }]
+        }
+      ]
+    ]);
+    const got = run(books, states);
+    expect(got.bookStates).toEqual({});
+    expect(got.seriesStarted).toBe(0);
+    expect(got.months.find((m) => m.key === '2026-11')?.opened).toBe(0);
+  });
+
   const book = (
     id: string,
     level: number | null,
