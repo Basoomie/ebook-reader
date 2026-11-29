@@ -79,6 +79,26 @@ async function main() {
   const main = new Database(arg('main')!, { readonly: true, fileMustExist: true });
   const seed = readAiSeed(db, main, arg('ai-key-dir') ?? null);
   migrateWorkingCopy(db);
+  // --answers-from <earlier working copy>: the answers an earlier run of this tool paid for, put
+  // into this copy (questions with the same evidence are then never asked again).
+  const from = arg('answers-from');
+  if (from) {
+    const cols = (db.prepare(`PRAGMA table_info(ai_requests)`).all() as { name: string }[])
+      .map((c) => c.name)
+      .join(', ');
+    const maxId = (db.prepare(`SELECT MAX(id) AS m FROM ai_requests`).get() as { m: number }).m;
+    db.prepare(`ATTACH DATABASE ? AS prev`).run(from);
+    const n = db.transaction(() => {
+      db.prepare(`INSERT OR IGNORE INTO ai_batches SELECT * FROM prev.ai_batches`).run();
+      return db
+        .prepare(
+          `INSERT OR IGNORE INTO ai_requests (${cols}) SELECT ${cols} FROM prev.ai_requests WHERE id > ?`,
+        )
+        .run(maxId).changes;
+    })();
+    db.prepare(`DETACH DATABASE prev`).run();
+    log(`answers from ${from}: ${n} questions put in`);
+  }
   const paid = !!arg('ai-key-dir') && !!arg('limit');
   log(
     `keys: anthropic ${seed.keys.anthropicApiKey ? 'set' : 'none'}, openai ${seed.keys.openaiApiKey ? 'set' : 'none'}; models ${paid ? `asked, limit $${arg('limit')}` : 'not asked'}`,

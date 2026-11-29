@@ -8,6 +8,7 @@ import { migrateCleanup } from '../src/cleanup/cleanup-db';
 import {
   heldByGroup,
   inManga,
+  isMangaBook,
   labelGroup,
   mangaBooks,
   pausesByGroup,
@@ -297,12 +298,15 @@ describe('The manga group of the gates', () => {
     expect(inManga(set, 'u-manga')).toBe(true);
     expect(inManga(set, 'u-image')).toBe(true);
     expect(inManga(set, 'u-novel')).toBe(false);
+    expect(isMangaBook(d, lib, 'u-image')).toBe(true);
+    expect(isMangaBook(d, lib, 'u-novel')).toBe(false);
     d.prepare(
       `INSERT INTO calibre_moves (change_id, batch_id, from_library_id, from_calibre_id, from_uuid,
          to_library_id, to_calibre_id, to_uuid, state, moved_at)
        VALUES (1, 'b', ?, 9, 'u9', ?, 1, 'v1', 'moved', 0)`,
     ).run(lib, manga);
     expect(mangaBooks(d, manga)).toBe('all');
+    expect(isMangaBook(d, manga, 'anything')).toBe(true);
   });
 
   it('the planner holds a manga book of japanese-library by the manga pause, a text book not', () => {

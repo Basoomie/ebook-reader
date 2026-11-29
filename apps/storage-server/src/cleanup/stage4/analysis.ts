@@ -24,7 +24,9 @@ import {
   loadMangaLabels,
   mangaLabelsFile,
   mapMangaLabels,
+  isMangaBook,
   isMangaGid,
+  isMangaLibrary,
   MANGA_GID_PREFIX,
   setMangaPause,
 } from '../format-gate';
@@ -3854,6 +3856,7 @@ ${f?.colophon_text ?? ''}`,
       )
       .all(p.libraryId, r0.cursor) as { calibre_uuid: string; labeled: number }[];
     const slicer = new Slicer(p);
+    const mangaLibrary = isMangaLibrary(this.db, p.libraryId);
     for (const r of rows) {
       await slicer.maybeYield();
       r0.cursor = r.calibre_uuid;
@@ -3987,9 +3990,18 @@ ${f?.colophon_text ?? ''}`,
         ) {
           fetch = { url: s[0], step: 'bookwalker-detail' };
         }
-        if (!fetch && cur && curUrl && clearlyNotTheBook(bookFacts(), qt, bwFacts(cur))) {
-          // The page stage 4 holds is clearly another book (picked before closeTitles) and no
-          // close result is among the search's: set aside, the book goes on without BookWalker.
+        if (
+          !fetch &&
+          cur &&
+          curUrl &&
+          isMangaBook(this.db, p.libraryId, r.calibre_uuid, mangaLibrary) &&
+          clearlyNotTheBook(bookFacts(), qt, bwFacts(cur))
+        ) {
+          // A manga's page that is clearly another book (picked before closeTitles), with no close
+          // result among the search's: set aside, the book goes on without BookWalker. Text books'
+          // pages stay as they are (manga D2 rehearsal: 6,704 of japanese-library's are another
+          // book, but asked again without them the models got two labeled illustrators wrong;
+          // their own measurement first).
           setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
           changedBw = true;
           r0.notBook = (r0.notBook ?? 0) + 1;

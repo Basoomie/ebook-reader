@@ -109,6 +109,28 @@ export function mangaBooks(db: Database.Database, libraryId: string): 'all' | Se
   return out;
 }
 
+/** Whether books were moved into this library (every book of it is then judged manga). */
+export function isMangaLibrary(db: Database.Database, libraryId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM calibre_moves WHERE to_library_id = ? LIMIT 1`).get(libraryId);
+}
+
+/** One book's group by mangaBooks' rule (its own format proposal; one indexed lookup). */
+export function isMangaBook(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+  mangaLibrary = isMangaLibrary(db, libraryId),
+): boolean {
+  if (mangaLibrary) return true;
+  return !!db
+    .prepare(
+      `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'format'
+         AND state = 'proposed' AND new_json IN ('"manga"', '"image-only"') LIMIT 1`,
+    )
+    .get(libraryId, uuid);
+}
+
 export const inManga = (books: 'all' | ReadonlySet<string>, uuid: string): boolean =>
   books === 'all' || books.has(uuid);
 
