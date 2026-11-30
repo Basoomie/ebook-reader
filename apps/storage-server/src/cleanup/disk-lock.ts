@@ -156,6 +156,7 @@ export const DISK_OWNERS = {
   calibreArrivals: 'Calibre new arrivals (reading new files and books)',
   calibreArrivalsArchives: 'Calibre new arrivals (unpacking archives)',
   calibreFormats: 'Calibre books without an EPUB (the sidecar converting a book)',
+  calibreConvert: 'Calibre new arrivals (the sidecar converting a picture book)',
   audio1: 'Audiobooks stage 1 (identity)',
   audio3: 'Audiobooks stage 3 (reading copies to compare them frame by frame)',
   audio4: 'Audiobooks stage 4 (reading audio to compare with store samples and other recordings)',

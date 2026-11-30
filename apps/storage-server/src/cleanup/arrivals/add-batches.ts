@@ -33,7 +33,24 @@ export interface ClaimedItem {
   addTitle: string | null;
   calibreId: number | null;
   uuid: string | null;
+  /**
+   * Manga part C (sidecar 1.9.0): a converted book's other formats (the archive or its pictures'
+   * CBZ, a mokuro volume's .mokuro), each fetched from `items/:id/formats/:n` and added with
+   * `add_format --dont-replace` after the book.
+   */
+  formats?: { n: number; name: string; size: number; sha256: string | null }[];
+  /** Manga part C: what the add gives Calibre beside the title (identify's values). */
+  meta?: {
+    authors?: string[];
+    series?: string;
+    seriesIndex?: number;
+    languages?: string;
+    identifiers?: Record<string, string>;
+  } | null;
 }
+
+/** Manga part C: the sidecar that adds a converted book's formats and metadata. */
+export const CONVERTED_ADD_SIDECAR = { major: 1, minor: 9 };
 
 export interface ClaimedBatch {
   id: number;
@@ -62,6 +79,12 @@ export function sidecarAtLeast(db: Database.Database, major: number, minor: numb
 const STEPS = new Set(['fetched', 'adding', 'added', 'exported', 'removed', 'failed']);
 
 export class ArrivalBatches {
+  /** Manga part C: a converted book's other formats and metadata (set by BookArrivals). */
+  itemExtras: (fileId: number) => {
+    formats: NonNullable<ClaimedItem['formats']>;
+    meta: ClaimedItem['meta'];
+  } | null = () => null;
+
   constructor(private readonly db: Database.Database) {}
 
   /** Plans add batches for these catalog files (in order); returns the new batch ids. */
@@ -174,6 +197,20 @@ export class ArrivalBatches {
         .get(b.id);
       if (titled) return null;
     }
+    // A converted book's add needs the sidecar that keeps its original beside the EPUB (an older
+    // one would add the EPUB alone: the original kept on the book was decided).
+    if (
+      b.kind === 'add' &&
+      !sidecarAtLeast(this.db, CONVERTED_ADD_SIDECAR.major, CONVERTED_ADD_SIDECAR.minor)
+    ) {
+      const converted = this.db
+        .prepare(
+          `SELECT 1 FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
+           WHERE i.batch_id = ? AND f.unit_id IS NOT NULL LIMIT 1`,
+        )
+        .get(b.id);
+      if (converted) return null;
+    }
     this.db
       .prepare(
         `UPDATE calibre_arrival_batches SET state = 'claimed', claimed_at = COALESCE(claimed_at, ?),
@@ -208,7 +245,9 @@ export class ArrivalBatches {
           ? (JSON.parse(i.facts_json) as { title?: string | null; addTitle?: string | null })
           : {};
         const name = i.rel_path.slice(i.rel_path.lastIndexOf('/') + 1);
+        const extras = b.kind === 'add' ? this.itemExtras(i.fileId) : null;
         return {
+          ...(extras ? { formats: extras.formats, meta: extras.meta } : {}),
           itemId: i.itemId,
           fileId: i.fileId,
           state: i.state,
@@ -216,7 +255,9 @@ export class ArrivalBatches {
           size: i.size,
           sha256: i.sha256 ?? '',
           title: facts.addTitle || facts.title || name.replace(/\.epub$/i, ''),
-          addTitle: facts.addTitle || null,
+          // Manga part C: a converted EPUB carries calibre's placeholder title; its add always
+          // names the book (identify's title).
+          addTitle: facts.addTitle || (extras ? (facts.title ?? null) : null),
           calibreId: i.calibreId,
           uuid: i.uuid,
         };
@@ -318,11 +359,17 @@ export class ArrivalBatches {
   }
 
   /** The catalog file an item adds (only while its batch is claimed and the item not added yet). */
-  fileOf(itemId: number): { fileId: number } {
+  fileOf(itemId: number, otherFormat = false): { fileId: number } {
     const it = this.itemRow(itemId);
     if (!it || it.kind !== 'add') throw new ArrivalBatchError(404, 'no_item', 'No such item');
     if (it.batch_state !== 'claimed')
       throw new ArrivalBatchError(409, 'not_claimed', 'The batch is not being worked on');
+    // A converted book's other formats are fetched after its add was sent (manga part C).
+    if (otherFormat) {
+      if (it.state === 'failed' || it.state === 'removed')
+        throw new ArrivalBatchError(409, 'ended', 'The item ended');
+      return { fileId: it.file_id };
+    }
     // A file fetched before a restart may be fetched again; never once its add was sent.
     const detail = (
       this.db

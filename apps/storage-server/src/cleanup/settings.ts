@@ -277,6 +277,11 @@ export interface ArrivalPair {
   source: string;
   /** The reader library (id) the books are added to. */
   libraryId: string;
+  /**
+   * Manga part C: picture folders, picture archives, mokuro volumes and Kindle files of this
+   * folder are converted to EPUB on import (off unless switched on for the folder).
+   */
+  convert?: boolean;
 }
 
 /**
@@ -411,6 +416,9 @@ export const CALIBRE_FETCH_SITES = [
   // and a google id's volume (Google Books' book page). Fetcher 1.5.0 and later only.
   'ndlsearch',
   'googlebooks',
+  // Manga part C (stop 0, answer 3): an English or romaji series folder's Japanese title, from
+  // AniList's GraphQL API (one POST per series). Fetcher 1.7.0 and later only.
+  'anilist',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -422,7 +430,7 @@ export const JAPANESE_AUDIO_FETCH_SITES = [
 ] as const;
 /**
  * The English audiobook library's sites (WP22a): Audible US and UK and their sample audio.
- * Fetcher 1.6.0 and later only (older fetchers refuse the hosts).
+ * Fetcher 1.7.0 and later only (older fetchers refuse the hosts).
  */
 export const ENGLISH_AUDIO_FETCH_SITES = [
   'audible-us',
@@ -490,7 +498,41 @@ export interface CleanupSettings {
   move: MoveSettings;
   /** Books without an EPUB (non-epub-books.md): their conversion and the copies folded in. */
   formats: FormatSettings;
+  /** Manga part C: picture books converted on import (manga-library.md "C"). */
+  convert: ConvertSettings;
   backup: BackupRecord;
+}
+
+/**
+ * Manga part C (decided 2026-11-23, stop 0 2026-11-29): picture folders, picture archives,
+ * mokuro volumes and Kindle files in a source folder whose pair converts them become EPUBs
+ * before they are compared and added. The conversion itself uses the books-without-an-EPUB
+ * pass's limits and checks (formats: timeout, lease, attempts, text kept, a book's least text).
+ */
+export interface ConvertSettings {
+  /** A folder with fewer pictures than this is not a book (listed: chapters, a lone cover). */
+  minPages: number;
+  /** Converted EPUBs waiting in the server's cache, at most (GB): conversions wait beyond it. */
+  cacheMaxGB: number;
+  /**
+   * A store record's cover is the book's own when its pHash is within this many bits (of 64) of
+   * the book's first page (identification; measured at stop 1).
+   */
+  coverMaxBits: number;
+  /**
+   * A volume's extra page (a 単ページ / 見開き / (+color) / 特典 subfolder's) is already one of
+   * its pages, or half of a joined spread, within this many bits of 64 (D1's page measure).
+   */
+  extraSameBits: number;
+  /**
+   * A colour extra page within this many bits of a black-and-white volume page is that page in
+   * colour and takes its place (14; measured at stop 1: colour versions 6-14, other pages 18+).
+   */
+  colourSwapBits: number;
+  /** An extra page is in colour from this chroma (D1's measure; colour pages measured 29-92). */
+  colourChroma: number;
+  /** A volume page is black and white below this chroma (scans on tinted paper measured 3-6). */
+  bwChroma: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -729,6 +771,15 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     addBatchSize: 50,
     addLeaseSeconds: 300,
   },
+  convert: {
+    minPages: 40,
+    cacheMaxGB: 200,
+    coverMaxBits: 12,
+    extraSameBits: 4,
+    colourSwapBits: 14,
+    colourChroma: 20,
+    bwChroma: 15,
+  },
   formats: {
     textKeptMin: 0.97,
     pictureMaxChars: 1000,
@@ -765,6 +816,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       sudachi: { enabled: true, intervalSeconds: 0, inFlight: 1 },
       ndlsearch: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      anilist: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
@@ -1058,7 +1110,8 @@ export function arrivalPairs(value: unknown): ArrivalPair[] {
       if (a.startsWith(b) || b.startsWith(a))
         throw new SettingsError(`Source folders ${o.source} and ${source} overlap`);
     }
-    out.push({ id, source, libraryId });
+    const convert = raw.convert === undefined ? false : bool('Convert picture books', raw.convert);
+    out.push(convert ? { id, source, libraryId, convert } : { id, source, libraryId });
   }
   return out;
 }
@@ -1331,6 +1384,36 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         addBatchSize: num('Books added per batch', v.addBatchSize, 1, 500, true),
         addLeaseSeconds: num('Seconds per add batch', v.addLeaseSeconds, 30, 3600, true),
       } satisfies BookArrivalSettings;
+    }
+    case 'convert': {
+      const v = group('Picture books converted on import', value, current.convert);
+      return {
+        minPages: num('A picture book has at least (pictures)', v.minPages, 1, 10_000, true),
+        cacheMaxGB: num('Converted books waiting, at most (GB)', v.cacheMaxGB, 1, 100_000),
+        coverMaxBits: num(
+          'A store cover is the book’s own within (bits)',
+          v.coverMaxBits,
+          0,
+          32,
+          true,
+        ),
+        extraSameBits: num(
+          'An extra page is one of the volume’s within (bits)',
+          v.extraSameBits,
+          0,
+          32,
+          true,
+        ),
+        colourSwapBits: num(
+          'A colour page replaces its black-and-white page within (bits)',
+          v.colourSwapBits,
+          0,
+          32,
+          true,
+        ),
+        colourChroma: num('A page is in colour from (chroma)', v.colourChroma, 0, 255),
+        bwChroma: num('A page is black and white below (chroma)', v.bwChroma, 0, 255),
+      } satisfies ConvertSettings;
     }
     case 'formats': {
       const v = group('Books without an EPUB', value, current.formats);

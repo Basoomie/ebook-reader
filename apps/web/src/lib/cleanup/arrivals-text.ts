@@ -57,6 +57,25 @@ export interface ArrivalsPair {
   settleMinutes?: number;
   /** Manga part D1: the folder's files not imported now, whichever run found them. */
   notImported?: number;
+  /** Manga part C: the folder's picture books are converted on import. */
+  convert?: boolean;
+  pictures?: PictureCounts | null;
+}
+
+/** Manga part C: a folder's picture books by where they are. */
+export interface PictureCounts {
+  waiting: number;
+  queued: number;
+  converting: number;
+  converted: number;
+  listed: number;
+  held: number;
+  failed: number;
+  archives: number;
+  wouldAdd: number;
+  notIdentified: number;
+  copies: number;
+  added: number;
 }
 
 export interface ArrivalsStatus {
@@ -110,6 +129,7 @@ export const ARRIVALS_HINTS: Record<ArrivalsMode, string> = {
 export const PHASE_LABELS: Record<string, string> = {
   scan: 'Looking through the source folders',
   archives: 'Unpacking archives',
+  convert: 'Converting picture books to EPUB',
   identify: 'Reading the new files',
   compare: 'Comparing them with the library',
   plan: 'Planning what to add',
@@ -299,6 +319,72 @@ export function pairLine(p: ArrivalsPair, mode: ArrivalsMode = 'analyse'): strin
     return `First run done: ${n(p.wouldAdd)} books would be added once New arrivals is On${p.added ? ` (${n(p.added)} added so far)` : ''}.`;
   return `${n(p.added)} added so far; ${n(p.wouldAdd)} to be added at the next run.`;
 }
+
+/** Manga part C: a folder's picture books in one line (null when it converts none). */
+export function picturesLine(p: ArrivalsPair): string | null {
+  const c = p.pictures;
+  if (!p.convert || !c) return null;
+  const parts: string[] = [];
+  const open = c.waiting + c.queued + c.converting;
+  if (open) parts.push(`${n(open)} to convert`);
+  if (c.converted) parts.push(`${n(c.converted)} converted`);
+  if (c.copies) parts.push(`${n(c.copies)} copies of library books`);
+  if (c.wouldAdd) parts.push(`${n(c.wouldAdd)} would be added`);
+  if (c.notIdentified) parts.push(`${n(c.notIdentified)} not identified (to look at)`);
+  if (c.held) parts.push(`${n(c.held)} held (to look at)`);
+  if (c.listed) parts.push(`${n(c.listed)} not books`);
+  if (c.failed) parts.push(`${n(c.failed)} failed`);
+  if (c.added) parts.push(`${n(c.added)} added`);
+  return parts.length ? `Picture books: ${parts.join(', ')}.` : 'Picture books: none found yet.';
+}
+
+/** Manga part C: a picture book's kind in words (the list's rows). */
+export const PICTURE_KIND_LABELS: Record<string, string> = {
+  folder: 'folder of pictures',
+  mokuro: 'mokuro volume',
+  webpage: 'saved web page',
+  epub_folder: 'unpacked EPUB',
+  archive: 'archive',
+  archive_part: 'volume of an archive',
+  kindle: 'Kindle file'
+};
+
+/**
+ * Manga part C: a volume's extras (its 単ページ / (+color) / 特典… subfolder), in words: before
+ * they are compared with its pages, and after (the book gets the new ones; the original kept
+ * beside the EPUB has them all).
+ */
+export function extrasLine(
+  extras: { total: number; added: number | null; coloured?: number | null } | null
+): string {
+  if (!extras || !extras.total) return '';
+  const k = (x: number) => x.toLocaleString('en-US');
+  const pages = (x: number) => `${k(x)} extra page${x === 1 ? '' : 's'}`;
+  if (extras.added === null) return ` · ${pages(extras.total)}, to compare with its pages`;
+  const coloured = extras.coloured ?? 0;
+  const same = extras.total - extras.added - coloured;
+  const parts = [
+    extras.added ? `${k(extras.added)} added` : '',
+    coloured
+      ? `${k(coloured)} in colour in place of ${coloured === 1 ? 'its' : 'their'} black-and-white page${coloured === 1 ? '' : 's'}`
+      : '',
+    same ? `${k(same)} already among its pages` : ''
+  ].filter(Boolean);
+  if (!extras.added && !coloured)
+    return ` · ${pages(extras.total)}, all already among its pages (kept in the original)`;
+  return ` · ${pages(extras.total)}: ${parts.join(', ')}${same || coloured ? ' (kept in the original)' : ''}`;
+}
+
+/** Manga part C: where a picture book is, in words. */
+export const PICTURE_STATE_LABELS: Record<string, string> = {
+  waiting: 'waits to settle',
+  queued: 'to convert',
+  converting: 'being converted',
+  converted: 'converted',
+  listed: 'not a book',
+  held: 'held for you',
+  failed: 'failed'
+};
 
 /** The next scheduled run in the schedule's own time zone. */
 export function nextRunText(s: ArrivalsStatus | null, now = Date.now()): string | null {

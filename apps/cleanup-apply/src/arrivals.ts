@@ -40,6 +40,19 @@ export interface ArrivalItem {
   /** undo_add: the book to take out again. */
   calibreId: number | null;
   uuid: string | null;
+  /**
+   * 1.9.0 (manga part C): a converted book's other formats (its archive or pictures' CBZ, a mokuro
+   * volume's .mokuro), each added after the book with `add_format --dont-replace`.
+   */
+  formats?: { n: number; name: string; size: number; sha256: string | null }[];
+  /** 1.9.0: what the add gives Calibre beside the title (a converted book's identified values). */
+  meta?: {
+    authors?: string[];
+    series?: string;
+    seriesIndex?: number;
+    languages?: string;
+    identifiers?: Record<string, string>;
+  } | null;
 }
 
 export interface ArrivalBatch {
@@ -64,6 +77,42 @@ export interface ArrivalApi {
   reportArrival(itemId: number, r: ArrivalReport): Promise<{ state: string }>;
   finishArrivals(batchId: number, error: string | null): Promise<unknown>;
   downloadArrival(itemId: number, file: string): Promise<{ sha256: string | null }>;
+  /** 1.9.0: one of a converted book's other formats (manga part C). */
+  downloadArrivalFormat(itemId: number, n: number, file: string): Promise<void>;
+}
+
+/** The add's options beside the title (1.9.0): plain values only, as the allowlist takes them. */
+export function addMetaArgs(meta: ArrivalItem['meta']): string[] {
+  if (!meta) return [];
+  const plain = (v: string) =>
+    v.trim() !== '' &&
+    !v.startsWith('-') &&
+    [...v].length <= 300 &&
+    ![...v].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+  const out: string[] = [];
+  // "&" splits authors in Calibre (WP20 lessons 2): a name holding one is left to stage 4.
+  const authors = (meta.authors ?? []).filter((a) => plain(a) && !/[&,]/.test(a));
+  if (authors.length) out.push('--authors', authors.join(' & '));
+  if (meta.series && plain(meta.series)) {
+    out.push('--series', meta.series);
+    if (
+      typeof meta.seriesIndex === 'number' &&
+      Number.isFinite(meta.seriesIndex) &&
+      meta.seriesIndex >= 0
+    )
+      out.push('--series-index', String(meta.seriesIndex));
+  }
+  if (meta.languages && /^[a-z]{3}$/.test(meta.languages)) out.push('--languages', meta.languages);
+  for (const [k, v] of Object.entries(meta.identifiers ?? {}).slice(0, 10))
+    if (/^[a-z0-9_]{1,30}$/i.test(k) && /^[^\s,:]{1,200}$/.test(v))
+      out.push('--identifier', `${k}:${v}`);
+  return out;
+}
+
+/** The file one of a converted book's other formats is kept in (its format by its extension). */
+export function arrivalFormatFile(tmpDir: string, itemId: number, n: number, name: string): string {
+  const ext = /\.([A-Za-z0-9]{1,6})$/.exec(name)?.[1]?.toLowerCase() ?? 'bin';
+  return path.join(tmpDir, `ttsu-arrival-${itemId}`, `format-${n}.${ext}`);
 }
 
 export interface ArrivalWorkerOptions {
@@ -220,7 +269,13 @@ export class ArrivalWorker {
         });
         return;
       }
-      await this.report(item.itemId, { step: 'added', calibreId: b.id, uuid: b.uuid });
+      const formats = await this.addFormats(login, item, b.id);
+      await this.report(item.itemId, {
+        step: 'added',
+        calibreId: b.id,
+        uuid: b.uuid,
+        ...(formats ? { detail: formats } : {})
+      });
       return;
     }
     const tmp = arrivalTmpFile(this.o.tmpDir, item.itemId, item.name);
@@ -246,11 +301,12 @@ export class ArrivalWorker {
       await this.report(item.itemId, { step: 'adding' });
       let book: { id: number; uuid: string } | null = null;
       try {
-        const r = await this.o.calibredb.ok(
-          'add',
-          login,
-          item.addTitle ? ['--duplicates', '--title', item.addTitle, tmp] : ['--duplicates', tmp]
-        );
+        const r = await this.o.calibredb.ok('add', login, [
+          '--duplicates',
+          ...(item.addTitle ? ['--title', item.addTitle] : []),
+          ...addMetaArgs(item.meta ?? null),
+          tmp
+        ]);
         const m = /Added book ids?:\s*([\d,\s]+)/i.exec(r.stdout);
         const id = m ? Number(m[1].split(',')[0].trim()) : NaN;
         book = Number.isInteger(id) ? await this.o.calibredb.book(login, id) : null;
@@ -266,15 +322,63 @@ export class ArrivalWorker {
         book = await this.lookFor(login, item.title, before);
         if (!book) throw err;
       }
+      const formats = await this.addFormats(login, item, book.id);
       await this.report(item.itemId, {
         step: 'added',
         calibreId: book.id,
-        uuid: book.uuid
+        uuid: book.uuid,
+        ...(formats ? { detail: formats } : {})
       });
       this.o.log.info(`Added file ${item.fileId} as Calibre book ${book.id}`);
     } finally {
       await fsp.rm(path.dirname(tmp), { recursive: true, force: true });
     }
+  }
+
+  /**
+   * 1.9.0: a converted book's other formats, each fetched (SHA-256 checked when the server knows
+   * it) and added with `add_format --dont-replace` (sent again after a restart: Calibre refuses a
+   * format the book has). One Calibre refuses (a `.mokuro`) is said, never failing the book.
+   * Returns the words for the item's detail, or null.
+   */
+  private async addFormats(
+    login: Login,
+    item: ArrivalItem,
+    bookId: number
+  ): Promise<string | null> {
+    if (!item.formats?.length) return null;
+    const said: string[] = [];
+    for (const f of item.formats) {
+      const file = arrivalFormatFile(this.o.tmpDir, item.itemId, f.n, f.name);
+      const fmt = path.extname(file).slice(1).toUpperCase();
+      try {
+        await fsp.mkdir(path.dirname(file), { recursive: true });
+        await this.retry(async () => {
+          await fsp.rm(file, { force: true });
+          await this.o.api.downloadArrivalFormat(item.itemId, f.n, file);
+        });
+        const st = await fsp.stat(file);
+        if (st.size !== f.size || (f.sha256 && (await sha256File(file)) !== f.sha256)) {
+          said.push(`${fmt} not added: it changed since it was converted`);
+          continue;
+        }
+        try {
+          await this.o.calibredb.ok('add_format', login, ['--dont-replace', String(bookId), file]);
+          said.push(`${fmt} added`);
+        } catch (err) {
+          // An error or a timeout is no proof: Calibre is looked at.
+          const b = await this.o.calibredb.book(login, bookId).catch(() => null);
+          if (
+            b?.formats.some((x) => x.toUpperCase().endsWith(`.${fmt}`) || x.toUpperCase() === fmt)
+          )
+            said.push(`${fmt} added`);
+          else said.push(`${fmt} not added: ${shorten((err as Error).message, 120)}`);
+        }
+      } finally {
+        await fsp.rm(file, { force: true }).catch(() => {});
+      }
+    }
+    return said.join('; ');
   }
 
   private async undo(login: Login, batch: ArrivalBatch, item: ArrivalItem): Promise<void> {
@@ -329,6 +433,13 @@ export function arrivalApi(
     reportArrival: (itemId, r) => call('POST', `/arrivals/items/${itemId}`, r),
     finishArrivals: (batchId, error) =>
       call('POST', `/arrivals/batches/${batchId}/finish`, error ? { error } : {}),
+    async downloadArrivalFormat(itemId, n, file) {
+      const res = await download(`/arrivals/items/${itemId}/formats/${n}`, file);
+      if (!res.ok || !res.body)
+        throw new Error(`The format could not be fetched (HTTP ${res.status})`);
+      const out = fs.createWriteStream(file, { flags: 'wx' });
+      await pipeline(Readable.fromWeb(res.body as never), out);
+    },
     async downloadArrival(itemId, file) {
       const res = await download(`/arrivals/items/${itemId}/file`, file);
       if (!res.ok || !res.body)

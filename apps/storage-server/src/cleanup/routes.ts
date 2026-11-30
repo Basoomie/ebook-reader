@@ -27,6 +27,7 @@ import {
 import { audioLibrary } from './audio/library';
 import { isSecretName } from './secrets';
 import { ArrivalBatchError } from './arrivals/add-batches';
+import { ConvertError, type ConvertPart, type ConvertResult } from './arrivals/convert';
 import { streamSource } from './arrivals/sources-fs';
 import { FormatsError } from './formats/pass';
 import { FORMATS_CONVERT_SIDECAR_VERSION, FORMATS_STAGE } from './field-stages';
@@ -54,6 +55,7 @@ function rethrow(err: unknown): never {
   if (err instanceof BatchError) throw new ApiError(err.status, err.code, err.message);
   if (err instanceof FormatsError) throw new ApiError(err.status, err.code, err.message);
   if (err instanceof ArrivalBatchError) throw new ApiError(err.status, err.code, err.message);
+  if (err instanceof ConvertError) throw new ApiError(err.status, err.code, err.message);
   if (err instanceof SettingsError) throw new ApiError(400, 'invalid_setting', err.message);
   throw err;
 }
@@ -470,6 +472,160 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
     } catch (err) {
       rethrow(err);
     }
+  });
+
+  // Manga part C (apply sidecar 1.9.0): a converted book's other formats for its add, read only.
+  router.get(
+    '/cleanup-apply/arrivals/items/:id/formats/:n',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      let f: {
+        size: number;
+        write: (out: NodeJS.WritableStream & import('stream').Writable) => Promise<void>;
+      };
+      try {
+        f = service.arrivals.formatForItem(Number(req.params.id), Number(req.params.n));
+      } catch (err) {
+        rethrow(err);
+      }
+      const done = await service.arrivals.withConvertDisk(async () => {
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', String(f.size));
+        try {
+          await f.write(res);
+          res.end();
+        } catch (err) {
+          res.destroy(err as Error);
+        }
+        return true;
+      });
+      if (done === null)
+        sendError(res, 503, 'disk_busy', 'Another job reads the disk; asked again soon');
+    }),
+  );
+
+  // Manga part C: the picture books' conversion jobs (one at a time, only during a run's
+  // convert phase, never beside a cleanup batch).
+  router.post('/cleanup-apply/arrivals/convert/claim', (_req, res) => {
+    const service = serviceOr503(options);
+    if (!service.sidecarConfig()?.libraryId || service.batches.open()) {
+      res.json({ job: null });
+      return;
+    }
+    res.json({ job: service.arrivals.convertClaim() });
+  });
+
+  router.post('/cleanup-apply/arrivals/convert/jobs/:id/alive', (req, res) => {
+    const service = serviceOr503(options);
+    try {
+      service.arrivals.conversions.alive(Number(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      rethrow(err);
+    }
+  });
+
+  router.get(
+    '/cleanup-apply/arrivals/convert/jobs/:id/source',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      let src: ReturnType<CleanupService['arrivals']['conversions']['jobSource']>;
+      try {
+        src = service.arrivals.conversions.jobSource(Number(req.params.id));
+      } catch (err) {
+        rethrow(err);
+      }
+      const done = await service.arrivals.withConvertDisk(async () => {
+        res.setHeader('Content-Type', src.contentType);
+        res.setHeader('Content-Length', String(src.size));
+        try {
+          await src.write(res);
+          res.end();
+        } catch (err) {
+          res.destroy(err as Error);
+        }
+        return true;
+      });
+      if (done === null)
+        sendError(res, 503, 'disk_busy', 'Another job reads the disk; asked again soon');
+    }),
+  );
+
+  router.put(
+    '/cleanup-apply/arrivals/convert/jobs/:id/:what',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const what = req.params.what;
+      if (what !== 'epub' && what !== 'cbz') throw new ApiError(404, 'not_found', 'No such route');
+      const sha = String(req.header('x-sha256') ?? '');
+      const size = Number(req.header('content-length') ?? 0) || 0;
+      const q = (req.query as Record<string, unknown>).part;
+      const part = typeof q === 'string' && /^\d{1,4}$/.test(q) ? Number(q) : null;
+      try {
+        await service.arrivals.conversions.receive(
+          Number(req.params.id),
+          part,
+          what,
+          req,
+          sha,
+          size,
+        );
+      } catch (err) {
+        rethrow(err);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  router.post('/cleanup-apply/arrivals/convert/jobs/:id/done', (req, res) => {
+    const service = serviceOr503(options);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const str = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : null);
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const sha = (v: unknown) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : null);
+    const outcome = str(b.outcome, 20);
+    const parts: ConvertPart[] = Array.isArray(b.parts)
+      ? (b.parts as Record<string, unknown>[]).slice(0, 500).flatMap((p) => {
+          const e = sha(p.epubSha256);
+          const c = sha(p.cbzSha256);
+          if (!e || !c || typeof p.n !== 'number') return [];
+          return [
+            {
+              n: p.n,
+              prefix: str(p.prefix, 1000) ?? '',
+              images: num(p.images) ?? 0,
+              epubSha256: e,
+              epubSize: num(p.epubSize) ?? 0,
+              cbzSha256: c,
+              cbzSize: num(p.cbzSize) ?? 0,
+            },
+          ];
+        })
+      : [];
+    const r: ConvertResult = {
+      outcome:
+        outcome === 'converted' || outcome === 'listed' || outcome === 'drm' ? outcome : 'failed',
+      kind: str(b.kind, 40),
+      method: str(b.method, 40),
+      detail: str(b.detail),
+      sourceSize: num(b.sourceSize),
+      sourceSha256: sha(b.sourceSha256),
+      sourceImages: num(b.sourceImages),
+      sourceChars: num(b.sourceChars),
+      epubChars: num(b.epubChars),
+      epubSha256: sha(b.epubSha256),
+      epubSize: num(b.epubSize),
+      ms: num(b.ms) ?? 0,
+      entries: num(b.entries),
+      ...(parts.length ? { parts } : {}),
+    };
+    try {
+      service.arrivals.conversions.finish(Number(req.params.id), r);
+    } catch (err) {
+      rethrow(err);
+    }
+    void service.tick();
+    res.json({ ok: true });
   });
 
   router.post('/cleanup-apply/arrivals/batches/:id/finish', (req, res) => {

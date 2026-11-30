@@ -415,6 +415,7 @@ export class CleanupService {
         this.move
           ? { pass: this.move, writeWait: (lib, target) => this.moveWriteWait(lib, target) }
           : null,
+      queue: this.fetchQueue,
       log: this.log,
     });
     this.move = new MovePass({

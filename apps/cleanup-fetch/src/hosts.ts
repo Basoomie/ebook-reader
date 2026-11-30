@@ -25,7 +25,9 @@ export const ALLOWED_HOSTS: readonly string[] = [
   // The English audiobook library (1.6.0, WP22a): Audible US's and UK's catalog API (their
   // sample audio is on samples.audible.com, above).
   'api.audible.com',
-  'api.audible.co.uk'
+  'api.audible.co.uk',
+  // Manga part C (1.7.0, 2026-11-30): an English series folder's Japanese title (AniList's API).
+  'graphql.anilist.co'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

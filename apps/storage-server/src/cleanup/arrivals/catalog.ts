@@ -22,6 +22,12 @@ import { lstatSource, readHead, readSourceDir } from './sources-fs';
 export type FileKind = 'epub' | 'book' | 'archive' | 'volume' | 'partial' | 'other';
 
 export const EXTRACTED = '_extracted';
+/**
+ * Manga part C: the folder name converted books' catalog rows carry (`_converted/<unit>.epub`).
+ * It exists nowhere under /torrents (the EPUBs wait in the server's cache); the walk never enters
+ * a folder of that name, so a real one could never be taken for them.
+ */
+export const CONVERTED = '_converted';
 
 /** Downloads still in progress (decided 2026-11-17: never read). */
 const PARTIAL = /\.(parts|part|!qb)$/i;
@@ -101,7 +107,13 @@ export function sniffFormat(head: Buffer | null): string {
 
 /** Folders the walk never enters. */
 export function skippedFolder(name: string): boolean {
-  return name.startsWith('.') || name === '@eaDir' || name === '#recycle' || name === EXTRACTED;
+  return (
+    name.startsWith('.') ||
+    name === '@eaDir' ||
+    name === '#recycle' ||
+    name === EXTRACTED ||
+    name === CONVERTED
+  );
 }
 
 /** Whether a file version has settled (unchanged for `settleMs`). */
@@ -160,7 +172,7 @@ export async function walkSource(
   };
   const latest = db.prepare(
     `SELECT id, size, mtime_ms FROM calibre_arrival_files
-     WHERE pair_key = ? AND rel_path = ? AND archive_id IS NULL AND gone_at IS NULL
+     WHERE pair_key = ? AND rel_path = ? AND archive_id IS NULL AND unit_id IS NULL AND gone_at IS NULL
      ORDER BY id DESC LIMIT 1`,
   );
   const seen = db.prepare(
@@ -292,7 +304,7 @@ export async function walkSource(
     db
       .prepare(
         `SELECT COUNT(*) AS n FROM calibre_arrival_files
-         WHERE pair_key = ? AND archive_id IS NULL AND gone_at IS NULL`,
+         WHERE pair_key = ? AND archive_id IS NULL AND unit_id IS NULL AND gone_at IS NULL`,
       )
       .get(pairKey) as { n: number }
   ).n;
@@ -303,7 +315,7 @@ export async function walkSource(
   totals.gone = db
     .prepare(
       `UPDATE calibre_arrival_files SET gone_at = ?
-       WHERE pair_key = ? AND archive_id IS NULL AND gone_at IS NULL AND seen_at < ?`,
+       WHERE pair_key = ? AND archive_id IS NULL AND unit_id IS NULL AND gone_at IS NULL AND seen_at < ?`,
     )
     .run(now(), pairKey, started).changes;
   return totals;

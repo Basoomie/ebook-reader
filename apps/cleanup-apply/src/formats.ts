@@ -196,7 +196,15 @@ export function mokuroPagesHeld(
 }
 
 /** What a job does with a file, by its kind: convert, extract, or list and leave. */
-export type Method = 'convert' | 'extract' | 'comic' | 'rebuild' | 'html' | 'htmlz' | 'txt';
+export type Method =
+  | 'convert'
+  | 'extract'
+  | 'comic'
+  | 'comic-import'
+  | 'rebuild'
+  | 'html'
+  | 'htmlz'
+  | 'txt';
 
 /** The ebook-convert arguments of a method (paths only inside the job's work folder). */
 export function convertArgs(method: Method, input: string, output: string, work: string): string[] {
@@ -209,6 +217,20 @@ export function convertArgs(method: Method, input: string, output: string, work:
     throw new Error('ebook-convert writes only an EPUB or a text file');
   if (method === 'comic' && /\.epub$/i.test(output))
     return [input, output, '--no-process', '--dont-grayscale', '--keep-aspect-ratio'];
+  // 1.9.0 (manga part C, the import): the same, without calibre's generated cover (a picture of
+  // the title, "in", that would open every book and differ between two copies of the same pages:
+  // the e2e, 2026-11-30); the first page is the cover. Japanese, as the import's folders are.
+  if (method === 'comic-import' && /\.epub$/i.test(output))
+    return [
+      input,
+      output,
+      '--no-process',
+      '--dont-grayscale',
+      '--keep-aspect-ratio',
+      '--no-default-epub-cover',
+      '--language',
+      'ja'
+    ];
   return [input, output];
 }
 
@@ -292,7 +314,7 @@ export interface FormatContext {
   waits: { writeWaitSeconds: number; removeWaitSeconds: number };
 }
 
-interface Run {
+export interface Run {
   code: number;
   stdout: string;
   stderr: string;
@@ -325,7 +347,7 @@ export class FormatWorker {
     return path.join(this.ctx.tmpDir, `ttsu-format-${jobId}`);
   }
 
-  private run(program: string, args: string[], work: string, timeoutMs: number): Promise<Run> {
+  run(program: string, args: string[], work: string, timeoutMs: number): Promise<Run> {
     return new Promise((resolve, reject) => {
       const tmp = path.join(work, 'tmp');
       fs.mkdirSync(tmp, { recursive: true });
@@ -383,7 +405,7 @@ export class FormatWorker {
   }
 
   /** formats-helper.py through calibre-debug; its one answer line. */
-  private async helper(args: string[], work: string, timeoutMs: number): Promise<unknown> {
+  async helper(args: string[], work: string, timeoutMs: number): Promise<unknown> {
     const r = await this.run(
       this.ctx.programs.calibreDebug,
       ['-e', this.ctx.programs.helperScript, ...args],
@@ -397,7 +419,7 @@ export class FormatWorker {
     return a.result;
   }
 
-  private async convert(
+  async convert(
     method: Method,
     input: string,
     output: string,
@@ -416,12 +438,7 @@ export class FormatWorker {
     }
   }
 
-  private async textChars(
-    input: string,
-    name: string,
-    work: string,
-    timeoutMs: number
-  ): Promise<number> {
+  async textChars(input: string, name: string, work: string, timeoutMs: number): Promise<number> {
     const out = path.join(work, `${name}.txt`);
     await this.convert('convert', input, out, work, timeoutMs);
     const n = countedChars(await fsp.readFile(out, 'utf8'));

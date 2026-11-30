@@ -76,7 +76,7 @@ import { createCleanupRouter } from '../src/cleanup/routes';
 import { errorHandler } from '../src/api/errors';
 import { getSettings } from '../src/cleanup/settings';
 import { stage4SettingsKey } from '../src/cleanup/audio/stage4-online';
-import { FetchQueue } from '../src/cleanup/stage4/queue';
+import { FetchQueue, versionAtLeast } from '../src/cleanup/stage4/queue';
 import { makeTempDir } from './helpers/spawn-server';
 
 function freshDb(): Database.Database {
@@ -711,8 +711,8 @@ describe('the routes pick the library', () => {
 
 // ---------------------------------------------------------------------------------------
 describe('the fetch container 1.6.0 and the queue', () => {
-  it('allows Audible US and UK and is version 1.6.0', () => {
-    expect(FETCHER_VERSION).toBe('1.6.0');
+  it('allows Audible US and UK and is version 1.6.0 or later (1.7.0: manga part C)', () => {
+    expect(versionAtLeast(FETCHER_VERSION, '1.6.0')).toBe(true);
     expect(allowedUrl('https://api.audible.com/1.0/catalog/products/B002V0QCYU')).not.toBeNull();
     expect(allowedUrl('https://api.audible.co.uk/1.0/catalog/products?title=x')).not.toBeNull();
     expect(allowedUrl('https://www.audible.com/pd/x')).toBeNull();
