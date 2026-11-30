@@ -36,6 +36,7 @@ import {
   evaluateEn,
   exactTitleEn,
   foreignLanguage,
+  pickLender,
   sameProduction,
 } from '../src/cleanup/audio/en/match';
 import {
@@ -907,5 +908,82 @@ describe('WP22a stop 1: same production with a genre line', () => {
     expect(sameProduction(us, uk)).toBe(true);
     const bt = { ...us, id: 'B0BT', title: 'Judgment Day: Booktrack Edition', subtitle: null };
     expect(sameProduction(bt, { ...uk, subtitle: null, title: 'Judgment Day' })).toBe(false);
+  });
+});
+
+describe('WP22a stop 1: another edition lends its series (the user)', () => {
+  const rec = (o: Partial<StoreRecord>): StoreRecord => ({
+    source: 'audible-us',
+    id: 'B0BRIGGS05',
+    title: 'Sourcery',
+    subtitle: 'Discworld, Book 5',
+    authors: ['Terry Pratchett'],
+    narrators: ['Stephen Briggs'],
+    seconds: 400 * 60,
+    publisher: 'Isis',
+    releaseDate: null,
+    series: [
+      { name: 'Discworld', sequence: '5', sort: null, id: 'S1' },
+      { name: 'Discworld: Rincewind', sequence: '3', sort: null, id: 'S2' },
+    ],
+    extra: { format_type: 'unabridged', language: 'english' },
+    ...o,
+  });
+  const facts = (o: object) =>
+    ({
+      title: 'Sourcery',
+      otherTitles: ['Discworld'],
+      seriesTitles: [],
+      authors: [],
+      narrators: ['Nigel Planer'],
+      volume: '5',
+      drama: null,
+      seconds: 500 * 60,
+      files: 10,
+      titleBracket: null,
+      fullTitle: 'Sourcery',
+      ...o,
+    }) as never;
+  it('lends from the same title in the folder series with the same number', () => {
+    expect(pickLender(facts({}), null, [rec({})]).rec?.id).toBe('B0BRIGGS05');
+  });
+  it('refuses another number, another author, an abridged or a foreign record', () => {
+    expect(pickLender(facts({ volume: '6' }), null, [rec({})]).rec).toBeNull();
+    expect(pickLender(facts({ authors: ['Jonathan Bossenger'] }), null, [rec({})]).rec).toBeNull();
+    expect(
+      pickLender(facts({}), null, [rec({ extra: { format_type: 'abridged' } })]).rec,
+    ).toBeNull();
+    expect(pickLender(facts({}), null, [rec({ extra: { language: 'german' } })]).rec).toBeNull();
+    expect(pickLender(facts({ otherTitles: [] }), null, [rec({})]).rec).toBeNull();
+  });
+  it('lends nothing when two editions disagree, and prefers US when they agree', () => {
+    const other = rec({
+      id: 'B0OTHER',
+      series: [{ name: 'Discworld', sequence: '5', sort: null, id: 'S1' }],
+    });
+    const r = pickLender(facts({}), null, [rec({}), other]);
+    expect(r.rec).toBeNull();
+    expect(r.note).toMatch(/disagree/);
+    const uk = rec({ source: 'audible-uk', id: 'B0UK' });
+    expect(pickLender(facts({}), null, [uk, rec({})]).rec?.id).toBe('B0BRIGGS05');
+  });
+  it('reads people only as authors ("GraphicAudio" is none) and a folder series inside the store one', () => {
+    const kramer = rec({
+      id: 'B0KRAMER4',
+      title: 'The Alloy of Law',
+      subtitle: 'A Mistborn Novel',
+      authors: ['Brandon Sanderson'],
+      series: [
+        { name: 'The Mistborn Saga', sequence: '4', sort: null, id: 'M' },
+        { name: 'The Cosmere', sequence: '', sort: null, id: 'C' },
+      ],
+    });
+    const ga = facts({
+      title: 'The Alloy of Law',
+      otherTitles: ['Mistborn'],
+      authors: ['GraphicAudio'],
+      volume: '4',
+    });
+    expect(pickLender(ga, null, [kramer]).rec?.id).toBe('B0KRAMER4');
   });
 });

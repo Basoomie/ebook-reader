@@ -405,6 +405,28 @@ function recordSeries(record: RecordBrief, dramatized: boolean, producer: string
   return out;
 }
 
+/**
+ * The series another edition's record lends (the user, stop 1). A reading takes every series
+ * as S1 does; a dramatization takes S3's form from the main series only: "<main> (<producer>)"
+ * with the main series' number, and the main series without one. The main series is the
+ * numbered one whose name starts another's ("Discworld" before "Discworld: City Watch"), else
+ * the first numbered one ("The Mistborn Saga" before "The Cosmere").
+ */
+function lentSeries(lender: RecordBrief, dramatized: boolean, producer: string): SeriesEntry[] {
+  const all = recordSeries(lender, false, producer);
+  if (!dramatized) return all;
+  const numbered = all.filter((x) => x.position !== null);
+  const main =
+    numbered.find((x) => numbered.some((y) => y !== x && y.name.startsWith(`${x.name}:`))) ??
+    numbered[0] ??
+    null;
+  if (!main) return [];
+  return [
+    { name: `${main.name} (${producer})`, position: main.position, label: main.label },
+    { name: main.name, position: null, label: null },
+  ];
+}
+
 /** The book's title from its record (T5, T6). Open when a subtitle was added. */
 function recordTitle(record: RecordBrief): { title: string; added: boolean } {
   const t = storeTitleFacts(record.title).title;
@@ -432,8 +454,12 @@ export function metaRulesEn(
   if (!record) {
     const why = 'No store record: from the names and tags';
     const ns = ev.en?.names.series;
-    const series: SeriesEntry[] | null =
+    const fromNames: SeriesEntry[] | null =
       ns && ns.name ? [{ name: ns.name, position: Number(ns.number), label: ns.number }] : null;
+    // The user (stop 1): another edition's record lends its series (stage 4's `pickLender`).
+    const lent = ev.lender
+      ? lentSeries(ev.lender, drama.value === true, producerOf(ev, null))
+      : null;
     return {
       record: recordRule,
       title: { value: ev.title || null, auto: false, reason: why },
@@ -447,7 +473,10 @@ export function metaRulesEn(
         auto: false,
         reason: why,
       },
-      series: { value: series, auto: false, reason: why },
+      series:
+        lent && lent.length
+          ? { value: lent, auto: true, final: true }
+          : { value: fromNames, auto: false, reason: why },
       drama,
     };
   }

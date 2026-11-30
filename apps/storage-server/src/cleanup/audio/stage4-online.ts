@@ -151,6 +151,7 @@ import {
   evaluateEn,
   exactTitleEn,
   hitWorthReadingEn,
+  pickLender,
   sameProduction,
   titleKey as titleKeyEn,
 } from './en/match';
@@ -391,6 +392,8 @@ type Advance =
       reason: string | null;
       detail: string | null;
       cands: Cand[];
+      /** WP22a: the English record that lends its series to a recording without its own. */
+      lender?: StoreRecord | null;
     };
 
 const recordName = (r: { source: StoreSource; id: string }) => `${r.source}:${r.id}`;
@@ -1299,6 +1302,14 @@ export class AudioStage4 {
         );
         putR.run(c.rec.source, c.rec.id, c.requestId, gz(c.rec), now);
       }
+      // WP22a: the series lender (English only; every other unit keeps steps_json as it was).
+      if (r.lender) putR.run(r.lender.source, r.lender.id, null, gz(r.lender), now);
+      if (r.lender !== undefined)
+        db.prepare(
+          `UPDATE audio_online_units SET steps_json = CASE WHEN ? IS NULL
+             THEN json_remove(steps_json, '$.lender') ELSE json_set(steps_json, '$.lender', ?) END
+           WHERE id = ?`,
+        ).run(r.lender ? recordName(r.lender) : null, r.lender ? recordName(r.lender) : null, id);
       db.prepare(
         `UPDATE audio_online_units SET state = 'decided', pending = 0, class = ?, source = ?, store_id = ?,
            review_reason = ?, detail = ?, rules_key = ?, error = NULL, updated_at = ? WHERE id = ?`,
@@ -1555,6 +1566,8 @@ export class AudioStage4 {
       prio: labeled ? LABELED_PRIORITY : 0,
     };
     const cands: Cand[] = [];
+    // Every search answer's records, for a series lender (`pickLender`).
+    const pool: StoreRecord[] = [];
     const have = new Set<string>(inputs.excluded ?? []);
     const facts = inputs.facts;
     const regions: AudibleRegion[] = ['us', 'uk'];
@@ -1603,6 +1616,7 @@ export class AudioStage4 {
       return [...new Set(out)];
     };
     const readHits = (hits: SearchHit[], via: string, region: AudibleRegion): boolean => {
+      for (const h of hits) if (h.record) pool.push(h.record);
       const worth = hits
         .filter((h) => !have.has(recordName(h)) && hitWorthReadingEn(facts, h, m))
         .slice(0, s.onlineSearchProducts);
@@ -1679,7 +1693,17 @@ export class AudioStage4 {
       }
       if (ctx.waits.length) return waiting();
     }
-    return this.decideEn(inputs, cands, ctx, true, s)!;
+    const fin = this.decideEn(inputs, cands, ctx, true, s)!;
+    // 5. No confirmed record of its own: another edition's record may lend the series.
+    if (fin.kind === 'decided' && fin.cls !== 'auto') {
+      const l = pickLender(facts, inputs.en?.names ?? null, [...cands.map((c) => c.rec), ...pool]);
+      return {
+        ...fin,
+        lender: l.rec,
+        detail: l.note ? `${fin.detail ? `${fin.detail} · ` : ''}${l.note}` : fin.detail,
+      };
+    }
+    return fin;
   }
 
   /**

@@ -9,7 +9,7 @@
  */
 import type { Check, CheckName, Evaluation, MatchSettings, UnitFacts } from '../online-match';
 import type { StoreRecord } from '../online-pages';
-import { narratorOf, personKeyEn, restKeyEn, storeTitleFacts, nameFacts } from './names';
+import { authorOf, narratorOf, personKeyEn, restKeyEn, storeTitleFacts, nameFacts } from './names';
 
 /** Character-pair share (Dice) of two keys. */
 function pairShare(a: string, b: string): number {
@@ -269,4 +269,87 @@ export function sameProduction(a: StoreRecord, b: StoreRecord, toleranceSeconds 
 export function exactTitleEn(unit: UnitFacts, store: StoreRecord): boolean {
   const f = titleKey(unit.fullTitle ?? unit.title);
   return f !== '' && storeTitles(store).some((t) => titleKey(t) === f);
+}
+
+/**
+ * WP22a (the user, stop 1): a recording with no store record of its own borrows its SERIES from
+ * a record of another edition of the same book (a Nigel Planer reading from the Stephen Briggs
+ * edition, a GraphicAudio or BBC Radio dramatization from the novel's reading). Only the series:
+ * every other field stays the recording's own. Guards:
+ * - the record is English, unabridged, and lists a series;
+ * - its title (or subtitle) is one of the file's titles, a leading article aside;
+ * - its first author agrees with one the names give; with no author in the names, one of its
+ *   series names is a folder's or the names' series ("Discworld");
+ * - a number the names print ("05 - Sourcery") agrees with one of its series numbers; a title
+ *   of 4 characters or fewer ("It", "Mort", "Eric") needs that number or the author;
+ * - every passing record agrees on the series (names and numbers), else nothing is borrowed.
+ * US records are preferred when any passes (the one-production convention).
+ */
+export function pickLender(
+  facts: UnitFacts,
+  names: { series: { name: string | null; number: string } | null } | null,
+  pool: StoreRecord[],
+): { rec: StoreRecord | null; note: string | null } {
+  const fileKeys = new Set([facts.title, ...facts.otherTitles].map(titleKey).filter(Boolean));
+  const seriesHints = new Set(
+    [...facts.otherTitles, ...(facts.seriesTitles ?? []), names?.series?.name ?? '']
+      .map(titleKey)
+      .filter(Boolean),
+  );
+  // People only: "GraphicAudio" in an artist tag is no author.
+  const authorKeys = facts.authors
+    .map(authorOf)
+    .filter((a): a is string => !!a)
+    .map(personKeyEn)
+    .filter(Boolean);
+  const num = names?.series?.number ?? facts.volume ?? null;
+  const n = num !== null && /^\d+(?:\.\d+)?$/.test(num) ? Number(num) : null;
+  const ok = (r: StoreRecord): boolean => {
+    if (foreignLanguage(r) || !r.series.length) return false;
+    const format = String((r.extra as { format_type?: unknown }).format_type ?? '').toLowerCase();
+    if (format && format !== 'unabridged') return false;
+    const titles = [r.title, r.subtitle].filter((t): t is string => !!t).map(titleKey);
+    if (!titles.some((t) => fileKeys.has(t))) return false;
+    const first = r.authors.map(authorOf).find((a): a is string => !!a);
+    const authorOk =
+      !!first &&
+      authorKeys.some((k) => k === personKeyEn(first) || k.startsWith(personKeyEn(first)));
+    // A folder's series name inside the store's or the other way ("Mistborn" / "The Mistborn
+    // Saga"), five characters at least.
+    const seriesOk = r.series.some((s) => {
+      const k = titleKey(s.name);
+      return [...seriesHints].some(
+        (h) => h.length >= 5 && k.length >= 5 && (k.includes(h) || h.includes(k)),
+      );
+    });
+    if (authorKeys.length ? !authorOk : !seriesOk) return false;
+    const numbers = r.series
+      .map((s) => Number((s.sequence ?? '').trim()))
+      .filter((x) => Number.isFinite(x) && x > 0);
+    if (n !== null && numbers.length && !numbers.includes(n)) return false;
+    if (titleKey(facts.title).length <= 4 && n === null && !authorOk) return false;
+    return true;
+  };
+  const seen = new Set<string>();
+  const passing = pool.filter((r) => {
+    const k = `${r.source}:${r.id}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return ok(r);
+  });
+  if (!passing.length) return { rec: null, note: null };
+  const us = passing.filter((r) => r.source === 'audible-us');
+  const use = us.length ? us : passing;
+  const key = (r: StoreRecord) =>
+    r.series
+      .map((s) => `${titleKey(s.name)}#${(s.sequence ?? '').trim()}`)
+      .sort()
+      .join('|');
+  const k0 = key(use[0]);
+  if (use.some((r) => key(r) !== k0))
+    return {
+      rec: null,
+      note: `editions disagree on the series: ${use.map((r) => `${r.source}:${r.id}`).join(', ')}`,
+    };
+  return { rec: use[0], note: null };
 }
