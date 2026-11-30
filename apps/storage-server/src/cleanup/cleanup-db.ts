@@ -28,7 +28,7 @@ export const LIBRARY_SCOPE_VERSION = 38;
 /** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
 export const AUDIO_LIBRARIES_VERSION = 47;
 /** WP22b: the English library's build, switch and daily run (audio_archives rebuilt). */
-export const AUDIO_ENGLISH_BUILD_VERSION = 52;
+export const AUDIO_ENGLISH_BUILD_VERSION = 54;
 /** Migrations that rebuild a table other tables refer to: run with foreign keys off, checked. */
 const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION, AUDIO_ENGLISH_BUILD_VERSION]);
 /** The tables that refer to a rebuilt table (audio_files, audio_archives): checked after it. */
@@ -3704,6 +3704,77 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     `,
   },
   {
+    version: 52,
+    name: 'Ids of another volume (wrong-volume/)',
+    // A book's ISBN whose own record (openBD, the publisher's registration) is another volume of
+    // its series (measured 2026-11-30: 656 books; plan approved by the user). wrong_volume_state:
+    // the pass's Off/Preview/On and progress per library. wrong_volume_books: each book whose
+    // ISBN can be judged (a series, a number its title prints), the openBD request, the verdict and
+    // what is removed (the ISBN and the ids that followed it). wrong_volume_spot: the removals
+    // drawn for the spot check before On. openbd_records: openBD's record of every ISBN read
+    // (found 0: openBD has none), for any pass to judge an ISBN by (the store-links guard).
+    sql: `
+      CREATE TABLE wrong_volume_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE wrong_volume_books (
+        library_id     TEXT NOT NULL,
+        calibre_uuid   TEXT NOT NULL,
+        calibre_id     INTEGER NOT NULL,
+        isbn           TEXT NOT NULL,
+        title          TEXT NOT NULL,
+        series         TEXT NOT NULL,
+        book_number    INTEGER NOT NULL,
+        state          TEXT NOT NULL
+                       CHECK (state IN ('open', 'asked', 'answered', 'refused', 'judged')),
+        request_id     INTEGER,
+        tries          INTEGER NOT NULL DEFAULT 0,
+        verdict        TEXT CHECK (verdict IN ('wrong', 'right', 'unknown')),
+        record_title   TEXT,
+        record_number  INTEGER,
+        why            TEXT,
+        removals_json  TEXT CHECK (removals_json IS NULL OR json_valid(removals_json)),
+        proposed       INTEGER NOT NULL DEFAULT 0,
+        outcome        TEXT,
+        updated_at     INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      );
+      CREATE INDEX wrong_volume_books_state ON wrong_volume_books (library_id, state);
+      CREATE INDEX wrong_volume_books_verdict ON wrong_volume_books (library_id, verdict, calibre_uuid);
+      CREATE TABLE wrong_volume_spot (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        position     INTEGER NOT NULL,
+        verdict      TEXT CHECK (verdict IN ('right', 'wrong')),
+        decided_at   INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid, key)
+      );
+      CREATE TABLE openbd_records (
+        isbn       TEXT PRIMARY KEY,
+        found      INTEGER NOT NULL,
+        title      TEXT,
+        label      TEXT,
+        publisher  TEXT,
+        read_at    INTEGER NOT NULL
+      ) WITHOUT ROWID;
+    `,
+  },
+  {
+    version: 53,
+    name: "The server's stalls, part 5: the moved books' count by index",
+    // The manga move card counts a library's moved books on each look (movedCount): the index on
+    // (from_library_id, from_uuid) found the rows, then each row was read for its state, past
+    // its large JSON columns (6,978 rows: 55-300 ms on the NAS, 1.1 s in 2 min under load,
+    // 2026-11-30). The count now reads this index alone.
+    sql: `
+      CREATE INDEX calibre_moves_state ON calibre_moves (from_library_id, state);
+    `,
+  },
+  {
     version: AUDIO_ENGLISH_BUILD_VERSION,
     name: 'WP22b: the English audiobook library is built, switched and kept (stages 6 and 7)',
     // english-audiobooks.md (plan approved 2026-11-30). Every Japanese row stays as it is: the
@@ -3715,7 +3786,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       INSERT OR IGNORE INTO audio_library_stages (library, stage, updated_at)
         VALUES ('english', 6, 0), ('english', 7, 0);
 
-      CREATE TABLE audio_switch_v52 (
+      CREATE TABLE audio_switch_v54 (
         id            INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
         state         TEXT NOT NULL CHECK (state IN ('none', 'running', 'switched', 'deleted')),
         progress_json TEXT NOT NULL CHECK (json_valid(progress_json)),
@@ -3723,14 +3794,14 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         pause_detail  TEXT,
         updated_at    INTEGER NOT NULL
       );
-      INSERT INTO audio_switch_v52 (id, state, progress_json, pause_reason, pause_detail, updated_at)
+      INSERT INTO audio_switch_v54 (id, state, progress_json, pause_reason, pause_detail, updated_at)
         SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_switch;
       DROP TABLE audio_switch;
-      ALTER TABLE audio_switch_v52 RENAME TO audio_switch;
+      ALTER TABLE audio_switch_v54 RENAME TO audio_switch;
       INSERT OR IGNORE INTO audio_switch (id, state, progress_json, updated_at)
         VALUES (2, 'none', '{}', 0);
 
-      CREATE TABLE audio_covers_state_v52 (
+      CREATE TABLE audio_covers_state_v54 (
         id            INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
         state         TEXT NOT NULL CHECK (state IN ('none', 'running', 'done')),
         progress_json TEXT NOT NULL CHECK (json_valid(progress_json)),
@@ -3738,14 +3809,14 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         pause_detail  TEXT,
         updated_at    INTEGER NOT NULL
       );
-      INSERT INTO audio_covers_state_v52 (id, state, progress_json, pause_reason, pause_detail, updated_at)
+      INSERT INTO audio_covers_state_v54 (id, state, progress_json, pause_reason, pause_detail, updated_at)
         SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_covers_state;
       DROP TABLE audio_covers_state;
-      ALTER TABLE audio_covers_state_v52 RENAME TO audio_covers_state;
+      ALTER TABLE audio_covers_state_v54 RENAME TO audio_covers_state;
       INSERT OR IGNORE INTO audio_covers_state (id, state, progress_json, updated_at)
         VALUES (2, 'none', '{}', 0);
 
-      CREATE TABLE audio_switch_files_v52 (
+      CREATE TABLE audio_switch_files_v54 (
         run_id       TEXT NOT NULL,
         kind         TEXT NOT NULL CHECK (kind IN ('pdf', 'archive', 'other')),
         lib_rel      TEXT NOT NULL,
@@ -3759,13 +3830,13 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
                        CHECK (state IN ('planned', 'same', 'different', 'no_twin', 'unreadable')),
         PRIMARY KEY (run_id, lib_rel)
       );
-      INSERT INTO audio_switch_files_v52 SELECT run_id, kind, lib_rel, lib_raw, torrent_rel,
+      INSERT INTO audio_switch_files_v54 SELECT run_id, kind, lib_rel, lib_raw, torrent_rel,
         torrent_raw, size, lib_sha, torrent_sha, state FROM audio_switch_files;
       DROP TABLE audio_switch_files;
-      ALTER TABLE audio_switch_files_v52 RENAME TO audio_switch_files;
+      ALTER TABLE audio_switch_files_v54 RENAME TO audio_switch_files;
       CREATE INDEX audio_switch_files_state ON audio_switch_files (run_id, state);
 
-      CREATE TABLE audio_archives_v52 (
+      CREATE TABLE audio_archives_v54 (
         id            INTEGER PRIMARY KEY,
         library       TEXT NOT NULL DEFAULT 'japanese',
         rel           TEXT NOT NULL,
@@ -3787,12 +3858,12 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         updated_at    INTEGER NOT NULL,
         UNIQUE (library, rel)
       );
-      INSERT INTO audio_archives_v52 (id, rel, raw, size, mtime_ms, dev, ino, state, detail,
+      INSERT INTO audio_archives_v54 (id, rel, raw, size, mtime_ms, dev, ino, state, detail,
           encoding, entries, audio_entries, bytes, audio_bytes, listed_at, extracted_at, updated_at)
         SELECT id, rel, raw, size, mtime_ms, dev, ino, state, detail, encoding, entries,
           audio_entries, bytes, audio_bytes, listed_at, extracted_at, updated_at FROM audio_archives;
       DROP TABLE audio_archives;
-      ALTER TABLE audio_archives_v52 RENAME TO audio_archives;
+      ALTER TABLE audio_archives_v54 RENAME TO audio_archives;
       CREATE INDEX audio_archives_state ON audio_archives (library, state, id);
 
       ALTER TABLE audio_arrival_runs ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';

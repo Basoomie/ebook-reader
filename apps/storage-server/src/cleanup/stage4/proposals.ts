@@ -151,6 +151,11 @@ export interface ProposalInput {
   /** Another book of the library, not this one's copy or edition, holds the value. */
   heldElsewhere?: ((key: string, value: string) => boolean) | null;
   /**
+   * The ISBN's own record (openBD, as read by Ids of another volume) is another volume of the
+   * book's series: never added (wrong-volume/rules.ts).
+   */
+  otherVolume?: ((isbn: string) => boolean) | null;
+  /**
    * The series step's choice for this book (series-order.ts, stage4_series_order): its number,
    * a title with its number, a best guess with its reason, or a problem for review.
    */
@@ -1016,6 +1021,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     if (!val || ids[k] === val) continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
     if (input.heldElsewhere?.(k, val)) {
+      elsewhere[k] = val;
+      continue;
+    }
+    if (k === 'isbn' && input.otherVolume?.(val)) {
       elsewhere[k] = val;
       continue;
     }

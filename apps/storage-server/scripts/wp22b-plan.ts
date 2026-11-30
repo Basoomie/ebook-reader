@@ -27,7 +27,7 @@ function arg(name: string): string {
 
 const out = arg('out');
 fs.mkdirSync(out, { recursive: true });
-// Opened through the server's own migrations (the working copy may predate cleanup.db 52).
+// Opened through the server's own migrations (the working copy may predate cleanup.db 54).
 const db = openCleanupDatabase(arg('db'));
 const log = (m: string) => console.log(m);
 const { runner } = cleanupAi(db, { log: () => undefined });
@@ -53,7 +53,7 @@ const stage6 = new AudioStage6({
 
 async function main() {
   // The working copy was filled from the live v48 file: its English stage rows are 1-5 (the
-  // copy replaced the table); cleanup.db 52's rows 6 and 7 are added again.
+  // copy replaced the table); cleanup.db 54's rows 6 and 7 are added again.
   db.prepare(
     `INSERT OR IGNORE INTO audio_library_stages (library, stage, updated_at) VALUES ('english', 6, 0), ('english', 7, 0)`,
   ).run();

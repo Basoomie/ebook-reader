@@ -1710,6 +1710,73 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 
+  // ---- Ids of another volume (wrong-volume/pass.ts) ----
+
+  const wrongVolumeOr503 = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    const pass = service.wrongVolumeOf(lib);
+    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    return { service, pass, lib };
+  };
+
+  router.get('/cleanup/wrong-volume', (req, res) => {
+    const { service, lib } = wrongVolumeOr503(req);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.put('/cleanup/wrong-volume/mode', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    try {
+      pass.setMode(mode);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.post('/cleanup/wrong-volume/again', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.get('/cleanup/wrong-volume/list', (req, res) => {
+    const { pass } = wrongVolumeOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    res.json(pass.list(q.wrong !== '0', offset, limit));
+  });
+
+  router.get('/cleanup/wrong-volume/spot', (req, res) => {
+    const { pass } = wrongVolumeOr503(req);
+    res.json({ items: pass.listSpot(), counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
+  router.put('/cleanup/wrong-volume/spot/:uuid/:key', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    const v = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    try {
+      pass.setVerdict(String(req.params.uuid), String(req.params.key), v);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
+    res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
   // ---- More direct links: the pass over stage 4's stored store records ----
 
   const linksOr503 = (req: Request) => {

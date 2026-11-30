@@ -24,6 +24,7 @@ import type {
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
 import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
 import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
+import type { WvMode, WvRemoval, WvSpotItem, WvStatus } from './wrong-volume-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
 import { errorFrom, send, type RequestOptions } from '$lib/library/api';
 
@@ -2992,6 +2993,56 @@ export class CleanupApi {
       `/cleanup/series-links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(part)}`,
       { verdict }
     ) as Promise<{ counts: SlStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Ids of another volume
+
+  wrongVolume(): Promise<WvStatus> {
+    return this.request('GET', '/cleanup/wrong-volume') as Promise<WvStatus>;
+  }
+
+  setWrongVolumeMode(mode: WvMode): Promise<WvStatus> {
+    return this.request('PUT', '/cleanup/wrong-volume/mode', { mode }) as Promise<WvStatus>;
+  }
+
+  wrongVolumeAgain(): Promise<WvStatus> {
+    return this.request('POST', '/cleanup/wrong-volume/again', {}) as Promise<WvStatus>;
+  }
+
+  wrongVolumeList(
+    wrong: boolean,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: WvRemoval[] }> {
+    const q = new URLSearchParams({
+      wrong: wrong ? '1' : '0',
+      offset: String(offset),
+      limit: String(limit)
+    });
+    return this.request('GET', `/cleanup/wrong-volume/list?${q}`) as Promise<{
+      total: number;
+      items: WvRemoval[];
+    }>;
+  }
+
+  wrongVolumeSpot(): Promise<{ items: WvSpotItem[]; counts: WvStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/wrong-volume/spot') as Promise<{
+      items: WvSpotItem[];
+      counts: WvStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setWrongVolumeVerdict(
+    uuid: string,
+    key: string,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: WvStatus['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/wrong-volume/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
+      { verdict }
+    ) as Promise<{ counts: WvStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Bookmeter links

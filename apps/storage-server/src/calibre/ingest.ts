@@ -429,6 +429,8 @@ export function diffBook(
 }
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+/** Present sources read per page when looking for books gone from metadata.db. */
+const PRESENT_PAGE = 5000;
 
 /**
  * Upserts every EPUB book of the snapshot into the catalog. Works in batches
@@ -788,14 +790,30 @@ export async function ingestSnapshot(
     reader.close();
   }
 
-  // Flag books that are gone (never delete them).
-  const present = db
-    .prepare(
-      `SELECT id, calibre_uuid FROM book_sources
-       WHERE library_id = ? AND kind = 'calibre' AND missing_at IS NULL`,
-    )
-    .all(libraryId) as { id: string; calibre_uuid: string }[];
-  const gone = present.filter((s) => !seen.has(s.calibre_uuid));
+  // Flag books that are gone (never delete them). Read in pages by UUID with a turn of the event
+  // loop between them (one read of the library's 55,800 sources took 0.2-0.55 s on the NAS:
+  // the server's stalls, part 6, 2026-11-30); the same books, in UUID order.
+  const firstPage = db.prepare(
+    `SELECT id, calibre_uuid FROM book_sources INDEXED BY book_sources_calibre
+     WHERE library_id = ? AND kind = 'calibre' AND missing_at IS NULL
+     ORDER BY calibre_uuid LIMIT ${PRESENT_PAGE}`,
+  );
+  const nextPage = db.prepare(
+    `SELECT id, calibre_uuid FROM book_sources INDEXED BY book_sources_calibre
+     WHERE library_id = ? AND kind = 'calibre' AND calibre_uuid > ? AND missing_at IS NULL
+     ORDER BY calibre_uuid LIMIT ${PRESENT_PAGE}`,
+  );
+  const gone: { id: string; calibre_uuid: string }[] = [];
+  for (let after: string | null = null; ; ) {
+    const page = (after === null ? firstPage.all(libraryId) : nextPage.all(libraryId, after)) as {
+      id: string;
+      calibre_uuid: string;
+    }[];
+    for (const s of page) if (!seen.has(s.calibre_uuid)) gone.push(s);
+    if (page.length < PRESENT_PAGE) break;
+    after = page[page.length - 1].calibre_uuid;
+    await yieldToEventLoop();
+  }
   const percent = presentBefore > 0 ? (gone.length / presentBefore) * 100 : 0;
   if (gone.length > 0 && percent > maxMissingPercent && !allowMassMissing) {
     result.massMissingWarning =

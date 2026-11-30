@@ -27,7 +27,10 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'api.audible.com',
   'api.audible.co.uk',
   // Manga part C (1.7.0, 2026-11-30): an English series folder's Japanese title (AniList's API).
-  'graphql.anilist.co'
+  'graphql.anilist.co',
+  // Ids of another volume (1.8.0, 2026-11-30): openBD's records of ISBNs (the publisher's
+  // registration; one POST names up to 1,000 ISBNs).
+  'api.openbd.jp'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

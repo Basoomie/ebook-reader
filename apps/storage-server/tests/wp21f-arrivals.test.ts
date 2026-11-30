@@ -1666,7 +1666,7 @@ describe('a run of stage 7 (Preview, then On)', () => {
         .map((r) => r.detail)
         .join(' | ');
     for (const [sql, args] of [
-      // WP22b: the archives, reviews and runs of one library (cleanup.db 52).
+      // WP22b: the archives, reviews and runs of one library (cleanup.db 54).
       [
         `SELECT id FROM audio_archives WHERE library = 'japanese' AND state = 'new' AND mtime_ms <= ? ORDER BY id`,
         [0],

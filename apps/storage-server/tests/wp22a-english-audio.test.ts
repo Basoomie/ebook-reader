@@ -540,7 +540,7 @@ describe('cleanup.db 46', () => {
       [13, 'off'],
       [14, 'off'],
       [15, 'off'],
-      // WP22b (cleanup.db 52): the English build and daily run.
+      // WP22b (cleanup.db 54): the English build and daily run.
       [16, 'off'],
       [17, 'off'],
     ]);

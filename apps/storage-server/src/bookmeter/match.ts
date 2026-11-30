@@ -51,8 +51,11 @@ let cached: { db: Database.Database; index: LibraryIndex } | null = null;
 /** Titles' keys from the last build (titleKey is the slow part: 0.5 s for 60,000 books). */
 let keys = new Map<string, string>();
 
-/** Book rowids per slice of an index build: about 15 ms on the PC (the NAS is ~2.5x slower). */
-const ROWS_PER_SLICE = 500;
+/**
+ * Book rowids per slice of an index build. 500 took up to 0.3 s a slice on the NAS (0.9 s under
+ * load: the server's stalls, part 5, 2026-11-30); 100 is about a fifth.
+ */
+const ROWS_PER_SLICE = 100;
 
 type BookRow = Omit<IndexedBook, 'authors' | 'key'>;
 
