@@ -230,6 +230,13 @@ export function hitWorthReadingEn(
 }
 
 /**
+ * A trailing genre line after a colon, as T5 drops it ("Science of Discworld IV: A Novel",
+ * "…: A Discworld Novel", "…: A Thriller"); edition words ("Booktrack Edition") stay.
+ */
+const GENRE_LINE =
+  /\s*:\s*an?\s+(?:[\w'-]+\s+){0,2}(?:novel|novella|thriller|memoir|mystery|romance|story|novel of suspense)\s*$/i;
+
+/**
  * US and UK records of one production: the same narrators, lengths within `toleranceSeconds`
  * (the length check's 2 minutes: stop 1 found the US and UK records of one production 2 min
  * apart, Lady of the Lake 1,218 / 1,216 and Judgment Day 737 / 735) and one title in common,
@@ -252,7 +259,7 @@ export function sameProduction(a: StoreRecord, b: StoreRecord, toleranceSeconds 
   const keys = (r: StoreRecord) =>
     [r.title, r.subtitle]
       .filter((t): t is string => !!t)
-      .map((t) => titleKey(t.replace(/^\s*(?:the|a|an)\s+/i, '')))
+      .map((t) => titleKey(t.replace(GENRE_LINE, '').replace(/^\s*(?:the|a|an)\s+/i, '')))
       .filter(Boolean);
   const kb = keys(b);
   return keys(a).some((k) => kb.includes(k));

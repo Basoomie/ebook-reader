@@ -877,3 +877,35 @@ describe('WP22a stop 1: an English library never takes a translation', () => {
     expect(evaluateEn(unit as never, rec('english') as never, m).checks.title.ok).toBe(true);
   });
 });
+
+describe('WP22a stop 1: same production with a genre line', () => {
+  it("drops a trailing genre line from the titles it compares, never an edition's words", () => {
+    const base = {
+      authors: ['Terry Pratchett'],
+      narrators: ['Michael Fenton Stevens', 'Stephen Briggs'],
+      publisher: null,
+      releaseDate: null,
+      series: [],
+      extra: {},
+    };
+    const us = {
+      ...base,
+      source: 'audible-us' as const,
+      id: 'B018GXCNZ2',
+      title: 'Judgment Day',
+      subtitle: 'Science of Discworld IV: A Novel',
+      seconds: 737 * 60,
+    };
+    const uk = {
+      ...base,
+      source: 'audible-uk' as const,
+      id: 'B00CAXOQKK',
+      title: 'The Science of Discworld IV',
+      subtitle: 'Judgement Day',
+      seconds: 735 * 60,
+    };
+    expect(sameProduction(us, uk)).toBe(true);
+    const bt = { ...us, id: 'B0BT', title: 'Judgment Day: Booktrack Edition', subtitle: null };
+    expect(sameProduction(bt, { ...uk, subtitle: null, title: 'Judgment Day' })).toBe(false);
+  });
+});

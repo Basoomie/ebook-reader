@@ -147,7 +147,13 @@ import {
 } from './online-requests';
 import { idsInNamesEn, looksLikePerson, nameFacts, narratorOf, type NameFacts } from './en/names';
 import { partMark, restKey } from './en/units';
-import { evaluateEn, exactTitleEn, hitWorthReadingEn, sameProduction } from './en/match';
+import {
+  evaluateEn,
+  exactTitleEn,
+  hitWorthReadingEn,
+  sameProduction,
+  titleKey as titleKeyEn,
+} from './en/match';
 
 export const STAGE4 = 4;
 /** Units advanced per step (the server answers requests between steps). */
@@ -1707,7 +1713,26 @@ export class AudioStage4 {
         cands,
       };
     }
-    if (editions.length > 1) return this.bySamples(inputs, editions, cands, ctx, 'editions', s);
+    // Several editions: the one whose store title is one of the file's titles wins when it is
+    // the only one (T7: edition words the store prints, "Blood of Elves: Booktrack Edition", are
+    // that edition's; a file without them is not it). Else the samples decide.
+    if (editions.length > 1) {
+      const fileKeys = new Set(
+        [inputs.facts.title, ...inputs.facts.otherTitles].map(titleKeyEn).filter(Boolean),
+      );
+      const exact = editions.filter((c) => fileKeys.has(titleKeyEn(c.rec.title)));
+      // (Not when the name carries one of the editions' ASINs: the samples decide as before.)
+      if (exact.length === 1 && !editions.some((c) => inputs.asins.includes(c.rec.id)))
+        return {
+          kind: 'decided',
+          cls: 'auto',
+          best: exact[0],
+          reason: null,
+          detail: `${exact[0].via} (the file's own title)`,
+          cands,
+        };
+      return this.bySamples(inputs, editions, cands, ctx, 'editions', s);
+    }
     if (!final) return null;
     const narratorOnly = cands.filter(
       (c) => c.ev.failed.length === 1 && c.ev.failed[0] === 'narrator',
