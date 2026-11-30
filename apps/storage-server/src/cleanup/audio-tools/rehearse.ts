@@ -142,6 +142,8 @@ export async function runAudioRehearsal(
     keys: { read: () => null },
     log: line,
   });
+  // No keys, so nothing is ever sent or paid; the limit only lets stage 5 read stored answers.
+  core.updateSettings({ spendLimitUsd: 1 });
   const aiRunner = new AiRunner({
     db,
     core,

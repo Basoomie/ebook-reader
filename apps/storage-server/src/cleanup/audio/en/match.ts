@@ -111,6 +111,13 @@ export function evaluateEn(
       store: r.title,
       detail: 'the file has no title; the ASIN in its name chose the record',
     };
+  } else if (foreignLanguage(r)) {
+    checks.title = {
+      ok: false,
+      file: unit.title,
+      store: r.title,
+      detail: `the record is the ${foreignLanguage(r)} edition`,
+    };
   } else {
     const t = titlesAgreeEn(titles, st, s.titleScore, guard);
     titlePartial = !t.ok && t.partial !== null;
@@ -192,12 +199,27 @@ export function evaluateEn(
   return { checks, failed, fraction, titlePartial, pass: failed.length === 0 };
 }
 
+/**
+ * The record's language when Audible names one that isn't English (an English library never
+ * takes a translation: The Stand's German edition matched the English uncut reading's length
+ * within a minute; stop 1). Null when English or not given.
+ */
+export function foreignLanguage(r: StoreRecord): string | null {
+  const l = String((r.extra as { language?: unknown }).language ?? '')
+    .trim()
+    .toLowerCase();
+  return l && l !== 'english' && l !== 'en' && !l.startsWith('en-') && !l.startsWith('en_')
+    ? l
+    : null;
+}
+
 /** Pre-check of a search hit: title and length (as the Japanese `hitWorthReading`). */
 export function hitWorthReadingEn(
   unit: UnitFacts,
   hit: { title: string; seconds: number | null; record?: StoreRecord },
   s: MatchSettings,
 ): boolean {
+  if (hit.record && foreignLanguage(hit.record)) return false;
   const st = hit.record ? storeTitles(hit.record) : [storeTitleFacts(hit.title).title];
   const guard = { minChars: s.titleMinChars, minShare: s.titleMinShare };
   if (!titlesAgreeEn([unit.title, ...unit.otherTitles], st, s.titleScore, guard).ok) return false;

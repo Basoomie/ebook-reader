@@ -32,7 +32,12 @@ import {
   storeTitleFacts,
   subtitleIsSeriesOrGenre,
 } from '../src/cleanup/audio/en/names';
-import { evaluateEn, exactTitleEn, sameProduction } from '../src/cleanup/audio/en/match';
+import {
+  evaluateEn,
+  exactTitleEn,
+  foreignLanguage,
+  sameProduction,
+} from '../src/cleanup/audio/en/match';
 import {
   genresOf,
   labelAgreesEn,
@@ -790,5 +795,52 @@ describe('WP22a stage 2 on the database (U2b, U2c)', () => {
       { book_key: `en:torrents:${m1}`, unit_rel_path: m1, file_count: 6 },
       { book_key: `en:torrents:${m3}`, unit_rel_path: m3, file_count: 3 },
     ]);
+  });
+});
+
+describe('WP22a stop 1: an English library never takes a translation', () => {
+  const rec = (language: string | undefined) => ({
+    source: 'audible-uk' as const,
+    id: 'B00TVP8DNQ',
+    title: 'The Stand',
+    subtitle: 'Das letzte Gefecht',
+    authors: ['Stephen King'],
+    narrators: ['David Nathan'],
+    seconds: 3249 * 60,
+    publisher: null,
+    releaseDate: null,
+    series: [],
+    extra: language === undefined ? {} : { language },
+  });
+  it('names the language of a non-English record only', () => {
+    expect(foreignLanguage(rec('german'))).toBe('german');
+    expect(foreignLanguage(rec('english'))).toBeNull();
+    expect(foreignLanguage(rec('en-GB'))).toBeNull();
+    expect(foreignLanguage(rec(undefined))).toBeNull();
+  });
+  it("fails the German edition's title check although its length agrees", () => {
+    const unit = {
+      title: 'The Stand',
+      otherTitles: [],
+      seriesTitles: [],
+      authors: ['Stephen King'],
+      narrators: [],
+      volume: null,
+      drama: null,
+      seconds: 3248 * 60,
+      files: 5,
+      titleBracket: null,
+      fullTitle: 'The Stand',
+    };
+    const m = {
+      titleScore: 0.8,
+      titleMinChars: 3,
+      titleMinShare: 0.25,
+      runtimeMinutes: 2,
+    } as never;
+    const ev = evaluateEn(unit as never, rec('german') as never, m);
+    expect(ev.pass).toBe(false);
+    expect(ev.checks.title.detail).toBe('the record is the german edition');
+    expect(evaluateEn(unit as never, rec('english') as never, m).checks.title.ok).toBe(true);
   });
 });

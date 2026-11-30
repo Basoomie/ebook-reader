@@ -1020,10 +1020,17 @@ export class AudioStage4 {
         return null;
       }
     })();
+    // "Read by X" / "Narrated by X" in the artist tags names the narrator, never the author
+    // (stop 1: 30 of the 138 labeled books' artist tags; measured in decisions.md WP22a).
+    const READ_BY = /^\s*(?:read|narrated)\s+by\s+(.+)$/i;
+    const readBy = [tags?.album_artist, tags?.artist]
+      .map((v) => (v ? READ_BY.exec(v)?.[1] : undefined))
+      .filter((v): v is string => !!v);
     const narrators = [
       ...new Set(
         [
           ...tagPeople(tags?.composer),
+          ...readBy.flatMap((v) => tagPeople(v)),
           ...facts0.map((x) => x.narrator).filter((x): x is string => !!x),
           ...(/(?:read|narrated)\s+by\s+([^.;\n]+)/i.exec(tags?.comment ?? '')?.[1]
             ? tagPeople(/(?:read|narrated)\s+by\s+([^.;\n]+)/i.exec(tags!.comment!)![1])
@@ -1033,7 +1040,8 @@ export class AudioStage4 {
           .filter((x): x is string => !!x),
       ),
     ];
-    const tagAuthors = tagPeople(tags?.album_artist ?? tags?.artist).filter(
+    const artistTag = [tags?.album_artist, tags?.artist].find((v) => v && !READ_BY.test(v));
+    const tagAuthors = tagPeople(artistTag).filter(
       (a) => !narrators.some((n) => n.toLowerCase() === a.toLowerCase()),
     );
     const authors = [
@@ -1631,6 +1639,40 @@ export class AudioStage4 {
       }
     }
     if (ctx.waits.length) return waiting();
+    // 4. The US twin of a UK match (stop 1: Audible US answered nothing for the file's own
+    // title, "Judgement Day" / "Lady of the Lake", so only the UK record was seen). One
+    // production on both stores is the US record unless the name carries the UK ASIN: the US
+    // store is searched with the UK record's own title and author, and a US record of the
+    // same production (`sameProduction`) carries the UK record's checks.
+    const ukOnly = cands.filter(
+      (c) => c.ev.pass && c.rec.source === 'audible-uk' && !inputs.asins.includes(c.rec.id),
+    );
+    if (ukOnly.length && !cands.some((c) => c.ev.pass && c.rec.source === 'audible-us')) {
+      for (const uk of ukOnly) {
+        const q = {
+          title: uk.rec.title,
+          ...(uk.rec.authors[0] ? { author: uk.rec.authors[0] } : {}),
+        };
+        const r = this.need(ctx, audibleIntlSearch('us', q), 'search');
+        if (r.pending) continue;
+        const hits = r.ok
+          ? (this.parse(r.id, (b) => parseAudibleSearch(b, 'audible-us')) ?? [])
+          : [];
+        for (const h of hits) {
+          if (!h.record || have.has(recordName(h)) || !sameProduction(h.record, uk.rec)) continue;
+          // The product page, as every other candidate (its full record for stage 5).
+          const rp = this.need(ctx, audibleIntlProduct('us', h.id), 'us_twin');
+          if (rp.pending) continue;
+          const rec =
+            (rp.ok ? this.parse(rp.id, (b) => parseAudibleProduct(b, 'audible-us')) : null) ??
+            h.record;
+          if (!sameProduction(rec, uk.rec)) continue;
+          have.add(recordName(h));
+          cands.push({ rec, via: `us_twin:${uk.rec.id}`, requestId: rp.id, ev: uk.ev });
+        }
+      }
+      if (ctx.waits.length) return waiting();
+    }
     return this.decideEn(inputs, cands, ctx, true, s)!;
   }
 
