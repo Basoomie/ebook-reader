@@ -725,7 +725,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
             ? `<a href="https://bookwalker.jp/de${MOKURO_RECORD}/" class="m-book-item__title" title="たぶん世界一わかりやすい日本史 上">x</a>`
             : '<html></html>';
         else if (u.includes(MOKURO_RECORD))
-          body = `<html><head><meta property="og:image" content="https://rimg.bookwalker.jp/9/c.jpg"><script type="application/ld+json">{"name":"たぶん世界一わかりやすい日本史 上"}</script></head><body><dl class="t-c-product-main-data__authors"><dt>著者</dt><dd><a href="https://bookwalker.jp/author/9/">山﨑圭一</a></dd></dl></body></html>`;
+          body = `<html><head><meta property="og:image" content="https://c.bookwalker.jp/9/t_700x780.jpg"><script type="application/ld+json">{"name":"たぶん世界一わかりやすい日本史 上","image":"https://rimg.bookwalker.jp/9/c.jpg"}</script></head><body><dl class="t-c-product-main-data__authors"><dt>著者</dt><dd><a href="https://bookwalker.jp/author/9/">山﨑圭一</a></dd></dl></body></html>`;
         else if (u.includes('rimg.bookwalker.jp'))
           body = await sharp(mokuroPages[0]).resize(300).jpeg({ quality: 70 }).toBuffer();
         q.report(
@@ -1097,6 +1097,54 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         '日本史',
       ].sort(),
     );
+  }, 300_000);
+
+  it('a book decided "not identified" by the rules before IDENTIFY_VERSION 2 is looked at again once; a decided review stays', async () => {
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    expect(env.service.arrivals.currentRun()).toBeNull();
+    const held = env.cleanupDb
+      .prepare(
+        `SELECT r.id, r.unit_id, json_extract(r.detail_json, '$.why') AS why FROM calibre_arrival_reviews r
+         WHERE r.kind = 'identify' AND r.decision IS NULL ORDER BY r.unit_id`,
+      )
+      .all() as { id: number; unit_id: number; why: string }[];
+    expect(held.length).toBe(9);
+    // Two books as decided before the fix (no version); one of them decided by you.
+    const [mine, old] = held.filter((h) => !/same volume|already/.test(h.why));
+    for (const h of [mine, old])
+      env.cleanupDb
+        .prepare(
+          `UPDATE calibre_arrival_units SET identify_json = json_remove(identify_json, '$.v') WHERE id = ?`,
+        )
+        .run(h.unit_id);
+    env.cleanupDb
+      .prepare(`UPDATE calibre_arrival_reviews SET decision = 'leave', decided_at = 1 WHERE id = ?`)
+      .run(mine.id);
+    env.service.arrivals.requestRun();
+    await steps();
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const v = (unit: number) =>
+      (
+        env.cleanupDb
+          .prepare(
+            `SELECT json_extract(identify_json, '$.v') AS v FROM calibre_arrival_units WHERE id = ?`,
+          )
+          .get(unit) as { v: number | null }
+      ).v;
+    // Looked at again: decided anew under version 2, its review made again (same reason here).
+    expect(v(old.unit_id)).toBe(2);
+    const again = env.cleanupDb
+      .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?`)
+      .get(`identify:${old.unit_id}`) as { id: number; decision: string | null };
+    expect(again.id).not.toBe(old.id);
+    expect(again.decision).toBeNull();
+    // Yours stays as you decided it.
+    expect(v(mine.unit_id)).toBeNull();
+    expect(
+      env.cleanupDb
+        .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE id = ?`)
+        .get(mine.id),
+    ).toEqual({ id: mine.id, decision: 'leave' });
   }, 300_000);
 
   it('On: the new books are added with their names, each with its original as another format', async () => {
