@@ -184,7 +184,7 @@ const aggregateCache = new WeakMap<
 >();
 
 /** Collage picks per group, cached the same way (they also depend on your opened books). */
-const tileCache = new WeakMap<Database.Database, Map<string, { changes: string; ids: string[] }>>();
+const tileCache = new WeakMap<Database.Database, Map<string, { changes: string; ids: Tile[] }>>();
 
 /** Collages also change with your own records (opened books). */
 function userVersion(db: Database.Database, userId: string): string {
@@ -666,6 +666,7 @@ function describeScoped(
   const cards = rows.map((r) => baseCard(opts.by, r));
   const lists: string[][] = [];
   const wanted = new Set<string>();
+  const spread = tileSpreader();
   for (const r of rows) {
     const list = members.get(r.gid) ?? [];
     let ids: string[];
@@ -673,7 +674,7 @@ function describeScoped(
       ids = [...list].sort(memberOrder(-1)).map((m) => m.id);
       if (ids.length) wanted.add(ids[0]);
     } else {
-      ids = collageOf(list);
+      ids = spread(collageOf(list));
       ids.forEach((id) => wanted.add(id));
     }
     lists.push(ids);
@@ -693,12 +694,12 @@ function describeScoped(
 }
 
 /** pickCollage's order over a scoped group's books: first volumes, then the newest. */
-function collageOf(list: Member[]): string[] {
-  const picked: string[] = [];
+function collageOf(list: Member[]): Tile[] {
+  const picked: Tile[] = [];
   const seriesShown = new Set<number>();
   const add = (m: Member) => {
-    if (picked.length >= TILE_COUNT || picked.includes(m.id)) return;
-    picked.push(m.id);
+    if (picked.length >= TILE_POOL || picked.some((t) => t.id === m.id)) return;
+    picked.push({ id: m.id, seriesId: m.seriesId });
     if (m.seriesId !== null) seriesShown.add(m.seriesId);
   };
   const newest = [...list]
@@ -707,7 +708,7 @@ function collageOf(list: Member[]): string[] {
   // 1. One lowest-index volume per series (among the group's books), newest series first.
   const firstOrder = memberOrder(1e18);
   for (const m of newest) {
-    if (picked.length >= TILE_COUNT) break;
+    if (picked.length >= TILE_POOL) break;
     if (m.seriesId === null || seriesShown.has(m.seriesId)) continue;
     const first = list.filter((x) => x.seriesId === m.seriesId).sort(firstOrder)[0];
     seriesShown.add(m.seriesId);
@@ -797,6 +798,11 @@ function tileOf(summary: BookSummary | undefined): GroupTile | null {
 }
 
 const TILE_COUNT = 4;
+/**
+ * Candidates kept per card (in collage order), so a card can leave out the series an
+ * earlier card on the page already shows (tileSpreader).
+ */
+const TILE_POOL = 12;
 /** Newest books looked at for the "one volume per series" step of a collage. */
 const TILE_SCAN = 60;
 
@@ -835,9 +841,10 @@ function describeGroups(
   }
 
   const tiles = new Map<GroupRow, string[]>();
+  const spread = tileSpreader();
   for (const r of rows) {
     if (opts.by === 'series' && r.gid !== null) continue;
-    const ids = collageIds(db, user, opts, r);
+    const ids = spread(collageIds(db, user, opts, r));
     tiles.set(r, ids);
     ids.forEach((id) => wanted.add(id));
   }
@@ -857,13 +864,39 @@ function describeGroups(
   return cards;
 }
 
-/** Up to four book ids in the decided collage order (cached until the next write). */
+/** A collage candidate: the book and its series (a series is shown once per page). */
+interface Tile {
+  id: string;
+  seriesId: number | null;
+}
+
+/**
+ * Picks each card's four tiles in page order: its candidates whose series (or book, when
+ * it has none) no earlier card on the page shows, then, when too few are left, the
+ * candidates already shown, in collage order. Broad tags share their newest series, so
+ * without this every card showed the same covers.
+ */
+function tileSpreader(): (candidates: Tile[]) => string[] {
+  const shown = new Set<string>();
+  const keyOf = (t: Tile) => (t.seriesId !== null ? `s${t.seriesId}` : `b${t.id}`);
+  return (candidates) => {
+    const fresh = candidates.filter((t) => !shown.has(keyOf(t)));
+    const picked = [...fresh, ...candidates.filter((t) => shown.has(keyOf(t)))].slice(
+      0,
+      TILE_COUNT,
+    );
+    picked.forEach((t) => shown.add(keyOf(t)));
+    return picked.map((t) => t.id);
+  };
+}
+
+/** The collage candidates in the decided order (cached until the next write). */
 function collageIds(
   db: Database.Database,
   user: CatalogUser,
   opts: ListGroupsOptions,
   row: GroupRow,
-): string[] {
+): Tile[] {
   const key = JSON.stringify([
     user.id,
     opts.by,
@@ -890,7 +923,7 @@ function pickCollage(
   user: CatalogUser,
   opts: ListGroupsOptions,
   row: GroupRow,
-): string[] {
+): Tile[] {
   const member =
     opts.by === 'series'
       ? groupMemberSql({ by: 'series', name: null })
@@ -904,11 +937,11 @@ function pickCollage(
             params: [row.gid],
           };
   const visible = visibilitySql(opts);
-  const picked: string[] = [];
+  const picked: Tile[] = [];
   const seriesShown = new Set<number>();
   const add = (id: string, seriesId: number | null) => {
-    if (picked.length >= TILE_COUNT || picked.includes(id)) return;
-    picked.push(id);
+    if (picked.length >= TILE_POOL || picked.some((t) => t.id === id)) return;
+    picked.push({ id, seriesId });
     if (seriesId !== null) seriesShown.add(seriesId);
   };
 
@@ -942,7 +975,7 @@ function pickCollage(
       ORDER BY IFNULL(b.series_index, 1e18), b.added_at, b.id LIMIT 1`,
   );
   for (const r of newest) {
-    if (picked.length >= TILE_COUNT) break;
+    if (picked.length >= TILE_POOL) break;
     if (r.series_id === null || seriesShown.has(r.series_id)) continue;
     const first = firstVolume.get(r.series_id, ...firstCond.params) as { id: string } | undefined;
     seriesShown.add(r.series_id);

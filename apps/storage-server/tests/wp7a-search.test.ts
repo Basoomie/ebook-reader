@@ -455,6 +455,26 @@ describe('browse groups (GET /api/v1/groups)', () => {
     expect(catalogVersion(c.e.db)).toBe(version);
   });
 
+  it('leaves out series an earlier card on the page already shows', async () => {
+    const both = ['X', 'Y'];
+    const c = await catalogEnv([
+      { title: 'P1', series: { name: 'P', index: 1 }, tags: ['Y'] },
+      { title: 'Q1', series: { name: 'Q', index: 1 }, tags: ['Y'] },
+      { title: 'A1', series: { name: 'A', index: 1 }, tags: both },
+      { title: 'B1', series: { name: 'B', index: 1 }, tags: both },
+      { title: 'C1', series: { name: 'C', index: 1 }, tags: both },
+      { title: 'D1', series: { name: 'D', index: 1 }, tags: both },
+      { title: 'E1', series: { name: 'E', index: 1 }, tags: ['X'] },
+    ]);
+    const { groups: cards } = await groups(c, { by: 'tag' });
+    const tiles = (name: string) => cards.find((g) => g.name === name)!.tiles!.map((x) => x.bookId);
+    // X (6 books) comes first and shows the four newest series; Y (6 books, older
+    // newest) shows its own P and Q first, then the shared ones it can't avoid.
+    expect(cards.map((g) => g.name)).toEqual(['X', 'Y']);
+    expect(tiles('X')).toEqual(['E1', 'D1', 'C1', 'B1'].map((t) => c.id(t)));
+    expect(tiles('Y')).toEqual(['A1', 'Q1', 'P1', 'D1'].map((t) => c.id(t)));
+  });
+
   it("doesn't move a book you open to the front of a collage", async () => {
     const c = await catalogEnv(SAMPLE);
     const none = async () =>
