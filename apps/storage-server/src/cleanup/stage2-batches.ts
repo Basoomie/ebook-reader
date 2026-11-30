@@ -46,6 +46,8 @@ import { aiYoursAfterWrite } from './edits/yours';
 import { applyTagChange, sameTags, undoTagChange, type TagChange } from './stage5/decide';
 import type { InheritProvenance } from './inherit/pass';
 
+/** The planner's answer when every change left is held by a paused field (the disk lock reads it). */
+export const EVERY_FIELD_PAUSED = 'Every field left to apply is paused';
 export const STAGE2_TERMINAL_APPLY: ItemState[] = ['written', 'failed', 'skipped'];
 
 /** What `calibredb list --for-machine` shows for one book (the fields stage 2 reads). */
@@ -674,7 +676,7 @@ export class Stage2Batches {
       setAsideTwice();
       return {
         batch: null,
-        reason: rows.length > 0 ? 'Every field left to apply is paused' : null,
+        reason: rows.length > 0 ? EVERY_FIELD_PAUSED : null,
       };
     }
     // Check every book against Calibre now (the indexer's latest snapshot).

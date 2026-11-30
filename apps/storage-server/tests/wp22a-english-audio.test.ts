@@ -23,6 +23,8 @@ import {
 import { AudioCleanupService, yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
 import { buildUnits } from '../src/cleanup/audio/book-units';
 import { importDryRun } from '../src/cleanup/audio/dry-run';
+import { EVERY_FIELD_PAUSED } from '../src/cleanup/stage2-batches';
+import { makeCleanupEnv } from './helpers/cleanup-env';
 import { englishFolderGroups, partMark, siblingFolderParts } from '../src/cleanup/audio/en/units';
 import {
   authorOf,
@@ -1099,5 +1101,36 @@ describe('WP22a stop 2: the live run takes over the rehearsal', () => {
     expect(rows).toEqual([{ library: 'english', rel_path: 'Stephen King/It.m4b', sha256: 'abc' }]);
     expect(live.prepare('SELECT COUNT(*) AS n FROM audio_file_health').get()).toEqual({ n: 1 });
     expect(live.prepare('SELECT COUNT(*) AS n FROM audio_fingerprints').get()).toEqual({ n: 1 });
+  });
+});
+
+describe('WP22a stop 2: a Calibre stage held entirely by paused fields does not hold the disk', () => {
+  it('stage 5 On with changes left that its planner holds is not "between batches"', async () => {
+    const { env, setup } = await makeCleanupEnv();
+    try {
+      await setup();
+      const db = env.cleanupDb;
+      db.prepare(
+        `UPDATE stages SET mode = 'on', state = 'ready', progress_json = ? WHERE stage = 5`,
+      ).run(JSON.stringify({ analysisId: 'a5', phase: 'done' }));
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, source,
+           class, state, analysis_id, created_at, updated_at)
+         VALUES (5, ?, 1, 'u1', 'tags', 'rules', 'auto', 'proposed', 'a5', 0, 0)`,
+      ).run(env.libraryId());
+      expect(env.service.calibreApplying()).toBe('Calibre stage 5 (between batches)');
+      // The planner's last answer for the library: every change left is held by a paused field.
+      (env.service as unknown as { lp(t: string): { waiting5: string | null } }).lp(
+        env.libraryId(),
+      ).waiting5 = EVERY_FIELD_PAUSED;
+      expect(env.service.calibreApplying()).toBeNull();
+      // A field resumes: the planner writes again and the stage holds the disk as before.
+      (env.service as unknown as { lp(t: string): { waiting5: string | null } }).lp(
+        env.libraryId(),
+      ).waiting5 = 'A batch is being applied';
+      expect(env.service.calibreApplying()).toBe('Calibre stage 5 (between batches)');
+    } finally {
+      await env.close();
+    }
   });
 });

@@ -36,7 +36,7 @@ import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
 import { Stage5, type Stage5Progress } from './stage5/step';
 import { BY_ID as STAGE5_TERMS } from './stage5/vocab';
-import { STAGE4_WRITTEN_FIELDS } from './stage2-batches';
+import { STAGE4_WRITTEN_FIELDS, EVERY_FIELD_PAUSED } from './stage2-batches';
 import { AiCore, type AiCoreDeps } from '../ai/core';
 import { AiRunner } from '../ai/runner';
 import {
@@ -3432,8 +3432,19 @@ export class CleanupService {
         [4, () => this.remaining4(target)],
         [5, () => this.remaining5(target)],
       ];
+      const P = this.lp(target);
+      const waiting: Record<number, string | null> = {
+        2: P.waiting2,
+        3: P.waiting3,
+        4: P.waiting4,
+        5: P.waiting5,
+      };
       for (const [stage, count] of left) {
         const st = getStage(this.db, target, stage);
+        // WP22a stop 2: a stage whose every change left is held by a paused field (its planner's
+        // last answer) writes nothing until the field resumes; it doesn't hold the disk (manga
+        // stage 5's gate-paused fields had held every audiobook read for days).
+        if (waiting[stage] === EVERY_FIELD_PAUSED) continue;
         if (st.mode === 'on' && !st.pauseReason && count() > 0) {
           return `Calibre stage ${stage} (between batches)`;
         }
