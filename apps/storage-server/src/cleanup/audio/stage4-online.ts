@@ -292,7 +292,7 @@ export function stage4StartsOver(p: AudioStage4Progress | null, stage3Id: string
  * (the user's stop-2 decision: the US record lends). It is part of the English key only, so the
  * Japanese key (and the Japanese stage 4) stays as it was.
  */
-export const STAGE4_RULES_VERSION_EN = 2;
+export const STAGE4_RULES_VERSION_EN = 3;
 
 /** The settings stage 4's decisions depend on. */
 export function stage4SettingsKey(s: AudiobookSettings, library?: AudioLibrary): string {

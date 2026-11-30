@@ -10,6 +10,8 @@
 import type Database from 'better-sqlite3';
 import { plain, type SeriesRef, type StoreRecord } from './online-pages';
 import { ungzRecord, type UnitInputs } from './stage4-online';
+import { sameProduction } from './en/match';
+import { seriesNameEn, withoutNarratorMark } from './en/names';
 
 /** Raised when what the evidence holds changes (the models are asked again). */
 export const META_EVIDENCE_VERSION = 1;
@@ -99,6 +101,15 @@ const TAG_KEYS = [
 ];
 
 /** The store record as the rules and the models read it. */
+/** An English record as the evidence shows it: no store narrator mark in its title or series. */
+function enBrief(b: RecordBrief): RecordBrief {
+  return {
+    ...b,
+    title: withoutNarratorMark(b.title),
+    series: b.series.map((s) => ({ ...s, name: seriesNameEn(s.name) })),
+  };
+}
+
 export function recordBrief(r: StoreRecord): RecordBrief {
   const x = r.extra ?? {};
   const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -221,10 +232,13 @@ export class EvidenceBuilder {
           ? 'record'
           : 'no_record';
     let record: RecordBrief | null = null;
-    const candidates: CandidateBrief[] = [];
+    let candidates: CandidateBrief[] = [];
+    // The English library: the store records as they came, for the one-production rule below.
+    const raw = new Map<string, StoreRecord>();
     if (kind === 'record') {
       const r = this.record(u.source!, u.store_id!);
       record = r ? recordBrief(r) : null;
+      if (r) raw.set(`${r.source}:${r.id}`, r);
       if (u.class === 'review') {
         const rows = this.getCands.all(u.id) as {
           source: string;
@@ -243,6 +257,7 @@ export class EvidenceBuilder {
           if (candidates.length >= 4) break;
           const cr = this.record(c.source, c.store_id);
           if (!cr || candidates.some((x) => x.record.id === `${cr.source}:${cr.id}`)) continue;
+          raw.set(`${cr.source}:${cr.id}`, cr);
           candidates.push({
             record: recordBrief(cr),
             verdict: c.verdict,
@@ -251,6 +266,19 @@ export class EvidenceBuilder {
           });
         }
       }
+    }
+    if (inputs.en) {
+      // WP22a (the user, stop 2): one production on both stores is the US record, so the models
+      // never see the UK record of a production the US record is (its umbrella series, such as
+      // "Wizarding World", is not the book's), and no store's narrator mark in a title or series.
+      const us = [...raw.values()].filter((x) => x.source === 'audible-us');
+      candidates = candidates.filter((c) => {
+        if (c.record.source !== 'audible-uk' || c.record.id === record?.id) return true;
+        const uk = raw.get(c.record.id);
+        return !uk || !us.some((x) => sameProduction(x, uk));
+      });
+      record = record && enBrief(record);
+      candidates = candidates.map((c) => ({ ...c, record: enBrief(c.record) }));
     }
     const first = inputs.opening[0];
     let tags: Record<string, string> | null = null;
@@ -310,6 +338,6 @@ export class EvidenceBuilder {
     if (typeof id !== 'string' || !id.includes(':')) return {};
     const i = id.indexOf(':');
     const r = this.record(id.slice(0, i), id.slice(i + 1));
-    return r ? { lender: recordBrief(r) } : {};
+    return r ? { lender: enBrief(recordBrief(r)) } : {};
   }
 }

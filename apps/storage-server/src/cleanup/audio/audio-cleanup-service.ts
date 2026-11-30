@@ -878,16 +878,32 @@ export class AudioCleanupService {
       analysisId?: string;
       phase?: string;
       error?: string | null;
+      rulesKey?: string | null;
     };
     if (!s4?.analysisId || s4.phase !== 'done' || s4.error) {
       this.waiting5 = 'Waiting for stage 4 to finish (stage 5 decides from the records it found)';
       return;
     }
+    const s4Rules = s4.rulesKey ?? null;
     let p = this.stage5.progress();
-    if (!p || (p.stage4Id && p.stage4Id !== s4.analysisId)) {
+    if (p && p.stage4Rules === undefined) {
+      // An analysis made before stage 4's rules key was kept: recorded, not started over.
+      this.stage5.noteStage4Rules(s4Rules);
+      p = this.stage5.progress();
+    }
+    if (
+      !p ||
+      (p.stage4Id && p.stage4Id !== s4.analysisId) ||
+      (p.stage4Rules !== undefined && p.stage4Rules !== s4Rules)
+    ) {
       if (this.running5) return;
-      if (p) this.log(`Audiobooks stage 5: starting over (stage 4 ${s4.analysisId})`);
-      p = this.stage5.restart();
+      if (p)
+        this.log(
+          p.stage4Id && p.stage4Id !== s4.analysisId
+            ? `Audiobooks stage 5: starting over (stage 4 ${s4.analysisId})`
+            : `Audiobooks stage 5: starting over (stage 4 decided again with changed rules)`,
+        );
+      p = this.stage5.restart(s4Rules);
     }
     if (p.phase === 'done') {
       if (!p.error && !this.running5) {
@@ -908,7 +924,7 @@ export class AudioCleanupService {
       }
     }
     this.waiting5 = this.waiting5Text();
-    if (!this.running5) this.run5(s4.analysisId);
+    if (!this.running5) this.run5(s4.analysisId, s4Rules);
   }
 
   private waiting5Text(): string {
@@ -919,15 +935,18 @@ export class AudioCleanupService {
     return 'Analysing';
   }
 
-  private run5(stage4Id: string): void {
+  private run5(stage4Id: string, stage4Rules: string | null): void {
     const stage = this.stage5;
     const stop = () => {
       if (this.stopped || getAudioStage(this.db, this.r(5)).mode === 'off') return true;
       const s4 = getAudioStage(this.db, this.r(4)).progress as {
         analysisId?: string;
         phase?: string;
+        rulesKey?: string | null;
       };
-      return s4?.analysisId !== stage4Id || s4.phase !== 'done';
+      return (
+        s4?.analysisId !== stage4Id || s4.phase !== 'done' || (s4.rulesKey ?? null) !== stage4Rules
+      );
     };
     this.running5 = (async () => {
       try {
@@ -1376,7 +1395,8 @@ export class AudioCleanupService {
     }
     if (stage === 5) {
       if (this.running5) throw new Error('Stage 5 is analysing; switch it Off first');
-      this.stage5.restart();
+      const s4 = getAudioStage(this.db, this.r(4)).progress as { rulesKey?: string | null };
+      this.stage5.restart(s4?.rulesKey ?? null);
       void this.tick();
       return;
     }

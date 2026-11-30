@@ -25,6 +25,7 @@ import { buildUnits } from '../src/cleanup/audio/book-units';
 import { importDryRun } from '../src/cleanup/audio/dry-run';
 import { EVERY_FIELD_PAUSED } from '../src/cleanup/stage2-batches';
 import { makeCleanupEnv } from './helpers/cleanup-env';
+import { seedStage4 } from './helpers/audio-meta-seed';
 import { englishFolderGroups, partMark, siblingFolderParts } from '../src/cleanup/audio/en/units';
 import {
   authorOf,
@@ -32,6 +33,7 @@ import {
   nameFacts,
   narratorOf,
   personKeyEn,
+  productionTitleKey,
   seriesNameEn,
   storeTitleFacts,
   subtitleIsSeriesOrGenre,
@@ -54,6 +56,7 @@ import {
 import { ENGLISH_AUDIO, JAPANESE_AUDIO, stageOfRow, stageRow } from '../src/cleanup/audio/library';
 import { META_SPEC } from '../src/cleanup/audio/meta-prompt';
 import { nameGroups } from '../src/cleanup/audio/meta-names';
+import { EvidenceBuilder } from '../src/cleanup/audio/meta-evidence';
 import type { MetaEvidence, RecordBrief } from '../src/cleanup/audio/meta-evidence';
 import type { StoreRecord } from '../src/cleanup/audio/online-pages';
 import { parseAudibleProduct } from '../src/cleanup/audio/online-pages';
@@ -1200,5 +1203,140 @@ describe("WP22a: the English library's own stage-4 rules version", () => {
     const s = getSettings(freshDb()).audiobooks;
     expect(stage4SettingsKey(s, JAPANESE_AUDIO)).toBe(stage4SettingsKey(s));
     expect(stage4SettingsKey(s, ENGLISH_AUDIO)).not.toBe(stage4SettingsKey(s));
+  });
+});
+
+describe('WP22a stop 2: one production on both stores is the US record, also for the models', () => {
+  const base = {
+    authors: ['J.K. Rowling'],
+    narrators: ['Stephen Fry'],
+    seconds: 723 * 60,
+    publisher: 'Pottermore Publishing',
+    releaseDate: null,
+    extra: { format_type: 'unabridged', language: 'english' },
+  };
+  const us: StoreRecord = {
+    ...base,
+    source: 'audible-us',
+    id: 'B0D1CW8W56',
+    title: 'Harry Potter and the Prisoner of Azkaban (Narrated by Stephen Fry)',
+    subtitle: null,
+    series: [
+      { name: 'Harry Potter (Narrated by Stephen Fry)', sequence: '3', sort: '3', id: 'S1' },
+    ],
+  };
+  const uk: StoreRecord = {
+    ...base,
+    source: 'audible-uk',
+    id: 'B017WGLLXO',
+    title: 'Harry Potter and the Prisoner of Azkaban, Book 3',
+    subtitle: null,
+    series: [
+      { name: 'Wizarding World', sequence: '3', sort: '3', id: 'S2' },
+      { name: 'Harry Potter', sequence: '3', sort: '3', id: 'S3' },
+    ],
+  };
+  const seed = (english: boolean) => {
+    const db = freshDb();
+    seedStage4(db, [
+      {
+        key: 'u:hp3',
+        name: 'Book 3 - Harry Potter and the Prisoner of Azkaban',
+        path: 'Harry Potter/Book 3 - Harry Potter and the Prisoner of Azkaban/Chapter 01.mp3',
+        minutes: 723,
+        cls: 'review',
+        reason: 'author',
+        record: us,
+        candidates: [{ record: uk, verdict: 'pass' }],
+      },
+    ]);
+    if (english)
+      db.prepare(
+        "UPDATE audio_online_units SET inputs_json = json_set(inputs_json, '$.en', json(?))",
+      ).run(JSON.stringify({ names: { title: 'x', series: null }, searchAuthor: null }));
+    const u = EvidenceBuilder.units(db, 's4-test')[0];
+    return new EvidenceBuilder(db).build(u);
+  };
+
+  it('knows the US and UK titles of one production ("(Narrated by …)", ", Book 3")', () => {
+    expect(productionTitleKey(us.title)).toBe(productionTitleKey(uk.title));
+    expect(sameProduction(us, uk)).toBe(true);
+    expect(storeTitleFacts(us.title).title).toBe('Harry Potter and the Prisoner of Azkaban');
+    // Another book of the series is not the same production.
+    expect(
+      sameProduction(us, { ...uk, title: 'Harry Potter and the Goblet of Fire, Book 4' }),
+    ).toBe(false);
+  });
+
+  it('the English evidence shows the models no UK twin and no store narrator mark', () => {
+    const ev = seed(true);
+    expect(ev.candidates.map((c) => c.record.id)).toEqual(['audible-us:B0D1CW8W56']);
+    expect(ev.record?.title).toBe('Harry Potter and the Prisoner of Azkaban');
+    expect(ev.record?.series.map((x) => x.name)).toEqual(['Harry Potter']);
+  });
+
+  it('a Japanese evidence record stays as it was', () => {
+    const ev = seed(false);
+    expect(ev.candidates.map((c) => c.record.id)).toEqual([
+      'audible-us:B0D1CW8W56',
+      'audible-uk:B017WGLLXO',
+    ]);
+    expect(ev.record?.title).toBe(us.title);
+  });
+});
+
+describe('WP22a stop 2: stage 5 starts over when stage 4 decides again', () => {
+  const run = (s5: Record<string, unknown> | null, s4Rules: string | null) => {
+    const db = freshDb();
+    setAudioStageMode(db, 4, 'analyse');
+    setAudioStageMode(db, 5, 'analyse');
+    updateAudioStage(db, 4, {
+      progress: { analysisId: 'a4', phase: 'done', error: null, rulesKey: s4Rules },
+    });
+    let p = s5 ? { ...s5 } : null;
+    const calls: string[] = [];
+    const stage5 = {
+      prof: {},
+      progress: () => p,
+      noteStage4Rules: (k: string | null) => {
+        calls.push(`note:${k}`);
+        if (p) p = { ...p, stage4Rules: k };
+      },
+      restart: (k?: string | null) => {
+        calls.push(`restart:${k}`);
+        p = { analysisId: 'a5new', phase: 'evidence', stage4Id: null, stage4Rules: k };
+        return p;
+      },
+      refreshGate: () => calls.push('gate'),
+    };
+    const self = {
+      db,
+      stage5,
+      running5: null,
+      r: (n: number) => n,
+      log: (m: string) => calls.push(`log:${m}`),
+      run5: (id: string, k: string | null) => calls.push(`run5:${id}:${k}`),
+      waiting5Text: () => 'Analysing',
+    };
+    (AudioCleanupService.prototype as unknown as { round5(this: unknown): void }).round5.call(self);
+    return calls;
+  };
+  const done = { analysisId: 'a5', phase: 'done', stage4Id: 'a4', error: null };
+
+  it('starts over when stage 4 decided again with other rules', () => {
+    const calls = run({ ...done, stage4Rules: 'old' }, 'new');
+    expect(calls).toContain('restart:new');
+    expect(calls).toContain('run5:a4:new');
+  });
+
+  it('only records the key on an analysis made before it was kept (no restart at the deploy)', () => {
+    const calls = run({ ...done }, 'k1');
+    expect(calls).toContain('note:k1');
+    expect(calls.some((c) => c.startsWith('restart'))).toBe(false);
+  });
+
+  it('leaves a finished analysis alone when stage 4 is as it was', () => {
+    const calls = run({ ...done, stage4Rules: 'k1' }, 'k1');
+    expect(calls.some((c) => c.startsWith('restart') || c.startsWith('run5'))).toBe(false);
   });
 });
