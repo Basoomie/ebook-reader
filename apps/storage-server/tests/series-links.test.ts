@@ -178,7 +178,7 @@ describe('store links in a series: the pass', () => {
     main = new Database(':memory:');
     main.exec(`
       CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
-      CREATE TABLE books (id TEXT PRIMARY KEY, series_id INTEGER);
+      CREATE TABLE books (id TEXT PRIMARY KEY, series_id INTEGER, char_count INTEGER);
       CREATE INDEX books_series ON books (series_id);
       CREATE TABLE book_sources (book_id TEXT, kind TEXT, library_id TEXT, calibre_uuid TEXT, calibre_id INTEGER, missing_at INTEGER);
       CREATE INDEX book_sources_book ON book_sources (book_id);
@@ -186,7 +186,7 @@ describe('store links in a series: the pass', () => {
     `);
     main.prepare(`INSERT INTO series VALUES (1, 'X物語'), (2, 'Y物語')`).run();
     for (const b of BOOKS) {
-      main.prepare('INSERT INTO books VALUES (?, ?)').run(`b${b.id}`, b.sid);
+      main.prepare('INSERT INTO books VALUES (?, ?, NULL)').run(`b${b.id}`, b.sid);
       main
         .prepare(`INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, ?, NULL)`)
         .run(`b${b.id}`, LIB, b.uuid, b.id);
@@ -350,7 +350,7 @@ describe('store links in a series: the pass', () => {
       ids: { bookmeter: 'm6' },
       standin: false,
     });
-    main.prepare('INSERT INTO books VALUES (?, ?)').run('b6', 2);
+    main.prepare('INSERT INTO books VALUES (?, ?, NULL)').run('b6', 2);
     main.prepare(`INSERT INTO book_sources VALUES ('b6', 'calibre', ?, 'y3', 6, NULL)`).run(LIB);
     main.prepare(`INSERT INTO book_identifiers VALUES ('b6', 'bookmeter', 'm6')`).run();
     try {

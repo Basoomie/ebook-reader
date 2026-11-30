@@ -114,8 +114,8 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
-import { openbdRecord } from '../wrong-volume/openbd';
-import { judgeIsbn } from '../wrong-volume/rules';
+import { openbdRecord, readerChars } from '../wrong-volume/openbd';
+import { isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N } from '../title-rules';
 import { seriesGroupKey, type LinkFacts } from './link-rules';
@@ -2320,7 +2320,18 @@ export class Stage4Analysis {
     const seriesNow = this.extras?.get(book.calibreId)?.series ?? null;
     const otherVolume = (v: string): boolean => {
       const r = openbdRecord(this.db, v);
-      return !!r && judgeIsbn({ title: book.title, series: seriesNow }, r).verdict === 'wrong';
+      return (
+        !!r &&
+        isbnMisfit(
+          {
+            title: book.title,
+            series: seriesNow,
+            tags: book.tags ?? [],
+            chars: readerChars(this.deps.main, p.libraryId, book.uuid),
+          },
+          r,
+        ).verdict === 'wrong'
+      );
     };
     const storeIsbn = ev.bookmeter.stores?.isbn ?? null;
     const isbn = storeIsbn && !otherVolume(storeIsbn) ? storeIsbn : null;

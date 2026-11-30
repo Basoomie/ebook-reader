@@ -67,3 +67,18 @@ export function openbdRecord(db: Database.Database, isbn: string): OpenbdRecord 
   if (!r) return undefined;
   return r.found ? { isbn, title: r.title ?? '', label: r.label, publisher: r.publisher } : null;
 }
+
+/** The reader's character count of a Calibre book (null: not counted, or not in the reader). */
+export function readerChars(
+  main: Database.Database | null,
+  libraryId: string,
+  uuid: string,
+): number | null {
+  const r = main
+    ?.prepare(
+      `SELECT b.char_count AS n FROM book_sources s JOIN books b ON b.id = s.book_id
+       WHERE s.library_id = ? AND s.calibre_uuid = ? AND s.kind = 'calibre' AND s.missing_at IS NULL LIMIT 1`,
+    )
+    .get(libraryId, uuid) as { n: number | null } | undefined;
+  return r?.n ?? null;
+}

@@ -699,6 +699,7 @@ export class CleanupService {
     if (a4)
       parts.wrongVolume = new WrongVolumePass({
         db: opts.cleanup,
+        main: opts.main,
         analysis: a4,
         queue: this.fetchQueue,
         batches: this.batches.stage4,
