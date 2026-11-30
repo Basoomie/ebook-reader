@@ -148,6 +148,11 @@ export interface AudioStage5Progress {
   finishedAt: number | null;
   /** The stage-4 analysis the units come from (a new one starts stage 5 over). */
   stage4Id: string | null;
+  /**
+   * Stage 4's rules key when this analysis started: stage 4 deciding again (its rules changed)
+   * starts stage 5 over too. Absent on analyses made before it was kept (recorded, not restarted).
+   */
+  stage4Rules?: string | null;
   /** The rules' settings the decisions were made with (a change decides again). */
   rulesKey: string | null;
   /** The models, prompt and scope the questions were queued with (a change asks again). */
@@ -291,8 +296,9 @@ export class AudioStage5 {
     });
   }
 
-  restart(): AudioStage5Progress {
+  restart(stage4Rules?: string | null): AudioStage5Progress {
     const p = emptyStage5();
+    if (stage4Rules !== undefined) p.stage4Rules = stage4Rules;
     this.save(p, 'analysing');
     this.unpause();
     return p;
@@ -309,6 +315,14 @@ export class AudioStage5 {
     const t = (p.phaseTimes[phase] ??= { ms: 0, items: 0 });
     t.ms += ms;
     t.items += items;
+  }
+
+  /** Keeps stage 4's rules key on an analysis made before it was kept (nothing else changes). */
+  noteStage4Rules(stage4Rules: string | null): void {
+    const p = this.progress();
+    if (!p || p.stage4Rules !== undefined) return;
+    p.stage4Rules = stage4Rules;
+    this.save(p);
   }
 
   private unpause(): void {

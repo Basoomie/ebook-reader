@@ -178,6 +178,31 @@ export function seriesNameEn(name: string): string {
     .trim();
 }
 
+/** "(Narrated by Stephen Fry)", "[Read by …]": the narrator a store prints in a title. */
+const NARRATED_MARK = /[([]\s*(?:narrated|read|performed) by [^()[\]]*[)\]]/gi;
+
+/** A store title without the narrator it prints in brackets (T6). */
+export function withoutNarratorMark(title: string): string {
+  return title.replace(NARRATED_MARK, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The key two store records of one production share (WP22a, the user: one production on both
+ * stores is the US record): the title without the store's marks (T6), a trailing book number
+ * ("…, Book 3") or a genre line, and a leading article.
+ */
+export function productionTitleKey(title: string): string {
+  return restKeyEn(
+    storeTitleFacts(title)
+      .title.replace(/\s*[,:\-–]\s*(?:book|volume|vol\.?)\s+\d+(?:\.\d+)?\s*$/i, '')
+      .replace(
+        /\s*:\s*an?\s+(?:[\w'-]+\s+){0,2}(?:novel|novella|thriller|memoir|mystery|romance|story|novel of suspense)\s*$/i,
+        '',
+      )
+      .replace(/^\s*(?:the|a|an)\s+/i, ''),
+  );
+}
+
 export function storeTitleFacts(title: string): {
   title: string;
   abridged: boolean;
@@ -187,6 +212,8 @@ export function storeTitleFacts(title: string): {
   const abridged = /[([]\s*abridged\s*[)\]]/i.test(s);
   const dramatized = /[([][^()[\]]*\b(?:dramati[sz]|full[-\s]*cast|radio\s*drama)/i.test(s);
   s = s.replace(/[([]\s*(?:unabridged|abridged)\s*(?:edition)?\s*[)\]]/gi, ' ');
+  // The narrator in brackets (Audible US: "… (Narrated by Stephen Fry)") is a store mark (T6).
+  s = s.replace(NARRATED_MARK, ' ');
   s = s.replace(
     /[([]\s*[^()[\]]*\b(?:dramati[sz](?:ed|ation)|full[-\s]*cast|radio\s*drama)[^()[\]]*[)\]]/gi,
     ' ',
