@@ -118,6 +118,7 @@ export const ENGLISH_META: MetaProfile = {
     onlyEditionOrNumberChange: () => false,
     storeFields: storeFieldsEn,
     language: 'en',
+    unconfirmedLendsNothing: true,
     multiNarrators: multiNarratorsEn,
     extra: (ev, record, confirmed) => ({
       abridged: abridgedOf(ev, record, confirmed),

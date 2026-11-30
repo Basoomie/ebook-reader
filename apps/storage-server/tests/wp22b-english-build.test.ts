@@ -57,6 +57,9 @@ import { afterRenames } from '../src/cleanup/audio/switch-remap';
 import { switchReader } from '../src/cleanup/audio/switch-reader';
 import { librarySwitched } from '../src/cleanup/audio/switch-state';
 import { AudioStage7 } from '../src/cleanup/audio/stage7-arrivals';
+import { decideUnit } from '../src/cleanup/audio/meta-decide';
+import type { MetaEvidence, RecordBrief } from '../src/cleanup/audio/meta-evidence';
+import { ENGLISH_META } from '../src/cleanup/audio/stage5-meta';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { EN_IDS, seedBuild, type BuildSeed } from './helpers/build-seed';
@@ -206,6 +209,8 @@ function englishScenario(): BuildSeed {
           drama: true,
           multi_narr: true,
           store_id: null,
+          // Rules 5: a record stage 4 did not confirm (a flagged guess) lends no ASIN either.
+          '?record': 'audible-us:B0PODCAST1',
           genres: [],
         },
       },
@@ -334,6 +339,7 @@ describe('the plan and metadata.json for the English library', () => {
       expect(JSON.parse(mist.metadata.toString('utf8'))).toMatchObject({
         tags: ['Dramatized', 'Multiple Narrators'],
         series: ['The Mistborn Saga (GraphicAudio) #1', 'The Mistborn Saga'],
+        asin: null,
       });
       const carrie = plan.books.find((b) => b.title === 'Carrie')!;
       expect(JSON.parse(carrie.metadata.toString('utf8'))).toMatchObject({
@@ -1128,5 +1134,75 @@ describe('the English daily run (stage 7)', () => {
     setAudioStageMode(done.db, stageRow(ENGLISH_AUDIO, 7), 'analyse');
     done.stage7.requestRun();
     expect(done.stage7.maybeStart()).not.toBeNull();
+  });
+});
+
+describe('English stage-5 rules 5 (stop 1)', () => {
+  const rec = (over: Partial<RecordBrief> = {}): RecordBrief => ({
+    id: 'audible-us:B08JJN74LL',
+    source: 'audible-us',
+    title: 'The Eric Metaxas Show',
+    subtitle: null,
+    authors: ['Metaxas Media'],
+    narrators: [],
+    minutes: 60,
+    publisher: 'Metaxas Media',
+    releaseDate: '2023-01-01',
+    language: 'english',
+    format: 'unabridged',
+    categories: ['Religion & Spirituality > Spirituality'],
+    series: [],
+    description: 'The Official podcast for Eric Metaxas!',
+    cover: 'https://m.media-amazon.com/images/I/41EKAUUbsNL._SL500_.jpg',
+    fromSearchPage: false,
+    ...over,
+  });
+  const evOf = (record: RecordBrief, cls: 'auto' | 'review'): MetaEvidence => ({
+    kind: 'record',
+    name: '09 - Eric',
+    minutes: 400,
+    files: 1,
+    copies: 1,
+    stage4: { class: cls, reason: cls === 'review' ? 'runtime' : null, detail: null },
+    title: 'Eric',
+    otherTitles: [],
+    seriesTitles: [],
+    volume: 9,
+    drama: false,
+    dramaNumber: null,
+    nameAuthors: [],
+    tagNarrators: [],
+    paths: ['Discworld/09 - Eric/01.mp3'],
+    tags: null,
+    record,
+    candidates: [],
+  });
+  const none = { primary: null, secondary: null };
+  it('a record stage 4 did not confirm lends nothing in the English library', () => {
+    const e = evOf(rec(), 'review');
+    const f = decideUnit(e, none, 'x', { multiNarratorMin: 2, rules: ENGLISH_META.rules }).fields;
+    for (const k of [
+      'store_id',
+      'cover',
+      'description',
+      'genres',
+      'categories',
+      'year',
+      'publisher',
+    ])
+      expect([k, f[k].decision.value]).toEqual([k, null]);
+    expect(f.store_id.decision.reason).toMatch(/not confirmed/);
+    expect(f.language.decision).toMatchObject({ value: 'en', source: 'rules', flagged: false });
+  });
+  it('a confirmed record still lends its fields; the Japanese design is unchanged', () => {
+    const e = evOf(rec({ title: 'Eric', authors: ['Terry Pratchett'] }), 'auto');
+    const f = decideUnit(e, none, 'x', { multiNarratorMin: 2, rules: ENGLISH_META.rules }).fields;
+    expect(f.store_id.decision).toMatchObject({ value: 'audible-us:B08JJN74LL', flagged: false });
+    const ja = decideUnit(evOf(rec(), 'review'), none, 'x', { multiNarratorMin: 2 }).fields;
+    expect(ja.description.decision).toMatchObject({
+      value: 'The Official podcast for Eric Metaxas!',
+      source: 'rules_guess',
+      flagged: true,
+    });
   });
 });

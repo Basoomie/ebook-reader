@@ -267,9 +267,12 @@ export async function loadPlanInputs(
   const values = new Map<string, Record<string, unknown>>();
   for (const r of (await paged(
     db,
-    `SELECT rowid AS _k, item_key, field, value_json FROM ai_values WHERE stage = ?`,
+    `SELECT rowid AS _k, item_key, field, value_json, flagged FROM ai_values WHERE stage = ?`,
     [lib.aiStage],
-  )) as { item_key: string; field: string; value_json: string | null }[]) {
+  )) as { item_key: string; field: string; value_json: string | null; flagged: number }[]) {
+    // WP22b (English rules 5): a record stage 4 did not confirm lends nothing, not even its id
+    // as the ASIN (metadata.json's store id falls back to the record). Japanese: as before.
+    if (lib.language === 'en' && r.field === 'record' && r.flagged) continue;
     const v = values.get(r.item_key) ?? {};
     v[r.field] = r.value_json === null ? null : (JSON.parse(r.value_json) as unknown);
     values.set(r.item_key, v);

@@ -27,7 +27,11 @@ import {
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const META_PROMPT_VERSION_EN = 'audio5en-v1';
 /** Raised when a code change can change the decisions (decided again, nobody asked again). */
-export const META_RULES_VERSION_EN = 4;
+/**
+ * 5 (WP22b stop 1): a record stage 4 did not confirm lends none of its fields
+ * (`unconfirmedLendsNothing`).
+ */
+export const META_RULES_VERSION_EN = 5;
 
 // ---------------------------------------------------------------------------------------------
 // the question
