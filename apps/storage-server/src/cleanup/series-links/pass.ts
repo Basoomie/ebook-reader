@@ -46,8 +46,55 @@ export type SlPhase = (typeof SL_PHASES)[number];
 export type SlMode = 'off' | 'analyse' | 'on';
 export type SlPart = 'isbn' | 'amazon';
 export const SL_PARTS: readonly SlPart[] = ['isbn', 'amazon'];
-/** The Calibre identifier each part adds. */
+/** The Calibre identifier each part adds ('isbn': the 読書メーター store list, see STORE_KINDS). */
 export const SL_KEY: Record<SlPart, string> = { isbn: 'isbn', amazon: 'amazon_jp' };
+
+/**
+ * The ids a book's 読書メーター listing's store list gives (the 'isbn' part): every one its
+ * series-mates have and it lacks (2026-11-29, measured: honto 2,999, ebookjapan 3,098, U-NEXT
+ * 3,121, Rakuten 1,044, BOOK☆WALKER 224 books whose own listing names the store, never written:
+ * stage 4 adds store ids only from its own 読書メーター match, and the later passes that changed
+ * the listing changed only the 読書メーター id).
+ */
+export const STORE_KINDS = [
+  'isbn',
+  'honto',
+  'ebookjapan',
+  'unext',
+  'rakuten',
+  'bookwalker',
+] as const;
+
+/** The stores as the page names them. */
+export const STORE_LABELS: Record<string, string> = {
+  isbn: 'ISBN',
+  honto: 'honto',
+  ebookjapan: 'ebookjapan',
+  unext: 'U-NEXT',
+  rakuten: 'Rakuten',
+  bookwalker: 'BOOK☆WALKER',
+};
+
+/** A row's found ids: the store list part keeps them as JSON (a run before kept the ISBN alone). */
+export function storeValues(part: SlPart, value: string | null): Record<string, string> {
+  if (!value) return {};
+  if (part !== 'isbn') return { [SL_KEY[part]]: value };
+  if (!value.startsWith('{')) return { isbn: value };
+  try {
+    const v = JSON.parse(value) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** The store list part's source: the listing id, then the kinds wanted ("123|honto,isbn"). */
+export function storeSource(source: string | null): { listing: string; kinds: string[] } {
+  const [listing, kinds] = (source ?? '').split('|');
+  return { listing, kinds: kinds ? kinds.split(',').filter(Boolean) : ['isbn'] };
+}
 
 export const SL_SPOT_SIZE = 50;
 export const SL_SPOT_MAX_WRONG = 0;
@@ -382,7 +429,7 @@ export class SeriesLinksPass {
       for (const r of main
         .prepare(
           `SELECT book_id, type, value FROM book_identifiers WHERE book_id IN (${bph})
-             AND type IN ('isbn', 'amazon_jp', 'bookmeter')`,
+             AND type IN (${[...STORE_KINDS, 'amazon_jp', 'bookmeter'].map((k) => `'${k}'`).join(', ')})`,
         )
         .all(...list.map((b) => b.bid)) as { book_id: string; type: string; value: string }[])
         (ids.get(r.book_id) ?? ids.set(r.book_id, {}).get(r.book_id)!)[r.type] = r.value;
@@ -391,8 +438,9 @@ export class SeriesLinksPass {
       this.db.transaction(() => {
         for (const b of list) {
           const own = ids.get(b.bid) ?? {};
-          if (has('isbn') && !own.isbn && own.bookmeter && !this.isYours(b.u)) {
-            put.run(this.lib, b.u, b.cid, 'isbn', sid, own.bookmeter, now);
+          const want = STORE_KINDS.filter((k) => has(k) && !own[k]);
+          if (want.length && own.bookmeter && !this.isYours(b.u)) {
+            put.run(this.lib, b.u, b.cid, 'isbn', sid, `${own.bookmeter}|${want.join(',')}`, now);
             p.select.isbn++;
           }
           if (has('amazon_jp') && !own.amazon_jp && !this.isYours(b.u)) {
@@ -498,8 +546,8 @@ export class SeriesLinksPass {
     return part === 'isbn'
       ? {
           site: 'bookmeter',
-          key: `stores:${source}`,
-          url: bookmeterStoresUrl(source),
+          key: `stores:${storeSource(source).listing}`,
+          url: bookmeterStoresUrl(storeSource(source).listing),
           accept: 'application/json, text/javascript, */*; q=0.01',
           priority: SL_PRIORITY,
         }
@@ -568,11 +616,21 @@ export class SeriesLinksPass {
           continue;
         }
         if (r.part === 'isbn') {
-          const isbn = cleanIsbn(parseBookmeterStores(body).isbn);
-          if (!isbn) out('none', null, 'Its 読書メーター listing names no ISBN');
-          else if (held(r.calibre_uuid)('isbn', isbn))
-            out('none', isbn, 'Another book holds this ISBN');
-          else out('found', isbn, null);
+          // Every kind its series-mates have and it lacks, from its own listing's store list.
+          const st = parseBookmeterStores(body) as Record<string, string | undefined>;
+          const got: Record<string, string> = {};
+          const heldKinds: string[] = [];
+          for (const k of storeSource(r.source).kinds) {
+            const v = k === 'isbn' ? cleanIsbn(st.isbn) : (st[k] ?? null);
+            if (!v) continue;
+            if (held(r.calibre_uuid)(k, v)) heldKinds.push(k);
+            else got[k] = v;
+          }
+          const heldWhy = heldKinds.length
+            ? `Another book holds its ${heldKinds.map((k) => STORE_LABELS[k] ?? k).join(', ')}`
+            : null;
+          if (Object.keys(got).length) out('found', JSON.stringify(got), heldWhy);
+          else out('none', null, heldWhy ?? 'Its 読書メーター listing names none of them');
           continue;
         }
         // Amazon: rule B on the series, the book's own search results as its list.
@@ -660,7 +718,10 @@ export class SeriesLinksPass {
     const ids = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers ?? {};
     if (ids.natively) return null;
     return r.part === 'isbn'
-      ? this.deps.analysis.nativelyId(ids.amazon_jp ?? null, value)
+      ? this.deps.analysis.nativelyId(
+          ids.amazon_jp ?? null,
+          storeValues('isbn', value).isbn ?? ids.isbn ?? null,
+        )
       : this.deps.analysis.nativelyId(value, ids.isbn ?? null);
   }
 
@@ -731,7 +792,7 @@ export class SeriesLinksPass {
     );
     const add: Record<string, string> = {};
     for (const f of found) {
-      add[SL_KEY[f.part]] = f.value;
+      Object.assign(add, storeValues(f.part, f.value));
       if (f.natively) add.natively = f.natively;
     }
     const { ids, added } = idsWith(book.identifiers, add);

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { slBar, slLines, slSpotLine, type SlStatus } from './series-links-text';
+import { slBar, slLines, slLinks, slSpotLine, type SlStatus } from './series-links-text';
 
 const base = (
   over: Partial<SlStatus['progress']> = {},
@@ -55,13 +55,40 @@ describe('store links in a series: the card', () => {
       }
     );
     expect(slLines(s)).toEqual([
-      'Books missing a link their series has: 120 without the ISBN (with a 読書メーター listing), 30 without the Amazon id (Amazon never asked).',
-      'Found: ISBN 80 (40 not found), Amazon 20 (10 not found).',
+      'Books missing a link their series has: 120 with a 読書メーター listing to read, 30 without the Amazon id (Amazon never asked).',
+      'Found: from 読書メーター store lists 80 books (40 none), Amazon 20 (10 not found).',
       'Books: 90 to write, 0 written.',
       'Left alone: 3 wait: another change of their store links is open, 2 with store links you edited.'
     ]);
     expect(slSpotLine(s)).toBe(
       'Spot check: 10 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
     );
+  });
+});
+
+describe('store links in a series: the links shown', () => {
+  it('shows every store the store list part adds, each with its page', () => {
+    expect(
+      slLinks('isbn', JSON.stringify({ isbn: '9784000000024', honto: '222', unext: 'BSD1/BID2' }))
+    ).toEqual([
+      {
+        kind: 'isbn',
+        label: 'ISBN',
+        id: '9784000000024',
+        url: 'https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=9784000000024'
+      },
+      { kind: 'honto', label: 'honto', id: '222', url: 'https://honto.jp/ebook/pd_222.html' },
+      {
+        kind: 'unext',
+        label: 'U-NEXT',
+        id: 'BSD1/BID2',
+        url: 'https://video.unext.jp/book/title/BSD1/BID2'
+      }
+    ]);
+  });
+  it('reads a run before (the ISBN alone) and Amazon', () => {
+    expect(slLinks('isbn', '9784000000024').map((k) => k.label)).toEqual(['ISBN']);
+    expect(slLinks('amazon', 'B000000001')[0].url).toBe('https://www.amazon.co.jp/dp/B000000001');
+    expect(slLinks('isbn', null)).toEqual([]);
   });
 });
