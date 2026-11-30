@@ -35,6 +35,7 @@
  * change the user undid is made again, a value another book holds is added (unless one book).
  */
 import type Database from 'better-sqlite3';
+import { proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
 import type { Stage2Batches } from '../stage2-batches';
@@ -1087,19 +1088,20 @@ export class SeriesLinksPass {
   } {
     const st = this.state();
     const p = st.progress;
+    // From the counts cleanup.db 49's triggers keep (its proposals are stage 4's identifiers; by
+    // library and analysis alone it once read every row of the library's proposals, 4.9-10.6 s on
+    // the NAS every card poll). Only the states it has, as before.
     const proposals: Record<string, number> = {};
-    for (const r of this.db
-      .prepare(
-        // Through the page-status index (its proposals are stage 4's identifiers): by library and
-        // analysis alone it read every row of the library's proposals, 4.9-10.6 s on the NAS every
-        // card poll (2026-11-29: the card held the server 4 s, health checks over 3 s); 7 ms here.
-        `SELECT state, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-         WHERE stage = 4 AND library_id = ?
-           AND state IN ('proposed', 'queued', 'applied', 'kept', 'skipped', 'undone')
-           AND field = 'identifiers' AND analysis_id = ? GROUP BY state`,
-      )
-      .all(this.lib, slAnalysisId(p.run)) as { state: string; n: number }[])
-      proposals[r.state] = r.n;
+    for (const [state, n] of Object.entries(
+      proposalCountsByState(this.db, {
+        library: this.lib,
+        stage: 4,
+        analysis: slAnalysisId(p.run),
+        fields: ['identifiers'],
+        states: ['proposed', 'queued', 'applied', 'kept', 'skipped', 'undone'],
+      }),
+    ))
+      if (n > 0) proposals[state] = n;
     const c = this.spotCounts();
     const bar =
       p.phase === 'select'

@@ -782,6 +782,12 @@ export class Stage2Batches {
    * snapshot only when there are such holds and the snapshot changed since the last look.
    */
   private liftNameHolds(libraryId: string): void {
+    // Only a new snapshot can lift a hold: looked at first (the held proposals' query read every
+    // review proposal of the stage on each plan, 2026-11-30). A snapshot already looked at with
+    // holds is not looked at again, as before; one seen with none is (nothing was marked).
+    const snapFile = snapshotFile(this.deps.cacheDir, libraryId);
+    const at = snapshotTime(snapFile);
+    if (at === this.nameHoldsCheckedAt) return;
     const held = this.db
       .prepare(
         `SELECT id, calibre_uuid, field, new_json FROM proposed_changes
@@ -796,9 +802,6 @@ export class Stage2Batches {
       new_json: string;
     }[];
     if (held.length === 0) return;
-    const snapFile = snapshotFile(this.deps.cacheDir, libraryId);
-    const at = snapshotTime(snapFile);
-    if (at === this.nameHoldsCheckedAt) return;
     this.nameHoldsCheckedAt = at;
     const snap = readStage2Snapshot(snapFile);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));

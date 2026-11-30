@@ -24,6 +24,7 @@
  * the user's is touched, a value the user undid is removed again.
  */
 import type Database from 'better-sqlite3';
+import { proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
 import type { Stage2Batches } from '../stage2-batches';
@@ -1181,14 +1182,14 @@ export class SharedIdsPass {
 
   /** The pass's proposals by state (written, still to write, set aside). */
   proposalCounts(run: number): Record<string, number> {
-    const out: Record<string, number> = {};
-    const q = this.db.prepare(
-      `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-       WHERE stage = 4 AND library_id = ? AND state = ? AND field = 'identifiers' AND analysis_id = ?`,
-    );
-    for (const s of ['proposed', 'queued', 'applied', 'skipped', 'undone'])
-      out[s] = (q.get(this.lib, s, sidAnalysisId(run)) as { n: number }).n;
-    return out;
+    // From the counts cleanup.db 49's triggers keep (2026-11-30: counted on every card poll).
+    return proposalCountsByState(this.db, {
+      library: this.lib,
+      stage: 4,
+      analysis: sidAnalysisId(run),
+      fields: ['identifiers'],
+      states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
+    });
   }
 
   /** The removals by key and how decided, and by what became of their proposal. */
