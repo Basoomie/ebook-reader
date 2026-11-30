@@ -29,6 +29,13 @@
  *
  * Nothing here writes a file: the server reads the trees through read-only mounts; the
  * sidecar's writer does every rename, link, copy and deletion. Every phase shows its progress.
+ *
+ * WP22b: one switch per library (the English library: english -> english-old, english-new ->
+ * english; no AI area, no merge wait, no old copy script's files). The folder names come from
+ * the library (library.ts); its state is its own row of audio_switch. Before the deletion every
+ * file of the old English library that isn't audio or Audiobookshelf's own is read again against
+ * its torrent twin; a file with no twin was linked under `_from-library/` with the library-only
+ * audio (the user, 2026-11-30).
  */
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
@@ -38,7 +45,7 @@ import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { getSettings } from '../settings';
 import { hashFile, insideRoot, lstatEntry, ReadPacer } from './audio-source-fs';
 import { walkTree, type ManifestEntry } from './build-check';
-import { AREA_FOLDERS } from './build-plan';
+import { JAPANESE_AUDIO, ownerOf, type AudioLibrary } from './library';
 import { KEEP_PAUSED_AT, MARK_PAUSED_AT, shiftPastPause } from './pause-time';
 import type {
   AudioStage6,
@@ -56,7 +63,6 @@ import {
   type SwitchMove,
 } from './switch-remap';
 
-const OWNER = DISK_OWNERS.audio6switch;
 /** Switch batches are numbered from here, so a report never meets a build batch's id. */
 export const SWITCH_BATCH_BASE = 1_000_000_000;
 const AUDIO_EXT = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
@@ -69,13 +75,18 @@ const INVENTORY = [
   '.processed_files.json',
 ];
 /** Folders of media/audiobooks the switch knows (their last part; Audiobookshelf's folders). */
-const SWITCH_FOLDERS = [
-  'japanese',
-  'japanese-new',
-  'japanese-old',
-  'japanese-generated',
-  'japanese-generated-new',
-];
+function switchFolders(lib: AudioLibrary): string[] {
+  return [
+    lib.folder,
+    lib.buildFolders.main,
+    lib.oldFolder,
+    lib.liveFolders.ai,
+    lib.buildFolders.ai,
+  ].filter((x): x is string => !!x);
+}
+
+/** Audiobookshelf's own files in the old library (deleted with it, never twins). */
+const ABS_OWN = /(^|\/)(metadata\.json|cover\.(jpe?g|png|webp))$/i;
 
 export type SwitchAction = 'switch' | 'undo' | 'delete';
 export type SwitchState = 'none' | 'running' | 'switched' | 'deleted';
@@ -144,6 +155,10 @@ export interface SwitchDeps {
    */
   absLibraries: () => Promise<{ name: string | null; folders: string[] }[] | null>;
   log?: (m: string) => void;
+  /** WP22b: the library (default Japanese). */
+  library?: AudioLibrary;
+  /** WP22b: whether another library's switch is running (the reader's hold is one). */
+  otherRunning?: () => boolean;
 }
 
 export interface SwitchProgress {
@@ -241,6 +256,8 @@ interface OpRow {
 
 export interface SwitchBatch {
   id: number;
+  /** WP22b: the library whose folders the batch changes (absent: Japanese). */
+  library?: string;
   kind: 'switch';
   leaseSeconds: number;
   ops: {
@@ -301,8 +318,16 @@ export class AudioSwitch {
   /** True while a sidecar phase may hand out batches (the switch holds the disk lock). */
   private handing = false;
 
+  /** WP22b: the library, its audio_switch row and its disk-lock owner name. */
+  readonly lib: AudioLibrary;
+  private readonly sid: number;
+  private readonly OWNER: string;
+
   constructor(private readonly deps: SwitchDeps) {
     this.db = deps.db;
+    this.lib = deps.library ?? JAPANESE_AUDIO;
+    this.sid = this.lib.stateId;
+    this.OWNER = ownerOf(this.lib, DISK_OWNERS.audio6switch);
   }
 
   /** The reader's side (set by the server once the audiobook services exist). */
@@ -317,7 +342,8 @@ export class AudioSwitch {
    */
   syncMergeWait(): void {
     const r = this.reader;
-    if (!r) return;
+    // WP22b: the merge wait is the Japanese switch's (merges never wrote into the English folder).
+    if (!r || !this.lib.primary) return;
     const st = this.row().state;
     const switched =
       st === 'deleted' ||
@@ -332,7 +358,7 @@ export class AudioSwitch {
   private row(): SwitchRow {
     return this.db
       .prepare(
-        'SELECT state, progress_json, pause_reason, pause_detail FROM audio_switch WHERE id = 1',
+        `SELECT state, progress_json, pause_reason, pause_detail FROM audio_switch WHERE id = ${this.sid}`,
       )
       .get() as SwitchRow;
   }
@@ -359,13 +385,13 @@ export class AudioSwitch {
     if (state)
       this.db
         .prepare(
-          `UPDATE audio_switch SET state = ?, progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+          `UPDATE audio_switch SET state = ?, progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(state, JSON.stringify(p), Date.now());
     else
       this.db
         .prepare(
-          `UPDATE audio_switch SET progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+          `UPDATE audio_switch SET progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(JSON.stringify(p), Date.now());
   }
@@ -376,7 +402,7 @@ export class AudioSwitch {
       this.db
         .prepare(
           `UPDATE audio_switch SET pause_reason = ?, pause_detail = ?,
-             progress_json = ${MARK_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+             progress_json = ${MARK_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(reason, detail ? detail.slice(0, 2000) : null, now, now);
     else {
@@ -385,7 +411,7 @@ export class AudioSwitch {
       this.db
         .prepare(
           `UPDATE audio_switch SET pause_reason = NULL, pause_detail = NULL,
-             progress_json = coalesce(?, progress_json), updated_at = ? WHERE id = 1`,
+             progress_json = coalesce(?, progress_json), updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(p ? JSON.stringify(shiftPastPause(p, now)) : null, now);
     }
@@ -416,7 +442,11 @@ export class AudioSwitch {
   private stage6Ready(): { ok: boolean; why: string | null; check: Stage6Check | null } {
     const p6 = this.deps.stage6.progress();
     if (!p6 || p6.phase !== 'done')
-      return { ok: false, why: 'Stage 6 has not built and checked japanese-new', check: null };
+      return {
+        ok: false,
+        why: `Stage 6 has not built and checked ${this.lib.buildFolders.main}`,
+        check: null,
+      };
     if (!p6.check?.passed)
       return { ok: false, why: 'Stage 6’s check has not passed', check: p6.check };
     return { ok: true, why: null, check: p6.check };
@@ -424,10 +454,10 @@ export class AudioSwitch {
 
   /**
    * The library's audio folder as the reader stores its links (libraries.audio_dir): always
-   * `japanese` here (the renames are of that folder).
+   * the library's own folder (`japanese`, `english`): the renames are of that folder.
    */
   private libraryFolder(): string {
-    return 'japanese';
+    return this.lib.folder;
   }
 
   /**
@@ -443,6 +473,8 @@ export class AudioSwitch {
     const out: string[] = [];
     const st = this.row().state;
     if (st === 'running') out.push('The switch is working (or paused): finish or cancel it first');
+    if (this.deps.otherRunning?.())
+      out.push('The other library’s switch is working: wait until it is done');
     if (!this.deps.roots.media)
       out.push('CLEANUP_AUDIO_MEDIA_DIR is not set: the folders can’t be read');
     if (!this.reader) out.push('The reader’s audiobooks are not set up on this server');
@@ -451,9 +483,11 @@ export class AudioSwitch {
       if (st !== 'none') out.push('Already switched');
       const r = this.stage6Ready();
       if (!r.ok) out.push(r.why!);
-      if (this.reader && !this.reader.audioFolders().includes('japanese'))
+      // The Japanese library's links were the switch's reason to exist; the English library may
+      // have no reader library at all (then there are no links to remap).
+      if (this.lib.primary && this.reader && !this.reader.audioFolders().includes(this.lib.folder))
         out.push(
-          'No reader library has the audio folder japanese (cli library set … --audio-dir japanese)',
+          `No reader library has the audio folder ${this.lib.folder} (cli library set … --audio-dir ${this.lib.folder})`,
         );
       const moves = this.moveCounts();
       if (moves.unaccounted)
@@ -464,7 +498,8 @@ export class AudioSwitch {
         );
       if (this.reader) out.push(...this.reader.busy());
     } else if (action === 'undo') {
-      if (st !== 'switched') out.push('Nothing to undo (not switched, or japanese-old is deleted)');
+      if (st !== 'switched')
+        out.push(`Nothing to undo (not switched, or ${this.lib.oldFolder} is deleted)`);
       if (this.reader) out.push(...this.reader.busy());
     } else if (action === 'delete') {
       if (st !== 'switched') out.push('Not switched');
@@ -492,7 +527,7 @@ export class AudioSwitch {
       return [
         'Audiobookshelf could not be asked which folders its libraries use (check the address and key in Settings)',
       ];
-    const names = action === 'delete' ? ['japanese-old'] : SWITCH_FOLDERS;
+    const names = action === 'delete' ? [this.lib.oldFolder] : switchFolders(this.lib);
     // Whole paths: a library elsewhere with the same last name (a podcasts library on
     // /podcasts/japanese, found live 2026-11-20) is not one of these folders.
     const root = getSettings(this.db).audiobooks.absMediaFolder;
@@ -515,14 +550,14 @@ export class AudioSwitch {
     if (!refusals.length) refusals.push(...(await this.absProblems(action)));
     if (action === 'switch' && !refusals.length) {
       const media = this.deps.roots.media!;
-      if (await lstatEntry(path.join(media, 'japanese-old')))
-        refusals.push('media/audiobooks/japanese-old exists already');
-      if (await lstatEntry(path.join(media, 'japanese-generated')))
+      if (await lstatEntry(path.join(media, this.lib.oldFolder)))
+        refusals.push(`media/audiobooks/${this.lib.oldFolder} exists already`);
+      if (this.lib.liveFolders.ai && (await lstatEntry(path.join(media, this.lib.liveFolders.ai))))
         refusals.push(
-          'media/audiobooks/japanese-generated exists (a TTS audiobook was made): its folder must move into the torrents first (checklist 2.3)',
+          `media/audiobooks/${this.lib.liveFolders.ai} exists (a TTS audiobook was made): its folder must move into the torrents first (checklist 2.3)`,
         );
-      if (!(await lstatEntry(path.join(media, AREA_FOLDERS.main))))
-        refusals.push(`media/audiobooks/${AREA_FOLDERS.main} is missing`);
+      if (!(await lstatEntry(path.join(media, this.lib.buildFolders.main))))
+        refusals.push(`media/audiobooks/${this.lib.buildFolders.main} is missing`);
     }
     if (refusals.length) throw new Error(refusals.join('; '));
     const history = this.progress()?.history ?? [];
@@ -530,7 +565,7 @@ export class AudioSwitch {
     if (action !== 'delete') {
       // The hold first, in the same turn as the busy check (nothing can start in between).
       this.reader!.setHold('switch', true);
-      this.reader!.setHold('merge_wait', true);
+      if (this.lib.primary) this.reader!.setHold('merge_wait', true);
       p.linksBefore = this.linkRows().length;
     }
     this.setPause(null);
@@ -638,7 +673,11 @@ export class AudioSwitch {
     this.expireLeases(now);
     const p = this.progress();
     if (!p || !this.isRunning() || this.pause()) return null;
-    if (!this.handing || !this.deps.lock.holds(OWNER) || this.deps.lock.shouldYield(OWNER))
+    if (
+      !this.handing ||
+      !this.deps.lock.holds(this.OWNER) ||
+      this.deps.lock.shouldYield(this.OWNER)
+    )
       return null;
     if (this.inFlight(now)) return null;
     const s = getSettings(this.db).audiobooks;
@@ -745,7 +784,7 @@ export class AudioSwitch {
   /** Stops handing out batches and gives the disk lock back once nothing is out. */
   giveBack(): void {
     this.handing = false;
-    if (this.deps.lock.holds(OWNER) && !this.inFlight()) this.deps.lock.release(OWNER);
+    if (this.deps.lock.holds(this.OWNER) && !this.inFlight()) this.deps.lock.release(this.OWNER);
   }
 
   isHanding(): boolean {
@@ -839,18 +878,22 @@ export class AudioSwitch {
       await sleep(1000);
       return 'wait';
     }
-    if (!this.deps.lock.holds(OWNER)) {
+    if (!this.deps.lock.holds(this.OWNER)) {
       p.waiting = this.deps.lock.calibreBusy()
         ? 'Waiting while the Calibre cleanup uses the disk'
         : null;
       this.save(p);
       const until = Date.now() + 2000;
-      const got = await this.deps.lock.acquire(OWNER, 'audio', () => stop() || Date.now() > until);
+      const got = await this.deps.lock.acquire(
+        this.OWNER,
+        'audio',
+        () => stop() || Date.now() > until,
+      );
       if (!got) return 'wait';
     }
-    if (this.deps.lock.shouldYield(OWNER)) {
+    if (this.deps.lock.shouldYield(this.OWNER)) {
       this.handing = false;
-      if (!this.inFlight()) this.deps.lock.release(OWNER);
+      if (!this.inFlight()) this.deps.lock.release(this.OWNER);
       await sleep(500);
       return 'wait';
     }
@@ -998,7 +1041,7 @@ export class AudioSwitch {
       case 'switch:release':
       case 'undo:release':
         r.setHold('switch', false);
-        r.setHold('merge_wait', p.action === 'undo');
+        if (this.lib.primary) r.setHold('merge_wait', p.action === 'undo');
         r.resumeMerges();
         r.wakeScan();
         return 'next';
@@ -1011,7 +1054,7 @@ export class AudioSwitch {
       case 'delete:list':
         return this.deleteList(p, stop, media);
       case 'delete:delete': {
-        const d = await this.sidecarPhase(p, 'delete', stop, 'deleting japanese-old');
+        const d = await this.sidecarPhase(p, 'delete', stop, `deleting ${this.lib.oldFolder}`);
         if (d !== 'done') return d === 'paused' ? 'paused' : 'stay';
         return 'next';
       }
@@ -1030,9 +1073,9 @@ export class AudioSwitch {
       (
         this.db
           .prepare(
-            `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL`,
+            `SELECT rel_path FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL`,
           )
-          .all() as { rel_path: string }[]
+          .all(this.lib.key) as { rel_path: string }[]
       ).map((x) => x.rel_path),
     );
   }
@@ -1044,13 +1087,13 @@ export class AudioSwitch {
     if (!(await this.calibreFirst(p, stop))) return 'stay';
     const media = this.deps.roots.media!;
     const expected = this.knownLibraryFiles().size;
-    this.bar(p, 'listing japanese (files that arrived after stage 1)', 0, expected);
-    const out = await walkTree(path.join(media, 'japanese'), {
+    const listing = `listing ${this.lib.folder} (files that arrived after stage 1)`;
+    this.bar(p, listing, 0, expected);
+    const out = await walkTree(path.join(media, this.lib.folder), {
       shouldStop: stop,
       shouldPause: () => this.deps.lock.calibreBusy(),
       onEntries: (n) => {
-        if (n % 2000 === 0)
-          this.bar(p, 'listing japanese (files that arrived after stage 1)', n, expected);
+        if (n % 2000 === 0) this.bar(p, listing, n, expected);
       },
     });
     if (!out) return 'stay';
@@ -1063,7 +1106,7 @@ export class AudioSwitch {
     if (p.lateArrivals.length) {
       this.setPause(
         'late_arrivals',
-        `${p.lateArrivals.length} audio files arrived in japanese after stage 1 (e.g. ${p.lateArrivals[0]}): they would stay in japanese-old. Decide what to do with them, then cancel or continue.`,
+        `${p.lateArrivals.length} audio files arrived in ${this.lib.folder} after stage 1 (e.g. ${p.lateArrivals[0]}): they would stay in ${this.lib.oldFolder}. Decide what to do with them, then cancel or continue.`,
       );
       return 'paused';
     }
@@ -1145,16 +1188,16 @@ export class AudioSwitch {
           Math.round(total / 1e6),
         );
         if (stop()) {
-          this.deps.lock.release(OWNER);
+          this.deps.lock.release(this.OWNER);
           return 'stay';
         }
-        if (!(await this.deps.lock.acquire(OWNER, 'audio', stop))) return 'stay';
+        if (!(await this.deps.lock.acquire(this.OWNER, 'audio', stop))) return 'stay';
         const h = await hashFile(
-          insideRoot(path.join(media, 'japanese'), f.rel),
+          insideRoot(path.join(media, this.lib.folder), f.rel),
           pacer,
-          () => this.deps.lock.shouldYield(OWNER) || stop(),
+          () => this.deps.lock.shouldYield(this.OWNER) || stop(),
         );
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.OWNER);
         if (h === null) {
           await sleep(1000);
           return 'stay';
@@ -1172,7 +1215,7 @@ export class AudioSwitch {
         ops.push({
           seq: ++seq,
           kind: 'from_library',
-          src_rel: `japanese/${f.rel}`,
+          src_rel: `${this.lib.folder}/${f.rel}`,
           src_raw: null,
           dst: f.dst,
           size: f.size,
@@ -1277,6 +1320,15 @@ export class AudioSwitch {
   }
 
   /** What stage 6's check is told about the switch's own additions. */
+  /** Where each build folder is: its own name before the renames, the live name after them. */
+  private areaMap(switched: boolean): Record<string, string> {
+    const b = this.lib.buildFolders;
+    const l = this.lib.liveFolders;
+    const m: Record<string, string> = { [b.main]: switched ? l.main : b.main };
+    if (b.ai && l.ai) m[b.ai] = switched ? l.ai : b.ai;
+    return m;
+  }
+
   private checkContext(switched: boolean): CheckContext {
     const media = this.deps.roots.media!;
     const files = this.fromLibraryPaths();
@@ -1290,10 +1342,8 @@ export class AudioSwitch {
       libraryLinks.set(f.rel, 2);
     }
     return {
-      areas: switched
-        ? { [AREA_FOLDERS.main]: 'japanese', [AREA_FOLDERS.ai]: 'japanese-generated' }
-        : { [AREA_FOLDERS.main]: AREA_FOLDERS.main, [AREA_FOLDERS.ai]: AREA_FOLDERS.ai },
-      libraryRoot: path.join(media, switched ? 'japanese-old' : 'japanese'),
+      areas: this.areaMap(switched),
+      libraryRoot: path.join(media, switched ? this.lib.oldFolder : this.lib.folder),
       extraOps: [
         ...pending.folders.map((d) => ({ kind: 'folder' as const, dst: d, dev: null, ino: null })),
         ...files.map((f) => ({ kind: 'link' as const, dst: f.newPath, dev: f.dev, ino: f.ino })),
@@ -1442,31 +1492,34 @@ export class AudioSwitch {
   ): Promise<'next' | 'stay' | 'paused'> {
     const media = this.deps.roots.media!;
     if (!this.hasOps(p, 'rename')) {
+      const L = this.lib.folder;
       const pairs: [string, string][] = undo
         ? [
-            ['japanese', 'japanese-new'],
-            ['japanese-old', 'japanese'],
+            [L, this.lib.buildFolders.main],
+            [this.lib.oldFolder, L],
           ]
         : [
-            ['japanese', 'japanese-old'],
-            ['japanese-new', 'japanese'],
+            [L, this.lib.oldFolder],
+            [this.lib.buildFolders.main, L],
           ];
+      const genNew = this.lib.buildFolders.ai;
+      const gen = this.lib.liveFolders.ai;
       const last = [...p.history]
         .reverse()
         .find((h) => h.action === 'switch' && h.result === 'done');
       const switchRun = undo ? this.lastSwitchProgress() : null;
-      if (!undo && (await lstatEntry(path.join(media, AREA_FOLDERS.ai))))
-        pairs.push(['japanese-generated-new', 'japanese-generated']);
-      if (undo && last && switchRun?.generatedRenamed) {
+      if (!undo && genNew && gen && (await lstatEntry(path.join(media, genNew))))
+        pairs.push([genNew, gen]);
+      if (undo && genNew && gen && last && switchRun?.generatedRenamed) {
         const extra = await this.generatedExtras();
         if (extra.length) {
           this.setPause(
             'generated_changed',
-            `japanese-generated holds files the build didn't make (e.g. ${extra[0]}): undo can't rename it back`,
+            `${gen} holds files the build didn't make (e.g. ${extra[0]}): undo can't rename it back`,
           );
           return 'paused';
         }
-        pairs.push(['japanese-generated', 'japanese-generated-new']);
+        pairs.push([gen, genNew]);
       }
       const ops: Parameters<AudioSwitch['planOps']>[2] = [];
       // The inodes: of each folder as it is before its own rename (a rename keeps the inode).
@@ -1494,7 +1547,7 @@ export class AudioSwitch {
         }),
       );
       this.planOps(p, 'rename', ops);
-      p.generatedRenamed = !undo && pairs.some(([f]) => f === 'japanese-generated-new');
+      p.generatedRenamed = !undo && !!genNew && pairs.some(([f]) => f === genNew);
       p.renamed = pairs.map(([from, to]) => ({ from, to }));
       this.save(p);
     }
@@ -1517,17 +1570,19 @@ export class AudioSwitch {
     // The last finished switch: its links (status 'restored' rows are Undo's own).
     const r = this.db
       .prepare(
-        `SELECT run_id FROM audio_switch_links WHERE outcome <> 'restored' ORDER BY rowid DESC LIMIT 1`,
+        `SELECT run_id FROM audio_switch_links WHERE outcome <> 'restored'
+           AND run_id IN (SELECT run_id FROM audio_switch_ops WHERE phase = 'rename' AND dst = ?)
+           ORDER BY rowid DESC LIMIT 1`,
       )
-      .get() as { run_id: string } | undefined;
+      .get(this.lib.folder) as { run_id: string } | undefined;
     if (!r) return null;
     const gen =
       this.db
         .prepare(
           `SELECT 1 FROM audio_switch_ops WHERE run_id = ? AND phase = 'rename'
-           AND src_rel = 'japanese-generated-new' AND state = 'done' LIMIT 1`,
+           AND src_rel = ? AND state = 'done' LIMIT 1`,
         )
-        .get(r.run_id) !== undefined;
+        .get(r.run_id, this.lib.buildFolders.ai ?? '') !== undefined;
     return { generatedRenamed: gen, runId: r.run_id };
   }
 
@@ -1539,12 +1594,14 @@ export class AudioSwitch {
       (
         this.db
           .prepare(`SELECT dst FROM audio_build_ops WHERE analysis_id = ? AND dst LIKE ?`)
-          .all(a, `${AREA_FOLDERS.ai}/%`) as { dst: string }[]
+          .all(a, `${this.lib.buildFolders.ai ?? ''}/%`) as { dst: string }[]
       ).map((x) => afterRenames(x.dst)),
     );
-    const out = await walkTree(path.join(media, 'japanese-generated'));
+    const gen = this.lib.liveFolders.ai;
+    if (!gen) return [];
+    const out = await walkTree(path.join(media, gen));
     return (out?.entries ?? [])
-      .map((e) => `japanese-generated/${e.rel}`)
+      .map((e) => `${gen}/${e.rel}`)
       .filter(
         (rel) =>
           !planned.has(rel) &&
@@ -1654,9 +1711,9 @@ export class AudioSwitch {
       const dirs = new Set<string>();
       for (const r of this.db
         .prepare(
-          `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
+          `SELECT rel_path FROM audio_files WHERE library = ? AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
         )
-        .iterate() as Iterable<{ rel_path: string }>)
+        .iterate(this.lib.key) as Iterable<{ rel_path: string }>)
         dirs.add(dirOf(r.rel_path));
       return dirs.size;
     }
@@ -1742,22 +1799,32 @@ export class AudioSwitch {
       .prepare('SELECT 1 FROM audio_switch_files WHERE run_id = ? LIMIT 1')
       .get(p.runId);
     if (!has) {
-      const lib = this.db
-        .prepare(
-          `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
-           WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND (kind = 'archive' OR ext = '.pdf')`,
-        )
-        .all() as {
-        rel_path: string;
-        rel_path_raw: string | null;
-        size: number;
-        kind: string;
-        ext: string;
-      }[];
+      // The Japanese library: its PDFs and archives (checklist section 4). WP22b, the English
+      // library: every file that isn't audio or Audiobookshelf's own (the user: every non-audio
+      // file accounted for before the deletion).
+      const lib = (
+        this.db
+          .prepare(
+            this.lib.primary
+              ? `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
+                 WHERE library = ? AND root = 'library' AND gone_at IS NULL AND (kind = 'archive' OR ext = '.pdf')`
+              : `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
+                 WHERE library = ? AND root = 'library' AND gone_at IS NULL AND kind <> 'audio'`,
+          )
+          .all(this.lib.key) as {
+          rel_path: string;
+          rel_path_raw: string | null;
+          size: number;
+          kind: string;
+          ext: string;
+        }[]
+      ).filter((f) => this.lib.primary || !ABS_OWN.test(f.rel_path));
       const twin = this.db.prepare(
-        `SELECT rel_path, rel_path_raw FROM audio_files WHERE library = 'japanese' AND root = 'torrents' AND gone_at IS NULL AND size = ?
+        `SELECT rel_path, rel_path_raw FROM audio_files WHERE library = ? AND root = 'torrents' AND gone_at IS NULL AND size = ?
          AND (rel_path = ? OR rel_path LIKE ? ESCAPE '\\') ORDER BY rel_path LIMIT 1`,
       );
+      // A file the switch linked under _from-library (no twin before): that link is its twin.
+      const linked = new Map(this.fromLibraryPaths().map((f) => [f.rel, f.dst]));
       const ins = this.db.prepare(
         `INSERT INTO audio_switch_files (run_id, kind, lib_rel, lib_raw, torrent_rel, torrent_raw, size, state)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1765,12 +1832,17 @@ export class AudioSwitch {
       this.db.transaction(() => {
         for (const f of lib) {
           const name = baseOf(f.rel_path);
-          const t = twin.get(f.size, name, `%/${name.replace(/[%_\\]/g, (c) => `\\${c}`)}`) as
-            | { rel_path: string; rel_path_raw: string | null }
-            | undefined;
+          const found = twin.get(
+            this.lib.key,
+            f.size,
+            name,
+            `%/${name.replace(/[%_\\]/g, (c) => `\\${c}`)}`,
+          ) as { rel_path: string; rel_path_raw: string | null } | undefined;
+          const own = linked.get(f.rel_path);
+          const t = found ?? (own ? { rel_path: own, rel_path_raw: null } : undefined);
           ins.run(
             p.runId,
-            f.ext === '.pdf' ? 'pdf' : 'archive',
+            f.ext === '.pdf' ? 'pdf' : f.kind === 'archive' ? 'archive' : 'other',
             f.rel_path,
             f.rel_path_raw,
             t?.rel_path ?? null,
@@ -1816,13 +1888,13 @@ export class AudioSwitch {
       );
       if (!next) break;
       if (stop()) {
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.OWNER);
         return 'stay';
       }
-      if (!(await this.deps.lock.acquire(OWNER, 'audio', stop))) return 'stay';
-      const yieldNow = () => this.deps.lock.shouldYield(OWNER) || stop();
+      if (!(await this.deps.lock.acquire(this.OWNER, 'audio', stop))) return 'stay';
+      const yieldNow = () => this.deps.lock.shouldYield(this.OWNER) || stop();
       const libHash = await hashFile(
-        insideRoot(path.join(media, 'japanese-old'), next.lib_rel, next.lib_raw),
+        insideRoot(path.join(media, this.lib.oldFolder), next.lib_rel, next.lib_raw),
         pacer,
         yieldNow,
       ).catch(() => 'unreadable' as const);
@@ -1835,7 +1907,7 @@ export class AudioSwitch {
             ).catch(() => 'unreadable' as const)
           : libHash;
       if (libHash === null || torHash === null) {
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.OWNER);
         await sleep(1000);
         continue;
       }
@@ -1857,7 +1929,7 @@ export class AudioSwitch {
           next.lib_rel,
         );
     }
-    this.deps.lock.release(OWNER);
+    this.deps.lock.release(this.OWNER);
     const c = Object.fromEntries(
       (
         this.db
@@ -1879,7 +1951,7 @@ export class AudioSwitch {
     if (p.files.same !== p.files.total) {
       this.setPause(
         'files_differ',
-        `Of ${p.files.total} PDFs and archives, ${p.files.different} differ from their torrent twin, ${p.files.noTwin} have none, ${p.files.unreadable} couldn’t be read: nothing is deleted`,
+        `Of ${p.files.total} ${this.lib.primary ? 'PDFs and archives' : 'files that aren’t audio'}, ${p.files.different} differ from their torrent twin, ${p.files.noTwin} have none, ${p.files.unreadable} couldn’t be read: nothing is deleted`,
       );
       return 'paused';
     }
@@ -1894,8 +1966,9 @@ export class AudioSwitch {
     if (!this.hasOps(p, 'inventory')) {
       const ops: Parameters<AudioSwitch['planOps']>[2] = [];
       let seq = 0;
-      for (const name of INVENTORY) {
-        const st = await lstatEntry(path.join(media, 'japanese-old', name));
+      // The old copy script's files were the Japanese library's only.
+      for (const name of this.lib.primary ? INVENTORY : []) {
+        const st = await lstatEntry(path.join(media, this.lib.oldFolder, name));
         if (!st?.isFile) continue;
         ops.push({
           seq: ++seq,
@@ -1951,19 +2024,20 @@ export class AudioSwitch {
         }[]
       ).map((r) => [r.rel, r]),
     );
-    this.bar(p, 'listing japanese-old', 0, before.size);
-    const root = path.join(media, 'japanese-old');
+    const old = this.lib.oldFolder;
+    this.bar(p, `listing ${old}`, 0, before.size);
+    const root = path.join(media, old);
     const top = await lstatEntry(root);
-    if (!top?.isDir) throw new Error('media/audiobooks/japanese-old is missing');
+    if (!top?.isDir) throw new Error(`media/audiobooks/${old} is missing`);
     const out = await walkTree(root, {
       shouldStop: stop,
       shouldPause: () => this.deps.lock.calibreBusy(),
       onEntries: (n) => {
-        if (n % 2000 === 0) this.bar(p, 'listing japanese-old', n, before.size);
+        if (n % 2000 === 0) this.bar(p, `listing ${old}`, n, before.size);
       },
     });
     if (!out) return 'stay';
-    if (out.errors.length) throw new Error(`japanese-old could not be listed: ${out.errors[0]}`);
+    if (out.errors.length) throw new Error(`${old} could not be listed: ${out.errors[0]}`);
     const unknown: string[] = [];
     // Audiobookshelf's own files of the old library may have been rewritten by it before its
     // library was deleted (the checklist deletes them with japanese-old): the same file
@@ -2000,7 +2074,7 @@ export class AudioSwitch {
     if (unknown.length) {
       this.setPause(
         'unknown_entries',
-        `${unknown.length} entries of japanese-old are not as the build listed them (e.g. ${unknown[0]}): nothing is deleted`,
+        `${unknown.length} entries of ${this.lib.oldFolder} are not as the build listed them (e.g. ${unknown[0]}): nothing is deleted`,
       );
       return 'paused';
     }
@@ -2011,14 +2085,15 @@ export class AudioSwitch {
       ops.push({
         seq: ++seq,
         kind: 'delete',
-        src_rel: `japanese-old/${e.rel}`,
+        src_rel: `${this.lib.oldFolder}/${e.rel}`,
         src_raw:
           e.raw === null
             ? null
-            : Buffer.concat([Buffer.from('japanese-old/'), Buffer.from(e.raw, 'hex')]).toString(
-                'hex',
-              ),
-        dst: `japanese-old/${e.rel}`,
+            : Buffer.concat([
+                Buffer.from(`${this.lib.oldFolder}/`),
+                Buffer.from(e.raw, 'hex'),
+              ]).toString('hex'),
+        dst: `${this.lib.oldFolder}/${e.rel}`,
         size: e.size,
         mtime_ms: e.mtimeMs,
         dev: e.dev,
@@ -2032,9 +2107,9 @@ export class AudioSwitch {
     ops.push({
       seq: ++seq,
       kind: 'delete',
-      src_rel: 'japanese-old',
+      src_rel: this.lib.oldFolder,
       src_raw: null,
-      dst: 'japanese-old',
+      dst: this.lib.oldFolder,
       size: 0,
       mtime_ms: Math.floor(top.mtimeMs),
       dev: top.dev,
@@ -2072,8 +2147,8 @@ export class AudioSwitch {
     }
     const free = sc.info?.freeBytes;
     p.deletion = { ...p.deletion!, freed, freeAfter: typeof free === 'number' ? free : null };
-    const gone = !(await lstatEntry(path.join(this.deps.roots.media!, 'japanese-old')));
-    if (!gone) throw new Error('japanese-old is still there after the deletion');
+    const gone = !(await lstatEntry(path.join(this.deps.roots.media!, this.lib.oldFolder)));
+    if (!gone) throw new Error(`${this.lib.oldFolder} is still there after the deletion`);
     this.save(p);
     return 'next';
   }
@@ -2166,7 +2241,7 @@ export class AudioSwitch {
   /** The switch's own additions under the torrents (for the e2e and the report). */
   fromLibraryPlan() {
     return this.fromLibraryPaths().map((f) => ({
-      library: `japanese/${f.rel}`,
+      library: `${this.lib.folder}/${f.rel}`,
       fromLibrary: f.dst,
       newPath: afterRenames(f.newPath),
     }));

@@ -869,7 +869,7 @@ export class AudioStage2 {
     // (stage 5's values). Reading them back would make stage 3 and 4 use our own decisions as
     // "what Audiobookshelf had" (ABS ASINs), so the old library's items stay as recorded.
     const lib = this.library.key;
-    if (this.library.primary && librarySwitched(db))
+    if (librarySwitched(db, this.library))
       return (
         db
           .prepare(

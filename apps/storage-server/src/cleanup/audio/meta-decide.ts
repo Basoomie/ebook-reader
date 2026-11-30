@@ -206,9 +206,14 @@ export interface MetaRulesProfile {
     narrators: string[] | null,
     record: RecordBrief | null,
     min: number,
+    drama: boolean | null,
   ) => boolean | null;
   /** More fields from the record (English: abridged, genres, category paths), by rules alone. */
-  extra?: (ev: MetaEvidence, record: RecordBrief | null) => Record<string, unknown>;
+  extra?: (
+    ev: MetaEvidence,
+    record: RecordBrief | null,
+    confirmed: boolean,
+  ) => Record<string, unknown>;
 }
 
 const JAPANESE_RULES: MetaRulesProfile = {
@@ -359,16 +364,19 @@ export function decideUnit(
   // 4. 複数ナレーター follows the narrators
   const n = fields.narrators!.decision;
   const narr = n.value as string[] | null;
+  // WP22b (English, rule 3): a dramatization has a cast, as sure as the dramatization itself.
+  const dd = fields.drama!.decision;
+  const cast = !!P.multiNarrators && dd.value === true;
   fields.multi_narr = {
     decision: {
       value: P.multiNarrators
-        ? P.multiNarrators(narr, record, opts.multiNarratorMin)
+        ? P.multiNarrators(narr, record, opts.multiNarratorMin, dd.value as boolean | null)
         : narr
           ? narr.length >= opts.multiNarratorMin
           : null,
-      source: n.source,
-      flagged: n.flagged,
-      reason: n.reason,
+      source: cast ? dd.source : n.source,
+      flagged: cast ? dd.flagged : n.flagged,
+      reason: cast ? dd.reason : n.reason,
     },
     rules: null,
     primary: null,
@@ -416,7 +424,7 @@ export function decideUnit(
   put('cover', sf.cover);
   // WP22a: the library's other fields from the record (English: abridged, genres, categories).
   if (P.extra)
-    for (const [name, value] of Object.entries(P.extra(ev, record)))
+    for (const [name, value] of Object.entries(P.extra(ev, record, confirmed)))
       put(name as MetaValueField, value);
   return { fields, record, recordConfirmed: confirmed, invented };
 }

@@ -782,7 +782,7 @@ export class AudioCleanupService {
     let p = this.stage4.progress();
     // A new stage-3 analysis, or units built by older code (WP21c follow-up (2): titles and
     // folders), start over from the units; every answer comes from the cache.
-    if (!p || stage4StartsOver(p, s3.analysisId)) {
+    if (!p || stage4StartsOver(p, s3.analysisId, this.library)) {
       if (this.running4) return;
       if (p)
         this.log(

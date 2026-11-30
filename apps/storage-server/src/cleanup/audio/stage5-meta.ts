@@ -63,6 +63,7 @@ import {
   storeFieldsEn,
 } from './en/meta';
 import { personKeyEn } from './en/names';
+import { EN_CORRECTIONS, type EnglishCorrection } from './en/corrections';
 import type { UnitInputs } from './stage4-online';
 
 const STAGE5 = 5;
@@ -91,6 +92,8 @@ export interface MetaProfile {
   nameKey?: (n: string) => string;
   /** The gate's comparison (undefined = the Japanese one). */
   agrees?: typeof labelAgreesEn;
+  /** WP22b: the library's corrections keyed by torrent path (English; written as `user`). */
+  corrections?: readonly EnglishCorrection[];
 }
 
 export const JAPANESE_META: MetaProfile = {
@@ -116,8 +119,8 @@ export const ENGLISH_META: MetaProfile = {
     storeFields: storeFieldsEn,
     language: 'en',
     multiNarrators: multiNarratorsEn,
-    extra: (ev, record) => ({
-      abridged: abridgedOf(ev, record),
+    extra: (ev, record, confirmed) => ({
+      abridged: abridgedOf(ev, record, confirmed),
       genres: record ? genresOf(record.categories) : null,
       categories: record ? record.categories : null,
     }),
@@ -128,7 +131,12 @@ export const ENGLISH_META: MetaProfile = {
   japanesePasses: false,
   nameKey: personKeyEn,
   agrees: labelAgreesEn,
+  corrections: EN_CORRECTIONS,
 };
+
+function correctionsKey(list: readonly EnglishCorrection[]): string {
+  return createHash('sha1').update(JSON.stringify(list)).digest('hex').slice(0, 12);
+}
 
 export function metaProfileOf(library: AudioLibrary): MetaProfile {
   return library.language === 'en' ? ENGLISH_META : JAPANESE_META;
@@ -234,7 +242,15 @@ export interface Stage5Deps {
 export function stage5RulesKey(db: Database.Database, prof: MetaProfile = JAPANESE_META): string {
   const s = getSettings(db);
   return createHash('sha1')
-    .update(JSON.stringify([prof.rulesVersion, s.audiobooks.multiNarratorMin]))
+    .update(
+      JSON.stringify(
+        // WP22b: the English corrections are part of its key (a changed list decides again);
+        // the Japanese key is byte for byte as before.
+        prof.corrections
+          ? [prof.rulesVersion, s.audiobooks.multiNarratorMin, correctionsKey(prof.corrections)]
+          : [prof.rulesVersion, s.audiobooks.multiNarratorMin],
+      ),
+    )
     .digest('hex')
     .slice(0, 16);
 }
@@ -388,6 +404,7 @@ export class AudioStage5 {
             await this.positionsStep(p);
             this.correctionsStep(p);
           }
+          if (this.prof.corrections) this.torrentCorrectionsStep(p, this.prof.corrections);
           await this.namesStep(p);
           this.nextPhase(p, 'gate');
         } else this.save(p, 'analysing');
@@ -553,6 +570,48 @@ export class AudioStage5 {
     this.refreshFlagged(p, [...touched]);
     if (touched.size)
       this.deps.log?.(`Audiobooks stage 5: ${touched.size} recordings with a correction`);
+  }
+
+  /**
+   * WP22b: the English corrections (`en/corrections.ts`), keyed by the recording's torrent file
+   * or folder: written as the user's own values where the book has none yet (so no later pass
+   * overwrites them). A narrators correction sets "multiple narrators" from its length too.
+   */
+  private torrentCorrectionsStep(p: AudioStage5Progress, list: readonly EnglishCorrection[]): void {
+    if (!list.length) return;
+    const now = Date.now();
+    const find = this.unitFinder(p);
+    const min = getSettings(this.db).audiobooks.multiNarratorMin;
+    const touched = new Set<string>();
+    const missing: string[] = [];
+    for (const c of list) {
+      const u = find(c.torrent);
+      if (!u) {
+        missing.push(c.ref);
+        continue;
+      }
+      const cur = new Map(
+        valuesOf(this.db, this.prof.stage, u.unitKey).map((x) => [x.field, x] as const),
+      );
+      if (cur.get(c.field)?.source === 'user') continue;
+      setUserValue(this.db, this.prof.stage, u.unitKey, c.field, c.value, now);
+      if (c.field === 'narrators' && cur.get('multi_narr')?.source !== 'user')
+        setUserValue(
+          this.db,
+          this.prof.stage,
+          u.unitKey,
+          'multi_narr',
+          (c.value as string[]).length >= min,
+          now,
+        );
+      touched.add(u.unitKey);
+    }
+    this.refreshFlagged(p, [...touched]);
+    if (touched.size || missing.length)
+      this.deps.log?.(
+        `Audiobooks stage 5: ${touched.size} recordings with a correction` +
+          (missing.length ? ` (not found: ${[...new Set(missing)].join(', ')})` : ''),
+      );
   }
 
   /**
