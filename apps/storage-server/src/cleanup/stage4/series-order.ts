@@ -166,7 +166,7 @@ function kanjiNumber(s: string): number | null {
 /** Spaces, punctuation and brackets: what two spellings of one title may differ in. */
 const SQUASH =
   /[\s\u3000~～〜\-‐―—–─・:：!！?？、。,.'"“”‘’「」『』()（）[\]［］【】<>＜＞〈〉《》*＊#＃/／]/gu;
-const squash = (s: string) => nfkc(s).replace(SQUASH, '').toLowerCase();
+export const squash = (s: string) => nfkc(s).replace(SQUASH, '').toLowerCase();
 
 /** One title of the book's own and a record's title are the same, apart from spaces and punctuation. */
 export function sameTitle(record: unknown, own: string[]): boolean {
