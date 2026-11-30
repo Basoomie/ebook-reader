@@ -10,7 +10,7 @@
  * - the whole English build -> switch -> undo -> switch -> delete english-old through the real
  *   sidecar over HTTP and the reader's real scanner, with tree proofs, while the Japanese tree,
  *   its stage rows and its switch row stay exactly as they were;
- * - cleanup.db 50 keeps every Japanese row;
+ * - cleanup.db 52 keeps every Japanese row;
  * - an English daily run (Preview, then On) through the real sidecar, after the Japanese run.
  */
 import { createHash } from 'crypto';
@@ -497,14 +497,14 @@ describe('the linking sidecar per library (writer.ts 1.5.0)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-describe('cleanup.db 50', () => {
+describe('cleanup.db 52', () => {
   it('keeps every Japanese row and adds the English rows', () => {
     const dir = makeTempDir('wp22b-mig');
     const file = path.join(dir, 'cleanup.db');
     const db = new Database(file);
-    // Up to 49, then a Japanese switch row, covers row, run, archive, review and ledger book.
+    // Up to 51 (main's last), then a Japanese switch row, covers row, run, archive, review and ledger book.
     db.pragma('foreign_keys = ON');
-    for (const m of CLEANUP_MIGRATIONS.filter((x) => x.version <= 49)) {
+    for (const m of CLEANUP_MIGRATIONS.filter((x) => x.version <= 51)) {
       db.exec(m.sql);
       db.pragma(`user_version = ${m.version}`);
     }
@@ -545,7 +545,7 @@ describe('cleanup.db 50', () => {
     db.close();
     const after = openCleanupDatabase(file);
     try {
-      expect(after.pragma('user_version', { simple: true })).toBe(50);
+      expect(after.pragma('user_version', { simple: true })).toBe(52);
       expect(after.pragma('foreign_key_check')).toEqual([]);
       const strip = (rows: unknown[], ...cols: string[]) =>
         (rows as Record<string, unknown>[]).map((r) => {

@@ -54,6 +54,8 @@ import {
   type SiteCounts,
 } from './stage4/eta';
 import { FetchQueue, LABELED_PRIORITY, backoffKey } from './stage4/queue';
+import { fetchRequestCounts, lastAttempts, recentAttempts } from './stage4/fetch-figures';
+import { stage2CountsOf } from './proposal-counts';
 import { FetcherSlots, slotStateRow, type FetcherSlot } from './stage4/fetch-slots';
 import { BookArrivals } from './arrivals/run';
 import {
@@ -415,6 +417,7 @@ export class CleanupService {
         this.move
           ? { pass: this.move, writeWait: (lib, target) => this.moveWriteWait(lib, target) }
           : null,
+      queue: this.fetchQueue,
       log: this.log,
     });
     this.move = new MovePass({
@@ -2995,22 +2998,10 @@ export class CleanupService {
     if (P.status4Cache && now - P.status4Cache.at < 30_000) return P.status4Cache.value;
     const p = P.analysis4?.progress() ?? null;
     const s = getSettings(this.db).fetch;
-    const counts = this.db
-      .prepare('SELECT site, state, COUNT(*) AS n FROM fetch_requests GROUP BY site, state')
-      .all() as { site: string; state: string; n: number }[];
-    const recent = this.db
-      .prepare(
-        `SELECT site, COUNT(*) AS n, SUM(outcome = 'challenge') AS challenges, SUM(outcome = 'error') AS errors,
-           AVG(ms) AS ms, MIN(at) AS first FROM fetch_attempts WHERE at >= ? GROUP BY site`,
-      )
-      .all(now - 20 * 60_000) as {
-      site: string;
-      n: number;
-      challenges: number;
-      errors: number;
-      ms: number | null;
-      first: number;
-    }[];
+    // Counted by cleanup.db 51's triggers, and each site's recent attempts on its own index (the
+    // whole queue was read on each look: the server's stalls, part 4).
+    const counts = fetchRequestCounts(this.db);
+    const recent = recentAttempts(this.db, CALIBRE_FETCH_SITES, now - 20 * 60_000);
     const totals = this.db
       .prepare('SELECT site, attempts AS n, challenges, errors, busy FROM fetch_sites')
       .all() as { site: string; n: number; challenges: number; errors: number; busy: number }[];
@@ -3020,19 +3011,15 @@ export class CleanupService {
     // queues taking turns in one 20 s slot.
     const idleMs = (s.challengeBackoffMaxSeconds + 60) * 1000;
     // Each site's last 501 straight from its index (two sites together in one query sort all
-    // their requests), merged for Amazon's slot.
-    const lastAttempts = this.db.prepare(
-      `SELECT a.at, r.created_at AS created FROM fetch_attempts a
-       JOIN fetch_requests r ON r.id = a.request_id
-       WHERE a.site = ? ORDER BY a.at DESC LIMIT 501`,
-    );
+    // their requests), merged for Amazon's slot; their requests' creation times kept between
+    // looks (fetch-figures.ts).
     const oldestOpen = this.db.prepare(
       `SELECT MIN(created_at) AS m FROM fetch_requests
        WHERE site = ? AND state IN ('queued', 'leased')`,
     );
     const pace = (group: string[]): number | null => {
       const rows = group
-        .flatMap((g) => lastAttempts.all(g) as { at: number; created: number }[])
+        .flatMap((g) => lastAttempts(this.db, g))
         .sort((a, b) => b.at - a.at)
         .slice(0, 501);
       const openSince = () => {
@@ -3672,17 +3659,7 @@ export class CleanupService {
   ): { field: string; class: string; state: string; n: number }[] {
     target = target ?? this.targetLibrary();
     if (!target) return [];
-    return this.db
-      .prepare(
-        `SELECT field, class, state, COUNT(*) AS n FROM proposed_changes WHERE stage = 2 AND library_id = ?
-         AND (${CURRENT_PROPOSALS_SQL} OR decided_by IS NOT NULL) GROUP BY field, class, state`,
-      )
-      .all(target, currentAnalysisId(this.db, target, 2)) as {
-      field: string;
-      class: string;
-      state: string;
-      n: number;
-    }[];
+    return stage2CountsOf(this.db, target, currentAnalysisId(this.db, target, 2));
   }
 
   stage2SkipReasons(target: string | null): { reason: string; count: number }[] {

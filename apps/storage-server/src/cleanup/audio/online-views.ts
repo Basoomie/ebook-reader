@@ -8,6 +8,7 @@ import { getSettings, JAPANESE_AUDIO_FETCH_SITES, type AudioFetchSite } from '..
 import { paceSeconds } from '../stage4/eta';
 import { backoffKey } from '../stage4/queue';
 import { slotStateRow } from '../stage4/fetch-slots';
+import { fetchRequestCounts, lastAttempts } from '../stage4/fetch-figures';
 import { ungzRecord, type AudioStage4Progress, type UnitInputs } from './stage4-online';
 
 /**
@@ -61,23 +62,14 @@ export function audioSiteLines(
   sites: readonly AudioFetchSite[] = JAPANESE_AUDIO_FETCH_SITES,
 ): { sites: AudioSiteLine[]; secondsLeft: number | null; ratios: string } {
   const s = getSettings(db).fetch;
-  const marks = sites.map(() => '?').join(', ');
-  const counts = db
-    .prepare(
-      `SELECT site, state, COUNT(*) AS n FROM fetch_requests WHERE site IN (${marks}) GROUP BY site, state`,
-    )
-    .all(...sites) as { site: string; state: string; n: number }[];
+  // Counted by cleanup.db 51's triggers (the server's stalls, part 4).
+  const counts = fetchRequestCounts(db, sites);
   const recent = db.prepare(
     `SELECT COUNT(*) AS n, SUM(outcome = 'error') AS errors, AVG(ms) AS ms FROM fetch_attempts
      WHERE site = ? AND at >= ?`,
   );
   const totals = db.prepare(
     'SELECT attempts AS n, challenges, errors, busy FROM fetch_sites WHERE site = ?',
-  );
-  const lastAttempts = db.prepare(
-    `SELECT a.at, r.created_at AS created FROM fetch_attempts a
-     JOIN fetch_requests r ON r.id = a.request_id
-     WHERE a.site = ? ORDER BY a.at DESC LIMIT 501`,
   );
   const oldestOpen = db.prepare(
     `SELECT MIN(created_at) AS m FROM fetch_requests WHERE site = ? AND state IN ('queued', 'leased')`,
@@ -125,7 +117,7 @@ export function audioSiteLines(
       | undefined;
     const conf = s.sites[site];
     const pace = paceSeconds(
-      lastAttempts.all(site) as { at: number; created: number }[],
+      lastAttempts(db, site),
       () => (oldestOpen.get(site) as { m: number | null }).m,
       idleMs,
     );

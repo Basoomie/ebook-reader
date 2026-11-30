@@ -1,0 +1,491 @@
+/**
+ * Manga part C (manga-library.md "C"; stop 0 answer 3): a converted book is identified before it
+ * is added, or it waits for you. The names (identify-names.ts) give a title, a volume and
+ * sometimes the people; then, in order:
+ *   1. the library: a manga series of either library (manga-library, or a book tagged マンガ or
+ *      画像のみ) under the same name gives the series' name and people (a text series of the same
+ *      name, the light novel of a manga, never: 狼と香辛料, とらドラ!, さくら荘 in old/);
+ *   2. the stores: BOOK☆WALKER's search with the title and volume (an English or romaji series
+ *      folder first asks AniList for its Japanese title), stage 4's own pick among the results,
+ *      the record's page for its credits and its cover, and the cover compared with the book's
+ *      first page (pHash): only a record whose cover is the book's own counts;
+ *   3. otherwise the book waits for you (review 'identify'), never added by itself.
+ * A saved web page always waits for you (stop 0). Every request goes through the cleanup's fetch
+ * queue (the fetch container, its VPN, the sites' pace); nothing here fetches.
+ */
+import type Database from 'better-sqlite3';
+import fs from 'fs';
+import sharp from 'sharp';
+import { openSourceFile } from '../../calibre/source-fs';
+import { ZipFile } from '../../migration/zip-read';
+import { phashOfPixels } from '../stage3-images';
+import { editionWords } from '../stage3-pictures';
+import { parseBwDetail, parseBwList, type Candidate } from '../stage4/parse';
+import { closeTitles, pickByVolume, pyQuote } from '../stage4/pick';
+import type { FetchQueue } from '../stage4/queue';
+import { parseName, type NameFacts } from './identify-names';
+
+/** The fetcher that reaches AniList (its host, and JSON request bodies). */
+export const ANILIST_FETCHER_VERSION = '1.7.0';
+export const ANILIST_URL = 'https://graphql.anilist.co';
+export const ANILIST_QUERY = `query ($s: String) { Page(perPage: 5) { media(search: $s, type: MANGA) { id format title { romaji english native } synonyms staff(perPage: 8) { edges { role node { name { full native } } } } } } }`;
+/** Below every cleanup request but stage 4's own refreshes (the import waits on these). */
+const PRIORITY = -1;
+
+export type Names = NameFacts & { series: string | null };
+
+export interface Identity {
+  how: 'library' | 'bookwalker';
+  title: string;
+  authors: string[];
+  series: string | null;
+  seriesIndex: number | null;
+  identifiers?: Record<string, string>;
+  /** The store record and how close its cover is to the book's first page (bits of 64). */
+  record?: { url: string; title: string; distance: number | null };
+}
+
+export interface IdentifyState {
+  names: Names;
+  step: 'start' | 'anilist' | 'search' | 'series' | 'detail' | 'image' | 'decided';
+  native?: string | null;
+  query?: string;
+  req?: { anilist?: number; search?: number; series?: number; detail?: number; image?: number };
+  pick?: { url: string; title: string } | null;
+  detail?: { title: string; credits: { role: string; name: string }[]; image: string | null };
+  /** The hashes the book's cover may be found under (scanHashes of its first pages). */
+  pageHashes?: string[];
+  identity?: Identity | null;
+  /** Why the book waits for you (null: identified). */
+  held?: string | null;
+}
+
+/** A manga book of either library, as the identification reads it. */
+export interface LibraryManga {
+  series: string;
+  authors: string[];
+}
+
+/** The key two names are compared by (width, case, spaces and marks folded). */
+export function nameKey(s: string): string {
+  return s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—'"「」『』()（）[\]【】＜＞<>]+/g, '');
+}
+
+/** A volume's key: its series (by name key) and number. */
+export function volumeKey(series: string, index: number): string {
+  return `vol:${nameKey(series)}#${index}`;
+}
+
+/** The keys an identity is one volume under: its series and number, and its store id. */
+export function identityKeys(id: Identity): string[] {
+  const out: string[] = [];
+  if (id.series && id.seriesIndex !== null) out.push(volumeKey(id.series, id.seriesIndex));
+  if (id.identifiers?.bookwalker) out.push(`bw:${id.identifiers.bookwalker}`);
+  return out;
+}
+
+/** The credits that make a manga's authors (manga D2: 原作 and 漫画/作画; never キャラクター原案). */
+const AUTHOR_ROLE = /^(著者|著|作|原作|漫画|まんが|マンガ|作画|画|作・画|作画・原作|原作・漫画)$/;
+/**
+ * A store record's title as the book's: the store's notes on its listing (【最終巻】, 【最新刊】:
+ * the last or newest volume on sale) are not the book's title. Edition marks (【カラー版】,
+ * 【合本版】) stay: they are the book's.
+ */
+export function bookTitle(storeTitle: string): string {
+  return storeTitle.replace(/[【[]\s*(?:最終巻|最新刊)\s*[】\]]/g, '').trim();
+}
+
+export function authorsOf(credits: { role: string; name: string }[]): string[] {
+  const out: string[] = [];
+  for (const c of credits)
+    if (AUTHOR_ROLE.test(c.role.trim()) && !out.includes(c.name.trim())) out.push(c.name.trim());
+  return out;
+}
+
+/** The volume a book's names give, as text for a search ("14", "上"). */
+export function volumeText(n: Names): string {
+  return n.part ?? (n.volume !== null ? String(n.volume) : '');
+}
+
+/**
+ * The library's identity of a book: a manga series under the same name (pure). Several series
+ * of that name with other people: none (the stores decide).
+ */
+export function libraryIdentity(n: Names, manga: Map<string, LibraryManga[]>): Identity | null {
+  const k = nameKey(n.title);
+  if (!k) return null;
+  const hits = manga.get(k) ?? [];
+  const people = new Set(hits.map((h) => h.authors.join('&')));
+  if (!hits.length || people.size !== 1) return null;
+  const vol = volumeText(n);
+  return {
+    how: 'library',
+    title: vol ? `${hits[0].series} ${vol}` : hits[0].series,
+    authors: hits[0].authors,
+    series: hits[0].series,
+    seriesIndex: n.volume,
+  };
+}
+
+const isRecord = (c: Candidate) => /\/de[0-9a-f-]{20,}/.test(c[0]);
+
+/**
+ * stage 4's BOOK☆WALKER pick for a book's title and volume, among close titles (pure). A search
+ * (its first 8 results, as stage 4: recommendations follow) may pick a series, whose list is read
+ * next (BOOK☆WALKER's search shows a manga's volumes as one series result: 「夏目友人帳」 for
+ * 「夏目友人帳 9」, measured at stop 1); a series list picks among its volumes only.
+ */
+export function pickRecord(
+  query: string,
+  results: Candidate[],
+  seriesList = false,
+  /** The title without its volume: a series result is compared with it (a series has no number). */
+  base: string = query,
+  /**
+   * The edition words of the book's names (D1's `editionWords`): a record or series naming another
+   * set is another edition (stop 1: an ordinary To LOVEる 8 took the カラー版 8, whose digital
+   * cover is the same jacket art, so the cover check can't tell them apart).
+   */
+  editions: string[] = editionWords(query),
+): Candidate | null {
+  const sameEdition = (c: Candidate) => editionWords(c[1]).join('|') === editions.join('|');
+  if (seriesList) {
+    const vols = results.filter((c) => isRecord(c) && sameEdition(c));
+    return pickByVolume(query, closeTitles(query, vols), false, true);
+  }
+  // A series result compared with the numbered query fails a two-digit volume (「ソウルイーター 25」
+  // against 「ソウルイーター」: 6 of 8 letter pairs, below the bar; stop 1's sample).
+  const close = results
+    .slice(0, 8)
+    .filter((c) => sameEdition(c) && closeTitles(isRecord(c) ? query : base, [c]).length > 0);
+  return pickByVolume(query, close, false, isRecord);
+}
+
+/** The edition words a book's names carry: its title, marks and the folder above it. */
+export function bookEditions(n: Names): string[] {
+  return editionWords([n.title, ...n.marks, n.series ?? ''].join(' '));
+}
+
+/** Hamming distance of two 64-bit pHashes (hex). */
+export function hashDistance(a: string, b: string): number {
+  let n = 0;
+  for (let i = 0; i < 16; i++) {
+    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x) {
+      n += x & 1;
+      x >>= 1;
+    }
+  }
+  return n;
+}
+
+export async function pictureHash(bytes: Buffer): Promise<string | null> {
+  try {
+    const { data } = await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .greyscale()
+      .resize(32, 32, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return phashOfPixels(data);
+  } catch {
+    return null;
+  }
+}
+
+/** How many of a book's first pages may hold its cover (an inner title page often comes first). */
+export const COVER_PAGES = 3;
+/** Cover shapes (width / height) looked for inside a scanned jacket: B6 and tankōbon ~0.70. */
+const COVER_ASPECTS = [0.66, 0.7, 0.74];
+/** Window positions across a jacket (its front cover is at one end, the back at the other). */
+const JACKET_STEPS = 8;
+/** A store's own band beside the art (Shueisha's digital strip): that share is cut off. */
+const STORE_BAND = 0.18;
+
+/** The picture with its plain margins cut off (a jacket scanned small on a white page). */
+async function trimmed(bytes: Buffer): Promise<{ buf: Buffer; w: number; h: number } | null> {
+  try {
+    const buf = await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .rotate()
+      .trim({ threshold: 30 })
+      .toBuffer()
+      .catch(() => bytes);
+    const m = await sharp(buf, { failOn: 'none', limitInputPixels: 100_000_000 }).metadata();
+    if (!m.width || !m.height) return null;
+    return { buf, w: m.width, h: m.height };
+  } catch {
+    return null;
+  }
+}
+async function cropHash(
+  t: { buf: Buffer; w: number; h: number },
+  left: number,
+  width: number,
+): Promise<string | null> {
+  const l = Math.max(0, Math.min(t.w - 1, Math.round(left)));
+  const w = Math.max(1, Math.min(Math.floor(width), t.w - l));
+  try {
+    const part = await sharp(t.buf, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .extract({ left: l, top: 0, width: w, height: t.h })
+      .toBuffer();
+    return await pictureHash(part);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The hashes a book's cover may be found under (pure but for the pictures): each of its first
+ * pages whole (margins cut), and where a page is a scanned jacket (wider than tall) a window of
+ * a cover's shape slid across it (measured at stop 1: page 1 is often the whole jacket, front at
+ * either end, or an inner page before it).
+ */
+export async function scanHashes(pages: Buffer[]): Promise<string[]> {
+  const out = new Set<string>();
+  for (const page of pages) {
+    const t = await trimmed(page);
+    if (!t) continue;
+    const whole = await pictureHash(t.buf);
+    if (whole) out.add(whole);
+    if (t.w / t.h <= 1.05) continue;
+    for (const a of COVER_ASPECTS) {
+      const cw = Math.min(t.w, t.h * a);
+      for (let k = 0; k <= JACKET_STEPS; k++) {
+        const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
+        if (h) out.add(h);
+      }
+    }
+  }
+  return [...out];
+}
+
+/** A store cover's hashes: whole, and without a band on either side (margins cut). */
+export async function storeHashes(cover: Buffer): Promise<string[]> {
+  const t = await trimmed(cover);
+  if (!t) return [];
+  const out = new Set<string>();
+  for (const h of [
+    await pictureHash(t.buf),
+    await cropHash(t, 0, t.w * (1 - STORE_BAND)),
+    await cropHash(t, t.w * STORE_BAND, t.w * (1 - STORE_BAND)),
+  ])
+    if (h) out.add(h);
+  return [...out];
+}
+
+/** The closest two hashes of a store cover and a book's pages (bits of 64), null without both. */
+export function coverDistance(store: string[], scan: string[]): number | null {
+  if (!store.length || !scan.length) return null;
+  let best = 64;
+  for (const a of store) for (const b of scan) best = Math.min(best, hashDistance(a, b));
+  return best;
+}
+
+/** A converted EPUB's first pages (calibre's comic output names its pages in order). */
+export async function firstPages(epub: string, n = COVER_PAGES): Promise<Buffer[]> {
+  if (!fs.existsSync(epub)) return [];
+  const zip = await ZipFile.open(epub, openSourceFile);
+  try {
+    const pics = zip.entries
+      .filter((e) => /\.(jpe?g|png|gif|webp|avif)$/i.test(e.name) && !/cover_image/i.test(e.name))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
+      .slice(0, n);
+    const out: Buffer[] = [];
+    for (const p of pics) out.push(await zip.readBytes(p, 64 * 1024 * 1024));
+    return out;
+  } finally {
+    await zip.close();
+  }
+}
+
+/** The Japanese title AniList gives an English or romaji series name (its first manga). */
+export function anilistNative(body: Buffer | string | null): string | null {
+  if (!body) return null;
+  try {
+    const j = JSON.parse(String(body)) as {
+      data?: { Page?: { media?: { title?: { native?: string | null } }[] } };
+    };
+    return j.data?.Page?.media?.[0]?.title?.native ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface IdentifyDeps {
+  db: Database.Database;
+  queue: FetchQueue;
+  /** The libraries' manga series by name key. */
+  manga: () => Map<string, LibraryManga[]>;
+  /** A cover is the book's own when its pHash is within this many bits of the first page. */
+  coverMaxBits: number;
+  /** Whether the fetcher reaches AniList (1.7.0). */
+  anilist: () => boolean;
+  libraryId: string;
+}
+
+const done = (s: string | null) => s === 'done' || s === 'gone' || s === 'failed';
+
+/**
+ * One step of a book's identification: what can be decided now is decided; a request asked is
+ * waited for (the state says which). Returns the new state.
+ */
+export async function identifyStep(
+  d: IdentifyDeps,
+  unitId: number,
+  epubFile: string,
+  st: IdentifyState,
+  webpage: boolean,
+): Promise<IdentifyState> {
+  const q = d.queue;
+  const waiter = { libraryId: d.libraryId, uuid: `unit:${unitId}`, step: 'convert-identify' };
+  const n = st.names;
+  const vol = volumeText(n);
+  const hold = (why: string): IdentifyState => ({
+    ...st,
+    step: 'decided',
+    identity: null,
+    held: why,
+  });
+  if (st.step === 'decided') return st;
+  if (st.step === 'start') {
+    const lib = libraryIdentity(n, d.manga());
+    if (lib) return { ...st, step: 'decided', identity: lib, held: webpage ? 'webpage' : null };
+    if (!n.title) return hold('Its names give no title');
+    if (!n.japanese && d.anilist()) {
+      const s = anilistSearch(n);
+      const id = q.enqueue(
+        {
+          site: 'anilist',
+          key: `anilist:${nameKey(s)}`,
+          url: ANILIST_URL,
+          method: 'POST',
+          body: JSON.stringify({ query: ANILIST_QUERY, variables: { s } }),
+          accept: 'application/json',
+          priority: PRIORITY,
+        },
+        waiter,
+      ).id;
+      return { ...st, step: 'anilist', req: { anilist: id } };
+    }
+    st = { ...st, step: 'anilist', req: {} };
+  }
+  if (st.step === 'anilist') {
+    const id = st.req?.anilist;
+    if (id !== undefined && !done(q.requestState(id))) return st;
+    const native = id !== undefined ? anilistNative(q.readAnswer(id)) : null;
+    const base = native && !n.japanese ? native : n.title;
+    const query = vol ? `${base} ${vol}` : base;
+    const sid = q.enqueue(
+      {
+        site: 'bookwalker',
+        key: `search:${query}`,
+        url: `https://bookwalker.jp/search/?word=${pyQuote(query)}`,
+        priority: PRIORITY,
+      },
+      waiter,
+    ).id;
+    return { ...st, step: 'search', native, query, req: { ...st.req, search: sid } };
+  }
+  if (st.step === 'search' || st.step === 'series') {
+    const list = st.step === 'series';
+    const id = list ? st.req!.series! : st.req!.search!;
+    if (!done(q.requestState(id))) return st;
+    const body = q.readAnswer(id);
+    const base = st.native && !n.japanese ? st.native : n.title;
+    const pick = body
+      ? pickRecord(st.query!, parseBwList(body), list, base, bookEditions(n))
+      : null;
+    if (!pick)
+      return hold(
+        list
+          ? 'The store’s series list has no volume with its title and number'
+          : 'No store record has its title and volume',
+      );
+    if (!isRecord(pick)) {
+      // A series: its list of volumes next (stage 4's bookwalker-series step).
+      const lid = q.enqueue(
+        { site: 'bookwalker', key: pick[0], url: pick[0], priority: PRIORITY },
+        waiter,
+      ).id;
+      return { ...st, step: 'series', req: { ...st.req, series: lid } };
+    }
+    const did = q.enqueue(
+      { site: 'bookwalker', key: pick[0], url: pick[0], priority: PRIORITY },
+      waiter,
+    ).id;
+    return {
+      ...st,
+      step: 'detail',
+      pick: { url: pick[0], title: pick[1] },
+      req: { ...st.req, detail: did },
+    };
+  }
+  if (st.step === 'detail') {
+    const id = st.req!.detail!;
+    if (!done(q.requestState(id))) return st;
+    const body = q.readAnswer(id);
+    if (!body) return hold('The store record could not be read');
+    const det = parseBwDetail(body);
+    const image = /<meta property="og:image" content="([^"]+)"/.exec(String(body))?.[1] ?? null;
+    const detail = { title: det.title || st.pick!.title, credits: det.credits ?? [], image };
+    if (!image) return { ...hold('The store record shows no cover'), detail };
+    const iid = q.enqueue(
+      { site: 'bookwalker', key: image, url: image, priority: PRIORITY },
+      waiter,
+    ).id;
+    return { ...st, step: 'image', detail, req: { ...st.req, image: iid } };
+  }
+  // step 'image'
+  const id = st.req!.image!;
+  if (!done(q.requestState(id))) return st;
+  const cover = q.readAnswer(id);
+  const coverHashes = cover ? await storeHashes(cover) : [];
+  const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));
+  const distance = coverDistance(coverHashes, pageHashes);
+  const record = { url: st.pick!.url, title: st.detail!.title, distance };
+  if (distance === null || distance > d.coverMaxBits)
+    return {
+      ...st,
+      pageHashes,
+      step: 'decided',
+      identity: null,
+      held:
+        distance === null
+          ? 'The store record’s cover could not be compared with its first page'
+          : `The store record’s cover is not its first page (${distance} bits apart)`,
+      pick: { url: record.url, title: record.title },
+    };
+  const uuid = /bookwalker\.jp\/de([0-9a-f-]{36})/.exec(record.url)?.[1];
+  const authors = authorsOf(st.detail!.credits);
+  return {
+    ...st,
+    pageHashes,
+    step: 'decided',
+    held: webpage ? 'webpage' : null,
+    identity: {
+      how: 'bookwalker',
+      title: bookTitle(st.detail!.title),
+      authors: authors.length ? authors : n.authors,
+      series: (st.native && !n.japanese ? st.native : n.title) || null,
+      seriesIndex: n.volume,
+      ...(uuid ? { identifiers: { bookwalker: uuid } } : {}),
+      record,
+    },
+  };
+}
+
+/** What AniList is asked for a series folder's name: the name without its volume marks. */
+export function anilistQuery(series: string): string {
+  return parseName(series).title || series;
+}
+
+/**
+ * What AniList is asked for a book with an English or romaji name: its own title (the folder
+ * above may be a plain grouping, 「old/NTR Netsuzou Trap」 asked 「old」 at stop 1 and got
+ * Oldboy), else the series folder's.
+ */
+export function anilistSearch(n: Names): string {
+  return n.title || (n.series ? anilistQuery(n.series) : '');
+}

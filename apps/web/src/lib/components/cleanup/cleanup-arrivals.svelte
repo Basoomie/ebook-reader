@@ -20,6 +20,10 @@
     ARRIVALS_HINTS,
     ARRIVALS_MODE_LABELS,
     OUTCOME_LABELS,
+    PICTURE_KIND_LABELS,
+    PICTURE_STATE_LABELS,
+    extrasLine,
+    picturesLine,
     arrivalsBar,
     arrivalsReportLines,
     arrivalsSummary,
@@ -47,6 +51,7 @@
     { id: 'duplicate', title: 'Same text as a library book' },
     { id: 'better', title: 'Better copies' },
     { id: 'reviews', title: 'To look at' },
+    { id: 'pictures', title: 'Picture books (converted on import)' },
     { id: 'not_imported', title: 'Not imported' },
     { id: 'too_long', title: 'Too long for a folder name' },
     { id: 'waiting', title: 'Waiting or still downloading' },
@@ -67,6 +72,8 @@
     {};
 
   $: bar = arrivalsBar(status);
+  // The picture books' list only where a folder converts them (manga part C).
+  $: shownLists = LISTS.filter((l) => l.id !== 'pictures' || status?.pairs.some((p) => p.convert));
   $: running = !!status?.run;
 
   async function refresh() {
@@ -162,6 +169,9 @@
 
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
   const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
+  /** A volume's extras as the Picture books list sends them (manga part C). */
+  const extrasOf = (v: unknown) =>
+    v ? (v as { total: number; added: number | null; coloured: number | null }) : null;
   const when = (v: unknown) => (typeof v === 'number' && v > 0 ? new Date(v).toLocaleString() : '');
   function source(item: Record<string, unknown>): string {
     const k = str(item.pair_key);
@@ -247,6 +257,9 @@
       <div class="flex flex-wrap items-center gap-2 text-sm" data-testid="arrivals-pair">
         <span><b>{p.source}</b>: {pairLine(p, status.mode)}</span>
       </div>
+      {#if picturesLine(p)}
+        <p class="text-sm" data-testid="arrivals-pictures">{picturesLine(p)}</p>
+      {/if}
     {:else}
       {#if status.mode !== 'off'}
         <p class="text-sm text-c-muted">
@@ -288,7 +301,7 @@
       </div>
     </details>
     <div class="flex flex-col gap-1">
-      {#each LISTS as l (l.id)}
+      {#each shownLists as l (l.id)}
         <details on:toggle={(e) => toggled(l.id, e)} data-testid="arrivals-list-{l.id}">
           <summary class="cursor-pointer text-sm">
             {l.title}{lists[l.id] ? ` (${n(lists[l.id].total)})` : ''}
@@ -354,6 +367,27 @@
                           class="c-btn c-btn-ghost c-btn-sm"
                           on:click={() => decide(num(item.id), 'seen')}>Seen</button
                         >
+                      {:else if item.kind === 'convert'}
+                        <!-- Manga part C: a folder held before it is converted. -->
+                        <button
+                          class="c-btn c-btn-ghost c-btn-sm"
+                          on:click={() => decide(num(item.id), 'convert')}>Convert it</button
+                        >
+                        <button
+                          class="c-btn c-btn-ghost c-btn-sm"
+                          on:click={() => decide(num(item.id), 'leave')}>Leave it</button
+                        >
+                      {:else if item.kind === 'identify'}
+                        <!-- Manga part C: a converted book not identified (never added by itself). -->
+                        <button
+                          class="c-btn c-btn-ghost c-btn-sm"
+                          on:click={() => decide(num(item.id), 'add')}
+                          >Add it as {str(detailOf(item).title) || 'named'}</button
+                        >
+                        <button
+                          class="c-btn c-btn-ghost c-btn-sm"
+                          on:click={() => decide(num(item.id), 'leave')}>Leave it</button
+                        >
                       {:else if item.kind === 'add_failed'}
                         <button
                           class="c-btn c-btn-ghost c-btn-sm"
@@ -370,6 +404,26 @@
                         >
                       {/if}
                     </div>
+                  {:else if l.id === 'pictures'}
+                    <span class="break-all"
+                      >{item.parent_id ? '↳ ' : ''}{str(item.rel_path)}{item.entry_prefix
+                        ? ` › ${str(item.entry_prefix)}`
+                        : ''}</span
+                    >
+                    <span class="text-c-muted"
+                      >{PICTURE_KIND_LABELS[str(item.kind)] ?? str(item.kind)}{item.mokuro
+                        ? ' (with its .mokuro)'
+                        : ''}{item.pages ? ` · ${n(num(item.pages))} pages` : ''}{extrasLine(
+                        extrasOf(item.extras)
+                      )} · {PICTURE_STATE_LABELS[str(item.state)] ?? str(item.state)}{item.split
+                        ? ` into ${n(num(item.split))} volumes`
+                        : ''}{item.outcome
+                        ? ` · ${OUTCOME_LABELS[str(item.outcome)] ?? str(item.outcome)}`
+                        : ''}{item.title ? ` · as “${str(item.title)}”` : ''}</span
+                    >
+                    {#if item.detail || item.file_detail}<span class="text-c-muted"
+                        >{str(item.detail || item.file_detail)}</span
+                      >{/if}
                   {:else if l.id === 'archives'}
                     <span>{str(item.rel_path)} · {bytesText(item.size)}</span>
                     <span class="text-c-muted"

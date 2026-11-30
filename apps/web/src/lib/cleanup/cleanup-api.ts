@@ -756,6 +756,8 @@ export interface CleanupSettings {
   ai?: AiSettings;
   /** WP20g: the Calibre library's new arrivals and the import; missing on an older server. */
   arrivals?: BookArrivalSettings;
+  /** Manga part C; missing on an older server. */
+  convert?: ConvertSettings;
   backup: { path: string; verifiedOn: string; confirmedAt: number | null };
 }
 
@@ -764,6 +766,14 @@ export interface ArrivalPairSetting {
   id: string;
   source: string;
   libraryId: string;
+  /** Manga part C: the folder's picture books are converted to EPUB on import. */
+  convert?: boolean;
+}
+
+/** Manga part C: picture books converted on import. */
+export interface ConvertSettings {
+  minPages: number;
+  cacheMaxGB: number;
 }
 
 /** WP20g: the new arrivals' settings. */

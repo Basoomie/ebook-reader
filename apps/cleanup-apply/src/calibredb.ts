@@ -72,13 +72,23 @@ export const BOOK_FORMATS = [
   'ZIP',
   'CBZ',
   'CBR',
-  'RAR'
+  'RAR',
+  // 1.9.0 (manga part C): a converted book's original kept beside its EPUB.
+  'CB7',
+  '7Z',
+  'MOKURO'
 ] as const;
 
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/])/;
 /** The EPUB the server checked, downloaded into this sidecar's own folder for one item. */
 export const FORMAT_ITEM_FILE =
   /^(\/|[A-Za-z]:[\\/]).*[\\/]ttsu-format-item-\d+[\\/][^\\/]+\.epub$/i;
+/**
+ * 1.9.0: a converted book's other format, fetched into its add item's own folder
+ * (<tmp>/ttsu-arrival-<item>/format-<n>.<ext>; manga part C).
+ */
+export const ARRIVAL_FORMAT_FILE =
+  /^(\/|[A-Za-z]:[\\/]).*[\\/]ttsu-arrival-\d+[\\/]format-\d+\.(cbz|zip|rar|cbr|7z|cb7|mokuro|azw3|azw|mobi|prc)$/i;
 /** A copy's file in its quarantine export (<quarantine>/<batch>/<calibre id>[-n]/<name>.<fmt>). */
 export const QUARANTINED_FILE =
   /^(\/|[A-Za-z]:[\\/]).*[\\/][0-9a-f-]{36}[\\/]\d+(-\d+)?[\\/][^\\/]+\.[A-Za-z0-9]+$/;
@@ -126,6 +136,32 @@ export function isPlainTitle(t: string | undefined): boolean {
     [...t].length <= 300 &&
     ![...t].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
   );
+}
+
+/** The options an arrival's add may carry (1.9.0), each a plain value. */
+export function addOptionsOk(opts: string[]): boolean {
+  if (opts.length % 2 !== 0) return false;
+  const seen = new Set<string>();
+  let ids = 0;
+  for (let i = 0; i < opts.length; i += 2) {
+    const [k, v] = [opts[i], opts[i + 1]];
+    if (k === '--identifier') {
+      if (++ids > 10 || !/^[a-z0-9_]{1,30}:[^\s,:]{1,200}$/i.test(v)) return false;
+      continue;
+    }
+    if (seen.has(k)) return false;
+    seen.add(k);
+    if (k === '--title' || k === '--series') {
+      if (!isPlainTitle(v)) return false;
+    } else if (k === '--authors') {
+      if (!isPlainTitle(v) || /,/.test(v)) return false;
+    } else if (k === '--series-index') {
+      if (!/^\d{1,4}(\.\d{1,2})?$/.test(v)) return false;
+    } else if (k === '--languages') {
+      if (!/^[a-z]{3}$/.test(v)) return false;
+    } else return false;
+  }
+  return !seen.has('--series-index') || seen.has('--series');
 }
 
 /** calibredb's answer to HTTP 401 (calibre 9.18 db/cli/main.py). */
@@ -257,7 +293,14 @@ export function buildArgs(
         args[1] === '--title' &&
         isPlainTitle(args[2]) &&
         arrivalFile(args[3]);
-      if (!readd && !arrival && !arrivalTitled)
+      // 1.9.0 (manga part C): a converted book's add with its identified values, each option
+      // with a plain value, at most once (identifiers at most 10).
+      const arrivalWithMeta =
+        args.length >= 4 &&
+        args[0] === '--duplicates' &&
+        arrivalFile(args[args.length - 1]) &&
+        addOptionsOk(args.slice(1, -1));
+      if (!readd && !arrival && !arrivalTitled && !arrivalWithMeta)
         throw new Error('add takes a quarantined folder or one arrival EPUB');
       return ['add', ...remote, ...args];
     }
@@ -304,7 +347,11 @@ export function buildArgs(
       if (!ABSOLUTE.test(file) || !formatOfFile(file)) {
         throw new Error('add_format: the file must be an absolute path of a book format');
       }
-      if (!FORMAT_ITEM_FILE.test(file) && !QUARANTINED_FILE.test(file)) {
+      if (
+        !FORMAT_ITEM_FILE.test(file) &&
+        !QUARANTINED_FILE.test(file) &&
+        !ARRIVAL_FORMAT_FILE.test(file)
+      ) {
         throw new Error("add_format: the file must be an item's EPUB or a quarantined copy's file");
       }
       return ['add_format', ...remote, '--dont-replace', id, file];

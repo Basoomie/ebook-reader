@@ -5,6 +5,7 @@
  * COUNT(*) over the rows, kept up to date by every insert, update and delete.
  */
 import type Database from 'better-sqlite3';
+import { CURRENT_PROPOSALS_SQL } from './stages';
 
 const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
@@ -81,4 +82,40 @@ export function arrivalPairCounts(
     waiting: n(`outcome IN ('pending', 'waiting') AND kind IN ('epub', 'archive', 'volume')`),
     notImported: n(`outcome IN ('not_imported', 'unreadable')`),
   };
+}
+
+/**
+ * Stage 2's counts per field, class and state: the current analysis plus everything queued,
+ * applied, undone, kept or decided, exactly as counting those rows (`(CURRENT_PROPOSALS_SQL OR
+ * decided_by IS NOT NULL) GROUP BY field, class, state`). The current proposals come from
+ * proposal_counts; the decided ones outside them (none live, 2026-11-30) are counted from their
+ * rows. Counting every stage-2 proposal took 0.13-0.2 s on the NAS, 1.4 s under load, on each
+ * look at /cleanup (the server's stalls, part 4). An analysis_id NULL is '' in proposal_counts
+ * and never the current one.
+ */
+export function stage2CountsOf(
+  db: Database.Database,
+  library: string,
+  analysis: string | null,
+): { field: string; class: string; state: string; n: number }[] {
+  return db
+    .prepare(
+      `SELECT field, class, state, SUM(n) AS n FROM (
+         SELECT field, class, state, n FROM proposal_counts WHERE stage = 2 AND library_id = ?
+           AND ${CURRENT_PROPOSALS_SQL}
+         UNION ALL
+         SELECT field, class, state, COUNT(*) AS n FROM proposed_changes
+         WHERE stage = 2 AND library_id = ? AND decided_by IS NOT NULL
+           AND state NOT IN ('queued', 'applied', 'undone', 'kept')
+           AND (analysis_id IS NULL OR ? IS NULL OR analysis_id <> ?)
+         GROUP BY field, class, state
+       ) GROUP BY field, class, state HAVING SUM(n) > 0
+       ORDER BY state, field, class`,
+    )
+    .all(library, analysis, library, analysis, analysis) as {
+    field: string;
+    class: string;
+    state: string;
+    n: number;
+  }[];
 }

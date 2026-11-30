@@ -53,10 +53,10 @@
   $: lines = slLines(status);
   $: spotText = slSpotLine(status);
   $: o = status?.progress.outcomes ?? {};
-  $: counts = {
-    found: (o['isbn:found'] ?? 0) + (o['amazon:found'] ?? 0),
-    none: (o['isbn:none'] ?? 0) + (o['amazon:none'] ?? 0)
-  } as Record<string, number>;
+  // Every part (store lists, Amazon, Natively): the lists below take them all.
+  const partSum = (outcomes: Record<string, number>, state: string) =>
+    Object.entries(outcomes).reduce((n, [k, v]) => (k.endsWith(`:${state}`) ? n + v : n), 0);
+  $: counts = { found: partSum(o, 'found'), none: partSum(o, 'none') } as Record<string, number>;
   $: sections = SECTIONS.map((x) => ({
     ...x,
     count: counts[x.id] ?? 0,
