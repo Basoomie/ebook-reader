@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   idUrl,
+  wvBookLine,
   wvBar,
   wvLines,
   wvRecordLine,
@@ -78,5 +79,15 @@ describe('ids of another volume: the card', () => {
       why: 'the record is volume 3'
     } as WvRemoval;
     expect(wvRecordLine(b)).toBe('openBD: X物語. 3 (volume 3)');
+  });
+});
+
+describe('ids of another volume: a book line', () => {
+  it('leaves out the series and number a book judged by its kind has none of', () => {
+    const b = { title: 'K物語', series: '', bookNumber: 0, calibreId: 6 } as WvRemoval;
+    expect(wvBookLine(b)).toBe('K物語 · Calibre 6');
+    expect(wvBookLine({ ...b, series: 'X物語', bookNumber: 3 })).toBe(
+      'K物語 · X物語 3 · Calibre 6'
+    );
   });
 });

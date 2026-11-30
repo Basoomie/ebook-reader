@@ -122,7 +122,9 @@ export function idUrl(key: string, id: string): string | null {
 
 /** The book as a list line: its title, its series and number, its Calibre id. */
 export function wvBookLine(b: WvRemoval): string {
-  return `${b.title} · ${b.series} ${b.bookNumber} · Calibre ${b.calibreId}`;
+  // A book judged by its kind of edition only has no series or number (stored as '' and 0).
+  const series = b.series ? ` · ${b.series}${b.bookNumber ? ` ${b.bookNumber}` : ''}` : '';
+  return `${b.title}${series} · Calibre ${b.calibreId}`;
 }
 
 /** Why the ISBN is another volume's, as the card says it. */
