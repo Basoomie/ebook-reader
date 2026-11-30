@@ -556,8 +556,15 @@ export class OfflineCatalog {
         }
       }
     }
+    // Recently viewed part 2: only the groups asked for by exact name.
+    const named = query.names ? new Set(query.names) : null;
     const rows = [...members.entries()]
-      .filter(([name]) => (query.by === 'series' || name !== null) && (!filtered || hits.has(name)))
+      .filter(
+        ([name]) =>
+          (query.by === 'series' || name !== null) &&
+          (!filtered || hits.has(name)) &&
+          (!named || (name !== null && named.has(name)))
+      )
       .map(([name, books]) => ({
         name,
         books,

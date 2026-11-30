@@ -11,7 +11,10 @@
   import type { Collection, CollectionItem } from '$lib/collections/collections';
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
-  import HomeRow, { type HomeRowView } from '$lib/components/home/home-row.svelte';
+  import HomeRow, {
+    type HomeRowItem,
+    type HomeRowView
+  } from '$lib/components/home/home-row.svelte';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
@@ -85,7 +88,8 @@
     bookProgressFraction,
     bookProgressLabel,
     furthestPosition,
-    positionsByBook
+    positionsByBook,
+    seriesReadCount
   } from '$lib/library/progress';
   import { timeLeftMinMinutes$, timeLeftRecentMinutes$ } from '$lib/data/store';
   import type { StatEntry } from '$lib/stats/aggregate';
@@ -96,6 +100,7 @@
     libraryRequestTimeoutSeconds$
   } from '$lib/library/settings';
   import type { CatalogBook, CatalogLibrary } from '$lib/library/types';
+  import { tileBlurBook } from '$lib/library/cover-blur';
   import type { BookState } from '$lib/sync/book-state';
   import type { LocalRecord } from '$lib/sync/sync-db';
   import {
@@ -108,10 +113,28 @@
   } from '$lib/sync/sync-service';
   import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
   import { confirmDestructive } from '$lib/confirm/confirm';
-  import { forgetViewedCopy } from '$lib/confirm/confirm-copy';
-  import { kept, type ViewedEntry } from '$lib/recently-viewed/recently-viewed';
-  import { currentKeep, recentlyViewedOn$ } from '$lib/recently-viewed/settings';
-  import { lookupInOrder } from '$lib/recently-viewed/lookup';
+  import { forgetViewedCopy, forgetViewedGroupCopy } from '$lib/confirm/confirm-copy';
+  import {
+    kept,
+    ofKinds,
+    viewedEmptyText,
+    type ViewedEntry
+  } from '$lib/recently-viewed/recently-viewed';
+  import {
+    currentKeep,
+    currentKinds,
+    recentlyViewedAuthors$,
+    recentlyViewedBooks$,
+    recentlyViewedOn$,
+    recentlyViewedSeries$,
+    recentlyViewedTags$
+  } from '$lib/recently-viewed/settings';
+  import {
+    lookupInOrder,
+    lookupViewed,
+    viewedGroupHref,
+    type ViewedItem
+  } from '$lib/recently-viewed/lookup';
   import { onDestroy, onMount } from 'svelte';
 
   const store = getLibraryStore();
@@ -229,16 +252,77 @@
     if (!destroyed && offline && connection === conn) void tryServerAgain();
   }
 
-  /** Recently viewed (2026-11-24): the books the limit keeps, newest first (none while off). */
-  function viewedIds(entries: readonly ViewedEntry[] | null): string[] {
+  /**
+   * Recently viewed (2026-11-24): what the limit keeps, newest first, of the kinds switched
+   * on (part 2: books, series, authors, tags); none while off.
+   */
+  function viewedShown(entries: readonly ViewedEntry[] | null): ViewedEntry[] {
     if (!$recentlyViewedOn$) return [];
-    return kept(entries ?? [], currentKeep(), Date.now()).map((e) => e.bookId);
+    return ofKinds(kept(entries ?? [], currentKeep(), Date.now()), currentKinds());
   }
 
-  // A view, removal or clear (here or on another device) reloads the row in place.
+  /** The cards of the Recently viewed row as last loaded. */
+  let viewedLoaded: ViewedItem[] = [];
+
+  /** The row's cards, with the group cards' covers as blurred or revealed now. */
+  function viewedRowItems(
+    list: readonly ViewedItem[],
+    ctx: CoverBlurContext,
+    s: Map<string, BookState>,
+    shown: Set<string>
+  ): HomeRowItem[] {
+    return list.map((item): HomeRowItem => {
+      if (item.book) return { key: item.entry.id, book: item.book };
+      const g = item.group;
+      const tiles = g.cover ? [g.cover] : g.cover === null ? [] : (g.tiles ?? []);
+      const revealedGroup = shown.has(item.entry.id);
+      return {
+        key: item.entry.id,
+        group: g,
+        href: item.entry.group ? viewedGroupHref(pagePath, item.entry.group) : '',
+        kindLabel: g.by === 'series' ? 'Series' : g.by === 'author' ? 'Author' : 'Tag',
+        tiles: tiles.map((t) => {
+          const b = tileBlurBook(t);
+          return {
+            src: t.thumbnail && api ? api.absolute(t.thumbnail) : '',
+            blurred: !revealedGroup && !shown.has(b.id) && isCoverBlurred(s.get(b.id)?.blur, b, ctx)
+          };
+        }),
+        readCount: g.bookIds ? seriesReadCount(g.bookIds, s) : 0
+      };
+    });
+  }
+
+  /** A row's view, with the Recently viewed row's mixed cards. */
+  function rowView(
+    row: HomeRowEntry,
+    v: HomeRowView | undefined,
+    list: readonly ViewedItem[],
+    ctx: CoverBlurContext,
+    s: Map<string, BookState>,
+    shown: Set<string>
+  ): HomeRowView {
+    if (!v) return { status: 'loading' };
+    if (row.type !== 'viewed' || v.status !== 'ok') return v;
+    return { ...v, items: viewedRowItems(list, ctx, s, shown) };
+  }
+
+  // A view, removal or clear (here or on another device), or a kind switched on or off,
+  // reloads the row in place.
   let viewedSeen: string | null = null;
+  $: kindsOn = {
+    book: $recentlyViewedBooks$,
+    series: $recentlyViewedSeries$,
+    author: $recentlyViewedAuthors$,
+    tag: $recentlyViewedTags$
+  };
+  $: viewedKinds = `${kindsOn.book}${kindsOn.series}${kindsOn.author}${kindsOn.tag}`;
   $: viewedKey =
-    $viewedEntries === null ? null : `${$recentlyViewedOn$}:${viewedIds($viewedEntries).join(',')}`;
+    $viewedEntries === null
+      ? null
+      : `${$recentlyViewedOn$}:${viewedKinds}:${viewedShown($viewedEntries)
+          .map((e) => e.id)
+          .join(',')}`;
   $: if (viewedKey !== null && viewedKey !== viewedSeen) {
     const first = viewedSeen === null;
     viewedSeen = viewedKey;
@@ -403,9 +487,12 @@
       case 'recent':
         return page({});
       case 'viewed': {
-        const ids = viewedIds(await firstViewed());
-        const books = await lookupInOrder(a, ids.slice(0, rowLength));
-        return { books, whole: ids.length <= rowLength };
+        const entries = viewedShown(await firstViewed());
+        const items = await lookupViewed(a, entries.slice(0, rowLength));
+        viewedLoaded = items;
+        const books = items.flatMap((i) => (i.book ? [i.book] : []));
+        // Whole when nothing was left out: the cards are then the count.
+        return { books, whole: entries.length <= rowLength && items.length === books.length };
       }
       case 'next': {
         // Off on this device: nothing, even when the server's shared value isn't off yet.
@@ -448,7 +535,7 @@
       const n = query
         ? await a.count(query)
         : row.type === 'viewed'
-          ? (await lookupInOrder(a, viewedIds(await firstViewed()))).length
+          ? (await lookupViewed(a, viewedShown(await firstViewed()))).length
           : row.type === 'next'
             ? (await a.nextInSeries()).length
             : await continueReadingCount(a);
@@ -495,6 +582,27 @@
       confirmTestid: 'viewed-forget-confirm-button'
     });
     if (confirmed) await recentlyViewed.remove([book.id]);
+  }
+
+  /** Recently viewed part 2: Remove a series, author or tag (its card's ⋮), after asking. */
+  async function forgetViewedGroup(item: HomeRowItem) {
+    if (!item.group || item.group.name === null) return;
+    const confirmed = await confirmDestructive({
+      ...forgetViewedGroupCopy(item.group.by, item.group.name),
+      testid: 'viewed-forget-confirm',
+      confirmTestid: 'viewed-forget-confirm-button'
+    });
+    if (confirmed) await recentlyViewed.remove([item.key]);
+  }
+
+  /** A viewed series, author or tag whose covers are hidden: the first tap shows them. */
+  function revealViewedGroup(item: HomeRowItem) {
+    revealed = new Set([...revealed, item.key]);
+  }
+
+  /** The Recently viewed row counts items once it can hold series, authors or tags. */
+  function countWordsFor(row: HomeRowEntry, groupsOn: boolean): [string, string] {
+    return row.type === 'viewed' && groupsOn ? ['item', 'items'] : ['book', 'books'];
   }
 
   /** Next in your series: the last series hidden from a card's ⋮ menu, for Undo. */
@@ -743,7 +851,7 @@
     }
     if (row.type === 'viewed') {
       return $recentlyViewedOn$
-        ? 'Books whose details you open show up here.'
+        ? viewedEmptyText(kindsOn)
         : 'Recently viewed is off. Turn it on in Settings › Library › Recently viewed.';
     }
     return 'No books here yet.';
@@ -919,8 +1027,12 @@
         <HomeRow
           title={rowTitle(row, collectionName)}
           href={rowHref(row, pagePath)}
-          view={views.get(rowKey(row)) ?? { status: 'loading' }}
+          view={rowView(row, views.get(rowKey(row)), viewedLoaded, blurCtx, states, revealed)}
           count={counts.get(rowKey(row)) ?? null}
+          countWords={countWordsFor(
+            row,
+            $recentlyViewedSeries$ || $recentlyViewedAuthors$ || $recentlyViewedTags$
+          )}
           emptyText={emptyTextFor(row)}
           {thumbnailUrl}
           {stateOf}
@@ -940,6 +1052,8 @@
           on:collect={(ev) => openAddToCollection(ev.detail)}
           on:remove={(ev) => removeFromDevice(ev.detail)}
           on:forget={(ev) => forgetViewed(ev.detail)}
+          on:forgetGroup={(ev) => forgetViewedGroup(ev.detail)}
+          on:revealGroup={(ev) => revealViewedGroup(ev.detail)}
           on:hideSeries={(ev) => hideSeriesFromNext(ev.detail)}
           on:retry={() => loadRow(row)}
         />

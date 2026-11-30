@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
 import { fillSearchFolds } from '../catalog/fold';
+import { setCacheSize } from './cache-size';
 import { getSchemaVersion, migrate } from './migrations';
 import { ensureOwner } from './users';
 
@@ -20,6 +21,7 @@ export function openDatabase(file: string): Database.Database {
     db.pragma('synchronous = NORMAL');
     // Lets the CLI and the server use the file at the same time.
     db.pragma('busy_timeout = 5000');
+    setCacheSize(db);
     migrate(db);
     // The backfill after migration 16, and any name written without its folded copy.
     fillSearchFolds(db);
