@@ -280,9 +280,11 @@ export class EvidenceBuilder {
       record = record && enBrief(record);
       candidates = candidates.map((c) => ({ ...c, record: enBrief(c.record) }));
     }
-    const first = inputs.opening[0];
+    // The first file's tags. WP22b (English only, rule 5 approved 2026-11-30): the first file
+    // in story order that has any (The Truth's first file has none; every other one names its
+    // reader). The Japanese evidence stays exactly as it was.
     let tags: Record<string, string> | null = null;
-    if (first) {
+    for (const first of inputs.en ? inputs.opening : inputs.opening.slice(0, 1)) {
       const t = this.getTags.get(first.id) as { tags_json: string | null } | undefined;
       try {
         const all = t?.tags_json ? (JSON.parse(t.tags_json) as Record<string, string>) : null;
@@ -295,6 +297,7 @@ export class EvidenceBuilder {
       } catch {
         tags = null;
       }
+      if (tags) break;
     }
     const paths = inputs.opening.slice(0, 5).map((o) => {
       const d = this.getDecoded.get(o.id) as { decoded_path: string | null } | undefined;

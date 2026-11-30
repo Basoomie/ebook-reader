@@ -292,6 +292,7 @@
                       ),
                       arrivalsAbsNudge: settings.audiobooks.arrivalsAbsNudge === true,
                       libraryChanges: settings.audiobooks.libraryChanges ?? 'analyse',
+                      libraryChangesEn: settings.audiobooks.libraryChangesEn ?? 'analyse',
                       extractLeaseSeconds: Number(settings.audiobooks.extractLeaseSeconds)
                     }
                   : {})
@@ -793,6 +794,22 @@
                 Audiobookshelf stay yours), a book moves when its author, series, volume or title
                 changes, and files the reader wrote get their original name under the torrents.
                 Preview lists every change; On makes them, while stage 7 is On too.</span
+              >
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-medium">Changes to books already in the English library</span>
+              <select
+                class="c-input w-full min-w-0"
+                bind:value={settings.audiobooks.libraryChangesEn}
+                data-testid="cleanup-audio-libraryChangesEn"
+              >
+                <option value="off">Off</option>
+                <option value="analyse">Preview</option>
+                <option value="on">On</option>
+              </select>
+              <span class="text-c-muted"
+                >The same for the English library (media/audiobooks/english), with its own setting:
+                Preview until you switch it On.</span
               >
             </label>
             <label class={field}>

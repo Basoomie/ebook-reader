@@ -84,6 +84,8 @@ export interface RemapOptions {
 export const RENAMED_ROOTS: readonly (readonly [string, string])[] = [
   ['japanese-new', 'japanese'],
   ['japanese-generated-new', 'japanese-generated'],
+  // WP22b: the English library's build folder.
+  ['english-new', 'english'],
 ];
 
 /** A path of the build (`japanese-new/…`) as it is after the renames (`japanese/…`). */

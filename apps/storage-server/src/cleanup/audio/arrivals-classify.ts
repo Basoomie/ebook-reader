@@ -21,6 +21,7 @@
 import type Database from 'better-sqlite3';
 import { droppedCopies, type PlanCopy, type PlanCopyGroup } from './build-plan';
 import { getAudioStage } from './audio-stages';
+import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
 
 /** Where stage 7 unpacks archives, under the torrents (the sidecar's EXTRACTED). */
 export const EXTRACTED_DIR = '_extracted';
@@ -230,8 +231,11 @@ interface StageP {
 }
 
 /** The stage-6 build's walk of the torrents (before it linked anything), or null. */
-export function buildBaseline(db: Database.Database): Set<string> | null {
-  const p6 = getAudioStage(db, 6).progress as StageP;
+export function buildBaseline(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): Set<string> | null {
+  const p6 = getAudioStage(db, stageRow(lib, 6)).progress as StageP;
   if (!p6.analysisId) return null;
   const rows = db
     .prepare(
@@ -257,6 +261,7 @@ export function loadClassifyInputs(
   db: Database.Database,
   ids: { s1: string; s3: string; s4: string },
   extra: { generatedInodes: Set<string>; now: number; settleMs: number },
+  lib: AudioLibrary = JAPANESE_AUDIO,
 ): ClassifyInput {
   const files = new Map<number, ArrivalFile>();
   const present = new Set<string>(extra.generatedInodes);
@@ -265,8 +270,8 @@ export function loadClassifyInputs(
   const archiveMtime = new Map<string, number>();
   try {
     for (const r of db
-      .prepare(`SELECT rel, mtime_ms FROM audio_archives WHERE state = 'extracted'`)
-      .all() as { rel: string; mtime_ms: number }[])
+      .prepare(`SELECT rel, mtime_ms FROM audio_archives WHERE library = ? AND state = 'extracted'`)
+      .all(lib.key) as { rel: string; mtime_ms: number }[])
       archiveMtime.set(r.rel, r.mtime_ms);
   } catch {
     /* no stage 7 tables */
@@ -285,9 +290,9 @@ export function loadClassifyInputs(
       `SELECT f.id, f.root, f.rel_path, f.size, f.mtime_ms, f.dev, f.ino, f.sha256,
               h.start_decode_ok, h.end_decode_ok
        FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-       WHERE f.library = 'japanese' AND f.gone_at IS NULL AND f.kind = 'audio'`,
+       WHERE f.library = ? AND f.gone_at IS NULL AND f.kind = 'audio'`,
     )
-    .all() as {
+    .all(lib.key) as {
     id: number;
     root: 'torrents' | 'library';
     rel_path: string;

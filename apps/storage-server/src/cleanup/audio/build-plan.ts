@@ -19,7 +19,7 @@
  * - PDFs: those of the book's own folder (one-file books: the same base name or ASIN), from the
  *   kept copy, else from the recording's other copies; the same name and size once.
  */
-import { metadataBytes, bookValues, type BookValues } from './build-metadata';
+import { metadataBytes, bookValues, type BookValues, type MetadataTags } from './build-metadata';
 import {
   cleanSegment,
   fitFileName,
@@ -39,6 +39,8 @@ export const AREA_FOLDERS: Record<BuildArea, string> = {
   ai: 'japanese-generated-new',
 };
 export const UNKNOWN_AUTHOR = '_Unknown';
+/** A library's build folders (WP22b; null: the library has no such area). */
+export type AreaFolders = { main: string; ai: string | null };
 
 export interface PlanFile {
   id: number;
@@ -112,6 +114,12 @@ export interface PlanInputs {
   readerWritten: Set<string>;
   /** The live library's folder under media/audiobooks (e.g. japanese). */
   libraryFolder: string;
+  /** WP22b: the library's build folders (default the Japanese ones). */
+  areaFolders?: AreaFolders;
+  /** WP22b: the library's metadata.json tag names (default the Japanese ones). */
+  tags?: MetadataTags;
+  /** WP22b: which series names a book's folder (default the Japanese rule, the first). */
+  folderSeries?: FolderSeriesRule;
 }
 
 export interface PlannedFile {
@@ -215,20 +223,43 @@ export interface Layout {
   replaced: number;
 }
 
+/**
+ * Which series a book's folder is named after (WP22b): `first` the first with a position (the
+ * Japanese library, as since WP21e-1); `umbrella` the one with the highest position, on a tie the
+ * one whose name starts another's ("Discworld" #3 over "Discworld: Witches" #1, so every
+ * Discworld novel is in Discworld/; "The Mistborn Saga" #7 over "Wax and Wayne" #4), else the first.
+ */
+export type FolderSeriesRule = 'first' | 'umbrella';
+
 /** The series a folder is named after: the first with a position, else the first. */
-export function folderSeries(series: SeriesEntry[] | null): SeriesEntry | null {
+export function folderSeries(
+  series: SeriesEntry[] | null,
+  rule: FolderSeriesRule = 'first',
+): SeriesEntry | null {
   const s = series ?? [];
-  return s.find((e) => e.position !== null) ?? s[0] ?? null;
+  const numbered = s.filter((e) => e.position !== null);
+  if (rule === 'umbrella' && numbered.length > 1) {
+    const top = Math.max(...numbered.map((e) => e.position as number));
+    const highest = numbered.filter((e) => e.position === top);
+    return (
+      highest.find((e) => numbered.some((o) => o !== e && o.name.startsWith(`${e.name}:`))) ??
+      highest[0]
+    );
+  }
+  return numbered[0] ?? s[0] ?? null;
 }
 
 /** The folders a recording's values give (before collisions). */
-export function layoutOf(v: {
-  title: string;
-  authors: string[];
-  series: SeriesEntry[] | null;
-}): Layout {
+export function layoutOf(
+  v: {
+    title: string;
+    authors: string[];
+    series: SeriesEntry[] | null;
+  },
+  rule: FolderSeriesRule = 'first',
+): Layout {
   const author = cleanSegment(v.authors[0] ?? UNKNOWN_AUTHOR);
-  const s = folderSeries(v.series);
+  const s = folderSeries(v.series, rule);
   const series = s ? cleanSegment(s.name) : null;
   const title = cleanSegment(v.title);
   const prefix = s && s.position !== null ? `Vol ${formatPosition(s.position)} - ` : '';
@@ -242,10 +273,17 @@ export function layoutOf(v: {
 }
 
 /** `<area>/<Author>[/<Series>]/<book>` for a layout (the base name, cut to 255 bytes). */
-export function layoutFolder(area: BuildArea, l: Layout): string {
-  return [AREA_FOLDERS[area], l.author, ...(l.series ? [l.series] : []), fitName(l.base).name].join(
-    '/',
-  );
+export function layoutFolder(
+  area: BuildArea,
+  l: Layout,
+  folders: AreaFolders = AREA_FOLDERS,
+): string {
+  return [
+    folders[area] ?? folders.main,
+    l.author,
+    ...(l.series ? [l.series] : []),
+    fitName(l.base).name,
+  ].join('/');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -345,6 +383,7 @@ const SLICE = 300;
 
 function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
   let n = 0;
+  const areaDirs: AreaFolders = inputs.areaFolders ?? AREA_FOLDERS;
   const counts: PlanCounts = {
     units: inputs.units.length,
     books: { main: 0, ai: 0, pending: 0 },
@@ -387,9 +426,13 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
     const linked = copies.filter((c) => !droppedBy.has(c.key));
     const noValues = Object.keys(unit.values).length === 0;
     const values = bookValues(unit.values, unit.name);
-    const layout = layoutOf(values);
+    const layout = layoutOf(values, inputs.folderSeries ?? 'first');
+    // A library without an AI area (English) builds every book in its main folder.
     const area: BuildArea =
-      unit.kind === 'ai' || (copies.length > 0 && copies.every((c) => c.ai)) ? 'ai' : 'main';
+      areaDirs.ai !== null &&
+      (unit.kind === 'ai' || (copies.length > 0 && copies.every((c) => c.ai)))
+        ? 'ai'
+        : 'main';
     for (const copy of linked) {
       if (copy.group && copy.group.outcome === 'review') counts.keptReview++;
       drafts.push({
@@ -412,7 +455,7 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
   const parentOf = (d: Draft): { key: string; path: string } => {
     const ak = `${d.area}/${nameKey(d.layout.author)}`;
     if (!authorName.has(ak)) authorName.set(ak, d.layout.author);
-    const aPath = `${AREA_FOLDERS[d.area]}/${authorName.get(ak)!}`;
+    const aPath = `${areaDirs[d.area] ?? areaDirs.main}/${authorName.get(ak)!}`;
     if (!d.layout.series) return { key: ak, path: aPath };
     const sk = `${ak}/${nameKey(d.layout.series)}`;
     if (!seriesName.has(sk)) seriesName.set(sk, d.layout.series);
@@ -608,7 +651,7 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
       files,
       pdfs,
       cover,
-      metadata: metadataBytes(d.values),
+      metadata: metadataBytes(d.values, inputs.tags),
       values: d.values,
       rank: d.rank,
     });

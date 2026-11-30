@@ -43,7 +43,6 @@ import {
   type StageIds,
 } from './build-inputs';
 import {
-  AREA_FOLDERS,
   BUILD_PLAN_VERSION,
   layoutFolder,
   layoutOf,
@@ -53,12 +52,13 @@ import {
 } from './build-plan';
 import { GATE_FIELDS, labelAgrees, type MetaLabel } from './meta-gate';
 import { titleKey } from './meta-prompt';
+import { titleKeyEn } from './en/meta';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 import type { AudioStage5 } from './stage5-meta';
 import { librarySwitched } from './switch-state';
 import type { SeriesEntry } from './meta-rules';
 
 export const STAGE6 = 6;
-const OWNER = DISK_OWNERS.audio6;
 const SIDECAR_OFFLINE_MS = 90_000;
 const INSERT_CHUNK = 1000;
 const SAMPLE_SEED = 20261120;
@@ -220,11 +220,15 @@ export interface Stage6Deps {
   stage5: AudioStage5;
   readerWritten?: () => string[];
   log?: (m: string) => void;
+  /** WP22b: the library this build is for (default Japanese). */
+  library?: AudioLibrary;
 }
 
 /** A batch for the sidecar. */
 export interface LinkBatch {
   id: number;
+  /** WP22b: the library whose folders the batch writes (absent: Japanese, the older sidecars). */
+  library?: string;
   kind: 'preflight' | 'build';
   leaseSeconds: number;
   ops: {
@@ -321,20 +325,28 @@ export class AudioStage6 {
   /** WP21e-2: set while the switch runs the check (verify). */
   private ctx: CheckContext | null = null;
 
+  /** WP22b: the library, its stage-6 row and its disk-lock owner name. */
+  readonly lib: AudioLibrary;
+  private readonly row: number;
+  private readonly OWNER: string;
+
   constructor(private readonly deps: Stage6Deps) {
     this.db = deps.db;
+    this.lib = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.lib, STAGE6);
+    this.OWNER = ownerOf(this.lib, DISK_OWNERS.audio6);
   }
 
   // -------------------------------------------------------------------------------------------
   // progress
 
   progress(): AudioStage6Progress | null {
-    const p = getAudioStage(this.db, STAGE6).progress as Partial<AudioStage6Progress>;
+    const p = getAudioStage(this.db, this.row).progress as Partial<AudioStage6Progress>;
     return p && p.analysisId ? (p as AudioStage6Progress) : null;
   }
 
   private save(p: AudioStage6Progress): void {
-    updateAudioStage(this.db, STAGE6, {
+    updateAudioStage(this.db, this.row, {
       state: p.phase,
       progress: p as unknown as Record<string, unknown>,
     });
@@ -360,7 +372,7 @@ export class AudioStage6 {
 
   /** A fresh analysis (only before a build has started). */
   restart(): AudioStage6Progress {
-    if (librarySwitched(this.db))
+    if (librarySwitched(this.db, this.lib))
       throw new Error('The library is switched; new books are added by stage 7');
     if (this.buildStarted()) throw new Error('The build has started; it can only be continued');
     const p = emptyStage6();
@@ -369,7 +381,26 @@ export class AudioStage6 {
     return p;
   }
 
+  /**
+   * Deletes the build rows of this library's earlier analyses. WP22b: the rows of the other
+   * library's current build stay (each library's stage-6 row names its own analysis).
+   */
   private clearOld(keep: string): void {
+    const others = (
+      this.db
+        .prepare(
+          `SELECT json_extract(progress_json, '$.analysisId') AS id FROM audio_stages WHERE stage = 6
+           UNION ALL
+           SELECT json_extract(progress_json, '$.analysisId') FROM audio_library_stages
+             WHERE stage = 6`,
+        )
+        .all() as { id: string | null }[]
+    )
+      .map((r) => r.id)
+      .filter((id): id is string => !!id && id !== keep);
+    const notOthers = others.length
+      ? ` AND analysis_id NOT IN (${others.map(() => '?').join(', ')})`
+      : '';
     for (const t of [
       'audio_build_ops',
       'audio_build_batches',
@@ -377,7 +408,7 @@ export class AudioStage6 {
       'audio_build_moves',
       'audio_build_manifest',
     ])
-      this.db.prepare(`DELETE FROM ${t} WHERE analysis_id <> ?`).run(keep);
+      this.db.prepare(`DELETE FROM ${t} WHERE analysis_id <> ?${notOthers}`).run(keep, ...others);
   }
 
   /** The key of everything the plan is made from. */
@@ -391,7 +422,7 @@ export class AudioStage6 {
       ids.s5,
       ids.s5Rules ?? '',
       ids.s5Ask ?? '',
-      decisionsKey(this.db),
+      decisionsKey(this.db, this.lib),
       path.basename(this.deps.roots.library),
     ].join('|');
   }
@@ -414,6 +445,7 @@ export class AudioStage6 {
       const inputs = await loadPlanInputs(this.db, ids, {
         readerWritten: this.deps.readerWritten?.() ?? [],
         libraryFolder: path.basename(this.deps.roots.library),
+        lib: this.lib,
       });
       await tick();
       const result = await planBuildSliced(inputs);
@@ -511,8 +543,8 @@ export class AudioStage6 {
         await tick();
       }
       p.counts = result.counts;
-      p.archives = torrentArchives(this.db);
-      p.libraryOther = libraryOtherFiles(this.db);
+      p.archives = torrentArchives(this.db, this.lib);
+      p.libraryOther = libraryOtherFiles(this.db, this.lib);
       p.ids = ids;
       p.inputKey = this.inputKey(ids);
       p.planLongestMs = Math.round(longest);
@@ -559,13 +591,19 @@ export class AudioStage6 {
         body.problem,
         body.info ? JSON.stringify(body.info) : null,
       );
+    const active = this.active();
+    return { active, pollSeconds: active ? 1 : 15 };
+  }
+
+  /** Whether the build has work for the sidecar now (its preflight, or the build when On). */
+  active(): boolean {
     const p = this.progress();
-    const st = getAudioStage(this.db, STAGE6);
-    const active =
+    const st = getAudioStage(this.db, this.row);
+    return (
       st.mode !== 'off' &&
       !!p &&
-      (p.phase === 'preflight' || (p.phase === 'build' && st.mode === 'on'));
-    return { active, pollSeconds: active ? 1 : 15 };
+      (p.phase === 'preflight' || (p.phase === 'build' && st.mode === 'on'))
+    );
   }
 
   sidecar(now = Date.now()) {
@@ -628,7 +666,7 @@ export class AudioStage6 {
   claim(now = Date.now()): LinkBatch | null {
     this.expireLeases(now);
     const p = this.progress();
-    const st = getAudioStage(this.db, STAGE6);
+    const st = getAudioStage(this.db, this.row);
     if (!p || st.mode === 'off' || st.pauseReason) return null;
     if (this.inFlight(now)) return null;
     const s = getSettings(this.db).audiobooks;
@@ -646,7 +684,11 @@ export class AudioStage6 {
         )
         .all(p.analysisId, s.buildPreflightOps) as OpRow[];
     } else if (p.phase === 'build' && st.mode === 'on') {
-      if (!this.handing || !this.deps.lock.holds(OWNER) || this.deps.lock.shouldYield(OWNER))
+      if (
+        !this.handing ||
+        !this.deps.lock.holds(this.OWNER) ||
+        this.deps.lock.shouldYield(this.OWNER)
+      )
         return null;
       kind = 'build';
       rows = this.db
@@ -681,6 +723,7 @@ export class AudioStage6 {
     }
     return {
       id,
+      ...(this.lib.primary ? {} : { library: this.lib.key }),
       kind,
       leaseSeconds: lease,
       ops: rows.map((r) => ({
@@ -760,7 +803,7 @@ export class AudioStage6 {
       if (failure) {
         p.build.firstFailure ??= failure;
         this.save(p);
-        pauseAudioStage(this.db, STAGE6, 'build_failed', failure);
+        pauseAudioStage(this.db, this.row, 'build_failed', failure);
       }
     }
     return { accepted };
@@ -819,12 +862,12 @@ export class AudioStage6 {
   ): Promise<boolean> {
     // WP21f-1: after the switch the build is history; stages 1-5 run again every day for
     // stage 7, and that must neither plan again nor pause this stage.
-    if (librarySwitched(this.db)) return true;
+    if (librarySwitched(this.db, this.lib)) return true;
     let p = this.progress() ?? this.restart();
-    const { ids, problem } = stageIds(this.db);
+    const { ids, problem } = stageIds(this.db, this.lib);
     if (!ids) {
       if (!this.buildStarted(p)) return true; // the service shows the problem
-      pauseAudioStage(this.db, STAGE6, 'inputs_changed', problem);
+      pauseAudioStage(this.db, this.row, 'inputs_changed', problem);
       return true;
     }
     const key = this.inputKey(ids);
@@ -889,7 +932,7 @@ export class AudioStage6 {
   /** Stops handing out batches and gives the lock back once nothing is at the sidecar. */
   giveBack(): void {
     this.handing = false;
-    if (this.deps.lock.holds(OWNER) && !this.inFlight()) this.deps.lock.release(OWNER);
+    if (this.deps.lock.holds(this.OWNER) && !this.inFlight()) this.deps.lock.release(this.OWNER);
   }
 
   private async buildStep(p: AudioStage6Progress, stop: () => boolean): Promise<boolean> {
@@ -897,8 +940,8 @@ export class AudioStage6 {
     this.refreshBuild(p);
     if (p.build.failed > 0) {
       this.giveBack();
-      if (!getAudioStage(this.db, STAGE6).pauseReason)
-        pauseAudioStage(this.db, STAGE6, 'build_failed', p.build.firstFailure);
+      if (!getAudioStage(this.db, this.row).pauseReason)
+        pauseAudioStage(this.db, this.row, 'build_failed', p.build.firstFailure);
       return true;
     }
     const left = p.build.total - p.build.done;
@@ -909,16 +952,20 @@ export class AudioStage6 {
       this.setPhase(p, 'walk_after', p.build.done);
       return false;
     }
-    if (stop() || getAudioStage(this.db, STAGE6).pauseReason) {
+    if (stop() || getAudioStage(this.db, this.row).pauseReason) {
       this.giveBack();
       return true;
     }
-    if (!this.deps.lock.holds(OWNER)) {
+    if (!this.deps.lock.holds(this.OWNER)) {
       // Wait for the disk in short turns (the page and the stop check stay current); a wait
       // is counted once, from its first turn to the lock.
       this.waitingSince ??= Date.now();
       const until = Date.now() + 2000;
-      const got = await this.deps.lock.acquire(OWNER, 'audio', () => stop() || Date.now() > until);
+      const got = await this.deps.lock.acquire(
+        this.OWNER,
+        'audio',
+        () => stop() || Date.now() > until,
+      );
       if (!got) return stop();
       const waited = Date.now() - this.waitingSince;
       this.waitingSince = null;
@@ -928,10 +975,10 @@ export class AudioStage6 {
         this.save(p);
       }
     }
-    if (this.deps.lock.shouldYield(OWNER)) {
+    if (this.deps.lock.shouldYield(this.OWNER)) {
       this.handing = false;
       if (!this.inFlight()) {
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.OWNER);
         p.build.yields++;
         this.save(p);
       }
@@ -1002,10 +1049,8 @@ export class AudioStage6 {
     const dirs = new Set<string>();
     let files = 0;
     for (const r of this.db
-      .prepare(
-        `SELECT root, rel_path FROM audio_files WHERE library = 'japanese' AND gone_at IS NULL`,
-      )
-      .iterate() as Iterable<{ root: string; rel_path: string }>) {
+      .prepare(`SELECT root, rel_path FROM audio_files WHERE library = ? AND gone_at IS NULL`)
+      .iterate(this.lib.key) as Iterable<{ root: string; rel_path: string }>) {
       files++;
       const parts = r.rel_path.split('/');
       for (let i = 1; i < parts.length; i++) dirs.add(`${r.root}/${parts.slice(0, i).join('/')}`);
@@ -1175,7 +1220,7 @@ export class AudioStage6 {
       const entries: ManifestEntry[] = [];
       const planned = ops.length;
       this.checking(p, 'the new folders', 0, planned);
-      for (const area of Object.values(AREA_FOLDERS)) {
+      for (const area of this.areas()) {
         const top = path.join(media, ctx?.areas[area] ?? area);
         const st = await lstatEntry(top);
         if (!st) continue;
@@ -1204,7 +1249,7 @@ export class AudioStage6 {
       if (ctx) plannedEntries.push(...ctx.extraOps);
       // After the switch: Audiobookshelf's cover files are allowed; the AI area may hold the
       // reader's own TTS books (WP17), listed only.
-      const aiArea = AREA_FOLDERS.ai;
+      const aiArea = this.lib.buildFolders.ai ?? '/';
       // Audiobookshelf's files are allowed whenever the switch checks (a library on the new
       // folders may have scanned them, also before an Undo).
       const kept = ctx
@@ -1319,7 +1364,9 @@ export class AudioStage6 {
       ['torrents', 'The torrents unchanged (only link counts grew by the links made)', torrents],
       [
         'library',
-        ctx?.switched ? 'The old library (japanese-old) unchanged' : 'The live library unchanged',
+        ctx?.switched
+          ? `The old library (${this.lib.oldFolder}) unchanged`
+          : 'The live library unchanged',
         library,
       ],
     ] as const) {
@@ -1332,7 +1379,7 @@ export class AudioStage6 {
           `${c.added} added, ${c.removed} removed, ${c.changed} changed, ${c.nlinkWrong} link counts off` +
           (k === 'torrents' ? `; ${d.linkedAsPlanned} files linked as planned` : '') +
           (k === 'library' && absRewritten
-            ? `; ${absRewritten} of Audiobookshelf's own files rewritten or added by it (deleted with japanese-old)`
+            ? `; ${absRewritten} of Audiobookshelf's own files rewritten or added by it (deleted with ${this.lib.oldFolder})`
             : ''),
       });
     }
@@ -1358,17 +1405,17 @@ export class AudioStage6 {
       for (const c of picked) {
         for (;;) {
           if (stop()) {
-            this.deps.lock.release(OWNER);
+            this.deps.lock.release(this.OWNER);
             return false;
           }
-          if (!(await this.deps.lock.acquire(OWNER, 'audio', stop))) return false;
+          if (!(await this.deps.lock.acquire(this.OWNER, 'audio', stop))) return false;
           const h = await hashFile(
             insideRoot(media, onDisk(c.dst)),
             pacer,
-            () => this.deps.lock.shouldYield(OWNER) || stop(),
+            () => this.deps.lock.shouldYield(this.OWNER) || stop(),
           ).catch(() => ({ sha256: 'unreadable', bytes: 0 }));
           if (h === null) {
-            this.deps.lock.release(OWNER);
+            this.deps.lock.release(this.OWNER);
             await sleep(1000);
             continue;
           }
@@ -1379,7 +1426,7 @@ export class AudioStage6 {
           break;
         }
       }
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.OWNER);
       items.push({
         key: 'rehash',
         name: 'Linked files read again: the same bytes as stage 1 hashed',
@@ -1394,9 +1441,9 @@ export class AudioStage6 {
     const libCount = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM audio_files WHERE library = 'japanese' AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
+          `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
         )
-        .get() as { n: number }
+        .get(this.lib.key) as { n: number }
     ).n;
     const moveRows = this.db
       .prepare(
@@ -1409,9 +1456,9 @@ export class AudioStage6 {
       (
         this.db
           .prepare(
-            `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL`,
+            `SELECT rel_path FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL`,
           )
-          .all() as { rel_path: string }[]
+          .all(this.lib.key) as { rel_path: string }[]
       ).map((r) => r.rel_path),
     );
     const audioExt = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
@@ -1531,13 +1578,15 @@ export class AudioStage6 {
       `SELECT * FROM audio_build_books WHERE analysis_id = ? AND unit_key = ? ORDER BY id LIMIT 1`,
     );
     const stored = this.db.prepare(
-      `SELECT field, source, flagged FROM ai_values WHERE stage = 'audio5' AND item_key = ?`,
+      `SELECT field, source, flagged FROM ai_values WHERE stage = ? AND item_key = ?`,
     );
+    const agrees = (this.deps.stage5.prof.agrees ?? labelAgrees) as typeof labelAgrees;
+    const tkey = this.lib.language === 'en' ? titleKeyEn : titleKey;
     const AUTOMATIC = new Set(['rules', 'both_models', 'upgrade_models', 'user']);
     const folderKey = (f: string) =>
       f
         .split('/')
-        .map((s) => titleKey(s))
+        .map((s) => tkey(s))
         .join('/');
     for (const label of l.books as MetaLabel[]) {
       out.books++;
@@ -1548,7 +1597,13 @@ export class AudioStage6 {
         continue;
       }
       const source = new Map(
-        (stored.all(u.unitKey) as { field: string; source: string; flagged: number }[]).map((r) => [
+        (
+          stored.all(this.lib.aiStage, u.unitKey) as {
+            field: string;
+            source: string;
+            flagged: number;
+          }[]
+        ).map((r) => [
           r.field,
           AUTOMATIC.has(r.source) && r.flagged === 0 ? 'automatic' : 'unconfirmed',
         ]),
@@ -1565,12 +1620,12 @@ export class AudioStage6 {
             ? { name: m[1], position: Number(m[2]), label: null }
             : { name: s, position: null, label: null };
         }),
-        drama: tags.includes('ドラマCD'),
-        multi_narr: tags.includes('複数ナレーター'),
+        drama: tags.includes(this.lib.tags.drama),
+        multi_narr: tags.includes(this.lib.tags.multiNarrator),
       };
       const differs = new Map<string, string>();
       for (const f of GATE_FIELDS) {
-        const ok = labelAgrees(f, label, values[f]);
+        const ok = agrees(f, label, values[f]);
         if (ok === undefined) continue;
         out.valuesChecked++;
         if (ok) continue;
@@ -1601,7 +1656,11 @@ export class AudioStage6 {
           }))
         : (values.series as SeriesEntry[]);
       const authors = Array.isArray(label.authors) ? label.authors : (values.authors as string[]);
-      const expected = layoutFolder(b.area, layoutOf({ title: label.title, authors, series }));
+      const expected = layoutFolder(
+        b.area,
+        layoutOf({ title: label.title, authors, series }, this.lib.folderSeries),
+        this.lib.buildFolders,
+      );
       if (folderKey(expected) === folderKey(b.base_folder)) {
         out.folderRight++;
         continue;
@@ -1623,15 +1682,15 @@ export class AudioStage6 {
   onRefusals(): string[] {
     const r: string[] = [];
     const p = this.progress();
-    const st = getAudioStage(this.db, STAGE6);
+    const st = getAudioStage(this.db, this.row);
     if (!p || !p.inputKey) r.push('Run the Preview first (the plan)');
     else if (STAGE6_PHASES.indexOf(p.phase) < STAGE6_PHASES.indexOf('planned'))
       r.push('Wait for the Preview to finish (plan and the sidecar’s check of the sources)');
-    const { ids, problem } = stageIds(this.db);
+    const { ids, problem } = stageIds(this.db, this.lib);
     if (!ids) r.push(problem ?? 'Stages 1-5 are not done');
     else if (p?.inputKey && p.inputKey !== this.inputKey(ids))
       r.push('Stages 1-5 changed since the plan: wait for the new plan');
-    const g = gatesPassed(this.db);
+    const g = gatesPassed(this.db, this.lib);
     if (!g.passed) r.push(`The gate of stage ${g.failed.join(', ')} has not passed`);
     if (!this.sidecar().online) r.push('The linking sidecar is offline');
     if (p && p.preflight.problems > 0)
@@ -1642,13 +1701,18 @@ export class AudioStage6 {
     return r;
   }
 
+  /** The library's build folders (WP22b: English has no AI area). */
+  areas(): string[] {
+    const f = this.lib.buildFolders;
+    return f.ai ? [f.main, f.ai] : [f.main];
+  }
+
   /** Whether the new folders are already there before this build started (On refuses then). */
   async foreignFolders(): Promise<string[]> {
     const media = this.deps.roots.media;
     if (!media || this.buildStarted()) return [];
     const out: string[] = [];
-    for (const area of Object.values(AREA_FOLDERS))
-      if (await lstatEntry(path.join(media, area))) out.push(area);
+    for (const area of this.areas()) if (await lstatEntry(path.join(media, area))) out.push(area);
     return out;
   }
 
@@ -1786,9 +1850,9 @@ export class AudioStage6 {
       const all = (
         this.db
           .prepare(
-            `SELECT id, rel_path FROM audio_files WHERE library = 'japanese' AND root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
+            `SELECT id, rel_path FROM audio_files WHERE library = ? AND root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
           )
-          .all() as { id: number; rel_path: string }[]
+          .all(this.lib.key) as { id: number; rel_path: string }[]
       ).filter((r) => !placed.has(r.id));
       return {
         total: all.length,

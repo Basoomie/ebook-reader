@@ -6,7 +6,8 @@
  *
  * Builds the Japanese and the English AudioCleanupService on the copy (not started: no stage
  * runs), then records every read statement while it calls, per library, status() (the page's
- * poll) and every folded list's first page (files, books, dups, online, meta), plus the
+ * poll) and every folded list's first page (files, books, dups, online, meta; WP22b: the build
+ * and the daily run's lists, the switch's links and covers), plus the
  * notification watcher's two English reads. Each distinct statement is printed once with its
  * slowest run and its plan; a plan step that scans a table (not "USING INDEX" / "COVERING
  * INDEX" / a PRIMARY KEY search) is marked SCAN. Exit 0 always: the report is for reading.
@@ -34,7 +35,8 @@ function arg(args: string[], name: string): string | null {
 
 type Seen = { sql: string; args: unknown[]; ms: number; calls: number; where: Set<string> };
 
-const LISTS: Record<'files' | 'books' | 'dups' | 'online' | 'meta', string[]> = {
+type ListKind = 'files' | 'books' | 'dups' | 'online' | 'meta' | 'build' | 'arrivals';
+const LISTS: Record<ListKind, string[]> = {
   files: [
     '',
     'library_only',
@@ -56,6 +58,24 @@ const LISTS: Record<'files' | 'books' | 'dups' | 'online' | 'meta', string[]> = 
   dups: ['gate', 'excluded', 'different', 'review', 'auto', 'unsure', 'damaged'],
   online: ['auto', 'review', 'unknown', 'error', 'none_expected', 'gate'],
   meta: ['all', 'flagged', 'labeled', 'gate', 'no_record', 'ai', 'radio'],
+  // WP22b: the build (stage 6) and the daily run (stage 7) of both libraries.
+  build: ['sample', 'books', 'pending', 'collisions', 'unplaced_pdfs', 'moves:unaccounted'],
+  arrivals: [
+    'new',
+    'identical',
+    'duplicate',
+    'better',
+    'held',
+    'archives',
+    'review',
+    'plan',
+    'runs',
+    'library_changes',
+    'library_review',
+    'library_reader',
+    'library_links',
+    'library_kept',
+  ],
 };
 
 export async function runAudioExplain(
@@ -170,18 +190,19 @@ export async function runAudioExplain(
         console.log(`${lib} status: ${(err as Error).message}`);
       }
     }
-    for (const [kind, names] of Object.entries(LISTS) as [keyof typeof LISTS, string[]][]) {
+    for (const [kind, names] of Object.entries(LISTS) as [ListKind, string[]][]) {
       for (const list of names) {
         where = `${lib} ${kind} list`;
         try {
-          (svc[kind] as (l: string, o: { offset: number; limit: number }) => unknown).call(
-            svc,
-            list,
-            {
-              offset: 0,
-              limit: 50,
-            },
-          );
+          (
+            svc as unknown as Record<
+              ListKind,
+              (l: string, o: { offset: number; limit: number }) => unknown
+            >
+          )[kind].call(svc, list, {
+            offset: 0,
+            limit: 50,
+          });
         } catch {
           // A list this library lacks.
         }

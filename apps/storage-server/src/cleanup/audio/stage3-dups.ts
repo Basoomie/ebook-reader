@@ -1867,7 +1867,7 @@ export class AudioStage3 {
     // After the switch (WP21e-2) the labeled files of the old library are gone: each is followed
     // by its stored content (SHA-256, or the inode the switch linked under _from-library) to the
     // torrent files that hold it now, as stage 1 followed it to its originals before (WP21f-1).
-    const switched = this.library.primary && librarySwitched(db);
+    const switched = librarySwitched(db, this.library);
     const L = this.library.key;
     const gone = db.prepare(
       `SELECT sha256, dev, ino, size FROM audio_files
