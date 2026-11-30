@@ -22,6 +22,7 @@ import { runSpend } from '../../ai/spend';
 import { dropOtherItems, itemDesigns, valueCounts, writeDecisions } from '../ai-decide/values';
 import { getSettings, stage4Bar } from '../settings';
 import { pauseField, resumeField } from '../stage2-gate';
+import { MANGA_FORMATS, setMangaPause } from '../format-gate';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
 import {
   STAGE4_AI_DECIDE_VERSION,
@@ -30,7 +31,7 @@ import {
   decisionRows,
   storedAiValues,
 } from './ai-decide';
-import { scoreAiGate, type AiGate } from './ai-gate';
+import { scoreAiGate, type AiGate, type AiGateField } from './ai-gate';
 import {
   STAGE4_EVIDENCE_VERSION,
   STAGE4_PROMPT_VERSION,
@@ -193,6 +194,27 @@ export function stage4AiRulesKey(): string {
   return sha([STAGE4_AI_DECIDE_VERSION, STAGE4_RULES_VERSION]);
 }
 
+/**
+ * The AI items whose values stay when the evidence has been built again: the analysis's books
+ * and the new arrivals' books of the library (their stage-4 rows are their run's, not the
+ * analysis's; manga D2 rehearsal: a repick deploy dropped the values of 6,200 of
+ * japanese-library's books the new arrivals had decided).
+ */
+export function aiItemsKept(
+  db: Database.Database,
+  libraryId: string,
+  analysisBooks: string[],
+): Set<string> {
+  const keys = new Set(analysisBooks.map((u) => `${libraryId}:${u}`));
+  for (const r of db
+    .prepare(
+      `SELECT calibre_uuid FROM stage4_books WHERE library_id = ? AND analysis_id LIKE 'arrivals:%'`,
+    )
+    .all(libraryId) as { calibre_uuid: string }[])
+    keys.add(`${libraryId}:${r.calibre_uuid}`);
+  return keys;
+}
+
 export function emptyStage4Ai(analysisId: string, now = Date.now()): Stage4AiProgress {
   return {
     analysisId,
@@ -262,7 +284,10 @@ export class Stage4Ai {
   /** WP20g: the design each item keeps (new arrivals decided with J), read once per decide. */
   private designs: Map<string, string> | null = null;
 
-  constructor(private readonly deps: Stage4AiDeps) {}
+  constructor(private readonly deps: Stage4AiDeps) {
+    // Its batches are collected by any stage's step (a waiting stage never holds the queue).
+    deps.runner.register(STAGE4_SPEC);
+  }
 
   private get db(): Database.Database {
     return this.deps.db;
@@ -382,8 +407,14 @@ export class Stage4Ai {
         if (!c.left) continue;
         const elapsed = start ? now - start.at : 0;
         const n = c.done - (start?.done[model] ?? 0);
-        if (n <= 0 || elapsed <= 0) secs = null;
-        else if (secs !== null) secs = Math.max(secs, Math.round((c.left * elapsed) / n / 1000));
+        // No answers of this run yet (its questions wait behind other stages' in the model's
+        // queue): the model's own pace over the last hour.
+        const own =
+          n > 0 && elapsed > 0
+            ? Math.round((c.left * elapsed) / n / 1000)
+            : this.deps.runner.batchSecondsLeft(model, now);
+        if (own === null) secs = null;
+        else if (secs !== null) secs = Math.max(secs, own);
       }
       return { phase: ai.phase, done, total, secondsLeft: secs };
     }
@@ -665,8 +696,10 @@ export class Stage4Ai {
       const rows = this.books(p, ai.cursor, SLICE);
       ai.total = this.list?.rows.length ?? ai.total;
       if (!rows.length) {
-        const keys = new Set(
-          (this.list?.rows ?? []).map((r) => this.itemKey(p.libraryId, r.calibre_uuid)),
+        const keys = aiItemsKept(
+          this.db,
+          p.libraryId,
+          (this.list?.rows ?? []).map((r) => r.calibre_uuid),
         );
         dropOtherItems(this.db, 'calibre4', keys, `${p.libraryId}:`);
         return { finished: true, items: n };
@@ -679,7 +712,9 @@ export class Stage4Ai {
         if (!inp) continue;
         items.push({
           key: this.itemKey(p.libraryId, r.calibre_uuid),
-          evidence: stage4Evidence(inp.base),
+          evidence: stage4Evidence(inp.base, {
+            manga: MANGA_FORMATS.has(inp.decision.values.fmt),
+          }),
           labeled: r.labeled === 1,
         });
       }
@@ -1050,9 +1085,13 @@ export class Stage4Ai {
       if (g.books > 0) {
         for (const f of SCORED_FIELDS) {
           const name = FIELD_NAMES[f];
-          const s = g.all.fields[f];
+          // Manga D2: the text group holds the text books' field, the manga group the manga
+          // and image-only books' (format-gate.ts).
+          const s = g.text.fields[f];
           const bar = stage4Bar(settings, name);
-          if (s.autoPercent !== null && s.auto >= settings.gate.minBooks && s.autoPercent < bar) {
+          const under = (x: AiGateField) =>
+            x.autoPercent !== null && x.auto >= settings.gate.minBooks && x.autoPercent < bar;
+          if (under(s)) {
             below.push(name);
             pauseField(
               this.db,
@@ -1060,9 +1099,19 @@ export class Stage4Ai {
               STAGE,
               name,
               'gate',
-              `${s.autoPercent.toFixed(1)} % right on the labeled books after the AI check (bar ${bar} %)`,
+              `${s.autoPercent!.toFixed(1)} % right on the labeled books after the AI check (bar ${bar} %)`,
             );
           } else resumeField(this.db, this.deps.libraryId, STAGE, name);
+          const m = g.manga.fields[f];
+          if (under(m)) below.push(`${name} (manga)`);
+          setMangaPause(
+            this.db,
+            STAGE,
+            name,
+            under(m)
+              ? `Manga and image-only books: ${m.autoPercent!.toFixed(1)} % right on the labeled manga after the AI check (bar ${bar} %)`
+              : null,
+          );
         }
       }
       ai.gate = { ...g, at: Date.now(), passed: g.books > 0 && below.length === 0, below };

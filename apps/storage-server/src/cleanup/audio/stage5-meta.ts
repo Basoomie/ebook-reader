@@ -272,6 +272,7 @@ export class AudioStage5 {
     this.library = deps.library ?? JAPANESE_AUDIO;
     this.prof = metaProfileOf(this.library);
     this.row = stageRow(this.library, STAGE5);
+    deps.runner.register(this.prof.spec);
   }
 
   private get db(): Database.Database {

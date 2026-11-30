@@ -985,7 +985,10 @@ export class NotificationWatcher {
     const current: Seen[] = rows.map((r) => ({
       key: `${r.stage}|${r.field}|${r.reason}|${r.paused_at}${r.library_id && r.library_id !== this.primaryLibrary(db) ? `|${r.library_id}` : ''}`,
       stage: r.stage,
-      field: r.field + this.libraryLabel(db, r.library_id),
+      // Manga D2: a manga gate pause (format-gate.ts) in words.
+      field:
+        r.field.replace(/^manga:(.*)$/, '$1 (manga and image-only books)') +
+        this.libraryLabel(db, r.library_id),
       reason: r.reason,
     }));
     const before = this.service.store.getState<Seen[]>('field_pauses');

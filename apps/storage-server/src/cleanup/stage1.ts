@@ -132,9 +132,13 @@ const SNAPSHOT_IDS_PER_SLICE = 500;
  * readSnapshotBooks in slices of Calibre book ids, with a turn of the event loop between them:
  * the same books, formats and tags in the same order (2026-11-26: read whole, a 60,000-book
  * snapshot held the server for about 2.5 s on the NAS). The indexer replaces a snapshot by
- * renaming a new file over it, so a read in progress keeps reading the file it opened.
+ * renaming a new file over it, so a read in progress keeps reading the file it opened. `turn`
+ * gives the event loop its turn between slices (a caller's own slicer may count them).
  */
-export async function readSnapshotBooksAsync(file: string): Promise<Map<number, SnapshotBook>> {
+export async function readSnapshotBooksAsync(
+  file: string,
+  turn: () => Promise<void> = () => new Promise<void>((res) => setImmediate(res)),
+): Promise<Map<number, SnapshotBook>> {
   const db = new Database(file, { readonly: true, fileMustExist: true });
   try {
     const maxId = (db.prepare('SELECT MAX(id) AS m FROM books').get() as { m: number | null }).m;
@@ -182,7 +186,7 @@ export async function readSnapshotBooksAsync(file: string): Promise<Map<number, 
       for (const t of tagsIn.all(from, to) as { book: number; name: string }[]) {
         books.get(t.book)?.tags.push(t.name);
       }
-      await new Promise<void>((res) => setImmediate(res));
+      await turn();
     }
     return books;
   } finally {

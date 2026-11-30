@@ -38,7 +38,13 @@ export interface SidStatus {
       undone: number;
     };
     spot: { drawnAt: number | null; size: number };
-    write: { rebuilt: boolean; batches: string[]; waiting: string | null };
+    write: {
+      rebuilt: boolean;
+      batches: string[];
+      waiting: string | null;
+      /** Values decided otherwise when checked again before writing (listed, not written). */
+      changed?: number;
+    };
     finishedAt: number | null;
   };
   bar: { phase: SidPhase; done: number; total: number | null; leftMs: number | null };
@@ -204,6 +210,10 @@ export function sidLines(s: SidStatus | null): string[] {
     p.propose.undone ? `${n(p.propose.undone)} you undid before` : null
   ].filter((x): x is string => x !== null);
   if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
+  if (p.write.changed)
+    out.push(
+      `Checked again before writing: ${n(p.write.changed)} decided otherwise now, listed and not written.`
+    );
   return out;
 }
 

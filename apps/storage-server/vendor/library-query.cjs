@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 0fbddedd17ae408c
+ * build: 6a9acf49cf687901
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -841,17 +841,20 @@ function readingFacts(state) {
   let finishedOn = "";
   let lastDay = "";
   let finishedRead = false;
+  const status = state.status ?? "unread";
   for (const rt of state.readThroughs) {
     if (rt.finished) {
       finishedRead = true;
       if (rt.finishedOn && rt.finishedOn > finishedOn) finishedOn = rt.finishedOn;
     }
+    if (status === "unread" && !rt.finished) continue;
     for (const d of [rt.finishedOn, rt.startedOn]) if (d && d > lastDay) lastDay = d;
   }
-  const status = state.status ?? "unread";
   return {
     finished: status === "completed" || finishedRead,
-    started: status !== "unread" || state.readThroughs.length > 0,
+    // Unread with only an open read-through is not started: setting a book back to Unread
+    // starts an empty read-through ("Start over", lib/sync/book-state.ts planStartOver).
+    started: status !== "unread" || finishedRead,
     reading: status === "reading",
     finishedOn,
     lastDay
@@ -902,14 +905,24 @@ function libraryOverview(books, states, opts) {
   const authors = /* @__PURE__ */ new Map();
   const finishedDays = {};
   const monthKeys = lastMonths(opts.now, opts.dayKey);
-  const months = new Map(monthKeys.map((k) => [k, { added: 0, opened: 0 }]));
+  const months = new Map(
+    monthKeys.map((k) => [k, { added: 0, opened: 0, openedIds: [] }])
+  );
+  const bookStates = {};
+  const lastDays = {};
   const finishedLevels = [];
   const series = /* @__PURE__ */ new Map();
   const unfinished = [];
   const formatSet = new Set(FORMAT_LABELS);
   const genreSet = new Set(GENRE_LABELS);
   for (const book of books) {
-    const facts = readingFacts(states.get(book.id));
+    const state = states.get(book.id);
+    const facts = readingFacts(state);
+    if (facts.started) {
+      const status = state?.status ?? "unread";
+      bookStates[book.id] = facts.finished ? { state: "finished", day: facts.finishedOn } : status === "reading" || status === "dropped" ? { state: status, day: facts.lastDay } : { state: "started", day: facts.lastDay };
+      lastDays[book.id] = facts.lastDay;
+    }
     if (facts.finished) {
       finished += 1;
       finishedDays[book.id] = facts.finishedOn;
@@ -946,18 +959,31 @@ function libraryOverview(books, states, opts) {
     const month = months.get(opts.dayKey(book.added).slice(0, 7));
     if (month) {
       month.added += 1;
-      if (facts.started) month.opened += 1;
+      if (facts.started) {
+        month.opened += 1;
+        month.openedIds.push(book.id);
+      }
     }
     if (book.series) {
-      const key = `${book.library}\0${book.series}`;
+      const key = `${book.library}\0${book.series.normalize("NFKC").toLowerCase()}`;
       seriesSet.add(key);
       let s = series.get(key);
       if (!s) {
-        s = { name: book.series, library: book.library, started: false, lastDay: "", main: [] };
+        s = {
+          name: book.series,
+          library: book.library,
+          started: false,
+          lastDay: "",
+          main: [],
+          all: [],
+          names: /* @__PURE__ */ new Map()
+        };
         series.set(key, s);
       }
+      s.names.set(book.series, (s.names.get(book.series) ?? 0) + 1);
       if (facts.started) s.started = true;
       if (facts.lastDay > s.lastDay) s.lastDay = facts.lastDay;
+      s.all.push({ id: book.id, index: book.index, added: book.added });
       if (book.index === null || isMainVolume(book.index))
         s.main.push({ index: book.index, finished: facts.finished });
     }
@@ -970,6 +996,12 @@ function libraryOverview(books, states, opts) {
   };
   for (const t of [...levels, ...lengths, ...genres.values(), ...authors.values()])
     t.finishedIds.sort(newestFirst);
+  const lastReadFirst = (a, b) => {
+    const da = lastDays[a] ?? "";
+    const db = lastDays[b] ?? "";
+    return da === db ? a < b ? -1 : 1 : da > db ? -1 : 1;
+  };
+  for (const m of months.values()) m.openedIds.sort(lastReadFirst);
   finishedLevels.sort((a, b) => a.on === b.on ? 0 : a.on > b.on ? -1 : 1);
   const recent = finishedLevels.slice(0, Math.max(1, opts.levelBooks));
   const yourLevel = recent.length >= MIN_LEVEL_BOOKS ? Math.round(median(recent.map((r) => r.level))) : null;
@@ -984,26 +1016,27 @@ function libraryOverview(books, states, opts) {
   }
   let seriesStarted = 0;
   let seriesCaughtUp = 0;
-  const partwayList = [];
+  const startedList = [];
   for (const s of series.values()) {
     if (!s.started) continue;
     seriesStarted += 1;
-    const numbered = s.main.filter((v) => v.index !== null);
-    const caughtUp = s.main.length > 0 && (numbered.length > 0 ? numbered.reduce((top, v) => v.index > top.index ? v : top).finished : s.main.every((v) => v.finished));
-    if (caughtUp) {
-      seriesCaughtUp += 1;
-      continue;
-    }
-    partwayList.push({
-      name: s.name,
+    const caughtUp = s.main.length > 0 && s.main.every((v) => v.finished);
+    if (caughtUp) seriesCaughtUp += 1;
+    const name = [...s.names].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+    startedList.push({
+      name,
       library: s.library,
       finished: s.main.filter((v) => v.finished).length,
       total: s.main.length,
-      query: exactQuery("series", s.name),
+      query: exactQuery("series", name),
+      bookIds: [...s.all].sort(
+        (a, b) => (a.index ?? Infinity) - (b.index ?? Infinity) || a.added - b.added || (a.id < b.id ? -1 : 1)
+      ).map((v) => v.id),
+      caughtUp,
       lastDay: s.lastDay
     });
   }
-  partwayList.sort(
+  startedList.sort(
     (a, b) => a.lastDay === b.lastDay ? a.name < b.name ? -1 : 1 : a.lastDay > b.lastDay ? -1 : 1
   );
   const textFormats = FORMAT_LABELS.filter((f) => !PICTURE_FORMATS.includes(f)).filter((f) => (formatCount.get(f) ?? 0) > 0).map((f) => ({ label: f, books: formatCount.get(f), query: exactQuery("tag", f) }));
@@ -1049,7 +1082,9 @@ function libraryOverview(books, states, opts) {
     seriesStarted,
     seriesPartway: seriesStarted - seriesCaughtUp,
     seriesCaughtUp,
-    partway: partwayList.slice(0, PARTWAY).map(({ lastDay: _lastDay, ...p }) => p),
+    partway: startedList.filter((p) => !p.caughtUp).slice(0, PARTWAY).map(({ lastDay: _lastDay, ...p }) => p),
+    startedSeries: startedList.map(({ lastDay: _lastDay, ...p }) => p),
+    bookStates,
     months: monthKeys.map((key) => ({ key, ...months.get(key), query: `added:${key}` })),
     authorsByBooks: [...authorRows].sort(byRow).slice(0, TOP),
     authorsByFinished: authorRows.filter((a) => a.finished > 0).sort((a, b) => b.finished - a.finished || byRow(a, b)).slice(0, TOP),

@@ -130,6 +130,26 @@ export interface BwDetail {
   image: unknown;
   keywords: string;
   tags: string[];
+  /**
+   * The page's credits with their roles (「原作」, 「漫画」, 「キャラクター原案」, 「著者」, …), in page
+   * order (manga D2, 2026-11-28: Amazon gives a comic's 原作 writer and its キャラクター原案 the same
+   * role 「その他」; BookWalker names them). Absent on records parsed before.
+   */
+  credits?: { role: string; name: string }[];
+}
+
+/** The credits block of a BookWalker book page: `<dt>role</dt><dd><a>name</a>…</dd>` pairs. */
+export function parseBwCredits(h: string): { role: string; name: string }[] {
+  const block = /<dl class="t-c-product-main-data__authors">([\s\S]*?)<\/dl>/.exec(h);
+  if (!block) return [];
+  const out: { role: string; name: string }[] = [];
+  for (const m of block[1].matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)) {
+    const role = textOf(m[1]).trim();
+    const names = [...m[2].matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map((a) => textOf(a[1]).trim());
+    for (const name of names.length ? names : [textOf(m[2]).trim()])
+      if (role && name) out.push({ role, name });
+  }
+  return out;
 }
 
 export function parseBwDetail(body: Buffer | string): BwDetail {
@@ -157,6 +177,7 @@ export function parseBwDetail(body: Buffer | string): BwDetail {
     image: d.image ?? null,
     keywords: kw ? unescapeHtml(kw[1]) : '',
     tags,
+    credits: parseBwCredits(h),
   };
 }
 

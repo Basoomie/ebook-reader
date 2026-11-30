@@ -22,6 +22,7 @@ import {
 } from '../src/cleanup/audio/audio-stages';
 import { AudioCleanupService, yieldingLock } from '../src/cleanup/audio/audio-cleanup-service';
 import { buildUnits } from '../src/cleanup/audio/book-units';
+import { importDryRun } from '../src/cleanup/audio/dry-run';
 import { englishFolderGroups, partMark, siblingFolderParts } from '../src/cleanup/audio/en/units';
 import {
   authorOf,
@@ -1061,5 +1062,42 @@ describe('WP22a stop 1: lenders, second look', () => {
       volume: null,
     });
     expect(pickLender(f, null, [kramer]).rec?.id).toBe('B002UZMLXM');
+  });
+});
+
+describe('WP22a stop 2: the live run takes over the rehearsal', () => {
+  it("takes the English library's files, hashes, checks and cached comparisons, not the Japanese", () => {
+    const rehearsal = freshDb();
+    const now = Date.now();
+    const file = rehearsal.prepare(
+      `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink,
+         sha256, hashed_at, first_seen_at, seen_at)
+       VALUES (?, 'torrents', ?, '.m4b', 'audio', 100, 5, 1, ?, 1, ?, ?, ?, ?)`,
+    );
+    const en = Number(
+      file.run('english', 'Stephen King/It.m4b', 7, 'abc', now, now, now).lastInsertRowid,
+    );
+    file.run('japanese', '本/本.m4b', 8, 'def', now, now, now);
+    rehearsal
+      .prepare(
+        `INSERT INTO audio_file_health (file_id, size, mtime_ms, header_ok, duration, checked_ms, checked_at)
+         VALUES (?, 100, 5, 1, 3600, 10, ?)`,
+      )
+      .run(en, now);
+    rehearsal
+      .prepare(
+        `INSERT INTO audio_fingerprints (win_key, files_sig, items, made_at) VALUES ('w1', 's', 0, ?)`,
+      )
+      .run(now);
+    const dir = makeTempDir('wp22a-take');
+    const copy = path.join(dir, 'cleanup.db');
+    rehearsal.prepare('VACUUM INTO ?').run(copy);
+    const live = freshDb();
+    const out = importDryRun(live, copy, 'english');
+    expect(out).toMatchObject({ files: 1, hashes: 1, checks: 1, cached: 1 });
+    const rows = live.prepare('SELECT library, rel_path, sha256 FROM audio_files').all();
+    expect(rows).toEqual([{ library: 'english', rel_path: 'Stephen King/It.m4b', sha256: 'abc' }]);
+    expect(live.prepare('SELECT COUNT(*) AS n FROM audio_file_health').get()).toEqual({ n: 1 });
+    expect(live.prepare('SELECT COUNT(*) AS n FROM audio_fingerprints').get()).toEqual({ n: 1 });
   });
 });

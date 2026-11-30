@@ -1,0 +1,338 @@
+/**
+ * Store links in a series (series-store-links.md): the small rules and the pass end to end on a
+ * cleanup.db, a stand-in for the reader's index and the real fetch queue.
+ */
+import Database from 'better-sqlite3';
+import path from 'path';
+import { brotliCompressSync } from 'zlib';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { getSettings } from '../src/cleanup/settings';
+import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
+import type { LinkFacts } from '../src/cleanup/stage4/link-rules';
+import { FetchQueue } from '../src/cleanup/stage4/queue';
+import { SeriesLinksPass, cleanIsbn, idsWith } from '../src/cleanup/series-links/pass';
+import { makeTempDir } from './helpers/spawn-server';
+
+describe('store links in a series: small parts', () => {
+  it('adds only keys the book has none of', () => {
+    expect(idsWith({ isbn: '1', bookmeter: 'b' }, { isbn: '2', amazon_jp: 'A' })).toEqual({
+      ids: { isbn: '1', bookmeter: 'b', amazon_jp: 'A' },
+      added: { amazon_jp: 'A' },
+    });
+  });
+  it('reads a 13-digit ISBN, else none', () => {
+    expect(cleanIsbn('978-4-00-000002-4')).toBe('9784000000024');
+    expect(cleanIsbn('4000000027')).toBe('9784000000024');
+    expect(cleanIsbn('12345')).toBeNull();
+    expect(cleanIsbn(undefined)).toBeNull();
+  });
+});
+
+const LIB = 'L';
+const answer = (s: string, status = 200) => ({
+  status,
+  ms: 10,
+  error: null,
+  body: brotliCompressSync(Buffer.from(s)),
+  encoding: 'br' as const,
+});
+const A = (n: number) => `B0AAAAAAA${n}`;
+
+describe('store links in a series: the pass', () => {
+  let dir: string;
+  let db: Database.Database;
+  let main: Database.Database;
+  let q: FetchQueue;
+  let clock = 1_000_000;
+  const tick = () => (clock += 60_000);
+  const planned: string[] = [];
+
+  // One series of three: X 1 and X 3 have an ISBN and an Amazon id; X 2 has neither, a
+  // 読書メーター id, and stage 4 never asked Amazon (BOOK☆WALKER stood in). Y 1-2: a series where
+  // the ISBN X 2's listing names is already Y 2's, and Y 1 is yours.
+  type B = {
+    uuid: string;
+    id: number;
+    sid: number;
+    title: string;
+    index: number;
+    ids: Record<string, string>;
+    standin: boolean;
+  };
+  const BOOKS: B[] = [
+    {
+      uuid: 'x1',
+      id: 1,
+      sid: 1,
+      title: 'X物語1',
+      index: 1,
+      ids: { isbn: '9784000000017', amazon_jp: A(1), bookmeter: 'm1' },
+      standin: false,
+    },
+    {
+      uuid: 'x2',
+      id: 2,
+      sid: 1,
+      title: 'X物語2',
+      index: 2,
+      ids: { bookmeter: 'm2' },
+      standin: true,
+    },
+    {
+      uuid: 'x3',
+      id: 3,
+      sid: 1,
+      title: 'X物語3',
+      index: 3,
+      ids: { isbn: '9784000000031', amazon_jp: A(3) },
+      standin: false,
+    },
+    {
+      uuid: 'y1',
+      id: 4,
+      sid: 2,
+      title: 'Y物語1',
+      index: 1,
+      ids: { bookmeter: 'm4' },
+      standin: false,
+    },
+    {
+      uuid: 'y2',
+      id: 5,
+      sid: 2,
+      title: 'Y物語2',
+      index: 2,
+      ids: { isbn: '9784000000055', bookmeter: 'm5' },
+      standin: false,
+    },
+  ];
+  const facts = (b: B): LinkFacts => ({
+    uuid: b.uuid,
+    calibreId: b.id,
+    decided: { t: b.title, au: ['作者'], se: b.title.slice(0, 3), ix: b.index, fmt: 'light novel' },
+    calibre: {
+      title: b.title,
+      authors: ['作者'],
+      series: b.title.slice(0, 3),
+      index: b.index,
+      ids: { ...b.ids },
+    },
+    opfTitle: null,
+    own: [b.title],
+    amazonRejected: null,
+    amazon: null,
+    amazonList: [],
+    ranobedb: null,
+    ranobedbList: [],
+    bookwalker: null,
+    bookwalkerList: [],
+  });
+  const holders = (k: string, v: string) => BOOKS.filter((b) => b.ids[k] === v).map((b) => b.uuid);
+  const analysis = {
+    loadSnapshot: () => ({}),
+    prepareSharedIds: async () => undefined,
+    loadOnline: (_l: string, u: string) => {
+      const b = BOOKS.find((x) => x.uuid === u)!;
+      return {
+        query: { title: b.title, author: '作者', text_book: true },
+        amazon: b.standin ? { standin: 'bookwalker' } : { asked: true },
+      };
+    },
+    heldElsewhere: (_l: string, u: string) => (k: string, v: string) =>
+      holders(k, v).some((x) => x !== u),
+    holdersOf: (_l: string, k: string, v: string) => holders(k, v),
+    linkFacts: (_l: string, u: string) => facts(BOOKS.find((b) => b.uuid === u)!),
+    snapshotBook: (_l: string, u: string) => {
+      const b = BOOKS.find((x) => x.uuid === u);
+      return b
+        ? {
+            uuid: b.uuid,
+            calibreId: b.id,
+            title: b.title,
+            authors: ['作者'],
+            identifiers: { ...b.ids },
+          }
+        : null;
+    },
+    nativelyId: (asin: string | null) => (asin === A(2) ? 'nat2' : null),
+    calibreExtras: (_l: string, id: number) => {
+      const b = BOOKS.find((x) => x.id === id);
+      return b ? { series: b.title.slice(0, 3), seriesIndex: b.index } : null;
+    },
+  } as unknown as Stage4Analysis;
+
+  beforeEach(() => {
+    dir = makeTempDir('series-links-');
+    db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    main = new Database(':memory:');
+    main.exec(`
+      CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE books (id TEXT PRIMARY KEY, series_id INTEGER);
+      CREATE INDEX books_series ON books (series_id);
+      CREATE TABLE book_sources (book_id TEXT, kind TEXT, library_id TEXT, calibre_uuid TEXT, calibre_id INTEGER, missing_at INTEGER);
+      CREATE INDEX book_sources_book ON book_sources (book_id);
+      CREATE TABLE book_identifiers (book_id TEXT, type TEXT, value TEXT, PRIMARY KEY (book_id, type));
+    `);
+    main.prepare(`INSERT INTO series VALUES (1, 'X物語'), (2, 'Y物語')`).run();
+    for (const b of BOOKS) {
+      main.prepare('INSERT INTO books VALUES (?, ?)').run(`b${b.id}`, b.sid);
+      main
+        .prepare(`INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, ?, NULL)`)
+        .run(`b${b.id}`, LIB, b.uuid, b.id);
+      for (const [k, v] of Object.entries(b.ids))
+        main.prepare('INSERT INTO book_identifiers VALUES (?, ?, ?)').run(`b${b.id}`, k, v);
+    }
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'y1', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    q = new FetchQueue(db, path.join(dir, 'cache'), () => getSettings(db).fetch);
+    planned.length = 0;
+  });
+  afterEach(() => {
+    db.close();
+    main.close();
+  });
+
+  const makePass = () =>
+    new SeriesLinksPass({
+      db,
+      main,
+      analysis,
+      queue: q,
+      batches: {
+        plan: async (_lib: string, o: { analysisId: string }) => {
+          const n = (
+            db
+              .prepare(
+                `SELECT COUNT(*) AS n FROM proposed_changes WHERE analysis_id = ? AND state = 'proposed'`,
+              )
+              .get(o.analysisId) as { n: number }
+          ).n;
+          if (!n) return { batch: null, reason: 'Nothing left to write' };
+          db.prepare(`UPDATE proposed_changes SET state = 'applied' WHERE analysis_id = ?`).run(
+            o.analysisId,
+          );
+          planned.push(o.analysisId);
+          return { batch: { id: 'b1' }, reason: null };
+        },
+      } as never,
+      libraryId: LIB,
+      stage4Done: () => true,
+      writeWait: () => null,
+    });
+
+  /** The fetcher: 読書メーター's store lists and Amazon's search pages. */
+  const fetchAll = () => {
+    for (let i = 0; i < 50; i++) {
+      const got = q.claim(tick(), 0, '1.5.0').requests;
+      if (!got.length) return;
+      for (const c of got) {
+        const body = c.url.includes('amazon')
+          ? [1, 2, 3, 9]
+              .map(
+                (n) =>
+                  `<div data-asin="${A(n)}" data-component-type="s-search-result"><h2><span>${n === 9 ? 'X物語 コミック 2' : `X物語${n}`}</span></h2></div>`,
+              )
+              .join('')
+          : JSON.stringify({
+              resources: [
+                {
+                  url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
+                },
+              ],
+            });
+        q.report(c.id, c.leaseToken, answer(body), clock);
+      }
+    }
+  };
+  const run = async (p: SeriesLinksPass, until: (phase: string) => boolean) => {
+    for (let i = 0; i < 500; i++) {
+      if (until(p.state().progress.phase)) return;
+      const r = await p.step();
+      if (r === 'idle') return;
+      if (r === 'wait') fetchAll();
+    }
+  };
+
+  it('finds the ISBN and the Amazon id, proposes them added, checks and writes', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    const rows = db
+      .prepare(
+        'SELECT calibre_uuid, part, state, value, natively, why FROM series_links_books ORDER BY calibre_uuid, part',
+      )
+      .all();
+    expect(rows).toEqual([
+      // X 2: its listing names 9784000000024; Amazon's one Kindle result "X物語2" beside the
+      // series-mates' saved ids (the comic is another title, ids held elsewhere never candidates).
+      {
+        calibre_uuid: 'x2',
+        part: 'amazon',
+        state: 'found',
+        value: A(2),
+        natively: 'nat2',
+        why: null,
+      },
+      {
+        calibre_uuid: 'x2',
+        part: 'isbn',
+        state: 'found',
+        value: '9784000000024',
+        natively: null,
+        why: null,
+      },
+    ]);
+    // Y 1 is yours: never looked at.
+    const props = db
+      .prepare(
+        `SELECT calibre_uuid, new_json, evidence_json FROM proposed_changes WHERE analysis_id = 'series-links:1'`,
+      )
+      .all() as { calibre_uuid: string; new_json: string; evidence_json: string }[];
+    expect(
+      props.map((r) => [r.calibre_uuid, JSON.parse(r.new_json), JSON.parse(r.evidence_json)]),
+    ).toEqual([
+      [
+        'x2',
+        { bookmeter: 'm2', isbn: '9784000000024', amazon_jp: A(2), natively: 'nat2' },
+        { added: { amazon_jp: A(2), natively: 'nat2', isbn: '9784000000024' } },
+      ],
+    ]);
+    expect(p.status().spot).toMatchObject({ size: 2, open: 2, passed: false });
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    for (const s of p.listSpot()) p.setVerdict(s.uuid, s.part, 'right');
+    p.setMode('on');
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.phase).toBe('done');
+    expect(planned).toEqual(['series-links:1']);
+  });
+
+  it('never adds an ISBN another book holds', async () => {
+    // Y 2 is not yours but has the ISBN; a third Y book without one gets the list naming Y 2's.
+    BOOKS.push({
+      uuid: 'y3',
+      id: 6,
+      sid: 2,
+      title: 'Y物語3',
+      index: 3,
+      ids: { bookmeter: 'm6' },
+      standin: false,
+    });
+    main.prepare('INSERT INTO books VALUES (?, ?)').run('b6', 2);
+    main.prepare(`INSERT INTO book_sources VALUES ('b6', 'calibre', ?, 'y3', 6, NULL)`).run(LIB);
+    main.prepare(`INSERT INTO book_identifiers VALUES ('b6', 'bookmeter', 'm6')`).run();
+    try {
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' || ph === 'done');
+      expect(
+        db
+          .prepare(`SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'y3'`)
+          .get(),
+      ).toEqual({ state: 'none', value: '9784000000055', why: 'Another book holds this ISBN' });
+    } finally {
+      BOOKS.pop();
+    }
+  });
+});

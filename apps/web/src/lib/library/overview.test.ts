@@ -76,7 +76,103 @@ describe('library overview: the finished books behind each bar', () => {
   });
 });
 
+describe('library overview: the books behind Arrivals and Series', () => {
+  it('lists each month’s opened books, every started series and each started book’s state', () => {
+    const got = run(fixtureBooks, fixtureStates);
+    expect(got.months.find((m) => m.key === '2026-09')?.openedIds).toEqual(['b7']);
+    expect(got.months.find((m) => m.key === '2026-11')?.openedIds).toEqual(['b1', 'b2']);
+    expect(got.startedSeries.map((s) => [s.name, s.caughtUp, s.bookIds])).toEqual([
+      ['U', false, ['b6', 'b7']],
+      ['S', false, ['b1', 'b2', 'b3']],
+      ['T', true, ['b4']]
+    ]);
+    expect(got.partway.map((p) => p.name)).toEqual(['U', 'S']);
+    expect(got.bookStates).toEqual({
+      b1: { state: 'finished', day: '2026-11-10' },
+      b2: { state: 'reading', day: '' },
+      b4: { state: 'finished', day: '' },
+      b7: { state: 'reading', day: '2026-11-12' }
+    });
+  });
+});
+
 describe('library overview: rules', () => {
+  it('a series is one per folded name, and caught up only when every volume is finished', () => {
+    const vol = (id: string, series: string, index: number): OverviewBook => ({
+      id,
+      library: 'L',
+      series,
+      index,
+      chars: 1,
+      level: null,
+      added: Date.parse('2026-01-01T00:00:00Z'),
+      tags: [],
+      authors: []
+    });
+    const fin = (day: string): OverviewState => ({
+      status: 'completed',
+      readThroughs: [{ finished: true, finishedOn: day, startedOn: null }]
+    });
+    const books = [
+      // "?" on volume 1, "？" on 2 and 3 (as Calibre had 辺境モブ貴族…).
+      vol('a1', '良い嫁なんだが?', 1),
+      vol('a2', '良い嫁なんだが？', 2),
+      vol('a3', '良い嫁なんだが？', 3),
+      // Every book numbered 1 (近代麻雀戦術シリーズ).
+      vol('b1', '戦術', 1),
+      vol('b2', '戦術', 1),
+      vol('b3', '戦術', 1),
+      // The last volume finished first.
+      vol('c1', '順番', 1),
+      vol('c2', '順番', 2)
+    ];
+    const states = new Map<string, OverviewState>([
+      ['a1', fin('2026-11-01')],
+      ['b1', fin('2026-11-02')],
+      ['c2', fin('2026-11-03')]
+    ]);
+    const got = run(books, states);
+    expect(got.series).toBe(3);
+    expect(got.seriesCaughtUp).toBe(0);
+    expect(got.startedSeries.map((x) => [x.name, x.finished, x.total, x.caughtUp])).toEqual([
+      ['順番', 1, 2, false],
+      ['戦術', 1, 3, false],
+      ['良い嫁なんだが？', 1, 3, false]
+    ]);
+    states.set('b2', fin('2026-11-04'));
+    states.set('b3', fin('2026-11-05'));
+    expect(run(books, states).seriesCaughtUp).toBe(1);
+  });
+
+  it("an Unread book with only Start over's empty read-through is not started", () => {
+    const books: OverviewBook[] = [
+      {
+        id: 'u',
+        library: 'L',
+        series: 'S',
+        index: 1,
+        chars: 1,
+        level: null,
+        added: Date.parse('2026-11-05T08:00:00Z'),
+        tags: [],
+        authors: []
+      }
+    ];
+    const states = new Map<string, OverviewState>([
+      [
+        'u',
+        {
+          status: 'unread',
+          readThroughs: [{ finished: false, finishedOn: null, startedOn: '2026-11-25' }]
+        }
+      ]
+    ]);
+    const got = run(books, states);
+    expect(got.bookStates).toEqual({});
+    expect(got.seriesStarted).toBe(0);
+    expect(got.months.find((m) => m.key === '2026-11')?.opened).toBe(0);
+  });
+
   const book = (
     id: string,
     level: number | null,

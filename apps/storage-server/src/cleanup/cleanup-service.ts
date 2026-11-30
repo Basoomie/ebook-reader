@@ -64,6 +64,7 @@ import {
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { SharedIdsPass } from './shared-ids/pass';
+import { SeriesLinksPass } from './series-links/pass';
 import { MovePass } from './move/pass';
 import { recentPaceLeftMs } from './move/pace';
 import { moveAnalysisId } from './move/state';
@@ -676,6 +677,19 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    // Store links in a series: this library's pass (series-links/pass.ts).
+    if (a4)
+      parts.seriesLinks = new SeriesLinksPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
       {
@@ -727,6 +741,7 @@ export class CleanupService {
     this.runBookmeter();
     this.runListings();
     this.runSharedIds();
+    this.runSeriesLinks();
     if (this.stopped) return;
     for (const lib of this.cleanupLibraries()) {
       if (this.lp(lib).analysing4) continue;
@@ -1321,6 +1336,29 @@ export class CleanupService {
     return p;
   }
 
+  /**
+   * Resumes a paused stage. Stage 3 after a failed batch: the copy choice runs again (fast; the
+   * measurements are kept), so the copies the batch could not remove are proposed again; each is
+   * checked against Calibre again before its batch (2026-11-29: Calibre's content server stalled
+   * and then refused the sidecar's helper, and all 63 proposals of the batch were left skipped).
+   */
+  resumeStage(libraryId: string, stage: number): void {
+    const before = getStage(this.db, libraryId, stage).pauseReason;
+    resumeStage(this.db, libraryId, stage);
+    if (stage === 3 && before === 'batch_failed' && libraryId) {
+      const p = this.lp(libraryId).analysis3?.progress();
+      if (p && p.phase === 'done' && !p.error) {
+        p.phase = 'group';
+        p.finishedAt = null;
+        updateStage(this.db, libraryId, 3, {
+          progress: p as unknown as Record<string, unknown>,
+          state: 'analysing',
+        });
+      }
+    }
+    void this.tick();
+  }
+
   /** Resume one paused field of stage 2. A gate pause lifts only when a new analysis passes. */
   resumeField(libraryId: string | null, stage: number, field: string): void {
     const target = this.libraryOr(libraryId);
@@ -1374,6 +1412,7 @@ export class CleanupService {
     this.runLinks();
     this.runListings();
     this.runSharedIds();
+    this.runSeriesLinks();
   }
 
   /**
@@ -1558,6 +1597,60 @@ export class CleanupService {
     if (!target) return;
     this.lp(target).sharedIdsCache = null;
     this.runSharedIdsOf(target);
+  }
+
+  /**
+   * Store links in a series: each library's pass in its own loop (each step works about 25 ms).
+   * Woken by the 5 s round, by answers (its requests) and by the card.
+   */
+  runSeriesLinks(): void {
+    for (const lib of this.cleanupLibraries()) this.runSeriesLinksOf(lib);
+  }
+
+  private runSeriesLinksOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.seriesLinks;
+    if (P.seriesLinksRunning || this.stopped || !pass) return;
+    P.seriesLinksRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: store links in a series failed:', err);
+      } finally {
+        P.seriesLinksRunning = null;
+        P.seriesLinksCache = null;
+      }
+    })();
+  }
+
+  /** Store links in a series: a library's pass (null: no such cleanup library, or none set up). */
+  seriesLinksOf(target: string | null): SeriesLinksPass | null {
+    if (!target) return null;
+    return this.lp(target).seriesLinks;
+  }
+
+  /** Its card; cached 5 s. */
+  seriesLinksStatus(target: string | null, now = Date.now()): unknown {
+    if (!target) return null;
+    const P = this.lp(target);
+    const pass = P.seriesLinks;
+    if (!pass) return null;
+    if (P.seriesLinksCache && now - P.seriesLinksCache.at < 5_000) return P.seriesLinksCache.value;
+    const value = pass.status();
+    P.seriesLinksCache = { at: now, value };
+    return value;
+  }
+
+  /** Drops the card's cached status (after the user's change on the page) and works at once. */
+  seriesLinksChanged(target: string | null): void {
+    if (!target) return;
+    this.lp(target).seriesLinksCache = null;
+    this.runSeriesLinksOf(target);
   }
 
   /** A library's pass (null: no such cleanup library, or none set up). */
@@ -3098,6 +3191,8 @@ export class CleanupService {
                   all: ai.gate.all,
                   the600: ai.gate.the600,
                   checkD: ai.gate.checkD,
+                  text: ai.gate.text,
+                  manga: ai.gate.manga,
                 }
               : null,
             error: ai.error,
@@ -3249,12 +3344,17 @@ export class CleanupService {
       P.waiting3 = `The analysis failed: ${progress.error}`;
       return;
     }
-    // New rules or new limits in the settings: the measured pairs are classified again
-    // (nothing read again), then the copies are chosen again.
-    if (P.analysis3.needsReclassify(progress) && !this.batches.open()) {
-      P.analysis3.reclassify();
+    // A reclassify (or the analysis's last step) still running: nothing is planned meanwhile.
+    if (P.analysing3) {
       P.waiting3 = 'Analysing';
-      this.runAnalysis3(target);
+      return;
+    }
+    // New rules or new limits in the settings: the measured pairs are classified again
+    // (nothing read again), then the copies are chosen again. In slices, as stage 3's analysis
+    // (until it saves its result, needsReclassify holds and no stage-3 batch is planned).
+    if (P.analysis3.needsReclassify(progress) && !this.batches.open()) {
+      P.waiting3 = 'Analysing';
+      this.runAnalysis3(target, { reclassify: true });
       return;
     }
     // Manga part D1: picture rules newer than the finished analysis: the picture books' pages it
@@ -3381,13 +3481,21 @@ export class CleanupService {
     return true;
   }
 
-  private runAnalysis3(target: string): void {
+  private runAnalysis3(
+    target: string,
+    { reclassify = false }: { reclassify?: boolean } = {},
+  ): void {
     const P = this.lp(target);
     if (P.analysing3 || !P.analysis3) return;
     const analysis = P.analysis3;
     const owner3 = this.diskOwner(3, target);
     P.analysing3 = (async () => {
       try {
+        if (reclassify) {
+          const stop3 = () => this.stopped || getStage(this.db, target, 3).mode === 'off';
+          // Nothing read from the disk; stopped, it starts again on a later round.
+          if (!(await analysis.reclassify(stop3))) return;
+        }
         for (;;) {
           if (this.stopped) break;
           if (getStage(this.db, target, 3).mode === 'off') break;
@@ -3927,7 +4035,7 @@ export class CleanupService {
       path.join(this.opts.calibreDir, lib.folder),
       book.filePath,
       at,
-      path.join(this.opts.cacheDir, 'cleanup', 'pages'),
+      this.opts.cacheDir,
     );
   }
 

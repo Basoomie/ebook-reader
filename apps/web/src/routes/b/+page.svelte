@@ -26,7 +26,9 @@
   } from 'rxjs';
   import { quintInOut } from 'svelte/easing';
   import { fly } from 'svelte/transition';
-  import { browser } from '$app/environment';
+  import { browser, version } from '$app/environment';
+  import { base } from '$app/paths';
+  import { staleBuild } from '$lib/app-update/stale-build';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
   import {
@@ -1069,7 +1071,9 @@
           autoEnricher?.markHandled(outcome.noteId);
           showAnkiOutcome([outcome]);
         } catch (error) {
-          ankiNotice = `Could not enrich the card: ${(error as Error)?.message ?? error}`;
+          ankiNotice = (await staleBuild(version, base).check(error))
+            ? `Could not enrich the card: the app was updated. Reload the page, then enrich it again.`
+            : `Could not enrich the card: ${(error as Error)?.message ?? error}`;
           logger.warn(`Anki: ${ankiNotice}`);
         } finally {
           ankiBusy = false;
@@ -1116,7 +1120,9 @@
 
       showAnkiOutcome(outcomes);
     } catch (error) {
-      ankiNotice = `Could not enrich the new card: ${(error as Error)?.message ?? error}`;
+      ankiNotice = (await staleBuild(version, base).check(error))
+        ? `Could not enrich the new card: the app was updated. Reload the page, then enrich it again.`
+        : `Could not enrich the new card: ${(error as Error)?.message ?? error}`;
       logger.warn(`Anki: ${ankiNotice}`);
     } finally {
       ankiBusy = false;

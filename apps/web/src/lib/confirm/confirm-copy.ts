@@ -1248,6 +1248,19 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
   };
 }
 
+/** Store links in a series: switching it On. */
+export function seriesLinksOnCopy(books: number): ConfirmCopy {
+  return {
+    title: 'Add the missing store links?',
+    message: [
+      `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the ISBN or Amazon id its series-mates have (from its 読書メーター listing's store list or Amazon's Kindle search). A link a book has is never changed, a value another book holds is never added, and store links you edited are never touched.`,
+      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
 /** Bookmeter links: switching it On. */
 export function listingsOnCopy(books: number): ConfirmCopy {
   return {

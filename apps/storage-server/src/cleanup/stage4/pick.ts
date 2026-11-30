@@ -93,6 +93,25 @@ export function norm(s: string | null | undefined): string {
     .toLowerCase();
 }
 
+/**
+ * How close a BookWalker result's title must be to the book's (the share of the query's bigrams;
+ * the retry after a set-aside page already asked it). Manga D2 (2026-11-28): without it the
+ * first pick took any result, so a numbered book got another work's volume of the same number
+ * from an unrelated list (「メイドインアビス（４）」 → 「のみじょし（４）」) or a magazine from the
+ * search (36 of 200 labeled manga).
+ */
+export const BW_TITLE_SIM = 0.7;
+
+/** A book with at least this many characters of text is a text book (stage 4's query.text_book). */
+export const TEXT_BOOK_CHARS = 5000;
+
+/** The results whose title (a trailing bracket, the label, set aside) is close to the book's. */
+export function closeTitles<T extends [unknown, string]>(qtitle: string, cands: T[]): T[] {
+  return cands.filter(
+    (c) => sim(qtitle, c[1].replace(/[(（][^()（）]*[)）]\s*$/u, '')) >= BW_TITLE_SIM,
+  );
+}
+
 /** ref4 sim(): share of the query's bigrams found in the title. */
 export function sim(q: string, t: string): number {
   const a = [...norm(q)];

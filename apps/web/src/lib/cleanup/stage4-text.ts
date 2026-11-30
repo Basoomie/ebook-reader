@@ -122,12 +122,30 @@ export function aiGateRows(ai: Stage4AiStatus): {
 }[] {
   const g = ai.gate;
   if (!g) return [];
-  return Object.entries(g.all.fields).map(([f, s]) => ({
+  // The text books' group (manga D2); the whole pool on a status from before.
+  return Object.entries((g.text ?? g.all).fields).map(([f, s]) => ({
     field: GATE_LABELS[FIELD_KEY[f] ?? f] ?? f,
     confirmed: `${pct(s.autoPercent)} of ${n(s.auto)} confirmed right`,
     all: `${pct(s.allPercent)} right with no review (${n(s.scored)})`,
     checkD: `check D: ${pct(g.checkD.fields[f]?.allPercent ?? null)}`,
     below: g.below.includes(FIELD_KEY[f] ?? f)
+  }));
+}
+
+/** The AI check's gate for the manga and image-only books (manga D2); [] before it was scored. */
+export function aiMangaGateRows(ai: Stage4AiStatus): {
+  field: string;
+  confirmed: string;
+  all: string;
+  below: boolean;
+}[] {
+  const m = ai.gate?.manga;
+  if (!m || m.books === 0) return [];
+  return Object.entries(m.fields).map(([f, s]) => ({
+    field: GATE_LABELS[FIELD_KEY[f] ?? f] ?? f,
+    confirmed: `${pct(s.autoPercent)} of ${n(s.auto)} confirmed right`,
+    all: `${pct(s.allPercent)} right with no review (${n(s.scored)})`,
+    below: ai.gate!.below.includes(`${FIELD_KEY[f] ?? f} (manga)`)
   }));
 }
 
@@ -413,6 +431,25 @@ export function gateRows(gate: Stage4Gate): GateRow[] {
     checkD: `check D: ${pct(f.checkD.percent)} (measured ${f.checkD.measured} %)`,
     below: f.below
   }));
+}
+
+/** The rules gate for the manga and image-only books (manga D2); [] before it was scored. */
+export function mangaGateRows(
+  gate: Stage4Gate
+): { field: string; percent: string; auto: string; below: boolean }[] {
+  if (!gate.mangaBooks) return [];
+  return Object.entries(gate.fields).flatMap(([field, f]) =>
+    f.manga
+      ? [
+          {
+            field: GATE_LABELS[field] ?? field,
+            percent: `${pct(f.manga.percent)} right (bar ${f.bar} %)`,
+            auto: `${n(f.manga.auto)} of ${n(f.manga.scored)} applied automatically`,
+            below: f.manga.below
+          }
+        ]
+      : []
+  );
 }
 
 export function fieldCounts(

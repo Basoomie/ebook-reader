@@ -4,13 +4,14 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  configureSnapshotCopy,
   configureSnapshotLockWarning,
   snapshotMetadataDb,
   SnapshotFailed,
   SnapshotPostponed,
   SnapshotSkipped,
 } from '../src/calibre/snapshot';
-import { copyWithoutLock, nextStepPages } from '../src/calibre/snapshot-worker';
+import { copyWithoutLock, maxStepPagesFor, nextStepPages } from '../src/calibre/snapshot-worker';
 import { CalibreRoot, fingerprint } from './helpers/calibre-fixture';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -185,6 +186,24 @@ describe('step sizes (2026-11-28)', () => {
     // A disk that stalls: 256 pages took 5 s → 51 pages, never below 16.
     expect(nextStepPages(256, 5_000, 2_000)).toBe(51);
     expect(nextStepPages(256, 60_000, 2_000)).toBe(16);
+  });
+
+  it('never reads more pages in one step than fit in the lock at a cold disk pace (2026-11-29)', () => {
+    // The NAS: steps grew 256 → 16,384 pages while metadata.db was in memory (0.05 ms a page);
+    // read cold (0.75-1.3 ms a page) such a step held the lock 12.2 s and Calibre refused a write.
+    const cap = maxStepPagesFor(2_000, 1.3);
+    expect(cap).toBe(1_538);
+    let pages = 256;
+    for (let i = 0; i < 12; i++) pages = nextStepPages(pages, pages * 0.05, 2_000, cap);
+    expect(pages).toBe(cap);
+    // At the cold pace the capped step stays inside the lock budget.
+    expect(cap * 1.3).toBeLessThanOrEqual(2_000);
+    // Without the cap it grows far past it (the sizing deployed until now).
+    let old = 256;
+    for (let i = 0; i < 12; i++) old = nextStepPages(old, old * 0.05, 2_000);
+    expect(old).toBeGreaterThanOrEqual(16_384);
+    // Never below the smallest step.
+    expect(maxStepPagesFor(2_000, 10_000)).toBe(16);
   });
 });
 
@@ -451,7 +470,26 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     }
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(
-      /held its database lock for .* s in one step \(Calibre gives up after 10 s/,
+      /held its database lock for .* s in one step of \d+ pages \(Calibre gives up after 10 s/,
     );
+  });
+
+  it('a backup never takes more pages in one step than CALIBRE_COLD_PAGE_MS allows', async () => {
+    const source = bigDatabase(8); // about 2,000 pages
+    const dest = path.join(makeTempDir('cache'), 'snap.db');
+    // 2 s at 10 ms a page: at most 200 pages a step.
+    configureSnapshotCopy({ maxLockSeconds: 2, coldPageMs: 10, trySeconds: 120 });
+    try {
+      const res = await snapshotMetadataDb(source, dest, { timeoutMs: 30_000, lockFreeTries: 0 });
+      expect(res.lockFree).toBe(false);
+      expect(res.steps).toBeGreaterThan(9);
+      expect(res.lockPages).toBeGreaterThan(0);
+      expect(res.lockPages).toBeLessThanOrEqual(200);
+      const copy = new Database(dest, { readonly: true });
+      expect(copy.pragma('quick_check', { simple: true })).toBe('ok');
+      copy.close();
+    } finally {
+      configureSnapshotCopy({ maxLockSeconds: 2, coldPageMs: 1.3, trySeconds: 120 });
+    }
   });
 });

@@ -122,7 +122,14 @@ export function classifyPair(
   const overlap = `${pct(m.aInB)} / ${pct(m.bInA)} of the text in common`;
 
   const small = (k: EditionKind) => k === 'sample' || k === 'bonus';
-  if ((small(a.kind) || small(b.kind)) && a.kind !== b.kind) {
+  // Decided 2026-11-29 (japanese-library: 23 of 112 such pairs were the same text, 1.000 both
+  // ways): the kind comes from title words, which can be wrong for a file (a full book under a
+  // store-bonus or preview name, the same bonus story under two titles). Copies with the same
+  // text both ways at the "holds the other" level are decided as any two books; a real preview
+  // or bonus shares far less with its book (labeled: at most 12 % one way, 1.5 % the other) and
+  // stays "never". So such a pair is measured first, never decided from its kinds alone.
+  const sameText = Math.min(m.aInB, m.bInA) >= s.superset;
+  if ((small(a.kind) || small(b.kind)) && a.kind !== b.kind && !sameText) {
     const which = small(a.kind) ? a.kind : b.kind;
     return {
       cls: 'never',

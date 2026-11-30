@@ -550,7 +550,7 @@ describe("the AI check's progress bar (WP20e follow-up)", () => {
     const step = new Stage4Ai({
       db,
       libraryId: 'lib',
-      runner: {} as never,
+      runner: { register: () => {}, batchSecondsLeft: () => null } as never,
       analysis: { progress: () => progress } as never,
     });
     const b = step.bar(t0 + 600_000)!;

@@ -376,10 +376,10 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
             .all(JSON.stringify(next)) as { id: string; library_id: string }[]
         ).map((r) => [r.id, r.library_id]),
       );
-      const withNext = (data: OverviewData, library: string | null) => ({
-        ...data,
-        nextWaiting: next.filter((id) => library === null || libOf.get(id) === library).length,
-      });
+      const withNext = (data: OverviewData, library: string | null) => {
+        const nextIds = next.filter((id) => library === null || libOf.get(id) === library);
+        return { ...data, nextWaiting: nextIds.length, nextIds };
+      };
       res.json({
         timeZone: zone,
         countedAt,

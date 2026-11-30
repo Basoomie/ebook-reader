@@ -75,8 +75,11 @@ import { FORMATS_STAGE, FormatWorker, type FormatPrograms } from './formats';
  * 1.8.2 (manga move): a move item's `leftover`, the copy an earlier batch added to the new
  * library and left there when Calibre would not remove the old copy, is used instead of adding a
  * second one.
+ * 1.8.3: the long-lived calibredb helper starts again after its connection was lost or refused
+ * (2026-11-29: after a 12-minute content-server stall every call was refused until a restart);
+ * a refused login is asked once more on the new helper.
  */
-export const SIDECAR_VERSION = '1.8.2';
+export const SIDECAR_VERSION = '1.8.3';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;

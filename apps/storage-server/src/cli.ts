@@ -370,7 +370,7 @@ const USAGE = `Usage:
                                              Audiobook cleanup dry run (WP21a): the real analysis on a
                                              scratch database in <folder>, never the live cleanup.db;
                                              stage 0 needs --abs-url and the API key on stdin
-  cli cleanup audio-import-dryrun <file>...  The live audiobook stages take over the dry runs' results
+  cli cleanup audio-import-dryrun [--library english] <file>...  The live audiobook stages take over the dry runs' results
                                              (stage 1's hashes, stage 2's file checks), kept only for
                                              files that are unchanged when the live run walks them`;
 
@@ -1115,12 +1115,17 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         break;
       }
       case 'audio-import-dryrun': {
-        if (rest.length === 0)
+        // WP22a: `--library english` takes over that library's rows of a rehearsal copy.
+        const li = rest.indexOf('--library');
+        const library = li >= 0 ? rest[li + 1] : 'japanese';
+        const files = li >= 0 ? rest.filter((_, i) => i !== li && i !== li + 1) : rest;
+        if (files.length === 0)
           fail('cleanup audio-import-dryrun needs the dry runs’ cleanup-dryrun.db files');
-        for (const file of rest) {
-          const out = importDryRun(db, file);
+        for (const file of files) {
+          const out = importDryRun(db, file, library);
           console.log(
-            `${file}: ${out.files} files, ${out.hashes} hashes and ${out.checks} file checks taken over.`,
+            `${file}: ${out.files} files, ${out.hashes} hashes and ${out.checks} file checks taken over` +
+              (out.cached ? `, ${out.cached} cached comparisons.` : '.'),
           );
         }
         console.log(

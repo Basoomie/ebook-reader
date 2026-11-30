@@ -1,0 +1,154 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+/**
+ * Store links in a series on /cleanup (the storage server's series-links/pass.ts): the card's
+ * words, its bar with the time left, and the new links' store pages. Pure.
+ */
+import { n } from './cleanup-text';
+
+export type SlMode = 'off' | 'analyse' | 'on';
+export type SlPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
+export type SlPart = 'isbn' | 'amazon';
+
+export interface SlStatus {
+  mode: SlMode;
+  progress: {
+    run: number;
+    phase: SlPhase;
+    phaseStartedAt: number | null;
+    select: { series: number; totalSeries: number; isbn: number; amazon: number };
+    ask: { asked: number; answered: number; total: number };
+    outcomes: Record<string, number>;
+    propose: {
+      done: number;
+      proposed: number;
+      held: number;
+      nothing: number;
+      yours: number;
+      undone: number;
+    };
+    spot: { drawnAt: number | null; size: number };
+    write: { batches: string[]; waiting: string | null; finishedAt: number | null };
+    finishedAt: number | null;
+  };
+  proposals: Record<string, number>;
+  spot: { size: number; right: number; wrong: number; open: number; passed: boolean };
+  bar: { phase: SlPhase; done: number; total: number | null } | null;
+}
+
+export interface SlLink {
+  uuid: string;
+  calibreId: number;
+  part: SlPart;
+  state: string;
+  value: string | null;
+  natively: string | null;
+  why: string | null;
+  storeTitle: string | null;
+  title: string | null;
+  series: string | null;
+  number: number | null;
+  proposal: string | null;
+}
+export type SlSpotItem = SlLink & { verdict: 'right' | 'wrong' | null };
+
+export const SL_MODE_LABELS: Record<SlMode, string> = { off: 'Off', analyse: 'Preview', on: 'On' };
+
+export const SL_HINTS: Record<SlMode, string> = {
+  off: 'Off: books of a series whose store links are missing ones their series-mates have are not looked at.',
+  analyse:
+    'Preview: for a book without the ISBN or Amazon id its series-mates have, reads its 読書メーター listing’s store list and Amazon’s Kindle search, and works out the link. Nothing is written.',
+  on: 'On: the new links are added in Calibre in batches through stage 4 (Undo per batch). A link the book has is never changed.'
+};
+
+export const SL_PHASES: Record<SlPhase, string> = {
+  select: 'Step 1 of 4: Finding books missing a link their series has',
+  ask: 'Step 2 of 4: Reading 読書メーター’s store lists and Amazon’s searches',
+  decide: 'Step 3 of 4: Working out each link',
+  propose: 'Step 4 of 4: Making the changes',
+  spot: 'The spot check waits for you',
+  write: 'Writing the links to Calibre',
+  done: 'Done'
+};
+
+export const PART_LABELS: Record<SlPart, string> = { isbn: 'ISBN', amazon: 'Amazon' };
+
+/** The bar: the step, how far, the time left from the step's pace so far. */
+export function slBar(
+  s: SlStatus | null,
+  now = Date.now()
+): { label: string; fraction: number; eta: string | null } | null {
+  if (!s || !s.bar || !s.bar.total) return null;
+  const { done, total, phase } = s.bar;
+  const fraction = Math.min(1, done / total);
+  const label = `${SL_PHASES[phase]} (${n(done)} of ${n(total)})`;
+  const since = s.progress.phaseStartedAt;
+  let eta: string | null = null;
+  if (since && done > 0 && done < total) {
+    const leftMs = ((now - since) / done) * (total - done);
+    const min = Math.round(leftMs / 60_000);
+    eta =
+      min < 1
+        ? 'less than a minute left'
+        : min < 90
+          ? `about ${min} min left`
+          : `about ${Math.round(min / 60)} h left`;
+  }
+  return { label, fraction, eta };
+}
+
+/** What the run found, as the card says it. */
+export function slLines(s: SlStatus | null): string[] {
+  if (!s || s.mode === 'off') return [];
+  const p = s.progress;
+  const out: string[] = [];
+  const sel = p.select;
+  if (sel.isbn + sel.amazon > 0)
+    out.push(
+      `Books missing a link their series has: ${n(sel.isbn)} without the ISBN (with a 読書メーター listing), ${n(sel.amazon)} without the Amazon id (Amazon never asked).`
+    );
+  const o = p.outcomes;
+  const found = (part: SlPart) => o[`${part}:found`] ?? 0;
+  const none = (part: SlPart) => o[`${part}:none`] ?? 0;
+  if (Object.keys(o).length)
+    out.push(
+      `Found: ISBN ${n(found('isbn'))} (${n(none('isbn'))} not found), Amazon ${n(found('amazon'))} (${n(none('amazon'))} not found).`
+    );
+  const pr = s.proposals;
+  if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)
+    out.push(
+      `Books: ${n((pr.proposed ?? 0) + (pr.queued ?? 0))} to write, ${n(pr.applied ?? 0)} written` +
+        ((pr.skipped ?? 0) ? `, ${n(pr.skipped)} set aside` : '') +
+        ((pr.undone ?? 0) ? `, ${n(pr.undone)} undone` : '') +
+        '.'
+    );
+  const left = [
+    p.propose.held
+      ? `${n(p.propose.held)} wait: another change of their store links is open`
+      : null,
+    p.propose.yours ? `${n(p.propose.yours)} with store links you edited` : null,
+    p.propose.undone ? `${n(p.propose.undone)} you undid before` : null
+  ].filter((x): x is string => x !== null);
+  if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
+  return out;
+}
+
+/** The spot check's line. */
+export function slSpotLine(s: SlStatus | null): string {
+  if (!s || s.spot.size === 0) return '';
+  const marked = s.spot.size - s.spot.open;
+  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  if (s.spot.passed) return `${base} Passed: On can be switched on.`;
+  return `${base} On needs every one marked and none wrong.`;
+}
+
+/** The new link's own page (to check it). */
+export function slLinkUrl(part: SlPart, value: string): string {
+  return part === 'amazon'
+    ? `https://www.amazon.co.jp/dp/${value}`
+    : `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${value}`;
+}

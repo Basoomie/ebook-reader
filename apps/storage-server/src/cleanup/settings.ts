@@ -80,6 +80,13 @@ export interface GateSettings {
    * <DB_DIR>/cleanup/reference-sample/genre-labels.json.
    */
   genreLabelsFile: string;
+  /**
+   * Manga D2 (2026-11-28): the labeled manga sample (manga-labels.json: stage 4's fields, genres
+   * and tags of manga and image-only books, keyed by japanese-library id before the move); empty =
+   * <DB_DIR>/cleanup/reference-sample/manga-labels.json. Scored as their own group with the same
+   * bars, with gold800's manga-format labels.
+   */
+  mangaLabelsFile: string;
   /** Stage 5's bars on those labels (%): right share and found share, genres and tags apart. */
   stage5: { genresRight: number; tagsRight: number; genresFound: number; tagsFound: number };
 }
@@ -626,6 +633,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     audiobookEnLabelsFile: '',
     audiobookMetaPercent: 95,
     genreLabelsFile: '',
+    mangaLabelsFile: '',
     stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
   },
   reviewAlarmPercent: 5,
@@ -1597,6 +1605,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           100,
         ),
         genreLabelsFile: text('Genre labels file', v.genreLabelsFile ?? '', 1000),
+        mangaLabelsFile: text('Manga labels file', v.mangaLabelsFile ?? '', 1000),
         stage5: stage5Bars(v.stage5 ?? current.gate.stage5),
       };
     }

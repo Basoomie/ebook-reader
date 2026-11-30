@@ -14,6 +14,8 @@ import type { FieldDecision, RulesValue } from '../ai-decide/types';
 import type { DecisionRow } from '../ai-decide/values';
 import { STAGE4_AI_FIELDS, type NumberValue, type SeriesValue } from './ai-prompt';
 import type { Stage4Decision } from './stage4-rules';
+import { MANGA_FORMATS } from '../format-gate';
+import { NA } from '../title-rules';
 
 /**
  * Raised when the decision rules here change (decided again from the stored answers).
@@ -96,6 +98,33 @@ export function stage4RulesValues(d: Stage4Decision): {
   };
 }
 
+/**
+ * Manga D2 (the user's credits convention, stop 0): a manga's or image-only book's author is
+ * never also its illustrator (illustrators are someone else's cover or interior art; an art
+ * book's artist is its author), nor is someone Amazon credits as an author. On the decided
+ * values, whichever source gave them; nobody is added to the authors.
+ */
+function noAuthorIllustrators(
+  out: {
+    au: FieldOutcome<string[]>;
+    il: FieldOutcome<string[]>;
+    fmt: FieldOutcome<unknown>;
+  },
+  d: Stage4Decision,
+): void {
+  if (!MANGA_FORMATS.has(String(out.fmt.decision.value))) return;
+  // Amazon's authors count too: a manga's artist Amazon credits 「著」 is an author, never only
+  // its illustrator (the rehearsal: ポーション、わが身を助ける's 戸部淑 in 11 episodes).
+  const au = [
+    ...(out.au.decision.value ?? []),
+    ...(d.trace.amazonIdentified ? (d.trace.amazon?.au ?? []) : []),
+  ];
+  const il = out.il.decision.value;
+  if (!il?.length || !au.length) return;
+  const keep = il.filter((x) => !au.some((a) => NA(a) === NA(x)));
+  if (keep.length !== il.length) out.il.decision = { ...out.il.decision, value: keep };
+}
+
 export function decideStage4Ai(
   d: Stage4Decision,
   answers: { primary: Answer; secondary: Answer },
@@ -124,6 +153,7 @@ export function decideStage4Ai(
     ix: one('ix', rules.ix),
     fmt: one('fmt', rules.fmt),
   };
+  noAuthorIllustrators(out as never, d);
   const pa = answers.primary?.amazon_is_this_book;
   const sa = answers.secondary?.amazon_is_this_book;
   return { ...out, amazonIsBook: pa === true && sa === true, invented };
@@ -183,6 +213,7 @@ export function decideStage4AiUpgrade(
     ix: one('ix', rules.ix),
     fmt: one('fmt', rules.fmt),
   };
+  noAuthorIllustrators(out as never, d);
   const both = (a: Answer, b: Answer) =>
     a?.amazon_is_this_book === true && b?.amazon_is_this_book === true;
   return {

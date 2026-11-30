@@ -25,7 +25,7 @@ export function cleanupDbPath(dbDir: string): string {
 /** Manga part B: the migration that gives every stage, pass and import run its library. */
 export const LIBRARY_SCOPE_VERSION = 38;
 /** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
-export const AUDIO_LIBRARIES_VERSION = 46;
+export const AUDIO_LIBRARIES_VERSION = 47;
 /** Migrations that rebuild a table other tables refer to: run with foreign keys off, checked. */
 const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION]);
 /** The tables that refer to a rebuilt table (audio_files): checked after the rebuild. */
@@ -3300,6 +3300,54 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE outcome = 'new' AND gone_at IS NULL AND facts_json IS NOT NULL
           AND json_extract(facts_json, '$.text.imageOnly') = 1
           AND json_extract(facts_json, '$.pictures') IS NULL;
+    `,
+  },
+  {
+    version: 46,
+    name: 'Store links in a series (series-store-links.md)',
+    // Books of one series carry the same kinds of store links (the user, 2026-11-29).
+    // series_links_state: the pass's Off/Preview/On and progress per library. series_links_books:
+    // a book without a key its series-mates hold (ISBN from its 読書メーター listing's store list,
+    // Amazon from its Kindle search), the request asked, what was decided and why.
+    // series_links_spot: the links drawn for the spot check before On and the user's verdicts.
+    sql: `
+      CREATE TABLE series_links_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE series_links_books (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        part         TEXT NOT NULL CHECK (part IN ('isbn', 'amazon')),
+        state        TEXT NOT NULL
+                     CHECK (state IN ('open', 'asked', 'answered', 'refused', 'found', 'none')),
+        series_id    INTEGER NOT NULL,
+        source       TEXT,
+        request_id   INTEGER,
+        tries        INTEGER NOT NULL DEFAULT 0,
+        value        TEXT,
+        natively     TEXT,
+        how          TEXT,
+        why          TEXT,
+        title        TEXT,
+        proposed     INTEGER NOT NULL DEFAULT 0,
+        outcome      TEXT,
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, part)
+      );
+      CREATE INDEX series_links_books_state ON series_links_books (library_id, state, series_id);
+      CREATE TABLE series_links_spot (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        part         TEXT NOT NULL,
+        position     INTEGER NOT NULL,
+        verdict      TEXT CHECK (verdict IN ('right', 'wrong')),
+        decided_at   INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid, part)
+      );
     `,
   },
   {

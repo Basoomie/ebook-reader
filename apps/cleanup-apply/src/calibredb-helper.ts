@@ -70,6 +70,18 @@ export class CalibredbHelper {
     this.kill(new HelperCallFailed('The calibredb helper was stopped'));
   }
 
+  /**
+   * Drops the running helper so the next call starts a new one with new connections to the
+   * content server (2026-11-29: after the content server stalled 12 minutes, the helper's
+   * connection was refused on every call, "The username/password combination is incorrect",
+   * while a new calibredb logged in with the same password).
+   */
+  reset(why: string): void {
+    if (!this.child) return;
+    this.opts.log?.(`calibredb helper started again (${why})`);
+    this.kill(new HelperCallFailed(`The calibredb helper was started again (${why})`));
+  }
+
   private async callNow(argv: string[], password: string, timeoutMs: number): Promise<RunResult> {
     if (!this.usable())
       throw new HelperUnavailable('The calibredb helper is resting after a failed start');

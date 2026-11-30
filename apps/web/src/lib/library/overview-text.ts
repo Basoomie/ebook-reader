@@ -128,3 +128,18 @@ export function shareRows(rows: readonly OverviewRow[], books: number, finished:
 export function monthLabel(key: string): string {
   return `${Number(key.slice(5, 7))}月`;
 }
+
+/** A book's state in the popups ("Finished 2026-11-10", "Reading since …", "Not started"). */
+export function stateLabel(st: { state: string; day: string } | undefined): string {
+  if (!st) return 'Not started';
+  switch (st.state) {
+    case 'finished':
+      return `Finished ${st.day || '(day unknown)'}`;
+    case 'reading':
+      return st.day ? `Reading since ${st.day}` : 'Reading';
+    case 'dropped':
+      return 'Dropped';
+    default:
+      return st.day ? `Started ${st.day}` : 'Started';
+  }
+}

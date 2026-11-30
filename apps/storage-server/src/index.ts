@@ -89,6 +89,7 @@ for (const warning of warnings) console.warn(`Warning: ${warning}`);
 configureSnapshotLockWarning(config.calibre.lockWarnSeconds);
 configureSnapshotCopy({
   maxLockSeconds: config.calibre.lockMaxSeconds,
+  coldPageMs: config.calibre.coldPageMs,
   trySeconds: config.calibre.copyTrySeconds,
 });
 

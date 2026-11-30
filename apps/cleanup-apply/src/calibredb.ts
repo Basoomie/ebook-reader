@@ -128,6 +128,12 @@ export function isPlainTitle(t: string | undefined): boolean {
   );
 }
 
+/** calibredb's answer to HTTP 401 (calibre 9.18 db/cli/main.py). */
+const REFUSED_LOGIN = /username\/password combination is incorrect/i;
+/** A connection to the content server that was lost or timed out (as mayStillHappen reads it). */
+const LOST_CONNECTION =
+  /\b408\b|Request Timeout|timed out|URLError|Connection (reset|aborted|refused)|RemoteDisconnected|IncompleteRead|BrokenPipe|ECONNRESET/i;
+
 /** Options never allowed, whatever the subcommand. */
 const FORBIDDEN_ARGS = ['--permanent', '--library-path', '--automerge', '-m'];
 
@@ -346,15 +352,36 @@ export class Calibredb {
     const argv = buildArgs(command, login, args);
     const helper = this.opts.helper;
     if (helper && login && HELPER_COMMANDS.includes(command) && helper.usable()) {
-      try {
-        helped();
-        return await helper.call(argv, login.password, this.opts.timeoutMs);
-      } catch (err) {
-        // Not started: nothing was sent, so the program runs it. Sent: never again.
-        if (!(err instanceof HelperUnavailable)) {
-          throw new CalibredbError((err as Error).message, null);
+      // Null: the helper couldn't start (nothing was sent), so the program runs it.
+      const viaHelper = async (): Promise<RunResult | null> => {
+        try {
+          helped();
+          return await helper.call(argv, login.password, this.opts.timeoutMs);
+        } catch (err) {
+          // Not started: nothing was sent, so the program runs it. Sent: never again.
+          if (!(err instanceof HelperUnavailable)) {
+            throw new CalibredbError((err as Error).message, null);
+          }
+          return null;
         }
+      };
+      const first = await viaHelper();
+      if (first && first.code !== 0) {
+        const said = `${first.stderr}
+${first.stdout}`;
+        if (REFUSED_LOGIN.test(said)) {
+          // The content server refused the helper's connection before doing anything: asked
+          // once more on a new helper (a refusal again is the answer).
+          helper.reset('the content server refused its login');
+          const again = await viaHelper();
+          if (again) return again;
+          return this.spawnRun(command, login, argv);
+        }
+        // The connection was lost or timed out: the call may still happen, so it is never sent
+        // again here; the next call goes through a new helper.
+        if (LOST_CONNECTION.test(said)) helper.reset('its connection was lost');
       }
+      if (first) return first;
     }
     return this.spawnRun(command, login, argv);
   }

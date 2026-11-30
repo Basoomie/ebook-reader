@@ -26,12 +26,15 @@
     fmt,
     monthLabel,
     share,
-    shareRows
+    shareRows,
+    stateLabel
   } from '$lib/library/overview-text';
   import { logger } from '$lib/data/logger';
   import { statsApi } from '$lib/sync/sync-service';
   import OverviewBars from './overview-bars.svelte';
   import OverviewFinishedDialog from './overview-finished-dialog.svelte';
+  import OverviewSeriesDialog from './overview-series-dialog.svelte';
+  import type { OverviewPartway } from '$lib/library/overview';
   import { dialogManager } from '$lib/data/dialog-manager';
   import type { BarRow } from '$lib/library/overview-text';
   import { tick } from 'svelte';
@@ -177,10 +180,121 @@
         row.books
       )} of ${of}`,
       ids: row.finishedIds,
-      finishedDays: data.finishedDays,
+      note: (id: string) => stateLabel(data?.bookStates[id]),
       api
     });
   }
+
+  $: canOpen = !!api && !offline;
+
+  function seriesTip(p: OverviewPartway, open: boolean) {
+    const lines = [
+      `${p.finished} of ${p.total} volumes finished`,
+      `${p.total - p.finished} more here`
+    ];
+    if (open) lines.push('Click to see them');
+    return lines.join('\n');
+  }
+
+  function monthTip(m: OverviewCounts['months'][number], open: boolean) {
+    const lines = [`${m.key}: ${fmt(m.added)} added`, `${fmt(m.opened)} opened since`];
+    if (open) lines.push('Click to see them');
+    return lines.join('\n');
+  }
+
+  /** A series' books in order; the ones you haven't finished greyed. */
+  function openSeries(p: OverviewPartway) {
+    if (!api || !data) return;
+    const states = data.bookStates;
+    void dialogManager.open(OverviewFinishedDialog, {
+      title: p.name,
+      subtitle: `${p.finished} of ${p.total} finished · the ones you haven't finished are greyed`,
+      ids: p.bookIds,
+      note: (id: string) => stateLabel(states[id]),
+      dim: (id: string) => states[id]?.state !== 'finished',
+      numbered: true,
+      footer: { href: hrefFor(p.query), text: 'Open the series in the Library →' },
+      api
+    });
+  }
+
+  /** A month's books you have opened since, the most recently read first. */
+  function openMonth(m: OverviewCounts['months'][number]) {
+    if (!api || !data) return;
+    const states = data.bookStates;
+    const [y, mo] = m.key.split('-').map(Number);
+    const name = new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC'
+    });
+    void dialogManager.open(OverviewFinishedDialog, {
+      title: `Opened: added in ${name}`,
+      subtitle: `${fmt(m.opened)} of the ${pluralBooks(m.added)} added that month, the most recently read first`,
+      ids: m.openedIds,
+      note: (id: string) => stateLabel(states[id]),
+      api
+    });
+  }
+
+  /** Started, Partway and Caught up as lists of series. */
+  function openSeriesList(which: 'started' | 'partway' | 'caught') {
+    if (!data) return;
+    const list = data.startedSeries.filter((s) =>
+      which === 'started' ? true : which === 'partway' ? !s.caughtUp : s.caughtUp
+    );
+    const label = { started: 'Started', partway: 'Partway', caught: 'Caught up' }[which];
+    const what = {
+      started: 'Every series you have opened',
+      partway: 'Started, not caught up',
+      caught: 'Their last volume here is finished'
+    }[which];
+    void dialogManager.open(OverviewSeriesDialog, {
+      title: `${label}: ${fmt(list.length)} series`,
+      subtitle: `${what} · the most recently read first · a bar shows that series' books`,
+      series: list,
+      hrefFor,
+      openSeries
+    });
+  }
+
+  /** Next volume waiting as its books. */
+  function openNext() {
+    if (!api || !data) return;
+    const states = data.bookStates;
+    void dialogManager.open(OverviewFinishedDialog, {
+      title: `Next volume waiting: ${fmt(data.nextIds.length)}`,
+      subtitle: 'The next volume of each series you are reading, as on Home',
+      ids: data.nextIds,
+      note: (id: string) => stateLabel(states[id]),
+      footer: { href: nextHref, text: 'See them in the Library →' },
+      api
+    });
+  }
+
+  $: seriesFigs = data
+    ? [
+        {
+          id: 'started',
+          label: 'Started',
+          count: data.seriesStarted,
+          open: () => openSeriesList('started')
+        },
+        {
+          id: 'partway',
+          label: 'Partway',
+          count: data.seriesPartway,
+          open: () => openSeriesList('partway')
+        },
+        {
+          id: 'caught',
+          label: 'Caught up',
+          count: data.seriesCaughtUp,
+          open: () => openSeriesList('caught')
+        },
+        { id: 'next', label: 'Next volume waiting', count: data.nextWaiting, open: openNext }
+      ]
+    : [];
 
   function countedLabel(ms: number) {
     const d = new Date(ms);
@@ -540,49 +654,64 @@
           </div>
           <div class="c-stats-card ov-card" data-testid="overview-series">
             <div class="ov-figs">
-              <div class="ov-fig">
-                <span class="ov-fig-v">{fmt(data.seriesStarted)}</span><span class="ov-fig-k"
-                  >Started</span
-                >
-              </div>
-              <div class="ov-fig">
-                <span class="ov-fig-v">{fmt(data.seriesPartway)}</span><span class="ov-fig-k"
-                  >Partway</span
-                >
-              </div>
-              <div class="ov-fig">
-                <span class="ov-fig-v">{fmt(data.seriesCaughtUp)}</span><span class="ov-fig-k"
-                  >Caught up</span
-                >
-              </div>
-              <a class="ov-fig c-focus" href={nextHref} data-testid="overview-next"
-                ><span class="ov-fig-v">{fmt(data.nextWaiting)}</span><span class="ov-fig-k"
-                  >Next volume waiting</span
-                ></a
-              >
+              {#each seriesFigs as f (f.id)}
+                {#if canOpen && f.count > 0}
+                  <button
+                    type="button"
+                    class="ov-fig ov-fig-open c-focus"
+                    data-testid="overview-fig-{f.id}"
+                    on:click={f.open}
+                    ><span class="ov-fig-v">{fmt(f.count)}</span><span class="ov-fig-k"
+                      >{f.label} ›</span
+                    ></button
+                  >
+                {:else}
+                  <div class="ov-fig" data-testid="overview-fig-{f.id}">
+                    <span class="ov-fig-v">{fmt(f.count)}</span><span class="ov-fig-k"
+                      >{f.label}</span
+                    >
+                  </div>
+                {/if}
+              {/each}
             </div>
             {#if data.partway.length > 0}
               <div class="ov-list-k">Partway, most recently read first</div>
               {#each data.partway as p (p.library + p.name)}
                 <div class="ov-srow">
                   <a class="ov-sname c-focus" href={hrefFor(p.query)}>{p.name}</a>
-                  <span
-                    class="ov-hit"
-                    tabindex="0"
-                    role="img"
-                    aria-label="{p.finished} of {p.total} volumes finished, {p.total -
-                      p.finished} more here"
-                  >
-                    <span class="ov-track"
-                      ><span
-                        class="ov-fill ov-fin"
-                        style:width="{p.total ? (p.finished / p.total) * 100 : 0}%"
-                      /></span
+                  {#if canOpen}
+                    <button
+                      type="button"
+                      class="ov-hit ov-open"
+                      aria-label="{p.finished} of {p.total} volumes finished. Show the books of {p.name}"
+                      data-testid="overview-series-bar"
+                      on:click={() => openSeries(p)}
                     >
-                    <span class="ov-tip" aria-hidden="true"
-                      >{p.finished} of {p.total} volumes finished{'\n'}{p.total - p.finished} more here</span
+                      <span class="ov-track"
+                        ><span
+                          class="ov-fill ov-fin"
+                          style:width="{p.total ? (p.finished / p.total) * 100 : 0}%"
+                        /></span
+                      >
+                      <span class="ov-tip" aria-hidden="true">{seriesTip(p, true)}</span>
+                    </button>
+                  {:else}
+                    <span
+                      class="ov-hit"
+                      tabindex="0"
+                      role="img"
+                      aria-label="{p.finished} of {p.total} volumes finished, {p.total -
+                        p.finished} more here"
                     >
-                  </span>
+                      <span class="ov-track"
+                        ><span
+                          class="ov-fill ov-fin"
+                          style:width="{p.total ? (p.finished / p.total) * 100 : 0}%"
+                        /></span
+                      >
+                      <span class="ov-tip" aria-hidden="true">{seriesTip(p, false)}</span>
+                    </span>
+                  {/if}
                   <span class="ov-sof">{p.finished} of {p.total}</span>
                 </div>
               {/each}
@@ -608,19 +737,32 @@
               {#each data.months as m, mi (m.key)}
                 <div class="ov-col" class:ov-now={mi === data.months.length - 1}>
                   <span class="ov-col-n">{fmt(m.added)}</span>
-                  <span
-                    class="ov-col-b ov-hit"
-                    tabindex="0"
-                    role="img"
-                    aria-label="{m.key}: {fmt(m.added)} added, {fmt(m.opened)} opened since"
-                    style:height="{m.added > 0
-                      ? Math.max(2, Math.round((m.added / monthMax) * 150))
-                      : 0}px"
-                  >
-                    <span class="ov-tip" aria-hidden="true"
-                      >{m.key}: {fmt(m.added)} added{'\n'}{fmt(m.opened)} opened since</span
+                  {#if canOpen && m.opened > 0}
+                    <button
+                      type="button"
+                      class="ov-col-b ov-hit ov-open"
+                      aria-label="{m.key}: {fmt(m.added)} added, {fmt(
+                        m.opened
+                      )} opened since. Show them"
+                      data-testid="overview-month-open"
+                      style:height="{Math.max(2, Math.round((m.added / monthMax) * 150))}px"
+                      on:click={() => openMonth(m)}
                     >
-                  </span>
+                      <span class="ov-tip" aria-hidden="true">{monthTip(m, true)}</span>
+                    </button>
+                  {:else}
+                    <span
+                      class="ov-col-b ov-hit"
+                      tabindex="0"
+                      role="img"
+                      aria-label="{m.key}: {fmt(m.added)} added, {fmt(m.opened)} opened since"
+                      style:height="{m.added > 0
+                        ? Math.max(2, Math.round((m.added / monthMax) * 150))
+                        : 0}px"
+                    >
+                      <span class="ov-tip" aria-hidden="true">{monthTip(m, false)}</span>
+                    </span>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -869,6 +1011,25 @@
     border-right: 0;
   }
 
+  .ov-fig-open {
+    border-top: 0;
+    border-bottom: 0;
+    border-left: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .ov-open {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .ov-fig-open:hover,
   a.ov-fig:hover {
     background-color: var(--c-tint);
   }

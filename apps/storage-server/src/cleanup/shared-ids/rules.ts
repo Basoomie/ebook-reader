@@ -338,7 +338,10 @@ export function decideGroup(
   if (record === null) return { kind: 'lookup' };
   if (!record.length) return { kind: 'review', why: 'Its record was not found' };
   const keys = recordKeys(record);
-  const numbered = [...keys].some((k) => /\d|[上中下]/u.test(k));
+  // A volume: a number anywhere, or 上/中/下 closing the title (「ダンガンロンパ十神 下」); the
+  // same characters inside a word are no volume (成り上がる, 天下, 中学生, 下剋上: Google's
+  // 「魔王学園の反逆者: …成り上がる」 is vol 2's page, 2026-11-29).
+  const numbered = [...keys].some((k) => /\d|[上中下]巻?$/u.test(k));
   const matched = cs.filter((c) => c.some((b) => sameAsRecord(matchKeys(b), keys)));
   if (matched.length === 1) {
     // A record without a volume that could be any volume of the holders' title (Google's

@@ -90,7 +90,7 @@
     "b2": { "status": "reading", "readThroughs": [] },
     "b4": { "status": "completed", "readThroughs": [] },
     "b7": {
-      "status": null,
+      "status": "reading",
       "readThroughs": [{ "finished": false, "finishedOn": null, "startedOn": "2026-11-12" }]
     }
   },
@@ -111,7 +111,7 @@
       "counted": 4,
       "chars": 690000,
       "finished": 2,
-      "reading": 1,
+      "reading": 2,
       "levelKnown": 5,
       "levels": [
         { "label": "10 or below", "books": 1, "finished": 0, "query": "level:<=10" },

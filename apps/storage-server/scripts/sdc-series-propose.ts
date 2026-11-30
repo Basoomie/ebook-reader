@@ -79,11 +79,38 @@ async function main() {
     const k = seriesKey(b.name);
     if (k) by.set(k, [...(by.get(k) ?? []), b]);
   }
+  if (arg('facts')) {
+    // The step's facts of the given books' series (for sdc-explain.ts).
+    const want = new Set((arg('ids') ?? '').split(',').filter(Boolean).map(Number));
+    const keys = new Set(facts.filter((b) => want.has(b.calibreId)).map((b) => seriesKey(b.name)));
+    writeFileSync(arg('facts')!, JSON.stringify(facts.filter((b) => keys.has(seriesKey(b.name)))));
+  }
   clearSeriesOrder(db, LIB);
   const changed: string[] = [];
+  const disagree: Record<string, unknown>[] = [];
   const rows: SeriesOrderRow[] = [];
   for (const [key, g] of by) {
     const choices = new Map(orderSeries(g).map((c) => [c.uuid, c]));
+    // Books whose Amazon and RanobeDB list places disagree (the disagreement measurement).
+    if (arg('disagree'))
+      for (const b of g) {
+        const l = b.lists;
+        if (l?.amazon != null && l.ranobedb != null && l.amazon !== l.ranobedb)
+          disagree.push({
+            id: b.calibreId,
+            series: b.name,
+            title: b.title,
+            now: b.index,
+            from: b.indexFrom,
+            amazon: l.amazon,
+            rdb: l.ranobedb,
+            rdbType: l.ranobedbType,
+            n: g.length,
+            choice: choices.get(b.uuid)?.index,
+            via: choices.get(b.uuid)?.from ?? null,
+            review: choices.get(b.uuid)?.review ?? null,
+          });
+      }
     for (const b of g) {
       const c = choices.get(b.uuid);
       const a = after.get(b.uuid)!;
@@ -113,6 +140,7 @@ async function main() {
     }
   }
   writeSeriesOrder(db, LIB, rows);
+  if (arg('disagree')) writeFileSync(arg('disagree')!, JSON.stringify(disagree));
   if (process.argv.includes('--all')) {
     changed.length = 0;
     for (const b of facts) changed.push(b.uuid);

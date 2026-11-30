@@ -23,6 +23,7 @@ import type {
 } from './bookmeter-text';
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
 import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
+import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
 import { errorFrom, send, type RequestOptions } from '$lib/library/api';
 
@@ -157,6 +158,14 @@ export interface Stage5Gate {
   };
   below: string[];
   held: { genres: boolean; tags: boolean };
+  /** Manga D2: the manga and image-only books' own group; the views above are the text books'. */
+  manga?: {
+    books: { genres: number; tags: number };
+    models: Stage5GateView;
+    final: Stage5GateView;
+    below: string[];
+    held: { genres: boolean; tags: boolean };
+  };
   passed: boolean;
   notAsked: number;
 }
@@ -338,6 +347,9 @@ export interface Stage4AiStatus {
     all: Stage4AiGateGroup;
     the600: Stage4AiGateGroup;
     checkD: Stage4AiGateGroup;
+    /** Manga D2: the text and the manga/image-only books' groups (absent before). */
+    text?: Stage4AiGateGroup;
+    manga?: Stage4AiGateGroup;
   } | null;
   error: string | null;
   finishedAt: number | null;
@@ -368,10 +380,14 @@ export interface Stage4GateField {
   below: boolean;
   the600: { auto: number; right: number; percent: number | null; measured: number };
   checkD: { auto: number; right: number; percent: number | null; measured: number };
+  /** Manga D2: the manga and image-only books' group (the line above is the text books'). */
+  manga?: { auto: number; scored: number; right: number; percent: number | null; below: boolean };
 }
 
 export interface Stage4Gate {
   books: number;
+  /** Labeled manga and image-only books among them (manga D2). */
+  mangaBooks?: number;
   at: number;
   fields: Record<string, Stage4GateField>;
   kind: { right: number; all: number; percent: number | null };
@@ -2900,6 +2916,58 @@ export class CleanupApi {
       `/cleanup/shared-ids/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
       { verdict }
     ) as Promise<{ counts: SidStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Store links in a series
+
+  seriesLinks(): Promise<SlStatus> {
+    return this.request('GET', '/cleanup/series-links') as Promise<SlStatus>;
+  }
+
+  setSeriesLinksMode(mode: SlMode): Promise<SlStatus> {
+    return this.request('PUT', '/cleanup/series-links/mode', { mode }) as Promise<SlStatus>;
+  }
+
+  seriesLinksAgain(): Promise<SlStatus> {
+    return this.request('POST', '/cleanup/series-links/again', {}) as Promise<SlStatus>;
+  }
+
+  seriesLinksList(
+    part: SlPart | null,
+    found: boolean,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: SlLink[] }> {
+    const q = new URLSearchParams({
+      found: found ? '1' : '0',
+      offset: String(offset),
+      limit: String(limit)
+    });
+    if (part) q.set('part', part);
+    return this.request('GET', `/cleanup/series-links/list?${q}`) as Promise<{
+      total: number;
+      items: SlLink[];
+    }>;
+  }
+
+  seriesLinksSpot(): Promise<{ items: SlSpotItem[]; counts: SlStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/series-links/spot') as Promise<{
+      items: SlSpotItem[];
+      counts: SlStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setSeriesLinksVerdict(
+    uuid: string,
+    part: SlPart,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: SlStatus['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/series-links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(part)}`,
+      { verdict }
+    ) as Promise<{ counts: SlStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Bookmeter links

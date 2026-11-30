@@ -223,21 +223,23 @@ export function matchPictures(req: Omit<PictureMatchRequest, 'id' | 'type'>): Pi
 /**
  * One picture of a Calibre book (by its place among the book's pictures, manifest order: as the
  * picture facts count them) as a JPEG 300 px high, for the review row. Read only (source-fs);
- * kept in `cacheDir` by the file's size and mtime.
+ * kept by the file's size and mtime in CACHE_DIR/cleanup/pages, this module's only write (the
+ * cleanup's static guard pins it there: never near a Calibre library).
  */
 export async function pageThumbnail(
   libDir: string,
   filePath: string,
   at: number,
-  cacheDir: string,
+  cacheRoot: string,
 ): Promise<Buffer> {
+  const pagesDir = path.join(cacheRoot, 'cleanup', 'pages');
   const file = resolveInside(libDir, filePath);
   const st = await statFile(file);
   if (!st) throw new Error('The file is gone');
   const key = createHash('sha1')
     .update(`${filePath}|${st.size}|${Math.round(st.mtimeMs)}|${at}`)
     .digest('hex');
-  const cached = path.join(cacheDir, `${key}.jpg`);
+  const cached = path.join(pagesDir, `${key}.jpg`);
   try {
     return await fs.promises.readFile(cached);
   } catch {
@@ -260,7 +262,7 @@ export async function pageThumbnail(
     .flatten({ background: '#ffffff' })
     .jpeg({ quality: 80 })
     .toBuffer();
-  await fs.promises.mkdir(cacheDir, { recursive: true });
+  await fs.promises.mkdir(pagesDir, { recursive: true });
   await fs.promises.writeFile(cached, jpeg);
   return jpeg;
 }
