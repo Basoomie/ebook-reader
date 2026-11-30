@@ -591,13 +591,19 @@ export class AudioStage6 {
         body.problem,
         body.info ? JSON.stringify(body.info) : null,
       );
+    const active = this.active();
+    return { active, pollSeconds: active ? 1 : 15 };
+  }
+
+  /** Whether the build has work for the sidecar now (its preflight, or the build when On). */
+  active(): boolean {
     const p = this.progress();
     const st = getAudioStage(this.db, this.row);
-    const active =
+    return (
       st.mode !== 'off' &&
       !!p &&
-      (p.phase === 'preflight' || (p.phase === 'build' && st.mode === 'on'));
-    return { active, pollSeconds: active ? 1 : 15 };
+      (p.phase === 'preflight' || (p.phase === 'build' && st.mode === 'on'))
+    );
   }
 
   sidecar(now = Date.now()) {

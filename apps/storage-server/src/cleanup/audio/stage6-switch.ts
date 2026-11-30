@@ -671,6 +671,13 @@ export class AudioSwitch {
 
   /** The next batch for the sidecar, or null. */
   claim(now = Date.now()): SwitchBatch | null {
+    const b = this.claimOne(now);
+    // WP22b: another library's batch names it (the sidecar's roots).
+    if (b && !this.lib.primary) b.library = this.lib.key;
+    return b;
+  }
+
+  private claimOne(now: number): SwitchBatch | null {
     this.expireLeases(now);
     const p = this.progress();
     if (!p || !this.isRunning() || this.pause()) return null;

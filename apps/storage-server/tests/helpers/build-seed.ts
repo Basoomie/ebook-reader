@@ -5,6 +5,8 @@
  * hard links work (the same filesystem, like /mnt/disk1).
  */
 import type Database from 'better-sqlite3';
+import { updateAudioStage } from '../../src/cleanup/audio/audio-stages';
+import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from '../../src/cleanup/audio/library';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -62,6 +64,9 @@ export interface BuildSeed {
 }
 
 export const IDS = { s1: 'a1', s2: 'a2', s3: 'a3', s4: 'a4', s5: 'a5' };
+const IDS_JA = IDS;
+/** WP22b: the English library's analyses beside the Japanese ones in one cleanup.db. */
+export const EN_IDS = { s1: 'e1', s2: 'e2', s3: 'e3', s4: 'e4', s5: 'e5' };
 
 export interface SeededDisk {
   data: string;
@@ -74,17 +79,24 @@ export interface SeededDisk {
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
-export function seedBuild(db: Database.Database, dir: string, seed: BuildSeed): SeededDisk {
+export function seedBuild(
+  db: Database.Database,
+  dir: string,
+  seed: BuildSeed,
+  /** WP22b: the library seeded (default Japanese: everything exactly as before). */
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): SeededDisk {
+  const IDS = lib.primary ? IDS_JA : EN_IDS;
   const data = path.join(dir, 'data');
-  const torrents = path.join(data, 'torrents', 'audiobooks', 'japanese');
+  const torrents = path.join(data, 'torrents', 'audiobooks', lib.folder);
   const media = path.join(data, 'media', 'audiobooks');
-  const library = path.join(media, 'japanese');
+  const library = path.join(media, lib.folder);
   fs.mkdirSync(torrents, { recursive: true });
   fs.mkdirSync(library, { recursive: true });
   const ids = new Map<string, number>();
   const ins = db.prepare(
-    `INSERT INTO audio_files (root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, sha256,
-       first_seen_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+    `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, sha256,
+       first_seen_at, seen_at) VALUES ('${lib.key}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
   );
   for (const f of seed.files) {
     const base = f.root === 'torrents' ? torrents : library;
@@ -122,7 +134,7 @@ export function seedBuild(db: Database.Database, dir: string, seed: BuildSeed): 
   };
   // Stage 1: identities of the library's audio files.
   const ident = db.prepare(
-    `INSERT INTO audio_identity (analysis_id, file_id, class, original_file_ids) VALUES (?, ?, ?, ?)`,
+    `INSERT INTO audio_identity (library, analysis_id, file_id, class, original_file_ids) VALUES ('${lib.key}', ?, ?, ?, ?)`,
   );
   for (const [rel, originals] of Object.entries(seed.libraryCopies))
     ident.run(
@@ -135,16 +147,22 @@ export function seedBuild(db: Database.Database, dir: string, seed: BuildSeed): 
     ident.run(IDS.s1, fileId(`library:${rel}`), 'library_only', null);
   // Stage 2: books.
   const book = db.prepare(
-    `INSERT INTO audio_books (analysis_id, book_key, root, unit_rel_path, unit_kind, source, name_raw,
-       file_count, multi_class) VALUES (?, ?, 'torrents', ?, ?, 'other', ?, ?, 'single')`,
+    `INSERT INTO audio_books (library, analysis_id, book_key, root, unit_rel_path, unit_kind, source, name_raw,
+       file_count, multi_class) VALUES ('${lib.key}', ?, ?, 'torrents', ?, ?, 'other', ?, ?, 'single')`,
   );
   const bookFile = db.prepare(
     `INSERT INTO audio_book_files (book_id, file_id, position) VALUES (?, ?, ?)`,
   );
   for (const b of seed.books) {
     const id = Number(
-      book.run(IDS.s2, `torrents:${b.rel}`, b.rel, b.kind, path.basename(b.rel), b.files.length)
-        .lastInsertRowid,
+      book.run(
+        IDS.s2,
+        `${lib.keyPrefix}torrents:${b.rel}`,
+        b.rel,
+        b.kind,
+        path.basename(b.rel),
+        b.files.length,
+      ).lastInsertRowid,
     );
     b.files.forEach((f, i) => bookFile.run(id, fileId(`torrents:${f}`), i));
   }
@@ -189,16 +207,16 @@ export function seedBuild(db: Database.Database, dir: string, seed: BuildSeed): 
   for (const [k, d] of Object.entries(seed.decisions ?? {})) decision.run(k, d);
   // Stages 4 and 5: units and values.
   const online = db.prepare(
-    `INSERT INTO audio_online_units (analysis_id, unit_key, copy_keys, book_keys, name, seconds, kind,
-       state, inputs_json, class, updated_at) VALUES (?, ?, ?, '[]', ?, 600, ?, 'decided', ?, ?, 0)`,
+    `INSERT INTO audio_online_units (library, analysis_id, unit_key, copy_keys, book_keys, name, seconds, kind,
+       state, inputs_json, class, updated_at) VALUES ('${lib.key}', ?, ?, ?, '[]', ?, 600, ?, 'decided', ?, ?, 0)`,
   );
   const meta = db.prepare(
-    `INSERT INTO audio_meta_units (analysis_id, unit_key, name, kind, state, updated_at)
-     VALUES (?, ?, ?, ?, 'decided', 0)`,
+    `INSERT INTO audio_meta_units (library, analysis_id, unit_key, name, kind, state, updated_at)
+     VALUES ('${lib.key}', ?, ?, ?, ?, 'decided', 0)`,
   );
   const value = db.prepare(
     `INSERT INTO ai_values (stage, item_key, field, value_json, source, flagged, decided_at)
-     VALUES ('audio5', ?, ?, ?, ?, ?, 0)`,
+     VALUES ('${lib.aiStage}', ?, ?, ?, ?, ?, 0)`,
   );
   const copyFiles = new Map(seed.copies.map((c) => [c.key, c.files]));
   for (const u of seed.units) {
@@ -237,7 +255,12 @@ export function seedBuild(db: Database.Database, dir: string, seed: BuildSeed): 
       );
   }
   const gate = { passed: seed.gates !== false, misses: [] };
-  const stage = db.prepare(`UPDATE audio_stages SET progress_json = ? WHERE stage = ?`);
+  const stage = {
+    run: (json: string, n: number) =>
+      updateAudioStage(db, stageRow(lib, n), {
+        progress: JSON.parse(json) as Record<string, unknown>,
+      }),
+  };
   stage.run(JSON.stringify({ analysisId: IDS.s1, phase: 'done', error: null }), 1);
   stage.run(JSON.stringify({ analysisId: IDS.s2, phase: 'done', error: null }), 2);
   stage.run(

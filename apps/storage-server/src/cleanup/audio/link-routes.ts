@@ -192,7 +192,9 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
       }
       // WP22b: the library whose run or analysis handed the batch out (else the Japanese one,
       // whose report says there is no such batch).
-      const owner = audioServices(options).find((s) => s.ownsLinkBatch(id)) ?? options.audio!;
+      const owner =
+        audioServices(options).find((s) => s !== options.audio && s.ownsLinkBatch(id)) ??
+        options.audio!;
       res.json(owner.linkReport(id, clean));
     } catch (err) {
       sendError(res, 404, 'no_batch', (err as Error).message);

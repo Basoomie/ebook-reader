@@ -1666,9 +1666,13 @@ describe('a run of stage 7 (Preview, then On)', () => {
         .map((r) => r.detail)
         .join(' | ');
     for (const [sql, args] of [
-      [`SELECT id FROM audio_archives WHERE state = 'new' AND mtime_ms <= ? ORDER BY id`, [0]],
+      // WP22b: the archives, reviews and runs of one library (cleanup.db 50).
       [
-        `SELECT e.*, a.rel FROM audio_archive_entries e JOIN audio_archives a ON a.id = e.archive_id WHERE e.state = 'planned' AND a.state = 'listed' ORDER BY e.archive_id, e.seq LIMIT 1`,
+        `SELECT id FROM audio_archives WHERE library = 'japanese' AND state = 'new' AND mtime_ms <= ? ORDER BY id`,
+        [0],
+      ],
+      [
+        `SELECT e.*, a.rel FROM audio_archive_entries e JOIN audio_archives a ON a.id = e.archive_id WHERE a.library = 'japanese' AND e.state = 'planned' AND a.state = 'listed' ORDER BY e.archive_id, e.seq LIMIT 1`,
         [],
       ],
       [
@@ -1680,9 +1684,15 @@ describe('a run of stage 7 (Preview, then On)', () => {
         [0],
       ],
       [
-        `SELECT kind, COUNT(*) AS n FROM audio_arrival_reviews WHERE resolved_at IS NULL GROUP BY kind`,
-        [],
+        `SELECT kind, COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND resolved_at IS NULL GROUP BY kind`,
+        ['japanese'],
       ],
+      [`SELECT COUNT(*) AS n FROM audio_arrival_runs WHERE library = ?`, ['english']],
+      [
+        `SELECT folder, metadata FROM audio_arrival_books WHERE library = ? AND state = 'built'`,
+        ['english'],
+      ],
+      [`SELECT 1 FROM audio_library_books WHERE library = ? ORDER BY id`, ['english']],
       [`SELECT state, COUNT(*) AS n FROM audio_arrival_ops WHERE run_id = ? GROUP BY state`, [1]],
       [
         `SELECT unit_key, name FROM audio_arrivals WHERE run_id = ? AND outcome = ? ORDER BY name LIMIT 50`,

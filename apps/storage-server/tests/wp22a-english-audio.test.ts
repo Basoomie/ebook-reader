@@ -540,6 +540,9 @@ describe('cleanup.db 46', () => {
       [13, 'off'],
       [14, 'off'],
       [15, 'off'],
+      // WP22b (cleanup.db 50): the English build and daily run.
+      [16, 'off'],
+      [17, 'off'],
     ]);
     // The same path in both libraries is two rows.
     db.prepare(
@@ -561,7 +564,12 @@ describe('two libraries in one cleanup.db', () => {
     expect(getAudioStage(db, 1).mode).toBe('off');
     expect(getAudioStage(db, 1).progress).toEqual({});
     expect(() => setAudioStageMode(db, 11, 'on')).toThrow(/switched on/);
-    expect(() => getAudioStage(db, 16)).toThrow(/No audiobook stage/);
+    // WP22b: the English library has stages 6 and 7 (On allowed), never 8.
+    expect(getAudioStage(db, 16)).toMatchObject({ stage: 16, mode: 'off' });
+    setAudioStageMode(db, 16, 'on');
+    expect(getAudioStage(db, 16).mode).toBe('on');
+    expect(getAudioStage(db, 6).mode).toBe('off');
+    expect(() => getAudioStage(db, 18)).toThrow(/No audiobook stage/);
     expect(listAudioStages(db).map((s) => s.stage)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
@@ -665,7 +673,7 @@ describe('the routes pick the library', () => {
     server = null;
   });
 
-  it('?library=english reaches the English service; the build and switch are refused there', async () => {
+  it('?library=english reaches the English service; the ebook pass is refused there', async () => {
     const calls: string[] = [];
     const fake = (name: string) =>
       ({
@@ -697,7 +705,8 @@ describe('the routes pick the library', () => {
       library: 'english',
     });
     expect((await get('/cleanup/audio/status?library=klingon')).status).toBe(400);
-    expect((await get('/cleanup/audio/build?library=english')).status).toBe(400);
+    // WP22b: the build, switch and daily run are the English library's too; stage 8 is not.
+    expect((await get('/cleanup/audio/ebooks?library=english')).status).toBe(400);
     const r = await fetch(
       `http://127.0.0.1:${port}/api/v1/cleanup/audio/stages/2/analyse?library=english`,
       {

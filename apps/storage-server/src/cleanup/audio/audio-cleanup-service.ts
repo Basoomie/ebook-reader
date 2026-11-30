@@ -379,7 +379,7 @@ export class AudioCleanupService {
       library.stages.includes(7) && opts.roots
         ? new AudioStage7({
             library,
-            otherRun: opts.otherStage7,
+            otherRun: () => this.opts.otherStage7?.() ?? null,
             stage8: this.stage8,
             db: opts.db,
             aiSettings: () => opts.aiRunner.settings(),
@@ -421,7 +421,7 @@ export class AudioCleanupService {
       this.stage6 && opts.roots
         ? new AudioSwitch({
             library,
-            otherRunning: opts.otherSwitchRunning,
+            otherRunning: () => this.opts.otherSwitchRunning?.() ?? false,
             db: opts.db,
             stage6: this.stage6,
             roots: {
@@ -1236,7 +1236,7 @@ export class AudioCleanupService {
   /** The linking sidecar's routes (/api/v1/cleanup-link/*). */
   /** WP22b: whether the switch or the daily run wants the sidecar to poll quickly. */
   linkActive(): boolean {
-    return !!(this.switcher?.active() || this.stage7?.active());
+    return !!(this.switcher?.active() || this.stage7?.active() || this.stage6?.active());
   }
 
   linkHeartbeat(body: Parameters<AudioStage6['heartbeat']>[0]) {
@@ -1254,10 +1254,8 @@ export class AudioCleanupService {
         | undefined;
       if (!versionAtLeast(v?.version ?? null, ENGLISH_SIDECAR_VERSION)) return null;
     }
-    const b = this.switcher?.claim() ?? this.stage7?.claim() ?? this.stage6?.claim() ?? null;
-    // WP22b: a batch of another library than the Japanese one names it (the sidecar's roots).
-    if (b && !this.library.primary) b.library = this.library.key;
-    return b;
+    // WP22b: each component's batch names its library (the sidecar's roots).
+    return this.switcher?.claim() ?? this.stage7?.claim() ?? this.stage6?.claim() ?? null;
   }
 
   /**

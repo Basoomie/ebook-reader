@@ -2136,8 +2136,14 @@ export class AudioStage7 {
     );
   }
 
-  /** The sidecar's next batch of stage 7, or null. */
+  /** The sidecar's next batch of stage 7, or null (WP22b: naming its library). */
   claim(): ArrivalBatch | LibraryBatch | null {
+    const b = this.claimOne();
+    if (b && !this.lib.primary) b.library = this.lib.key;
+    return b;
+  }
+
+  private claimOne(): ArrivalBatch | LibraryBatch | null {
     this.expireLeases();
     const p = this.current();
     const st = getAudioStage(this.db, this.r(STAGE7));
