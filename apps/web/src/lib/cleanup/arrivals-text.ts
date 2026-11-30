@@ -354,14 +354,25 @@ export const PICTURE_KIND_LABELS: Record<string, string> = {
  * they are compared with its pages, and after (the book gets the new ones; the original kept
  * beside the EPUB has them all).
  */
-export function extrasLine(extras: { total: number; added: number | null } | null): string {
+export function extrasLine(
+  extras: { total: number; added: number | null; coloured?: number | null } | null
+): string {
   if (!extras || !extras.total) return '';
-  const pages = (k: number) => `${k.toLocaleString('en-US')} extra page${k === 1 ? '' : 's'}`;
+  const k = (x: number) => x.toLocaleString('en-US');
+  const pages = (x: number) => `${k(x)} extra page${x === 1 ? '' : 's'}`;
   if (extras.added === null) return ` · ${pages(extras.total)}, to compare with its pages`;
-  const same = extras.total - extras.added;
-  if (!extras.added)
+  const coloured = extras.coloured ?? 0;
+  const same = extras.total - extras.added - coloured;
+  const parts = [
+    extras.added ? `${k(extras.added)} added` : '',
+    coloured
+      ? `${k(coloured)} in colour in place of ${coloured === 1 ? 'its' : 'their'} black-and-white page${coloured === 1 ? '' : 's'}`
+      : '',
+    same ? `${k(same)} already among its pages` : ''
+  ].filter(Boolean);
+  if (!extras.added && !coloured)
     return ` · ${pages(extras.total)}, all already among its pages (kept in the original)`;
-  return ` · ${pages(extras.total)}: ${extras.added.toLocaleString('en-US')} added${same ? `, ${same.toLocaleString('en-US')} already among its pages (kept in the original)` : ''}`;
+  return ` · ${pages(extras.total)}: ${parts.join(', ')}${same || coloured ? ' (kept in the original)' : ''}`;
 }
 
 /** Manga part C: where a picture book is, in words. */

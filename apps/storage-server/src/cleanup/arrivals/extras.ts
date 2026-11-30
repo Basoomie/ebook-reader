@@ -6,12 +6,14 @@
  * copies (pHash, greyscale). The original kept beside the EPUB holds every page, extras included.
  */
 import sharp from 'sharp';
-import { phashOfPixels } from '../stage3-images';
+import { chromaOfPixels, phashOfPixels } from '../stage3-images';
 
 /** A page's hashes: the whole picture, and a wide one's (a joined spread's) left and right halves. */
 export interface PageHashes {
   whole: string | null;
   halves: string[];
+  /** How coloured the page is (D1's measure: digital black-and-white 0-0.3, tinted scans 3-6). */
+  chroma: number;
 }
 
 /** A page wider than this (width / height) is a joined spread: its halves are pages too. */
@@ -36,6 +38,13 @@ export async function pageHashes(bytes: Buffer): Promise<PageHashes> {
   try {
     const m = await open().metadata();
     const whole = await hashOf(open());
+    const rgb = await open()
+      .removeAlpha()
+      .toColourspace('srgb')
+      .resize(16, 16, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const chroma = chromaOfPixels(rgb.data, rgb.info.channels);
     const halves: string[] = [];
     if (m.width && m.height && m.width / m.height > SPREAD_ASPECT) {
       const hw = Math.floor(m.width / 2);
@@ -44,9 +53,9 @@ export async function pageHashes(bytes: Buffer): Promise<PageHashes> {
         if (h) halves.push(h);
       }
     }
-    return { whole, halves };
+    return { whole, halves, chroma };
   } catch {
-    return { whole: null, halves: [] };
+    return { whole: null, halves: [], chroma: 0 };
   }
 }
 
@@ -82,7 +91,22 @@ export function decideExtras(
   volume: PageHashes[],
   extras: PageHashes[],
   sameBits: number,
-): { keep: number[]; same: ExtraMatch[]; all: ExtraMatch[] } {
+  /**
+   * A colour page that is a volume page in colour (decided with the user 2026-11-30, "swap in
+   * the colour"): within `swapBits` of a black-and-white volume page, whole picture to whole
+   * picture, it takes that page's place (the black-and-white one stays in the original).
+   */
+  colour: { swapBits: number; chroma: number; bwChroma: number } = {
+    swapBits: -1,
+    chroma: Infinity,
+    bwChroma: -1,
+  },
+): {
+  keep: number[];
+  same: ExtraMatch[];
+  swap: { index: number; page: number; bits: number }[];
+  all: ExtraMatch[];
+} {
   const nearest = (h: string | null): Omit<ExtraMatch, 'index'> => {
     let best: Omit<ExtraMatch, 'index'> = { page: null, half: null, bits: null };
     if (!h) return best;
@@ -111,9 +135,30 @@ export function decideExtras(
     return whole;
   });
   const isSame = (m: ExtraMatch) => m.bits !== null && m.bits <= sameBits;
+  // Colour versions: each black-and-white volume page takes the closest colour page, at most one.
+  const offers: { index: number; page: number; bits: number }[] = [];
+  for (const m of all) {
+    const e = extras[m.index];
+    // (Before "already there": a colour page identical in grey to its black-and-white page is
+    // that page in colour, never set aside.)
+    if (!e.whole || e.chroma < colour.chroma) continue;
+    let best: { page: number; bits: number } | null = null;
+    volume.forEach((v, i) => {
+      // A black-and-white page: below bwChroma (scans on tinted paper read 3-6; stop 1).
+      if (!v.whole || v.chroma >= colour.bwChroma) return;
+      const d = distance(e.whole!, v.whole);
+      if (d <= colour.swapBits && (!best || d < best.bits)) best = { page: i, bits: d };
+    });
+    if (best) offers.push({ index: m.index, ...(best as { page: number; bits: number }) });
+  }
+  const swap: { index: number; page: number; bits: number }[] = [];
+  for (const o of offers.sort((a, b) => a.bits - b.bits || a.index - b.index))
+    if (!swap.some((x) => x.page === o.page)) swap.push(o);
+  const swapped = new Set(swap.map((x) => x.index));
   return {
-    keep: all.filter((m) => !isSame(m)).map((m) => m.index),
-    same: all.filter(isSame),
+    keep: all.filter((m) => !isSame(m) && !swapped.has(m.index)).map((m) => m.index),
+    same: all.filter((m) => isSame(m) && !swapped.has(m.index)),
+    swap: swap.sort((a, b) => a.index - b.index),
     all,
   };
 }

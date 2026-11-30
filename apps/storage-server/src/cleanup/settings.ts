@@ -504,6 +504,15 @@ export interface ConvertSettings {
    * its pages, or half of a joined spread, within this many bits of 64 (D1's page measure).
    */
   extraSameBits: number;
+  /**
+   * A colour extra page within this many bits of a black-and-white volume page is that page in
+   * colour and takes its place (14; measured at stop 1: colour versions 6-14, other pages 18+).
+   */
+  colourSwapBits: number;
+  /** An extra page is in colour from this chroma (D1's measure; colour pages measured 29-92). */
+  colourChroma: number;
+  /** A volume page is black and white below this chroma (scans on tinted paper measured 3-6). */
+  bwChroma: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -737,6 +746,9 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     cacheMaxGB: 200,
     coverMaxBits: 12,
     extraSameBits: 4,
+    colourSwapBits: 14,
+    colourChroma: 20,
+    bwChroma: 15,
   },
   formats: {
     textKeptMin: 0.97,
@@ -1329,6 +1341,15 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           32,
           true,
         ),
+        colourSwapBits: num(
+          'A colour page replaces its black-and-white page within (bits)',
+          v.colourSwapBits,
+          0,
+          32,
+          true,
+        ),
+        colourChroma: num('A page is in colour from (chroma)', v.colourChroma, 0, 255),
+        bwChroma: num('A page is black and white below (chroma)', v.bwChroma, 0, 255),
       } satisfies ConvertSettings;
     }
     case 'formats': {

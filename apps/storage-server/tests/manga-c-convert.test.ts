@@ -239,6 +239,25 @@ describe('manga C: a volume’s extras, page by page (extras.ts)', () => {
       [1, 1, 'right'],
       [2, 0, null],
     ]);
+    // A colour version of a black-and-white volume page takes its place (even identical in grey);
+    // a page far from every page is added.
+    const tinted = await sharp(p4).tint({ r: 255, g: 90, b: 90 }).jpeg().toBuffer();
+    const colourVol = await sharp(p1).tint({ r: 90, g: 90, b: 255 }).jpeg().toBuffer();
+    const vol2 = await Promise.all([colourVol, spread, p4].map(pageHashes));
+    const ex2 = await Promise.all(
+      [tinted, await sharp(p1).tint({ r: 255, g: 255, b: 90 }).jpeg().toBuffer(), bonus].map(
+        pageHashes,
+      ),
+    );
+    expect(ex2[0].chroma).toBeGreaterThanOrEqual(20);
+    expect(vol2[2].chroma).toBeLessThan(15);
+    const c = decideExtras(vol2, ex2, 4, { swapBits: 14, chroma: 20, bwChroma: 15 });
+    expect(c.swap.map((x) => [x.index, x.page])).toEqual([[0, 2]]);
+    // The page identical in grey to a volume page that is itself in colour is already there.
+    expect(c.keep).toEqual([2]);
+    expect(c.same.map((m) => m.index)).toEqual([1]);
+    // Without the colour rule nothing is swapped (the colour page is added).
+    expect(decideExtras(vol2, ex2, 4).swap).toEqual([]);
     // A picture that can't be read is never "already there": it is kept.
     const broken = await pageHashes(Buffer.from('not a picture'));
     expect(decideExtras(volume, [broken], 4).keep).toEqual([0]);
@@ -843,7 +862,13 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       );
     // A volume with a joined spread, and a 単ページ folder: the spread's two single pages and a
     // bonus page. The book gets the bonus page only; the original keeps all three.
-    (await pages(500, 6)).forEach((p, i) => put(`Nested/vol/${i}.jpg`, p));
+    const nestedPages = await pages(500, 6);
+    nestedPages.forEach((p, i) => put(`Nested/vol/${i}.jpg`, p));
+    // …and the first page in colour (the book reads it in colour, in its place).
+    put(
+      'Nested/vol/単ページ/4.jpg',
+      await sharp(nestedPages[0]).tint({ r: 255, g: 90, b: 90 }).jpeg().toBuffer(),
+    );
     const [half1, half2] = await pages(540, 2);
     put(
       'Nested/vol/6.jpg',
@@ -937,6 +962,31 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       extrasSame: { rel: string; half: string }[];
     };
     expect(nm.extrasKept).toEqual(['Nested/vol/単ページ/3.jpg']);
+    expect(
+      (nm as unknown as { extrasSwap: { rel: string; page: string }[] }).extrasSwap.map((x) => [
+        x.rel,
+        x.page,
+      ]),
+    ).toEqual([['Nested/vol/単ページ/4.jpg', 'Nested/vol/0.jpg']]);
+    // The book's source: the colour page first, in the black-and-white page's place.
+    const bookSrc = env.service.arrivals.conversions.sourceOf(
+      env.service.arrivals.conversions.unitOfFile(nestedUnit.file_id)!,
+    );
+    const bsink = new PassThrough();
+    const bchunks: Buffer[] = [];
+    bsink.on('data', (c: Buffer) => bchunks.push(c));
+    await bookSrc.write(bsink);
+    const bookEntries = await zipEntries(Buffer.concat(bchunks));
+    expect(bookEntries.map((e) => e.name)).toEqual([
+      '0001-4.jpg',
+      '0002-1.jpg',
+      '0003-2.jpg',
+      '0004-3.jpg',
+      '0005-4.jpg',
+      '0006-5.jpg',
+      '0007-6.jpg',
+      '0008-3.jpg',
+    ]);
     expect(nm.extrasSame.map((x) => [x.rel, x.half])).toEqual([
       ['Nested/vol/単ページ/1.jpg', 'left'],
       ['Nested/vol/単ページ/2.jpg', 'right'],
@@ -948,7 +998,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     sink.on('data', (c: Buffer) => chunks.push(c));
     await original.write(sink);
     const kept = await zipEntries(Buffer.concat(chunks));
-    expect(kept.length).toBe(10);
+    expect(kept.length).toBe(11);
     expect(Buffer.concat(chunks).length).toBe(original.size);
     // Identified by BOOK☆WALKER: a record of that title and volume whose cover is its first page.
     expect(by('日本史/上巻')).toMatchObject({

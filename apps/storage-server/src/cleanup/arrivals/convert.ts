@@ -119,6 +119,8 @@ export interface UnitMeta {
   extrasDecided?: boolean;
   /** The extras the book gets (not already among its pages), by rel, in order. */
   extrasKept?: string[];
+  /** Colour extras that take their black-and-white volume page's place (extra rel -> page rel). */
+  extrasSwap?: { rel: string; page: string; bits: number }[];
   /** The extras already among its pages: the page (or half of a spread) and how close (bits). */
   extrasSame?: { rel: string; page: string | null; half: 'left' | 'right' | null; bits: number }[];
 }
@@ -787,7 +789,8 @@ export class ArrivalConversions {
            AND json_extract(meta_json, '$.extrasDecided') IS NULL`,
       )
       .all(...pairKeys, now - settleMs, now - settleMs) as UnitRow[];
-    const sameBits = getSettings(this.db).convert.extraSameBits;
+    const cs = getSettings(this.db).convert;
+    const sameBits = cs.extraSameBits;
     let n = 0;
     for (const u of rows) {
       if (shouldStop()) break;
@@ -807,13 +810,22 @@ export class ArrivalConversions {
       const volume = await read(meta.files ?? []);
       const extras = volume ? await read(meta.extras ?? []) : null;
       if (!volume || !extras) continue;
-      const d = extraPages(volume, extras, sameBits);
+      const d = extraPages(volume, extras, sameBits, {
+        swapBits: cs.colourSwapBits,
+        chroma: cs.colourChroma,
+        bwChroma: cs.bwChroma,
+      });
       const files = meta.files ?? [];
       const ex = meta.extras ?? [];
       const next: UnitMeta = {
         ...meta,
         extrasDecided: true,
         extrasKept: d.keep.map((i) => ex[i][0]),
+        extrasSwap: d.swap.map((x) => ({
+          rel: ex[x.index][0],
+          page: files[x.page][0],
+          bits: x.bits,
+        })),
         extrasSame: d.same.map((m) => ({
           rel: ex[m.index][0],
           page: m.page === null ? null : files[m.page][0],
@@ -882,8 +894,15 @@ export class ArrivalConversions {
       };
     }
     const kept = new Set(meta.extrasKept ?? []);
-    const files = [
-      ...(meta.files ?? []),
+    // The book: a colour page in its black-and-white page's place, then the new extras. The
+    // original: every picture as it is, extras after.
+    const swapOf = new Map((original ? [] : (meta.extrasSwap ?? [])).map((x) => [x.page, x.rel]));
+    const sizeOf = new Map((meta.extras ?? []).map(([rel, size]) => [rel, size]));
+    const files: [string, number][] = [
+      ...(meta.files ?? []).map(([rel, size]): [string, number] => {
+        const c = swapOf.get(rel);
+        return c ? [c, sizeOf.get(c) ?? 0] : [rel, size];
+      }),
       ...(meta.extras ?? []).filter(([rel]) => original || kept.has(rel)),
     ];
     const base = u.kind === 'webpage' ? u.rel_path : null;

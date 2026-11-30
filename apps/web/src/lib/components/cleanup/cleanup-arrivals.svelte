@@ -170,7 +170,8 @@
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
   const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
   /** A volume's extras as the Picture books list sends them (manga part C). */
-  const extrasOf = (v: unknown) => (v ? (v as { total: number; added: number | null }) : null);
+  const extrasOf = (v: unknown) =>
+    v ? (v as { total: number; added: number | null; coloured: number | null }) : null;
   const when = (v: unknown) => (typeof v === 'number' && v > 0 ? new Date(v).toLocaleString() : '');
   function source(item: Record<string, unknown>): string {
     const k = str(item.pair_key);

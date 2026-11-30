@@ -233,5 +233,8 @@ describe('extrasLine (manga part C: a volume’s extras)', () => {
     expect(extrasLine({ total: 11, added: 3 })).toBe(
       ' · 11 extra pages: 3 added, 8 already among its pages (kept in the original)'
     );
+    expect(extrasLine({ total: 8, added: 4, coloured: 4 })).toBe(
+      ' · 8 extra pages: 4 added, 4 in colour in place of their black-and-white pages (kept in the original)'
+    );
   });
 });

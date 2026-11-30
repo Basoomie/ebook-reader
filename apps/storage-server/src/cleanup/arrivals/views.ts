@@ -323,6 +323,7 @@ export function arrivalsList(
         extras?: unknown[];
         extrasDecided?: boolean;
         extrasKept?: string[];
+        extrasSwap?: unknown[];
       };
       const ident = r.identify_json
         ? (JSON.parse(r.identify_json) as Record<string, unknown>)
@@ -345,6 +346,7 @@ export function arrivalsList(
           ? {
               total: meta.extras.length,
               added: meta.extrasDecided ? (meta.extrasKept ?? []).length : null,
+              coloured: meta.extrasDecided ? (meta.extrasSwap ?? []).length : null,
             }
           : null,
         identify: ident,
