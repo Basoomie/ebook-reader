@@ -3339,6 +3339,103 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       );
     `,
   },
+  {
+    version: 47,
+    name: 'Manga part C: picture books converted on import',
+    // calibre_arrival_units: what in a source folder becomes one converted book (a picture folder,
+    // a mokuro volume, calibre's HTML output, an unpacked EPUB, a picture archive or one volume
+    // folder of it, a Kindle file), one row per version (its files' names, sizes and times), with
+    // its conversion job (lease, attempts), what the sidecar made (the EPUB, and for a volume of a
+    // several-volume archive the CBZ of its pages) and how the book was identified. The checked
+    // EPUB is a catalog file of its own (unit_id), so the import's steps take it like any EPUB.
+    // Review kinds 'convert' (a folder to look at before it is converted or added) and 'identify'
+    // (a converted book not identified: never added by itself).
+    sql: `
+      CREATE TABLE calibre_arrival_units (
+        id             INTEGER PRIMARY KEY,
+        pair_key       TEXT NOT NULL,
+        kind           TEXT NOT NULL CHECK (kind IN ('folder', 'mokuro', 'webpage', 'epub_folder',
+                         'archive', 'archive_part', 'kindle')),
+        rel_path       TEXT NOT NULL,
+        entry_prefix   TEXT NOT NULL DEFAULT '',
+        parent_id      INTEGER REFERENCES calibre_arrival_units(id),
+        source_file_id INTEGER,
+        signature      TEXT NOT NULL,
+        pages          INTEGER,
+        bytes          INTEGER,
+        first_seen_at  INTEGER NOT NULL,
+        changed_at     INTEGER NOT NULL,
+        seen_at        INTEGER NOT NULL,
+        gone_at        INTEGER,
+        meta_json      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(meta_json)),
+        state          TEXT NOT NULL CHECK (state IN ('waiting', 'queued', 'converting', 'converted',
+                         'listed', 'held', 'failed')),
+        detail         TEXT,
+        lease_until    INTEGER,
+        attempts       INTEGER NOT NULL DEFAULT 0,
+        source_sha256  TEXT,
+        source_size    INTEGER,
+        epub_sha256    TEXT,
+        epub_size      INTEGER,
+        cbz_sha256     TEXT,
+        cbz_size       INTEGER,
+        result_json    TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
+        identify_json  TEXT CHECK (identify_json IS NULL OR json_valid(identify_json)),
+        file_id        INTEGER,
+        run_id         INTEGER,
+        created_at     INTEGER NOT NULL,
+        updated_at     INTEGER NOT NULL,
+        UNIQUE (pair_key, kind, rel_path, entry_prefix, signature)
+      );
+      CREATE INDEX calibre_arrival_units_state ON calibre_arrival_units (state, pair_key, id);
+      CREATE INDEX calibre_arrival_units_pair ON calibre_arrival_units (pair_key, gone_at, id);
+      CREATE INDEX calibre_arrival_units_parent ON calibre_arrival_units (parent_id)
+        WHERE parent_id IS NOT NULL;
+      CREATE INDEX calibre_arrival_units_source ON calibre_arrival_units (source_file_id)
+        WHERE source_file_id IS NOT NULL;
+      ALTER TABLE calibre_arrival_files ADD COLUMN unit_id INTEGER;
+      CREATE INDEX calibre_arrival_files_unit ON calibre_arrival_files (unit_id)
+        WHERE unit_id IS NOT NULL;
+
+      CREATE TABLE calibre_arrival_reviews_v47 (
+        id          INTEGER PRIMARY KEY,
+        review_key  TEXT NOT NULL UNIQUE,
+        kind        TEXT NOT NULL CHECK (kind IN ('better_copy', 'archive', 'add_failed',
+                      'too_long', 'cross_copy', 'convert', 'identify')),
+        file_id     INTEGER,
+        calibre_id  INTEGER,
+        calibre_uuid TEXT,
+        detail_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(detail_json)),
+        run_id      INTEGER,
+        created_at  INTEGER NOT NULL,
+        decision    TEXT,
+        decided_at  INTEGER,
+        applied_at  INTEGER,
+        calibre_library_id TEXT,
+        unit_id     INTEGER
+      );
+      INSERT INTO calibre_arrival_reviews_v47 (id, review_key, kind, file_id, calibre_id,
+          calibre_uuid, detail_json, run_id, created_at, decision, decided_at, applied_at,
+          calibre_library_id)
+        SELECT id, review_key, kind, file_id, calibre_id, calibre_uuid, detail_json, run_id,
+          created_at, decision, decided_at, applied_at, calibre_library_id
+        FROM calibre_arrival_reviews;
+      DROP TRIGGER IF EXISTS calibre_arrival_reviews_library;
+      DROP TABLE calibre_arrival_reviews;
+      ALTER TABLE calibre_arrival_reviews_v47 RENAME TO calibre_arrival_reviews;
+      CREATE INDEX calibre_arrival_reviews_open ON calibre_arrival_reviews (decision, id);
+      CREATE INDEX calibre_arrival_reviews_unit ON calibre_arrival_reviews (unit_id)
+        WHERE unit_id IS NOT NULL;
+      CREATE TRIGGER calibre_arrival_reviews_library AFTER INSERT ON calibre_arrival_reviews
+      WHEN NEW.calibre_id IS NOT NULL AND NEW.calibre_library_id IS NULL
+      BEGIN
+        UPDATE calibre_arrival_reviews SET calibre_library_id = COALESCE(
+            (SELECT f.calibre_library_id FROM calibre_arrival_files f WHERE f.id = NEW.file_id),
+            (SELECT r.library_id FROM calibre_arrival_runs r WHERE r.id = NEW.run_id))
+        WHERE id = NEW.id;
+      END;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

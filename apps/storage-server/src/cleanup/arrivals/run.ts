@@ -62,7 +62,9 @@ import { arrivalAnalysisId } from '../stage4/analysis';
 import { clockNow, nextScheduledRun, scheduledRunDue } from '../audio/arrivals-schedule';
 import { ArrivalBatches } from './add-batches';
 import { BookArchives } from './archives';
-import { classifyName, settled, sniffFormat, walkSource } from './catalog';
+import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './catalog';
+import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
+import { versionAtLeast } from '../stage4/queue';
 import { groupUnits, neededOthers } from './measure-plan';
 import {
   BOOKS_PER_COMPARE,
@@ -118,6 +120,7 @@ export const ARCHIVE_OWNER: string = DISK_OWNERS.calibreArrivalsArchives;
 export type RunPhase =
   | 'scan'
   | 'archives'
+  | 'convert'
   | 'identify'
   | 'compare'
   | 'plan'
@@ -244,6 +247,7 @@ export function notePace(p: RunProgress, now = Date.now()): void {
 export const RUN_PHASES: readonly RunPhase[] = [
   'scan',
   'archives',
+  'convert',
   'identify',
   'compare',
   'plan',
@@ -645,6 +649,8 @@ const HAND_CROSS_KEY = 1_000_000_000;
 export class BookArrivals {
   readonly addBatches: ArrivalBatches;
   readonly archives: BookArchives;
+  /** Manga part C: picture books converted on import (convert.ts). */
+  readonly conversions: ArrivalConversions;
   /** Stage 4's AI check and stage 5 for new books, per library (made on first use). */
   private readonly ai4s = new Map<string, ArrivalStage4Ai | null>();
   private readonly s5s = new Map<string, ArrivalStage5 | null>();
@@ -669,6 +675,14 @@ export class BookArrivals {
     this.log = deps.log ?? (() => {});
     this.addBatches = new ArrivalBatches(deps.cleanup);
     this.archives = new BookArchives(deps.cleanup, (key) => this.rootOf(key));
+    this.conversions = new ArrivalConversions({
+      db: deps.cleanup,
+      cacheDir: deps.cacheDir,
+      sourcePath: (pairKey, rel) => this.sourcePath(pairKey, rel),
+      reader: deps.reader,
+      log: this.log,
+    });
+    this.addBatches.itemExtras = (fileId) => this.addExtras(fileId);
   }
 
   /** The library's stage 4 analysis, its arrival view saved in the run (never over its progress). */
@@ -1447,7 +1461,7 @@ export class BookArrivals {
         const c = this.count(p, 'archives');
         c.total = Math.max(c.total, o.list + o.extract + c.done);
         if (o.list + o.extract === 0) {
-          this.next(run.id, p, 'identify');
+          this.next(run.id, p, 'convert');
           return 'more';
         }
         if (!this.linkReady()) {
@@ -1458,6 +1472,8 @@ export class BookArrivals {
         c.done = c.total - (o.list + o.extract);
         return 'wait';
       }
+      case 'convert':
+        return this.convertStep(run, p, shouldStop);
       case 'identify':
         return this.identifyStep(run, p, libraryId, shouldStop);
       case 'compare':
@@ -1653,6 +1669,9 @@ export class BookArrivals {
   // ---------------------------------------------------------------- identify
 
   private sourcePath(pairKey: string, rel: string): string {
+    // Manga part C: a converted book's EPUB waits in the server's cache, never under /torrents.
+    const conv = new RegExp(`^${CONVERTED}/(\\d+)\\.epub$`).exec(rel);
+    if (conv) return this.conversions.storeFile(conv[1], 'epub');
     const root = this.rootOf(pairKey);
     if (!root || !this.deps.sourcesDir) throw new Error('The source folder is not known');
     return insideSources(insideSources(this.deps.sourcesDir, root) as string, rel) as string;
@@ -1709,7 +1728,7 @@ export class BookArrivals {
     }
     const pending = this.db
       .prepare(
-        `SELECT id, pair_key, rel_path, size, mtime_ms, first_seen_at, archive_id, outcome FROM calibre_arrival_files
+        `SELECT id, pair_key, rel_path, size, mtime_ms, first_seen_at, archive_id, unit_id, outcome FROM calibre_arrival_files
          INDEXED BY calibre_arrival_files_outcome
          WHERE outcome IN ('pending', 'waiting') AND pair_key IN (${ph}) AND kind = 'epub' AND gone_at IS NULL
            AND NOT (outcome = 'waiting' AND run_id IS ?)
@@ -1723,6 +1742,7 @@ export class BookArrivals {
       mtime_ms: number;
       first_seen_at: number;
       archive_id: number | null;
+      unit_id: number | null;
       outcome: string;
     }[];
     const todo = pending.filter((f) => settled(f, now, settleMs));
@@ -1784,7 +1804,11 @@ export class BookArrivals {
           const file = this.sourcePath(f.pair_key, f.rel_path);
           const st = await lstatSource(file);
           // An unpacked file's mtime is when the sidecar wrote it (its row settles with its archive).
-          if (!st || st.size !== f.size || (f.archive_id === null && st.mtimeMs !== f.mtime_ms)) {
+          if (
+            !st ||
+            st.size !== f.size ||
+            (f.archive_id === null && f.unit_id === null && st.mtimeMs !== f.mtime_ms)
+          ) {
             set.run(
               'waiting',
               null,
@@ -1825,11 +1849,16 @@ export class BookArrivals {
           } | null = null;
           let problem: string | null = null;
           try {
-            const meta = await readFileMetadata(file, { text: false, cover: false });
-            const title = meta.title ?? path.posix.basename(f.rel_path, '.epub');
-            const authors = (meta.creators ?? [])
-              .filter((x: { role?: string | null }) => !x.role || x.role === 'aut')
-              .map((x: { name: string }) => x.name);
+            // Manga part C: a converted book's EPUB carries calibre's placeholder title; its
+            // names (folder or file) give the title, the volume and the people.
+            const conv = f.unit_id !== null ? this.convertedFacts(f.id) : null;
+            const meta = conv ? null : await readFileMetadata(file, { text: false, cover: false });
+            const title = conv?.title ?? meta?.title ?? path.posix.basename(f.rel_path, '.epub');
+            const authors =
+              conv?.authors ??
+              (meta?.creators ?? [])
+                .filter((x: { role?: string | null }) => !x.role || x.role === 'aut')
+                .map((x: { name: string }) => x.name);
             // The id is not known before the add: the longest one the library can reach soon (worst case).
             facts = {
               title,
@@ -3155,7 +3184,9 @@ export class BookArrivals {
 
   /** A folder's books and archives not looked at yet (waiting to settle, or not read yet). */
   waitingFiles(pairKey: string): number {
-    return (
+    // Manga part C: picture books not converted (or checked) yet keep the folder's first run open.
+    const o = this.conversions.open([pairKey]);
+    const files = (
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
@@ -3164,6 +3195,7 @@ export class BookArrivals {
         )
         .get(pairKey) as { n: number }
     ).n;
+    return o.waiting + o.queued + o.converting + o.check + files;
   }
 
   /**
@@ -3204,7 +3236,8 @@ export class BookArrivals {
       this.db
         .prepare(
           `SELECT id FROM calibre_arrival_files WHERE outcome IN ('new', 'better') AND pair_key IN (${ph})
-             AND gone_at IS NULL AND json_extract(facts_json, '$.compared') IS NOT NULL AND id NOT IN (SELECT file_id FROM calibre_arrival_batch_items i
+             AND gone_at IS NULL AND json_extract(facts_json, '$.compared') IS NOT NULL
+           AND json_extract(facts_json, '$.held') IS NULL AND id NOT IN (SELECT file_id FROM calibre_arrival_batch_items i
                JOIN calibre_arrival_batches b ON b.id = i.batch_id WHERE b.kind = 'add' AND i.state <> 'failed')
            ORDER BY id`,
         )
@@ -4260,7 +4293,14 @@ export class BookArrivals {
   private addReview(
     runId: number,
     key: string,
-    kind: 'better_copy' | 'archive' | 'add_failed' | 'too_long' | 'cross_copy',
+    kind:
+      | 'better_copy'
+      | 'archive'
+      | 'add_failed'
+      | 'too_long'
+      | 'cross_copy'
+      | 'convert'
+      | 'identify',
     fileId: number | null,
     calibreId: number | null,
     uuid: string | null,
@@ -4317,6 +4357,10 @@ export class BookArrivals {
       archive: ['seen', 'clear'],
       add_failed: ['retry', 'seen', 'clear'],
       too_long: ['seen', 'clear'],
+      // Manga part C: a folder held before its conversion (convert it / leave it), a converted
+      // book not identified or a saved web page (add it as named / leave it).
+      convert: ['convert', 'leave', 'clear'],
+      identify: ['add', 'leave', 'clear'],
     };
     if (!allowed[r.kind]?.includes(decision))
       throw new Error(`Not a choice for this item: ${decision}`);
@@ -4325,6 +4369,8 @@ export class BookArrivals {
         'UPDATE calibre_arrival_reviews SET decision = ?, decided_at = ?, applied_at = NULL WHERE id = ?',
       )
       .run(decision === 'clear' ? null : decision, Date.now(), reviewId);
+    if (r.kind === 'convert' || r.kind === 'identify')
+      this.conversionDecided(reviewId, r.kind, decision);
     if (r.kind === 'add_failed' && decision === 'retry') {
       // Looked at again by the next run (the add is planned again only on this choice).
       this.db
@@ -4630,6 +4676,216 @@ export class BookArrivals {
       sha256: string;
     };
     return { path: this.sourcePath(f.pair_key, f.rel_path), size: f.size, sha256: f.sha256 };
+  }
+
+  // ---------------------------------------------------------------- manga part C
+
+  /** The pairs (of a run) whose picture books are converted. */
+  private convertingPairs(keys: string[]): string[] {
+    const on = new Set(
+      getSettings(this.db)
+        .arrivals.pairs.filter((x) => x.convert)
+        .map((x) => `${x.id}|${x.source}`),
+    );
+    return keys.filter((k) => on.has(k));
+  }
+
+  /** Whether the apply sidecar converts picture books (1.9.0). */
+  convertSidecarReady(): boolean {
+    const sc = this.db.prepare('SELECT version FROM sidecar_status WHERE id = 1').get() as
+      | { version: string | null }
+      | undefined;
+    return versionAtLeast(sc?.version ?? null, CONVERT_SIDECAR_VERSION);
+  }
+
+  /** The run in its convert phase (jobs are handed out only then), with its converting pairs. */
+  private convertingRun(): string[] {
+    const run = this.currentRun();
+    if (!run || run.p.phase !== 'convert') return [];
+    return this.convertingPairs(run.p.pairs.map((x) => x.key));
+  }
+
+  /** The sidecar's next conversion (one at a time; never beside a cleanup batch). */
+  convertClaim(): ConvertJob | null {
+    const keys = this.convertingRun();
+    if (!keys.length || !this.convertSidecarReady()) return null;
+    return this.conversions.claim(keys);
+  }
+
+  /** Reads a job's source while it is streamed (Calibre's side of the shared disk lock). */
+  async withConvertDisk<T>(fn: () => Promise<T>, waitMs = 50_000): Promise<T | null> {
+    // Waits its turn among Calibre's jobs for a while (the sidecar asks again after a 503).
+    const until = Date.now() + waitMs;
+    const ok = await this.deps.diskLock.acquire(
+      DISK_OWNERS.calibreConvert,
+      'calibre',
+      () => Date.now() >= until,
+    );
+    if (!ok) return null;
+    try {
+      return await fn();
+    } finally {
+      this.deps.diskLock.release(DISK_OWNERS.calibreConvert);
+    }
+  }
+
+  private async convertStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const keys = this.convertingPairs(p.pairs.map((x) => x.key));
+    if (!keys.length || this.importProblem()) {
+      this.next(run.id, p, 'identify');
+      return 'more';
+    }
+    const settleMs = getSettings(this.db).arrivals.settleMinutes * 60_000;
+    const c = this.count(p, 'convert');
+    if (p.phaseStartDone === 0) {
+      for (const k of keys) {
+        if (shouldStop()) return 'wait';
+        await this.conversions.sync(k, {
+          settleMs,
+          addReview: (key, unitId, detail) =>
+            this.addUnitReview(run.id, key, 'convert', unitId, detail),
+        });
+      }
+      this.conversions.prune();
+      p.phaseStartDone = 1;
+    }
+    this.conversions.release(keys, settleMs);
+    const built = await this.withDisk(
+      p,
+      () => this.conversions.buildEpubFolders(keys, shouldStop),
+      shouldStop,
+    );
+    if (built === null) return 'wait';
+    const checked = await this.conversions.checkConverted(keys, shouldStop);
+    const o = this.conversions.open(keys);
+    const left = o.queued + o.converting + o.check;
+    c.total = Math.max(c.total, c.done + left);
+    c.done = c.total - left;
+    if (left === 0) {
+      this.next(run.id, p, 'identify');
+      return 'more';
+    }
+    if (checked > 0 || built > 0) return 'more';
+    if (o.queued + o.converting === 0) return 'more';
+    if (!this.convertSidecarReady()) {
+      p.waiting = `Waiting for the apply sidecar ${CONVERT_SIDECAR_VERSION} to convert the picture books`;
+      return 'wait';
+    }
+    p.waiting = `Converting picture books: ${o.converting ? 'one now, ' : ''}${o.queued} to go`;
+    return 'wait';
+  }
+
+  /** The names a converted book is added with (identify's title and people). */
+  private convertedFacts(fileId: number): { title: string; authors: string[] } | null {
+    const u = this.conversions.unitOfFile(fileId);
+    if (!u) return null;
+    const n = this.conversions.namesOf(u);
+    const ident = u.identify_json
+      ? (JSON.parse(u.identify_json) as { add?: { title?: string; authors?: string[] } })
+      : {};
+    if (ident.add?.title) return { title: ident.add.title, authors: ident.add.authors ?? [] };
+    const vol = n.part ?? (n.volume !== null ? String(n.volume) : null);
+    const title =
+      (vol ? `${n.title} ${vol}` : n.title) ||
+      (JSON.parse(u.meta_json) as { titleHint?: string }).titleHint ||
+      '';
+    return { title, authors: n.authors };
+  }
+
+  /** What an add item of a converted book carries: its other formats and its metadata. */
+  private addExtras(fileId: number): {
+    formats: { n: number; name: string; size: number; sha256: string | null }[];
+    meta: {
+      authors?: string[];
+      series?: string;
+      seriesIndex?: number;
+      languages?: string;
+      identifiers?: Record<string, string>;
+    } | null;
+  } | null {
+    const u = this.conversions.unitOfFile(fileId);
+    if (!u) return null;
+    const n = this.conversions.namesOf(u);
+    const ident = u.identify_json
+      ? (JSON.parse(u.identify_json) as {
+          add?: {
+            authors?: string[];
+            series?: string;
+            seriesIndex?: number;
+            identifiers?: Record<string, string>;
+          };
+        })
+      : {};
+    const a = ident.add ?? {};
+    const series = a.series ?? (n.volume !== null && n.title ? n.title : undefined);
+    const seriesIndex = a.seriesIndex ?? (series && n.volume !== null ? n.volume : undefined);
+    return {
+      formats: this.conversions.extraFormats(fileId),
+      meta: {
+        authors: a.authors ?? (n.authors.length ? n.authors : undefined),
+        ...(series ? { series } : {}),
+        ...(seriesIndex !== undefined ? { seriesIndex } : {}),
+        languages: 'jpn',
+        ...(a.identifiers ? { identifiers: a.identifiers } : {}),
+      },
+    };
+  }
+
+  /** One of an add item's other formats (read only), for the apply sidecar. */
+  formatForItem(itemId: number, n: number) {
+    const { fileId } = this.addBatches.fileOf(itemId, true);
+    return this.conversions.formatSource(fileId, n);
+  }
+
+  private addUnitReview(
+    runId: number,
+    key: string,
+    kind: 'convert' | 'identify',
+    unitId: number,
+    detail: Record<string, unknown>,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO calibre_arrival_reviews (review_key, kind, unit_id, detail_json, run_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(review_key) DO NOTHING`,
+      )
+      .run(key, kind, unitId, JSON.stringify(detail), runId, Date.now());
+  }
+
+  /** A choice on a held picture book: convert / leave it; a converted one: add it / leave it. */
+  private conversionDecided(reviewId: number, kind: string, decision: string): void {
+    const r = this.db
+      .prepare('SELECT unit_id FROM calibre_arrival_reviews WHERE id = ?')
+      .get(reviewId) as { unit_id: number | null };
+    if (!r.unit_id) return;
+    const now = Date.now();
+    if (kind === 'convert') {
+      this.db
+        .prepare(
+          `UPDATE calibre_arrival_units SET state = ?, detail = ?, updated_at = ? WHERE id = ? AND state IN ('held', 'listed', 'queued')`,
+        )
+        .run(
+          decision === 'convert' ? 'queued' : decision === 'leave' ? 'listed' : 'held',
+          decision === 'leave' ? 'Left as it is (your choice)' : null,
+          now,
+          r.unit_id,
+        );
+      return;
+    }
+    const u = this.db
+      .prepare('SELECT file_id FROM calibre_arrival_units WHERE id = ?')
+      .get(r.unit_id) as { file_id: number | null } | undefined;
+    if (!u?.file_id) return;
+    this.db
+      .prepare(
+        `UPDATE calibre_arrival_files SET facts_json = CASE ? WHEN 'add' THEN json_remove(facts_json, '$.held')
+           WHEN 'leave' THEN json_set(facts_json, '$.held', 'you') ELSE facts_json END WHERE id = ?`,
+      )
+      .run(decision, u.file_id);
   }
 
   /** The sniffer, for files without an extension found in an archive's listing (unused there). */

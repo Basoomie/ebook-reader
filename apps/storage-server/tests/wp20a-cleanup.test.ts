@@ -1135,8 +1135,40 @@ describe('static guards', () => {
       if (path.basename(f) === 'epub-store.ts') continue;
       // Manga part D1: stage 3's page thumbnails, only under CACHE_DIR/cleanup/pages (below).
       if (path.basename(f) === 'stage3-picture-work.ts') continue;
+      // Manga part C: converted books, only under CACHE_DIR/cleanup/arrivals-convert (below).
+      if (path.basename(f) === 'convert.ts' && f.includes(`${path.sep}arrivals${path.sep}`))
+        continue;
       expect(WRITE.test(code), f).toBe(false);
     }
+  });
+
+  it('converted picture books are written only inside their own folder (CACHE_DIR/cleanup/arrivals-convert)', () => {
+    const f = files.find(
+      (x) => path.basename(x) === 'convert.ts' && x.includes(`${path.sep}arrivals${path.sep}`),
+    )!;
+    const lines = fs.readFileSync(f, 'utf8').split('\n');
+    const writes = lines.filter((l) =>
+      /\b(writeFile|appendFile|rename|renameSync|unlink|rm|rmSync|rmdir|mkdir|copyFile|truncate|utimes|createWriteStream)\s*\(/.test(
+        l,
+      ),
+    );
+    expect(writes.length).toBeGreaterThan(0);
+    // Every write names the store's own file (storeFile), its temporary name, or its folder.
+    for (const l of writes)
+      expect(
+        /\(\s*(tmp\b|file\b|`\$\{file\}\.part`|path\.dirname\(file\)|this\.storeFile\(|from, this\.storeFile\(|pass, fs\.createWriteStream\(`\$\{file\}\.part`|body, fs\.createWriteStream\(tmp)/.test(
+          l,
+        ),
+        l,
+      ).toBe(true);
+    const code = lines.join('\n');
+    expect(
+      /this\.root = path\.join\(deps\.cacheDir, 'cleanup', 'arrivals-convert'\)/.test(code),
+    ).toBe(true);
+    expect(/return path\.join\(this\.root, `\$\{key\}\.\$\{ext\}`\)/.test(code)).toBe(true);
+    expect(/const file = this\.storeFile\(/.test(code)).toBe(true);
+    expect(/const from = this\.storeFile\(/.test(code)).toBe(true);
+    expect(/const tmp = `\$\{file\}\.part`/.test(code)).toBe(true);
   });
 
   it('the books-without-an-EPUB store writes only inside its own folder (CACHE_DIR/cleanup/formats)', () => {

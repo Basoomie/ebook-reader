@@ -35,8 +35,10 @@ export const LIST_OUTCOMES: Record<string, string[]> = {
  * be added at the next run" for run 7's better copies, all in Calibre since).
  */
 const ADDED_AS = `json_extract(facts_json, '$.addedAs') IS NOT NULL`;
+/** Manga part C: a converted book held for you (not identified, a saved page) is not to add. */
+const NOT_HELD = `json_extract(facts_json, '$.held') IS NULL`;
 const LIST_WHERE: Record<string, string> = {
-  new: ` AND NOT (outcome = 'better' AND ${ADDED_AS})`,
+  new: ` AND NOT (outcome = 'better' AND ${ADDED_AS}) AND ${NOT_HELD}`,
   added: ` AND (outcome = 'added' OR ${ADDED_AS})`,
 };
 
@@ -185,6 +187,9 @@ export function arrivalsStatus(
             .get(key) as { n: number }
         ).n,
         settleMinutes: settings.arrivals.settleMinutes,
+        // Manga part C: the folder's picture books (converted on import when switched on).
+        convert: pr.convert === true,
+        pictures: pr.convert ? pictureCounts(db, key) : null,
       };
     });
   const reviews = (
@@ -282,6 +287,61 @@ export function arrivalsList(
       .all(...outs, ...L, lim, off);
     return { total, items };
   }
+  if (list === 'pictures') {
+    // Manga part C: each picture book a folder makes (a several-volume archive's volumes under it).
+    const total = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
+           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})`,
+        )
+        .get(...L) as { n: number }
+    ).n;
+    const items = (
+      db
+        .prepare(
+          `SELECT u.id, u.pair_key, u.kind, u.rel_path, u.entry_prefix, u.parent_id, u.pages, u.bytes, u.state,
+             u.detail, u.attempts, u.epub_size, u.meta_json, u.identify_json, u.result_json, u.file_id,
+             f.outcome, f.detail AS file_detail, f.calibre_id, json_extract(f.facts_json, '$.title') AS title,
+             json_extract(f.facts_json, '$.held') AS held
+           FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
+           LEFT JOIN calibre_arrival_files f ON f.id = u.file_id
+           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})
+           ORDER BY u.pair_key, COALESCE(u.parent_id, u.id), u.id LIMIT ? OFFSET ?`,
+        )
+        .all(...L, lim, off) as {
+        meta_json: string;
+        identify_json: string | null;
+        result_json: string | null;
+      }[]
+    ).map((r) => {
+      const meta = JSON.parse(r.meta_json) as {
+        titleHint?: string;
+        mokuroRel?: string;
+        format?: string;
+        split?: number;
+      };
+      const ident = r.identify_json
+        ? (JSON.parse(r.identify_json) as Record<string, unknown>)
+        : null;
+      const res = r.result_json
+        ? (JSON.parse(r.result_json) as { check?: { epubImages?: number | null } })
+        : null;
+      return {
+        ...r,
+        meta_json: undefined,
+        identify_json: undefined,
+        result_json: undefined,
+        titleHint: meta.titleHint ?? null,
+        mokuro: !!meta.mokuroRel,
+        format: meta.format ?? null,
+        split: meta.split ?? null,
+        identify: ident,
+        shown: res?.check?.epubImages ?? null,
+      };
+    });
+    return { total, items };
+  }
   if (list === 'archives') {
     const total = (
       db
@@ -310,10 +370,11 @@ export function arrivalsList(
     const items = db
       .prepare(
         `SELECT r.id, r.kind, r.file_id, r.calibre_id, r.calibre_uuid, r.calibre_library_id, r.detail_json,
-           r.run_id, r.created_at,
-           f.rel_path, f.pair_key
+           r.run_id, r.created_at, r.unit_id,
+           COALESCE(f.rel_path, u.rel_path) AS rel_path, COALESCE(f.pair_key, u.pair_key) AS pair_key
          FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
          LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
+         LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
          WHERE r.decision IS NULL${ofRuns} ORDER BY r.id LIMIT ? OFFSET ?`,
       )
       .all(...L, lim, off);
@@ -378,6 +439,56 @@ export function arrivalsList(
     return { total, items };
   }
   throw new Error(`No such list: ${list}`);
+}
+
+/**
+ * Manga part C: a folder's picture books by where they are (planned, waiting to settle, being
+ * converted, converted and checked, held for you, not books, failed) and how many would be added.
+ */
+export function pictureCounts(db: Database.Database, pairKey: string) {
+  const out: Record<string, number> = {
+    waiting: 0,
+    queued: 0,
+    converting: 0,
+    converted: 0,
+    listed: 0,
+    held: 0,
+    failed: 0,
+  };
+  for (const r of db
+    .prepare(
+      `SELECT state, COUNT(*) AS n FROM calibre_arrival_units INDEXED BY calibre_arrival_units_pair
+       WHERE pair_key = ? AND gone_at IS NULL AND kind <> 'archive' GROUP BY state`,
+    )
+    .all(pairKey) as { state: string; n: number }[])
+    out[r.state] = r.n;
+  // A several-volume archive is no book itself; its volumes are.
+  const splitArchives = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM calibre_arrival_units INDEXED BY calibre_arrival_units_pair
+         WHERE pair_key = ? AND gone_at IS NULL AND kind = 'archive' AND state <> 'converted'`,
+      )
+      .get(pairKey) as { n: number }
+  ).n;
+  const files = db
+    .prepare(
+      `SELECT f.outcome, json_extract(f.facts_json, '$.held') AS held, COUNT(*) AS n
+       FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
+       JOIN calibre_arrival_files f ON f.id = u.file_id
+       WHERE u.pair_key = ? AND u.gone_at IS NULL GROUP BY f.outcome, held`,
+    )
+    .all(pairKey) as { outcome: string; held: string | null; n: number }[];
+  const sum = (pred: (r: { outcome: string; held: string | null }) => boolean) =>
+    files.filter(pred).reduce((a, r) => a + r.n, 0);
+  return {
+    ...out,
+    archives: splitArchives,
+    wouldAdd: sum((r) => (r.outcome === 'new' || r.outcome === 'better') && r.held === null),
+    notIdentified: sum((r) => r.held !== null && r.held !== 'you'),
+    copies: sum((r) => r.outcome === 'identical' || r.outcome === 'duplicate'),
+    added: sum((r) => r.outcome === 'added'),
+  };
 }
 
 const csvCell = (v: unknown) => {

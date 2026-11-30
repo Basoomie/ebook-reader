@@ -9,6 +9,7 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { arrivalApi } from './arrivals';
 import type { FormatApi, FormatJob, JobResult } from './formats';
+import type { ConvertApi, ConvertJob } from './convert';
 
 export interface CalibreLogin {
   contentServerUrl: string;
@@ -315,6 +316,71 @@ export class ServerApi {
       await pipeline(Readable.fromWeb(res.body as never), out);
       return { sha256: res.headers.get('x-sha256') };
     }
+  };
+
+  /** A file sent to the server with its SHA-256 (a converted EPUB or a volume's CBZ). */
+  private async upload(url: string, file: string, sha256: string, size: number, type: string) {
+    const res = await this.fetchImpl(url, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Content-Type': type,
+        'Content-Length': String(size),
+        'X-Sha256': sha256
+      },
+      body: Readable.toWeb(fs.createReadStream(file)) as never,
+      duplex: 'half',
+      signal: AbortSignal.timeout(Math.max(this.timeoutMs, 900_000))
+    } as RequestInit);
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      let code = 'upload';
+      try {
+        const j = (await res.json()) as { error?: { code?: string; message?: string } };
+        message = j.error?.message ?? message;
+        code = j.error?.code ?? code;
+      } catch {
+        // Not JSON.
+      }
+      throw new ServerError(res.status, code, message);
+    }
+    return res.json();
+  }
+
+  /** 1.9.0 (manga part C): the import's picture books converted (convert.ts). */
+  readonly converts: ConvertApi = {
+    claimConvertJob: () =>
+      this.call<{ job: ConvertJob | null }>('POST', '/arrivals/convert/claim', {}),
+    convertJobAlive: (jobId) => this.call('POST', `/arrivals/convert/jobs/${jobId}/alive`, {}),
+    downloadConvertSource: async (jobId, file) => {
+      const res = await this.fetchImpl(`${this.base}/arrivals/convert/jobs/${jobId}/source`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 1_800_000))
+      });
+      // The server's disk is busy with another job: asked again later.
+      if (res.status === 503) return false;
+      if (!res.ok || !res.body)
+        throw new ServerError(
+          res.status,
+          'source',
+          `The source could not be fetched (HTTP ${res.status})`
+        );
+      await pipeline(
+        Readable.fromWeb(res.body as never),
+        fs.createWriteStream(file, { flags: 'wx' })
+      );
+      return true;
+    },
+    uploadConverted: (jobId, what, part, file, sha256, size) =>
+      this.upload(
+        `${this.base}/arrivals/convert/jobs/${jobId}/${what}${part !== null ? `?part=${part}` : ''}`,
+        file,
+        sha256,
+        size,
+        what === 'epub' ? 'application/epub+zip' : 'application/zip'
+      ),
+    finishConvertJob: (jobId, result) =>
+      this.call('POST', `/arrivals/convert/jobs/${jobId}/done`, result)
   };
 
   /** 1.6.0: the server's half of a move's check (the stored EPUB, the cover, the title sort). */

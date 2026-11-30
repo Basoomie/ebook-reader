@@ -272,6 +272,11 @@ export interface ArrivalPair {
   source: string;
   /** The reader library (id) the books are added to. */
   libraryId: string;
+  /**
+   * Manga part C: picture folders, picture archives, mokuro volumes and Kindle files of this
+   * folder are converted to EPUB on import (off unless switched on for the folder).
+   */
+  convert?: boolean;
 }
 
 /**
@@ -470,7 +475,22 @@ export interface CleanupSettings {
   move: MoveSettings;
   /** Books without an EPUB (non-epub-books.md): their conversion and the copies folded in. */
   formats: FormatSettings;
+  /** Manga part C: picture books converted on import (manga-library.md "C"). */
+  convert: ConvertSettings;
   backup: BackupRecord;
+}
+
+/**
+ * Manga part C (decided 2026-11-23, stop 0 2026-11-29): picture folders, picture archives,
+ * mokuro volumes and Kindle files in a source folder whose pair converts them become EPUBs
+ * before they are compared and added. The conversion itself uses the books-without-an-EPUB
+ * pass's limits and checks (formats: timeout, lease, attempts, text kept, a book's least text).
+ */
+export interface ConvertSettings {
+  /** A folder with fewer pictures than this is not a book (listed: chapters, a lone cover). */
+  minPages: number;
+  /** Converted EPUBs waiting in the server's cache, at most (GB): conversions wait beyond it. */
+  cacheMaxGB: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -698,6 +718,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     handCheckMinutes: 60,
     addBatchSize: 50,
     addLeaseSeconds: 300,
+  },
+  convert: {
+    minPages: 40,
+    cacheMaxGB: 200,
   },
   formats: {
     textKeptMin: 0.97,
@@ -995,7 +1019,8 @@ export function arrivalPairs(value: unknown): ArrivalPair[] {
       if (a.startsWith(b) || b.startsWith(a))
         throw new SettingsError(`Source folders ${o.source} and ${source} overlap`);
     }
-    out.push({ id, source, libraryId });
+    const convert = raw.convert === undefined ? false : bool('Convert picture books', raw.convert);
+    out.push(convert ? { id, source, libraryId, convert } : { id, source, libraryId });
   }
   return out;
 }
@@ -1268,6 +1293,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         addBatchSize: num('Books added per batch', v.addBatchSize, 1, 500, true),
         addLeaseSeconds: num('Seconds per add batch', v.addLeaseSeconds, 30, 3600, true),
       } satisfies BookArrivalSettings;
+    }
+    case 'convert': {
+      const v = group('Picture books converted on import', value, current.convert);
+      return {
+        minPages: num('A picture book has at least (pictures)', v.minPages, 1, 10_000, true),
+        cacheMaxGB: num('Converted books waiting, at most (GB)', v.cacheMaxGB, 1, 100_000),
+      } satisfies ConvertSettings;
     }
     case 'formats': {
       const v = group('Books without an EPUB', value, current.formats);

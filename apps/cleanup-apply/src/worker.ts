@@ -48,6 +48,7 @@ import { exists, Quarantine, sha256File } from './quarantine';
 import { ArrivalWorker } from './arrivals';
 import { columnShape, MOVE_STAGE, MoveWorker } from './move';
 import { FORMATS_STAGE, FormatWorker, type FormatPrograms } from './formats';
+import { ConvertWorker } from './convert';
 
 /**
  * 1.1.0 (WP20e): stage 4 batches write fields as stage 2's do (series, series_index, comments).
@@ -78,8 +79,12 @@ import { FORMATS_STAGE, FormatWorker, type FormatPrograms } from './formats';
  * 1.8.3: the long-lived calibredb helper starts again after its connection was lost or refused
  * (2026-11-29: after a 12-minute content-server stall every call was refused until a restart);
  * a refused login is asked once more on the new helper.
+ * 1.9.0 (manga part C): the import's picture books converted to EPUB (convert.ts: a picture
+ * folder's CBZ, a picture archive, a Kindle file, a saved web page; one EPUB per volume of an
+ * archive of several), and a converted book's add with its identified values and its other
+ * formats (its original kept beside the EPUB with `add_format --dont-replace`; arrivals.ts).
  */
-export const SIDECAR_VERSION = '1.8.3';
+export const SIDECAR_VERSION = '1.9.0';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;
@@ -202,6 +207,8 @@ export class Worker {
   readonly moves: MoveWorker;
   /** 1.8.0: books without an EPUB (conversion jobs and stage-12 items). */
   readonly formats: FormatWorker;
+  /** 1.9.0: the import's picture books converted (manga part C). */
+  readonly converts: ConvertWorker;
   /** 1.6.0: the running batch's own library (null: the login's). */
   private batchLibrary: string | null = null;
   /** 1.6.0: the library the move puts books in (from the server), checked with the others. */
@@ -304,6 +311,14 @@ export class Worker {
         this.undoItem(batch, item, plan as TrashRestorePlan, after),
       waits: { writeWaitSeconds: c.writeWaitSeconds, removeWaitSeconds: c.removeWaitSeconds }
     });
+    this.converts = new ConvertWorker({
+      api: this.api.converts,
+      tmpDir: c.formatTmpDir,
+      formats: this.formats,
+      log: this.log,
+      isStopped: () => this.stopped,
+      retry: (fn) => this.retry(fn)
+    });
     this.retryMinMs = opts.retryMinMs ?? 2000;
     this.retryMaxMs = opts.retryMaxMs ?? 60000;
   }
@@ -372,6 +387,8 @@ export class Worker {
       if (await this.retry(() => this.arrivals.cycle(lib))) return 'batch';
       // 1.8.0: a conversion job of the books without an EPUB (reads Calibre, writes nothing).
       if (await this.formats.cycle(lib)) return 'batch';
+      // 1.9.0: a picture book of the import to convert (reads nothing of Calibre, writes nothing).
+      if (await this.converts.cycle()) return 'batch';
       if (wait) this.log.info(`No batch yet: ${wait}`);
       return 'idle';
     }

@@ -337,7 +337,12 @@
           ? {
               arrivals: {
                 pairs: settings.arrivals.pairs
-                  .map((p) => ({ id: p.id, source: p.source.trim(), libraryId: p.libraryId }))
+                  .map((p) => ({
+                    id: p.id,
+                    source: p.source.trim(),
+                    libraryId: p.libraryId,
+                    ...(p.convert ? { convert: true } : {})
+                  }))
                   .filter((p) => p.source !== ''),
                 time: settings.arrivals.time,
                 quietStart: settings.arrivals.quietStart,
@@ -347,6 +352,15 @@
                 handCheckMinutes: Number(settings.arrivals.handCheckMinutes),
                 addBatchSize: Number(settings.arrivals.addBatchSize),
                 addLeaseSeconds: Number(settings.arrivals.addLeaseSeconds)
+              }
+            }
+          : {}),
+        // Manga part C: only when the server knows them.
+        ...(settings.convert
+          ? {
+              convert: {
+                minPages: Number(settings.convert.minPages),
+                cacheMaxGB: Number(settings.convert.cacheMaxGB)
               }
             }
           : {})
@@ -1088,6 +1102,33 @@
                 {/each}
               </select>
             </label>
+            {#if settings.convert}
+              <!-- Manga part C: picture folders, picture archives, mokuro and Kindle files. -->
+              <label
+                class="flex items-center gap-2"
+                title="Picture folders, picture archives, mokuro volumes and Kindle files become EPUBs before they are compared and added"
+              >
+                <input
+                  type="checkbox"
+                  checked={pair.convert === true}
+                  data-testid="cleanup-arrivals-convert"
+                  on:change={(e) => {
+                    if (!settings?.arrivals) return;
+                    const on = e.currentTarget.checked;
+                    settings = {
+                      ...settings,
+                      arrivals: {
+                        ...settings.arrivals,
+                        pairs: settings.arrivals.pairs.map((x, j) =>
+                          j === i ? { ...x, convert: on } : x
+                        )
+                      }
+                    };
+                  }}
+                />
+                <span>Convert picture books</span>
+              </label>
+            {/if}
             <button
               type="button"
               class="c-btn c-btn-ghost"
@@ -1205,6 +1246,32 @@
             bind:value={settings.arrivals.addLeaseSeconds}
           />
         </label>
+        {#if settings.convert}
+          <!-- Manga part C: folders that convert picture books (the switch beside each folder). -->
+          <label class={field}>
+            <span class={label}>A picture book has at least (pictures)</span>
+            <input
+              class="c-input"
+              type="number"
+              min="1"
+              max="10000"
+              step="1"
+              bind:value={settings.convert.minPages}
+              data-testid="cleanup-convert-min-pages"
+            />
+          </label>
+          <label class={field}>
+            <span class={label}>Converted books waiting, at most (GB)</span>
+            <input
+              class="c-input"
+              type="number"
+              min="1"
+              max="100000"
+              step="1"
+              bind:value={settings.convert.cacheMaxGB}
+            />
+          </label>
+        {/if}
       </fieldset>
     {/if}
 
