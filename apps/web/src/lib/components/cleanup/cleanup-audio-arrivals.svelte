@@ -11,6 +11,7 @@
    * again, their bar), the summary line, and in Details the last report, the AI setups (E/F/J)
    * with what an upgrade would re-check, and the plan's CSV.
    */
+  import { libraryCopy, libraryText } from '$lib/cleanup/audio-library-text';
   import type {
     AudioStageMode,
     AudioStageRow,
@@ -38,6 +39,9 @@
   export let detailsOpen = false;
   export let onToggle: (e: Event) => void = () => undefined;
   export let onStatus: (s: AudioStatus) => void;
+  /** WP22b: the audiobook library shown (its folder names in the words). */
+  export let library = 'japanese';
+  $: L = (s: string | null | undefined) => libraryText(s, library);
 
   const MODES: (AudioStageMode | 'on')[] = ['off', 'analyse', 'on'];
   let error = '';
@@ -56,7 +60,9 @@
     if (stage.mode === mode) return;
     if (
       mode === 'on' &&
-      !(await confirmDestructive(arrivalsOnCopy(s7 ? stage7Summary(s7, Date.now()) : null)))
+      !(await confirmDestructive(
+        libraryCopy(arrivalsOnCopy(s7 ? stage7Summary(s7, Date.now()) : null), library)
+      ))
     )
       return;
     error = '';
@@ -70,7 +76,10 @@
   async function runNow() {
     if (
       !(await confirmDestructive(
-        arrivalsRunNowCopy(stage.mode === 'on' ? 'on' : 'analyse', s7?.libraryChanges ?? 'off')
+        libraryCopy(
+          arrivalsRunNowCopy(stage.mode === 'on' ? 'on' : 'analyse', s7?.libraryChanges ?? 'off'),
+          library
+        )
       ))
     )
       return;
@@ -133,7 +142,7 @@
   {#if stage.pauseReason}
     <p class="c-notice text-sm" role="alert" data-testid="audio-arrivals-paused">
       <b>Paused:</b>
-      {stage.pauseDetail ?? stage.pauseReason}
+      {L(stage.pauseDetail ?? stage.pauseReason ?? '')}
       <button class="c-btn c-btn-ghost" on:click={resume} data-testid="audio-arrivals-resume">
         Resume
       </button>
@@ -143,7 +152,7 @@
     {#if bar}
       <div class="flex flex-col gap-1" data-testid="audio-progress-7">
         <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
+          <span>{L(bar.label)}</span>
           <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
         </div>
         <div
@@ -172,9 +181,9 @@
       {/each}
     {/if}
     {#if s7?.running && run?.waiting && !stage.pauseReason}
-      <p class="text-sm text-c-muted" data-testid="audio-waiting-7">{run.waiting}</p>
+      <p class="text-sm text-c-muted" data-testid="audio-waiting-7">{L(run.waiting)}</p>
     {/if}
-    <p class="text-sm" data-testid="audio-summary-7">{stage7Summary(s7, now)}</p>
+    <p class="text-sm" data-testid="audio-summary-7">{L(stage7Summary(s7, now))}</p>
     {#if s7?.openReviews && Object.values(s7.openReviews).some((v) => v > 0)}
       <p class="text-sm" data-testid="audio-arrivals-open">
         To look at: {Object.values(s7.openReviews).reduce((a, b) => a + b, 0)} (the list below)
@@ -192,8 +201,8 @@
   <details open={detailsOpen} on:toggle={onToggle} data-testid="audio-details-7">
     <summary class="cursor-pointer text-sm text-c-muted">Details</summary>
     <div class="mt-2 flex flex-col gap-2 text-sm">
-      <p class="text-c-muted">{STAGE7_HINTS[stage.mode === 'on' ? 'on' : stage.mode]}</p>
-      {#each reportLines(s7) as line}<p data-testid="audio-arrivals-report">{line}</p>{/each}
+      <p class="text-c-muted">{L(STAGE7_HINTS[stage.mode === 'on' ? 'on' : stage.mode])}</p>
+      {#each reportLines(s7) as line}<p data-testid="audio-arrivals-report">{L(line)}</p>{/each}
       {#each designLines(s7) as line}<p data-testid="audio-arrivals-designs">{line}</p>{/each}
       {#if run}
         <div>

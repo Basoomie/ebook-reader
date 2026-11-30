@@ -155,6 +155,8 @@ export interface LibraryPlanInput {
   choices: (b: LedgerBook) => Record<string, string>;
   /** The book's first audio file's tags (stage 2's), to tell ABS's own fills from your edits. */
   fileTags?: (b: LedgerBook) => Record<string, string> | null;
+  /** WP22b: the library's live folders a move goes into (default the Japanese ones). */
+  areaDirs?: { main: string; ai: string | null };
 }
 
 /**
@@ -308,7 +310,8 @@ export function absKeptSomething(b: LedgerBook): boolean {
 export function libraryFolder(folder: string): string {
   return folder
     .replace(/^japanese-new(?=\/|$)/, 'japanese')
-    .replace(/^japanese-generated-new(?=\/|$)/, 'japanese-generated');
+    .replace(/^japanese-generated-new(?=\/|$)/, 'japanese-generated')
+    .replace(/^english-new(?=\/|$)/, 'english');
 }
 
 const PATH_FIELDS = new Set(['authors', 'series', 'title']);
@@ -493,7 +496,7 @@ export function planLibraryChanges(input: LibraryPlanInput): PlannedChange[] {
       if (b.area !== 'main')
         change.reviews.push({
           kind: 'ai_path',
-          text: `The decided path is ${baseNow}: AI books are not moved automatically (only japanese/)`,
+          text: `The decided path is ${baseNow}: AI books are not moved automatically (only the library's main folder)`,
         });
       else if (edited.length)
         change.reviews.push({
@@ -508,7 +511,7 @@ export function planLibraryChanges(input: LibraryPlanInput): PlannedChange[] {
           text: `It gains the series of its Calibre book and would move to ${baseNow}, but ${input.abs(b) === null ? "Audiobookshelf couldn't be asked whether anyone is listening to it" : 'someone has listening progress or a bookmark on it'}: it moves when you choose "Move now"`,
         });
       else {
-        const placed = planArrivals([cur], without(work, b.folder)).books[0];
+        const placed = planArrivals([cur], without(work, b.folder), input.areaDirs).books[0];
         if (placed && placed.folder !== b.folder) {
           change.folderTo = placed.folder;
           change.baseTo = placed.baseFolder;

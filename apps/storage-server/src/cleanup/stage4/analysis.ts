@@ -56,6 +56,7 @@ import {
 import { hammingHex } from '../stage2-rules';
 import {
   readStage2Snapshot,
+  readStage2SnapshotAsync,
   spellingLookup,
   type Stage2Book,
   type Stage2Snapshot,
@@ -114,6 +115,8 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
+import { openbdRecord, readerChars } from '../wrong-volume/openbd';
+import { isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N } from '../title-rules';
 import { seriesGroupKey, type LinkFacts } from './link-rules';
@@ -127,9 +130,22 @@ import {
   type ScoredField,
   type Stage4Gold,
 } from './score';
-import { readStage4Extras, type Stage4Extras } from './snapshot4';
+import { readStage4Extras, readStage4ExtrasAsync, type Stage4Extras } from './snapshot4';
 import { attachMarks } from '../marks';
-import { decideStage4, STAGE4_RULES_VERSION, type Stage4Decision } from './stage4-rules';
+import {
+  creditedPeople,
+  decideStage4,
+  ndlCandidate,
+  STAGE4_RULES_VERSION,
+  type Stage4Decision,
+} from './stage4-rules';
+import {
+  ndlTitleQuery,
+  parseNdlItems,
+  pickNdlRecord,
+  type NdlEvidence,
+  type NdlVia,
+} from './ndl-credits';
 import {
   NATIVELY_SITEMAP,
   NDL_SPARQL,
@@ -252,6 +268,11 @@ export interface Stage4Progress {
    * Calibre's names (TITLE_FIT_VERSION; 2026-11-22): their hold replaced the class they had.
    */
   titleFit?: { phase: 'done'; version: number; books: number };
+  /**
+   * Rules 17's one-time pass (NDL_ROLES_VERSION, manga-ndl-roles.md): the proposed manga whose
+   * stores credit everyone 「著」 asked NDL Search for their record.
+   */
+  ndlRoles?: { phase: 'books' | 'done'; version: number; cursor: string; asked: number };
   /** Books the final pass has proposed again (for its time left). */
   finalDone?: number;
   /** Each step's answers and the new requests they led to (stage4/eta.ts, the time left). */
@@ -371,9 +392,15 @@ export interface OnlineEvidence {
     dhash?: string | null;
     failed?: string;
   } | null;
+  /**
+   * Rules 17 (manga-ndl-roles.md): a manga whose stores credit everyone 「著」 asks NDL Search for
+   * its own record (by Calibre's ISBN, else by title and person, else by title), whose statement
+   * of responsibility says who did what. Absent: not asked.
+   */
+  ndl?: NdlEvidence;
   /** Request ids of every answer used (the pages stay in the fetch cache). */
   requests: Record<string, number>;
-  /** Steps still open: amazon, ranobedb, bookwalker, bookmeter, stores, cover. */
+  /** Steps still open: amazon, ranobedb, bookwalker, bookmeter, stores, cover, ndl. */
   open: string[];
 }
 
@@ -467,6 +494,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     },
     readingNotes: { phase: 'done', version: READINGS_VERSION, changed: 0, ambiguous: 0 },
     titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
+    ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
   };
 }
 
@@ -570,9 +598,18 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     p.repick?.phase === 'done' &&
     (p.repick.version ?? 1) >= REPICK_VERSION &&
     (p.readingNotes?.version ?? 0) >= READINGS_VERSION &&
-    (p.titleFit?.version ?? 0) >= TITLE_FIT_VERSION
+    (p.titleFit?.version ?? 0) >= TITLE_FIT_VERSION &&
+    (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION
   );
 }
+
+/**
+ * The NDL roles' one-time pass (ndlRolesStep, rules 17): every proposed book the new rule asks
+ * NDL Search about gets its lookup; the analysis goes back to its lookups for their answers.
+ */
+export const NDL_ROLES_VERSION = 1;
+/** NDL Search behind the cleanup's own lookups (priority added to the book's). */
+const NDL_PRIORITY = -3;
 
 /** The fitted titles' one-time pass (titleFitStep). 1: titles too long fitted, not held. */
 export const TITLE_FIT_VERSION = 1;
@@ -761,6 +798,8 @@ export class Stage4Analysis {
         reopened: 0,
         version: REPICK_VERSION,
       },
+      // An arrival view asks NDL in its own lookups (afterCore).
+      ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
     } as Stage4Progress;
   }
 
@@ -914,19 +953,76 @@ export class Stage4Analysis {
     }
     if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
       return this.snapshot;
+    const t = performance.now();
+    return this.installSnapshot(
+      libraryId,
+      file,
+      mtime,
+      readStage2Snapshot(file),
+      readStage4Extras(file),
+      t,
+    );
+  }
+
+  private installSnapshot(
+    libraryId: string,
+    file: string,
+    mtime: number,
+    snap: Stage2Snapshot,
+    extras: Map<number, Stage4Extras>,
+    t: number,
+  ): Stage2Snapshot {
     this.snapshotMtime = mtime;
     this.withEpubCache = null;
-    const t = performance.now();
-    this.snapshot = readStage2Snapshot(file);
+    this.snapshot = snap;
     // The Google run's marks stage 5 removed from Calibre still count for the rules (WP20f).
     attachMarks(this.db, libraryId, this.snapshot.books.values());
-    this.extras = readStage4Extras(file);
+    this.extras = extras;
     this.byUuid = new Map([...this.snapshot.books.values()].map((b) => [b.uuid, b]));
     this.snapshotFor = file;
     this.snapshotLibrary = libraryId;
     const p = this.progress();
     if (p) addTime(p, 'snapshot load', performance.now() - t);
     return this.snapshot;
+  }
+
+  /** The read in progress by loadSnapshotAsync (one per file version). */
+  private snapshotLoading: { file: string; mtime: number; done: Promise<Stage2Snapshot> } | null =
+    null;
+
+  /**
+   * The same snapshot, read a slice at a time with turns of the event loop between slices (the
+   * server's stalls, part 7, 2026-11-30: the series-pairs pass asked for the snapshot's version
+   * after every index, which read it whole, 2.7 s on the loaded NAS). A synchronous load that
+   * finished meanwhile is kept.
+   */
+  async loadSnapshotAsync(libraryId: string): Promise<Stage2Snapshot> {
+    const file = snapshotFile(this.deps.cacheDir, libraryId);
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(file).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
+      return this.snapshot;
+    const busy = this.snapshotLoading;
+    if (busy && busy.file === file && busy.mtime === mtime) return busy.done;
+    const done = (async () => {
+      const t = performance.now();
+      const snap = await readStage2SnapshotAsync(file);
+      const extras = await readStage4ExtrasAsync(file);
+      if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
+        return this.snapshot;
+      return this.installSnapshot(libraryId, file, mtime, snap, extras, t);
+    })();
+    const loading = { file, mtime, done };
+    this.snapshotLoading = loading;
+    try {
+      return await done;
+    } finally {
+      if (this.snapshotLoading === loading) this.snapshotLoading = null;
+    }
   }
 
   /** One unit of work; true when finished (or failed). Never throws. */
@@ -937,7 +1033,8 @@ export class Stage4Analysis {
       else if (p.repick?.phase !== 'done' || (p.repick.version ?? 1) < REPICK_VERSION)
         await this.repickStep(p);
       else if ((p.readingNotes?.version ?? 0) < READINGS_VERSION) this.readingNotesStep(p);
-      else await this.titleFitStep(p);
+      else if ((p.titleFit?.version ?? 0) < TITLE_FIT_VERSION) await this.titleFitStep(p);
+      else await this.ndlRolesStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
@@ -1199,6 +1296,7 @@ export class Stage4Analysis {
       bookwalker: (bwMangaForText(ev)
         ? { ...ev.bookwalker, detail: undefined, series_candidates: undefined }
         : { ...ev.bookwalker }) as RefRecord['bookwalker'],
+      ndl: ev.ndl ?? null,
     };
   }
 
@@ -1927,6 +2025,36 @@ export class Stage4Analysis {
         close('stores');
         break;
       }
+      case 'ndl-isbn':
+      case 'ndl-title':
+      case 'ndl-title2': {
+        // Rules 17: the book's own record from this answer; a query that finds nothing asks the
+        // next one (as measured: the ISBN's answer settles it when it has items).
+        const via = step.slice(4) as NdlVia;
+        const ndl = (ev.ndl ??= { asked: [via], record: null });
+        const items = body ? parseNdlItems(body) : null;
+        if (!items) {
+          ndl.failed = failed ?? (body ? 'not an NDL Search answer' : req.state);
+          ndl.why = 'no NDL record';
+          close('ndl');
+          break;
+        }
+        delete ndl.failed;
+        if (!items.length) {
+          const ref = this.loadRef(p.libraryId, book.uuid)?.file;
+          if (ref && this.askNdl(book, ev, this.record(book, ref, ev), prio, w)) break;
+          ndl.record = null;
+          ndl.why = 'no NDL record';
+          close('ndl');
+          break;
+        }
+        const pick = pickNdlRecord(book.title, via, items);
+        ndl.record = pick.record ? { ...pick.record, via } : null;
+        if (pick.why) ndl.why = pick.why;
+        else delete ndl.why;
+        close('ndl');
+        break;
+      }
       case 'cover': {
         close('cover');
         if (!body) {
@@ -2003,6 +2131,63 @@ export class Stage4Analysis {
         );
       }
     }
+    // Rules 17: a manga whose stores credit everyone 「著」: its NDL record.
+    if (ev.ndl === undefined && ndlCandidate(rec, d.values.fmt))
+      this.askNdl(book, ev, rec, prio, w);
+  }
+
+  /** The NDL Search queries of a book, in order: Calibre's ISBN, title + person, title. */
+  private ndlQueries(
+    book: Stage2Book,
+    rec: RefRecord,
+  ): { via: NdlVia; key: string; url: string }[] {
+    const out: { via: NdlVia; key: string; url: string }[] = [];
+    const isbn = (book.identifiers.isbn ?? '').replace(/\D/g, '');
+    if (isbn.length === 13)
+      out.push({
+        via: 'isbn',
+        key: `isbn:${isbn}`,
+        url: `https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}`,
+      });
+    const title = ndlTitleQuery(book.title);
+    if (title) {
+      const who = rec.amazon?.product?.authors?.[0]?.name ?? creditedPeople(rec)[0]?.name ?? '';
+      if (who) {
+        const qs = new URLSearchParams({ title, creator: who, cnt: '40' }).toString();
+        out.push({
+          via: 'title',
+          key: `title:${title}\n${who}`,
+          url: `https://ndlsearch.ndl.go.jp/api/opensearch?${qs}`,
+        });
+      }
+      const qs2 = new URLSearchParams({ title, cnt: '60' }).toString();
+      out.push({
+        via: 'title2',
+        key: `title:${title}`,
+        url: `https://ndlsearch.ndl.go.jp/api/opensearch?${qs2}`,
+      });
+    }
+    return out;
+  }
+
+  /** Asks NDL Search the book's next query (rules 17); false when none is left. */
+  private askNdl(
+    book: Stage2Book,
+    ev: OnlineEvidence,
+    rec: RefRecord,
+    priority: number,
+    w: (step: string) => { libraryId: string; uuid: string; step: string },
+  ): boolean {
+    const ndl = (ev.ndl ??= { asked: [], record: null });
+    const next = this.ndlQueries(book, rec).find((x) => !ndl.asked.includes(x.via));
+    if (!next) return false;
+    ndl.asked.push(next.via);
+    if (!ev.open.includes('ndl')) ev.open.push('ndl');
+    this.deps.queue.enqueue(
+      { site: 'ndlsearch', key: next.key, url: next.url, priority: priority + NDL_PRIORITY },
+      w(`ndl-${next.via}`),
+    );
+    return true;
   }
 
   private core = ['amazon', 'ranobedb', 'bookwalker', 'bookmeter'];
@@ -2313,7 +2498,26 @@ export class Stage4Analysis {
       (decision.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
       book.identifiers.amazon_jp ??
       null;
-    const isbn = ev.bookmeter.stores?.isbn ?? null;
+    // Never an ISBN whose own record (openBD, read by Ids of another volume) is another volume of
+    // the book's series, nor the Natively page found by it.
+    const seriesNow = this.extras?.get(book.calibreId)?.series ?? null;
+    const otherVolume = (v: string): boolean => {
+      const r = openbdRecord(this.db, v);
+      return (
+        !!r &&
+        isbnMisfit(
+          {
+            title: book.title,
+            series: seriesNow,
+            tags: book.tags ?? [],
+            chars: readerChars(this.deps.main, p.libraryId, book.uuid),
+          },
+          r,
+        ).verdict === 'wrong'
+      );
+    };
+    const storeIsbn = ev.bookmeter.stores?.isbn ?? null;
+    const isbn = storeIsbn && !otherVolume(storeIsbn) ? storeIsbn : null;
     const proposals = proposeStage4({
       book,
       extras: this.extras?.get(book.calibreId) ?? null,
@@ -2334,6 +2538,7 @@ export class Stage4Analysis {
       mergedInto: this.mergedInto(p.libraryId),
       calibreSplit: this.calibreSplit(p.libraryId),
       heldElsewhere: this.heldElsewhere(p.libraryId, uuid),
+      otherVolume,
       seriesOrder: seriesChoiceOf(this.db, p.libraryId, uuid),
       sameDistance: settings.covers.sameDistance,
       smallCoverPx: settings.fetch.smallCoverPx,
@@ -3317,6 +3522,12 @@ export class Stage4Analysis {
     return this.snapshotMtime;
   }
 
+  /** The same, the snapshot read in slices when it changed (loadSnapshotAsync). */
+  async snapshotStampAsync(libraryId: string): Promise<number> {
+    await this.loadSnapshotAsync(libraryId);
+    return this.snapshotMtime;
+  }
+
   /** Natively's id for an ASIN or an ISBN-13 (stage 4's own lookup, from the sitemap's pages). */
   nativelyId(asin: string | null, isbn13: string | null): string | null {
     return this.nativelyFor(asin, isbn13);
@@ -3724,6 +3935,55 @@ export class Stage4Analysis {
       `Stage 4: author readings read again without NDL's notes: ${changed} changed, ${ambiguous} names read differently by namesakes (best guesses)`,
     );
     addTime(p, 'readings', performance.now() - t);
+  }
+
+  /**
+   * Rules 17, once (NDL_ROLES_VERSION): the proposed books the rule asks NDL Search about get
+   * their lookup and wait for it; the analysis goes back to its lookups when any did. 200 a step,
+   * sliced (as bookmeterEditionsStep).
+   */
+  private async ndlRolesStep(p: Stage4Progress): Promise<void> {
+    const r0 = (p.ndlRoles ??= { phase: 'books', version: 0, cursor: '', asked: 0 });
+    if (r0.version >= NDL_ROLES_VERSION) return;
+    const db = this.db;
+    const t = performance.now();
+    this.loadSnapshot(p.libraryId);
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid, labeled FROM stage4_books
+         WHERE library_id = ? AND state = 'proposed' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+      )
+      .all(p.libraryId, r0.cursor) as { calibre_uuid: string; labeled: number }[];
+    const slicer = new Slicer(p);
+    for (const r of rows) {
+      await slicer.maybeYield();
+      r0.cursor = r.calibre_uuid;
+      const book = this.book(r.calibre_uuid);
+      const ref = book ? this.loadRef(p.libraryId, r.calibre_uuid)?.file : null;
+      const ev = book && ref ? this.loadOnline(p.libraryId, r.calibre_uuid) : null;
+      if (!book || !ref || !ev || ev.ndl !== undefined) continue;
+      const rec = this.record(book, ref, ev);
+      if (!ndlCandidate(rec, decideStage4(rec).values.fmt)) continue;
+      const w = (s: string) => ({ libraryId: p.libraryId, uuid: r.calibre_uuid, step: s });
+      if (!this.askNdl(book, ev, rec, r.labeled === 1 ? LABELED_PRIORITY : 0, w)) continue;
+      db.transaction(() => {
+        this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
+        db.prepare(
+          `UPDATE stage4_books SET state = 'waiting', pending = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
+        ).run(ev.open.length, Date.now(), p.libraryId, r.calibre_uuid);
+      })();
+      r0.asked++;
+    }
+    if (rows.length < 200) {
+      r0.phase = 'done';
+      r0.version = NDL_ROLES_VERSION;
+      this.log(`Stage 4: NDL Search asked for the credits of ${r0.asked} manga (rules 17)`);
+      if (r0.asked > 0) {
+        p.phase = 'lookups';
+        p.finishedAt = null;
+      }
+    }
+    addTime(p, 'ndl roles', performance.now() - t);
   }
 
   private async bookmeterEditionsStep(p: Stage4Progress): Promise<void> {

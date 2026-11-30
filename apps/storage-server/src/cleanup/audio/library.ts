@@ -1,10 +1,16 @@
 /**
  * The audiobook libraries the cleanup knows (WP22a): one pipeline, two libraries. Japanese is the
- * primary library (every stage 0-8, as since WP21a); English has stages 1-5 (analysis only; the
- * build, switch, daily run and library changes are WP22b). Each library's stages are their own
- * rows of audio_stages: Japanese 0-8 as before, English 11-15. Every key the English library
- * makes (book, copy and unit keys) starts with `en:`; the Japanese keys are unchanged byte for
- * byte (they key the AI answers, the review choices and the gates).
+ * primary library (every stage 0-8, as since WP21a); English has stages 1-7 (WP22a analysed it,
+ * WP22b builds it, switches it and runs its daily new arrivals and library changes; stage 8, the
+ * ebook pass, stays Japanese). Each library's stages are their own rows: Japanese 0-8 in
+ * audio_stages as before, English 11-17 in audio_library_stages. Every book and copy key the
+ * English library makes starts with `en:`; the Japanese keys are unchanged byte for byte (they
+ * key the AI answers, the review choices and the gates).
+ *
+ * WP22b: the folder names of a library (its torrents and media folder, the build's staging
+ * folders, the old library's name after the switch), the tags its metadata.json writes and its
+ * row in the one-row-per-library state tables are fields here, so the build, the switch and the
+ * daily run are one code path; the Japanese values are exactly the names that code used before.
  */
 export type AudioLibraryKey = 'japanese' | 'english';
 
@@ -22,6 +28,20 @@ export interface AudioLibrary {
   stages: readonly number[];
   /** Stage 5's AI stage key (ai_items, ai_values). */
   aiStage: string;
+  /** Its folder under torrents/audiobooks and media/audiobooks. */
+  folder: string;
+  /** The folders stage 6 builds into, under media/audiobooks (null: the library has none). */
+  buildFolders: { main: string; ai: string | null };
+  /** The same areas after the switch (the build folders renamed). */
+  liveFolders: { main: string; ai: string | null };
+  /** The live library's name after the switch, until it is deleted. */
+  oldFolder: string;
+  /** metadata.json's tags for a dramatization and for several narrators. */
+  tags: { drama: string; multiNarrator: string };
+  /** Its row in the one-row-per-library tables (audio_switch, audio_covers_state). */
+  stateId: number;
+  /** Which series names a book's folder (build-plan.ts `folderSeries`). */
+  folderSeries: 'first' | 'umbrella';
 }
 
 export const JAPANESE_AUDIO: AudioLibrary = {
@@ -33,6 +53,13 @@ export const JAPANESE_AUDIO: AudioLibrary = {
   keyPrefix: '',
   stages: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   aiStage: 'audio5',
+  folder: 'japanese',
+  buildFolders: { main: 'japanese-new', ai: 'japanese-generated-new' },
+  liveFolders: { main: 'japanese', ai: 'japanese-generated' },
+  oldFolder: 'japanese-old',
+  tags: { drama: 'ドラマCD', multiNarrator: '複数ナレーター' },
+  stateId: 1,
+  folderSeries: 'first',
 };
 
 export const ENGLISH_AUDIO: AudioLibrary = {
@@ -42,8 +69,19 @@ export const ENGLISH_AUDIO: AudioLibrary = {
   language: 'en',
   stageBase: 10,
   keyPrefix: 'en:',
-  stages: [1, 2, 3, 4, 5],
+  stages: [1, 2, 3, 4, 5, 6, 7],
   aiStage: 'audio5en',
+  folder: 'english',
+  // No AI books in the English library (WP22b): one area.
+  buildFolders: { main: 'english-new', ai: null },
+  liveFolders: { main: 'english', ai: null },
+  oldFolder: 'english-old',
+  // The user, WP22a decision 4 and WP22b planning (2026-11-30).
+  tags: { drama: 'Dramatized', multiNarrator: 'Multiple Narrators' },
+  stateId: 2,
+  // WP22b: a book in several series is filed under the umbrella series (every Discworld novel
+  // in Discworld/, not by the store's order of its sub-series).
+  folderSeries: 'umbrella',
 };
 
 export const AUDIO_LIBRARIES: readonly AudioLibrary[] = [JAPANESE_AUDIO, ENGLISH_AUDIO];
@@ -66,7 +104,14 @@ export function stageOfRow(row: number): { library: AudioLibrary; stage: number 
   return { library: JAPANESE_AUDIO, stage: row };
 }
 
+/** The library a stage-7 run, a switch row or a key belongs to, by its key. */
+export function libraryOf(key: string | null | undefined): AudioLibrary {
+  return audioLibrary(key) ?? JAPANESE_AUDIO;
+}
+
 /** A disk-lock owner name of this library (the Japanese names are unchanged). */
 export function ownerOf(lib: AudioLibrary, owner: string): string {
-  return lib.primary ? owner : `${owner} (${lib.label} library)`;
+  if (lib.primary) return owner;
+  // The owner names say the Japanese folders (japanese-new): another library names its own.
+  return `${owner.replace(/japanese-new/g, lib.buildFolders.main)} (${lib.label} library)`;
 }

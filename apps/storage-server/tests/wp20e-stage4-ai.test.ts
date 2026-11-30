@@ -29,6 +29,7 @@ import {
   READINGS_VERSION,
   REPICK_VERSION,
   TITLE_FIT_VERSION,
+  NDL_ROLES_VERSION,
 } from '../src/cleanup/stage4/analysis';
 
 describe('changed in Calibre after the cleanup wrote it', () => {
@@ -413,6 +414,20 @@ describe('proposals from the decided values', () => {
     expect(proposeStage4(changed).find((p) => p.field === 'cover')?.class).toBe('review');
   });
 
+  it('never adds a store list ISBN whose openBD record is another volume (Ids of another volume)', () => {
+    const withList = {
+      ...input({ asked: false }),
+      bookmeter: { id: 'm1', stores: { isbn: '9784000000031', honto: '111' } },
+    };
+    const ids = (ps: ReturnType<typeof proposeStage4>) =>
+      ps.find((p) => p.field === 'identifiers')?.new as Record<string, string> | undefined;
+    expect(ids(proposeStage4(withList))).toMatchObject({ isbn: '9784000000031', honto: '111' });
+    const guarded = proposeStage4({
+      ...withList,
+      otherVolume: (x: string) => x === '9784000000031',
+    });
+    expect(ids(guarded)).toEqual({ bookmeter: 'm1', honto: '111' });
+  });
   it('keeps the rules alone when the models were not both asked', () => {
     const ps = proposeStage4(input({ asked: false, il: v(['別の人'], 'secondary_guess', true) }));
     expect(ps.find((p) => p.field === 'illustrator')).toMatchObject({
@@ -603,6 +618,7 @@ describe('asking the given-up questions again (WP20e stop 2)', () => {
       repick: { phase: 'done', version: REPICK_VERSION },
       readingNotes: { phase: 'done', version: READINGS_VERSION },
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
+      ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       ai,
     };
     const runner = cleanupRunner(db, makeAiCore().core);
@@ -694,6 +710,7 @@ describe("the AI check's gate in steps (its progress bar)", () => {
       repick: { phase: 'done', version: REPICK_VERSION },
       readingNotes: { phase: 'done', version: READINGS_VERSION },
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
+      ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       ai,
     };
     const labeled = Array.from({ length: 250 }, (_, i) => ({

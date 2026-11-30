@@ -765,7 +765,8 @@ function proposalView(r: Record<string, unknown>) {
 }
 
 /** WP22a: the routes only the Japanese library has (its build, switch, daily run, ebook pass). */
-const PRIMARY_ONLY = /^\/cleanup\/audio\/(?:build|switch|arrivals|library-changes|ebooks)(?:\/|$)/;
+// WP22b: only the ebook pass (stage 8) is the Japanese library's alone.
+const PRIMARY_ONLY = /^\/cleanup\/audio\/ebooks(?:\/|$)/;
 
 function audioOr503(
   options: CleanupOptions,
@@ -790,7 +791,7 @@ function audioOr503(
     throw new ApiError(
       400,
       'not_for_library',
-      `The ${raw} library has stages 1-5 only (its build and daily run come later)`,
+      `The ${raw} library has no ebook pass (stage 8 is the Japanese library's)`,
     );
   const svc = options.audioLibraries?.[raw];
   if (!svc)
@@ -1362,7 +1363,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       .prepare(
         `SELECT id, stage, calibre_id, calibre_uuid, field, class, state, review_reason, source, evidence_json,
                 old_json, new_json
-         FROM proposed_changes INDEXED BY proposed_changes_stage
+         FROM proposed_changes INDEXED BY proposed_changes_review
          WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?
          ORDER BY stage, review_reason, id LIMIT 50 OFFSET ?`,
       )
@@ -1370,9 +1371,9 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const total = (
       service.db
         .prepare(
-          // Manga part B: named, or SQLite walks the library's every proposal (3 s on the live
-          // copy; this covering index: about 80 ms, as before the library was named).
-          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
+          // cleanup.db 55's index of exactly these rows (the whole proposed_changes_counts index
+          // was read: 2.5-2.9 s on the NAS; the server's stalls, part 7).
+          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_review
            WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?`,
         )
         .get(lib) as { n: number }
@@ -1706,6 +1707,73 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       throw new ApiError(409, 'not_now', (err as Error).message);
     }
     service.seriesLinksChanged(lib);
+    res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
+  // ---- Ids of another volume (wrong-volume/pass.ts) ----
+
+  const wrongVolumeOr503 = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    const pass = service.wrongVolumeOf(lib);
+    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    return { service, pass, lib };
+  };
+
+  router.get('/cleanup/wrong-volume', (req, res) => {
+    const { service, lib } = wrongVolumeOr503(req);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.put('/cleanup/wrong-volume/mode', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    try {
+      pass.setMode(mode);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.post('/cleanup/wrong-volume/again', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
+    res.json(service.wrongVolumeStatus(lib));
+  });
+
+  router.get('/cleanup/wrong-volume/list', (req, res) => {
+    const { pass } = wrongVolumeOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    res.json(pass.list(q.wrong !== '0', offset, limit));
+  });
+
+  router.get('/cleanup/wrong-volume/spot', (req, res) => {
+    const { pass } = wrongVolumeOr503(req);
+    res.json({ items: pass.listSpot(), counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
+  router.put('/cleanup/wrong-volume/spot/:uuid/:key', (req, res) => {
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    const v = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    try {
+      pass.setVerdict(String(req.params.uuid), String(req.params.key), v);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.wrongVolumeChanged(lib);
     res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 

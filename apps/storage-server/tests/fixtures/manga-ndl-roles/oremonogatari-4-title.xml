@@ -1,0 +1,274 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>俺物語!! アルコ - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?title=%E4%BF%BA%E7%89%A9%E8%AA%9E%21%21&amp;creator=%E3%82%A2%E3%83%AB%E3%82%B3&amp;cnt=40</link>
+    <description>Search results for title=俺物語!! creator=アルコ cnt=40</description>
+    <language>ja</language>
+    <openSearch:totalResults>26</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>40</openSearch:itemsPerPage>
+    <item>
+      <title>俺物語!! : 映画ノベライズ</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I026706911</link>
+      
+      <author>神埜, 明美,アルコ,河原, 和音,野木, 亜紀子,神埜明美 著,アルコ, 河原和音 原作,野木亜紀子 脚本</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I026706911</guid>
+      <pubDate>Tue, 20 Oct 2015 07:04:28 +0900</pubDate>
+      <dc:title>俺物語!! : 映画ノベライズ</dc:title>
+      <dcndl:titleTranscription>オレ モノガタリ : エイガ ノベライズ</dcndl:titleTranscription>
+      <dc:creator>神埜, 明美</dc:creator>
+      <dc:creator>アルコ</dc:creator>
+      <dc:creator>河原, 和音</dc:creator>
+      <dc:creator>野木, 亜紀子</dc:creator>
+      <dcndl:creatorTranscription>シンノ, アケミ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>アルコ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>カワハラ, カズネ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ノギ, アキコ</dcndl:creatorTranscription>
+      <dcndl:seriesTitle>集英社オレンジ文庫</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>シュウエイシャ オレンジ ブンコ</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2015</dc:date>
+      <dcterms:issued>2015.9</dcterms:issued>
+      <dcndl:price>500円</dcndl:price>
+      <dc:extent>183p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-680040-2</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">026706911</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22634295</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">33332879</dc:identifier>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.library.city.sapporo.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1008000978952"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.city.saitama.jp/bookdetail?num=573176&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bib/?B13214257"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000013748877"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I026706911"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=3376103"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784086800402"/>
+      <dc:description> 2015</dc:description>
+    </item>
+<item>
+      <title>俺物語!! : 映画ノベライズみらい文庫版</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I026746233</link>
+      
+      <author>アルコ,河原, 和音,松田, 朱夏,野木, 亜紀子,アルコ, 河原和音 原作,松田朱夏 著,野木亜紀子 脚本</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I026746233</guid>
+      <pubDate>Mon, 6 Jun 2022 19:58:41 +0900</pubDate>
+      <dc:title>俺物語!! : 映画ノベライズみらい文庫版</dc:title>
+      <dcndl:titleTranscription>オレモノガタリ : エイガ ノベライズ ミライ ブンコバン</dcndl:titleTranscription>
+      <dc:creator>アルコ</dc:creator>
+      <dc:creator>河原, 和音</dc:creator>
+      <dc:creator>松田, 朱夏</dc:creator>
+      <dc:creator>野木, 亜紀子</dc:creator>
+      <dcndl:creatorTranscription>アルコ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>カワハラ, カズネ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>マツダ, シュカ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ノギ, アキコ</dcndl:creatorTranscription>
+      <dcndl:seriesTitle>集英社みらい文庫 ; か-7-1</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>シュウエイシャ ミライ ブンコ ; カ-7-1</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2015</dc:date>
+      <dcterms:issued>2015.10</dcterms:issued>
+      <dcndl:price>640円</dcndl:price>
+      <dc:extent>166p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-321289-5</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">026746233</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22636044</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">33342213</dc:identifier>
+      <dcndl:genre>児童図書</dcndl:genre>
+      <dcndl:genreTranscription>ジドウ トショ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.library.city.sapporo.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1008000983093"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.chiba.jp/licsxp-opac/WOpacTifSchCmpdDispAction.do"/>
+      <rdfs:seeAlso rdf:resource="https://www.tosyokan.pref.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1006000048427"/>
+      <rdfs:seeAlso rdf:resource="https://opac.libnet.pref.okayama.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1009811949360"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.city.hiroshima.jp/winj/opac/switch-detail-iccap.do?bibid=1110003887"/>
+      <rdfs:seeAlso rdf:resource="https://opac.miraionlibrary.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000002404671"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I026746233"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=4865044"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B13219200"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/589357"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1970304959817649212"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784083212895"/>
+      <dc:description> 2015</dc:description>
+    </item>
+<item>
+      <title>俺物語!!</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I024762564</link>
+      
+      <author>アルコ,アルコ 作画,河原和音 原作</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I024762564</guid>
+      <pubDate>Mon, 29 Nov 2021 20:59:35 +0900</pubDate>
+      <dc:title>俺物語!!</dc:title>
+      <dcndl:titleTranscription>オレ モノガタリ</dcndl:titleTranscription>
+      <dc:creator>アルコ</dc:creator>
+      <dcndl:creatorTranscription>アルコ</dcndl:creatorTranscription>
+      <dcndl:volume>4</dcndl:volume>
+      <dcndl:seriesTitle>マーガレットコミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>マーガレット コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2013</dc:date>
+      <dcterms:issued>2013.8</dcterms:issued>
+      <dcndl:price>400円</dcndl:price>
+      <dc:extent>1冊</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-845086-5</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">024762564</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22293195</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">07305949</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://opac.lib.city.yokohama.lg.jp/winj/opac/switch-detail-iccap.do?bibid=1113653071"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=2453678"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001103057704"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001310058531"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000012791724"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I024762564"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16524193"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1971430859804189095"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032611600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032611700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032611800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032611900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032612900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088450865"/>
+      <dc:description> 2013</dc:description>
+    </item>
+<item>
+      <title>俺物語!!</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I026305130</link>
+      
+      <author>河原和音 原作,アルコ 作画,マッドハウス アニメーション制作</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I026305130</guid>
+      <pubDate>Mon, 2 Jun 2025 18:07:43 +0900</pubDate>
+      <dc:title>俺物語!!</dc:title>
+      <dcndl:titleTranscription>オレ モノガタリ</dcndl:titleTranscription>
+      <dcndl:volume>vol. 4</dcndl:volume>
+      <dc:publisher>バップ</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2015</dc:date>
+      <dcterms:issued>2015.9</dcterms:issued>
+      <dcndl:price>5800円</dcndl:price>
+      <dc:extent>ビデオディスク 1枚 (69分)</dc:extent>
+      <dc:identifier xsi:type="dcndl:RIS502">VPXY-71394</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">026305130</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22808353</dc:identifier>
+      <dcndl:genre>アニメーション</dcndl:genre>
+      <dcndl:genreTranscription>アニメーション</dcndl:genreTranscription>
+      
+      <dc:description>完全生産限定</dc:description>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I026305130"/>
+      <dc:description> 2015</dc:description>
+    </item>
+<item>
+      <title>俺物語!! : 次くるイケメンはこの男!!かっこ良すぎるエピソードを試し読み♥</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000128-IB16530609</link>
+      
+      <author>河原/和音,アルコ,河原和音∥原作,アルコ∥作画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000128-IB16530609</guid>
+      <pubDate>Fri, 10 Oct 2025 11:48:32 +0900</pubDate>
+      <dc:title>俺物語!! : 次くるイケメンはこの男!!かっこ良すぎるエピソードを試し読み♥</dc:title>
+      <dcndl:titleTranscription>オレ モノガタリ : ツギ クル イケメン ワ コノ オトコ カッコヨスギル エピソード オ タメシヨミ</dcndl:titleTranscription>
+      <dc:creator>河原/和音</dc:creator>
+      <dc:creator>アルコ</dc:creator>
+      <dcndl:seriesTitle>マーガレットコミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>マーガレット コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JA</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">201-</dc:date>
+      <dcterms:issued>201-</dcterms:issued>
+      <dcndl:price>非売品</dcndl:price>
+      <dc:extent>1冊(ペｰジ付なし) ; 18cm</dc:extent>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16530609"/>
+      <dc:description> 201-</dc:description>
+    </item>
+<item>
+      <title>俺物語!!</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I023534370</link>
+      
+      <author>アルコ,アルコ 作画,河原和音 原作</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I023534370</guid>
+      <pubDate>Mon, 22 Nov 2021 20:37:36 +0900</pubDate>
+      <dc:title>俺物語!!</dc:title>
+      <dcndl:titleTranscription>オレ モノガタリ!!</dcndl:titleTranscription>
+      <dc:creator>アルコ</dc:creator>
+      <dcndl:creatorTranscription>アルコ</dcndl:creatorTranscription>
+      <dcndl:volume>1</dcndl:volume>
+      <dcndl:seriesTitle>マーガレットコミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>マーガレット コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2012</dc:date>
+      <dcterms:issued>2012.3</dcterms:issued>
+      <dcndl:price>400円</dcndl:price>
+      <dc:extent>97p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-846756-6</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">023534370</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22051556</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://opac.lib.city.yokohama.lg.jp/winj/opac/switch-detail-iccap.do?bibid=1113653068"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.sagamihara.kanagawa.jp/TOSHOW/asp/WwShousaiKen.aspx?FCode=2453697"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001102048439"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001210055617"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000012583439"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I023534370"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16518086"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606221"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606222"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606223"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606224"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606265"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606266"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606267"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606268"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606269"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606270"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606271"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606272"/>
+      <rdfs:seeAlso rdf:resource="https://ts-opac.baika.ac.jp/opac/volume/606273"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1970586434937333127"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032608900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032609000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000032609100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088467566"/>
+      <dc:description> 2012</dc:description>
+    </item>
+</channel>
+</rss>

@@ -183,8 +183,13 @@ if (database.ok && cleanupDb?.ok) {
       bookSourcesDir: config.cleanupBookSources ?? null,
     });
     cleanupOptions.service = cleanup;
+    // WP22b: the English library's service (made below): the Japanese daily run and switch wait
+    // while the English one runs (one at a time: they share the sidecar and the reader's hold).
+    let englishRef: AudioCleanupService | null = null;
     // The audiobook cleanup (WP21a): analysis only, shares the disk lock and the settings.
     cleanupOptions.audio = new AudioCleanupService({
+      otherStage7: () => englishRef?.stage7Brief() ?? null,
+      otherSwitchRunning: () => englishRef?.switchRunning() ?? false,
       db: cleanupDb.db,
       secrets: cleanup.secrets,
       lock: cleanup.diskLock,
@@ -240,11 +245,21 @@ if (database.ok && cleanupDb?.ok) {
           lock: cleanup.diskLock,
           library: ENGLISH_AUDIO,
           otherReading: () => audioCleanup.readingNow(),
+          // WP22b: the English daily run starts after the day's Japanese one.
+          otherStage7: () => audioCleanup.stage7Brief(),
+          otherSwitchRunning: () => audioCleanup.switchRunning(),
           roots: {
             torrents: config.cleanupAudioEn.torrentsDir,
             library: config.cleanupAudioEn.libraryDir,
-            media: null,
+            // WP22b: the build, the switch and the daily run read media/audiobooks (the parent).
+            media: config.cleanupAudio?.mediaDir ?? null,
           },
+          readerWrittenFiles: readerWrittenFiles(
+            database.db,
+            config.cleanupAudioEn.libraryDir,
+            ENGLISH_AUDIO.folder,
+          ),
+          readerState: readerAudioState(database.db),
           tools: {
             ffprobePath: config.audio.merge.ffprobePath,
             ffmpegPath: config.audio.merge.ffmpegPath,
@@ -258,6 +273,7 @@ if (database.ok && cleanupDb?.ok) {
         })
       : null;
     cleanupOptions.audioLibraries = englishAudio ? { english: englishAudio } : {};
+    englishRef = englishAudio;
     // WP22a, test-only: a rehearsal container follows the live server's disk use (it reads
     // nothing while the live cleanup holds, waits for or applies on the disk, or an audiobook
     // stage there analyses). Unreachable counts as busy.
@@ -631,14 +647,17 @@ if (database.ok && config.audio.dir) {
   });
   // WP21e-2: the audiobook cleanup's switch reaches the reader only through this (the hold is
   // in ttsu.db, so a restart in the middle of the switch keeps scans and merges waiting).
-  cleanupOptions.audio?.attachReader(
-    switchReader({
+  {
+    const reader = switchReader({
       db: database.db,
       scan,
       resumeMerges: () => mergeService.resume(),
       dbDir: config.dbDir,
-    }),
-  );
+    });
+    cleanupOptions.audio?.attachReader(reader);
+    // WP22b: the English library's switch and library changes reach the reader the same way.
+    for (const lib of Object.values(cleanupOptions.audioLibraries ?? {})) lib?.attachReader(reader);
+  }
   scan
     .start()
     .then(async () => {

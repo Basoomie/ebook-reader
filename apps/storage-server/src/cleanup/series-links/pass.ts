@@ -49,6 +49,8 @@ import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links'
 import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
 import { nativelySeriesOf, parseNativelySeries, pickNativelyItem } from './natively-series';
+import { absorbOpenbd, openbdRecord, openbdRequest, readerChars } from '../wrong-volume/openbd';
+import { bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
 export type SlPhase = (typeof SL_PHASES)[number];
@@ -567,6 +569,16 @@ export class SeriesLinksPass {
     return 'more';
   }
 
+  /** A 読書メーター listing's stored store list (read before, by its key). */
+  private storesAnswer(listing: string): Buffer | null {
+    const r = this.db
+      .prepare(
+        "SELECT id FROM fetch_requests WHERE site = 'bookmeter' AND key = ? AND state = 'done'",
+      )
+      .get(`stores:${listing}`) as { id: number } | undefined;
+    return r ? this.deps.queue.readAnswer(r.id) : null;
+  }
+
   /** The Natively series named by the first of these Natively books whose stored page names one. */
   private nativelySeriesFrom(nativelyIds: readonly string[]): string | null {
     const q = this.db.prepare(
@@ -616,6 +628,18 @@ export class SeriesLinksPass {
       )
       .all(this.lib) as BookRow[];
     if (!rows.length) {
+      // Rows the ISBN guard sent to openBD: the ask phase settles them, then decides again.
+      const waiting = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM series_links_books WHERE library_id = ? AND state = 'asked'`,
+          )
+          .get(this.lib) as { n: number }
+      ).n;
+      if (waiting) {
+        p.phase = 'ask';
+        return 'more';
+      }
       this.tally(p);
       this.next(p, 'propose');
       return 'more';
@@ -652,11 +676,23 @@ export class SeriesLinksPass {
             r.part,
           );
         };
-        if (r.state === 'refused') {
+        // The store list part waits for openBD's record of the ISBN it would add (the guard
+        // below): its row's request is then openBD's, and the store list is read by its key.
+        const req = r.request_id
+          ? (db.prepare('SELECT site, state FROM fetch_requests WHERE id = ?').get(r.request_id) as
+              | { site: string; state: string }
+              | undefined)
+          : undefined;
+        const viaOpenbd = r.part === 'isbn' && req?.site === 'openbd';
+        if (r.state === 'refused' && !viaOpenbd) {
           out('none', null, 'The site never answered');
           continue;
         }
-        const body = r.request_id ? this.deps.queue.readAnswer(r.request_id) : null;
+        const body = viaOpenbd
+          ? this.storesAnswer(storeSource(r.source).listing)
+          : r.request_id
+            ? this.deps.queue.readAnswer(r.request_id)
+            : null;
         if (!body) {
           out('none', null, 'The answer could not be read');
           continue;
@@ -672,11 +708,54 @@ export class SeriesLinksPass {
             if (held(r.calibre_uuid)(k, v)) heldKinds.push(k);
             else got[k] = v;
           }
+          // Never an ISBN whose own record (openBD) is another volume of the book's series
+          // (Ids of another volume, wrong-volume/rules.ts): asked once, the row waits for it.
+          let guardWhy: string | null = null;
+          if (got.isbn) {
+            const book = a.snapshotBook(this.lib, r.calibre_uuid);
+            const series = book
+              ? (a.calibreExtras(this.lib, book.calibreId)?.series ?? null)
+              : null;
+            if (book && (bookNumber(book.title, series) !== null || hasKindTag(book.tags ?? []))) {
+              if (viaOpenbd && req?.state === 'done')
+                absorbOpenbd(db, this.deps.queue, r.request_id!);
+              const rec = openbdRecord(db, got.isbn);
+              if (rec === undefined && !viaOpenbd) {
+                const q = this.deps.queue.enqueue(openbdRequest([got.isbn], SL_PRIORITY), null);
+                db.prepare(
+                  `UPDATE series_links_books SET state = 'asked', request_id = ?, updated_at = ?
+                   WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
+                ).run(q.id, Date.now(), this.lib, r.calibre_uuid, r.part);
+                continue;
+              }
+              if (rec === undefined) {
+                delete got.isbn;
+                guardWhy = 'openBD never answered for its ISBN';
+              } else if (rec) {
+                const j = isbnMisfit(
+                  {
+                    title: book.title,
+                    series,
+                    tags: book.tags ?? [],
+                    chars: readerChars(this.deps.main, this.lib, r.calibre_uuid),
+                  },
+                  rec,
+                );
+                if (j.verdict === 'wrong') {
+                  delete got.isbn;
+                  guardWhy = j.kind
+                    ? `Its listing's ISBN is ${j.why} (openBD)`
+                    : `Its listing's ISBN is volume ${j.recordNumber} (openBD)`;
+                }
+              }
+            }
+          }
           const heldWhy = heldKinds.length
             ? `Another book holds its ${heldKinds.map((k) => STORE_LABELS[k] ?? k).join(', ')}`
             : null;
-          if (Object.keys(got).length) out('found', JSON.stringify(got), heldWhy);
-          else out('none', null, heldWhy ?? 'Its 読書メーター listing names none of them');
+          const why = [heldWhy, guardWhy].filter(Boolean).join('; ') || null;
+          if (Object.keys(got).length) out('found', JSON.stringify(got), why);
+          else out('none', null, why ?? 'Its 読書メーター listing names none of them');
           continue;
         }
         if (r.part === 'natively') {

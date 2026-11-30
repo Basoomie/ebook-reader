@@ -9,6 +9,7 @@
  * this file stays the plain port.
  */
 import { N, NA, PY_SPACE, nfkc, pyStrip, stripMarkersV3 } from '../title-rules';
+import type { NdlEvidence } from './ndl-credits';
 
 const S = PY_SPACE;
 const re = (source: string, flags = '') => new RegExp(source, `u${flags}`);
@@ -63,6 +64,8 @@ export interface RefRecord {
     detail?: { title?: string | null; keywords?: string | null; [k: string]: unknown } | null;
     [k: string]: unknown;
   } | null;
+  /** Rules 17: the book's own NDL Search record, when stage 4 asked for one (ndl-credits.ts). */
+  ndl?: NdlEvidence | null;
 }
 
 export type Format = 'light novel' | 'novel' | 'manga' | 'nonfiction' | 'image-only';
@@ -79,8 +82,14 @@ export type V3Auto = Record<keyof V3Values, boolean>;
 
 /** Everything decide() worked out on the way, for the decided rules and the evidence. */
 export interface V3Trace {
-  /** Set by stage4-rules.ts for a manga: its credits from BookWalker's roles, or unsure. */
-  mangaCredits?: 'bookwalker' | 'unsure';
+  /** Set by stage4-rules.ts for a manga: its credits from BookWalker's roles, NDL's, or unsure. */
+  mangaCredits?: 'bookwalker' | 'ndl' | 'unsure';
+  /**
+   * Rules 17: the NDL record the credits came from, and whether the authors were confirmed
+   * before it (the store-id gate keeps using that: the record confirms the credits, not the
+   * store record's ids).
+   */
+  ndl?: { via: string; statement: string; auBefore: boolean };
   amazonIdentified: boolean;
   amazonByAsin: boolean;
   ranobedbIdentified: boolean;

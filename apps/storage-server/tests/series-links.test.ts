@@ -178,7 +178,7 @@ describe('store links in a series: the pass', () => {
     main = new Database(':memory:');
     main.exec(`
       CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
-      CREATE TABLE books (id TEXT PRIMARY KEY, series_id INTEGER);
+      CREATE TABLE books (id TEXT PRIMARY KEY, series_id INTEGER, char_count INTEGER);
       CREATE INDEX books_series ON books (series_id);
       CREATE TABLE book_sources (book_id TEXT, kind TEXT, library_id TEXT, calibre_uuid TEXT, calibre_id INTEGER, missing_at INTEGER);
       CREATE INDEX book_sources_book ON book_sources (book_id);
@@ -186,7 +186,7 @@ describe('store links in a series: the pass', () => {
     `);
     main.prepare(`INSERT INTO series VALUES (1, 'X物語'), (2, 'Y物語')`).run();
     for (const b of BOOKS) {
-      main.prepare('INSERT INTO books VALUES (?, ?)').run(`b${b.id}`, b.sid);
+      main.prepare('INSERT INTO books VALUES (?, ?, NULL)').run(`b${b.id}`, b.sid);
       main
         .prepare(`INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, ?, NULL)`)
         .run(`b${b.id}`, LIB, b.uuid, b.id);
@@ -232,33 +232,40 @@ describe('store links in a series: the pass', () => {
       writeWait: () => null,
     });
 
-  /** The fetcher: 読書メーター's store lists and Amazon's search pages. */
+  /** openBD's titles by ISBN (the ISBN guard); an ISBN not here: openBD has no record. */
+  const OPENBD: Record<string, string> = { '9784000000024': 'X物語. 2' };
+  /** The fetcher: 読書メーター's store lists, Amazon's search pages, Natively and openBD. */
   const fetchAll = () => {
     for (let i = 0; i < 50; i++) {
-      const got = q.claim(tick(), 0, '1.5.0').requests;
+      const got = q.claim(tick(), 0, '1.8.0').requests;
       if (!got.length) return;
       for (const c of got) {
-        const body = c.url.includes('learnnatively.com/book/')
-          ? NAT_BOOK_PAGE
-          : c.url.includes('learnnatively.com/series/')
-            ? NAT_SERIES_PAGE
-            : c.url.includes('amazon')
-              ? [1, 2, 3, 9]
-                  .map(
-                    (n) =>
-                      `<div data-asin="${A(n)}" data-component-type="s-search-result"><h2><span>${n === 9 ? 'X物語 コミック 2' : `X物語${n}`}</span></h2></div>`,
-                  )
-                  .join('')
-              : JSON.stringify({
-                  resources: [
-                    {
-                      url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
-                    },
-                    // Every store the listing names, also one no series-mate has (never added).
-                    { url: 'https://honto.jp/ebook/pd_222.html' },
-                    { url: 'https://unext.jp/book/title/BSD0001' },
-                  ],
-                });
+        const isbns = /isbn=([^&]*)/.exec(c.body ?? '')?.[1].split(',') ?? [];
+        const body = c.url.includes('api.openbd.jp')
+          ? JSON.stringify(
+              isbns.map((x) => (OPENBD[x] ? { summary: { isbn: x, title: OPENBD[x] } } : null)),
+            )
+          : c.url.includes('learnnatively.com/book/')
+            ? NAT_BOOK_PAGE
+            : c.url.includes('learnnatively.com/series/')
+              ? NAT_SERIES_PAGE
+              : c.url.includes('amazon')
+                ? [1, 2, 3, 9]
+                    .map(
+                      (n) =>
+                        `<div data-asin="${A(n)}" data-component-type="s-search-result"><h2><span>${n === 9 ? 'X物語 コミック 2' : `X物語${n}`}</span></h2></div>`,
+                    )
+                    .join('')
+                : JSON.stringify({
+                    resources: [
+                      {
+                        url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
+                      },
+                      // Every store the listing names, also one no series-mate has (never added).
+                      { url: 'https://honto.jp/ebook/pd_222.html' },
+                      { url: 'https://unext.jp/book/title/BSD0001' },
+                    ],
+                  });
         q.report(c.id, c.leaseToken, answer(body), clock);
       }
     }
@@ -343,7 +350,7 @@ describe('store links in a series: the pass', () => {
       ids: { bookmeter: 'm6' },
       standin: false,
     });
-    main.prepare('INSERT INTO books VALUES (?, ?)').run('b6', 2);
+    main.prepare('INSERT INTO books VALUES (?, ?, NULL)').run('b6', 2);
     main.prepare(`INSERT INTO book_sources VALUES ('b6', 'calibre', ?, 'y3', 6, NULL)`).run(LIB);
     main.prepare(`INSERT INTO book_identifiers VALUES ('b6', 'bookmeter', 'm6')`).run();
     try {
@@ -357,6 +364,34 @@ describe('store links in a series: the pass', () => {
       ).toEqual({ state: 'none', value: null, why: 'Another book holds its ISBN' });
     } finally {
       BOOKS.pop();
+    }
+  });
+
+  it('never adds an ISBN whose openBD record is another volume of the series', async () => {
+    // X 2's listing names 9784000000024; openBD says that ISBN is X物語 3.
+    OPENBD['9784000000024'] = 'X物語. 3';
+    try {
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' || ph === 'done');
+      expect(
+        db
+          .prepare(
+            `SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'x2' AND part = 'isbn'`,
+          )
+          .get(),
+      ).toEqual({
+        state: 'found',
+        // The other kinds of its own listing stay; only the ISBN is left out.
+        value: JSON.stringify({ honto: '222' }),
+        why: "Its listing's ISBN is volume 3 (openBD)",
+      });
+      // Asked once; the record is kept for every pass.
+      expect(db.prepare(`SELECT isbn, found, title FROM openbd_records`).all()).toEqual([
+        { isbn: '9784000000024', found: 1, title: 'X物語. 3' },
+      ]);
+    } finally {
+      OPENBD['9784000000024'] = 'X物語. 2';
     }
   });
 

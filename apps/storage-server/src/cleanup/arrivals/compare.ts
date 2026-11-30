@@ -129,8 +129,10 @@ function presentLibrary(deps: CompareDeps): number[] {
   return (
     deps.cleanup
       .prepare(
-        `SELECT calibre_id FROM text_facts WHERE library_id = ? AND error IS NULL
-           AND image_only = 0 AND samples > 0`,
+        // cleanup.db 57's index of exactly these rows, in the UUID order the text_facts_uuid
+        // index gave (each wide row was read: 1.6-3.8 s on the NAS; the server's stalls, part 9).
+        `SELECT calibre_id FROM text_facts INDEXED BY text_facts_present
+         WHERE library_id = ? AND error IS NULL AND image_only = 0 AND samples > 0`,
       )
       .all(deps.libraryId) as { calibre_id: number }[]
   )

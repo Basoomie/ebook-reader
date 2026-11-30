@@ -24,6 +24,7 @@ import type {
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
 import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
 import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
+import type { WvMode, WvRemoval, WvSpotItem, WvStatus } from './wrong-volume-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
 import { errorFrom, send, type RequestOptions } from '$lib/library/api';
 
@@ -864,6 +865,8 @@ export interface AudiobookSettings {
   arrivalsAbsNudge?: boolean;
   /** WP21f-2: changes to books already in the library: off, Preview (analyse) or On. */
   libraryChanges?: 'off' | 'analyse' | 'on';
+  /** WP22b: the English library's changes to its books (its own mode, Preview by default). */
+  libraryChangesEn?: 'off' | 'analyse' | 'on';
   extractLeaseSeconds?: number;
 }
 
@@ -1417,8 +1420,10 @@ export interface AudioStage7Status {
   };
   openReviews?: Record<string, number>;
   absWaitMinutes?: number;
-  /** Settings > Audiobooks: changes to books already in the library (WP21f-2). */
+  /** Settings > Audiobooks: changes to books already in the library (WP21f-2; WP22b: this library's). */
   libraryChanges?: 'off' | 'analyse' | 'on';
+  /** WP22b: the audiobook library of this status. */
+  library?: string;
 }
 
 // ---------------------------------------------------------------- audiobooks stage 6 (WP21e-1)
@@ -2144,6 +2149,16 @@ export class CleanupApi {
    */
   private audioLibrary: string | null = null;
 
+  /**
+   * An audiobook route's path naming the audiobook library (WP22a: 'english'); the direct
+   * downloads (CSV files, clips) use it too, so the English view never gets the Japanese files.
+   */
+  private audioScoped(path: string): string {
+    return this.audioLibrary
+      ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.audioLibrary)}`
+      : path;
+  }
+
   get audioLibraryKey(): string | null {
     return this.audioLibrary;
   }
@@ -2169,8 +2184,8 @@ export class CleanupApi {
     const scoped =
       this.library && path.startsWith('/cleanup/') && !path.startsWith('/cleanup/audio')
         ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.library)}`
-        : this.audioLibrary && path.startsWith('/cleanup/audio')
-          ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.audioLibrary)}`
+        : path.startsWith('/cleanup/audio')
+          ? this.audioScoped(path)
           : path;
     const response = await send(
       this.fetchImpl,
@@ -2473,7 +2488,7 @@ export class CleanupApi {
   async absSnapshotFile(id: number, format: 'json' | 'csv'): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/abs-snapshots/${id}.${format}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/abs-snapshots/${id}.${format}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2533,7 +2548,7 @@ export class CleanupApi {
   async audioClip(copyId: number, at: 'start' | 'end'): Promise<Blob | null> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/clip/${copyId}/${at}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/clip/${copyId}/${at}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2582,7 +2597,7 @@ export class CleanupApi {
   async audioBuildFile(file: 'moves.csv' | 'plan.csv'): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/build/${file}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/build/${file}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2629,7 +2644,7 @@ export class CleanupApi {
   async audioArrivalsPlanFile(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/arrivals/plan.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/arrivals/plan.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2667,7 +2682,7 @@ export class CleanupApi {
   async audioEbooksFile(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/ebooks/pairs.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/ebooks/pairs.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2696,7 +2711,7 @@ export class CleanupApi {
   async audioSwitchLinksCsv(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/switch/links.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/switch/links.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2978,6 +2993,56 @@ export class CleanupApi {
       `/cleanup/series-links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(part)}`,
       { verdict }
     ) as Promise<{ counts: SlStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Ids of another volume
+
+  wrongVolume(): Promise<WvStatus> {
+    return this.request('GET', '/cleanup/wrong-volume') as Promise<WvStatus>;
+  }
+
+  setWrongVolumeMode(mode: WvMode): Promise<WvStatus> {
+    return this.request('PUT', '/cleanup/wrong-volume/mode', { mode }) as Promise<WvStatus>;
+  }
+
+  wrongVolumeAgain(): Promise<WvStatus> {
+    return this.request('POST', '/cleanup/wrong-volume/again', {}) as Promise<WvStatus>;
+  }
+
+  wrongVolumeList(
+    wrong: boolean,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: WvRemoval[] }> {
+    const q = new URLSearchParams({
+      wrong: wrong ? '1' : '0',
+      offset: String(offset),
+      limit: String(limit)
+    });
+    return this.request('GET', `/cleanup/wrong-volume/list?${q}`) as Promise<{
+      total: number;
+      items: WvRemoval[];
+    }>;
+  }
+
+  wrongVolumeSpot(): Promise<{ items: WvSpotItem[]; counts: WvStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/wrong-volume/spot') as Promise<{
+      items: WvSpotItem[];
+      counts: WvStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setWrongVolumeVerdict(
+    uuid: string,
+    key: string,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: WvStatus['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/wrong-volume/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
+      { verdict }
+    ) as Promise<{ counts: WvStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Bookmeter links

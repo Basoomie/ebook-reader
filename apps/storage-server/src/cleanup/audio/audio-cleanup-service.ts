@@ -5,7 +5,7 @@
  * (read-only mounts, the read-only file module, a GET-only ABS client). Every failure is
  * caught and logged; reading is never affected.
  */
-import type { LibraryBatch } from './library-changes';
+import { ENGLISH_SIDECAR_VERSION, LIBRARY_BATCH_BASE, type LibraryBatch } from './library-changes';
 import type Database from 'better-sqlite3';
 import type { DiskLock } from '../disk-lock';
 import { DISK_OWNERS } from '../disk-lock';
@@ -69,6 +69,7 @@ import {
   AudioStage7,
   type ArrivalBatch,
   type ArrivalOpResult,
+  versionAtLeast,
 } from './stage7-arrivals';
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
 import { JAPANESE_AUDIO, ownerOf, stageOfRow, stageRow, type AudioLibrary } from './library';
@@ -121,6 +122,10 @@ export interface AudioCleanupOptions {
    * goes first, as Calibre does; null when it reads nothing now.
    */
   otherReading?: () => string | null;
+  /** WP22b: the other library's daily run (one at a time; the English one after the Japanese). */
+  otherStage7?: () => { running: boolean; off: boolean; lastScheduledDay: string | null } | null;
+  /** WP22b: whether the other library's switch is running (the reader's hold is shared). */
+  otherSwitchRunning?: () => boolean;
   log?: (m: string) => void;
   logError?: (m: string, err?: unknown) => void;
 }
@@ -358,8 +363,8 @@ export class AudioCleanupService {
       library,
       log: this.log,
     });
-    // WP22a: the build, the switch, the daily run and the ebook pass are the Japanese library's
-    // (the English library's are WP22b).
+    // The ebook pass is the Japanese library's; the build, the switch and the daily run are every
+    // library's that has stages 6 and 7 (WP22b: the English library too).
     this.stage8 =
       primary && opts.calibre
         ? new AudioStage8({
@@ -371,8 +376,10 @@ export class AudioCleanupService {
           })
         : null;
     this.stage7 =
-      primary && opts.roots
+      library.stages.includes(7) && opts.roots
         ? new AudioStage7({
+            library,
+            otherRun: () => this.opts.otherStage7?.() ?? null,
             stage8: this.stage8,
             db: opts.db,
             aiSettings: () => opts.aiRunner.settings(),
@@ -381,7 +388,7 @@ export class AudioCleanupService {
               library: opts.roots.library,
               media: opts.roots.media ?? null,
             },
-            lock: opts.lock,
+            lock,
             reanalyse: (n) => this.reanalyse(n),
             abs: () => {
               const s = getSettings(this.db).audiobooks;
@@ -395,15 +402,16 @@ export class AudioCleanupService {
           })
         : null;
     this.stage6 =
-      primary && opts.roots
+      library.stages.includes(6) && opts.roots
         ? new AudioStage6({
+            library,
             db: opts.db,
             roots: {
               torrents: opts.roots.torrents,
               library: opts.roots.library,
               media: opts.roots.media ?? null,
             },
-            lock: opts.lock,
+            lock,
             stage5: this.stage5,
             readerWritten: opts.readerWrittenFiles,
             log: this.log,
@@ -412,6 +420,8 @@ export class AudioCleanupService {
     this.switcher =
       this.stage6 && opts.roots
         ? new AudioSwitch({
+            library,
+            otherRunning: () => this.opts.otherSwitchRunning?.() ?? false,
             db: opts.db,
             stage6: this.stage6,
             roots: {
@@ -419,7 +429,7 @@ export class AudioCleanupService {
               library: opts.roots.library,
               media: opts.roots.media ?? null,
             },
-            lock: opts.lock,
+            lock,
             absLibraries: () => this.absLibraries(),
             log: this.log,
           })
@@ -428,6 +438,7 @@ export class AudioCleanupService {
     this.covers =
       this.stage6 && switcher
         ? new AudioCovers({
+            library,
             db: opts.db,
             stage6: this.stage6,
             media: opts.roots?.media ?? null,
@@ -492,12 +503,12 @@ export class AudioCleanupService {
     await this.runningCovers;
     await this.running7;
     await this.snapshotting;
-    this.lock.release(DISK_OWNERS.audio7);
+    this.lock.release(this.own(DISK_OWNERS.audio7));
     this.lock.release(this.own(DISK_OWNERS.audio1));
     this.lock.release(this.own(DISK_OWNERS.audio3));
     this.lock.release(this.own(DISK_OWNERS.audio4));
-    this.lock.release(DISK_OWNERS.audio6);
-    this.lock.release(DISK_OWNERS.audio6switch);
+    this.lock.release(this.own(DISK_OWNERS.audio6));
+    this.lock.release(this.own(DISK_OWNERS.audio6switch));
   }
 
   tick(): Promise<void> {
@@ -527,7 +538,7 @@ export class AudioCleanupService {
     this.round3();
     this.round4();
     this.round5();
-    if (this.library.primary) {
+    if (this.stage6 || this.stage7) {
       this.round6();
       this.roundSwitch();
       this.round7();
@@ -782,7 +793,7 @@ export class AudioCleanupService {
     let p = this.stage4.progress();
     // A new stage-3 analysis, or units built by older code (WP21c follow-up (2): titles and
     // folders), start over from the units; every answer comes from the cache.
-    if (!p || stage4StartsOver(p, s3.analysisId)) {
+    if (!p || stage4StartsOver(p, s3.analysisId, this.library)) {
       if (this.running4) return;
       if (p)
         this.log(
@@ -1004,9 +1015,9 @@ export class AudioCleanupService {
     if (!s6) return 'The audiobook folders are not set up';
     const st = getAudioStage(this.db, this.r(6));
     if (st.pauseReason) return `Paused: ${st.pauseDetail ?? st.pauseReason}`;
-    if (librarySwitched(this.db))
+    if (librarySwitched(this.db, this.library))
       return 'Built, checked and switched: new books are added by stage 7';
-    const { ids, problem } = stageIds(this.db);
+    const { ids, problem } = stageIds(this.db, this.library);
     const p = s6.progress();
     if (!ids && !s6.buildStarted(p)) return problem ?? 'Waiting for stages 1-5';
     const lock = this.lock.state();
@@ -1023,7 +1034,7 @@ export class AudioCleanupService {
       case 'planned':
         return st.mode === 'on'
           ? 'Starting the build'
-          : 'Preview: planned, nothing written. Switch On to build japanese-new';
+          : `Preview: planned, nothing written. Switch On to build ${this.library.buildFolders.main}`;
       case 'walk_before':
       case 'walk_after':
         if (st.mode !== 'on' && p.phase === 'walk_before')
@@ -1038,7 +1049,7 @@ export class AudioCleanupService {
         if (s6.isHanding())
           return 'Building: the linking sidecar makes the folders, links and metadata files';
         if (lock.calibreApplying) return `Waiting for the disk: ${lock.calibreApplying}`;
-        if (lock.holder && lock.holder.owner !== DISK_OWNERS.audio6)
+        if (lock.holder && lock.holder.owner !== this.own(DISK_OWNERS.audio6))
           return `Waiting for the disk: ${lock.holder.owner} is using it`;
         if (lock.waiting.some((w) => w.side === 'calibre'))
           return 'Giving the disk to the Calibre cleanup';
@@ -1223,6 +1234,11 @@ export class AudioCleanupService {
   }
 
   /** The linking sidecar's routes (/api/v1/cleanup-link/*). */
+  /** WP22b: whether the switch or the daily run wants the sidecar to poll quickly. */
+  linkActive(): boolean {
+    return !!(this.switcher?.active() || this.stage7?.active() || this.stage6?.active());
+  }
+
   linkHeartbeat(body: Parameters<AudioStage6['heartbeat']>[0]) {
     if (!this.stage6) throw new Error('The audiobook folders are not set up');
     const r = this.stage6.heartbeat(body);
@@ -1231,7 +1247,52 @@ export class AudioCleanupService {
   }
 
   linkClaim(): LinkBatch | SwitchBatch | ArrivalBatch | LibraryBatch | null {
+    // WP22b: another library's batches go only to a sidecar that knows its folders (1.5.0).
+    if (!this.library.primary) {
+      const v = this.db.prepare('SELECT version FROM link_sidecar_status WHERE id = 1').get() as
+        | { version: string | null }
+        | undefined;
+      if (!versionAtLeast(v?.version ?? null, ENGLISH_SIDECAR_VERSION)) return null;
+    }
+    // WP22b: each component's batch names its library (the sidecar's roots).
     return this.switcher?.claim() ?? this.stage7?.claim() ?? this.stage6?.claim() ?? null;
+  }
+
+  /**
+   * WP22b: whether a sidecar batch is this library's (its run or analysis): one sidecar works for
+   * both libraries, so its report goes to the service that handed the batch out.
+   */
+  ownsLinkBatch(batchId: number): boolean {
+    const db = this.db;
+    if (batchId >= ARRIVAL_BATCH_BASE) {
+      const t = batchId >= LIBRARY_BATCH_BASE ? 'audio_library_batches' : 'audio_arrival_batches';
+      const r = db
+        .prepare(
+          `SELECT r.library FROM ${t} b JOIN audio_arrival_runs r ON r.id = b.run_id WHERE b.id = ?`,
+        )
+        .get(batchId) as { library: string } | undefined;
+      return r?.library === this.library.key;
+    }
+    if (batchId >= SWITCH_BATCH_BASE) {
+      const r = db
+        .prepare('SELECT run_id FROM audio_switch_batches WHERE id = ?')
+        .get(batchId - SWITCH_BATCH_BASE) as { run_id: string } | undefined;
+      return !!r && !!this.switcher && r.run_id === this.switcher.progress()?.runId;
+    }
+    const r = db
+      .prepare('SELECT analysis_id FROM audio_build_batches WHERE id = ?')
+      .get(batchId) as { analysis_id: string } | undefined;
+    return !!r && !!this.stage6 && r.analysis_id === this.stage6.progress()?.analysisId;
+  }
+
+  /** WP22b: whether this library's switch runs (the other library's waits). */
+  switchRunning(): boolean {
+    return this.switcher?.isRunning() ?? false;
+  }
+
+  /** WP22b: this library's daily run, for the other library's schedule. */
+  stage7Brief(): { running: boolean; off: boolean; lastScheduledDay: string | null } | null {
+    return this.stage7?.brief() ?? null;
   }
 
   linkReport(batchId: number, results: LinkOpResult[]) {

@@ -83,6 +83,7 @@
   import CleanupAudioDups from './cleanup-audio-dups.svelte';
   import CleanupAudioOnline from './cleanup-audio-online.svelte';
   import CleanupAudioMeta from './cleanup-audio-meta.svelte';
+  import { libraryCopy, libraryText } from '$lib/cleanup/audio-library-text';
   import CleanupAudioSwitch from './cleanup-audio-switch.svelte';
   import CleanupAudioArrivals from './cleanup-audio-arrivals.svelte';
   import CleanupAudioArrivalsLists from './cleanup-audio-arrivals-lists.svelte';
@@ -106,11 +107,13 @@
 
   export let api: CleanupApi;
   /**
-   * WP22a: the audiobook library shown ('japanese' or 'english'). The English library has stages
-   * 1-5 (analysis only); its build, switch and daily run come later.
+   * WP22a: the audiobook library shown ('japanese' or 'english'). WP22b: the English library has
+   * stages 1-7 (its own build, switch, daily run and library changes; no ebook pass).
    */
   export let library = 'japanese';
   $: english = library === 'english';
+  /** WP22b: the build's, switch's and daily run's words with the library's folder names. */
+  $: L = (s: string | null | undefined) => libraryText(s, library);
 
   const POLL_MS = 5000;
   const PAGE = 50;
@@ -252,17 +255,17 @@
       gate: metaGateSummary(p5?.gate)
     },
     6: {
-      bars: bars6,
-      lines: audioStage6Lines(s6),
-      waiting: s6?.waiting ?? status?.stage6?.waiting ?? null,
+      bars: bars6.map((b) => ({ ...b, label: L(b.label) })),
+      lines: audioStage6Lines(s6).map(L),
+      waiting: L(s6?.waiting ?? status?.stage6?.waiting ?? '') || null,
       found: [],
       done: p6?.phase === 'done' || p6?.phase === 'planned',
-      summary: stage6Summary(s6),
+      summary: L(stage6Summary(s6)),
       gate: null
     }
   } as Record<number, StageView>;
   function hint(stage: AudioStageRow): string {
-    if (stage.stage === 6) return STAGE6_HINTS[stage.mode];
+    if (stage.stage === 6) return L(STAGE6_HINTS[stage.mode]);
     const mode = stage.mode === 'on' ? 'analyse' : stage.mode;
     if (stage.stage === 5) return STAGE5_HINTS[mode];
     if (stage.stage === 4) return english ? STAGE4_HINTS_EN[mode] : STAGE4_HINTS[mode];
@@ -357,7 +360,11 @@
   async function setMode(stage: AudioStageRow, mode: AudioStageMode | 'on') {
     if (stage.mode === mode) return;
     // On builds japanese-new on the NAS: it asks first.
-    if (mode === 'on' && !(await confirmDestructive(buildOnCopy(stage6Summary(s6))))) return;
+    if (
+      mode === 'on' &&
+      !(await confirmDestructive(libraryCopy(buildOnCopy(L(stage6Summary(s6))), library)))
+    )
+      return;
     actionError = '';
     try {
       status = await api.setAudioStageMode(stage.stage, mode);
@@ -639,12 +646,12 @@
           {/if}
           {#if stage.stage === 6 && s6 && stage.mode !== 'off'}
             {#if s6.waiting && views[6].done && !stage.pauseReason}
-              <p class="text-sm text-c-muted" data-testid="audio-waiting-6-done">{s6.waiting}</p>
+              <p class="text-sm text-c-muted" data-testid="audio-waiting-6-done">{L(s6.waiting)}</p>
             {/if}
             {#if stage.mode === 'analyse' && p6?.phase === 'planned' && s6.onRefusals?.length}
               <p class="c-notice text-sm" data-testid="audio-build-refusals">
                 <b>Can’t build yet:</b>
-                {s6.onRefusals.join('; ')}
+                {L(s6.onRefusals.join('; '))}
               </p>
             {/if}
             {#if p6?.check}
@@ -654,7 +661,12 @@
             {/if}
           {/if}
           {#if stage.stage === 6 && status?.switch?.available && (p6?.phase === 'done' || (status.switch.state ?? 'none') !== 'none')}
-            <CleanupAudioSwitch {api} sw={status.switch} onStatus={(next) => (status = next)} />
+            <CleanupAudioSwitch
+              {api}
+              {library}
+              sw={status.switch}
+              onStatus={(next) => (status = next)}
+            />
           {/if}
           {#if stage.stage === 4 && s4 && stage.mode !== 'off'}
             {#if s4.fetcher && !s4.fetcher.online}
@@ -704,7 +716,7 @@
                 </div>
               {/if}
               {#each views[stage.stage].lines as line}
-                <p>{line}</p>
+                <p>{L(line)}</p>
               {/each}
               {#each views[stage.stage].found as line}
                 <p data-testid="audio-found-{stage.stage}">{line}</p>
@@ -732,7 +744,7 @@
                   <p class="font-medium">
                     Checked on the labeled books: {p5.gate.passed ? '✓ passes' : '✗ not passed'}
                   </p>
-                  {#each metaGateLines(p5.gate) as line}<p>{line}</p>{/each}
+                  {#each metaGateLines(p5.gate) as line}<p>{L(line)}</p>{/each}
                   {#each p5.gate.misses.slice(0, 10) as m (`${m.id}:${m.field}`)}
                     <p class="font-bold">{metaMissLine(m)}</p>
                   {/each}
@@ -759,7 +771,7 @@
                     <p class="font-medium">
                       The check: {p6.check.passed ? '✓ passed' : '✗ not passed'}
                     </p>
-                    {#each checkLines(p6) as line}<p>{line}</p>{/each}
+                    {#each checkLines(p6) as line}<p>{L(line)}</p>{/each}
                     {#each labelDiffLines(p6).slice(0, 20) as line}<p class="text-c-muted">
                         {line}
                       </p>{/each}
@@ -805,15 +817,10 @@
       {/if}
     {/each}
 
-    {#if english}
-      <p class="max-w-prose text-sm" data-testid="audio-english-later">
-        The English library is only analysed for now: building it, its daily run and its changes
-        come later.
-      </p>
-    {/if}
     {#if stage7 && status.stage7?.available}
       <CleanupAudioArrivals
         {api}
+        {library}
         {status}
         stage={stage7}
         stageBars={stage7Bars}

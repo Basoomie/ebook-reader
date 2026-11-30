@@ -29,6 +29,9 @@ export const AUDIO_STAGE_NAMES: Record<number, string> = {
   13: 'Duplicates (same recording)',
   14: 'Online sources (Audible US and UK)',
   15: 'Metadata (rules and AI setup E)',
+  // WP22b: the English build and daily run (rows 16-17).
+  16: 'Build the new library (english-new)',
+  17: 'New arrivals (daily)',
 };
 
 /** Stages with a mode in this build (stage 0 is taken on request). */
@@ -121,7 +124,8 @@ export function setAudioStageMode(
   const { library, stage: n } = stageOfRow(stage);
   if (!AUDIO_ANALYSIS_STAGES.includes(n) || !library.stages.includes(n))
     throw new Error('This stage has no mode');
-  if (mode === 'on' && (!AUDIO_ON_STAGES.includes(n) || !library.primary))
+  // WP22b: every library's stages 6 and 7 (the English library has no stage 8).
+  if (mode === 'on' && !AUDIO_ON_STAGES.includes(n))
     throw new Error('Only stages 6 (the build) and 7 (new arrivals) can be switched on');
   const l = loc(stage);
   db.prepare(`UPDATE ${l.table} SET mode = ?, updated_at = ? WHERE ${l.where}`).run(

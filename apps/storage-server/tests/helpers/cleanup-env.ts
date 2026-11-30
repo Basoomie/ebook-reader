@@ -14,6 +14,7 @@ import {
   AudioCleanupService,
   type AudioCleanupOptions,
 } from '../../src/cleanup/audio/audio-cleanup-service';
+import { ENGLISH_AUDIO } from '../../src/cleanup/audio/library';
 import type { CleanupOptions } from '../../src/cleanup/routes';
 import { initDatabase } from '../../src/db/database';
 import { createToken } from '../../src/db/tokens';
@@ -33,6 +34,8 @@ export interface CleanupEnv {
   service: CleanupService;
   /** The audiobook cleanup (WP21a), when asked for. */
   audio: AudioCleanupService | null;
+  /** WP22b: the English library's audiobook cleanup, when asked for. */
+  english: AudioCleanupService | null;
   app: ReturnType<typeof createApp>;
   libraryId: () => string;
   userToken: () => string;
@@ -52,10 +55,13 @@ export async function makeCleanupEnv({
   leaseSeconds,
   service: serviceOptions = {},
   audio: audioOptions,
+  english: englishOptions,
 }: {
   leaseSeconds?: number;
   service?: Partial<CleanupServiceOptions>;
   audio?: Partial<AudioCleanupOptions>;
+  /** WP22b: the English library's service beside the Japanese one (its library is set here). */
+  english?: Partial<AudioCleanupOptions>;
 } = {}): Promise<{
   env: CleanupEnv;
   setup: () => Promise<void>;
@@ -108,7 +114,37 @@ export async function makeCleanupEnv({
         ...audioOptions,
       })
     : null;
-  const cleanup: CleanupOptions = { service, audio };
+  // WP22b: the English library's service, as index.ts makes it (the Japanese one's partner).
+  let englishRef: AudioCleanupService | null = null;
+  if (audio && englishOptions) {
+    const o = audio as unknown as { opts: AudioCleanupOptions };
+    o.opts.otherStage7 = () => englishRef?.stage7Brief() ?? null;
+    o.opts.otherSwitchRunning = () => englishRef?.switchRunning() ?? false;
+  }
+  const english =
+    audio && englishOptions
+      ? new AudioCleanupService({
+          db: cleanupState.db,
+          secrets: service.secrets,
+          lock: service.diskLock,
+          roots: null,
+          tools: { ffprobePath: 'ffprobe', ffmpegPath: 'ffmpeg' },
+          aiRunner: service.aiRunner,
+          library: ENGLISH_AUDIO,
+          otherReading: () => audio.readingNow(),
+          otherStage7: () => audio.stage7Brief(),
+          otherSwitchRunning: () => audio.switchRunning(),
+          log,
+          logError,
+          ...englishOptions,
+        })
+      : null;
+  englishRef = english;
+  const cleanup: CleanupOptions = {
+    service,
+    audio,
+    ...(english ? { audioLibraries: { english } } : {}),
+  };
   const app = createApp({
     config,
     database: state,
@@ -131,6 +167,7 @@ export async function makeCleanupEnv({
     indexer,
     service,
     audio,
+    english,
     app,
     libraryId,
     userToken: () => createToken(db, listUsers(db)[0].id, 'test').token,
@@ -157,6 +194,7 @@ export async function makeCleanupEnv({
     },
     logs,
     close: async () => {
+      await english?.stop();
       await audio?.stop();
       await service.stop();
       await indexer.stop();

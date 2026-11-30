@@ -54,6 +54,8 @@ import {
   type SiteCounts,
 } from './stage4/eta';
 import { FetchQueue, LABELED_PRIORITY, backoffKey } from './stage4/queue';
+import { fetchRequestCounts, lastAttempts, recentAttempts } from './stage4/fetch-figures';
+import { stage2CountsOf } from './proposal-counts';
 import { FetcherSlots, slotStateRow, type FetcherSlot } from './stage4/fetch-slots';
 import { BookArrivals } from './arrivals/run';
 import {
@@ -66,6 +68,7 @@ import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { SharedIdsPass } from './shared-ids/pass';
 import { SeriesLinksPass } from './series-links/pass';
+import { WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
 import { recentPaceLeftMs } from './move/pace';
 import { moveAnalysisId } from './move/state';
@@ -620,7 +623,7 @@ export class CleanupService {
           source: {
             books: (lib) => a4.seriesPairBooks(lib),
             facts: (lib, uuid) => a4.seriesPairFacts(lib, uuid),
-            stamp: (lib) => a4.snapshotStamp(lib),
+            stamp: (lib) => a4.snapshotStampAsync(lib),
           },
           batches: this.batches.stage4,
           targetLibrary: () => libraryId,
@@ -692,6 +695,18 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    // Ids of another volume: this library's pass (wrong-volume/pass.ts).
+    if (a4)
+      parts.wrongVolume = new WrongVolumePass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
       {
@@ -744,6 +759,7 @@ export class CleanupService {
     this.runListings();
     this.runSharedIds();
     this.runSeriesLinks();
+    this.runWrongVolume();
     if (this.stopped) return;
     for (const lib of this.cleanupLibraries()) {
       if (this.lp(lib).analysing4) continue;
@@ -1415,6 +1431,7 @@ export class CleanupService {
     this.runListings();
     this.runSharedIds();
     this.runSeriesLinks();
+    this.runWrongVolume();
   }
 
   /**
@@ -1655,6 +1672,60 @@ export class CleanupService {
     this.runSeriesLinksOf(target);
   }
 
+  /**
+   * Ids of another volume: each library's pass in its own loop (each step works about 25 ms).
+   * Woken by the 5 s round, by answers (its requests) and by the card.
+   */
+  runWrongVolume(): void {
+    for (const lib of this.cleanupLibraries()) this.runWrongVolumeOf(lib);
+  }
+
+  private runWrongVolumeOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.wrongVolume;
+    if (P.wrongVolumeRunning || this.stopped || !pass) return;
+    P.wrongVolumeRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: ids of another volume failed:', err);
+      } finally {
+        P.wrongVolumeRunning = null;
+        P.wrongVolumeCache = null;
+      }
+    })();
+  }
+
+  /** Ids of another volume: a library's pass (null: no such cleanup library, or none set up). */
+  wrongVolumeOf(target: string | null): WrongVolumePass | null {
+    if (!target) return null;
+    return this.lp(target).wrongVolume;
+  }
+
+  /** Its card; cached 5 s. */
+  wrongVolumeStatus(target: string | null, now = Date.now()): unknown {
+    if (!target) return null;
+    const P = this.lp(target);
+    const pass = P.wrongVolume;
+    if (!pass) return null;
+    if (P.wrongVolumeCache && now - P.wrongVolumeCache.at < 5_000) return P.wrongVolumeCache.value;
+    const value = pass.status();
+    P.wrongVolumeCache = { at: now, value };
+    return value;
+  }
+
+  /** Drops the card's cached status (after the user's change on the page) and works at once. */
+  wrongVolumeChanged(target: string | null): void {
+    if (!target) return;
+    this.lp(target).wrongVolumeCache = null;
+    this.runWrongVolumeOf(target);
+  }
+
   /** A library's pass (null: no such cleanup library, or none set up). */
   formatsOf(target: string | null): FormatsPass | null {
     if (!target) return null;
@@ -1847,7 +1918,9 @@ export class CleanupService {
             (
               this.db
                 .prepare(
-                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_from
+                  // cleanup.db 56's index (the moves were sorted, each read past its JSON
+                  // columns: 0.3-0.64 s on the NAS; the server's stalls, part 8).
+                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_moved
                    WHERE from_library_id = ? ORDER BY moved_at DESC LIMIT 200`,
                 )
                 .all(lib) as { moved_at: number }[]
@@ -2996,22 +3069,10 @@ export class CleanupService {
     if (P.status4Cache && now - P.status4Cache.at < 30_000) return P.status4Cache.value;
     const p = P.analysis4?.progress() ?? null;
     const s = getSettings(this.db).fetch;
-    const counts = this.db
-      .prepare('SELECT site, state, COUNT(*) AS n FROM fetch_requests GROUP BY site, state')
-      .all() as { site: string; state: string; n: number }[];
-    const recent = this.db
-      .prepare(
-        `SELECT site, COUNT(*) AS n, SUM(outcome = 'challenge') AS challenges, SUM(outcome = 'error') AS errors,
-           AVG(ms) AS ms, MIN(at) AS first FROM fetch_attempts WHERE at >= ? GROUP BY site`,
-      )
-      .all(now - 20 * 60_000) as {
-      site: string;
-      n: number;
-      challenges: number;
-      errors: number;
-      ms: number | null;
-      first: number;
-    }[];
+    // Counted by cleanup.db 51's triggers, and each site's recent attempts on its own index (the
+    // whole queue was read on each look: the server's stalls, part 4).
+    const counts = fetchRequestCounts(this.db);
+    const recent = recentAttempts(this.db, CALIBRE_FETCH_SITES, now - 20 * 60_000);
     const totals = this.db
       .prepare('SELECT site, attempts AS n, challenges, errors, busy FROM fetch_sites')
       .all() as { site: string; n: number; challenges: number; errors: number; busy: number }[];
@@ -3021,19 +3082,15 @@ export class CleanupService {
     // queues taking turns in one 20 s slot.
     const idleMs = (s.challengeBackoffMaxSeconds + 60) * 1000;
     // Each site's last 501 straight from its index (two sites together in one query sort all
-    // their requests), merged for Amazon's slot.
-    const lastAttempts = this.db.prepare(
-      `SELECT a.at, r.created_at AS created FROM fetch_attempts a
-       JOIN fetch_requests r ON r.id = a.request_id
-       WHERE a.site = ? ORDER BY a.at DESC LIMIT 501`,
-    );
+    // their requests), merged for Amazon's slot; their requests' creation times kept between
+    // looks (fetch-figures.ts).
     const oldestOpen = this.db.prepare(
       `SELECT MIN(created_at) AS m FROM fetch_requests
        WHERE site = ? AND state IN ('queued', 'leased')`,
     );
     const pace = (group: string[]): number | null => {
       const rows = group
-        .flatMap((g) => lastAttempts.all(g) as { at: number; created: number }[])
+        .flatMap((g) => lastAttempts(this.db, g))
         .sort((a, b) => b.at - a.at)
         .slice(0, 501);
       const openSince = () => {
@@ -3139,8 +3196,11 @@ export class CleanupService {
           target && p
             ? (this.db
                 .prepare(
-                  `SELECT field, class, COUNT(*) AS n FROM proposed_changes WHERE stage = 4 AND library_id = ?
-                 AND state = 'proposed' AND analysis_id = ? GROUP BY field, class`,
+                  // From cleanup.db 49's proposal_counts (counting the rows took 0.23-0.65 s on
+                  // the NAS: the server's stalls, part 8), in the rows' index order.
+                  `SELECT field, class, SUM(n) AS n FROM proposal_counts WHERE stage = 4 AND library_id = ?
+                 AND state = 'proposed' AND analysis_id = ? GROUP BY field, class HAVING SUM(n) > 0
+                 ORDER BY field, class`,
                 )
                 .all(target, p.analysisId) as { field: string; class: string; n: number }[])
             : [],
@@ -3673,17 +3733,7 @@ export class CleanupService {
   ): { field: string; class: string; state: string; n: number }[] {
     target = target ?? this.targetLibrary();
     if (!target) return [];
-    return this.db
-      .prepare(
-        `SELECT field, class, state, COUNT(*) AS n FROM proposed_changes WHERE stage = 2 AND library_id = ?
-         AND (${CURRENT_PROPOSALS_SQL} OR decided_by IS NOT NULL) GROUP BY field, class, state`,
-      )
-      .all(target, currentAnalysisId(this.db, target, 2)) as {
-      field: string;
-      class: string;
-      state: string;
-      n: number;
-    }[];
+    return stage2CountsOf(this.db, target, currentAnalysisId(this.db, target, 2));
   }
 
   stage2SkipReasons(target: string | null): { reason: string; count: number }[] {

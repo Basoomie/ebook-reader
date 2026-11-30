@@ -12,12 +12,22 @@
  *   story tags, adaptations and format come first. Genres: the paired ebook's genres and subjects
  *   (stage 8), else none.
  * - The subtitle stays empty (decided 2026-11-17); covers are left to ABS (embedded art).
+ * - WP22b, the English library: its own tag names ("Dramatized", "Multiple Narrators"), the
+ *   Abridged flag and the genres from stage 5 (Audible's categories), Audible US and UK ids as
+ *   the ASIN. A Japanese book's bytes are exactly as before (no `abridged` value, Japanese tags).
  */
 import type { SeriesEntry } from './meta-rules';
 import { formatPosition } from './build-names';
 
 export const TAG_DRAMA = 'ドラマCD';
 export const TAG_MULTI_NARRATOR = '複数ナレーター';
+
+/** A library's tag names (the Japanese ones by default). */
+export interface MetadataTags {
+  drama: string;
+  multiNarrator: string;
+}
+const JAPANESE_TAGS: MetadataTags = { drama: TAG_DRAMA, multiNarrator: TAG_MULTI_NARRATOR };
 
 /** A recording's values as the build uses them. */
 export interface BookValues {
@@ -28,6 +38,8 @@ export interface BookValues {
   series: SeriesEntry[] | null;
   drama: boolean;
   multiNarrator: boolean;
+  /** WP22b: an abridged recording (English stage 5's `abridged`; never set for Japanese). */
+  abridged?: boolean;
   publisher: string | null;
   year: number | null;
   language: string | null;
@@ -73,6 +85,7 @@ export function bookValues(values: Record<string, unknown>, fallbackTitle: strin
       : null,
     drama: values.drama === true,
     multiNarrator: values.multi_narr === true,
+    abridged: values.abridged === true,
     publisher: str(values.publisher),
     year: typeof year === 'number' && Number.isFinite(year) ? Math.trunc(year) : null,
     language: str(values.language),
@@ -92,15 +105,18 @@ export function absSeries(s: SeriesEntry): string {
 /** The Audible ASIN of a store id, else null. */
 export function asinOf(storeId: string | null): string | null {
   if (!storeId) return null;
-  const m = /^audible:([A-Z0-9]{10})$/.exec(storeId);
+  const m = /^audible(?:-us|-uk)?:([A-Z0-9]{10})$/.exec(storeId);
   return m ? m[1] : null;
 }
 
 /** The metadata.json object, keys in ABS's own order. */
-export function absMetadata(v: BookValues): Record<string, unknown> {
+export function absMetadata(
+  v: BookValues,
+  names: MetadataTags = JAPANESE_TAGS,
+): Record<string, unknown> {
   const tags: string[] = [...(v.ebookTags ?? [])];
-  if (v.drama && !tags.includes(TAG_DRAMA)) tags.push(TAG_DRAMA);
-  if (v.multiNarrator && !tags.includes(TAG_MULTI_NARRATOR)) tags.push(TAG_MULTI_NARRATOR);
+  if (v.drama && !tags.includes(names.drama)) tags.push(names.drama);
+  if (v.multiNarrator && !tags.includes(names.multiNarrator)) tags.push(names.multiNarrator);
   return {
     tags,
     title: v.title,
@@ -117,11 +133,11 @@ export function absMetadata(v: BookValues): Record<string, unknown> {
     asin: asinOf(v.storeId),
     language: v.language,
     explicit: false,
-    abridged: false,
+    abridged: v.abridged === true,
   };
 }
 
 /** The file's bytes (UTF-8, two-space indent as ABS writes it, a final newline). */
-export function metadataBytes(v: BookValues): Buffer {
-  return Buffer.from(JSON.stringify(absMetadata(v), null, 2) + '\n', 'utf8');
+export function metadataBytes(v: BookValues, names: MetadataTags = JAPANESE_TAGS): Buffer {
+  return Buffer.from(JSON.stringify(absMetadata(v, names), null, 2) + '\n', 'utf8');
 }

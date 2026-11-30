@@ -1,0 +1,223 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>終わりのセラフ 鏡貴也 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?title=%E7%B5%82%E3%82%8F%E3%82%8A%E3%81%AE%E3%82%BB%E3%83%A9%E3%83%95&amp;creator=%E9%8F%A1%E8%B2%B4%E4%B9%9F&amp;cnt=40</link>
+    <description>Search results for title=終わりのセラフ creator=鏡貴也 cnt=40</description>
+    <language>ja</language>
+    <openSearch:totalResults>84</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>40</openSearch:itemsPerPage>
+    <item>
+      <title>終わりのセラフ : 一瀬グレン、19歳の世界再誕</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I028706683</link>
+      
+      <author>鏡, 貴也,鏡貴也 [著]</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I028706683</guid>
+      <pubDate>Mon, 22 Jan 2018 18:43:42 +0900</pubDate>
+      <dc:title>終わりのセラフ : 一瀬グレン、19歳の世界再誕</dc:title>
+      <dcndl:titleTranscription>オワリ ノ セラフ : イチノセ グレン ジュウキュウサイ ノ リザレクション</dcndl:titleTranscription>
+      <dc:creator>鏡, 貴也</dc:creator>
+      <dcndl:creatorTranscription>カガミ, タカヤ</dcndl:creatorTranscription>
+      <dcndl:volume>1</dcndl:volume>
+      <dcndl:seriesTitle>講談社ラノベ文庫 ; か-3-2-1</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>コウダンシャ ラノベ ブンコ ; カ-3-2-1</dcndl:seriesTitleTranscription>
+      <dc:publisher>講談社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2017</dc:date>
+      <dcterms:issued>2017.12</dcterms:issued>
+      <dcndl:price>600円</dcndl:price>
+      <dc:extent>268p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-06-381636-5</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">028706683</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22995990</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">33703776</dc:identifier>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.lib.city.saitama.jp/bookdetail?num=2761322&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://opac.lib.city.yokohama.lg.jp/winj/opac/switch-detail-iccap.do?bibid=1113552583"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001103480722"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001710084583"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000014429421"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib-sakai.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1007000794806"/>
+      <rdfs:seeAlso rdf:resource="https://opac.libnet.pref.okayama.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1009812181364"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.city.hiroshima.jp/winj/opac/switch-detail-iccap.do?bibid=1110216552"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I028706683"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=3849930"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1971993809760433334"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/06A0000000000011488A"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784063816365"/>
+      <dc:description> 2017</dc:description>
+    </item>
+<item>
+      <title>終わりのセラフ : 一瀬グレン、19歳の世界再誕</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I029338740</link>
+      
+      <author>鏡, 貴也,鏡貴也 [著]</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I029338740</guid>
+      <pubDate>Thu, 20 Dec 2018 19:56:24 +0900</pubDate>
+      <dc:title>終わりのセラフ : 一瀬グレン、19歳の世界再誕</dc:title>
+      <dcndl:titleTranscription>オワリ ノ セラフ : イチノセ グレン ジュウキュウサイ ノ リザレクション</dcndl:titleTranscription>
+      <dc:creator>鏡, 貴也</dc:creator>
+      <dcndl:creatorTranscription>カガミ, タカヤ</dcndl:creatorTranscription>
+      <dcndl:volume>2</dcndl:volume>
+      <dcndl:seriesTitle>講談社ラノベ文庫 ; か-3-2-2</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>コウダンシャ ラノベ ブンコ ; カ-3-2-2</dcndl:seriesTitleTranscription>
+      <dc:publisher>講談社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2018</dc:date>
+      <dcterms:issued>2018.11</dcterms:issued>
+      <dcndl:price>600円</dcndl:price>
+      <dc:extent>218p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-06-514385-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">029338740</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">23146372</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">33850218</dc:identifier>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.lib.city.saitama.jp/bookdetail?num=2859797&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001103561573"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001810077352"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000014602172"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib-sakai.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1007000884812"/>
+      <rdfs:seeAlso rdf:resource="https://opac.libnet.pref.okayama.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1009812268951"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I029338740"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=3958859"/>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1971993809760432259"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/06A0000000000077916G"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784065143858"/>
+      <dc:description> 2018</dc:description>
+    </item>
+<item>
+      <title>終わりのセラフ</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I028903959</link>
+      
+      <author>鏡, 貴也,山本, ヤマト,降矢, 大輔,鏡貴也 原作,山本ヤマト 漫画,降矢大輔 コンテ構成</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I028903959</guid>
+      <pubDate>Mon, 24 Jan 2022 20:40:39 +0900</pubDate>
+      <dc:title>終わりのセラフ</dc:title>
+      <dcndl:titleTranscription>オワリ ノ セラフ</dcndl:titleTranscription>
+      <dc:creator>鏡, 貴也</dc:creator>
+      <dc:creator>山本, ヤマト</dc:creator>
+      <dc:creator>降矢, 大輔</dc:creator>
+      <dcndl:creatorTranscription>カガミ, タカヤ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ヤマモト, ヤマト</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>フルヤ, ダイスケ</dcndl:creatorTranscription>
+      <dcndl:volume>16</dcndl:volume>
+      <dcndl:seriesTitle>ジャンプコミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2018</dc:date>
+      <dcterms:issued>2018.4</dcterms:issued>
+      <dcndl:price>438円</dcndl:price>
+      <dc:extent>168p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-881406-3</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">028903959</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">23039900</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">07405656</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I028903959"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16538703"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088814063"/>
+      <dc:description> 2018</dc:description>
+    </item>
+<item>
+      <title>終わりのセラフ : 一瀬グレン、16歳の破滅</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I024609756</link>
+      
+      <author>鏡, 貴也,鏡貴也 [著]</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I024609756</guid>
+      <pubDate>Thu, 4 Jul 2013 23:24:14 +0900</pubDate>
+      <dc:title>終わりのセラフ : 一瀬グレン、16歳の破滅</dc:title>
+      <dcndl:titleTranscription>オワリ ノ セラフ : イチノセ グレン ジュウロクサイ ノ カタストロフィ</dcndl:titleTranscription>
+      <dc:creator>鏡, 貴也</dc:creator>
+      <dcndl:creatorTranscription>カガミ, タカヤ</dcndl:creatorTranscription>
+      <dcndl:volume>2</dcndl:volume>
+      <dcndl:seriesTitle>講談社ラノベ文庫 ; か-3-1-2</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>コウダンシャ ラノベ ブンコ ; カ-3-1-2</dcndl:seriesTitleTranscription>
+      <dc:publisher>講談社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2013</dc:date>
+      <dcterms:issued>2013.7</dcterms:issued>
+      <dcndl:price>600円</dcndl:price>
+      <dc:extent>255p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-06-375311-0</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">024609756</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22266152</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">32944256</dc:identifier>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.hokkaido.jp/wo/opc_srh/"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.city.saitama.jp/bookdetail?num=351143&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://opac.lib.city.yokohama.lg.jp/winj/opac/switch-detail-iccap.do?bibid=1113065636"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001103043903"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001310037977"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000012763177"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib-sakai.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1007000322148"/>
+      <rdfs:seeAlso rdf:resource="https://opac.libnet.pref.okayama.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1009811688544"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.city.hiroshima.jp/winj/opac/switch-detail-iccap.do?bibid=1103523667"/>
+      <rdfs:seeAlso rdf:resource="https://opac.miraionlibrary.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000002169165"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I024609756"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=2695414"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B12916065"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/0637531100100011000P"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784063753110"/>
+      <dc:description> 2013</dc:description>
+    </item>
+<item>
+      <title>終わりのセラフ : 一瀬グレン、16歳の破滅</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I025141343</link>
+      
+      <author>鏡, 貴也,鏡貴也 [著]</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I025141343</guid>
+      <pubDate>Mon, 10 Feb 2014 23:27:48 +0900</pubDate>
+      <dc:title>終わりのセラフ : 一瀬グレン、16歳の破滅</dc:title>
+      <dcndl:titleTranscription>オワリ ノ セラフ : イチノセ グレン ジュウロクサイ ノ カタストロフィ</dcndl:titleTranscription>
+      <dc:creator>鏡, 貴也</dc:creator>
+      <dcndl:creatorTranscription>カガミ, タカヤ</dcndl:creatorTranscription>
+      <dcndl:volume>3</dcndl:volume>
+      <dcndl:seriesTitle>講談社ラノベ文庫 ; か-3-1-3</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>コウダンシャ ラノベ ブンコ ; カ-3-1-3</dcndl:seriesTitleTranscription>
+      <dc:publisher>講談社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2014</dc:date>
+      <dcterms:issued>2014.1</dcterms:issued>
+      <dcndl:price>600円</dcndl:price>
+      <dc:extent>257p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-06-375354-7</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">025141343</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22355071</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">33040412</dc:identifier>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.hokkaido.jp/wo/opc_srh/"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib.city.saitama.jp/bookdetail?num=407961&amp;ctg=1"/>
+      <rdfs:seeAlso rdf:resource="https://www.toshokan.city.shizuoka.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001103102466"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.city.nagoya.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1001310131329"/>
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000012891644"/>
+      <rdfs:seeAlso rdf:resource="https://www.lib-sakai.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1007000382377"/>
+      <rdfs:seeAlso rdf:resource="https://opac.libnet.pref.okayama.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1009811753923"/>
+      <rdfs:seeAlso rdf:resource="http://www.library.city.hiroshima.jp/winj/opac/switch-detail-iccap.do?bibid=1103582972"/>
+      <rdfs:seeAlso rdf:resource="https://opac.miraionlibrary.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000002228999"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I025141343"/>
+      <rdfs:seeAlso rdf:resource="https://library.sapie.or.jp/cgi-bin/CN1MN1?S00101=J00DTL04&amp;S00222=2695415"/>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B12989836"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/0637535400100011000D"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784063753547"/>
+      <dc:description> 2014</dc:description>
+    </item>
+</channel>
+</rss>

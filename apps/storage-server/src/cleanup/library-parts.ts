@@ -20,6 +20,7 @@ import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
 import type { SharedIdsPass } from './shared-ids/pass';
 import type { SeriesLinksPass } from './series-links/pass';
+import type { WrongVolumePass } from './wrong-volume/pass';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -52,6 +53,10 @@ export class LibraryParts {
   seriesLinks: SeriesLinksPass | null = null;
   seriesLinksRunning: Promise<void> | null = null;
   seriesLinksCache: Cache = null;
+  /** Ids of another volume (wrong-volume/pass.ts): this library's pass, its loop and its card. */
+  wrongVolume: WrongVolumePass | null = null;
+  wrongVolumeRunning: Promise<void> | null = null;
+  wrongVolumeCache: Cache = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;

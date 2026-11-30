@@ -1,0 +1,46 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>9784199509391 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?isbn=9784199509391</link>
+    <description>Search results for isbn=9784199509391</description>
+    <language>ja</language>
+    <openSearch:totalResults>1</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>200</openSearch:itemsPerPage>
+    <item>
+      <title>夜光雲のサリッサ</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I034454581</link>
+      
+      <author>松田, 未来,※Kome,松田未来 原作,※Kome 作画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I034454581</guid>
+      <pubDate>Fri, 30 Jan 2026 18:57:25 +0900</pubDate>
+      <dc:title>夜光雲のサリッサ</dc:title>
+      <dcndl:titleTranscription>ヤコウウン ノ サリッサ</dcndl:titleTranscription>
+      <dc:creator>松田, 未来</dc:creator>
+      <dc:creator>※Kome</dc:creator>
+      <dcndl:creatorTranscription>マツダ, ミキ</dcndl:creatorTranscription>
+      <dcndl:volume>15</dcndl:volume>
+      <dcndl:seriesTitle>Ryu comics special</dcndl:seriesTitle>
+      <dc:publisher>徳間書店</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2026</dc:date>
+      <dcterms:issued>2026.1</dcterms:issued>
+      <dcndl:price>1000円</dcndl:price>
+      <dc:extent>169 p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-19-950939-1</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">034454581</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">24215461</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <dc:description>出版</dc:description>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I034454581"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/19950939000000000005"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784199509391"/>
+      <dc:description> 2026</dc:description>
+    </item>
+</channel>
+</rss>

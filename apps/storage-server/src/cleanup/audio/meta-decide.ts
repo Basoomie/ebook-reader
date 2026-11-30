@@ -206,9 +206,21 @@ export interface MetaRulesProfile {
     narrators: string[] | null,
     record: RecordBrief | null,
     min: number,
+    drama: boolean | null,
   ) => boolean | null;
+  /**
+   * WP22b (English): a record stage 4 did not confirm lends none of its fields (store id,
+   * cover, description, genres, year, publisher, language): on the live English library 15 of
+   * the 18 such records were another work (podcasts, a news show, another author's book).
+   * Missing = the Japanese design, where they are flagged best guesses (decided 2026-11-19).
+   */
+  unconfirmedLendsNothing?: boolean;
   /** More fields from the record (English: abridged, genres, category paths), by rules alone. */
-  extra?: (ev: MetaEvidence, record: RecordBrief | null) => Record<string, unknown>;
+  extra?: (
+    ev: MetaEvidence,
+    record: RecordBrief | null,
+    confirmed: boolean,
+  ) => Record<string, unknown>;
 }
 
 const JAPANESE_RULES: MetaRulesProfile = {
@@ -359,16 +371,19 @@ export function decideUnit(
   // 4. 複数ナレーター follows the narrators
   const n = fields.narrators!.decision;
   const narr = n.value as string[] | null;
+  // WP22b (English, rule 3): a dramatization has a cast, as sure as the dramatization itself.
+  const dd = fields.drama!.decision;
+  const cast = !!P.multiNarrators && dd.value === true;
   fields.multi_narr = {
     decision: {
       value: P.multiNarrators
-        ? P.multiNarrators(narr, record, opts.multiNarratorMin)
+        ? P.multiNarrators(narr, record, opts.multiNarratorMin, dd.value as boolean | null)
         : narr
           ? narr.length >= opts.multiNarratorMin
           : null,
-      source: n.source,
-      flagged: n.flagged,
-      reason: n.reason,
+      source: cast ? dd.source : n.source,
+      flagged: cast ? dd.flagged : n.flagged,
+      reason: cast ? dd.reason : n.reason,
     },
     rules: null,
     primary: null,
@@ -377,7 +392,10 @@ export function decideUnit(
 
   // 5. the record's other fields, by rules alone
   const sf = storeFields(record);
-  const put = (name: MetaValueField, value: unknown) => {
+  // WP22b: the English library takes nothing from a record that is not confirmed.
+  const lends = confirmed || !P.unconfirmedLendsNothing;
+  const put = (name: MetaValueField, given: unknown) => {
+    const value = lends ? given : null;
     fields[name] = {
       decision:
         value === null || value === undefined
@@ -385,7 +403,11 @@ export function decideUnit(
               value: null,
               source: 'unknown',
               flagged: false,
-              reason: record ? null : 'No store record',
+              reason: !record
+                ? 'No store record'
+                : lends
+                  ? null
+                  : 'Its store record is not confirmed (the English library takes nothing from it)',
             }
           : confirmed
             ? { value, source: 'rules', flagged: false, reason: null }
@@ -402,9 +424,9 @@ export function decideUnit(
   };
   put('publisher', sf.publisher);
   put('year', sf.year);
-  if (record) put('language', sf.language);
+  if (record && lends) put('language', sf.language);
   else
-    // Without a record: the Japanese library's language, as sure as the folder it is in.
+    // Without a record: the library's language, as sure as the folder it is in.
     fields.language = {
       decision: { value: P.language, source: 'rules', flagged: false, reason: null },
       rules: { value: P.language, auto: true },
@@ -416,7 +438,7 @@ export function decideUnit(
   put('cover', sf.cover);
   // WP22a: the library's other fields from the record (English: abridged, genres, categories).
   if (P.extra)
-    for (const [name, value] of Object.entries(P.extra(ev, record)))
+    for (const [name, value] of Object.entries(P.extra(ev, record, confirmed)))
       put(name as MetaValueField, value);
   return { fields, record, recordConfirmed: confirmed, invented };
 }

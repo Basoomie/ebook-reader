@@ -33,8 +33,8 @@ import { getSettings } from './settings';
 import { listFieldPauses } from './stage2-gate';
 import { heldByGroup } from './format-gate';
 import { titleSort } from './title-rules';
-import { illustratorIsNames, readStage2Snapshot, type Stage2Book } from './stage2-snapshot';
-import { readStage4Extras, type Stage4Extras } from './stage4/snapshot4';
+import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
+import { readStage4ExtrasAsync, type Stage4Extras } from './stage4/snapshot4';
 import { LONG_AUTHOR_REASON, NAME_MAX_BYTES, calibreNameBytes } from './stage2-rules';
 import { fitTitle } from './title-fit';
 import { CALIBRE_AUTHOR_WORDS } from './calibre-names';
@@ -573,7 +573,7 @@ export class Stage2Batches {
   ): Promise<{ batch: BatchRow | null; reason: string | null }> {
     if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
     this.reviewSplitNames(libraryId);
-    this.liftNameHolds(libraryId);
+    await this.liftNameHolds(libraryId);
     const settings = getSettings(this.db);
     const pauses = listFieldPauses(this.db, libraryId, this.stage);
     const expand = (f: string) => (this.stage === 4 ? (STAGE4_PAUSED_FIELDS[f] ?? [f]) : [f]);
@@ -681,10 +681,11 @@ export class Stage2Batches {
     }
     // Check every book against Calibre now (the indexer's latest snapshot).
     const snapFile = snapshotFile(this.deps.cacheDir, libraryId);
-    const snap = readStage2Snapshot(snapFile);
-    const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
+    // Read a slice at a time (whole, 1.3 s and 0.7 s on the loaded NAS for every batch planned:
+    // the server's stalls, part 4).
+    const { byUuid } = await plannerSnapshot(snapFile);
     // Stage 4 also checks series, number and description against Calibre now.
-    const extras = this.stage === 4 ? readStage4Extras(snapFile) : null;
+    const extras = this.stage === 4 ? await readStage4ExtrasAsync(snapFile) : null;
     // Every write makes Calibre rebuild the folder and file names (lessons 2): a title too long
     // for them is fitted now, with Calibre's current values, in every stage's batch.
     const needsTitle = this.fitLongNames(
@@ -781,7 +782,7 @@ export class Stage2Batches {
    * goes back only when its own value fits. Your decisions are never touched. Reads the reader's
    * snapshot only when there are such holds and the snapshot changed since the last look.
    */
-  private liftNameHolds(libraryId: string): void {
+  private async liftNameHolds(libraryId: string): Promise<void> {
     // Only a new snapshot can lift a hold: looked at first (the held proposals' query read every
     // review proposal of the stage on each plan, 2026-11-30). A snapshot already looked at with
     // holds is not looked at again, as before; one seen with none is (nothing was marked).
@@ -790,7 +791,9 @@ export class Stage2Batches {
     if (at === this.nameHoldsCheckedAt) return;
     const held = this.db
       .prepare(
-        `SELECT id, calibre_uuid, field, new_json FROM proposed_changes
+        // cleanup.db 55's index of the open review items (the stage's review rows were read:
+        // 0.15-0.87 s on the NAS; the server's stalls, part 8).
+        `SELECT id, calibre_uuid, field, new_json FROM proposed_changes INDEXED BY proposed_changes_review
          WHERE stage = ? AND state = 'proposed' AND class = 'review' AND library_id = ?
            AND review_reason = ? AND decided_by IS NULL
            AND COALESCE(json_extract(evidence_json, '$.unconfirmed'), 0) = 0`,
@@ -803,10 +806,12 @@ export class Stage2Batches {
     }[];
     if (held.length === 0) return;
     this.nameHoldsCheckedAt = at;
-    const snap = readStage2Snapshot(snapFile);
-    const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
+    const { byUuid } = await plannerSnapshot(snapFile);
+    // The snapshot is read in slices: a hold decided or changed meanwhile is left as it is now.
     const lift = this.db.prepare(
-      `UPDATE proposed_changes SET class = 'auto', review_reason = NULL, updated_at = ? WHERE id = ?`,
+      `UPDATE proposed_changes SET class = 'auto', review_reason = NULL, updated_at = ?
+       WHERE id = ? AND state = 'proposed' AND class = 'review' AND review_reason = ?
+         AND decided_by IS NULL AND new_json = ?`,
     );
     const now = Date.now();
     this.db.transaction(() => {
@@ -815,7 +820,8 @@ export class Stage2Batches {
         if (!book) continue;
         const first = book.authors[0] ?? 'Unknown';
         const title = r.field === 'title' ? (JSON.parse(r.new_json) as string) : book.title;
-        if (calibreNameBytes(book.calibreId, title, first) <= NAME_MAX_BYTES) lift.run(now, r.id);
+        if (calibreNameBytes(book.calibreId, title, first) <= NAME_MAX_BYTES)
+          lift.run(now, r.id, LONG_NAME_REASON, r.new_json);
       }
     })();
   }
@@ -1916,7 +1922,7 @@ export class Stage2Batches {
     if (batch.kind !== 'apply' || !rows.some((x) => x.field === 'cover')) {
       throw new BatchError(404, 'not_found', 'No cover for this book in this batch');
     }
-    const snap = readStage2Snapshot(snapshotFile(this.deps.cacheDir, batch.libraryId));
+    const { snap } = await plannerSnapshot(snapshotFile(this.deps.cacheDir, batch.libraryId));
     const book = snap.books.get(calibreId);
     if (!book || !book.hasCover)
       throw new BatchError(404, 'not_found', 'Calibre lists no cover for this book');

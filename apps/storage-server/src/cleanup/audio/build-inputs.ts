@@ -2,10 +2,14 @@
  * Stage 6's inputs from cleanup.db (WP21e-1): the analyses of stages 1-5 that belong together
  * (stage 5's stage-4 id, stage 4's stage-3 id, stage 3's stage-1 and stage-2 ids) and everything
  * the plan needs from them. Reads only cleanup.db.
+ *
+ * WP22b: each function reads one library's stages and files (the Japanese library by default,
+ * with exactly the reads it made before).
  */
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { getAudioStage } from './audio-stages';
+import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
 import type {
   PlanBookUnit,
   PlanCopy,
@@ -41,8 +45,11 @@ interface StageP {
 }
 
 /** The finished analyses stage 6 builds from, or why it can't yet. */
-export function stageIds(db: Database.Database): { ids: StageIds | null; problem: string | null } {
-  const p = (n: number) => getAudioStage(db, n).progress as StageP;
+export function stageIds(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): { ids: StageIds | null; problem: string | null } {
+  const p = (n: number) => getAudioStage(db, stageRow(lib, n)).progress as StageP;
   const s1 = p(1);
   const s2 = p(2);
   const s3 = p(3);
@@ -84,20 +91,37 @@ export function stageIds(db: Database.Database): { ids: StageIds | null; problem
 }
 
 /** Whether stages 3, 4 and 5 passed their gates on the labeled books. */
-export function gatesPassed(db: Database.Database): { passed: boolean; failed: number[] } {
+export function gatesPassed(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): { passed: boolean; failed: number[] } {
   const failed: number[] = [];
   for (const n of [3, 4, 5]) {
-    const g = (getAudioStage(db, n).progress as StageP).gate;
+    const g = (getAudioStage(db, stageRow(lib, n)).progress as StageP).gate;
     if (!g?.passed) failed.push(n);
   }
   return { passed: failed.length === 0, failed };
 }
 
+/**
+ * A library's review-page choices (WP22b: the English group keys start with `en:`, the Japanese
+ * ones never do), as `WHERE` and its argument.
+ */
+function decisionsOf(lib: AudioLibrary): { where: string; args: string[] } {
+  return lib.keyPrefix
+    ? {
+        where: 'WHERE substr(group_key, 1, ?) = ?',
+        args: [String(lib.keyPrefix.length), lib.keyPrefix],
+      }
+    : { where: "WHERE group_key NOT LIKE 'en:%'", args: [] };
+}
+
 /** The review-page choices: their hash is part of the plan's input key. */
-export function decisionsKey(db: Database.Database): string {
+export function decisionsKey(db: Database.Database, lib: AudioLibrary = JAPANESE_AUDIO): string {
+  const d = decisionsOf(lib);
   const rows = db
-    .prepare('SELECT group_key, decision FROM audio_dup_decisions ORDER BY group_key')
-    .all() as { group_key: string; decision: string }[];
+    .prepare(`SELECT group_key, decision FROM audio_dup_decisions ${d.where} ORDER BY group_key`)
+    .all(...d.args) as { group_key: string; decision: string }[];
   return createHash('sha1')
     .update(rows.map((r) => `${r.group_key}=${r.decision}`).join('\n'))
     .digest('hex')
@@ -134,8 +158,11 @@ export async function loadPlanInputs(
      * when stage 8 is On (or for its Preview); null or absent: stage 5's alone.
      */
     ebook?: Map<string, Record<string, unknown>> | null;
+    /** WP22b: the library (default Japanese). */
+    lib?: AudioLibrary;
   },
 ): Promise<PlanInputs> {
+  const lib = opts.lib ?? JAPANESE_AUDIO;
   // Files (every current file of both roots: audio and PDFs are used).
   const files = new Map<number, PlanFile>();
   const fileRows = (await paged(
@@ -143,7 +170,8 @@ export async function loadPlanInputs(
     `SELECT f.id AS _k, f.id, f.root, f.rel_path, f.rel_path_raw, f.decoded_path, f.ext, f.kind,
             f.size, f.mtime_ms, f.dev, f.ino, h.has_cover
      FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-     WHERE f.library = 'japanese' AND f.gone_at IS NULL AND (f.kind = 'audio' OR f.ext = '.pdf')`,
+     WHERE f.library = ? AND f.gone_at IS NULL AND (f.kind = 'audio' OR f.ext = '.pdf')`,
+    [lib.key],
   )) as {
     id: number;
     root: 'torrents' | 'library';
@@ -239,8 +267,12 @@ export async function loadPlanInputs(
   const values = new Map<string, Record<string, unknown>>();
   for (const r of (await paged(
     db,
-    `SELECT rowid AS _k, item_key, field, value_json FROM ai_values WHERE stage = 'audio5'`,
-  )) as { item_key: string; field: string; value_json: string | null }[]) {
+    `SELECT rowid AS _k, item_key, field, value_json, flagged FROM ai_values WHERE stage = ?`,
+    [lib.aiStage],
+  )) as { item_key: string; field: string; value_json: string | null; flagged: number }[]) {
+    // WP22b (English rules 5): a record stage 4 did not confirm lends nothing, not even its id
+    // as the ASIN (metadata.json's store id falls back to the record). Japanese: as before.
+    if (lib.language === 'en' && r.field === 'record' && r.flagged) continue;
     const v = values.get(r.item_key) ?? {};
     v[r.field] = r.value_json === null ? null : (JSON.parse(r.value_json) as unknown);
     values.set(r.item_key, v);
@@ -283,7 +315,10 @@ export async function loadPlanInputs(
     });
 
   const decisions = new Map<string, string>();
-  for (const r of db.prepare('SELECT group_key, decision FROM audio_dup_decisions').all() as {
+  const dw = decisionsOf(lib);
+  for (const r of db
+    .prepare(`SELECT group_key, decision FROM audio_dup_decisions ${dw.where}`)
+    .all(...dw.args) as {
     group_key: string;
     decision: string;
   }[])
@@ -300,29 +335,36 @@ export async function loadPlanInputs(
     decisions,
     readerWritten: new Set(opts.readerWritten),
     libraryFolder: opts.libraryFolder,
+    areaFolders: lib.buildFolders,
+    tags: lib.tags,
+    folderSeries: lib.folderSeries,
   };
 }
 
 /** Archives under the torrents (the daily run unpacks them later: only counted). */
-export function torrentArchives(db: Database.Database): { count: number; bytes: number } {
+export function torrentArchives(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): { count: number; bytes: number } {
   const r = db
     .prepare(
       `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM audio_files
-       WHERE library = 'japanese' AND root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
+       WHERE library = ? AND root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
     )
-    .get() as { n: number; b: number };
+    .get(lib.key) as { n: number; b: number };
   return { count: r.n, bytes: r.b };
 }
 
 /** The live library's other files by extension (for WP21e-2's list). */
 export function libraryOtherFiles(
   db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
 ): { ext: string; kind: string; count: number; bytes: number }[] {
   return db
     .prepare(
       `SELECT ext, kind, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM audio_files
-       WHERE library = 'japanese' AND root = 'library' AND kind <> 'audio' AND gone_at IS NULL
+       WHERE library = ? AND root = 'library' AND kind <> 'audio' AND gone_at IS NULL
        GROUP BY ext, kind ORDER BY count DESC`,
     )
-    .all() as { ext: string; kind: string; count: number; bytes: number }[];
+    .all(lib.key) as { ext: string; kind: string; count: number; bytes: number }[];
 }

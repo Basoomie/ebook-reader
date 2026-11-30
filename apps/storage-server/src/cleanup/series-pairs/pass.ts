@@ -66,7 +66,7 @@ export interface SeriesPairsSource {
    * The library snapshot's version (its file time), or null when unknown: a finished run looks
    * again for new pairs only when it changes.
    */
-  stamp?(libraryId: string): number | null;
+  stamp?(libraryId: string): number | null | Promise<number | null>;
 }
 
 export interface SeriesPairsDeps {
@@ -292,7 +292,7 @@ export class SeriesPairs {
     // paired). The new run keeps every decision and every written merge.
     if (p.phase === 'done' || (p.phase === 'write' && st.mode !== 'on')) {
       if (p.phase === 'done' || !this.openWrite(p)) {
-        if (this.newPairs(lib)) {
+        if (await this.newPairs(lib)) {
           this.deps.log?.('Series under two names: new pairs in the library, looking again');
           this.again();
           return 'more';
@@ -342,10 +342,10 @@ export class SeriesPairs {
    * Whether the library now holds a pair this run never listed. Read only when the snapshot's
    * version changed since the last look (one stat per round otherwise).
    */
-  private newPairs(lib: string): boolean {
+  private async newPairs(lib: string): Promise<boolean> {
     let stamp: number | null = null;
     try {
-      stamp = this.deps.source.stamp?.(lib) ?? null;
+      stamp = (await this.deps.source.stamp?.(lib)) ?? null;
     } catch {
       return false; // no snapshot yet
     }

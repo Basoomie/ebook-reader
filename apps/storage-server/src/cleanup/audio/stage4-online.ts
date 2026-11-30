@@ -200,6 +200,8 @@ export interface AudioStage4Progress {
   stage3Id: string | null;
   /** The settings the decisions were made with (a change decides again, nothing re-read). */
   rulesKey: string | null;
+  /** WP22b: how the English units were built (STAGE4_UNITS_VERSION_EN; missing = 0). */
+  unitsVersionEn?: number;
   /** How the units were built (STAGE4_UNITS_VERSION; missing = 1). */
   unitsVersion?: number;
   units: number;
@@ -279,13 +281,24 @@ export function emptyStage4(now = Date.now()): AudioStage4Progress {
  * Stage 4 starts over from the units (nothing fetched twice: answers come from the cache) when
  * there is no analysis, stage 3 ran again, or the units were built by older code.
  */
-export function stage4StartsOver(p: AudioStage4Progress | null, stage3Id: string): boolean {
+export function stage4StartsOver(
+  p: AudioStage4Progress | null,
+  stage3Id: string,
+  library?: AudioLibrary,
+): boolean {
   return (
     !p ||
     (!!p.stage3Id && p.stage3Id !== stage3Id) ||
-    (p.unitsVersion ?? 1) !== STAGE4_UNITS_VERSION
+    (p.unitsVersion ?? 1) !== STAGE4_UNITS_VERSION ||
+    (library?.language === 'en' && (p.unitsVersionEn ?? 0) !== STAGE4_UNITS_VERSION_EN)
   );
 }
+
+/**
+ * WP22b: the English units' own version (the Japanese one is shared and stays): 1 = a unit's
+ * tags come from the first file that has any (rule 5, approved 2026-11-30).
+ */
+export const STAGE4_UNITS_VERSION_EN = 1;
 
 /**
  * WP22a: the English library's own rules version, raised when only the English rules change
@@ -659,6 +672,7 @@ export class AudioStage4 {
     const s = getSettings(db).audiobooks;
     p.rulesKey = stage4SettingsKey(s, this.library);
     p.unitsVersion = STAGE4_UNITS_VERSION;
+    if (this.library?.language === 'en') p.unitsVersionEn = STAGE4_UNITS_VERSION_EN;
     const copies = this.deps.stage3.loadCopies(s3.analysisId);
     // Copies proven the same recording: one unit each group.
     const groupOf = new Map<number, number>();
@@ -1028,14 +1042,18 @@ export class AudioStage4 {
     const own =
       repFacts.title || (folders.length ? nameFacts(folders[folders.length - 1]).title : '');
     const facts0 = names.map(nameFacts);
+    // Rule 5 (WP22b): the first file that has tags (The Truth's first file has none).
     const tags = (() => {
-      const f = rep.files[0];
-      const t = f ? (tagsOf.get(f.id) as { tags_json: string | null } | undefined) : undefined;
-      try {
-        return t?.tags_json ? (JSON.parse(t.tags_json) as FileTags) : null;
-      } catch {
-        return null;
+      for (const f of rep.files) {
+        const t = tagsOf.get(f.id) as { tags_json: string | null } | undefined;
+        try {
+          const all = t?.tags_json ? (JSON.parse(t.tags_json) as FileTags) : null;
+          if (all && Object.values(all).some((v) => typeof v === 'string' && v.trim())) return all;
+        } catch {
+          // the next file
+        }
       }
+      return null;
     })();
     // "Read by X" / "Narrated by X" in the artist tags names the narrator, never the author
     // (stop 1: 30 of the 138 labeled books' artist tags; measured in decisions.md WP22a).

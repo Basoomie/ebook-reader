@@ -27,7 +27,11 @@ import {
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const META_PROMPT_VERSION_EN = 'audio5en-v1';
 /** Raised when a code change can change the decisions (decided again, nobody asked again). */
-export const META_RULES_VERSION_EN = 3;
+/**
+ * 5 (WP22b stop 1): a record stage 4 did not confirm lends none of its fields
+ * (`unconfirmedLendsNothing`).
+ */
+export const META_RULES_VERSION_EN = 5;
 
 // ---------------------------------------------------------------------------------------------
 // the question
@@ -400,6 +404,36 @@ function dramatizedRule(ev: MetaEvidence, record: RecordBrief | null): RulesValu
   return { value: false, auto: true };
 }
 
+/**
+ * WP22b rule 4 (approved 2026-11-30): a store subtitle that sells the book ("An epic thriller
+ * from the No. 1 bestseller", "… from one of fantasy's best loved authors") is not a subtitle.
+ */
+export function isSalesLine(subtitle: string): boolean {
+  const t = subtitle.normalize('NFKC');
+  return (
+    /\bno\.?\s*1\s+(?:best[\s-]?sell\w*|bestselling)/i.test(t) ||
+    /\bfrom (?:the|one of)\b.*\b(?:best[\s-]?sell\w*|best[\s-]?loved)\b/i.test(t) ||
+    /\b(?:international|sunday times|new york times|global|million[\s-]copy)\s+best[\s-]?sell/i.test(
+      t,
+    )
+  );
+}
+
+/**
+ * WP22b rule 2: a record stage 4 rejected because its length is another recording's tells
+ * nothing about this one's people (Hogfather's Tony Robinson abridged edition against Nigel
+ * Planer's reading).
+ */
+function otherRecording(ev: MetaEvidence, record: RecordBrief | null, confirmed: boolean): boolean {
+  return (
+    !confirmed &&
+    !!record &&
+    record.id === ev.record?.id &&
+    ev.stage4.class === 'review' &&
+    /\bruntime\b|\blength\b/i.test(ev.stage4.reason ?? '')
+  );
+}
+
 /** Rules S1-S3 on a record's series. */
 function recordSeries(record: RecordBrief, dramatized: boolean, producer: string): SeriesEntry[] {
   const out: SeriesEntry[] = [];
@@ -454,7 +488,7 @@ function recordTitle(record: RecordBrief): { title: string; added: boolean } {
   const t = storeTitleFacts(record.title).title;
   const sub = record.subtitle ? storeTitleFacts(record.subtitle).title : '';
   const seriesNames = record.series.map((s) => s.name);
-  if (sub && !subtitleIsSeriesOrGenre(sub, seriesNames))
+  if (sub && !subtitleIsSeriesOrGenre(sub, seriesNames) && !isSalesLine(sub))
     return { title: `${t}: ${sub}`, added: true };
   return { title: t, added: false };
 }
@@ -504,8 +538,15 @@ export function metaRulesEn(
   }
   const why = confirmed ? null : 'From a store record that is not confirmed';
   const t = recordTitle(record);
-  const authors = record.authors.map(authorOf).filter((x): x is string => !!x);
-  const narrators = record.narrators.map(narratorOf).filter((x): x is string => !!x);
+  // Rule 2: another recording's record (rejected for its length): the names and tags decide.
+  const other = otherRecording(ev, record, confirmed);
+  const otherWhy = 'The store record is another recording (its length differs)';
+  const authors = other
+    ? ev.nameAuthors
+    : record.authors.map(authorOf).filter((x): x is string => !!x);
+  const narrators = other
+    ? ev.tagNarrators
+    : record.narrators.map(narratorOf).filter((x): x is string => !!x);
   const dramatized = drama.value === true;
   const series = recordSeries(record, dramatized, producerOf(ev, record));
   return {
@@ -518,12 +559,12 @@ export function metaRulesEn(
     authors: {
       value: authors.length ? authors : null,
       auto: confirmed && authors.length > 0,
-      reason: authors.length ? why : 'The store lists no author',
+      reason: other ? otherWhy : authors.length ? why : 'The store lists no author',
     },
     narrators: {
       value: narrators.length ? narrators : null,
       auto: confirmed && narrators.length > 0,
-      reason: narrators.length ? why : 'The store lists no narrator by name',
+      reason: other ? otherWhy : narrators.length ? why : 'The store lists no narrator by name',
     },
     // Audible's own series data stands (S1); a dramatization's producer series is the rules'.
     // An unconfirmed record (review) gives way to a lender's series (`pickLender`'s guards).
@@ -578,19 +619,32 @@ export function genresOf(categories: string[]): string[] {
   return out;
 }
 
-/** Abridged: the record's format, the store title's mark, or the names. */
-export function abridgedOf(ev: MetaEvidence, record: RecordBrief | null): boolean {
+/**
+ * Abridged: the record's format, the store title's mark, or the names. WP22b rule 1: a record
+ * that is not confirmed lends no flag (the names alone decide).
+ */
+export function abridgedOf(
+  ev: MetaEvidence,
+  record: RecordBrief | null,
+  confirmed = true,
+): boolean {
+  if (!confirmed) return ev.en?.names.abridged === true;
   if (record?.format) return record.format.toLowerCase() === 'abridged';
   if (record && storeTitleFacts(record.title).abridged) return true;
   return ev.en?.names.abridged === true;
 }
 
-/** "Multiple narrators": two or more named narrators, or a full-cast record. */
+/**
+ * "Multiple narrators": two or more named narrators, or a full-cast record. WP22b rule 3: a
+ * dramatization has a cast.
+ */
 export function multiNarratorsEn(
   narrators: string[] | null,
   record: RecordBrief | null,
   min: number,
+  drama: boolean | null = null,
 ): boolean | null {
+  if (drama === true) return true;
   if (record && namesFullCast(record.narrators)) return true;
   return narrators ? narrators.length >= min : null;
 }

@@ -1,0 +1,247 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>夜王 倉科遼 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?title=%E5%A4%9C%E7%8E%8B&amp;creator=%E5%80%89%E7%A7%91%E9%81%BC&amp;cnt=40</link>
+    <description>Search results for title=夜王 creator=倉科遼 cnt=40</description>
+    <language>ja</language>
+    <openSearch:totalResults>45</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>40</openSearch:itemsPerPage>
+    <item>
+      <title>夜王</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000009994661</link>
+      
+      <author>倉科, 遼, 1950-,井上, 紀良, 1959-,倉科遼 作,井上紀良 画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000009994661</guid>
+      <pubDate>Mon, 1 Nov 2021 18:52:55 +0900</pubDate>
+      <dc:title>夜王</dc:title>
+      <dcndl:titleTranscription>ヤオウ</dcndl:titleTranscription>
+      <dc:creator>倉科, 遼, 1950-</dc:creator>
+      <dc:creator>井上, 紀良, 1959-</dc:creator>
+      <dcndl:creatorTranscription>クラシナ, リョウ, 1950-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>イノウエ, ノリヨシ, 1959-</dcndl:creatorTranscription>
+      <dcndl:volume>23 (的場遼介、身体を張る)</dcndl:volume>
+      <dcndl:seriesTitle>ヤングジャンプ・コミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ヤング ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2008</dc:date>
+      <dcterms:issued>2008.12</dcterms:issued>
+      <dcndl:price>562円</dcndl:price>
+      <dc:extent>245p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-877561-6</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000009994661</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21541358</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000009994661"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048603700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048603800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048603900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048604900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088775616"/>
+      <dc:description> 2008</dc:description>
+    </item>
+<item>
+      <title>夜王</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000009287599</link>
+      
+      <author>倉科, 遼, 1950-,井上, 紀良, 1959-,倉科遼 作,井上紀良 画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000009287599</guid>
+      <pubDate>Mon, 25 Oct 2021 18:59:15 +0900</pubDate>
+      <dc:title>夜王</dc:title>
+      <dcndl:titleTranscription>ヤオウ</dcndl:titleTranscription>
+      <dc:creator>倉科, 遼, 1950-</dc:creator>
+      <dc:creator>井上, 紀良, 1959-</dc:creator>
+      <dcndl:creatorTranscription>クラシナ, リョウ, 1950-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>イノウエ, ノリヨシ, 1959-</dcndl:creatorTranscription>
+      <dcndl:volume>20 (的場遼介、奇手を打つ)</dcndl:volume>
+      <dcndl:seriesTitle>ヤングジャンプ・コミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ヤング ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2008</dc:date>
+      <dcterms:issued>2008.2</dcterms:issued>
+      <dcndl:price>552円</dcndl:price>
+      <dc:extent>241p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-877392-6</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000009287599</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21395021</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000009287599"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048600900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048601000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048601100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048601200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088773926"/>
+      <dc:description> 2008</dc:description>
+    </item>
+<item>
+      <title>夜王</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000009054364</link>
+      
+      <author>倉科, 遼, 1950-,井上, 紀良, 1959-,倉科遼 作,井上紀良 画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000009054364</guid>
+      <pubDate>Mon, 25 Oct 2021 17:19:10 +0900</pubDate>
+      <dc:title>夜王</dc:title>
+      <dcndl:titleTranscription>ヤオウ</dcndl:titleTranscription>
+      <dc:creator>倉科, 遼, 1950-</dc:creator>
+      <dc:creator>井上, 紀良, 1959-</dc:creator>
+      <dcndl:creatorTranscription>クラシナ, リョウ, 1950-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>イノウエ, ノリヨシ, 1959-</dcndl:creatorTranscription>
+      <dcndl:volume>18(的場遼介、本気を出す)</dcndl:volume>
+      <dcndl:seriesTitle>ヤングジャンプ・コミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ヤング ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2007</dc:date>
+      <dcterms:issued>2007.8</dcterms:issued>
+      <dcndl:price>552円</dcndl:price>
+      <dc:extent>243p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-877308-7</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000009054364</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21292191</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000009054364"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048597700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048597800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048597900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048598800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088773087"/>
+      <dc:description> 2007</dc:description>
+    </item>
+<item>
+      <title>夜王</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000010573986</link>
+      
+      <author>倉科, 遼, 1950-,井上, 紀良, 1959-,倉科遼 作,井上紀良 画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000010573986</guid>
+      <pubDate>Mon, 1 Nov 2021 19:04:30 +0900</pubDate>
+      <dc:title>夜王</dc:title>
+      <dcndl:titleTranscription>ヤオウ</dcndl:titleTranscription>
+      <dc:creator>倉科, 遼, 1950-</dc:creator>
+      <dc:creator>井上, 紀良, 1959-</dc:creator>
+      <dcndl:creatorTranscription>クラシナ, リョウ, 1950-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>イノウエ, ノリヨシ, 1959-</dcndl:creatorTranscription>
+      <dcndl:volume>26 (的場遼介、真実を知る)</dcndl:volume>
+      <dcndl:seriesTitle>ヤングジャンプ・コミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ヤング ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2009</dc:date>
+      <dcterms:issued>2009.9</dcterms:issued>
+      <dcndl:price>562円</dcndl:price>
+      <dc:extent>240p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-877714-6</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000010573986</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21654750</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000010573986"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048608500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088777146"/>
+      <dc:description> 2009</dc:description>
+    </item>
+<item>
+      <title>夜王</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000010365229</link>
+      
+      <author>倉科, 遼, 1950-,井上, 紀良, 1959-,倉科遼 作,井上紀良 画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000010365229</guid>
+      <pubDate>Mon, 1 Nov 2021 20:55:16 +0900</pubDate>
+      <dc:title>夜王</dc:title>
+      <dcndl:titleTranscription>ヤオウ</dcndl:titleTranscription>
+      <dc:creator>倉科, 遼, 1950-</dc:creator>
+      <dc:creator>井上, 紀良, 1959-</dc:creator>
+      <dcndl:creatorTranscription>クラシナ, リョウ, 1950-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>イノウエ, ノリヨシ, 1959-</dcndl:creatorTranscription>
+      <dcndl:volume>25 (的場遼介、信じ抜く)</dcndl:volume>
+      <dcndl:seriesTitle>ヤングジャンプ・コミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ヤング ジャンプ コミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>集英社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2009</dc:date>
+      <dcterms:issued>2009.6</dcterms:issued>
+      <dcndl:price>562円</dcndl:price>
+      <dc:extent>241p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-08-877662-0</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000010365229</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21613542</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000010365229"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606400"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606500"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606600"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606700"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606800"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048606900"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607000"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607100"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607200"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/08X10000000048607300"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784088776620"/>
+      <dc:description> 2009</dc:description>
+    </item>
+</channel>
+</rss>
