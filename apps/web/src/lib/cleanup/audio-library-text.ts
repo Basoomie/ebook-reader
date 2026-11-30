@@ -25,12 +25,17 @@ export function libraryText(
   if (!library || library === 'japanese') return text ?? '';
   let s = text ?? '';
   for (const [re, to] of AI_CLAUSES) s = s.replace(re, to);
-  return s
-    .replace(/japanese-new/g, `${library}-new`)
-    .replace(/japanese-old/g, `${library}-old`)
-    .replace(/japanese-merged/g, `${library}-merged`)
-    .replace(/\bjapanese\b/g, library)
-    .replace(/Japanese Audiobooks/g, `${library[0].toUpperCase()}${library.slice(1)} Audiobooks`);
+  return (
+    s
+      .replace(/japanese-new/g, `${library}-new`)
+      .replace(/japanese-old/g, `${library}-old`)
+      .replace(/japanese-merged/g, `${library}-merged`)
+      // The English library's tags (WP22b decision 1).
+      .replace(/ドラマCD/g, 'Dramatized')
+      .replace(/複数ナレーター/g, 'Multiple Narrators')
+      .replace(/\bjapanese\b/g, library)
+      .replace(/Japanese Audiobooks/g, `${library[0].toUpperCase()}${library.slice(1)} Audiobooks`)
+  );
 }
 
 /** A confirmation's words for the library (its title, paragraphs and button). */

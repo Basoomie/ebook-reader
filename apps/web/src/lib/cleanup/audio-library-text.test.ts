@@ -55,6 +55,13 @@ describe('the English library words (WP22b)', () => {
     expect(text).not.toMatch(/japanese|AI books/);
   });
 
+  it('names the English tags', () => {
+    expect(libraryText('ドラマCD: 143 rules. 複数ナレーター: 55 rules.', 'english')).toBe(
+      'Dramatized: 143 rules. Multiple Narrators: 55 rules.'
+    );
+    expect(libraryText('ドラマCD', 'japanese')).toBe('ドラマCD');
+  });
+
   it('changes a confirmation’s title, paragraphs and button', () => {
     const c = libraryCopy(
       {
