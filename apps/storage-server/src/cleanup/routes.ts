@@ -609,7 +609,8 @@ function proposalView(r: Record<string, unknown>) {
 }
 
 /** WP22a: the routes only the Japanese library has (its build, switch, daily run, ebook pass). */
-const PRIMARY_ONLY = /^\/cleanup\/audio\/(?:build|switch|arrivals|library-changes|ebooks)(?:\/|$)/;
+// WP22b: only the ebook pass (stage 8) is the Japanese library's alone.
+const PRIMARY_ONLY = /^\/cleanup\/audio\/ebooks(?:\/|$)/;
 
 function audioOr503(
   options: CleanupOptions,
@@ -634,7 +635,7 @@ function audioOr503(
     throw new ApiError(
       400,
       'not_for_library',
-      `The ${raw} library has stages 1-5 only (its build and daily run come later)`,
+      `The ${raw} library has no ebook pass (stage 8 is the Japanese library's)`,
     );
   const svc = options.audioLibraries?.[raw];
   if (!svc)

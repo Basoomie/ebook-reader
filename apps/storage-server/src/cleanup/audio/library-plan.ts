@@ -308,7 +308,8 @@ export function absKeptSomething(b: LedgerBook): boolean {
 export function libraryFolder(folder: string): string {
   return folder
     .replace(/^japanese-new(?=\/|$)/, 'japanese')
-    .replace(/^japanese-generated-new(?=\/|$)/, 'japanese-generated');
+    .replace(/^japanese-generated-new(?=\/|$)/, 'japanese-generated')
+    .replace(/^english-new(?=\/|$)/, 'english');
 }
 
 const PATH_FIELDS = new Set(['authors', 'series', 'title']);
@@ -493,7 +494,7 @@ export function planLibraryChanges(input: LibraryPlanInput): PlannedChange[] {
       if (b.area !== 'main')
         change.reviews.push({
           kind: 'ai_path',
-          text: `The decided path is ${baseNow}: AI books are not moved automatically (only japanese/)`,
+          text: `The decided path is ${baseNow}: AI books are not moved automatically (only the library's main folder)`,
         });
       else if (edited.length)
         change.reviews.push({

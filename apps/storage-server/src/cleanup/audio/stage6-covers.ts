@@ -20,7 +20,7 @@ import { getSettings } from '../settings';
 import { AbsClient, AbsError } from './abs-client';
 import { AbsCoverWriter } from './abs-cover-writer';
 import { insideRoot, lstatEntry, readSmall } from './audio-source-fs';
-import { AREA_FOLDERS } from './build-plan';
+import { JAPANESE_AUDIO, type AudioLibrary } from './library';
 import { KEEP_PAUSED_AT, MARK_PAUSED_AT, shiftPastPause } from './pause-time';
 import type { AudioStage6 } from './stage6-build';
 
@@ -53,6 +53,8 @@ export interface CoversDeps {
   abs: () => { baseUrl: string; apiKey: string; timeoutMs: number } | null;
   fetchImpl?: typeof fetch;
   log?: (m: string) => void;
+  /** WP22b: the library (default Japanese); its row of audio_covers_state. */
+  library?: AudioLibrary;
 }
 
 interface AbsItem {
@@ -64,8 +66,13 @@ interface AbsItem {
 export class AudioCovers {
   private readonly db: Database.Database;
 
+  readonly lib: AudioLibrary;
+  private readonly sid: number;
+
   constructor(private readonly deps: CoversDeps) {
     this.db = deps.db;
+    this.lib = deps.library ?? JAPANESE_AUDIO;
+    this.sid = this.lib.stateId;
   }
 
   private row(): {
@@ -76,7 +83,7 @@ export class AudioCovers {
   } {
     return this.db
       .prepare(
-        'SELECT state, progress_json, pause_reason, pause_detail FROM audio_covers_state WHERE id = 1',
+        `SELECT state, progress_json, pause_reason, pause_detail FROM audio_covers_state WHERE id = ${this.sid}`,
       )
       .get() as {
       state: string;
@@ -104,13 +111,13 @@ export class AudioCovers {
     if (state)
       this.db
         .prepare(
-          `UPDATE audio_covers_state SET state = ?, progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+          `UPDATE audio_covers_state SET state = ?, progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(state, JSON.stringify(p), Date.now());
     else
       this.db
         .prepare(
-          `UPDATE audio_covers_state SET progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+          `UPDATE audio_covers_state SET progress_json = ${KEEP_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(JSON.stringify(p), Date.now());
   }
@@ -121,7 +128,7 @@ export class AudioCovers {
       this.db
         .prepare(
           `UPDATE audio_covers_state SET pause_reason = ?, pause_detail = ?,
-             progress_json = ${MARK_PAUSED_AT}, updated_at = ? WHERE id = 1`,
+             progress_json = ${MARK_PAUSED_AT}, updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(reason, detail, now, now);
     else {
@@ -130,7 +137,7 @@ export class AudioCovers {
       this.db
         .prepare(
           `UPDATE audio_covers_state SET pause_reason = NULL, pause_detail = NULL,
-             progress_json = coalesce(?, progress_json), updated_at = ? WHERE id = 1`,
+             progress_json = coalesce(?, progress_json), updated_at = ? WHERE id = ${this.sid}`,
         )
         .run(p ? JSON.stringify(shiftPastPause(p, now)) : null, now);
     }
@@ -243,19 +250,20 @@ export class AudioCovers {
           (f) => (f.fullPath ?? '').replace(/\/+$/, '') === `${root === '/' ? '' : root}/${name}`,
         ),
       );
-    const main = on('japanese');
+    const live = this.lib.liveFolders;
+    const main = on(live.main);
     if (!main)
       throw new Error(
-        `Audiobookshelf has no library on the folder ${root === '/' ? '' : root}/japanese yet (make it first, then let its first scan finish)`,
+        `Audiobookshelf has no library on the folder ${root === '/' ? '' : root}/${live.main} yet (make it first, then let its first scan finish)`,
       );
-    const ai = on('japanese-generated');
+    const ai = live.ai ? on(live.ai) : undefined;
     p.libraries = { main: main.name ?? main.id, ai: ai ? (ai.name ?? ai.id) : null };
     const items = new Map<string, AbsItem>();
     for (const [lib, prefix] of [
-      [main, AREA_FOLDERS.main],
-      [ai, AREA_FOLDERS.ai],
+      [main, this.lib.buildFolders.main],
+      [ai, this.lib.buildFolders.ai],
     ] as const) {
-      if (!lib) continue;
+      if (!lib || !prefix) continue;
       for (let page = 0; ; page++) {
         const r = await client.get<{ results?: AbsItem[]; total?: number }>(
           `/libraries/${encodeURIComponent(lib.id)}/items?limit=200&page=${page}&minified=1`,
@@ -275,7 +283,7 @@ export class AudioCovers {
       )
       .all(a) as { id: number; folder: string; unit_key: string; area: string }[];
     const urlOf = this.db.prepare(
-      `SELECT value_json FROM ai_values WHERE stage = 'audio5' AND field = 'cover' AND item_key = ? AND source = 'rules'`,
+      `SELECT value_json FROM ai_values WHERE stage = ? AND field = 'cover' AND item_key = ? AND source = 'rules'`,
     );
     // The old library's folders of each new folder (through the move list).
     const oldDirs = new Map<string, Set<string>>();
@@ -291,16 +299,16 @@ export class AudioCovers {
       }
     }
     const libFile = this.db.prepare(
-      `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND rel_path = ?`,
+      `SELECT rel_path FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL AND rel_path = ?`,
     );
     const oldThere =
-      !!this.deps.media && !!(await lstatEntry(path.join(this.deps.media, 'japanese-old')));
+      !!this.deps.media && !!(await lstatEntry(path.join(this.deps.media, this.lib.oldFolder)));
     const pngTotal = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND rel_path LIKE '%cover.png'`,
+          `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL AND rel_path LIKE '%cover.png'`,
         )
-        .get() as { n: number }
+        .get(this.lib.key) as { n: number }
     ).n;
     let pngOfThese = 0;
     const ins = this.db.prepare(
@@ -311,14 +319,17 @@ export class AudioCovers {
       for (const b of books) {
         if (b.area === 'ai' && !ai) continue;
         const item = items.get(b.folder);
-        const raw = (urlOf.get(b.unit_key) as { value_json: string } | undefined)?.value_json;
+        const raw = (urlOf.get(this.lib.aiStage, b.unit_key) as { value_json: string } | undefined)
+          ?.value_json;
         const url = raw ? (JSON.parse(raw) as unknown) : null;
         let file: string | null = null;
         for (const d of oldDirs.get(b.folder) ?? []) {
           // The move list's first part is the cleanup's mount name (`library/…` on the NAS).
           const lib = d.slice(d.indexOf('/') + 1);
           for (const name of ['cover.jpg', 'cover.png']) {
-            const hit = libFile.get(`${lib}/${name}`) as { rel_path: string } | undefined;
+            const hit = libFile.get(this.lib.key, `${lib}/${name}`) as
+              | { rel_path: string }
+              | undefined;
             if (hit) {
               if (name === 'cover.png') pngOfThese++;
               file ??= hit.rel_path;
@@ -423,7 +434,7 @@ export class AudioCovers {
         }
         if (viaFile) {
           const bytes = await readSmall(
-            insideRoot(path.join(this.deps.media!, 'japanese-old'), next.file_rel!),
+            insideRoot(path.join(this.deps.media!, this.lib.oldFolder), next.file_rel!),
             MAX_COVER_BYTES,
           );
           if (!bytes) throw new Error(`The old cover file is not there: ${next.file_rel}`);

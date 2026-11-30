@@ -121,7 +121,8 @@ export function setAudioStageMode(
   const { library, stage: n } = stageOfRow(stage);
   if (!AUDIO_ANALYSIS_STAGES.includes(n) || !library.stages.includes(n))
     throw new Error('This stage has no mode');
-  if (mode === 'on' && (!AUDIO_ON_STAGES.includes(n) || !library.primary))
+  // WP22b: every library's stages 6 and 7 (the English library has no stage 8).
+  if (mode === 'on' && !AUDIO_ON_STAGES.includes(n))
     throw new Error('Only stages 6 (the build) and 7 (new arrivals) can be switched on');
   const l = loc(stage);
   db.prepare(`UPDATE ${l.table} SET mode = ?, updated_at = ? WHERE ${l.where}`).run(

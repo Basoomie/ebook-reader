@@ -83,7 +83,12 @@ function childrenOf(tree: ExistingTree, parent: string): Map<string, string> {
 /** What may follow a book's name in its editions' folders: ` {narrator}`, ` (n)`, or both. */
 const FAMILY_REST = /^( \{[^}]*\})?( \(\d+\))?$/;
 
-export function planArrivals(books: PlannedBook[], tree: ExistingTree): ArrivalPlan {
+export function planArrivals(
+  books: PlannedBook[],
+  tree: ExistingTree,
+  /** WP22b: the library's folders (default the Japanese ones). */
+  areaDirs: { main: string; ai: string | null } = ARRIVAL_AREA_FOLDERS,
+): ArrivalPlan {
   const counts: ArrivalPlan['counts'] = {
     books: 0,
     main: 0,
@@ -140,7 +145,7 @@ export function planArrivals(books: PlannedBook[], tree: ExistingTree): ArrivalP
   const out: ArrivalBook[] = [];
   for (const b of books) {
     if (b.state !== 'build') continue;
-    const root = ARRIVAL_AREA_FOLDERS[b.area];
+    const root = areaDirs[b.area] ?? areaDirs.main;
     const hadAuthor = childrenOf(tree, root).has(nameKey(b.author));
     const authorPath = folderIn(root, b.author);
     if (!hadAuthor) counts.newAuthors++;

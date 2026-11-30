@@ -27,14 +27,17 @@ export function cleanupDbPath(dbDir: string): string {
 export const LIBRARY_SCOPE_VERSION = 38;
 /** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
 export const AUDIO_LIBRARIES_VERSION = 47;
+/** WP22b: the English library's build, switch and daily run (audio_archives rebuilt). */
+export const AUDIO_ENGLISH_BUILD_VERSION = 50;
 /** Migrations that rebuild a table other tables refer to: run with foreign keys off, checked. */
-const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION]);
-/** The tables that refer to a rebuilt table (audio_files): checked after the rebuild. */
+const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION, AUDIO_ENGLISH_BUILD_VERSION]);
+/** The tables that refer to a rebuilt table (audio_files, audio_archives): checked after it. */
 const REBUILT_REFERENCES = [
   'audio_identity',
   'audio_book_files',
   'audio_file_health',
   'audio_full_decodes',
+  'audio_archive_entries',
 ];
 
 export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[] = [
@@ -3562,6 +3565,108 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
                   json_extract(NEW.facts_json, '$.addedAs') IS NOT NULL, 1)
           ON CONFLICT (pair_key, outcome, gone, kind, compared, added_as) DO UPDATE SET n = n + 1;
       END;
+    `,
+  },
+  {
+    version: AUDIO_ENGLISH_BUILD_VERSION,
+    name: 'WP22b: the English audiobook library is built, switched and kept (stages 6 and 7)',
+    // english-audiobooks.md (plan approved 2026-11-30). Every Japanese row stays as it is: the
+    // tables that hold one row per library take the English row (id 2) beside the Japanese one
+    // (id 1); the daily run's tables get a library column (default 'japanese'); audio_archives is
+    // rebuilt with the same ids (its rel is unique per library now), foreign keys off and checked.
+    // The build's own tables are keyed by their analysis (one per library) and stay as they are.
+    sql: `
+      INSERT INTO audio_library_stages (library, stage, updated_at)
+        VALUES ('english', 6, 0), ('english', 7, 0);
+
+      CREATE TABLE audio_switch_v50 (
+        id            INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
+        state         TEXT NOT NULL CHECK (state IN ('none', 'running', 'switched', 'deleted')),
+        progress_json TEXT NOT NULL CHECK (json_valid(progress_json)),
+        pause_reason  TEXT,
+        pause_detail  TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      INSERT INTO audio_switch_v50 (id, state, progress_json, pause_reason, pause_detail, updated_at)
+        SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_switch;
+      DROP TABLE audio_switch;
+      ALTER TABLE audio_switch_v50 RENAME TO audio_switch;
+      INSERT INTO audio_switch (id, state, progress_json, updated_at) VALUES (2, 'none', '{}', 0);
+
+      CREATE TABLE audio_covers_state_v50 (
+        id            INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
+        state         TEXT NOT NULL CHECK (state IN ('none', 'running', 'done')),
+        progress_json TEXT NOT NULL CHECK (json_valid(progress_json)),
+        pause_reason  TEXT,
+        pause_detail  TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      INSERT INTO audio_covers_state_v50 (id, state, progress_json, pause_reason, pause_detail, updated_at)
+        SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_covers_state;
+      DROP TABLE audio_covers_state;
+      ALTER TABLE audio_covers_state_v50 RENAME TO audio_covers_state;
+      INSERT INTO audio_covers_state (id, state, progress_json, updated_at) VALUES (2, 'none', '{}', 0);
+
+      CREATE TABLE audio_switch_files_v50 (
+        run_id       TEXT NOT NULL,
+        kind         TEXT NOT NULL CHECK (kind IN ('pdf', 'archive', 'other')),
+        lib_rel      TEXT NOT NULL,
+        lib_raw      TEXT,
+        torrent_rel  TEXT,
+        torrent_raw  TEXT,
+        size         INTEGER NOT NULL,
+        lib_sha      TEXT,
+        torrent_sha  TEXT,
+        state        TEXT NOT NULL DEFAULT 'planned'
+                       CHECK (state IN ('planned', 'same', 'different', 'no_twin', 'unreadable')),
+        PRIMARY KEY (run_id, lib_rel)
+      );
+      INSERT INTO audio_switch_files_v50 SELECT run_id, kind, lib_rel, lib_raw, torrent_rel,
+        torrent_raw, size, lib_sha, torrent_sha, state FROM audio_switch_files;
+      DROP TABLE audio_switch_files;
+      ALTER TABLE audio_switch_files_v50 RENAME TO audio_switch_files;
+      CREATE INDEX audio_switch_files_state ON audio_switch_files (run_id, state);
+
+      CREATE TABLE audio_archives_v50 (
+        id            INTEGER PRIMARY KEY,
+        library       TEXT NOT NULL DEFAULT 'japanese',
+        rel           TEXT NOT NULL,
+        raw           TEXT,
+        size          INTEGER NOT NULL,
+        mtime_ms      INTEGER NOT NULL,
+        dev           INTEGER NOT NULL,
+        ino           INTEGER NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN ('new', 'listed', 'extracted', 'failed',
+                        'password', 'no_audio', 'not_archive', 'names')),
+        detail        TEXT,
+        encoding      TEXT,
+        entries       INTEGER,
+        audio_entries INTEGER,
+        bytes         INTEGER,
+        audio_bytes   INTEGER,
+        listed_at     INTEGER,
+        extracted_at  INTEGER,
+        updated_at    INTEGER NOT NULL,
+        UNIQUE (library, rel)
+      );
+      INSERT INTO audio_archives_v50 (id, rel, raw, size, mtime_ms, dev, ino, state, detail,
+          encoding, entries, audio_entries, bytes, audio_bytes, listed_at, extracted_at, updated_at)
+        SELECT id, rel, raw, size, mtime_ms, dev, ino, state, detail, encoding, entries,
+          audio_entries, bytes, audio_bytes, listed_at, extracted_at, updated_at FROM audio_archives;
+      DROP TABLE audio_archives;
+      ALTER TABLE audio_archives_v50 RENAME TO audio_archives;
+      CREATE INDEX audio_archives_state ON audio_archives (library, state, id);
+
+      ALTER TABLE audio_arrival_runs ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_arrival_runs_library ON audio_arrival_runs (library, state, id);
+      ALTER TABLE audio_arrival_books ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_arrival_books_library ON audio_arrival_books (library, state, run_id, id);
+      ALTER TABLE audio_arrival_ops ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_arrival_ops_library_done ON audio_arrival_ops (library, state, kind);
+      ALTER TABLE audio_arrival_reviews ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_arrival_reviews_library ON audio_arrival_reviews (library, resolved_at, kind, id);
+      ALTER TABLE audio_library_books ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_library_books_library ON audio_library_books (library, id);
     `,
   },
 ];

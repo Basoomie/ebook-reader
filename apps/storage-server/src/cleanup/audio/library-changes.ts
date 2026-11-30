@@ -33,7 +33,9 @@ import { getLink, resolveLink } from '../../audio/audio-links';
 import { AbsClient } from './abs-client';
 import { AbsLibraryScan } from './abs-library-scan';
 import { AbsClearFields, CLEARABLE, type Clearable } from './abs-clear-fields';
-import { ARRIVAL_AREA_FOLDERS, type ExistingTree } from './arrivals-plan';
+import { type ExistingTree } from './arrivals-plan';
+import { getAudioStage } from './audio-stages';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 import { insideRoot, lstatEntry, readSmall } from './audio-source-fs';
 import type { PlannedBook } from './build-plan';
 import { keptAsBuilt } from './library-keep';
@@ -54,15 +56,16 @@ import type { SwitchReader } from './stage6-switch';
 export const LIBRARY_BATCH_BASE = 3_000_000_000;
 /** 1.4.2: a folder under a temporary name may go into a new folder of its parent (WP21g). */
 export const LIBRARY_SIDECAR_VERSION = '1.4.2';
-const OWNER = DISK_OWNERS.audio7;
+/** WP22b: the sidecar that knows the English library's folders. */
+export const ENGLISH_SIDECAR_VERSION = '1.5.0';
 const HOLD_MS = 2000;
 const SLICE = 200;
 /** metadata.json and covers in a book folder: ours or Audiobookshelf's, never the reader's. */
 const ABS_OR_OURS = /^(metadata\.json|cover\.(jpe?g|png|webp))$/i;
-const READER_ROOTS: Record<string, string> = {
-  'japanese-generated': 'AI',
-  'japanese-merged': '_merged',
-};
+/** The reader's own folders of a library and where their files' originals go in its torrents. */
+function readerRoots(lib: AudioLibrary): Record<string, string> {
+  return { [`${lib.folder}-generated`]: 'AI', [`${lib.folder}-merged`]: '_merged' };
+}
 
 export type ChangesPhase =
   | 'sync'
@@ -168,6 +171,8 @@ export interface ChangesDeps {
   sidecarVersion: () => { version: string | null; lastSeen: number | null };
   now?: () => number;
   log?: (m: string) => void;
+  /** WP22b: the library (default Japanese). */
+  library?: AudioLibrary;
 }
 
 export interface LibraryBatchOp {
@@ -186,6 +191,8 @@ export interface LibraryBatchOp {
 
 export interface LibraryBatch {
   id: number;
+  /** WP22b: the library whose folders the batch changes (absent: Japanese). */
+  library?: string;
   kind: 'library_preflight' | 'library';
   leaseSeconds: number;
   ops: LibraryBatchOp[];
@@ -244,10 +251,22 @@ export class LibraryChanges {
     scans: number[];
   } | null = null;
 
+  /** WP22b: the library, its main folder with a slash, its owner name and reader folders. */
+  readonly lib: AudioLibrary;
+  private readonly L: string;
+  private readonly OWNER: string;
+  private readonly READER_ROOTS: Record<string, string>;
+  private readonly sidecarMin: string;
+
   constructor(private readonly deps: ChangesDeps) {
     this.db = deps.db;
     this.now = deps.now ?? Date.now;
     this.log = deps.log ?? (() => undefined);
+    this.lib = deps.library ?? JAPANESE_AUDIO;
+    this.L = `${this.lib.liveFolders.main}/`;
+    this.OWNER = ownerOf(this.lib, DISK_OWNERS.audio7);
+    this.READER_ROOTS = readerRoots(this.lib);
+    this.sidecarMin = this.lib.primary ? LIBRARY_SIDECAR_VERSION : ENGLISH_SIDECAR_VERSION;
   }
 
   start(mode: 'analyse' | 'on'): ChangesProgress {
@@ -319,15 +338,12 @@ export class LibraryChanges {
     const db = this.db;
     const now = this.now();
     const put = db.prepare(
-      `INSERT OR IGNORE INTO audio_library_books (folder, base_folder, area, origin_ref, unit_key, files_json, metadata, decided, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO audio_library_books (library, folder, base_folder, area, origin_ref, unit_key, files_json, metadata, decided, updated_at)
+       VALUES ('${this.lib.key}', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    const p6 = db.prepare('SELECT progress_json FROM audio_stages WHERE stage = 6').get() as
-      | { progress_json: string }
-      | undefined;
-    const analysis = p6
-      ? ((JSON.parse(p6.progress_json) as { analysisId?: string }).analysisId ?? null)
-      : null;
+    const analysis =
+      (getAudioStage(db, stageRow(this.lib, 6)).progress as { analysisId?: string }).analysisId ??
+      null;
     let n = 0;
     db.transaction(() => {
       if (analysis) {
@@ -371,9 +387,9 @@ export class LibraryChanges {
       );
       for (const b of db
         .prepare(
-          `SELECT id, run_id, folder, base_folder, area, unit_key, metadata FROM audio_arrival_books WHERE state = 'built'`,
+          `SELECT id, run_id, folder, base_folder, area, unit_key, metadata FROM audio_arrival_books WHERE library = ? AND state = 'built'`,
         )
-        .all() as {
+        .all(this.lib.key) as {
         id: number;
         run_id: number;
         folder: string;
@@ -416,9 +432,9 @@ export class LibraryChanges {
     const db = this.db;
     const rows = db
       .prepare(
-        `SELECT id, folder, origin_ref FROM audio_library_books WHERE written_at IS NULL ORDER BY id`,
+        `SELECT id, folder, origin_ref FROM audio_library_books WHERE library = ? AND written_at IS NULL ORDER BY id`,
       )
-      .all() as { id: number; folder: string; origin_ref: string }[];
+      .all(this.lib.key) as { id: number; folder: string; origin_ref: string }[];
     if (!rows.length) return;
     // Stage 6's build wrote it; the 5 library-only books' by the switch (its from_library step).
     const buildAt = db.prepare(
@@ -508,13 +524,15 @@ export class LibraryChanges {
     if (!w.items) {
       const lib = await this.absLibrary(client);
       if (!lib) {
-        s.skipped = 'Audiobookshelf has no library on …/japanese';
+        s.skipped = `Audiobookshelf has no library on …/${this.lib.liveFolders.main}`;
         this.setPhase(c, 'plan');
         return 'more';
       }
       w.items = await this.absItemTimes(client, lib.id);
       w.scans = (
-        this.db.prepare('SELECT progress_json FROM audio_arrival_runs').all() as {
+        this.db
+          .prepare('SELECT progress_json FROM audio_arrival_runs WHERE library = ?')
+          .all(this.lib.key) as {
           progress_json: string;
         }[]
       )
@@ -531,16 +549,20 @@ export class LibraryChanges {
     const rows = this.db
       .prepare(
         `SELECT id, folder, written_at FROM audio_library_books
-          WHERE area = 'main' AND seen_state IS NULL AND id > ? ORDER BY id LIMIT ?`,
+          WHERE library = ? AND area = 'main' AND seen_state IS NULL AND id > ? ORDER BY id LIMIT ?`,
       )
-      .all(s.cursor, SLICE) as { id: number; folder: string; written_at: number | null }[];
+      .all(this.lib.key, s.cursor, SLICE) as {
+      id: number;
+      folder: string;
+      written_at: number | null;
+    }[];
     if (c.total === 0)
       c.total = (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS n FROM audio_library_books WHERE area = 'main' AND seen_state IS NULL`,
+            `SELECT COUNT(*) AS n FROM audio_library_books WHERE library = ? AND area = 'main' AND seen_state IS NULL`,
           )
-          .get() as { n: number }
+          .get(this.lib.key) as { n: number }
       ).n;
     const slack = getSettings(this.db).audiobooks.librarySeenSlackSeconds * 1000;
     const TOL = 2000;
@@ -552,7 +574,7 @@ export class LibraryChanges {
       s.cursor = r.id;
       s.checked++;
       c.done++;
-      const item = w.items.get(r.folder.slice('japanese/'.length));
+      const item = w.items.get(r.folder.slice(this.L.length));
       if (!item) {
         s.notInAbs++;
         continue;
@@ -647,9 +669,10 @@ export class LibraryChanges {
       this.db
         .prepare(
           `SELECT id, folder, base_folder, area, unit_key, files_json, metadata, decided, folder_ino,
-                  before, CASE WHEN seen_state = 'seen' THEN seen END AS seen FROM audio_library_books ORDER BY id`,
+                  before, CASE WHEN seen_state = 'seen' THEN seen END AS seen FROM audio_library_books
+           WHERE library = ? ORDER BY id`,
         )
-        .all() as {
+        .all(this.lib.key) as {
         id: number;
         folder: string;
         base_folder: string;
@@ -696,7 +719,9 @@ export class LibraryChanges {
         case 'sync':
           c.ledger = this.syncLedger() + 0;
           c.ledger = (
-            this.db.prepare('SELECT COUNT(*) AS n FROM audio_library_books').get() as { n: number }
+            this.db
+              .prepare('SELECT COUNT(*) AS n FROM audio_library_books WHERE library = ?')
+              .get(this.lib.key) as { n: number }
           ).n;
           this.setPhase(c, 'seen', c.ledger);
           return 'more';
@@ -745,7 +770,7 @@ export class LibraryChanges {
       }
     const ledger = this.ledger();
     const libIno = this.db.prepare(
-      `SELECT ino FROM audio_files WHERE library = 'japanese' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
+      `SELECT ino FROM audio_files WHERE library = '${this.lib.key}' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
     );
     const candidates: LedgerBook[] = [];
     const planOf = new Map<number, PlannedBook>();
@@ -755,8 +780,8 @@ export class LibraryChanges {
       // library (`library` rows: japanese/…), else the torrent file the ledger names.
       let cur: PlannedBook | undefined;
       for (const f of b.files) {
-        const rel = b.folder.startsWith('japanese/')
-          ? `${b.folder.slice('japanese/'.length)}/${f.name}`
+        const rel = b.folder.startsWith(this.L)
+          ? `${b.folder.slice(this.L.length)}/${f.name}`
           : null;
         const ino =
           (rel ? (libIno.get(rel) as { ino: number } | undefined)?.ino : undefined) ??
@@ -897,7 +922,7 @@ export class LibraryChanges {
     if (!media) throw new Error('The library view (CLEANUP_AUDIO_MEDIA_DIR) is not mounted');
     const inoOf = this.db.prepare('SELECT ino FROM audio_files WHERE id = ?');
     const libIno = this.db.prepare(
-      `SELECT ino FROM audio_files WHERE library = 'japanese' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
+      `SELECT ino FROM audio_files WHERE library = '${this.lib.key}' AND root = 'library' AND rel_path = ? AND gone_at IS NULL`,
     );
     const byIno = (plans: PlannedBook[]) => {
       const m = new Map<number, PlannedBook>();
@@ -916,8 +941,8 @@ export class LibraryChanges {
       let cur: PlannedBook | undefined;
       let base: PlannedBook | undefined;
       for (const f of b.files) {
-        const rel = b.folder.startsWith('japanese/')
-          ? `${b.folder.slice('japanese/'.length)}/${f.name}`
+        const rel = b.folder.startsWith(this.L)
+          ? `${b.folder.slice(this.L.length)}/${f.name}`
           : null;
         const ino =
           (rel ? (libIno.get(rel) as { ino: number } | undefined)?.ino : undefined) ??
@@ -1001,7 +1026,7 @@ export class LibraryChanges {
     if (!client || books.length === 0) return out;
     try {
       const lib = await this.absLibrary(client);
-      if (!lib) throw new Error('Audiobookshelf has no library on …/japanese');
+      if (!lib) throw new Error(`Audiobookshelf has no library on …/${this.lib.liveFolders.main}`);
       c.abs.library = lib.name;
       const items = await this.absItems(client, lib.id);
       c.abs.before = items.size;
@@ -1043,7 +1068,7 @@ export class LibraryChanges {
       }
       for (const b of books) {
         if (b.area !== 'main') continue;
-        const id = items.get(b.folder.slice('japanese/'.length)) ?? null;
+        const id = items.get(b.folder.slice(this.L.length)) ?? null;
         const pr = id ? (progress.get(id) ?? []) : [];
         const bm = id ? (marks.get(id) ?? []) : [];
         out.set(b.id, {
@@ -1367,7 +1392,7 @@ export class LibraryChanges {
       const parts = rel.split('/');
       const root = parts[0];
       const name = parts[parts.length - 1];
-      if (!READER_ROOTS[root] || parts.length < 2) continue;
+      if (!this.READER_ROOTS[root] || parts.length < 2) continue;
       if (name.startsWith('.') || ABS_OR_OURS.test(name)) continue;
       const s = await lstatEntry(insideRoot(media, rel));
       if (!s || !s.isFile || s.nlink !== 1) continue;
@@ -1377,7 +1402,7 @@ export class LibraryChanges {
       }
       out.push({
         rel,
-        dst: `${READER_ROOTS[root]}/${parts.slice(1).join('/')}`,
+        dst: `${this.READER_ROOTS[root]}/${parts.slice(1).join('/')}`,
         size: s.size,
         mtimeMs: Math.floor(s.mtimeMs),
         dev: s.dev,
@@ -1401,9 +1426,7 @@ export class LibraryChanges {
     if (left.n > 0) {
       this.waitFor(
         c,
-        this.sidecarReady()
-          ? null
-          : `Waiting for the linking sidecar ${LIBRARY_SIDECAR_VERSION} or newer`,
+        this.sidecarReady() ? null : `Waiting for the linking sidecar ${this.sidecarMin} or newer`,
       );
       return 'wait';
     }
@@ -1475,9 +1498,7 @@ export class LibraryChanges {
   private sidecarReady(): boolean {
     const s = this.deps.sidecarVersion();
     return (
-      !!s.lastSeen &&
-      this.now() - s.lastSeen < 90_000 &&
-      versionAtLeast(s.version, LIBRARY_SIDECAR_VERSION)
+      !!s.lastSeen && this.now() - s.lastSeen < 90_000 && versionAtLeast(s.version, this.sidecarMin)
     );
   }
 
@@ -1540,34 +1561,34 @@ export class LibraryChanges {
       return 'more';
     }
     if (!this.sidecarReady()) {
-      this.waitFor(c, `Waiting for the linking sidecar ${LIBRARY_SIDECAR_VERSION} or newer`);
+      this.waitFor(c, `Waiting for the linking sidecar ${this.sidecarMin} or newer`);
       return 'wait';
     }
     // The disk lock in turns (Calibre first).
     const lock = this.deps.lock;
-    if (lock.holds(OWNER) && lock.shouldYield(OWNER) && !this.inFlight()) {
-      lock.release(OWNER);
+    if (lock.holds(this.OWNER) && lock.shouldYield(this.OWNER) && !this.inFlight()) {
+      lock.release(this.OWNER);
       this.handing = false;
       c.apply.yields++;
     }
-    if (!lock.holds(OWNER)) {
+    if (!lock.holds(this.OWNER)) {
       this.waitFor(c, 'Waiting for the disk (Calibre first)');
       const t = this.now();
       const got = await Promise.race([
-        lock.acquire(OWNER, 'audio', stop),
+        lock.acquire(this.OWNER, 'audio', stop),
         new Promise<boolean>((r) => setTimeout(() => r(false), HOLD_MS)),
       ]);
       c.apply.lockWaitMs += this.now() - t;
-      if (!got && !lock.holds(OWNER)) return 'wait';
+      if (!got && !lock.holds(this.OWNER)) return 'wait';
     }
     this.waitFor(c, null);
-    this.handing = lock.holds(OWNER) && !lock.shouldYield(OWNER);
+    this.handing = lock.holds(this.OWNER) && !lock.shouldYield(this.OWNER);
     return 'wait';
   }
 
   giveBack(): void {
     this.handing = false;
-    if (this.deps.lock.holds(OWNER) && !this.inFlight()) this.deps.lock.release(OWNER);
+    if (this.deps.lock.holds(this.OWNER) && !this.inFlight()) this.deps.lock.release(this.OWNER);
   }
 
   private remapStep(runId: number, c: ChangesProgress): 'more' {
@@ -1787,7 +1808,7 @@ export class LibraryChanges {
         }>('/libraries')
       )?.libraries ?? [];
     const root = getSettings(this.db).audiobooks.absMediaFolder;
-    const want = `${root === '/' ? '' : root}/${ARRIVAL_AREA_FOLDERS.main}`;
+    const want = `${root === '/' ? '' : root}/${this.lib.liveFolders.main}`;
     const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
     const l = libs.find((x) => (x.folders ?? []).some((f) => norm(f.fullPath ?? '') === want));
     return l ? { id: l.id, name: l.name ?? l.id } : null;
@@ -1811,7 +1832,7 @@ export class LibraryChanges {
     const applied = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM audio_library_changes WHERE run_id = ? AND state = 'applied' AND folder_from LIKE 'japanese/%'`,
+          `SELECT COUNT(*) AS n FROM audio_library_changes WHERE run_id = ? AND state = 'applied' AND folder_from LIKE '${this.lib.liveFolders.main}/%'`,
         )
         .get(runId) as { n: number }
     ).n;
@@ -1826,7 +1847,7 @@ export class LibraryChanges {
     const client = this.absClient()!;
     const lib = await this.absLibrary(client);
     if (!lib) {
-      c.abs.error = 'Audiobookshelf has no library on …/japanese';
+      c.abs.error = `Audiobookshelf has no library on …/${this.lib.liveFolders.main}`;
       this.setPhase(c, 'done');
       return 'more';
     }
@@ -1851,7 +1872,7 @@ export class LibraryChanges {
     const items = await this.absItems(client, lib.id);
     const rows = this.db
       .prepare(
-        `SELECT id, folder_from, folder_to, abs_item_id, abs_before_json FROM audio_library_changes WHERE run_id = ? AND state = 'applied' AND folder_from LIKE 'japanese/%'`,
+        `SELECT id, folder_from, folder_to, abs_item_id, abs_before_json FROM audio_library_changes WHERE run_id = ? AND state = 'applied' AND folder_from LIKE '${this.lib.liveFolders.main}/%'`,
       )
       .all(runId) as {
       id: number;
@@ -1863,7 +1884,7 @@ export class LibraryChanges {
     let ok = 0;
     const problems: string[] = [];
     for (const r of rows) {
-      const rel = (r.folder_to ?? r.folder_from).slice('japanese/'.length);
+      const rel = (r.folder_to ?? r.folder_from).slice(this.L.length);
       const id = items.get(rel);
       if (!id) continue;
       if (r.abs_item_id && id !== r.abs_item_id)
@@ -1897,7 +1918,7 @@ export class LibraryChanges {
       const empty = (v: unknown) =>
         v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
       for (const r of rows) {
-        const id = items.get((r.folder_to ?? r.folder_from).slice('japanese/'.length));
+        const id = items.get((r.folder_to ?? r.folder_from).slice(this.L.length));
         if (!id) continue;
         const f = fieldsOf.get(r.id) as { fields_json: string; user_fields_json: string };
         const mine = new Set(JSON.parse(f.user_fields_json) as string[]);
@@ -1932,7 +1953,7 @@ export class LibraryChanges {
         'SELECT abs_set_json, metadata_new FROM audio_library_changes WHERE id = ?',
       );
       for (const r of rows) {
-        const id = items.get((r.folder_to ?? r.folder_from).slice('japanese/'.length));
+        const id = items.get((r.folder_to ?? r.folder_from).slice(this.L.length));
         const s = setOf.get(r.id) as { abs_set_json: string; metadata_new: Buffer | null };
         const fields = (JSON.parse(s.abs_set_json) as string[]).filter((x): x is Settable =>
           (SETTABLE as readonly string[]).includes(x),

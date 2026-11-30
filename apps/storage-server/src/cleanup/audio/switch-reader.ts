@@ -20,7 +20,7 @@ const HOLD_REASON = {
  * What keeps the switch from starting: a merge or a PC job (subtitles queued with an
  * audiobook's path; any job running) or a write that hasn't finished.
  */
-export function readerBusy(db: Database.Database): string[] {
+export function readerBusy(db: Database.Database, folder = 'japanese'): string[] {
   const out: string[] = [];
   // Merged files the reader wrote into the library itself (before WP21e-2): the switch would
   // leave them in japanese-old. Read from ttsu.db, independent of stage 6's move list.
@@ -28,13 +28,13 @@ export function readerBusy(db: Database.Database): string[] {
     db
       .prepare(
         `SELECT COUNT(*) AS n FROM audio_writes WHERE state = 'done' AND purpose = 'merge'
-         AND final_rel_path LIKE 'japanese/%'`,
+         AND final_rel_path LIKE ? || '/%'`,
       )
-      .get() as { n: number }
+      .get(folder) as { n: number }
   ).n;
   if (merged)
     out.push(
-      `${merged} merged file(s) the reader saved in the library itself: they would stay in japanese-old (decide first)`,
+      `${merged} merged file(s) the reader saved in the library itself: they would stay in ${folder}-old (decide first)`,
     );
   const n = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
   const merges = n(
@@ -87,7 +87,7 @@ export function switchReader(opts: {
     scanned: () => scan.scanned.folders,
     wakeScan: () => scan.wake(),
     resumeMerges: opts.resumeMerges,
-    busy: () => readerBusy(db),
+    busy: (folder?: string) => readerBusy(db, folder),
     snapshot: async (label) => {
       const name = `pre-wp21e2-${label}-${stamp(new Date())}.db`;
       await writeVerifiedCopy(db, path.join(snapshotDir(opts.dbDir), name));

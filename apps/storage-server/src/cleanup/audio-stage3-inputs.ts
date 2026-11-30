@@ -135,10 +135,15 @@ export function readerLibraryFolder(mainDb: Database.Database, libraryDir: strin
   return mount;
 }
 
-export function readerWrittenFiles(mainDb: Database.Database, libraryDir: string): () => string[] {
+export function readerWrittenFiles(
+  mainDb: Database.Database,
+  libraryDir: string,
+  /** WP22b: the library's own folder (the English library: english), not found from the mount. */
+  folder?: string,
+): () => string[] {
   return () => {
     try {
-      const libraryFolder = readerLibraryFolder(mainDb, libraryDir);
+      const libraryFolder = folder ?? readerLibraryFolder(mainDb, libraryDir);
       const rows = mainDb
         .prepare(
           `SELECT final_rel_path FROM audio_writes WHERE state = 'done' AND final_rel_path IS NOT NULL`,

@@ -259,6 +259,11 @@ export interface AudiobookSettings {
    */
   libraryChanges: 'off' | 'analyse' | 'on';
   /**
+   * WP22b: the English library's changes to its books, the same three modes; Preview until the
+   * user says On (the Japanese library's mode stays its own).
+   */
+  libraryChangesEn: 'off' | 'analyse' | 'on';
+  /**
    * Stage 8 (WP21g): an audiobook's title and its Calibre book's agree at this pair share (or
    * one inside the other), as stage 4's title check (`titlesAgree`).
    */
@@ -705,6 +710,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     arrivalsAbsNudge: false,
     extractLeaseSeconds: 1800,
     libraryChanges: 'analyse',
+    libraryChangesEn: 'analyse',
     // Stage 8 (WP21g): stage 4's title check and its guard (measured at stop 1).
     ebookTitleScore: 0.9,
     ebookTitleMinChars: 3,
@@ -1272,6 +1278,12 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           const m = v.libraryChanges ?? 'analyse';
           if (m !== 'off' && m !== 'analyse' && m !== 'on')
             throw new Error('Changes to books in the library: off, Preview or On');
+          return m;
+        })(),
+        libraryChangesEn: (() => {
+          const m = v.libraryChangesEn ?? 'analyse';
+          if (m !== 'off' && m !== 'analyse' && m !== 'on')
+            throw new Error('Changes to books in the English library: off, Preview or On');
           return m;
         })(),
         ebookTitleScore: num('Ebook pairs: titles agree at a score of', v.ebookTitleScore, 0.3, 1),

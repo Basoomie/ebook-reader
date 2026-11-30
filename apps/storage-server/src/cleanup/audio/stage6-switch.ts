@@ -138,8 +138,9 @@ export interface SwitchReader {
   wakeScan(): void;
   /** Merges that waited start (after the hold). */
   resumeMerges(): void;
-  /** What keeps the switch from starting: merges, PC jobs, unfinished writes. */
-  busy(): string[];
+  /** What keeps the switch from starting: merges, PC jobs, unfinished writes (WP22b: of the
+   * library folder `folder`, default japanese). */
+  busy(folder?: string): string[];
   /** A verified copy of ttsu.db in its snapshots folder; returns its file name. */
   snapshot(label: string): Promise<string>;
 }
@@ -496,11 +497,11 @@ export class AudioSwitch {
         out.push(
           `${moves.reader_written} audio files were written by the reader (merges): decide first`,
         );
-      if (this.reader) out.push(...this.reader.busy());
+      if (this.reader) out.push(...this.reader.busy(this.lib.folder));
     } else if (action === 'undo') {
       if (st !== 'switched')
         out.push(`Nothing to undo (not switched, or ${this.lib.oldFolder} is deleted)`);
-      if (this.reader) out.push(...this.reader.busy());
+      if (this.reader) out.push(...this.reader.busy(this.lib.folder));
     } else if (action === 'delete') {
       if (st !== 'switched') out.push('Not switched');
     }
@@ -1113,7 +1114,12 @@ export class AudioSwitch {
     return 'next';
   }
 
-  /** The library-only files of the move list, with what stage 1 saw. */
+  /**
+   * The library-only files of the move list, with what stage 1 saw. WP22b (the user,
+   * 2026-11-30): for the English library also every other file that isn't Audiobookshelf's own
+   * and has no torrent file of the same name and size; those go to `_from-library` only
+   * (`newPath` null: they are in no book).
+   */
   private libraryOnly(): {
     rel: string;
     raw: string | null;
@@ -1122,10 +1128,10 @@ export class AudioSwitch {
     dev: number;
     ino: number;
     sha256: string | null;
-    newPath: string;
+    newPath: string | null;
   }[] {
     const a = this.deps.stage6.progress()?.analysisId;
-    return this.db
+    const audio = this.db
       .prepare(
         `SELECT f.rel_path AS rel, f.rel_path_raw AS raw, f.size, f.mtime_ms AS mtimeMs, f.dev, f.ino,
                   f.sha256, m.new_path AS newPath
@@ -1133,6 +1139,36 @@ export class AudioSwitch {
            WHERE m.analysis_id = ? AND m.outcome = 'library_only_pending' ORDER BY m.old_path`,
       )
       .all(a) as ReturnType<AudioSwitch['libraryOnly']>;
+    if (this.lib.primary) return audio;
+    return [...audio, ...this.otherLibraryOnly()];
+  }
+
+  /** WP22b: the old library's other files with no torrent twin (name and size). */
+  private otherLibraryOnly(): ReturnType<AudioSwitch['libraryOnly']> {
+    const twin = this.db.prepare(
+      `SELECT 1 FROM audio_files WHERE library = ? AND root = 'torrents' AND gone_at IS NULL AND size = ?
+         AND (rel_path = ? OR rel_path LIKE ? ESCAPE '\\') LIMIT 1`,
+    );
+    return (
+      this.db
+        .prepare(
+          `SELECT rel_path AS rel, rel_path_raw AS raw, size, mtime_ms AS mtimeMs, dev, ino, sha256
+           FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL
+             AND kind <> 'audio' ORDER BY rel_path`,
+        )
+        .all(this.lib.key) as ReturnType<AudioSwitch['libraryOnly']>
+    )
+      .filter((f) => !ABS_OWN.test(f.rel))
+      .filter((f) => {
+        const name = baseOf(f.rel);
+        return !twin.get(
+          this.lib.key,
+          f.size,
+          name,
+          `%/${name.replace(/[%_\\]/g, (c) => `\\${c}`)}`,
+        );
+      })
+      .map((f) => ({ ...f, newPath: null }));
   }
 
   /** `_from-library/<the file's folder name>/<file>` for each library-only file (unique). */
@@ -1140,7 +1176,7 @@ export class AudioSwitch {
     rel: string;
     raw: string | null;
     dst: string;
-    newPath: string;
+    newPath: string | null;
     size: number;
     mtimeMs: number;
     dev: number;
@@ -1241,7 +1277,7 @@ export class AudioSwitch {
           sha256: null,
           is_dir: 1,
         });
-      for (const f of files)
+      for (const f of files.filter((x): x is typeof x & { newPath: string } => !!x.newPath))
         ops.push({
           seq: ++seq,
           kind: 'link',
@@ -1276,7 +1312,7 @@ export class AudioSwitch {
           is_dir: 0,
         });
       this.planOps(p, 'from_library', ops);
-      p.fromLibrary = files.map((f) => ({ rel: f.rel, dst: f.dst, link: f.newPath }));
+      p.fromLibrary = files.map((f) => ({ rel: f.rel, dst: f.dst, link: f.newPath ?? '' }));
       this.save(p);
     }
     const d = await this.sidecarPhase(
@@ -1339,14 +1375,17 @@ export class AudioSwitch {
       const parts = f.dst.split('/');
       for (let i = 1; i < parts.length; i++) torrentsAdded.set(parts.slice(0, i).join('/'), null);
       torrentsAdded.set(f.dst, { dev: f.dev, ino: f.ino });
-      libraryLinks.set(f.rel, 2);
+      // The _from-library name, and for a book's audio its planned folder's name.
+      libraryLinks.set(f.rel, f.newPath ? 2 : 1);
     }
     return {
       areas: this.areaMap(switched),
       libraryRoot: path.join(media, switched ? this.lib.oldFolder : this.lib.folder),
       extraOps: [
         ...pending.folders.map((d) => ({ kind: 'folder' as const, dst: d, dev: null, ino: null })),
-        ...files.map((f) => ({ kind: 'link' as const, dst: f.newPath, dev: f.dev, ino: f.ino })),
+        ...files
+          .filter((f) => f.newPath)
+          .map((f) => ({ kind: 'link' as const, dst: f.newPath!, dev: f.dev, ino: f.ino })),
         ...pending.metadata.map((m) => ({
           kind: 'metadata' as const,
           dst: m.dst,
@@ -2243,7 +2282,7 @@ export class AudioSwitch {
     return this.fromLibraryPaths().map((f) => ({
       library: `${this.lib.folder}/${f.rel}`,
       fromLibrary: f.dst,
-      newPath: afterRenames(f.newPath),
+      newPath: f.newPath ? afterRenames(f.newPath) : null,
     }));
   }
 

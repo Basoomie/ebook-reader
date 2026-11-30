@@ -20,7 +20,16 @@ import { BOOK_ARCHIVE_BATCH_BASE } from '../arrivals/archives';
 export interface LinkRouteOptions {
   service: CleanupService | null;
   audio?: AudioCleanupService | null;
+  /** WP22b: the other audiobook libraries (English): their batches share the one sidecar. */
+  audioLibraries?: Record<string, AudioCleanupService | null | undefined>;
   error?: string;
+}
+
+/** Every audiobook library's service, the Japanese (primary) one first. */
+function audioServices(options: LinkRouteOptions): AudioCleanupService[] {
+  return [options.audio, ...Object.values(options.audioLibraries ?? {})].filter(
+    (s): s is AudioCleanupService => !!s,
+  );
 }
 
 function requireLinkToken(options: LinkRouteOptions) {
@@ -110,9 +119,11 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
         if (!options.service) throw err;
         answer = options.service.arrivals.linkHeartbeat(hb);
       }
-      // WP20g: the Calibre import's archives keep the sidecar polling quickly too.
+      // WP20g: the Calibre import's archives keep the sidecar polling quickly too; WP22b: the
+      // English library's switch and daily run as well.
       res.json(
-        options.service?.arrivals.archivesActive()
+        options.service?.arrivals.archivesActive() ||
+          audioServices(options).some((s) => s !== options.audio && s.linkActive())
           ? { ...answer, active: true, pollSeconds: 1 }
           : answer,
       );
@@ -122,10 +133,14 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
   });
 
   router.post('/cleanup-link/claim', json, (_req, res) => {
-    // The audiobooks' batches first; then the Calibre import's archives (WP20g).
-    res.json({
-      batch: options.audio!.linkClaim() ?? options.service?.arrivals.archiveClaim() ?? null,
-    });
+    // The audiobooks' batches first (the Japanese library's, then the English one's: WP22b);
+    // then the Calibre import's archives (WP20g).
+    let batch: unknown = null;
+    for (const s of audioServices(options)) {
+      batch = s.linkClaim();
+      if (batch) break;
+    }
+    res.json({ batch: batch ?? options.service?.arrivals.archiveClaim() ?? null });
   });
 
   router.post('/cleanup-link/batches/:id/report', json, (req, res) => {
@@ -175,7 +190,10 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
         );
         return;
       }
-      res.json(options.audio!.linkReport(id, clean));
+      // WP22b: the library whose run or analysis handed the batch out (else the Japanese one,
+      // whose report says there is no such batch).
+      const owner = audioServices(options).find((s) => s.ownsLinkBatch(id)) ?? options.audio!;
+      res.json(owner.linkReport(id, clean));
     } catch (err) {
       sendError(res, 404, 'no_batch', (err as Error).message);
     }
