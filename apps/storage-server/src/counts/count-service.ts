@@ -24,6 +24,13 @@
  *   Nothing is written outside the database.
  */
 import type Database from 'better-sqlite3';
+import {
+  addedWindows,
+  AFTER_CURSOR,
+  DOWN_TO_LAST,
+  drainWindows,
+  drainWindowsAsync,
+} from '../catalog/added-walk';
 import path from 'path';
 import { fileIdentity, FileIdentity, sameFile } from '../calibre/file-identity';
 import { resolveInside } from '../calibre/source-fs';
@@ -95,42 +102,67 @@ export class CharCountService {
    * an unchanged source and spec are not pending.
    */
   pending(limit: number, after?: PendingCursor): (CountSource & PendingCursor)[] {
-    const cursor = after ?? { addedAt: Number.MAX_SAFE_INTEGER, bookId: '￿' };
+    return drainWindows(this.pendingWindows(limit, after));
+  }
+
+  /**
+   * The same books, a window of the newest-first walk at a time with a turn of the event loop
+   * between windows (catalog/added-walk.ts; the server's stalls, part 6, 2026-11-30: with
+   * nothing to count the query walked every book at once, 0.46-0.85 s on the NAS after every
+   * index).
+   */
+  pendingAsync(limit: number, after?: PendingCursor): Promise<(CountSource & PendingCursor)[]> {
+    return drainWindowsAsync(this.pendingWindows(limit, after));
+  }
+
+  private pendingWindows(limit: number, after?: PendingCursor) {
     // Same plan as the thumbnail pass: walk books_added in order and stop at `limit`.
-    return (
-      this.db
-        .prepare(
-          `SELECT b.id AS book_id, b.added_at, s.kind, l.folder, s.file_path, s.file_size,
-                  s.calibre_last_modified
-             FROM books b INDEXED BY books_added
-             CROSS JOIN book_sources s
-               ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
-             JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1
-             LEFT JOIN char_counts c ON c.book_id = b.id
-            WHERE s.file_path IS NOT NULL
-              AND (s.kind = 'upload' OR s.meta_hash IS NOT NULL)
-              AND (b.added_at < @addedAt OR (b.added_at = @addedAt AND b.id < @bookId))
-              AND NOT ${SQL_CURRENT}
-            ORDER BY b.added_at DESC, b.id DESC LIMIT @limit`,
-        )
-        .all({ ...cursor, spec: this.spec, limit }) as {
-        book_id: string;
-        added_at: number;
-        kind: 'calibre' | 'upload';
-        folder: string;
-        file_path: string;
-        file_size: number | null;
-        calibre_last_modified: number | null;
-      }[]
-    ).map((r) => ({
-      bookId: r.book_id,
-      addedAt: r.added_at,
-      kind: r.kind,
-      libraryFolder: r.folder,
-      filePath: r.file_path,
-      fileSize: r.file_size,
-      lastModified: r.calibre_last_modified,
-    }));
+    const query = (window: boolean) =>
+      this.db.prepare(
+        `SELECT b.id AS book_id, b.added_at, s.kind, l.folder, s.file_path, s.file_size,
+                s.calibre_last_modified
+           FROM books b INDEXED BY books_added
+           CROSS JOIN book_sources s
+             ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
+           JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1
+           LEFT JOIN char_counts c ON c.book_id = b.id
+          WHERE s.file_path IS NOT NULL
+            AND (s.kind = 'upload' OR s.meta_hash IS NOT NULL)
+            AND ${AFTER_CURSOR} ${window ? `AND ${DOWN_TO_LAST}` : ''}
+            AND NOT ${SQL_CURRENT}
+          ORDER BY b.added_at DESC, b.id DESC LIMIT @limit`,
+      );
+    const inWindow = query(true);
+    const toEnd = query(false);
+    return addedWindows(this.db, limit, after, (cursor, last, remaining) =>
+      (
+        (last
+          ? inWindow.all({
+              ...cursor,
+              lastAddedAt: last.addedAt,
+              lastBookId: last.bookId,
+              spec: this.spec,
+              limit: remaining,
+            })
+          : toEnd.all({ ...cursor, spec: this.spec, limit: remaining })) as {
+          book_id: string;
+          added_at: number;
+          kind: 'calibre' | 'upload';
+          folder: string;
+          file_path: string;
+          file_size: number | null;
+          calibre_last_modified: number | null;
+        }[]
+      ).map((r) => ({
+        bookId: r.book_id,
+        addedAt: r.added_at,
+        kind: r.kind,
+        libraryFolder: r.folder,
+        filePath: r.file_path,
+        fileSize: r.file_size,
+        lastModified: r.calibre_last_modified,
+      })),
+    );
   }
 
   /** Starts (or nudges) the background pass. Cheap to call often. */
@@ -237,7 +269,7 @@ export class CharCountService {
     let cursor: PendingCursor | undefined;
     try {
       while (!this.stopped && !pass.halt) {
-        const batch = this.pending(BACKGROUND_BATCH, cursor);
+        const batch = await this.pendingAsync(BACKGROUND_BATCH, cursor);
         if (batch.length === 0) break;
         const last = batch[batch.length - 1];
         cursor = { addedAt: last.addedAt, bookId: last.bookId };
