@@ -9,7 +9,15 @@
  */
 import type { Check, CheckName, Evaluation, MatchSettings, UnitFacts } from '../online-match';
 import type { StoreRecord } from '../online-pages';
-import { authorOf, narratorOf, personKeyEn, restKeyEn, storeTitleFacts, nameFacts } from './names';
+import {
+  authorOf,
+  narratorOf,
+  personKeyEn,
+  restKeyEn,
+  seriesNameEn,
+  storeTitleFacts,
+  nameFacts,
+} from './names';
 
 /** Character-pair share (Dice) of two keys. */
 function pairShare(a: string, b: string): number {
@@ -332,7 +340,7 @@ export function pickLender(
     // A folder's series name inside the store's or the other way ("Mistborn" / "The Mistborn
     // Saga"), five characters at least.
     const seriesOk = r.series.some((s) => {
-      const k = titleKey(s.name);
+      const k = titleKey(seriesNameEn(s.name));
       return [...seriesHints].some(
         (h) => h.length >= 5 && k.length >= 5 && (k.includes(h) || h.includes(k)),
       );
@@ -362,7 +370,7 @@ export function pickLender(
   // Discworld list only "Discworld 33", the Stephen Briggs edition "Discworld 33" with its
   // sub-series): the fullest lends. Two lists neither of which holds the other disagree.
   const keys = (r: StoreRecord) =>
-    new Set(r.series.map((s) => `${titleKey(s.name)}#${(s.sequence ?? '').trim()}`));
+    new Set(r.series.map((s) => `${titleKey(seriesNameEn(s.name))}#${(s.sequence ?? '').trim()}`));
   const fullest = [...use].sort((a, b) => keys(b).size - keys(a).size)[0];
   const top = keys(fullest);
   if (use.some((r) => [...keys(r)].some((k) => !top.has(k))))

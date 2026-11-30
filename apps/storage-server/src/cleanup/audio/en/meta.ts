@@ -17,6 +17,7 @@ import {
   namesFullCast,
   narratorOf,
   PRODUCERS,
+  seriesNameEn,
   personKeyEn,
   restKeyEn,
   storeTitleFacts,
@@ -26,7 +27,7 @@ import {
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const META_PROMPT_VERSION_EN = 'audio5en-v1';
 /** Raised when a code change can change the decisions (decided again, nobody asked again). */
-export const META_RULES_VERSION_EN = 1;
+export const META_RULES_VERSION_EN = 2;
 
 // ---------------------------------------------------------------------------------------------
 // the question
@@ -404,9 +405,10 @@ function recordSeries(record: RecordBrief, dramatized: boolean, producer: string
   const out: SeriesEntry[] = [];
   for (const s of record.series) {
     const name = tidy(
-      s.name
-        .replace(/\s*\((?:abridged|unabridged)\)\s*$/i, '')
-        .replace(/\s*\((?:dramati[sz]ed(?: adaptation)?|dramatisation|dramatization)\)\s*$/i, ''),
+      seriesNameEn(s.name).replace(
+        /\s*\((?:dramati[sz]ed(?: adaptation)?|dramatisation|dramatization)\)\s*$/i,
+        '',
+      ),
     );
     if (!name || isImprintSeriesEn(name, record.publisher)) continue;
     const m = /^\s*(\d+(?:\.\d+)?)\s*$/.exec((s.sequence ?? '').normalize('NFKC'));

@@ -166,6 +166,18 @@ export function subtitleIsSeriesOrGenre(subtitle: string, seriesNames: string[] 
 }
 
 /** T5/T6 on a store title: markers out, the abridged and dramatized flags. */
+/**
+ * A store series' name without its edition marks (S1, S2): "Harry Potter (Narrated by Stephen
+ * Fry)" is the series "Harry Potter" (the user, stop 2: the books carry the series as the US
+ * record names it, not the UK record's umbrella "Wizarding World").
+ */
+export function seriesNameEn(name: string): string {
+  return name
+    .replace(/\s*\((?:narrated|read|performed) by [^)]*\)\s*$/i, '')
+    .replace(/\s*\((?:abridged|unabridged)\)\s*$/i, '')
+    .trim();
+}
+
 export function storeTitleFacts(title: string): {
   title: string;
   abridged: boolean;

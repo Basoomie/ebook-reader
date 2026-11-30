@@ -32,6 +32,7 @@ import {
   nameFacts,
   narratorOf,
   personKeyEn,
+  seriesNameEn,
   storeTitleFacts,
   subtitleIsSeriesOrGenre,
 } from '../src/cleanup/audio/en/names';
@@ -1132,5 +1133,63 @@ describe('WP22a stop 2: a Calibre stage held entirely by paused fields does not 
     } finally {
       await env.close();
     }
+  });
+});
+
+describe('WP22a stop 2: the US record lends, as the user chose (no "Wizarding World")', () => {
+  const base = {
+    authors: ['J.K. Rowling'],
+    narrators: ['Stephen Fry'],
+    seconds: 723 * 60,
+    publisher: null,
+    releaseDate: null,
+    extra: { format_type: 'unabridged', language: 'english' },
+  };
+  const us: StoreRecord = {
+    ...base,
+    source: 'audible-us',
+    id: 'B0D1CW8W56',
+    title: 'Harry Potter and the Prisoner of Azkaban',
+    subtitle: null,
+    series: [
+      {
+        name: 'Harry Potter (Narrated by Stephen Fry)',
+        sequence: '3',
+        sort: '3',
+        id: 'B0D22KHBM5',
+      },
+    ],
+  };
+  const uk: StoreRecord = {
+    ...base,
+    source: 'audible-uk',
+    id: 'B017WGLLXO',
+    title: 'Harry Potter and the Prisoner of Azkaban',
+    subtitle: null,
+    series: [
+      { name: 'Wizarding World', sequence: '3', sort: '3', id: 'B07CMBYBM8' },
+      { name: 'Harry Potter', sequence: '3', sort: '3', id: 'B0182T3A0C' },
+    ],
+  };
+  const facts = {
+    title: 'Harry Potter and the Prisoner of Azkaban',
+    otherTitles: ['Harry Potter (by J.K. Rowling) - The Complete Story (read by Stephen Fry) [V0]'],
+    seriesTitles: [],
+    authors: ['Stephen Fry'],
+    narrators: ['J.K. Rowling'],
+    volume: '3',
+    drama: null,
+    seconds: 723 * 60,
+    files: 22,
+    titleBracket: null,
+    fullTitle: 'Harry Potter and the Prisoner of Azkaban',
+  } as never;
+  it('reads "Harry Potter (Narrated by Stephen Fry)" as the series "Harry Potter"', () => {
+    expect(seriesNameEn('Harry Potter (Narrated by Stephen Fry)')).toBe('Harry Potter');
+    expect(seriesNameEn('Discworld (abridged)')).toBe('Discworld');
+    expect(seriesNameEn('Wizarding World')).toBe('Wizarding World');
+  });
+  it('the US record of the same reading lends, not the UK one with its umbrella series', () => {
+    expect(pickLender(facts, null, [uk, us]).rec?.id).toBe('B0D1CW8W56');
   });
 });
