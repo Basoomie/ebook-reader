@@ -67,7 +67,7 @@ describe('store links in a series: the pass', () => {
       sid: 1,
       title: 'X物語1',
       index: 1,
-      ids: { isbn: '9784000000017', amazon_jp: A(1), bookmeter: 'm1' },
+      ids: { isbn: '9784000000017', amazon_jp: A(1), bookmeter: 'm1', honto: '111' },
       standin: false,
     },
     {
@@ -240,6 +240,9 @@ describe('store links in a series: the pass', () => {
                 {
                   url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
                 },
+                // Every store the listing names, also one no series-mate has (never added).
+                { url: 'https://honto.jp/ebook/pd_222.html' },
+                { url: 'https://unext.jp/book/title/BSD0001' },
               ],
             });
         q.report(c.id, c.leaseToken, answer(body), clock);
@@ -279,7 +282,8 @@ describe('store links in a series: the pass', () => {
         calibre_uuid: 'x2',
         part: 'isbn',
         state: 'found',
-        value: '9784000000024',
+        // The store list part: every kind its series-mates have (ISBN, honto), not U-NEXT.
+        value: JSON.stringify({ isbn: '9784000000024', honto: '222' }),
         natively: null,
         why: null,
       },
@@ -295,8 +299,14 @@ describe('store links in a series: the pass', () => {
     ).toEqual([
       [
         'x2',
-        { bookmeter: 'm2', isbn: '9784000000024', amazon_jp: A(2), natively: 'nat2' },
-        { added: { amazon_jp: A(2), natively: 'nat2', isbn: '9784000000024' } },
+        {
+          bookmeter: 'm2',
+          isbn: '9784000000024',
+          honto: '222',
+          amazon_jp: A(2),
+          natively: 'nat2',
+        },
+        { added: { amazon_jp: A(2), natively: 'nat2', isbn: '9784000000024', honto: '222' } },
       ],
     ]);
     expect(p.status().spot).toMatchObject({ size: 2, open: 2, passed: false });
@@ -330,7 +340,7 @@ describe('store links in a series: the pass', () => {
         db
           .prepare(`SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'y3'`)
           .get(),
-      ).toEqual({ state: 'none', value: '9784000000055', why: 'Another book holds this ISBN' });
+      ).toEqual({ state: 'none', value: null, why: 'Another book holds its ISBN' });
     } finally {
       BOOKS.pop();
     }

@@ -61,7 +61,7 @@ export const SL_MODE_LABELS: Record<SlMode, string> = { off: 'Off', analyse: 'Pr
 export const SL_HINTS: Record<SlMode, string> = {
   off: 'Off: books of a series whose store links are missing ones their series-mates have are not looked at.',
   analyse:
-    'Preview: for a book without the ISBN or Amazon id its series-mates have, reads its 読書メーター listing’s store list and Amazon’s Kindle search, and works out the link. Nothing is written.',
+    'Preview: for a book without a store link its series-mates have (ISBN, honto, ebookjapan, U-NEXT, Rakuten, BOOK☆WALKER, Amazon), reads its 読書メーター listing’s store list and, for Amazon, its Kindle search, and works out the links. Nothing is written.',
   on: 'On: the new links are added in Calibre in batches through stage 4 (Undo per batch). A link the book has is never changed.'
 };
 
@@ -75,7 +75,73 @@ export const SL_PHASES: Record<SlPhase, string> = {
   done: 'Done'
 };
 
-export const PART_LABELS: Record<SlPart, string> = { isbn: 'ISBN', amazon: 'Amazon' };
+export const PART_LABELS: Record<SlPart, string> = {
+  isbn: '読書メーター store list',
+  amazon: 'Amazon'
+};
+
+/** The stores as the card names them (the server's STORE_LABELS). */
+const STORE_NAMES: Record<string, string> = {
+  isbn: 'ISBN',
+  honto: 'honto',
+  ebookjapan: 'ebookjapan',
+  unext: 'U-NEXT',
+  rakuten: 'Rakuten',
+  bookwalker: 'BOOK☆WALKER',
+  amazon_jp: 'Amazon',
+  natively: 'Natively'
+};
+
+/** A store id's own page (to check it). */
+function storeUrl(kind: string, id: string): string | null {
+  switch (kind) {
+    case 'isbn':
+      return `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${id}`;
+    case 'amazon_jp':
+      return `https://www.amazon.co.jp/dp/${id}`;
+    case 'honto':
+      return `https://honto.jp/ebook/pd_${id}.html`;
+    case 'ebookjapan':
+      return `https://ebookjapan.yahoo.co.jp/books/${id}/`;
+    case 'unext':
+      return `https://video.unext.jp/book/title/${id}`;
+    case 'rakuten':
+      return `https://books.rakuten.co.jp/${id}/`;
+    case 'bookwalker':
+      return `https://bookwalker.jp/de${id}/`;
+    case 'natively':
+      return `https://learnnatively.com/book/${id}/`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * A row's new links, each with its page: the store list part keeps its ids as JSON (a run before
+ * kept the ISBN alone), Amazon its id.
+ */
+export function slLinks(
+  part: SlPart,
+  value: string | null
+): { kind: string; label: string; id: string; url: string | null }[] {
+  if (!value) return [];
+  let ids: Record<string, string>;
+  if (part === 'amazon') ids = { amazon_jp: value };
+  else if (!value.startsWith('{')) ids = { isbn: value };
+  else {
+    try {
+      ids = JSON.parse(value) as Record<string, string>;
+    } catch {
+      return [];
+    }
+  }
+  return Object.entries(ids).map(([kind, id]) => ({
+    kind,
+    label: STORE_NAMES[kind] ?? kind,
+    id,
+    url: storeUrl(kind, id)
+  }));
+}
 
 /** The bar: the step, how far, the time left from the step's pace so far. */
 export function slBar(
@@ -109,14 +175,14 @@ export function slLines(s: SlStatus | null): string[] {
   const sel = p.select;
   if (sel.isbn + sel.amazon > 0)
     out.push(
-      `Books missing a link their series has: ${n(sel.isbn)} without the ISBN (with a 読書メーター listing), ${n(sel.amazon)} without the Amazon id (Amazon never asked).`
+      `Books missing a link their series has: ${n(sel.isbn)} with a 読書メーター listing to read, ${n(sel.amazon)} without the Amazon id (Amazon never asked).`
     );
   const o = p.outcomes;
   const found = (part: SlPart) => o[`${part}:found`] ?? 0;
   const none = (part: SlPart) => o[`${part}:none`] ?? 0;
   if (Object.keys(o).length)
     out.push(
-      `Found: ISBN ${n(found('isbn'))} (${n(none('isbn'))} not found), Amazon ${n(found('amazon'))} (${n(none('amazon'))} not found).`
+      `Found: from 読書メーター store lists ${n(found('isbn'))} books (${n(none('isbn'))} none), Amazon ${n(found('amazon'))} (${n(none('amazon'))} not found).`
     );
   const pr = s.proposals;
   if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)
@@ -144,11 +210,4 @@ export function slSpotLine(s: SlStatus | null): string {
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.passed) return `${base} Passed: On can be switched on.`;
   return `${base} On needs every one marked and none wrong.`;
-}
-
-/** The new link's own page (to check it). */
-export function slLinkUrl(part: SlPart, value: string): string {
-  return part === 'amazon'
-    ? `https://www.amazon.co.jp/dp/${value}`
-    : `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${value}`;
 }
