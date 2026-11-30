@@ -18,6 +18,7 @@ import {
   anilistSearch,
   authorsOf,
   bookEditions,
+  bookTitle,
   coverDistance,
   hashDistance,
   identifyStep,
@@ -163,6 +164,12 @@ describe('manga C: identification rules (pure)', () => {
     );
     expect(anilistNative('{"data":{"Page":{"media":[]}}}')).toBeNull();
     expect(hashDistance('ffffffffffffffff', 'fffffffffffffff0')).toBe(4);
+    // The store's notes on its listing are not the book's title; edition marks are.
+    expect(bookTitle('【最終巻】ソウルイーター 25巻')).toBe('ソウルイーター 25巻');
+    expect(bookTitle('【最新刊】フェアリーテイル・クロニクル 8')).toBe(
+      'フェアリーテイル・クロニクル 8',
+    );
+    expect(bookTitle('【カラー版】鉄腕アトム　18')).toBe('【カラー版】鉄腕アトム　18');
   });
 });
 

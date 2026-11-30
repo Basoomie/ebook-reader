@@ -89,6 +89,15 @@ export function identityKeys(id: Identity): string[] {
 
 /** The credits that make a manga's authors (manga D2: 原作 and 漫画/作画; never キャラクター原案). */
 const AUTHOR_ROLE = /^(著者|著|作|原作|漫画|まんが|マンガ|作画|画|作・画|作画・原作|原作・漫画)$/;
+/**
+ * A store record's title as the book's: the store's notes on its listing (【最終巻】, 【最新刊】:
+ * the last or newest volume on sale) are not the book's title. Edition marks (【カラー版】,
+ * 【合本版】) stay: they are the book's.
+ */
+export function bookTitle(storeTitle: string): string {
+  return storeTitle.replace(/[【[]\s*(?:最終巻|最新刊)\s*[】\]]/g, '').trim();
+}
+
 export function authorsOf(credits: { role: string; name: string }[]): string[] {
   const out: string[] = [];
   for (const c of credits)
@@ -457,7 +466,7 @@ export async function identifyStep(
     held: webpage ? 'webpage' : null,
     identity: {
       how: 'bookwalker',
-      title: st.detail!.title,
+      title: bookTitle(st.detail!.title),
       authors: authors.length ? authors : n.authors,
       series: (st.native && !n.japanese ? st.native : n.title) || null,
       seriesIndex: n.volume,
