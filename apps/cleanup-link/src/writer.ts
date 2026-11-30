@@ -102,6 +102,52 @@ export const READER_ROOTS: Readonly<Record<string, string>> = {
   'japanese-generated': 'AI',
   'japanese-merged': '_merged'
 };
+/**
+ * WP22b: the folders of each audiobook library. A writer works for one library and every
+ * operation is checked against that library's folders only (a Japanese batch can never touch an
+ * English path, nor the reverse). The Japanese set is exactly the constants above.
+ */
+export type LibraryKey = 'japanese' | 'english';
+export interface LibraryFolders {
+  /** Its folder under torrents/audiobooks. */
+  torrents: string;
+  build: readonly string[];
+  pairs: readonly (readonly [string, string])[];
+  old: string;
+  arrival: readonly string[];
+  library: string;
+  reader: Readonly<Record<string, string>>;
+  /** Whether the old copy script's files are kept (the Japanese library only). */
+  inventory: boolean;
+}
+export const LIBRARY_FOLDERS: Readonly<Record<LibraryKey, LibraryFolders>> = {
+  japanese: {
+    torrents: 'japanese',
+    build: BUILD_ROOTS,
+    pairs: RENAME_PAIRS,
+    old: OLD_ROOT,
+    arrival: ARRIVAL_ROOTS,
+    library: LIBRARY_ROOT,
+    reader: READER_ROOTS,
+    inventory: true
+  },
+  english: {
+    torrents: 'english',
+    build: ['english-new'],
+    pairs: [
+      ['english', 'english-old'],
+      ['english-new', 'english'],
+      ['english', 'english-new'],
+      ['english-old', 'english']
+    ],
+    old: 'english-old',
+    arrival: ['english'],
+    library: 'english',
+    reader: { 'english-generated': 'AI', 'english-merged': '_merged' },
+    inventory: false
+  }
+};
+
 /** WP21f-2: the temporary name of a book folder in a cycle of renames (same parent only). */
 const MOVE_TEMP = /^\.ttsu-move-\d+$/;
 /** Files Audiobookshelf writes into a book folder itself ("store metadata/cover with item"). */
@@ -133,7 +179,8 @@ export interface WriterOptions {
   /** Mode of new folders (Unraid shares: 0777). */
   dirMode?: number;
   /** Mode of new metadata files (0666, like files made over SMB). */
-  fileMode?: number;
+  fileMode?: number /** WP22b: the audiobook library this writer works for (default japanese). */;
+  library?: LibraryKey;
 }
 
 function checkName(name: string): void {
@@ -218,9 +265,13 @@ function destination(dst: string, roots: readonly string[] = BUILD_ROOTS): strin
   return parts;
 }
 
-/** WP21f-1: a new book's path: a root of ARRIVAL_ROOTS, then at least the book folder. */
-function arrivalDestination(dst: string, minParts: number): string[] {
-  const parts = destination(dst, ARRIVAL_ROOTS);
+/** WP21f-1: a new book's path: a root of the library's arrival roots, then the book folder. */
+function arrivalDestination(
+  dst: string,
+  minParts: number,
+  roots: readonly string[] = ARRIVAL_ROOTS
+): string[] {
+  const parts = destination(dst, roots);
   if (parts.length < minParts) throw new WriteRefused(`Not inside a book folder: ${dst}`);
   return parts;
 }
@@ -233,11 +284,10 @@ function plannedNames(planned: string[] | undefined): Set<string> {
   return new Set(planned);
 }
 
-/** WP21f-2: a path of a book folder in LIBRARY_ROOT, the last part an allowed name or MOVE_TEMP. */
-function movePath(p: string): string[] {
+/** WP21f-2: a path of a book folder in the library root, the last part a name or MOVE_TEMP. */
+function movePath(p: string, root: string = LIBRARY_ROOT): string[] {
   const parts = p.split('/');
-  if (parts[0] !== LIBRARY_ROOT)
-    throw new WriteRefused(`Not inside ${LIBRARY_ROOT}: ${JSON.stringify(p)}`);
+  if (parts[0] !== root) throw new WriteRefused(`Not inside ${root}: ${JSON.stringify(p)}`);
   for (const x of parts.slice(0, -1)) checkName(x);
   if (!MOVE_TEMP.test(parts[parts.length - 1])) checkName(parts[parts.length - 1]);
   return parts;
@@ -250,11 +300,15 @@ export class LinkWriter {
   private readonly data: string;
   private readonly dirMode: number;
   private readonly fileMode: number;
+  /** WP22b: the library's folders (default Japanese). */
+  readonly f: LibraryFolders;
 
   constructor(opts: WriterOptions) {
     const data = path.resolve(opts.dataDir);
     this.data = data;
-    this.torrents = path.join(data, 'torrents', 'audiobooks', 'japanese');
+    this.f = LIBRARY_FOLDERS[opts.library ?? 'japanese'];
+    if (!this.f) throw new WriteRefused(`No such library: ${String(opts.library)}`);
+    this.torrents = path.join(data, 'torrents', 'audiobooks', this.f.torrents);
     this.media = path.join(data, 'media', 'audiobooks');
     this.dirMode = opts.dirMode ?? 0o777;
     this.fileMode = opts.fileMode ?? 0o666;
@@ -284,7 +338,7 @@ export class LinkWriter {
 
   /** A new folder (its parent must exist). An existing real folder counts as done. */
   async makeFolder(dst: string): Promise<{ existed: boolean }> {
-    const parts = destination(dst);
+    const parts = destination(dst, this.f.build);
     const parent = await this.realFolders(parts.slice(0, -1));
     const abs = path.join(parent, parts[parts.length - 1]);
     try {
@@ -342,7 +396,7 @@ export class LinkWriter {
     src: PlannedSource,
     dst: string
   ): Promise<{ existed: boolean; dev: number; ino: number }> {
-    const parts = destination(dst);
+    const parts = destination(dst, this.f.build);
     const s = await this.source(src);
     const parent = await this.realFolders(parts.slice(0, -1));
     const abs = path.join(parent, parts[parts.length - 1]);
@@ -366,7 +420,7 @@ export class LinkWriter {
 
   /** A book's metadata.json: written to a temporary name, fsynced, then linked into place. */
   async writeMetadata(dst: string, bytes: Buffer, tag: number): Promise<{ existed: boolean }> {
-    const parts = destination(dst);
+    const parts = destination(dst, this.f.build);
     if (parts[parts.length - 1] !== METADATA_NAME)
       throw new WriteRefused(`Only ${METADATA_NAME} can be written: ${dst}`);
     if (!Number.isSafeInteger(tag) || tag < 0) throw new WriteRefused('Bad temporary name');
@@ -429,7 +483,7 @@ export class LinkWriter {
    * gone, `to` the planned folder) counts as done.
    */
   async renameRoot(from: string, to: string, ino: number): Promise<{ existed: boolean }> {
-    if (!RENAME_PAIRS.some(([a, b]) => a === from && b === to))
+    if (!this.f.pairs.some(([a, b]) => a === from && b === to))
       throw new WriteRefused(`Not an allowed rename: ${from} -> ${to}`);
     const src = path.join(this.media, from);
     const dst = path.join(this.media, to);
@@ -482,7 +536,7 @@ export class LinkWriter {
     dst: string
   ): Promise<{ existed: boolean; dev: number; ino: number; sha256: string }> {
     const sparts = relParts(src.rel, src.raw);
-    if (sparts[0] !== 'japanese' || sparts.length < 2)
+    if (sparts[0] !== this.f.library || sparts.length < 2)
       throw new WriteRefused(`Not a file of the live library: ${src.rel}`);
     const dparts = dst.split('/');
     if (dparts[0] !== FROM_LIBRARY || dparts.length < 2)
@@ -490,7 +544,7 @@ export class LinkWriter {
     for (const p of dparts) checkName(p);
     if (!/^[0-9a-f]{64}$/.test(src.sha256)) throw new WriteRefused('No planned SHA-256');
     const file = below(this.media, src.rel, src.raw);
-    await this.inside(path.join(this.media, 'japanese'), parentOf(file), 'the live library');
+    await this.inside(path.join(this.media, this.f.library), parentOf(file), 'the live library');
     const st = await fs.lstat(file, { bigint: true }).catch(() => null);
     if (!st) throw new WriteRefused(`missing: ${src.rel}`);
     if (!st.isFile()) throw new WriteRefused(`not a file: ${src.rel}`);
@@ -524,10 +578,11 @@ export class LinkWriter {
     name: string,
     plan: { size: number; mtimeMs: number; dev: number; ino: number }
   ): Promise<{ existed: boolean; size: number }> {
-    if (!INVENTORY_NAMES.includes(name)) throw new WriteRefused(`Not an inventory file: ${name}`);
-    const src = path.join(this.media, OLD_ROOT, name);
+    if (!this.f.inventory || !INVENTORY_NAMES.includes(name))
+      throw new WriteRefused(`Not an inventory file: ${name}`);
+    const src = path.join(this.media, this.f.old, name);
     const st = await fs.lstat(src, { bigint: true }).catch(() => null);
-    if (!st || !st.isFile()) throw new WriteRefused(`missing: ${OLD_ROOT}/${name}`);
+    if (!st || !st.isFile()) throw new WriteRefused(`missing: ${this.f.old}/${name}`);
     const changed = differences(st, plan);
     if (changed.length) throw new WriteRefused(`changed (${changed.join(', ')}): ${name}`);
     const bytes = await fs.readFile(src);
@@ -581,14 +636,14 @@ export class LinkWriter {
     entry: PlannedMediaEntry & { dir: boolean }
   ): Promise<{ existed: boolean; freed: number }> {
     const parts = relParts(entry.rel, entry.raw);
-    if (parts[0] !== OLD_ROOT) throw new WriteRefused(`Not inside ${OLD_ROOT}: ${entry.rel}`);
+    if (parts[0] !== this.f.old) throw new WriteRefused(`Not inside ${this.f.old}: ${entry.rel}`);
     const abs = below(this.media, entry.rel, entry.raw);
     const parent = parentOf(abs);
     const pst = await fs.lstat(parent).catch(() => null);
     if (!pst) return { existed: true, freed: 0 };
     if (pst.isSymbolicLink() || !pst.isDirectory())
       throw new WriteRefused(`Not a real folder above: ${entry.rel}`);
-    if (parts.length > 1) await this.inside(path.join(this.media, OLD_ROOT), parent, OLD_ROOT);
+    if (parts.length > 1) await this.inside(path.join(this.media, this.f.old), parent, this.f.old);
     else await this.inside(this.media, parent, 'media/audiobooks');
     const st = await fs.lstat(abs, { bigint: true }).catch(() => null);
     if (!st) return { existed: true, freed: 0 };
@@ -643,8 +698,8 @@ export class LinkWriter {
     book: string,
     planned: string[]
   ): Promise<{ existed: boolean }> {
-    const parts = arrivalDestination(dst, 2);
-    const bparts = arrivalDestination(book, 3);
+    const parts = arrivalDestination(dst, 2, this.f.arrival);
+    const bparts = arrivalDestination(book, 3, this.f.arrival);
     // dst is the book's folder, one of its planned folders (Disc), or a folder above it (its
     // author or series folder).
     const above = book.startsWith(dst + '/');
@@ -691,8 +746,8 @@ export class LinkWriter {
     book: string,
     planned: string[]
   ): Promise<{ parent: string; name: string }> {
-    const parts = arrivalDestination(dst, 3);
-    const bparts = arrivalDestination(book, 2);
+    const parts = arrivalDestination(dst, 3, this.f.arrival);
+    const bparts = arrivalDestination(book, 2, this.f.arrival);
     if (!dst.startsWith(book + '/')) throw new WriteRefused(`Not inside the book's folder: ${dst}`);
     const names = plannedNames(planned);
     const inner = parts.slice(bparts.length);
@@ -1034,7 +1089,7 @@ export class LinkWriter {
     if (!Number.isSafeInteger(tag) || tag < 0) throw new WriteRefused('Bad temporary name');
     if (bytes.length > MAX_METADATA_BYTES) throw new WriteRefused('metadata.json too large');
     if (!/^[0-9a-f]{64}$/.test(expectSha256)) throw new WriteRefused('Bad expected hash');
-    const dir = await this.libraryBook(book, ARRIVAL_ROOTS);
+    const dir = await this.libraryBook(book, this.f.arrival);
     const abs = path.join(dir, METADATA_NAME);
     const st = await fs.lstat(abs).catch(() => null);
     if (!st || !st.isFile()) throw new WriteRefused(`No ${METADATA_NAME} to replace: ${book}`);
@@ -1077,8 +1132,8 @@ export class LinkWriter {
    * 作者/本/Vol 1 - 本). `to` already the planned folder and `from` gone counts as done.
    */
   async renameBookFolder(from: string, to: string, ino: number): Promise<{ existed: boolean }> {
-    const fparts = movePath(from);
-    const tparts = movePath(to);
+    const fparts = movePath(from, this.f.library);
+    const tparts = movePath(to, this.f.library);
     const temp = (ps: string[]) => MOVE_TEMP.test(ps[ps.length - 1]);
     const parentOf = (ps: string[]) => ps.slice(0, -1).join('/');
     if (
@@ -1105,7 +1160,7 @@ export class LinkWriter {
     if (!s) throw new WriteRefused(`The folder to move is missing: ${from}`);
     if (s.isSymbolicLink() || !s.isDirectory())
       throw new WriteRefused(`Not a real folder: ${from}`);
-    await this.libraryBook(fparts, [LIBRARY_ROOT]);
+    await this.libraryBook(fparts, [this.f.library]);
     if (Number(s.ino) !== ino) throw new WriteRefused(`Not the planned folder (inode): ${from}`);
     if (d) throw new WriteRefused(`Something is already there: ${to}`);
     // The new parents: made when missing; an existing one must be a plain folder (no file).
@@ -1144,8 +1199,8 @@ export class LinkWriter {
    * holds anything stays (returned as not removed).
    */
   async removeEmptyFolder(dir: string): Promise<{ removed: boolean; existed: boolean }> {
-    const parts = destination(dir, [LIBRARY_ROOT]);
-    if (parts.length < 2) throw new WriteRefused(`Not a folder inside ${LIBRARY_ROOT}: ${dir}`);
+    const parts = destination(dir, [this.f.library]);
+    if (parts.length < 2) throw new WriteRefused(`Not a folder inside ${this.f.library}: ${dir}`);
     const abs = path.join(this.media, ...parts);
     const st = await fs.lstat(abs).catch(() => null);
     if (!st) return { removed: false, existed: false };
@@ -1174,7 +1229,7 @@ export class LinkWriter {
     src: PlannedMediaEntry
   ): Promise<{ existed: boolean; dst: string; dev: number; ino: number }> {
     const sparts = relParts(src.rel, src.raw);
-    const into = READER_ROOTS[sparts[0]];
+    const into = this.f.reader[sparts[0]];
     if (!into || sparts.length < 2) throw new WriteRefused(`Not a reader-written file: ${src.rel}`);
     for (const p of sparts) checkName(p);
     const file = below(this.media, src.rel, src.raw);
@@ -1219,7 +1274,7 @@ export class LinkWriter {
     to: string,
     ino: number
   ): Promise<{ existed: boolean }> {
-    const dir = await this.libraryBook(book, [LIBRARY_ROOT]);
+    const dir = await this.libraryBook(book, [this.f.library]);
     const fparts = from.split('/');
     const tparts = to.split('/');
     for (const p of [...fparts, ...tparts]) checkName(p);
@@ -1234,7 +1289,7 @@ export class LinkWriter {
     if (!Number.isFinite(ino) || ino <= 0) throw new WriteRefused('Bad inode');
     const parent =
       fparts.length === 2
-        ? await this.realFolders([...destination(book, [LIBRARY_ROOT]), fparts[0]])
+        ? await this.realFolders([...destination(book, [this.f.library]), fparts[0]])
         : dir;
     const src = path.join(parent, fparts[fparts.length - 1]);
     const dst = path.join(parent, tparts[tparts.length - 1]);

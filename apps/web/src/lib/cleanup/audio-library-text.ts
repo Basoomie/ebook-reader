@@ -1,0 +1,43 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+const AI_CLAUSES: [RegExp, string][] = [
+  [/ \(and japanese-generated-new\/? for the AI books\)/g, ''],
+  [/ \(and japanese-generated-new japanese-generated\)/g, ''],
+  [/, [\d,]+ AI books in japanese-generated-new/g, ''],
+  [/ the five library-only files/g, ' the library-only files'],
+  [/japanese-generated-new/g, '(no AI books)'],
+  [/japanese-generated/g, '(no AI books)']
+];
+
+export function libraryText(
+  text: string | null | undefined,
+  library: string | null | undefined
+): string {
+  if (!library || library === 'japanese') return text ?? '';
+  let s = text ?? '';
+  for (const [re, to] of AI_CLAUSES) s = s.replace(re, to);
+  return s
+    .replace(/japanese-new/g, `${library}-new`)
+    .replace(/japanese-old/g, `${library}-old`)
+    .replace(/japanese-merged/g, `${library}-merged`)
+    .replace(/\bjapanese\b/g, library)
+    .replace(/Japanese Audiobooks/g, `${library[0].toUpperCase()}${library.slice(1)} Audiobooks`);
+}
+
+/** A confirmation's words for the library (its title, paragraphs and button). */
+export function libraryCopy<T extends { title: string; message: string[]; confirmLabel: string }>(
+  copy: T,
+  library: string | null | undefined
+): T {
+  if (!library || library === 'japanese') return copy;
+  return {
+    ...copy,
+    title: libraryText(copy.title, library),
+    message: copy.message.map((m) => libraryText(m, library)),
+    confirmLabel: libraryText(copy.confirmLabel, library)
+  };
+}

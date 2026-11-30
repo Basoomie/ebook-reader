@@ -5,7 +5,7 @@
  * (read-only mounts, the read-only file module, a GET-only ABS client). Every failure is
  * caught and logged; reading is never affected.
  */
-import { LIBRARY_BATCH_BASE, type LibraryBatch } from './library-changes';
+import { ENGLISH_SIDECAR_VERSION, LIBRARY_BATCH_BASE, type LibraryBatch } from './library-changes';
 import type Database from 'better-sqlite3';
 import type { DiskLock } from '../disk-lock';
 import { DISK_OWNERS } from '../disk-lock';
@@ -69,6 +69,7 @@ import {
   AudioStage7,
   type ArrivalBatch,
   type ArrivalOpResult,
+  versionAtLeast,
 } from './stage7-arrivals';
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
 import { JAPANESE_AUDIO, ownerOf, stageOfRow, stageRow, type AudioLibrary } from './library';
@@ -1246,6 +1247,13 @@ export class AudioCleanupService {
   }
 
   linkClaim(): LinkBatch | SwitchBatch | ArrivalBatch | LibraryBatch | null {
+    // WP22b: another library's batches go only to a sidecar that knows its folders (1.5.0).
+    if (!this.library.primary) {
+      const v = this.db.prepare('SELECT version FROM link_sidecar_status WHERE id = 1').get() as
+        | { version: string | null }
+        | undefined;
+      if (!versionAtLeast(v?.version ?? null, ENGLISH_SIDECAR_VERSION)) return null;
+    }
     const b = this.switcher?.claim() ?? this.stage7?.claim() ?? this.stage6?.claim() ?? null;
     // WP22b: a batch of another library than the Japanese one names it (the sidecar's roots).
     if (b && !this.library.primary) b.library = this.library.key;

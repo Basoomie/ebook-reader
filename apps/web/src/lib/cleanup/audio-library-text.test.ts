@@ -1,0 +1,52 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { libraryCopy, libraryText } from './audio-library-text';
+import { STAGE6_HINTS } from './audio-build-text';
+import { SWITCH_HINT } from './audio-switch-text';
+
+describe('the English library words (WP22b)', () => {
+  it('leaves the Japanese words exactly as they are', () => {
+    expect(libraryText(STAGE6_HINTS.on, 'japanese')).toBe(STAGE6_HINTS.on);
+    expect(libraryText(SWITCH_HINT, null)).toBe(SWITCH_HINT);
+    expect(libraryText(null, 'japanese')).toBe('');
+  });
+
+  it('names the English folders and drops the AI books', () => {
+    const on = libraryText(STAGE6_HINTS.on, 'english');
+    expect(on).toContain('media/audiobooks/english-new/');
+    expect(on).not.toMatch(/japanese|AI books/);
+    const sw = libraryText(SWITCH_HINT, 'english');
+    expect(sw).toContain('english is renamed english-old and english-new english');
+    expect(sw).not.toMatch(/japanese|generated|five/);
+    expect(
+      libraryText(
+        'Plan: 143 books in japanese-new, 0 AI books in japanese-generated-new, 1,309 hard links',
+        'english'
+      )
+    ).toBe('Plan: 143 books in english-new, 1,309 hard links');
+    expect(libraryText('Waiting: the Japanese Audiobooks library', 'english')).toBe(
+      'Waiting: the English Audiobooks library'
+    );
+  });
+
+  it('changes a confirmation’s title, paragraphs and button', () => {
+    const c = libraryCopy(
+      {
+        title: 'Delete japanese-old?',
+        message: ['japanese-old goes.'],
+        confirmLabel: 'Delete japanese-old'
+      },
+      'english'
+    );
+    expect(c).toEqual({
+      title: 'Delete english-old?',
+      message: ['english-old goes.'],
+      confirmLabel: 'Delete english-old'
+    });
+  });
+});

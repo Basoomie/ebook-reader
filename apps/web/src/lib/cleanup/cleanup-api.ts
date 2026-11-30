@@ -854,6 +854,8 @@ export interface AudiobookSettings {
   arrivalsAbsNudge?: boolean;
   /** WP21f-2: changes to books already in the library: off, Preview (analyse) or On. */
   libraryChanges?: 'off' | 'analyse' | 'on';
+  /** WP22b: the English library's changes to its books (its own mode, Preview by default). */
+  libraryChangesEn?: 'off' | 'analyse' | 'on';
   extractLeaseSeconds?: number;
 }
 
@@ -1407,8 +1409,10 @@ export interface AudioStage7Status {
   };
   openReviews?: Record<string, number>;
   absWaitMinutes?: number;
-  /** Settings > Audiobooks: changes to books already in the library (WP21f-2). */
+  /** Settings > Audiobooks: changes to books already in the library (WP21f-2; WP22b: this library's). */
   libraryChanges?: 'off' | 'analyse' | 'on';
+  /** WP22b: the audiobook library of this status. */
+  library?: string;
 }
 
 // ---------------------------------------------------------------- audiobooks stage 6 (WP21e-1)

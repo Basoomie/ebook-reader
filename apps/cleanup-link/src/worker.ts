@@ -27,14 +27,22 @@ import {
   type ArchiveEntry
 } from './archive';
 import { inspectLibraryOp, inspectSource, processInfo, type ProcessInfo } from './inspect';
-import { LinkWriter, WriteRefused, type PlannedSource } from './writer';
+import {
+  LIBRARY_FOLDERS,
+  LinkWriter,
+  WriteRefused,
+  type LibraryKey,
+  type PlannedSource
+} from './writer';
 
 /**
  * 1.2.0 (WP21f-1): new books after the switch (arrival batches) and archives (list, extract).
  * 1.4.0 (WP20g): the Calibre import's archives under a book source folder (book_list,
  * book_extract; split sets through 7-Zip).
+ * 1.5.0 (WP22b): the English audiobook library (a batch names its library; each library's
+ * writer knows only its own folders).
  */
-export const VERSION = '1.4.2';
+export const VERSION = '1.5.0';
 
 /** A book archive's listing the server refused as too large (WP20g stop 2). */
 const TOO_LARGE = "The archive's list of files is too large to send";
@@ -90,6 +98,8 @@ interface BatchOp {
 
 interface Batch {
   id: number;
+  /** WP22b: the audiobook library whose folders the batch writes (absent: japanese). */
+  library?: string;
   /** arrival (WP21f-1): a new book's folder, links and metadata; list/extract: archives. */
   kind:
     | 'preflight'
@@ -134,7 +144,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class LinkWorker {
   readonly id = `${os.hostname()}`;
   readonly runId = randomUUID();
-  readonly writer: LinkWriter;
+  /** The writer of the batch being processed (WP22b: one per library). */
+  writer: LinkWriter;
+  private readonly writers = new Map<LibraryKey, LinkWriter>();
   private stopped = false;
   private info: ProcessInfo | null = null;
   private lastBeat = 0;
@@ -147,11 +159,25 @@ export class LinkWorker {
     private readonly log: (m: string) => void = (m) => console.log(m),
     private readonly httpFetch: typeof fetch = fetch
   ) {
-    this.writer = new LinkWriter({
-      dataDir: config.dataDir,
-      dirMode: config.dirMode,
-      fileMode: config.fileMode
-    });
+    this.writer = this.writerFor(undefined);
+  }
+
+  /** The writer of a batch's library (an unknown library: none, every operation refused). */
+  writerFor(library: string | undefined): LinkWriter {
+    const key = (library ?? 'japanese') as LibraryKey;
+    if (!Object.prototype.hasOwnProperty.call(LIBRARY_FOLDERS, key))
+      throw new WriteRefused(`No such audiobook library: ${String(library)}`);
+    let w = this.writers.get(key);
+    if (!w) {
+      w = new LinkWriter({
+        dataDir: this.config.dataDir,
+        dirMode: this.config.dirMode,
+        fileMode: this.config.fileMode,
+        library: key
+      });
+      this.writers.set(key, w);
+    }
+    return w;
   }
 
   stop(): void {
@@ -215,6 +241,12 @@ export class LinkWorker {
   /** One preflight or build batch: the results in order, a build stopping at its first failure. */
   async process(batch: Batch): Promise<OpResult[]> {
     const results: OpResult[] = [];
+    // WP22b: the batch's library's writer (the Calibre import's book batches use the default).
+    try {
+      this.writer = this.writerFor(batch.library);
+    } catch (err) {
+      return batch.ops.map((op) => ({ id: op.id, ok: false, error: (err as Error).message }));
+    }
     if (batch.kind === 'preflight') {
       this.info ??= await processInfo();
       for (const op of batch.ops) {
