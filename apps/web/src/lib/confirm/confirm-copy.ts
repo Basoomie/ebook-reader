@@ -1287,6 +1287,19 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
   };
 }
 
+/** Ids of another volume: switching it On. */
+export function wrongVolumeOnCopy(books: number): ConfirmCopy {
+  return {
+    title: 'Take off the ids of another volume?',
+    message: [
+      `${books.toLocaleString()} ${books === 1 ? 'book loses' : 'books lose'} the ISBN whose own record (openBD) is another volume of its series, and the Natively, BOOK☆WALKER or Amazon ids that point at that same volume. Nothing is added, and store links you edited are never touched.`,
+      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
 /** Store links in a series: switching it On. */
 export function seriesLinksOnCopy(books: number): ConfirmCopy {
   return {

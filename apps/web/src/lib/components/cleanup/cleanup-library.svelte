@@ -35,6 +35,7 @@
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
   import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
   import SeriesLinksCard from '$lib/components/cleanup/cleanup-series-links.svelte';
+  import WrongVolumeCard from '$lib/components/cleanup/cleanup-wrong-volume.svelte';
   import TitleFits from '$lib/components/cleanup/cleanup-title-fits.svelte';
   import CleanupDetails from '$lib/components/cleanup/cleanup-details.svelte';
   import {
@@ -709,6 +710,7 @@
       <SeriesPairsCard {api} />
       <SharedIdsCard {api} />
       <SeriesLinksCard {api} />
+      <WrongVolumeCard {api} />
     {/if}
     {#if stage5 && api}
       <Stage5Card

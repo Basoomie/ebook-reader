@@ -3700,6 +3700,66 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       END;
     `,
   },
+  {
+    version: 52,
+    name: 'Ids of another volume (wrong-volume/)',
+    // A book's ISBN whose own record (openBD, the publisher's registration) is another volume of
+    // its series (measured 2026-11-30: 656 books; plan approved by the user). wrong_volume_state:
+    // the pass's Off/Preview/On and progress per library. wrong_volume_books: each book whose
+    // ISBN can be judged (a series, a number its title prints), the openBD request, the verdict and
+    // what is removed (the ISBN and the ids that followed it). wrong_volume_spot: the removals
+    // drawn for the spot check before On. openbd_records: openBD's record of every ISBN read
+    // (found 0: openBD has none), for any pass to judge an ISBN by (the store-links guard).
+    sql: `
+      CREATE TABLE wrong_volume_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE wrong_volume_books (
+        library_id     TEXT NOT NULL,
+        calibre_uuid   TEXT NOT NULL,
+        calibre_id     INTEGER NOT NULL,
+        isbn           TEXT NOT NULL,
+        title          TEXT NOT NULL,
+        series         TEXT NOT NULL,
+        book_number    INTEGER NOT NULL,
+        state          TEXT NOT NULL
+                       CHECK (state IN ('open', 'asked', 'answered', 'refused', 'judged')),
+        request_id     INTEGER,
+        tries          INTEGER NOT NULL DEFAULT 0,
+        verdict        TEXT CHECK (verdict IN ('wrong', 'right', 'unknown')),
+        record_title   TEXT,
+        record_number  INTEGER,
+        why            TEXT,
+        removals_json  TEXT CHECK (removals_json IS NULL OR json_valid(removals_json)),
+        proposed       INTEGER NOT NULL DEFAULT 0,
+        outcome        TEXT,
+        updated_at     INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      );
+      CREATE INDEX wrong_volume_books_state ON wrong_volume_books (library_id, state);
+      CREATE INDEX wrong_volume_books_verdict ON wrong_volume_books (library_id, verdict, calibre_uuid);
+      CREATE TABLE wrong_volume_spot (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        position     INTEGER NOT NULL,
+        verdict      TEXT CHECK (verdict IN ('right', 'wrong')),
+        decided_at   INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid, key)
+      );
+      CREATE TABLE openbd_records (
+        isbn       TEXT PRIMARY KEY,
+        found      INTEGER NOT NULL,
+        title      TEXT,
+        label      TEXT,
+        publisher  TEXT,
+        read_at    INTEGER NOT NULL
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

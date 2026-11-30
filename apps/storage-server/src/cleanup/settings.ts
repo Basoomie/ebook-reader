@@ -419,6 +419,9 @@ export const CALIBRE_FETCH_SITES = [
   // Manga part C (stop 0, answer 3): an English or romaji series folder's Japanese title, from
   // AniList's GraphQL API (one POST per series). Fetcher 1.7.0 and later only.
   'anilist',
+  // Ids of another volume (wrong-volume/, 2026-11-30): openBD's record of each ISBN, up to 1,000
+  // ISBNs per POST. Fetcher 1.8.0 and later only.
+  'openbd',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -817,6 +820,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       ndlsearch: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       anilist: { enabled: true, intervalSeconds: 2, inFlight: 1 },
+      openbd: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
