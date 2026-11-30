@@ -716,7 +716,7 @@
                 </div>
               {/if}
               {#each views[stage.stage].lines as line}
-                <p>{line}</p>
+                <p>{L(line)}</p>
               {/each}
               {#each views[stage.stage].found as line}
                 <p data-testid="audio-found-{stage.stage}">{line}</p>
@@ -744,7 +744,7 @@
                   <p class="font-medium">
                     Checked on the labeled books: {p5.gate.passed ? '✓ passes' : '✗ not passed'}
                   </p>
-                  {#each metaGateLines(p5.gate) as line}<p>{line}</p>{/each}
+                  {#each metaGateLines(p5.gate) as line}<p>{L(line)}</p>{/each}
                   {#each p5.gate.misses.slice(0, 10) as m (`${m.id}:${m.field}`)}
                     <p class="font-bold">{metaMissLine(m)}</p>
                   {/each}
