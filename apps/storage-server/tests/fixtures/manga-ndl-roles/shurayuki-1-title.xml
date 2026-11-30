@@ -1,0 +1,157 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>修羅雪姫 上村 一夫 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?title=%E4%BF%AE%E7%BE%85%E9%9B%AA%E5%A7%AB&amp;creator=%E4%B8%8A%E6%9D%91+%E4%B8%80%E5%A4%AB&amp;cnt=40</link>
+    <description>Search results for title=修羅雪姫 creator=上村 一夫 cnt=40</description>
+    <language>ja</language>
+    <openSearch:totalResults>26</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>40</openSearch:itemsPerPage>
+    <item>
+      <title>怨み恋歌 修羅雪姫</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000007331723</link>
+      
+      <author>小池一雄, 上村一夫 原作,藤田敏八 監督</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000007331723</guid>
+      <pubDate>Wed, 26 May 2004 22:48:42 +0900</pubDate>
+      <dc:title>怨み恋歌 修羅雪姫</dc:title>
+      <dcndl:titleTranscription>ウラミ コイウタ</dcndl:titleTranscription>
+      <dc:publisher>東宝</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2004</dc:date>
+      <dcterms:issued>2004.3</dcterms:issued>
+      <dcndl:price>5040円 (税込)</dcndl:price>
+      <dc:extent>ビデオディスク 1枚 (89分)</dc:extent>
+      <dc:identifier xsi:type="dcndl:RIS502">TDV-2852D</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000007331723</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">20581375</dc:identifier>
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000007331723"/>
+      <dc:description> 2004</dc:description>
+    </item>
+<item>
+      <title>修羅雪姫</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000007331721</link>
+      
+      <author>小池一雄, 上村一夫 原作,藤田敏八 監督</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000007331721</guid>
+      <pubDate>Wed, 26 May 2004 22:49:10 +0900</pubDate>
+      <dc:title>修羅雪姫</dc:title>
+      <dcndl:titleTranscription>シュラユキヒメ</dcndl:titleTranscription>
+      <dc:publisher>東宝</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2004</dc:date>
+      <dcterms:issued>2004.3</dcterms:issued>
+      <dcndl:price>5040円 (税込)</dcndl:price>
+      <dc:extent>ビデオディスク 1枚 (97分)</dc:extent>
+      <dc:identifier xsi:type="dcndl:RIS502">TDV-2851D</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000007331721</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">20581380</dc:identifier>
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000007331721"/>
+      <dc:description> 2004</dc:description>
+    </item>
+<item>
+      <title>修羅雪姫</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000098-Icm_itemM306682</link>
+      
+      <author>小池一夫,上村一夫,上村一夫</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000098-Icm_itemM306682</guid>
+      <pubDate>Tue, 12 Nov 2024 01:08:41 +0900</pubDate>
+      <dc:title>修羅雪姫</dc:title>
+      <dcndl:titleTranscription>シュラユキヒメ</dcndl:titleTranscription>
+      <dc:creator>小池一夫</dc:creator>
+      <dc:creator>上村一夫</dc:creator>
+      <dcndl:volume>1</dcndl:volume>
+      <dcndl:seriesTitle>バンブーコミックス</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>バンブーコミックス</dcndl:seriesTitleTranscription>
+      <dc:publisher>竹書房</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">1985-06-20</dc:date>
+      <dcterms:issued>1985.06.20</dcterms:issued>
+      <dcndl:price>500円</dcndl:price>
+      <dc:extent>206p ; 18.3cm　×　13cm</dc:extent>
+      <dc:description>単行本全巻ID : C257401</dc:description>
+      <dc:description>マンガ単行本備考 : 57589-71</dc:description>
+      <dc:description>ID : M306682</dc:description>
+      <rdfs:seeAlso rdf:resource="https://mediaarts-db.artmuseums.go.jp/id/M306682"/>
+      <dc:description> 1985-06-20</dc:description>
+    </item>
+<item>
+      <title>修羅雪姫</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000136-I1971993809822415785</link>
+      
+      <author>藤田, 敏八,小池, 一夫,上村, 一夫,長田, 紀生,梶, 芽衣子,黒沢, 年男,大門, 正明,[藤田敏八監督], [小池一雄, 上村一夫原作] ; [長田紀生脚本]</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000136-I1971993809822415785</guid>
+      <pubDate>Fri, 25 Sep 2026 11:13:32 +0900</pubDate>
+      <dc:title>修羅雪姫</dc:title>
+      <dcndl:titleTranscription>シュラユキヒメ</dcndl:titleTranscription>
+      <dc:creator>藤田, 敏八</dc:creator>
+      <dc:creator>小池, 一夫</dc:creator>
+      <dc:creator>上村, 一夫</dc:creator>
+      <dc:creator>長田, 紀生</dc:creator>
+      <dc:creator>梶, 芽衣子</dc:creator>
+      <dc:creator>黒沢, 年男</dc:creator>
+      <dc:creator>大門, 正明</dc:creator>
+      <dcndl:creatorTranscription>フジタ, トシヤ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>コイケ, カズオ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>カミムラ, カズオ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>オサダ, ノリオ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>カジ, メイコ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>クロサワ, トシオ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ダイモン, マサアキ</dcndl:creatorTranscription>
+      <dc:publisher>東宝 (発売)</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2004</dc:date>
+      <dcterms:issued>2004.3, c1973</dcterms:issued>
+      <dc:identifier xsi:type="dcndl:NIIBibID">BB18944347</dc:identifier>
+      <dc:description>1973年度日本映画</dc:description>
+      <dc:description>日本語音声 ; 日本語字幕付</dc:description>
+      <dc:description>出演: 梶芽衣子, 黒沢年男, 大門正明 ほか</dc:description>
+      <dc:description>本編: 97分; 特典映像: 31分</dc:description>
+      <dc:description>映像特典: 上村一夫原画集, 梶芽衣子スペシャルインタビュー, 小池一夫スペシャルインタビュー, 劇場予告篇</dc:description>
+      <dc:description>容器の大きさ: 19cm</dc:description>
+      <rdfs:seeAlso rdf:resource="https://cir.nii.ac.jp/crid/1971993809822415785"/>
+      <dc:description> 2004</dc:description>
+    </item>
+<item>
+      <title>修羅雪姫</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000001312836</link>
+      
+      <author>小池, 一夫, 1936-2019,上村, 一夫, 1940-1986,原作: 小池一夫,劇画: 上村一夫</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000001312836</guid>
+      <pubDate>Mon, 11 Apr 2022 20:44:30 +0900</pubDate>
+      <dc:title>修羅雪姫</dc:title>
+      <dcndl:titleTranscription>シュラユキヒメ</dcndl:titleTranscription>
+      <dc:creator>小池, 一夫, 1936-2019</dc:creator>
+      <dc:creator>上村, 一夫, 1940-1986</dc:creator>
+      <dcndl:creatorTranscription>コイケ, カズオ, 1936-2019</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>カミムラ, カズオ, 1940-1986</dcndl:creatorTranscription>
+      <dcndl:seriesTitle>秋田漫画文庫. 小池一夫選集</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>アキタ マンガ ブンコ. コイケ カズオ センシュウ</dcndl:seriesTitleTranscription>
+      <dc:publisher>秋田書店</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">1976</dc:date>
+      <dcterms:issued>1976</dcterms:issued>
+      <dcndl:price>270円,320円 (税込)</dcndl:price>
+      <dc:extent>2冊</dc:extent>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000001312836</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">75085588</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000001312836"/>
+      <dc:description> 1976</dc:description>
+    </item>
+</channel>
+</rss>

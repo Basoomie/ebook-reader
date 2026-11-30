@@ -29,6 +29,7 @@ import {
   storeHashes,
   type IdentifyState,
   type LibraryManga,
+  RETRY_MIN_MS,
 } from '../src/cleanup/arrivals/identify-pictures';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
@@ -55,7 +56,7 @@ const bwList = (items: [string, string][]) =>
     )
     .join('\n');
 const bwDetail = (title: string, credits: [string, string][], image: string) =>
-  `<html><head><meta property="og:image" content="${image}">
+  `<html><head><meta property="og:image" content="https://c.bookwalker.jp/1/t_700x780.jpg">
 <script type="application/ld+json">${JSON.stringify({ name: title, image })}</script></head><body>
 <dl class="t-c-product-main-data__authors">${credits.map(([role, name]) => `<dt>${role}</dt><dd><a href="https://bookwalker.jp/author/1/">${name}</a></dd>`).join('')}</dl>
 </body></html>`;
@@ -315,6 +316,61 @@ describe('manga C: identification through the fetch queue', () => {
       identifiers: { bookwalker: UUID },
     });
     expect(st.identity!.record!.distance).toBeLessThanOrEqual(12);
+  });
+
+  it('a request that failed never decides the book: it is asked again and the book waits (stop 2)', async () => {
+    const cover = await jpeg(page);
+    const pages = (url: string) =>
+      url.includes('/search/')
+        ? bwList([[UUID, 'よつばと！ 14']])
+        : url.includes('/de')
+          ? bwDetail(
+              'よつばと！ 14',
+              [['著者', 'あずまきよひこ']],
+              'https://rimg.bookwalker.jp/1/c.jpg',
+            )
+          : url.includes('rimg')
+            ? cover
+            : null;
+    const deps = {
+      db,
+      queue: q,
+      manga: () => new Map<string, LibraryManga[]>(),
+      coverMaxBits: 12,
+      anilist: () => true,
+      libraryId: 'lib',
+    };
+    let st: IdentifyState = { names: bookNames(['Yotsuba', 'よつばと! 第14巻']), step: 'start' };
+    // Up to the cover's request; the fetcher gives up on it (network errors, or a refused host).
+    for (let i = 0; i < 6 && st.step !== 'image'; i++) {
+      st = await identifyStep(deps, 7, epub, st, false);
+      fetchAll(pages);
+    }
+    expect(st.step).toBe('image');
+    const cid = st.req!.image!;
+    // The product picture (rimg), never the og:image thumbnail on c.bookwalker.jp.
+    const row = db.prepare('SELECT url FROM fetch_requests WHERE id = ?').get(cid) as {
+      url: string;
+    };
+    expect(row.url).toBe('https://rimg.bookwalker.jp/1/c.jpg');
+    db.prepare("UPDATE fetch_requests SET state = 'failed' WHERE id = ?").run(cid);
+    st = await identifyStep(deps, 7, epub, st, false);
+    expect(st.step).toBe('image');
+    expect(st.held).toBeUndefined();
+    expect(st.tries).toEqual({ [cid]: 1 });
+    const again = db.prepare('SELECT state, next_at FROM fetch_requests WHERE id = ?').get(cid) as {
+      state: string;
+      next_at: number;
+    };
+    expect(again.state).toBe('queued');
+    expect(again.next_at).toBeGreaterThan(Date.now() + RETRY_MIN_MS - 60_000);
+    // Answered later: identified as if nothing had happened.
+    db.prepare('UPDATE fetch_requests SET next_at = 0 WHERE id = ?').run(cid);
+    fetchAll(pages);
+    st = await identifyStep(deps, 7, epub, st, false);
+    expect(st.step).toBe('decided');
+    expect(st.held).toBeNull();
+    expect(st.identity).toMatchObject({ how: 'bookwalker', identifiers: { bookwalker: UUID } });
   });
 
   it('a series result is followed to its list, where the volume is picked', async () => {

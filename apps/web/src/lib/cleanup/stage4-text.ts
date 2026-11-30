@@ -176,7 +176,7 @@ export const SITE_NAMES: Record<string, string> = {
   natively: 'Natively',
   ndl: 'Web NDL Authorities (author readings)',
   sudachi: 'Generated readings (Sudachi)',
-  ndlsearch: 'NDL Search (ISBN records)',
+  ndlsearch: 'NDL Search (ISBN records, manga credits)',
   googlebooks: 'Google Books (book pages)',
   openbd: 'openBD (ISBN records)'
 };

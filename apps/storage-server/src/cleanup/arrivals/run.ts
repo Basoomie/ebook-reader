@@ -67,6 +67,7 @@ import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './
 import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
   ANILIST_FETCHER_VERSION,
+  IDENTIFY_VERSION,
   identifyStep,
   identityKeys,
   nameKey,
@@ -4897,6 +4898,7 @@ export class BookArrivals {
       return 'more';
     }
     const ph = keys.map(() => '?').join(', ');
+    this.reopenIdentified(keys);
     const open = this.db
       .prepare(
         `SELECT f.id, f.unit_id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
@@ -4951,6 +4953,7 @@ export class BookArrivals {
           st,
           u.kind === 'webpage',
         );
+      st.v = IDENTIFY_VERSION;
       this.db
         .prepare('UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(st), Date.now(), u.id);
@@ -5007,6 +5010,57 @@ export class BookArrivals {
       return 'wait';
     }
     return 'more';
+  }
+
+  /**
+   * Converted books decided "not identified" under an earlier IDENTIFY_VERSION are looked at again
+   * (their names kept, the stores asked again; answers already in come from the fetch cache).
+   * A book whose identify review you decided stays as you decided it.
+   */
+  private reopenIdentified(keys: string[]): void {
+    const ph = keys.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT f.id, f.unit_id, f.facts_json, u.identify_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+           JOIN calibre_arrival_units u ON u.id = f.unit_id
+         WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
+           AND f.pair_key IN (${ph}) AND json_extract(f.facts_json, '$.identified') = 'no'
+           AND COALESCE(json_extract(u.identify_json, '$.v'), 1) < ?`,
+      )
+      .all(...keys, IDENTIFY_VERSION) as {
+      id: number;
+      unit_id: number;
+      facts_json: string;
+      identify_json: string | null;
+    }[];
+    if (!rows.length) return;
+    const review = this.db.prepare(
+      'SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?',
+    );
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const rv = review.get(`identify:${r.unit_id}`) as
+          | { id: number; decision: string | null }
+          | undefined;
+        if (rv?.decision) continue;
+        if (rv) this.db.prepare('DELETE FROM calibre_arrival_reviews WHERE id = ?').run(rv.id);
+        const prev = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
+        const st = { names: prev?.names, step: 'start', v: IDENTIFY_VERSION };
+        this.db
+          .prepare(
+            'UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?',
+          )
+          .run(prev?.names ? JSON.stringify(st) : null, now, r.unit_id);
+        const facts = JSON.parse(r.facts_json) as Record<string, unknown>;
+        delete facts.identified;
+        delete facts.held;
+        delete facts.idKeys;
+        this.db
+          .prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?')
+          .run(JSON.stringify(facts), r.id);
+      }
+    })();
   }
 
   /** Holds the other book of two identified as one volume (its review says why). */

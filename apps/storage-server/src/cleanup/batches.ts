@@ -1717,7 +1717,11 @@ export class BatchService {
 
   itemCounts(batchId: string): Record<string, number> {
     const rows = this.db
-      .prepare('SELECT state, COUNT(*) AS n FROM batch_items WHERE batch_id = ? GROUP BY state')
+      // Kept by cleanup.db 57's triggers (counted per batch for 100 batches a look: 1.6 s on
+      // the NAS; the server's stalls, part 9), in the order the (batch, state) index gave.
+      .prepare(
+        'SELECT state, n FROM batch_item_counts WHERE batch_id = ? AND n <> 0 ORDER BY state',
+      )
       .all(batchId) as { state: string; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.state, r.n]));
   }

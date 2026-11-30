@@ -1363,7 +1363,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       .prepare(
         `SELECT id, stage, calibre_id, calibre_uuid, field, class, state, review_reason, source, evidence_json,
                 old_json, new_json
-         FROM proposed_changes INDEXED BY proposed_changes_stage
+         FROM proposed_changes INDEXED BY proposed_changes_review
          WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?
          ORDER BY stage, review_reason, id LIMIT 50 OFFSET ?`,
       )
@@ -1371,9 +1371,9 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const total = (
       service.db
         .prepare(
-          // Manga part B: named, or SQLite walks the library's every proposal (3 s on the live
-          // copy; this covering index: about 80 ms, as before the library was named).
-          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
+          // cleanup.db 55's index of exactly these rows (the whole proposed_changes_counts index
+          // was read: 2.5-2.9 s on the NAS; the server's stalls, part 7).
+          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_review
            WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?`,
         )
         .get(lib) as { n: number }

@@ -16,6 +16,7 @@
 import { N, NA, nfkc } from '../title-rules';
 import { editionKind, type EditionKind } from '../stage3-kinds';
 import { nums } from './pick';
+import { ndlRoles, personKey, splitCreator } from './ndl-credits';
 import {
   decide,
   fixName,
@@ -79,8 +80,12 @@ import {
  * 15 (manga D2, 2026-11-28): a manga's credits from BookWalker's roles (原作 and 漫画/作画 authors,
  * キャラクター原案 not credited; mangaCredits), its authors and illustrators not automatic without
  * them where Amazon's roles can't tell; BookWalker picks need a close title (REPICK_VERSION 4).
+ * 17 (2026-11-30, manga-ndl-roles.md): where every store credit of a manga is generic (「著」), its
+ * credits come from its own NDL Search record's statement of responsibility (ndl-credits.ts), final
+ * (the models' agreed answer doesn't override them), when NDL and the book's sources name the same
+ * people; a value the cleanup wrote is corrected by them.
  */
-export const STAGE4_RULES_VERSION = 16;
+export const STAGE4_RULES_VERSION = 17;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';
@@ -216,6 +221,8 @@ function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefReco
     trace.mangaCredits = 'bookwalker';
     return;
   }
+  // Rules 17: every store credit generic, the book's own NDL record says who did what.
+  if (ndlMangaCredits(values, auto, trace, r)) return;
   // No roles to go by: a person Amazon lists as 「その他」 or 「イラスト」 may be the 原作 writer, a
   // キャラクター原案 or the 作画 artist, so neither list is sure.
   if (amazon.some((a) => a.role === 'その他' || a.role.includes('イラスト'))) {
@@ -223,6 +230,69 @@ function mangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefReco
     auto.il = false;
     trace.mangaCredits = 'unsure';
   }
+}
+
+/** The people a manga's own sources credit: Amazon, BookWalker, the file's creators. */
+export function creditedPeople(r: RefRecord): { key: string; name: string }[] {
+  const detail = r.bookwalker?.detail as { credits?: { role: string; name: string }[] } | null;
+  const names = [
+    ...(r.amazon?.product?.authors ?? []).map((a) => a.name),
+    ...(detail?.credits ?? []).map((c) => c.name),
+    ...(r.file.creators ?? []).flatMap((c) => splitCreator(String(c.name ?? ''))),
+  ];
+  const out = new Map<string, string>();
+  for (const n of names) {
+    const name = String(n ?? '').trim();
+    const key = personKey(name);
+    if (key && !out.has(key)) out.set(key, name);
+  }
+  return [...out].map(([key, name]) => ({ key, name }));
+}
+
+/**
+ * Rules 17's books (manga-ndl-roles.md section 3): a manga whose stores credit two or more people
+ * and say nothing about who did what (BookWalker's roles all 「著」/「著者」/「作者」/「作家」 or none,
+ * Amazon's all 著 or none). Stage 4 asks NDL Search for these only.
+ */
+export function ndlCandidate(r: RefRecord, fmt: Format): boolean {
+  if (fmt !== 'manga') return false;
+  const detail = r.bookwalker?.detail as { credits?: { role: string; name: string }[] } | null;
+  const telling =
+    (detail?.credits ?? []).some((c) => !GENERIC_ROLE.test(nfkc(c.role ?? '').trim())) ||
+    (r.amazon?.product?.authors ?? []).some((a) => a.role !== '著');
+  return !telling && creditedPeople(r).length >= 2;
+}
+
+/**
+ * Rules 17: the credits from the book's NDL record (r.ndl, chosen by the lookup), final. Nobody is
+ * added or dropped from NDL alone: NDL and the sources must name the same people. Spelling: the
+ * rules' own (values.au/il), else Amazon's, BookWalker's or the file's, through fixName.
+ */
+function ndlMangaCredits(values: V3Values, auto: V3Auto, trace: V3Trace, r: RefRecord): boolean {
+  const rec = r.ndl?.record;
+  if (!rec || !ndlCandidate(r, values.fmt)) return false;
+  const people = creditedPeople(r);
+  const res = ndlRoles(rec, new Set(people.map((p) => p.key)), mangaCreditRole);
+  if (res.why) return false;
+  const spelled = new Map<string, string>();
+  for (const n of [...values.au, ...values.il]) {
+    const k = personKey(n);
+    if (k && !spelled.has(k)) spelled.set(k, n);
+  }
+  const name = (k: string) => spelled.get(k) ?? fixName(people.find((p) => p.key === k)!.name);
+  // The rules' order for people already there, then NDL's.
+  const order = (keys: string[], list: string[]) => [
+    ...list.filter((x) => keys.includes(personKey(x))),
+    ...keys.filter((k) => !list.some((x) => personKey(x) === k)).map(name),
+  ];
+  const auBefore = auto.au;
+  values.au = order(res.authors, values.au);
+  values.il = order(res.illustrators, values.il);
+  auto.au = true;
+  auto.il = true;
+  trace.mangaCredits = 'ndl';
+  trace.ndl = { via: rec.via, statement: res.statement, auBefore };
+  return true;
 }
 
 /** Half-width digits (with a decimal) out of a title part. */

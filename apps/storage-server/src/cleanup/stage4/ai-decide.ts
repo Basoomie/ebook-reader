@@ -59,6 +59,9 @@ export function stage4RulesValues(d: Stage4Decision): {
 } {
   const v = d.values;
   const a = d.auto;
+  // Rules 17: a manga's credits read from its NDL record's roles are final (both models answer
+  // the stores' blanket 「著」 otherwise: 野原ひろし's キャラクター原作 臼井儀人).
+  const ndl = d.trace.mangaCredits === 'ndl';
   const number = v.ix ?? (v.se ? (d.numberGuess?.value ?? null) : null);
   return {
     t: {
@@ -70,11 +73,13 @@ export function stage4RulesValues(d: Stage4Decision): {
       value: v.au,
       auto: a.au,
       reason: a.au ? null : 'The online sources do not confirm the authors',
+      ...(ndl ? { final: true } : {}),
     },
     il: {
       value: v.il,
       auto: a.il,
       reason: a.il ? null : 'The online sources do not confirm the illustrators',
+      ...(ndl ? { final: true } : {}),
     },
     se: {
       value: { name: v.se },
@@ -113,6 +118,8 @@ function noAuthorIllustrators(
   d: Stage4Decision,
 ): void {
   if (!MANGA_FORMATS.has(String(out.fmt.decision.value))) return;
+  // Rules 17: NDL's roles already decided who is an author and who an illustrator.
+  if (d.trace.mangaCredits === 'ndl') return;
   // Amazon's authors count too: a manga's artist Amazon credits 「著」 is an author, never only
   // its illustrator (the rehearsal: ポーション、わが身を助ける's 戸部淑 in 11 episodes).
   const au = [

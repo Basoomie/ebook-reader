@@ -58,6 +58,10 @@ export interface IdentifyState {
   identity?: Identity | null;
   /** Why the book waits for you (null: identified). */
   held?: string | null;
+  /** Requests the store refused or the fetcher gave up on, asked again (by request id). */
+  tries?: Record<string, number>;
+  /** The rules the book was decided by (IDENTIFY_VERSION; absent: 1). */
+  v?: number;
 }
 
 /** A manga book of either library, as the identification reads it. */
@@ -325,7 +329,33 @@ export interface IdentifyDeps {
   libraryId: string;
 }
 
-const done = (s: string | null) => s === 'done' || s === 'gone' || s === 'failed';
+/**
+ * 2 (2026-11-30, stop 2): a failed request never decides a book, and the cover comes from the
+ * page's product picture. A book decided "not identified" by an earlier version is looked at
+ * again once (never one whose review you decided).
+ */
+export const IDENTIFY_VERSION = 2;
+
+/** A request asked again after it failed waits 10 minutes, doubling, at most 2 hours. */
+export const RETRY_MIN_MS = 10 * 60_000;
+export const RETRY_MAX_MS = 2 * 60 * 60_000;
+
+/**
+ * Whether a request's answer is in. A failed request (refused, or given up after network errors)
+ * never decides a book (2026-11-30, stop 2: the cover host was refused and 596 books were held as
+ * "no record"): it is put back in line and the book waits for it.
+ */
+function answered(q: FetchQueue, st: IdentifyState, id: number, now = Date.now()): boolean {
+  const s = q.requestState(id);
+  if (s === 'done' || s === 'gone') return true;
+  if (s === 'failed') {
+    const tries = (st.tries ??= {});
+    const n = (tries[id] ?? 0) + 1;
+    tries[id] = n;
+    q.requeue(id, PRIORITY, now, now + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (n - 1)));
+  }
+  return false;
+}
 
 /**
  * One step of a book's identification: what can be decided now is decided; a request asked is
@@ -373,7 +403,7 @@ export async function identifyStep(
   }
   if (st.step === 'anilist') {
     const id = st.req?.anilist;
-    if (id !== undefined && !done(q.requestState(id))) return st;
+    if (id !== undefined && !answered(q, st, id)) return { ...st };
     const native = id !== undefined ? anilistNative(q.readAnswer(id)) : null;
     const base = native && !n.japanese ? native : n.title;
     const query = vol ? `${base} ${vol}` : base;
@@ -391,7 +421,7 @@ export async function identifyStep(
   if (st.step === 'search' || st.step === 'series') {
     const list = st.step === 'series';
     const id = list ? st.req!.series! : st.req!.search!;
-    if (!done(q.requestState(id))) return st;
+    if (!answered(q, st, id)) return { ...st };
     const body = q.readAnswer(id);
     const base = st.native && !n.japanese ? st.native : n.title;
     const pick = body
@@ -424,11 +454,14 @@ export async function identifyStep(
   }
   if (st.step === 'detail') {
     const id = st.req!.detail!;
-    if (!done(q.requestState(id))) return st;
+    if (!answered(q, st, id)) return { ...st };
     const body = q.readAnswer(id);
     if (!body) return hold('The store record could not be read');
     const det = parseBwDetail(body);
-    const image = /<meta property="og:image" content="([^"]+)"/.exec(String(body))?.[1] ?? null;
+    // The product picture stage 4 and the edit form use (rimg.bookwalker.jp): the page's og:image
+    // is a thumbnail on c.bookwalker.jp, a host the fetcher refuses.
+    const img = Array.isArray(det.image) ? (det.image as unknown[])[0] : det.image;
+    const image = typeof img === 'string' && img.startsWith('https://') ? img : null;
     const detail = { title: det.title || st.pick!.title, credits: det.credits ?? [], image };
     if (!image) return { ...hold('The store record shows no cover'), detail };
     const iid = q.enqueue(
@@ -439,7 +472,7 @@ export async function identifyStep(
   }
   // step 'image'
   const id = st.req!.image!;
-  if (!done(q.requestState(id))) return st;
+  if (!answered(q, st, id)) return { ...st };
   const cover = q.readAnswer(id);
   const coverHashes = cover ? await storeHashes(cover) : [];
   const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));

@@ -1,0 +1,194 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>銀河英雄伝説 田中芳樹 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?title=%E9%8A%80%E6%B2%B3%E8%8B%B1%E9%9B%84%E4%BC%9D%E8%AA%AC&amp;creator=%E7%94%B0%E4%B8%AD%E8%8A%B3%E6%A8%B9&amp;cnt=40</link>
+    <description>Search results for title=銀河英雄伝説 creator=田中芳樹 cnt=40</description>
+    <language>ja</language>
+    <openSearch:totalResults>377</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>40</openSearch:itemsPerPage>
+    <item>
+      <title>新たなる戦いの序曲 : デジタルリマスター : 長編スペース・オペラ銀河英雄伝説40th anniversary</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I033158626</link>
+      
+      <author>田中芳樹 原作,河中志摩夫 脚本,清水恵蔵 監督,前島健一 演出</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I033158626</guid>
+      <pubDate>Wed, 10 Jan 2024 22:09:40 +0900</pubDate>
+      <dc:title>新たなる戦いの序曲 : デジタルリマスター : 長編スペース・オペラ銀河英雄伝説40th anniversary</dc:title>
+      <dcndl:titleTranscription>アラタナル タタカイ ノ オーヴァチュア</dcndl:titleTranscription>
+      <dc:publisher>徳間書店</dc:publisher>
+      <dc:publisher>ポニーキャニオン</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2023</dc:date>
+      <dcterms:issued>[2023.12]</dcterms:issued>
+      <dcndl:price>4500円</dcndl:price>
+      <dc:extent>Blu-ray Disc 1枚</dc:extent>
+      <dc:identifier xsi:type="dcndl:RIS502">PCXE-51037</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">033158626</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">23928147</dc:identifier>
+      <dcndl:genre>アニメーション</dcndl:genre>
+      <dcndl:genreTranscription>アニメーション</dcndl:genreTranscription>
+      
+      <dc:description>出版</dc:description>
+      <dc:description>頒布</dc:description>
+      <dc:description>所要時間: 90分</dc:description>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I033158626"/>
+      <dc:description> 2023</dc:description>
+    </item>
+<item>
+      <title>黄金の翼 : 銀河英雄伝説外伝</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000128-IB16401055</link>
+      
+      <author>道原/かつみ,田中/芳樹,道原かつみ∥作画,田中芳樹∥原作</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000128-IB16401055</guid>
+      <pubDate>Fri, 10 Oct 2025 11:43:09 +0900</pubDate>
+      <dc:title>黄金の翼 : 銀河英雄伝説外伝</dc:title>
+      <dcndl:titleTranscription>オウゴン ノ ツバサ : ギンガ エイユウ デンセツ ガイデン</dcndl:titleTranscription>
+      <dc:creator>道原/かつみ</dc:creator>
+      <dc:creator>田中/芳樹</dc:creator>
+      <dcndl:creatorTranscription>ミチハラ カツミ</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>タナカ ヨシキ</dcndl:creatorTranscription>
+      <dcndl:seriesTitle>少年キャプテンコミックススペシャル</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ショウネンキヤプテン コミツクス スペシヤル</dcndl:seriesTitleTranscription>
+      <dc:publisher>徳間書店</dc:publisher>
+      <dc:date xsi:type="dcterms:W3CDTF">1990</dc:date>
+      <dcterms:issued>1990.9</dcterms:issued>
+      <dcndl:price>0円</dcndl:price>
+      <dc:extent>p ; cm</dc:extent>
+      <rdfs:seeAlso rdf:resource="https://www.library.pref.osaka.jp/bibj/?B16401055"/>
+      <dc:description> 1990</dc:description>
+    </item>
+<item>
+      <title>銀河英雄伝説</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000011251009</link>
+      
+      <author>田中, 芳樹, 1952-,道原, かつみ,田中芳樹 原作,道原かつみ 作画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000011251009</guid>
+      <pubDate>Mon, 15 Nov 2021 19:02:21 +0900</pubDate>
+      <dc:title>銀河英雄伝説</dc:title>
+      <dcndl:titleTranscription>ギンガ エイユウ デンセツ</dcndl:titleTranscription>
+      <dc:creator>田中, 芳樹, 1952-</dc:creator>
+      <dc:creator>道原, かつみ</dc:creator>
+      <dcndl:creatorTranscription>タナカ, ヨシキ, 1952-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ミチハラ, カツミ</dcndl:creatorTranscription>
+      <dcndl:volume>4 (アムリッツァ大会戦)</dcndl:volume>
+      <dcndl:seriesTitle>少年キャプテンコミックススペシャル</dcndl:seriesTitle>
+      <dcndl:seriesTitleTranscription>ショウネン キャプテン コミックス スペシャル</dcndl:seriesTitleTranscription>
+      <dc:publisher>徳間書店</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">1992</dc:date>
+      <dcterms:issued>1992.4</dcterms:issued>
+      <dcndl:price>485円</dcndl:price>
+      <dc:extent>232p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">4-19-832041-1</dc:identifier>
+      <dc:identifier xsi:type="dcndl:ISBN13">4-19-832041-1</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000011251009</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">21969037</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.oml.city.osaka.lg.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1000000487275"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000011251009"/>
+      <dc:description> 1992</dc:description>
+    </item>
+<item>
+      <title>銀河英雄伝説</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I025780522</link>
+      
+      <author>田中, 芳樹, 1952-,道原, かつみ,田中芳樹 原作,道原かつみ 作画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I025780522</guid>
+      <pubDate>Mon, 6 Dec 2021 21:50:13 +0900</pubDate>
+      <dc:title>銀河英雄伝説</dc:title>
+      <dcndl:titleTranscription>ギンガ エイユウ デンセツ</dcndl:titleTranscription>
+      <dc:creator>田中, 芳樹, 1952-</dc:creator>
+      <dc:creator>道原, かつみ</dc:creator>
+      <dcndl:creatorTranscription>タナカ, ヨシキ, 1952-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ミチハラ, カツミ</dcndl:creatorTranscription>
+      <dcndl:volume>4 (アムリッツァ大会戦)</dcndl:volume>
+      <dcndl:seriesTitle>Chara comics</dcndl:seriesTitle>
+      <dc:publisher>徳間書店</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">1995</dc:date>
+      <dcterms:issued>1995.9</dcterms:issued>
+      <dcndl:price>533円</dcndl:price>
+      <dc:extent>232p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-19-960009-8</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">025780522</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">22468400</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://www.library.city.sapporo.jp/licsxp-opac/WOpacMsgNewListToTifTilDetailAction.do?tilcod=1008001835493"/>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I025780522"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/199600090000000XE320"/>
+      <dc:description> 1995</dc:description>
+    </item>
+<item>
+      <title>黄金の翼 : 銀河英雄伝説外伝 : 生原稿ver</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I032486922</link>
+      
+      <author>田中, 芳樹, 1952-,道原, かつみ,田中芳樹 原作,道原かつみ 作画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I032486922</guid>
+      <pubDate>Wed, 7 Dec 2022 19:07:47 +0900</pubDate>
+      <dc:title>黄金の翼 : 銀河英雄伝説外伝 : 生原稿ver</dc:title>
+      <dcndl:titleTranscription>オウゴン ノ ツバサ : : ナマゲンコウ ヴァージョン</dcndl:titleTranscription>
+      <dc:creator>田中, 芳樹, 1952-</dc:creator>
+      <dc:creator>道原, かつみ</dc:creator>
+      <dcndl:creatorTranscription>タナカ, ヨシキ, 1952-</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ミチハラ, カツミ</dcndl:creatorTranscription>
+      <dc:publisher>復刊ドットコム</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2022</dc:date>
+      <dcterms:issued>2022.11</dcterms:issued>
+      <dcndl:price>4500円</dcndl:price>
+      <dc:extent>245p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-8354-5880-9</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">032486922</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">23767999</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">34411061</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <dc:description>出版</dc:description>
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I032486922"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784835458809"/>
+      <dc:description> 2022</dc:description>
+    </item>
+<item>
+      <title>銀河英雄伝説 新たなる戦いの序曲</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I000009080983</link>
+      
+      <author>田中芳樹 原作,清水恵蔵 監督</author>
+      <category>映像資料</category>
+      <category>記録メディア</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I000009080983</guid>
+      <pubDate>Thu, 6 Sep 2007 22:58:50 +0900</pubDate>
+      <dc:title>銀河英雄伝説 新たなる戦いの序曲</dc:title>
+      <dcndl:titleTranscription>ギンガ エイユウ デンセツ</dcndl:titleTranscription>
+      <dc:publisher>電影舎</dc:publisher>
+      <dc:publisher>徳間ジャパンコミュニケーションズ (発売)</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">1993</dc:date>
+      <dcterms:issued>c1993</dcterms:issued>
+      <dc:extent>ビデオディスク 1枚 (90分)</dc:extent>
+      <dc:identifier xsi:type="dcndl:RIS502">TKLA-8001</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">000009080983</dc:identifier>
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I000009080983"/>
+      <dc:description> 1993</dc:description>
+    </item>
+</channel>
+</rss>

@@ -1,0 +1,46 @@
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:openSearch="http://a9.com/-/spec/opensearchrss/1.0/" xmlns:dcndl="http://ndl.go.jp/dcndl/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" version="2.0">
+  <channel>
+    <title>9784575851861 - 国立国会図書館サーチ OpenSearch</title>
+    <link>https://ios-v2-prod-eks-alb.ndlsearch.ndl.go.jp/api/opensearch?isbn=9784575851861</link>
+    <description>Search results for isbn=9784575851861</description>
+    <language>ja</language>
+    <openSearch:totalResults>1</openSearch:totalResults>
+    <openSearch:startIndex>1</openSearch:startIndex>
+    <openSearch:itemsPerPage>200</openSearch:itemsPerPage>
+    <item>
+      <title>野原ひろし昼メシの流儀</title>
+      <link>https://ndlsearch.ndl.go.jp/books/R100000002-I029076208</link>
+      
+      <author>臼井, 儀人, 1958-2009,塚原, 洋一, 1962-,臼井儀人 キャラクター原作,塚原洋一 漫画</author>
+      <category>図書</category>
+      <category>紙</category>
+      <guid isPermaLink="true">https://ndlsearch.ndl.go.jp/books/R100000002-I029076208</guid>
+      <pubDate>Mon, 24 Jan 2022 19:49:25 +0900</pubDate>
+      <dc:title>野原ひろし昼メシの流儀</dc:title>
+      <dcndl:titleTranscription>ノハラ ヒロシ ヒルメシ ノ リュウギ</dcndl:titleTranscription>
+      <dc:creator>臼井, 儀人, 1958-2009</dc:creator>
+      <dc:creator>塚原, 洋一, 1962-</dc:creator>
+      <dcndl:creatorTranscription>ウスイ, ヨシト, 1958-2009</dcndl:creatorTranscription>
+      <dcndl:creatorTranscription>ツカハラ, ヨウイチ, 1962-</dcndl:creatorTranscription>
+      <dcndl:volume>4</dcndl:volume>
+      <dcndl:seriesTitle>ACTION COMICS</dcndl:seriesTitle>
+      <dc:publisher>双葉社</dc:publisher>
+      <dcndl:publicationPlace>JP</dcndl:publicationPlace>
+      <dc:date xsi:type="dcterms:W3CDTF">2018</dc:date>
+      <dcterms:issued>2018.7</dcterms:issued>
+      <dcndl:price>600円</dcndl:price>
+      <dc:extent>154p</dc:extent>
+      <dc:identifier xsi:type="dcndl:ISBN">978-4-575-85186-1</dc:identifier>
+      <dc:identifier xsi:type="dcndl:NDLBibID">029076208</dc:identifier>
+      <dc:identifier xsi:type="dcndl:JPNO">23081971</dc:identifier>
+      <dc:identifier xsi:type="dcndl:TOHANMARCNO">07411626</dc:identifier>
+      <dcndl:genre>漫画</dcndl:genre>
+      <dcndl:genreTranscription>マンガ</dcndl:genreTranscription>
+      
+      
+      <rdfs:seeAlso rdf:resource="https://ndlsearch.ndl.go.jp/books/R100000002-I029076208"/>
+      <rdfs:seeAlso rdf:resource="https://www.books.or.jp/book-details/9784575851861"/>
+      <dc:description> 2018</dc:description>
+    </item>
+</channel>
+</rss>
