@@ -35,7 +35,8 @@ describe('store links in a series: the card', () => {
   it('shows the step, how far and the time left from its pace', () => {
     // 50 of 150 in 10 minutes: 20 minutes left.
     expect(slBar(base(), 1000 + 10 * 60_000)).toEqual({
-      label: 'Step 2 of 4: Reading 読書メーター’s store lists and Amazon’s searches (50 of 150)',
+      label:
+        'Step 2 of 4: Reading 読書メーター’s store lists, Amazon’s searches and Natively’s series pages (50 of 150)',
       fraction: 1 / 3,
       eta: 'about 20 min left'
     });

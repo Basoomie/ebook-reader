@@ -67,13 +67,13 @@ export const SL_MODE_LABELS: Record<SlMode, string> = { off: 'Off', analyse: 'Pr
 export const SL_HINTS: Record<SlMode, string> = {
   off: 'Off: books of a series whose store links are missing ones their series-mates have are not looked at.',
   analyse:
-    'Preview: for a book without a store link its series-mates have (ISBN, honto, ebookjapan, U-NEXT, Rakuten, BOOK☆WALKER, Amazon), reads its 読書メーター listing’s store list and, for Amazon, its Kindle search, and works out the links. Nothing is written.',
+    'Preview: for a book without a store link its series-mates have (ISBN, honto, ebookjapan, U-NEXT, Rakuten, BOOK☆WALKER, Amazon, Natively), reads its 読書メーター listing’s store list, for Amazon its Kindle search and for Natively the series’ Natively page, and works out the links. Nothing is written.',
   on: 'On: the new links are added in Calibre in batches through stage 4 (Undo per batch). A link the book has is never changed.'
 };
 
 export const SL_PHASES: Record<SlPhase, string> = {
   select: 'Step 1 of 4: Finding books missing a link their series has',
-  ask: 'Step 2 of 4: Reading 読書メーター’s store lists and Amazon’s searches',
+  ask: 'Step 2 of 4: Reading 読書メーター’s store lists, Amazon’s searches and Natively’s series pages',
   decide: 'Step 3 of 4: Working out each link',
   propose: 'Step 4 of 4: Making the changes',
   spot: 'The spot check waits for you',
