@@ -98,10 +98,12 @@ export function mangaBooks(db: Database.Database, libraryId: string): 'all' | Se
     .get(libraryId);
   if (target) return 'all';
   const out = new Set<string>();
+  // Through cleanup.db 49's index of exactly these rows (by the page-status index it read every
+  // proposed format change's row on each batch plan: up to 1.6 s on the loaded NAS, 2026-11-30).
   for (const r of db
     .prepare(
-      `SELECT calibre_uuid FROM proposed_changes INDEXED BY proposed_changes_counts
-       WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format'
+      `SELECT calibre_uuid FROM proposed_changes INDEXED BY proposed_changes_format_groups
+       WHERE stage = 4 AND field = 'format' AND state = 'proposed' AND library_id = ?
          AND new_json IN ('"manga"', '"image-only"')`,
     )
     .all(libraryId) as { calibre_uuid: string }[])

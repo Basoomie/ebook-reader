@@ -28,6 +28,7 @@
  * in slices of about 25 ms, so the server is never held.
  */
 import type Database from 'better-sqlite3';
+import { proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import type { AiCounts, AiItem, AiRunner } from '../../ai/runner';
 import { runSpend } from '../../ai/spend';
@@ -1577,14 +1578,14 @@ export class BookmeterMore {
 
   /** The pass's proposals by state (written, still to write, set aside). */
   proposalCounts(lib: string, run: number): Record<string, number> {
-    const out: Record<string, number> = {};
-    const q = this.db.prepare(
-      `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-       WHERE stage = 4 AND library_id = ? AND state = ? AND field = 'identifiers' AND analysis_id = ?`,
-    );
-    for (const s of ['proposed', 'queued', 'applied', 'skipped', 'undone'])
-      out[s] = (q.get(lib, s, bookmeterAnalysisId(run)) as { n: number }).n;
-    return out;
+    // From the counts cleanup.db 49's triggers keep (2026-11-30: counted on every card poll).
+    return proposalCountsByState(this.db, {
+      library: lib,
+      stage: 4,
+      analysis: bookmeterAnalysisId(run),
+      fields: ['identifiers'],
+      states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
+    });
   }
 
   /**

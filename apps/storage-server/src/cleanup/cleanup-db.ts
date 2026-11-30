@@ -3466,6 +3466,104 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX series_links_books_state ON series_links_books (library_id, state, series_id);
     `,
   },
+  {
+    version: 49,
+    name: "The server's stalls, part 3: counts kept by triggers, the planner's manga books by index",
+    // A live profile (2026-11-30, 120 s while stage 5 analysed): the /cleanup page's card counts
+    // read up to 200,000 index entries a poll (write4's applied changes, write5's, the passes'
+    // identifiers), new arrivals' counts read every file row of a pair with its facts, and the
+    // batch planner read every proposed format change on each plan (394 plans in 2 min): 1-2 s
+    // a call on the loaded NAS. proposal_counts and arrival_file_counts hold the same counts,
+    // kept by triggers on every insert, update and delete (an analysis_id NULL is '': no count
+    // asks for it); proposed_changes_format_groups holds only the planner's rows.
+    sql: `
+      CREATE INDEX proposed_changes_format_groups ON proposed_changes (library_id, new_json, calibre_uuid)
+        WHERE stage = 4 AND field = 'format' AND state = 'proposed';
+
+      CREATE TABLE proposal_counts (
+        library_id   TEXT NOT NULL,
+        stage        INTEGER NOT NULL,
+        analysis_id  TEXT NOT NULL,
+        field        TEXT NOT NULL,
+        class        TEXT NOT NULL,
+        state        TEXT NOT NULL,
+        n            INTEGER NOT NULL,
+        PRIMARY KEY (library_id, stage, analysis_id, field, class, state)
+      ) WITHOUT ROWID;
+      INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+        SELECT library_id, stage, COALESCE(analysis_id, ''), field, class, state, COUNT(*)
+        FROM proposed_changes GROUP BY library_id, stage, COALESCE(analysis_id, ''), field, class, state;
+      CREATE TRIGGER proposal_counts_insert AFTER INSERT ON proposed_changes BEGIN
+        INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+          VALUES (NEW.library_id, NEW.stage, COALESCE(NEW.analysis_id, ''), NEW.field, NEW.class, NEW.state, 1)
+          ON CONFLICT (library_id, stage, analysis_id, field, class, state) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER proposal_counts_delete AFTER DELETE ON proposed_changes BEGIN
+        UPDATE proposal_counts SET n = n - 1
+          WHERE library_id = OLD.library_id AND stage = OLD.stage
+            AND analysis_id = COALESCE(OLD.analysis_id, '') AND field = OLD.field
+            AND class = OLD.class AND state = OLD.state;
+      END;
+      CREATE TRIGGER proposal_counts_update AFTER UPDATE OF library_id, stage, analysis_id, field, class, state
+        ON proposed_changes
+        WHEN OLD.library_id IS NOT NEW.library_id OR OLD.stage IS NOT NEW.stage
+          OR OLD.analysis_id IS NOT NEW.analysis_id OR OLD.field IS NOT NEW.field
+          OR OLD.class IS NOT NEW.class OR OLD.state IS NOT NEW.state
+      BEGIN
+        UPDATE proposal_counts SET n = n - 1
+          WHERE library_id = OLD.library_id AND stage = OLD.stage
+            AND analysis_id = COALESCE(OLD.analysis_id, '') AND field = OLD.field
+            AND class = OLD.class AND state = OLD.state;
+        INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+          VALUES (NEW.library_id, NEW.stage, COALESCE(NEW.analysis_id, ''), NEW.field, NEW.class, NEW.state, 1)
+          ON CONFLICT (library_id, stage, analysis_id, field, class, state) DO UPDATE SET n = n + 1;
+      END;
+
+      CREATE TABLE arrival_file_counts (
+        pair_key  TEXT NOT NULL,
+        outcome   TEXT NOT NULL,
+        gone      INTEGER NOT NULL,
+        kind      TEXT NOT NULL,
+        compared  INTEGER NOT NULL,
+        added_as  INTEGER NOT NULL,
+        n         INTEGER NOT NULL,
+        PRIMARY KEY (pair_key, outcome, gone, kind, compared, added_as)
+      ) WITHOUT ROWID;
+      INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+        SELECT pair_key, outcome, gone_at IS NOT NULL, kind,
+               json_extract(facts_json, '$.compared') IS NOT NULL,
+               json_extract(facts_json, '$.addedAs') IS NOT NULL, COUNT(*)
+        FROM calibre_arrival_files GROUP BY 1, 2, 3, 4, 5, 6;
+      CREATE TRIGGER arrival_file_counts_insert AFTER INSERT ON calibre_arrival_files BEGIN
+        INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+          VALUES (NEW.pair_key, NEW.outcome, NEW.gone_at IS NOT NULL, NEW.kind,
+                  json_extract(NEW.facts_json, '$.compared') IS NOT NULL,
+                  json_extract(NEW.facts_json, '$.addedAs') IS NOT NULL, 1)
+          ON CONFLICT (pair_key, outcome, gone, kind, compared, added_as) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER arrival_file_counts_delete AFTER DELETE ON calibre_arrival_files BEGIN
+        UPDATE arrival_file_counts SET n = n - 1
+          WHERE pair_key = OLD.pair_key AND outcome = OLD.outcome AND gone = (OLD.gone_at IS NOT NULL)
+            AND kind = OLD.kind
+            AND compared = (json_extract(OLD.facts_json, '$.compared') IS NOT NULL)
+            AND added_as = (json_extract(OLD.facts_json, '$.addedAs') IS NOT NULL);
+      END;
+      CREATE TRIGGER arrival_file_counts_update AFTER UPDATE OF pair_key, outcome, gone_at, kind, facts_json
+        ON calibre_arrival_files
+      BEGIN
+        UPDATE arrival_file_counts SET n = n - 1
+          WHERE pair_key = OLD.pair_key AND outcome = OLD.outcome AND gone = (OLD.gone_at IS NOT NULL)
+            AND kind = OLD.kind
+            AND compared = (json_extract(OLD.facts_json, '$.compared') IS NOT NULL)
+            AND added_as = (json_extract(OLD.facts_json, '$.addedAs') IS NOT NULL);
+        INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+          VALUES (NEW.pair_key, NEW.outcome, NEW.gone_at IS NOT NULL, NEW.kind,
+                  json_extract(NEW.facts_json, '$.compared') IS NOT NULL,
+                  json_extract(NEW.facts_json, '$.addedAs') IS NOT NULL, 1)
+          ON CONFLICT (pair_key, outcome, gone, kind, compared, added_as) DO UPDATE SET n = n + 1;
+      END;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

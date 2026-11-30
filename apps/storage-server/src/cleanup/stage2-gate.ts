@@ -34,15 +34,26 @@ export function defaultReferenceFile(dbDir: string): string {
   return path.join(dbDir, 'cleanup', 'reference-sample', GOLD_FILENAME);
 }
 
+/**
+ * The labels as read last time, by file (path, size, mtime): the stages ask for them on every
+ * step and poll (2026-11-30: read and parsed 464 times in 2 minutes). Callers only read them.
+ */
+const goldRead = new Map<string, { key: string; gold: Record<string, GoldLabel> }>();
+
 export function loadGold(file: string): {
   gold: Record<string, GoldLabel> | null;
   error: string | null;
 } {
   try {
+    const st = fs.statSync(file);
+    const key = `${st.size}|${st.mtimeMs}|${st.ino}`;
+    const hit = goldRead.get(file);
+    if (hit && hit.key === key) return { gold: hit.gold, error: null };
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return { gold: null, error: `${file} is not a map of labeled books` };
     }
+    goldRead.set(file, { key, gold: raw as Record<string, GoldLabel> });
     return { gold: raw as Record<string, GoldLabel>, error: null };
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
