@@ -95,6 +95,10 @@ describe('manga C: identification rules (pure)', () => {
     expect(pickRecord('夏目友人帳 9', series)?.[0]).toBe(
       'https://bookwalker.jp/series/16784/list/',
     );
+    // A two-digit volume: the series is compared with the title without its number.
+    const soul: [string, string][] = [['https://bookwalker.jp/series/9/list/', 'ソウルイーター']];
+    expect(pickRecord('ソウルイーター 25', soul)).toBeNull();
+    expect(pickRecord('ソウルイーター 25', soul, false, 'ソウルイーター')?.[0]).toBe(soul[0][0]);
     expect(
       pickRecord(
         '夏目友人帳 9',
