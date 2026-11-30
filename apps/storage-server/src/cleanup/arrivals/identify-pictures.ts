@@ -333,8 +333,10 @@ export interface IdentifyDeps {
  * 2 (2026-11-30, stop 2): a failed request never decides a book, and the cover comes from the
  * page's product picture. A book decided "not identified" by an earlier version is looked at
  * again once (never one whose review you decided).
+ * 3 (the same day): AniList asked whenever a name has no Japanese (it had waited for a fetcher
+ * version read from the last fetcher to report, an older one: never asked).
  */
-export const IDENTIFY_VERSION = 2;
+export const IDENTIFY_VERSION = 3;
 
 /** A request asked again after it failed waits 10 minutes, doubling, at most 2 hours. */
 export const RETRY_MIN_MS = 10 * 60_000;

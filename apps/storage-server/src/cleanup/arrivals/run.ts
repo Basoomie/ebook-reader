@@ -66,7 +66,6 @@ import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './cat
 import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
 import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
-  ANILIST_FETCHER_VERSION,
   IDENTIFY_VERSION,
   identifyStep,
   identityKeys,
@@ -4913,9 +4912,6 @@ export class BookArrivals {
     }
     const s = getSettings(this.db).convert;
     const queue = this.deps.queue;
-    const fv = this.db.prepare('SELECT version FROM fetcher_status WHERE id = 1').get() as
-      | { version: string | null }
-      | undefined;
     let waiting = 0;
     // The volumes this run's converted books were identified as (a second copy of one is held).
     const twins = new Map<string, number>();
@@ -4945,7 +4941,10 @@ export class BookArrivals {
             queue,
             manga: () => this.libraryManga(),
             coverMaxBits: s.coverMaxBits,
-            anilist: () => versionAtLeast(fv?.version ?? null, ANILIST_FETCHER_VERSION),
+            // The fetch queue gives AniList's requests only to a fetcher of 1.7.0 or later
+            // (fetcher_status is one row the last fetcher to report overwrites: fetch2 at 1.4.0
+            // made AniList look missing, 2026-11-30 stop 2).
+            anilist: () => true,
             libraryId,
           },
           u.id,

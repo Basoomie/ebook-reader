@@ -927,6 +927,13 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   });
 
   it('Preview: plans, converts, checks and compares every picture book; adds nothing', async () => {
+    // The last fetcher to report is an older one (fetch2, 1.4.0): AniList is still asked.
+    env.cleanupDb
+      .prepare(
+        `INSERT OR REPLACE INTO fetcher_status (id, fetcher_id, last_seen_at, version, updated_at)
+         VALUES (1, 'ttsu-cleanup-fetch2', 1, '1.4.0', 1)`,
+      )
+      .run();
     env.service.arrivals.setMode('analyse');
     env.service.arrivals.requestRun();
     await steps();
@@ -1055,6 +1062,12 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       );
     // + the volume with extras (its names give no store record).
     expect(identify.n).toBe(9);
+    // An English name asks AniList for the Japanese title, whatever fetcher reported last (the
+    // queue gives the request only to 1.7.0; stop 2: one row, fetch2's 1.4.0, had stopped it).
+    const anilist = env.cleanupDb
+      .prepare(`SELECT key FROM fetch_requests WHERE site = 'anilist'`)
+      .all() as { key: string }[];
+    expect(anilist.map((r) => r.key).some((k) => /angel ?beats/i.test(k))).toBe(true);
     const why = (
       env.cleanupDb
         .prepare(`SELECT detail_json FROM calibre_arrival_reviews WHERE kind = 'identify'`)
@@ -1101,7 +1114,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     );
   }, 300_000);
 
-  it('a book decided "not identified" by the rules before IDENTIFY_VERSION 2 is looked at again once; a decided review stays', async () => {
+  it('a book decided "not identified" by earlier rules (IDENTIFY_VERSION) is looked at again once; a decided review stays', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
     expect(env.service.arrivals.currentRun()).toBeNull();
     const held = env.cleanupDb
@@ -1133,8 +1146,8 @@ describe('manga C: a run end to end (Preview, then On)', () => {
           )
           .get(unit) as { v: number | null }
       ).v;
-    // Looked at again: decided anew under version 2, its review made again (same reason here).
-    expect(v(old.unit_id)).toBe(2);
+    // Looked at again: decided anew under the current version, its review made again (same reason here).
+    expect(v(old.unit_id)).toBe(3);
     const again = env.cleanupDb
       .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?`)
       .get(`identify:${old.unit_id}`) as { id: number; decision: string | null };
