@@ -119,12 +119,19 @@ export function pickRecord(
   query: string,
   results: Candidate[],
   seriesList = false,
+  /** The title without its volume: a series result is compared with it (a series has no number). */
+  base: string = query,
 ): Candidate | null {
   if (seriesList) {
     const vols = results.filter(isRecord);
     return pickByVolume(query, closeTitles(query, vols), false, true);
   }
-  return pickByVolume(query, closeTitles(query, results.slice(0, 8)), false, isRecord);
+  // A series result compared with the numbered query fails a two-digit volume (「ソウルイーター 25」
+  // against 「ソウルイーター」: 6 of 8 letter pairs, below the bar; stop 1's sample).
+  const close = results
+    .slice(0, 8)
+    .filter((c) => closeTitles(isRecord(c) ? query : base, [c]).length > 0);
+  return pickByVolume(query, close, false, isRecord);
 }
 
 /** Hamming distance of two 64-bit pHashes (hex). */
@@ -351,7 +358,8 @@ export async function identifyStep(
     const id = list ? st.req!.series! : st.req!.search!;
     if (!done(q.requestState(id))) return st;
     const body = q.readAnswer(id);
-    const pick = body ? pickRecord(st.query!, parseBwList(body), list) : null;
+    const base = st.native && !n.japanese ? st.native : n.title;
+    const pick = body ? pickRecord(st.query!, parseBwList(body), list, base) : null;
     if (!pick)
       return hold(
         list
