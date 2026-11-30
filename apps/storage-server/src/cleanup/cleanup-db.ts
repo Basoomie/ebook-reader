@@ -3760,6 +3760,17 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 53,
+    name: "The server's stalls, part 5: the moved books' count by index",
+    // The manga move card counts a library's moved books on each look (movedCount): the index on
+    // (from_library_id, from_uuid) found the rows, then each row was read for its state, past
+    // its large JSON columns (6,978 rows: 55-300 ms on the NAS, 1.1 s in 2 min under load,
+    // 2026-11-30). The count now reads this index alone.
+    sql: `
+      CREATE INDEX calibre_moves_state ON calibre_moves (from_library_id, state);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
