@@ -2148,6 +2148,16 @@ export class CleanupApi {
    */
   private audioLibrary: string | null = null;
 
+  /**
+   * An audiobook route's path naming the audiobook library (WP22a: 'english'); the direct
+   * downloads (CSV files, clips) use it too, so the English view never gets the Japanese files.
+   */
+  private audioScoped(path: string): string {
+    return this.audioLibrary
+      ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.audioLibrary)}`
+      : path;
+  }
+
   get audioLibraryKey(): string | null {
     return this.audioLibrary;
   }
@@ -2173,8 +2183,8 @@ export class CleanupApi {
     const scoped =
       this.library && path.startsWith('/cleanup/') && !path.startsWith('/cleanup/audio')
         ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.library)}`
-        : this.audioLibrary && path.startsWith('/cleanup/audio')
-          ? `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.audioLibrary)}`
+        : path.startsWith('/cleanup/audio')
+          ? this.audioScoped(path)
           : path;
     const response = await send(
       this.fetchImpl,
@@ -2477,7 +2487,7 @@ export class CleanupApi {
   async absSnapshotFile(id: number, format: 'json' | 'csv'): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/abs-snapshots/${id}.${format}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/abs-snapshots/${id}.${format}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2537,7 +2547,7 @@ export class CleanupApi {
   async audioClip(copyId: number, at: 'start' | 'end'): Promise<Blob | null> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/clip/${copyId}/${at}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/clip/${copyId}/${at}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2586,7 +2596,7 @@ export class CleanupApi {
   async audioBuildFile(file: 'moves.csv' | 'plan.csv'): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/build/${file}`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/build/${file}`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2633,7 +2643,7 @@ export class CleanupApi {
   async audioArrivalsPlanFile(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/arrivals/plan.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/arrivals/plan.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2671,7 +2681,7 @@ export class CleanupApi {
   async audioEbooksFile(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/ebooks/pairs.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/ebooks/pairs.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );
@@ -2700,7 +2710,7 @@ export class CleanupApi {
   async audioSwitchLinksCsv(): Promise<Blob> {
     const response = await send(
       this.fetchImpl,
-      `${this.serverUrl}/api/v1/cleanup/audio/switch/links.csv`,
+      `${this.serverUrl}/api/v1${this.audioScoped(`/cleanup/audio/switch/links.csv`)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
       { timeoutSeconds: this.timeoutSeconds }
     );

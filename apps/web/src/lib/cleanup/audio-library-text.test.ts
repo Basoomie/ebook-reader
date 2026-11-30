@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { libraryCopy, libraryText } from './audio-library-text';
 import { STAGE6_HINTS } from './audio-build-text';
 import { SWITCH_HINT } from './audio-switch-text';
+import { CleanupApi } from './cleanup-api';
 
 describe('the English library words (WP22b)', () => {
   it('leaves the Japanese words exactly as they are', () => {
@@ -48,5 +49,32 @@ describe('the English library words (WP22b)', () => {
       message: ['english-old goes.'],
       confirmLabel: 'Delete english-old'
     });
+  });
+});
+
+describe('the English view’s downloads (WP22b)', () => {
+  it('name the audiobook library, like every other audiobook request', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const en = new CleanupApi('http://s', 'ttsu_x', 0, fetchImpl).withAudioLibrary('english');
+    await en.audioBuildFile('moves.csv');
+    await en.audioBuildFile('plan.csv');
+    await en.audioArrivalsPlanFile();
+    await en.audioSwitchLinksCsv();
+    await en.audioBuild('sample');
+    expect(urls).toEqual([
+      'http://s/api/v1/cleanup/audio/build/moves.csv?library=english',
+      'http://s/api/v1/cleanup/audio/build/plan.csv?library=english',
+      'http://s/api/v1/cleanup/audio/arrivals/plan.csv?library=english',
+      'http://s/api/v1/cleanup/audio/switch/links.csv?library=english',
+      'http://s/api/v1/cleanup/audio/build?list=sample&offset=0&limit=50&library=english'
+    ]);
+    urls.length = 0;
+    const ja = new CleanupApi('http://s', 'ttsu_x', 0, fetchImpl).withAudioLibrary('japanese');
+    await ja.audioBuildFile('moves.csv');
+    expect(urls).toEqual(['http://s/api/v1/cleanup/audio/build/moves.csv']);
   });
 });
