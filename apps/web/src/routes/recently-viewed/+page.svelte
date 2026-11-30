@@ -5,6 +5,9 @@
    * day headings (Today, Yesterday, then dates). No search, filters or sort: the order is
    * the point. Remove one book (its ⋮ menu), several (Select) or all (Clear all…), each
    * after asking. Offline: this device's copies of the books.
+   *
+   * Part 2 (2026-11-30): series, authors and tags you opened are among the books, as the
+   * Library's group cards, only the kinds switched on in Settings.
    */
   import { goto } from '$app/navigation';
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
@@ -13,10 +16,15 @@
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
+  import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
   import LibraryOpenOverlay from '$lib/components/library/library-open-overlay.svelte';
   import MessageDialog from '$lib/components/message-dialog.svelte';
   import { confirmDestructive } from '$lib/confirm/confirm';
-  import { clearRecentlyViewedCopy, forgetViewedCopy } from '$lib/confirm/confirm-copy';
+  import {
+    clearRecentlyViewedCopy,
+    forgetViewedCopy,
+    forgetViewedGroupCopy
+  } from '$lib/confirm/confirm-copy';
   import { pxScreen } from '$lib/css-classes';
   import { dialogManager } from '$lib/data/dialog-manager';
   import { pagePath } from '$lib/data/env';
@@ -31,6 +39,7 @@
     coverBlurDefault,
     isCoverBlurred,
     NO_COVER_RULES,
+    tileBlurBook,
     type CoverBlurContext,
     type CoverRules
   } from '$lib/library/cover-blur';
@@ -49,7 +58,12 @@
   } from '$lib/library/offline/offline-source';
   import type { OpenStage } from '$lib/library/open-calibre-book';
   import { openCatalogBook } from '$lib/library/open-from-catalog';
-  import { bookProgressFraction, bookProgressLabel, positionsByBook } from '$lib/library/progress';
+  import {
+    bookProgressFraction,
+    bookProgressLabel,
+    positionsByBook,
+    seriesReadCount
+  } from '$lib/library/progress';
   import { removeFromThisDevice } from '$lib/library/remove-from-device';
   import {
     libraryCoverBlur$,
@@ -57,10 +71,23 @@
     libraryInfoLine$,
     libraryRequestTimeoutSeconds$
   } from '$lib/library/settings';
-  import type { CatalogBook, CatalogLibrary } from '$lib/library/types';
-  import { lookupInOrder } from '$lib/recently-viewed/lookup';
-  import { groupByDay, kept, type ViewedEntry } from '$lib/recently-viewed/recently-viewed';
-  import { currentKeep, recentlyViewedOn$ } from '$lib/recently-viewed/settings';
+  import type { CatalogBook, CatalogGroup, CatalogLibrary } from '$lib/library/types';
+  import { lookupViewed, viewedGroupHref, type ViewedItem } from '$lib/recently-viewed/lookup';
+  import {
+    groupByDay,
+    kept,
+    ofKinds,
+    viewedEmptyText,
+    type ViewedEntry
+  } from '$lib/recently-viewed/recently-viewed';
+  import {
+    currentKeep,
+    recentlyViewedAuthors$,
+    recentlyViewedBooks$,
+    recentlyViewedOn$,
+    recentlyViewedSeries$,
+    recentlyViewedTags$
+  } from '$lib/recently-viewed/settings';
   import type { Collection, CollectionItem } from '$lib/collections/collections';
   import type { BookState } from '$lib/sync/book-state';
   import type { LocalRecord } from '$lib/sync/sync-db';
@@ -98,8 +125,8 @@
   let stopListeners: (() => void)[] = [];
   let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** The cards, newest first; null while loading. */
-  let books: CatalogBook[] | null = null;
+  /** The cards (books, series, authors, tags), newest first; null while loading. */
+  let items: ViewedItem[] | null = null;
   let error = '';
   let selectMode = false;
   let selected = new Set<string>();
@@ -108,11 +135,20 @@
 
   $: timeoutSeconds = Math.max(0, Number($libraryRequestTimeoutSeconds$) || 0);
   $: gridLayout = coverGrid($libraryCoverSize$);
+  $: kindsOn = {
+    book: $recentlyViewedBooks$,
+    series: $recentlyViewedSeries$,
+    author: $recentlyViewedAuthors$,
+    tag: $recentlyViewedTags$
+  };
   $: shownEntries =
-    $entries === null ? null : $recentlyViewedOn$ ? kept($entries, currentKeep(), Date.now()) : [];
-  $: viewedAtOf = new Map((shownEntries ?? []).map((e) => [e.bookId, e.viewedAt]));
-  $: days = books ? groupByDay(books, (b) => viewedAtOf.get(b.id) ?? 0, Date.now()) : [];
-  $: listKey = shownEntries === null ? null : shownEntries.map((e) => e.bookId).join(',');
+    $entries === null
+      ? null
+      : $recentlyViewedOn$
+        ? ofKinds(kept($entries, currentKeep(), Date.now()), kindsOn)
+        : [];
+  $: days = items ? groupByDay(items, (i) => i.entry.viewedAt, Date.now()) : [];
+  $: listKey = shownEntries === null ? null : shownEntries.map((e) => e.id).join(',');
   // Reload when the list changes (a view, removal or clear, here or on another device).
   $: if (ready && listKey !== null) void loadBooks(shownEntries ?? [], listKey);
 
@@ -197,15 +233,14 @@
     if (!api) return;
     asked = key;
     error = '';
-    const ids = list.map((e) => e.bookId);
     const wasOffline = offline;
     try {
-      const found = await lookupInOrder(wasOffline ? offlineCatalog() : api, ids);
+      const found = await lookupViewed(wasOffline ? offlineCatalog() : api, list);
       if (destroyed || asked !== key) return;
-      books = found;
+      items = found;
       if (!wasOffline) noteReachable();
-      // Books removed meanwhile leave the selection.
-      const shown = new Set(found.map((b) => b.id));
+      // Cards removed meanwhile leave the selection.
+      const shown = new Set(found.map((i) => i.entry.id));
       selected = new Set([...selected].filter((id) => shown.has(id)));
     } catch (err) {
       if (destroyed || asked !== key) return;
@@ -274,15 +309,38 @@
   $: blurredOf = (book: CatalogBook) =>
     !revealed.has(book.id) && isCoverBlurred(states.get(book.id)?.blur, book, blurCtx);
 
-  function reveal(book: CatalogBook) {
-    revealed = new Set([...revealed, book.id]);
+  function reveal(key: string) {
+    revealed = new Set([...revealed, key]);
   }
 
-  function toggle(book: CatalogBook) {
+  /** Selection is by Recently viewed record id (a book id, or `g:…`). */
+  function toggle(key: string) {
     const next = new Set(selected);
-    if (next.has(book.id)) next.delete(book.id);
-    else next.add(book.id);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
     selected = next;
+  }
+
+  /** A group card's covers, blurred as the Library's tabs blur them (or revealed here). */
+  function groupTiles(
+    key: string,
+    g: CatalogGroup,
+    ctx: CoverBlurContext,
+    s: Map<string, BookState>,
+    shown: Set<string>
+  ) {
+    const list = g.cover ? [g.cover] : g.cover === null ? [] : (g.tiles ?? []);
+    return list.map((t) => {
+      const b = tileBlurBook(t);
+      return {
+        src: t.thumbnail && api ? api.absolute(t.thumbnail) : '',
+        blurred: !shown.has(key) && !shown.has(b.id) && isCoverBlurred(s.get(b.id)?.blur, b, ctx)
+      };
+    });
+  }
+
+  function kindLabel(g: CatalogGroup): string {
+    return g.by === 'series' ? 'Series' : g.by === 'author' ? 'Author' : 'Tag';
   }
 
   function openAddToCollection(book: CatalogBook) {
@@ -355,24 +413,37 @@
 
   // ---- removing -------------------------------------------------------------
 
-  async function forget(list: CatalogBook[]) {
+  async function forget(list: ViewedItem[]) {
     if (!list.length) return;
+    const first = list[0];
+    const copy =
+      list.length === 1 && first.group && first.group.name !== null
+        ? forgetViewedGroupCopy(first.group.by, first.group.name)
+        : forgetViewedCopy(
+            list.length,
+            first.book?.title ?? '',
+            list.every((i) => i.book)
+          );
     const confirmed = await confirmDestructive({
-      ...forgetViewedCopy(list.length, list[0].title),
+      ...copy,
       testid: 'viewed-forget-confirm',
       confirmTestid: 'viewed-forget-confirm-button'
     });
     if (!confirmed) return;
-    await recentlyViewed.remove(list.map((b) => b.id));
+    await recentlyViewed.remove(list.map((i) => i.entry.id));
     selected = new Set();
     selectMode = false;
   }
 
   async function clearAll() {
-    const count = $entries?.length ?? 0;
+    const all = $entries ?? [];
+    const count = all.length;
     if (!count) return;
     const confirmed = await confirmDestructive({
-      ...clearRecentlyViewedCopy(count),
+      ...clearRecentlyViewedCopy(
+        count,
+        all.every((e) => !e.group)
+      ),
       testid: 'viewed-clear-confirm',
       confirmTestid: 'viewed-clear-confirm-button'
     });
@@ -382,7 +453,7 @@
     selectMode = false;
   }
 
-  $: selectedBooks = (books ?? []).filter((b) => selected.has(b.id));
+  $: selectedItems = (items ?? []).filter((i) => selected.has(i.entry.id));
 </script>
 
 <svelte:head>
@@ -401,16 +472,16 @@
     >
       ← Home
     </a>
-    {#if books?.length}
+    {#if items?.length}
       <div class="flex flex-wrap items-center gap-2">
         {#if selectMode}
           <button
             class="c-btn c-btn-secondary px-3.5"
-            disabled={!selectedBooks.length}
+            disabled={!selectedItems.length}
             data-testid="viewed-remove-selected"
-            on:click={() => forget(selectedBooks)}
+            on:click={() => forget(selectedItems)}
           >
-            {selectedBooks.length ? `Remove ${selectedBooks.length}…` : 'Remove…'}
+            {selectedItems.length ? `Remove ${selectedItems.length}…` : 'Remove…'}
           </button>
         {:else}
           <button
@@ -472,11 +543,11 @@
           on:click={() => listKey !== null && loadBooks(shownEntries ?? [], listKey)}>Retry</button
         >
       </div>
-    {:else if books === null}
+    {:else if items === null}
       <p class="py-8 text-c-muted">Loading…</p>
-    {:else if books.length === 0}
+    {:else if items.length === 0}
       <p class="py-6 text-c-muted" data-testid="viewed-empty">
-        Books whose details you open show up here.
+        {viewedEmptyText(kindsOn)}
       </p>
     {:else}
       {#each days as day (day.key)}
@@ -490,28 +561,46 @@
             style={gridLayout.style ? gridLayout.style : undefined}
             data-testid="viewed-books"
           >
-            {#each day.items as book (book.id)}
-              <LibraryBookCard
-                {book}
-                thumbnailUrl={thumbnailUrl(book)}
-                state={states.get(book.id)}
-                progress={progressOf(book)}
-                progressFraction={fractionOf(book)}
-                blurred={blurredOf(book)}
-                onDevice={onDevice.has(book.id)}
-                audioOnDevice={audioOnDevice.has(book.id)}
-                infoLine={$libraryInfoLine$}
-                {selectMode}
-                selected={selected.has(book.id)}
-                forgettable
-                on:open={(ev) => open(ev.detail)}
-                on:reveal={(ev) => reveal(ev.detail)}
-                on:toggle={(ev) => toggle(ev.detail.book)}
-                on:state={(ev) => openBookState(ev.detail)}
-                on:collect={(ev) => openAddToCollection(ev.detail)}
-                on:remove={(ev) => removeFromDevice(ev.detail)}
-                on:forget={(ev) => forget([ev.detail])}
-              />
+            {#each day.items as item (item.entry.id)}
+              {#if item.book}
+                <LibraryBookCard
+                  book={item.book}
+                  thumbnailUrl={thumbnailUrl(item.book)}
+                  state={states.get(item.book.id)}
+                  progress={progressOf(item.book)}
+                  progressFraction={fractionOf(item.book)}
+                  blurred={blurredOf(item.book)}
+                  onDevice={onDevice.has(item.book.id)}
+                  audioOnDevice={audioOnDevice.has(item.book.id)}
+                  infoLine={$libraryInfoLine$}
+                  {selectMode}
+                  selected={selected.has(item.entry.id)}
+                  forgettable
+                  on:open={(ev) => open(ev.detail)}
+                  on:reveal={(ev) => reveal(ev.detail.id)}
+                  on:toggle={() => toggle(item.entry.id)}
+                  on:state={(ev) => openBookState(ev.detail)}
+                  on:collect={(ev) => openAddToCollection(ev.detail)}
+                  on:remove={(ev) => removeFromDevice(ev.detail)}
+                  on:forget={() => forget([item])}
+                />
+              {:else if item.group && item.entry.group}
+                <LibraryGroupCard
+                  group={item.group}
+                  href={viewedGroupHref(pagePath, item.entry.group)}
+                  tiles={groupTiles(item.entry.id, item.group, blurCtx, states, revealed)}
+                  readCount={item.group.bookIds ? seriesReadCount(item.group.bookIds, states) : 0}
+                  kindLabel={kindLabel(item.group)}
+                  infoLine={$libraryInfoLine$}
+                  menu
+                  menuLabel="Remove from Recently viewed"
+                  {selectMode}
+                  selected={selected.has(item.entry.id)}
+                  on:reveal={() => reveal(item.entry.id)}
+                  on:toggle={() => toggle(item.entry.id)}
+                  on:menu={() => forget([item])}
+                />
+              {/if}
             {/each}
           </ul>
         </section>

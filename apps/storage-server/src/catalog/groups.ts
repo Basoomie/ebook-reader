@@ -136,6 +136,11 @@ export interface ListGroupsOptions {
    */
   scope?: string;
   collection?: string;
+  /**
+   * Only these groups, by exact name (Recently viewed part 2, 2026-11-30: the Home row's
+   * series, author and tag cards). Not with scope or collection.
+   */
+  names?: readonly string[];
 }
 
 export interface GroupRow {
@@ -353,8 +358,12 @@ export function planGroups(
     regex: usesRegex(parsed),
     finish(raw) {
       const hits = new Set((raw as { gid: number | null }[]).map((r) => r.gid));
+      const named = opts.names ? new Set(opts.names) : null;
       const all = aggregateGroups(db, opts).filter(
-        (r) => (opts.by === 'series' || r.gid !== null) && (!filtered || hits.has(r.gid)),
+        (r) =>
+          (opts.by === 'series' || r.gid !== null) &&
+          (!filtered || hits.has(r.gid)) &&
+          (!named || (r.name !== null && named.has(r.name))),
       );
       return pageGroups(
         opts,

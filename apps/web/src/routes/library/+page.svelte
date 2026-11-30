@@ -167,8 +167,16 @@
     getSyncEngine,
     libraryViewApi,
     notifySyncConnectionChanged,
+    recentlyViewedApi,
     searchHistoryApi
   } from '$lib/sync/sync-service';
+  import { groupEntryId, viewedGroup } from '$lib/recently-viewed/recently-viewed';
+  import {
+    currentDwellSeconds,
+    currentKinds,
+    recentlyViewedOn$
+  } from '$lib/recently-viewed/settings';
+  import { ViewTimer } from '$lib/recently-viewed/view-timer';
   import { bulkSummaryPlan, skipAutomaticSummaries } from '$lib/summaries/summary-sync';
   import { summaryAutoOnFirstCompletion$ } from '$lib/summaries/settings';
   import {
@@ -525,7 +533,11 @@
 
   onDestroy(() => {
     destroyed = true;
-    if (browser) window.removeEventListener('online', onBrowserOnline);
+    viewTimer.stop();
+    if (browser) {
+      window.removeEventListener('online', onBrowserOnline);
+      document.removeEventListener('visibilitychange', onViewVisibility);
+    }
     clearTimeout(collectionsTimer);
     clearTimeout(sideCountsTimer);
     stopListeners.forEach((off) => off());
@@ -1291,6 +1303,41 @@
     }
   }
 
+  /**
+   * Recently viewed part 2 (2026-11-30, docs/design/recently-viewed.md): a series, author or
+   * tag page counts once it has been visible for the set time, inside a collection too (it is
+   * remembered as the group itself). No series, the tab lists and the Overview never count.
+   * Never blocks the page: recording failures are only logged.
+   */
+  const recentlyViewed = recentlyViewedApi();
+  const viewTimer = new ViewTimer({
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+    record: () => {
+      const g = viewingGroup;
+      if (g && $recentlyViewedOn$ && currentKinds()[g.by]) void recentlyViewed.recordGroup(g);
+    }
+  });
+  const onViewVisibility = () => viewTimer.visibilityChanged();
+  if (browser) document.addEventListener('visibilitychange', onViewVisibility);
+  /** The group page shown now, as Recently viewed remembers it (null: not a group page). */
+  let viewingGroup: ReturnType<typeof viewedGroup> = null;
+
+  function startGroupView() {
+    const g =
+      group && tab !== 'overview'
+        ? viewedGroup(group.by, group.name, collectionId ? '' : appliedLibrary)
+        : null;
+    viewingGroup = g;
+    if (!g || !$recentlyViewedOn$ || !currentKinds()[g.by]) {
+      viewTimer.stop();
+      return;
+    }
+    viewTimer.start(groupEntryId(g), currentDwellSeconds());
+  }
+
   async function readUrlAndLoad() {
     const params = $page.url.searchParams;
     appliedQuery = params.get('q') ?? '';
@@ -1320,6 +1367,7 @@
       else if (params.get('group'))
         group = { by: requested.by, name: params.get('group') as string };
     }
+    startGroupView();
     sortContext = contextNow();
     sortValue =
       parseSort(params.get('sort'), sortContext) ??

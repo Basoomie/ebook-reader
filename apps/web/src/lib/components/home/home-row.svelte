@@ -1,10 +1,26 @@
 <script lang="ts" context="module">
-  import type { CatalogBook } from '$lib/library/types';
+  import type { CatalogBook, CatalogGroup } from '$lib/library/types';
 
-  /** What a Home row shows. */
+  /**
+   * Recently viewed part 2 (2026-11-30): a card of a row that mixes books with series,
+   * authors and tags. `key` is the Recently viewed record id.
+   */
+  export type HomeRowItem =
+    | { key: string; book: CatalogBook; group?: undefined }
+    | {
+        key: string;
+        group: CatalogGroup;
+        book?: undefined;
+        href: string;
+        kindLabel: string;
+        tiles: { src: string; blurred: boolean }[];
+        readCount: number;
+      };
+
+  /** What a Home row shows (`items`: in place of `books`, for a mixed row). */
   export type HomeRowView =
     | { status: 'loading' }
-    | { status: 'ok'; books: CatalogBook[] }
+    | { status: 'ok'; books: CatalogBook[]; items?: HomeRowItem[] }
     | { status: 'error'; message: string };
 </script>
 
@@ -18,6 +34,7 @@
    */
   import CoverImage from '$lib/components/library/cover-image.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
+  import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
   import { pagePath } from '$lib/data/env';
   import { coverSize } from '$lib/library/cover-size';
   import { formatBookCharCount } from '$lib/library/char-counts';
@@ -32,6 +49,8 @@
   /** How many books the list "See all" opens has; null until counted (or if it can't be). */
   export let count: number | null = null;
   export let emptyText = 'Nothing here yet.';
+  /** What the count counts (a mixed row: "items"). */
+  export let countWords: [string, string] = ['book', 'books'];
   export let thumbnailUrl: (book: CatalogBook) => string;
   export let stateOf: (book: CatalogBook) => BookState | undefined;
   export let progressOf: (book: CatalogBook) => string | null;
@@ -64,11 +83,14 @@
     remove: CatalogBook;
     forget: CatalogBook;
     hideSeries: CatalogBook;
+    forgetGroup: HomeRowItem;
+    revealGroup: HomeRowItem;
     retry: void;
   }>();
 
   $: size = coverSize($libraryCoverSize$);
   $: books = view.status === 'ok' ? view.books : [];
+  $: items = view.status === 'ok' ? (view.items ?? null) : null;
   $: heroBook = hero && books.length ? books[0] : null;
   $: strip = heroBook ? books.slice(1) : books;
   $: heroProgress = heroBook ? heroProgressOf(heroBook) : null;
@@ -98,7 +120,7 @@
       {#if count !== null}
         <span
           class="shrink-0 whitespace-nowrap text-sm tabular-nums text-c-muted"
-          data-testid="home-row-count">{plural(count, 'book', 'books')}</span
+          data-testid="home-row-count">{plural(count, countWords[0], countWords[1])}</span
         >
       {/if}
     </div>
@@ -114,7 +136,7 @@
       <span>{view.message}</span>
       <button class="c-btn c-btn-secondary" on:click={() => dispatch('retry')}>Retry</button>
     </div>
-  {:else if view.books.length === 0}
+  {:else if (items ?? view.books).length === 0}
     <p class="py-2 text-sm text-c-muted">{emptyText}</p>
   {:else}
     {#if heroBook}
@@ -174,7 +196,51 @@
         </div>
       </div>
     {/if}
-    {#if strip.length}
+    {#if items}
+      <ul
+        class="c-strip grid grid-flow-col gap-4 pb-2 {size
+          ? ''
+          : 'auto-cols-[7rem] sm:auto-cols-[8.5rem]'}"
+        style={size ? `grid-auto-columns: ${size}px` : undefined}
+        data-testid="home-row-books"
+      >
+        {#each items as item (item.key)}
+          {#if item.book}
+            <LibraryBookCard
+              book={item.book}
+              thumbnailUrl={thumbnailUrl(item.book)}
+              state={stateOf(item.book)}
+              progress={progressOf(item.book)}
+              progressFraction={fractionOf(item.book)}
+              blurred={blurredOf(item.book)}
+              onDevice={onDevice.has(item.book.id)}
+              audioOnDevice={audioOnDevice.has(item.book.id)}
+              {infoLine}
+              on:open={(ev) => dispatch('open', ev.detail)}
+              on:reveal={(ev) => dispatch('reveal', ev.detail)}
+              on:state={(ev) => dispatch('state', ev.detail)}
+              on:collect={(ev) => dispatch('collect', ev.detail)}
+              on:remove={(ev) => dispatch('remove', ev.detail)}
+              {forgettable}
+              on:forget={(ev) => dispatch('forget', ev.detail)}
+            />
+          {:else if item.group}
+            <LibraryGroupCard
+              group={item.group}
+              href={item.href}
+              tiles={item.tiles}
+              readCount={item.readCount}
+              kindLabel={item.kindLabel}
+              {infoLine}
+              menu={forgettable}
+              menuLabel="Remove from Recently viewed"
+              on:reveal={() => dispatch('revealGroup', item)}
+              on:menu={() => dispatch('forgetGroup', item)}
+            />
+          {/if}
+        {/each}
+      </ul>
+    {:else if strip.length}
       <!-- WP19a: the Library's cover size, else the automatic widths. -->
       <ul
         class="c-strip grid grid-flow-col gap-4 pb-2 {size

@@ -56,7 +56,11 @@ import {
   recentlyViewedKeep$,
   recentlyViewedKeepBooks$,
   recentlyViewedKeepDays$,
-  recentlyViewedOn$
+  recentlyViewedOn$,
+  recentlyViewedBooks$,
+  recentlyViewedSeries$,
+  recentlyViewedAuthors$,
+  recentlyViewedTags$
 } from '$lib/recently-viewed/settings';
 import { libraryThemes$ } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
@@ -110,6 +114,10 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   recentlyViewedKeep: recentlyViewedKeep$,
   recentlyViewedKeepBooks: recentlyViewedKeepBooks$,
   recentlyViewedKeepDays: recentlyViewedKeepDays$,
+  recentlyViewedBooks: recentlyViewedBooks$,
+  recentlyViewedSeries: recentlyViewedSeries$,
+  recentlyViewedAuthors: recentlyViewedAuthors$,
+  recentlyViewedTags: recentlyViewedTags$,
   nextInSeriesOn: nextInSeriesOn$,
   nextInSeriesBonus: nextInSeriesBonus$,
   seriesKeptMinReaders: seriesKeptMinReaders$,
