@@ -358,16 +358,17 @@ export function pickLender(
   if (!passing.length) return { rec: null, note: null };
   const us = passing.filter((r) => r.source === 'audible-us');
   const use = us.length ? us : passing;
-  const key = (r: StoreRecord) =>
-    r.series
-      .map((s) => `${titleKey(s.name)}#${(s.sequence ?? '').trim()}`)
-      .sort()
-      .join('|');
-  const k0 = key(use[0]);
-  if (use.some((r) => key(r) !== k0))
+  // Editions agree when one's series hold every other's (stop 1: the 2023 Penguin editions of
+  // Discworld list only "Discworld 33", the Stephen Briggs edition "Discworld 33" with its
+  // sub-series): the fullest lends. Two lists neither of which holds the other disagree.
+  const keys = (r: StoreRecord) =>
+    new Set(r.series.map((s) => `${titleKey(s.name)}#${(s.sequence ?? '').trim()}`));
+  const fullest = [...use].sort((a, b) => keys(b).size - keys(a).size)[0];
+  const top = keys(fullest);
+  if (use.some((r) => [...keys(r)].some((k) => !top.has(k))))
     return {
       rec: null,
       note: `editions disagree on the series: ${use.map((r) => `${r.source}:${r.id}`).join(', ')}`,
     };
-  return { rec: use[0], note: null };
+  return { rec: fullest, note: null };
 }

@@ -962,10 +962,21 @@ describe('WP22a stop 1: another edition lends its series (the user)', () => {
     expect(pickLender(facts({}), null, [rec({ extra: { language: 'german' } })]).rec).toBeNull();
     expect(pickLender(facts({ otherTitles: [] }), null, [rec({})]).rec).toBeNull();
   });
+  it("the fullest edition lends when its series hold every other edition's", () => {
+    const penguin = rec({
+      id: 'B0C6R933XT',
+      series: [{ name: 'Discworld', sequence: '5', sort: null, id: 'S1' }],
+    });
+    expect(pickLender(facts({}), null, [penguin, rec({})]).rec?.id).toBe('B0BRIGGS05');
+  });
   it('lends nothing when two editions disagree, and prefers US when they agree', () => {
     const other = rec({
       id: 'B0OTHER',
-      series: [{ name: 'Discworld', sequence: '5', sort: null, id: 'S1' }],
+      // a sub-series the first edition lacks: neither list holds the other
+      series: [
+        { name: 'Discworld', sequence: '5', sort: null, id: 'S1' },
+        { name: 'Discworld: Wizards', sequence: '2', sort: null, id: 'S3' },
+      ],
     });
     const r = pickLender(facts({}), null, [rec({}), other]);
     expect(r.rec).toBeNull();
