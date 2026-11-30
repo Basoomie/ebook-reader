@@ -44,8 +44,12 @@ async function main() {
     seed,
     log: (m) => console.log(`${t()} ${m}`),
   });
+  // The copy carries this month's spending record (the limit is the month's total): the run
+  // may spend at most --limit on top of it.
+  const spentBefore = core.room().spentUsd;
+  console.log(`spent this month before the run: $${spentBefore.toFixed(2)}`);
   core.updateSettings({
-    spendLimitUsd: Number(arg('limit') ?? 1),
+    spendLimitUsd: Math.ceil((spentBefore + Number(arg('limit') ?? 1)) * 100) / 100,
     modes: { 'claude-haiku-5-5': 'direct', 'gpt-6-luna': 'direct' },
   });
   const stage = new AudioStage5({
