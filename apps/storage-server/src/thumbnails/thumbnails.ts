@@ -19,6 +19,14 @@
  * the EPUB itself, read through the upload store (read-only).
  */
 import type Database from 'better-sqlite3';
+import {
+  addedWindows,
+  AFTER_CURSOR,
+  DOWN_TO_LAST,
+  drainWindows,
+  drainWindowsAsync,
+  type AddedCursor,
+} from '../catalog/added-walk';
 import { createHash, randomBytes } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -228,10 +236,7 @@ function coverError(src: CoverSource, err: unknown): string {
 const BACKGROUND_BATCH = 200;
 
 /** Position in the newest-first walk of the background pass. */
-export interface PendingCursor {
-  addedAt: number;
-  bookId: string;
-}
+export type PendingCursor = AddedCursor;
 
 export class ThumbnailService {
   private readonly db: Database.Database;
@@ -261,32 +266,56 @@ export class ThumbnailService {
    * "no cover" on the spot.
    */
   pending(limit: number, after?: PendingCursor): (CoverSource & PendingCursor)[] {
-    const cursor = after ?? { addedAt: Number.MAX_SAFE_INTEGER, bookId: '￿' };
+    return drainWindows(this.pendingWindows(limit, after));
+  }
+
+  /**
+   * The same books, a window of the newest-first walk at a time with a turn of the event loop
+   * between windows (catalog/added-walk.ts; the server's stalls, part 5, 2026-11-30: with
+   * nothing pending the query walked all 78,000 books at once, 0.36-0.64 s on the NAS).
+   */
+  pendingAsync(limit: number, after?: PendingCursor): Promise<(CoverSource & PendingCursor)[]> {
+    return drainWindowsAsync(this.pendingWindows(limit, after));
+  }
+
+  private pendingWindows(limit: number, after?: PendingCursor) {
     // `books` drives the join so the scan walks books_added in order and stops at
     // `limit` matches, instead of sorting every book on each call.
-    return (
-      this.db
-        .prepare(
-          `SELECT b.id AS book_id, b.added_at, s.kind, l.folder, s.calibre_path, s.content_hash,
-                  s.file_path, s.has_cover, s.calibre_last_modified
-           FROM books b INDEXED BY books_added
-           CROSS JOIN book_sources s
-             ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
-           JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1
-           LEFT JOIN thumbnails t ON t.book_id = b.id
-           WHERE s.has_cover = 1
-             AND (b.added_at < ? OR (b.added_at = ? AND b.id < ?))
-             AND (t.book_id IS NULL OR t.spec <> ? OR t.source_key <> ${SQL_SOURCE_KEY})
-           ORDER BY b.added_at DESC, b.id DESC LIMIT ?`,
-        )
-        .all(
-          cursor.addedAt,
-          cursor.addedAt,
-          cursor.bookId,
-          THUMB_SPEC.version,
-          limit,
-        ) as (CoverSourceRow & { added_at: number })[]
-    ).map((r) => ({ ...toCoverSource(r), addedAt: r.added_at }));
+    const query = (window: boolean) =>
+      this.db.prepare(
+        `SELECT b.id AS book_id, b.added_at, s.kind, l.folder, s.calibre_path, s.content_hash,
+                s.file_path, s.has_cover, s.calibre_last_modified
+         FROM books b INDEXED BY books_added
+         CROSS JOIN book_sources s
+           ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
+         JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1
+         LEFT JOIN thumbnails t ON t.book_id = b.id
+         WHERE s.has_cover = 1
+           AND ${AFTER_CURSOR} ${window ? `AND ${DOWN_TO_LAST}` : ''}
+           AND (t.book_id IS NULL OR t.spec <> @spec OR t.source_key <> ${SQL_SOURCE_KEY})
+         ORDER BY b.added_at DESC, b.id DESC LIMIT @limit`,
+      );
+    const inWindow = query(true);
+    const toEnd = query(false);
+    return addedWindows(this.db, limit, after, (cursor, last, remaining) =>
+      (
+        (last
+          ? inWindow.all({
+              ...cursor,
+              lastAddedAt: last.addedAt,
+              lastBookId: last.bookId,
+              spec: THUMB_SPEC.version,
+              limit: remaining,
+            })
+          : toEnd.all({
+              ...cursor,
+              spec: THUMB_SPEC.version,
+              limit: remaining,
+            })) as (CoverSourceRow & {
+          added_at: number;
+        })[]
+      ).map((r) => ({ ...toCoverSource(r), addedAt: r.added_at })),
+    );
   }
 
   coverSource(bookId: string): CoverSource | null {
@@ -566,7 +595,7 @@ export class ThumbnailService {
     const started = Date.now();
     let cursor: PendingCursor | undefined;
     while (!this.stopped) {
-      const batch = this.pending(BACKGROUND_BATCH, cursor);
+      const batch = await this.pendingAsync(BACKGROUND_BATCH, cursor);
       if (batch.length === 0) break;
       const last = batch[batch.length - 1];
       cursor = { addedAt: last.addedAt, bookId: last.bookId };
