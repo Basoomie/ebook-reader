@@ -296,8 +296,19 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     sameDistance: input.sameDistance,
     lastModified: book.lastModified,
   };
+  // Rules 17 (manga-ndl-roles.md, decision 2): credits read from the book's own NDL record correct
+  // the authors and illustrators the cleanup wrote, and an illustrator NDL names as an author
+  // leaves the illustrators (NDL's statement names everyone: not absence).
+  const ndlCredits = d.trace.mangaCredits === 'ndl';
+  let ndlAuthorsAuto = false;
   const push = (p: Stage4Proposal, current: unknown, appliedField = p.field) => {
     if (JSON.stringify(p.old) === JSON.stringify(p.new)) return;
+    const byNdl =
+      ndlCredits &&
+      (p.field === 'authors' ||
+        p.field === 'illustrator' ||
+        // The sort follows authors NDL's roles changed automatically.
+        (p.field === 'author_sort' && ndlAuthorsAuto));
     // Written already and still as written: not proposed again. A cover's "before" is only "has
     // a cover", never the value written (series-order stop 1: deciding again proposed all 1,290
     // written covers once more).
@@ -331,6 +342,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     if (
       p.class === 'auto' &&
       asWritten &&
+      !byNdl &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
       !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut
@@ -344,6 +356,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // descriptions are the agreed exception.
     if (
       p.class === 'auto' &&
+      !byNdl &&
       emptyValue(p.new) &&
       !emptyValue(current) &&
       !(p.field === 'description' && p.source === 'rules')
@@ -585,6 +598,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // authors held for review would not match the names Calibre shows (manga D2 rehearsal: 自省録
     // would have had the translator's reading beside マルクス・アウレーリウス).
     if (prop.class === 'auto') authorsAfter = authors;
+    if (prop.class === 'auto' && ndlCredits) ndlAuthorsAuto = true;
   }
 
   // Illustrators (#illustrator)
@@ -1186,7 +1200,10 @@ export function evidenceStoreIds(
   natively: string | null,
 ): [string, string | null | undefined][] {
   const out: [string, string | null | undefined][] = [];
-  const accepted = d.auto.t && d.auto.au && d.auto.fmt && (d.auto.ix || v.se === null);
+  // Rules 17: NDL's record confirms a manga's credits, not its store records: their ids are
+  // accepted as before the record (rehearsal: 26 books would otherwise have gained store ids).
+  const au = d.trace.mangaCredits === 'ndl' ? !!d.trace.ndl?.auBefore : d.auto.au;
+  const accepted = d.auto.t && au && d.auto.fmt && (d.auto.ix || v.se === null);
   const prod = record.amazon?.product as { asin?: string | null } | null | undefined;
   if (d.trace.amazonIdentified && accepted) out.push([AMAZON_JP, prod?.asin ?? null]);
   if (d.trace.ranobedbIdentified && accepted)
