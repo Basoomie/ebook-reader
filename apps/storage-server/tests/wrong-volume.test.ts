@@ -3,7 +3,7 @@
  * (2026-11-30, openBD's records of the libraries' ISBNs) and the pass end to end on a cleanup.db,
  * a stand-in for stage 4's snapshot and the real fetch queue.
  */
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import path from 'path';
 import { brotliCompressSync } from 'zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,8 +16,10 @@ import { WrongVolumePass, isbn13Of } from '../src/cleanup/wrong-volume/pass';
 import {
   bookNumber,
   followedWrong,
+  isbnMisfit,
   judgeIsbn,
   parseOpenbd,
+  recordKind,
 } from '../src/cleanup/wrong-volume/rules';
 import { allowedUrl } from '../../cleanup-fetch/src/hosts';
 import { makeTempDir } from './helpers/spawn-server';
@@ -141,6 +143,70 @@ const answer = (s: string, status = 200) => ({
   encoding: 'br' as const,
 });
 
+describe('ids of another volume: the kind of edition (real cases)', () => {
+  const m = (
+    title: string,
+    tags: string[],
+    chars: number | null,
+    record: { title: string; label: string | null },
+    series: string | null = null,
+  ) => isbnMisfit({ title, series, tags, chars }, record);
+
+  it('a novel holding its manga adaptation’s ISBN is wrong', () => {
+    // 塩対応の佐藤さんが俺にだけ甘い 4 (100,721 characters) held 「@comic Vol.4」.
+    expect(
+      m('塩対応の佐藤さんが俺にだけ甘い 4', ['ライトノベル'], 100721, {
+        title: '塩対応の佐藤さんが俺にだけ甘い@comic. Vol.4',
+        label: '裏少年サンデーコミックス',
+      }),
+    ).toMatchObject({ verdict: 'wrong', kind: true });
+    expect(
+      m('神は遊戯に飢えている。4', ['ライトノベル'], 86685, {
+        title: '神は遊戯に飢えている。 4',
+        label: 'MFコミックス. アライブシリーズ',
+      }).verdict,
+    ).toBe('wrong');
+  });
+
+  it('a manga holding the novel’s ISBN is wrong, a manga-bunko edition is not', () => {
+    expect(
+      m('ポーション、わが身を助ける 第5話', ['マンガ'], 0, {
+        title: 'ポーション、わが身を助ける. 5',
+        label: 'ヒーロー文庫',
+      }).verdict,
+    ).toBe('wrong');
+    expect(recordKind({ title: '火の鳥. 1', label: '手塚治虫文庫全集' })).toBeNull();
+    expect(
+      recordKind({ title: '劇画「蟹工船」小林多喜二の世界', label: '講談社+α文庫' }),
+    ).toBeNull();
+    expect(recordKind({ title: 'カーマ・スートラ', label: 'まんがで読破' })).toBe('comic');
+  });
+
+  it('never from a title’s own words, a scan, or a book without a count', () => {
+    // マンガ / 漫画 in a title are the story's words: the 電撃文庫 ISBN is the novel's.
+    expect(
+      m(
+        'エロマンガ先生(9) 紗霧の新婚生活',
+        ['ライトノベル'],
+        90000,
+        { title: 'エロマンガ先生. 9', label: '電撃文庫' },
+        'エロマンガ先生',
+      ).verdict,
+    ).toBe('right');
+    // 画像のみ: a scan of any book; its text edition's ISBN is right.
+    expect(
+      m('日本文法 口語篇・文語篇', ['画像のみ'], 0, {
+        title: '日本文法 : 口語篇・文語篇',
+        label: '講談社学術文庫',
+      }).verdict,
+    ).toBe('unknown');
+    // A novel's tag but no count yet (a new arrival): not judged by its kind.
+    expect(m('X', ['ライトノベル'], null, { title: 'X 1', label: 'MFコミックス' }).verdict).toBe(
+      'unknown',
+    );
+  });
+});
+
 describe('ids of another volume: the pass', () => {
   let dir: string;
   let db: Database.Database;
@@ -154,6 +220,8 @@ describe('ids of another volume: the pass', () => {
     title: string;
     series: string | null;
     ids: Record<string, string>;
+    tags?: string[];
+    chars?: number;
   };
   // X 1 holds volume 3's ISBN and the Natively page stage 4 found by it (volume 3's); X 2 holds
   // its own; X 3's ISBN openBD doesn't know; Y 1 (no number its title prints) is never asked;
@@ -177,6 +245,9 @@ describe('ids of another volume: the pass', () => {
     '9784000000055': 'X物語. 5',
     '9784000000062': 'Z物語. 4',
   };
+  /** openBD's labels (summary.series) by ISBN. */
+  const LABELS: Record<string, string> = {};
+  let main: Database.Database;
   const snapshot = () => ({
     books: new Map(
       BOOKS.map((b) => [
@@ -187,6 +258,7 @@ describe('ids of another volume: the pass', () => {
           title: b.title,
           authors: ['作者'],
           identifiers: { ...b.ids },
+          tags: b.tags ?? [],
         },
       ]),
     ),
@@ -214,12 +286,26 @@ describe('ids of another volume: the pass', () => {
     ).run();
     q = new FetchQueue(db, path.join(dir, 'cache'), () => getSettings(db).fetch);
     asked = 0;
+    // The reader's index: each book's character count.
+    main = new Database(':memory:');
+    main.exec(`CREATE TABLE books (id TEXT PRIMARY KEY, char_count INTEGER);
+      CREATE TABLE book_sources (book_id TEXT, kind TEXT, library_id TEXT, calibre_uuid TEXT, missing_at INTEGER);`);
   });
-  afterEach(() => db.close());
+  afterEach(() => {
+    db.close();
+    main.close();
+  });
+  const counted = (uuid: string, chars: number) => {
+    main.prepare('INSERT INTO books VALUES (?, ?)').run('r' + uuid, chars);
+    main
+      .prepare("INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, NULL)")
+      .run('r' + uuid, LIB, uuid);
+  };
 
   const makePass = () =>
     new WrongVolumePass({
       db,
+      main,
       analysis,
       queue: q,
       batches: {
@@ -252,7 +338,9 @@ describe('ids of another volume: the pass', () => {
         asked++;
         const isbns = /isbn=([^&]*)/.exec(c.body ?? '')?.[1].split(',') ?? [];
         const body = JSON.stringify(
-          isbns.map((x) => (OPENBD[x] ? { summary: { isbn: x, title: OPENBD[x] } } : null)),
+          isbns.map((x) =>
+            OPENBD[x] ? { summary: { isbn: x, title: OPENBD[x], series: LABELS[x] } } : null,
+          ),
         );
         q.report(c.id, c.leaseToken, answer(body), clock);
       }
@@ -357,6 +445,81 @@ describe('ids of another volume: the pass', () => {
       });
     } finally {
       BOOKS[0].title = was;
+    }
+  });
+
+  it('takes off the other kind of edition’s ISBN with the ids its listing gave in the same change', async () => {
+    // K: a novel (120,000 characters) whose ISBN, 読書メーター id and honto id came in one change
+    // from the manga's listing; its Amazon id came before and stays. S: a scan (画像のみ) of a
+    // bunko book: never judged by its kind.
+    BOOKS.push(
+      {
+        uuid: 'k1',
+        id: 6,
+        title: 'K物語',
+        series: null,
+        ids: { isbn: '9784000000079', bookmeter: 'mk', honto: 'hk', amazon_jp: 'B0K' },
+        tags: ['ライトノベル'],
+      },
+      {
+        uuid: 's1',
+        id: 7,
+        title: '日本文法',
+        series: null,
+        ids: { isbn: '9784000000086' },
+        tags: ['画像のみ'],
+      },
+    );
+    OPENBD['9784000000079'] = 'K物語 1';
+    LABELS['9784000000079'] = 'MFコミックス';
+    OPENBD['9784000000086'] = '日本文法';
+    LABELS['9784000000086'] = '講談社学術文庫';
+    try {
+      counted('k1', 120000);
+      counted('s1', 0);
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 6, 'k1', 'identifiers', ?, ?, 'bookmeter,isbn,honto', 'auto', 'applied', 'bookmeter-more:1', 1, 1)`,
+      ).run(
+        LIB,
+        JSON.stringify({ amazon_jp: 'B0K' }),
+        JSON.stringify({ amazon_jp: 'B0K', bookmeter: 'mk', isbn: '9784000000079', honto: 'hk' }),
+      );
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      expect(
+        db
+          .prepare(
+            `SELECT calibre_uuid, verdict, why, removals_json FROM wrong_volume_books WHERE calibre_uuid IN ('k1', 's1') ORDER BY calibre_uuid`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          calibre_uuid: 'k1',
+          verdict: 'wrong',
+          why: "a comic edition's ISBN (MFコミックス)",
+          removals_json: JSON.stringify({
+            isbn: '9784000000079',
+            bookmeter: 'mk',
+            honto: 'hk',
+          }),
+        },
+        // The scan (画像のみ, no number in its title) is never selected.
+      ]);
+      const k = db
+        .prepare(
+          `SELECT new_json FROM proposed_changes WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'k1'`,
+        )
+        .get() as { new_json: string };
+      expect(JSON.parse(k.new_json)).toEqual({ amazon_jp: 'B0K' });
+    } finally {
+      BOOKS.splice(-2);
+      for (const x of ['9784000000079', '9784000000086']) {
+        delete OPENBD[x];
+        delete LABELS[x];
+      }
     }
   });
 

@@ -623,7 +623,7 @@ export class CleanupService {
           source: {
             books: (lib) => a4.seriesPairBooks(lib),
             facts: (lib, uuid) => a4.seriesPairFacts(lib, uuid),
-            stamp: (lib) => a4.snapshotStamp(lib),
+            stamp: (lib) => a4.snapshotStampAsync(lib),
           },
           batches: this.batches.stage4,
           targetLibrary: () => libraryId,
@@ -699,6 +699,7 @@ export class CleanupService {
     if (a4)
       parts.wrongVolume = new WrongVolumePass({
         db: opts.cleanup,
+        main: opts.main,
         analysis: a4,
         queue: this.fetchQueue,
         batches: this.batches.stage4,

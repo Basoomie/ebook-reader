@@ -67,7 +67,7 @@ export const WV_MODE_LABELS: Record<WvMode, string> = { off: 'Off', analyse: 'Pr
 export const WV_HINTS: Record<WvMode, string> = {
   off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
   analyse:
-    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and lists the books whose ISBN is another volume of their series, with the Natively, BOOK☆WALKER and Amazon ids that followed it. Nothing is written.',
+    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and lists the books whose ISBN is another volume of their series or the other kind of edition (a manga’s on a novel, a novel’s on a manga), with the ids that came with it. Nothing is written.',
   on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). Nothing is added; the book’s own ISBN comes back from its 読書メーター listing through Store links in a series.'
 };
 
@@ -86,7 +86,12 @@ export const KEY_LABELS: Record<string, string> = {
   isbn: 'ISBN',
   natively: 'Natively',
   bookwalker: 'BOOK☆WALKER',
-  amazon_jp: 'Amazon'
+  amazon_jp: 'Amazon',
+  bookmeter: '読書メーター',
+  honto: 'honto',
+  ebookjapan: 'ebookjapan',
+  unext: 'U-NEXT',
+  rakuten: 'Rakuten'
 };
 
 /** An id's own page (to check it). */
@@ -100,6 +105,16 @@ export function idUrl(key: string, id: string): string | null {
       return `https://bookwalker.jp/de${encodeURIComponent(id)}/`;
     case 'natively':
       return `https://learnnatively.com/book/${encodeURIComponent(id)}/`;
+    case 'bookmeter':
+      return `https://bookmeter.com/books/${encodeURIComponent(id)}`;
+    case 'honto':
+      return `https://honto.jp/ebook/pd_${encodeURIComponent(id)}.html`;
+    case 'ebookjapan':
+      return `https://ebookjapan.yahoo.co.jp/books/${id}/`;
+    case 'unext':
+      return `https://video.unext.jp/book/title/${id}`;
+    case 'rakuten':
+      return `https://books.rakuten.co.jp/${id}/`;
     default:
       return null;
   }
@@ -153,7 +168,7 @@ export function wvLines(s: WvStatus | null): string[] {
   const v = p.verdicts;
   if (Object.keys(v).length)
     out.push(
-      `ISBNs: ${n(v.right ?? 0)} the book’s own volume, ${n(v.wrong ?? 0)} another volume, ${n(v.unknown ?? 0)} can’t be told (openBD has no record, or a record without a number).`
+      `ISBNs: ${n(v.right ?? 0)} the book’s own, ${n(v.wrong ?? 0)} another volume’s or the other kind of edition’s, ${n(v.unknown ?? 0)} can’t be told (openBD has no record, or a record without a number or kind).`
     );
   const r = p.removals;
   if (Object.keys(r).length)

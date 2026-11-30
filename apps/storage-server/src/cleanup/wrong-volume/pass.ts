@@ -36,8 +36,20 @@ import type { Stage4Analysis } from '../stage4/analysis';
 import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
-import { absorbOpenbd, openbdRecord, openbdRequest } from './openbd';
-import { bookNumber, followedWrong, judgeIsbn, OPENBD_BATCH } from './rules';
+import { absorbOpenbd, openbdRecord, openbdRequest, readerChars } from './openbd';
+import type { OpenbdRecord } from './rules';
+import { bookNumber, followedWrong, hasKindTag, isbnMisfit, OPENBD_BATCH } from './rules';
+
+/** Ids a 読書メーター listing gives (its own id, its store list, and Natively found by its ISBN). */
+const LISTING_KEYS = [
+  'bookmeter',
+  'rakuten',
+  'honto',
+  'ebookjapan',
+  'unext',
+  'bookwalker',
+  'natively',
+];
 
 export type WvMode = 'off' | 'analyse' | 'on';
 export const WV_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
@@ -139,6 +151,8 @@ export interface WvState {
 
 export interface WrongVolumeDeps {
   db: Database.Database;
+  /** ttsu.db (the reader's character counts: a book's kind is judged by its count too). */
+  main: Database.Database | null;
   analysis: Stage4Analysis;
   queue: FetchQueue;
   batches: Stage2Batches;
@@ -379,12 +393,14 @@ export class WrongVolumePass {
         if (!isbn) continue;
         const series = a.calibreExtras(this.lib, b.calibreId)?.series ?? null;
         const nb = bookNumber(b.title, series);
-        if (nb === null || !series) continue;
+        // Judged by its volume (a series and a number its title prints) or by its kind of
+        // edition (a format tag; its character count is read when it is decided).
+        if ((nb === null || !series) && !hasKindTag(b.tags ?? [])) continue;
         if (this.isYours(b.uuid)) {
           p.select.yours++;
           continue;
         }
-        put.run(this.lib, b.uuid, b.calibreId, isbn, b.title, series, nb, Date.now());
+        put.run(this.lib, b.uuid, b.calibreId, isbn, b.title, series ?? '', nb ?? 0, Date.now());
         p.select.judgeable++;
       }
     })();
@@ -479,6 +495,40 @@ export class WrongVolumePass {
 
   // ------------------------------------------------------------ decide
 
+  /** The reader's character count of a book (null: not counted, or not in the reader). */
+  private charsOf(uuid: string): number | null {
+    return readerChars(this.deps.main, this.lib, uuid);
+  }
+
+  /** The book's ISBN against its record: another volume, or the other kind of edition. */
+  private misfit(
+    uuid: string,
+    title: string,
+    series: string | null,
+    tags: readonly string[],
+    rec: OpenbdRecord | null,
+  ): ReturnType<typeof isbnMisfit> {
+    return isbnMisfit({ title, series: series || null, tags, chars: this.charsOf(uuid) }, rec);
+  }
+
+  /** The ids added in the same applied identifiers change that added this ISBN. */
+  private addedWithIsbn(uuid: string, isbn: string | undefined): Record<string, string> {
+    if (!isbn) return {};
+    for (const r of this.db
+      .prepare(
+        `SELECT old_json, new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers' AND state = 'applied'
+         ORDER BY created_at, id`,
+      )
+      .all(this.lib, uuid) as { old_json: string | null; new_json: string | null }[]) {
+      const o = JSON.parse(r.old_json ?? '{}') as Record<string, string>;
+      const n = JSON.parse(r.new_json ?? '{}') as Record<string, string>;
+      if (n.isbn === isbn && o.isbn !== isbn)
+        return Object.fromEntries(Object.entries(n).filter(([k, v]) => o[k] !== v));
+    }
+    return {};
+  }
+
   /** The title of an id's own stored record (Natively's page, BOOK☆WALKER's, Amazon's). */
   private idRecordTitle(key: string, value: string): string | null {
     if (key === 'natively') {
@@ -542,20 +592,27 @@ export class WrongVolumePass {
           continue;
         }
         const rec = openbdRecord(db, r.isbn);
-        const j = judgeIsbn({ title: r.title, series: r.series }, rec ?? null);
+        const book = a.snapshotBook(this.lib, r.calibre_uuid);
+        const j = this.misfit(r.calibre_uuid, r.title, r.series, book?.tags ?? [], rec ?? null);
         let removals: Record<string, string> | null = null;
-        if (j.verdict === 'wrong' && j.recordNumber !== null) {
-          const book = a.snapshotBook(this.lib, r.calibre_uuid);
+        if (j.verdict === 'wrong') {
           const ids = book?.identifiers ?? {};
           removals = {};
           if (ids.isbn) removals.isbn = ids.isbn;
-          for (const key of ['natively', 'bookwalker', 'amazon_jp'] as const) {
-            const v = ids[key];
-            if (
-              v &&
-              followedWrong(this.idRecordTitle(key, v), r.series, j.recordNumber, r.book_number)
-            )
-              removals[key] = v;
+          if (j.kind) {
+            // The other kind of edition: the ids its 読書メーター listing gave in the same change
+            // as the ISBN (the novel's listing on a manga, the manga's on a novel), while held.
+            for (const [k, v] of Object.entries(this.addedWithIsbn(r.calibre_uuid, ids.isbn)))
+              if (LISTING_KEYS.includes(k) && ids[k] === v) removals[k] = v;
+          } else if (j.recordNumber !== null) {
+            for (const key of ['natively', 'bookwalker', 'amazon_jp'] as const) {
+              const v = ids[key];
+              if (
+                v &&
+                followedWrong(this.idRecordTitle(key, v), r.series, j.recordNumber, r.book_number)
+              )
+                removals[key] = v;
+            }
           }
         }
         set.run(
@@ -647,8 +704,16 @@ export class WrongVolumePass {
     const series = this.deps.analysis.calibreExtras(lib, book.calibreId)?.series ?? null;
     const now13 = isbn13Of(book.identifiers.isbn);
     const rec = now13 ? openbdRecord(db, now13) : undefined;
-    const again = now13 === row.isbn ? judgeIsbn({ title: book.title, series }, rec ?? null) : null;
-    if (!again || again.verdict !== 'wrong' || again.recordNumber !== row.record_number) {
+    const again =
+      now13 === row.isbn
+        ? this.misfit(uuid, book.title, series, book.tags ?? [], rec ?? null)
+        : null;
+    if (
+      !again ||
+      again.verdict !== 'wrong' ||
+      again.recordNumber !== row.record_number ||
+      again.why !== row.why
+    ) {
       dropMine();
       setOutcome.run(0, 'changed', Date.now(), lib, uuid);
       return 'changed';

@@ -110,6 +110,85 @@ export function followedWrong(
   return n === wrongNumber && n !== ownNumber && !numbersIn(idRecordTitle).includes(ownNumber);
 }
 
+// ---------------------------------------------------------------- the kind of edition
+
+/**
+ * The other kind of edition (measured 2026-11-30, `.tmp-e2e/sdc/ci-report.md`): 615 novels of
+ * japanese-library held their manga adaptation's ISBN (samples 30/30 and 30/30), 43 manga of
+ * manga-library the novel's (40 wrong; 3 manga-bunko editions right). The edition's kind is read
+ * from openBD's label (summary.series) and, for a comic, the title's 「@comic」/「THE COMIC」 only
+ * (マンガ / 漫画 in a title are the story's words: エロマンガ先生, 春日坂高校漫画研究部).
+ */
+const COMIC_LABEL =
+  /コミック|ＣＯＭＩＣ|COMIC|Comic|comic|マンガ|まんが|漫画|(^|[^A-Za-z])KC([^A-Za-z]|$)/;
+const COMIC_TITLE = /@comic|THE COMIC|ＴＨＥ\s*ＣＯＭＩＣ/i;
+const TEXT_LABEL = /文庫|ノベル|NOVEL|Novel|ブックス|BOOKS|Books|新書/;
+/** A text imprint that also prints manga (手塚治虫文庫全集, 劇画 in 講談社+α文庫, まんがで読破). */
+const MANGA_EDITION = /全集|劇画|漫画|まんが|マンガ|コミック|comic/i;
+export const TEXT_FORMATS: readonly string[] = ['ライトノベル', '小説', 'ノンフィクション'];
+export const MANGA_FORMAT = 'マンガ';
+/** A text book has at least this many characters (the reader's count). */
+export const TEXT_MIN_CHARS = 20_000;
+/** A manga has at most this many characters. */
+export const MANGA_MAX_CHARS = 2_000;
+
+/** The kind of edition an ISBN's record is: a comic, a text edition, or not known. */
+export function recordKind(r: { title: string; label: string | null }): 'comic' | 'text' | null {
+  const lab = r.label ?? '';
+  if (COMIC_LABEL.test(lab) || COMIC_TITLE.test(r.title)) return 'comic';
+  if (TEXT_LABEL.test(lab) && !MANGA_EDITION.test(lab) && !MANGA_EDITION.test(r.title))
+    return 'text';
+  return null;
+}
+
+/**
+ * The kind of book, from two signals that must agree: its format tag (stage 5) and the reader's
+ * character count. 画像のみ (scans of any book) is never judged.
+ */
+export function bookKind(tags: readonly string[], chars: number | null): 'text' | 'manga' | null {
+  if (chars === null) return null;
+  if (tags.some((t) => TEXT_FORMATS.includes(t)) && chars >= TEXT_MIN_CHARS) return 'text';
+  if (tags.includes(MANGA_FORMAT) && chars <= MANGA_MAX_CHARS) return 'manga';
+  return null;
+}
+
+/** The book could be judged by its kind (a format tag that bookKind reads). */
+export function hasKindTag(tags: readonly string[]): boolean {
+  return tags.some((t) => TEXT_FORMATS.includes(t) || t === MANGA_FORMAT);
+}
+
+/** The ISBN is the other kind of edition than the book: why, else null. */
+export function kindClash(
+  book: { tags: readonly string[]; chars: number | null },
+  record: { title: string; label: string | null } | null,
+): string | null {
+  if (!record) return null;
+  const b = bookKind(book.tags, book.chars);
+  const r = recordKind(record);
+  if (b === 'text' && r === 'comic') return `a comic edition's ISBN (${record.label ?? 'comic'})`;
+  if (b === 'manga' && r === 'text') return `a text edition's ISBN (${record.label ?? 'text'})`;
+  return null;
+}
+
+/** The ISBN fits the book: neither another volume of its series nor the other kind of edition. */
+export function isbnMisfit(
+  book: { title: string; series: string | null; tags: readonly string[]; chars: number | null },
+  record: { title: string; label: string | null } | null,
+): { verdict: WvVerdict; recordNumber: number | null; why: string; kind: boolean } {
+  const v = judgeIsbn(book, record);
+  if (v.verdict === 'wrong') return { ...v, kind: false };
+  const k = kindClash(book, record);
+  if (k) return { verdict: 'wrong', recordNumber: null, why: k, kind: true };
+  // Judged by its kind: right when both kinds are known and agree.
+  if (v.verdict === 'unknown' && record) {
+    const b = bookKind(book.tags, book.chars);
+    const r = recordKind(record);
+    if (b && r && ((b === 'text' && r === 'text') || (b === 'manga' && r === 'comic')))
+      return { verdict: 'right', recordNumber: null, why: 'the same kind of edition', kind: true };
+  }
+  return { ...v, kind: false };
+}
+
 /** openBD's answer (a JSON array, one item or null per ISBN asked) as records by ISBN-13. */
 export function parseOpenbd(body: string): Map<string, OpenbdRecord> {
   const out = new Map<string, OpenbdRecord>();

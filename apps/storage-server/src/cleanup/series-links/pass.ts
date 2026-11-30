@@ -49,8 +49,8 @@ import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links'
 import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
 import { nativelySeriesOf, parseNativelySeries, pickNativelyItem } from './natively-series';
-import { absorbOpenbd, openbdRecord, openbdRequest } from '../wrong-volume/openbd';
-import { bookNumber, judgeIsbn } from '../wrong-volume/rules';
+import { absorbOpenbd, openbdRecord, openbdRequest, readerChars } from '../wrong-volume/openbd';
+import { bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
 export type SlPhase = (typeof SL_PHASES)[number];
@@ -716,7 +716,7 @@ export class SeriesLinksPass {
             const series = book
               ? (a.calibreExtras(this.lib, book.calibreId)?.series ?? null)
               : null;
-            if (book && bookNumber(book.title, series) !== null) {
+            if (book && (bookNumber(book.title, series) !== null || hasKindTag(book.tags ?? []))) {
               if (viaOpenbd && req?.state === 'done')
                 absorbOpenbd(db, this.deps.queue, r.request_id!);
               const rec = openbdRecord(db, got.isbn);
@@ -732,10 +732,20 @@ export class SeriesLinksPass {
                 delete got.isbn;
                 guardWhy = 'openBD never answered for its ISBN';
               } else if (rec) {
-                const j = judgeIsbn({ title: book.title, series }, rec);
+                const j = isbnMisfit(
+                  {
+                    title: book.title,
+                    series,
+                    tags: book.tags ?? [],
+                    chars: readerChars(this.deps.main, this.lib, r.calibre_uuid),
+                  },
+                  rec,
+                );
                 if (j.verdict === 'wrong') {
                   delete got.isbn;
-                  guardWhy = `Its listing's ISBN is volume ${j.recordNumber} (openBD)`;
+                  guardWhy = j.kind
+                    ? `Its listing's ISBN is ${j.why} (openBD)`
+                    : `Its listing's ISBN is volume ${j.recordNumber} (openBD)`;
                 }
               }
             }

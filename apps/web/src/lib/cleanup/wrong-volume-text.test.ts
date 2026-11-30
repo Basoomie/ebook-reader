@@ -49,7 +49,7 @@ describe('ids of another volume: the card', () => {
   it('says what the run found', () => {
     expect(wvLines(status())).toEqual([
       'Books whose ISBN can be checked (a series and a number their title prints): 40 of 100.',
-      'ISBNs: 30 the book’s own volume, 4 another volume, 6 can’t be told (openBD has no record, or a record without a number).',
+      'ISBNs: 30 the book’s own, 4 another volume’s or the other kind of edition’s, 6 can’t be told (openBD has no record, or a record without a number or kind).',
       'To take off: ISBN 4, Natively 1.',
       'Books: 3 to write, 0 written.',
       'Left alone: 1 wait: another change of their store links is open.'

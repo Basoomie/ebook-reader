@@ -111,5 +111,7 @@ export function libraryOf(key: string | null | undefined): AudioLibrary {
 
 /** A disk-lock owner name of this library (the Japanese names are unchanged). */
 export function ownerOf(lib: AudioLibrary, owner: string): string {
-  return lib.primary ? owner : `${owner} (${lib.label} library)`;
+  if (lib.primary) return owner;
+  // The owner names say the Japanese folders (japanese-new): another library names its own.
+  return `${owner.replace(/japanese-new/g, lib.buildFolders.main)} (${lib.label} library)`;
 }
