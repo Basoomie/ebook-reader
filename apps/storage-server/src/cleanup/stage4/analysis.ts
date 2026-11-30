@@ -114,6 +114,8 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
+import { openbdRecord } from '../wrong-volume/openbd';
+import { judgeIsbn } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N } from '../title-rules';
 import { seriesGroupKey, type LinkFacts } from './link-rules';
@@ -2313,7 +2315,15 @@ export class Stage4Analysis {
       (decision.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
       book.identifiers.amazon_jp ??
       null;
-    const isbn = ev.bookmeter.stores?.isbn ?? null;
+    // Never an ISBN whose own record (openBD, read by Ids of another volume) is another volume of
+    // the book's series, nor the Natively page found by it.
+    const seriesNow = this.extras?.get(book.calibreId)?.series ?? null;
+    const otherVolume = (v: string): boolean => {
+      const r = openbdRecord(this.db, v);
+      return !!r && judgeIsbn({ title: book.title, series: seriesNow }, r).verdict === 'wrong';
+    };
+    const storeIsbn = ev.bookmeter.stores?.isbn ?? null;
+    const isbn = storeIsbn && !otherVolume(storeIsbn) ? storeIsbn : null;
     const proposals = proposeStage4({
       book,
       extras: this.extras?.get(book.calibreId) ?? null,
@@ -2334,6 +2344,7 @@ export class Stage4Analysis {
       mergedInto: this.mergedInto(p.libraryId),
       calibreSplit: this.calibreSplit(p.libraryId),
       heldElsewhere: this.heldElsewhere(p.libraryId, uuid),
+      otherVolume,
       seriesOrder: seriesChoiceOf(this.db, p.libraryId, uuid),
       sameDistance: settings.covers.sameDistance,
       smallCoverPx: settings.fetch.smallCoverPx,
