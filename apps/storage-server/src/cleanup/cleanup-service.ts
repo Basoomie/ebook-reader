@@ -623,7 +623,7 @@ export class CleanupService {
           source: {
             books: (lib) => a4.seriesPairBooks(lib),
             facts: (lib, uuid) => a4.seriesPairFacts(lib, uuid),
-            stamp: (lib) => a4.snapshotStamp(lib),
+            stamp: (lib) => a4.snapshotStampAsync(lib),
           },
           batches: this.batches.stage4,
           targetLibrary: () => libraryId,

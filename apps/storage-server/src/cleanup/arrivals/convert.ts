@@ -866,8 +866,10 @@ export class ArrivalConversions {
   } {
     const meta = JSON.parse(u.meta_json) as UnitMeta;
     const pathOf = (rel: string) => this.deps.sourcePath(u.pair_key, rel);
-    const statSize = (file: string, want: number) => {
-      const st = fs.statSync(file);
+    // Each file's size, checked off the main thread (a book's every picture on a busy disk1 held
+    // it 1.3 s: the server's stalls, part 7, 2026-11-30).
+    const statSize = async (file: string, want: number) => {
+      const st = await fs.promises.stat(file);
       if (st.size !== want)
         throw new ConvertError(409, 'changed', 'The folder changed since it was looked at');
     };
@@ -887,7 +889,7 @@ export class ArrivalConversions {
         write: async (out) => {
           for (const [rel, size] of parts) {
             const file = pathOf(rel);
-            statSize(file, size);
+            await statSize(file, size);
             await pipeline(fs.createReadStream(file), out, { end: false });
           }
         },
@@ -921,7 +923,7 @@ export class ArrivalConversions {
       size: storedZipSize(entries),
       contentType: 'application/zip',
       write: async (out, shouldStop) => {
-        for (const e of entries) statSize(e.file!, e.size);
+        for (const e of entries) await statSize(e.file!, e.size);
         await writeStoredZip(entries, out, { shouldStop });
       },
     };

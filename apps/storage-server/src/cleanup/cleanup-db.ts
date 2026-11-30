@@ -3878,6 +3878,19 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX audio_library_books_library ON audio_library_books (library, id);
     `,
   },
+  {
+    version: 55,
+    name: "The server's stalls, part 7: the review list by its own index",
+    // /cleanup/review counted the library's open review items through proposed_changes_counts
+    // with no stage given (the whole index) and sorted them for each page: 2.5-2.9 s a look on
+    // the NAS (2026-11-30). This index holds only those rows, in the page's order (with the
+    // columns of its condition, so the count reads the index alone).
+    sql: `
+      CREATE INDEX proposed_changes_review ON proposed_changes (library_id, stage, review_reason, id,
+        class, state, decided_by)
+        WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

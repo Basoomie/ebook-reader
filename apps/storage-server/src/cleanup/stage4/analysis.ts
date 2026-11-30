@@ -56,6 +56,7 @@ import {
 import { hammingHex } from '../stage2-rules';
 import {
   readStage2Snapshot,
+  readStage2SnapshotAsync,
   spellingLookup,
   type Stage2Book,
   type Stage2Snapshot,
@@ -129,7 +130,7 @@ import {
   type ScoredField,
   type Stage4Gold,
 } from './score';
-import { readStage4Extras, type Stage4Extras } from './snapshot4';
+import { readStage4Extras, readStage4ExtrasAsync, type Stage4Extras } from './snapshot4';
 import { attachMarks } from '../marks';
 import { decideStage4, STAGE4_RULES_VERSION, type Stage4Decision } from './stage4-rules';
 import {
@@ -916,19 +917,76 @@ export class Stage4Analysis {
     }
     if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
       return this.snapshot;
+    const t = performance.now();
+    return this.installSnapshot(
+      libraryId,
+      file,
+      mtime,
+      readStage2Snapshot(file),
+      readStage4Extras(file),
+      t,
+    );
+  }
+
+  private installSnapshot(
+    libraryId: string,
+    file: string,
+    mtime: number,
+    snap: Stage2Snapshot,
+    extras: Map<number, Stage4Extras>,
+    t: number,
+  ): Stage2Snapshot {
     this.snapshotMtime = mtime;
     this.withEpubCache = null;
-    const t = performance.now();
-    this.snapshot = readStage2Snapshot(file);
+    this.snapshot = snap;
     // The Google run's marks stage 5 removed from Calibre still count for the rules (WP20f).
     attachMarks(this.db, libraryId, this.snapshot.books.values());
-    this.extras = readStage4Extras(file);
+    this.extras = extras;
     this.byUuid = new Map([...this.snapshot.books.values()].map((b) => [b.uuid, b]));
     this.snapshotFor = file;
     this.snapshotLibrary = libraryId;
     const p = this.progress();
     if (p) addTime(p, 'snapshot load', performance.now() - t);
     return this.snapshot;
+  }
+
+  /** The read in progress by loadSnapshotAsync (one per file version). */
+  private snapshotLoading: { file: string; mtime: number; done: Promise<Stage2Snapshot> } | null =
+    null;
+
+  /**
+   * The same snapshot, read a slice at a time with turns of the event loop between slices (the
+   * server's stalls, part 7, 2026-11-30: the series-pairs pass asked for the snapshot's version
+   * after every index, which read it whole, 2.7 s on the loaded NAS). A synchronous load that
+   * finished meanwhile is kept.
+   */
+  async loadSnapshotAsync(libraryId: string): Promise<Stage2Snapshot> {
+    const file = snapshotFile(this.deps.cacheDir, libraryId);
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(file).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
+      return this.snapshot;
+    const busy = this.snapshotLoading;
+    if (busy && busy.file === file && busy.mtime === mtime) return busy.done;
+    const done = (async () => {
+      const t = performance.now();
+      const snap = await readStage2SnapshotAsync(file);
+      const extras = await readStage4ExtrasAsync(file);
+      if (this.snapshot && this.snapshotFor === file && this.snapshotMtime === mtime)
+        return this.snapshot;
+      return this.installSnapshot(libraryId, file, mtime, snap, extras, t);
+    })();
+    const loading = { file, mtime, done };
+    this.snapshotLoading = loading;
+    try {
+      return await done;
+    } finally {
+      if (this.snapshotLoading === loading) this.snapshotLoading = null;
+    }
   }
 
   /** One unit of work; true when finished (or failed). Never throws. */
@@ -3336,6 +3394,12 @@ export class Stage4Analysis {
   /** The snapshot's own stamp (a pass's caches follow it). */
   snapshotStamp(libraryId: string): number {
     this.loadSnapshot(libraryId);
+    return this.snapshotMtime;
+  }
+
+  /** The same, the snapshot read in slices when it changed (loadSnapshotAsync). */
+  async snapshotStampAsync(libraryId: string): Promise<number> {
+    await this.loadSnapshotAsync(libraryId);
     return this.snapshotMtime;
   }
 
