@@ -47,9 +47,9 @@ const TRAILING_TAG = /\s*\[[A-Za-z0-9]{2,12}\]\s*$/;
 const YEAR = /[([]\s*((?:19|20)\d{2})\s*[)\]]|\s[-–]\s((?:19|20)\d{2})\s*$/g;
 const BRACES = /\{([^{}]{2,80})\}/g;
 const READ_BY = /[([]?\s*(?:read|narrated|performed)\s+by\s+([^)\]]{2,80})[)\]]?/i;
-const DRAMA_WORDS =
+export const DRAMA_WORDS =
   /\b(?:graphic\s*audio|graphicaudio|bbc\s*radio(?:\s*\d)?|radio\s*drama|dramati[sz](?:ed|ation)|full[-\s]*cast|audio\s*drama)\b/i;
-const PRODUCERS: [RegExp, string][] = [
+export const PRODUCERS: [RegExp, string][] = [
   [/\bgraphic\s*audio\b|\bgraphicaudio\b/i, 'GraphicAudio'],
   [/\bbbc\s*radio\b/i, 'BBC Radio'],
 ];

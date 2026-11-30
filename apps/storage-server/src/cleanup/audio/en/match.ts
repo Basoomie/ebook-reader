@@ -290,9 +290,24 @@ export function pickLender(
   names: { series: { name: string | null; number: string } | null } | null,
   pool: StoreRecord[],
 ): { rec: StoreRecord | null; note: string | null } {
-  const fileKeys = new Set([facts.title, ...facts.otherTitles].map(titleKey).filter(Boolean));
+  // Each name also by its part after the last " - " ("1 Mistborn - The Final Empire").
+  const fileTitles = [facts.title, ...facts.otherTitles];
+  const fileKeys = new Set(
+    [...fileTitles, ...fileTitles.map((t) => t.split(/\s+[-–]\s+/).pop() ?? '')]
+      .map(titleKey)
+      .filter(Boolean),
+  );
+  // Folder and series names, and each name's part before its first " - " without a leading
+  // number ("1 Mistborn - The Final Empire" → "Mistborn").
   const seriesHints = new Set(
-    [...facts.otherTitles, ...(facts.seriesTitles ?? []), names?.series?.name ?? '']
+    [
+      ...facts.otherTitles,
+      ...(facts.seriesTitles ?? []),
+      names?.series?.name ?? '',
+      ...fileTitles.map((t) =>
+        t.includes(' - ') ? t.split(/\s+[-–]\s+/)[0].replace(/^\s*\d+\s+/, '') : '',
+      ),
+    ]
       .map(titleKey)
       .filter(Boolean),
   );
@@ -322,11 +337,14 @@ export function pickLender(
         (h) => h.length >= 5 && k.length >= 5 && (k.includes(h) || h.includes(k)),
       );
     });
-    if (authorKeys.length ? !authorOk : !seriesOk) return false;
     const numbers = r.series
       .map((s) => Number((s.sequence ?? '').trim()))
       .filter((x) => Number.isFinite(x) && x > 0);
     if (n !== null && numbers.length && !numbers.includes(n)) return false;
+    // A narrator in the artist tag ("Nigel Planer") reads as an author: the folder's series
+    // with the same printed number proves the book as well as the author would.
+    const seriesAndNumber = seriesOk && n !== null && numbers.includes(n);
+    if (authorKeys.length ? !authorOk && !seriesAndNumber : !seriesOk) return false;
     if (titleKey(facts.title).length <= 4 && n === null && !authorOk) return false;
     return true;
   };

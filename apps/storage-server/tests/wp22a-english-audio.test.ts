@@ -949,7 +949,13 @@ describe('WP22a stop 1: another edition lends its series (the user)', () => {
   });
   it('refuses another number, another author, an abridged or a foreign record', () => {
     expect(pickLender(facts({ volume: '6' }), null, [rec({})]).rec).toBeNull();
-    expect(pickLender(facts({ authors: ['Jonathan Bossenger'] }), null, [rec({})]).rec).toBeNull();
+    // Another author: refused unless the folder's series and the printed number prove the book.
+    expect(
+      pickLender(facts({ authors: ['Jonathan Bossenger'], volume: null }), null, [rec({})]).rec,
+    ).toBeNull();
+    expect(
+      pickLender(facts({ authors: ['Jonathan Bossenger'], otherTitles: [] }), null, [rec({})]).rec,
+    ).toBeNull();
     expect(
       pickLender(facts({}), null, [rec({ extra: { format_type: 'abridged' } })]).rec,
     ).toBeNull();
@@ -985,5 +991,64 @@ describe('WP22a stop 1: another edition lends its series (the user)', () => {
       volume: '4',
     });
     expect(pickLender(ga, null, [kramer]).rec?.id).toBe('B0KRAMER4');
+  });
+});
+
+describe('WP22a stop 1: lenders, second look', () => {
+  const discworld = (o: Partial<StoreRecord>): StoreRecord => ({
+    source: 'audible-us',
+    id: 'B09LZ1JBL7',
+    title: 'Sourcery',
+    subtitle: 'Discworld, Book 5',
+    authors: ['Terry Pratchett'],
+    narrators: ['Stephen Briggs'],
+    seconds: 400 * 60,
+    publisher: null,
+    releaseDate: null,
+    series: [
+      { name: 'Discworld', sequence: '5', sort: null, id: 'S1' },
+      { name: 'Discworld: Rincewind', sequence: '3', sort: null, id: 'S2' },
+    ],
+    extra: { format_type: 'unabridged', language: 'english' },
+    ...o,
+  });
+  const facts = (o: object) =>
+    ({
+      title: 'Sourcery',
+      otherTitles: ['Discworld', 'DW05 SOURCERY by Terry Pratchett'],
+      seriesTitles: [],
+      authors: ['Nigel Planer'],
+      narrators: [],
+      volume: '5',
+      drama: null,
+      seconds: 500 * 60,
+      files: 10,
+      titleBracket: null,
+      fullTitle: 'Sourcery',
+      ...o,
+    }) as never;
+  it('a narrator read as the author: the folder series and the printed number prove the book', () => {
+    expect(pickLender(facts({}), null, [discworld({})]).rec?.id).toBe('B09LZ1JBL7');
+    // without the number the author guard holds
+    expect(pickLender(facts({ volume: null }), null, [discworld({})]).rec).toBeNull();
+  });
+  it('a name "1 Mistborn - The Final Empire" gives its title and its series', () => {
+    const kramer = discworld({
+      id: 'B002UZMLXM',
+      title: 'Mistborn',
+      subtitle: 'The Final Empire',
+      authors: ['Brandon Sanderson'],
+      series: [
+        { name: 'The Mistborn Saga', sequence: '1', sort: null, id: 'M' },
+        { name: 'The Cosmere', sequence: '', sort: null, id: 'C' },
+      ],
+    });
+    const f = facts({
+      title: '1 Mistborn - The Final Empire',
+      otherTitles: ['Mistborn 1 - The Final Empire'],
+      authors: [],
+      volume: null,
+    });
+    expect(pickLender(f, null, [kramer]).rec?.id).toBe('B002UZMLXM');
   });
 });

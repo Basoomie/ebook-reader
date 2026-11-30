@@ -16,6 +16,7 @@ import {
   isPerson,
   namesFullCast,
   narratorOf,
+  PRODUCERS,
   personKeyEn,
   restKeyEn,
   storeTitleFacts,
@@ -353,8 +354,24 @@ export function isNotPersonEn(listed: string, publisher: string | null): boolean
 }
 
 /** The producer of a dramatization: from the names, else the record. */
+/**
+ * D from the book's own folder and its artist tags too (stop 1: an artist tag "GraphicAudio"
+ * or "Terry Pratchett - BBC Radio", "[Graphic Audio]" on the book's folder):
+ * the producer they name, or null. Only GraphicAudio and BBC Radio count here.
+ */
+function producerFromPlaces(ev: MetaEvidence): string | null {
+  // The book's own folder and file only: a parent that collects other books ("BRANDON
+  // SANDERSON MISTBORN GRAPHIC AUDIO/The Lost Metal…", a plain reading) says nothing.
+  const own = ev.paths.map((p) => p.split('/').slice(-2).join('/'));
+  const places = [...own, ev.tags?.artist ?? '', ev.tags?.album_artist ?? ''].join('\n');
+  for (const [re, name] of PRODUCERS) if (re.test(places)) return name;
+  return null;
+}
+
 function producerOf(ev: MetaEvidence, record: RecordBrief | null): string {
   if (ev.en?.names.producer) return ev.en.names.producer;
+  const placed = producerFromPlaces(ev);
+  if (placed) return placed;
   if (record && GRAPHICAUDIO.test(`${record.publisher ?? ''} ${record.title}`))
     return 'GraphicAudio';
   if (record && /\bbbc\b/i.test(record.publisher ?? '') && DRAMA_STORE.test(record.title))
@@ -364,7 +381,7 @@ function producerOf(ev: MetaEvidence, record: RecordBrief | null): string {
 
 /** Rule D: true when the names, the store title, GraphicAudio or a full cast say so. */
 function dramatizedRule(ev: MetaEvidence, record: RecordBrief | null): RulesValue<boolean> {
-  const names = ev.en?.names.dramatized === true;
+  const names = ev.en?.names.dramatized === true || producerFromPlaces(ev) !== null;
   const store =
     !!record &&
     (DRAMA_STORE.test(record.title) ||
@@ -408,17 +425,20 @@ function recordSeries(record: RecordBrief, dramatized: boolean, producer: string
 /**
  * The series another edition's record lends (the user, stop 1). A reading takes every series
  * as S1 does; a dramatization takes S3's form from the main series only: "<main> (<producer>)"
- * with the main series' number, and the main series without one. The main series is the
- * numbered one whose name starts another's ("Discworld" before "Discworld: City Watch"), else
- * the first numbered one ("The Mistborn Saga" before "The Cosmere").
+ * with the main series' number, and the main series without one.
  */
 function lentSeries(lender: RecordBrief, dramatized: boolean, producer: string): SeriesEntry[] {
   const all = recordSeries(lender, false, producer);
   if (!dramatized) return all;
+  // The umbrella series: the highest number ("The Mistborn Saga" 6 over "Wax and Wayne" 3,
+  // "Discworld" 8 over "Discworld: Ankh-Morpork City Watch" 1); on a tie the one whose name
+  // starts another's, else the first.
   const numbered = all.filter((x) => x.position !== null);
+  const top = Math.max(...numbered.map((x) => x.position as number));
+  const highest = numbered.filter((x) => x.position === top);
   const main =
-    numbered.find((x) => numbered.some((y) => y !== x && y.name.startsWith(`${x.name}:`))) ??
-    numbered[0] ??
+    highest.find((x) => numbered.some((y) => y !== x && y.name.startsWith(`${x.name}:`))) ??
+    highest[0] ??
     null;
   if (!main) return [];
   return [
@@ -504,9 +524,16 @@ export function metaRulesEn(
       reason: narrators.length ? why : 'The store lists no narrator by name',
     },
     // Audible's own series data stands (S1); a dramatization's producer series is the rules'.
+    // An unconfirmed record (review) gives way to a lender's series (`pickLender`'s guards).
     series: confirmed
       ? { value: series, auto: true, final: !dramatized }
-      : { value: series, auto: false, reason: why },
+      : ev.lender
+        ? {
+            value: lentSeries(ev.lender, dramatized, producerOf(ev, null)),
+            auto: true,
+            final: true,
+          }
+        : { value: series, auto: false, reason: why },
     drama,
   };
 }
