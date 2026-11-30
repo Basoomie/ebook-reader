@@ -923,7 +923,13 @@ export class SeriesLinksPass {
     const proposals: Record<string, number> = {};
     for (const r of this.db
       .prepare(
-        `SELECT state, COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id = ? GROUP BY state`,
+        // Through the page-status index (its proposals are stage 4's identifiers): by library and
+        // analysis alone it read every row of the library's proposals, 4.9-10.6 s on the NAS every
+        // card poll (2026-11-29: the card held the server 4 s, health checks over 3 s); 7 ms here.
+        `SELECT state, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 4 AND library_id = ?
+           AND state IN ('proposed', 'queued', 'applied', 'kept', 'skipped', 'undone')
+           AND field = 'identifiers' AND analysis_id = ? GROUP BY state`,
       )
       .all(this.lib, slAnalysisId(p.run)) as { state: string; n: number }[])
       proposals[r.state] = r.n;
