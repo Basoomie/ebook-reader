@@ -756,6 +756,16 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     v14.forEach((p, i) =>
       put(`Yotsuba/[あずまきよひこ] よつばと 第14巻/${String(i + 1).padStart(3, '0')}.jpg`, p),
     );
+    // Copies the pages don't show (other scans): volume 15 scanned twice (spreads joined or not),
+    // and another scan of volume 13, which the library has. Identified, then held for you.
+    for (const [rel, seed] of [
+      ['Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ]', 1000],
+      ['Yotsuba/[あずまきよひこ] よつばと 第15巻 [見開き結合]', 1100],
+      ['Yotsuba/[あずまきよひこ] よつばと 第13巻 [見開き結合]', 1200],
+    ] as const)
+      (await pages(seed, 12)).forEach((p, i) =>
+        put(`${rel}/${String(i + 1).padStart(3, '0')}.jpg`, p),
+      );
     // A folder with pages of its own and a chapter folder inside: held; the chapter: too short.
     (await pages(500, 6)).forEach((p, i) => put(`Nested/vol/${i}.jpg`, p));
     (await pages(520, 2)).forEach((p, i) => put(`Nested/vol/chapter/${i}.jpg`, p));
@@ -871,14 +881,33 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     const identify = env.cleanupDb
       .prepare(`SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE kind = 'identify'`)
       .get() as { n: number };
-    expect(identify.n).toBe(5);
+    if (process.env.MC_DEBUG)
+      console.log(
+        JSON.stringify(
+          env.cleanupDb
+            .prepare(
+              `SELECT u.rel_path, f.outcome, json_extract(f.facts_json, '$.held') AS held, json_extract(f.facts_json, '$.idKeys') AS k, json_extract(u.identify_json, '$.held') AS why FROM calibre_arrival_units u JOIN calibre_arrival_files f ON f.id = u.file_id WHERE u.rel_path LIKE 'Yotsuba%'`,
+            )
+            .all(),
+        ),
+      );
+    expect(identify.n).toBe(8);
+    const why = (
+      env.cleanupDb
+        .prepare(`SELECT detail_json FROM calibre_arrival_reviews WHERE kind = 'identify'`)
+        .all() as { detail_json: string }[]
+    ).map((r) => (JSON.parse(r.detail_json) as { why: string }).why);
+    expect(why.filter((w) => /same volume/.test(w))).toHaveLength(2);
+    expect(
+      why.filter((w) => /library has this volume already \(よつばと! 13/.test(w)),
+    ).toHaveLength(1);
     const status = await request(env.app)
       .get('/api/v1/cleanup/arrivals')
       .set(auth(env.userToken()));
     expect(status.body.pairs[0].pictures).toMatchObject({
       held: 1,
       wouldAdd: 2,
-      notIdentified: 5,
+      notIdentified: 8,
       copies: 1,
     });
     const list = await request(env.app)

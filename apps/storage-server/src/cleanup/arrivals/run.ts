@@ -68,7 +68,9 @@ import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
   ANILIST_FETCHER_VERSION,
   identifyStep,
+  identityKeys,
   nameKey,
+  volumeKey,
   type IdentifyState,
   type LibraryManga,
 } from './identify-pictures';
@@ -4792,33 +4794,59 @@ export class BookArrivals {
     return 'wait';
   }
 
-  /** The libraries' manga series by name key (identification), kept per snapshot version. */
-  private mangaIndex: { key: string; map: Map<string, LibraryManga[]> } | null = null;
+  /**
+   * The libraries' manga books (identification), kept per snapshot version: their series by name
+   * key, and each volume (series and number) and BOOK☆WALKER id a manga book already has.
+   */
+  private mangaIndex: {
+    key: string;
+    map: Map<string, LibraryManga[]>;
+    have: Map<string, { id: number; title: string }>;
+  } | null = null;
 
-  private libraryManga(): Map<string, LibraryManga[]> {
+  private libraryMangaIndex(): NonNullable<typeof this.mangaIndex> {
     const libs = this.libraries();
     const files = libs
       .map((l) => snapshotFile(this.deps.cacheDir, l))
       .filter((f) => fs.existsSync(f));
     const key = files.map((f) => `${f}:${fs.statSync(f).mtimeMs}`).join('|');
-    if (this.mangaIndex?.key === key) return this.mangaIndex.map;
+    if (this.mangaIndex?.key === key) return this.mangaIndex;
     const map = new Map<string, LibraryManga[]>();
+    const have = new Map<string, { id: number; title: string }>();
     for (const file of files) {
       const manga = /manga/i.test(path.basename(file)) || this.isMangaLibrary(file);
       const db = new Database(file, { readonly: true, fileMustExist: true });
       try {
+        // Calibre always has the identifiers table; a stripped-down copy may not.
+        const ids = !!db
+          .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'identifiers'`)
+          .get();
         const rows = db
           .prepare(
-            `SELECT s.name AS series,
+            `SELECT b.id, b.title, b.series_index AS idx, s.name AS series,
                (SELECT group_concat(a.name, '|') FROM authors a JOIN books_authors_link l ON l.author = a.id WHERE l.book = b.id) AS authors,
-               (SELECT group_concat(t.name, '|') FROM tags t JOIN books_tags_link l ON l.tag = t.id WHERE l.book = b.id) AS tags
-             FROM books b JOIN books_series_link bs ON bs.book = b.id JOIN series s ON s.id = bs.series`,
+               (SELECT group_concat(t.name, '|') FROM tags t JOIN books_tags_link l ON l.tag = t.id WHERE l.book = b.id) AS tags,
+               ${ids ? `(SELECT val FROM identifiers i WHERE i.book = b.id AND i.type = 'bookwalker')` : 'NULL'} AS bw
+             FROM books b LEFT JOIN books_series_link bs ON bs.book = b.id LEFT JOIN series s ON s.id = bs.series`,
           )
-          .all() as { series: string; authors: string | null; tags: string | null }[];
+          .all() as {
+          id: number;
+          title: string;
+          idx: number | null;
+          series: string | null;
+          authors: string | null;
+          tags: string | null;
+          bw: string | null;
+        }[];
         for (const r of rows) {
-          // A manga book: manga-library's, or tagged マンガ / 画像のみ (never a text series).
+          // A manga book: manga-library's, or tagged マンガ / 画像のみ (never a text series: a
+          // light novel shares its manga's series name).
           const tags = (r.tags ?? '').split('|');
           if (!manga && !tags.includes('マンガ') && !tags.includes('画像のみ')) continue;
+          const book = { id: r.id, title: r.title };
+          if (r.bw) have.set(`bw:${r.bw}`, book);
+          if (!r.series) continue;
+          if (r.idx !== null) have.set(volumeKey(r.series, r.idx), book);
           const k = nameKey(r.series);
           const authors = (r.authors ?? '').split('|').filter(Boolean);
           const list = map.get(k) ?? [];
@@ -4830,8 +4858,12 @@ export class BookArrivals {
         db.close();
       }
     }
-    this.mangaIndex = { key, map };
-    return map;
+    this.mangaIndex = { key, map, have };
+    return this.mangaIndex;
+  }
+
+  private libraryManga(): Map<string, LibraryManga[]> {
+    return this.libraryMangaIndex().map;
   }
 
   /** Whether a snapshot copy is the manga move's target library (manga-library). */
@@ -4876,6 +4908,16 @@ export class BookArrivals {
       | { version: string | null }
       | undefined;
     let waiting = 0;
+    // The volumes this run's converted books were identified as (a second copy of one is held).
+    const twins = new Map<string, number>();
+    for (const r of this.db
+      .prepare(
+        `SELECT f.id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+         WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
+           AND f.pair_key IN (${ph}) AND json_extract(f.facts_json, '$.idKeys') IS NOT NULL`,
+      )
+      .all(...keys) as { id: number; facts_json: string }[])
+      for (const k of (JSON.parse(r.facts_json) as { idKeys: string[] }).idKeys) twins.set(k, r.id);
     for (const f of open) {
       if (shouldStop()) return 'wait';
       const u = this.conversions.unitOfFile(f.id);
@@ -4915,6 +4957,30 @@ export class BookArrivals {
       if (st.identity) {
         const fitted = this.titleFacts(st.identity.title, st.identity.authors);
         Object.assign(facts, fitted);
+        // A copy the pages didn't show (another scan, spreads joined): the libraries' manga book
+        // of that volume or store id, or another converted book of this run identified as it.
+        // Never added by itself (decided: a copy is not added; no clear winner is review).
+        const idKeys = identityKeys(st.identity);
+        facts.idKeys = idKeys;
+        const have = this.libraryMangaIndex().have;
+        const inLibrary = idKeys.map((k) => have.get(k)).find(Boolean);
+        const twin = idKeys.map((k) => twins.get(k)).find((x) => x !== undefined && x !== f.id);
+        if (!st.held && inLibrary)
+          st = {
+            ...st,
+            held: `The library has this volume already (${inLibrary.title}, Calibre book ${inLibrary.id}): look at both before it is added`,
+          };
+        else if (!st.held && twin !== undefined) {
+          st = {
+            ...st,
+            held: 'Another new book of this run is the same volume: look at both before either is added',
+          };
+          this.holdTwin(run.id, twin);
+        }
+        for (const k of idKeys) if (!twins.has(k)) twins.set(k, f.id);
+        this.db
+          .prepare('UPDATE calibre_arrival_units SET identify_json = ? WHERE id = ?')
+          .run(JSON.stringify(st), u.id);
       }
       if (st.held) facts.held = st.held === 'webpage' ? 'webpage' : 'identify';
       else delete facts.held;
@@ -4934,6 +5000,25 @@ export class BookArrivals {
       return 'wait';
     }
     return 'more';
+  }
+
+  /** Holds the other book of two identified as one volume (its review says why). */
+  private holdTwin(runId: number, fileId: number): void {
+    const r = this.db
+      .prepare('SELECT unit_id, facts_json FROM calibre_arrival_files WHERE id = ?')
+      .get(fileId) as { unit_id: number | null; facts_json: string | null } | undefined;
+    if (!r?.unit_id) return;
+    const facts = r.facts_json ? (JSON.parse(r.facts_json) as Record<string, unknown>) : {};
+    if (facts.held) return;
+    facts.held = 'identify';
+    this.db
+      .prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?')
+      .run(JSON.stringify(facts), fileId);
+    this.addUnitReview(runId, `identify:${r.unit_id}`, 'identify', r.unit_id, {
+      title: (facts.title as string | undefined) ?? null,
+      why: 'Another new book of this run is the same volume: look at both before either is added',
+      record: null,
+    });
   }
 
   /** The title and people a converted book is added with, fitted for Calibre's folder names. */

@@ -114,12 +114,15 @@ export function parseName(raw: string): NameFacts {
   s = s
     .replace(/\s+-\s+selected\s*$/i, '')
     .replace(/\s*\[(?:Lord Karasuma|[A-Za-z0-9 ._-]+raws?)\]\s*$/i, '');
-  // Scanners' notes on the pages ([単ページ], [単ページ+見開き結合], (+color)) and words that only
+  // Scanners' notes on the pages ([単ページ], [見開き結合], [単ページ+見開き結合], (+color)) and words that only
   // say what the files are (Manga, raw).
-  s = s.replace(/\s*[[(（]\s*\+?\s*(?:[^\])）]*ページ[^\])）]*|color|カラー)\s*[\])）]/gi, (m) => {
-    marks.push(m.trim().replace(/^[[(（]\s*|\s*[\])）]$/g, ''));
-    return ' ';
-  });
+  s = s.replace(
+    /\s*[[(（]\s*\+?\s*(?:[^\])）]*(?:ページ|見開き)[^\])）]*|color|カラー)\s*[\])）]/gi,
+    (m) => {
+      marks.push(m.trim().replace(/^[[(（]\s*|\s*[\])）]$/g, ''));
+      return ' ';
+    },
+  );
   if (!JAPANESE.test(s)) s = s.replace(/\b(manga|raws?)\b/gi, ' ');
   // "… - 作者 & 作者" at the end (a store's own file name).
   const tail = /\s+-\s+([^-]{1,80})$/.exec(s);

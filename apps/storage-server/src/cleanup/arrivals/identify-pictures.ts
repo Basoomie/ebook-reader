@@ -74,6 +74,19 @@ export function nameKey(s: string): string {
     .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—'"「」『』()（）[\]【】＜＞<>]+/g, '');
 }
 
+/** A volume's key: its series (by name key) and number. */
+export function volumeKey(series: string, index: number): string {
+  return `vol:${nameKey(series)}#${index}`;
+}
+
+/** The keys an identity is one volume under: its series and number, and its store id. */
+export function identityKeys(id: Identity): string[] {
+  const out: string[] = [];
+  if (id.series && id.seriesIndex !== null) out.push(volumeKey(id.series, id.seriesIndex));
+  if (id.identifiers?.bookwalker) out.push(`bw:${id.identifiers.bookwalker}`);
+  return out;
+}
+
 /** The credits that make a manga's authors (manga D2: 原作 and 漫画/作画; never キャラクター原案). */
 const AUTHOR_ROLE = /^(著者|著|作|原作|漫画|まんが|マンガ|作画|画|作・画|作画・原作|原作・漫画)$/;
 export function authorsOf(credits: { role: string; name: string }[]): string[] {
