@@ -27,7 +27,7 @@ import { parseName, type NameFacts } from './identify-names';
 /** The fetcher that reaches AniList (its host, and JSON request bodies). */
 export const ANILIST_FETCHER_VERSION = '1.6.0';
 export const ANILIST_URL = 'https://graphql.anilist.co';
-const ANILIST_QUERY = `query ($s: String) { Page(perPage: 5) { media(search: $s, type: MANGA) { id format title { romaji english native } synonyms staff(perPage: 8) { edges { role node { name { full native } } } } } } }`;
+export const ANILIST_QUERY = `query ($s: String) { Page(perPage: 5) { media(search: $s, type: MANGA) { id format title { romaji english native } synonyms staff(perPage: 8) { edges { role node { name { full native } } } } } } }`;
 /** Below every cleanup request but stage 4's own refreshes (the import waits on these). */
 const PRIORITY = -1;
 
@@ -46,10 +46,10 @@ export interface Identity {
 
 export interface IdentifyState {
   names: Names;
-  step: 'start' | 'anilist' | 'search' | 'detail' | 'image' | 'decided';
+  step: 'start' | 'anilist' | 'search' | 'series' | 'detail' | 'image' | 'decided';
   native?: string | null;
   query?: string;
-  req?: { anilist?: number; search?: number; detail?: number; image?: number };
+  req?: { anilist?: number; search?: number; series?: number; detail?: number; image?: number };
   pick?: { url: string; title: string } | null;
   detail?: { title: string; credits: { role: string; name: string }[]; image: string | null };
   firstHash?: string | null;
@@ -106,12 +106,24 @@ export function libraryIdentity(n: Names, manga: Map<string, LibraryManga[]>): I
   };
 }
 
-/** stage 4's BOOK☆WALKER pick for a book's title and volume, among close titles (pure). */
-export function pickRecord(query: string, results: Candidate[]): Candidate | null {
-  const books = results.filter((c) => /\/de[0-9a-f-]{20,}/.test(c[0]));
-  return pickByVolume(query, closeTitles(query, books), false, (c) =>
-    /\/de[0-9a-f-]{20,}/.test(c[0]),
-  );
+const isRecord = (c: Candidate) => /\/de[0-9a-f-]{20,}/.test(c[0]);
+
+/**
+ * stage 4's BOOK☆WALKER pick for a book's title and volume, among close titles (pure). A search
+ * (its first 8 results, as stage 4: recommendations follow) may pick a series, whose list is read
+ * next (BOOK☆WALKER's search shows a manga's volumes as one series result: 「夏目友人帳」 for
+ * 「夏目友人帳 9」, measured at stop 1); a series list picks among its volumes only.
+ */
+export function pickRecord(
+  query: string,
+  results: Candidate[],
+  seriesList = false,
+): Candidate | null {
+  if (seriesList) {
+    const vols = results.filter(isRecord);
+    return pickByVolume(query, closeTitles(query, vols), false, true);
+  }
+  return pickByVolume(query, closeTitles(query, results.slice(0, 8)), false, isRecord);
 }
 
 /** Hamming distance of two 64-bit pHashes (hex). */
@@ -242,12 +254,26 @@ export async function identifyStep(
     ).id;
     return { ...st, step: 'search', native, query, req: { ...st.req, search: sid } };
   }
-  if (st.step === 'search') {
-    const id = st.req!.search!;
+  if (st.step === 'search' || st.step === 'series') {
+    const list = st.step === 'series';
+    const id = list ? st.req!.series! : st.req!.search!;
     if (!done(q.requestState(id))) return st;
     const body = q.readAnswer(id);
-    const pick = body ? pickRecord(st.query!, parseBwList(body)) : null;
-    if (!pick) return hold('No store record has its title and volume');
+    const pick = body ? pickRecord(st.query!, parseBwList(body), list) : null;
+    if (!pick)
+      return hold(
+        list
+          ? 'The store’s series list has no volume with its title and number'
+          : 'No store record has its title and volume',
+      );
+    if (!isRecord(pick)) {
+      // A series: its list of volumes next (stage 4's bookwalker-series step).
+      const lid = q.enqueue(
+        { site: 'bookwalker', key: pick[0], url: pick[0], priority: PRIORITY },
+        waiter,
+      ).id;
+      return { ...st, step: 'series', req: { ...st.req, series: lid } };
+    }
     const did = q.enqueue(
       { site: 'bookwalker', key: pick[0], url: pick[0], priority: PRIORITY },
       waiter,

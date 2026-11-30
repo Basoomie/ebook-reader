@@ -245,5 +245,17 @@ export function bookNames(chain: string[]): NameFacts & { series: string | null 
       series: parent,
     };
   }
+  // An English or romaji volume folder inside a Japanese one of the same volume
+  // (「約束のネバーランド 第06巻/The Promised Neverland v06b」, stop 1's sample): the Japanese names.
+  if (!own.japanese && parent) {
+    const p = parseName(parent);
+    if (p.japanese && p.title && (own.volume === null || p.volume === own.volume))
+      return {
+        ...p,
+        volume: p.volume ?? own.volume,
+        marks: [...p.marks, ...own.marks.filter((m) => !p.marks.includes(m))],
+        series: names.length > 2 ? names[names.length - 3] : null,
+      };
+  }
   return { ...own, series: parent };
 }

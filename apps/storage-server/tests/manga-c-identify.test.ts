@@ -85,6 +85,35 @@ describe('manga C: identification rules (pure)', () => {
     ];
     expect(pickRecord('よつばと! 14', list)?.[0]).toBe(`https://bookwalker.jp/de${UUID}/`);
     expect(pickRecord('ニセコイ 3', list)).toBeNull();
+    // BOOK☆WALKER's search shows a manga's volumes as one series result: the series is picked,
+    // then its list picks the volume.
+    const series: [string, string][] = [['https://bookwalker.jp/series/16784/list/', '夏目友人帳']];
+    expect(pickRecord('夏目友人帳 9', series)?.[0]).toBe(
+      'https://bookwalker.jp/series/16784/list/',
+    );
+    expect(
+      pickRecord(
+        '夏目友人帳 9',
+        [
+          [`https://bookwalker.jp/de${UUID2}/`, '夏目友人帳　8巻'],
+          [`https://bookwalker.jp/de${UUID}/`, '夏目友人帳　9巻'],
+        ],
+        true,
+      )?.[0],
+    ).toBe(`https://bookwalker.jp/de${UUID}/`);
+    // An English volume folder inside a Japanese one of that volume: the Japanese names.
+    expect(
+      bookNames([
+        'The Promised Neverland',
+        '[白井カイウ×出水ぽすか] 約束のネバーランド 第06巻',
+        'The Promised Neverland v06b',
+      ]),
+    ).toMatchObject({
+      title: '約束のネバーランド',
+      volume: 6,
+      japanese: true,
+      authors: ['白井カイウ', '出水ぽすか'],
+    });
     expect(
       authorsOf([
         { role: '原作', name: '竹宮ゆゆこ' },
@@ -191,6 +220,34 @@ describe('manga C: identification through the fetch queue', () => {
       identifiers: { bookwalker: UUID },
     });
     expect(st.identity!.record!.distance).toBeLessThanOrEqual(12);
+  });
+
+  it('a series result is followed to its list, where the volume is picked', async () => {
+    const cover = await jpeg(page);
+    const urls: string[] = [];
+    const st = await run(bookNames(['Natsume', '夏目友人帳 第09巻']), (url) => {
+      urls.push(url);
+      if (url.includes('/search/'))
+        return `<a href="https://bookwalker.jp/series/16784/list/" class="m-book-item__title" title="夏目友人帳">夏目友人帳</a>`;
+      if (url.includes('/series/'))
+        return bwList([
+          [UUID2, '夏目友人帳　8巻'],
+          [UUID, '夏目友人帳　9巻'],
+        ]);
+      if (url.includes('/de'))
+        return bwDetail(
+          '夏目友人帳　9巻',
+          [['著者', '緑川ゆき']],
+          'https://rimg.bookwalker.jp/9/c.jpg',
+        );
+      return url.includes('rimg') ? cover : null;
+    });
+    expect(urls[1]).toBe('https://bookwalker.jp/series/16784/list/');
+    expect(st.identity).toMatchObject({
+      title: '夏目友人帳　9巻',
+      authors: ['緑川ゆき'],
+      identifiers: { bookwalker: UUID },
+    });
   });
 
   it('a record with another cover, or no record, leaves the book waiting for you', async () => {
