@@ -1041,7 +1041,9 @@ export function booksCounts(
          SUM(h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))) AS ext_mismatch,
          SUM(h.tags_json LIKE '%_invalidUtf8%') AS invalid_utf8
        FROM audio_files f JOIN audio_file_health h ON h.file_id = f.id
-       WHERE f.library = ? AND f.kind = 'audio' AND f.gone_at IS NULL GROUP BY f.root`,
+       WHERE +f.library = ? AND f.kind = 'audio' AND f.gone_at IS NULL GROUP BY f.root`,
+      // `+f.library`: read audio_files straight through as on main (97 ms on the live copy);
+      // the library index fetched each row by id at random and took 150 ms (stop 1 EXPLAIN).
     )
     .all(library) as Record<string, number | string>[];
   for (const r of h) {
