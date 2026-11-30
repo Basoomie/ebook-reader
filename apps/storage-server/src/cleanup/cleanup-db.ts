@@ -3901,6 +3901,42 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_moves_moved ON calibre_moves (from_library_id, moved_at);
     `,
   },
+  {
+    version: 57,
+    name: "The server's stalls, part 9: the library new arrivals compare with, and batch counts",
+    // New arrivals' compare step read the library's text_facts rows stage 3 read (wide rows, the
+    // UUID index then each row: 1.6-3.8 s on the NAS, 2026-11-30); text_facts_present holds just
+    // those rows, in the same UUID order, with the columns of its condition. /cleanup/batches
+    // counted the items of its 100 batches one batch at a time (1.6 s a look): batch_item_counts
+    // holds the same counts, kept by triggers.
+    sql: `
+      CREATE INDEX text_facts_present ON text_facts (library_id, calibre_uuid, calibre_id, samples,
+        image_only, error) WHERE error IS NULL AND image_only = 0 AND samples > 0;
+
+      CREATE TABLE batch_item_counts (
+        batch_id  TEXT NOT NULL,
+        state     TEXT NOT NULL,
+        n         INTEGER NOT NULL,
+        PRIMARY KEY (batch_id, state)
+      ) WITHOUT ROWID;
+      INSERT INTO batch_item_counts (batch_id, state, n)
+        SELECT batch_id, state, COUNT(*) FROM batch_items GROUP BY batch_id, state;
+      CREATE TRIGGER batch_item_counts_insert AFTER INSERT ON batch_items BEGIN
+        INSERT INTO batch_item_counts (batch_id, state, n) VALUES (NEW.batch_id, NEW.state, 1)
+          ON CONFLICT (batch_id, state) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER batch_item_counts_delete AFTER DELETE ON batch_items BEGIN
+        UPDATE batch_item_counts SET n = n - 1 WHERE batch_id = OLD.batch_id AND state = OLD.state;
+      END;
+      CREATE TRIGGER batch_item_counts_update AFTER UPDATE OF batch_id, state ON batch_items
+        WHEN OLD.batch_id IS NOT NEW.batch_id OR OLD.state IS NOT NEW.state
+      BEGIN
+        UPDATE batch_item_counts SET n = n - 1 WHERE batch_id = OLD.batch_id AND state = OLD.state;
+        INSERT INTO batch_item_counts (batch_id, state, n) VALUES (NEW.batch_id, NEW.state, 1)
+          ON CONFLICT (batch_id, state) DO UPDATE SET n = n + 1;
+      END;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
