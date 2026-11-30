@@ -206,3 +206,39 @@ describe('groups of a smart collection (GET /groups?scope=)', () => {
     expect(next.nextCursor).toBeNull();
   });
 });
+
+describe('groups by exact name (GET /groups?names=, Recently viewed part 2)', () => {
+  const get = (c: Awaited<ReturnType<typeof env>>, qs: string) =>
+    request(c.e.app)
+      .get(`/api/v1/groups?${qs}`)
+      .set({ Authorization: `Bearer ${c.e.token()}` });
+
+  it('lists only the named groups, whole-library numbers, unknown names left out', async () => {
+    const c = await env();
+    const res = await get(c, 'by=series&names=Alpha&names=Gamma&names=Beta&limit=3');
+    expect(res.status).toBe(200);
+    const cards = res.body.groups as Card[];
+    expect(cards.map((g) => [g.name, g.bookCount]).sort()).toEqual([
+      ['Alpha', 3],
+      ['Beta', 1],
+    ]);
+    expect(cards.find((g) => g.name === 'Alpha')!.bookIds!.map(c.title)).toEqual([
+      'A1',
+      'A2',
+      'A3',
+    ]);
+    // No series is never a name; authors and tags by name too.
+    const authors = await get(c, `by=author&names=${encodeURIComponent('Bob')}`);
+    expect((authors.body.groups as Card[]).map((g) => [g.name, g.bookCount])).toEqual([['Bob', 2]]);
+    const tags = await get(c, 'by=tag&names=y');
+    expect((tags.body.groups as Card[]).map((g) => g.name)).toEqual(['y']);
+  });
+
+  it('refuses names with a collection, empty names and too many', async () => {
+    const c = await env();
+    expect((await get(c, `by=series&names=Alpha&collection=${c.list}`)).status).toBe(400);
+    expect((await get(c, 'by=series&names=')).status).toBe(400);
+    const many = Array.from({ length: 101 }, (_, i) => `names=n${i}`).join('&');
+    expect((await get(c, `by=series&${many}`)).status).toBe(400);
+  });
+});

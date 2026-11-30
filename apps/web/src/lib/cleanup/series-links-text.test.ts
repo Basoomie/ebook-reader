@@ -92,3 +92,23 @@ describe('store links in a series: the links shown', () => {
     expect(slLinks('isbn', null)).toEqual([]);
   });
 });
+
+describe('store links in a series: Natively', () => {
+  it('shows the Natively part with its page and its counts', () => {
+    expect(slLinks('natively', 'aaaa000003')).toEqual([
+      {
+        kind: 'natively',
+        label: 'Natively',
+        id: 'aaaa000003',
+        url: 'https://learnnatively.com/book/aaaa000003/'
+      }
+    ]);
+    const s = base({
+      select: { series: 9, totalSeries: 9, isbn: 120, amazon: 30, natively: 40 },
+      outcomes: { 'natively:found': 35, 'natively:none': 5, 'isbn:found': 80, 'isbn:none': 40 }
+    });
+    const lines = slLines(s);
+    expect(lines[0]).toContain('40 without the Natively id');
+    expect(lines[1]).toContain('Natively 35 (5 not found).');
+  });
+});

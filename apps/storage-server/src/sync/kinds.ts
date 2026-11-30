@@ -1342,15 +1342,64 @@ export const RECENTLY_VIEWED_KIND = 'recently-viewed';
  * deletable (a removed, cleared or trimmed book is a deletion marker stored as {}).
  * id = the server book id; data { viewedAt } only: the card comes from the catalog, so no
  * title is kept. The book is not checked against the catalog: one that left the library
- * simply isn't shown.
+ * simply isn't shown. Series, authors and tags: see validateViewedGroup.
  */
+const RECENTLY_VIEWED_GROUP_ID_RE = /^g:[0-9a-f]{16}$/;
+const RECENTLY_VIEWED_GROUP_BYS = ['series', 'author', 'tag'];
+const MAX_VIEWED_GROUP_NAME = 1000;
+
+/**
+ * FNV-1a 64 of a string's UTF-16 code units as 16 hex digits: the same as the web app's
+ * `fnv1a64` (lib/search-history/search-history.ts), which makes the ids.
+ */
+export function fnv1a64(text: string): string {
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i++) {
+    h ^= BigInt(text.charCodeAt(i));
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+}
+
+/**
+ * Part 2 (2026-11-30): a series, author or tag page viewed in the Library. id
+ * `g:<FNV-1a 64 of "<by>\0<library>\0<name>">`, data { viewedAt, by, name, library }
+ * ('' library: every library); an id that doesn't match its data is refused.
+ */
+function validateViewedGroup(id: string, obj: Record<string, unknown>) {
+  if (Object.keys(obj).some((k) => !['viewedAt', 'by', 'name', 'library'].includes(k))) {
+    throw new RecordError('invalid_data', 'only viewedAt, by, name and library are stored');
+  }
+  const { viewedAt, by, name, library } = obj;
+  if (typeof viewedAt !== 'number' || !Number.isFinite(viewedAt) || viewedAt < 0) {
+    throw new RecordError('invalid_data', 'viewedAt must be a time');
+  }
+  if (typeof by !== 'string' || !RECENTLY_VIEWED_GROUP_BYS.includes(by)) {
+    throw new RecordError('invalid_data', 'by must be series, author or tag');
+  }
+  if (typeof name !== 'string' || name === '' || name.length > MAX_VIEWED_GROUP_NAME) {
+    throw new RecordError('invalid_data', `name must be 1-${MAX_VIEWED_GROUP_NAME} characters`);
+  }
+  if (typeof library !== 'string' || library.length > MAX_VIEWED_GROUP_NAME) {
+    throw new RecordError('invalid_data', 'library must be a library id or empty');
+  }
+  if (`g:${fnv1a64(`${by}\0${library}\0${name}`)}` !== id) {
+    throw new RecordError('invalid_id', 'the id does not match by, library and name');
+  }
+  return { bookId: null, data: { viewedAt, by, name, library } };
+}
+
 const recentlyViewedKind: KindSpec = {
   policy: () => 'lww',
   deletable: true,
   validate(id, data, deleted) {
-    if (!UUID_RE.test(id)) throw new RecordError('invalid_id', 'ids are book ids');
+    const group = RECENTLY_VIEWED_GROUP_ID_RE.test(id);
+    if (!group && !UUID_RE.test(id)) {
+      throw new RecordError('invalid_id', 'ids are book ids or g:<16 hex>');
+    }
     if (deleted) return { bookId: null, data: {} };
     const obj = requireObject(data);
+    if (group) return validateViewedGroup(id, obj);
     const keys = Object.keys(obj);
     if (keys.some((k) => k !== 'viewedAt')) {
       throw new RecordError('invalid_data', 'only viewedAt is stored');

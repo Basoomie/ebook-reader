@@ -4,6 +4,7 @@
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { fnv1a64 } from '../src/sync/kinds';
 import { makeTestApp } from './helpers/test-app';
 
 async function setup() {
@@ -77,5 +78,54 @@ describe('recently-viewed kind', () => {
     ]);
     expect(again[0].status).toBe('applied');
     expect(stored(bookId)!.deleted_at).toBeNull();
+  });
+});
+
+describe('recently-viewed kind: series, authors and tags (part 2)', () => {
+  it('hashes like the web app', () => {
+    // The web app's fnv1a64 test vectors (lib/search-history/search-history.test.ts).
+    expect(fnv1a64('')).toBe('cbf29ce484222325');
+    expect(fnv1a64('a')).toBe('af63dc4c8601ec8c');
+    expect(fnv1a64('foobar')).toBe('85944171f73967e8');
+  });
+
+  it('stores a viewed group under the id of its kind, library and name', async () => {
+    const { push, stored } = await setup();
+    const now = Date.now();
+    const idOf = (by: string, library: string, name: string) =>
+      `g:${fnv1a64(`${by}\u0000${library}\u0000${name}`)}`;
+    const change = (id: string, data: unknown) => ({
+      kind: 'recently-viewed',
+      id,
+      updatedAt: now,
+      data,
+    });
+    const good = { viewedAt: now, by: 'series', name: '月と灯台', library: '' };
+    const series = idOf('series', '', '月と灯台');
+    const results = await push([
+      change(series, good),
+      // The id must match the data.
+      change(idOf('series', 'lib', '月と灯台'), good),
+      change(idOf('shelf', '', 'x'), { ...good, by: 'shelf', name: 'x' }),
+      change(idOf('tag', '', ''), { ...good, by: 'tag', name: '' }),
+      change(idOf('tag', '', 'SF'), { viewedAt: now, by: 'tag', name: 'SF' }),
+      change(idOf('tag', '', 'SF'), { ...good, by: 'tag', name: 'SF', title: 'x' }),
+      change('g:nothex', good),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([
+      'applied',
+      'rejected',
+      'rejected',
+      'rejected',
+      'rejected',
+      'rejected',
+      'rejected',
+    ]);
+    expect(JSON.parse(stored(series)!.data)).toEqual(good);
+    const del = await push([
+      { kind: 'recently-viewed', id: series, updatedAt: now + 1, deletedAt: now + 1 },
+    ]);
+    expect(del[0].status).toBe('applied');
+    expect(JSON.parse(stored(series)!.data)).toEqual({});
   });
 });

@@ -19,7 +19,8 @@ import {
   clampSetting,
   keepMode,
   type Keep,
-  type KeepMode
+  type KeepMode,
+  type ViewedKinds
 } from './recently-viewed';
 
 /**
@@ -28,6 +29,24 @@ import {
  * what was kept stays until cleared.
  */
 export const recentlyViewedOn$ = writableBooleanLocalStorageSubject()('recentlyViewedOn', true);
+
+/**
+ * Part 2 (2026-11-30): which kinds are remembered and shown, all on by default. A kind
+ * switched off is neither recorded nor shown; what was kept of it stays until cleared.
+ */
+export const recentlyViewedBooks$ = writableBooleanLocalStorageSubject()(
+  'recentlyViewedBooks',
+  true
+);
+export const recentlyViewedSeries$ = writableBooleanLocalStorageSubject()(
+  'recentlyViewedSeries',
+  true
+);
+export const recentlyViewedAuthors$ = writableBooleanLocalStorageSubject()(
+  'recentlyViewedAuthors',
+  true
+);
+export const recentlyViewedTags$ = writableBooleanLocalStorageSubject()('recentlyViewedTags', true);
 
 /** How long a book's details page stays open (and visible) before it counts; 0 = at once. */
 export const recentlyViewedDwellSeconds$ = writableNumberLocalStorageSubject()(
@@ -70,4 +89,14 @@ export function currentKeep(): Keep {
 
 export function currentDwellSeconds(): number {
   return clampSetting(recentlyViewedDwellSeconds$.getValue(), 0, DWELL_MAX, DWELL_DEFAULT);
+}
+
+/** The kinds switched on now. */
+export function currentKinds(): ViewedKinds {
+  return {
+    book: recentlyViewedBooks$.getValue(),
+    series: recentlyViewedSeries$.getValue(),
+    author: recentlyViewedAuthors$.getValue(),
+    tag: recentlyViewedTags$.getValue()
+  };
 }

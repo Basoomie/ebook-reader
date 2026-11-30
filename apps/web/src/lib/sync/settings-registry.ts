@@ -254,6 +254,10 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   recentlyViewedKeep: g('String'),
   recentlyViewedKeepBooks: g('Number'),
   recentlyViewedKeepDays: g('Number'),
+  recentlyViewedBooks: g('Boolean'),
+  recentlyViewedSeries: g('Boolean'),
+  recentlyViewedAuthors: g('Boolean'),
+  recentlyViewedTags: g('Boolean'),
 
   // --- lib/library/next-in-series-settings.ts (every device; the server reads both) ---
   nextInSeriesOn: g('Boolean'),

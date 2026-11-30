@@ -44,13 +44,14 @@ import {
 } from '$lib/search-history/settings';
 import {
   clearViewed,
+  recordGroupView,
   recordView,
   removeViewed,
   trimNow as trimViewedNow,
   viewedStore,
   type RecentlyViewedDeps
 } from '$lib/recently-viewed/recently-viewed-service';
-import type { ViewedEntry } from '$lib/recently-viewed/recently-viewed';
+import type { ViewedEntry, ViewedGroup } from '$lib/recently-viewed/recently-viewed';
 import { currentKeep } from '$lib/recently-viewed/settings';
 import {
   deleteList,
@@ -1082,7 +1083,8 @@ const recentlyViewedDeps: RecentlyViewedDeps = {
 let recentlyViewedEntries: Readable<ViewedEntry[] | null> | null = null;
 
 /**
- * Books whose details page was viewed (synced records, one per book). Never rejects: a
+ * Books whose details page was viewed, and series, authors and tags opened in the Library
+ * (part 2; synced records, one each). Never rejects: a
  * failure is logged and the list stays as it was. `entries` is null until first read.
  */
 export function recentlyViewedApi() {
@@ -1090,7 +1092,9 @@ export function recentlyViewedApi() {
   return {
     entries: recentlyViewedEntries,
     record: (bookId: string) => recordView(bookId, recentlyViewedDeps),
-    remove: (bookIds: readonly string[]) => removeViewed(bookIds, recentlyViewedDeps),
+    recordGroup: (group: ViewedGroup) => recordGroupView(group, recentlyViewedDeps),
+    /** Record ids: book ids, or `g:…` for series, authors and tags. */
+    remove: (ids: readonly string[]) => removeViewed(ids, recentlyViewedDeps),
     clear: () => clearViewed(recentlyViewedDeps),
     trimNow: () => trimViewedNow(recentlyViewedDeps)
   };

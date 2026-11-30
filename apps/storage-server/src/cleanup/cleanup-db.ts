@@ -11,6 +11,7 @@
  * Migrations work like ttsu.db's (src/db/migrations.ts): applied in order, tracked with
  * PRAGMA user_version, never edited once shipped; a newer file is refused.
  */
+import { setCacheSize } from '../db/cache-size';
 import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
@@ -3425,6 +3426,46 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX audio_meta_units_library ON audio_meta_units (library, analysis_id);
     `,
   },
+  {
+    version: 48,
+    name: 'Store links in a series: Natively from its series pages',
+    // Natively's sitemap lists only 50,000 books; its series pages list every volume (measured
+    // 2026-11-30: 4,460 books lack the Natively link a series-mate has, 4,316 of them in a series
+    // a series-mate's stored page names). The part 'natively' joins the CHECK (SQLite can't change
+    // one): the table rebuilt with the same rows. Nothing refers to it.
+    sql: `
+      CREATE TABLE series_links_books_v48 (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        part         TEXT NOT NULL CHECK (part IN ('isbn', 'amazon', 'natively')),
+        state        TEXT NOT NULL
+                     CHECK (state IN ('open', 'asked', 'answered', 'refused', 'found', 'none')),
+        series_id    INTEGER NOT NULL,
+        source       TEXT,
+        request_id   INTEGER,
+        tries        INTEGER NOT NULL DEFAULT 0,
+        value        TEXT,
+        natively     TEXT,
+        how          TEXT,
+        why          TEXT,
+        title        TEXT,
+        proposed     INTEGER NOT NULL DEFAULT 0,
+        outcome      TEXT,
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, part)
+      );
+      INSERT INTO series_links_books_v48 (library_id, calibre_uuid, calibre_id, part, state,
+          series_id, source, request_id, tries, value, natively, how, why, title, proposed,
+          outcome, updated_at)
+        SELECT library_id, calibre_uuid, calibre_id, part, state, series_id, source, request_id,
+          tries, value, natively, how, why, title, proposed, outcome, updated_at
+        FROM series_links_books;
+      DROP TABLE series_links_books;
+      ALTER TABLE series_links_books_v48 RENAME TO series_links_books;
+      CREATE INDEX series_links_books_state ON series_links_books (library_id, state, series_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
@@ -3543,6 +3584,7 @@ export function openCleanupDatabase(
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
+    setCacheSize(db);
     migrateCleanup(db, opts);
     return db;
   } catch (err) {

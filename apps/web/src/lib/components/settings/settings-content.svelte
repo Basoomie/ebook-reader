@@ -128,7 +128,11 @@
     recentlyViewedKeep$,
     recentlyViewedKeepBooks$,
     recentlyViewedKeepDays$,
-    recentlyViewedOn$
+    recentlyViewedOn$,
+    recentlyViewedBooks$,
+    recentlyViewedSeries$,
+    recentlyViewedAuthors$,
+    recentlyViewedTags$
   } from '$lib/recently-viewed/settings';
   import {
     DWELL_DEFAULT,
@@ -395,7 +399,7 @@
   const recentlyViewedEntries = recentlyViewed.entries;
   $: recentlyViewedCount = $recentlyViewedEntries?.length ?? 0;
   const optionsForRecentlyViewedKeep: ToggleOption<string>[] = [
-    { id: 'books', text: 'Last books' },
+    { id: 'books', text: 'Last items' },
     { id: 'days', text: 'Last days' },
     { id: 'all', text: 'Everything' }
   ];
@@ -425,7 +429,10 @@
   async function clearRecentlyViewed() {
     if (!recentlyViewedCount) return;
     const confirmed = await confirmDestructive({
-      ...clearRecentlyViewedCopy(recentlyViewedCount),
+      ...clearRecentlyViewedCopy(
+        recentlyViewedCount,
+        ($recentlyViewedEntries ?? []).every((e) => !e.group)
+      ),
       testid: 'viewed-clear-confirm',
       confirmTestid: 'viewed-clear-confirm-button'
     });
@@ -1420,6 +1427,59 @@
           testid="recently-viewed-on"
         />
       </SettingRow>
+      <!-- Part 2 (2026-11-30): which kinds are remembered and shown. -->
+      <SettingRow
+        id="recently-viewed-books"
+        layout="inline"
+        settingKey="recentlyViewedBooks"
+        child
+        let:labelId
+      >
+        <SettingSwitch
+          bind:checked={$recentlyViewedBooks$}
+          labelledby={labelId}
+          testid="recently-viewed-books"
+        />
+      </SettingRow>
+      <SettingRow
+        id="recently-viewed-series"
+        layout="inline"
+        settingKey="recentlyViewedSeries"
+        child
+        let:labelId
+      >
+        <SettingSwitch
+          bind:checked={$recentlyViewedSeries$}
+          labelledby={labelId}
+          testid="recently-viewed-series"
+        />
+      </SettingRow>
+      <SettingRow
+        id="recently-viewed-authors"
+        layout="inline"
+        settingKey="recentlyViewedAuthors"
+        child
+        let:labelId
+      >
+        <SettingSwitch
+          bind:checked={$recentlyViewedAuthors$}
+          labelledby={labelId}
+          testid="recently-viewed-authors"
+        />
+      </SettingRow>
+      <SettingRow
+        id="recently-viewed-tags"
+        layout="inline"
+        settingKey="recentlyViewedTags"
+        child
+        let:labelId
+      >
+        <SettingSwitch
+          bind:checked={$recentlyViewedTags$}
+          labelledby={labelId}
+          testid="recently-viewed-tags"
+        />
+      </SettingRow>
       <SettingRow id="recently-viewed-dwell" settingKey="recentlyViewedDwellSeconds" let:labelId>
         <SettingField unit="seconds">
           <input
@@ -1453,7 +1513,7 @@
           child
           let:labelId
         >
-          <SettingField unit="books">
+          <SettingField unit="items">
             <input
               type="number"
               step="1"

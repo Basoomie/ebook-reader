@@ -150,8 +150,8 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '閲覧',
     title: 'Recently viewed',
     description:
-      'Books whose details page you opened, for the “Recently viewed” row on Home. The same on every device.',
-    keywords: 'recently viewed history browsing looked at details'
+      'Books, series, authors and tags you opened, for the “Recently viewed” row on Home. The same on every device.',
+    keywords: 'recently viewed history browsing looked at details series authors tags'
   },
   // Series figures (2026-11-26): after Recently viewed.
   {
@@ -639,45 +639,75 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
   {
     id: 'recently-viewed-on',
     section: 'library-recently-viewed',
-    title: 'Remember books you view',
+    title: 'Remember what you view',
     description:
-      'A book counts once its details page has been open for the time below. Off: nothing new is remembered and the row is empty.',
+      'A book, series, author or tag counts once its page has been open for the time below. Off: nothing new is remembered and the row is empty.',
     keywords: 'recently viewed history browsing remember'
+  },
+  {
+    id: 'recently-viewed-books',
+    section: 'library-recently-viewed',
+    title: 'Books',
+    description: 'A book’s details page. Off: books are neither remembered nor shown.',
+    keywords: 'recently viewed books details remember show'
+  },
+  {
+    id: 'recently-viewed-series',
+    section: 'library-recently-viewed',
+    title: 'Series',
+    description:
+      'A series opened in the Library (in a collection too). Off: series are neither remembered nor shown.',
+    keywords: 'recently viewed series remember show'
+  },
+  {
+    id: 'recently-viewed-authors',
+    section: 'library-recently-viewed',
+    title: 'Authors',
+    description: 'An author opened in the Library. Off: authors are neither remembered nor shown.',
+    keywords: 'recently viewed authors remember show'
+  },
+  {
+    id: 'recently-viewed-tags',
+    section: 'library-recently-viewed',
+    title: 'Tags',
+    description: 'A tag opened in the Library. Off: tags are neither remembered nor shown.',
+    keywords: 'recently viewed tags genres remember show'
   },
   {
     id: 'recently-viewed-dwell',
     section: 'library-recently-viewed',
     title: 'Counts after',
     description:
-      'How long a book’s details page stays open (and on screen) before it counts as viewed. 0: as soon as it opens.',
+      'How long a page stays open (and on screen) before it counts as viewed. 0: as soon as it opens.',
     keywords: 'recently viewed seconds time open'
   },
   {
     id: 'recently-viewed-keep',
     section: 'library-recently-viewed',
     title: 'Keep',
-    description: 'The last so many books, the books of the last so many days, or every book.',
+    description:
+      'The last so many items (books, series, authors and tags together), those of the last so many days, or everything.',
     keywords: 'recently viewed limit number days forever keep'
   },
   {
     id: 'recently-viewed-keep-books',
     section: 'library-recently-viewed',
-    title: 'Books to keep',
-    description: 'With Keep set to Last books: the oldest beyond this are removed.',
+    title: 'Items to keep',
+    description: 'With Keep set to Last items: the oldest beyond this are removed.',
     keywords: 'recently viewed limit number'
   },
   {
     id: 'recently-viewed-keep-days',
     section: 'library-recently-viewed',
     title: 'Days to keep',
-    description: 'With Keep set to Last days: books viewed longer ago are removed.',
+    description: 'With Keep set to Last days: anything viewed longer ago is removed.',
     keywords: 'recently viewed limit days'
   },
   {
     id: 'recently-viewed-clear',
     section: 'library-recently-viewed',
     title: 'Clear recently viewed',
-    description: 'Empties the list on every device. The books stay in your library.',
+    description: 'Empties the list on every device. Everything in it stays in your library.',
     keywords: 'recently viewed history delete forget clear'
   },
   {

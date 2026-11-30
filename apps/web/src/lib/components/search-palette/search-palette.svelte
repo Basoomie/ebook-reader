@@ -43,8 +43,16 @@
   import { searchReadsAsOn$, searchSuggestionsOn$ } from '$lib/library/search-settings';
   import { libraryFilter$, libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
   import type { CatalogBook } from '$lib/library/types';
-  import { lookupInOrder } from '$lib/recently-viewed/lookup';
-  import { recentlyViewedOn$ } from '$lib/recently-viewed/settings';
+  import { lookupViewed, viewedGroupHref, type ViewedItem } from '$lib/recently-viewed/lookup';
+  import { kept, ofKinds, type ViewedEntry } from '$lib/recently-viewed/recently-viewed';
+  import {
+    currentKeep,
+    recentlyViewedAuthors$,
+    recentlyViewedBooks$,
+    recentlyViewedOn$,
+    recentlyViewedSeries$,
+    recentlyViewedTags$
+  } from '$lib/recently-viewed/settings';
   import { filterEntries, type HistoryEntry } from '$lib/search-history/search-history';
   import { searchHistoryOn$ } from '$lib/search-history/settings';
   import { collectionsApi, recentlyViewedApi, searchHistoryApi } from '$lib/sync/sync-service';
@@ -72,7 +80,8 @@
 
   let api: LibraryApi | undefined;
   let offline = startsOffline();
-  let viewed: CatalogBook[] = [];
+  /** Recently viewed: books, and (part 2) series, authors and tags. */
+  let viewed: ViewedItem[] = [];
   let smart: { id: string; name: string; query: string; count: number | null }[] = [];
   let matchCount: number | null = null;
   let countAsked = 0;
@@ -221,17 +230,39 @@
     return offline || !api ? book.thumbnail : api.absolute(book.thumbnail);
   }
 
-  async function loadViewed(ids: string[]) {
-    if (!$recentlyViewedOn$ || !ids.length) {
+  async function loadViewed(list: ViewedEntry[]) {
+    if (!$recentlyViewedOn$ || !list.length) {
       viewed = [];
       return;
     }
     try {
-      const books = await ask((s) => lookupInOrder(s, ids.slice(0, VIEWED_SHOWN)));
-      if (!destroyed) viewed = books;
+      const items = await ask((s) => lookupViewed(s, list.slice(0, VIEWED_SHOWN)));
+      if (!destroyed) viewed = items;
     } catch {
       viewed = [];
     }
+  }
+
+  /** A viewed card's picture: the book's cover, or the group's first. */
+  function viewedThumb(item: ViewedItem): string {
+    if (item.book) return thumb(item.book);
+    const tile = item.group.cover ?? item.group.tiles?.[0] ?? null;
+    if (!tile?.thumbnail) return '';
+    return offline || !api ? tile.thumbnail : api.absolute(tile.thumbnail);
+  }
+
+  function viewedHref(item: ViewedItem): string {
+    if (item.book) return `${pagePath}/library/book?id=${encodeURIComponent(item.book.id)}`;
+    return item.entry.group ? viewedGroupHref(pagePath, item.entry.group) : '';
+  }
+
+  function viewedTitle(item: ViewedItem): string {
+    return item.book ? item.book.title : (item.group.name ?? '');
+  }
+
+  function viewedSubtitle(item: ViewedItem): string {
+    if (item.book) return item.book.authors[0]?.name ?? '';
+    return item.group.by === 'series' ? 'Series' : item.group.by === 'author' ? 'Author' : 'Tag';
   }
 
   async function loadCollections() {
@@ -254,10 +285,16 @@
   }
 
   let viewedIdsKey = '';
-  $: viewedIds = ($viewedEntries ?? []).map((e) => e.bookId).slice(0, VIEWED_SHOWN);
+  $: viewedList = ofKinds(kept($viewedEntries ?? [], currentKeep(), Date.now()), {
+    book: $recentlyViewedBooks$,
+    series: $recentlyViewedSeries$,
+    author: $recentlyViewedAuthors$,
+    tag: $recentlyViewedTags$
+  }).slice(0, VIEWED_SHOWN);
+  $: viewedIds = viewedList.map((e) => e.id);
   $: if (api && viewedIds.join() !== viewedIdsKey) {
     viewedIdsKey = viewedIds.join();
-    void loadViewed(viewedIds);
+    void loadViewed(viewedList);
   }
 
   onMount(async () => {
@@ -608,23 +645,22 @@
             >
           </p>
           <div class="sp-cards">
-            {#each viewed as book (book.id)}
+            {#each viewed as item (item.entry.id)}
               <a
                 class="sp-card c-focus"
-                href="{pagePath}/library/book?id={encodeURIComponent(book.id)}"
-                title={book.title}
+                href={viewedHref(item)}
+                title={viewedTitle(item)}
                 data-testid="search-palette-viewed-card"
-                on:click|preventDefault={() =>
-                  go(`${pagePath}/library/book?id=${encodeURIComponent(book.id)}`)}
+                on:click|preventDefault={() => go(viewedHref(item))}
               >
-                {#if thumb(book)}
-                  <img class="sp-cover" src={thumb(book)} alt="" loading="lazy" />
+                {#if viewedThumb(item)}
+                  <img class="sp-cover" src={viewedThumb(item)} alt="" loading="lazy" />
                 {:else}
                   <span class="sp-cover sp-cover-empty" aria-hidden="true"></span>
                 {/if}
-                <span class="sp-card-title">{book.title}</span>
-                {#if book.authors[0]}
-                  <span class="sp-card-author">{book.authors[0].name}</span>
+                <span class="sp-card-title">{viewedTitle(item)}</span>
+                {#if viewedSubtitle(item)}
+                  <span class="sp-card-author">{viewedSubtitle(item)}</span>
                 {/if}
               </a>
             {/each}

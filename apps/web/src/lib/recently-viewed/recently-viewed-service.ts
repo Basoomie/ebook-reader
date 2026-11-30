@@ -16,9 +16,12 @@ import type { SyncEngine } from '$lib/sync/sync-engine';
 import {
   RECENTLY_VIEWED_KIND,
   entryOf,
+  groupEntryId,
+  groupRecordData,
   trimIds,
   type Keep,
-  type ViewedEntry
+  type ViewedEntry,
+  type ViewedGroup
 } from './recently-viewed';
 
 export interface RecentlyViewedDeps {
@@ -66,25 +69,37 @@ export async function recordView(bookId: string, deps: RecentlyViewedDeps): Prom
   }
 }
 
-/** Removes books from the list, on every device. */
-export async function removeViewed(
-  bookIds: readonly string[],
-  deps: RecentlyViewedDeps
-): Promise<void> {
+/** Remembers a view of a series, author or tag page (moves it to the front when there). */
+export async function recordGroupView(group: ViewedGroup, deps: RecentlyViewedDeps): Promise<void> {
   try {
     const engine = await deps.getEngine();
-    for (const id of bookIds) await engine.remove(RECENTLY_VIEWED_KIND, id);
+    const viewedAt = (deps.now ?? Date.now)();
+    await engine.put(RECENTLY_VIEWED_KIND, groupEntryId(group), groupRecordData(group, viewedAt));
+    await trim(engine, deps);
   } catch (error) {
     deps.warn(`Recently viewed: ${message(error)}`);
   }
 }
 
-/** Removes every book from the list, on every device. */
+/** Removes entries (record ids: books, series, authors, tags) from the list, on every device. */
+export async function removeViewed(
+  ids: readonly string[],
+  deps: RecentlyViewedDeps
+): Promise<void> {
+  try {
+    const engine = await deps.getEngine();
+    for (const id of ids) await engine.remove(RECENTLY_VIEWED_KIND, id);
+  } catch (error) {
+    deps.warn(`Recently viewed: ${message(error)}`);
+  }
+}
+
+/** Removes every entry from the list, on every device. */
 export async function clearViewed(deps: RecentlyViewedDeps): Promise<void> {
   try {
     const engine = await deps.getEngine();
     for (const entry of await entriesOf(engine)) {
-      await engine.remove(RECENTLY_VIEWED_KIND, entry.bookId);
+      await engine.remove(RECENTLY_VIEWED_KIND, entry.id);
     }
   } catch (error) {
     deps.warn(`Recently viewed: ${message(error)}`);

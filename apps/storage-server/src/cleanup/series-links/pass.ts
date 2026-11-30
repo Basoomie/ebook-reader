@@ -24,6 +24,13 @@
  *   write   On only: the proposals made again from the reader's current snapshot, then written
  *           through stage 4's field batches (Undo per batch).
  *
+ * Natively (2026-11-30, cleanup.db 48): Natively's sitemap lists only 50,000 books, so a book whose
+ * page is past it never got its id. select: a book without the Natively id a series-mate has, the
+ * series named by a series-mate's stored Natively page; ask: that series page (one per series,
+ * key `series:<id>`); decide: the only listed volume on the book's series number whose title is
+ * the book's own or prints that number (natively-series.ts), never an id another book holds or
+ * two books of the run would take.
+ *
  * Never: a key the book has is changed, a book whose identifiers are the user's is touched, a
  * change the user undid is made again, a value another book holds is added (unless one book).
  */
@@ -40,14 +47,19 @@ import type { FetchQueue, RequestSpec } from '../stage4/queue';
 import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links';
 import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
+import { nativelySeriesOf, parseNativelySeries, pickNativelyItem } from './natively-series';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
 export type SlPhase = (typeof SL_PHASES)[number];
 export type SlMode = 'off' | 'analyse' | 'on';
-export type SlPart = 'isbn' | 'amazon';
-export const SL_PARTS: readonly SlPart[] = ['isbn', 'amazon'];
+export type SlPart = 'isbn' | 'amazon' | 'natively';
+export const SL_PARTS: readonly SlPart[] = ['isbn', 'amazon', 'natively'];
 /** The Calibre identifier each part adds ('isbn': the 読書メーター store list, see STORE_KINDS). */
-export const SL_KEY: Record<SlPart, string> = { isbn: 'isbn', amazon: 'amazon_jp' };
+export const SL_KEY: Record<SlPart, string> = {
+  isbn: 'isbn',
+  amazon: 'amazon_jp',
+  natively: 'natively',
+};
 
 /**
  * The ids a book's 読書メーター listing's store list gives (the 'isbn' part): every one its
@@ -119,7 +131,8 @@ export interface SlProgress {
   cursor: string;
   startedAt: number | null;
   phaseStartedAt: number | null;
-  select: { series: number; totalSeries: number; isbn: number; amazon: number };
+  /** natively: absent in a run made before cleanup.db 48. */
+  select: { series: number; totalSeries: number; isbn: number; amazon: number; natively?: number };
   ask: { asked: number; answered: number; total: number };
   /** Rows by part and state once decided. */
   outcomes: Record<string, number>;
@@ -146,7 +159,7 @@ export function emptySlProgress(run = 1, libraryId: string | null = null): SlPro
     cursor: '',
     startedAt: null,
     phaseStartedAt: null,
-    select: { series: 0, totalSeries: 0, isbn: 0, amazon: 0 },
+    select: { series: 0, totalSeries: 0, isbn: 0, amazon: 0, natively: 0 },
     ask: { asked: 0, answered: 0, total: 0 },
     outcomes: {},
     propose: { done: 0, proposed: 0, held: 0, nothing: 0, yours: 0, undone: 0 },
@@ -429,11 +442,18 @@ export class SeriesLinksPass {
       for (const r of main
         .prepare(
           `SELECT book_id, type, value FROM book_identifiers WHERE book_id IN (${bph})
-             AND type IN (${[...STORE_KINDS, 'amazon_jp', 'bookmeter'].map((k) => `'${k}'`).join(', ')})`,
+             AND type IN (${[...STORE_KINDS, 'amazon_jp', 'bookmeter', 'natively'].map((k) => `'${k}'`).join(', ')})`,
         )
         .all(...list.map((b) => b.bid)) as { book_id: string; type: string; value: string }[])
         (ids.get(r.book_id) ?? ids.set(r.book_id, {}).get(r.book_id)!)[r.type] = r.value;
       const has = (k: string) => list.some((b) => ids.get(b.bid)?.[k]);
+      // The Natively series a series-mate's stored page names (read only where a book lacks it).
+      const natSeries =
+        has('natively') && list.some((b) => !ids.get(b.bid)?.natively)
+          ? this.nativelySeriesFrom(
+              list.map((b) => ids.get(b.bid)?.natively).filter((x): x is string => !!x),
+            )
+          : null;
       const now = Date.now();
       this.db.transaction(() => {
         for (const b of list) {
@@ -457,6 +477,10 @@ export class SeriesLinksPass {
               );
               p.select.amazon++;
             }
+          }
+          if (natSeries && !own.natively && !this.isYours(b.u)) {
+            put.run(this.lib, b.u, b.cid, 'natively', sid, natSeries, now);
+            p.select.natively = (p.select.natively ?? 0) + 1;
           }
         }
       })();
@@ -542,7 +566,28 @@ export class SeriesLinksPass {
     return 'more';
   }
 
+  /** The Natively series named by the first of these Natively books whose stored page names one. */
+  private nativelySeriesFrom(nativelyIds: readonly string[]): string | null {
+    const q = this.db.prepare(
+      "SELECT id FROM fetch_requests WHERE site = 'natively' AND key = ? AND state = 'done'",
+    );
+    for (const nid of nativelyIds) {
+      const r = q.get(nid) as { id: number } | undefined;
+      const body = r ? this.deps.queue.readAnswer(r.id) : null;
+      const sid = body ? nativelySeriesOf(body.toString('utf8')) : null;
+      if (sid) return sid;
+    }
+    return null;
+  }
+
   private request(part: SlPart, source: string): RequestSpec {
+    if (part === 'natively')
+      return {
+        site: 'natively',
+        key: `series:${source}`,
+        url: `https://learnnatively.com/series/${source}/`,
+        priority: SL_PRIORITY,
+      };
     return part === 'isbn'
       ? {
           site: 'bookmeter',
@@ -633,6 +678,60 @@ export class SeriesLinksPass {
           else out('none', null, heldWhy ?? 'Its 読書メーター listing names none of them');
           continue;
         }
+        if (r.part === 'natively') {
+          // The only listed volume on the book's series number with its title.
+          const book = a.snapshotBook(this.lib, r.calibre_uuid);
+          const ex = book ? a.calibreExtras(this.lib, book.calibreId) : null;
+          if (!book) {
+            out('none', null, "The book is not in the reader's snapshot");
+            continue;
+          }
+          const items = parseNativelySeries(body.toString('utf8'));
+          const pick = pickNativelyItem(items, {
+            title: book.title,
+            series: ex?.series ?? null,
+            index: ex?.seriesIndex ?? null,
+          });
+          if (!pick) {
+            out(
+              'none',
+              null,
+              items.length
+                ? 'No one volume of the Natively series is this book'
+                : 'The Natively series page lists no volumes',
+            );
+            continue;
+          }
+          if (held(r.calibre_uuid)('natively', pick.id)) {
+            out('none', pick.id, 'Another book holds this Natively page');
+            continue;
+          }
+          // Two books of the run on one page: neither takes it.
+          const twin = db
+            .prepare(
+              `SELECT calibre_uuid FROM series_links_books WHERE library_id = ? AND part = 'natively'
+                 AND state = 'found' AND value = ? AND calibre_uuid != ?`,
+            )
+            .get(this.lib, pick.id, r.calibre_uuid) as { calibre_uuid: string } | undefined;
+          if (twin) {
+            set.run(
+              'none',
+              pick.id,
+              null,
+              null,
+              'Two books would take this Natively page',
+              null,
+              Date.now(),
+              this.lib,
+              twin.calibre_uuid,
+              'natively',
+            );
+            out('none', pick.id, 'Two books would take this Natively page');
+            continue;
+          }
+          out('found', pick.id, null, pick.title);
+          continue;
+        }
         // Amazon: rule B on the series, the book's own search results as its list.
         const group = this.seriesFacts(r.series_id, r.calibre_uuid);
         const f = group.find((x) => x.uuid === r.calibre_uuid);
@@ -715,6 +814,7 @@ export class SeriesLinksPass {
   }
 
   private nativelyFor(r: BookRow, value: string): string | null {
+    if (r.part === 'natively') return null;
     const ids = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers ?? {};
     if (ids.natively) return null;
     return r.part === 'isbn'
@@ -791,10 +891,16 @@ export class SeriesLinksPass {
       (r) => r.analysis_id !== aid && (r.state === 'proposed' || r.state === 'queued'),
     );
     const add: Record<string, string> = {};
+    // A Natively id from the series page and one from a new ISBN/ASIN that disagree: neither.
+    const nat = new Set<string>();
     for (const f of found) {
-      Object.assign(add, storeValues(f.part, f.value));
-      if (f.natively) add.natively = f.natively;
+      const v = storeValues(f.part, f.value);
+      if (v.natively) nat.add(v.natively);
+      if (f.natively) nat.add(f.natively);
+      delete v.natively;
+      Object.assign(add, v);
     }
+    if (nat.size === 1) add.natively = [...nat][0];
     const { ids, added } = idsWith(book.identifiers, add);
     const now = Date.now();
     let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';

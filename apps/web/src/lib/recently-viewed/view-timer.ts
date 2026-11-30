@@ -9,6 +9,9 @@
  * is visible counts, so a page left in a background tab never counts; leaving the page (or
  * moving to another book) before the time is up records nothing. Each book counts once per
  * visit of its page.
+ *
+ * Part 2 (2026-11-30): the key is any string, so series, author and tag pages use the same
+ * timer with their record id.
  */
 
 export interface ViewTimerDeps {

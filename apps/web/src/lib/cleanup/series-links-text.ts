@@ -12,7 +12,7 @@ import { n } from './cleanup-text';
 
 export type SlMode = 'off' | 'analyse' | 'on';
 export type SlPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
-export type SlPart = 'isbn' | 'amazon';
+export type SlPart = 'isbn' | 'amazon' | 'natively';
 
 export interface SlStatus {
   mode: SlMode;
@@ -20,7 +20,13 @@ export interface SlStatus {
     run: number;
     phase: SlPhase;
     phaseStartedAt: number | null;
-    select: { series: number; totalSeries: number; isbn: number; amazon: number };
+    select: {
+      series: number;
+      totalSeries: number;
+      isbn: number;
+      amazon: number;
+      natively?: number;
+    };
     ask: { asked: number; answered: number; total: number };
     outcomes: Record<string, number>;
     propose: {
@@ -77,7 +83,8 @@ export const SL_PHASES: Record<SlPhase, string> = {
 
 export const PART_LABELS: Record<SlPart, string> = {
   isbn: '読書メーター store list',
-  amazon: 'Amazon'
+  amazon: 'Amazon',
+  natively: 'Natively series page'
 };
 
 /** The stores as the card names them (the server's STORE_LABELS). */
@@ -127,6 +134,7 @@ export function slLinks(
   if (!value) return [];
   let ids: Record<string, string>;
   if (part === 'amazon') ids = { amazon_jp: value };
+  else if (part === 'natively') ids = { natively: value };
   else if (!value.startsWith('{')) ids = { isbn: value };
   else {
     try {
@@ -173,16 +181,22 @@ export function slLines(s: SlStatus | null): string[] {
   const p = s.progress;
   const out: string[] = [];
   const sel = p.select;
-  if (sel.isbn + sel.amazon > 0)
+  if (sel.isbn + sel.amazon + (sel.natively ?? 0) > 0)
     out.push(
-      `Books missing a link their series has: ${n(sel.isbn)} with a 読書メーター listing to read, ${n(sel.amazon)} without the Amazon id (Amazon never asked).`
+      `Books missing a link their series has: ${n(sel.isbn)} with a 読書メーター listing to read, ${n(sel.amazon)} without the Amazon id (Amazon never asked)` +
+        (sel.natively
+          ? `, ${n(sel.natively)} without the Natively id (in a Natively series a series-mate names).`
+          : '.')
     );
   const o = p.outcomes;
   const found = (part: SlPart) => o[`${part}:found`] ?? 0;
   const none = (part: SlPart) => o[`${part}:none`] ?? 0;
   if (Object.keys(o).length)
     out.push(
-      `Found: from 読書メーター store lists ${n(found('isbn'))} books (${n(none('isbn'))} none), Amazon ${n(found('amazon'))} (${n(none('amazon'))} not found).`
+      `Found: from 読書メーター store lists ${n(found('isbn'))} books (${n(none('isbn'))} none), Amazon ${n(found('amazon'))} (${n(none('amazon'))} not found)` +
+        (found('natively') + none('natively')
+          ? `, Natively ${n(found('natively'))} (${n(none('natively'))} not found).`
+          : '.')
     );
   const pr = s.proposals;
   if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)

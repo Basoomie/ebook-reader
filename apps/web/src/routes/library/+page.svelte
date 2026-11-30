@@ -27,6 +27,10 @@
   import LibraryBookRow from '$lib/components/library/library-book-row.svelte';
   import LibraryConnect from '$lib/components/library/library-connect.svelte';
   import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
+  import LibraryGroupMenu from '$lib/components/library/library-group-menu.svelte';
+  import UndoNotice from '$lib/components/confirm/undo-notice.svelte';
+  import { nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
+  import type { HiddenSeries } from '$lib/library/next-in-series';
   import LibraryDisplayMenu from '$lib/components/library/library-display-menu.svelte';
   import LibraryGroupByMenu from '$lib/components/library/library-group-by-menu.svelte';
   import LibraryOpenOverlay from '$lib/components/library/library-open-overlay.svelte';
@@ -166,9 +170,18 @@
     collectionsApi,
     getSyncEngine,
     libraryViewApi,
+    nextInSeriesApi,
     notifySyncConnectionChanged,
+    recentlyViewedApi,
     searchHistoryApi
   } from '$lib/sync/sync-service';
+  import { groupEntryId, viewedGroup } from '$lib/recently-viewed/recently-viewed';
+  import {
+    currentDwellSeconds,
+    currentKinds,
+    recentlyViewedOn$
+  } from '$lib/recently-viewed/settings';
+  import { ViewTimer } from '$lib/recently-viewed/view-timer';
   import { bulkSummaryPlan, skipAutomaticSummaries } from '$lib/summaries/summary-sync';
   import { summaryAutoOnFirstCompletion$ } from '$lib/summaries/settings';
   import {
@@ -261,7 +274,8 @@
    */
   let offline = false;
   /** The series editor (Calibre metadata editing): open on this series page. */
-  let seriesEditOpen = false;
+  /** The series whose editor is open (the series page's header, or a card's ⋮). */
+  let seriesEditing: string | null = null;
   let seriesSaved = false;
 
   /** Who answers the lists: the server, or the offline catalog while offline. */
@@ -525,7 +539,11 @@
 
   onDestroy(() => {
     destroyed = true;
-    if (browser) window.removeEventListener('online', onBrowserOnline);
+    viewTimer.stop();
+    if (browser) {
+      window.removeEventListener('online', onBrowserOnline);
+      document.removeEventListener('visibilitychange', onViewVisibility);
+    }
     clearTimeout(collectionsTimer);
     clearTimeout(sideCountsTimer);
     stopListeners.forEach((off) => off());
@@ -838,6 +856,138 @@
         }
       ]);
     });
+  }
+
+  // ---- a series, author or tag card's ⋮ (2026-11-30) ------------------------
+
+  const nextInSeries = nextInSeriesApi();
+  const hiddenFromNext = nextInSeries.hidden;
+
+  /**
+   * What a card's action last did: a line at the bottom of the screen (the card may be far
+   * down the list), with Undo when the action can be taken back.
+   */
+  let cardNotice: { message: string; undo?: () => Promise<void> } | null = null;
+
+  function groupPinTarget(g: CatalogGroup): PinTarget | null {
+    return g.name === null ? null : { type: g.by, ref: g.name };
+  }
+
+  function toggleGroupPin(g: CatalogGroup) {
+    const target = groupPinTarget(g);
+    if (target) setPinnedToHome(target, !isPinnedToHome($homeRows$, target));
+  }
+
+  /** The card's books as list filters: inside a collection, only the collection's. */
+  function groupListQuery(g: CatalogGroup): BookListQuery | null {
+    const group = { by: g.by, name: g.name };
+    if (collectionId === null) return { library: appliedLibrary || undefined, group };
+    const filter = collectionFilter();
+    return filter ? { ...filter, group } : null;
+  }
+
+  async function tierListFromGroup(g: CatalogGroup) {
+    const a = source();
+    const query = groupListQuery(g);
+    if (!a || !query || g.name === null) return;
+    try {
+      const ids = await a.bookIds(query);
+      await startTierList({ name: g.name, items: ids.slice(0, TIER_MAX_ITEMS) });
+    } catch (error) {
+      showMessage('No tier list made', describe(error));
+    }
+  }
+
+  /** Series hidden from Next in your series under this name (in the open library, if one). */
+  function hiddenRecords(list: HiddenSeries[] | null, name: string | null) {
+    return (list ?? []).filter(
+      (h) => h.name === name && (!appliedLibrary || h.libraryId === appliedLibrary)
+    );
+  }
+
+  /** The libraries this series has books in (Next in your series hides per library). */
+  async function seriesLibraries(g: CatalogGroup): Promise<string[]> {
+    if (appliedLibrary) return [appliedLibrary];
+    const a = source();
+    if (!a || g.name === null) return [];
+    const page = await a.books({ group: { by: 'series', name: g.name }, limit: 200 });
+    return [...new Set(page.books.map((b) => b.libraryId))];
+  }
+
+  async function toggleNextHidden(g: CatalogGroup) {
+    const name = g.name;
+    if (g.by !== 'series' || name === null) return;
+    const hidden = hiddenRecords($hiddenFromNext, name);
+    try {
+      if (hidden.length) {
+        for (const h of hidden) await nextInSeries.show(h.libraryId, name);
+        cardNotice = {
+          message: `Shown again in Next in your series: ${name}`,
+          undo: async () => {
+            for (const h of hidden) await nextInSeries.hide(h.libraryId, name);
+          }
+        };
+        return;
+      }
+      const libraryIds = await seriesLibraries(g);
+      for (const id of libraryIds) await nextInSeries.hide(id, name);
+      cardNotice = {
+        message: `Hidden from Next in your series: ${name}`,
+        undo: async () => {
+          for (const id of libraryIds) await nextInSeries.show(id, name);
+        }
+      };
+    } catch (error) {
+      showMessage(hidden.length ? 'Not shown again' : 'Not hidden', describe(error));
+    }
+  }
+
+  const BLUR_NOTICE: Record<BlurRuleTarget, (name: string, on: boolean) => string> = {
+    tag: (n, on) =>
+      on ? `Covers tagged “${n}” blurred` : `Covers tagged “${n}” no longer blurred`,
+    author: (n, on) => (on ? `Covers by ${n} blurred` : `Covers by ${n} no longer blurred`),
+    series: (n, on) => (on ? `Covers in “${n}” blurred` : `Covers in “${n}” no longer blurred`),
+    collection: (n, on) => (on ? `Covers in “${n}” blurred` : `Covers in “${n}” no longer blurred`)
+  };
+
+  async function setGroupBlur(target: BlurRuleTarget, key: string, blur: boolean) {
+    await view.setCoverRule(target, key, blur);
+    coverRules = await view.coverRules();
+  }
+
+  /** The cover rule from a card: at once, with Undo (the header keeps its dialog). */
+  async function toggleGroupBlur(g: CatalogGroup) {
+    if (g.name === null) return;
+    const target = g.by as BlurRuleTarget;
+    const key = g.name;
+    const blur = !hasCoverRule(coverRules, target, key);
+    try {
+      await setGroupBlur(target, key, blur);
+      cardNotice = {
+        message: BLUR_NOTICE[target](key, blur),
+        undo: () => setGroupBlur(target, key, !blur)
+      };
+    } catch (error) {
+      showMessage('Not saved', describe(error));
+    }
+  }
+
+  async function undoCardNotice() {
+    const undo = cardNotice?.undo;
+    cardNotice = null;
+    if (!undo) return;
+    try {
+      await undo();
+    } catch (error) {
+      showMessage('Not undone', describe(error));
+    }
+  }
+
+  function onSeriesSaved() {
+    // The series page shows its own line under the header; a card has none.
+    if (group) seriesSaved = true;
+    else
+      cardNotice = { message: 'Saved · waiting for the library to show it (about 1–11 minutes)' };
   }
 
   // ---- selection ----------------------------------------------------------
@@ -1291,6 +1441,41 @@
     }
   }
 
+  /**
+   * Recently viewed part 2 (2026-11-30, docs/design/recently-viewed.md): a series, author or
+   * tag page counts once it has been visible for the set time, inside a collection too (it is
+   * remembered as the group itself). No series, the tab lists and the Overview never count.
+   * Never blocks the page: recording failures are only logged.
+   */
+  const recentlyViewed = recentlyViewedApi();
+  const viewTimer = new ViewTimer({
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+    record: () => {
+      const g = viewingGroup;
+      if (g && $recentlyViewedOn$ && currentKinds()[g.by]) void recentlyViewed.recordGroup(g);
+    }
+  });
+  const onViewVisibility = () => viewTimer.visibilityChanged();
+  if (browser) document.addEventListener('visibilitychange', onViewVisibility);
+  /** The group page shown now, as Recently viewed remembers it (null: not a group page). */
+  let viewingGroup: ReturnType<typeof viewedGroup> = null;
+
+  function startGroupView() {
+    const g =
+      group && tab !== 'overview'
+        ? viewedGroup(group.by, group.name, collectionId ? '' : appliedLibrary)
+        : null;
+    viewingGroup = g;
+    if (!g || !$recentlyViewedOn$ || !currentKinds()[g.by]) {
+      viewTimer.stop();
+      return;
+    }
+    viewTimer.start(groupEntryId(g), currentDwellSeconds());
+  }
+
   async function readUrlAndLoad() {
     const params = $page.url.searchParams;
     appliedQuery = params.get('q') ?? '';
@@ -1320,6 +1505,7 @@
       else if (params.get('group'))
         group = { by: requested.by, name: params.get('group') as string };
     }
+    startGroupView();
     sortContext = contextNow();
     sortValue =
       parseSort(params.get('sort'), sortContext) ??
@@ -2485,7 +2671,7 @@
                       ? 'Editing needs the library server, which can’t be reached right now'
                       : undefined}
                     data-testid="series-edit-open"
-                    on:click={() => (seriesEditOpen = true)}
+                    on:click={() => (seriesEditing = seriesEditName)}
                   >
                     <Fa icon={faPen} />
                     Edit series
@@ -2945,9 +3131,32 @@
                 menu={g.name !== null}
                 figureText={groupFigureText(g, sortValue.key)}
                 on:reveal={(ev) => reveal(groupKey(ev.detail))}
-                on:menu={(ev) =>
-                  ev.detail.name !== null && editCoverRule(ev.detail.by, ev.detail.name)}
-              />
+              >
+                <LibraryGroupMenu
+                  slot="menu"
+                  title={g.name ?? ''}
+                  variant={grid ? 'grid' : 'row'}
+                  pinned={!!groupPinTarget(g) &&
+                    isPinnedToHome($homeRows$, { type: g.by, ref: g.name ?? '' })}
+                  blurred={g.name !== null && hasCoverRule(coverRules, g.by, g.name)}
+                  tierListOff={g.bookCount > TIER_MAX_ITEMS
+                    ? `A tier list holds at most ${TIER_MAX_ITEMS} books`
+                    : ''}
+                  editSeriesOff={g.by === 'series' && connection
+                    ? offline
+                      ? 'Editing needs the library server, which can’t be reached right now'
+                      : ''
+                    : null}
+                  nextHidden={g.by === 'series' && $nextInSeriesOn$
+                    ? hiddenRecords($hiddenFromNext, g.name).length > 0
+                    : null}
+                  on:pin={() => toggleGroupPin(g)}
+                  on:tierList={() => tierListFromGroup(g)}
+                  on:editSeries={() => (seriesEditing = g.name)}
+                  on:nextHide={() => toggleNextHidden(g)}
+                  on:blur={() => toggleGroupBlur(g)}
+                />
+              </LibraryGroupCard>
             {/each}
           </ul>
         {:else if !loading && !loadError}
@@ -3195,19 +3404,55 @@
   />
 {/if}
 
-{#if seriesEditOpen && seriesEditName && connection}
+{#if cardNotice}
+  <div
+    class="c-card-notice c-notice fixed inset-x-0 z-30 mx-auto w-fit max-w-[calc(100%-2rem)] shadow-lg"
+  >
+    {#if cardNotice.undo}
+      <UndoNotice
+        message={cardNotice.message}
+        buttonClass="c-btn c-btn-secondary c-btn-sm px-3"
+        testid="group-card-notice"
+        undoTestid="group-card-undo"
+        on:undo={undoCardNotice}
+        on:dismiss={() => (cardNotice = null)}
+      />
+    {:else}
+      <div class="flex items-center gap-2" role="status" data-testid="group-card-notice">
+        <span class="grow">{cardNotice.message}</span>
+        <button
+          class="c-btn c-btn-secondary c-btn-sm min-w-[3rem] px-3"
+          aria-label="Dismiss"
+          title="Dismiss"
+          on:click={() => (cardNotice = null)}>✕</button
+        >
+      </div>
+    {/if}
+  </div>
+{/if}
+
+{#if seriesEditing !== null && connection}
   <SeriesEdit
     api={new CalibreEditApi(connection.serverUrl, connection.token)}
-    name={seriesEditName}
+    name={seriesEditing}
     placement={$seriesEditAs$ === 'modal' ? 'center' : 'side'}
-    on:close={() => (seriesEditOpen = false)}
-    on:saved={() => (seriesSaved = true)}
+    on:close={() => (seriesEditing = null)}
+    on:saved={onSeriesSaved}
   />
 {/if}
 
 <style>
   /* Session 5: the series page's tools: the toggles in one row, their open panels below it
      (the story so far first, above the volumes). */
+  /* A card's ⋮ result: above the phone's bottom bar (3.5rem, below sm), else near the edge. */
+  .c-card-notice {
+    bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  @media (min-width: 640px) {
+    .c-card-notice {
+      bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
   .series-tools {
     display: flex;
     flex-wrap: wrap;
