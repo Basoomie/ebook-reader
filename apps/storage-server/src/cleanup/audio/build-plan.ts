@@ -118,6 +118,8 @@ export interface PlanInputs {
   areaFolders?: AreaFolders;
   /** WP22b: the library's metadata.json tag names (default the Japanese ones). */
   tags?: MetadataTags;
+  /** WP22b: which series names a book's folder (default the Japanese rule, the first). */
+  folderSeries?: FolderSeriesRule;
 }
 
 export interface PlannedFile {
@@ -221,20 +223,43 @@ export interface Layout {
   replaced: number;
 }
 
+/**
+ * Which series a book's folder is named after (WP22b): `first` the first with a position (the
+ * Japanese library, as since WP21e-1); `umbrella` the one with the highest position, on a tie the
+ * one whose name starts another's ("Discworld" #3 over "Discworld: Witches" #1, so every
+ * Discworld novel is in Discworld/; "The Mistborn Saga" #7 over "Wax and Wayne" #4), else the first.
+ */
+export type FolderSeriesRule = 'first' | 'umbrella';
+
 /** The series a folder is named after: the first with a position, else the first. */
-export function folderSeries(series: SeriesEntry[] | null): SeriesEntry | null {
+export function folderSeries(
+  series: SeriesEntry[] | null,
+  rule: FolderSeriesRule = 'first',
+): SeriesEntry | null {
   const s = series ?? [];
-  return s.find((e) => e.position !== null) ?? s[0] ?? null;
+  const numbered = s.filter((e) => e.position !== null);
+  if (rule === 'umbrella' && numbered.length > 1) {
+    const top = Math.max(...numbered.map((e) => e.position as number));
+    const highest = numbered.filter((e) => e.position === top);
+    return (
+      highest.find((e) => numbered.some((o) => o !== e && o.name.startsWith(`${e.name}:`))) ??
+      highest[0]
+    );
+  }
+  return numbered[0] ?? s[0] ?? null;
 }
 
 /** The folders a recording's values give (before collisions). */
-export function layoutOf(v: {
-  title: string;
-  authors: string[];
-  series: SeriesEntry[] | null;
-}): Layout {
+export function layoutOf(
+  v: {
+    title: string;
+    authors: string[];
+    series: SeriesEntry[] | null;
+  },
+  rule: FolderSeriesRule = 'first',
+): Layout {
   const author = cleanSegment(v.authors[0] ?? UNKNOWN_AUTHOR);
-  const s = folderSeries(v.series);
+  const s = folderSeries(v.series, rule);
   const series = s ? cleanSegment(s.name) : null;
   const title = cleanSegment(v.title);
   const prefix = s && s.position !== null ? `Vol ${formatPosition(s.position)} - ` : '';
@@ -401,7 +426,7 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
     const linked = copies.filter((c) => !droppedBy.has(c.key));
     const noValues = Object.keys(unit.values).length === 0;
     const values = bookValues(unit.values, unit.name);
-    const layout = layoutOf(values);
+    const layout = layoutOf(values, inputs.folderSeries ?? 'first');
     // A library without an AI area (English) builds every book in its main folder.
     const area: BuildArea =
       areaDirs.ai !== null &&

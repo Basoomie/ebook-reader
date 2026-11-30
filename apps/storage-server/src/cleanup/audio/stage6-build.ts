@@ -543,8 +543,8 @@ export class AudioStage6 {
         await tick();
       }
       p.counts = result.counts;
-      p.archives = torrentArchives(this.db);
-      p.libraryOther = libraryOtherFiles(this.db);
+      p.archives = torrentArchives(this.db, this.lib);
+      p.libraryOther = libraryOtherFiles(this.db, this.lib);
       p.ids = ids;
       p.inputKey = this.inputKey(ids);
       p.planLongestMs = Math.round(longest);
@@ -1656,7 +1656,7 @@ export class AudioStage6 {
       const authors = Array.isArray(label.authors) ? label.authors : (values.authors as string[]);
       const expected = layoutFolder(
         b.area,
-        layoutOf({ title: label.title, authors, series }),
+        layoutOf({ title: label.title, authors, series }, this.lib.folderSeries),
         this.lib.buildFolders,
       );
       if (folderKey(expected) === folderKey(b.base_folder)) {
@@ -1850,7 +1850,7 @@ export class AudioStage6 {
           .prepare(
             `SELECT id, rel_path FROM audio_files WHERE library = ? AND root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
           )
-          .all() as { id: number; rel_path: string }[]
+          .all(this.lib.key) as { id: number; rel_path: string }[]
       ).filter((r) => !placed.has(r.id));
       return {
         total: all.length,

@@ -3576,7 +3576,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     // rebuilt with the same ids (its rel is unique per library now), foreign keys off and checked.
     // The build's own tables are keyed by their analysis (one per library) and stay as they are.
     sql: `
-      INSERT INTO audio_library_stages (library, stage, updated_at)
+      INSERT OR IGNORE INTO audio_library_stages (library, stage, updated_at)
         VALUES ('english', 6, 0), ('english', 7, 0);
 
       CREATE TABLE audio_switch_v50 (
@@ -3591,7 +3591,8 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_switch;
       DROP TABLE audio_switch;
       ALTER TABLE audio_switch_v50 RENAME TO audio_switch;
-      INSERT INTO audio_switch (id, state, progress_json, updated_at) VALUES (2, 'none', '{}', 0);
+      INSERT OR IGNORE INTO audio_switch (id, state, progress_json, updated_at)
+        VALUES (2, 'none', '{}', 0);
 
       CREATE TABLE audio_covers_state_v50 (
         id            INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
@@ -3605,7 +3606,8 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         SELECT id, state, progress_json, pause_reason, pause_detail, updated_at FROM audio_covers_state;
       DROP TABLE audio_covers_state;
       ALTER TABLE audio_covers_state_v50 RENAME TO audio_covers_state;
-      INSERT INTO audio_covers_state (id, state, progress_json, updated_at) VALUES (2, 'none', '{}', 0);
+      INSERT OR IGNORE INTO audio_covers_state (id, state, progress_json, updated_at)
+        VALUES (2, 'none', '{}', 0);
 
       CREATE TABLE audio_switch_files_v50 (
         run_id       TEXT NOT NULL,

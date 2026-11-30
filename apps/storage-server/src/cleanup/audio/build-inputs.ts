@@ -334,6 +334,7 @@ export async function loadPlanInputs(
     libraryFolder: opts.libraryFolder,
     areaFolders: lib.buildFolders,
     tags: lib.tags,
+    folderSeries: lib.folderSeries,
   };
 }
 

@@ -40,6 +40,8 @@ export interface AudioLibrary {
   tags: { drama: string; multiNarrator: string };
   /** Its row in the one-row-per-library tables (audio_switch, audio_covers_state). */
   stateId: number;
+  /** Which series names a book's folder (build-plan.ts `folderSeries`). */
+  folderSeries: 'first' | 'umbrella';
 }
 
 export const JAPANESE_AUDIO: AudioLibrary = {
@@ -57,6 +59,7 @@ export const JAPANESE_AUDIO: AudioLibrary = {
   oldFolder: 'japanese-old',
   tags: { drama: 'ドラマCD', multiNarrator: '複数ナレーター' },
   stateId: 1,
+  folderSeries: 'first',
 };
 
 export const ENGLISH_AUDIO: AudioLibrary = {
@@ -76,6 +79,9 @@ export const ENGLISH_AUDIO: AudioLibrary = {
   // The user, WP22a decision 4 and WP22b planning (2026-11-30).
   tags: { drama: 'Dramatized', multiNarrator: 'Multiple Narrators' },
   stateId: 2,
+  // WP22b: a book in several series is filed under the umbrella series (every Discworld novel
+  // in Discworld/, not by the store's order of its sub-series).
+  folderSeries: 'umbrella',
 };
 
 export const AUDIO_LIBRARIES: readonly AudioLibrary[] = [JAPANESE_AUDIO, ENGLISH_AUDIO];
