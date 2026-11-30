@@ -29,6 +29,9 @@ export const AUDIO_STAGE_NAMES: Record<number, string> = {
   13: 'Duplicates (same recording)',
   14: 'Online sources (Audible US and UK)',
   15: 'Metadata (rules and AI setup E)',
+  // WP22b: the English build and daily run (rows 16-17).
+  16: 'Build the new library (english-new)',
+  17: 'New arrivals (daily)',
 };
 
 /** Stages with a mode in this build (stage 0 is taken on request). */

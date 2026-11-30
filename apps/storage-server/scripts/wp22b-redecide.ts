@@ -9,6 +9,9 @@
  *     --labels <labels-en.json> --out <dir> [--rules-only]
  *
  * --rules-only: without the corrections list (the rules' own effect).
+ * --japanese: the Japanese library's stage 5 decided again instead (this branch's code on the
+ *   live answers); every audio5 value must come out as the live server stored it, and no English
+ *   value may change. Writes japanese-diff.txt.
  *
  * The working database is a fresh one at this branch's schema, filled from the copy's audio_*,
  * ai_* (stages audio5 and audio5en only) and settings tables; the copy is never changed.
@@ -19,7 +22,7 @@ import path from 'path';
 import { cleanupAi, migrateWorkingCopy } from './lib/cleanup-ai';
 import { AudioStage5, ENGLISH_META } from '../src/cleanup/audio/stage5-meta';
 import { setAudioStageMode } from '../src/cleanup/audio/audio-stages';
-import { ENGLISH_AUDIO, stageRow } from '../src/cleanup/audio/library';
+import { ENGLISH_AUDIO, JAPANESE_AUDIO, stageRow } from '../src/cleanup/audio/library';
 import { EN_CORRECTIONS } from '../src/cleanup/audio/en/corrections';
 
 function arg(name: string): string {
@@ -109,17 +112,54 @@ const asked = () => (db.prepare('SELECT COUNT(*) AS n FROM ai_requests').get() a
 const askedBefore = asked();
 const labelsText = fs.readFileSync(arg('labels'), 'utf8');
 if (process.argv.includes('--rules-only')) ENGLISH_META.corrections = [];
+const japanese = process.argv.includes('--japanese');
 const { runner } = cleanupAi(db, { log: () => undefined });
 const stage = new AudioStage5({
   db,
   runner,
-  library: ENGLISH_AUDIO,
+  library: japanese ? JAPANESE_AUDIO : ENGLISH_AUDIO,
   readLabels: () => ({ text: labelsText, error: null }),
   log: (m) => console.log(m),
 });
-setAudioStageMode(db, stageRow(ENGLISH_AUDIO, 5), 'analyse');
+setAudioStageMode(db, stageRow(japanese ? JAPANESE_AUDIO : ENGLISH_AUDIO, 5), 'analyse');
+
+async function japaneseRun() {
+  const t = Date.now();
+  stage.redecide();
+  const s4 = (stage.progress() as { stage4Id: string }).stage4Id;
+  for (let i = 0; i < 100000; i++) {
+    const r = await stage.step(() => false, s4);
+    if (r === 'done') break;
+    if (r === 'wait') throw new Error('stage 5 waits for answers (the evidence changed)');
+  }
+  const jaAfter = snapshot('audio5');
+  const enAfter = snapshot('audio5en');
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const diff: string[] = [];
+  for (const [k, v] of jaAfter)
+    if (!same(jaBefore.get(k), v))
+      diff.push(
+        `changed ${k.replace('\u0000', ' | ')}: ${JSON.stringify(jaBefore.get(k))} -> ${JSON.stringify(v)}`,
+      );
+  for (const k of jaBefore.keys())
+    if (!jaAfter.has(k)) diff.push(`gone ${k.replace('\u0000', ' | ')}`);
+  let enChanged = 0;
+  for (const [k, v] of enAfter) if (!same(enBefore.get(k), v)) enChanged++;
+  const report = {
+    japaneseRulesKey: stage.progress()!.rulesKey,
+    seconds: Math.round((Date.now() - t) / 1000),
+    aiRequests: { before: askedBefore, after: asked() },
+    japaneseValues: { before: jaBefore.size, after: jaAfter.size, differences: diff.length },
+    englishValuesChanged: enChanged + Math.abs(enAfter.size - enBefore.size),
+  };
+  fs.writeFileSync(path.join(out, 'japanese-diff.txt'), diff.join('\n') + '\n');
+  fs.writeFileSync(path.join(out, 'japanese-report.json'), JSON.stringify(report, null, 1));
+  console.log(JSON.stringify(report, null, 1));
+  db.close();
+}
 
 async function main() {
+  if (japanese) return japaneseRun();
   stage.redecide();
   const s4 = (stage.progress() as { stage4Id: string }).stage4Id;
   for (let i = 0; i < 100000; i++) {
