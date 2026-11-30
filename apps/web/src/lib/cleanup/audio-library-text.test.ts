@@ -9,7 +9,7 @@ import { libraryCopy, libraryText } from './audio-library-text';
 import { STAGE6_HINTS } from './audio-build-text';
 import { SWITCH_HINT } from './audio-switch-text';
 import { CleanupApi } from './cleanup-api';
-import { switchCopy } from '$lib/confirm/confirm-copy';
+import { buildOnCopy, switchCopy } from '$lib/confirm/confirm-copy';
 
 describe('the English library words (WP22b)', () => {
   it('leaves the Japanese words exactly as they are', () => {
@@ -46,6 +46,13 @@ describe('the English library words (WP22b)', () => {
     expect(libraryText(SWITCH_HINT, 'english')).toContain(
       'the library-only files (and your other files with no torrent twin) get their name'
     );
+  });
+
+  it('words the build’s confirmation for English (no AI folder)', () => {
+    const c = libraryCopy(buildOnCopy('Plan: 9 books'), 'english');
+    const text = [c.title, ...c.message].join(' ');
+    expect(text).toContain('metadata.json in media/audiobooks/english-new/.');
+    expect(text).not.toMatch(/japanese|AI books/);
   });
 
   it('changes a confirmation’s title, paragraphs and button', () => {

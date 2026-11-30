@@ -8,6 +8,7 @@ const AI_CLAUSES: [RegExp, string][] = [
   [/ \(and japanese-generated-new\/? for the AI books\)/g, ''],
   [/ \(and japanese-generated-new japanese-generated\)/g, ''],
   [/, [\d,]+ AI books in japanese-generated-new/g, ''],
+  [/ and japanese-generated-new\//g, ''],
   // WP22b: the English switch also keeps every other file of yours with no torrent twin there.
   [
     /(?<![A-Za-z])([Tt])he five library-only files/g,
