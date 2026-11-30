@@ -1807,7 +1807,7 @@ export class AudioStage7 {
     return a ? new AbsClient({ ...a, fetchImpl: this.deps.fetchImpl }) : null;
   }
 
-  /** The library on <absMediaFolder>/japanese (whole paths; a podcasts library is not it). */
+  /** The library on <absMediaFolder>/<the library's folder> (whole paths; a podcasts library is not it). */
   private async absLibrary(client: AbsClient): Promise<{ id: string; name: string } | null> {
     const libs =
       (
@@ -1861,7 +1861,7 @@ export class AudioStage7 {
     }
     try {
       const lib = await this.absLibrary(client);
-      if (!lib) throw new Error('Audiobookshelf has no library on …/japanese');
+      if (!lib) throw new Error(`Audiobookshelf has no library on …/${this.lib.liveFolders.main}`);
       p.abs.library = lib.name;
       const full = (await client.get<{ settings?: { metadataPrecedence?: string[] } }>(
         `/libraries/${encodeURIComponent(lib.id)}`,

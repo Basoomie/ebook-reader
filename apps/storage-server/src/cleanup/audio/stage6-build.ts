@@ -1364,7 +1364,9 @@ export class AudioStage6 {
       ['torrents', 'The torrents unchanged (only link counts grew by the links made)', torrents],
       [
         'library',
-        ctx?.switched ? 'The old library (japanese-old) unchanged' : 'The live library unchanged',
+        ctx?.switched
+          ? `The old library (${this.lib.oldFolder}) unchanged`
+          : 'The live library unchanged',
         library,
       ],
     ] as const) {
@@ -1377,7 +1379,7 @@ export class AudioStage6 {
           `${c.added} added, ${c.removed} removed, ${c.changed} changed, ${c.nlinkWrong} link counts off` +
           (k === 'torrents' ? `; ${d.linkedAsPlanned} files linked as planned` : '') +
           (k === 'library' && absRewritten
-            ? `; ${absRewritten} of Audiobookshelf's own files rewritten or added by it (deleted with japanese-old)`
+            ? `; ${absRewritten} of Audiobookshelf's own files rewritten or added by it (deleted with ${this.lib.oldFolder})`
             : ''),
       });
     }

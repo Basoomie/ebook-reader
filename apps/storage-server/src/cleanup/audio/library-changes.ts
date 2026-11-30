@@ -854,6 +854,7 @@ export class LibraryChanges {
     const rels = this.db.prepare('SELECT rel_path FROM audio_files WHERE id = ?');
     const tagsOf = this.db.prepare('SELECT tags_json FROM audio_file_health WHERE file_id = ?');
     const changes = planLibraryChanges({
+      areaDirs: this.lib.liveFolders,
       fileTags: (b) => {
         const r = b.files[0]
           ? (tagsOf.get(b.files[0].fileId) as { tags_json: string | null } | undefined)
@@ -984,6 +985,7 @@ export class LibraryChanges {
     const rels = this.db.prepare('SELECT rel_path FROM audio_files WHERE id = ?');
     const tagsOf = this.db.prepare('SELECT tags_json FROM audio_file_health WHERE file_id = ?');
     const changes = planLibraryChanges({
+      areaDirs: this.lib.liveFolders,
       fileTags: (b) => {
         const r = b.files[0]
           ? (tagsOf.get(b.files[0].fileId) as { tags_json: string | null } | undefined)

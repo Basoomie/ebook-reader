@@ -9,6 +9,7 @@ import { libraryCopy, libraryText } from './audio-library-text';
 import { STAGE6_HINTS } from './audio-build-text';
 import { SWITCH_HINT } from './audio-switch-text';
 import { CleanupApi } from './cleanup-api';
+import { switchCopy } from '$lib/confirm/confirm-copy';
 
 describe('the English library words (WP22b)', () => {
   it('leaves the Japanese words exactly as they are', () => {
@@ -32,6 +33,18 @@ describe('the English library words (WP22b)', () => {
     ).toBe('Plan: 143 books in english-new, 1,309 hard links');
     expect(libraryText('Waiting: the Japanese Audiobooks library', 'english')).toBe(
       'Waiting: the English Audiobooks library'
+    );
+  });
+
+  it('words the switch’s confirmation for English (no "five", no Japanese folders)', () => {
+    const c = libraryCopy(switchCopy(), 'english');
+    const text = [c.title, ...c.message, c.confirmLabel].join(' ');
+    expect(text).not.toMatch(/japanese|five|AI books/i);
+    expect(c.message[0]).toBe(
+      'english is renamed english-old and english-new becomes english. The library-only files (and your other files with no torrent twin) get their name under the torrents’ _from-library first; the reader’s links are rewritten to the new folders (a copy of ttsu.db is made first).'
+    );
+    expect(libraryText(SWITCH_HINT, 'english')).toContain(
+      'the library-only files (and your other files with no torrent twin) get their name'
     );
   });
 
