@@ -5011,12 +5011,21 @@ export class BookArrivals {
     const facts = r.facts_json ? (JSON.parse(r.facts_json) as Record<string, unknown>) : {};
     if (facts.held) return;
     facts.held = 'identify';
+    const why =
+      'Another new book of this run is the same volume: look at both before either is added';
     this.db
       .prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?')
       .run(JSON.stringify(facts), fileId);
+    // The unit's own state says so too (the Picture books list shows it).
+    this.db
+      .prepare(
+        `UPDATE calibre_arrival_units SET identify_json = json_set(identify_json, '$.held', ?)
+         WHERE id = ? AND identify_json IS NOT NULL`,
+      )
+      .run(why, r.unit_id);
     this.addUnitReview(runId, `identify:${r.unit_id}`, 'identify', r.unit_id, {
       title: (facts.title as string | undefined) ?? null,
-      why: 'Another new book of this run is the same volume: look at both before either is added',
+      why,
       record: null,
     });
   }

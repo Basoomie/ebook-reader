@@ -898,6 +898,13 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         .all() as { detail_json: string }[]
     ).map((r) => (JSON.parse(r.detail_json) as { why: string }).why);
     expect(why.filter((w) => /same volume/.test(w))).toHaveLength(2);
+    // Both books of the pair say why in the Picture books list.
+    const twinUnits = env.cleanupDb
+      .prepare(
+        `SELECT json_extract(identify_json, '$.held') AS held FROM calibre_arrival_units WHERE rel_path LIKE '%第15巻%'`,
+      )
+      .all() as { held: string | null }[];
+    expect(twinUnits.map((u) => /same volume/.test(u.held ?? ''))).toEqual([true, true]);
     expect(
       why.filter((w) => /library has this volume already \(よつばと! 13/.test(w)),
     ).toHaveLength(1);
