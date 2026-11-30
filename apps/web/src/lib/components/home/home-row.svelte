@@ -35,6 +35,7 @@
   import CoverImage from '$lib/components/library/cover-image.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
   import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
+  import ViewedGroupMenu from '$lib/components/library/viewed-group-menu.svelte';
   import { pagePath } from '$lib/data/env';
   import { coverSize } from '$lib/library/cover-size';
   import { formatBookCharCount } from '$lib/library/char-counts';
@@ -233,10 +234,14 @@
               kindLabel={item.kindLabel}
               {infoLine}
               menu={forgettable}
-              menuLabel="Remove from Recently viewed"
               on:reveal={() => dispatch('revealGroup', item)}
-              on:menu={() => dispatch('forgetGroup', item)}
-            />
+            >
+              <ViewedGroupMenu
+                slot="menu"
+                title={item.group.name ?? ''}
+                on:forget={() => dispatch('forgetGroup', item)}
+              />
+            </LibraryGroupCard>
           {/if}
         {/each}
       </ul>

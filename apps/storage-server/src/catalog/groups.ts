@@ -11,9 +11,9 @@
  *
  * Series cards carry the lowest-index volume as cover and every book id (the client
  * computes "3/12 read" from its own book-state records, like the rows). Author, tag and
- * "No series" cards carry up to four collage tiles in the decided order: books you have
- * opened (most recent first), then one lowest-index volume per series (newest series
- * first), then the newest books.
+ * "No series" cards carry up to four collage tiles: one lowest-index volume per series
+ * (newest series first), then the newest books. Books you have opened are not put first
+ * (they made every broad tag show the same covers); collections' own cards still do.
  */
 import type Database from 'better-sqlite3';
 import { SQL_COUNT_SOURCE_KEY } from '../counts/count-records';
@@ -675,7 +675,6 @@ function describeScoped(
   const cards = rows.map((r) => baseCard(opts.by, r));
   const lists: string[][] = [];
   const wanted = new Set<string>();
-  let opened: Map<string, number> | null = null;
   for (const r of rows) {
     const list = members.get(r.gid) ?? [];
     let ids: string[];
@@ -683,8 +682,7 @@ function describeScoped(
       ids = [...list].sort(memberOrder(-1)).map((m) => m.id);
       if (ids.length) wanted.add(ids[0]);
     } else {
-      opened ??= openedAt(db, user.id);
-      ids = collageOf(list, opened);
+      ids = collageOf(list);
       ids.forEach((id) => wanted.add(id));
     }
     lists.push(ids);
@@ -703,22 +701,8 @@ function describeScoped(
   return cards;
 }
 
-/** When you last read each book (live position records). */
-function openedAt(db: Database.Database, userId: string): Map<string, number> {
-  return new Map(
-    db
-      .prepare(
-        `SELECT book_id, MAX(updated_at) FROM sync_records
-          WHERE user_id = ? AND kind = 'position' AND deleted_at IS NULL AND book_id IS NOT NULL
-          GROUP BY book_id`,
-      )
-      .raw()
-      .all(userId) as [string, number][],
-  );
-}
-
-/** pickCollage's order over a scoped group's books: opened, first volumes, newest. */
-function collageOf(list: Member[], opened: Map<string, number>): string[] {
+/** pickCollage's order over a scoped group's books: first volumes, then the newest. */
+function collageOf(list: Member[]): string[] {
   const picked: string[] = [];
   const seriesShown = new Set<number>();
   const add = (m: Member) => {
@@ -726,17 +710,10 @@ function collageOf(list: Member[], opened: Map<string, number>): string[] {
     picked.push(m.id);
     if (m.seriesId !== null) seriesShown.add(m.seriesId);
   };
-  // 1. Books you have opened, most recent first.
-  list
-    .filter((m) => opened.has(m.id))
-    .sort((a, b) => (opened.get(b.id) ?? 0) - (opened.get(a.id) ?? 0))
-    .slice(0, TILE_COUNT)
-    .forEach(add);
-  if (picked.length >= TILE_COUNT) return picked;
   const newest = [...list]
     .sort((a, b) => b.addedAt - a.addedAt || byText(b.id, a.id))
     .slice(0, TILE_SCAN);
-  // 2. One lowest-index volume per series (among the group's books), newest series first.
+  // 1. One lowest-index volume per series (among the group's books), newest series first.
   const firstOrder = memberOrder(1e18);
   for (const m of newest) {
     if (picked.length >= TILE_COUNT) break;
@@ -745,7 +722,7 @@ function collageOf(list: Member[], opened: Map<string, number>): string[] {
     seriesShown.add(m.seriesId);
     if (first) add(first);
   }
-  // 3. The newest books.
+  // 2. The newest books.
   for (const m of newest) add(m);
   return picked;
 }
@@ -944,27 +921,7 @@ function pickCollage(
     if (seriesId !== null) seriesShown.add(seriesId);
   };
 
-  // 1. Books you have opened (live position records), most recent first.
-  const opened = joinConds([
-    { sql: "p.user_id = ? AND p.kind = 'position' AND p.deleted_at IS NULL", params: [user.id] },
-    member,
-    ...visible,
-  ]);
-  for (const r of db
-    .prepare(
-      `SELECT b.id, b.series_id FROM sync_records p
-         CROSS JOIN books b ON b.id = p.book_id
-         CROSS JOIN book_sources s ON s.book_id = b.id AND ${SQL_CATALOG_SOURCE}
-         JOIN libraries l ON l.id = b.library_id AND l.enabled = 1
-         ${opened.sql}
-        GROUP BY b.id ORDER BY MAX(p.updated_at) DESC LIMIT ${TILE_COUNT}`,
-    )
-    .all(...opened.params) as { id: string; series_id: number | null }[]) {
-    add(r.id, r.series_id);
-  }
-  if (picked.length >= TILE_COUNT) return picked;
-
-  // The group's newest books (for steps 2 and 3).
+  // The group's newest books (for steps 1 and 2).
   const memberDriven =
     opts.by === 'author'
       ? 'FROM book_authors gm CROSS JOIN books b ON b.id = gm.book_id'
@@ -987,7 +944,7 @@ function pickCollage(
     )
     .all(...newestCond.params) as { id: string; series_id: number | null }[];
 
-  // 2. One lowest-index volume per series (among the group's books), newest series first.
+  // 1. One lowest-index volume per series (among the group's books), newest series first.
   const firstCond = joinConds([{ sql: 'b.series_id = ?', params: [] }, member, ...visible]);
   const firstVolume = db.prepare(
     `SELECT b.id ${SQL_BOOK_FROM} ${firstCond.sql}
@@ -1001,7 +958,7 @@ function pickCollage(
     if (first) add(first.id, r.series_id);
   }
 
-  // 3. The newest books.
+  // 2. The newest books.
   for (const r of newest) add(r.id, r.series_id);
   return picked;
 }

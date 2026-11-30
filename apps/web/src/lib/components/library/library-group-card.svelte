@@ -5,7 +5,7 @@
    */
   import { formatGroupChars, groupCount, groupTitle } from '$lib/library/format';
   import type { CatalogGroup } from '$lib/library/types';
-  import { faCheck, faEllipsisVertical } from '@fortawesome/free-solid-svg-icons';
+  import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
   import CoverCollage from './cover-collage.svelte';
@@ -18,7 +18,7 @@
   export let readCount = 0;
   export let layout: 'grid' | 'list' = 'grid';
   export let infoLine = true;
-  /** Tags: a "⋯" button for the tag's cover rule. */
+  /** The card's ⋮ menu (slot "menu", library-group-menu.svelte) is shown. */
   export let menu = false;
   /**
    * The tab's figure while it is sorted by one (series-figures.ts; store-ratings.ts
@@ -30,17 +30,11 @@
    * in the info line, where series, authors and tags sit among books.
    */
   export let kindLabel: string | null = null;
-  /** The "⋯" button's words (its event is the same). */
-  export let menuLabel = 'Cover settings';
   /** Recently viewed's Select (grid only): a tap selects instead of opening. */
   export let selectMode = false;
   export let selected = false;
 
-  const dispatch = createEventDispatcher<{
-    reveal: CatalogGroup;
-    menu: CatalogGroup;
-    toggle: CatalogGroup;
-  }>();
+  const dispatch = createEventDispatcher<{ reveal: CatalogGroup; toggle: CatalogGroup }>();
 
   $: hidden = tiles.some((t) => t.blurred);
   $: isSeries = group.by === 'series' && group.name !== null;
@@ -106,15 +100,7 @@
         <div class="grow" />
       {/if}
       {#if menu && !selectMode}
-        <button
-          class="c-btn c-btn-ghost -mr-2 c-btn-icon c-btn-sm"
-          title={menuLabel}
-          aria-label="{menuLabel}: {groupTitle(group)}"
-          data-testid="group-menu"
-          on:click={() => dispatch('menu', group)}
-        >
-          <Fa icon={faEllipsisVertical} />
-        </button>
+        <slot name="menu" />
       {/if}
     </div>
   </li>
@@ -145,15 +131,7 @@
       </div>
     </a>
     {#if menu}
-      <button
-        class="c-btn c-btn-ghost c-btn-icon"
-        title={menuLabel}
-        aria-label="{menuLabel}: {groupTitle(group)}"
-        data-testid="group-menu"
-        on:click={() => dispatch('menu', group)}
-      >
-        <Fa icon={faEllipsisVertical} />
-      </button>
+      <slot name="menu" />
     {/if}
   </li>
 {/if}

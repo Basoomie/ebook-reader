@@ -17,6 +17,7 @@
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
   import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
+  import ViewedGroupMenu from '$lib/components/library/viewed-group-menu.svelte';
   import LibraryOpenOverlay from '$lib/components/library/library-open-overlay.svelte';
   import MessageDialog from '$lib/components/message-dialog.svelte';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -593,13 +594,17 @@
                   kindLabel={kindLabel(item.group)}
                   infoLine={$libraryInfoLine$}
                   menu
-                  menuLabel="Remove from Recently viewed"
                   {selectMode}
                   selected={selected.has(item.entry.id)}
                   on:reveal={() => reveal(item.entry.id)}
                   on:toggle={() => toggle(item.entry.id)}
-                  on:menu={() => forget([item])}
-                />
+                >
+                  <ViewedGroupMenu
+                    slot="menu"
+                    title={item.group.name ?? ''}
+                    on:forget={() => forget([item])}
+                  />
+                </LibraryGroupCard>
               {/if}
             {/each}
           </ul>
