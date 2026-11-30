@@ -1074,6 +1074,8 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     const status = await request(env.app)
       .get('/api/v1/cleanup/arrivals')
       .set(auth(env.userToken()));
+    // The folder's line counts only what On would add: no held or unidentified picture book.
+    expect(status.body.pairs[0].wouldAdd).toBe(status.body.pairs[0].pictures.wouldAdd);
     expect(status.body.pairs[0].pictures).toMatchObject({
       held: 0,
       wouldAdd: 2,

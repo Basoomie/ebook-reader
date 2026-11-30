@@ -143,6 +143,21 @@ export function arrivalsStatus(
       // The counts the triggers of cleanup.db 49 keep (the same as counting the pair's files with
       // LIST_WHERE: 2026-11-30, counted on every poll they held the server up to 1.7 s).
       const c = arrivalPairCounts(db, key);
+      // Manga part C: converted books held for you, or not identified yet, are never added (the
+      // plan leaves them out); the trigger-kept counts don't know them. Through the unit index:
+      // the converted books only, never the pair's other files.
+      const notAddable = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_unit
+             WHERE unit_id IS NOT NULL AND pair_key = ? AND gone_at IS NULL
+               AND outcome IN ('new', 'better') AND json_extract(facts_json, '$.compared') IS NOT NULL
+               AND NOT (outcome = 'better' AND json_extract(facts_json, '$.addedAs') IS NOT NULL)
+               AND (json_extract(facts_json, '$.held') IS NOT NULL
+                 OR json_extract(facts_json, '$.identified') IS NULL)`,
+          )
+          .get(key) as { n: number }
+      ).n;
       return {
         key,
         id: pr.id,
@@ -152,7 +167,7 @@ export function arrivalsStatus(
         // Done once every file was looked at; runs that start after it add when On.
         firstDoneAt: row?.first_done_at ?? null,
         // Compared books only (a stopped run can leave new books not compared yet).
-        wouldAdd: c.wouldAdd,
+        wouldAdd: Math.max(0, c.wouldAdd - notAddable),
         added: c.added,
         // Books and archives not looked at yet (waiting to settle): a first run is done without any.
         waiting: c.waiting,
