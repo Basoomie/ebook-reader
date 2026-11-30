@@ -8,9 +8,12 @@
  *
  *   - A folder that holds pictures itself is one book (one volume per folder, never two).
  *   - A folder whose subfolders hold the pictures gives one book per subfolder.
- *   - A folder with pictures of its own AND picture subfolders (a magazine chapter inside a
- *     volume: 狼と香辛料 16) is held for you (review), as is one whose pages don't sort into an
- *     order; one with fewer than `minPages` pictures is listed (chapters, a lone cover).
+ *   - A folder with pictures of its own AND picture subfolders (decided 2026-11-30, "page by
+ *     page"): a subfolder whose name gives another volume number and holds a book's pages is a
+ *     volume of its own (`NTR Netsuzou Trap/… 1`); any other subfolder (単ページ, 見開き,
+ *     (+color), 特典, leaflet) is the volume's extras, compared page by page with its pages before
+ *     the conversion (extras.ts). A folder whose pages don't sort into an order is held for you;
+ *     one with fewer than `minPages` pictures is listed (chapters, a lone cover).
  *   - mokuro: a picture folder with `<its name>.mokuro` beside it (the OCR file becomes the
  *     book's third format, if Calibre takes it).
  *   - calibre's HTML output (`<page>.html` beside `<page>_files/`) is a book of its own, always
@@ -20,6 +23,7 @@
  * Folder names that only describe the files (`images`, `text`, `OPS`, `…_files`) are never titles.
  */
 import { createHash } from 'crypto';
+import { parseName } from './identify-names';
 
 export const PICTURE = /\.(jpe?g|png|gif|webp|avif|bmp|jxl)$/i;
 const OPF = /\.opf$/i;
@@ -56,6 +60,12 @@ export interface PlannedUnit {
   mokuroSize?: number;
   /** webpage: the page calibre wrote (the conversion's input); epub_folder: the .opf. */
   entry?: string;
+  /**
+   * The volume's extras: the pictures of its non-volume subfolders (rel, size), in order. The
+   * book gets those not already among its pages (decided before the conversion, extras.ts); the
+   * original kept beside the EPUB gets them all.
+   */
+  extras?: [string, number][];
   /** Held for you: why (never converted by itself). */
   hold?: 'nested' | 'order' | 'webpage';
   /** Listed (not a book): why. */
@@ -252,6 +262,31 @@ export async function planUnits(
       .filter((f) => PICTURE.test(f.rel))
       .sort((a, b) => natural(baseOf(a.rel), baseOf(b.rel)));
     const nested = above.has(d);
+    // Its picture subfolders: volumes of their own (another volume number, a book's pages) stay
+    // books of their own; the others are this volume's extras (claimed: never books themselves).
+    let extraFiles: UnitFile[] = [];
+    let volumesInside = false;
+    if (nested && own.length >= minPages) {
+      const ownVolume = parseName(baseOf(d)).volume;
+      const inside = sorted.filter((p) => p !== d && under(d, p) && !GENERIC.test(baseOf(p)));
+      const isVolume = (p: string) => {
+        const v = parseName(baseOf(p)).volume;
+        const pics = (byDir.get(p) ?? []).filter((f) => PICTURE.test(f.rel)).length;
+        return v !== null && v !== ownVolume && pics >= minPages;
+      };
+      const volumes = inside.filter(isVolume);
+      volumesInside = volumes.length > 0;
+      const extraDirs = inside.filter((p) => !volumes.some((v) => under(v, p)));
+      for (const p of extraDirs) {
+        claimed.add(p);
+        extraFiles.push(
+          ...(byDir.get(p) ?? [])
+            .filter((f) => PICTURE.test(f.rel))
+            .sort((a, b) => natural(baseOf(a.rel), baseOf(b.rel))),
+        );
+      }
+    }
+    extraFiles = extraFiles.filter((f, i, a) => a.findIndex((x) => x.rel === f.rel) === i);
     // Pictures in a generic subfolder (images/) belong to the folder above, when it is the only
     // picture folder there (`10_files`, `11_files` side by side stay books of their own).
     const pages = own;
@@ -271,15 +306,26 @@ export async function planUnits(
       bytes: pages.reduce((s, x) => s + x.size, 0),
       titleHint: titleHintOf(rel),
       ...(isMokuro ? { mokuroRel, mokuroSize: mok!.size } : {}),
-      firstSeen: Math.max(...pages.map((x) => x.firstSeen), mok?.firstSeen ?? 0),
-      changedAt: Math.max(...pages.map((x) => x.mtime), mok?.mtime ?? 0),
-      signature: signatureOf(pages, mok ? [mok] : []),
+      ...(extraFiles.length
+        ? { extras: extraFiles.map((x) => [x.rel, x.size] as [string, number]) }
+        : {}),
+      firstSeen: Math.max(
+        ...pages.map((x) => x.firstSeen),
+        ...extraFiles.map((x) => x.firstSeen),
+        mok?.firstSeen ?? 0,
+      ),
+      changedAt: Math.max(
+        ...pages.map((x) => x.mtime),
+        ...extraFiles.map((x) => x.mtime),
+        mok?.mtime ?? 0,
+      ),
+      signature: signatureOf(pages, [...(mok ? [mok] : []), ...extraFiles]),
     };
     if (rel === '')
       unit.listed = 'Pictures at the top of the source folder (no folder names the book)';
     else if (pages.length < minPages)
       unit.listed = `${pages.length} picture${pages.length === 1 ? '' : 's'}: too few for a book (a book needs ${minPages})`;
-    else if (nested) unit.hold = 'nested';
+    else if (nested && !extraFiles.length && !volumesInside) unit.hold = 'nested';
     else if (!pagesOrdered(pages.map((x) => baseOf(x.rel)))) unit.hold = 'order';
     out.push(unit);
   }

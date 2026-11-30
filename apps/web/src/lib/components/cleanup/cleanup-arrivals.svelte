@@ -22,6 +22,7 @@
     OUTCOME_LABELS,
     PICTURE_KIND_LABELS,
     PICTURE_STATE_LABELS,
+    extrasLine,
     picturesLine,
     arrivalsBar,
     arrivalsReportLines,
@@ -409,9 +410,9 @@
                     <span class="text-c-muted"
                       >{PICTURE_KIND_LABELS[str(item.kind)] ?? str(item.kind)}{item.mokuro
                         ? ' (with its .mokuro)'
-                        : ''}{item.pages ? ` · ${n(num(item.pages))} pages` : ''} · {PICTURE_STATE_LABELS[
-                        str(item.state)
-                      ] ?? str(item.state)}{item.split
+                        : ''}{item.pages ? ` · ${n(num(item.pages))} pages` : ''}{extrasLine(
+                        item.extras as { total: number; added: number | null } | null
+                      )} · {PICTURE_STATE_LABELS[str(item.state)] ?? str(item.state)}{item.split
                         ? ` into ${n(num(item.split))} volumes`
                         : ''}{item.outcome
                         ? ` · ${OUTCOME_LABELS[str(item.outcome)] ?? str(item.outcome)}`

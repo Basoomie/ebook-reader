@@ -4768,6 +4768,13 @@ export class BookArrivals {
       this.conversions.prune();
       p.phaseStartDone = 1;
     }
+    // Volumes with extras: their extra pages compared with the volume's (reads the sources).
+    const decided = await this.withDisk(
+      p,
+      () => this.conversions.decideExtras(keys, settleMs, shouldStop),
+      shouldStop,
+    );
+    if (decided === null) return 'wait';
     this.conversions.release(keys, settleMs);
     const built = await this.withDisk(
       p,

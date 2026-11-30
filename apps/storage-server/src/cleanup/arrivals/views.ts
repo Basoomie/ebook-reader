@@ -320,6 +320,9 @@ export function arrivalsList(
         mokuroRel?: string;
         format?: string;
         split?: number;
+        extras?: unknown[];
+        extrasDecided?: boolean;
+        extrasKept?: string[];
       };
       const ident = r.identify_json
         ? (JSON.parse(r.identify_json) as Record<string, unknown>)
@@ -336,6 +339,14 @@ export function arrivalsList(
         mokuro: !!meta.mokuroRel,
         format: meta.format ?? null,
         split: meta.split ?? null,
+        // A volume's extras: how many, and once compared, how many the book gets (the rest are
+        // already among its pages; the original kept beside the EPUB has them all).
+        extras: meta.extras?.length
+          ? {
+              total: meta.extras.length,
+              added: meta.extrasDecided ? (meta.extrasKept ?? []).length : null,
+            }
+          : null,
         identify: ident,
         shown: res?.check?.epubImages ?? null,
       };

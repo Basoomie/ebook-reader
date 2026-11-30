@@ -349,6 +349,21 @@ export const PICTURE_KIND_LABELS: Record<string, string> = {
   kindle: 'Kindle file'
 };
 
+/**
+ * Manga part C: a volume's extras (its 単ページ / (+color) / 特典… subfolder), in words: before
+ * they are compared with its pages, and after (the book gets the new ones; the original kept
+ * beside the EPUB has them all).
+ */
+export function extrasLine(extras: { total: number; added: number | null } | null): string {
+  if (!extras || !extras.total) return '';
+  const pages = (k: number) => `${k.toLocaleString('en-US')} extra page${k === 1 ? '' : 's'}`;
+  if (extras.added === null) return ` · ${pages(extras.total)}, to compare with its pages`;
+  const same = extras.total - extras.added;
+  if (!extras.added)
+    return ` · ${pages(extras.total)}, all already among its pages (kept in the original)`;
+  return ` · ${pages(extras.total)}: ${extras.added.toLocaleString('en-US')} added${same ? `, ${same.toLocaleString('en-US')} already among its pages (kept in the original)` : ''}`;
+}
+
 /** Manga part C: where a picture book is, in words. */
 export const PICTURE_STATE_LABELS: Record<string, string> = {
   waiting: 'waits to settle',

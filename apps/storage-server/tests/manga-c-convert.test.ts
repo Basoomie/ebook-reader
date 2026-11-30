@@ -37,6 +37,7 @@ import {
 } from '../src/cleanup/arrivals/units';
 import { storedZipSize, writeStoredZip, type ZipEntry } from '../src/cleanup/arrivals/zip-write';
 import { archiveFormat } from '../src/cleanup/arrivals/convert';
+import { decideExtras, pageHashes } from '../src/cleanup/arrivals/extras';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { ZipFile } from '../src/migration/zip-read';
 import { openSourceFile } from '../src/calibre/source-fs';
@@ -79,19 +80,52 @@ describe('manga C: what becomes one book (units.ts)', () => {
     );
   });
 
-  it('holds a folder with pictures of its own and a picture folder inside; lists a short one', async () => {
-    const vol = 'old/Spice and Wolf/[小梅けいと×支倉凍砂] 狼と香辛料 第16巻';
+  it('a volume’s non-volume subfolders are its extras (単ページ, 特典 even a long one), never books of their own', async () => {
+    const vol = 'old/Spice and Wolf/[支倉凍砂×小梅けいと] 狼と香辛料 第10巻';
+    const yuru = 'old/Yuru Yuri/ゆるゆり 第11巻';
     const u = await planUnits(
-      files([...pagesOf(vol, 6), ...pagesOf(`${vol}/(一般コミック・雑誌) [電撃マオウ]`, 2)]),
+      files([
+        ...pagesOf(vol, 6),
+        ...pagesOf(`${vol}/単ページ`, 2),
+        ...pagesOf(yuru, 5),
+        ...pagesOf(`${yuru}/特典`, 4),
+      ]),
       3,
     );
-    expect(u.map((x) => [x.rel, x.hold ?? null, x.listed ?? null])).toEqual([
-      [vol, 'nested', null],
-      [
-        `${vol}/(一般コミック・雑誌) [電撃マオウ]`,
-        null,
-        '2 pictures: too few for a book (a book needs 3)',
-      ],
+    expect(
+      u.map((x) => [x.rel, x.hold ?? null, x.listed ?? null, x.pages, x.extras?.length ?? 0]),
+    ).toEqual([
+      [vol, null, null, 6, 2],
+      [yuru, null, null, 5, 4],
+    ]);
+    expect(u[0].extras!.map(([f]) => f)).toEqual(pagesOf(`${vol}/単ページ`, 2));
+    // A changed extra is a new version of the volume.
+    const again = await planUnits(
+      files([
+        ...pagesOf(vol, 6),
+        ...pagesOf(`${vol}/単ページ`, 3),
+        ...pagesOf(yuru, 5),
+        ...pagesOf(`${yuru}/特典`, 4),
+      ]),
+      3,
+    );
+    expect(again[0].signature).not.toBe(u[0].signature);
+  });
+
+  it('subfolders that are volumes of their own stay books; the loose pages beside them are one too (NTR Netsuzou Trap)', async () => {
+    const top = 'old/NTR Netsuzou Trap';
+    const u = await planUnits(
+      files([
+        ...pagesOf(top, 5),
+        ...pagesOf(`${top}/[コダマナオコ] 捏造トラップ−NTR− 1`, 4),
+        ...pagesOf(`${top}/Netsuzou Trap NTR v05`, 4),
+      ]),
+      3,
+    );
+    expect(u.map((x) => [x.rel, x.hold ?? null, x.extras?.length ?? 0])).toEqual([
+      [top, null, 0],
+      [`${top}/[コダマナオコ] 捏造トラップ−NTR− 1`, null, 0],
+      [`${top}/Netsuzou Trap NTR v05`, null, 0],
     ]);
   });
 
@@ -169,6 +203,47 @@ describe('manga C: what becomes one book (units.ts)', () => {
 });
 
 // ---------------------------------------------------------------- what a name says
+
+describe('manga C: a volume’s extras, page by page (extras.ts)', () => {
+  it('sets aside the halves of a joined spread and a spread of two of its pages; keeps a new page', async () => {
+    const [p1, p2, p3, p4] = await Promise.all([1, 2, 3, 4].map((k) => picture(k * 101, 500, 90)));
+    const bonus = await picture(999, 500, 90);
+    // The volume: page 1, the spread of pages 2 and 3 joined (1,000 × 700), page 4.
+    const spread = await sharp({
+      create: { width: 1000, height: 700, channels: 3, background: '#fff' },
+    })
+      .composite([
+        { input: p2, left: 0, top: 0 },
+        { input: p3, left: 500, top: 0 },
+      ])
+      .jpeg()
+      .toBuffer();
+    // The extras: the spread's two single pages (単ページ), pages 1 and 4 side by side, a bonus page.
+    const pair = await sharp({
+      create: { width: 1000, height: 700, channels: 3, background: '#fff' },
+    })
+      .composite([
+        { input: p1, left: 0, top: 0 },
+        { input: p4, left: 500, top: 0 },
+      ])
+      .jpeg()
+      .toBuffer();
+    const volume = await Promise.all([p1, spread, p4].map(pageHashes));
+    const extras = await Promise.all(
+      [await sharp(p2).jpeg({ quality: 70 }).toBuffer(), p3, pair, bonus].map(pageHashes),
+    );
+    const d = decideExtras(volume, extras, 4);
+    expect(d.keep).toEqual([3]);
+    expect(d.same.map((m) => [m.index, m.page, m.half])).toEqual([
+      [0, 1, 'left'],
+      [1, 1, 'right'],
+      [2, 0, null],
+    ]);
+    // A picture that can't be read is never "already there": it is kept.
+    const broken = await pageHashes(Buffer.from('not a picture'));
+    expect(decideExtras(volume, [broken], 4).keep).toEqual([0]);
+  });
+});
 
 describe('manga C: what a name says (identify-names.ts)', () => {
   it('reads the scanners’ and the stores’ forms', () => {
@@ -670,7 +745,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   const units = () =>
     env.cleanupDb
       .prepare(
-        `SELECT u.kind, u.rel_path, u.entry_prefix, u.state, u.detail, f.outcome, f.detail AS file_detail,
+        `SELECT u.kind, u.rel_path, u.entry_prefix, u.state, u.detail, u.pages, f.outcome, f.detail AS file_detail,
            json_extract(f.facts_json, '$.title') AS title
          FROM calibre_arrival_units u LEFT JOIN calibre_arrival_files f ON f.id = u.file_id
          WHERE u.gone_at IS NULL ORDER BY u.rel_path, u.entry_prefix`,
@@ -766,9 +841,23 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       (await pages(seed, 12)).forEach((p, i) =>
         put(`${rel}/${String(i + 1).padStart(3, '0')}.jpg`, p),
       );
-    // A folder with pages of its own and a chapter folder inside: held; the chapter: too short.
+    // A volume with a joined spread, and a 単ページ folder: the spread's two single pages and a
+    // bonus page. The book gets the bonus page only; the original keeps all three.
     (await pages(500, 6)).forEach((p, i) => put(`Nested/vol/${i}.jpg`, p));
-    (await pages(520, 2)).forEach((p, i) => put(`Nested/vol/chapter/${i}.jpg`, p));
+    const [half1, half2] = await pages(540, 2);
+    put(
+      'Nested/vol/6.jpg',
+      await sharp({ create: { width: 1200, height: 840, channels: 3, background: '#fff' } })
+        .composite([
+          { input: half1, left: 0, top: 0 },
+          { input: half2, left: 600, top: 0 },
+        ])
+        .jpeg()
+        .toBuffer(),
+    );
+    put('Nested/vol/単ページ/1.jpg', half1);
+    put('Nested/vol/単ページ/2.jpg', half2);
+    put('Nested/vol/単ページ/3.jpg', await picture(560, 600, 80));
     // A mokuro volume.
     mokuroPages.push(...(await pages(600, 6)));
     mokuroPages.forEach((p, i) => put(`日本史/上巻/${String(i + 1).padStart(3, '0')}.jpg`, p));
@@ -837,8 +926,30 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       // Identified by the library's series (a manga tagged マンガ): its name and people.
       title: 'よつばと! 14',
     });
-    expect(by('Nested/vol')).toMatchObject({ state: 'held' });
-    expect(by('Nested/vol/chapter')).toMatchObject({ state: 'listed' });
+    // The volume with extras: the spread's single pages already there, the bonus page added.
+    expect(by('Nested/vol')).toMatchObject({ state: 'converted', pages: 8 });
+    expect(u.some((x) => x.rel_path.startsWith('Nested/vol/'))).toBe(false);
+    const nestedUnit = env.cleanupDb
+      .prepare(`SELECT file_id, meta_json FROM calibre_arrival_units WHERE rel_path = 'Nested/vol'`)
+      .get() as { file_id: number; meta_json: string };
+    const nm = JSON.parse(nestedUnit.meta_json) as {
+      extrasKept: string[];
+      extrasSame: { rel: string; half: string }[];
+    };
+    expect(nm.extrasKept).toEqual(['Nested/vol/単ページ/3.jpg']);
+    expect(nm.extrasSame.map((x) => [x.rel, x.half])).toEqual([
+      ['Nested/vol/単ページ/1.jpg', 'left'],
+      ['Nested/vol/単ページ/2.jpg', 'right'],
+    ]);
+    // The original kept beside the EPUB has every picture, extras too.
+    const original = env.service.arrivals.conversions.formatSource(nestedUnit.file_id, 1);
+    const sink = new PassThrough();
+    const chunks: Buffer[] = [];
+    sink.on('data', (c: Buffer) => chunks.push(c));
+    await original.write(sink);
+    const kept = await zipEntries(Buffer.concat(chunks));
+    expect(kept.length).toBe(10);
+    expect(Buffer.concat(chunks).length).toBe(original.size);
     // Identified by BOOK☆WALKER: a record of that title and volume whose cover is its first page.
     expect(by('日本史/上巻')).toMatchObject({
       kind: 'mokuro',
@@ -876,7 +987,8 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     const review = env.cleanupDb
       .prepare(`SELECT kind, unit_id FROM calibre_arrival_reviews WHERE kind = 'convert'`)
       .all();
-    expect(review).toHaveLength(1);
+    // No volume with extras is held any more (decided 2026-11-30: page by page).
+    expect(review).toHaveLength(0);
     // The books no store record names wait for you (never added by themselves).
     const identify = env.cleanupDb
       .prepare(`SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE kind = 'identify'`)
@@ -891,7 +1003,8 @@ describe('manga C: a run end to end (Preview, then On)', () => {
             .all(),
         ),
       );
-    expect(identify.n).toBe(8);
+    // + the volume with extras (its names give no store record).
+    expect(identify.n).toBe(9);
     const why = (
       env.cleanupDb
         .prepare(`SELECT detail_json FROM calibre_arrival_reviews WHERE kind = 'identify'`)
@@ -912,9 +1025,9 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       .get('/api/v1/cleanup/arrivals')
       .set(auth(env.userToken()));
     expect(status.body.pairs[0].pictures).toMatchObject({
-      held: 1,
+      held: 0,
       wouldAdd: 2,
-      notIdentified: 8,
+      notIdentified: 9,
       copies: 1,
     });
     const list = await request(env.app)

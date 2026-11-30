@@ -35,6 +35,7 @@ import { checkEpub, type CheckResult, type JobFacts } from '../formats/check';
 import { getSettings } from '../settings';
 import { forEachPage, Slicer } from '../slices';
 import { CONVERTED, settled } from './catalog';
+import { decideExtras as extraPages, pageHashes, type PageHashes } from './extras';
 import { bookNames, type NameFacts } from './identify-names';
 import { PICTURE, planUnits, type PlannedUnit, type UnitFile } from './units';
 import {
@@ -112,6 +113,14 @@ export interface UnitMeta {
   format?: string;
   /** A several-volume archive: its parts are their own units. */
   split?: number;
+  /** folder/mokuro: the volume's extras (its non-volume subfolders' pictures, rel and size). */
+  extras?: [string, number][];
+  /** The extras compared with the volume's pages (extras.ts): the book waits until they are. */
+  extrasDecided?: boolean;
+  /** The extras the book gets (not already among its pages), by rel, in order. */
+  extrasKept?: string[];
+  /** The extras already among its pages: the page (or half of a spread) and how close (bits). */
+  extrasSame?: { rel: string; page: string | null; half: 'left' | 'right' | null; bits: number }[];
 }
 
 /** What the sidecar is handed. */
@@ -348,7 +357,9 @@ export class ArrivalConversions {
       .prepare(
         `UPDATE calibre_arrival_units SET state = 'queued', detail = NULL, updated_at = ?
          WHERE state = 'waiting' AND pair_key IN (${ph}) AND gone_at IS NULL
-           AND first_seen_at <= ? AND changed_at <= ?`,
+           AND first_seen_at <= ? AND changed_at <= ?
+           AND (json_extract(meta_json, '$.extras') IS NULL
+             OR json_extract(meta_json, '$.extrasDecided') = 1)`,
       )
       .run(now, ...pairKeys, now - settleMs, now - settleMs).changes;
   }
@@ -485,8 +496,10 @@ export class ArrivalConversions {
         this.removeStored(old.id);
         retired++;
       }
+      // A volume with extras waits until they are compared with its pages (decideExtras).
       const ready =
         row.state === 'waiting' &&
+        !row.meta.extras &&
         settled({ first_seen_at: row.first, mtime_ms: row.changed }, now, opts.settleMs);
       const r = insert.get({
         pair: pairKey,
@@ -533,6 +546,7 @@ export class ArrivalConversions {
         files: u.files,
         ...(u.mokuroRel ? { mokuroRel: u.mokuroRel, mokuroSize: u.mokuroSize } : {}),
         ...(u.entry ? { entry: u.entry } : {}),
+        ...(u.extras ? { extras: u.extras } : {}),
       };
       upsert(u.kind, u.rel, u.signature, {
         source: null,
@@ -751,8 +765,88 @@ export class ArrivalConversions {
       .run(now + lease, now, id);
   }
 
-  /** What a unit's source is for the sidecar: its name, size and how to stream it. */
-  sourceOf(u: UnitRow): {
+  /**
+   * The settled volumes with extras not yet compared: each volume's pages and its extras hashed
+   * (read under the disk lock, by the caller), the extras already among its pages set aside
+   * (extras.ts; never one that can't be shown to be there). Returns how many were decided.
+   */
+  async decideExtras(
+    pairKeys: string[],
+    settleMs: number,
+    shouldStop: () => boolean,
+    now = Date.now(),
+  ): Promise<number> {
+    if (!pairKeys.length) return 0;
+    const ph = pairKeys.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM calibre_arrival_units INDEXED BY calibre_arrival_units_state
+         WHERE state = 'waiting' AND pair_key IN (${ph}) AND gone_at IS NULL
+           AND first_seen_at <= ? AND changed_at <= ?
+           AND json_extract(meta_json, '$.extras') IS NOT NULL
+           AND json_extract(meta_json, '$.extrasDecided') IS NULL`,
+      )
+      .all(...pairKeys, now - settleMs, now - settleMs) as UnitRow[];
+    const sameBits = getSettings(this.db).convert.extraSameBits;
+    let n = 0;
+    for (const u of rows) {
+      if (shouldStop()) break;
+      const meta = JSON.parse(u.meta_json) as UnitMeta;
+      const read = async (list: [string, number][]): Promise<PageHashes[] | null> => {
+        const out: PageHashes[] = [];
+        for (const [rel, size] of list) {
+          const file = this.deps.sourcePath(u.pair_key, rel);
+          const buf = await fs.promises.readFile(file).catch(() => null);
+          // Changed or gone since it was looked at: the next look makes a new version.
+          if (!buf || buf.length !== size) return null;
+          out.push(await pageHashes(buf));
+          if (shouldStop()) return null;
+        }
+        return out;
+      };
+      const volume = await read(meta.files ?? []);
+      const extras = volume ? await read(meta.extras ?? []) : null;
+      if (!volume || !extras) continue;
+      const d = extraPages(volume, extras, sameBits);
+      const files = meta.files ?? [];
+      const ex = meta.extras ?? [];
+      const next: UnitMeta = {
+        ...meta,
+        extrasDecided: true,
+        extrasKept: d.keep.map((i) => ex[i][0]),
+        extrasSame: d.same.map((m) => ({
+          rel: ex[m.index][0],
+          page: m.page === null ? null : files[m.page][0],
+          half: m.half,
+          bits: m.bits ?? 0,
+        })),
+      };
+      const kept = d.keep.map((i) => ex[i]);
+      this.db
+        .prepare(
+          `UPDATE calibre_arrival_units SET meta_json = ?, pages = ?, bytes = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          JSON.stringify(next),
+          files.length + kept.length,
+          [...files, ...kept].reduce((a, [, b]) => a + b, 0),
+          now,
+          u.id,
+        );
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * What a unit's source is for the sidecar: its name, size and how to stream it. `original`: the
+   * format kept beside the EPUB, a volume's every picture with all its extras (the conversion's
+   * source has only the extras not already among its pages).
+   */
+  sourceOf(
+    u: UnitRow,
+    original = false,
+  ): {
     name: string;
     size: number;
     contentType: string;
@@ -787,7 +881,11 @@ export class ArrivalConversions {
         },
       };
     }
-    const files = meta.files ?? [];
+    const kept = new Set(meta.extrasKept ?? []);
+    const files = [
+      ...(meta.files ?? []),
+      ...(meta.extras ?? []).filter(([rel]) => original || kept.has(rel)),
+    ];
     const base = u.kind === 'webpage' ? u.rel_path : null;
     const entries: ZipEntry[] = files.map(([rel, size], i) => ({
       name:
@@ -1183,7 +1281,10 @@ export class ArrivalConversions {
         size: u.source_size ?? u.bytes ?? 0,
         sha256: u.source_sha256,
       });
-    } else if (u.kind === 'folder' || u.kind === 'mokuro')
+    } else if ((u.kind === 'folder' || u.kind === 'mokuro') && meta.extras?.length)
+      // Every picture, extras too (its own stored CBZ, made again for the add).
+      out.push({ n: 1, name: 'book.cbz', size: this.sourceOf(u, true).size, sha256: null });
+    else if (u.kind === 'folder' || u.kind === 'mokuro')
       out.push({ n: 1, name: 'book.cbz', size: u.source_size ?? 0, sha256: u.source_sha256 });
     else if (u.kind === 'webpage')
       out.push({ n: 1, name: 'book.zip', size: u.source_size ?? 0, sha256: u.source_sha256 });
@@ -1217,7 +1318,7 @@ export class ArrivalConversions {
         write: (out) => pipeline(fs.createReadStream(file), out, { end: false }),
       };
     }
-    const src = this.sourceOf(u);
+    const src = this.sourceOf(u, true);
     return { size: src.size, write: (out) => src.write(out) };
   }
 }

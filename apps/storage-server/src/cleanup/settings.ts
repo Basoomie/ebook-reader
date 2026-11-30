@@ -499,6 +499,11 @@ export interface ConvertSettings {
    * the book's first page (identification; measured at stop 1).
    */
   coverMaxBits: number;
+  /**
+   * A volume's extra page (a 単ページ / 見開き / (+color) / 特典 subfolder's) is already one of
+   * its pages, or half of a joined spread, within this many bits of 64 (D1's page measure).
+   */
+  extraSameBits: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -731,6 +736,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     minPages: 40,
     cacheMaxGB: 200,
     coverMaxBits: 12,
+    extraSameBits: 4,
   },
   formats: {
     textKeptMin: 0.97,
@@ -1312,6 +1318,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         coverMaxBits: num(
           'A store cover is the book’s own within (bits)',
           v.coverMaxBits,
+          0,
+          32,
+          true,
+        ),
+        extraSameBits: num(
+          'An extra page is one of the volume’s within (bits)',
+          v.extraSameBits,
           0,
           32,
           true,

@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  extrasLine,
   arrivalsBar,
   arrivalsReportLines,
   arrivalsSummary,
@@ -216,5 +217,21 @@ describe('the new arrivals card', () => {
       'First run done: 120 books would be added once New arrivals is On.'
     );
     expect(pairLine({ ...p, firstDoneAt: 1, added: 5 }, 'on')).toMatch(/5 added so far/);
+  });
+});
+
+describe('extrasLine (manga part C: a volume’s extras)', () => {
+  it('says how many extra pages, and once compared how many the book gets', () => {
+    expect(extrasLine(null)).toBe('');
+    expect(extrasLine({ total: 24, added: null })).toBe(
+      ' · 24 extra pages, to compare with its pages'
+    );
+    expect(extrasLine({ total: 24, added: 0 })).toBe(
+      ' · 24 extra pages, all already among its pages (kept in the original)'
+    );
+    expect(extrasLine({ total: 49, added: 49 })).toBe(' · 49 extra pages: 49 added');
+    expect(extrasLine({ total: 11, added: 3 })).toBe(
+      ' · 11 extra pages: 3 added, 8 already among its pages (kept in the original)'
+    );
   });
 });
