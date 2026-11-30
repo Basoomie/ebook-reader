@@ -822,12 +822,15 @@ type Key = keyof CleanupSettings;
 /** Keys of the earlier per-stage shape, removed when the settings are saved again. */
 const LEGACY_KEYS = ['gateThresholdPercent', 'stage2'];
 
-function readRaw(db: Database.Database): Map<string, unknown> {
-  const rows = db.prepare('SELECT key, value_json FROM settings').all() as {
+function readRows(db: Database.Database): { key: string; value_json: string }[] {
+  return db.prepare('SELECT key, value_json FROM settings').all() as {
     key: string;
     value_json: string;
   }[];
-  return new Map(rows.map((r) => [r.key, JSON.parse(r.value_json) as unknown]));
+}
+
+function readRaw(db: Database.Database): Map<string, unknown> {
+  return new Map(readRows(db).map((r) => [r.key, JSON.parse(r.value_json) as unknown]));
 }
 
 type Obj = Record<string, unknown>;
@@ -906,8 +909,28 @@ function stage5Bars(value: unknown): GateSettings['stage5'] {
   };
 }
 
+/**
+ * The settings as validated last time, per database, by the stored rows they were made from
+ * (2026-11-29: validated afresh on every call, 811 calls a minute took 12 s of the server's
+ * minute while stage 5 decided; a stored row read is cheap). Each call gets its own copy.
+ */
+const validated = new WeakMap<Database.Database, { key: string; settings: CleanupSettings }>();
+
 export function getSettings(db: Database.Database): CleanupSettings {
-  const raw = fromLegacy(readRaw(db));
+  const rows = readRows(db);
+  let key = '';
+  for (const r of rows) key += `${r.key}\u0000${r.value_json}\u0000`;
+  const hit = validated.get(db);
+  if (hit && hit.key === key) return structuredClone(hit.settings);
+  const settings = validateSettings(
+    new Map(rows.map((r) => [r.key, JSON.parse(r.value_json) as unknown])),
+  );
+  validated.set(db, { key, settings });
+  return structuredClone(settings);
+}
+
+function validateSettings(stored: Map<string, unknown>): CleanupSettings {
+  const raw = fromLegacy(stored);
   const s: CleanupSettings = structuredClone(DEFAULT_SETTINGS);
   for (const key of Object.keys(DEFAULT_SETTINGS) as Key[]) {
     if (!raw.has(key)) continue;
@@ -951,16 +974,21 @@ function clock(name: string, value: unknown): string {
   return value.trim();
 }
 
+/** Time zone names already found valid (building a formatter to check one is slow). */
+const validZones = new Set<string>();
+
 /** An IANA time zone name, or empty (the server's). */
 function zone(name: string, value: unknown): string {
   const v = typeof value === 'string' ? value.trim() : '';
   if (typeof value !== 'string') throw new SettingsError(`${name} must be a time zone name`);
   if (!v) return '';
+  if (validZones.has(v)) return v;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: v }).format(0);
   } catch {
     throw new SettingsError(`${name} must be a time zone name like America/Los_Angeles`);
   }
+  validZones.add(v);
   return v;
 }
 

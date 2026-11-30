@@ -5,7 +5,8 @@
  * asked, "not found" for every other), and the health check is asked every 2 s with a 5 s
  * timeout, as Docker does. Everything stops at the end.
  *
- *   npx ts-node --transpile-only scripts/health-stalls-drive.ts <dist folder> <copies folder> <minutes> <out prefix>
+ *   npx ts-node --transpile-only scripts/health-stalls-drive.ts <dist folder> <copies folder> <minutes> <out prefix> [--page]
+ *   --page: the /cleanup page open as well (its status polls, 5 s after each round).
  *
  * The copies folder holds ttsu.db and cleanup.db (copies, never the live files) and cache/.
  * CALIBRE_DIR is unset (the indexer is off) and nothing leaves the PC: the Natively reader is off,
@@ -54,6 +55,22 @@ type Timed = { at: number; ms: number; ok: boolean };
     },
   );
   const token = tokenOut.trim().split(/\r?\n/).pop().trim();
+  // --page: the /cleanup page open too (its polls, with a device token on the copy).
+  const pageOpen = process.argv.includes('--page');
+  const deviceToken = pageOpen
+    ? execFileSync(
+        process.execPath,
+        [path.join(dist, 'cli.js'), 'token', 'create', 'stand-in page'],
+        {
+          env,
+          encoding: 'utf8',
+        },
+      )
+        .trim()
+        .split(/\r?\n/)
+        .pop()!
+        .trim()
+    : '';
 
   // The server, profiled from inside (a wrapper starts the profiler, then the server).
   const wrapper = path.join(copies, 'profiled-server.cjs');
@@ -188,7 +205,34 @@ s.post('Profiler.enable', () => s.post('Profiler.setSamplingInterval', { interva
     }
   }
 
-  await Promise.all([fetcher(), healthPoll(), uploadPoll()]);
+  // ---- the /cleanup page, as it polls: each status in turn, then 5 s after the last answer
+  const polls: Timed[] = [];
+  async function pagePoll() {
+    if (!pageOpen) return;
+    const get = (p: string) =>
+      fetch(`${base}${p}`, {
+        headers: { authorization: `Bearer ${deviceToken}` },
+        signal: AbortSignal.timeout(60_000),
+      });
+    const libs = (
+      (await (await get('/cleanup/status')).json()) as { cleanupLibraries?: { id: string }[] }
+    ).cleanupLibraries?.map((l) => l.id) ?? [''];
+    while (Date.now() < endAt) {
+      const t = performance.now();
+      let ok = true;
+      for (const lib of libs) {
+        const q = lib ? `?library=${lib}` : '';
+        for (const route of ['/cleanup/status', '/cleanup/series-links', '/cleanup/arrivals'])
+          ok = (await get(route + q).catch(() => null))?.ok === true && ok;
+      }
+      for (const route of ['/cleanup/move', '/cleanup/audio/status'])
+        ok = (await get(route).catch(() => null))?.ok === true && ok;
+      polls.push({ at: Date.now() - startedAt, ms: performance.now() - t, ok });
+      await sleep(5000);
+    }
+  }
+
+  await Promise.all([fetcher(), healthPoll(), uploadPoll(), pagePoll()]);
   await exited;
 
   const ms = health.map((h) => h.ms).sort((a, b) => a - b);
@@ -203,10 +247,13 @@ s.post('Profiler.enable', () => s.post('Profiler.setSamplingInterval', { interva
     answered,
     ratingsAnswered,
     uploads20MB: uploads.map((u) => Math.round(u.ms)),
+    pagePolls: polls.length,
+    pagePollsFailed: polls.filter((x) => !x.ok).length,
+    pagePollMaxMs: polls.length ? Math.round(Math.max(...polls.map((x) => x.ms))) : null,
   };
   fs.writeFileSync(
     `${outPrefix}.health.json`,
-    JSON.stringify({ summary, health, uploads }, null, 1),
+    JSON.stringify({ summary, health, uploads, polls }, null, 1),
   );
   console.log(JSON.stringify(summary));
 })();
