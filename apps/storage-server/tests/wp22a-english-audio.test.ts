@@ -300,6 +300,39 @@ describe("stage 4's checks (Audible US and UK)", () => {
   it('counts a US and a UK record of one production as one edition', () => {
     expect(sameProduction(rec({}), rec({ source: 'audible-uk', id: 'B0UKUKUKUK' }))).toBe(true);
     expect(sameProduction(rec({}), rec({ narrators: ['Other Reader'] }))).toBe(false);
+    // Stop 1: US and UK 2 min apart with their titles in another order; a Booktrack edition of
+    // the same reading is another product.
+    const us = rec({
+      title: 'Judgment Day',
+      subtitle: 'Science of Discworld IV',
+      seconds: 737 * 60,
+    });
+    const uk = rec({
+      source: 'audible-uk',
+      id: 'B00CAXOQKK',
+      title: 'The Science of Discworld IV',
+      subtitle: 'Judgement Day',
+      seconds: 735 * 60,
+    });
+    expect(sameProduction(us, uk)).toBe(true);
+    const lady = rec({ title: 'The Lady of the Lake', subtitle: null, seconds: 1218 * 60 });
+    const ladyUk = rec({
+      source: 'audible-uk',
+      id: 'B01N3NNVAN',
+      title: 'Lady of the Lake',
+      subtitle: 'The Witcher, Book 5',
+      seconds: 1216 * 60,
+    });
+    const booktrack = rec({
+      id: 'B0BBSMK6C3',
+      title: 'The Lady of the Lake: Booktrack Edition',
+      subtitle: null,
+      seconds: 1218 * 60,
+    });
+    expect(sameProduction(lady, ladyUk)).toBe(true);
+    expect(sameProduction(booktrack, ladyUk)).toBe(false);
+    expect(sameProduction(lady, rec({ ...ladyUk, seconds: 1220 * 60 }))).toBe(true);
+    expect(sameProduction(lady, rec({ ...ladyUk, seconds: 1221 * 60 }))).toBe(false);
     expect(exactTitleEn(facts, rec({}))).toBe(true);
   });
 

@@ -230,15 +230,32 @@ export function hitWorthReadingEn(
 }
 
 /**
- * US and UK records of one production: the same narrators and lengths within a minute. They
- * are one edition, not two (the record whose ASIN is in the name, else US, is kept).
+ * US and UK records of one production: the same narrators, lengths within `toleranceSeconds`
+ * (the length check's 2 minutes: stop 1 found the US and UK records of one production 2 min
+ * apart, Lady of the Lake 1,218 / 1,216 and Judgment Day 737 / 735) and one title in common,
+ * title or subtitle, a leading article aside (US "Judgment Day: Science of Discworld IV", UK
+ * "The Science of Discworld IV: Judgement Day"). Another product of the same reading with its
+ * own title ("The Lady of the Lake: Booktrack Edition", music added) is not the same
+ * production. They are one edition, not two (the record whose ASIN is in the name, else US, is
+ * kept).
  */
-export function sameProduction(a: StoreRecord, b: StoreRecord): boolean {
-  if (a.seconds === null || b.seconds === null || Math.abs(a.seconds - b.seconds) > 60)
+export function sameProduction(a: StoreRecord, b: StoreRecord, toleranceSeconds = 120): boolean {
+  if (
+    a.seconds === null ||
+    b.seconds === null ||
+    Math.abs(a.seconds - b.seconds) > toleranceSeconds
+  )
     return false;
   const na = a.narrators.map(personKeyEn).sort().join('|');
   const nb = b.narrators.map(personKeyEn).sort().join('|');
-  return na !== '' && na === nb;
+  if (na === '' || na !== nb) return false;
+  const keys = (r: StoreRecord) =>
+    [r.title, r.subtitle]
+      .filter((t): t is string => !!t)
+      .map((t) => titleKey(t.replace(/^\s*(?:the|a|an)\s+/i, '')))
+      .filter(Boolean);
+  const kb = keys(b);
+  return keys(a).some((k) => kb.includes(k));
 }
 
 /** The exact-title tie-break of the one-record rule, English names. */
