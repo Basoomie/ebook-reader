@@ -83,8 +83,10 @@ export function naturalKey(name: string): (string | number)[] {
 }
 
 export function naturalCompare(a: string, b: string): number {
-  const x = naturalKey(a);
-  const y = naturalKey(b);
+  return compareKeys(naturalKey(a), naturalKey(b)) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function compareKeys(x: (string | number)[], y: (string | number)[]): number {
   for (let i = 0; i < Math.min(x.length, y.length); i++) {
     const p = x[i];
     const q = y[i];
@@ -92,7 +94,7 @@ export function naturalCompare(a: string, b: string): number {
     if (typeof p === 'number' && typeof q === 'number') return p - q;
     return String(p) < String(q) ? -1 : 1;
   }
-  return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
+  return x.length - y.length;
 }
 
 /**
@@ -130,16 +132,40 @@ function signatureOf(files: UnitFile[], extra: UnitFile[] = []): string {
 /**
  * The books a source folder's files make. `files` are the folder's 'other' rows (pictures and the
  * files beside them); `minPages`: fewer pictures than this in a folder is not a book (listed).
+ * `turn` is awaited every few thousand files and every few folders (the server's thread gets a
+ * turn: old/'s 125,000 files took 0.5 s in one piece).
  */
-export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
+export async function planUnits(
+  files: UnitFile[],
+  minPages: number,
+  turn: () => Promise<void> = async () => {},
+): Promise<PlannedUnit[]> {
+  let steps = 0;
+  const tick = async (n = 1) => {
+    steps += n;
+    if (steps >= 2000) {
+      steps = 0;
+      await turn();
+    }
+  };
   const byDir = new Map<string, UnitFile[]>();
   for (const f of files) {
+    await tick();
     const d = dirOf(f.rel);
     let a = byDir.get(d);
     if (!a) byDir.set(d, (a = []));
     a.push(f);
   }
-  const relSet = new Set(files.map((f) => f.rel));
+  const byRel = new Map(files.map((f) => [f.rel, f]));
+  // Sort keys made once per name (a comparison that builds them is 1 s for old/'s 125,000 files).
+  const keys = new Map<string, (string | number)[]>();
+  const keyOf = (n: string) => {
+    let k = keys.get(n);
+    if (!k) keys.set(n, (k = naturalKey(n)));
+    return k;
+  };
+  const natural = (a: string, b: string) =>
+    compareKeys(keyOf(a), keyOf(b)) || (a < b ? -1 : a > b ? 1 : 0);
   const dirs = [...byDir.keys()];
   // Every folder that holds pictures, and every ancestor of one (to see nesting).
   const pictureDirs = new Set(dirs.filter((d) => byDir.get(d)!.some((f) => PICTURE.test(f.rel))));
@@ -147,16 +173,19 @@ export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
   const out: PlannedUnit[] = [];
   const under = (root: string, d: string) => root === '' || d === root || d.startsWith(`${root}/`);
   const filesUnder = (root: string) =>
-    files.filter((f) => under(root, dirOf(f.rel))).sort((a, b) => naturalCompare(a.rel, b.rel));
+    files.filter((f) => under(root, dirOf(f.rel))).sort((a, b) => natural(a.rel, b.rel));
 
   // 1. Unpacked EPUBs: an .opf in a folder named OPS/OEBPS/item (or beside META-INF/mimetype).
-  for (const f of files) {
+  const special = files.filter((f) => OPF.test(f.rel) || HTML.test(f.rel));
+  await tick(files.length);
+  for (const f of special) {
     if (!OPF.test(f.rel)) continue;
+    await tick(500);
     const d = dirOf(f.rel);
     const parent = dirOf(d);
     let root: string | null = null;
     if (/^(ops|oebps|item)$/i.test(baseOf(d)) && d !== '') root = parent;
-    else if (relSet.has(d ? `${d}/mimetype` : 'mimetype')) root = d;
+    else if (byRel.has(d ? `${d}/mimetype` : 'mimetype')) root = d;
     if (root === null || root === '' || [...claimed].some((c) => under(c, root!))) continue;
     claimed.add(root);
     const all = filesUnder(root);
@@ -175,8 +204,9 @@ export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
   }
 
   // 2. calibre's HTML output: <stem>.html beside <stem>_files/ holding pictures.
-  for (const f of files) {
+  for (const f of special) {
     if (!HTML.test(f.rel)) continue;
+    await tick(50);
     const d = dirOf(f.rel);
     if ([...claimed].some((c) => under(c, d))) continue;
     const stem = baseOf(f.rel).replace(HTML, '');
@@ -203,6 +233,8 @@ export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
   // 3. Picture folders. Folders above another picture folder (not a generic one such as images/).
   const sorted = [...pictureDirs].sort();
   const above = new Set<string>();
+  const pictureChildren = new Map<string, number>();
+  for (const p of sorted) pictureChildren.set(dirOf(p), (pictureChildren.get(dirOf(p)) ?? 0) + 1);
   for (const p of sorted) {
     if (GENERIC.test(baseOf(p))) continue;
     for (let a = dirOf(p); ; a = dirOf(a)) {
@@ -211,24 +243,26 @@ export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
     }
   }
   for (const d of sorted) {
+    await tick((byDir.get(d)?.length ?? 0) * 4);
     if ([...claimed].some((c) => under(c, d))) continue;
     // A folder named _ocr (mokuro's own output) holds no pages.
     if (d.split('/').includes('_ocr')) continue;
     const own = byDir
       .get(d)!
       .filter((f) => PICTURE.test(f.rel))
-      .sort((a, b) => naturalCompare(baseOf(a.rel), baseOf(b.rel)));
+      .sort((a, b) => natural(baseOf(a.rel), baseOf(b.rel)));
     const nested = above.has(d);
-    // Pictures in generic subfolders (images/) belong to the folder above them.
+    // Pictures in a generic subfolder (images/) belong to the folder above, when it is the only
+    // picture folder there (`10_files`, `11_files` side by side stay books of their own).
     const pages = own;
     let rel = d;
     if (GENERIC.test(baseOf(d)) && d.includes('/')) {
       const up = dirOf(d);
-      if (!pictureDirs.has(up)) rel = up;
+      if (!pictureDirs.has(up) && (pictureChildren.get(up) ?? 0) === 1) rel = up;
     }
     const mokuroRel = `${rel}.mokuro`;
-    const isMokuro = relSet.has(mokuroRel);
-    const mok = isMokuro ? files.find((f) => f.rel === mokuroRel)! : null;
+    const mok = byRel.get(mokuroRel) ?? null;
+    const isMokuro = mok !== null;
     const unit: PlannedUnit = {
       kind: isMokuro ? 'mokuro' : 'folder',
       rel,
@@ -249,5 +283,6 @@ export function planUnits(files: UnitFile[], minPages: number): PlannedUnit[] {
     else if (!pagesOrdered(pages.map((x) => baseOf(x.rel)))) unit.hold = 'order';
     out.push(unit);
   }
-  return out.sort((a, b) => naturalCompare(a.rel, b.rel));
+  await turn();
+  return out.sort((a, b) => natural(a.rel, b.rel));
 }

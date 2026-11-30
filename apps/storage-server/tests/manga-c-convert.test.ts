@@ -14,12 +14,20 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
+import { brotliCompressSync } from 'zlib';
+import sharp from 'sharp';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addOptionsOk, buildArgs } from '../../cleanup-apply/src/calibredb';
 import { addMetaArgs, arrivalFormatFile } from '../../cleanup-apply/src/arrivals';
 import { archiveVolumes, pictureFolders } from '../../cleanup-apply/src/convert';
-import { bookNames, garbledName, parseName } from '../src/cleanup/arrivals/identify-names';
+import { convertArgs } from '../../cleanup-apply/src/formats';
+import {
+  bookNames,
+  garbledName,
+  parseName,
+  repairName,
+} from '../src/cleanup/arrivals/identify-names';
 import {
   naturalCompare,
   pagesOrdered,
@@ -53,8 +61,8 @@ const pagesOf = (dir: string, n: number, ext = 'jpg') =>
 // ---------------------------------------------------------------- what becomes one book
 
 describe('manga C: what becomes one book (units.ts)', () => {
-  it('a folder of pictures is one book; a series folder gives one per volume folder', () => {
-    const u = planUnits(
+  it('a folder of pictures is one book; a series folder gives one per volume folder', async () => {
+    const u = await planUnits(
       files([
         ...pagesOf('old/Yotsuba/[あずまきよひこ] よつばと 第14巻', 5),
         ...pagesOf('old/Yotsuba/[あずまきよひこ] よつばと 第13巻', 5),
@@ -71,9 +79,9 @@ describe('manga C: what becomes one book (units.ts)', () => {
     );
   });
 
-  it('holds a folder with pictures of its own and a picture folder inside; lists a short one', () => {
+  it('holds a folder with pictures of its own and a picture folder inside; lists a short one', async () => {
     const vol = 'old/Spice and Wolf/[小梅けいと×支倉凍砂] 狼と香辛料 第16巻';
-    const u = planUnits(
+    const u = await planUnits(
       files([...pagesOf(vol, 6), ...pagesOf(`${vol}/(一般コミック・雑誌) [電撃マオウ]`, 2)]),
       3,
     );
@@ -87,8 +95,11 @@ describe('manga C: what becomes one book (units.ts)', () => {
     ]);
   });
 
-  it('pictures loose in a series folder are one book (Doraemon Plus), beside its archives', () => {
-    const u = planUnits(files([...pagesOf('old/Doraemon Plus', 4), 'old/Doraemon Plus/x.rar']), 3);
+  it('pictures loose in a series folder are one book (Doraemon Plus), beside its archives', async () => {
+    const u = await planUnits(
+      files([...pagesOf('old/Doraemon Plus', 4), 'old/Doraemon Plus/x.rar']),
+      3,
+    );
     expect(u).toHaveLength(1);
     expect(u[0]).toMatchObject({
       kind: 'folder',
@@ -97,8 +108,8 @@ describe('manga C: what becomes one book (units.ts)', () => {
     });
   });
 
-  it('a mokuro volume carries its .mokuro; its _ocr folder is no book; a volume-only name takes its parent', () => {
-    const u = planUnits(
+  it('a mokuro volume carries its .mokuro; its _ocr folder is no book; a volume-only name takes its parent', async () => {
+    const u = await planUnits(
       files([
         ...pagesOf('Discord/たぶん世界一わかりやすい日本史/上巻', 4),
         'Discord/たぶん世界一わかりやすい日本史/上巻.mokuro',
@@ -115,8 +126,8 @@ describe('manga C: what becomes one book (units.ts)', () => {
     });
   });
 
-  it('calibre’s HTML output is a book held before its add; an unpacked EPUB is zipped back', () => {
-    const u = planUnits(
+  it('calibre’s HTML output is a book held before its add; an unpacked EPUB is zipped back', async () => {
+    const u = await planUnits(
       files([
         'Discord/世界八番目の不思議1/dbx4dimg.html',
         ...pagesOf('Discord/世界八番目の不思議1/dbx4dimg_files/images', 4, 'jpeg'),
@@ -146,12 +157,12 @@ describe('manga C: what becomes one book (units.ts)', () => {
     );
   });
 
-  it('plans 120,000 pictures in well under a second (old/ holds 119,333 files)', () => {
+  it('plans 120,000 pictures in well under a second (old/ holds 119,333 files)', async () => {
     const many: string[] = [];
     for (let s = 0; s < 47; s++)
       for (let v = 0; v < 15; v++) many.push(...pagesOf(`old/S${s}/V${v}`, 170));
     const t0 = performance.now();
-    const u = planUnits(files(many), 40);
+    const u = await planUnits(files(many), 40);
     expect(u).toHaveLength(47 * 15);
     expect(performance.now() - t0).toBeLessThan(1500);
   });
@@ -219,11 +230,21 @@ describe('manga C: what a name says (identify-names.ts)', () => {
   });
 
   it('a volume-only name takes the title from its parent; a garbled one is used only for its number', () => {
+    // 上/中/下 is a part mark: its series number is stage 4's (two parts or three).
     expect(bookNames(['たぶん世界一わかりやすい日本史', '上巻'])).toMatchObject({
       title: 'たぶん世界一わかりやすい日本史',
       part: '上',
-      volume: 1,
+      volume: null,
     });
+    // old/'s Yamada-kun names: Shift_JIS bytes read one by one (C1 controls among them).
+    const bytes = [
+      0x5b, 0x8b, 0x67, 0x89, 0xcd, 0x94, 0xfc, 0x8a, 0xf3, 0x5d, 0x20, 0x91, 0xe6, 0x30, 0x31,
+      0x8a, 0xaa,
+    ];
+    const mojibake = String.fromCharCode(...bytes);
+    expect(repairName(mojibake)).toBe('[吉河美希] 第01巻');
+    expect(parseName(mojibake)).toMatchObject({ authors: ['吉河美希'], volume: 1 });
+    expect(repairName('Kiss×sis 第02巻')).toBe('Kiss×sis 第02巻');
     expect(garbledName('[gÏüö] Rc ñ€7Ï æ01ª')).toBe(true);
     expect(bookNames(['Yamada-kun and the Seven Witches', '[gÏüö] Rc ñ€7Ï æ01ª'])).toMatchObject({
       title: 'Yamada-kun and the Seven Witches',
@@ -349,6 +370,25 @@ describe('manga C: the apply sidecar 1.9.0', () => {
     expect(buildArgs('remove_format', login, ['12', 'MOKURO'])).toContain('MOKURO');
   });
 
+  it('converts picture books without calibre’s generated title cover, in Japanese; the formats pass keeps its own form', () => {
+    const w = path.resolve('/w');
+    const args = convertArgs('comic-import', path.join(w, 'in.cbz'), path.join(w, 'out.epub'), w);
+    expect(args.slice(2)).toEqual([
+      '--no-process',
+      '--dont-grayscale',
+      '--keep-aspect-ratio',
+      '--no-default-epub-cover',
+      '--language',
+      'ja',
+    ]);
+    expect(
+      convertArgs('comic', path.join(w, 'in.cbz'), path.join(w, 'out.epub'), w).slice(2),
+    ).toEqual(['--no-process', '--dont-grayscale', '--keep-aspect-ratio']);
+    expect(() =>
+      convertArgs('comic-import', '/elsewhere/in.cbz', path.join(w, 'out.epub'), w),
+    ).toThrow();
+  });
+
   it('an archive of several volume folders is one book per folder (folders below the least left out)', () => {
     const e = (n: string) => ({ name: n, size: 1 });
     const two = [
@@ -427,6 +467,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   let src: string;
   let apply: string;
   const libPages: Buffer[] = [];
+  const mokuroPages: Buffer[] = [];
   const pageNumber = (n: string) => n;
 
   const settle = async () => {
@@ -569,12 +610,52 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         .expect(200);
     }
   };
+  /**
+   * The fetch container: BOOK☆WALKER's search finds a record only for 日本史 上 (its cover is
+   * the volume's first page); every other book has none (it waits for you).
+   */
+  const MOKURO_RECORD = '7a1c3d4e-0000-4000-8000-0000000000aa';
+  // The fetcher's clock runs ahead (each claim a minute later), so the sites' pace never holds it.
+  let fetchClock = Date.now();
+  const playFetch = async () => {
+    const q = env.service.fetchQueue;
+    for (let i = 0; i < 20; i++) {
+      fetchClock = Math.max(fetchClock, Date.now()) + 60_000;
+      const got = q.claim(fetchClock, 0, '1.6.0').requests;
+      if (!got.length) return;
+      for (const c of got) {
+        const u = decodeURIComponent(c.url);
+        let body: Buffer | string = '';
+        if (u.includes('/search/'))
+          body = u.includes('word=日本史 上')
+            ? `<a href="https://bookwalker.jp/de${MOKURO_RECORD}/" class="m-book-item__title" title="たぶん世界一わかりやすい日本史 上">x</a>`
+            : '<html></html>';
+        else if (u.includes(MOKURO_RECORD))
+          body = `<html><head><meta property="og:image" content="https://rimg.bookwalker.jp/9/c.jpg"><script type="application/ld+json">{"name":"たぶん世界一わかりやすい日本史 上"}</script></head><body><dl class="t-c-product-main-data__authors"><dt>著者</dt><dd><a href="https://bookwalker.jp/author/9/">山﨑圭一</a></dd></dl></body></html>`;
+        else if (u.includes('rimg.bookwalker.jp'))
+          body = await sharp(mokuroPages[0]).resize(300).jpeg({ quality: 70 }).toBuffer();
+        q.report(
+          c.id,
+          c.leaseToken,
+          {
+            status: 200,
+            ms: 1,
+            error: null,
+            body: brotliCompressSync(typeof body === 'string' ? Buffer.from(body) : body),
+            encoding: 'br',
+          },
+          fetchClock,
+        );
+      }
+    }
+  };
   const steps = async (max = 300) => {
     for (let i = 0; i < max; i++) {
       await settle();
       await playArchives();
       await settle();
       await playConverts();
+      await playFetch();
       const r = await env.service.arrivals.step();
       if (r === 'idle') return;
       if (r === 'wait') {
@@ -620,9 +701,12 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     });
     env = made.env;
     libPages.push(...(await pages(300, 12)));
+    // A manga of the library (tagged マンガ, in its series): volume 14's names find its series.
     await env.lib.addBook({
       title: 'よつばと! 13',
       authors: ['あずまきよひこ'],
+      series: { name: 'よつばと!', index: 13 },
+      tags: ['マンガ'],
       epub: pictureEpub('よつばと! 13', libPages),
     });
     await made.setup();
@@ -676,9 +760,8 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     (await pages(500, 6)).forEach((p, i) => put(`Nested/vol/${i}.jpg`, p));
     (await pages(520, 2)).forEach((p, i) => put(`Nested/vol/chapter/${i}.jpg`, p));
     // A mokuro volume.
-    (await pages(600, 6)).forEach((p, i) =>
-      put(`日本史/上巻/${String(i + 1).padStart(3, '0')}.jpg`, p),
-    );
+    mokuroPages.push(...(await pages(600, 6)));
+    mokuroPages.forEach((p, i) => put(`日本史/上巻/${String(i + 1).padStart(3, '0')}.jpg`, p));
     put('日本史/上巻.mokuro', '{"version":"0.2.1","pages":[]}');
     // A CBZ, and a zip of two volume folders (no EPUB: the archives phase leaves it).
     put(
@@ -741,11 +824,17 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(by('Yotsuba/[あずまきよひこ] よつばと 第14巻')).toMatchObject({
       state: 'converted',
       outcome: 'new',
-      title: 'よつばと 14',
+      // Identified by the library's series (a manga tagged マンガ): its name and people.
+      title: 'よつばと! 14',
     });
     expect(by('Nested/vol')).toMatchObject({ state: 'held' });
     expect(by('Nested/vol/chapter')).toMatchObject({ state: 'listed' });
-    expect(by('日本史/上巻')).toMatchObject({ kind: 'mokuro', outcome: 'new', title: '日本史 上' });
+    // Identified by BOOK☆WALKER: a record of that title and volume whose cover is its first page.
+    expect(by('日本史/上巻')).toMatchObject({
+      kind: 'mokuro',
+      outcome: 'new',
+      title: 'たぶん世界一わかりやすい日本史 上',
+    });
     expect(by('Discord/その男 1.cbz')).toMatchObject({ kind: 'archive', outcome: 'new' });
     expect(by('Angel Beats vol 01-02.zip')).toMatchObject({
       kind: 'archive',
@@ -778,10 +867,20 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       .prepare(`SELECT kind, unit_id FROM calibre_arrival_reviews WHERE kind = 'convert'`)
       .all();
     expect(review).toHaveLength(1);
+    // The books no store record names wait for you (never added by themselves).
+    const identify = env.cleanupDb
+      .prepare(`SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE kind = 'identify'`)
+      .get() as { n: number };
+    expect(identify.n).toBe(5);
     const status = await request(env.app)
       .get('/api/v1/cleanup/arrivals')
       .set(auth(env.userToken()));
-    expect(status.body.pairs[0].pictures).toMatchObject({ held: 1, wouldAdd: 7, copies: 1 });
+    expect(status.body.pairs[0].pictures).toMatchObject({
+      held: 1,
+      wouldAdd: 2,
+      notIdentified: 5,
+      copies: 1,
+    });
     const list = await request(env.app)
       .get('/api/v1/cleanup/arrivals/lists/pictures?limit=50')
       .set(auth(env.userToken()));
@@ -828,16 +927,23 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       }[];
     };
     expect(batch).toBeTruthy();
-    const yotsuba = batch.items.find((i) => i.title === 'よつばと 14')!;
-    expect(yotsuba.addTitle).toBe('よつばと 14');
+    expect(batch.items.map((i) => i.title).sort()).toEqual(
+      ['たぶん世界一わかりやすい日本史 上', 'よつばと! 14'].sort(),
+    );
+    const yotsuba = batch.items.find((i) => i.title === 'よつばと! 14')!;
+    expect(yotsuba.addTitle).toBe('よつばと! 14');
     expect(yotsuba.meta).toMatchObject({
-      series: 'よつばと',
+      series: 'よつばと!',
       seriesIndex: 14,
       languages: 'jpn',
       authors: ['あずまきよひこ'],
     });
     expect(yotsuba.formats?.map((f) => f.name)).toEqual(['book.cbz']);
-    const mok = batch.items.find((i) => i.title === '日本史 上')!;
+    const mok = batch.items.find((i) => i.title === 'たぶん世界一わかりやすい日本史 上')!;
+    expect(mok.meta).toMatchObject({
+      authors: ['山﨑圭一'],
+      identifiers: { bookwalker: MOKURO_RECORD },
+    });
     expect(mok.formats?.map((f) => f.name)).toEqual(['book.cbz', 'book.mokuro']);
     // The CBZ handed to the add is the very file that was converted (same SHA-256).
     const got = await request(env.app)
@@ -855,8 +961,15 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       .get(`/api/v1/cleanup-apply/arrivals/items/${mok.itemId}/formats/2`)
       .set(auth(apply));
     expect(mokuro.status).toBe(200);
-    // A volume of the split archive keeps the CBZ the sidecar made of its folder.
-    const vol = batch.items.find((i) => i.title === 'Angel Beats 1');
-    expect(vol?.formats?.[0].name).toBe('book.cbz');
+    // A volume of the split archive (not identified: it waits) keeps the CBZ the sidecar made of
+    // its folder, for when you add it.
+    const part = env.cleanupDb
+      .prepare(
+        `SELECT file_id FROM calibre_arrival_units WHERE kind = 'archive_part' AND entry_prefix = 'vol 01'`,
+      )
+      .get() as { file_id: number };
+    expect(env.service.arrivals.conversions.extraFormats(part.file_id).map((f) => f.name)).toEqual([
+      'book.cbz',
+    ]);
   }, 300_000);
 });

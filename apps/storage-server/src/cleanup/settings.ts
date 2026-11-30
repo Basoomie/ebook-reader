@@ -411,6 +411,9 @@ export const CALIBRE_FETCH_SITES = [
   // and a google id's volume (Google Books' book page). Fetcher 1.5.0 and later only.
   'ndlsearch',
   'googlebooks',
+  // Manga part C (stop 0, answer 3): an English or romaji series folder's Japanese title, from
+  // AniList's GraphQL API (one POST per series). Fetcher 1.6.0 and later only.
+  'anilist',
 ] as const;
 /** The audiobook cleanup's sites (WP21c): Audible, kikubon, audiobook.jp and their samples. */
 export const AUDIO_FETCH_SITES = [
@@ -491,6 +494,11 @@ export interface ConvertSettings {
   minPages: number;
   /** Converted EPUBs waiting in the server's cache, at most (GB): conversions wait beyond it. */
   cacheMaxGB: number;
+  /**
+   * A store record's cover is the book's own when its pHash is within this many bits (of 64) of
+   * the book's first page (identification; measured at stop 1).
+   */
+  coverMaxBits: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -722,6 +730,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   convert: {
     minPages: 40,
     cacheMaxGB: 200,
+    coverMaxBits: 12,
   },
   formats: {
     textKeptMin: 0.97,
@@ -759,6 +768,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       sudachi: { enabled: true, intervalSeconds: 0, inFlight: 1 },
       ndlsearch: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      anilist: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
@@ -1299,6 +1309,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       return {
         minPages: num('A picture book has at least (pictures)', v.minPages, 1, 10_000, true),
         cacheMaxGB: num('Converted books waiting, at most (GB)', v.cacheMaxGB, 1, 100_000),
+        coverMaxBits: num(
+          'A store cover is the book’s own within (bits)',
+          v.coverMaxBits,
+          0,
+          32,
+          true,
+        ),
       } satisfies ConvertSettings;
     }
     case 'formats': {

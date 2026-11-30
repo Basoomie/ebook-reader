@@ -421,7 +421,7 @@ export class ArrivalConversions {
     );
     sl.part('convert: plan the books');
     await sl.turn();
-    const planned = planUnits(files, s.minPages);
+    const planned = await planUnits(files, s.minPages, () => sl.maybeTurn());
     files.length = 0;
     await sl.turn();
     sl.part('convert: write the books');
@@ -581,9 +581,11 @@ export class ArrivalConversions {
     for (const f of fileRows) {
       let kind: 'archive' | 'kindle' | null = null;
       if (f.kind === 'book') kind = BOOK_FORMATS_CONVERTED[f.format] ?? null;
+      // An archive without an EPUB, or one bsdtar can't read (solid RARs: "RAR solid archive
+      // support unavailable"; names in two encodings): calibre's own readers try it (stop 0).
       else if (
         f.kind === 'archive' &&
-        (f.archive_state === 'no_books' || f.archive_state === 'not_archive')
+        ['no_books', 'not_archive', 'failed', 'names'].includes(f.archive_state ?? '')
       )
         kind = 'archive';
       if (!kind) continue;

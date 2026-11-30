@@ -21,7 +21,9 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'kikubon.jp',
   'audiobook.jp',
   // Store ids on several books (1.5.0, 2026-11-28): NDL Search's ISBN records.
-  'ndlsearch.ndl.go.jp'
+  'ndlsearch.ndl.go.jp',
+  // Manga part C (1.6.0, 2026-11-30): an English series folder's Japanese title (AniList's API).
+  'graphql.anilist.co'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

@@ -4,7 +4,7 @@ import { brotliCompressSync, constants as zc } from 'zlib';
 import type { FetchConfig } from './config';
 import { allowedUrl } from './hosts';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const DEFAULT_ACCEPT = 'text/html,application/json,application/xml;q=0.9,*/*;q=0.8';
@@ -109,7 +109,11 @@ export class Fetcher {
       Accept: c.accept ?? DEFAULT_ACCEPT,
       'Accept-Encoding': 'gzip, deflate, br'
     };
-    if (c.method === 'POST') headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    // 1.6.0: a JSON body (AniList's GraphQL) is sent as JSON; every other POST as a form.
+    if (c.method === 'POST')
+      headers['Content-Type'] = (c.body ?? '').trimStart().startsWith('{')
+        ? 'application/json'
+        : 'application/x-www-form-urlencoded';
     if (c.url.includes('/api/v1/books/') && c.url.endsWith('external_book_stores.json')) {
       headers['X-Requested-With'] = 'XMLHttpRequest';
     }

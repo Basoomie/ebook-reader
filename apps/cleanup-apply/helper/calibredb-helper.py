@@ -12,7 +12,8 @@
 # under TTSU_EXPORT_DIRS (the quarantine; 1.8.0 also its conversion folder) only; `add` (1.6.1) in exactly the sidecar's three forms:
 # a quarantined export folder (`--duplicates --one-book-per-directory <folder>` under
 # TTSU_EXPORT_DIRS: the move and Undo's re-add) and one arrival EPUB from its own temporary
-# folder (`--duplicates [--title <title>] <…/ttsu-arrival-<n>/<name>.epub>`). The sidecar builds
+# folder (`--duplicates [--title <title>] <…/ttsu-arrival-<n>/<name>.epub>`; 1.9.0: also with
+# --authors/--series/--series-index/--languages/--identifier for a converted book). The sidecar builds
 # and checks the arguments; this checks them again.
 #
 # Protocol: one JSON object per line on stdin {"id", "args", "password"}; one line per answer
@@ -83,7 +84,44 @@ def check_add(raw):
     if (len(a) == 4 and a[0] == '--duplicates' and a[1] == '--title' and a[2].strip()
             and chr(10) not in a[2] and chr(13) not in a[2] and ARRIVAL_FILE.match(a[3])):
         return
+    # 1.9.0 (manga part C): a converted book's add with its identified values, each option with a
+    # plain value, at most once (identifiers at most 10): the sidecar's addOptionsOk, again.
+    if len(a) >= 4 and a[0] == '--duplicates' and ARRIVAL_FILE.match(a[-1]) and add_options_ok(a[1:-1]):
+        return
     raise SystemExit('add takes a quarantined folder or one arrival EPUB')
+
+
+def plain(v):
+    return (isinstance(v, str) and v.strip() != '' and not v.startswith('-') and len(v) <= 300
+            and not any(ord(c) < 0x20 or ord(c) == 0x7f for c in v))
+
+
+def add_options_ok(opts):
+    if len(opts) % 2:
+        return False
+    seen, ids = set(), 0
+    for k, v in zip(opts[0::2], opts[1::2]):
+        if k == '--identifier':
+            ids += 1
+            if ids > 10 or not re.match(r'^[a-z0-9_]{1,30}:[^\s,:]{1,200}$', v, re.IGNORECASE):
+                return False
+            continue
+        if k in seen:
+            return False
+        seen.add(k)
+        if k in ('--title', '--series'):
+            ok = plain(v)
+        elif k == '--authors':
+            ok = plain(v) and ',' not in v
+        elif k == '--series-index':
+            ok = re.match(r'^\d{1,4}(\.\d{1,2})?$', v) is not None
+        elif k == '--languages':
+            ok = re.match(r'^[a-z]{3}$', v) is not None
+        else:
+            ok = False
+        if not ok:
+            return False
+    return '--series-index' not in seen or '--series' in seen
 
 
 def check(cmd, opts, rest, raw=()):

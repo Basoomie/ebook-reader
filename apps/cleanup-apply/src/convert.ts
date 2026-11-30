@@ -377,7 +377,7 @@ export class ConvertWorker {
         const cbz = this.partFile(work, n, 'cbz');
         const epub = this.partFile(work, n, 'epub');
         await fw.helper(['pack', path.join(all, v), cbz], work, timeoutMs);
-        await fw.convert('comic', cbz, epub, work, timeoutMs);
+        await fw.convert('comic-import', cbz, epub, work, timeoutMs);
         res.parts.push({
           n,
           prefix: v,
@@ -406,7 +406,7 @@ export class ConvertWorker {
       };
     const comic = path.join(work, `in.${ext}`);
     await fsp.copyFile(src, comic);
-    await fw.convert('comic', comic, out, work, timeoutMs);
+    await fw.convert('comic-import', comic, out, work, timeoutMs);
     return finish('comic', d.mokuro ? 'mokuro' : 'images', d.images, false);
   }
 }

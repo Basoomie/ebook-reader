@@ -196,7 +196,15 @@ export function mokuroPagesHeld(
 }
 
 /** What a job does with a file, by its kind: convert, extract, or list and leave. */
-export type Method = 'convert' | 'extract' | 'comic' | 'rebuild' | 'html' | 'htmlz' | 'txt';
+export type Method =
+  | 'convert'
+  | 'extract'
+  | 'comic'
+  | 'comic-import'
+  | 'rebuild'
+  | 'html'
+  | 'htmlz'
+  | 'txt';
 
 /** The ebook-convert arguments of a method (paths only inside the job's work folder). */
 export function convertArgs(method: Method, input: string, output: string, work: string): string[] {
@@ -209,6 +217,20 @@ export function convertArgs(method: Method, input: string, output: string, work:
     throw new Error('ebook-convert writes only an EPUB or a text file');
   if (method === 'comic' && /\.epub$/i.test(output))
     return [input, output, '--no-process', '--dont-grayscale', '--keep-aspect-ratio'];
+  // 1.9.0 (manga part C, the import): the same, without calibre's generated cover (a picture of
+  // the title, "in", that would open every book and differ between two copies of the same pages:
+  // the e2e, 2026-11-30); the first page is the cover. Japanese, as the import's folders are.
+  if (method === 'comic-import' && /\.epub$/i.test(output))
+    return [
+      input,
+      output,
+      '--no-process',
+      '--dont-grayscale',
+      '--keep-aspect-ratio',
+      '--no-default-epub-cover',
+      '--language',
+      'ja'
+    ];
   return [input, output];
 }
 

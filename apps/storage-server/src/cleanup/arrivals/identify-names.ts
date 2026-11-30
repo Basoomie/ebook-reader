@@ -34,7 +34,8 @@ const EXT = /\.(zip|rar|7z|cbz|cbr|cb7|epub|azw3?|mobi|pdf)(\.\d{3})?$/i;
 /** Scanners' category marks at the start. */
 const CATEGORY =
   /^\s*[(（【［[]\s*(一般コミック[^)）】］\]]*|成年コミック|青年コミック|少年コミック|少女コミック|コミック|雑誌|同人誌|画集|イラスト集|Comic|Manga)\s*[)）】］\]]\s*/i;
-const SITE = /^\s*(?:MANGA-ZIP\.INFO|manga-zip\.info|zip-manga\S*|DLraw\S*|rawdevart\S*)[_\s-]*/i;
+const SITE =
+  /^\s*(?:MANGA-ZIP\.INFO|manga-zip\.info|ZipHot\.Org|zip-manga\S*|DLraw\S*|rawdevart\S*)[_\s-]*/i;
 const LABEL_END =
   /\s*[(（]([^()（）]*(?:コミックス?|COMICS?|COMIX|文庫|ノベルス|DIGITAL|Comics|コミック)[^()（）]*)[)）]\s*$/i;
 const PEOPLE_SEP = /\s*(?:×|✕|x(?=\s)|&|＆|、|,|，|\/)\s*/;
@@ -70,15 +71,41 @@ function kanjiNumber(s: string): number | null {
   return null;
 }
 
-/** Latin-1 letters and no Japanese: a Japanese name read with the wrong code page. */
+/**
+ * A Shift_JIS name whose bytes were read one by one as Latin-1 (old/'s Yamada-kun volumes:
+ * "[\u008bg\u0089Í…]" holds the bytes of "[吉河美希]"): decoded back when every character is a byte,
+ * one is a C1 control (a Shift_JIS lead byte 0x81-0x9F; "Kiss×sis" has none) and the bytes are
+ * valid Shift_JIS giving Japanese. Otherwise the name as it is.
+ */
+export function repairName(name: string): string {
+  const chars = [...name];
+  if (!chars.every((c) => c.charCodeAt(0) <= 0xff)) return name;
+  if (!chars.some((c) => c.charCodeAt(0) >= 0x80 && c.charCodeAt(0) <= 0x9f)) return name;
+  try {
+    const s = new TextDecoder('shift_jis', { fatal: true }).decode(
+      Uint8Array.from(chars.map((c) => c.charCodeAt(0))),
+    );
+    return JAPANESE.test(s) ? s : name;
+  } catch {
+    return name;
+  }
+}
+
+/** Latin-1 letters and no Japanese, not repairable: a Japanese name read with the wrong code page. */
 export function garbledName(name: string): boolean {
-  return /[À-ÿ€¤¦¨¬]/.test(name.replace(/ª/g, '')) && !JAPANESE.test(name);
+  const n = repairName(name);
+  return n === name && /[À-ÿ€¤¦¨¬]/.test(name.replace(/ª/g, '')) && !JAPANESE.test(name);
 }
 
 /** The facts one name gives (the folder or file name closest to the pages). */
 export function parseName(raw: string): NameFacts {
   // ª is what is left of 巻 when a Shift_JIS name was read as Latin-1 (FAIRYTAIL 41ª).
-  let s = raw.replace(/ª/g, '巻').normalize('NFKC').replace(EXT, '').replace(/[_]+/g, ' ').trim();
+  let s = repairName(raw)
+    .replace(/ª/g, '巻')
+    .normalize('NFKC')
+    .replace(EXT, '')
+    .replace(/[_]+/g, ' ')
+    .trim();
   const marks: string[] = [];
   let authors: string[] = [];
   let label: string | null = null;
@@ -87,6 +114,13 @@ export function parseName(raw: string): NameFacts {
   s = s
     .replace(/\s+-\s+selected\s*$/i, '')
     .replace(/\s*\[(?:Lord Karasuma|[A-Za-z0-9 ._-]+raws?)\]\s*$/i, '');
+  // Scanners' notes on the pages ([単ページ], [単ページ+見開き結合], (+color)) and words that only
+  // say what the files are (Manga, raw).
+  s = s.replace(/\s*[[(（]\s*\+?\s*(?:[^\])）]*ページ[^\])）]*|color|カラー)\s*[\])）]/gi, (m) => {
+    marks.push(m.trim().replace(/^[[(（]\s*|\s*[\])）]$/g, ''));
+    return ' ';
+  });
+  if (!JAPANESE.test(s)) s = s.replace(/\b(manga|raws?)\b/gi, ' ');
   // "… - 作者 & 作者" at the end (a store's own file name).
   const tail = /\s+-\s+([^-]{1,80})$/.exec(s);
   if (tail && !/\d+\s*$/.test(tail[1]) && !/[巻話]/.test(tail[1])) {
@@ -141,9 +175,9 @@ export function parseName(raw: string): NameFacts {
       /[[［]\s*第\s*(\d{1,4})\s*巻\s*[\]］]/,
       /第\s*([0-9]{1,4}|[一二三四五六七八九十壱弐参]{1,2})\s*巻/,
       /(?<![0-9])([0-9]{1,4})\s*巻/,
-      /\b(?:vol(?:ume)?\.?\s*|v)(\d{1,4})\b/i,
+      /\b(?:vol(?:ume)?\.?\s*|v)(\d{1,4})[a-z]?\b/i,
       /[(（]\s*(\d{1,4})\s*[)）]\s*$/,
-      /(?<![0-9A-Za-z.])(\d{1,4})\s*$/,
+      /(?<![0-9A-Za-z.])(\d{1,4})r?\s*$/,
       /(?<=[^\s0-9])(\d{1,3})(?=\s*$)/,
     ];
     for (const re of forms) {
@@ -158,8 +192,8 @@ export function parseName(raw: string): NameFacts {
     if (volume === null) {
       const pm = /([上中下])\s*巻?\s*$/.exec(s);
       if (pm) {
+        // 上/中/下: a part mark; its series number is stage 4's (two parts or three).
         part = pm[1];
-        volume = { 上: 1, 中: 2, 下: 3 }[pm[1]] ?? null;
         s = s.slice(0, pm.index);
       }
     }

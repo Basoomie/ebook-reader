@@ -32,7 +32,7 @@
  * decided before a file is added, and writes go in the cleanup's stage order with the reader's
  * index between them.
  */
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { snapshotFile } from '../../calibre/indexer';
@@ -64,7 +64,14 @@ import { ArrivalBatches } from './add-batches';
 import { BookArchives } from './archives';
 import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './catalog';
 import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
-import { versionAtLeast } from '../stage4/queue';
+import { versionAtLeast, type FetchQueue } from '../stage4/queue';
+import {
+  ANILIST_FETCHER_VERSION,
+  identifyStep,
+  nameKey,
+  type IdentifyState,
+  type LibraryManga,
+} from './identify-pictures';
 import { groupUnits, neededOthers } from './measure-plan';
 import {
   BOOKS_PER_COMPARE,
@@ -123,6 +130,7 @@ export type RunPhase =
   | 'convert'
   | 'identify'
   | 'compare'
+  | 'confirm'
   | 'plan'
   | 'add'
   | 'index'
@@ -250,6 +258,7 @@ export const RUN_PHASES: readonly RunPhase[] = [
   'convert',
   'identify',
   'compare',
+  'confirm',
   'plan',
   'add',
   'index',
@@ -512,6 +521,8 @@ export interface ArrivalsDeps {
     pass: MovePass;
     writeWait: (lib: string, target: string) => string | null;
   } | null;
+  /** Manga part C: the cleanup's fetch queue (a converted book's identification asks the stores). */
+  queue?: FetchQueue;
   log?: (m: string) => void;
 }
 
@@ -1478,6 +1489,8 @@ export class BookArrivals {
         return this.identifyStep(run, p, libraryId, shouldStop);
       case 'compare':
         return this.compareStep(run, p, libraryId, libDir, shouldStop);
+      case 'confirm':
+        return this.confirmStep(run, p, libraryId, shouldStop);
       case 'plan': {
         this.planStep(run, p);
         // Preview adds nothing; the books added by hand are taken in at the index step.
@@ -2485,7 +2498,7 @@ export class BookArrivals {
         if (r !== 'done') return r;
       }
       p.cmp = undefined;
-      this.next(run.id, p, 'plan');
+      this.next(run.id, p, 'confirm');
       return 'more';
     }
     p.waiting = `Deciding each new book (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')})`;
@@ -4779,15 +4792,180 @@ export class BookArrivals {
     return 'wait';
   }
 
+  /** The libraries' manga series by name key (identification), kept per snapshot version. */
+  private mangaIndex: { key: string; map: Map<string, LibraryManga[]> } | null = null;
+
+  private libraryManga(): Map<string, LibraryManga[]> {
+    const libs = this.libraries();
+    const files = libs
+      .map((l) => snapshotFile(this.deps.cacheDir, l))
+      .filter((f) => fs.existsSync(f));
+    const key = files.map((f) => `${f}:${fs.statSync(f).mtimeMs}`).join('|');
+    if (this.mangaIndex?.key === key) return this.mangaIndex.map;
+    const map = new Map<string, LibraryManga[]>();
+    for (const file of files) {
+      const manga = /manga/i.test(path.basename(file)) || this.isMangaLibrary(file);
+      const db = new Database(file, { readonly: true, fileMustExist: true });
+      try {
+        const rows = db
+          .prepare(
+            `SELECT s.name AS series,
+               (SELECT group_concat(a.name, '|') FROM authors a JOIN books_authors_link l ON l.author = a.id WHERE l.book = b.id) AS authors,
+               (SELECT group_concat(t.name, '|') FROM tags t JOIN books_tags_link l ON l.tag = t.id WHERE l.book = b.id) AS tags
+             FROM books b JOIN books_series_link bs ON bs.book = b.id JOIN series s ON s.id = bs.series`,
+          )
+          .all() as { series: string; authors: string | null; tags: string | null }[];
+        for (const r of rows) {
+          // A manga book: manga-library's, or tagged マンガ / 画像のみ (never a text series).
+          const tags = (r.tags ?? '').split('|');
+          if (!manga && !tags.includes('マンガ') && !tags.includes('画像のみ')) continue;
+          const k = nameKey(r.series);
+          const authors = (r.authors ?? '').split('|').filter(Boolean);
+          const list = map.get(k) ?? [];
+          if (!list.some((x) => x.authors.join('&') === authors.join('&')))
+            list.push({ series: r.series, authors });
+          map.set(k, list);
+        }
+      } finally {
+        db.close();
+      }
+    }
+    this.mangaIndex = { key, map };
+    return map;
+  }
+
+  /** Whether a snapshot copy is the manga move's target library (manga-library). */
+  private isMangaLibrary(file: string): boolean {
+    const id = path.basename(file, '.db');
+    const lib = getLibrary(this.deps.main, id);
+    return !!lib && /manga/i.test(lib.folder);
+  }
+
+  /**
+   * Manga part C: each converted book that is not a copy is identified before it is added
+   * (identify-pictures.ts), or waits for you. Returns 'wait' while the stores' answers are asked.
+   */
+  private async confirmStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const keys = this.convertingPairs(p.pairs.map((x) => x.key));
+    const c = this.count(p, 'confirm');
+    if (!keys.length) {
+      this.next(run.id, p, 'plan');
+      return 'more';
+    }
+    const ph = keys.map(() => '?').join(', ');
+    const open = this.db
+      .prepare(
+        `SELECT f.id, f.unit_id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+         WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
+           AND f.pair_key IN (${ph}) AND json_extract(f.facts_json, '$.identified') IS NULL`,
+      )
+      .all(...keys) as { id: number; unit_id: number; facts_json: string | null }[];
+    c.total = Math.max(c.total, c.done + open.length);
+    if (!open.length) {
+      this.next(run.id, p, 'plan');
+      return 'more';
+    }
+    const s = getSettings(this.db).convert;
+    const queue = this.deps.queue;
+    const fv = this.db.prepare('SELECT version FROM fetcher_status WHERE id = 1').get() as
+      | { version: string | null }
+      | undefined;
+    let waiting = 0;
+    for (const f of open) {
+      if (shouldStop()) return 'wait';
+      const u = this.conversions.unitOfFile(f.id);
+      if (!u) continue;
+      const prev = u.identify_json ? (JSON.parse(u.identify_json) as Partial<IdentifyState>) : {};
+      let st: IdentifyState = {
+        names: prev.names ?? this.conversions.namesOf(u),
+        step: prev.step ?? 'start',
+        ...prev,
+      } as IdentifyState;
+      if (!queue) st = { ...st, step: 'decided', identity: null, held: 'No online lookups here' };
+      else
+        st = await identifyStep(
+          {
+            db: this.db,
+            queue,
+            manga: () => this.libraryManga(),
+            coverMaxBits: s.coverMaxBits,
+            anilist: () => versionAtLeast(fv?.version ?? null, ANILIST_FETCHER_VERSION),
+            libraryId,
+          },
+          u.id,
+          this.conversions.storeFile(String(u.id), 'epub'),
+          st,
+          u.kind === 'webpage',
+        );
+      this.db
+        .prepare('UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(st), Date.now(), u.id);
+      if (st.step !== 'decided') {
+        waiting++;
+        continue;
+      }
+      c.done++;
+      const facts = f.facts_json ? (JSON.parse(f.facts_json) as Record<string, unknown>) : {};
+      facts.identified = st.identity ? st.identity.how : 'no';
+      if (st.identity) {
+        const fitted = this.titleFacts(st.identity.title, st.identity.authors);
+        Object.assign(facts, fitted);
+      }
+      if (st.held) facts.held = st.held === 'webpage' ? 'webpage' : 'identify';
+      else delete facts.held;
+      this.db
+        .prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?')
+        .run(JSON.stringify(facts), f.id);
+      if (st.held)
+        this.addUnitReview(run.id, `identify:${u.id}`, 'identify', u.id, {
+          title: (facts.title as string | undefined) ?? st.names.title,
+          why: st.held === 'webpage' ? 'A saved web page: look at it before it is added' : st.held,
+          record: st.pick ?? null,
+        });
+      await yieldNow();
+    }
+    if (waiting) {
+      p.waiting = `Identifying converted books in the stores: ${waiting.toLocaleString('en-US')} waiting for an answer`;
+      return 'wait';
+    }
+    return 'more';
+  }
+
+  /** The title and people a converted book is added with, fitted for Calibre's folder names. */
+  private titleFacts(title: string, authors: string[]): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      title,
+      authors,
+      nameBytes: calibreNameBytes(UNKNOWN_ID, title, authors[0] ?? 'Unknown'),
+    };
+    if ((out.nameBytes as number) > NAME_MAX_BYTES) {
+      const fit = fitTitle(title, {
+        calibreId: UNKNOWN_ID,
+        firstAuthor: authors[0] ?? 'Unknown',
+        authors,
+      });
+      if (fit.step !== 'none' && fit.step !== 'author_too_long') {
+        out.addTitle = fit.title;
+        out.fit = { step: fit.step, rules: fit.rules };
+        out.nameBytes = fit.bytesAfter;
+      }
+    }
+    return out;
+  }
+
   /** The names a converted book is added with (identify's title and people). */
   private convertedFacts(fileId: number): { title: string; authors: string[] } | null {
     const u = this.conversions.unitOfFile(fileId);
     if (!u) return null;
     const n = this.conversions.namesOf(u);
-    const ident = u.identify_json
-      ? (JSON.parse(u.identify_json) as { add?: { title?: string; authors?: string[] } })
-      : {};
-    if (ident.add?.title) return { title: ident.add.title, authors: ident.add.authors ?? [] };
+    const ident = u.identify_json ? (JSON.parse(u.identify_json) as Partial<IdentifyState>) : {};
+    if (ident.identity?.title)
+      return { title: ident.identity.title, authors: ident.identity.authors };
     const vol = n.part ?? (n.volume !== null ? String(n.volume) : null);
     const title =
       (vol ? `${n.title} ${vol}` : n.title) ||
@@ -4810,17 +4988,14 @@ export class BookArrivals {
     const u = this.conversions.unitOfFile(fileId);
     if (!u) return null;
     const n = this.conversions.namesOf(u);
-    const ident = u.identify_json
-      ? (JSON.parse(u.identify_json) as {
-          add?: {
-            authors?: string[];
-            series?: string;
-            seriesIndex?: number;
-            identifiers?: Record<string, string>;
-          };
-        })
-      : {};
-    const a = ident.add ?? {};
+    const ident = u.identify_json ? (JSON.parse(u.identify_json) as Partial<IdentifyState>) : {};
+    const id = ident.identity;
+    const a = {
+      authors: id?.authors.length ? id.authors : undefined,
+      series: id?.series ?? undefined,
+      seriesIndex: id?.seriesIndex ?? undefined,
+      identifiers: id?.identifiers,
+    };
     const series = a.series ?? (n.volume !== null && n.title ? n.title : undefined);
     const seriesIndex = a.seriesIndex ?? (series && n.volume !== null ? n.volume : undefined);
     return {

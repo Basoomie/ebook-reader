@@ -1,0 +1,245 @@
+/**
+ * Manga part C: a converted book identified before it is added (identify-pictures.ts). The pure
+ * rules (a library manga series by name, never a text series; stage 4's BOOK☆WALKER pick; the
+ * credits that are authors; AniList's Japanese title) and the step through a real fetch queue
+ * answered by the test (a record whose cover is the book's first page identifies it; a record
+ * with another cover, or none, leaves it waiting for you; an English series folder asks AniList
+ * first; a saved web page always waits).
+ */
+import fs from 'fs';
+import path from 'path';
+import sharp from 'sharp';
+import type Database from 'better-sqlite3';
+import { brotliCompressSync } from 'zlib';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { bookNames } from '../src/cleanup/arrivals/identify-names';
+import {
+  anilistNative,
+  authorsOf,
+  hashDistance,
+  identifyStep,
+  libraryIdentity,
+  nameKey,
+  pickRecord,
+  type IdentifyState,
+  type LibraryManga,
+} from '../src/cleanup/arrivals/identify-pictures';
+import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { getSettings } from '../src/cleanup/settings';
+import { FetchQueue } from '../src/cleanup/stage4/queue';
+import { makeZip } from './helpers/epub-fixture';
+import { makeTempDir } from './helpers/spawn-server';
+import { picture } from './helpers/stage3-fixture';
+
+const answer = (body: Buffer | string, status = 200) => ({
+  status,
+  ms: 10,
+  error: null,
+  body: brotliCompressSync(typeof body === 'string' ? Buffer.from(body) : body),
+  encoding: 'br' as const,
+});
+
+const UUID = '1b2c3d4e-0000-4000-8000-00000000abcd';
+const UUID2 = '1b2c3d4e-0000-4000-8000-00000000ef01';
+const bwList = (items: [string, string][]) =>
+  items
+    .map(
+      ([uuid, title]) =>
+        `<a href="https://bookwalker.jp/de${uuid}/" class="m-book-item__title" title="${title}">${title}</a>`,
+    )
+    .join('\n');
+const bwDetail = (title: string, credits: [string, string][], image: string) =>
+  `<html><head><meta property="og:image" content="${image}">
+<script type="application/ld+json">${JSON.stringify({ name: title, image })}</script></head><body>
+<dl class="t-c-product-main-data__authors">${credits.map(([role, name]) => `<dt>${role}</dt><dd><a href="https://bookwalker.jp/author/1/">${name}</a></dd>`).join('')}</dl>
+</body></html>`;
+
+describe('manga C: identification rules (pure)', () => {
+  it('a library manga series under the same name gives its name and people; two series of that name, none', () => {
+    const manga = new Map<string, LibraryManga[]>([
+      [nameKey('よつばと!'), [{ series: 'よつばと!', authors: ['あずまきよひこ'] }]],
+      [
+        nameKey('日常'),
+        [
+          { series: '日常', authors: ['あらゐけいいち'] },
+          { series: '日常', authors: ['別の人'] },
+        ],
+      ],
+    ]);
+    expect(libraryIdentity(bookNames(['Yotsuba', 'よつばと! 第05巻']), manga)).toMatchObject({
+      how: 'library',
+      title: 'よつばと! 5',
+      authors: ['あずまきよひこ'],
+      series: 'よつばと!',
+      seriesIndex: 5,
+    });
+    expect(libraryIdentity(bookNames(['Nichijou', '日常 第08巻']), manga)).toBeNull();
+    expect(libraryIdentity(bookNames(['x', 'とらドラ! 第01巻']), manga)).toBeNull();
+  });
+
+  it('picks the record with the volume among close titles; reads the author credits', () => {
+    const list: [string, string][] = [
+      [`https://bookwalker.jp/de${UUID2}/`, 'よつばと！ 13'],
+      [`https://bookwalker.jp/de${UUID}/`, 'よつばと！ 14'],
+      ['https://bookwalker.jp/series/12/list/', 'よつばと！'],
+    ];
+    expect(pickRecord('よつばと! 14', list)?.[0]).toBe(`https://bookwalker.jp/de${UUID}/`);
+    expect(pickRecord('ニセコイ 3', list)).toBeNull();
+    expect(
+      authorsOf([
+        { role: '原作', name: '竹宮ゆゆこ' },
+        { role: '漫画', name: '絶叫' },
+        { role: 'キャラクター原案', name: 'ヤス' },
+        { role: '翻訳', name: 'x' },
+      ]),
+    ).toEqual(['竹宮ゆゆこ', '絶叫']);
+    expect(anilistNative('{"data":{"Page":{"media":[{"title":{"native":"とらドラ！"}}]}}}')).toBe(
+      'とらドラ！',
+    );
+    expect(anilistNative('{"data":{"Page":{"media":[]}}}')).toBeNull();
+    expect(hashDistance('ffffffffffffffff', 'fffffffffffffff0')).toBe(4);
+  });
+});
+
+describe('manga C: identification through the fetch queue', () => {
+  let dir: string;
+  let db: Database.Database;
+  let q: FetchQueue;
+  let epub: string;
+  let page: Buffer;
+  let other: Buffer;
+  let clock = 1_000_000;
+  const tick = () => (clock += 60_000);
+
+  beforeEach(async () => {
+    dir = makeTempDir('mc-identify-');
+    db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    q = new FetchQueue(db, path.join(dir, 'cache'), () => getSettings(db).fetch);
+    page = await picture(41, 600, 80);
+    other = await picture(977, 600, 80);
+    // A converted book: calibre's comic output names its pages in order.
+    epub = path.join(dir, 'book.epub');
+    fs.writeFileSync(
+      epub,
+      makeZip([
+        { name: 'mimetype', data: 'application/epub+zip' },
+        { name: 'images/0 - p1.jpg', data: page },
+        { name: 'images/1 - p2.jpg', data: await picture(42, 600, 80) },
+      ]),
+    );
+  });
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** The fetcher: answers every open request from `pages` (by URL). */
+  const fetchAll = (pages: (url: string, body: string | null) => Buffer | string | null) => {
+    for (let i = 0; i < 20; i++) {
+      const got = q.claim(tick(), 0, '1.6.0').requests;
+      if (!got.length) return;
+      for (const c of got) {
+        const b = pages(c.url, c.body);
+        q.report(c.id, c.leaseToken, b === null ? answer('', 404) : answer(b), clock);
+      }
+    }
+  };
+  const run = async (
+    names: IdentifyState['names'],
+    pages: Parameters<typeof fetchAll>[0],
+    webpage = false,
+  ) => {
+    let st: IdentifyState = { names, step: 'start' };
+    const deps = {
+      db,
+      queue: q,
+      manga: () => new Map<string, LibraryManga[]>(),
+      coverMaxBits: 12,
+      anilist: () => true,
+      libraryId: 'lib',
+    };
+    for (let i = 0; i < 10 && st.step !== 'decided'; i++) {
+      st = await identifyStep(deps, 7, epub, st, webpage);
+      fetchAll(pages);
+    }
+    return st;
+  };
+  const jpeg = (b: Buffer) => sharp(b).resize(300).jpeg({ quality: 70 }).toBuffer();
+
+  it('a record whose cover is the book’s first page identifies it (title, people, BOOK☆WALKER id)', async () => {
+    const cover = await jpeg(page);
+    const st = await run(bookNames(['Yotsuba', 'よつばと! 第14巻']), (url) =>
+      url.includes('/search/')
+        ? bwList([[UUID, 'よつばと！ 14']])
+        : url.includes('/de')
+          ? bwDetail(
+              'よつばと！ 14',
+              [['著者', 'あずまきよひこ']],
+              'https://rimg.bookwalker.jp/1/c.jpg',
+            )
+          : url.includes('rimg')
+            ? cover
+            : null,
+    );
+    expect(st.step).toBe('decided');
+    expect(st.held).toBeNull();
+    expect(st.identity).toMatchObject({
+      how: 'bookwalker',
+      title: 'よつばと！ 14',
+      authors: ['あずまきよひこ'],
+      seriesIndex: 14,
+      identifiers: { bookwalker: UUID },
+    });
+    expect(st.identity!.record!.distance).toBeLessThanOrEqual(12);
+  });
+
+  it('a record with another cover, or no record, leaves the book waiting for you', async () => {
+    const wrong = await jpeg(other);
+    const a = await run(bookNames(['Yotsuba', 'よつばと! 第14巻']), (url) =>
+      url.includes('/search/')
+        ? bwList([[UUID, 'よつばと！ 14']])
+        : url.includes('/de')
+          ? bwDetail('よつばと！ 14', [], 'https://rimg.bookwalker.jp/1/c.jpg')
+          : url.includes('rimg')
+            ? wrong
+            : null,
+    );
+    expect(a.identity).toBeNull();
+    expect(a.held).toMatch(/cover is not its first page/);
+    const b = await run(bookNames(['x', 'ないタイトル 第1巻']), (url) =>
+      url.includes('/search/') ? bwList([]) : null,
+    );
+    expect(b.held).toMatch(/No store record/);
+  });
+
+  it('an English series folder asks AniList for its Japanese title first; a saved web page waits', async () => {
+    const cover = await jpeg(page);
+    const urls: string[] = [];
+    const st = await run(
+      bookNames(['Toradora', 'Toradora Manga v05']),
+      (url, body) => {
+        urls.push(url);
+        if (url.includes('anilist')) {
+          expect(JSON.parse(body!).variables.s).toBe('Toradora');
+          return '{"data":{"Page":{"media":[{"title":{"native":"とらドラ！"}}]}}}';
+        }
+        if (url.includes('/search/')) return bwList([[UUID, 'とらドラ！ 5']]);
+        if (url.includes('/de'))
+          return bwDetail(
+            'とらドラ！ 5',
+            [
+              ['原作', '竹宮ゆゆこ'],
+              ['漫画', '絶叫'],
+            ],
+            'https://rimg.bookwalker.jp/5/c.jpg',
+          );
+        return cover;
+      },
+      true,
+    );
+    expect(urls[0]).toContain('graphql.anilist.co');
+    expect(decodeURIComponent(urls[1])).toContain('とらドラ！ 5');
+    expect(st.identity).toMatchObject({ authors: ['竹宮ゆゆこ', '絶叫'], series: 'とらドラ！' });
+    expect(st.held).toBe('webpage');
+  });
+});
