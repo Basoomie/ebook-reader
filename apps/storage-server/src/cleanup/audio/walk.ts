@@ -81,12 +81,22 @@ export interface WalkOptions {
    */
   shouldPause?: () => boolean;
   onFile?: (n: number) => void;
+  /** WP22a: the library whose roots these are (its rows only; default Japanese). */
+  library?: string;
+  /** WP22a: garbled Shift-JIS names are repaired only in the Japanese library. */
+  decodeNames?: boolean;
 }
 
 async function walkOnce(
   db: Database.Database,
   roots: AudioRoots,
-  { shouldStop = () => false, shouldPause = () => false, onFile }: WalkOptions = {},
+  {
+    shouldStop = () => false,
+    shouldPause = () => false,
+    onFile,
+    library = 'japanese',
+    decodeNames = true,
+  }: WalkOptions = {},
 ): Promise<WalkResult | null> {
   const startedAt = Date.now();
   const result: WalkResult = {
@@ -113,10 +123,11 @@ async function walkOnce(
     return !shouldStop();
   };
   const upsert = db.prepare(
-    `INSERT INTO audio_files (root, rel_path, rel_path_raw, decoded_path, ext, kind, size, mtime_ms,
-       dev, ino, nlink, first_seen_at, seen_at)
-     VALUES (@root, @rel, @raw, @decoded, @ext, @kind, @size, @mtime, @dev, @ino, @nlink, @now, @now)
-     ON CONFLICT(root, rel_path) DO UPDATE SET
+    `INSERT INTO audio_files (library, root, rel_path, rel_path_raw, decoded_path, ext, kind, size,
+       mtime_ms, dev, ino, nlink, first_seen_at, seen_at)
+     VALUES (@library, @root, @rel, @raw, @decoded, @ext, @kind, @size, @mtime, @dev, @ino, @nlink,
+       @now, @now)
+     ON CONFLICT(library, root, rel_path) DO UPDATE SET
        rel_path_raw = excluded.rel_path_raw, decoded_path = excluded.decoded_path,
        ext = excluded.ext, kind = excluded.kind,
        sha256 = CASE WHEN audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
@@ -197,10 +208,11 @@ async function walkOnce(
           result.bytes[root] += st.size;
         }
         pending.push({
+          library,
           root,
           rel,
           raw: raw ? relBytes.toString('hex') : null,
-          decoded: decodePath(rel),
+          decoded: decodeNames ? decodePath(rel) : null,
           ext,
           kind,
           size: st.size,
@@ -221,9 +233,10 @@ async function walkOnce(
   // A root that came back empty where it had files is an unmounted share: mark nothing gone.
   const before = db
     .prepare(
-      `SELECT root, COUNT(*) AS n FROM audio_files WHERE gone_at IS NULL AND seen_at < ? GROUP BY root`,
+      `SELECT root, COUNT(*) AS n FROM audio_files
+       WHERE library = ? AND gone_at IS NULL AND seen_at < ? GROUP BY root`,
     )
-    .all(startedAt) as { root: RootName; n: number }[];
+    .all(library, startedAt) as { root: RootName; n: number }[];
   for (const b of before) {
     if (result.files[b.root] === 0 && b.n > 0) {
       result.errors.push(`The ${b.root} folder came back empty; nothing is marked gone`);
@@ -231,8 +244,10 @@ async function walkOnce(
   }
   if (result.errors.length === 0) {
     result.gone = db
-      .prepare('UPDATE audio_files SET gone_at = ? WHERE gone_at IS NULL AND seen_at < ?')
-      .run(startedAt, startedAt).changes;
+      .prepare(
+        'UPDATE audio_files SET gone_at = ? WHERE library = ? AND gone_at IS NULL AND seen_at < ?',
+      )
+      .run(startedAt, library, startedAt).changes;
   }
   result.finishedAt = Date.now();
   return result;

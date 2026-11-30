@@ -195,34 +195,43 @@ export async function runAudioDryRun(
 export function importDryRun(
   live: Database.Database,
   file: string,
-): { files: number; hashes: number; checks: number } {
+  /**
+   * WP22a: another library's rows of a rehearsal copy (`english`). The Japanese default reads
+   * every row of a WP21a dry run as before.
+   */
+  library: string = 'japanese',
+): { files: number; hashes: number; checks: number; cached?: number } {
   const scratch = new Database(file, { readonly: true, fileMustExist: true });
+  const only = library === 'japanese' ? '' : ' WHERE f.library = @library';
   try {
     const files = scratch
       .prepare(
         `SELECT id, root, rel_path, rel_path_raw, decoded_path, ext, kind, size, mtime_ms, dev, ino,
-           nlink, sha256, hashed_at FROM audio_files`,
+           nlink, sha256, hashed_at FROM audio_files f${only}`,
       )
-      .all() as (Record<string, unknown> & { id: number; sha256: string | null })[];
+      .all(only ? { library } : {}) as (Record<string, unknown> & {
+      id: number;
+      sha256: string | null;
+    })[];
     const checks = scratch
       .prepare(
-        `SELECT f.root, f.rel_path, h.* FROM audio_file_health h JOIN audio_files f ON f.id = h.file_id`,
+        `SELECT f.root, f.rel_path, h.* FROM audio_file_health h JOIN audio_files f ON f.id = h.file_id${only}`,
       )
-      .all() as Record<string, unknown>[];
+      .all(only ? { library } : {}) as Record<string, unknown>[];
     const now = Date.now();
     const putFile = live.prepare(
-      `INSERT INTO audio_files (root, rel_path, rel_path_raw, decoded_path, ext, kind, size, mtime_ms,
+      `INSERT INTO audio_files (library, root, rel_path, rel_path_raw, decoded_path, ext, kind, size, mtime_ms,
          dev, ino, nlink, sha256, hashed_at, hash_source, first_seen_at, seen_at, gone_at)
-       VALUES (@root, @rel_path, @rel_path_raw, @decoded_path, @ext, @kind, @size, @mtime_ms, @dev, @ino,
+       VALUES (@library, @root, @rel_path, @rel_path_raw, @decoded_path, @ext, @kind, @size, @mtime_ms, @dev, @ino,
          @nlink, @sha256, @hashed_at, CASE WHEN @sha256 IS NULL THEN NULL ELSE 'dry_run' END, @now, 0, @now)
-       ON CONFLICT(root, rel_path) DO UPDATE SET sha256 = excluded.sha256,
+       ON CONFLICT(library, root, rel_path) DO UPDATE SET sha256 = excluded.sha256,
          hashed_at = excluded.hashed_at, hash_source = 'dry_run'
        WHERE audio_files.sha256 IS NULL AND excluded.sha256 IS NOT NULL
          AND audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
          AND audio_files.dev = excluded.dev AND audio_files.ino = excluded.ino`,
     );
     const liveId = live.prepare(
-      `SELECT id FROM audio_files WHERE root = ? AND rel_path = ? AND size = ? AND mtime_ms = ?`,
+      `SELECT id FROM audio_files WHERE library = ? AND root = ? AND rel_path = ? AND size = ? AND mtime_ms = ?`,
     );
     const putCheck = live.prepare(
       `INSERT INTO audio_file_health (file_id, size, mtime_ms, format, format_long, codec, profile,
@@ -249,17 +258,35 @@ export function importDryRun(
     live.transaction(() => {
       for (const f of files) {
         const { id: _id, ...row } = f;
-        const changes = putFile.run({ ...row, now }).changes;
+        const changes = putFile.run({ ...row, library, now }).changes;
         if (changes && f.sha256) hashes++;
       }
       for (const c of checks) {
-        const id = liveId.get(c.root, c.rel_path, c.size, c.mtime_ms) as { id: number } | undefined;
+        const id = liveId.get(library, c.root, c.rel_path, c.size, c.mtime_ms) as
+          | { id: number }
+          | undefined;
         if (!id) continue;
         const { root: _r, rel_path: _p, file_id: _f, ...rest } = c;
         taken += putCheck.run({ ...rest, file_id: id.id }).changes;
       }
     })();
-    return { files: files.length, hashes, checks: taken };
+    // WP22a: the content-keyed caches stage 3 and 4 fill (fingerprints, frame checks, pair
+    // checks) come along for another library, so its stage 3 reads no recording twice.
+    let cached = 0;
+    if (library !== 'japanese') {
+      for (const t of ['audio_fingerprints', 'audio_frame_checks', 'audio_online_pair_checks']) {
+        const rows = scratch.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[];
+        if (!rows.length) continue;
+        const cols = Object.keys(rows[0]);
+        const put = live.prepare(
+          `INSERT OR IGNORE INTO ${t} (${cols.join(', ')}) VALUES (${cols.map((c) => `@${c}`).join(', ')})`,
+        );
+        live.transaction(() => {
+          for (const r of rows) cached += put.run(r).changes;
+        })();
+      }
+    }
+    return { files: files.length, hashes, checks: taken, cached };
   } finally {
     scratch.close();
   }

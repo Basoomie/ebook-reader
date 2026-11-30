@@ -199,7 +199,7 @@ async function main() {
     `INSERT INTO audio_files (root, rel_path, rel_path_raw, decoded_path, ext, kind, size, mtime_ms, dev, ino,
        nlink, sha256, hashed_at, hash_error, hash_source, first_seen_at, seen_at, gone_at)
      VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)
-     ON CONFLICT(root, rel_path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms,
+     ON CONFLICT(library, root, rel_path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms,
        dev = excluded.dev, ino = excluded.ino, sha256 = excluded.sha256, gone_at = NULL, seen_at = excluded.seen_at`,
   );
   const extOf = (rel: string) => path.extname(rel).toLowerCase();

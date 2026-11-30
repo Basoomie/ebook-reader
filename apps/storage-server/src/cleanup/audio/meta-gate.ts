@@ -117,6 +117,8 @@ export function scoreMetaGate(
   valuesOf: (unitKey: string) => Partial<Record<MetaGateField, GateValue>>,
   barPercent: number,
   minBooks: number,
+  /** WP22a: the library's comparison (the English library's in en/meta.ts). */
+  agrees: (f: MetaGateField, label: MetaLabel, value: unknown) => boolean | undefined = labelAgrees,
 ): MetaGateResult {
   const fields = Object.fromEntries(
     GATE_FIELDS.map((f) => [
@@ -137,7 +139,7 @@ export function scoreMetaGate(
     for (const f of GATE_FIELDS) {
       const v = vals[f];
       if (!v) continue;
-      const ok = labelAgrees(f, b, v.value);
+      const ok = agrees(f, b, v.value);
       if (ok === undefined) continue;
       const auto = AUTOMATIC.has(v.source) && !v.flagged;
       const s = fields[f];

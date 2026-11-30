@@ -43,10 +43,12 @@ import { VoiceStore } from './voices/voice-store';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
 import { CleanupService } from './cleanup/cleanup-service';
 import { AudioCleanupService } from './cleanup/audio/audio-cleanup-service';
+import { ENGLISH_AUDIO } from './cleanup/audio/library';
 import { switchReader } from './cleanup/audio/switch-reader';
 import {
   audioLabelsReader,
   ebookLabelsReader,
+  englishLabelsReader,
   readerAudioState,
   readerWrittenFiles,
 } from './cleanup/audio-stage3-inputs';
@@ -228,7 +230,84 @@ if (database.ok && cleanupDb?.ok) {
       fetcherStatus: () => cleanup?.fetcher() ?? null,
     });
     const audioCleanup = cleanupOptions.audio;
-    cleanup.onAnswerArrived(() => audioCleanup.answerArrived());
+    // WP22a: the English audiobook library, stages 1-5 (analysis only). Its own roots, labels
+    // and stage rows; the disk lock, the fetch queue and the AI runner are the Japanese one's,
+    // and it gives the disk to the Japanese library as both give it to Calibre.
+    const englishAudio = config.cleanupAudioEn
+      ? new AudioCleanupService({
+          db: cleanupDb.db,
+          secrets: cleanup.secrets,
+          lock: cleanup.diskLock,
+          library: ENGLISH_AUDIO,
+          otherReading: () => audioCleanup.readingNow(),
+          roots: {
+            torrents: config.cleanupAudioEn.torrentsDir,
+            library: config.cleanupAudioEn.libraryDir,
+            media: null,
+          },
+          tools: {
+            ffprobePath: config.audio.merge.ffprobePath,
+            ffmpegPath: config.audio.merge.ffmpegPath,
+            fpcalcPath: (process.env.FPCALC_PATH ?? '').trim() || 'fpcalc',
+            faadPath: (process.env.FAAD_PATH ?? '').trim() || 'faad',
+          },
+          readLabels: englishLabelsReader(cleanupDb.db, config.dbDir),
+          aiRunner: cleanup.aiRunner,
+          fetchQueue: cleanup.fetchQueue,
+          fetcherStatus: () => cleanup?.fetcher() ?? null,
+        })
+      : null;
+    cleanupOptions.audioLibraries = englishAudio ? { english: englishAudio } : {};
+    // WP22a, test-only: a rehearsal container follows the live server's disk use (it reads
+    // nothing while the live cleanup holds, waits for or applies on the disk, or an audiobook
+    // stage there analyses). Unreachable counts as busy.
+    const followUrl = (process.env.CLEANUP_DISK_FOLLOW_URL ?? '').trim();
+    if (followUrl) {
+      let busy: string | null = 'the live server has not been asked yet';
+      const ask = async () => {
+        try {
+          const r = await fetch(`${followUrl.replace(/\/+$/, '')}/api/v1/cleanup/audio/status`, {
+            headers: {
+              Authorization: `Bearer ${(process.env.CLEANUP_DISK_FOLLOW_TOKEN ?? '').trim()}`,
+            },
+            signal: AbortSignal.timeout(10_000),
+          });
+          const s = (await r.json()) as {
+            lock?: {
+              holder?: { owner: string } | null;
+              waiting?: { owner: string }[];
+              calibreApplying?: string | null;
+            };
+            stages?: { stage: number; mode: string; state: string }[];
+          };
+          const l = s.lock;
+          busy =
+            l?.calibreApplying ??
+            l?.holder?.owner ??
+            l?.waiting?.[0]?.owner ??
+            (s.stages ?? [])
+              .find(
+                (x) =>
+                  [1, 2, 3, 4, 6, 7].includes(x.stage) &&
+                  x.mode !== 'off' &&
+                  x.state === 'analysing',
+              )
+              ?.stage?.toString()
+              ?.replace(/^/, 'the live audiobook stage ') ??
+            null;
+        } catch (err) {
+          busy = `the live server can't be asked (${(err as Error).message})`;
+        }
+      };
+      void ask();
+      setInterval(() => void ask(), 5000).unref();
+      cleanup.diskLock.followOther(() => (busy ? `Live server: ${busy}` : null));
+      console.log(`Cleanup: following the disk use of ${followUrl} (rehearsal)`);
+    }
+    cleanup.onAnswerArrived(() => {
+      audioCleanup.answerArrived();
+      englishAudio?.answerArrived();
+    });
   } catch (err) {
     console.error('Error: library cleanup is off:', err);
     cleanupOptions.error = (err as Error).message;
@@ -670,6 +749,7 @@ ratings?.start();
 bookmeter?.start();
 seriesArrivals?.start();
 cleanupOptions.audio?.start();
+for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) a.start();
 notifications?.start();
 
 app.listen(config.port, () => {
@@ -702,6 +782,7 @@ function shutdown(signal: string): void {
   void notifications?.stop();
   void cleanup?.stop();
   void cleanupOptions.audio?.stop();
+  for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) void a.stop();
   void indexer?.stop();
   void thumbnails?.stop();
   void counts?.stop();

@@ -48,6 +48,9 @@ import {
 import { scoreGate, type GateResult, type LabelsFile } from './dup-gate';
 import { groupCopies, groupKey, type DupTest, type Edge } from './dup-groups';
 import { printedVolume, titleKey } from './dup-names';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
+import { idsInNamesEn, nameFacts, titleKeyEn } from './en/names';
+
 import { differsFromNames, orderParts, type OrderSource } from './story-order';
 import {
   decideGroup,
@@ -69,8 +72,10 @@ import {
 } from './probe';
 import type { AudioRoots } from './walk';
 
+/** WP22a: a trailing bare "(1)" / "(2)" on an English name: copies of one title (rule U4). */
+const BARE_COPY_MARK = /\s*[(（]\s*\d{1,2}\s*[)）]\s*$/;
+
 export const STAGE3 = 3;
-const OWNER = DISK_OWNERS.audio3;
 /** Pairs scored per step (the server answers requests between steps). */
 const COMPARE_CHUNK = 50;
 
@@ -184,6 +189,8 @@ export interface Stage3Deps {
   readLabels?: () => { text: string | null; error: string | null };
   /** Library paths (under the library root) of files the reader wrote (merges): they never compete. */
   readerWrittenFiles?: () => string[];
+  /** WP22a: the library these roots belong to (default Japanese). */
+  library?: AudioLibrary;
   log?: (m: string) => void;
 }
 
@@ -318,15 +325,49 @@ export class AudioStage3 {
   /** The decode pace is measured from this process's first decode step. */
   private rateReset = false;
 
-  constructor(private readonly deps: Stage3Deps) {}
+  readonly library: AudioLibrary;
+  private readonly row: number;
+  private readonly owner: string;
+
+  constructor(private readonly deps: Stage3Deps) {
+    this.library = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.library, STAGE3);
+    this.owner = ownerOf(this.library, DISK_OWNERS.audio3);
+  }
+
+  /** WP22a: the library's own name rules (the Japanese ones unchanged). */
+  private names(): {
+    ids: (names: string[]) => string[];
+    titleKey: (name: string) => string;
+    volume: (name: string) => string | null;
+    decode: (name: string) => string | null;
+    absAsin: RegExp;
+  } {
+    if (this.library.language === 'en')
+      return {
+        ids: (n) => idsInNamesEn(n).asins,
+        // A trailing bare "(1)" / "(2)" numbers copies of one title (stage 2's U4), not volumes.
+        titleKey: (n) => titleKeyEn(n.replace(BARE_COPY_MARK, '')),
+        volume: (n) => nameFacts(n.replace(BARE_COPY_MARK, '')).series?.number ?? null,
+        decode: () => null,
+        absAsin: /^(?:B0[0-9A-Z]{8}|[0-9]{9}[0-9X])$/,
+      };
+    return {
+      ids: (n) => idsInNames(n).asins,
+      titleKey: (n) => titleKey(n),
+      volume: (n) => printedVolume(n),
+      decode: (n) => decodeMojibake(n),
+      absAsin: /^B0[0-9A-Z]{8}$/,
+    };
+  }
 
   progress(): AudioStage3Progress | null {
-    const p = getAudioStage(this.deps.db, STAGE3).progress as unknown as AudioStage3Progress;
+    const p = getAudioStage(this.deps.db, this.row).progress as unknown as AudioStage3Progress;
     return p && typeof p.analysisId === 'string' ? p : null;
   }
 
   private save(p: AudioStage3Progress, state?: string): void {
-    updateAudioStage(this.deps.db, STAGE3, {
+    updateAudioStage(this.deps.db, this.row, {
       progress: p as unknown as Record<string, unknown>,
       ...(state ? { state } : {}),
     });
@@ -391,7 +432,7 @@ export class AudioStage3 {
       this.save(p, 'failed');
       return true;
     } finally {
-      if (phase !== 'decode' && phase !== 'verify') this.deps.lock.release(OWNER);
+      if (phase !== 'decode' && phase !== 'verify') this.deps.lock.release(this.owner);
     }
   }
 
@@ -406,11 +447,18 @@ export class AudioStage3 {
 
   private copiesStep(p: AudioStage3Progress): number {
     const db = this.deps.db;
-    const s1 = getAudioStage(db, 1).progress as { analysisId?: string; phase?: string };
-    const s2 = getAudioStage(db, 2).progress as { analysisId?: string; phase?: string };
+    const s1 = getAudioStage(db, stageRow(this.library, 1)).progress as {
+      analysisId?: string;
+      phase?: string;
+    };
+    const s2 = getAudioStage(db, stageRow(this.library, 2)).progress as {
+      analysisId?: string;
+      phase?: string;
+    };
     if (s1.phase !== 'done' || s2.phase !== 'done' || !s1.analysisId || !s2.analysisId) {
       throw new Error('Stages 1 and 2 must have finished first');
     }
+    const nm = this.names();
     p.stage1Id = s1.analysisId;
     p.stage2Id = s2.analysisId;
     const books = db
@@ -461,7 +509,9 @@ export class AudioStage3 {
       durations.set(r.file_id, r.duration);
     // ASINs Audiobookshelf has for the torrent files its items are copies of (candidates only).
     const absAsinsByRel = new Map<string, Set<string>>();
-    for (const r of db.prepare(`SELECT data FROM audio_evidence WHERE kind = 'abs_item'`).all() as {
+    for (const r of db
+      .prepare(`SELECT data FROM audio_evidence WHERE library = ? AND kind = 'abs_item'`)
+      .all(this.library.key) as {
       data: string;
     }[]) {
       const d = JSON.parse(r.data) as {
@@ -469,7 +519,7 @@ export class AudioStage3 {
         absMetadata?: { asin?: unknown } | null;
       };
       const asin = typeof d.absMetadata?.asin === 'string' ? d.absMetadata.asin.trim() : '';
-      if (!/^B0[0-9A-Z]{8}$/.test(asin)) continue;
+      if (!nm.absAsin.test(asin)) continue;
       for (const f of d.files ?? [])
         for (const o of f.originals ?? []) {
           let set = absAsinsByRel.get(o);
@@ -517,7 +567,7 @@ export class AudioStage3 {
         const names = [unitName, ...fs.map(nameOf)];
         const abs = new Set<string>();
         for (const f of fs) for (const a of absAsinsByRel.get(f.rel_path) ?? []) abs.add(a);
-        const asins = idsInNames(names).asins;
+        const asins = nm.ids(names);
         rows.push({
           key: `${b.book_key}#${fs[0].rel_path}`,
           bookKey: b.book_key,
@@ -526,8 +576,8 @@ export class AudioStage3 {
           name: own,
           seconds: lengthOf(fs.map((f) => f.id)),
           ai,
-          titleKey: titleKey(own) || null,
-          volume: printedVolume(own),
+          titleKey: nm.titleKey(own) || null,
+          volume: nm.volume(own),
           asins,
           absAsins: [...abs].filter((a) => !asins.includes(a)),
           excluded: null,
@@ -559,18 +609,19 @@ export class AudioStage3 {
     }[]) {
       const own = baseName(f.decoded_path ?? f.rel_path);
       const folder = f.rel_path.split('/').slice(0, -1).join('/');
-      const folderName = decodeMojibake(folder.split('/').pop() ?? '') ?? folder.split('/').pop();
-      const asins = idsInNames([folderName ?? '', own]).asins;
+      const folderName = nm.decode(folder.split('/').pop() ?? '') ?? folder.split('/').pop();
+      const asins = nm.ids([folderName ?? '', own]);
+      const prefix = this.library.keyPrefix;
       rows.push({
-        key: `library:${folder}#${f.rel_path}`,
-        bookKey: `library:${folder}`,
+        key: `${prefix}library:${folder}#${f.rel_path}`,
+        bookKey: `${prefix}library:${folder}`,
         kind: 'library_only',
         fileIds: [f.id],
         name: own,
         seconds: lengthOf([f.id]),
         ai: f.ai_original === 1,
-        titleKey: titleKey(own) || null,
-        volume: printedVolume(own),
+        titleKey: nm.titleKey(own) || null,
+        volume: nm.volume(own),
         asins,
         absAsins: [],
         excluded: written.has(f.rel_path)
@@ -658,9 +709,9 @@ export class AudioStage3 {
            h.duration, h.codec, h.bitrate, h.sample_rate, h.chapters_json, h.has_cover,
            h.start_decode_ok, h.end_decode_ok
          FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-         WHERE f.kind = 'audio' AND f.gone_at IS NULL`,
+         WHERE f.library = ? AND f.kind = 'audio' AND f.gone_at IS NULL`,
       )
-      .all() as {
+      .all(this.library.key) as {
       id: number;
       root: RootName;
       rel_path: string;
@@ -829,7 +880,15 @@ export class AudioStage3 {
       const rel = c.files[0].rel;
       return [`${c.files[0].root}:${rel.slice(0, Math.max(0, rel.lastIndexOf('/')))}`];
     })) {
-      if (list.length > 1) pairUp(list, 'in_folder', similar);
+      if (list.length < 2) continue;
+      if (this.library.language === 'en') {
+        // WP22a: English folders hold many books side by side (Stephen King/: about 60), so every
+        // file is compared with its neighbours by length, not only the first with the others.
+        const sorted = [...list].sort((x, y) => (x.seconds ?? 0) - (y.seconds ?? 0));
+        for (let i = 0; i < sorted.length; i++)
+          for (let j = i + 1; j < sorted.length && similar(sorted[i], sorted[j]); j++)
+            add(sorted[i], sorted[j], 'in_folder');
+      } else pairUp(list, 'in_folder', similar);
     }
     const rows = [...pairs.values()];
     db.transaction(() => {
@@ -1251,11 +1310,11 @@ export class AudioStage3 {
       this.rateReset = true;
     }
     if (queue.length === 0) {
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
       this.nextPhase(p, 'verify');
       return 0;
     }
-    if (!(await this.deps.lock.acquire(OWNER, 'audio', shouldStop))) return 0;
+    if (!(await this.deps.lock.acquire(this.owner, 'audio', shouldStop))) return 0;
     if (!this.versions) this.versions = await stage3ToolVersions(this.deps.tools);
     p.tools = this.versions;
     const put = db.prepare(
@@ -1267,7 +1326,7 @@ export class AudioStage3 {
          expected_seconds = excluded.expected_seconds, detail = excluded.detail,
          tool_version = excluded.tool_version, took_ms = excluded.took_ms, checked_at = excluded.checked_at`,
     );
-    const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(OWNER);
+    const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(this.owner);
     const batch = queue.slice(0, s.dupDecodeWorkers);
     let done = 0;
     await Promise.all(
@@ -1309,7 +1368,7 @@ export class AudioStage3 {
     );
     if (yieldNow()) {
       p.yields++;
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
     }
     return done;
   }
@@ -1361,14 +1420,14 @@ export class AudioStage3 {
       this.verifyRateReset = true;
     }
     if (queue.length === 0) {
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
       this.nextPhase(p, 'decide');
       return 0;
     }
-    if (!(await this.deps.lock.acquire(OWNER, 'audio', shouldStop))) return 0;
+    if (!(await this.deps.lock.acquire(this.owner, 'audio', shouldStop))) return 0;
     if (!this.versions) this.versions = await stage3ToolVersions(this.deps.tools);
     p.tools = this.versions;
-    const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(OWNER);
+    const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(this.owner);
     const { k, x } = queue[0];
     const t0 = Date.now();
     const read = async (c: LoadedCopy) => {
@@ -1387,7 +1446,7 @@ export class AudioStage3 {
     const fx = fk.stopped ? null : await read(x);
     if (fk.stopped || fx?.stopped) {
       p.yields++;
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
       return 0;
     }
     const result: FrameComparison =
@@ -1765,7 +1824,7 @@ export class AudioStage3 {
       }
     })();
     p.gate = this.evaluateGate(p);
-    p.counts = stage3Counts(db, p.analysisId);
+    p.counts = stage3Counts(db, p.analysisId, this.library.key);
     p.rulesKey = key;
     p.phase = 'done';
     p.finishedAt = Date.now();
@@ -1802,21 +1861,26 @@ export class AudioStage3 {
     const lib = db.prepare(
       `SELECT f.id, c.class, c.original_file_ids FROM audio_files f
        LEFT JOIN audio_identity c ON c.file_id = f.id AND c.analysis_id = ?
-       WHERE f.root = 'library' AND f.rel_path = ? AND f.gone_at IS NULL`,
+       WHERE f.library = '${this.library.key}' AND f.root = 'library' AND f.rel_path = ?
+         AND f.gone_at IS NULL`,
     );
     // After the switch (WP21e-2) the labeled files of the old library are gone: each is followed
     // by its stored content (SHA-256, or the inode the switch linked under _from-library) to the
     // torrent files that hold it now, as stage 1 followed it to its originals before (WP21f-1).
-    const switched = librarySwitched(db);
+    const switched = this.library.primary && librarySwitched(db);
+    const L = this.library.key;
     const gone = db.prepare(
       `SELECT sha256, dev, ino, size FROM audio_files
-       WHERE root = 'library' AND rel_path = ? AND gone_at IS NOT NULL ORDER BY gone_at DESC LIMIT 1`,
+       WHERE library = '${L}' AND root = 'library' AND rel_path = ? AND gone_at IS NOT NULL
+       ORDER BY gone_at DESC LIMIT 1`,
     );
     const bySha = db.prepare(
-      `SELECT id FROM audio_files WHERE sha256 = ? AND root = 'torrents' AND gone_at IS NULL`,
+      `SELECT id FROM audio_files WHERE sha256 = ? AND library = '${L}' AND root = 'torrents'
+         AND gone_at IS NULL`,
     );
     const byInode = db.prepare(
-      `SELECT id FROM audio_files WHERE dev = ? AND ino = ? AND size = ? AND root = 'torrents' AND gone_at IS NULL`,
+      `SELECT id FROM audio_files WHERE dev = ? AND ino = ? AND size = ? AND library = '${L}'
+         AND root = 'torrents' AND gone_at IS NULL`,
     );
     const followGone = (rel: string): number[] => {
       const g = gone.get(rel) as
@@ -1987,7 +2051,11 @@ function canonical(list: LoadedCopy[]): LoadedCopy {
 }
 
 /** Counts for the page and the report. */
-export function stage3Counts(db: Database.Database, analysisId: string): Record<string, number> {
+export function stage3Counts(
+  db: Database.Database,
+  analysisId: string,
+  library = 'japanese',
+): Record<string, number> {
   const out: Record<string, number> = {};
   const one = (sql: string, ...args: unknown[]) =>
     (db.prepare(sql).get(...args) as { n: number } | undefined)?.n ?? 0;
@@ -2045,9 +2113,9 @@ export function stage3Counts(db: Database.Database, analysisId: string): Record<
          FROM audio_full_decodes d
          JOIN audio_files f ON f.id = d.file_id
          LEFT JOIN audio_file_health h ON h.file_id = d.file_id
-        WHERE d.decoder = 'ffmpeg' AND f.gone_at IS NULL`,
+        WHERE d.decoder = 'ffmpeg' AND f.gone_at IS NULL AND f.library = ?`,
     )
-    .get(limit, limit) as {
+    .get(limit, limit, library) as {
     clean: number | null;
     undecodable: number | null;
     few: number | null;

@@ -44,13 +44,95 @@ import { nameGroups, respellAll, type NameUnit } from './meta-names';
 import { EvidenceBuilder, META_EVIDENCE_VERSION, type MetaEvidence } from './meta-evidence';
 import { scoreMetaGate, type GateValue, type MetaGateResult, type MetaLabel } from './meta-gate';
 import { META_PROMPT_VERSION, META_SPEC, metaEvidenceText } from './meta-prompt';
+import type { AiStageSpec } from '../../ai/types';
+import type { MetaRulesProfile } from './meta-decide';
+import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
+import {
+  abridgedOf,
+  genresOf,
+  isImprintSeriesEn,
+  isNotPersonEn,
+  labelAgreesEn,
+  META_FIELDS_EN,
+  META_PROMPT_VERSION_EN,
+  META_RULES_VERSION_EN,
+  META_SPEC_EN,
+  metaEvidenceTextEn,
+  metaRulesEn,
+  multiNarratorsEn,
+  storeFieldsEn,
+} from './en/meta';
+import { personKeyEn } from './en/names';
 import type { UnitInputs } from './stage4-online';
 
 const STAGE5 = 5;
+
 /** Raised when a code change can change the decisions (decided again, nobody asked again). */
 export const META_RULES_VERSION = 8;
 /** Units per synchronous slice (measured on the live copy: 200 held the event loop 112 ms). */
 const SLICE = 50;
+
+/**
+ * WP22a: what stage 5 is for one library: its AI stage, question, rules and fields. The Japanese
+ * one is what stage 5 always was; the English one is en/meta.ts.
+ */
+export interface MetaProfile {
+  stage: string;
+  spec: AiStageSpec<MetaEvidence>;
+  evidenceText: (ev: MetaEvidence) => string;
+  /** The rules for decideUnit (undefined = the Japanese ones). */
+  rules?: MetaRulesProfile;
+  fields: readonly string[];
+  rulesVersion: number;
+  promptVersion: string;
+  /** The Japanese passes after deciding (Audible's same-book series, shared positions, corrections). */
+  japanesePasses: boolean;
+  /** One person, one spelling: the key names are grouped by, and the tie-break. */
+  nameKey?: (n: string) => string;
+  /** The gate's comparison (undefined = the Japanese one). */
+  agrees?: typeof labelAgreesEn;
+}
+
+export const JAPANESE_META: MetaProfile = {
+  stage: 'audio5',
+  spec: META_SPEC,
+  evidenceText: metaEvidenceText,
+  fields: META_VALUE_FIELDS,
+  rulesVersion: META_RULES_VERSION,
+  promptVersion: META_PROMPT_VERSION,
+  japanesePasses: true,
+};
+
+export const ENGLISH_META: MetaProfile = {
+  stage: 'audio5en',
+  spec: META_SPEC_EN,
+  evidenceText: metaEvidenceTextEn,
+  rules: {
+    metaRules: metaRulesEn,
+    fields: META_FIELDS_EN,
+    isNotPerson: isNotPersonEn,
+    isImprintSeries: (n) => isImprintSeriesEn(n),
+    onlyEditionOrNumberChange: () => false,
+    storeFields: storeFieldsEn,
+    language: 'en',
+    multiNarrators: multiNarratorsEn,
+    extra: (ev, record) => ({
+      abridged: abridgedOf(ev, record),
+      genres: record ? genresOf(record.categories) : null,
+      categories: record ? record.categories : null,
+    }),
+  },
+  fields: [...META_VALUE_FIELDS, 'abridged', 'genres', 'categories'],
+  rulesVersion: META_RULES_VERSION_EN,
+  promptVersion: META_PROMPT_VERSION_EN,
+  japanesePasses: false,
+  nameKey: personKeyEn,
+  agrees: labelAgreesEn,
+};
+
+export function metaProfileOf(library: AudioLibrary): MetaProfile {
+  return library.language === 'en' ? ENGLISH_META : JAPANESE_META;
+}
 
 export type Stage5Phase = 'evidence' | 'models' | 'decide' | 'gate' | 'done';
 
@@ -139,29 +221,32 @@ export interface Stage5Deps {
    * arrivals' setup, default J). Missing = E for every recording.
    */
   designs?: (stage4Id: string) => Map<string, 'E' | 'F' | 'J'>;
+  /** WP22a: the library these units belong to (default Japanese). */
+  library?: AudioLibrary;
   log?: (m: string) => void;
 }
 
-export function stage5RulesKey(db: Database.Database): string {
+export function stage5RulesKey(db: Database.Database, prof: MetaProfile = JAPANESE_META): string {
   const s = getSettings(db);
   return createHash('sha1')
-    .update(JSON.stringify([META_RULES_VERSION, s.audiobooks.multiNarratorMin]))
+    .update(JSON.stringify([prof.rulesVersion, s.audiobooks.multiNarratorMin]))
     .digest('hex')
     .slice(0, 16);
 }
 
-export function stage5AskKey(db: Database.Database): string {
+export function stage5AskKey(db: Database.Database, prof: MetaProfile = JAPANESE_META): string {
   const s = getSettings(db);
+  const models = s.models as Record<string, string | undefined>;
   return createHash('sha1')
     .update(
       JSON.stringify([
-        META_PROMPT_VERSION,
-        s.models[META_SPEC.tasks.primary],
-        s.models[META_SPEC.tasks.secondary],
+        prof.promptVersion,
+        models[prof.spec.tasks.primary],
+        models[prof.spec.tasks.secondary],
         s.ai.labeledOnly,
         // WP21f-1: the stronger pair of the upgrades (asked only about F and J items).
-        s.models[META_SPEC.tasks.upgradePrimary],
-        s.models[META_SPEC.tasks.upgradeSecondary],
+        models[prof.spec.tasks.upgradePrimary],
+        models[prof.spec.tasks.upgradeSecondary],
       ]),
     )
     .digest('hex')
@@ -179,8 +264,15 @@ export class AudioStage5 {
     key: string | null;
   } | null = null;
 
+  readonly library: AudioLibrary;
+  readonly prof: MetaProfile;
+  private readonly row: number;
+
   constructor(private readonly deps: Stage5Deps) {
-    deps.runner.register(META_SPEC);
+    this.library = deps.library ?? JAPANESE_AUDIO;
+    this.prof = metaProfileOf(this.library);
+    this.row = stageRow(this.library, STAGE5);
+    deps.runner.register(this.prof.spec);
   }
 
   private get db(): Database.Database {
@@ -188,12 +280,12 @@ export class AudioStage5 {
   }
 
   progress(): AudioStage5Progress | null {
-    const p = getAudioStage(this.db, STAGE5).progress as unknown as AudioStage5Progress;
+    const p = getAudioStage(this.db, this.row).progress as unknown as AudioStage5Progress;
     return p && typeof p.analysisId === 'string' ? p : null;
   }
 
   private save(p: AudioStage5Progress, state?: string): void {
-    updateAudioStage(this.db, STAGE5, {
+    updateAudioStage(this.db, this.row, {
       progress: p as unknown as Record<string, unknown>,
       ...(state ? { state } : {}),
     });
@@ -220,8 +312,8 @@ export class AudioStage5 {
   }
 
   private unpause(): void {
-    const st = getAudioStage(this.db, STAGE5);
-    if (st.pauseReason === 'ai') resumeAudioStage(this.db, STAGE5);
+    const st = getAudioStage(this.db, this.row);
+    if (st.pauseReason === 'ai') resumeAudioStage(this.db, this.row);
   }
 
   /** Decide again from the stored answers (the rules' settings changed). */
@@ -234,7 +326,7 @@ export class AudioStage5 {
     p.decided = 0;
     // Counted while deciding: a new pass counts from zero (it doubled on each pass, 2026-11-20).
     p.invented = 0;
-    p.rulesKey = stage5RulesKey(this.db);
+    p.rulesKey = stage5RulesKey(this.db, this.prof);
     p.finishedAt = null;
     p.gate = null;
     this.nextPhase(p, 'decide');
@@ -277,9 +369,11 @@ export class AudioStage5 {
         const r = await this.decideStep(p, shouldStop);
         this.addTime(p, 'decide', Date.now() - t0, r.items);
         if (r.finished) {
-          await this.sameBookStep(p);
-          await this.positionsStep(p);
-          this.correctionsStep(p);
+          if (this.prof.japanesePasses) {
+            await this.sameBookStep(p);
+            await this.positionsStep(p);
+            this.correctionsStep(p);
+          }
           await this.namesStep(p);
           this.nextPhase(p, 'gate');
         } else this.save(p, 'analysing');
@@ -287,8 +381,8 @@ export class AudioStage5 {
       }
       if (p.phase === 'gate') {
         p.gate = this.evaluateGate(p);
-        p.counts = valueCounts(this.db, 'audio5', this.unitKeys(p));
-        const cost = runSpend(this.db, 'audio5', p.analysisId);
+        p.counts = valueCounts(this.db, this.prof.stage, this.unitKeys(p));
+        const cost = runSpend(this.db, this.prof.stage, p.analysisId);
         p.cost = cost;
         p.inUse = this.answersInUse();
         p.finishedAt = Date.now();
@@ -312,10 +406,10 @@ export class AudioStage5 {
   private answersInUse(): NonNullable<AudioStage5Progress['inUse']> {
     const s = getSettings(this.db);
     const models = [
-      s.models[META_SPEC.tasks.primary],
-      s.models[META_SPEC.tasks.secondary],
-      s.models[META_SPEC.tasks.upgradePrimary],
-      s.models[META_SPEC.tasks.upgradeSecondary],
+      s.models[this.prof.spec.tasks.primary],
+      s.models[this.prof.spec.tasks.secondary],
+      s.models[this.prof.spec.tasks.upgradePrimary],
+      s.models[this.prof.spec.tasks.upgradeSecondary],
     ];
     const out = { answered: 0, failed: 0, blocked: 0, invalid: 0, costUsd: 0 };
     for (const r of this.db
@@ -323,9 +417,9 @@ export class AudioStage5 {
         `SELECT r.state, COUNT(*) AS n, COALESCE(SUM(r.cost_usd), 0) AS c
          FROM ai_items i JOIN ai_requests r ON r.stage = i.stage AND r.item_key = i.item_key
            AND r.evidence_hash = i.evidence_hash AND r.prompt_version = ? AND r.model IN (?, ?, ?, ?)
-         WHERE i.stage = 'audio5' GROUP BY r.state`,
+         WHERE i.stage = '${this.prof.stage}' GROUP BY r.state`,
       )
-      .all(META_SPEC.promptVersion, ...models) as {
+      .all(this.prof.spec.promptVersion, ...models) as {
       state: string;
       n: number;
       c: number;
@@ -343,8 +437,10 @@ export class AudioStage5 {
     const units: SameBookUnit[] = [];
     for (let at = 0; at < keys.length; at += SLICE) {
       for (const key of keys.slice(at, at + SLICE)) {
-        const ev = runner.evidenceOf(META_SPEC, key);
-        const v = Object.fromEntries(valuesOf(this.db, 'audio5', key).map((x) => [x.field, x]));
+        const ev = runner.evidenceOf(this.prof.spec, key);
+        const v = Object.fromEntries(
+          valuesOf(this.db, this.prof.stage, key).map((x) => [x.field, x]),
+        );
         const rec = ev?.evidence.record;
         const audibleRecord = rec?.source === 'audible' && rec.series.length > 0;
         const series = v.series;
@@ -369,15 +465,15 @@ export class AudioStage5 {
   /** A recording's count of unconfirmed fields follows its values. */
   private refreshFlagged(p: AudioStage5Progress, itemKeys: string[]): void {
     const count = this.db.prepare(
-      `SELECT COUNT(*) AS n FROM ai_values WHERE stage = 'audio5' AND item_key = ? AND flagged = 1
-       AND field IN (${META_VALUE_FIELDS.map(() => '?').join(', ')})`,
+      `SELECT COUNT(*) AS n FROM ai_values WHERE stage = '${this.prof.stage}' AND item_key = ? AND flagged = 1
+       AND field IN (${this.prof.fields.map(() => '?').join(', ')})`,
     );
     const upd = this.db.prepare(
       'UPDATE audio_meta_units SET flagged = ? WHERE analysis_id = ? AND unit_key = ?',
     );
     this.db.transaction(() => {
       for (const k of itemKeys)
-        upd.run((count.get(k, ...META_VALUE_FIELDS) as { n: number }).n, p.analysisId, k);
+        upd.run((count.get(k, ...this.prof.fields) as { n: number }).n, p.analysisId, k);
     })();
   }
 
@@ -393,7 +489,7 @@ export class AudioStage5 {
     const now = Date.now();
     const rows: DecisionRow[] = [];
     for (const [key, series] of found) {
-      const cur = valuesOf(this.db, 'audio5', key).find((x) => x.field === 'series');
+      const cur = valuesOf(this.db, this.prof.stage, key).find((x) => x.field === 'series');
       if (!cur || cur.source === 'user') continue;
       rows.push({
         itemKey: key,
@@ -407,11 +503,11 @@ export class AudioStage5 {
         rules: { value: cur.rules, auto: cur.rulesAuto ?? false },
         primary: cur.primary,
         secondary: cur.secondary,
-        evidenceHash: runner.evidenceOf(META_SPEC, key)?.hash ?? null,
+        evidenceHash: runner.evidenceOf(this.prof.spec, key)?.hash ?? null,
         design: cur.design,
       });
     }
-    writeDecisions(this.db, 'audio5', rows, 'E', now);
+    writeDecisions(this.db, this.prof.stage, rows, 'E', now);
     this.refreshFlagged(
       p,
       rows.map((r) => r.itemKey),
@@ -434,9 +530,9 @@ export class AudioStage5 {
     const touched = new Set<string>();
     for (const c of CORRECTIONS) {
       for (const { unit_key } of find.all(p.analysisId, c.record) as { unit_key: string }[]) {
-        const cur = valuesOf(this.db, 'audio5', unit_key).find((x) => x.field === c.field);
+        const cur = valuesOf(this.db, this.prof.stage, unit_key).find((x) => x.field === c.field);
         if (cur?.source === 'user') continue;
-        setUserValue(this.db, 'audio5', unit_key, c.field, c.value, now);
+        setUserValue(this.db, this.prof.stage, unit_key, c.field, c.value, now);
         touched.add(unit_key);
       }
     }
@@ -457,7 +553,9 @@ export class AudioStage5 {
     const cur = new Map<string, Record<string, StoredValue>>();
     for (let at = 0; at < keys.length; at += SLICE) {
       for (const key of keys.slice(at, at + SLICE)) {
-        const v = Object.fromEntries(valuesOf(this.db, 'audio5', key).map((x) => [x.field, x]));
+        const v = Object.fromEntries(
+          valuesOf(this.db, this.prof.stage, key).map((x) => [x.field, x]),
+        );
         cur.set(key, v);
         units.push({
           key,
@@ -469,14 +567,14 @@ export class AudioStage5 {
       }
       await new Promise((r) => setImmediate(r));
     }
-    const found = respellAll(units, nameGroups(units));
+    const found = respellAll(units, nameGroups(units, this.prof.nameKey), this.prof.nameKey);
     if (!found.size) return;
     const min = getSettings(this.db).audiobooks.multiNarratorMin;
     const rows: DecisionRow[] = [];
     const reason = 'Spelled as most recordings spell this person';
     for (const [key, f] of found) {
       const v = cur.get(key)!;
-      const hash = runner.evidenceOf(META_SPEC, key)?.hash ?? null;
+      const hash = runner.evidenceOf(this.prof.spec, key)?.hash ?? null;
       for (const field of ['authors', 'narrators'] as const) {
         const list = f[field];
         const c = v[field];
@@ -515,7 +613,7 @@ export class AudioStage5 {
           });
       }
     }
-    writeDecisions(this.db, 'audio5', rows, 'E', Date.now());
+    writeDecisions(this.db, this.prof.stage, rows, 'E', Date.now());
     this.refreshFlagged(p, [...found.keys()]);
     this.deps.log?.(`Audiobooks stage 5: ${found.size} recordings with a name respelled`);
   }
@@ -531,7 +629,7 @@ export class AudioStage5 {
     const now = Date.now();
     const rows: DecisionRow[] = [];
     for (const [key, f] of found) {
-      const cur = valuesOf(this.db, 'audio5', key).find((x) => x.field === 'series');
+      const cur = valuesOf(this.db, this.prof.stage, key).find((x) => x.field === 'series');
       if (cur?.source === 'user') continue;
       rows.push({
         itemKey: key,
@@ -545,11 +643,11 @@ export class AudioStage5 {
         rules: cur ? { value: cur.rules, auto: cur.rulesAuto ?? false } : null,
         primary: cur?.primary ?? null,
         secondary: cur?.secondary ?? null,
-        evidenceHash: runner.evidenceOf(META_SPEC, key)?.hash ?? null,
+        evidenceHash: runner.evidenceOf(this.prof.spec, key)?.hash ?? null,
         ...(cur ? { design: cur.design } : {}),
       });
     }
-    writeDecisions(this.db, 'audio5', rows, 'E', now);
+    writeDecisions(this.db, this.prof.stage, rows, 'E', now);
     this.refreshFlagged(
       p,
       rows.map((r) => r.itemKey),
@@ -573,15 +671,18 @@ export class AudioStage5 {
   private async evidenceStep(p: AudioStage5Progress, stage4Id: string): Promise<number> {
     const db = this.db;
     p.stage4Id = stage4Id;
-    p.rulesKey = stage5RulesKey(db);
+    p.rulesKey = stage5RulesKey(db, this.prof);
     const units = EvidenceBuilder.units(db, stage4Id);
     const builder = new EvidenceBuilder(db);
     const now = Date.now();
     // Earlier analyses' rows go (their values stay until replaced; evidence records stay).
-    db.prepare('DELETE FROM audio_meta_units WHERE analysis_id <> ?').run(p.analysisId);
+    db.prepare('DELETE FROM audio_meta_units WHERE library = ? AND analysis_id <> ?').run(
+      this.library.key,
+      p.analysisId,
+    );
     const put = db.prepare(
-      `INSERT INTO audio_meta_units (analysis_id, unit_key, name, labeled, kind, stage4_class, record, state, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'evidence', ?)
+      `INSERT INTO audio_meta_units (analysis_id, unit_key, name, labeled, kind, stage4_class, record, state, updated_at, library)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'evidence', ?, ?)
        ON CONFLICT(analysis_id, unit_key) DO NOTHING`,
     );
     for (let at = 0; at < units.length; at += SLICE) {
@@ -589,7 +690,7 @@ export class AudioStage5 {
       const items: { key: string; evidence: MetaEvidence; labeled: boolean }[] = [];
       for (const u of chunk)
         items.push({ key: u.unit_key, evidence: builder.build(u), labeled: u.labeled === 1 });
-      this.deps.runner.putItems(META_SPEC, items, META_EVIDENCE_VERSION);
+      this.deps.runner.putItems(this.prof.spec, items, META_EVIDENCE_VERSION);
       db.transaction(() => {
         for (const it of items)
           put.run(
@@ -601,14 +702,15 @@ export class AudioStage5 {
             it.evidence.stage4.class,
             it.evidence.record?.id ?? null,
             now,
+            this.library.key,
           );
       })();
       await new Promise((r) => setImmediate(r));
     }
-    dropOtherItems(db, 'audio5', new Set(units.map((u) => u.unit_key)));
+    dropOtherItems(db, this.prof.stage, new Set(units.map((u) => u.unit_key)));
     // WP21f-1: which recordings are decided with a stronger design (the new arrivals).
     const designs = this.deps.designs?.(stage4Id) ?? new Map<string, 'E' | 'F' | 'J'>();
-    setItemDesigns(db, 'audio5', designs, now);
+    setItemDesigns(db, this.prof.stage, designs, now);
     p.designs = { E: 0, F: 0, J: 0 };
     for (const u of units) p.designs[designs.get(u.unit_key) ?? 'E']++;
     p.units = units.length;
@@ -622,7 +724,7 @@ export class AudioStage5 {
   private async modelsStep(p: AudioStage5Progress, shouldStop: () => boolean): Promise<Stage5Step> {
     const runner = this.deps.runner;
     const s = getSettings(this.db);
-    const key = stage5AskKey(this.db);
+    const key = stage5AskKey(this.db, this.prof);
     if (p.askKey !== key) {
       // Queue every recording's questions (the labeled first; only them when labeledOnly).
       const rows = this.db
@@ -634,8 +736,8 @@ export class AudioStage5 {
       const keys = rows.map((r) => r.unit_key);
       for (let at = 0; at < keys.length; at += 500) {
         const chunk = keys.slice(at, at + 500);
-        runner.enqueue(META_SPEC, 'primary', chunk, p.analysisId);
-        runner.enqueue(META_SPEC, 'secondary', chunk, p.analysisId);
+        runner.enqueue(this.prof.spec, 'primary', chunk, p.analysisId);
+        runner.enqueue(this.prof.spec, 'secondary', chunk, p.analysisId);
         await new Promise((r) => setImmediate(r));
       }
       this.db
@@ -643,14 +745,14 @@ export class AudioStage5 {
         .run(p.analysisId);
       p.askKey = key;
     }
-    const r = await runner.step(META_SPEC, p.analysisId, shouldStop);
-    p.ai = runner.counts('audio5', p.analysisId);
-    p.cost = runSpend(this.db, 'audio5', p.analysisId);
+    const r = await runner.step(this.prof.spec, p.analysisId, shouldStop);
+    p.ai = runner.counts(this.prof.stage, p.analysisId);
+    p.cost = runSpend(this.db, this.prof.stage, p.analysisId);
     if (r.wait) {
       p.wait = waitText(r.wait);
-      const st = getAudioStage(this.db, STAGE5);
+      const st = getAudioStage(this.db, this.row);
       if (waitNeedsUser(r.wait) && (st.pauseReason !== 'ai' || st.pauseDetail !== p.wait)) {
-        pauseAudioStage(this.db, STAGE5, 'ai', p.wait);
+        pauseAudioStage(this.db, this.row, 'ai', p.wait);
         this.deps.log?.(`Audiobooks stage 5: ${p.wait}`);
       }
       if (r.pending === 0 && !waitNeedsUser(r.wait)) return 'done';
@@ -674,26 +776,26 @@ export class AudioStage5 {
    * field both cheap models agreed on). Returns how many questions were added.
    */
   private queueUpgrades(p: AudioStage5Progress): number {
-    const designs = itemDesigns(this.db, 'audio5');
+    const designs = itemDesigns(this.db, this.prof.stage);
     if (!designs.size) return 0;
     const runner = this.deps.runner;
     const s = getSettings(this.db);
-    const opts = { multiNarratorMin: s.audiobooks.multiNarratorMin };
+    const opts = { multiNarratorMin: s.audiobooks.multiNarratorMin, rules: this.prof.rules };
     const live = new Set(this.unitKeys(p));
     const keys: string[] = [];
     for (const [key, design] of designs) {
       if ((design !== 'F' && design !== 'J') || !live.has(key)) continue;
-      const ev = runner.evidenceOf(META_SPEC, key);
+      const ev = runner.evidenceOf(this.prof.spec, key);
       if (!ev) continue;
-      const a = runner.answerOf(META_SPEC, 'primary', key);
-      const b = runner.answerOf(META_SPEC, 'secondary', key);
+      const a = runner.answerOf(this.prof.spec, 'primary', key);
+      const b = runner.answerOf(this.prof.spec, 'secondary', key);
       const out = decideUnit(
         ev.evidence,
         {
           primary: a?.state === 'answered' ? a.answer : null,
           secondary: b?.state === 'answered' ? b.answer : null,
         },
-        metaEvidenceText(ev.evidence),
+        this.prof.evidenceText(ev.evidence),
         opts,
       );
       if (needsUpgrade(out, design)) keys.push(key);
@@ -701,8 +803,8 @@ export class AudioStage5 {
     p.upgradeAsked = keys.length;
     if (!keys.length) return 0;
     return (
-      runner.enqueue(META_SPEC, 'upgradePrimary', keys, p.analysisId) +
-      runner.enqueue(META_SPEC, 'upgradeSecondary', keys, p.analysisId)
+      runner.enqueue(this.prof.spec, 'upgradePrimary', keys, p.analysisId) +
+      runner.enqueue(this.prof.spec, 'upgradeSecondary', keys, p.analysisId)
     );
   }
 
@@ -715,7 +817,10 @@ export class AudioStage5 {
   ): Promise<{ finished: boolean; items: number }> {
     const db = this.db;
     const runner = this.deps.runner;
-    const opts = { multiNarratorMin: getSettings(db).audiobooks.multiNarratorMin };
+    const opts = {
+      multiNarratorMin: getSettings(db).audiobooks.multiNarratorMin,
+      rules: this.prof.rules,
+    };
     const rows = db
       .prepare(
         `SELECT unit_key FROM audio_meta_units WHERE analysis_id = ? AND state IN ('evidence', 'asking')
@@ -727,21 +832,21 @@ export class AudioStage5 {
     const decisions: DecisionRow[] = [];
     const done: { key: string; flagged: number; record: string | null; error: string | null }[] =
       [];
-    const designs = itemDesigns(db, 'audio5');
+    const designs = itemDesigns(db, this.prof.stage);
     for (const { unit_key } of rows) {
       if (shouldStop()) break;
-      const ev = runner.evidenceOf(META_SPEC, unit_key);
+      const ev = runner.evidenceOf(this.prof.spec, unit_key);
       if (!ev) {
         done.push({ key: unit_key, flagged: 0, record: null, error: 'no evidence record' });
         continue;
       }
-      const a = runner.answerOf(META_SPEC, 'primary', unit_key);
-      const b = runner.answerOf(META_SPEC, 'secondary', unit_key);
+      const a = runner.answerOf(this.prof.spec, 'primary', unit_key);
+      const b = runner.answerOf(this.prof.spec, 'secondary', unit_key);
       const design = designs.get(unit_key) ?? 'E';
       let upgrade: Parameters<typeof decideUnit>[4];
       if (design === 'F' || design === 'J') {
-        const sa = runner.answerOf(META_SPEC, 'upgradePrimary', unit_key);
-        const sb = runner.answerOf(META_SPEC, 'upgradeSecondary', unit_key);
+        const sa = runner.answerOf(this.prof.spec, 'upgradePrimary', unit_key);
+        const sb = runner.answerOf(this.prof.spec, 'upgradeSecondary', unit_key);
         upgrade = {
           design,
           primary: sa?.state === 'answered' ? sa.answer : null,
@@ -754,14 +859,14 @@ export class AudioStage5 {
           primary: a?.state === 'answered' ? a.answer : null,
           secondary: b?.state === 'answered' ? b.answer : null,
         },
-        metaEvidenceText(ev.evidence),
+        this.prof.evidenceText(ev.evidence),
         opts,
         upgrade,
       );
       p.invented += out.invented;
       let flagged = 0;
-      for (const f of META_VALUE_FIELDS) {
-        const o = out.fields[f];
+      for (const f of this.prof.fields) {
+        const o = (out.fields as Record<string, (typeof out.fields)[keyof typeof out.fields]>)[f];
         if (!o) continue;
         if (o.decision.flagged) flagged++;
         decisions.push({
@@ -777,7 +882,7 @@ export class AudioStage5 {
       }
       done.push({ key: unit_key, flagged, record: out.record?.id ?? null, error: null });
     }
-    writeDecisions(db, 'audio5', decisions, 'E', now);
+    writeDecisions(db, this.prof.stage, decisions, 'E', now);
     const upd = db.prepare(
       `UPDATE audio_meta_units SET state = ?, flagged = ?, record = ?, error = ?, updated_at = ?
        WHERE analysis_id = ? AND unit_key = ?`,
@@ -874,7 +979,7 @@ export class AudioStage5 {
       this.unitFinder(p),
       (k) => {
         const out: Record<string, GateValue> = {};
-        for (const v of valuesOf(this.db, 'audio5', k))
+        for (const v of valuesOf(this.db, this.prof.stage, k))
           out[v.field] = {
             value: v.value,
             source: v.source,
@@ -887,6 +992,7 @@ export class AudioStage5 {
       },
       s.gate.audiobookMetaPercent,
       s.gate.minBooks,
+      this.prof.agrees,
     );
   }
 
@@ -924,7 +1030,7 @@ export class AudioStage5 {
       const groups = this.db
         .prepare(
           `SELECT model, mode, state, COUNT(*) AS n FROM ai_requests
-           WHERE run_id = ? AND stage = 'audio5' AND state IN ('queued', 'sent')
+           WHERE run_id = ? AND stage = '${this.prof.stage}' AND state IN ('queued', 'sent')
            GROUP BY model, mode, state`,
         )
         .all(p.analysisId) as { model: string; mode: string | null; state: string; n: number }[];
@@ -945,7 +1051,7 @@ export class AudioStage5 {
         const r = this.db
           .prepare(
             `SELECT AVG(answered_at - sent_at) AS ms FROM ai_requests
-             WHERE stage = 'audio5' AND model = ? AND mode = 'direct' AND state = 'answered'
+             WHERE stage = '${this.prof.stage}' AND model = ? AND mode = 'direct' AND state = 'answered'
              AND answered_at IS NOT NULL AND sent_at IS NOT NULL`,
           )
           .get(model) as { ms: number | null };
@@ -953,13 +1059,13 @@ export class AudioStage5 {
         secs = Math.max(secs, (n * r.ms) / s.directWorkers / 1000);
       }
       if (batchQueued || batchOpen) {
-        const b = this.deps.runner.batches('audio5');
+        const b = this.deps.runner.batches(this.prof.stage);
         // Until this stage has a batch back, the setting's starting figure (stop 1 measured
         // 2.6 min for Claude Haiku's batch of 195).
         const turnaround = b.turnaroundMs.median ?? s.batchTurnaroundMinutes * 60_000;
         const oldest = this.db
           .prepare(
-            `SELECT MIN(submitted_at) AS t FROM ai_batches WHERE stage = 'audio5' AND state = 'submitted'`,
+            `SELECT MIN(submitted_at) AS t FROM ai_batches WHERE stage = '${this.prof.stage}' AND state = 'submitted'`,
           )
           .get() as { t: number | null };
         const batchesLeft = Math.ceil(batchQueued / Math.max(1, s.batchSize));
@@ -991,14 +1097,14 @@ export class AudioStage5 {
         : null,
       secondsLeft: p ? this.secondsLeft(p, now) : null,
       spend: { spentUsd: room.spentUsd, reservedUsd: room.reservedUsd, limitUsd: room.limitUsd },
-      batches: this.deps.runner.batches('audio5'),
+      batches: this.deps.runner.batches(this.prof.stage),
       modes: {
-        primary: modeOf(s, getSettings(this.db).models[META_SPEC.tasks.primary] ?? ''),
-        secondary: modeOf(s, getSettings(this.db).models[META_SPEC.tasks.secondary] ?? ''),
+        primary: modeOf(s, getSettings(this.db).models[this.prof.spec.tasks.primary] ?? ''),
+        secondary: modeOf(s, getSettings(this.db).models[this.prof.spec.tasks.secondary] ?? ''),
       },
       models: {
-        primary: getSettings(this.db).models[META_SPEC.tasks.primary] ?? '',
-        secondary: getSettings(this.db).models[META_SPEC.tasks.secondary] ?? '',
+        primary: getSettings(this.db).models[this.prof.spec.tasks.primary] ?? '',
+        secondary: getSettings(this.db).models[this.prof.spec.tasks.secondary] ?? '',
       },
       batchStallMinutes: s.batchStallMinutes,
       labeledOnly: getSettings(this.db).ai.labeledOnly,

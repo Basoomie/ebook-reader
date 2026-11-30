@@ -9,6 +9,7 @@
  * the service checks its conditions first).
  */
 import type Database from 'better-sqlite3';
+import { JAPANESE_AUDIO, stageOfRow, type AudioLibrary } from './library';
 
 export type AudioStageMode = 'off' | 'analyse' | 'on';
 
@@ -22,6 +23,12 @@ export const AUDIO_STAGE_NAMES: Record<number, string> = {
   6: 'Build the new library (japanese-new)',
   7: 'New arrivals (daily)',
   8: 'Calibre ebooks: genres, tags and series (second pass)',
+  // WP22a: the English library's stages (rows 11-15).
+  11: 'Identity (which files are copies)',
+  12: 'Books and file health',
+  13: 'Duplicates (same recording)',
+  14: 'Online sources (Audible US and UK)',
+  15: 'Metadata (rules and AI setup E)',
 };
 
 /** Stages with a mode in this build (stage 0 is taken on request). */
@@ -66,14 +73,42 @@ function toRow(r: Row): AudioStageRow {
   };
 }
 
-export function listAudioStages(db: Database.Database): AudioStageRow[] {
-  return (db.prepare('SELECT * FROM audio_stages ORDER BY stage').all() as Row[]).map(toRow);
+/**
+ * WP22a: where a stage row lives. The Japanese library's stages are audio_stages as before;
+ * another library's (rows 11-15 for English) are audio_library_stages (library, stage).
+ */
+function loc(row: number): { table: string; where: string; args: (string | number)[] } {
+  const { library, stage } = stageOfRow(row);
+  return library.primary
+    ? { table: 'audio_stages', where: 'stage = ?', args: [row] }
+    : {
+        table: 'audio_library_stages',
+        where: 'library = ? AND stage = ?',
+        args: [library.key, stage],
+      };
+}
+
+/** One library's stage rows (WP22a; the Japanese library's unless another is named). */
+export function listAudioStages(
+  db: Database.Database,
+  library: AudioLibrary = JAPANESE_AUDIO,
+): AudioStageRow[] {
+  if (library.primary)
+    return (db.prepare('SELECT * FROM audio_stages ORDER BY stage').all() as Row[]).map(toRow);
+  return (
+    db
+      .prepare('SELECT * FROM audio_library_stages WHERE library = ? ORDER BY stage')
+      .all(library.key) as Row[]
+  ).map((r) => toRow({ ...r, stage: library.stageBase + r.stage }));
 }
 
 export function getAudioStage(db: Database.Database, stage: number): AudioStageRow {
-  const r = db.prepare('SELECT * FROM audio_stages WHERE stage = ?').get(stage) as Row | undefined;
+  const l = loc(stage);
+  const r = db.prepare(`SELECT * FROM ${l.table} WHERE ${l.where}`).get(...l.args) as
+    | Row
+    | undefined;
   if (!r) throw new Error(`No audiobook stage ${stage}`);
-  return toRow(r);
+  return toRow({ ...r, stage });
 }
 
 export function setAudioStageMode(
@@ -82,21 +117,25 @@ export function setAudioStageMode(
   mode: AudioStageMode,
   now = Date.now(),
 ): void {
-  if (!AUDIO_ANALYSIS_STAGES.includes(stage)) throw new Error('This stage has no mode');
-  if (mode === 'on' && !AUDIO_ON_STAGES.includes(stage))
+  // WP22a: a row of another library is checked by its own stage number and stage list.
+  const { library, stage: n } = stageOfRow(stage);
+  if (!AUDIO_ANALYSIS_STAGES.includes(n) || !library.stages.includes(n))
+    throw new Error('This stage has no mode');
+  if (mode === 'on' && (!AUDIO_ON_STAGES.includes(n) || !library.primary))
     throw new Error('Only stages 6 (the build) and 7 (new arrivals) can be switched on');
-  db.prepare('UPDATE audio_stages SET mode = ?, updated_at = ? WHERE stage = ?').run(
+  const l = loc(stage);
+  db.prepare(`UPDATE ${l.table} SET mode = ?, updated_at = ? WHERE ${l.where}`).run(
     mode,
     now,
-    stage,
+    ...l.args,
   );
   // Off ends a stage's AI wait (no limit, a key, a model check): it is judged again when the
   // stage is switched back to Preview, so the card shows no old pause while it is off.
   if (mode === 'off')
     db.prepare(
-      `UPDATE audio_stages SET pause_reason = NULL, pause_detail = NULL, paused_at = NULL
-       WHERE stage = ? AND pause_reason = 'ai'`,
-    ).run(stage);
+      `UPDATE ${l.table} SET pause_reason = NULL, pause_detail = NULL, paused_at = NULL
+       WHERE ${l.where} AND pause_reason = 'ai'`,
+    ).run(...l.args);
 }
 
 export function updateAudioStage(
@@ -106,9 +145,15 @@ export function updateAudioStage(
   now = Date.now(),
 ): void {
   const cur = getAudioStage(db, stage);
+  const l = loc(stage);
   db.prepare(
-    'UPDATE audio_stages SET state = ?, progress_json = ?, updated_at = ? WHERE stage = ?',
-  ).run(changes.state ?? cur.state, JSON.stringify(changes.progress ?? cur.progress), now, stage);
+    `UPDATE ${l.table} SET state = ?, progress_json = ?, updated_at = ? WHERE ${l.where}`,
+  ).run(
+    changes.state ?? cur.state,
+    JSON.stringify(changes.progress ?? cur.progress),
+    now,
+    ...l.args,
+  );
 }
 
 export function pauseAudioStage(
@@ -118,10 +163,11 @@ export function pauseAudioStage(
   detail: string | null,
   now = Date.now(),
 ): void {
+  const l = loc(stage);
   db.prepare(
-    `UPDATE audio_stages SET pause_reason = ?, pause_detail = ?, paused_at = ?, updated_at = ?
-     WHERE stage = ?`,
-  ).run(reason, detail, now, now, stage);
+    `UPDATE ${l.table} SET pause_reason = ?, pause_detail = ?, paused_at = ?, updated_at = ?
+     WHERE ${l.where}`,
+  ).run(reason, detail, now, now, ...l.args);
   tellAudioStagePaused(stage, reason);
 }
 
@@ -149,8 +195,9 @@ function tellAudioStagePaused(stage: number, reason: string): void {
 }
 
 export function resumeAudioStage(db: Database.Database, stage: number, now = Date.now()): void {
+  const l = loc(stage);
   db.prepare(
-    `UPDATE audio_stages SET pause_reason = NULL, pause_detail = NULL, paused_at = NULL,
-     updated_at = ? WHERE stage = ?`,
-  ).run(now, stage);
+    `UPDATE ${l.table} SET pause_reason = NULL, pause_detail = NULL, paused_at = NULL,
+     updated_at = ? WHERE ${l.where}`,
+  ).run(now, ...l.args);
 }

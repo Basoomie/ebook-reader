@@ -77,6 +77,13 @@ export interface MetaEvidence {
   record: RecordBrief | null;
   /** Review only: the records a model may choose from (the best guess first). */
   candidates: CandidateBrief[];
+  /** WP22a: the English library's name facts (English recordings only; absent for Japanese). */
+  en?: UnitInputs['en'];
+  /**
+   * WP22a: another edition's record that lends its series to an English recording with no
+   * confirmed record of its own (stage 4's `pickLender`). Only the series is read from it.
+   */
+  lender?: RecordBrief;
 }
 
 const TAG_KEYS = [
@@ -155,6 +162,7 @@ interface UnitRow {
   detail: string | null;
   inputs_json: string;
   copy_keys: string;
+  steps_json?: string;
 }
 
 /** Builds evidence records for stage 4's units (one builder per pass: it caches records). */
@@ -195,7 +203,7 @@ export class EvidenceBuilder {
     return db
       .prepare(
         `SELECT id, unit_key, name, seconds, labeled, kind, class, source, store_id, review_reason,
-                detail, inputs_json, copy_keys
+                detail, inputs_json, copy_keys, steps_json
          FROM audio_online_units WHERE analysis_id = ? ORDER BY labeled DESC, id`,
       )
       .all(analysisId) as UnitRow[];
@@ -286,6 +294,22 @@ export class EvidenceBuilder {
       tags,
       record,
       candidates,
+      // Only for the English library: a Japanese evidence record stays byte for byte as it was.
+      ...(inputs.en ? { en: inputs.en } : {}),
+      ...(inputs.en ? this.lenderOf(u) : {}),
     };
+  }
+
+  private lenderOf(u: UnitRow): { lender?: RecordBrief } {
+    let id: unknown;
+    try {
+      id = (JSON.parse(u.steps_json ?? '{}') as { lender?: unknown }).lender;
+    } catch {
+      return {};
+    }
+    if (typeof id !== 'string' || !id.includes(':')) return {};
+    const i = id.indexOf(':');
+    const r = this.record(id.slice(0, i), id.slice(i + 1));
+    return r ? { lender: recordBrief(r) } : {};
   }
 }

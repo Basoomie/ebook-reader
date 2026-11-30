@@ -727,7 +727,7 @@ export class AudioStage7 {
     const rows = db
       .prepare(
         `SELECT rel_path, rel_path_raw, size, mtime_ms, dev, ino FROM audio_files
-         WHERE root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
+         WHERE library = 'japanese' AND root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
       )
       .all() as {
       rel_path: string;
@@ -1191,7 +1191,9 @@ export class AudioStage7 {
     };
     const lib = ARRIVAL_AREA_FOLDERS.main;
     for (const r of this.db
-      .prepare(`SELECT rel_path FROM audio_files WHERE root = 'library' AND gone_at IS NULL`)
+      .prepare(
+        `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL`,
+      )
       .all() as { rel_path: string }[])
       add(`${lib}/${r.rel_path}`, true);
     dirs.add(lib);
@@ -1460,7 +1462,9 @@ export class AudioStage7 {
     const dirs = new Set<string>();
     let files = 0;
     for (const r of this.db
-      .prepare(`SELECT rel_path FROM audio_files WHERE root = ? AND gone_at IS NULL`)
+      .prepare(
+        `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = ? AND gone_at IS NULL`,
+      )
       .all(root) as { rel_path: string }[]) {
       files++;
       const parts = r.rel_path.split('/');

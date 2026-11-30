@@ -24,6 +24,7 @@ import {
   type AudioCleanupService,
   type DupDecision,
 } from './audio/audio-cleanup-service';
+import { audioLibrary } from './audio/library';
 import { isSecretName } from './secrets';
 import { ArrivalBatchError } from './arrivals/add-batches';
 import { streamSource } from './arrivals/sources-fs';
@@ -40,6 +41,11 @@ export interface CleanupOptions {
   service: CleanupService | null;
   /** The audiobook cleanup (WP21a); null when the cleanup itself is off. */
   audio?: AudioCleanupService | null;
+  /**
+   * WP22a: the other audiobook libraries' services by key (`english`), each stages 1-5; the
+   * routes pick one with `?library=` (default: the Japanese library, `audio`).
+   */
+  audioLibraries?: Record<string, AudioCleanupService>;
   /** Why the cleanup is off (cleanup.db can't open, no Calibre folder, ...). */
   error?: string;
 }
@@ -602,7 +608,13 @@ function proposalView(r: Record<string, unknown>) {
   };
 }
 
-function audioOr503(options: CleanupOptions): AudioCleanupService {
+/** WP22a: the routes only the Japanese library has (its build, switch, daily run, ebook pass). */
+const PRIMARY_ONLY = /^\/cleanup\/audio\/(?:build|switch|arrivals|library-changes|ebooks)(?:\/|$)/;
+
+function audioOr503(
+  options: CleanupOptions,
+  req?: { query: Record<string, unknown>; body?: unknown; path: string },
+): AudioCleanupService {
   if (!options.audio) {
     throw new ApiError(
       503,
@@ -610,7 +622,28 @@ function audioOr503(options: CleanupOptions): AudioCleanupService {
       `The audiobook cleanup is off: ${options.error ?? 'not set up'}`,
     );
   }
-  return options.audio;
+  // WP22a: ?library= (or the body's library) picks the library; the Japanese one by default.
+  const raw =
+    (typeof req?.query.library === 'string' ? req.query.library : undefined) ??
+    (req?.body && typeof (req.body as { library?: unknown }).library === 'string'
+      ? (req.body as { library: string }).library
+      : undefined);
+  if (!raw || raw === 'japanese') return options.audio;
+  if (!audioLibrary(raw)) throw new ApiError(400, 'bad_library', `No audiobook library ${raw}`);
+  if (req && PRIMARY_ONLY.test(req.path))
+    throw new ApiError(
+      400,
+      'not_for_library',
+      `The ${raw} library has stages 1-5 only (its build and daily run come later)`,
+    );
+  const svc = options.audioLibraries?.[raw];
+  if (!svc)
+    throw new ApiError(
+      503,
+      'cleanup_off',
+      `The ${raw} audiobook library is not set up (CLEANUP_AUDIO_EN_TORRENTS_DIR, CLEANUP_AUDIO_EN_LIBRARY_DIR)`,
+    );
+  return svc;
 }
 
 function page(req: Request): { offset: number; limit: number } {
@@ -625,18 +658,29 @@ function page(req: Request): { offset: number; limit: number } {
  * only read.
  */
 function addAudioRoutes(router: Router, options: CleanupOptions): void {
-  router.get('/cleanup/audio/status', (_req, res) => {
+  router.get('/cleanup/audio/status', (req, res) => {
     if (!options.audio) {
       res.json({ available: false, error: options.error ?? 'not set up' });
       return;
     }
-    res.json({ available: true, ...options.audio.status() });
+    const lib = typeof req.query.library === 'string' ? req.query.library : '';
+    if (lib && lib !== 'japanese' && audioLibrary(lib) && !options.audioLibraries?.[lib]) {
+      res.json({ available: false, library: lib, error: `The ${lib} library is not set up` });
+      return;
+    }
+    const audio = audioOr503(options, req);
+    res.json({
+      available: true,
+      // WP22a: the libraries the page can show (the Japanese one always).
+      libraries: ['japanese', ...Object.keys(options.audioLibraries ?? {})],
+      ...audio.status(),
+    });
   });
 
   router.put(
     '/cleanup/audio/stages/:stage',
     asyncHandler(async (req, res) => {
-      const audio = audioOr503(options);
+      const audio = audioOr503(options, req);
       const stage = Number(req.params.stage);
       const mode = (req.body as { mode?: unknown } | undefined)?.mode;
       if (mode !== 'off' && mode !== 'analyse' && mode !== 'on') {
@@ -652,7 +696,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   );
 
   router.post('/cleanup/audio/stages/:stage/analyse', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       audio.reanalyse(Number(req.params.stage));
     } catch (err) {
@@ -661,8 +705,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.json(audio.status());
   });
 
-  router.post('/cleanup/audio/abs-snapshots', (_req, res) => {
-    const audio = audioOr503(options);
+  router.post('/cleanup/audio/abs-snapshots', (req, res) => {
+    const audio = audioOr503(options, req);
     try {
       void audio.takeSnapshot();
     } catch (err) {
@@ -672,7 +716,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.get('/cleanup/audio/abs-snapshots/:id', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const m = /^(\d+)(?:\.(json|csv))?$/.exec(req.params.id);
     if (!m) throw new ApiError(404, 'not_found', 'No such snapshot');
     const id = Number(m[1]);
@@ -700,7 +744,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.get('/cleanup/audio/files', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.files(String(req.query.list ?? ''), page(req)));
     } catch (err) {
@@ -709,7 +753,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.get('/cleanup/audio/books', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.books(String(req.query.list ?? ''), page(req)));
     } catch (err) {
@@ -719,7 +763,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 3 (WP21b): duplicate groups and review items, the user's choices, short clips.
   router.get('/cleanup/audio/dups', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.dups(String(req.query.list ?? ''), page(req)));
     } catch (err) {
@@ -728,7 +772,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.post('/cleanup/audio/dups/:id', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const decision = (req.body as { decision?: unknown } | undefined)?.decision;
     if (typeof decision !== 'string') {
       throw new ApiError(400, 'bad_request', 'decision must be keep_all, keep:<copy> or clear');
@@ -742,7 +786,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.get('/cleanup/audio/clip/:copyId/:at', (req, res, next) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const at = req.params.at;
     const copyId = Number(req.params.copyId);
     if ((at !== 'start' && at !== 'end') || !Number.isInteger(copyId)) {
@@ -766,7 +810,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   // Stage 4 (WP21c): the online lookups' lists and "Ask again" for a site. A paused site is
   // resumed through the Calibre cleanup's existing route (the queue is shared).
   router.get('/cleanup/audio/online', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.online(String(req.query.list ?? ''), page(req)));
     } catch (err) {
@@ -775,7 +819,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.post('/cleanup/audio/online/sites/:site/retry', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.retryOnlineSite(req.params.site));
     } catch (err) {
@@ -785,7 +829,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 5 (WP21d): the metadata lists (read only: no editing in WP21d).
   router.get('/cleanup/audio/meta', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.meta(String(req.query.list ?? ''), page(req)));
     } catch (err) {
@@ -795,12 +839,12 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 6 (WP21e-1): the build's lists, the move list and the plan as CSV, "Check again".
   router.get('/cleanup/audio/build', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     res.json(audio.build(String(req.query.list ?? ''), page(req)));
   });
 
   router.get('/cleanup/audio/build/:file', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const file = req.params.file;
     if (file !== 'moves.csv' && file !== 'plan.csv')
       throw new ApiError(404, 'not_found', 'No such file');
@@ -812,8 +856,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.send(audio.buildCsv(file === 'moves.csv' ? 'moves' : 'plan'));
   });
 
-  router.post('/cleanup/audio/build/check-again', (_req, res) => {
-    const audio = audioOr503(options);
+  router.post('/cleanup/audio/build/check-again', (req, res) => {
+    const audio = audioOr503(options, req);
     try {
       audio.buildCheckAgain();
     } catch (err) {
@@ -825,19 +869,19 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   // Stage 7 (WP21f-1): the new arrivals' lists, review choices, Resume and the plan as CSV.
   // Run now is POST /cleanup/audio/stages/7/analyse.
   router.get('/cleanup/audio/arrivals', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     res.json(audio.arrivals(String(req.query.list ?? 'new'), page(req)));
   });
 
-  router.get('/cleanup/audio/arrivals/plan.csv', (_req, res) => {
-    const audio = audioOr503(options);
+  router.get('/cleanup/audio/arrivals/plan.csv', (req, res) => {
+    const audio = audioOr503(options, req);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="audiobooks-new-arrivals-plan.csv"');
     res.send(audio.arrivalsCsv());
   });
 
   router.post('/cleanup/audio/arrivals/reviews/:id', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const decision = (req.body as { decision?: unknown } | undefined)?.decision;
     if (typeof decision !== 'string') throw new ApiError(400, 'bad_request', 'decision is missing');
     try {
@@ -852,7 +896,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   // ABS edit or the cleanup's value), or 'rename' 'now' (rename its links although someone is
   // listening: the place moves). Applied at the next run.
   router.post('/cleanup/audio/library-changes/:bookId/choice', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const body = (req.body ?? {}) as { field?: unknown; choice?: unknown };
     if (typeof body.field !== 'string' || typeof body.choice !== 'string')
       throw new ApiError(400, 'bad_request', 'field and choice are needed');
@@ -867,7 +911,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   // Stage 8 (WP21g): the pairs with the Calibre ebooks (lists, CSV) and your review choices:
   // field 'pair' (a Calibre id, or null for "no ebook") or 'series' ('calibre' | 'none').
   router.get('/cleanup/audio/ebooks', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     try {
       res.json(audio.ebooks(String(req.query.list ?? 'auto'), page(req)));
     } catch (err) {
@@ -875,15 +919,15 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     }
   });
 
-  router.get('/cleanup/audio/ebooks/pairs.csv', (_req, res) => {
-    const audio = audioOr503(options);
+  router.get('/cleanup/audio/ebooks/pairs.csv', (req, res) => {
+    const audio = audioOr503(options, req);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="audiobooks-ebook-pairs.csv"');
     res.send(audio.ebooksCsv());
   });
 
   router.post('/cleanup/audio/ebooks/choice', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const body = (req.body ?? {}) as { unit?: unknown; field?: unknown; value?: unknown };
     if (typeof body.unit !== 'string' || typeof body.field !== 'string' || !('value' in body))
       throw new ApiError(400, 'bad_request', 'unit, field and value are needed');
@@ -895,8 +939,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.json({ ok: true });
   });
 
-  router.post('/cleanup/audio/arrivals/resume', (_req, res) => {
-    const audio = audioOr503(options);
+  router.post('/cleanup/audio/arrivals/resume', (req, res) => {
+    const audio = audioOr503(options, req);
     try {
       audio.arrivalsResume();
     } catch (err) {
@@ -910,7 +954,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   router.post(
     '/cleanup/audio/switch/start',
     asyncHandler(async (req, res) => {
-      const audio = audioOr503(options);
+      const audio = audioOr503(options, req);
       const action = (req.body as { action?: unknown } | undefined)?.action;
       if (action !== 'switch' && action !== 'undo' && action !== 'delete')
         throw new ApiError(400, 'invalid_body', 'action must be switch, undo or delete');
@@ -923,8 +967,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     }),
   );
 
-  router.post('/cleanup/audio/switch/resume', (_req, res) => {
-    const audio = audioOr503(options);
+  router.post('/cleanup/audio/switch/resume', (req, res) => {
+    const audio = audioOr503(options, req);
     try {
       audio.switchResume();
     } catch (err) {
@@ -935,8 +979,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   router.post(
     '/cleanup/audio/switch/cancel',
-    asyncHandler(async (_req, res) => {
-      const audio = audioOr503(options);
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
       try {
         await audio.switchCancel();
       } catch (err) {
@@ -947,7 +991,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   );
 
   router.get('/cleanup/audio/switch/links', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const changed = req.query.changed === '1';
     res.json(
       audio.switcher?.links({ ...page(req), changedOnly: changed }) ?? { total: 0, items: [] },
@@ -956,7 +1000,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Covers (WP21e-2 stop 3): set through Audiobookshelf's API, only when asked from the page.
   router.post('/cleanup/audio/switch/covers', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     const what = (req.body as { action?: unknown } | undefined)?.action;
     try {
       if (what === 'start') audio.coversStart();
@@ -970,12 +1014,12 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   router.get('/cleanup/audio/switch/covers', (req, res) => {
-    const audio = audioOr503(options);
+    const audio = audioOr503(options, req);
     res.json(audio.covers?.list(page(req)) ?? { total: 0, items: [] });
   });
 
-  router.get('/cleanup/audio/switch/links.csv', (_req, res) => {
-    const audio = audioOr503(options);
+  router.get('/cleanup/audio/switch/links.csv', (req, res) => {
+    const audio = audioOr503(options, req);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="audiobooks-switch-links.csv"');
     res.send(audio.switcher?.linksCsv() ?? '');
@@ -983,8 +1027,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // The cleanup's AI choices (WP21d): the model per task, the steps, this month's spending. The
   // keys, provider settings, Check models and Test batch are Settings > AI (/ai/*, src/ai/).
-  router.get('/cleanup/ai/status', (_req, res) => {
-    res.json(audioOr503(options).aiStatus());
+  router.get('/cleanup/ai/status', (req, res) => {
+    res.json(audioOr503(options, req).aiStatus());
   });
 }
 
@@ -995,7 +1039,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   // Manga part B: the libraries the cleanup works on, one line each (the page's picker or
   // columns); light (each library's stage rows and its cached book count).
-  router.get('/cleanup/libraries', (_req, res) => {
+  router.get('/cleanup/libraries', (req, res) => {
     const service = serviceOr503(options);
     res.json({
       libraries: service.cleanupLibraries().map((id) => service.librarySummary(id)),
@@ -1010,7 +1054,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ available: true, ...options.service.status(libOf(options.service, req)) });
   });
 
-  router.get('/cleanup/settings', (_req, res) => {
+  router.get('/cleanup/settings', (req, res) => {
     const service = serviceOr503(options);
     res.json({ settings: getSettings(service.db), secrets: service.secrets.info() });
   });
@@ -1778,7 +1822,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   // ---- Manga part A: moving the manga and image-only books to the manga library ----
 
-  router.get('/cleanup/move', (_req, res) => {
+  router.get('/cleanup/move', (req, res) => {
     res.json(serviceOr503(options).moveStatus());
   });
 
@@ -1796,7 +1840,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.moveStatus());
   });
 
-  router.post('/cleanup/move/again', (_req, res) => {
+  router.post('/cleanup/move/again', (req, res) => {
     const service = serviceOr503(options);
     if (service.batches.open() && service.batches.open()!.stage === MOVE_STAGE)
       throw new ApiError(409, 'not_now', 'A move batch is being applied; try again after it');
@@ -1805,7 +1849,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.moveStatus());
   });
 
-  router.post('/cleanup/move/resume', (_req, res) => {
+  router.post('/cleanup/move/resume', (req, res) => {
     const service = serviceOr503(options);
     service.move.resume();
     service.moveChanged();
@@ -1844,7 +1888,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.moveStatus());
   });
 
-  router.get('/cleanup/move/spot', (_req, res) => {
+  router.get('/cleanup/move/spot', (req, res) => {
     res.json({ books: serviceOr503(options).move.spotList() });
   });
 
@@ -2154,7 +2198,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ retried: service.retryStage4Site(libOf(service, req), req.params.site) });
   });
 
-  router.get('/cleanup/batches', (_req, res) => {
+  router.get('/cleanup/batches', (req, res) => {
     const service = serviceOr503(options);
     res.json({
       batches: service.batches
@@ -2204,7 +2248,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ items: rows.map(proposalView) });
   });
 
-  router.use('/cleanup', (_req, res) => sendError(res, 404, 'not_found', 'No such route'));
+  router.use('/cleanup', (req, res) => sendError(res, 404, 'not_found', 'No such route'));
   return router;
 }
 

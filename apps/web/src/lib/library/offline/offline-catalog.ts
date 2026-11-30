@@ -230,7 +230,8 @@ export function openedOrder(positions: readonly LocalRecord[]): string[] {
 /**
  * Up to four book ids in the decided collage order (groups.ts pickCollage, cards.ts
  * collageFromMembers): opened books (most recent first), then one lowest-index volume per
- * series among the 60 newest, newest series first, then the newest books.
+ * series among the 60 newest, newest series first, then the newest books. Group cards
+ * (authors, tags, "No series") pass no opened books, as the server.
  */
 export function collage(members: readonly CatalogBook[], opened: readonly string[]): string[] {
   const byId = new Map(members.map((m) => [m.id, m]));
@@ -563,7 +564,6 @@ export class OfflineCatalog {
     }
     rows.sort(groupComparator(sort, (r) => values.get(r.name) ?? null));
     const { items, nextCursor } = page(rows, query.cursor, query.limit);
-    const opened = openedOrder(data.positions);
     const groups: CatalogGroup[] = items.map((r) => {
       const card: CatalogGroup = {
         by: query.by,
@@ -583,7 +583,7 @@ export class OfflineCatalog {
         card.cover = ordered.length ? tileOf(ordered[0]) : null;
       } else {
         const byId = new Map(r.books.map((b) => [b.id, b]));
-        card.tiles = collage(r.books, opened).map((id) => tileOf(byId.get(id) as CatalogBook));
+        card.tiles = collage(r.books, []).map((id) => tileOf(byId.get(id) as CatalogBook));
       }
       // Under a figure sort only, as the server (the only time the cards show them).
       const f = values.size ? figureOf(r.name) : null;

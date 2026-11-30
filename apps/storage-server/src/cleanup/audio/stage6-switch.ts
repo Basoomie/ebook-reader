@@ -1029,7 +1029,9 @@ export class AudioSwitch {
     return new Set(
       (
         this.db
-          .prepare(`SELECT rel_path FROM audio_files WHERE root = 'library' AND gone_at IS NULL`)
+          .prepare(
+            `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL`,
+          )
           .all() as { rel_path: string }[]
       ).map((x) => x.rel_path),
     );
@@ -1652,7 +1654,7 @@ export class AudioSwitch {
       const dirs = new Set<string>();
       for (const r of this.db
         .prepare(
-          `SELECT rel_path FROM audio_files WHERE root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
+          `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
         )
         .iterate() as Iterable<{ rel_path: string }>)
         dirs.add(dirOf(r.rel_path));
@@ -1743,7 +1745,7 @@ export class AudioSwitch {
       const lib = this.db
         .prepare(
           `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
-           WHERE root = 'library' AND gone_at IS NULL AND (kind = 'archive' OR ext = '.pdf')`,
+           WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND (kind = 'archive' OR ext = '.pdf')`,
         )
         .all() as {
         rel_path: string;
@@ -1753,7 +1755,7 @@ export class AudioSwitch {
         ext: string;
       }[];
       const twin = this.db.prepare(
-        `SELECT rel_path, rel_path_raw FROM audio_files WHERE root = 'torrents' AND gone_at IS NULL AND size = ?
+        `SELECT rel_path, rel_path_raw FROM audio_files WHERE library = 'japanese' AND root = 'torrents' AND gone_at IS NULL AND size = ?
          AND (rel_path = ? OR rel_path LIKE ? ESCAPE '\\') ORDER BY rel_path LIMIT 1`,
       );
       const ins = this.db.prepare(

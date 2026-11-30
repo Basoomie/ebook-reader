@@ -66,6 +66,11 @@ export interface GateSettings {
    */
   audiobookEbookPairsFile: string;
   /**
+   * WP22a: the English audiobook library's labels (books and copy pairs, labels.json's form);
+   * empty = <DB_DIR>/cleanup/reference-sample/audio-en/labels.json.
+   */
+  audiobookEnLabelsFile: string;
+  /**
    * Audiobooks stage 5 (WP21d): a field's automatic values (the rules', or both models agreeing)
    * must be right on the labeled books at least this often (%).
    */
@@ -407,13 +412,28 @@ export const CALIBRE_FETCH_SITES = [
   'ndlsearch',
   'googlebooks',
 ] as const;
-/** The audiobook cleanup's sites (WP21c): Audible, kikubon, audiobook.jp and their samples. */
-export const AUDIO_FETCH_SITES = [
+/** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
+export const JAPANESE_AUDIO_FETCH_SITES = [
   'audible',
   'audible-sample',
   'kikubon',
   'audiobookjp',
   'audiobookjp-sample',
+] as const;
+/**
+ * The English audiobook library's sites (WP22a): Audible US and UK and their sample audio.
+ * Fetcher 1.6.0 and later only (older fetchers refuse the hosts).
+ */
+export const ENGLISH_AUDIO_FETCH_SITES = [
+  'audible-us',
+  'audible-uk',
+  'audible-us-sample',
+  'audible-uk-sample',
+] as const;
+/** The audiobook cleanup's sites, both libraries. */
+export const AUDIO_FETCH_SITES = [
+  ...JAPANESE_AUDIO_FETCH_SITES,
+  ...ENGLISH_AUDIO_FETCH_SITES,
 ] as const;
 export const FETCH_SITES = [...CALIBRE_FETCH_SITES, ...AUDIO_FETCH_SITES] as const;
 export type FetchSite = (typeof FETCH_SITES)[number];
@@ -560,6 +580,11 @@ export const MODEL_TASKS = [
   'audio5.secondary',
   'audio5.upgradePrimary',
   'audio5.upgradeSecondary',
+  // WP22a: the English audiobook library's stage 5 (setup E; J for its new arrivals later).
+  'audio5en.primary',
+  'audio5en.secondary',
+  'audio5en.upgradePrimary',
+  'audio5en.upgradeSecondary',
 ] as const;
 
 export const DEFAULT_SETTINGS: CleanupSettings = {
@@ -580,6 +605,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     'audio5.secondary': 'gpt-6-luna',
     'audio5.upgradePrimary': 'claude-sonnet-5-5',
     'audio5.upgradeSecondary': 'gpt-6.1-sol',
+    'audio5en.primary': 'claude-haiku-5-5',
+    'audio5en.secondary': 'gpt-6-luna',
+    'audio5en.upgradePrimary': 'claude-sonnet-5-5',
+    'audio5en.upgradeSecondary': 'gpt-6.1-sol',
   },
   pacing: {
     readMbPerSecond: 40,
@@ -601,6 +630,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     picturePairsFile: '',
     audiobookPairsFile: '',
     audiobookEbookPairsFile: '',
+    audiobookEnLabelsFile: '',
     audiobookMetaPercent: 95,
     genreLabelsFile: '',
     mangaLabelsFile: '',
@@ -742,6 +772,11 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       kikubon: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       audiobookjp: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       'audiobookjp-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      // The English library (WP22a): Audible US and UK at Audible JP's pace, their own back-off.
+      'audible-us': { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      'audible-uk': { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      'audible-us-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      'audible-uk-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
     },
     amazonPace: 'trial',
     challengeBackoffSeconds: 60,
@@ -1556,6 +1591,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         audiobookEbookPairsFile: text(
           'Labeled audiobook-ebook pairs file',
           v.audiobookEbookPairsFile ?? '',
+          1000,
+        ),
+        audiobookEnLabelsFile: text(
+          'Labeled English audiobooks file',
+          v.audiobookEnLabelsFile ?? '',
           1000,
         ),
         audiobookMetaPercent: num(

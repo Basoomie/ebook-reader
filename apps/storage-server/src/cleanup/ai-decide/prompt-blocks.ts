@@ -45,13 +45,15 @@ export function systemPrompt(parts: {
   intro: string;
   rules: readonly string[];
   answerFormat: string;
+  /** WP22a: the shared blocks that fit (the English library leaves out the Japanese ones). */
+  shared?: readonly string[];
 }): string {
   return [
     parts.intro.trim(),
     SOURCES_MAY_BE_WRONG,
     '',
     'Rules:',
-    ...SHARED_RULES,
+    ...(parts.shared ?? SHARED_RULES),
     ...parts.rules,
     '',
     parts.answerFormat.trim(),

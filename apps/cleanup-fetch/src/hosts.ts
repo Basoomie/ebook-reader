@@ -21,7 +21,11 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'kikubon.jp',
   'audiobook.jp',
   // Store ids on several books (1.5.0, 2026-11-28): NDL Search's ISBN records.
-  'ndlsearch.ndl.go.jp'
+  'ndlsearch.ndl.go.jp',
+  // The English audiobook library (1.6.0, WP22a): Audible US's and UK's catalog API (their
+  // sample audio is on samples.audible.com, above).
+  'api.audible.com',
+  'api.audible.co.uk'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

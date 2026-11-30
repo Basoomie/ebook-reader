@@ -5,9 +5,7 @@
    */
   import { formatGroupChars, groupCount, groupTitle } from '$lib/library/format';
   import type { CatalogGroup } from '$lib/library/types';
-  import { faEllipsisVertical } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
-  import Fa from 'svelte-fa';
   import CoverCollage from './cover-collage.svelte';
 
   export let group: CatalogGroup;
@@ -18,7 +16,7 @@
   export let readCount = 0;
   export let layout: 'grid' | 'list' = 'grid';
   export let infoLine = true;
-  /** Tags: a "⋯" button for the tag's cover rule. */
+  /** The card's ⋮ menu (slot "menu", library-group-menu.svelte) is shown. */
   export let menu = false;
   /**
    * The tab's figure while it is sorted by one (series-figures.ts; store-ratings.ts
@@ -26,7 +24,7 @@
    */
   export let figureText: string | null = null;
 
-  const dispatch = createEventDispatcher<{ reveal: CatalogGroup; menu: CatalogGroup }>();
+  const dispatch = createEventDispatcher<{ reveal: CatalogGroup }>();
 
   $: hidden = tiles.some((t) => t.blurred);
   $: isSeries = group.by === 'series' && group.name !== null;
@@ -68,15 +66,7 @@
         <div class="grow" />
       {/if}
       {#if menu}
-        <button
-          class="c-btn c-btn-ghost -mr-2 c-btn-icon c-btn-sm"
-          title="Cover settings"
-          aria-label="Cover settings: {groupTitle(group)}"
-          data-testid="group-menu"
-          on:click={() => dispatch('menu', group)}
-        >
-          <Fa icon={faEllipsisVertical} />
-        </button>
+        <slot name="menu" />
       {/if}
     </div>
   </li>
@@ -107,15 +97,7 @@
       </div>
     </a>
     {#if menu}
-      <button
-        class="c-btn c-btn-ghost c-btn-icon"
-        title="Cover settings"
-        aria-label="Cover settings: {groupTitle(group)}"
-        data-testid="group-menu"
-        on:click={() => dispatch('menu', group)}
-      >
-        <Fa icon={faEllipsisVertical} />
-      </button>
+      <slot name="menu" />
     {/if}
   </li>
 {/if}
