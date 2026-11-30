@@ -19,6 +19,7 @@ import sharp from 'sharp';
 import { openSourceFile } from '../../calibre/source-fs';
 import { ZipFile } from '../../migration/zip-read';
 import { phashOfPixels } from '../stage3-images';
+import { editionWords } from '../stage3-pictures';
 import { parseBwDetail, parseBwList, type Candidate } from '../stage4/parse';
 import { closeTitles, pickByVolume, pyQuote } from '../stage4/pick';
 import type { FetchQueue } from '../stage4/queue';
@@ -121,17 +122,29 @@ export function pickRecord(
   seriesList = false,
   /** The title without its volume: a series result is compared with it (a series has no number). */
   base: string = query,
+  /**
+   * The edition words of the book's names (D1's `editionWords`): a record or series naming another
+   * set is another edition (stop 1: an ordinary To LOVEる 8 took the カラー版 8, whose digital
+   * cover is the same jacket art, so the cover check can't tell them apart).
+   */
+  editions: string[] = editionWords(query),
 ): Candidate | null {
+  const sameEdition = (c: Candidate) => editionWords(c[1]).join('|') === editions.join('|');
   if (seriesList) {
-    const vols = results.filter(isRecord);
+    const vols = results.filter((c) => isRecord(c) && sameEdition(c));
     return pickByVolume(query, closeTitles(query, vols), false, true);
   }
   // A series result compared with the numbered query fails a two-digit volume (「ソウルイーター 25」
   // against 「ソウルイーター」: 6 of 8 letter pairs, below the bar; stop 1's sample).
   const close = results
     .slice(0, 8)
-    .filter((c) => closeTitles(isRecord(c) ? query : base, [c]).length > 0);
+    .filter((c) => sameEdition(c) && closeTitles(isRecord(c) ? query : base, [c]).length > 0);
   return pickByVolume(query, close, false, isRecord);
+}
+
+/** The edition words a book's names carry: its title, marks and the folder above it. */
+export function bookEditions(n: Names): string[] {
+  return editionWords([n.title, ...n.marks, n.series ?? ''].join(' '));
 }
 
 /** Hamming distance of two 64-bit pHashes (hex). */
@@ -359,7 +372,9 @@ export async function identifyStep(
     if (!done(q.requestState(id))) return st;
     const body = q.readAnswer(id);
     const base = st.native && !n.japanese ? st.native : n.title;
-    const pick = body ? pickRecord(st.query!, parseBwList(body), list, base) : null;
+    const pick = body
+      ? pickRecord(st.query!, parseBwList(body), list, base, bookEditions(n))
+      : null;
     if (!pick)
       return hold(
         list

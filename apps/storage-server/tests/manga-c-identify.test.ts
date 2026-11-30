@@ -17,6 +17,7 @@ import {
   anilistNative,
   anilistSearch,
   authorsOf,
+  bookEditions,
   coverDistance,
   hashDistance,
   identifyStep,
@@ -95,6 +96,33 @@ describe('manga C: identification rules (pure)', () => {
     expect(pickRecord('夏目友人帳 9', series)?.[0]).toBe(
       'https://bookwalker.jp/series/16784/list/',
     );
+    // Another edition is another book: an ordinary volume never takes the カラー版 (same jacket
+    // art), a カラー版 never takes the ordinary one, and a record with a bonus the book lacks waits.
+    const editions: [string, string][] = [
+      [`https://bookwalker.jp/de${UUID2}/`, 'To LOVEる―とらぶる―ダークネス カラー版 8'],
+      [`https://bookwalker.jp/de${UUID}/`, 'To LOVEる―とらぶる―ダークネス 8'],
+    ];
+    const plain = bookEditions(bookNames(['To LOVEる ダークネス', 'To LOVEる ダークネス 第08巻']));
+    const colour = bookEditions(
+      bookNames(['To LOVEる ダークネス カラー版', 'To LOVEる ダークネス [第08巻]']),
+    );
+    expect(plain).toEqual([]);
+    expect(colour).toEqual(['カラー']);
+    expect(pickRecord('To LOVEる ダークネス 8', editions, true, undefined, plain)?.[0]).toBe(
+      editions[1][0],
+    );
+    expect(pickRecord('To LOVEる ダークネス 8', editions, true, undefined, colour)?.[0]).toBe(
+      editions[0][0],
+    );
+    expect(
+      pickRecord(
+        'citrus 2',
+        [[`https://bookwalker.jp/de${UUID}/`, 'citrus: 2【特典付】']],
+        true,
+        undefined,
+        [],
+      ),
+    ).toBeNull();
     // A two-digit volume: the series is compared with the title without its number.
     const soul: [string, string][] = [['https://bookwalker.jp/series/9/list/', 'ソウルイーター']];
     expect(pickRecord('ソウルイーター 25', soul)).toBeNull();
