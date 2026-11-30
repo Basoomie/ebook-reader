@@ -20,7 +20,7 @@
     SL_PHASES,
     slBar,
     slLines,
-    slLinkUrl,
+    slLinks,
     slSpotLine,
     type SlLink,
     type SlMode,
@@ -53,10 +53,10 @@
   $: lines = slLines(status);
   $: spotText = slSpotLine(status);
   $: o = status?.progress.outcomes ?? {};
-  $: counts = {
-    found: (o['isbn:found'] ?? 0) + (o['amazon:found'] ?? 0),
-    none: (o['isbn:none'] ?? 0) + (o['amazon:none'] ?? 0)
-  } as Record<string, number>;
+  // Every part (store lists, Amazon, Natively): the lists below take them all.
+  const partSum = (outcomes: Record<string, number>, state: string) =>
+    Object.entries(outcomes).reduce((n, [k, v]) => (k.endsWith(`:${state}`) ? n + v : n), 0);
+  $: counts = { found: partSum(o, 'found'), none: partSum(o, 'none') } as Record<string, number>;
   $: sections = SECTIONS.map((x) => ({
     ...x,
     count: counts[x.id] ?? 0,
@@ -234,15 +234,19 @@
               >
                 <span class="text-xs text-c-muted">{i + 1} · {PART_LABELS[m.part]}</span>
                 <span class="text-sm font-bold">{bookLine(m)}</span>
-                {#if m.value}
-                  <a
-                    class="text-sm underline"
-                    href={slLinkUrl(m.part, m.value)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >{PART_LABELS[m.part]} {m.value}{m.storeTitle ? ` · ${m.storeTitle}` : ''}</a
-                  >
-                {/if}
+                {#each slLinks(m.part, m.value) as k (k.kind)}
+                  {#if k.url}
+                    <a
+                      class="text-sm underline"
+                      href={k.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >{k.label} {k.id}{m.storeTitle ? ` · ${m.storeTitle}` : ''}</a
+                    >
+                  {:else}
+                    <span class="text-sm">{k.label} {k.id}</span>
+                  {/if}
+                {/each}
                 <div class="flex flex-wrap gap-2">
                   <button
                     class="c-btn c-btn-secondary c-btn-sm"
@@ -273,9 +277,13 @@
                 <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
                   <span>{bookLine(l)}</span>
                   <span class="text-c-muted"
-                    >{PART_LABELS[l.part]}{l.value ? ` ${l.value}` : ''}{l.storeTitle
-                      ? ` · ${l.storeTitle}`
-                      : ''}{l.why ? ` · ${l.why}` : ''}</span
+                    >{PART_LABELS[l.part]}{l.value
+                      ? ` · ${slLinks(l.part, l.value)
+                          .map((k) => `${k.label} ${k.id}`)
+                          .join(', ')}`
+                      : ''}{l.storeTitle ? ` · ${l.storeTitle}` : ''}{l.why
+                      ? ` · ${l.why}`
+                      : ''}</span
                   >
                 </div>
               {/each}

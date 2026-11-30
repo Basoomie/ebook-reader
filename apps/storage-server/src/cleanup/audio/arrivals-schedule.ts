@@ -13,16 +13,32 @@ export interface ClockNow {
   minutes: number;
 }
 
+/**
+ * One formatter per time zone: building one is slow, and nextScheduledRun asks up to 8,640
+ * times per call (2026-11-29: 140 ms of every /cleanup status poll on the NAS).
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatter(timeZone?: string): Intl.DateTimeFormat {
+  const key = timeZone ?? '';
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    formatters.set(key, f);
+  }
+  return f;
+}
+
 export function clockNow(now: number, timeZone?: string): ClockNow {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(now));
+  const parts = formatter(timeZone).formatToParts(new Date(now));
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
   return {
     day: `${get('year')}-${get('month')}-${get('day')}`,

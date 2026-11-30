@@ -74,7 +74,8 @@ function withoutExt(name: string): string {
 /** Natural order (numbers as numbers), so "2" comes before "10". */
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'variant' });
 
-export function buildUnits(root: RootName, files: UnitFile[]): BookUnit[] {
+/** keyPrefix: WP22a, the library's key prefix ('' for Japanese: keys unchanged). */
+export function buildUnits(root: RootName, files: UnitFile[], keyPrefix = ''): BookUnit[] {
   const units = new Map<string, BookUnit>();
   for (const f of files) {
     const source = sourceOf(root, f.rel);
@@ -94,7 +95,7 @@ export function buildUnits(root: RootName, files: UnitFile[]): BookUnit[] {
       unitRel = dir;
       kind = 'folder';
     }
-    const key = `${root}:${unitRel}`;
+    const key = `${keyPrefix}${root}:${unitRel}`;
     let unit = units.get(key);
     if (!unit) {
       unit = {

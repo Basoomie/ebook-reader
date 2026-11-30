@@ -4,6 +4,7 @@
  * count from an index), and the "Not imported" list as CSV.
  */
 import type Database from 'better-sqlite3';
+import { arrivalPairCounts } from '../proposal-counts';
 import { getSettings } from '../settings';
 import {
   COMPARE_STAGES,
@@ -139,15 +140,9 @@ export function arrivalsStatus(
       const row = db.prepare('SELECT * FROM calibre_arrival_pairs WHERE pair_key = ?').get(key) as
         | { first_run_id: number | null; first_done_at: number | null }
         | undefined;
-      const waiting = (
-        db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-           WHERE outcome IN ('pending', 'waiting') AND pair_key = ? AND gone_at IS NULL
-             AND kind IN ('epub', 'archive', 'volume')`,
-          )
-          .get(key) as { n: number }
-      ).n;
+      // The counts the triggers of cleanup.db 49 keep (the same as counting the pair's files with
+      // LIST_WHERE: 2026-11-30, counted on every poll they held the server up to 1.7 s).
+      const c = arrivalPairCounts(db, key);
       return {
         key,
         id: pr.id,
@@ -157,35 +152,13 @@ export function arrivalsStatus(
         // Done once every file was looked at; runs that start after it add when On.
         firstDoneAt: row?.first_done_at ?? null,
         // Compared books only (a stopped run can leave new books not compared yet).
-        wouldAdd: (
-          db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-             WHERE outcome IN ('new', 'better') AND pair_key = ? AND gone_at IS NULL
-               AND json_extract(facts_json, '$.compared') IS NOT NULL${LIST_WHERE.new}`,
-            )
-            .get(key) as { n: number }
-        ).n,
-        added: (
-          db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-               WHERE outcome IN ('added', 'better') AND pair_key = ? AND gone_at IS NULL${LIST_WHERE.added}`,
-            )
-            .get(key) as { n: number }
-        ).n,
+        wouldAdd: c.wouldAdd,
+        added: c.added,
         // Books and archives not looked at yet (waiting to settle): a first run is done without any.
-        waiting,
+        waiting: c.waiting,
         // Manga part D1: the folder's files not imported now, whichever run found them (the
         // "Not imported" list's count; a run's report counts only what that run decided).
-        notImported: (
-          db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-               WHERE outcome IN ('not_imported', 'unreadable') AND pair_key = ? AND gone_at IS NULL`,
-            )
-            .get(key) as { n: number }
-        ).n,
+        notImported: c.notImported,
         settleMinutes: settings.arrivals.settleMinutes,
         // Manga part C: the folder's picture books (converted on import when switched on).
         convert: pr.convert === true,

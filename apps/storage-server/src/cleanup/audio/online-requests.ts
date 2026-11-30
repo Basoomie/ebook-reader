@@ -87,6 +87,75 @@ export function audibleSampleAudio(url: string): OnlineRequest | null {
   return { site: 'audible-sample', url, accept: AUDIO_ACCEPT };
 }
 
+// ---------------------------------------------------------------------------------------------
+// WP22a: Audible US and UK for the English library (the same catalog API, another host).
+
+export type AudibleRegion = 'us' | 'uk';
+
+const AUDIBLE_INTL: Record<AudibleRegion, string> = {
+  us: 'https://api.audible.com/1.0/catalog/products',
+  uk: 'https://api.audible.co.uk/1.0/catalog/products',
+};
+
+/** English ASINs: B0… or the older 10-digit form (an ISBN-10 of the audiobook). */
+export const ASIN_EN_RE = /^(?:B0[0-9A-Z]{8}|[0-9]{9}[0-9X])$/;
+
+export function audibleIntlProduct(region: AudibleRegion, asin: string): OnlineRequest {
+  if (!ASIN_EN_RE.test(asin)) throw new Error(`Not an ASIN: ${asin}`);
+  return {
+    site: region === 'us' ? 'audible-us' : 'audible-uk',
+    url: `${AUDIBLE_INTL[region]}/${asin}?response_groups=${AUDIBLE_PRODUCT_GROUPS}`,
+    accept: JSON_ACCEPT,
+  };
+}
+
+/**
+ * A search: title and author (English titles are common words), title alone, or keywords (the
+ * last try), 10 results by relevance.
+ */
+export function audibleIntlSearch(
+  region: AudibleRegion,
+  q: { title?: string; author?: string; keywords?: string },
+): OnlineRequest {
+  const pairs: [string, string | number][] = [
+    ['num_results', 10],
+    ['products_sort_by', 'Relevance'],
+    ['response_groups', AUDIBLE_SEARCH_GROUPS],
+  ];
+  if (q.title) pairs.push(['title', q.title]);
+  if (q.author) pairs.push(['author', q.author]);
+  if (q.keywords) pairs.push(['keywords', q.keywords]);
+  return {
+    site: region === 'us' ? 'audible-us' : 'audible-uk',
+    url: `${AUDIBLE_INTL[region]}?${pyUrlencode(pairs)}`,
+    accept: JSON_ACCEPT,
+  };
+}
+
+export function audibleIntlSampleInfo(region: AudibleRegion, asin: string): OnlineRequest {
+  if (!ASIN_EN_RE.test(asin)) throw new Error(`Not an ASIN: ${asin}`);
+  return {
+    site: region === 'us' ? 'audible-us' : 'audible-uk',
+    url: `${AUDIBLE_INTL[region]}/${asin}?response_groups=sample`,
+    accept: JSON_ACCEPT,
+  };
+}
+
+/** The sample audio, only on Audible's sample host. */
+export function audibleIntlSampleAudio(region: AudibleRegion, url: string): OnlineRequest | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.hostname !== 'samples.audible.com') return null;
+  } catch {
+    return null;
+  }
+  return {
+    site: region === 'us' ? 'audible-us-sample' : 'audible-uk-sample',
+    url,
+    accept: AUDIO_ACCEPT,
+  };
+}
+
 export function kikubonSearch(q: string): OnlineRequest {
   return {
     site: 'kikubon',

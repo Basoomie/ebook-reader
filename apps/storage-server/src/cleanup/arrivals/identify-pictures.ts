@@ -26,7 +26,7 @@ import type { FetchQueue } from '../stage4/queue';
 import { parseName, type NameFacts } from './identify-names';
 
 /** The fetcher that reaches AniList (its host, and JSON request bodies). */
-export const ANILIST_FETCHER_VERSION = '1.6.0';
+export const ANILIST_FETCHER_VERSION = '1.7.0';
 export const ANILIST_URL = 'https://graphql.anilist.co';
 export const ANILIST_QUERY = `query ($s: String) { Page(perPage: 5) { media(search: $s, type: MANGA) { id format title { romaji english native } synonyms staff(perPage: 8) { edges { role node { name { full native } } } } } } }`;
 /** Below every cleanup request but stage 4's own refreshes (the import waits on these). */
@@ -320,7 +320,7 @@ export interface IdentifyDeps {
   manga: () => Map<string, LibraryManga[]>;
   /** A cover is the book's own when its pHash is within this many bits of the first page. */
   coverMaxBits: number;
-  /** Whether the fetcher reaches AniList (1.6.0). */
+  /** Whether the fetcher reaches AniList (1.7.0). */
   anilist: () => boolean;
   libraryId: string;
 }

@@ -1002,7 +1002,9 @@ export class AudioStage6 {
     const dirs = new Set<string>();
     let files = 0;
     for (const r of this.db
-      .prepare(`SELECT root, rel_path FROM audio_files WHERE gone_at IS NULL`)
+      .prepare(
+        `SELECT root, rel_path FROM audio_files WHERE library = 'japanese' AND gone_at IS NULL`,
+      )
       .iterate() as Iterable<{ root: string; rel_path: string }>) {
       files++;
       const parts = r.rel_path.split('/');
@@ -1392,7 +1394,7 @@ export class AudioStage6 {
     const libCount = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM audio_files WHERE root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
+          `SELECT COUNT(*) AS n FROM audio_files WHERE library = 'japanese' AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
         )
         .get() as { n: number }
     ).n;
@@ -1406,7 +1408,9 @@ export class AudioStage6 {
     const known = new Set(
       (
         this.db
-          .prepare(`SELECT rel_path FROM audio_files WHERE root = 'library' AND gone_at IS NULL`)
+          .prepare(
+            `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL`,
+          )
           .all() as { rel_path: string }[]
       ).map((r) => r.rel_path),
     );
@@ -1782,7 +1786,7 @@ export class AudioStage6 {
       const all = (
         this.db
           .prepare(
-            `SELECT id, rel_path FROM audio_files WHERE root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
+            `SELECT id, rel_path FROM audio_files WHERE library = 'japanese' AND root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
           )
           .all() as { id: number; rel_path: string }[]
       ).filter((r) => !placed.has(r.id));

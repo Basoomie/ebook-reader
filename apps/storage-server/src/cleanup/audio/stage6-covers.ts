@@ -291,14 +291,14 @@ export class AudioCovers {
       }
     }
     const libFile = this.db.prepare(
-      `SELECT rel_path FROM audio_files WHERE root = 'library' AND gone_at IS NULL AND rel_path = ?`,
+      `SELECT rel_path FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND rel_path = ?`,
     );
     const oldThere =
       !!this.deps.media && !!(await lstatEntry(path.join(this.deps.media, 'japanese-old')));
     const pngTotal = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM audio_files WHERE root = 'library' AND gone_at IS NULL AND rel_path LIKE '%cover.png'`,
+          `SELECT COUNT(*) AS n FROM audio_files WHERE library = 'japanese' AND root = 'library' AND gone_at IS NULL AND rel_path LIKE '%cover.png'`,
         )
         .get() as { n: number }
     ).n;

@@ -25,6 +25,7 @@ import { DISK_OWNERS, DiskLock } from './disk-lock';
 import { presentBookCount } from './handoff';
 import { SecretStore } from './secrets';
 import { getSettings } from './settings';
+import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
 import { Stage2Analysis, type Stage2Progress } from './stage2';
 import { listFieldPauses, loadGold, resumeField } from './stage2-gate';
@@ -36,7 +37,7 @@ import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
 import { Stage5, type Stage5Progress } from './stage5/step';
 import { BY_ID as STAGE5_TERMS } from './stage5/vocab';
-import { STAGE4_WRITTEN_FIELDS } from './stage2-batches';
+import { STAGE4_WRITTEN_FIELDS, EVERY_FIELD_PAUSED } from './stage2-batches';
 import { AiCore, type AiCoreDeps } from '../ai/core';
 import { AiRunner } from '../ai/runner';
 import {
@@ -2403,16 +2404,17 @@ export class CleanupService {
   /** Stage 5 On's progress: books written, still to write, the time left (as stage 4's). */
   private write5(target: string, analysisId: string, now: number): Stage4Write | null {
     const P = this.lp(target);
+    // From the counts cleanup.db 49's triggers keep (counting the rows read up to 60,000 index
+    // entries a poll).
     const n = (state: string, cls: string | null) =>
-      (
-        this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-             WHERE stage = 5 AND library_id = ? AND state = ? AND field = 'tags'
-             ${cls ? 'AND class = ?' : ''} AND analysis_id = ?`,
-          )
-          .get(target, state, ...(cls ? [cls] : []), analysisId) as { n: number }
-      ).n;
+      proposalCount(this.db, {
+        library: target,
+        stage: 5,
+        analysis: analysisId,
+        fields: ['tags'],
+        states: [state],
+        cls: cls ?? undefined,
+      });
     const doneChanges = n('applied', null);
     const queued = n('queued', null);
     const leftChanges = n('proposed', 'auto') + queued;
@@ -2764,16 +2766,17 @@ export class CleanupService {
   private write4(target: string, analysisId: string, now: number): Stage4Write | null {
     const P = this.lp(target);
     const fields = [...STAGE4_WRITTEN_FIELDS];
-    const inList = fields.map(() => '?').join(', ');
+    // From the counts cleanup.db 49's triggers keep (counting the rows read 200,000 index
+    // entries a poll: 1.3 s on the loaded NAS, 2026-11-30).
     const n = (state: string, cls: string | null) =>
-      (
-        this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM proposed_changes WHERE stage = 4 AND library_id = ? AND state = ?
-             AND field IN (${inList}) ${cls ? 'AND class = ?' : ''} AND analysis_id = ?`,
-          )
-          .get(target, state, ...fields, ...(cls ? [cls] : []), analysisId) as { n: number }
-      ).n;
+      proposalCount(this.db, {
+        library: target,
+        stage: 4,
+        analysis: analysisId,
+        fields,
+        states: [state],
+        cls: cls ?? undefined,
+      });
     const doneChanges = n('applied', null);
     // A planned batch's changes are queued until written: still to write.
     const queued = n('queued', null);
@@ -3433,8 +3436,19 @@ export class CleanupService {
         [4, () => this.remaining4(target)],
         [5, () => this.remaining5(target)],
       ];
+      const P = this.lp(target);
+      const waiting: Record<number, string | null> = {
+        2: P.waiting2,
+        3: P.waiting3,
+        4: P.waiting4,
+        5: P.waiting5,
+      };
       for (const [stage, count] of left) {
         const st = getStage(this.db, target, stage);
+        // WP22a stop 2: a stage whose every change left is held by a paused field (its planner's
+        // last answer) writes nothing until the field resumes; it doesn't hold the disk (manga
+        // stage 5's gate-paused fields had held every audiobook read for days).
+        if (waiting[stage] === EVERY_FIELD_PAUSED) continue;
         if (st.mode === 'on' && !st.pauseReason && count() > 0) {
           return `Calibre stage ${stage} (between batches)`;
         }

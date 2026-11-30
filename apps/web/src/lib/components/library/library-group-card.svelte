@@ -5,7 +5,7 @@
    */
   import { formatGroupChars, groupCount, groupTitle } from '$lib/library/format';
   import type { CatalogGroup } from '$lib/library/types';
-  import { faEllipsisVertical } from '@fortawesome/free-solid-svg-icons';
+  import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
   import CoverCollage from './cover-collage.svelte';
@@ -18,25 +18,39 @@
   export let readCount = 0;
   export let layout: 'grid' | 'list' = 'grid';
   export let infoLine = true;
-  /** Tags: a "⋯" button for the tag's cover rule. */
+  /** The card's ⋮ menu (slot "menu", library-group-menu.svelte) is shown. */
   export let menu = false;
   /**
    * The tab's figure while it is sorted by one (series-figures.ts; store-ratings.ts
    * groupFigureText): a badge on the cover in the grid, first in the info line in the list.
    */
   export let figureText: string | null = null;
+  /**
+   * Recently viewed part 2 (2026-11-30): what the card is ("Series", "Author", "Tag"), first
+   * in the info line, where series, authors and tags sit among books.
+   */
+  export let kindLabel: string | null = null;
+  /** Recently viewed's Select (grid only): a tap selects instead of opening. */
+  export let selectMode = false;
+  export let selected = false;
 
-  const dispatch = createEventDispatcher<{ reveal: CatalogGroup; menu: CatalogGroup }>();
+  const dispatch = createEventDispatcher<{ reveal: CatalogGroup; toggle: CatalogGroup }>();
 
   $: hidden = tiles.some((t) => t.blurred);
   $: isSeries = group.by === 'series' && group.name !== null;
   $: details = [
+    kindLabel ?? '',
     groupCount(group),
     isSeries && readCount > 0 ? `${readCount}/${group.bookCount} read` : '',
     isSeries ? formatGroupChars(group.chars) : ''
   ].filter(Boolean);
 
   function onClick(ev: MouseEvent) {
+    if (selectMode) {
+      ev.preventDefault();
+      dispatch('toggle', group);
+      return;
+    }
     if (!hidden) return;
     ev.preventDefault();
     dispatch('reveal', group);
@@ -45,9 +59,27 @@
 
 {#if layout === 'grid'}
   <li class="c-card min-w-0" data-testid="group-card" data-group={group.name ?? ''}>
-    <a class="c-focus block rounded-sm" {href} on:click={onClick} data-sveltekit-noscroll>
-      <div class="c-cover relative aspect-[2/3] w-full overflow-hidden rounded-sm">
+    <a
+      class="c-focus block rounded-sm"
+      {href}
+      on:click={onClick}
+      aria-pressed={selectMode ? selected : undefined}
+      role={selectMode ? 'button' : undefined}
+      data-sveltekit-noscroll
+    >
+      <div
+        class="c-cover relative aspect-[2/3] w-full overflow-hidden rounded-sm"
+        class:c-cover-selected={selected}
+      >
         <CoverCollage {tiles} />
+        {#if selectMode}
+          <span
+            class="absolute bottom-2 left-2 flex h-7 w-7 items-center justify-center rounded border-2 border-gray-800 bg-white text-black"
+            aria-hidden="true"
+          >
+            {#if selected}<Fa icon={faCheck} />{/if}
+          </span>
+        {/if}
         {#if figureText}
           <span
             class="c-badge absolute bottom-2 left-2 px-2 text-[0.7rem]"
@@ -67,16 +99,8 @@
       {:else}
         <div class="grow" />
       {/if}
-      {#if menu}
-        <button
-          class="c-btn c-btn-ghost -mr-2 c-btn-icon c-btn-sm"
-          title="Cover settings"
-          aria-label="Cover settings: {groupTitle(group)}"
-          data-testid="group-menu"
-          on:click={() => dispatch('menu', group)}
-        >
-          <Fa icon={faEllipsisVertical} />
-        </button>
+      {#if menu && !selectMode}
+        <slot name="menu" />
       {/if}
     </div>
   </li>
@@ -107,15 +131,7 @@
       </div>
     </a>
     {#if menu}
-      <button
-        class="c-btn c-btn-ghost c-btn-icon"
-        title="Cover settings"
-        aria-label="Cover settings: {groupTitle(group)}"
-        data-testid="group-menu"
-        on:click={() => dispatch('menu', group)}
-      >
-        <Fa icon={faEllipsisVertical} />
-      </button>
+      <slot name="menu" />
     {/if}
   </li>
 {/if}
@@ -125,5 +141,10 @@
     .c-group-row:hover {
       background-color: var(--c-tint);
     }
+  }
+
+  .c-cover-selected {
+    outline: 3px solid var(--c-link);
+    outline-offset: 2px;
   }
 </style>

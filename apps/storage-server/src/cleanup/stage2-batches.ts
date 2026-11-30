@@ -46,6 +46,8 @@ import { aiYoursAfterWrite } from './edits/yours';
 import { applyTagChange, sameTags, undoTagChange, type TagChange } from './stage5/decide';
 import type { InheritProvenance } from './inherit/pass';
 
+/** The planner's answer when every change left is held by a paused field (the disk lock reads it). */
+export const EVERY_FIELD_PAUSED = 'Every field left to apply is paused';
 export const STAGE2_TERMINAL_APPLY: ItemState[] = ['written', 'failed', 'skipped'];
 
 /** What `calibredb list --for-machine` shows for one book (the fields stage 2 reads). */
@@ -674,7 +676,7 @@ export class Stage2Batches {
       setAsideTwice();
       return {
         batch: null,
-        reason: rows.length > 0 ? 'Every field left to apply is paused' : null,
+        reason: rows.length > 0 ? EVERY_FIELD_PAUSED : null,
       };
     }
     // Check every book against Calibre now (the indexer's latest snapshot).
@@ -780,6 +782,12 @@ export class Stage2Batches {
    * snapshot only when there are such holds and the snapshot changed since the last look.
    */
   private liftNameHolds(libraryId: string): void {
+    // Only a new snapshot can lift a hold: looked at first (the held proposals' query read every
+    // review proposal of the stage on each plan, 2026-11-30). A snapshot already looked at with
+    // holds is not looked at again, as before; one seen with none is (nothing was marked).
+    const snapFile = snapshotFile(this.deps.cacheDir, libraryId);
+    const at = snapshotTime(snapFile);
+    if (at === this.nameHoldsCheckedAt) return;
     const held = this.db
       .prepare(
         `SELECT id, calibre_uuid, field, new_json FROM proposed_changes
@@ -794,9 +802,6 @@ export class Stage2Batches {
       new_json: string;
     }[];
     if (held.length === 0) return;
-    const snapFile = snapshotFile(this.deps.cacheDir, libraryId);
-    const at = snapshotTime(snapFile);
-    if (at === this.nameHoldsCheckedAt) return;
     this.nameHoldsCheckedAt = at;
     const snap = readStage2Snapshot(snapFile);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));

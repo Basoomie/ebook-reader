@@ -108,9 +108,22 @@ export function clearSearchHistoryCopy(where: 'library' | 'books', count: number
   };
 }
 
-/** Recently viewed (2026-11-24): a card's ⋮ menu (one book) or Select (several). */
-export function forgetViewedCopy(count: number, title = ''): ConfirmCopy {
+/**
+ * Recently viewed (2026-11-24): a card's ⋮ menu (one book) or Select (several). `allBooks`
+ * false (part 2): the chosen cards include series, authors or tags.
+ */
+export function forgetViewedCopy(count: number, title = '', allBooks = true): ConfirmCopy {
   const one = count === 1;
+  if (!allBooks) {
+    return {
+      title: `Remove ${count.toLocaleString('en-US')} items from Recently viewed?`,
+      message: [
+        'They are removed from the list on every device. They stay in your library; opening them again adds them back.'
+      ],
+      confirmLabel: 'Remove',
+      irreversible: true
+    };
+  }
   return {
     title:
       one && title
@@ -124,8 +137,34 @@ export function forgetViewedCopy(count: number, title = ''): ConfirmCopy {
   };
 }
 
-/** Recently viewed: Clear all (its page and Settings). */
-export function clearRecentlyViewedCopy(count: number): ConfirmCopy {
+/** Recently viewed part 2 (2026-11-30): a series, author or tag card's ⋮ button. */
+export function forgetViewedGroupCopy(by: 'series' | 'author' | 'tag', name: string): ConfirmCopy {
+  const what = by === 'series' ? 'series' : by === 'author' ? 'author' : 'tag';
+  return {
+    title: `Remove the ${what} ${quoted(name)} from Recently viewed?`,
+    message: [
+      `It is removed from the list on every device. The ${what === 'author' ? "author's books stay" : `${what} stays`} in your library; opening it again adds it back.`
+    ],
+    confirmLabel: 'Remove',
+    irreversible: true
+  };
+}
+
+/**
+ * Recently viewed: Clear all (its page and Settings). `allBooks` false (part 2): the list
+ * holds series, authors or tags too.
+ */
+export function clearRecentlyViewedCopy(count: number, allBooks = true): ConfirmCopy {
+  if (!allBooks) {
+    return {
+      title: `Clear ${count === 1 ? '1 item' : `${count.toLocaleString('en-US')} items`} from Recently viewed?`,
+      message: [
+        'The list is emptied on every device. The books, series, authors and tags themselves stay in your library.'
+      ],
+      confirmLabel: 'Clear all',
+      irreversible: true
+    };
+  }
   return {
     title: `Clear ${books(count)} from Recently viewed?`,
     message: ['The list is emptied on every device. The books themselves stay in your library.'],
@@ -1253,7 +1292,7 @@ export function seriesLinksOnCopy(books: number): ConfirmCopy {
   return {
     title: 'Add the missing store links?',
     message: [
-      `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the ISBN or Amazon id its series-mates have (from its 読書メーター listing's store list or Amazon's Kindle search). A link a book has is never changed, a value another book holds is never added, and store links you edited are never touched.`,
+      `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the store links its series-mates have (from its 読書メーター listing's store list, Amazon's Kindle search or the series' Natively page). A link a book has is never changed, a value another book holds is never added, and store links you edited are never touched.`,
       'They are written in batches through stage 4; each batch can be undone from the batches list.'
     ],
     confirmLabel: 'Switch it On',

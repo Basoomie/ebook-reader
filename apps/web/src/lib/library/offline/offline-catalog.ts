@@ -148,6 +148,25 @@ const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 const MAX_LOOKUP_IDS = 200;
 const TILE_COUNT = 4;
+/** Candidates per group card, so a card can leave out series earlier cards show. */
+const TILE_POOL = 12;
+
+/**
+ * Each group card's four tiles in page order (groups.ts tileSpreader): candidates whose
+ * series (or book, without one) no earlier card shows, then the ones already shown.
+ */
+export function tileSpreader(): (candidates: readonly CatalogBook[]) => CatalogBook[] {
+  const shown = new Set<string>();
+  const keyOf = (b: CatalogBook) => (b.series ? `s${b.series.name}` : `b${b.id}`);
+  return (candidates) => {
+    const picked = [
+      ...candidates.filter((b) => !shown.has(keyOf(b))),
+      ...candidates.filter((b) => shown.has(keyOf(b)))
+    ].slice(0, TILE_COUNT);
+    picked.forEach((b) => shown.add(keyOf(b)));
+    return picked;
+  };
+}
 const TILE_SCAN = 60;
 
 const BOOK_SORTS: BookSortKey[] = [
@@ -230,23 +249,28 @@ export function openedOrder(positions: readonly LocalRecord[]): string[] {
 /**
  * Up to four book ids in the decided collage order (groups.ts pickCollage, cards.ts
  * collageFromMembers): opened books (most recent first), then one lowest-index volume per
- * series among the 60 newest, newest series first, then the newest books.
+ * series among the 60 newest, newest series first, then the newest books. Group cards
+ * (authors, tags, "No series") pass no opened books, as the server.
  */
-export function collage(members: readonly CatalogBook[], opened: readonly string[]): string[] {
+export function collage(
+  members: readonly CatalogBook[],
+  opened: readonly string[],
+  count = TILE_COUNT
+): string[] {
   const byId = new Map(members.map((m) => [m.id, m]));
   const picked: string[] = [];
   const seriesShown = new Set<string>();
   const add = (m: CatalogBook) => {
-    if (picked.length >= TILE_COUNT || picked.includes(m.id)) return;
+    if (picked.length >= count || picked.includes(m.id)) return;
     picked.push(m.id);
     if (m.series) seriesShown.add(m.series.name);
   };
   for (const id of opened) {
-    if (picked.length >= TILE_COUNT) return picked;
+    if (picked.length >= count) return picked;
     const m = byId.get(id);
     if (m) add(m);
   }
-  if (picked.length >= TILE_COUNT) return picked;
+  if (picked.length >= count) return picked;
   const firstOf = new Map<string, CatalogBook>();
   for (const m of members) {
     if (!m.series) continue;
@@ -255,7 +279,7 @@ export function collage(members: readonly CatalogBook[], opened: readonly string
   }
   const newest = [...members].sort(newestFirst).slice(0, TILE_SCAN);
   for (const m of newest) {
-    if (picked.length >= TILE_COUNT) break;
+    if (picked.length >= count) break;
     if (!m.series || seriesShown.has(m.series.name)) continue;
     seriesShown.add(m.series.name);
     const first = firstOf.get(m.series.name);
@@ -532,8 +556,15 @@ export class OfflineCatalog {
         }
       }
     }
+    // Recently viewed part 2: only the groups asked for by exact name.
+    const named = query.names ? new Set(query.names) : null;
     const rows = [...members.entries()]
-      .filter(([name]) => (query.by === 'series' || name !== null) && (!filtered || hits.has(name)))
+      .filter(
+        ([name]) =>
+          (query.by === 'series' || name !== null) &&
+          (!filtered || hits.has(name)) &&
+          (!named || (name !== null && named.has(name)))
+      )
       .map(([name, books]) => ({
         name,
         books,
@@ -563,7 +594,7 @@ export class OfflineCatalog {
     }
     rows.sort(groupComparator(sort, (r) => values.get(r.name) ?? null));
     const { items, nextCursor } = page(rows, query.cursor, query.limit);
-    const opened = openedOrder(data.positions);
+    const spread = tileSpreader();
     const groups: CatalogGroup[] = items.map((r) => {
       const card: CatalogGroup = {
         by: query.by,
@@ -583,7 +614,9 @@ export class OfflineCatalog {
         card.cover = ordered.length ? tileOf(ordered[0]) : null;
       } else {
         const byId = new Map(r.books.map((b) => [b.id, b]));
-        card.tiles = collage(r.books, opened).map((id) => tileOf(byId.get(id) as CatalogBook));
+        card.tiles = spread(
+          collage(r.books, [], TILE_POOL).map((id) => byId.get(id) as CatalogBook)
+        ).map(tileOf);
       }
       // Under a figure sort only, as the server (the only time the cards show them).
       const f = values.size ? figureOf(r.name) : null;

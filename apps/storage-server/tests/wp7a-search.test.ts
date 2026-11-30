@@ -413,7 +413,7 @@ describe('browse groups (GET /api/v1/groups)', () => {
     expect(names).toEqual(['S4', 'S3', 'S2', 'S1', 'S0', null]);
   });
 
-  it('picks collage tiles: opened books, one first volume per series, then the newest', async () => {
+  it('picks collage tiles: one first volume per series, then the newest (opened books not first)', async () => {
     const tag = ['T'];
     const c = await catalogEnv([
       { title: 'A1', series: { name: 'A', index: 1 }, tags: tag },
@@ -428,9 +428,9 @@ describe('browse groups (GET /api/v1/groups)', () => {
     c.opened('A2');
     const { groups: cards } = await groups(c, { by: 'tag' });
     const t = cards.find((g) => g.name === 'T')!;
-    // A2 opened; then the first volume of each series newest first: C1, (A already
-    // shown), B2 (B1 doesn't have the tag); then the newest book, A3.
-    expect(t.tiles?.map((x) => x.bookId)).toEqual([c.id('A2'), c.id('C1'), c.id('B2'), c.id('A3')]);
+    // A2 opened but not put first; the first volume of each series newest first: A1,
+    // C1, B2 (B1 doesn't have the tag); then the newest book, A3.
+    expect(t.tiles?.map((x) => x.bookId)).toEqual([c.id('A1'), c.id('C1'), c.id('B2'), c.id('A3')]);
     expect(t.bookCount).toBe(7);
   });
 
@@ -455,13 +455,33 @@ describe('browse groups (GET /api/v1/groups)', () => {
     expect(catalogVersion(c.e.db)).toBe(version);
   });
 
-  it('refreshes collages when you open a book', async () => {
+  it('leaves out series an earlier card on the page already shows', async () => {
+    const both = ['X', 'Y'];
+    const c = await catalogEnv([
+      { title: 'P1', series: { name: 'P', index: 1 }, tags: ['Y'] },
+      { title: 'Q1', series: { name: 'Q', index: 1 }, tags: ['Y'] },
+      { title: 'A1', series: { name: 'A', index: 1 }, tags: both },
+      { title: 'B1', series: { name: 'B', index: 1 }, tags: both },
+      { title: 'C1', series: { name: 'C', index: 1 }, tags: both },
+      { title: 'D1', series: { name: 'D', index: 1 }, tags: both },
+      { title: 'E1', series: { name: 'E', index: 1 }, tags: ['X'] },
+    ]);
+    const { groups: cards } = await groups(c, { by: 'tag' });
+    const tiles = (name: string) => cards.find((g) => g.name === name)!.tiles!.map((x) => x.bookId);
+    // X (6 books) comes first and shows the four newest series; Y (6 books, older
+    // newest) shows its own P and Q first, then the shared ones it can't avoid.
+    expect(cards.map((g) => g.name)).toEqual(['X', 'Y']);
+    expect(tiles('X')).toEqual(['E1', 'D1', 'C1', 'B1'].map((t) => c.id(t)));
+    expect(tiles('Y')).toEqual(['A1', 'Q1', 'P1', 'D1'].map((t) => c.id(t)));
+  });
+
+  it("doesn't move a book you open to the front of a collage", async () => {
     const c = await catalogEnv(SAMPLE);
     const none = async () =>
       (await groups(c, { by: 'series' })).groups.find((g) => g.name === null)!;
     expect((await none()).tiles?.[0].bookId).toBe(c.id('100% Pure'));
     c.opened('共著の本');
-    expect((await none()).tiles?.[0].bookId).toBe(c.id('共著の本'));
+    expect((await none()).tiles?.[0].bookId).toBe(c.id('100% Pure'));
   });
 
   it('picks a plan by the size of an author or tag filter', async () => {

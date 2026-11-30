@@ -416,6 +416,11 @@ export interface GroupListQuery {
   limit?: number;
   /** WP19a; absent = recently added first. */
   sort?: ServerSort<string>;
+  /**
+   * Only these groups, by exact name (Recently viewed part 2, 2026-11-30; at most 100, not
+   * with scope or collection).
+   */
+  names?: readonly string[];
 }
 
 /** The search box's name suggestions (names()). */
@@ -771,6 +776,7 @@ export class LibraryApi {
     }
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
+    for (const name of query.names ?? []) params.append('names', name);
     return (await this.get(`/groups?${params.toString()}`, options)).json();
   }
 

@@ -42,10 +42,21 @@ export class DiskLock {
     this.busyAt = 0;
   }
 
+  /**
+   * WP22a, test-only (the NAS rehearsal, `CLEANUP_DISK_FOLLOW_URL`): another server's disk use
+   * counts as a Calibre job here too, so a rehearsal container reads nothing while the live
+   * server's cleanup uses the disk.
+   */
+  private followCheck: (() => string | null) | null = null;
+  followOther(check: () => string | null): void {
+    this.followCheck = check;
+    this.busyAt = 0;
+  }
+
   private calibreApplying(now = Date.now()): string | null {
     if (now - this.busyAt >= BUSY_CACHE_MS) {
       try {
-        this.busyValue = this.busyCheck();
+        this.busyValue = this.busyCheck() ?? this.followCheck?.() ?? null;
       } catch {
         this.busyValue = null;
       }

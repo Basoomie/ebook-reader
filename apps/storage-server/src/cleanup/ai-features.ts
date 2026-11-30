@@ -21,6 +21,8 @@ export const CLEANUP_AI_TASK_NAMES: Record<string, string> = {
   'audio5.secondary': 'Audiobook metadata (stage 5), second model',
   'audio5.upgradePrimary': 'New audiobooks: the second look, first stronger model',
   'audio5.upgradeSecondary': 'New audiobooks: the second look, second stronger model',
+  'audio5en.primary': 'English audiobook metadata (stage 5), first model',
+  'audio5en.secondary': 'English audiobook metadata (stage 5), second model',
   'stage4.primary': 'Calibre online sources (stage 4), first model',
   'stage4.secondary': 'Calibre online sources (stage 4), second model',
   'stage5.primary': 'Calibre genres and tags (stage 5), first model',

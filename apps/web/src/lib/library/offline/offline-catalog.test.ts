@@ -463,6 +463,13 @@ describe('OfflineCatalog', () => {
       ['B', 1]
     ]);
     expect((await catalog.groups({ by: 'tag' })).groups.map((g) => g.name)).toEqual(['t']);
+    // Recently viewed part 2: only the groups named exactly (No series never).
+    expect(
+      (await catalog.groups({ by: 'author', names: ['B', 'Z'] })).groups.map((g) => g.name)
+    ).toEqual(['B']);
+    expect(
+      (await catalog.groups({ by: 'series', names: ['月と灯台'] })).groups.map((g) => g.name)
+    ).toEqual(['月と灯台']);
     const paged = await catalog.groups({ by: 'series', limit: 1 });
     expect(paged.nextCursor).not.toBeNull();
   });

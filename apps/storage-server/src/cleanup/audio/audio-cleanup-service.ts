@@ -71,6 +71,8 @@ import {
   type ArrivalOpResult,
 } from './stage7-arrivals';
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
+import { JAPANESE_AUDIO, ownerOf, stageOfRow, stageRow, type AudioLibrary } from './library';
+import { DiskLock as DiskLockClass } from '../disk-lock';
 
 /** A clip can't be cut now (a Calibre job uses the disk): try again in a moment. */
 export class AudioBusyError extends Error {}
@@ -109,8 +111,50 @@ export interface AudioCleanupOptions {
    */
   calibre?: () => CalibreTarget | null;
   readEbookLabels?: () => { text: string | null; error: string | null };
+  /**
+   * WP22a: the library this service analyses (default Japanese, every stage as before). The
+   * English library has stages 1-5 only.
+   */
+  library?: AudioLibrary;
+  /**
+   * WP22a: another library's reading of disk1 (the Japanese library's, for the English one): it
+   * goes first, as Calibre does; null when it reads nothing now.
+   */
+  otherReading?: () => string | null;
   log?: (m: string) => void;
   logError?: (m: string, err?: unknown) => void;
+}
+
+/**
+ * WP22a: the disk lock as a second library sees it: another library's reading counts like a
+ * Calibre job (it waits, and a hold is given back at once). The Japanese library uses the lock
+ * itself.
+ */
+export function yieldingLock(base: DiskLock, otherReading: () => string | null): DiskLock {
+  const view = Object.create(DiskLockClass.prototype) as DiskLock;
+  const other = () => otherReading() !== null;
+  Object.assign(view, {
+    tryAcquire: (owner: string, side: 'calibre' | 'audio', now?: number) =>
+      side === 'audio' && other() && !base.holds(owner) ? false : base.tryAcquire(owner, side, now),
+    acquire: async (
+      owner: string,
+      side: 'calibre' | 'audio',
+      shouldStop: () => boolean = () => false,
+    ) => {
+      while (side === 'audio' && other() && !base.holds(owner)) {
+        if (shouldStop()) return false;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return base.acquire(owner, side, () => shouldStop() || (side === 'audio' && other()));
+    },
+    release: (owner: string) => base.release(owner),
+    calibreBusy: () => base.calibreBusy() || other(),
+    holds: (owner: string) => base.holds(owner),
+    shouldYield: (owner: string) => base.shouldYield(owner) || (base.holds(owner) && other()),
+    state: () => base.state(),
+    setCalibreApplying: (c: () => string | null) => base.setCalibreApplying(c),
+  });
+  return view;
 }
 
 export interface RootsCheck {
@@ -210,12 +254,53 @@ export class AudioCleanupService {
   waiting6: string | null = null;
   private readonly log: (m: string) => void;
   private readonly logError: (m: string, err?: unknown) => void;
+  /** WP22a: the library this service analyses. */
+  readonly library: AudioLibrary;
+  /** The disk lock (for the English library: a view that gives way to the Japanese library). */
+  private readonly lock: DiskLock;
+
+  /** A stage's audio_stages row (stage 0, the Audiobookshelf snapshot, is shared). */
+  private r(stage: number): number {
+    return stage === 0 ? 0 : stageRow(this.library, stage);
+  }
+
+  /** A disk-lock owner name of this library. */
+  private own(owner: string): string {
+    return ownerOf(this.library, owner);
+  }
+
+  /**
+   * WP22a: what of this library reads disk1 now (another library waits meanwhile), or null.
+   * Stages 1-4's reading phases, the build, the switch and the daily run.
+   */
+  readingNow(): string | null {
+    const name = `the ${this.library.label} library's`;
+    if (this.running1 && this.stage1?.reading()) return `${name} stage 1`;
+    if (this.running2) return `${name} stage 2`;
+    const p3 = this.running3 ? this.stage3?.progress() : null;
+    if (p3 && ['fingerprints', 'decode', 'verify'].includes(p3.phase)) return `${name} stage 3`;
+    if (this.stage4?.reading()) return `${name} stage 4`;
+    if (this.running6 || this.runningSwitch) return `${name} stage 6`;
+    if (this.running7) return `${name} stage 7`;
+    return null;
+  }
+
+  /** The waiting line when another library reads the disk (null when none does). */
+  private otherLine(): string | null {
+    const o = this.opts.otherReading?.() ?? null;
+    return o ? `Waiting for the disk: ${o} is reading` : null;
+  }
 
   constructor(private readonly opts: AudioCleanupOptions) {
     this.log = opts.log ?? console.log;
     this.logError = opts.logError ?? console.error;
+    this.library = opts.library ?? JAPANESE_AUDIO;
+    this.lock = opts.otherReading ? yieldingLock(opts.lock, opts.otherReading) : opts.lock;
+    const library = this.library;
+    const lock = this.lock;
+    const primary = library.primary;
     this.stage1 = opts.roots
-      ? new AudioStage1({ db: opts.db, roots: opts.roots, lock: opts.lock, log: this.log })
+      ? new AudioStage1({ db: opts.db, roots: opts.roots, lock, library, log: this.log })
       : null;
     this.stage2 = opts.roots
       ? new AudioStage2({
@@ -227,9 +312,11 @@ export class AudioCleanupService {
             return (
               s.calibreApplying !== null ||
               s.holder?.side === 'calibre' ||
-              s.waiting.some((w) => w.side === 'calibre')
+              s.waiting.some((w) => w.side === 'calibre') ||
+              (opts.otherReading?.() ?? null) !== null
             );
           },
+          library,
           log: this.log,
         })
       : null;
@@ -238,10 +325,11 @@ export class AudioCleanupService {
           db: opts.db,
           roots: opts.roots,
           tools: opts.tools,
-          lock: opts.lock,
-          calibreBusy: () => opts.lock.calibreBusy(),
+          lock,
+          calibreBusy: () => lock.calibreBusy(),
           readLabels: opts.readLabels,
           readerWrittenFiles: opts.readerWrittenFiles,
+          library,
           log: this.log,
         })
       : null;
@@ -251,11 +339,12 @@ export class AudioCleanupService {
             db: opts.db,
             roots: opts.roots,
             tools: opts.tools,
-            lock: opts.lock,
+            lock,
             queue: opts.fetchQueue,
             stage3: this.stage3,
-            calibreBusy: () => opts.lock.calibreBusy(),
+            calibreBusy: () => lock.calibreBusy(),
             readLabels: opts.readLabels,
+            library,
             log: this.log,
           })
         : null;
@@ -266,54 +355,60 @@ export class AudioCleanupService {
       readLabels: opts.readLabels,
       // WP21f-1: the new arrivals are decided with the arrivals' setup (default J).
       designs: (stage4Id) => this.stage7?.designsFor(stage4Id) ?? new Map(),
+      library,
       log: this.log,
     });
-    this.stage8 = opts.calibre
-      ? new AudioStage8({
-          db: opts.db,
-          lock: opts.lock,
-          calibre: opts.calibre,
-          readLabels: opts.readEbookLabels,
-          log: this.log,
-        })
-      : null;
-    this.stage7 = opts.roots
-      ? new AudioStage7({
-          stage8: this.stage8,
-          db: opts.db,
-          aiSettings: () => opts.aiRunner.settings(),
-          roots: {
-            torrents: opts.roots.torrents,
-            library: opts.roots.library,
-            media: opts.roots.media ?? null,
-          },
-          lock: opts.lock,
-          reanalyse: (n) => this.reanalyse(n),
-          abs: () => {
-            const s = getSettings(this.db).audiobooks;
-            const key = this.opts.secrets.read('absApiKey');
-            return s.absUrl && key
-              ? { baseUrl: s.absUrl, apiKey: key, timeoutMs: s.absTimeoutSeconds * 1000 }
-              : null;
-          },
-          fetchImpl: opts.fetchImpl,
-          log: this.log,
-        })
-      : null;
-    this.stage6 = opts.roots
-      ? new AudioStage6({
-          db: opts.db,
-          roots: {
-            torrents: opts.roots.torrents,
-            library: opts.roots.library,
-            media: opts.roots.media ?? null,
-          },
-          lock: opts.lock,
-          stage5: this.stage5,
-          readerWritten: opts.readerWrittenFiles,
-          log: this.log,
-        })
-      : null;
+    // WP22a: the build, the switch, the daily run and the ebook pass are the Japanese library's
+    // (the English library's are WP22b).
+    this.stage8 =
+      primary && opts.calibre
+        ? new AudioStage8({
+            db: opts.db,
+            lock: opts.lock,
+            calibre: opts.calibre,
+            readLabels: opts.readEbookLabels,
+            log: this.log,
+          })
+        : null;
+    this.stage7 =
+      primary && opts.roots
+        ? new AudioStage7({
+            stage8: this.stage8,
+            db: opts.db,
+            aiSettings: () => opts.aiRunner.settings(),
+            roots: {
+              torrents: opts.roots.torrents,
+              library: opts.roots.library,
+              media: opts.roots.media ?? null,
+            },
+            lock: opts.lock,
+            reanalyse: (n) => this.reanalyse(n),
+            abs: () => {
+              const s = getSettings(this.db).audiobooks;
+              const key = this.opts.secrets.read('absApiKey');
+              return s.absUrl && key
+                ? { baseUrl: s.absUrl, apiKey: key, timeoutMs: s.absTimeoutSeconds * 1000 }
+                : null;
+            },
+            fetchImpl: opts.fetchImpl,
+            log: this.log,
+          })
+        : null;
+    this.stage6 =
+      primary && opts.roots
+        ? new AudioStage6({
+            db: opts.db,
+            roots: {
+              torrents: opts.roots.torrents,
+              library: opts.roots.library,
+              media: opts.roots.media ?? null,
+            },
+            lock: opts.lock,
+            stage5: this.stage5,
+            readerWritten: opts.readerWrittenFiles,
+            log: this.log,
+          })
+        : null;
     this.switcher =
       this.stage6 && opts.roots
         ? new AudioSwitch({
@@ -362,7 +457,10 @@ export class AudioCleanupService {
     const s = getSettings(this.db).audiobooks;
     if (!s.absUrl || !this.opts.secrets.read('absApiKey')) return null;
     await this.takeSnapshot();
-    const p0 = getAudioStage(this.db, 0).progress as { lastId?: number; error?: string | null };
+    const p0 = getAudioStage(this.db, this.r(0)).progress as {
+      lastId?: number;
+      error?: string | null;
+    };
     if (p0.error || !p0.lastId) return null;
     const snap = getSnapshot(this.db, p0.lastId);
     return snap ? snap.libraries.map((l) => ({ name: l.name, folders: l.folders })) : null;
@@ -394,12 +492,12 @@ export class AudioCleanupService {
     await this.runningCovers;
     await this.running7;
     await this.snapshotting;
-    this.opts.lock.release(DISK_OWNERS.audio7);
-    this.opts.lock.release(DISK_OWNERS.audio1);
-    this.opts.lock.release(DISK_OWNERS.audio3);
-    this.opts.lock.release(DISK_OWNERS.audio4);
-    this.opts.lock.release(DISK_OWNERS.audio6);
-    this.opts.lock.release(DISK_OWNERS.audio6switch);
+    this.lock.release(DISK_OWNERS.audio7);
+    this.lock.release(this.own(DISK_OWNERS.audio1));
+    this.lock.release(this.own(DISK_OWNERS.audio3));
+    this.lock.release(this.own(DISK_OWNERS.audio4));
+    this.lock.release(DISK_OWNERS.audio6);
+    this.lock.release(DISK_OWNERS.audio6switch);
   }
 
   tick(): Promise<void> {
@@ -429,16 +527,18 @@ export class AudioCleanupService {
     this.round3();
     this.round4();
     this.round5();
-    this.round6();
-    this.roundSwitch();
-    this.round7();
+    if (this.library.primary) {
+      this.round6();
+      this.roundSwitch();
+      this.round7();
+    }
     // What the providers still keep of collected batches (at the batch poll pace). Settings >
     // AI's batch tests are polled by the shared AI layer itself.
     await this.ai.sweepBatchData().catch((err: Error) => this.logError('AI: batch data:', err));
   }
 
   private round1(): void {
-    const st = getAudioStage(this.db, 1);
+    const st = getAudioStage(this.db, this.r(1));
     if (st.mode === 'off' || !this.stage1) {
       this.waiting1 = st.mode === 'off' ? null : this.roots.problem;
       return;
@@ -463,9 +563,11 @@ export class AudioCleanupService {
    */
   private waiting1Text(p: AudioStage1Progress): string {
     if (p.phase === 'walk' || p.phase === 'hash') {
-      const lock = this.opts.lock.state();
+      const other = this.otherLine();
+      if (other) return other;
+      const lock = this.lock.state();
       if (lock.calibreApplying) return `Waiting for the disk: ${lock.calibreApplying}`;
-      if (lock.holder && lock.holder.owner !== DISK_OWNERS.audio1) {
+      if (lock.holder && lock.holder.owner !== this.own(DISK_OWNERS.audio1)) {
         return `Waiting for the disk: ${lock.holder.owner} is reading`;
       }
       if (lock.waiting.some((w) => w.side === 'calibre'))
@@ -476,7 +578,7 @@ export class AudioCleanupService {
 
   private run1(): void {
     const stage = this.stage1!;
-    const stop = () => this.stopped || getAudioStage(this.db, 1).mode === 'off';
+    const stop = () => this.stopped || getAudioStage(this.db, this.r(1)).mode === 'off';
     this.running1 = (async () => {
       try {
         for (;;) {
@@ -486,14 +588,14 @@ export class AudioCleanupService {
           const p = stage.progress();
           if (p) this.waiting1 = this.waiting1Text(p);
           // A step that gave the disk away (or is waiting for it) lets the Calibre job run.
-          if (p?.phase === 'hash' && !this.opts.lock.holds(DISK_OWNERS.audio1)) {
+          if (p?.phase === 'hash' && !this.lock.holds(this.own(DISK_OWNERS.audio1))) {
             await new Promise((r) => setTimeout(r, 1000));
           }
         }
       } catch (err) {
         this.logError('Audiobook cleanup: stage 1 failed:', err);
       } finally {
-        this.opts.lock.release(DISK_OWNERS.audio1);
+        this.lock.release(this.own(DISK_OWNERS.audio1));
         this.running1 = null;
         void this.tick();
       }
@@ -501,7 +603,7 @@ export class AudioCleanupService {
   }
 
   private round2(): void {
-    const st = getAudioStage(this.db, 2);
+    const st = getAudioStage(this.db, this.r(2));
     if (st.mode === 'off' || !this.stage2) {
       this.waiting2 = st.mode === 'off' ? null : this.roots.problem;
       return;
@@ -519,22 +621,22 @@ export class AudioCleanupService {
       this.waiting2 = 'Waiting for stage 1 to finish reading the files (both read the same disk)';
       return;
     }
-    this.waiting2 = this.opts.lock.calibreBusy()
-      ? 'Waiting while the Calibre cleanup uses the disk'
-      : 'Analysing';
+    this.waiting2 =
+      this.otherLine() ??
+      (this.lock.calibreBusy() ? 'Waiting while the Calibre cleanup uses the disk' : 'Analysing');
     if (!this.running2) this.run2();
   }
 
   /** Stage 2 starts only once stage 1 has finished listing and hashing (found live 2026-11-17:
    * stage 2 said "Analysing" while its listing was queued behind stage 1's). */
   private stage1Reading(): boolean {
-    return getAudioStage(this.db, 1).mode !== 'off' && this.stage1?.reading() === true;
+    return getAudioStage(this.db, this.r(1)).mode !== 'off' && this.stage1?.reading() === true;
   }
 
   private run2(): void {
     const stage = this.stage2!;
     const stop = () =>
-      this.stopped || getAudioStage(this.db, 2).mode === 'off' || this.stage1Reading();
+      this.stopped || getAudioStage(this.db, this.r(2)).mode === 'off' || this.stage1Reading();
     this.running2 = (async () => {
       try {
         for (;;) {
@@ -552,7 +654,7 @@ export class AudioCleanupService {
   }
 
   private round3(): void {
-    const st = getAudioStage(this.db, 3);
+    const st = getAudioStage(this.db, this.r(3));
     if (st.mode === 'off' || !this.stage3) {
       this.waiting3 = st.mode === 'off' ? null : this.roots.problem;
       return;
@@ -563,8 +665,14 @@ export class AudioCleanupService {
     }
     // Stage 3 compares what stages 1 and 2 found: it starts once both have finished, and
     // starts over when either ran again.
-    const s1 = getAudioStage(this.db, 1).progress as { analysisId?: string; phase?: string };
-    const s2 = getAudioStage(this.db, 2).progress as { analysisId?: string; phase?: string };
+    const s1 = getAudioStage(this.db, this.r(1)).progress as {
+      analysisId?: string;
+      phase?: string;
+    };
+    const s2 = getAudioStage(this.db, this.r(2)).progress as {
+      analysisId?: string;
+      phase?: string;
+    };
     if (s1.phase !== 'done' || s2.phase !== 'done') {
       this.waiting3 = 'Waiting for stages 1 and 2 to finish (stage 3 compares what they found)';
       return;
@@ -592,13 +700,15 @@ export class AudioCleanupService {
   /** What stage 3 is doing now, and what it waits for. */
   private waiting3Text(): string {
     const p = this.stage3?.progress();
-    const lock = this.opts.lock.state();
-    if (p?.phase === 'fingerprints' && this.opts.lock.calibreBusy()) {
+    const lock = this.lock.state();
+    const other = this.otherLine();
+    if (other && p && ['fingerprints', 'decode', 'verify'].includes(p.phase)) return other;
+    if (p?.phase === 'fingerprints' && this.lock.calibreBusy()) {
       return 'Waiting while the Calibre cleanup uses the disk';
     }
-    if (p?.phase === 'decode' && !this.opts.lock.holds(DISK_OWNERS.audio3)) {
+    if (p?.phase === 'decode' && !this.lock.holds(this.own(DISK_OWNERS.audio3))) {
       if (lock.calibreApplying) return `Waiting for the disk: ${lock.calibreApplying}`;
-      if (lock.holder && lock.holder.owner !== DISK_OWNERS.audio3) {
+      if (lock.holder && lock.holder.owner !== this.own(DISK_OWNERS.audio3)) {
         return `Waiting for the disk: ${lock.holder.owner} is reading`;
       }
       if (lock.waiting.some((w) => w.side === 'calibre'))
@@ -609,8 +719,8 @@ export class AudioCleanupService {
 
   /** Stages 1 and 2 have both finished (stage 3 works only on what they found). */
   private stages12Done(): boolean {
-    const s1 = getAudioStage(this.db, 1).progress as { phase?: string };
-    const s2 = getAudioStage(this.db, 2).progress as { phase?: string };
+    const s1 = getAudioStage(this.db, this.r(1)).progress as { phase?: string };
+    const s2 = getAudioStage(this.db, this.r(2)).progress as { phase?: string };
     return s1.phase === 'done' && s2.phase === 'done';
   }
 
@@ -619,7 +729,7 @@ export class AudioCleanupService {
     // Stage 3 also stops when stage 1 or 2 runs again (found live 2026-11-18: it kept reading
     // while stage 2 listed the folders again); round3 then waits and starts it over.
     const stop = () =>
-      this.stopped || getAudioStage(this.db, 3).mode === 'off' || !this.stages12Done();
+      this.stopped || getAudioStage(this.db, this.r(3)).mode === 'off' || !this.stages12Done();
     this.running3 = (async () => {
       try {
         for (;;) {
@@ -630,14 +740,14 @@ export class AudioCleanupService {
           // Let the server answer requests between steps (each is short).
           await new Promise((r) => setImmediate(r));
           const p = stage.progress();
-          if (p?.phase === 'decode' && !this.opts.lock.holds(DISK_OWNERS.audio3)) {
+          if (p?.phase === 'decode' && !this.lock.holds(this.own(DISK_OWNERS.audio3))) {
             await new Promise((r) => setTimeout(r, 1000));
           }
         }
       } catch (err) {
         this.logError('Audiobook cleanup: stage 3 failed:', err);
       } finally {
-        this.opts.lock.release(DISK_OWNERS.audio3);
+        this.lock.release(this.own(DISK_OWNERS.audio3));
         this.running3 = null;
         void this.tick();
       }
@@ -650,7 +760,7 @@ export class AudioCleanupService {
    * when its settings change. It needs the fetch container (the Calibre cleanup's queue).
    */
   private round4(): void {
-    const st = getAudioStage(this.db, 4);
+    const st = getAudioStage(this.db, this.r(4));
     if (st.mode === 'off' || !this.stage4) {
       this.waiting4 =
         st.mode === 'off'
@@ -682,7 +792,7 @@ export class AudioCleanupService {
     }
     if (p.phase === 'done') {
       // A settings change after the analysis finished: decide again from the stored answers.
-      const key = stage4SettingsKey(getSettings(this.db).audiobooks);
+      const key = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
       if (p.rulesKey && p.rulesKey !== key && !p.error && !this.running4) {
         this.stage4.redecide();
         p = this.stage4.progress()!;
@@ -701,9 +811,11 @@ export class AudioCleanupService {
   private waiting4Text(): string {
     const p = this.stage4?.progress();
     if ((p?.phase === 'lookups' || p?.phase === 'records') && this.stage4?.waitingForDisk()) {
-      const lock = this.opts.lock.state();
+      const other = this.otherLine();
+      if (other) return other;
+      const lock = this.lock.state();
       if (lock.calibreApplying) return `Waiting for the disk: ${lock.calibreApplying}`;
-      if (this.opts.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
+      if (this.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
     }
     if (p?.phase === 'lookups') {
       const f = this.opts.fetcherStatus?.() as { online?: boolean } | undefined;
@@ -726,14 +838,14 @@ export class AudioCleanupService {
   private run4(): void {
     const stage = this.stage4!;
     const stop = () =>
-      this.stopped || getAudioStage(this.db, 4).mode === 'off' || !this.stage3Done();
+      this.stopped || getAudioStage(this.db, this.r(4)).mode === 'off' || !this.stage3Done();
     this.running4 = (async () => {
       try {
         for (;;) {
           if (stop()) break;
           // Changed settings: every unit is decided again from the answers it has.
           const p = stage.progress();
-          const key = stage4SettingsKey(getSettings(this.db).audiobooks);
+          const key = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
           if (p && p.rulesKey && p.rulesKey !== key && p.phase === 'lookups') stage.redecide();
           const done = await stage.step(stop);
           this.waiting4 = this.waiting4Text();
@@ -743,7 +855,7 @@ export class AudioCleanupService {
       } catch (err) {
         this.logError('Audiobook cleanup: stage 4 failed:', err);
       } finally {
-        this.opts.lock.release(DISK_OWNERS.audio4);
+        this.lock.release(this.own(DISK_OWNERS.audio4));
         this.running4 = null;
         void this.tick();
       }
@@ -757,30 +869,47 @@ export class AudioCleanupService {
    * models, the prompt or the labeled-only setting change. It reads nothing but cleanup.db.
    */
   private round5(): void {
-    const st = getAudioStage(this.db, 5);
+    const st = getAudioStage(this.db, this.r(5));
     if (st.mode === 'off') {
       this.waiting5 = null;
       return;
     }
-    const s4 = getAudioStage(this.db, 4).progress as {
+    const s4 = getAudioStage(this.db, this.r(4)).progress as {
       analysisId?: string;
       phase?: string;
       error?: string | null;
+      rulesKey?: string | null;
     };
     if (!s4?.analysisId || s4.phase !== 'done' || s4.error) {
       this.waiting5 = 'Waiting for stage 4 to finish (stage 5 decides from the records it found)';
       return;
     }
+    const s4Rules = s4.rulesKey ?? null;
     let p = this.stage5.progress();
-    if (!p || (p.stage4Id && p.stage4Id !== s4.analysisId)) {
+    if (p && p.stage4Rules === undefined) {
+      // An analysis made before stage 4's rules key was kept: recorded, not started over.
+      this.stage5.noteStage4Rules(s4Rules);
+      p = this.stage5.progress();
+    }
+    if (
+      !p ||
+      (p.stage4Id && p.stage4Id !== s4.analysisId) ||
+      (p.stage4Rules !== undefined && p.stage4Rules !== s4Rules)
+    ) {
       if (this.running5) return;
-      if (p) this.log(`Audiobooks stage 5: starting over (stage 4 ${s4.analysisId})`);
-      p = this.stage5.restart();
+      if (p)
+        this.log(
+          p.stage4Id && p.stage4Id !== s4.analysisId
+            ? `Audiobooks stage 5: starting over (stage 4 ${s4.analysisId})`
+            : `Audiobooks stage 5: starting over (stage 4 decided again with changed rules)`,
+        );
+      p = this.stage5.restart(s4Rules);
     }
     if (p.phase === 'done') {
       if (!p.error && !this.running5) {
-        if (p.askKey && p.askKey !== stage5AskKey(this.db)) this.stage5.reask();
-        else if (p.rulesKey && p.rulesKey !== stage5RulesKey(this.db)) this.stage5.redecide();
+        if (p.askKey && p.askKey !== stage5AskKey(this.db, this.stage5.prof)) this.stage5.reask();
+        else if (p.rulesKey && p.rulesKey !== stage5RulesKey(this.db, this.stage5.prof))
+          this.stage5.redecide();
         else {
           this.stage5.refreshGate();
           this.waiting5 = p.error
@@ -795,7 +924,7 @@ export class AudioCleanupService {
       }
     }
     this.waiting5 = this.waiting5Text();
-    if (!this.running5) this.run5(s4.analysisId);
+    if (!this.running5) this.run5(s4.analysisId, s4Rules);
   }
 
   private waiting5Text(): string {
@@ -806,19 +935,30 @@ export class AudioCleanupService {
     return 'Analysing';
   }
 
-  private run5(stage4Id: string): void {
+  private run5(stage4Id: string, stage4Rules: string | null): void {
     const stage = this.stage5;
     const stop = () => {
-      if (this.stopped || getAudioStage(this.db, 5).mode === 'off') return true;
-      const s4 = getAudioStage(this.db, 4).progress as { analysisId?: string; phase?: string };
-      return s4?.analysisId !== stage4Id || s4.phase !== 'done';
+      if (this.stopped || getAudioStage(this.db, this.r(5)).mode === 'off') return true;
+      const s4 = getAudioStage(this.db, this.r(4)).progress as {
+        analysisId?: string;
+        phase?: string;
+        rulesKey?: string | null;
+      };
+      return (
+        s4?.analysisId !== stage4Id || s4.phase !== 'done' || (s4.rulesKey ?? null) !== stage4Rules
+      );
     };
     this.running5 = (async () => {
       try {
         for (;;) {
           if (stop()) break;
           const p = stage.progress();
-          if (p && p.phase === 'decide' && p.rulesKey && p.rulesKey !== stage5RulesKey(this.db))
+          if (
+            p &&
+            p.phase === 'decide' &&
+            p.rulesKey &&
+            p.rulesKey !== stage5RulesKey(this.db, this.stage5.prof)
+          )
             stage.redecide();
           const r = await stage.step(stop, stage4Id);
           this.waiting5 = this.waiting5Text();
@@ -844,7 +984,7 @@ export class AudioCleanupService {
    * again; after the build has started it pauses the stage instead.
    */
   private round6(): void {
-    const st = getAudioStage(this.db, 6);
+    const st = getAudioStage(this.db, this.r(6));
     if (st.mode === 'off' || !this.stage6) {
       this.stage6?.giveBack();
       this.waiting6 = st.mode === 'off' ? null : this.roots.problem;
@@ -862,14 +1002,14 @@ export class AudioCleanupService {
   private waiting6Text(): string {
     const s6 = this.stage6;
     if (!s6) return 'The audiobook folders are not set up';
-    const st = getAudioStage(this.db, 6);
+    const st = getAudioStage(this.db, this.r(6));
     if (st.pauseReason) return `Paused: ${st.pauseDetail ?? st.pauseReason}`;
     if (librarySwitched(this.db))
       return 'Built, checked and switched: new books are added by stage 7';
     const { ids, problem } = stageIds(this.db);
     const p = s6.progress();
     if (!ids && !s6.buildStarted(p)) return problem ?? 'Waiting for stages 1-5';
-    const lock = this.opts.lock.state();
+    const lock = this.lock.state();
     const sidecar = s6.sidecar();
     switch (p?.phase) {
       case undefined:
@@ -878,7 +1018,7 @@ export class AudioCleanupService {
       case 'preflight':
         if (!sidecar.online)
           return 'Planned. Waiting for the linking sidecar to check the planned torrent files (start ttsu-cleanup-link)';
-        if (this.opts.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
+        if (this.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
         return 'The linking sidecar is checking the planned torrent files (read only)';
       case 'planned':
         return st.mode === 'on'
@@ -888,7 +1028,7 @@ export class AudioCleanupService {
       case 'walk_after':
         if (st.mode !== 'on' && p.phase === 'walk_before')
           return 'Preview: the build waits (switch On to continue)';
-        if (this.opts.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
+        if (this.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
         return p.phase === 'walk_before'
           ? 'Listing the torrents and the live library (before the build)'
           : 'Listing the torrents and the live library again (after the build)';
@@ -904,7 +1044,7 @@ export class AudioCleanupService {
           return 'Giving the disk to the Calibre cleanup';
         return 'Building';
       case 'check':
-        if (this.opts.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
+        if (this.lock.calibreBusy()) return 'Waiting while the Calibre cleanup uses the disk';
         return 'Checking the new folders, the torrents, the library, Audiobookshelf and the reader';
       case 'done':
         return p.check?.passed
@@ -918,7 +1058,7 @@ export class AudioCleanupService {
     const stage = this.stage6!;
     const stop = () => {
       if (this.stopped) return true;
-      const st = getAudioStage(this.db, 6);
+      const st = getAudioStage(this.db, this.r(6));
       return st.mode !== mode || st.pauseReason !== null;
     };
     const hooks = {
@@ -926,7 +1066,10 @@ export class AudioCleanupService {
         const s = getSettings(this.db).audiobooks;
         if (!s.absUrl || !this.opts.secrets.read('absApiKey')) return null;
         await this.takeSnapshot();
-        const p0 = getAudioStage(this.db, 0).progress as { lastId?: number; error?: string | null };
+        const p0 = getAudioStage(this.db, this.r(0)).progress as {
+          lastId?: number;
+          error?: string | null;
+        };
         return p0.error ? null : (p0.lastId ?? null);
       },
       readerState: () => this.opts.readerState?.() ?? null,
@@ -947,7 +1090,9 @@ export class AudioCleanupService {
         const p = stage.progress();
         if (p) {
           p.error = (err as Error).message.slice(0, 500);
-          updateAudioStage(this.db, 6, { progress: p as unknown as Record<string, unknown> });
+          updateAudioStage(this.db, this.r(6), {
+            progress: p as unknown as Record<string, unknown>,
+          });
         }
       } finally {
         stage.giveBack();
@@ -964,7 +1109,7 @@ export class AudioCleanupService {
   private round7(): void {
     const s7 = this.stage7;
     if (!s7 || this.running7) return;
-    const st = getAudioStage(this.db, 7);
+    const st = getAudioStage(this.db, this.r(7));
     if (st.mode === 'off' || st.pauseReason) {
       s7.giveBack();
       return;
@@ -973,7 +1118,7 @@ export class AudioCleanupService {
     if (!s7.maybeStart()) return;
     const stop = () => {
       if (this.stopped) return true;
-      const x = getAudioStage(this.db, 7);
+      const x = getAudioStage(this.db, this.r(7));
       return x.mode === 'off' || x.pauseReason !== null;
     };
     this.running7 = (async () => {
@@ -1163,13 +1308,15 @@ export class AudioCleanupService {
 
   /** An answer reached the shared queue: stage 4's loop takes it on its next step. */
   answerArrived(): void {
-    if (!this.stopped && !this.running4 && getAudioStage(this.db, 4).mode !== 'off') {
+    if (!this.stopped && !this.running4 && getAudioStage(this.db, this.r(4)).mode !== 'off') {
       void this.tick();
     }
   }
 
   async setMode(stage: number, mode: AudioStageMode): Promise<void> {
     if (!AUDIO_ANALYSIS_STAGES.includes(stage)) throw new Error('No such stage');
+    if (!this.library.stages.includes(stage))
+      throw new Error(`The ${this.library.label} library has no stage ${stage} yet`);
     if (stage === 8) {
       // Stage 8 (WP21g) runs inside stage 7's daily run; On only once its gate passed.
       if (!this.stage8) throw new Error('The Calibre library is not set up for stage 8');
@@ -1183,7 +1330,7 @@ export class AudioCleanupService {
           'Audiobooks stage 8: switched On (paired books get their genres, tags and series)',
         );
       }
-      setAudioStageMode(this.db, stage, mode);
+      setAudioStageMode(this.db, this.r(stage), mode);
       void this.tick();
       return;
     }
@@ -1196,7 +1343,7 @@ export class AudioCleanupService {
       }
       // A run going on keeps its mode; Off stops it.
       if (mode === 'off') this.stage7.stopRun('Switched Off');
-      setAudioStageMode(this.db, stage, mode);
+      setAudioStageMode(this.db, this.r(stage), mode);
       void this.tick();
       return;
     }
@@ -1213,13 +1360,17 @@ export class AudioCleanupService {
       if (refusals.length) throw new Error(refusals.join('; '));
       this.log('Audiobooks stage 6: switched On (the build starts)');
     }
-    setAudioStageMode(this.db, stage, mode);
+    setAudioStageMode(this.db, this.r(stage), mode);
     void this.tick();
   }
 
   /** "Run the analysis again" (keeps the hashes and health of unchanged files). */
   reanalyse(stage: number): void {
-    this.log(`Audiobooks stage ${stage}: run the analysis again (asked from the page)`);
+    if (!this.library.stages.includes(stage))
+      throw new Error(`The ${this.library.label} library has no stage ${stage} yet`);
+    this.log(
+      `Audiobooks${this.library.primary ? '' : ` (${this.library.label} library)`} stage ${stage}: run the analysis again (asked from the page)`,
+    );
     if (stage === 8) {
       // Stage 8 runs inside stage 7's run: its "Run now" is stage 7's.
       if (!this.stage7 || !this.stage8) throw new Error('Stage 8 is not set up');
@@ -1244,7 +1395,8 @@ export class AudioCleanupService {
     }
     if (stage === 5) {
       if (this.running5) throw new Error('Stage 5 is analysing; switch it Off first');
-      this.stage5.restart();
+      const s4 = getAudioStage(this.db, this.r(4)).progress as { rulesKey?: string | null };
+      this.stage5.restart(s4?.rulesKey ?? null);
       void this.tick();
       return;
     }
@@ -1283,9 +1435,13 @@ export class AudioCleanupService {
     if (!s.absUrl || !key) {
       throw new Error('Fill in the Audiobookshelf address and API key (Settings tab)');
     }
-    updateAudioStage(this.db, 0, {
+    updateAudioStage(this.db, this.r(0), {
       state: 'taking',
-      progress: { ...getAudioStage(this.db, 0).progress, startedAt: Date.now(), error: null },
+      progress: {
+        ...getAudioStage(this.db, this.r(0)).progress,
+        startedAt: Date.now(),
+        error: null,
+      },
     });
     const client = new AbsClient({
       baseUrl: s.absUrl,
@@ -1297,7 +1453,7 @@ export class AudioCleanupService {
       try {
         const data = await takeAbsSnapshot(client, s.absUrl);
         const id = saveSnapshot(this.db, data);
-        updateAudioStage(this.db, 0, {
+        updateAudioStage(this.db, this.r(0), {
           state: 'ready',
           progress: { lastId: id, takenAt: data.takenAt, error: null },
         });
@@ -1305,10 +1461,10 @@ export class AudioCleanupService {
           `Audiobook cleanup: Audiobookshelf snapshot ${id} (${data.progress.length} progress entries)`,
         );
       } catch (err) {
-        updateAudioStage(this.db, 0, {
+        updateAudioStage(this.db, this.r(0), {
           state: 'failed',
           progress: {
-            ...getAudioStage(this.db, 0).progress,
+            ...getAudioStage(this.db, this.r(0)).progress,
             error: (err as Error).message.slice(0, 500),
           },
         });
@@ -1334,9 +1490,14 @@ export class AudioCleanupService {
     const p3 = this.stage3?.progress() ?? null;
     const snapshots = listSnapshots(this.db);
     return {
+      library: this.library.key,
       roots: this.roots,
-      stages: listAudioStages(this.db),
-      lock: this.opts.lock.state(),
+      // WP22a: each library's stages under their own numbers (the English rows 11-15 as 1-5).
+      stages: listAudioStages(this.db, this.library).map((r) => ({
+        ...r,
+        stage: stageOfRow(r.stage).stage,
+      })),
+      lock: this.lock.state(),
       stage0: {
         snapshotting: this.snapshotting !== null,
         latest: snapshots[0] ?? null,
@@ -1351,7 +1512,7 @@ export class AudioCleanupService {
           : null,
         counts:
           p1?.phase === 'done' && !p1.error
-            ? identityCounts(this.db, p1.analysisId)
+            ? identityCounts(this.db, p1.analysisId, this.library.key)
             : (p1?.counts ?? null),
       },
       stage2: {
@@ -1361,7 +1522,7 @@ export class AudioCleanupService {
           : null,
         counts:
           p2?.phase === 'done' && !p2.error
-            ? booksCounts(this.db, p2.analysisId)
+            ? booksCounts(this.db, p2.analysisId, this.library.key)
             : (p2?.counts ?? null),
       },
       stage3: {
@@ -1391,7 +1552,7 @@ export class AudioCleanupService {
   /** Stage 4's card: progress, the sites' queues and time left, the gate. */
   private stage4Status() {
     const p4 = this.stage4?.progress() ?? null;
-    const lines = audioSiteLines(this.db, p4, Date.now());
+    const lines = audioSiteLines(this.db, p4, Date.now(), this.stage4?.sites());
     return {
       available: this.stage4 !== null,
       waiting: this.waiting4,
@@ -1768,7 +1929,7 @@ export class AudioCleanupService {
     if (!this.stage3 || !p || !this.opts.roots) throw new Error('Stage 3 has not run');
     const c = this.stage3.loadCopies(p.analysisId).get(copyId);
     if (!c || c.files.length === 0) throw new Error('No such copy');
-    if (this.opts.lock.calibreBusy()) {
+    if (this.lock.calibreBusy()) {
       throw new AudioBusyError(
         'The Calibre cleanup is using the disk; the clip plays when it is free',
       );
@@ -1824,21 +1985,25 @@ export class AudioCleanupService {
         params.push(p1?.analysisId ?? '');
         break;
       case 'mojibake':
-        where = `f.decoded_path IS NOT NULL AND f.gone_at IS NULL`;
+        where = `f.library = ? AND f.decoded_path IS NOT NULL AND f.gone_at IS NULL`;
+        params.push(this.library.key);
         break;
       case 'raw_names':
-        where = `f.rel_path_raw IS NOT NULL AND f.gone_at IS NULL`;
+        where = `f.library = ? AND f.rel_path_raw IS NOT NULL AND f.gone_at IS NULL`;
+        params.push(this.library.key);
         break;
       case 'unreadable':
       case 'damaged':
       case 'ext_mismatch':
+        // Each library's own files only (WP22a: both libraries share audio_files).
         from = 'audio_files f JOIN audio_file_health h ON h.file_id = f.id';
         where =
           list === 'unreadable'
-            ? `f.gone_at IS NULL AND h.header_ok = 0`
+            ? `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 0`
             : list === 'damaged'
-              ? `f.gone_at IS NULL AND h.header_ok = 1 AND (h.start_decode_ok = 0 OR h.end_decode_ok = 0)`
-              : `f.gone_at IS NULL AND h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))`;
+              ? `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND (h.start_decode_ok = 0 OR h.end_decode_ok = 0)`
+              : `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))`;
+        params.push(this.library.key);
         break;
       default:
         throw new Error('No such list');

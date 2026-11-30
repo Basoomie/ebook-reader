@@ -260,7 +260,7 @@ describe('manga C: identification through the fetch queue', () => {
   /** The fetcher: answers every open request from `pages` (by URL). */
   const fetchAll = (pages: (url: string, body: string | null) => Buffer | string | null) => {
     for (let i = 0; i < 20; i++) {
-      const got = q.claim(tick(), 0, '1.6.0').requests;
+      const got = q.claim(tick(), 0, '1.7.0').requests;
       if (!got.length) return;
       for (const c of got) {
         const b = pages(c.url, c.body);

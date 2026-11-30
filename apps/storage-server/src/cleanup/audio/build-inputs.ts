@@ -143,7 +143,7 @@ export async function loadPlanInputs(
     `SELECT f.id AS _k, f.id, f.root, f.rel_path, f.rel_path_raw, f.decoded_path, f.ext, f.kind,
             f.size, f.mtime_ms, f.dev, f.ino, h.has_cover
      FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-     WHERE f.gone_at IS NULL AND (f.kind = 'audio' OR f.ext = '.pdf')`,
+     WHERE f.library = 'japanese' AND f.gone_at IS NULL AND (f.kind = 'audio' OR f.ext = '.pdf')`,
   )) as {
     id: number;
     root: 'torrents' | 'library';
@@ -308,7 +308,7 @@ export function torrentArchives(db: Database.Database): { count: number; bytes: 
   const r = db
     .prepare(
       `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM audio_files
-       WHERE root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
+       WHERE library = 'japanese' AND root = 'torrents' AND kind = 'archive' AND gone_at IS NULL`,
     )
     .get() as { n: number; b: number };
   return { count: r.n, bytes: r.b };
@@ -321,7 +321,7 @@ export function libraryOtherFiles(
   return db
     .prepare(
       `SELECT ext, kind, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM audio_files
-       WHERE root = 'library' AND kind <> 'audio' AND gone_at IS NULL
+       WHERE library = 'japanese' AND root = 'library' AND kind <> 'audio' AND gone_at IS NULL
        GROUP BY ext, kind ORDER BY count DESC`,
     )
     .all() as { ext: string; kind: string; count: number; bytes: number }[];

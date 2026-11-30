@@ -10,6 +10,8 @@
 import type Database from 'better-sqlite3';
 import { plain, type SeriesRef, type StoreRecord } from './online-pages';
 import { ungzRecord, type UnitInputs } from './stage4-online';
+import { sameProduction } from './en/match';
+import { seriesNameEn, withoutNarratorMark } from './en/names';
 
 /** Raised when what the evidence holds changes (the models are asked again). */
 export const META_EVIDENCE_VERSION = 1;
@@ -77,6 +79,13 @@ export interface MetaEvidence {
   record: RecordBrief | null;
   /** Review only: the records a model may choose from (the best guess first). */
   candidates: CandidateBrief[];
+  /** WP22a: the English library's name facts (English recordings only; absent for Japanese). */
+  en?: UnitInputs['en'];
+  /**
+   * WP22a: another edition's record that lends its series to an English recording with no
+   * confirmed record of its own (stage 4's `pickLender`). Only the series is read from it.
+   */
+  lender?: RecordBrief;
 }
 
 const TAG_KEYS = [
@@ -92,6 +101,15 @@ const TAG_KEYS = [
 ];
 
 /** The store record as the rules and the models read it. */
+/** An English record as the evidence shows it: no store narrator mark in its title or series. */
+function enBrief(b: RecordBrief): RecordBrief {
+  return {
+    ...b,
+    title: withoutNarratorMark(b.title),
+    series: b.series.map((s) => ({ ...s, name: seriesNameEn(s.name) })),
+  };
+}
+
 export function recordBrief(r: StoreRecord): RecordBrief {
   const x = r.extra ?? {};
   const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -155,6 +173,7 @@ interface UnitRow {
   detail: string | null;
   inputs_json: string;
   copy_keys: string;
+  steps_json?: string;
 }
 
 /** Builds evidence records for stage 4's units (one builder per pass: it caches records). */
@@ -195,7 +214,7 @@ export class EvidenceBuilder {
     return db
       .prepare(
         `SELECT id, unit_key, name, seconds, labeled, kind, class, source, store_id, review_reason,
-                detail, inputs_json, copy_keys
+                detail, inputs_json, copy_keys, steps_json
          FROM audio_online_units WHERE analysis_id = ? ORDER BY labeled DESC, id`,
       )
       .all(analysisId) as UnitRow[];
@@ -213,10 +232,13 @@ export class EvidenceBuilder {
           ? 'record'
           : 'no_record';
     let record: RecordBrief | null = null;
-    const candidates: CandidateBrief[] = [];
+    let candidates: CandidateBrief[] = [];
+    // The English library: the store records as they came, for the one-production rule below.
+    const raw = new Map<string, StoreRecord>();
     if (kind === 'record') {
       const r = this.record(u.source!, u.store_id!);
       record = r ? recordBrief(r) : null;
+      if (r) raw.set(`${r.source}:${r.id}`, r);
       if (u.class === 'review') {
         const rows = this.getCands.all(u.id) as {
           source: string;
@@ -235,6 +257,7 @@ export class EvidenceBuilder {
           if (candidates.length >= 4) break;
           const cr = this.record(c.source, c.store_id);
           if (!cr || candidates.some((x) => x.record.id === `${cr.source}:${cr.id}`)) continue;
+          raw.set(`${cr.source}:${cr.id}`, cr);
           candidates.push({
             record: recordBrief(cr),
             verdict: c.verdict,
@@ -243,6 +266,19 @@ export class EvidenceBuilder {
           });
         }
       }
+    }
+    if (inputs.en) {
+      // WP22a (the user, stop 2): one production on both stores is the US record, so the models
+      // never see the UK record of a production the US record is (its umbrella series, such as
+      // "Wizarding World", is not the book's), and no store's narrator mark in a title or series.
+      const us = [...raw.values()].filter((x) => x.source === 'audible-us');
+      candidates = candidates.filter((c) => {
+        if (c.record.source !== 'audible-uk' || c.record.id === record?.id) return true;
+        const uk = raw.get(c.record.id);
+        return !uk || !us.some((x) => sameProduction(x, uk));
+      });
+      record = record && enBrief(record);
+      candidates = candidates.map((c) => ({ ...c, record: enBrief(c.record) }));
     }
     const first = inputs.opening[0];
     let tags: Record<string, string> | null = null;
@@ -286,6 +322,22 @@ export class EvidenceBuilder {
       tags,
       record,
       candidates,
+      // Only for the English library: a Japanese evidence record stays byte for byte as it was.
+      ...(inputs.en ? { en: inputs.en } : {}),
+      ...(inputs.en ? this.lenderOf(u) : {}),
     };
+  }
+
+  private lenderOf(u: UnitRow): { lender?: RecordBrief } {
+    let id: unknown;
+    try {
+      id = (JSON.parse(u.steps_json ?? '{}') as { lender?: unknown }).lender;
+    } catch {
+      return {};
+    }
+    if (typeof id !== 'string' || !id.includes(':')) return {};
+    const i = id.indexOf(':');
+    const r = this.record(id.slice(0, i), id.slice(i + 1));
+    return r ? { lender: enBrief(recordBrief(r)) } : {};
   }
 }

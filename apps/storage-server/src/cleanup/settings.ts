@@ -66,6 +66,11 @@ export interface GateSettings {
    */
   audiobookEbookPairsFile: string;
   /**
+   * WP22a: the English audiobook library's labels (books and copy pairs, labels.json's form);
+   * empty = <DB_DIR>/cleanup/reference-sample/audio-en/labels.json.
+   */
+  audiobookEnLabelsFile: string;
+  /**
    * Audiobooks stage 5 (WP21d): a field's automatic values (the rules', or both models agreeing)
    * must be right on the labeled books at least this often (%).
    */
@@ -412,16 +417,31 @@ export const CALIBRE_FETCH_SITES = [
   'ndlsearch',
   'googlebooks',
   // Manga part C (stop 0, answer 3): an English or romaji series folder's Japanese title, from
-  // AniList's GraphQL API (one POST per series). Fetcher 1.6.0 and later only.
+  // AniList's GraphQL API (one POST per series). Fetcher 1.7.0 and later only.
   'anilist',
 ] as const;
-/** The audiobook cleanup's sites (WP21c): Audible, kikubon, audiobook.jp and their samples. */
-export const AUDIO_FETCH_SITES = [
+/** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
+export const JAPANESE_AUDIO_FETCH_SITES = [
   'audible',
   'audible-sample',
   'kikubon',
   'audiobookjp',
   'audiobookjp-sample',
+] as const;
+/**
+ * The English audiobook library's sites (WP22a): Audible US and UK and their sample audio.
+ * Fetcher 1.7.0 and later only (older fetchers refuse the hosts).
+ */
+export const ENGLISH_AUDIO_FETCH_SITES = [
+  'audible-us',
+  'audible-uk',
+  'audible-us-sample',
+  'audible-uk-sample',
+] as const;
+/** The audiobook cleanup's sites, both libraries. */
+export const AUDIO_FETCH_SITES = [
+  ...JAPANESE_AUDIO_FETCH_SITES,
+  ...ENGLISH_AUDIO_FETCH_SITES,
 ] as const;
 export const FETCH_SITES = [...CALIBRE_FETCH_SITES, ...AUDIO_FETCH_SITES] as const;
 export type FetchSite = (typeof FETCH_SITES)[number];
@@ -602,6 +622,11 @@ export const MODEL_TASKS = [
   'audio5.secondary',
   'audio5.upgradePrimary',
   'audio5.upgradeSecondary',
+  // WP22a: the English audiobook library's stage 5 (setup E; J for its new arrivals later).
+  'audio5en.primary',
+  'audio5en.secondary',
+  'audio5en.upgradePrimary',
+  'audio5en.upgradeSecondary',
 ] as const;
 
 export const DEFAULT_SETTINGS: CleanupSettings = {
@@ -622,6 +647,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     'audio5.secondary': 'gpt-6-luna',
     'audio5.upgradePrimary': 'claude-sonnet-5-5',
     'audio5.upgradeSecondary': 'gpt-6.1-sol',
+    'audio5en.primary': 'claude-haiku-5-5',
+    'audio5en.secondary': 'gpt-6-luna',
+    'audio5en.upgradePrimary': 'claude-sonnet-5-5',
+    'audio5en.upgradeSecondary': 'gpt-6.1-sol',
   },
   pacing: {
     readMbPerSecond: 40,
@@ -643,6 +672,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     picturePairsFile: '',
     audiobookPairsFile: '',
     audiobookEbookPairsFile: '',
+    audiobookEnLabelsFile: '',
     audiobookMetaPercent: 95,
     genreLabelsFile: '',
     mangaLabelsFile: '',
@@ -794,6 +824,11 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       kikubon: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       audiobookjp: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       'audiobookjp-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      // The English library (WP22a): Audible US and UK at Audible JP's pace, their own back-off.
+      'audible-us': { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      'audible-uk': { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      'audible-us-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      'audible-uk-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
     },
     amazonPace: 'trial',
     challengeBackoffSeconds: 60,
@@ -839,12 +874,15 @@ type Key = keyof CleanupSettings;
 /** Keys of the earlier per-stage shape, removed when the settings are saved again. */
 const LEGACY_KEYS = ['gateThresholdPercent', 'stage2'];
 
-function readRaw(db: Database.Database): Map<string, unknown> {
-  const rows = db.prepare('SELECT key, value_json FROM settings').all() as {
+function readRows(db: Database.Database): { key: string; value_json: string }[] {
+  return db.prepare('SELECT key, value_json FROM settings').all() as {
     key: string;
     value_json: string;
   }[];
-  return new Map(rows.map((r) => [r.key, JSON.parse(r.value_json) as unknown]));
+}
+
+function readRaw(db: Database.Database): Map<string, unknown> {
+  return new Map(readRows(db).map((r) => [r.key, JSON.parse(r.value_json) as unknown]));
 }
 
 type Obj = Record<string, unknown>;
@@ -923,8 +961,28 @@ function stage5Bars(value: unknown): GateSettings['stage5'] {
   };
 }
 
+/**
+ * The settings as validated last time, per database, by the stored rows they were made from
+ * (2026-11-29: validated afresh on every call, 811 calls a minute took 12 s of the server's
+ * minute while stage 5 decided; a stored row read is cheap). Each call gets its own copy.
+ */
+const validated = new WeakMap<Database.Database, { key: string; settings: CleanupSettings }>();
+
 export function getSettings(db: Database.Database): CleanupSettings {
-  const raw = fromLegacy(readRaw(db));
+  const rows = readRows(db);
+  let key = '';
+  for (const r of rows) key += `${r.key}\u0000${r.value_json}\u0000`;
+  const hit = validated.get(db);
+  if (hit && hit.key === key) return structuredClone(hit.settings);
+  const settings = validateSettings(
+    new Map(rows.map((r) => [r.key, JSON.parse(r.value_json) as unknown])),
+  );
+  validated.set(db, { key, settings });
+  return structuredClone(settings);
+}
+
+function validateSettings(stored: Map<string, unknown>): CleanupSettings {
+  const raw = fromLegacy(stored);
   const s: CleanupSettings = structuredClone(DEFAULT_SETTINGS);
   for (const key of Object.keys(DEFAULT_SETTINGS) as Key[]) {
     if (!raw.has(key)) continue;
@@ -968,16 +1026,21 @@ function clock(name: string, value: unknown): string {
   return value.trim();
 }
 
+/** Time zone names already found valid (building a formatter to check one is slow). */
+const validZones = new Set<string>();
+
 /** An IANA time zone name, or empty (the server's). */
 function zone(name: string, value: unknown): string {
   const v = typeof value === 'string' ? value.trim() : '';
   if (typeof value !== 'string') throw new SettingsError(`${name} must be a time zone name`);
   if (!v) return '';
+  if (validZones.has(v)) return v;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: v }).format(0);
   } catch {
     throw new SettingsError(`${name} must be a time zone name like America/Los_Angeles`);
   }
+  validZones.add(v);
   return v;
 }
 
@@ -1639,6 +1702,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         audiobookEbookPairsFile: text(
           'Labeled audiobook-ebook pairs file',
           v.audiobookEbookPairsFile ?? '',
+          1000,
+        ),
+        audiobookEnLabelsFile: text(
+          'Labeled English audiobooks file',
+          v.audiobookEnLabelsFile ?? '',
           1000,
         ),
         audiobookMetaPercent: num(

@@ -715,7 +715,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     const q = env.service.fetchQueue;
     for (let i = 0; i < 20; i++) {
       fetchClock = Math.max(fetchClock, Date.now()) + 60_000;
-      const got = q.claim(fetchClock, 0, '1.6.0').requests;
+      const got = q.claim(fetchClock, 0, '1.7.0').requests;
       if (!got.length) return;
       for (const c of got) {
         const u = decodeURIComponent(c.url);

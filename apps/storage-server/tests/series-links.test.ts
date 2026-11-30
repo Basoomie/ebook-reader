@@ -38,6 +38,16 @@ const answer = (s: string, status = 200) => ({
   encoding: 'br' as const,
 });
 const A = (n: number) => `B0AAAAAAA${n}`;
+/** Natively's pages as the site writes them (cut down from 薬屋のひとりごと's, 2026-11-30). */
+const NAT_BOOK_PAGE =
+  '<div class="series"><span>volume <!-- -->1<!-- --> of</span> <a href="/series/abcdef0123/">X物語</a></div>';
+const natItem = (n: number, id: string, title: string) =>
+  `<div class="item-meta-content"><div class="item-type-notice">(<!-- -->Book<!-- --> #<!-- -->${n}<!-- -->)</div><a class="title" title="${title}" target="" href="/book/${id}/">${title}</a></div>`;
+const NAT_SERIES_PAGE = [
+  natItem(1, 'aaaa000001', 'X物語 1'),
+  natItem(2, 'aaaa000002', 'X物語 2'),
+  natItem(3, 'aaaa000003', 'X物語 3'),
+].join('');
 
 describe('store links in a series: the pass', () => {
   let dir: string;
@@ -67,7 +77,7 @@ describe('store links in a series: the pass', () => {
       sid: 1,
       title: 'X物語1',
       index: 1,
-      ids: { isbn: '9784000000017', amazon_jp: A(1), bookmeter: 'm1' },
+      ids: { isbn: '9784000000017', amazon_jp: A(1), bookmeter: 'm1', honto: '111' },
       standin: false,
     },
     {
@@ -228,20 +238,27 @@ describe('store links in a series: the pass', () => {
       const got = q.claim(tick(), 0, '1.5.0').requests;
       if (!got.length) return;
       for (const c of got) {
-        const body = c.url.includes('amazon')
-          ? [1, 2, 3, 9]
-              .map(
-                (n) =>
-                  `<div data-asin="${A(n)}" data-component-type="s-search-result"><h2><span>${n === 9 ? 'X物語 コミック 2' : `X物語${n}`}</span></h2></div>`,
-              )
-              .join('')
-          : JSON.stringify({
-              resources: [
-                {
-                  url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
-                },
-              ],
-            });
+        const body = c.url.includes('learnnatively.com/book/')
+          ? NAT_BOOK_PAGE
+          : c.url.includes('learnnatively.com/series/')
+            ? NAT_SERIES_PAGE
+            : c.url.includes('amazon')
+              ? [1, 2, 3, 9]
+                  .map(
+                    (n) =>
+                      `<div data-asin="${A(n)}" data-component-type="s-search-result"><h2><span>${n === 9 ? 'X物語 コミック 2' : `X物語${n}`}</span></h2></div>`,
+                  )
+                  .join('')
+              : JSON.stringify({
+                  resources: [
+                    {
+                      url: `https://www.kinokuniya.co.jp/f/dsg-01-${c.url.includes('m2') ? '9784000000024' : '9784000000055'}`,
+                    },
+                    // Every store the listing names, also one no series-mate has (never added).
+                    { url: 'https://honto.jp/ebook/pd_222.html' },
+                    { url: 'https://unext.jp/book/title/BSD0001' },
+                  ],
+                });
         q.report(c.id, c.leaseToken, answer(body), clock);
       }
     }
@@ -279,7 +296,8 @@ describe('store links in a series: the pass', () => {
         calibre_uuid: 'x2',
         part: 'isbn',
         state: 'found',
-        value: '9784000000024',
+        // The store list part: every kind its series-mates have (ISBN, honto), not U-NEXT.
+        value: JSON.stringify({ isbn: '9784000000024', honto: '222' }),
         natively: null,
         why: null,
       },
@@ -295,8 +313,14 @@ describe('store links in a series: the pass', () => {
     ).toEqual([
       [
         'x2',
-        { bookmeter: 'm2', isbn: '9784000000024', amazon_jp: A(2), natively: 'nat2' },
-        { added: { amazon_jp: A(2), natively: 'nat2', isbn: '9784000000024' } },
+        {
+          bookmeter: 'm2',
+          isbn: '9784000000024',
+          honto: '222',
+          amazon_jp: A(2),
+          natively: 'nat2',
+        },
+        { added: { amazon_jp: A(2), natively: 'nat2', isbn: '9784000000024', honto: '222' } },
       ],
     ]);
     expect(p.status().spot).toMatchObject({ size: 2, open: 2, passed: false });
@@ -330,9 +354,53 @@ describe('store links in a series: the pass', () => {
         db
           .prepare(`SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'y3'`)
           .get(),
-      ).toEqual({ state: 'none', value: '9784000000055', why: 'Another book holds this ISBN' });
+      ).toEqual({ state: 'none', value: null, why: 'Another book holds its ISBN' });
     } finally {
       BOOKS.pop();
+    }
+  });
+
+  it('Natively from the series page a series-mate names; two disagreeing sources give neither', async () => {
+    // X 1 has a Natively id whose stored page names the series abcdef0123.
+    BOOKS[0].ids.natively = 'aaaa000001';
+    main.prepare(`INSERT INTO book_identifiers VALUES ('b1', 'natively', 'aaaa000001')`).run();
+    try {
+      q.enqueue(
+        { site: 'natively', key: 'aaaa000001', url: 'https://learnnatively.com/book/aaaa000001/' },
+        null,
+        clock,
+      );
+      fetchAll();
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      expect(p.state().progress.select.natively).toBe(2);
+      expect(
+        db
+          .prepare(
+            `SELECT calibre_uuid, state, value, why FROM series_links_books WHERE part = 'natively' ORDER BY calibre_uuid`,
+          )
+          .all(),
+      ).toEqual([
+        { calibre_uuid: 'x2', state: 'found', value: 'aaaa000002', why: null },
+        { calibre_uuid: 'x3', state: 'found', value: 'aaaa000003', why: null },
+      ]);
+      const props = Object.fromEntries(
+        (
+          db
+            .prepare(
+              `SELECT calibre_uuid, new_json FROM proposed_changes WHERE analysis_id = 'series-links:1'`,
+            )
+            .all() as { calibre_uuid: string; new_json: string }[]
+        ).map((r) => [r.calibre_uuid, JSON.parse(r.new_json)]),
+      );
+      // X 2: the series page says aaaa000002, its new Amazon id says nat2: neither is added.
+      expect(props.x2.natively).toBeUndefined();
+      expect(props.x2.amazon_jp).toBe(A(2));
+      // X 3: the series page's volume 3.
+      expect(props.x3.natively).toBe('aaaa000003');
+    } finally {
+      delete BOOKS[0].ids.natively;
     }
   });
 });

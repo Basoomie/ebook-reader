@@ -285,7 +285,7 @@ export function loadClassifyInputs(
       `SELECT f.id, f.root, f.rel_path, f.size, f.mtime_ms, f.dev, f.ino, f.sha256,
               h.start_decode_ok, h.end_decode_ok
        FROM audio_files f LEFT JOIN audio_file_health h ON h.file_id = f.id
-       WHERE f.gone_at IS NULL AND f.kind = 'audio'`,
+       WHERE f.library = 'japanese' AND f.gone_at IS NULL AND f.kind = 'audio'`,
     )
     .all() as {
     id: number;

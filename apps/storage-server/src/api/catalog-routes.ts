@@ -68,6 +68,27 @@ function queryString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/** Recently viewed part 2: at most this many exact group names per /groups request. */
+export const MAX_GROUP_NAMES = 100;
+
+/** ?names=a&names=b: exact group names (absent: every group). */
+function groupNames(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const list = Array.isArray(value) ? value : [value];
+  if (
+    list.length === 0 ||
+    list.length > MAX_GROUP_NAMES ||
+    !list.every((n) => typeof n === 'string' && n !== '' && n.length <= 1000)
+  ) {
+    throw new ApiError(
+      400,
+      'invalid_names',
+      `names must be 1-${MAX_GROUP_NAMES} names of 1-1000 characters`,
+    );
+  }
+  return list as string[];
+}
+
 function queryBool(value: unknown): boolean {
   return value === '1' || value === 'true';
 }
@@ -299,6 +320,10 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
       const limit = listLimit(req);
       const by = groupBy(req.query.by);
       const sort = parseGroupSort(queryString(req.query.sort), queryString(req.query.dir));
+      const names = groupNames(req.query.names);
+      if (names && (req.query.scope || req.query.collection)) {
+        throw new ApiError(400, 'invalid_names', 'names cannot be used with scope or collection');
+      }
       if (sort === null) {
         throw new ApiError(
           400,
@@ -330,6 +355,7 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
               // A collection's books only (smart: its search; manual: its id).
               scope: queryString(req.query.scope),
               collection: collectionId(req),
+              names,
             }),
           ),
         );

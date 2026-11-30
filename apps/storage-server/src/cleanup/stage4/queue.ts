@@ -36,8 +36,16 @@ export const MULTI_IN_FLIGHT_VERSION = '1.4.0';
 /** The first fetcher allowed NDL Search and Google Books' pages (shared store ids, 2026-11-28). */
 export const RECORD_SITES_VERSION = '1.5.0';
 const RECORD_SITES = new Set<string>(['ndlsearch', 'googlebooks']);
-/** Manga part C: AniList (its host, and JSON request bodies) from fetcher 1.6.0. */
-export const ANILIST_SITES_VERSION = '1.6.0';
+/** The first fetcher allowed Audible US and UK (WP22a, the English audiobook library). */
+export const AUDIBLE_INTL_VERSION = '1.6.0';
+const AUDIBLE_INTL_SITES = new Set<string>([
+  'audible-us',
+  'audible-uk',
+  'audible-us-sample',
+  'audible-uk-sample',
+]);
+/** Manga part C: AniList (its host, and JSON request bodies) from fetcher 1.7.0. */
+export const ANILIST_SITES_VERSION = '1.7.0';
 const ANILIST_SITES = new Set<string>(['anilist']);
 
 /** True when version a.b.c is at least min (an unknown version counts as older). */
@@ -418,6 +426,8 @@ export class FetchQueue {
     const multi = versionAtLeast(fetcherVersion, MULTI_IN_FLIGHT_VERSION);
     // An older fetcher refuses these hosts: their requests wait for 1.5.0.
     const recordSites = versionAtLeast(fetcherVersion, RECORD_SITES_VERSION);
+    // An older fetcher refuses Audible US and UK: their requests wait for 1.6.0 (WP22a).
+    const intlSites = versionAtLeast(fetcherVersion, AUDIBLE_INTL_VERSION);
     const anilistSites = versionAtLeast(fetcherVersion, ANILIST_SITES_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
@@ -435,6 +445,7 @@ export class FetchQueue {
       .map((x) => x.site);
     for (const site of order) {
       if (!recordSites && RECORD_SITES.has(site)) continue;
+      if (!intlSites && AUDIBLE_INTL_SITES.has(site)) continue;
       if (!anilistSites && ANILIST_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {

@@ -35,7 +35,7 @@ import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
 import { gunzipSync, gzipSync } from 'zlib';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
-import { getSettings, type AudiobookSettings, AUDIO_FETCH_SITES } from '../settings';
+import { getSettings, type AudiobookSettings } from '../settings';
 import { LABELED_PRIORITY, type FetchQueue } from '../stage4/queue';
 import { insideRoot } from './audio-source-fs';
 import { getAudioStage, updateAudioStage } from './audio-stages';
@@ -76,6 +76,7 @@ import {
   meaningless,
   peopleFromTags,
   searchTitle,
+  tagPeople,
   titleBracket,
   titleVariants,
   withoutTrackNumber,
@@ -89,6 +90,7 @@ import {
   parseAudibleSearch,
   parseKikubonProduct,
   parseKikubonSearch,
+  type AudibleSource,
   type SearchHit,
   type StoreRecord,
   type StoreSource,
@@ -129,9 +131,32 @@ import {
   type LoadedCopy,
 } from './stage3-dups';
 import type { AudioRoots } from './walk';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
+import {
+  ENGLISH_AUDIO_FETCH_SITES,
+  JAPANESE_AUDIO_FETCH_SITES,
+  type AudioFetchSite,
+} from '../settings';
+import {
+  audibleIntlProduct,
+  audibleIntlSampleAudio,
+  audibleIntlSampleInfo,
+  audibleIntlSearch,
+  ASIN_EN_RE,
+  type AudibleRegion,
+} from './online-requests';
+import { idsInNamesEn, looksLikePerson, nameFacts, narratorOf, type NameFacts } from './en/names';
+import { partMark, restKey } from './en/units';
+import {
+  evaluateEn,
+  exactTitleEn,
+  hitWorthReadingEn,
+  pickLender,
+  sameProduction,
+  titleKey as titleKeyEn,
+} from './en/match';
 
 export const STAGE4 = 4;
-const OWNER = DISK_OWNERS.audio4;
 /** Units advanced per step (the server answers requests between steps). */
 const ADVANCE_CHUNK = 100;
 /** At most this many name ASINs and ABS ASINs are asked per unit. */
@@ -262,8 +287,15 @@ export function stage4StartsOver(p: AudioStage4Progress | null, stage3Id: string
   );
 }
 
+/**
+ * WP22a: the English library's own rules version, raised when only the English rules change
+ * (the user's stop-2 decision: the US record lends). It is part of the English key only, so the
+ * Japanese key (and the Japanese stage 4) stays as it was.
+ */
+export const STAGE4_RULES_VERSION_EN = 3;
+
 /** The settings stage 4's decisions depend on. */
-export function stage4SettingsKey(s: AudiobookSettings): string {
+export function stage4SettingsKey(s: AudiobookSettings, library?: AudioLibrary): string {
   return createHash('sha1')
     .update(
       JSON.stringify([
@@ -277,6 +309,7 @@ export function stage4SettingsKey(s: AudiobookSettings): string {
         s.onlineOpeningSeconds,
         s.noStoreRecordFolders,
         s.dupSameScore,
+        ...(library?.language === 'en' ? [['en', STAGE4_RULES_VERSION_EN]] : []),
       ]),
     )
     .digest('hex')
@@ -293,6 +326,8 @@ export interface Stage4Deps {
   calibreBusy?: () => boolean;
   /** labels.json as text, or why it can't be read. */
   readLabels?: () => { text: string | null; error: string | null };
+  /** WP22a: the library these units belong to (default Japanese). */
+  library?: AudioLibrary;
   log?: (m: string) => void;
 }
 
@@ -330,6 +365,14 @@ export interface UnitInputs {
   paths: string[];
   opening: OpeningFile[];
   /**
+   * WP22a: what the English library's names say besides the title (series and number, years,
+   * abridged, dramatized and its producer, the author to search with). English units only.
+   */
+  en?: {
+    names: NameFacts;
+    searchAuthor: string | null;
+  };
+  /**
    * Records this unit may not take (`audible:B00WK0IARS`): another recording that isn't the same
    * has their exact title (WP21c follow-up (3)). Read from the unit's `excluded_json`, never
    * stored in inputs_json.
@@ -357,6 +400,8 @@ type Advance =
       reason: string | null;
       detail: string | null;
       cands: Cand[];
+      /** WP22a: the English record that lends its series to a recording without its own. */
+      lender?: StoreRecord | null;
     };
 
 const recordName = (r: { source: StoreSource; id: string }) => `${r.source}:${r.id}`;
@@ -453,19 +498,32 @@ export class AudioStage4 {
   /** The labels file's content key, as last read. */
   private labelsKey: string | null = null;
 
-  constructor(private readonly deps: Stage4Deps) {}
+  readonly library: AudioLibrary;
+  private readonly row: number;
+  private readonly owner: string;
+
+  constructor(private readonly deps: Stage4Deps) {
+    this.library = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.library, STAGE4);
+    this.owner = ownerOf(this.library, DISK_OWNERS.audio4);
+  }
+
+  /** The library's own fetch sites (WP22a). */
+  sites(): readonly AudioFetchSite[] {
+    return this.library.language === 'en' ? ENGLISH_AUDIO_FETCH_SITES : JAPANESE_AUDIO_FETCH_SITES;
+  }
 
   private get db(): Database.Database {
     return this.deps.db;
   }
 
   progress(): AudioStage4Progress | null {
-    const p = getAudioStage(this.db, STAGE4).progress as unknown as AudioStage4Progress;
+    const p = getAudioStage(this.db, this.row).progress as unknown as AudioStage4Progress;
     return p && typeof p.analysisId === 'string' ? p : null;
   }
 
   private save(p: AudioStage4Progress, state?: string): void {
-    updateAudioStage(this.db, STAGE4, {
+    updateAudioStage(this.db, this.row, {
       progress: p as unknown as Record<string, unknown>,
       ...(state ? { state } : {}),
     });
@@ -496,13 +554,13 @@ export class AudioStage4 {
     p.counts = null;
     p.decided = this.count(p, `kind = 'none_expected'`);
     p.records = undefined;
-    p.rulesKey = stage4SettingsKey(getSettings(this.db).audiobooks);
+    p.rulesKey = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
     this.nextPhase(p, 'lookups');
   }
 
   /** True while the stage reads the audio files (openings for the sample comparison). */
   reading(): boolean {
-    return this.deps.lock.holds(OWNER);
+    return this.deps.lock.holds(this.owner);
   }
 
   private nextPhase(p: AudioStage4Progress, phase: Stage4Phase): void {
@@ -599,7 +657,7 @@ export class AudioStage4 {
     if (!s3 || s3.phase !== 'done' || s3.error) throw new Error('Stage 3 must have finished first');
     p.stage3Id = s3.analysisId;
     const s = getSettings(db).audiobooks;
-    p.rulesKey = stage4SettingsKey(s);
+    p.rulesKey = stage4SettingsKey(s, this.library);
     p.unitsVersion = STAGE4_UNITS_VERSION;
     const copies = this.deps.stage3.loadCopies(s3.analysisId);
     // Copies proven the same recording: one unit each group.
@@ -706,6 +764,10 @@ export class AudioStage4 {
         cs.find((c) => c.kind !== 'library_only') ??
         cs[0];
       const paths = cs.flatMap((c) => c.files.map((f) => `${f.root}:${f.rel}`));
+      if (this.library.language === 'en') {
+        rows.push(this.englishUnitRow(cs, rep, paths, segsOf, labeled, tagsOf));
+        continue;
+      }
       // Titles: each copy's own name (a file's, or the folder of a recording in parts), then
       // the folder a single file sits in when that folder is the book's own (not a TMW
       // "[Author] Series" folder, which names a series). Ids and authors: also two folders up
@@ -848,8 +910,10 @@ export class AudioStage4 {
     // Earlier analyses' units go (their requests and answers stay in the queue), 500 at a time.
     for (;;) {
       const old = db
-        .prepare('SELECT id FROM audio_online_units WHERE analysis_id <> ? LIMIT 500')
-        .all(p.analysisId) as { id: number }[];
+        .prepare(
+          'SELECT id FROM audio_online_units WHERE library = ? AND analysis_id <> ? LIMIT 500',
+        )
+        .all(this.library.key, p.analysisId) as { id: number }[];
       if (!old.length) break;
       db.transaction(() => {
         const delC = db.prepare('DELETE FROM audio_online_candidates WHERE unit_id = ?');
@@ -861,15 +925,15 @@ export class AudioStage4 {
       })();
       await new Promise((r) => setImmediate(r));
     }
-    db.prepare('DELETE FROM audio_fetch_waiters').run();
+    db.prepare('DELETE FROM audio_fetch_waiters WHERE library = ?').run(this.library.key);
     for (let at = 0; at < rows.length; at += 500) {
       const chunk = rows.slice(at, at + 500);
       await new Promise((r) => setImmediate(r));
       db.transaction(() => {
         const put = db.prepare(
           `INSERT INTO audio_online_units (analysis_id, unit_key, copy_keys, book_keys, name, seconds,
-           labeled, kind, state, inputs_json, class, review_reason, rules_key, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           labeled, kind, state, inputs_json, class, review_reason, rules_key, updated_at, library)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(analysis_id, unit_key) DO NOTHING`,
         );
         for (const r of chunk) {
@@ -888,6 +952,7 @@ export class AudioStage4 {
             r.reason,
             p.rulesKey,
             now,
+            this.library.key,
           );
         }
       })();
@@ -898,6 +963,174 @@ export class AudioStage4 {
     p.labeledUnits = rows.filter((r) => r.labeled).length;
     p.decided = p.noRecordUnits;
     return rows.length;
+  }
+
+  /**
+   * WP22a: an English recording's unit (rules T1-T4, N5): its titles, the author to search with,
+   * the narrators from the tags and names, the book number, the ASINs in the names.
+   */
+  private englishUnitRow(
+    cs: LoadedCopy[],
+    rep: LoadedCopy,
+    paths: string[],
+    segsOf: (f: { id: number; rel: string }) => string[],
+    labeled: Set<string>,
+    tagsOf: Database.Statement,
+  ): {
+    key: string;
+    copyKeys: string[];
+    bookKeys: string[];
+    name: string;
+    seconds: number | null;
+    labeled: boolean;
+    kind: 'lookup' | 'none_expected';
+    inputs: UnitInputs;
+    reason: string | null;
+  } {
+    const names: string[] = [];
+    const add = (n: string | null | undefined) => {
+      if (n && !names.includes(n)) names.push(n);
+    };
+    const folders: string[] = [];
+    const folderAuthors: string[] = [];
+    // A recording in parts names its book by the files' shared title once the part marks are
+    // removed ("Mistborn 1 - The Final Empire (Part 2 of 3)"), not by a folder that only
+    // describes a collection ("BRANDON SANDERSON MISTBORN GRAPHIC AUDIO").
+    const partsTitle = (c: LoadedCopy): string | null => {
+      if (c.kind !== 'parts' || c.files.length < 2) return null;
+      const rests = c.files.map((f) => {
+        const base = segsOf(f)
+          .at(-1)!
+          .replace(/\.[^.]+$/, '');
+        return partMark(base)?.rest ?? null;
+      });
+      if (rests.some((r) => !r || !restKey(r))) return null;
+      return rests.every((r) => restKey(r!) === restKey(rests[0]!)) ? rests[0]! : null;
+    };
+    const repParts = partsTitle(rep);
+    if (repParts) add(repParts);
+    for (const c of [rep, ...cs.filter((x) => x !== rep)]) {
+      add(partsTitle(c));
+      add(c.name);
+      for (const f of c.files) {
+        const segs = segsOf(f);
+        if (c.kind !== 'parts') add(segs[segs.length - 1].replace(/\.[^.]+$/, ''));
+        for (const seg of segs.slice(Math.max(0, segs.length - 3), -1)) {
+          if (describesFiles(seg)) continue;
+          if (looksLikePerson(seg)) {
+            if (!folderAuthors.includes(seg)) folderAuthors.push(seg);
+          } else if (!folders.includes(seg)) folders.push(seg);
+        }
+      }
+    }
+    const repFacts = nameFacts(repParts ?? rep.name);
+    // A name that says nothing once cleaned ("[B00ABCDEFG]", "01") takes its folder's title.
+    const own =
+      repFacts.title || (folders.length ? nameFacts(folders[folders.length - 1]).title : '');
+    const facts0 = names.map(nameFacts);
+    const tags = (() => {
+      const f = rep.files[0];
+      const t = f ? (tagsOf.get(f.id) as { tags_json: string | null } | undefined) : undefined;
+      try {
+        return t?.tags_json ? (JSON.parse(t.tags_json) as FileTags) : null;
+      } catch {
+        return null;
+      }
+    })();
+    // "Read by X" / "Narrated by X" in the artist tags names the narrator, never the author
+    // (stop 1: 30 of the 138 labeled books' artist tags; measured in decisions.md WP22a).
+    const READ_BY = /^\s*(?:read|narrated)\s+by\s+(.+)$/i;
+    const readBy = [tags?.album_artist, tags?.artist]
+      .map((v) => (v ? READ_BY.exec(v)?.[1] : undefined))
+      .filter((v): v is string => !!v);
+    const narrators = [
+      ...new Set(
+        [
+          ...tagPeople(tags?.composer),
+          ...readBy.flatMap((v) => tagPeople(v)),
+          ...facts0.map((x) => x.narrator).filter((x): x is string => !!x),
+          ...(/(?:read|narrated)\s+by\s+([^.;\n]+)/i.exec(tags?.comment ?? '')?.[1]
+            ? tagPeople(/(?:read|narrated)\s+by\s+([^.;\n]+)/i.exec(tags!.comment!)![1])
+            : []),
+        ]
+          .map((n) => narratorOf(n))
+          .filter((x): x is string => !!x),
+      ),
+    ];
+    const artistTag = [tags?.album_artist, tags?.artist].find((v) => v && !READ_BY.test(v));
+    const tagAuthors = tagPeople(artistTag).filter(
+      (a) => !narrators.some((n) => n.toLowerCase() === a.toLowerCase()),
+    );
+    const authors = [
+      ...new Set([
+        ...facts0.map((x) => x.author).filter((x): x is string => !!x),
+        ...folderAuthors,
+        ...tagAuthors,
+      ]),
+    ];
+    const otherTitles = [
+      ...new Set([
+        ...facts0.map((x) => x.title),
+        ...folders.map((x) => nameFacts(x).title),
+        ...(tags?.album ? [nameFacts(tags.album).title] : []),
+      ]),
+    ].filter((t) => t && t !== own);
+    const queries = [own, ...otherTitles].filter((q, i, a) => q && a.indexOf(q) === i);
+    const ids = idsInNamesEn([...names, ...folders]);
+    const absAsins = [...new Set(cs.flatMap((c) => c.absAsins))].filter(
+      (a) => !ids.asins.includes(a),
+    );
+    const facts: UnitFacts = {
+      title: own,
+      otherTitles,
+      seriesTitles: [],
+      authors,
+      narrators,
+      volume: repFacts.series?.number ?? null,
+      drama: null,
+      seconds: rep.seconds,
+      files: rep.files.length,
+      titleBracket: null,
+      fullTitle: own,
+    };
+    const isLabeled = paths.some((pth) => {
+      const rel = pth.slice(pth.indexOf(':') + 1);
+      for (const l of labeled) if (rel === l || rel.startsWith(l + '/')) return true;
+      return false;
+    });
+    return {
+      key: `u:${createHash('sha1')
+        .update(cs.map((c) => c.key).join('\n'))
+        .digest('hex')
+        .slice(0, 24)}`,
+      copyKeys: cs.map((c) => c.key),
+      bookKeys: [...new Set(cs.map((c) => c.bookKey))],
+      name: rep.name,
+      seconds: rep.seconds,
+      labeled: isLabeled,
+      kind: 'lookup',
+      reason: null,
+      inputs: {
+        facts,
+        queries: queries.slice(0, MAX_QUERIES),
+        asins: ids.asins,
+        absAsins,
+        kikubon: null,
+        audiobookJp: null,
+        en: { names: repFacts, searchAuthor: authors[0] ?? null },
+        paths: paths.slice(0, 20),
+        opening: rep.files.map((f) => ({
+          id: f.id,
+          root: f.root,
+          rel: f.rel,
+          raw: f.raw,
+          size: f.size,
+          mtime: f.mtime,
+          sha256: f.sha256,
+          duration: f.duration,
+        })),
+      },
+    };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -928,7 +1161,7 @@ export class AudioStage4 {
     const db = this.db;
     const t0 = Date.now();
     const fetch = getSettings(db).fetch;
-    for (const site of AUDIO_FETCH_SITES) {
+    for (const site of this.sites()) {
       if (!fetch.sites[site]?.enabled) this.deps.queue.giveUpQueued(site);
     }
     // Units with an answered request become ready; planned ones are advanced first time.
@@ -1009,9 +1242,9 @@ export class AudioStage4 {
   waitingForDisk(): boolean {
     const p = this.progress();
     if (p?.phase === 'records')
-      return (p.records?.toCompare ?? 0) > 0 && !this.deps.lock.holds(OWNER);
+      return (p.records?.toCompare ?? 0) > 0 && !this.deps.lock.holds(this.owner);
     if (!p || p.phase !== 'lookups') return false;
-    return this.count(p, `state = 'audio'`) > 0 && !this.deps.lock.holds(OWNER);
+    return this.count(p, `state = 'audio'`) > 0 && !this.deps.lock.holds(this.owner);
   }
 
   private applyAdvance(
@@ -1027,10 +1260,10 @@ export class AudioStage4 {
       db.prepare('DELETE FROM audio_fetch_waiters WHERE unit_key = ? AND ready = 1').run(unitKey);
       if (r.kind === 'waiting') {
         const put = db.prepare(
-          `INSERT INTO audio_fetch_waiters (request_id, unit_key, step, ready) VALUES (?, ?, ?, 0)
-           ON CONFLICT DO NOTHING`,
+          `INSERT INTO audio_fetch_waiters (request_id, unit_key, step, ready, library)
+           VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING`,
         );
-        for (const w of r.waits) put.run(w.id, unitKey, w.step);
+        for (const w of r.waits) put.run(w.id, unitKey, w.step, this.library.key);
         // An answer that arrived between the check and now makes the unit ready at once.
         const answered = r.waits.some((w) => {
           const st = (
@@ -1077,6 +1310,14 @@ export class AudioStage4 {
         );
         putR.run(c.rec.source, c.rec.id, c.requestId, gz(c.rec), now);
       }
+      // WP22a: the series lender (English only; every other unit keeps steps_json as it was).
+      if (r.lender) putR.run(r.lender.source, r.lender.id, null, gz(r.lender), now);
+      if (r.lender !== undefined)
+        db.prepare(
+          `UPDATE audio_online_units SET steps_json = CASE WHEN ? IS NULL
+             THEN json_remove(steps_json, '$.lender') ELSE json_set(steps_json, '$.lender', ?) END
+           WHERE id = ?`,
+        ).run(r.lender ? recordName(r.lender) : null, r.lender ? recordName(r.lender) : null, id);
       db.prepare(
         `UPDATE audio_online_units SET state = 'decided', pending = 0, class = ?, source = ?, store_id = ?,
            review_reason = ?, detail = ?, rules_key = ?, error = NULL, updated_at = ? WHERE id = ?`,
@@ -1130,6 +1371,7 @@ export class AudioStage4 {
    * answered so far: asks for the next request(s) it needs, or decides.
    */
   advance(unitKey: string, inputs: UnitInputs, labeled: boolean): Advance {
+    if (this.library.language === 'en') return this.advanceEn(unitKey, inputs, labeled);
     const { s, m } = this.settingsNow();
     const ctx = {
       waits: [] as { id: number; step: string }[],
@@ -1320,6 +1562,239 @@ export class AudioStage4 {
   }
 
   /**
+   * WP22a: the English library's walk (rules L1-L4): the ASINs in the names on Audible US and
+   * UK, then ABS's ASINs (candidates only), then the title searches on both stores side by side
+   * (title and author first, then title alone, each with and without a leading "The" and with
+   * "&"/"and"), a keyword search last; otherwise unknown.
+   */
+  private advanceEn(unitKey: string, inputs: UnitInputs, labeled: boolean): Advance {
+    const { s, m } = this.settingsNow();
+    const ctx = {
+      waits: [] as { id: number; step: string }[],
+      prio: labeled ? LABELED_PRIORITY : 0,
+    };
+    const cands: Cand[] = [];
+    // Every search answer's records, for a series lender (`pickLender`).
+    const pool: StoreRecord[] = [];
+    const have = new Set<string>(inputs.excluded ?? []);
+    const facts = inputs.facts;
+    const regions: AudibleRegion[] = ['us', 'uk'];
+    const sourceOf = (r: AudibleRegion): AudibleSource =>
+      r === 'us' ? 'audible-us' : 'audible-uk';
+    const add = (rec: StoreRecord, via: string, requestId: number | null) => {
+      const k = recordName(rec);
+      if (have.has(k)) return;
+      have.add(k);
+      cands.push({
+        rec,
+        via,
+        requestId,
+        ev: evaluateEn(facts, rec, m, { viaNameAsin: via === 'asin_name' }),
+      });
+    };
+    const waiting = (): Advance => ({ kind: 'waiting', waits: ctx.waits });
+    const product = (region: AudibleRegion, asin: string, via: string, fallback?: StoreRecord) => {
+      if (!ASIN_EN_RE.test(asin)) return;
+      const r = this.need(ctx, audibleIntlProduct(region, asin), via);
+      if (r.pending) return;
+      const rec = r.ok ? this.parse(r.id, (b) => parseAudibleProduct(b, sourceOf(region))) : null;
+      if (rec) add(rec, via, r.id);
+      else if (fallback) add(fallback, via, null);
+    };
+    // 1. ASINs in the names (an ASIN answered without a title: not sold there).
+    for (const a of inputs.asins.slice(0, MAX_ASINS))
+      for (const region of regions) product(region, a, 'asin_name');
+    if (ctx.waits.length) return waiting();
+    let d = this.decideEn(inputs, cands, ctx, false, s);
+    if (d) return d;
+    // 2. ASINs in Audiobookshelf's metadata.json (candidates only).
+    for (const a of inputs.absAsins.slice(0, MAX_ASINS))
+      for (const region of regions) product(region, a, 'abs_asin');
+    if (ctx.waits.length) return waiting();
+    d = this.decideEn(inputs, cands, ctx, false, s);
+    if (d) return d;
+    // 3. Title searches on both stores.
+    const author = inputs.en?.searchAuthor ?? null;
+    const variants = (t: string): string[] => {
+      const out = [t];
+      const noArticle = t.replace(/^\s*(?:the|a|an)\s+/i, '');
+      if (noArticle !== t) out.push(noArticle);
+      if (/&/.test(t)) out.push(t.replace(/\s*&\s*/g, ' and '));
+      else if (/\band\b/i.test(t)) out.push(t.replace(/\s+and\s+/gi, ' & '));
+      return [...new Set(out)];
+    };
+    const readHits = (hits: SearchHit[], via: string, region: AudibleRegion): boolean => {
+      for (const h of hits) if (h.record) pool.push(h.record);
+      const worth = hits
+        .filter((h) => !have.has(recordName(h)) && hitWorthReadingEn(facts, h, m))
+        .slice(0, s.onlineSearchProducts);
+      for (const h of worth) product(region, h.id, via, h.record);
+      return worth.length > 0;
+    };
+    const tries: { title?: string; author?: string; keywords?: string }[] = [];
+    for (const q of inputs.queries)
+      for (const v of variants(q)) {
+        if (author) tries.push({ title: v, author });
+        tries.push({ title: v });
+      }
+    let matched = false;
+    for (const t of tries) {
+      let found = false;
+      for (const region of regions) {
+        const r = this.need(ctx, audibleIntlSearch(region, t), 'search');
+        if (r.pending) continue;
+        const hits = r.ok
+          ? (this.parse(r.id, (b) => parseAudibleSearch(b, sourceOf(region))) ?? [])
+          : [];
+        if (readHits(hits, `search:${t.title}${t.author ? ` by ${t.author}` : ''}`, region))
+          found = true;
+      }
+      if (ctx.waits.length) return waiting();
+      if (found) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched && inputs.queries.length) {
+      const kw = [inputs.queries[0], author].filter(Boolean).join(' ');
+      for (const region of regions) {
+        const r = this.need(ctx, audibleIntlSearch(region, { keywords: kw }), 'keyword');
+        if (r.pending) continue;
+        const hits = r.ok
+          ? (this.parse(r.id, (b) => parseAudibleSearch(b, sourceOf(region))) ?? [])
+          : [];
+        readHits(hits, `keywords:${kw}`, region);
+      }
+    }
+    if (ctx.waits.length) return waiting();
+    // 4. The US twin of a UK match (stop 1: Audible US answered nothing for the file's own
+    // title, "Judgement Day" / "Lady of the Lake", so only the UK record was seen). One
+    // production on both stores is the US record unless the name carries the UK ASIN: the US
+    // store is searched with the UK record's own title and author, and a US record of the
+    // same production (`sameProduction`) carries the UK record's checks.
+    const ukOnly = cands.filter(
+      (c) => c.ev.pass && c.rec.source === 'audible-uk' && !inputs.asins.includes(c.rec.id),
+    );
+    if (ukOnly.length && !cands.some((c) => c.ev.pass && c.rec.source === 'audible-us')) {
+      for (const uk of ukOnly) {
+        const q = {
+          title: uk.rec.title,
+          ...(uk.rec.authors[0] ? { author: uk.rec.authors[0] } : {}),
+        };
+        const r = this.need(ctx, audibleIntlSearch('us', q), 'search');
+        if (r.pending) continue;
+        const hits = r.ok
+          ? (this.parse(r.id, (b) => parseAudibleSearch(b, 'audible-us')) ?? [])
+          : [];
+        for (const h of hits) {
+          if (!h.record || have.has(recordName(h)) || !sameProduction(h.record, uk.rec)) continue;
+          // The product page, as every other candidate (its full record for stage 5).
+          const rp = this.need(ctx, audibleIntlProduct('us', h.id), 'us_twin');
+          if (rp.pending) continue;
+          const rec =
+            (rp.ok ? this.parse(rp.id, (b) => parseAudibleProduct(b, 'audible-us')) : null) ??
+            h.record;
+          if (!sameProduction(rec, uk.rec)) continue;
+          have.add(recordName(h));
+          cands.push({ rec, via: `us_twin:${uk.rec.id}`, requestId: rp.id, ev: uk.ev });
+        }
+      }
+      if (ctx.waits.length) return waiting();
+    }
+    const fin = this.decideEn(inputs, cands, ctx, true, s)!;
+    // 5. No confirmed record of its own: another edition's record may lend the series.
+    if (fin.kind === 'decided' && fin.cls !== 'auto') {
+      const l = pickLender(facts, inputs.en?.names ?? null, [...cands.map((c) => c.rec), ...pool]);
+      return {
+        ...fin,
+        lender: l.rec,
+        detail: l.note ? `${fin.detail ? `${fin.detail} · ` : ''}${l.note}` : fin.detail,
+      };
+    }
+    return fin;
+  }
+
+  /**
+   * WP22a: the English decision. Records passing every check on either store; US and UK records
+   * of one production are one edition (`sameProduction`: the record whose ASIN is in the name is
+   * kept, else US); one edition left = the match; several = the samples decide. After the last
+   * step as the Japanese decision (narrator-only by samples, else review, else unknown).
+   */
+  private decideEn(
+    inputs: UnitInputs,
+    cands: Cand[],
+    ctx: { waits: { id: number; step: string }[]; prio: number },
+    final: boolean,
+    s: AudiobookSettings,
+  ): Advance | null {
+    const pass = cands.filter((c) => c.ev.pass);
+    const editions: Cand[] = [];
+    const rank = (c: Cand) =>
+      (inputs.asins.includes(c.rec.id) ? 0 : 2) + (c.rec.source === 'audible-us' ? 0 : 1);
+    for (const c of [...pass].sort((a, b) => rank(a) - rank(b))) {
+      if (editions.some((x) => sameProduction(x.rec, c.rec))) continue;
+      editions.push(c);
+    }
+    if (editions.length === 1) {
+      return {
+        kind: 'decided',
+        cls: 'auto',
+        best: editions[0],
+        reason: null,
+        detail: editions[0].via,
+        cands,
+      };
+    }
+    // Several editions: the one whose store title is one of the file's titles wins when it is
+    // the only one (T7: edition words the store prints, "Blood of Elves: Booktrack Edition", are
+    // that edition's; a file without them is not it). Else the samples decide.
+    if (editions.length > 1) {
+      const fileKeys = new Set(
+        [inputs.facts.title, ...inputs.facts.otherTitles].map(titleKeyEn).filter(Boolean),
+      );
+      const exact = editions.filter((c) => fileKeys.has(titleKeyEn(c.rec.title)));
+      // (Not when the name carries one of the editions' ASINs: the samples decide as before.)
+      if (exact.length === 1 && !editions.some((c) => inputs.asins.includes(c.rec.id)))
+        return {
+          kind: 'decided',
+          cls: 'auto',
+          best: exact[0],
+          reason: null,
+          detail: `${exact[0].via} (the file's own title)`,
+          cands,
+        };
+      return this.bySamples(inputs, editions, cands, ctx, 'editions', s);
+    }
+    if (!final) return null;
+    const narratorOnly = cands.filter(
+      (c) => c.ev.failed.length === 1 && c.ev.failed[0] === 'narrator',
+    );
+    if (narratorOnly.length) return this.bySamples(inputs, narratorOnly, cands, ctx, 'narrator', s);
+    const plausible = cands.filter(
+      (c) => c.ev.checks.title.ok || c.via === 'asin_name' || c.ev.titlePartial === true,
+    );
+    if (!plausible.length) {
+      return {
+        kind: 'decided',
+        cls: 'unknown',
+        best: null,
+        reason: 'not found',
+        detail: cands.length ? `${cands.length} other record(s) rejected` : null,
+        cands,
+      };
+    }
+    const best = [...plausible].sort((a, b) => rankEvaluation(a.ev) - rankEvaluation(b.ev))[0];
+    return {
+      kind: 'decided',
+      cls: 'review',
+      best,
+      reason: reviewReason(best.ev),
+      detail: best.via,
+      cands,
+    };
+  }
+
+  /**
    * The decision once a step is complete. Per source in the lookup order: one record passing
    * every check is the match; several passing are editions (the samples decide). After the last
    * step: records failing only the narrator are compared by sample audio too; otherwise the best
@@ -1403,6 +1878,18 @@ export class AudioStage4 {
       const a = this.need(ctx, req, 'sample');
       if (a.pending) return { pending: true };
       return { url: url!, id: a.id, ok: a.ok };
+    }
+    if (c.rec.source === 'audible-us' || c.rec.source === 'audible-uk') {
+      const region: AudibleRegion = c.rec.source === 'audible-us' ? 'us' : 'uk';
+      if (!ASIN_EN_RE.test(c.rec.id)) return null;
+      const r = this.need(ctx, audibleIntlSampleInfo(region, c.rec.id), 'sample-info');
+      if (r.pending) return { pending: true };
+      url = r.ok ? this.parse(r.id, parseAudibleSample) : null;
+      const req = url ? audibleIntlSampleAudio(region, url) : null;
+      if (!req) return null;
+      const a = this.need(ctx, req, 'sample');
+      if (a.pending) return { pending: true };
+      return { url: req.url, id: a.id, ok: a.ok };
     }
     // kikubon: only its search and product pages are ever read (user, 2026-11-19).
     return null;
@@ -1564,7 +2051,7 @@ export class AudioStage4 {
       // the unit is read later); a wait for the lock gives up as soon as Calibre wants the disk.
       const calibreBusy = () => this.deps.calibreBusy?.() ?? this.deps.lock.calibreBusy();
       if (calibreBusy()) return false;
-      if (!(await this.deps.lock.acquire(OWNER, 'audio', () => shouldStop() || calibreBusy())))
+      if (!(await this.deps.lock.acquire(this.owner, 'audio', () => shouldStop() || calibreBusy())))
         return false;
       try {
         const seconds = this.openingSeconds(inputs, s);
@@ -1579,7 +2066,7 @@ export class AudioStage4 {
             };
           },
         );
-        const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(OWNER);
+        const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(this.owner);
         const t0 = Date.now();
         const res = spans.length
           ? await fingerprintSpans(spans, this.deps.tools, {
@@ -1603,7 +2090,7 @@ export class AudioStage4 {
         if (res.fp) p.openingsRead++;
         else p.openingErrors++;
       } finally {
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.owner);
       }
     }
     return true;
@@ -1637,19 +2124,28 @@ export class AudioStage4 {
       'SELECT record FROM audio_online_records WHERE source = ? AND store_id = ?',
     );
     const titles = new Map<string, string>();
+    const recs = new Map<string, StoreRecord | null>();
     const out = new Map<string, RecordUnit[]>();
+    const en = this.library.language === 'en';
     for (const r of rows) {
       const record = recordName({ source: r.source, id: r.store_id });
       if (!titles.has(record)) {
         const b = recordOf.get(r.source, r.store_id) as { record: Buffer } | undefined;
-        titles.set(record, b ? ungzRecord(b.record).title : '');
+        const rec = b ? ungzRecord(b.record) : null;
+        titles.set(record, rec?.title ?? '');
+        recs.set(record, rec);
       }
       const inputs = withExcluded(r.inputs_json, r.excluded_json);
+      const rec = recs.get(record) ?? null;
       const u: RecordUnit = {
         id: r.id,
         name: r.name,
-        exact: exactTitle(inputs.facts, titles.get(record)!),
-        asinInName: r.source === 'audible' && inputs.asins.includes(r.store_id),
+        exact: en
+          ? !!rec && exactTitleEn(inputs.facts, rec)
+          : exactTitle(inputs.facts, titles.get(record)!),
+        asinInName:
+          (r.source === 'audible' || r.source === 'audible-us' || r.source === 'audible-uk') &&
+          inputs.asins.includes(r.store_id),
         copyKeys: JSON.parse(r.copy_keys) as string[],
         inputs,
         record,
@@ -1799,7 +2295,11 @@ export class AudioStage4 {
       if (calibreBusy()) return false;
       // Waiting for the disk is not work (the card's work time leaves it out).
       const w0 = Date.now();
-      const got = await this.deps.lock.acquire(OWNER, 'audio', () => shouldStop() || calibreBusy());
+      const got = await this.deps.lock.acquire(
+        this.owner,
+        'audio',
+        () => shouldStop() || calibreBusy(),
+      );
       timing.waitMs += Date.now() - w0;
       if (!got) return false;
       try {
@@ -1810,7 +2310,7 @@ export class AudioStage4 {
              items = excluded.items, error = excluded.error, took_ms = excluded.took_ms,
              made_at = excluded.made_at`,
         );
-        const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(OWNER);
+        const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(this.owner);
         const done = new Set<string>();
         for (const x of need) {
           if (done.has(x.key)) continue;
@@ -1851,7 +2351,7 @@ export class AudioStage4 {
           else rec.windowErrors = (rec.windowErrors ?? 0) + 1;
         }
       } finally {
-        this.deps.lock.release(OWNER);
+        this.deps.lock.release(this.owner);
       }
     }
     const fpOf = (k: string) => {

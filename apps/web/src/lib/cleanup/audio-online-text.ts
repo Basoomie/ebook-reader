@@ -23,8 +23,19 @@ export const STAGE4_HINTS: Record<'off' | 'analyse', string> = {
     'Preview: each recording is looked up once on Audible, kikubon and audiobook.jp; what matches is only recorded here.'
 };
 
+/** WP22a: the English library's stage 4 (Audible US and UK). */
+export const STAGE4_HINTS_EN: Record<'off' | 'analyse', string> = {
+  off: 'Off: nothing is looked up.',
+  analyse:
+    'Preview: each recording is looked up once on Audible US and Audible UK; what matches is only recorded here.'
+};
+
 export const SITE_LABELS: Record<string, string> = {
   audible: 'Audible',
+  'audible-us': 'Audible US',
+  'audible-uk': 'Audible UK',
+  'audible-us-sample': 'Audible US sample audio',
+  'audible-uk-sample': 'Audible UK sample audio',
   'audible-sample': 'Audible sample audio',
   kikubon: 'kikubon',
   audiobookjp: 'audiobook.jp',

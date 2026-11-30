@@ -22,6 +22,7 @@ import { getSettings } from '../settings';
 import { hashFile, insideRoot, lstatEntry, ReadPacer } from './audio-source-fs';
 import { getAudioStage, updateAudioStage } from './audio-stages';
 import { walkRoots, type AudioRoots, type WalkResult } from './walk';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 
 export type Stage1Phase = 'walk' | 'hash' | 'classify' | 'done';
 
@@ -48,7 +49,6 @@ export interface AudioStage1Progress {
 }
 
 export const STAGE1 = 1;
-const OWNER = DISK_OWNERS.audio1;
 
 export function emptyStage1(now = Date.now()): AudioStage1Progress {
   return {
@@ -78,7 +78,7 @@ export function emptyStage1(now = Date.now()): AudioStage1Progress {
  */
 const HASH_SET_SQL = `
   WITH present AS (
-    SELECT * FROM audio_files WHERE kind = 'audio' AND gone_at IS NULL
+    SELECT * FROM audio_files WHERE library = @library AND kind = 'audio' AND gone_at IS NULL
   ),
   sizes AS (
     SELECT size FROM present GROUP BY size
@@ -90,19 +90,29 @@ export interface Stage1Deps {
   db: Database.Database;
   roots: AudioRoots;
   lock: DiskLock;
+  /** WP22a: the library these roots belong to (default Japanese). */
+  library?: AudioLibrary;
   log?: (m: string) => void;
 }
 
 export class AudioStage1 {
-  constructor(private readonly deps: Stage1Deps) {}
+  readonly library: AudioLibrary;
+  private readonly row: number;
+  private readonly owner: string;
+
+  constructor(private readonly deps: Stage1Deps) {
+    this.library = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.library, STAGE1);
+    this.owner = ownerOf(this.library, DISK_OWNERS.audio1);
+  }
 
   progress(): AudioStage1Progress | null {
-    const p = getAudioStage(this.deps.db, STAGE1).progress as unknown as AudioStage1Progress;
+    const p = getAudioStage(this.deps.db, this.row).progress as unknown as AudioStage1Progress;
     return p && typeof p.analysisId === 'string' ? p : null;
   }
 
   private save(p: AudioStage1Progress, state?: string): void {
-    updateAudioStage(this.deps.db, STAGE1, {
+    updateAudioStage(this.deps.db, this.row, {
       progress: p as unknown as Record<string, unknown>,
       ...(state ? { state } : {}),
     });
@@ -138,7 +148,7 @@ export class AudioStage1 {
       this.save(p, 'failed');
       return true;
     } finally {
-      if (p?.phase !== 'hash') this.deps.lock.release(OWNER);
+      if (p?.phase !== 'hash') this.deps.lock.release(this.owner);
     }
   }
 
@@ -149,6 +159,8 @@ export class AudioStage1 {
     const walk = await walkRoots(this.deps.db, this.deps.roots, {
       shouldStop,
       shouldPause: () => this.deps.lock.calibreBusy(),
+      library: this.library.key,
+      decodeNames: this.library.language === 'ja',
     });
     if (!walk) return p; // stopped: the walk starts again next time
     p.walk = walk;
@@ -159,13 +171,13 @@ export class AudioStage1 {
         `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes,
            SUM(sha256 IS NOT NULL) AS done FROM (${HASH_SET_SQL})`,
       )
-      .get() as { n: number; bytes: number; done: number | null };
+      .get({ library: this.library.key }) as { n: number; bytes: number; done: number | null };
     const todoBytes = (
       this.deps.db
         .prepare(
           `SELECT COALESCE(SUM(size), 0) AS b FROM (${HASH_SET_SQL}) WHERE sha256 IS NULL AND hash_error IS NULL`,
         )
-        .get() as { b: number }
+        .get({ library: this.library.key }) as { b: number }
     ).b;
     p.hashTotal = totals.n;
     p.hashDone = totals.done ?? 0;
@@ -186,7 +198,7 @@ export class AudioStage1 {
         `${HASH_SET_SQL} WHERE p.sha256 IS NULL AND p.hash_error IS NULL
          ORDER BY p.root = 'library', p.rel_path LIMIT 20`,
       )
-      .all() as {
+      .all({ library: this.library.key }) as {
       id: number;
       root: 'torrents' | 'library';
       rel_path: string;
@@ -198,11 +210,11 @@ export class AudioStage1 {
     }[];
     if (next.length === 0) {
       p.phase = 'classify';
-      lock.release(OWNER);
+      lock.release(this.owner);
       return p;
     }
-    const stop = () => shouldStop() || lock.shouldYield(OWNER);
-    if (!(await lock.acquire(OWNER, 'audio', shouldStop))) return p;
+    const stop = () => shouldStop() || lock.shouldYield(this.owner);
+    if (!(await lock.acquire(this.owner, 'audio', shouldStop))) return p;
     const pacer = new ReadPacer(getSettings(db).audiobooks.readMbPerSecond * 1024 * 1024);
     const setHash = db.prepare(
       `UPDATE audio_files SET sha256 = ?, hashed_at = ?, hash_error = ?, hash_source = ? WHERE id = ?`,
@@ -213,9 +225,9 @@ export class AudioStage1 {
     );
     for (const f of next) {
       if (shouldStop()) break;
-      if (lock.shouldYield(OWNER)) {
+      if (lock.shouldYield(this.owner)) {
         p.yields++;
-        lock.release(OWNER);
+        lock.release(this.owner);
         return p;
       }
       // A hard link of a file already hashed: same bytes, nothing to read.
@@ -242,9 +254,9 @@ export class AudioStage1 {
         }
         const result = await hashFile(file, pacer, stop);
         if (!result) {
-          if (lock.shouldYield(OWNER)) {
+          if (lock.shouldYield(this.owner)) {
             p.yields++;
-            lock.release(OWNER);
+            lock.release(this.owner);
           }
           return p;
         }
@@ -275,18 +287,22 @@ export class AudioStage1 {
     const db = this.deps.db;
     const id = p.analysisId;
     db.transaction(() => {
-      db.prepare('DELETE FROM audio_identity WHERE analysis_id <> ?').run(id);
+      const lib = this.library.key;
+      db.prepare('DELETE FROM audio_identity WHERE library = ? AND analysis_id <> ?').run(lib, id);
       db.prepare('DELETE FROM audio_identity WHERE analysis_id = ?').run(id);
-      const put = db.prepare(
-        `INSERT INTO audio_identity (analysis_id, file_id, class, ai_original, group_sha256, original_file_ids, detail)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      const ins = db.prepare(
+        `INSERT INTO audio_identity (analysis_id, file_id, class, ai_original, group_sha256, original_file_ids, detail, library)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
+      const put = {
+        run: (...a: (string | number | null)[]) => ins.run(...a, lib),
+      };
       const files = db
         .prepare(
           `SELECT id, root, rel_path, kind, size, dev, ino, sha256, hash_error FROM audio_files
-           WHERE gone_at IS NULL AND kind IN ('audio', 'archive')`,
+           WHERE library = ? AND gone_at IS NULL AND kind IN ('audio', 'archive')`,
         )
-        .all() as {
+        .all(lib) as {
         id: number;
         root: 'torrents' | 'library';
         rel_path: string;
@@ -384,7 +400,7 @@ export class AudioStage1 {
         }
       }
     })();
-    p.counts = identityCounts(db, id);
+    p.counts = identityCounts(db, id, this.library.key);
     p.phase = 'done';
     p.finishedAt = Date.now();
     this.deps.log?.(`Audiobooks stage 1: done (${JSON.stringify(p.counts)})`);
@@ -393,7 +409,11 @@ export class AudioStage1 {
 }
 
 /** Counts per class (files and bytes) and the derived numbers the page and the report show. */
-export function identityCounts(db: Database.Database, analysisId: string): Record<string, number> {
+export function identityCounts(
+  db: Database.Database,
+  analysisId: string,
+  library = 'japanese',
+): Record<string, number> {
   const out: Record<string, number> = {};
   for (const r of db
     .prepare(
@@ -419,15 +439,18 @@ export function identityCounts(db: Database.Database, analysisId: string): Recor
     .prepare(
       `SELECT COUNT(*) AS groups, COALESCE(SUM(n - 1), 0) AS extra FROM (
          SELECT f.sha256, COUNT(*) AS n FROM audio_files f
-         WHERE f.root = 'torrents' AND f.kind = 'audio' AND f.gone_at IS NULL AND f.sha256 IS NOT NULL
+         WHERE f.library = ? AND f.root = 'torrents' AND f.kind = 'audio' AND f.gone_at IS NULL
+           AND f.sha256 IS NOT NULL
          GROUP BY f.sha256 HAVING COUNT(*) > 1)`,
     )
-    .get() as { groups: number; extra: number };
+    .get(library) as { groups: number; extra: number };
   out['torrents.copy_groups'] = groups.groups;
   out['torrents.copy_extra'] = groups.extra;
   const links = db
-    .prepare(`SELECT COUNT(*) AS n FROM audio_files WHERE gone_at IS NULL AND nlink > 1`)
-    .get() as { n: number };
+    .prepare(
+      `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND gone_at IS NULL AND nlink > 1`,
+    )
+    .get(library) as { n: number };
   out['files.nlink_gt1'] = links.n;
   return out;
 }

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { slBar, slLines, slSpotLine, type SlStatus } from './series-links-text';
+import { slBar, slLines, slLinks, slSpotLine, type SlStatus } from './series-links-text';
 
 const base = (
   over: Partial<SlStatus['progress']> = {},
@@ -35,7 +35,8 @@ describe('store links in a series: the card', () => {
   it('shows the step, how far and the time left from its pace', () => {
     // 50 of 150 in 10 minutes: 20 minutes left.
     expect(slBar(base(), 1000 + 10 * 60_000)).toEqual({
-      label: 'Step 2 of 4: Reading 読書メーター’s store lists and Amazon’s searches (50 of 150)',
+      label:
+        'Step 2 of 4: Reading 読書メーター’s store lists, Amazon’s searches and Natively’s series pages (50 of 150)',
       fraction: 1 / 3,
       eta: 'about 20 min left'
     });
@@ -55,13 +56,60 @@ describe('store links in a series: the card', () => {
       }
     );
     expect(slLines(s)).toEqual([
-      'Books missing a link their series has: 120 without the ISBN (with a 読書メーター listing), 30 without the Amazon id (Amazon never asked).',
-      'Found: ISBN 80 (40 not found), Amazon 20 (10 not found).',
+      'Books missing a link their series has: 120 with a 読書メーター listing to read, 30 without the Amazon id (Amazon never asked).',
+      'Found: from 読書メーター store lists 80 books (40 none), Amazon 20 (10 not found).',
       'Books: 90 to write, 0 written.',
       'Left alone: 3 wait: another change of their store links is open, 2 with store links you edited.'
     ]);
     expect(slSpotLine(s)).toBe(
       'Spot check: 10 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
     );
+  });
+});
+
+describe('store links in a series: the links shown', () => {
+  it('shows every store the store list part adds, each with its page', () => {
+    expect(
+      slLinks('isbn', JSON.stringify({ isbn: '9784000000024', honto: '222', unext: 'BSD1/BID2' }))
+    ).toEqual([
+      {
+        kind: 'isbn',
+        label: 'ISBN',
+        id: '9784000000024',
+        url: 'https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=9784000000024'
+      },
+      { kind: 'honto', label: 'honto', id: '222', url: 'https://honto.jp/ebook/pd_222.html' },
+      {
+        kind: 'unext',
+        label: 'U-NEXT',
+        id: 'BSD1/BID2',
+        url: 'https://video.unext.jp/book/title/BSD1/BID2'
+      }
+    ]);
+  });
+  it('reads a run before (the ISBN alone) and Amazon', () => {
+    expect(slLinks('isbn', '9784000000024').map((k) => k.label)).toEqual(['ISBN']);
+    expect(slLinks('amazon', 'B000000001')[0].url).toBe('https://www.amazon.co.jp/dp/B000000001');
+    expect(slLinks('isbn', null)).toEqual([]);
+  });
+});
+
+describe('store links in a series: Natively', () => {
+  it('shows the Natively part with its page and its counts', () => {
+    expect(slLinks('natively', 'aaaa000003')).toEqual([
+      {
+        kind: 'natively',
+        label: 'Natively',
+        id: 'aaaa000003',
+        url: 'https://learnnatively.com/book/aaaa000003/'
+      }
+    ]);
+    const s = base({
+      select: { series: 9, totalSeries: 9, isbn: 120, amazon: 30, natively: 40 },
+      outcomes: { 'natively:found': 35, 'natively:none': 5, 'isbn:found': 80, 'isbn:none': 40 }
+    });
+    const lines = slLines(s);
+    expect(lines[0]).toContain('40 without the Natively id');
+    expect(lines[1]).toContain('Natively 35 (5 not found).');
   });
 });

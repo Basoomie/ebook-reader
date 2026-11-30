@@ -11,6 +11,7 @@
  * Migrations work like ttsu.db's (src/db/migrations.ts): applied in order, tracked with
  * PRAGMA user_version, never edited once shipped; a newer file is refused.
  */
+import { setCacheSize } from '../db/cache-size';
 import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
@@ -24,6 +25,17 @@ export function cleanupDbPath(dbDir: string): string {
 
 /** Manga part B: the migration that gives every stage, pass and import run its library. */
 export const LIBRARY_SCOPE_VERSION = 38;
+/** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
+export const AUDIO_LIBRARIES_VERSION = 47;
+/** Migrations that rebuild a table other tables refer to: run with foreign keys off, checked. */
+const REBUILD_VERSIONS = new Set([AUDIO_LIBRARIES_VERSION]);
+/** The tables that refer to a rebuilt table (audio_files): checked after the rebuild. */
+const REBUILT_REFERENCES = [
+  'audio_identity',
+  'audio_book_files',
+  'audio_file_health',
+  'audio_full_decodes',
+];
 
 export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[] = [
   {
@@ -3340,7 +3352,220 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     `,
   },
   {
-    version: 47,
+    version: AUDIO_LIBRARIES_VERSION,
+    name: 'WP22a: the audiobook cleanup for two libraries (Japanese and English)',
+    // english-audiobooks.md (approved 2026-11-28). The Japanese library's rows stay as they are
+    // (audio_stages untouched; library 'japanese' elsewhere); the English library's stages are
+    // their own table. audio_files is rebuilt (SQLite can't change a UNIQUE), with the same ids,
+    // so every reference stays valid; foreign keys are off for this migration and checked before
+    // it commits (migrateCleanup). The other per-library tables get a column only.
+    sql: `
+      CREATE TABLE audio_library_stages (
+        library        TEXT NOT NULL,
+        stage          INTEGER NOT NULL CHECK (stage BETWEEN 0 AND 9),
+        mode           TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        state          TEXT NOT NULL DEFAULT 'idle',
+        pause_reason   TEXT,
+        pause_detail   TEXT,
+        paused_at      INTEGER,
+        progress_json  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at     INTEGER NOT NULL,
+        PRIMARY KEY (library, stage)
+      );
+      INSERT INTO audio_library_stages (library, stage, updated_at)
+        VALUES ('english', 1, 0), ('english', 2, 0), ('english', 3, 0), ('english', 4, 0),
+               ('english', 5, 0);
+
+      CREATE TABLE audio_files_v46 (
+        id             INTEGER PRIMARY KEY,
+        library        TEXT NOT NULL DEFAULT 'japanese',
+        root           TEXT NOT NULL CHECK (root IN ('torrents', 'library')),
+        rel_path       TEXT NOT NULL,
+        rel_path_raw   TEXT,
+        decoded_path   TEXT,
+        ext            TEXT NOT NULL,
+        kind           TEXT NOT NULL CHECK (kind IN ('audio', 'archive', 'other', 'link')),
+        size           INTEGER NOT NULL,
+        mtime_ms       INTEGER NOT NULL,
+        dev            INTEGER NOT NULL,
+        ino            INTEGER NOT NULL,
+        nlink          INTEGER NOT NULL,
+        sha256         TEXT,
+        hashed_at      INTEGER,
+        hash_error     TEXT,
+        hash_source    TEXT,
+        first_seen_at  INTEGER NOT NULL,
+        seen_at        INTEGER NOT NULL,
+        gone_at        INTEGER,
+        UNIQUE (library, root, rel_path)
+      );
+      INSERT INTO audio_files_v46 (id, library, root, rel_path, rel_path_raw, decoded_path, ext,
+          kind, size, mtime_ms, dev, ino, nlink, sha256, hashed_at, hash_error, hash_source,
+          first_seen_at, seen_at, gone_at)
+        SELECT id, 'japanese', root, rel_path, rel_path_raw, decoded_path, ext, kind, size,
+          mtime_ms, dev, ino, nlink, sha256, hashed_at, hash_error, hash_source, first_seen_at,
+          seen_at, gone_at FROM audio_files;
+      DROP TABLE audio_files;
+      ALTER TABLE audio_files_v46 RENAME TO audio_files;
+      CREATE INDEX audio_files_size ON audio_files (library, size, root);
+      CREATE INDEX audio_files_sha ON audio_files (sha256);
+      CREATE INDEX audio_files_inode ON audio_files (dev, ino);
+      CREATE INDEX audio_files_seen ON audio_files (library, gone_at, seen_at);
+
+      ALTER TABLE audio_identity ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_identity_library ON audio_identity (library, analysis_id);
+      ALTER TABLE audio_books ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_books_library ON audio_books (library, analysis_id);
+      ALTER TABLE audio_evidence ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_evidence_library ON audio_evidence (library, kind);
+      ALTER TABLE audio_fetch_waiters ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_fetch_waiters_library ON audio_fetch_waiters (library);
+      ALTER TABLE audio_online_units ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_online_units_library ON audio_online_units (library, analysis_id);
+      ALTER TABLE audio_meta_units ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      CREATE INDEX audio_meta_units_library ON audio_meta_units (library, analysis_id);
+    `,
+  },
+  {
+    version: 48,
+    name: 'Store links in a series: Natively from its series pages',
+    // Natively's sitemap lists only 50,000 books; its series pages list every volume (measured
+    // 2026-11-30: 4,460 books lack the Natively link a series-mate has, 4,316 of them in a series
+    // a series-mate's stored page names). The part 'natively' joins the CHECK (SQLite can't change
+    // one): the table rebuilt with the same rows. Nothing refers to it.
+    sql: `
+      CREATE TABLE series_links_books_v48 (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        part         TEXT NOT NULL CHECK (part IN ('isbn', 'amazon', 'natively')),
+        state        TEXT NOT NULL
+                     CHECK (state IN ('open', 'asked', 'answered', 'refused', 'found', 'none')),
+        series_id    INTEGER NOT NULL,
+        source       TEXT,
+        request_id   INTEGER,
+        tries        INTEGER NOT NULL DEFAULT 0,
+        value        TEXT,
+        natively     TEXT,
+        how          TEXT,
+        why          TEXT,
+        title        TEXT,
+        proposed     INTEGER NOT NULL DEFAULT 0,
+        outcome      TEXT,
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, part)
+      );
+      INSERT INTO series_links_books_v48 (library_id, calibre_uuid, calibre_id, part, state,
+          series_id, source, request_id, tries, value, natively, how, why, title, proposed,
+          outcome, updated_at)
+        SELECT library_id, calibre_uuid, calibre_id, part, state, series_id, source, request_id,
+          tries, value, natively, how, why, title, proposed, outcome, updated_at
+        FROM series_links_books;
+      DROP TABLE series_links_books;
+      ALTER TABLE series_links_books_v48 RENAME TO series_links_books;
+      CREATE INDEX series_links_books_state ON series_links_books (library_id, state, series_id);
+    `,
+  },
+  {
+    version: 49,
+    name: "The server's stalls, part 3: counts kept by triggers, the planner's manga books by index",
+    // A live profile (2026-11-30, 120 s while stage 5 analysed): the /cleanup page's card counts
+    // read up to 200,000 index entries a poll (write4's applied changes, write5's, the passes'
+    // identifiers), new arrivals' counts read every file row of a pair with its facts, and the
+    // batch planner read every proposed format change on each plan (394 plans in 2 min): 1-2 s
+    // a call on the loaded NAS. proposal_counts and arrival_file_counts hold the same counts,
+    // kept by triggers on every insert, update and delete (an analysis_id NULL is '': no count
+    // asks for it); proposed_changes_format_groups holds only the planner's rows.
+    sql: `
+      CREATE INDEX proposed_changes_format_groups ON proposed_changes (library_id, new_json, calibre_uuid)
+        WHERE stage = 4 AND field = 'format' AND state = 'proposed';
+
+      CREATE TABLE proposal_counts (
+        library_id   TEXT NOT NULL,
+        stage        INTEGER NOT NULL,
+        analysis_id  TEXT NOT NULL,
+        field        TEXT NOT NULL,
+        class        TEXT NOT NULL,
+        state        TEXT NOT NULL,
+        n            INTEGER NOT NULL,
+        PRIMARY KEY (library_id, stage, analysis_id, field, class, state)
+      ) WITHOUT ROWID;
+      INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+        SELECT library_id, stage, COALESCE(analysis_id, ''), field, class, state, COUNT(*)
+        FROM proposed_changes GROUP BY library_id, stage, COALESCE(analysis_id, ''), field, class, state;
+      CREATE TRIGGER proposal_counts_insert AFTER INSERT ON proposed_changes BEGIN
+        INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+          VALUES (NEW.library_id, NEW.stage, COALESCE(NEW.analysis_id, ''), NEW.field, NEW.class, NEW.state, 1)
+          ON CONFLICT (library_id, stage, analysis_id, field, class, state) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER proposal_counts_delete AFTER DELETE ON proposed_changes BEGIN
+        UPDATE proposal_counts SET n = n - 1
+          WHERE library_id = OLD.library_id AND stage = OLD.stage
+            AND analysis_id = COALESCE(OLD.analysis_id, '') AND field = OLD.field
+            AND class = OLD.class AND state = OLD.state;
+      END;
+      CREATE TRIGGER proposal_counts_update AFTER UPDATE OF library_id, stage, analysis_id, field, class, state
+        ON proposed_changes
+        WHEN OLD.library_id IS NOT NEW.library_id OR OLD.stage IS NOT NEW.stage
+          OR OLD.analysis_id IS NOT NEW.analysis_id OR OLD.field IS NOT NEW.field
+          OR OLD.class IS NOT NEW.class OR OLD.state IS NOT NEW.state
+      BEGIN
+        UPDATE proposal_counts SET n = n - 1
+          WHERE library_id = OLD.library_id AND stage = OLD.stage
+            AND analysis_id = COALESCE(OLD.analysis_id, '') AND field = OLD.field
+            AND class = OLD.class AND state = OLD.state;
+        INSERT INTO proposal_counts (library_id, stage, analysis_id, field, class, state, n)
+          VALUES (NEW.library_id, NEW.stage, COALESCE(NEW.analysis_id, ''), NEW.field, NEW.class, NEW.state, 1)
+          ON CONFLICT (library_id, stage, analysis_id, field, class, state) DO UPDATE SET n = n + 1;
+      END;
+
+      CREATE TABLE arrival_file_counts (
+        pair_key  TEXT NOT NULL,
+        outcome   TEXT NOT NULL,
+        gone      INTEGER NOT NULL,
+        kind      TEXT NOT NULL,
+        compared  INTEGER NOT NULL,
+        added_as  INTEGER NOT NULL,
+        n         INTEGER NOT NULL,
+        PRIMARY KEY (pair_key, outcome, gone, kind, compared, added_as)
+      ) WITHOUT ROWID;
+      INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+        SELECT pair_key, outcome, gone_at IS NOT NULL, kind,
+               json_extract(facts_json, '$.compared') IS NOT NULL,
+               json_extract(facts_json, '$.addedAs') IS NOT NULL, COUNT(*)
+        FROM calibre_arrival_files GROUP BY 1, 2, 3, 4, 5, 6;
+      CREATE TRIGGER arrival_file_counts_insert AFTER INSERT ON calibre_arrival_files BEGIN
+        INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+          VALUES (NEW.pair_key, NEW.outcome, NEW.gone_at IS NOT NULL, NEW.kind,
+                  json_extract(NEW.facts_json, '$.compared') IS NOT NULL,
+                  json_extract(NEW.facts_json, '$.addedAs') IS NOT NULL, 1)
+          ON CONFLICT (pair_key, outcome, gone, kind, compared, added_as) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER arrival_file_counts_delete AFTER DELETE ON calibre_arrival_files BEGIN
+        UPDATE arrival_file_counts SET n = n - 1
+          WHERE pair_key = OLD.pair_key AND outcome = OLD.outcome AND gone = (OLD.gone_at IS NOT NULL)
+            AND kind = OLD.kind
+            AND compared = (json_extract(OLD.facts_json, '$.compared') IS NOT NULL)
+            AND added_as = (json_extract(OLD.facts_json, '$.addedAs') IS NOT NULL);
+      END;
+      CREATE TRIGGER arrival_file_counts_update AFTER UPDATE OF pair_key, outcome, gone_at, kind, facts_json
+        ON calibre_arrival_files
+      BEGIN
+        UPDATE arrival_file_counts SET n = n - 1
+          WHERE pair_key = OLD.pair_key AND outcome = OLD.outcome AND gone = (OLD.gone_at IS NOT NULL)
+            AND kind = OLD.kind
+            AND compared = (json_extract(OLD.facts_json, '$.compared') IS NOT NULL)
+            AND added_as = (json_extract(OLD.facts_json, '$.addedAs') IS NOT NULL);
+        INSERT INTO arrival_file_counts (pair_key, outcome, gone, kind, compared, added_as, n)
+          VALUES (NEW.pair_key, NEW.outcome, NEW.gone_at IS NOT NULL, NEW.kind,
+                  json_extract(NEW.facts_json, '$.compared') IS NOT NULL,
+                  json_extract(NEW.facts_json, '$.addedAs') IS NOT NULL, 1)
+          ON CONFLICT (pair_key, outcome, gone, kind, compared, added_as) DO UPDATE SET n = n + 1;
+      END;
+    `,
+  },
+  {
+    version: 50,
     name: 'Manga part C: picture books converted on import',
     // calibre_arrival_units: what in a source folder becomes one converted book (a picture folder,
     // a mokuro volume, calibre's HTML output, an unpacked EPUB, a picture archive or one volume
@@ -3397,7 +3622,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_arrival_files_unit ON calibre_arrival_files (unit_id)
         WHERE unit_id IS NOT NULL;
 
-      CREATE TABLE calibre_arrival_reviews_v47 (
+      CREATE TABLE calibre_arrival_reviews_v50 (
         id          INTEGER PRIMARY KEY,
         review_key  TEXT NOT NULL UNIQUE,
         kind        TEXT NOT NULL CHECK (kind IN ('better_copy', 'archive', 'add_failed',
@@ -3414,7 +3639,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         calibre_library_id TEXT,
         unit_id     INTEGER
       );
-      INSERT INTO calibre_arrival_reviews_v47 (id, review_key, kind, file_id, calibre_id,
+      INSERT INTO calibre_arrival_reviews_v50 (id, review_key, kind, file_id, calibre_id,
           calibre_uuid, detail_json, run_id, created_at, decision, decided_at, applied_at,
           calibre_library_id)
         SELECT id, review_key, kind, file_id, calibre_id, calibre_uuid, detail_json, run_id,
@@ -3422,7 +3647,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         FROM calibre_arrival_reviews;
       DROP TRIGGER IF EXISTS calibre_arrival_reviews_library;
       DROP TABLE calibre_arrival_reviews;
-      ALTER TABLE calibre_arrival_reviews_v47 RENAME TO calibre_arrival_reviews;
+      ALTER TABLE calibre_arrival_reviews_v50 RENAME TO calibre_arrival_reviews;
       CREATE INDEX calibre_arrival_reviews_open ON calibre_arrival_reviews (decision, id);
       CREATE INDEX calibre_arrival_reviews_unit ON calibre_arrival_reviews (unit_id)
         WHERE unit_id IS NOT NULL;
@@ -3506,16 +3731,39 @@ export function migrateCleanup(db: Database.Database, opts: CleanupMigrateOption
           'cleanup.db still holds the AI keys and spending: the server must move them to ttsu.db first',
         );
     }
-    db.transaction(() => {
-      if (migration.version === LIBRARY_SCOPE_VERSION) {
-        db.exec('CREATE TEMP TABLE IF NOT EXISTS _cleanup_primary (library_id TEXT)');
-        db.exec('DELETE FROM _cleanup_primary');
-        const primary = opts.primaryLibrary?.(db) ?? null;
-        if (primary) db.prepare('INSERT INTO _cleanup_primary VALUES (?)').run(primary);
-      }
-      db.exec(migration.sql);
-      db.pragma(`user_version = ${migration.version}`);
-    })();
+    // A table rebuild (create, copy with the same ids, drop, rename) needs foreign keys off: the
+    // drop would otherwise delete the rows other tables refer to. They are checked before commit.
+    const rebuild = REBUILD_VERSIONS.has(migration.version);
+    const fkWasOn = rebuild && (db.pragma('foreign_keys', { simple: true }) as number) === 1;
+    if (fkWasOn) db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        if (migration.version === LIBRARY_SCOPE_VERSION) {
+          db.exec('CREATE TEMP TABLE IF NOT EXISTS _cleanup_primary (library_id TEXT)');
+          db.exec('DELETE FROM _cleanup_primary');
+          const primary = opts.primaryLibrary?.(db) ?? null;
+          if (primary) db.prepare('INSERT INTO _cleanup_primary VALUES (?)').run(primary);
+        }
+        // Only references this migration breaks count (an older orphan elsewhere is not its own).
+        const check = () =>
+          REBUILT_REFERENCES.reduce(
+            (n, t) => n + (db.pragma(`foreign_key_check(${t})`) as unknown[]).length,
+            0,
+          );
+        const badBefore = rebuild ? check() : 0;
+        db.exec(migration.sql);
+        if (rebuild) {
+          const bad = check();
+          if (bad > badBefore)
+            throw new Error(
+              `cleanup.db migration ${migration.version} would break ${bad - badBefore} reference(s); nothing changed`,
+            );
+        }
+        db.pragma(`user_version = ${migration.version}`);
+      })();
+    } finally {
+      if (fkWasOn) db.pragma('foreign_keys = ON');
+    }
     console.log(`cleanup.db: applied migration ${migration.version} (${migration.name})`);
   }
   return cleanupSchemaVersion(db);
@@ -3531,6 +3779,7 @@ export function openCleanupDatabase(
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
+    setCacheSize(db);
     migrateCleanup(db, opts);
     return db;
   } catch (err) {
