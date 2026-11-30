@@ -894,7 +894,10 @@ export class LibraryChanges {
         .prepare(`UPDATE audio_library_changes SET abs_before_json = ? WHERE run_id = ?`)
         .run(JSON.stringify(before), runId);
     this.work = null;
-    if (c.mode === 'analyse' || getSettings(this.db).audiobooks.libraryChanges !== 'on') {
+    // The library's own mode (WP22b: the English library's is audiobooks.libraryChangesEn).
+    const a = getSettings(this.db).audiobooks;
+    const own = this.lib.primary ? a.libraryChanges : (a.libraryChangesEn ?? 'analyse');
+    if (c.mode === 'analyse' || own !== 'on') {
       this.setPhase(c, 'done', changes.length);
       return 'more';
     }
