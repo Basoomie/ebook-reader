@@ -3891,6 +3891,16 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL;
     `,
   },
+  {
+    version: 56,
+    name: "The server's stalls, part 8: the moves by time",
+    // The move card's time left reads a library's last 200 moves on each look: the moves were
+    // found by library, sorted, and each read past its JSON columns (6,978: 0.3-0.64 s on the
+    // NAS, 2026-11-30). This index gives them in order, the time with them.
+    sql: `
+      CREATE INDEX calibre_moves_moved ON calibre_moves (from_library_id, moved_at);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

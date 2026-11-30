@@ -791,7 +791,9 @@ export class Stage2Batches {
     if (at === this.nameHoldsCheckedAt) return;
     const held = this.db
       .prepare(
-        `SELECT id, calibre_uuid, field, new_json FROM proposed_changes
+        // cleanup.db 55's index of the open review items (the stage's review rows were read:
+        // 0.15-0.87 s on the NAS; the server's stalls, part 8).
+        `SELECT id, calibre_uuid, field, new_json FROM proposed_changes INDEXED BY proposed_changes_review
          WHERE stage = ? AND state = 'proposed' AND class = 'review' AND library_id = ?
            AND review_reason = ? AND decided_by IS NULL
            AND COALESCE(json_extract(evidence_json, '$.unconfirmed'), 0) = 0`,

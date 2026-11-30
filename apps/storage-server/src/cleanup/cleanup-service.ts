@@ -1918,7 +1918,9 @@ export class CleanupService {
             (
               this.db
                 .prepare(
-                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_from
+                  // cleanup.db 56's index (the moves were sorted, each read past its JSON
+                  // columns: 0.3-0.64 s on the NAS; the server's stalls, part 8).
+                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_moved
                    WHERE from_library_id = ? ORDER BY moved_at DESC LIMIT 200`,
                 )
                 .all(lib) as { moved_at: number }[]
@@ -3194,8 +3196,11 @@ export class CleanupService {
           target && p
             ? (this.db
                 .prepare(
-                  `SELECT field, class, COUNT(*) AS n FROM proposed_changes WHERE stage = 4 AND library_id = ?
-                 AND state = 'proposed' AND analysis_id = ? GROUP BY field, class`,
+                  // From cleanup.db 49's proposal_counts (counting the rows took 0.23-0.65 s on
+                  // the NAS: the server's stalls, part 8), in the rows' index order.
+                  `SELECT field, class, SUM(n) AS n FROM proposal_counts WHERE stage = 4 AND library_id = ?
+                 AND state = 'proposed' AND analysis_id = ? GROUP BY field, class HAVING SUM(n) > 0
+                 ORDER BY field, class`,
                 )
                 .all(target, p.analysisId) as { field: string; class: string; n: number }[])
             : [],
