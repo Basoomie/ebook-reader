@@ -792,7 +792,7 @@ export class AudioCleanupService {
     }
     if (p.phase === 'done') {
       // A settings change after the analysis finished: decide again from the stored answers.
-      const key = stage4SettingsKey(getSettings(this.db).audiobooks);
+      const key = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
       if (p.rulesKey && p.rulesKey !== key && !p.error && !this.running4) {
         this.stage4.redecide();
         p = this.stage4.progress()!;
@@ -845,7 +845,7 @@ export class AudioCleanupService {
           if (stop()) break;
           // Changed settings: every unit is decided again from the answers it has.
           const p = stage.progress();
-          const key = stage4SettingsKey(getSettings(this.db).audiobooks);
+          const key = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
           if (p && p.rulesKey && p.rulesKey !== key && p.phase === 'lookups') stage.redecide();
           const done = await stage.step(stop);
           this.waiting4 = this.waiting4Text();

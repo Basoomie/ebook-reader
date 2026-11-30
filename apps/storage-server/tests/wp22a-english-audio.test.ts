@@ -72,6 +72,7 @@ import { DiskLock } from '../src/cleanup/disk-lock';
 import { createCleanupRouter } from '../src/cleanup/routes';
 import { errorHandler } from '../src/api/errors';
 import { getSettings } from '../src/cleanup/settings';
+import { stage4SettingsKey } from '../src/cleanup/audio/stage4-online';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -1191,5 +1192,13 @@ describe('WP22a stop 2: the US record lends, as the user chose (no "Wizarding Wo
   });
   it('the US record of the same reading lends, not the UK one with its umbrella series', () => {
     expect(pickLender(facts, null, [uk, us]).rec?.id).toBe('B0D1CW8W56');
+  });
+});
+
+describe("WP22a: the English library's own stage-4 rules version", () => {
+  it('leaves the Japanese key byte-identical and gives the English its own', () => {
+    const s = getSettings(freshDb()).audiobooks;
+    expect(stage4SettingsKey(s, JAPANESE_AUDIO)).toBe(stage4SettingsKey(s));
+    expect(stage4SettingsKey(s, ENGLISH_AUDIO)).not.toBe(stage4SettingsKey(s));
   });
 });

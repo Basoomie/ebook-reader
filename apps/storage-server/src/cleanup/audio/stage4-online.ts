@@ -287,8 +287,15 @@ export function stage4StartsOver(p: AudioStage4Progress | null, stage3Id: string
   );
 }
 
+/**
+ * WP22a: the English library's own rules version, raised when only the English rules change
+ * (the user's stop-2 decision: the US record lends). It is part of the English key only, so the
+ * Japanese key (and the Japanese stage 4) stays as it was.
+ */
+export const STAGE4_RULES_VERSION_EN = 2;
+
 /** The settings stage 4's decisions depend on. */
-export function stage4SettingsKey(s: AudiobookSettings): string {
+export function stage4SettingsKey(s: AudiobookSettings, library?: AudioLibrary): string {
   return createHash('sha1')
     .update(
       JSON.stringify([
@@ -302,6 +309,7 @@ export function stage4SettingsKey(s: AudiobookSettings): string {
         s.onlineOpeningSeconds,
         s.noStoreRecordFolders,
         s.dupSameScore,
+        ...(library?.language === 'en' ? [['en', STAGE4_RULES_VERSION_EN]] : []),
       ]),
     )
     .digest('hex')
@@ -546,7 +554,7 @@ export class AudioStage4 {
     p.counts = null;
     p.decided = this.count(p, `kind = 'none_expected'`);
     p.records = undefined;
-    p.rulesKey = stage4SettingsKey(getSettings(this.db).audiobooks);
+    p.rulesKey = stage4SettingsKey(getSettings(this.db).audiobooks, this.library);
     this.nextPhase(p, 'lookups');
   }
 
@@ -649,7 +657,7 @@ export class AudioStage4 {
     if (!s3 || s3.phase !== 'done' || s3.error) throw new Error('Stage 3 must have finished first');
     p.stage3Id = s3.analysisId;
     const s = getSettings(db).audiobooks;
-    p.rulesKey = stage4SettingsKey(s);
+    p.rulesKey = stage4SettingsKey(s, this.library);
     p.unitsVersion = STAGE4_UNITS_VERSION;
     const copies = this.deps.stage3.loadCopies(s3.analysisId);
     // Copies proven the same recording: one unit each group.
