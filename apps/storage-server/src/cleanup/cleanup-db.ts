@@ -3661,6 +3661,45 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       END;
     `,
   },
+  {
+    version: 51,
+    name: "The server's stalls, part 4: the fetch queue's counts kept by triggers",
+    // The stage-4 card counted the whole fetch queue by site and state on each look (565,000
+    // requests: 0.1-0.4 s on the NAS, 1 s and more under load, 2026-11-30). fetch_request_counts
+    // holds the same counts, kept by triggers; fetch_request_marks counts deleted requests, so
+    // the card's pace (each site's last 501 attempts with their requests' creation times, which
+    // never change) is read again in full only after a request was deleted.
+    sql: `
+      CREATE TABLE fetch_request_counts (
+        site   TEXT NOT NULL,
+        state  TEXT NOT NULL,
+        n      INTEGER NOT NULL,
+        PRIMARY KEY (site, state)
+      ) WITHOUT ROWID;
+      INSERT INTO fetch_request_counts (site, state, n)
+        SELECT site, state, COUNT(*) FROM fetch_requests GROUP BY site, state;
+      CREATE TABLE fetch_request_marks (
+        name  TEXT PRIMARY KEY,
+        n     INTEGER NOT NULL
+      );
+      INSERT INTO fetch_request_marks (name, n) VALUES ('deleted', 0);
+      CREATE TRIGGER fetch_request_counts_insert AFTER INSERT ON fetch_requests BEGIN
+        INSERT INTO fetch_request_counts (site, state, n) VALUES (NEW.site, NEW.state, 1)
+          ON CONFLICT (site, state) DO UPDATE SET n = n + 1;
+      END;
+      CREATE TRIGGER fetch_request_counts_delete AFTER DELETE ON fetch_requests BEGIN
+        UPDATE fetch_request_counts SET n = n - 1 WHERE site = OLD.site AND state = OLD.state;
+        UPDATE fetch_request_marks SET n = n + 1 WHERE name = 'deleted';
+      END;
+      CREATE TRIGGER fetch_request_counts_update AFTER UPDATE OF site, state ON fetch_requests
+        WHEN OLD.site IS NOT NEW.site OR OLD.state IS NOT NEW.state
+      BEGIN
+        UPDATE fetch_request_counts SET n = n - 1 WHERE site = OLD.site AND state = OLD.state;
+        INSERT INTO fetch_request_counts (site, state, n) VALUES (NEW.site, NEW.state, 1)
+          ON CONFLICT (site, state) DO UPDATE SET n = n + 1;
+      END;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
