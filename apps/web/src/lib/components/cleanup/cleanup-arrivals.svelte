@@ -169,6 +169,8 @@
 
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
   const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
+  /** A volume's extras as the Picture books list sends them (manga part C). */
+  const extrasOf = (v: unknown) => (v ? (v as { total: number; added: number | null }) : null);
   const when = (v: unknown) => (typeof v === 'number' && v > 0 ? new Date(v).toLocaleString() : '');
   function source(item: Record<string, unknown>): string {
     const k = str(item.pair_key);
@@ -411,7 +413,7 @@
                       >{PICTURE_KIND_LABELS[str(item.kind)] ?? str(item.kind)}{item.mokuro
                         ? ' (with its .mokuro)'
                         : ''}{item.pages ? ` · ${n(num(item.pages))} pages` : ''}{extrasLine(
-                        item.extras as { total: number; added: number | null } | null
+                        extrasOf(item.extras)
                       )} · {PICTURE_STATE_LABELS[str(item.state)] ?? str(item.state)}{item.split
                         ? ` into ${n(num(item.split))} volumes`
                         : ''}{item.outcome
