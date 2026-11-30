@@ -24,8 +24,9 @@ import { bookNames } from '../src/cleanup/arrivals/identify-names';
 import {
   identifyStep,
   nameKey,
-  pictureHash,
-  hashDistance,
+  coverDistance,
+  scanHashes,
+  storeHashes,
   type IdentifyState,
   type LibraryManga,
 } from '../src/cleanup/arrivals/identify-pictures';
@@ -147,8 +148,9 @@ async function main() {
     const names = bookNames(s.rel.split('/').filter(Boolean));
     const firstFile = s.first ? path.join(dir, 'firsts', s.first) : null;
     const firstBytes = firstFile && fs.existsSync(firstFile) ? fs.readFileSync(firstFile) : null;
-    const firstHash = firstBytes ? await pictureHash(firstBytes) : null;
-    let st: IdentifyState = { names, step: 'start', firstHash } as IdentifyState;
+    // Only page 1 was copied for the sample (the shipped step reads the first three pages).
+    const pageHashes = firstBytes ? await scanHashes([firstBytes]) : [];
+    let st: IdentifyState = { names, step: 'start', pageHashes };
     const missing: string[] = [];
     const deps = {
       db,
@@ -243,12 +245,12 @@ async function main() {
             : null;
           const img = imgUrl ? byUrl.get(norm(imgUrl)) : undefined;
           const ib = img?.b64 ? Buffer.from(img.b64, 'base64') : null;
-          const h = ib ? await pictureHash(ib) : null;
+          const h = ib ? await storeHashes(ib) : [];
           cands.push({
             url,
             title: det?.title || title,
             credits: (det?.credits ?? []).map((x) => `${x.role}:${x.name}`).join(' '),
-            distance: h && firstHash ? hashDistance(h, firstHash) : null,
+            distance: coverDistance(h, pageHashes),
             img: ib ? await thumb(ib) : null,
           });
         }

@@ -15,12 +15,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bookNames } from '../src/cleanup/arrivals/identify-names';
 import {
   anilistNative,
+  anilistSearch,
   authorsOf,
+  coverDistance,
   hashDistance,
   identifyStep,
   libraryIdentity,
   nameKey,
   pickRecord,
+  scanHashes,
+  storeHashes,
   type IdentifyState,
   type LibraryManga,
 } from '../src/cleanup/arrivals/identify-pictures';
@@ -127,6 +131,58 @@ describe('manga C: identification rules (pure)', () => {
     );
     expect(anilistNative('{"data":{"Page":{"media":[]}}}')).toBeNull();
     expect(hashDistance('ffffffffffffffff', 'fffffffffffffff0')).toBe(4);
+  });
+});
+
+describe('manga C: a store cover against a scan’s first pages', () => {
+  it('finds the cover at either end of a scanned jacket and through a store’s band; another cover stays far', async () => {
+    const cover = await picture(41, 500, 90); // 500 × 700
+    const back = await picture(977, 500, 90);
+    const other = await picture(313, 500, 90);
+    // A jacket: front cover, spine, back cover side by side on a white scan.
+    const jacket = await sharp({
+      create: { width: 1160, height: 760, channels: 3, background: '#ffffff' },
+    })
+      .composite([
+        { input: back, left: 30, top: 30 },
+        {
+          input: await sharp({
+            create: { width: 100, height: 700, channels: 3, background: '#404040' },
+          })
+            .png()
+            .toBuffer(),
+          left: 530,
+          top: 30,
+        },
+        { input: cover, left: 630, top: 30 },
+      ])
+      .jpeg()
+      .toBuffer();
+    // The store's digital cover: the art squeezed beside a coloured band (Shueisha's strip).
+    const banded = await sharp({
+      create: { width: 600, height: 700, channels: 3, background: '#2080e0' },
+    })
+      .composite([
+        { input: await sharp(cover).resize(492, 700, { fit: 'fill' }).toBuffer(), left: 0, top: 0 },
+      ])
+      .jpeg()
+      .toBuffer();
+    const inner = await picture(5, 500, 90); // an inner title page before the jacket
+    const scan = await scanHashes([inner, jacket]);
+    expect(coverDistance(await storeHashes(banded), scan)).toBeLessThanOrEqual(12);
+    expect(coverDistance(await storeHashes(other), scan)).toBeGreaterThan(12);
+    // Neither alone: the plain whole-picture hashes miss the jacket's cover.
+    expect(
+      coverDistance(
+        [(await storeHashes(banded))[0]],
+        await scanHashes([jacket]).then((h) => [h[0]]),
+      ),
+    ).toBeGreaterThan(12);
+  });
+
+  it('asks AniList with the book’s own title, not a plain folder above it', () => {
+    expect(anilistSearch(bookNames(['old', 'NTR Netsuzou Trap']))).toBe('NTR Netsuzou Trap');
+    expect(anilistSearch(bookNames(['old', 'Fairy Tail', 'FAIRYTAIL 41ª']))).toBe('FAIRYTAIL');
   });
 });
 

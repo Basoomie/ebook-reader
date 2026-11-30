@@ -52,7 +52,8 @@ export interface IdentifyState {
   req?: { anilist?: number; search?: number; series?: number; detail?: number; image?: number };
   pick?: { url: string; title: string } | null;
   detail?: { title: string; credits: { role: string; name: string }[]; image: string | null };
-  firstHash?: string | null;
+  /** The hashes the book's cover may be found under (scanHashes of its first pages). */
+  pageHashes?: string[];
   identity?: Identity | null;
   /** Why the book waits for you (null: identified). */
   held?: string | null;
@@ -152,16 +153,106 @@ export async function pictureHash(bytes: Buffer): Promise<string | null> {
   }
 }
 
-/** The first page of a converted EPUB (calibre's comic output names its pages in order). */
-export async function firstPageHash(epub: string): Promise<string | null> {
-  if (!fs.existsSync(epub)) return null;
+/** How many of a book's first pages may hold its cover (an inner title page often comes first). */
+export const COVER_PAGES = 3;
+/** Cover shapes (width / height) looked for inside a scanned jacket: B6 and tankōbon ~0.70. */
+const COVER_ASPECTS = [0.66, 0.7, 0.74];
+/** Window positions across a jacket (its front cover is at one end, the back at the other). */
+const JACKET_STEPS = 8;
+/** A store's own band beside the art (Shueisha's digital strip): that share is cut off. */
+const STORE_BAND = 0.18;
+
+/** The picture with its plain margins cut off (a jacket scanned small on a white page). */
+async function trimmed(bytes: Buffer): Promise<{ buf: Buffer; w: number; h: number } | null> {
+  try {
+    const buf = await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .rotate()
+      .trim({ threshold: 30 })
+      .toBuffer()
+      .catch(() => bytes);
+    const m = await sharp(buf, { failOn: 'none', limitInputPixels: 100_000_000 }).metadata();
+    if (!m.width || !m.height) return null;
+    return { buf, w: m.width, h: m.height };
+  } catch {
+    return null;
+  }
+}
+async function cropHash(
+  t: { buf: Buffer; w: number; h: number },
+  left: number,
+  width: number,
+): Promise<string | null> {
+  const l = Math.max(0, Math.min(t.w - 1, Math.round(left)));
+  const w = Math.max(1, Math.min(Math.floor(width), t.w - l));
+  try {
+    const part = await sharp(t.buf, { failOn: 'none', limitInputPixels: 100_000_000 })
+      .extract({ left: l, top: 0, width: w, height: t.h })
+      .toBuffer();
+    return await pictureHash(part);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The hashes a book's cover may be found under (pure but for the pictures): each of its first
+ * pages whole (margins cut), and where a page is a scanned jacket (wider than tall) a window of
+ * a cover's shape slid across it (measured at stop 1: page 1 is often the whole jacket, front at
+ * either end, or an inner page before it).
+ */
+export async function scanHashes(pages: Buffer[]): Promise<string[]> {
+  const out = new Set<string>();
+  for (const page of pages) {
+    const t = await trimmed(page);
+    if (!t) continue;
+    const whole = await pictureHash(t.buf);
+    if (whole) out.add(whole);
+    if (t.w / t.h <= 1.05) continue;
+    for (const a of COVER_ASPECTS) {
+      const cw = Math.min(t.w, t.h * a);
+      for (let k = 0; k <= JACKET_STEPS; k++) {
+        const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
+        if (h) out.add(h);
+      }
+    }
+  }
+  return [...out];
+}
+
+/** A store cover's hashes: whole, and without a band on either side (margins cut). */
+export async function storeHashes(cover: Buffer): Promise<string[]> {
+  const t = await trimmed(cover);
+  if (!t) return [];
+  const out = new Set<string>();
+  for (const h of [
+    await pictureHash(t.buf),
+    await cropHash(t, 0, t.w * (1 - STORE_BAND)),
+    await cropHash(t, t.w * STORE_BAND, t.w * (1 - STORE_BAND)),
+  ])
+    if (h) out.add(h);
+  return [...out];
+}
+
+/** The closest two hashes of a store cover and a book's pages (bits of 64), null without both. */
+export function coverDistance(store: string[], scan: string[]): number | null {
+  if (!store.length || !scan.length) return null;
+  let best = 64;
+  for (const a of store) for (const b of scan) best = Math.min(best, hashDistance(a, b));
+  return best;
+}
+
+/** A converted EPUB's first pages (calibre's comic output names its pages in order). */
+export async function firstPages(epub: string, n = COVER_PAGES): Promise<Buffer[]> {
+  if (!fs.existsSync(epub)) return [];
   const zip = await ZipFile.open(epub, openSourceFile);
   try {
     const pics = zip.entries
       .filter((e) => /\.(jpe?g|png|gif|webp|avif)$/i.test(e.name) && !/cover_image/i.test(e.name))
-      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
-    if (!pics.length) return null;
-    return await pictureHash(await zip.readBytes(pics[0], 64 * 1024 * 1024));
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
+      .slice(0, n);
+    const out: Buffer[] = [];
+    for (const p of pics) out.push(await zip.readBytes(p, 64 * 1024 * 1024));
+    return out;
   } finally {
     await zip.close();
   }
@@ -220,14 +311,15 @@ export async function identifyStep(
     const lib = libraryIdentity(n, d.manga());
     if (lib) return { ...st, step: 'decided', identity: lib, held: webpage ? 'webpage' : null };
     if (!n.title) return hold('Its names give no title');
-    if (!n.japanese && n.series && d.anilist()) {
+    if (!n.japanese && d.anilist()) {
+      const s = anilistSearch(n);
       const id = q.enqueue(
         {
           site: 'anilist',
-          key: `anilist:${nameKey(anilistQuery(n.series))}`,
+          key: `anilist:${nameKey(s)}`,
           url: ANILIST_URL,
           method: 'POST',
-          body: JSON.stringify({ query: ANILIST_QUERY, variables: { s: anilistQuery(n.series) } }),
+          body: JSON.stringify({ query: ANILIST_QUERY, variables: { s } }),
           accept: 'application/json',
           priority: PRIORITY,
         },
@@ -304,14 +396,14 @@ export async function identifyStep(
   const id = st.req!.image!;
   if (!done(q.requestState(id))) return st;
   const cover = q.readAnswer(id);
-  const coverHash = cover ? await pictureHash(cover) : null;
-  const firstHash = st.firstHash ?? (await firstPageHash(epubFile));
-  const distance = coverHash && firstHash ? hashDistance(coverHash, firstHash) : null;
+  const coverHashes = cover ? await storeHashes(cover) : [];
+  const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));
+  const distance = coverDistance(coverHashes, pageHashes);
   const record = { url: st.pick!.url, title: st.detail!.title, distance };
   if (distance === null || distance > d.coverMaxBits)
     return {
       ...st,
-      firstHash,
+      pageHashes,
       step: 'decided',
       identity: null,
       held:
@@ -324,7 +416,7 @@ export async function identifyStep(
   const authors = authorsOf(st.detail!.credits);
   return {
     ...st,
-    firstHash,
+    pageHashes,
     step: 'decided',
     held: webpage ? 'webpage' : null,
     identity: {
@@ -342,4 +434,13 @@ export async function identifyStep(
 /** What AniList is asked for a series folder's name: the name without its volume marks. */
 export function anilistQuery(series: string): string {
   return parseName(series).title || series;
+}
+
+/**
+ * What AniList is asked for a book with an English or romaji name: its own title (the folder
+ * above may be a plain grouping, 「old/NTR Netsuzou Trap」 asked 「old」 at stop 1 and got
+ * Oldboy), else the series folder's.
+ */
+export function anilistSearch(n: Names): string {
+  return n.title || (n.series ? anilistQuery(n.series) : '');
 }
