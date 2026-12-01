@@ -1467,6 +1467,19 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
          FROM audio_files WHERE root = 'library' AND kind = 'audio' LIMIT 1`,
       )
       .run();
+    // …and that re-listing marked the old library's other files gone and listed a PDF of the
+    // new library (the deletion re-reads the old library's files, as the build's walk saw them).
+    env.cleanupDb
+      .prepare(
+        `UPDATE audio_files SET gone_at = 1 WHERE root = 'library' AND kind <> 'audio' AND rel_path <> 'japanese/新しい場所/a.m4b'`,
+      )
+      .run();
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, first_seen_at, seen_at)
+         VALUES ('japanese', 'library', 'japanese/新しい場所/booklet.pdf', '.pdf', 'other', 5, 1, 1, 424242, 2, 1, 1)`,
+      )
+      .run();
     const torrentsBeforeDelete = treeProof(disk.torrents);
     const oldFiles = [...treeProof(path.join(disk.media, 'japanese-old')).entries()].filter(
       ([, e]) => e.line.startsWith('F'),
@@ -1754,6 +1767,50 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
     expect(sw.pause()).toBeNull();
     expect(sw.state()).toBe('deleted');
     expect(sw.progress()!.phaseTimes.delete).toBeLessThan(hour);
+    expect(fs.existsSync(path.join(disk.media, 'japanese-old'))).toBe(false);
+  });
+
+  it('Continue at the files step builds its list again (WP22b follow-up, found live)', async () => {
+    const { env, disk, worker, user, setAbs } = await setup();
+    const sw = env.audio!.switcher!;
+    await build(env, worker, user);
+    setAbs([]);
+    await request(env.app)
+      .post('/api/v1/cleanup/audio/switch/start')
+      .set(user)
+      .send({ action: 'switch' })
+      .expect(200);
+    for (let i = 0; i < 800 && sw.state() !== 'switched'; i++) {
+      await sw.step(() => false);
+      await worker.cycle().catch(() => undefined);
+    }
+    await request(env.app)
+      .post('/api/v1/cleanup/audio/switch/start')
+      .set(user)
+      .send({ action: 'delete' })
+      .expect(200);
+    for (let i = 0; i < 400 && sw.progress()!.phase !== 'files' && !sw.pause(); i++) {
+      await sw.step(() => false);
+      await worker.cycle().catch(() => undefined);
+    }
+    expect(sw.progress()!.phase).toBe('files');
+    // As live: the step's stored list named files that aren't in the old library.
+    const run = sw.progress()!.runId;
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO audio_switch_files (run_id, kind, lib_rel, lib_raw, torrent_rel, torrent_raw, size, state)
+         VALUES (?, 'pdf', 'japanese/新しい場所/booklet.pdf', NULL, 'x/booklet.pdf', NULL, 5, 'unreadable')`,
+      )
+      .run(run);
+    await sw.step(() => false);
+    expect(sw.pause()).toMatchObject({ reason: 'files_differ' });
+    await request(env.app).post('/api/v1/cleanup/audio/switch/resume').set(user).expect(200);
+    for (let i = 0; i < 800 && sw.state() !== 'deleted' && !sw.pause(); i++) {
+      await sw.step(() => false);
+      await worker.cycle().catch(() => undefined);
+    }
+    expect(sw.pause()).toBeNull();
+    expect(sw.state()).toBe('deleted');
     expect(fs.existsSync(path.join(disk.media, 'japanese-old'))).toBe(false);
   });
 
