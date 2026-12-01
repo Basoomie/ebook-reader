@@ -139,9 +139,10 @@ describe('manga C: identification rules (pure)', () => {
         [],
       ),
     ).toBeNull();
-    // A two-digit volume: the series is compared with the title without its number.
+    // A two-digit volume: the series is compared with the title without its number (plan G: the
+    // work's own name is found with its number set aside, however the title is given).
     const soul: [string, string][] = [['https://bookwalker.jp/series/9/list/', 'ソウルイーター']];
-    expect(pickRecord('ソウルイーター 25', soul)).toBeNull();
+    expect(pickRecord('ソウルイーター 25', soul)?.[0]).toBe(soul[0][0]);
     expect(pickRecord('ソウルイーター 25', soul, false, 'ソウルイーター')?.[0]).toBe(soul[0][0]);
     expect(
       pickRecord(

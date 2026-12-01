@@ -86,10 +86,14 @@ export function oneSpelling(known: Map<string, string>, series: string): string 
 
 /** The key two names are compared by (width, case, spaces and marks folded). */
 export function nameKey(s: string): string {
-  return s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '');
+  return (
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      // キス×シス, キスｘシス, Kiss×sis: one name (plan J).
+      .replace(/×/g, 'x')
+      .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '')
+  );
 }
 
 /**
@@ -181,6 +185,35 @@ export function libraryIdentity(n: Names, manga: Map<string, LibraryManga[]>): I
 const isRecord = (c: Candidate) => /\/de[0-9a-f-]{20,}/.test(c[0]);
 
 /**
+ * Each BOOK☆WALKER search result's category, by its link (pure): the tag beside its title
+ * (「マンガ」, 「ラノベ」, 「文芸」, 「新文芸」, 「実用」…). Plan G (2026-12-01): 「狼と香辛料 10」 took the
+ * light novel's series list (電撃文庫), 「日常 1」 「異能バトルは日常系のなかで」's.
+ */
+export function parseBwKinds(body: Buffer | string): Map<string, string> {
+  const h = typeof body === 'string' ? body : body.toString('utf8');
+  const out = new Map<string, string>();
+  for (const item of h.split('class="m-book-item ').slice(1)) {
+    const url =
+      /<a href="(https:\/\/bookwalker\.jp\/(?:de[0-9a-f-]{20,}|series\/\d+\/list)\/)"\s+class="m-book-item__title"/.exec(
+        item,
+      )?.[1];
+    const tag = /class="a-tag-[A-Za-z-]+">\s*([^<]+?)\s*</.exec(item)?.[1];
+    if (url && tag && !out.has(url)) out.set(url, tag);
+  }
+  return out;
+}
+
+/** A store title as a work's name: its labels in brackets and its numbers set aside. */
+function workKey(t: string): string {
+  return nameKey(
+    t
+      .normalize('NFKC')
+      .replace(/[(（][^)）]*[)）]/g, ' ')
+      .replace(/第?\d+巻?/g, ' '),
+  );
+}
+
+/**
  * stage 4's BOOK☆WALKER pick for a book's title and volume, among close titles (pure). A search
  * (its first 8 results, as stage 4: recommendations follow) may pick a series, whose list is read
  * next (BOOK☆WALKER's search shows a manga's volumes as one series result: 「夏目友人帳」 for
@@ -198,15 +231,46 @@ export function pickRecord(
    * cover is the same jacket art, so the cover check can't tell them apart).
    */
   editions: string[] = editionWords(query),
+  /**
+   * Plan G: the search results' categories (parseBwKinds); a result another category tags
+   * (light novel, prose…) is never the manga's.
+   */
+  kinds?: Map<string, string>,
+  /**
+   * Plan J: other names of the work (the folder's English name beside the Japanese one AniList
+   * gives: 「Pandora Hearts」 is BOOK☆WALKER's 「PandoraHearts」, which 「パンドラハーツ」 never met).
+   */
+  aliases: string[] = [],
 ): Candidate | null {
   const sameEdition = (c: Candidate) => editionWords(c[1]).join('|') === editions.join('|');
+  const pool = kinds ? results.filter((c) => (kinds.get(c[0]) ?? 'マンガ') === 'マンガ') : results;
+  if (!seriesList) {
+    // Plan G: the work itself, by its own name, wherever it stands among the results (「ドラえもん
+    // （てんとう虫コミックス）」 came 9th, after 「大長編ドラえもん」; 「男子高校生の日常」 1st, yet a
+    // record 「…男子高校生たちの日常 1巻」 won): a record of that name with the number, else the
+    // series of that name.
+    const own = new Set([base, ...aliases].map(workKey).filter(Boolean));
+    const same = pool.filter((c) => sameEdition(c) && own.has(workKey(c[1])));
+    const record = pickByVolume(query, same.filter(isRecord), false, true);
+    if (record) return record;
+    const series = same.find((c) => !isRecord(c));
+    if (series) return series;
+  }
   if (seriesList) {
-    const vols = results.filter((c) => isRecord(c) && sameEdition(c));
-    return pickByVolume(query, closeTitles(query, vols), false, true);
+    const vols = pool.filter((c) => isRecord(c) && sameEdition(c));
+    // Plan L: the volumes named as the work, by their numbers (closeTitles refused every
+    // 「ドラえもん（１０）」 to 「ドラえもん（４５）」 for 「ドラえもん 10」-「ドラえもん 45」: a two-digit
+    // number outweighs a short title's letter pairs), then the close titles as before.
+    const own = new Set([base, ...aliases].map(workKey).filter(Boolean));
+    const named = vols.filter((c) => own.has(workKey(c[1])));
+    return (
+      pickByVolume(query, named, false, true) ??
+      pickByVolume(query, closeTitles(query, vols), false, true)
+    );
   }
   // A series result compared with the numbered query fails a two-digit volume (「ソウルイーター 25」
   // against 「ソウルイーター」: 6 of 8 letter pairs, below the bar; stop 1's sample).
-  const close = results
+  const close = pool
     .slice(0, 8)
     .filter((c) => sameEdition(c) && closeTitles(isRecord(c) ? query : base, [c]).length > 0);
   return pickByVolume(query, close, false, isRecord);
@@ -271,14 +335,38 @@ async function cropHash(
   t: { buf: Buffer; w: number; h: number },
   left: number,
   width: number,
+  /** A window down a tall picture instead (a jacket scanned sideways, turned upright). */
+  down = false,
 ): Promise<string | null> {
-  const l = Math.max(0, Math.min(t.w - 1, Math.round(left)));
-  const w = Math.max(1, Math.min(Math.floor(width), t.w - l));
+  const span = down ? t.h : t.w;
+  const l = Math.max(0, Math.min(span - 1, Math.round(left)));
+  const w = Math.max(1, Math.min(Math.floor(width), span - l));
   try {
     const part = await sharp(t.buf, { failOn: 'none', limitInputPixels: 100_000_000 })
-      .extract({ left: l, top: 0, width: w, height: t.h })
+      .extract(
+        down
+          ? { left: 0, top: l, width: t.w, height: w }
+          : { left: l, top: 0, width: w, height: t.h },
+      )
       .toBuffer();
     return await pictureHash(part);
+  } catch {
+    return null;
+  }
+}
+
+/** A picture turned a quarter either way, margins cut (plan I: jackets scanned sideways). */
+async function turned(
+  bytes: Buffer,
+  deg: 90 | 270,
+): Promise<{ buf: Buffer; w: number; h: number } | null> {
+  try {
+    return await trimmed(
+      await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+        .rotate()
+        .rotate(deg)
+        .toBuffer(),
+    );
   } catch {
     return null;
   }
@@ -297,12 +385,29 @@ export async function scanHashes(pages: Buffer[]): Promise<string[]> {
     if (!t) continue;
     const whole = await pictureHash(t.buf);
     if (whole) out.add(whole);
-    if (t.w / t.h <= 1.05) continue;
-    for (const a of COVER_ASPECTS) {
-      const cw = Math.min(t.w, t.h * a);
-      for (let k = 0; k <= JACKET_STEPS; k++) {
-        const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
-        if (h) out.add(h);
+    if (t.w / t.h > 1.05)
+      for (const a of COVER_ASPECTS) {
+        const cw = Math.min(t.w, t.h * a);
+        for (let k = 0; k <= JACKET_STEPS; k++) {
+          const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
+          if (h) out.add(h);
+        }
+      }
+    // Plan I (2026-12-01): a jacket scanned sideways (のんのんびより 2: 14 bits as it is, 4
+    // turned): the page turned a quarter either way, whole, and where it is then a tall jacket a
+    // cover's window slid down it.
+    for (const deg of [90, 270] as const) {
+      const r = await turned(page, deg);
+      if (!r) continue;
+      const whole = await pictureHash(r.buf);
+      if (whole) out.add(whole);
+      if (r.h / r.w <= 1.05) continue;
+      for (const a of COVER_ASPECTS) {
+        const ch = Math.min(r.h, r.w / a);
+        for (let k = 0; k <= JACKET_STEPS; k++) {
+          const h = await cropHash(r, ((r.h - ch) * k) / JACKET_STEPS, ch, true);
+          if (h) out.add(h);
+        }
       }
     }
   }
@@ -453,7 +558,12 @@ export async function identifyStep(
     const id = st.req?.anilist;
     if (id !== undefined && !answered(q, st, id)) return { ...st };
     const native = id !== undefined ? anilistNative(q.readAnswer(id)) : null;
-    const base = native && !n.japanese ? native : n.title;
+    // Plan J: an x between katakana is the × the stores write (AniList: 「キスｘシス」; BOOK☆WALKER:
+    // 「キス×シス」).
+    const base = (native && !n.japanese ? native : n.title).replace(
+      /(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi,
+      '×',
+    );
     const query = vol ? `${base} ${vol}` : base;
     const sid = q.enqueue(
       {
@@ -473,7 +583,15 @@ export async function identifyStep(
     const body = q.readAnswer(id);
     const base = st.native && !n.japanese ? st.native : n.title;
     const pick = body
-      ? pickRecord(st.query!, parseBwList(body), list, base, bookEditions(n))
+      ? pickRecord(
+          st.query!,
+          parseBwList(body),
+          list,
+          base,
+          bookEditions(n),
+          list ? undefined : parseBwKinds(body),
+          n.japanese ? [] : [n.title],
+        )
       : null;
     if (!pick)
       return hold(

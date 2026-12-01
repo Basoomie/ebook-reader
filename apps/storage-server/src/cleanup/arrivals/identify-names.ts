@@ -169,7 +169,8 @@ export function parseName(raw: string): NameFacts {
   let volume: number | null = null;
   let part: string | null = null;
   let range: [number, number] | null = null;
-  const rg = /\b(?:vol\.?\s*)?(\d{1,3})\s*[-~〜～]\s*(\d{1,3})(?:\s*(?:巻|\+.*))?\s*$/i.exec(s);
+  // (Plan K: 「v01-05」 too; its 「v01」 had been read as volume 1, leaving 「-05」 in the title.)
+  const rg = /\b(?:vol\.?\s*|v)?(\d{1,3})\s*[-~〜～]\s*(\d{1,3})(?:\s*(?:巻|\+.*))?\s*$/i.exec(s);
   if (rg && Number(rg[2]) > Number(rg[1])) {
     range = [Number(rg[1]), Number(rg[2])];
     s = s.slice(0, rg.index);
@@ -203,6 +204,8 @@ export function parseName(raw: string): NameFacts {
   }
   const title = s
     .replace(/[「『」』]/g, ' ')
+    // Brackets the volume was taken out of (「SPECIAL BOOK(第02巻)」).
+    .replace(/[(（[［]\s*[)）\]］]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[\s\-:：・,、]+|[\s\-:：・,、]+$/g, '')
     // A closing ~ stays when the title opened one (かぐや様は告らせたい～天才たちの恋愛頭脳戦～).
