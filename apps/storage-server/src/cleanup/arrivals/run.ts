@@ -3247,16 +3247,21 @@ export class BookArrivals {
       });
     if (!ready.length) return [];
     const ph = ready.map(() => '?').join(', ');
+    // Manga part C: a converted picture book is added only while its folder converts (user,
+    // 2026-11-30: switching "Convert picture books" off keeps them out until it is on again).
+    const conv = this.convertingPairs(ready);
+    const cph = conv.length ? conv.map(() => '?').join(', ') : "''";
     return (
       this.db
         .prepare(
           `SELECT id FROM calibre_arrival_files WHERE outcome IN ('new', 'better') AND pair_key IN (${ph})
              AND gone_at IS NULL AND json_extract(facts_json, '$.compared') IS NOT NULL
+             AND (unit_id IS NULL OR pair_key IN (${cph}))
            AND json_extract(facts_json, '$.held') IS NULL AND id NOT IN (SELECT file_id FROM calibre_arrival_batch_items i
                JOIN calibre_arrival_batches b ON b.id = i.batch_id WHERE b.kind = 'add' AND i.state <> 'failed')
            ORDER BY id`,
         )
-        .all(...ready) as { id: number }[]
+        .all(...ready, ...conv) as { id: number }[]
     ).map((r) => r.id);
   }
 

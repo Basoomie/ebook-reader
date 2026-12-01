@@ -1162,6 +1162,35 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     ).toEqual({ id: mine.id, decision: 'leave' });
   }, 300_000);
 
+  it('On with the folder’s conversion switched off adds no converted book; the folder line promises none', async () => {
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const setConvert = (on: boolean) =>
+      updateSettings(env.cleanupDb, {
+        arrivals: {
+          ...getSettings(env.cleanupDb).arrivals,
+          pairs: [{ id: 'mg', source: 'manga', libraryId: env.libraryId(), convert: on }],
+        },
+      });
+    setConvert(false);
+    const status = await request(env.app)
+      .get('/api/v1/cleanup/arrivals')
+      .set(auth(env.userToken()));
+    expect(status.body.pairs[0].wouldAdd).toBe(0);
+    env.service.arrivals.setMode('on');
+    env.service.arrivals.requestRun();
+    await steps();
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const added = env.cleanupDb
+      .prepare(
+        `SELECT COUNT(*) AS n FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
+         WHERE f.unit_id IS NOT NULL`,
+      )
+      .get() as { n: number };
+    expect(added.n).toBe(0);
+    setConvert(true);
+    env.service.arrivals.setMode('analyse');
+  }, 300_000);
+
   it('On: the new books are added with their names, each with its original as another format', async () => {
     // The folder's first run (the Preview) is done: an On run adds.
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);

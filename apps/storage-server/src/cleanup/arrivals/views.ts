@@ -144,7 +144,7 @@ export function arrivalsStatus(
       // LIST_WHERE: 2026-11-30, counted on every poll they held the server up to 1.7 s).
       const c = arrivalPairCounts(db, key);
       // Manga part C: converted books held for you, or not identified yet, are never added (the
-      // plan leaves them out); the trigger-kept counts don't know them. Through the unit index:
+      // plan leaves them out), nor any while the folder's conversion is off; the trigger-kept counts don't know them. Through the unit index:
       // the converted books only, never the pair's other files.
       const notAddable = (
         db
@@ -153,10 +153,10 @@ export function arrivalsStatus(
              WHERE unit_id IS NOT NULL AND pair_key = ? AND gone_at IS NULL
                AND outcome IN ('new', 'better') AND json_extract(facts_json, '$.compared') IS NOT NULL
                AND NOT (outcome = 'better' AND json_extract(facts_json, '$.addedAs') IS NOT NULL)
-               AND (json_extract(facts_json, '$.held') IS NOT NULL
+               AND (? = 0 OR json_extract(facts_json, '$.held') IS NOT NULL
                  OR json_extract(facts_json, '$.identified') IS NULL)`,
           )
-          .get(key) as { n: number }
+          .get(key, pr.convert ? 1 : 0) as { n: number }
       ).n;
       return {
         key,
