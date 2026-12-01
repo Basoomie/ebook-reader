@@ -42,6 +42,7 @@ export interface RdbStatus {
       yours: number;
       undone: number;
       changed: number;
+      noepub?: number;
     };
     spot: { drawnAt: number | null; size: number };
     write: { rebuilt: boolean; batches: string[]; waiting: string | null; followed: number };
@@ -165,7 +166,10 @@ export function rdbLines(s: RdbStatus | null): string[] {
     p.propose.held ? `${n(p.propose.held)} wait: another change of their series is open` : null,
     p.propose.yours ? `${n(p.propose.yours)} whose series you edited` : null,
     p.propose.undone ? `${n(p.propose.undone)} you undid before` : null,
-    p.propose.changed ? `${n(p.propose.changed)} whose series changed in Calibre since` : null
+    p.propose.changed ? `${n(p.propose.changed)} whose series changed in Calibre since` : null,
+    p.propose.noepub
+      ? `${n(p.propose.noepub)} without an EPUB (they wait for one: Books without an EPUB)`
+      : null
   ].filter((x): x is string => x !== null);
   if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
   return out;

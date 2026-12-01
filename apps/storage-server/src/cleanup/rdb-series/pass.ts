@@ -70,6 +70,12 @@ const seriesKeyOf = (sid: string) => `series:${sid}`;
 const seriesUrl = (sid: string) => `https://ranobedb.org/api/v0/series/${sid}`;
 /** The changes this pass writes. */
 const CHANGES: RdbOutcome[] = ['join', 'move', 'onename'];
+/**
+ * The write makes its proposals again from the current snapshot under this version: 2 (the first
+ * On, 2026-12-01) leaves books without an EPUB, which the write path refuses as "changed in Calibre
+ * since the analysis" (131 of 675 paused stage 4).
+ */
+const WRITE_REBUILD = 2;
 
 export interface RdbProgress {
   run: number;
@@ -91,10 +97,14 @@ export interface RdbProgress {
     yours: number;
     undone: number;
     changed: number;
+    /** Books without an EPUB: Calibre's write path never writes them (they get one first). */
+    noepub?: number;
   };
   spot: { drawnAt: number | null; size: number };
   write: {
     rebuilt: boolean;
+    /** The write's proposals were made again under this version (WRITE_REBUILD). */
+    rebuildVersion?: number;
     batches: string[];
     waiting: string | null;
     followed: number;
@@ -735,7 +745,7 @@ export class RdbSeriesPass {
   proposeOne(
     run: number,
     uuid: string,
-  ): 'proposed' | 'held' | 'yours' | 'undone' | 'changed' | 'gone' | 'written' {
+  ): 'proposed' | 'held' | 'yours' | 'undone' | 'changed' | 'noepub' | 'gone' | 'written' {
     const db = this.db;
     const lib = this.lib;
     const r = db
@@ -762,9 +772,12 @@ export class RdbSeriesPass {
       'UPDATE rdb_series_books SET proposed = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?',
     );
     const now = Date.now();
-    let out: 'proposed' | 'held' | 'yours' | 'undone' | 'changed' = 'proposed';
+    let out: 'proposed' | 'held' | 'yours' | 'undone' | 'changed' | 'noepub' = 'proposed';
     if (rows.some((x) => ours(x) && x.state === 'undone')) out = 'undone';
     else if (this.isYours(uuid)) out = 'yours';
+    // The write path writes no book without an EPUB (and counts it as changed in Calibre): it
+    // waits for one (the "Books without an EPUB" pass).
+    else if (!book.filePath) out = 'noepub';
     else if (series !== r.cal_series || (series !== null && index !== r.cal_index)) out = 'changed';
     else if (
       rows.some(
@@ -802,7 +815,16 @@ export class RdbSeriesPass {
 
   private proposeChunk(p: RdbProgress): boolean {
     if (p.cursor === '')
-      p.propose = { ...p.propose, done: 0, proposed: 0, held: 0, yours: 0, undone: 0, changed: 0 };
+      p.propose = {
+        ...p.propose,
+        done: 0,
+        proposed: 0,
+        held: 0,
+        yours: 0,
+        undone: 0,
+        changed: 0,
+        noepub: 0,
+      };
     const rows = this.db
       .prepare(
         `SELECT calibre_uuid FROM rdb_series_books INDEXED BY rdb_series_books_outcome
@@ -818,7 +840,8 @@ export class RdbSeriesPass {
       p.cursor = r.calibre_uuid;
       p.propose.done++;
       const o = this.proposeOne(p.run, r.calibre_uuid);
-      if (o in p.propose) (p.propose as unknown as Record<string, number>)[o]++;
+      if (o === 'noepub') p.propose.noepub = (p.propose.noepub ?? 0) + 1;
+      else if (o in p.propose) (p.propose as unknown as Record<string, number>)[o]++;
     }
     return true;
   }
@@ -930,9 +953,15 @@ export class RdbSeriesPass {
 
   private async writeStep(st: RdbState, p: RdbProgress): Promise<RdbStep> {
     if (st.mode !== 'on') return 'idle';
-    if (!p.write.rebuilt) {
+    if (!p.write.rebuilt || (p.write.rebuildVersion ?? 1) < WRITE_REBUILD) {
+      if (p.write.rebuilt) {
+        // Made before this version: made again from the start.
+        p.write.rebuilt = false;
+        p.cursor = '';
+      }
       if (this.proposeChunk(p)) return 'more';
       p.write.rebuilt = true;
+      p.write.rebuildVersion = WRITE_REBUILD;
       p.cursor = '';
       return 'more';
     }
