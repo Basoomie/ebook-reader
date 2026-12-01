@@ -16,6 +16,7 @@ import {
   amazonKind,
   kindVerdict,
   kindWhy,
+  mixedLabel,
   nativelyKind,
   parseNativelyKind,
   parseNativelySeriesKinds,
@@ -23,7 +24,7 @@ import {
   type KindBookPeople,
   type KindVerdict,
 } from './kind';
-import { openbdRecord } from './openbd';
+import { openbdRead, openbdRecord } from './openbd';
 import { recordKind } from './rules';
 
 /** The book: its kind of edition, its authors and its illustrators. */
@@ -165,20 +166,32 @@ export class IdKinds {
   }
 
   /** A Natively id against the book. */
-  nativelyKind(book: IdKindBook, id: string): IdKind {
+  nativelyKind(book: IdKindBook, id: string): IdKind & { askIsbn: string | null } {
     const n = this.natively(id);
-    if (!n) return { verdict: null, title: null, why: null };
+    if (!n) return { verdict: null, title: null, why: null, askIsbn: null };
     // The page's own ISBN record decides first when it gives a kind (Natively types some light
     // novels "Manga"; their ISBN is the novel's label with the novelist alone credited).
     const rec = n.isbn13 ? openbdRecord(this.db, n.isbn13) : null;
     const rk = rec ? recordKind(rec) : null;
     const kind = rk ?? nativelyKind(n.type);
     const credits = rk && rec?.credits ? rec.credits : n.credits;
-    const v = kindVerdict(book, { source: rk ? 'openbd' : 'natively', kind, credits });
+    const v = kindVerdict(book, {
+      source: rk ? 'openbd' : 'natively',
+      kind,
+      credits,
+      mixed: rk ? mixedLabel(rec?.label ?? null) : false,
+    });
     const title = `${n.type ?? ''}${n.credits.length ? `; ${n.credits.join(', ')}` : ''}`;
     return {
       verdict: v,
       title,
+      // The page's ISBN not read from openBD with its credits yet: asked before judging by
+      // Natively alone (はたらく魔王さま! 2: Natively credits the novelist alone; its ISBN is
+      // 電撃コミックス).
+      askIsbn:
+        n.isbn13 && /^97[89]\d{10}$/.test(n.isbn13) && !openbdRead(this.db, n.isbn13)
+          ? n.isbn13
+          : null,
       why:
         v === 'wrong' && book.kind && kind
           ? `Natively: ${kindWhy(book.kind, { kind, label: rk ? (rec?.label ?? null) : n.type })}`
@@ -196,6 +209,7 @@ export class IdKinds {
       kind,
       credits: a.credits,
       category: a.category,
+      mixed: mixedLabel(tailLabel(a.title)),
     });
     return {
       verdict: v,

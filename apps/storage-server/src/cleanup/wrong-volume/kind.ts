@@ -35,6 +35,19 @@ const TEXT_LABEL = /文庫|ノベル|NOVEL|Novel|novel|ブックス|BOOKS|Books|
 /** A text imprint that also prints manga (手塚治虫文庫全集, 劇画 in 講談社+α文庫, まんがで読破). */
 const MANGA_EDITION = /全集|劇画|漫画|まんが|マンガ|コミック|comic/i;
 
+/**
+ * A comic label that prints novels too: Kodansha's KCデラックス has a ラノベ line
+ * (五等分の花嫁【春夏秋冬】 by あさのハジメ, 2025; its illustrator 春場ねぎ is credited), and
+ * 講談社漫画文庫 printed 小説 金田一. Under such a label a comic is proven only by someone the book
+ * credits nowhere (not as author, not as illustrator).
+ */
+const MIXED_LABEL = /^KCDX|^KCデラックス|漫画文庫/;
+
+/** The label prints both kinds (MIXED_LABEL). */
+export function mixedLabel(label: string | null): boolean {
+  return MIXED_LABEL.test(nfkc(label).trim());
+}
+
 const nfkc = (s: string | null | undefined): string => (s ?? '').normalize('NFKC');
 
 /** The kind of edition a label and a title name (openBD's label, a store title's last bracket). */
@@ -113,10 +126,14 @@ export function creditsDiffer(
   book: BookKind,
   people: { authors: readonly string[]; illustrators: readonly string[] },
   credits: readonly string[] | null,
+  /** A mixed label: for a novel, someone the book credits nowhere (author nor illustrator). */
+  strict = false,
 ): boolean | null {
   const theirs = credits ? creditNames(credits) : [];
   if (book === 'text') {
-    const authors = creditNames(people.authors);
+    const authors = creditNames(
+      strict ? [...people.authors, ...people.illustrators] : people.authors,
+    );
     if (!authors.length || !theirs.length) return null;
     return theirs.some((c) => !authors.some((m) => samePerson(m, c)));
   }
@@ -145,6 +162,8 @@ export interface KindRecord {
   credits: string[] | null;
   /** The store's category for the record (Amazon's breadcrumbs), when known. */
   category?: string | null;
+  /** Its label prints both kinds (mixedLabel). */
+  mixed?: boolean;
 }
 
 export function kindVerdict(book: KindBookPeople, rec: KindRecord): KindVerdict {
@@ -163,7 +182,7 @@ export function kindVerdict(book: KindBookPeople, rec: KindRecord): KindVerdict 
           : 'kept'
         : 'unproven';
   }
-  const d = creditsDiffer(book.kind, book, rec.credits);
+  const d = creditsDiffer(book.kind, book, rec.credits, !!rec.mixed);
   if (d === null) return 'unproven';
   return d ? 'wrong' : 'kept';
 }

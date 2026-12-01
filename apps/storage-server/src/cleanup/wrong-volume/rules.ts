@@ -13,7 +13,7 @@
  * stored record prints that same wrong number and not the book's.
  */
 import { printedNumber, squash } from '../stage4/series-order';
-import { kindVerdict, labelKind, type KindVerdict } from './kind';
+import { kindVerdict, labelKind, mixedLabel, type KindVerdict } from './kind';
 
 export type WvVerdict = 'wrong' | 'right' | 'unknown';
 
@@ -171,7 +171,12 @@ export function isbnKind(
   const r = recordKind(record);
   const v = kindVerdict(
     { kind: b, authors: book.authors ?? [], illustrators: book.illustrators ?? [] },
-    { source: 'openbd', kind: r, credits: record.credits ?? null },
+    {
+      source: 'openbd',
+      kind: r,
+      credits: record.credits ?? null,
+      mixed: mixedLabel(record.label),
+    },
   );
   if (!b || !r || !v) return null;
   const why =

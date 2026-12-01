@@ -41,7 +41,7 @@ import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
 import type { Stage2Book } from '../stage2-snapshot';
-import { IdKinds } from './id-kind';
+import { absorbNativelySeries, IdKinds } from './id-kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
 import type { OpenbdRecord, WvVerdict } from './rules';
 import { bookKind, bookNumber, followedWrong, hasKindTag, isbnMisfit, OPENBD_BATCH } from './rules';
@@ -63,6 +63,8 @@ interface Judged {
   ids: Record<string, WvIdView>;
   /** An Amazon id whose product page must be read first (its credits). */
   askPage: string | null;
+  /** The ISBN a Natively page names, to read from openBD first (its record decides). */
+  askIsbn: string | null;
 }
 
 /** Ids a 読書メーター listing gives (its own id, its store list, and Natively found by its ISBN). */
@@ -137,6 +139,8 @@ export interface WvProgress {
     restored?: number;
   };
   spot: { drawnAt: number | null; size: number };
+  /** The stored Natively series pages read into natively_kinds before select (by key). */
+  nativelySeries?: { cursor: string; pages: number; done: boolean };
   write: { rebuilt: boolean; batches: string[]; waiting: string | null; finishedAt: number | null };
   times: Record<string, number>;
   longestStepMs: number;
@@ -245,6 +249,8 @@ export class WrongVolumePass {
   /** The snapshot's Calibre ids in order, kept while the snapshot is the same. */
   private ids: { stamp: number; list: number[] } | null = null;
   private readonly kinds: IdKinds;
+  /** The ISBNs Natively pages name that this process asked openBD about (once each). */
+  private readonly askedIsbns = new Set<string>();
 
   constructor(private readonly deps: WrongVolumeDeps) {
     this.db = deps.db;
@@ -392,7 +398,41 @@ export class WrongVolumePass {
     return this.ids.list;
   }
 
+  /**
+   * Every stored Natively series page into natively_kinds first (each entry's type and credits):
+   * the Natively ids store links took from a series page are typed only there, and its rows of
+   * an earlier run are gone (the rehearsal of 2026-11-30: 20 such ids were not judged). A few
+   * pages a step, by key.
+   */
+  private indexNativelySeries(p: WvProgress): void {
+    const s = (p.nativelySeries ??= { cursor: 'series:', pages: 0, done: false });
+    const rows = this.db
+      .prepare(
+        `SELECT id, key FROM fetch_requests WHERE site = 'natively' AND key > ? AND key < 'series;'
+           AND state = 'done' ORDER BY key LIMIT 8`,
+      )
+      .all(s.cursor) as { id: number; key: string }[];
+    if (!rows.length) {
+      s.done = true;
+      return;
+    }
+    const t0 = performance.now();
+    for (const [i, r] of rows.entries()) {
+      if (i > 0 && performance.now() - t0 > SLICE_MS) break;
+      s.cursor = r.key;
+      const body = this.deps.queue.readAnswer(r.id);
+      if (body) {
+        absorbNativelySeries(this.db, body.toString('utf8'));
+        s.pages++;
+      }
+    }
+  }
+
   private selectStep(p: WvProgress): WvStep {
+    if (!p.nativelySeries?.done) {
+      this.indexNativelySeries(p);
+      return 'more';
+    }
     const a = this.deps.analysis;
     const ids = this.snapshotIds();
     const snap = a.loadSnapshot(this.lib);
@@ -628,6 +668,7 @@ export class WrongVolumePass {
     }
     // The Amazon and Natively ids by their own records (whoever wrote them).
     let askPage: string | null = null;
+    let askIsbn: string | null = null;
     const kind = bookKind(book?.tags ?? [], this.charsOf(uuid));
     if (kind) {
       const who = { kind, ...peopleOf(book) };
@@ -641,6 +682,7 @@ export class WrongVolumePass {
         const n = this.kinds.nativelyKind(who, ids.natively);
         if (n.verdict) views.natively = { title: n.title, verdict: n.verdict, why: n.why };
         if (n.verdict === 'wrong') removals.natively = ids.natively;
+        else if (n.askIsbn && !this.askedIsbns.has(n.askIsbn)) askIsbn = n.askIsbn;
       }
       if (verdict !== 'wrong') {
         const idWrong = Object.values(views).find((v) => v.verdict === 'wrong');
@@ -664,6 +706,7 @@ export class WrongVolumePass {
       removals: verdict === 'wrong' ? removals : null,
       ids: views,
       askPage,
+      askIsbn,
     };
   }
 
@@ -745,6 +788,8 @@ export class WrongVolumePass {
       `UPDATE wrong_volume_books SET state = 'asked', request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
     );
     const t0 = performance.now();
+    /** Books waiting for the ISBN their Natively page names (asked in one request below). */
+    const isbnAsks: { uuid: string; isbn: string }[] = [];
     db.transaction(() => {
       for (const [i, r] of rows.entries()) {
         if (i > 0 && performance.now() - t0 > SLICE_MS) break;
@@ -789,6 +834,10 @@ export class WrongVolumePass {
             continue;
           }
         }
+        if (j.askIsbn && r.state !== 'refused') {
+          isbnAsks.push({ uuid: r.calibre_uuid, isbn: j.askIsbn });
+          continue;
+        }
         p.decide.done++;
         set.run(
           j.verdict,
@@ -801,6 +850,22 @@ export class WrongVolumePass {
           this.lib,
           r.calibre_uuid,
         );
+      }
+      // The ISBNs their Natively pages name: one openBD request; each asked once a run (an ISBN
+      // that can't be read leaves the Natively id judged by Natively alone).
+      if (isbnAsks.length) {
+        for (const x of isbnAsks) this.askedIsbns.add(x.isbn);
+        const q = this.deps.queue.enqueue(
+          openbdRequest(
+            isbnAsks.map((x) => x.isbn),
+            WV_PRIORITY,
+          ),
+          null,
+        );
+        if (q.state === 'queued' || q.state === 'leased') {
+          for (const x of isbnAsks) toAsk.run(q.id, Date.now(), this.lib, x.uuid);
+          p.ask.requests++;
+        } else if (q.state === 'done') absorbOpenbd(db, this.deps.queue, q.id);
       }
     })();
     return 'more';

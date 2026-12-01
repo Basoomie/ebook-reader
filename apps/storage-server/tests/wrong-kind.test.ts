@@ -9,6 +9,7 @@ import {
   creditsDiffer,
   kindVerdict,
   labelKind,
+  mixedLabel,
   nativelyKind,
   parseNativelyKind,
   parseNativelySeriesKinds,
@@ -50,6 +51,25 @@ describe('the kind of edition: labels', () => {
       'comic',
     );
     expect(amazonKind('ゴブリンスレイヤー')).toBeNull();
+  });
+
+  it('knows the comic labels that print novels too', () => {
+    expect(mixedLabel('KCDX')).toBe(true);
+    expect(mixedLabel('KCDX. 週刊少年マガジン')).toBe(true);
+    expect(mixedLabel('ＫＣデラックス')).toBe(true);
+    expect(mixedLabel('講談社漫画文庫')).toBe(true);
+    expect(mixedLabel('MFC')).toBe(false);
+    // Under a mixed label a novel's comic needs someone the book credits nowhere.
+    const book = { kind: 'text' as const, authors: ['あさのハジメ'], illustrators: ['春場ねぎ'] };
+    const rec = { source: 'openbd' as const, kind: 'comic' as const, mixed: true };
+    expect(kindVerdict(book, { ...rec, credits: ['春場, ねぎ', 'あさの, ハジメ'] })).toBe('kept');
+    // 第七王子 (KCDX): 石沢庸介 draws the manga.
+    expect(
+      kindVerdict(
+        { kind: 'text', authors: ['謙虚なサークル'], illustrators: ['メル。'] },
+        { ...rec, credits: ['石沢, 庸介', 'メル。', '謙虚なサークル'] },
+      ),
+    ).toBe('wrong');
   });
 
   it('reads Natively’s types', () => {
@@ -177,8 +197,9 @@ describe('the kind of edition: credits', () => {
         {
           ...book,
           title: '五等分の花嫁【春夏秋冬】（1）',
-          authors: ['あさのハジメ', '春場ねぎ'],
-          illustrators: [],
+          // As Calibre has it: 春場ねぎ the illustrator (KCデラックス ラノベ, the novel's own ISBN).
+          authors: ['あさのハジメ'],
+          illustrators: ['春場ねぎ'],
         },
         {
           title: '五等分の花嫁〈春夏秋冬〉. 1',
