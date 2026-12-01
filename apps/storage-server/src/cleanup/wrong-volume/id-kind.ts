@@ -170,10 +170,15 @@ export class IdKinds {
     const n = this.natively(id);
     if (!n) return { verdict: null, title: null, why: null, askIsbn: null };
     // The page's own ISBN record decides first when it gives a kind (Natively types some light
-    // novels "Manga"; their ISBN is the novel's label with the novelist alone credited).
+    // novels "Manga"; their ISBN is the novel's label with the novelist alone credited). Either
+    // one saying the book's own kind is enough: manga reprinted in 文庫 editions carry a novel
+    // label on Natively's Manga pages (クレヨンしんちゃん in 双葉文庫名作シリーズ, COCOON in
+    // 秋田文庫; run 3's Preview, 2026-12-01).
     const rec = n.isbn13 ? openbdRecord(this.db, n.isbn13) : null;
     const rk = rec ? recordKind(rec) : null;
-    const kind = rk ?? nativelyKind(n.type);
+    const tk = nativelyKind(n.type);
+    const own = book.kind === 'text' ? 'text' : book.kind === 'manga' ? 'comic' : null;
+    const kind = own && (rk === own || tk === own) ? own : (rk ?? tk);
     const credits = rk && rec?.credits ? rec.credits : n.credits;
     const v = kindVerdict(book, {
       source: rk ? 'openbd' : 'natively',
