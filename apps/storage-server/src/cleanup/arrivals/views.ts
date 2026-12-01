@@ -474,21 +474,27 @@ export function pictureCounts(db: Database.Database, pairKey: string) {
   ).n;
   const files = db
     .prepare(
-      `SELECT f.outcome, json_extract(f.facts_json, '$.held') AS held, COUNT(*) AS n
+      `SELECT f.outcome, json_extract(f.facts_json, '$.held') AS held,
+         json_extract(f.facts_json, '$.addedAs') IS NOT NULL AS addedAs, COUNT(*) AS n
        FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
        JOIN calibre_arrival_files f ON f.id = u.file_id
-       WHERE u.pair_key = ? AND u.gone_at IS NULL GROUP BY f.outcome, held`,
+       WHERE u.pair_key = ? AND u.gone_at IS NULL GROUP BY f.outcome, held, addedAs`,
     )
-    .all(pairKey) as { outcome: string; held: string | null; n: number }[];
-  const sum = (pred: (r: { outcome: string; held: string | null }) => boolean) =>
+    .all(pairKey) as { outcome: string; held: string | null; addedAs: number; n: number }[];
+  const sum = (pred: (r: { outcome: string; held: string | null; addedAs: number }) => boolean) =>
     files.filter(pred).reduce((a, r) => a + r.n, 0);
+  // A better copy keeps the outcome 'better' once added (with $.addedAs): added, not to add.
+  const added = (r: { outcome: string; addedAs: number }) =>
+    r.outcome === 'added' || (r.outcome === 'better' && r.addedAs === 1);
   return {
     ...out,
     archives: splitArchives,
-    wouldAdd: sum((r) => (r.outcome === 'new' || r.outcome === 'better') && r.held === null),
+    wouldAdd: sum(
+      (r) => (r.outcome === 'new' || r.outcome === 'better') && r.held === null && !added(r),
+    ),
     notIdentified: sum((r) => r.held !== null && r.held !== 'you'),
     copies: sum((r) => r.outcome === 'identical' || r.outcome === 'duplicate'),
-    added: sum((r) => r.outcome === 'added'),
+    added: sum(added),
   };
 }
 
