@@ -65,6 +65,8 @@ import {
 
 /** Switch batches are numbered from here, so a report never meets a build batch's id. */
 export const SWITCH_BATCH_BASE = 1_000_000_000;
+/** Audio by its name (stage 1's kinds, for a file stage 1 no longer lists). */
+const AUDIO_FILE = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
 const AUDIO_EXT = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
 /** The old copy script's files at the library's root (checklist section 4). */
 const INVENTORY = [
@@ -588,6 +590,10 @@ export class AudioSwitch {
              done_at = NULL WHERE run_id = ? AND phase = ? AND state = 'failed'`,
         )
         .run(p.runId, p.phase);
+    // The files step's list is built again and every file read again (WP22b follow-up: a list
+    // built from stage 1's re-listing of the new library paused the English deletion).
+    if (p?.phase === 'files')
+      this.db.prepare('DELETE FROM audio_switch_files WHERE run_id = ?').run(p.runId);
     this.setPause(null);
   }
 
@@ -1848,23 +1854,34 @@ export class AudioSwitch {
       // The Japanese library: its PDFs and archives (checklist section 4). WP22b, the English
       // library: every file that isn't audio or Audiobookshelf's own (the user: every non-audio
       // file accounted for before the deletion).
+      // The old library as the build's walk saw it (proven unchanged by stage 6's check): stage 1
+      // may since have listed the new library (a daily run after the switch, WP22b follow-up).
+      const a = this.deps.stage6.progress()!.analysisId;
+      const kindOf = this.db.prepare(
+        `SELECT kind, ext FROM audio_files WHERE library = ? AND root = 'library' AND rel_path = ? LIMIT 1`,
+      );
       const lib = (
         this.db
           .prepare(
-            this.lib.primary
-              ? `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
-                 WHERE library = ? AND root = 'library' AND gone_at IS NULL AND (kind = 'archive' OR ext = '.pdf')`
-              : `SELECT rel_path, rel_path_raw, size, kind, ext FROM audio_files
-                 WHERE library = ? AND root = 'library' AND gone_at IS NULL AND kind <> 'audio'`,
+            `SELECT rel, raw, size FROM audio_build_manifest
+             WHERE analysis_id = ? AND phase = 'before' AND root = 'library' AND is_dir = 0`,
           )
-          .all(this.lib.key) as {
-          rel_path: string;
-          rel_path_raw: string | null;
-          size: number;
-          kind: string;
-          ext: string;
-        }[]
-      ).filter((f) => this.lib.primary || !ABS_OWN.test(f.rel_path));
+          .all(a) as { rel: string; raw: string | null; size: number }[]
+      )
+        .map((m) => {
+          const k = kindOf.get(this.lib.key, m.rel) as { kind: string; ext: string } | undefined;
+          return {
+            rel_path: m.rel,
+            rel_path_raw: m.raw,
+            size: m.size,
+            kind: k?.kind ?? (AUDIO_FILE.test(m.rel) ? 'audio' : 'other'),
+            ext: (k?.ext ?? path.extname(m.rel)).toLowerCase(),
+          };
+        })
+        .filter((f) =>
+          this.lib.primary ? f.kind === 'archive' || f.ext === '.pdf' : f.kind !== 'audio',
+        )
+        .filter((f) => this.lib.primary || !ABS_OWN.test(f.rel_path));
       const twin = this.db.prepare(
         `SELECT rel_path, rel_path_raw FROM audio_files WHERE library = ? AND root = 'torrents' AND gone_at IS NULL AND size = ?
          AND (rel_path = ? OR rel_path LIKE ? ESCAPE '\\') ORDER BY rel_path LIMIT 1`,
