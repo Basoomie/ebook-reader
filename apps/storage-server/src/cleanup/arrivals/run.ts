@@ -66,7 +66,6 @@ import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './cat
 import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
 import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
-  ANILIST_FETCHER_VERSION,
   IDENTIFY_VERSION,
   identifyStep,
   identityKeys,
@@ -3248,16 +3247,21 @@ export class BookArrivals {
       });
     if (!ready.length) return [];
     const ph = ready.map(() => '?').join(', ');
+    // Manga part C: a converted picture book is added only while its folder converts (user,
+    // 2026-11-30: switching "Convert picture books" off keeps them out until it is on again).
+    const conv = this.convertingPairs(ready);
+    const cph = conv.length ? conv.map(() => '?').join(', ') : "''";
     return (
       this.db
         .prepare(
           `SELECT id FROM calibre_arrival_files WHERE outcome IN ('new', 'better') AND pair_key IN (${ph})
              AND gone_at IS NULL AND json_extract(facts_json, '$.compared') IS NOT NULL
+             AND (unit_id IS NULL OR pair_key IN (${cph}))
            AND json_extract(facts_json, '$.held') IS NULL AND id NOT IN (SELECT file_id FROM calibre_arrival_batch_items i
                JOIN calibre_arrival_batches b ON b.id = i.batch_id WHERE b.kind = 'add' AND i.state <> 'failed')
            ORDER BY id`,
         )
-        .all(...ready) as { id: number }[]
+        .all(...ready, ...conv) as { id: number }[]
     ).map((r) => r.id);
   }
 
@@ -4769,6 +4773,16 @@ export class BookArrivals {
       this.conversions.prune();
       p.phaseStartDone = 1;
     }
+    // The count first (a query): the bar's "N of M" and time left also while the disk steps
+    // below wait for Calibre (2026-11-30, stop 2: the bar showed only the step, no time left).
+    const counted = (): number => {
+      const o = this.conversions.open(keys);
+      const left = o.queued + o.converting + o.check;
+      c.total = Math.max(c.total, c.done + left);
+      c.done = c.total - left;
+      return left;
+    };
+    counted();
     // Volumes with extras: their extra pages compared with the volume's (reads the sources).
     const decided = await this.withDisk(
       p,
@@ -4784,10 +4798,8 @@ export class BookArrivals {
     );
     if (built === null) return 'wait';
     const checked = await this.conversions.checkConverted(keys, shouldStop);
+    const left = counted();
     const o = this.conversions.open(keys);
-    const left = o.queued + o.converting + o.check;
-    c.total = Math.max(c.total, c.done + left);
-    c.done = c.total - left;
     if (left === 0) {
       this.next(run.id, p, 'identify');
       return 'more';
@@ -4913,9 +4925,6 @@ export class BookArrivals {
     }
     const s = getSettings(this.db).convert;
     const queue = this.deps.queue;
-    const fv = this.db.prepare('SELECT version FROM fetcher_status WHERE id = 1').get() as
-      | { version: string | null }
-      | undefined;
     let waiting = 0;
     // The volumes this run's converted books were identified as (a second copy of one is held).
     const twins = new Map<string, number>();
@@ -4945,7 +4954,10 @@ export class BookArrivals {
             queue,
             manga: () => this.libraryManga(),
             coverMaxBits: s.coverMaxBits,
-            anilist: () => versionAtLeast(fv?.version ?? null, ANILIST_FETCHER_VERSION),
+            // The fetch queue gives AniList's requests only to a fetcher of 1.7.0 or later
+            // (fetcher_status is one row the last fetcher to report overwrites: fetch2 at 1.4.0
+            // made AniList look missing, 2026-11-30 stop 2).
+            anilist: () => true,
             libraryId,
           },
           u.id,

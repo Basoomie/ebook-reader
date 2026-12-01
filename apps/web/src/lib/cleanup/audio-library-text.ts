@@ -14,6 +14,8 @@ const AI_CLAUSES: [RegExp, string][] = [
     /(?<![A-Za-z])([Tt])he five library-only files/g,
     '$1he library-only files (and your other files with no torrent twin)'
   ],
+  // The old copy script's files were the Japanese library's only (the inventory copy).
+  [/ and the old copy script’s files are kept in _inventory\/old-copy-script/g, ''],
   [/japanese-generated-new/g, '(no AI books)'],
   [/japanese-generated/g, '(no AI books)']
 ];

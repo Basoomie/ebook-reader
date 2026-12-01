@@ -563,7 +563,12 @@ export class AudioStage7 {
   brief(): { running: boolean; off: boolean; lastScheduledDay: string | null } {
     return {
       running: this.current() !== null,
-      off: getAudioStage(this.db, this.r(STAGE7)).mode === 'off',
+      // A paused run won't run today either (the Japanese run paused on stage 8's gate since
+      // 2026-11-25 held every English scheduled run): the other library doesn't wait for it.
+      off: (() => {
+        const st = getAudioStage(this.db, this.r(STAGE7));
+        return st.mode === 'off' || !!st.pauseReason;
+      })(),
       lastScheduledDay: this.row().lastScheduledDay ?? null,
     };
   }

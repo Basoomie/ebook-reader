@@ -58,6 +58,8 @@ export const LIBRARY_BATCH_BASE = 3_000_000_000;
 export const LIBRARY_SIDECAR_VERSION = '1.4.2';
 /** WP22b: the sidecar that knows the English library's folders. */
 export const ENGLISH_SIDECAR_VERSION = '1.5.0';
+/** WP22b follow-up: a link may go up from a part folder into its book's own folder (1.6.0). */
+export const LIFT_SIDECAR_VERSION = '1.6.0';
 const HOLD_MS = 2000;
 const SLICE = 200;
 /** metadata.json and covers in a book folder: ours or Audiobookshelf's, never the reader's. */
@@ -266,7 +268,8 @@ export class LibraryChanges {
     this.L = `${this.lib.liveFolders.main}/`;
     this.OWNER = ownerOf(this.lib, DISK_OWNERS.audio7);
     this.READER_ROOTS = readerRoots(this.lib);
-    this.sidecarMin = this.lib.primary ? LIBRARY_SIDECAR_VERSION : ENGLISH_SIDECAR_VERSION;
+    // Every library's changes may join part folders (WP22b follow-up), which needs 1.6.0.
+    this.sidecarMin = LIFT_SIDECAR_VERSION;
   }
 
   start(mode: 'analyse' | 'on'): ChangesProgress {
@@ -1071,13 +1074,28 @@ export class LibraryChanges {
           marks.set(m.libraryItemId, l);
         }
       }
+      // Each item under every folder above it (one pass over the items).
+      const under = new Map<string, string[]>();
+      for (const [r, x] of items) {
+        const parts = r.split('/');
+        for (let i = 1; i <= parts.length; i++) {
+          const k = parts.slice(0, i).join('/');
+          const l = under.get(k);
+          if (l) l.push(x);
+          else under.set(k, [x]);
+        }
+      }
       for (const b of books) {
         if (b.area !== 'main') continue;
-        const id = items.get(b.folder.slice(this.L.length)) ?? null;
-        const pr = id ? (progress.get(id) ?? []) : [];
-        const bm = id ? (marks.get(id) ?? []) : [];
+        const rel = b.folder.slice(this.L.length);
+        const id = items.get(rel) ?? null;
+        // WP22b follow-up: a book whose part folders ABS reads as items of their own: their
+        // listening counts as the book's (the join renames their files).
+        const ids = under.get(rel) ?? [];
+        const pr = ids.flatMap((x) => progress.get(x) ?? []);
+        const bm = ids.flatMap((x) => marks.get(x) ?? []);
         out.set(b.id, {
-          found: id !== null,
+          found: ids.length > 0,
           itemId: id,
           inProgress: pr.some((x) => !x.isFinished && x.currentTime > 0),
           finished: pr.some((x) => x.isFinished),
