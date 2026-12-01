@@ -39,6 +39,13 @@ import { storedZipSize, writeStoredZip, type ZipEntry } from '../src/cleanup/arr
 import { archiveFormat } from '../src/cleanup/arrivals/convert';
 import { decideExtras, pageHashes } from '../src/cleanup/arrivals/extras';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
+import { CONVERTED_CHECK_MS } from '../src/cleanup/arrivals/converted-books';
+import {
+  EVIDENCE_VERSION,
+  loadEvidence,
+  saveEvidence,
+  type FileEvidence,
+} from '../src/cleanup/stage2';
 import { ZipFile } from '../src/migration/zip-read';
 import { openSourceFile } from '../src/calibre/source-fs';
 import { COUNTER_BUNDLE } from '../src/counts/counter-bundle';
@@ -1263,4 +1270,110 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       'book.cbz',
     ]);
   }, 300_000);
+
+  it('a converted book in Calibre: its placeholder metadata is never read, and what it caused is withdrawn once (stop 3)', async () => {
+    const lib = env.libraryId();
+    // The claimed batch's books, added (the sidecar's report, as live).
+    const items = env.cleanupDb
+      .prepare(
+        `SELECT i.id, f.unit_id FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
+         WHERE f.unit_id IS NOT NULL`,
+      )
+      .all() as { id: number; unit_id: number }[];
+    expect(items.length).toBeGreaterThan(0);
+    for (const it of items)
+      env.cleanupDb
+        .prepare(
+          `UPDATE calibre_arrival_batch_items SET state = 'added', calibre_uuid = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(`conv-${it.id}`, Date.now(), it.id);
+    const conv = `conv-${items[0].id}`;
+    // Stage 2's evidence of the converted EPUB: calibre's placeholder; another book's as read.
+    const ev = (): FileEvidence => ({
+      v: EVIDENCE_VERSION,
+      path: 'x/in.epub',
+      size: 1,
+      mtimeMs: 1,
+      file: {
+        title: 'in',
+        creators: [{ name: 'Unknown', role: null, fileAs: null }] as never,
+        publishers: ['p'],
+        languages: ['ja'],
+        identifiers: ['x'],
+        asin: null,
+        cover: null,
+      },
+      error: null,
+      cover: null,
+      readAt: 1,
+    });
+    // The set of converted books is looked at again at most every few seconds.
+    await new Promise((r) => setTimeout(r, CONVERTED_CHECK_MS + 100));
+    saveEvidence(env.cleanupDb, lib, conv, ev());
+    saveEvidence(env.cleanupDb, lib, 'other-book', ev());
+    const got = loadEvidence(env.cleanupDb, lib, conv)!.file!;
+    expect(got).toMatchObject({ title: null, creators: [], publishers: [], languages: ['ja'] });
+    expect(loadEvidence(env.cleanupDb, lib, 'other-book')!.file!.title).toBe('in');
+    // The proposals the placeholder caused, and three that stay: an auto one from the file's
+    // pages, one you decided, and another book's.
+    const add = env.cleanupDb.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, review_reason, state, analysis_id, decided_by, created_at, updated_at)
+       VALUES (?, ?, 1, ?, ?, NULL, ?, ?, '{}', ?, NULL, 'proposed', 'arrivals:9', ?, 1, 1)`,
+    );
+    const junk = [
+      add.run(2, lib, conv, 'title', '"in"', 'file-unconfirmed', 'review', null).lastInsertRowid,
+      add.run(4, lib, conv, 'title', '"In These Words"', 'ai:secondary_guess', 'review', null)
+        .lastInsertRowid,
+      add.run(4, lib, conv, 'authors', '["Guilt|Pleasure"]', 'ai:secondary_guess', 'review', null)
+        .lastInsertRowid,
+      add.run(4, lib, conv, 'series', '{"name":null}', 'ai:secondary_guess', 'review', null)
+        .lastInsertRowid,
+      add.run(4, lib, conv, 'authors', '["Unknown"]', 'ai:rules_guess', 'review', null)
+        .lastInsertRowid,
+    ];
+    const kept = [
+      add.run(4, lib, conv, 'kind', '"manga"', 'file', 'auto', null).lastInsertRowid,
+      // What both models agree on (live: the joins of とらドラ! and とらドラ！), and an author
+      // sort read from the identified people.
+      add.run(
+        4,
+        lib,
+        conv,
+        'series',
+        '{"name":"とらドラ!","index":5}',
+        'ai:both_models',
+        'review',
+        null,
+      ).lastInsertRowid,
+      add.run(4, lib, conv, 'author_sort', '"タニガワ, ナガル"', 'generated', 'review', null)
+        .lastInsertRowid,
+      add.run(2, lib, conv, 'title', '"in"', 'file-unconfirmed', 'review', 'you').lastInsertRowid,
+      add.run(2, lib, 'other-book', 'title', '"in"', 'file-unconfirmed', 'review', null)
+        .lastInsertRowid,
+    ];
+    const arrivals = env.service.arrivals as unknown as {
+      withdrawPlaceholderProposals(keys: string[], lib: string): void;
+    };
+    arrivals.withdrawPlaceholderProposals(['mg|manga'], lib);
+    const left = (ids: (number | bigint)[]) =>
+      ids.filter((id) =>
+        env.cleanupDb.prepare('SELECT 1 FROM proposed_changes WHERE id = ?').get(id),
+      ).length;
+    expect(left(junk)).toBe(0);
+    expect(left(kept)).toBe(kept.length);
+    // Once: a proposal made later (from clean evidence) is never withdrawn by it.
+    const later = add.run(
+      4,
+      lib,
+      conv,
+      'title',
+      '"よつばと! 14"',
+      'ai:secondary_guess',
+      'review',
+      null,
+    ).lastInsertRowid;
+    arrivals.withdrawPlaceholderProposals(['mg|manga'], lib);
+    expect(left([later])).toBe(1);
+  }, 120_000);
 });

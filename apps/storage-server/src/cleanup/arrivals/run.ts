@@ -70,6 +70,7 @@ import {
   identifyStep,
   identityKeys,
   nameKey,
+  oneSpelling,
   volumeKey,
   type IdentifyState,
   type LibraryManga,
@@ -4910,6 +4911,7 @@ export class BookArrivals {
       return 'more';
     }
     const ph = keys.map(() => '?').join(', ');
+    this.withdrawPlaceholderProposals(keys, libraryId);
     this.reopenIdentified(keys);
     const open = this.db
       .prepare(
@@ -4936,6 +4938,7 @@ export class BookArrivals {
       )
       .all(...keys) as { id: number; facts_json: string }[])
       for (const k of (JSON.parse(r.facts_json) as { idKeys: string[] }).idKeys) twins.set(k, r.id);
+    const spelling = this.seriesSpelling(keys);
     for (const f of open) {
       if (shouldStop()) return 'wait';
       const u = this.conversions.unitOfFile(f.id);
@@ -4976,6 +4979,15 @@ export class BookArrivals {
       c.done++;
       const facts = f.facts_json ? (JSON.parse(f.facts_json) as Record<string, unknown>) : {};
       facts.identified = st.identity ? st.identity.how : 'no';
+      if (st.identity?.series) {
+        // One spelling per series (stop 3: とらドラ! and とらドラ！ became two series): the one the
+        // library has, else the one an earlier book of these folders was identified with.
+        const series = oneSpelling(spelling, st.identity.series);
+        if (series !== st.identity.series) st = { ...st, identity: { ...st.identity, series } };
+        this.db
+          .prepare('UPDATE calibre_arrival_units SET identify_json = ? WHERE id = ?')
+          .run(JSON.stringify(st), u.id);
+      }
       if (st.identity) {
         const fitted = this.titleFacts(st.identity.title, st.identity.authors);
         Object.assign(facts, fitted);
@@ -5073,6 +5085,78 @@ export class BookArrivals {
           .run(JSON.stringify(facts), r.id);
       }
     })();
+  }
+
+  /**
+   * Once per converted book in Calibre: the open proposals its placeholder metadata caused are
+   * withdrawn (stop 3, 2026-12-01: stage 2 proposed the title "in" for all 334 added books, and
+   * stage 4's models guessed other titles, people and series from it). Stage 2's proposals from
+   * the file, and stage 4's guesses of title, people and series (one model's, or the rules'
+   * guess: "In These Words", "Unknown"); what both models agree on stays (it proposed joining
+   * とらドラ! and とらドラ！). Never one decided or in a batch; stages 2 and 4 read no
+   * placeholder metadata any more (converted-books.ts).
+   */
+  private withdrawPlaceholderProposals(keys: string[], libraryId: string): void {
+    const ph = keys.map(() => '?').join(', ');
+    const books = this.db
+      .prepare(
+        `SELECT u.id AS unit, i.calibre_uuid AS uuid FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+           JOIN calibre_arrival_units u ON u.id = f.unit_id
+           JOIN calibre_arrival_batch_items i ON i.file_id = f.id
+         WHERE f.unit_id IS NOT NULL AND f.pair_key IN (${ph}) AND i.state = 'added'
+           AND i.calibre_uuid IS NOT NULL
+           AND json_extract(u.identify_json, '$.placeholdersWithdrawn') IS NULL`,
+      )
+      .all(...keys) as { unit: number; uuid: string }[];
+    if (!books.length) return;
+    const del = this.db.prepare(
+      `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND state = 'proposed' AND decided_by IS NULL
+         AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)
+         AND ((stage = 2 AND source IN ('file', 'file-unconfirmed'))
+           OR (stage = 4 AND class = 'review' AND field IN ('title', 'authors', 'series')
+             AND source IN ('ai:secondary_guess', 'ai:rules_guess')))`,
+    );
+    const mark = this.db.prepare(
+      `UPDATE calibre_arrival_units SET identify_json = json_set(identify_json, '$.placeholdersWithdrawn', 1)
+       WHERE id = ?`,
+    );
+    let n = 0;
+    this.db.transaction(() => {
+      for (const b of books) {
+        n += del.run(libraryId, b.uuid).changes;
+        mark.run(b.unit);
+      }
+    })();
+    if (n)
+      this.log(
+        `New arrivals: ${n} proposals withdrawn that converted books' placeholder metadata caused`,
+      );
+  }
+
+  /**
+   * The series spellings a new identification follows, by nameKey: the libraries' manga series
+   * first, then those the converted books of these folders were identified with (oldest first).
+   */
+  private seriesSpelling(keys: string[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const [k, list] of this.libraryMangaIndex().map)
+      if (list.length) out.set(k, list[0].series);
+    const ph = keys.map(() => '?').join(', ');
+    for (const r of this.db
+      .prepare(
+        `SELECT json_extract(u.identify_json, '$.identity.series') AS s
+           FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+           JOIN calibre_arrival_units u ON u.id = f.unit_id
+         WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.pair_key IN (${ph})
+           AND json_extract(u.identify_json, '$.identity.series') IS NOT NULL
+         ORDER BY u.id`,
+      )
+      .all(...keys) as { s: string }[]) {
+      const k = nameKey(r.s);
+      if (k && !out.has(k)) out.set(k, r.s);
+    }
+    return out;
   }
 
   /** Holds the other book of two identified as one volume (its review says why). */

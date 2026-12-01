@@ -101,6 +101,7 @@ import {
 } from './proposals';
 import { storedAiValues, type Stage4AiValues } from './ai-decide';
 import { FetchQueue, LABELED_PRIORITY } from './queue';
+import { blankRefFile, isConvertedBook } from '../arrivals/converted-books';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
 import type { RefRecord } from './rules-v3';
@@ -1090,7 +1091,11 @@ export class Stage4Analysis {
       .get(libraryId, uuid, REF_KIND) as { data: Buffer } | undefined;
     if (!r) return null;
     try {
-      return ungz<RefEvidence>(r.data);
+      const ev = ungz<RefEvidence>(r.data);
+      // Manga part C: a converted picture book's file title and people are calibre's placeholder.
+      return ev.file && isConvertedBook(this.db, uuid)
+        ? { ...ev, file: blankRefFile(ev.file) }
+        : ev;
     } catch {
       return null;
     }
