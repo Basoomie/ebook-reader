@@ -1177,12 +1177,15 @@ export class BookmeterMore {
       .get(lib, uuid);
     const hit = JSON.parse(row.hit_json) as BmHit;
     const stores = (row.stores_json ? JSON.parse(row.stores_json) : {}) as StoreIds;
+    // Never an id held by another book, nor one of another volume or the other kind of edition.
+    const held = this.deps.analysis.heldElsewhere(lib, uuid);
+    const refused = this.deps.analysis.refusesId(lib, book);
     const { ids, added } = addedIds(
       book.identifiers,
       hit.id,
       stores,
       (isbn) => this.deps.analysis.nativelyId(hit.asin ?? null, isbn),
-      this.deps.analysis.heldElsewhere(lib, uuid),
+      (k, v) => held(k, v) || refused(k, v),
     );
     const now = Date.now();
     let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';

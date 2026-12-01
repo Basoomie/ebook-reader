@@ -127,6 +127,8 @@ function standIn(books: Map<string, Book>): Stage4Analysis {
     nativelyId: (_asin: string | null, isbn: string | null) =>
       isbn === '9784000000001' ? 'nat1' : null,
     heldElsewhere: () => () => false,
+    // Another volume or the other kind of edition (wrong-volume/kind.ts): none here.
+    refusesId: () => () => false,
   } as unknown as Stage4Analysis;
 }
 

@@ -1252,11 +1252,19 @@ export class AudioStage6 {
       const aiArea = this.lib.buildFolders.ai ?? '/';
       // Audiobookshelf's files are allowed whenever the switch checks (a library on the new
       // folders may have scanned them, also before an Undo).
+      // A metadata.json Audiobookshelf wrote for a folder it reads as an item of its own (the
+      // part folders of a book, WP22b follow-up) is its own file too, inside a planned folder only.
+      const plannedDsts = new Set(plannedEntries.map((x) => x.dst));
+      const absMetadata = (rel: string) =>
+        /(^|\/)metadata\.json$/.test(rel) &&
+        !plannedDsts.has(rel) &&
+        plannedDsts.has(rel.slice(0, rel.lastIndexOf('/')));
       const kept = ctx
         ? entries.filter(
             (e) =>
               !ABS_OWN_FILE.test(e.rel) &&
-              !(e.rel.startsWith(`${aiArea}/`) && !plannedEntries.some((x) => x.dst === e.rel)),
+              !absMetadata(e.rel) &&
+              !(e.rel.startsWith(`${aiArea}/`) && !plannedDsts.has(e.rel)),
           )
         : entries;
       newTree = compareNewTree(kept, plannedEntries);

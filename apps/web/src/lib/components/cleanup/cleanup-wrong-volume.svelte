@@ -22,8 +22,10 @@
     wvBar,
     wvBookLine,
     wvLines,
-    wvRecordLine,
+    wvListLine,
     wvSpotLine,
+    wvSpotRecordLine,
+    wvSpotValue,
     type WvMode,
     type WvRemoval,
     type WvSpotItem,
@@ -215,8 +217,9 @@
       <details on:toggle={spotToggled} data-testid="wv-spot">
         <summary class="cursor-pointer text-sm">The spot check ({n(status.spot.size)} ids)</summary>
         <p class="mt-1 text-sm text-c-muted">
-          Right: the id is another volume’s, not this book’s (open its page). Wrong: it is this
-          book’s (or you can’t tell).
+          Right: the id is another volume’s or the other kind of edition’s, not this book’s (open
+          its page); for an ISBN put back, it is this book’s own. Wrong: otherwise (or you can’t
+          tell).
         </p>
         {#if spot}
           <div class="mt-1 flex flex-col">
@@ -227,14 +230,14 @@
               >
                 <span class="text-xs text-c-muted">{i + 1} · {KEY_LABELS[m.key] ?? m.key}</span>
                 <span class="text-sm font-bold">{wvBookLine(m.book)}</span>
-                <span class="text-sm">{wvRecordLine(m.book)}</span>
-                {#if idUrl(m.key, m.book.removals[m.key] ?? '')}
+                <span class="text-sm">{wvSpotRecordLine(m.book, m.key)}</span>
+                {#if idUrl(m.key, wvSpotValue(m.book, m.key))}
                   <a
                     class="text-sm underline"
-                    href={idUrl(m.key, m.book.removals[m.key] ?? '')}
+                    href={idUrl(m.key, wvSpotValue(m.book, m.key))}
                     target="_blank"
                     rel="noopener noreferrer"
-                    >{KEY_LABELS[m.key] ?? m.key} {m.book.removals[m.key]}</a
+                    >{KEY_LABELS[m.key] ?? m.key} {wvSpotValue(m.book, m.key)}</a
                   >
                 {/if}
                 <div class="flex flex-wrap gap-2">
@@ -266,13 +269,7 @@
               {#each sec.list.items as b (b.uuid)}
                 <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
                   <span>{wvBookLine(b)}</span>
-                  <span class="text-c-muted"
-                    >ISBN {b.isbn} · {wvRecordLine(b)}{Object.keys(b.removals).length
-                      ? ` · takes off ${Object.entries(b.removals)
-                          .map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`)
-                          .join(', ')}`
-                      : ''}</span
-                  >
+                  <span class="text-c-muted">{wvListLine(b)}</span>
                 </div>
               {/each}
               {#if sec.list.total > PAGE}

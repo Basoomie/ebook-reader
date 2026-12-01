@@ -49,8 +49,15 @@ import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links'
 import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
 import { nativelySeriesOf, parseNativelySeries, pickNativelyItem } from './natively-series';
-import { absorbOpenbd, openbdRecord, openbdRequest, readerChars } from '../wrong-volume/openbd';
-import { bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
+import {
+  absorbOpenbd,
+  openbdRead,
+  openbdRecord,
+  openbdRequest,
+  readerChars,
+} from '../wrong-volume/openbd';
+import { absorbNativelySeries, IdKinds, type IdKindBook } from '../wrong-volume/id-kind';
+import { bookKind, bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
 export type SlPhase = (typeof SL_PHASES)[number];
@@ -261,10 +268,13 @@ export function cleanIsbn(v: string | null | undefined): string | null {
 export class SeriesLinksPass {
   private readonly db: Database.Database;
   private readonly lib: string;
+  /** Ids against the book's kind of edition (wrong-volume/id-kind.ts). */
+  private readonly kinds: IdKinds;
 
   constructor(private readonly deps: SeriesLinksDeps) {
     this.db = deps.db;
     this.lib = deps.libraryId;
+    this.kinds = new IdKinds(deps.db, deps.queue);
   }
 
   // ------------------------------------------------------------ state
@@ -434,8 +444,9 @@ export class SeriesLinksPass {
     );
     const a = this.deps.analysis;
     const t0 = performance.now();
-    for (const sid of series) {
-      if (performance.now() - t0 > SLICE_MS) break;
+    for (const [ix, sid] of series.entries()) {
+      // At least one a step, however slow the step's start was.
+      if (ix > 0 && performance.now() - t0 > SLICE_MS) break;
       p.cursor = String(sid);
       p.select.series++;
       const list = booksOf.all(sid, this.lib) as { bid: string; u: string; cid: number }[];
@@ -509,8 +520,9 @@ export class SeriesLinksPass {
          WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
       );
       db.transaction(() => {
-        for (const r of open) {
-          if (performance.now() - t0 > SLICE_MS) break;
+        for (const [ix, r] of open.entries()) {
+          // At least one a step, however slow the step's start was.
+          if (ix > 0 && performance.now() - t0 > SLICE_MS) break;
           const q = this.deps.queue.enqueue(this.request(r.part, r.source), null);
           upd.run(q.id, Date.now(), this.lib, r.calibre_uuid, r.part);
           p.ask.asked++;
@@ -538,8 +550,9 @@ export class SeriesLinksPass {
        WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
     );
     db.transaction(() => {
-      for (const r of rows) {
-        if (performance.now() - t0 > SLICE_MS) break;
+      for (const [ix, r] of rows.entries()) {
+        // At least one a step, however slow the step's start was.
+        if (ix > 0 && performance.now() - t0 > SLICE_MS) break;
         if (r.rstate === 'failed' && r.tries + 1 < TRIES) {
           const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** r.tries);
           this.deps.queue.requeue(r.request_id, SL_PRIORITY, Date.now(), Date.now() + wait);
@@ -654,8 +667,9 @@ export class SeriesLinksPass {
     const t0 = performance.now();
     // One transaction per slice: a commit per row waits on the disk each time.
     db.transaction(() => {
-      for (const r of rows) {
-        if (performance.now() - t0 > SLICE_MS) break;
+      for (const [ix, r] of rows.entries()) {
+        // At least one a step, however slow the step's start was.
+        if (ix > 0 && performance.now() - t0 > SLICE_MS) break;
         const out = (
           state: string,
           value: string | null,
@@ -720,7 +734,8 @@ export class SeriesLinksPass {
               if (viaOpenbd && req?.state === 'done')
                 absorbOpenbd(db, this.deps.queue, r.request_id!);
               const rec = openbdRecord(db, got.isbn);
-              if (rec === undefined && !viaOpenbd) {
+              // Asked once, also for a record read before its credits were kept (cleanup.db 58).
+              if (!openbdRead(db, got.isbn) && !viaOpenbd) {
                 const q = this.deps.queue.enqueue(openbdRequest([got.isbn], SL_PRIORITY), null);
                 db.prepare(
                   `UPDATE series_links_books SET state = 'asked', request_id = ?, updated_at = ?
@@ -738,6 +753,8 @@ export class SeriesLinksPass {
                     series,
                     tags: book.tags ?? [],
                     chars: readerChars(this.deps.main, this.lib, r.calibre_uuid),
+                    authors: book.authors,
+                    illustrators: book.illustrators ?? [],
                   },
                   rec,
                 );
@@ -746,6 +763,9 @@ export class SeriesLinksPass {
                   guardWhy = j.kind
                     ? `Its listing's ISBN is ${j.why} (openBD)`
                     : `Its listing's ISBN is volume ${j.recordNumber} (openBD)`;
+                } else if (j.unproven) {
+                  delete got.isbn;
+                  guardWhy = "Its listing's ISBN is another kind of edition by its label (openBD)";
                 }
               }
             }
@@ -766,7 +786,18 @@ export class SeriesLinksPass {
             out('none', null, "The book is not in the reader's snapshot");
             continue;
           }
-          const items = parseNativelySeries(body.toString('utf8'));
+          const html = body.toString('utf8');
+          // Its entries' types and credits (natively_kinds), so no entry of the other kind of
+          // edition is taken: a manga series page named by a series-mate's wrong id gave the
+          // light novels of 第七王子 the manga's volumes (wrong-volume/kind.ts).
+          absorbNativelySeries(db, html);
+          const who = this.kindOf(r.calibre_uuid);
+          const all = parseNativelySeries(html);
+          const items = all.filter((i) => !this.kinds.refuses(who, 'natively', i.id));
+          if (all.length && !items.length) {
+            out('none', null, 'The Natively series lists only the other kind of edition');
+            continue;
+          }
           const pick = pickNativelyItem(items, {
             title: book.title,
             series: ex?.series ?? null,
@@ -835,6 +866,8 @@ export class SeriesLinksPass {
           );
         else if (held(r.calibre_uuid)('amazon_jp', pick.id))
           out('none', pick.id, 'Another book holds this id');
+        else if (this.kinds.titleRefused(this.kindOf(r.calibre_uuid), pick.title))
+          out('none', pick.id, 'The Kindle result is the other kind of edition');
         else out('found', pick.id, null, pick.title);
       }
     })();
@@ -897,12 +930,26 @@ export class SeriesLinksPass {
     if (r.part === 'natively') return null;
     const ids = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers ?? {};
     if (ids.natively) return null;
-    return r.part === 'isbn'
-      ? this.deps.analysis.nativelyId(
-          ids.amazon_jp ?? null,
-          storeValues('isbn', value).isbn ?? ids.isbn ?? null,
-        )
-      : this.deps.analysis.nativelyId(value, ids.isbn ?? null);
+    const nat =
+      r.part === 'isbn'
+        ? this.deps.analysis.nativelyId(
+            ids.amazon_jp ?? null,
+            storeValues('isbn', value).isbn ?? ids.isbn ?? null,
+          )
+        : this.deps.analysis.nativelyId(value, ids.isbn ?? null);
+    // Never a Natively page of the other kind of edition (runs 1-2 found the manga's by a comic
+    // ISBN the book held).
+    return nat && !this.kinds.refuses(this.kindOf(r.calibre_uuid), 'natively', nat) ? nat : null;
+  }
+
+  /** The book's kind of edition and people, as the kind rule reads them. */
+  private kindOf(uuid: string): IdKindBook {
+    const book = this.deps.analysis.snapshotBook(this.lib, uuid);
+    return {
+      kind: book ? bookKind(book.tags ?? [], readerChars(this.deps.main, this.lib, uuid)) : null,
+      authors: book?.authors ?? [],
+      illustrators: book?.illustrators ?? [],
+    };
   }
 
   private tally(p: SlProgress): void {
@@ -1027,8 +1074,9 @@ export class SeriesLinksPass {
     const t0 = performance.now();
     // One transaction per slice (each book's own is a savepoint inside it).
     this.db.transaction(() => {
-      for (const r of rows) {
-        if (performance.now() - t0 > SLICE_MS) break;
+      for (const [ix, r] of rows.entries()) {
+        // At least one a step, however slow the step's start was.
+        if (ix > 0 && performance.now() - t0 > SLICE_MS) break;
         p.cursor = r.calibre_uuid;
         p.propose.done++;
         const o = this.proposeOne(p.run, r.calibre_uuid);

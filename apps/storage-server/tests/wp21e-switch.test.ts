@@ -1531,6 +1531,22 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
     expect(fs.lstatSync(meta).ino).toBe(ino0);
     // …and added a cover file of its own to another old folder.
     fs.writeFileSync(path.join(disk.library, '_Unknown/シリーズX 2/cover.jpg'), 'abs');
+    // WP22b follow-up: ABS's own metadata.json in a planned subfolder of a new book (it read a
+    // part folder as an item of its own) is its file too.
+    // (a planned folder of the build that holds no metadata.json of ours)
+    const newRoot = path.join(disk.media, 'japanese-new');
+    const plannedSub = (function find(dir: string): string | null {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        const d = path.join(dir, e.name);
+        if (dir !== newRoot && !fs.existsSync(path.join(d, 'metadata.json'))) return d;
+        const r = find(d);
+        if (r) return r;
+      }
+      return null;
+    })(newRoot)!;
+    expect(plannedSub).toBeTruthy();
+    fs.writeFileSync(path.join(plannedSub, 'metadata.json'), '{"title":"ABS"}');
     await request(env.app)
       .post('/api/v1/cleanup/audio/switch/start')
       .set(user)
@@ -1543,10 +1559,17 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
     expect(sw.pause()).toBeNull();
     const lib = sw.progress()!.check!.items.find((x) => x.key === 'library')!;
     expect(lib).toMatchObject({ ok: true });
+    expect(sw.progress()!.check!.items.find((x) => x.key === 'new_tree')).toMatchObject({
+      ok: true,
+    });
     expect(lib.detail).toMatch(/2 of Audiobookshelf's own files rewritten or added/);
     await request(env.app).post('/api/v1/cleanup/audio/switch/cancel').set(user).expect(200);
     // An audio file of the old library changed: the check stops the switch before any rename.
     fs.appendFileSync(path.join(disk.library, '_Unknown/シリーズX 2/c.m4b'), 'x');
+    // …and a folder that isn’t planned, with a metadata.json, is still not allowed (2 entries).
+    const stray = path.join(plannedSub, 'Extra');
+    fs.mkdirSync(stray);
+    fs.writeFileSync(path.join(stray, 'metadata.json'), '{}');
     await request(env.app)
       .post('/api/v1/cleanup/audio/switch/start')
       .set(user)
@@ -1558,6 +1581,7 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
     }
     expect(sw.pause()).toMatchObject({ reason: 'check_failed' });
     expect(sw.pause()!.detail).toMatch(/The live library unchanged: 0 added, 0 removed, 1 changed/);
+    expect(sw.pause()!.detail).toMatch(/2 not planned/);
     expect(fs.existsSync(path.join(disk.media, 'japanese-old'))).toBe(false);
     await request(env.app).post('/api/v1/cleanup/audio/switch/cancel').set(user).expect(200);
     expect(isHeld(env.db, 'switch')).toBe(false);

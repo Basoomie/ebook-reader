@@ -48,6 +48,19 @@ const NAT_SERIES_PAGE = [
   natItem(2, 'aaaa000002', 'X物語 2'),
   natItem(3, 'aaaa000003', 'X物語 3'),
 ].join('');
+/** The manga's series page: each entry with its credits and media type (Natively's own markup). */
+const natMangaItem = (n: number, id: string, title: string) =>
+  natItem(n, id, title).replace(
+    '</a></div>',
+    '</a><div class="author-display" title="作者, 漫画家">作者</div><div class="media-type">Manga</div></div>',
+  );
+const NAT_MANGA_SERIES_PAGE = [
+  natMangaItem(1, 'aaaa000001', 'X物語 1'),
+  natMangaItem(2, 'aaaa000002', 'X物語 2'),
+  natMangaItem(3, 'aaaa000003', 'X物語 3'),
+].join('');
+/** The series page served (a test may serve the manga's). */
+let natSeriesPage = NAT_SERIES_PAGE;
 
 describe('store links in a series: the pass', () => {
   let dir: string;
@@ -138,6 +151,8 @@ describe('store links in a series: the pass', () => {
     bookwalker: null,
     bookwalkerList: [],
   });
+  /** Format tags by book (the kind of edition is judged only for a tagged, counted book). */
+  const TAGS: Record<string, string[]> = {};
   const holders = (k: string, v: string) => BOOKS.filter((b) => b.ids[k] === v).map((b) => b.uuid);
   const analysis = {
     loadSnapshot: () => ({}),
@@ -162,6 +177,7 @@ describe('store links in a series: the pass', () => {
             title: b.title,
             authors: ['作者'],
             identifiers: { ...b.ids },
+            tags: TAGS[b.uuid] ?? [],
           }
         : null;
     },
@@ -248,7 +264,7 @@ describe('store links in a series: the pass', () => {
           : c.url.includes('learnnatively.com/book/')
             ? NAT_BOOK_PAGE
             : c.url.includes('learnnatively.com/series/')
-              ? NAT_SERIES_PAGE
+              ? natSeriesPage
               : c.url.includes('amazon')
                 ? [1, 2, 3, 9]
                     .map(
@@ -436,6 +452,58 @@ describe('store links in a series: the pass', () => {
       expect(props.x3.natively).toBe('aaaa000003');
     } finally {
       delete BOOKS[0].ids.natively;
+    }
+  });
+
+  it('never takes a Natively entry of the other kind of edition (a novel and the manga’s series page)', async () => {
+    // X 1-3 are light novels (counted); X 1's Natively id is the manga's, whose stored page names
+    // the manga's series: its entries are Manga, crediting someone the novels don't (第七王子).
+    BOOKS[0].ids.natively = 'aaaa000001';
+    main.prepare(`INSERT INTO book_identifiers VALUES ('b1', 'natively', 'aaaa000001')`).run();
+    for (const u of ['x1', 'x2', 'x3']) TAGS[u] = ['ライトノベル'];
+    main.prepare(`UPDATE books SET char_count = 90000 WHERE id IN ('b1', 'b2', 'b3')`).run();
+    natSeriesPage = NAT_MANGA_SERIES_PAGE;
+    try {
+      q.enqueue(
+        { site: 'natively', key: 'aaaa000001', url: 'https://learnnatively.com/book/aaaa000001/' },
+        null,
+        clock,
+      );
+      fetchAll();
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' || ph === 'done');
+      expect(
+        db
+          .prepare(
+            `SELECT calibre_uuid, state, why FROM series_links_books WHERE part = 'natively' ORDER BY calibre_uuid`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          calibre_uuid: 'x2',
+          state: 'none',
+          why: 'The Natively series lists only the other kind of edition',
+        },
+        {
+          calibre_uuid: 'x3',
+          state: 'none',
+          why: 'The Natively series lists only the other kind of edition',
+        },
+      ]);
+      expect(
+        db
+          .prepare(`SELECT natively_id, type, source FROM natively_kinds ORDER BY natively_id`)
+          .all(),
+      ).toEqual([
+        { natively_id: 'aaaa000001', type: 'Manga', source: 'series' },
+        { natively_id: 'aaaa000002', type: 'Manga', source: 'series' },
+        { natively_id: 'aaaa000003', type: 'Manga', source: 'series' },
+      ]);
+    } finally {
+      delete BOOKS[0].ids.natively;
+      for (const u of ['x1', 'x2', 'x3']) delete TAGS[u];
+      natSeriesPage = NAT_SERIES_PAGE;
     }
   });
 });
