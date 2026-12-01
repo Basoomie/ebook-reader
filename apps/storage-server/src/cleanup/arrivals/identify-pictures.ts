@@ -24,6 +24,14 @@ import { parseBwDetail, parseBwList, type Candidate } from '../stage4/parse';
 import { closeTitles, pickByVolume, pyQuote } from '../stage4/pick';
 import type { FetchQueue } from '../stage4/queue';
 import { parseName, type NameFacts } from './identify-names';
+import {
+  ndlCandidates,
+  ndlNames,
+  ndlSearchUrl,
+  ndlThumbnailUrl,
+  parseNdlPrints,
+  type NdlPrint,
+} from './identify-ndl';
 
 /** The fetcher that reaches AniList (its host, and JSON request bodies). */
 export const ANILIST_FETCHER_VERSION = '1.7.0';
@@ -35,7 +43,7 @@ const PRIORITY = -1;
 export type Names = NameFacts & { series: string | null };
 
 export interface Identity {
-  how: 'library' | 'bookwalker';
+  how: 'library' | 'bookwalker' | 'ndl';
   title: string;
   authors: string[];
   series: string | null;
@@ -47,10 +55,31 @@ export interface Identity {
 
 export interface IdentifyState {
   names: Names;
-  step: 'start' | 'anilist' | 'search' | 'series' | 'detail' | 'image' | 'decided';
+  step:
+    | 'start'
+    | 'anilist'
+    | 'search'
+    | 'series'
+    | 'detail'
+    | 'image'
+    | 'ndl'
+    | 'ndlCover'
+    | 'decided';
   native?: string | null;
   query?: string;
-  req?: { anilist?: number; search?: number; series?: number; detail?: number; image?: number };
+  req?: {
+    anilist?: number;
+    search?: number;
+    series?: number;
+    detail?: number;
+    image?: number;
+    ndl?: number;
+    ndlCovers?: { isbn: string; id: number }[];
+  };
+  /** Plan H: why the stores could not identify it (kept while NDL Search is asked). */
+  ndlWhy?: string;
+  /** Plan H: NDL's print records of its work and volume (the covers asked). */
+  ndlPrints?: NdlPrint[];
   pick?: { url: string; title: string } | null;
   detail?: { title: string; credits: { role: string; name: string }[]; image: string | null };
   /** The hashes the book's cover may be found under (scanHashes of its first pages). */
@@ -531,7 +560,28 @@ export async function identifyStep(
     identity: null,
     held: why,
   });
+  // Plan H: before a book the stores could not identify waits, NDL Search's print records.
+  const work = () =>
+    ((st.native && !n.japanese ? st.native : n.title) || '')
+      .replace(/(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi, '×')
+      .trim();
+  const toNdl = (why: string, from: IdentifyState = st): IdentifyState => {
+    if (n.volume === null || !work())
+      return { ...from, step: 'decided', identity: null, held: why };
+    const id = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: `ndl-print:${work()}`,
+        url: ndlSearchUrl(work()),
+        priority: PRIORITY,
+      },
+      waiter,
+    ).id;
+    return { ...from, step: 'ndl', ndlWhy: why, req: { ...from.req, ndl: id } };
+  };
   if (st.step === 'decided') return st;
+  if (st.step === 'ndl' || st.step === 'ndlCover')
+    return ndlStep(d, q, waiter, epubFile, st, webpage);
   if (st.step === 'start') {
     const lib = libraryIdentity(n, d.manga());
     if (lib) return { ...st, step: 'decided', identity: lib, held: webpage ? 'webpage' : null };
@@ -594,7 +644,7 @@ export async function identifyStep(
         )
       : null;
     if (!pick)
-      return hold(
+      return toNdl(
         list
           ? 'The store’s series list has no volume with its title and number'
           : 'No store record has its title and volume',
@@ -645,17 +695,12 @@ export async function identifyStep(
   const distance = coverDistance(coverHashes, pageHashes);
   const record = { url: st.pick!.url, title: st.detail!.title, distance };
   if (distance === null || distance > d.coverMaxBits)
-    return {
-      ...st,
-      pageHashes,
-      step: 'decided',
-      identity: null,
-      held:
-        distance === null
-          ? 'The store record’s cover could not be compared with its first page'
-          : `The store record’s cover is not its first page (${distance} bits apart)`,
-      pick: { url: record.url, title: record.title },
-    };
+    return toNdl(
+      distance === null
+        ? 'The store record’s cover could not be compared with its first page'
+        : `The store record’s cover is not its first page (${distance} bits apart)`,
+      { ...st, pageHashes, pick: { url: record.url, title: record.title } },
+    );
   const uuid = /bookwalker\.jp\/de([0-9a-f-]{36})/.exec(record.url)?.[1];
   const authors = authorsOf(st.detail!.credits);
   return {
@@ -671,6 +716,84 @@ export async function identifyStep(
       seriesIndex: n.volume,
       ...(uuid ? { identifiers: { bookwalker: uuid } } : {}),
       record,
+    },
+  };
+}
+
+/**
+ * Plan H's steps: NDL Search's answer gives the candidates (identify-ndl.ts), their covers are
+ * asked, then each is compared with the book's first pages; exactly one ISBN shown is the book.
+ */
+async function ndlStep(
+  d: IdentifyDeps,
+  q: FetchQueue,
+  waiter: { libraryId: string; uuid: string; step: string },
+  epubFile: string,
+  st: IdentifyState,
+  webpage: boolean,
+): Promise<IdentifyState> {
+  const n = st.names;
+  const why = st.ndlWhy ?? 'No store record has its title and volume';
+  const hold = (more: string): IdentifyState => ({
+    ...st,
+    step: 'decided',
+    identity: null,
+    held: `${why} (NDL Search: ${more})`,
+  });
+  if (st.step === 'ndl') {
+    const id = st.req!.ndl!;
+    if (!answered(q, st, id)) return { ...st };
+    const prints = parseNdlPrints(q.readAnswer(id) ?? '') ?? [];
+    const work = (st.native && !n.japanese ? st.native : n.title) || '';
+    const cands = ndlCandidates(prints, work, n.volume, nameKey);
+    if (!cands.length) return hold('no print record of this volume');
+    const covers = cands.map((c) => ({
+      isbn: c.isbn,
+      id: q.enqueue(
+        {
+          site: 'ndlsearch',
+          key: ndlThumbnailUrl(c.isbn),
+          url: ndlThumbnailUrl(c.isbn),
+          priority: PRIORITY,
+        },
+        waiter,
+      ).id,
+    }));
+    return { ...st, step: 'ndlCover', ndlPrints: cands, req: { ...st.req, ndlCovers: covers } };
+  }
+  const covers = st.req?.ndlCovers ?? [];
+  for (const c of covers) if (!answered(q, st, c.id)) return { ...st };
+  const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));
+  const shown: { isbn: string; distance: number }[] = [];
+  for (const c of covers) {
+    const img = q.readAnswer(c.id);
+    if (!img) continue;
+    const dist = coverDistance(await storeHashes(img), pageHashes);
+    if (dist !== null && dist <= d.coverMaxBits) shown.push({ isbn: c.isbn, distance: dist });
+  }
+  if (!shown.length) return { ...hold('no print record’s cover is its first page'), pageHashes };
+  if (shown.length > 1)
+    return { ...hold('several print records’ covers are its first page'), pageHashes };
+  const p = (st.ndlPrints ?? []).find((x) => x.isbn === shown[0].isbn)!;
+  const work = (st.native && !n.japanese ? st.native : n.title) || p.title;
+  const authors = ndlNames(p.creators);
+  return {
+    ...st,
+    pageHashes,
+    step: 'decided',
+    held: webpage ? 'webpage' : null,
+    identity: {
+      how: 'ndl',
+      title: `${work} ${n.volume}`,
+      authors: authors.length ? authors : n.authors,
+      series: work,
+      seriesIndex: n.volume,
+      identifiers: { isbn: p.isbn },
+      record: {
+        url: `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${p.isbn}`,
+        title: p.vol ? `${p.title} ${p.vol}` : p.title,
+        distance: shown[0].distance,
+      },
     },
   };
 }

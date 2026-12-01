@@ -306,6 +306,61 @@ describe('manga C: identification through the fetch queue', () => {
   };
   const jpeg = (b: Buffer) => sharp(b).resize(300).jpeg({ quality: 70 }).toBuffer();
 
+  it('plan H: a print never sold digitally is identified by NDL’s record whose cover is its first page', async () => {
+    const cover = await jpeg(page);
+    const otherCover = await jpeg(other);
+    const ndl = (items: [string, string, string][]) =>
+      `<rss><channel>${items
+        .map(
+          ([title, vol, isbn]) =>
+            `<item><title>${title}</title><dcndl:volume>${vol}</dcndl:volume><dc:creator>あずま, きよひこ, 1968-</dc:creator><dc:identifier xsi:type="dcndl:ISBN">${isbn}</dc:identifier></item>`,
+        )
+        .join('')}</channel></rss>`;
+    const asked: string[] = [];
+    const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) => {
+      asked.push(url);
+      if (url.includes('bookwalker.jp/search/')) return '<html></html>';
+      if (url.includes('/api/opensearch'))
+        return ndl([
+          ['よつばと!', '1', '9784840224581'],
+          ['よつばと!', '1', '9784048000000'],
+          ['よつばと!', '2', '9784840226776'],
+          ['あずまんが大王', '1', '9784840225007'],
+        ]);
+      if (url.includes('/thumbnail/9784840224581')) return cover;
+      if (url.includes('/thumbnail/9784048000000')) return otherCover;
+      return null;
+    });
+    // Only the work's own volume 1 records were asked for their covers.
+    expect(asked.filter((u) => u.includes('/thumbnail/')).sort()).toEqual([
+      'https://ndlsearch.ndl.go.jp/thumbnail/9784048000000.jpg',
+      'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
+    ]);
+    expect(st.held).toBeNull();
+    expect(st.identity).toMatchObject({
+      how: 'ndl',
+      title: 'よつばと! 1',
+      authors: ['あずまきよひこ'],
+      series: 'よつばと!',
+      seriesIndex: 1,
+      identifiers: { isbn: '9784840224581' },
+    });
+  });
+
+  it('plan H: no print record whose cover is its first page: it waits, the reason said', async () => {
+    const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) =>
+      url.includes('/api/opensearch')
+        ? `<rss><channel><item><title>よつばと!</title><dcndl:volume>1</dcndl:volume><dc:identifier xsi:type="dcndl:ISBN">9784840224581</dc:identifier></item></channel></rss>`
+        : url.includes('/thumbnail/')
+          ? null
+          : '<html></html>',
+    );
+    expect(st.identity).toBeNull();
+    expect(st.held).toBe(
+      'No store record has its title and volume (NDL Search: no print record’s cover is its first page)',
+    );
+  });
+
   it('a record whose cover is the book’s first page identifies it (title, people, BOOK☆WALKER id)', async () => {
     const cover = await jpeg(page);
     const st = await run(bookNames(['Yotsuba', 'よつばと! 第14巻']), (url) =>
