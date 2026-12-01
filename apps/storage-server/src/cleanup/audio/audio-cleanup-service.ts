@@ -260,6 +260,21 @@ export class AudioCleanupService {
   waiting4: string | null = null;
   waiting5: string | null = null;
   waiting6: string | null = null;
+
+  /** A stage's line on its card (the stall alert reads it: progress/sources/audio.ts). */
+  stageLine(stage: number): string | null {
+    return (
+      [
+        null,
+        this.waiting1,
+        this.waiting2,
+        this.waiting3,
+        this.waiting4,
+        this.waiting5,
+        this.waiting6,
+      ][stage] ?? null
+    );
+  }
   private readonly log: (m: string) => void;
   private readonly logError: (m: string, err?: unknown) => void;
   /** WP22a: the library this service analyses. */

@@ -30,6 +30,8 @@ export interface NotificationWaits {
   indexBehindMinutes: number;
   /** A disk of the NAS (a ZFS pool) not committing this long alerts (seconds). */
   diskSyncBehindSeconds: number;
+  /** A long-running job whose progress hasn't moved this long alerts (minutes). */
+  runStalledMinutes: number;
 }
 
 export interface NotificationSettings {

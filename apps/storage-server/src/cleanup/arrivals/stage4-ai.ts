@@ -486,7 +486,13 @@ export class ArrivalStage4Ai {
     library: Stage4Progress,
     design: UpgradeDesign,
     shouldStop: () => boolean,
-  ): Promise<{ gate: JGate | null; wait: string | null }> {
+  ): Promise<{
+    gate: JGate | null;
+    wait: string | null;
+    /** Questions asked and still to answer (the run's bar: two a labeled book). */
+    asked?: number;
+    pending?: number;
+  }> {
     const runner = this.deps.runner;
     const runId = `arrivals-gate-${design}`;
     const labeled = this.deps.analysis.labeledBooks(library);
@@ -501,7 +507,13 @@ export class ArrivalStage4Ai {
     runner.enqueue(STAGE4_SPEC, 'upgradePrimary', keys, runId);
     runner.enqueue(STAGE4_SPEC, 'upgradeSecondary', keys, runId);
     const r = await runner.step(STAGE4_SPEC, runId, shouldStop);
-    if (r.pending > 0) return { gate: null, wait: r.wait ? waitText(r.wait) : null };
+    if (r.pending > 0)
+      return {
+        gate: null,
+        wait: r.wait ? waitText(r.wait) : null,
+        asked: keys.length * 2,
+        pending: r.pending,
+      };
     const need = new Set(keys);
     const settings = getSettings(this.db);
     const books = labeled.map((b) => {

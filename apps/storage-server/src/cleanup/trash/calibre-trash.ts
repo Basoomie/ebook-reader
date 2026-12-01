@@ -38,6 +38,15 @@ const TICK_MS = 2000;
 
 export type TrashMode = 'off' | 'analyse' | 'on';
 
+/**
+ * The entries due for deleting (alias `e`; the parameter is the cutoff: now - trashKeepDays).
+ * Shared with the stall alert's source (progress/sources/calibre.ts).
+ */
+export const TRASH_DUE_WHERE = `e.state = 'listed' AND (
+      (e.folder IN ('b', 'f') AND e.mtime_ms < ?)
+      OR (e.folder LIKE 'old-%' AND EXISTS (SELECT 1 FROM calibre_trash_folders t
+           WHERE t.library = e.library AND t.folder = e.folder AND t.confirmed_at IS NOT NULL)))`;
+
 export interface TrashDeps {
   db: Database.Database;
   /** The reader libraries the cleanup works on (primary first). */
@@ -273,10 +282,7 @@ export class CalibreTrash {
 
   /** The SQL condition of an entry due for deletion (b/f past the keep days, chosen old-*). */
   private dueWhere(): string {
-    return `e.state = 'listed' AND (
-      (e.folder IN ('b', 'f') AND e.mtime_ms < ?)
-      OR (e.folder LIKE 'old-%' AND EXISTS (SELECT 1 FROM calibre_trash_folders t
-           WHERE t.library = e.library AND t.folder = e.folder AND t.confirmed_at IS NOT NULL)))`;
+    return TRASH_DUE_WHERE;
   }
 
   private cutoff(): number {
