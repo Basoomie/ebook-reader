@@ -1112,6 +1112,59 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       );
     }
   }
+  return holdOtherColourEdition(out, [book.title, record.file.opf_title ?? null]);
+}
+
+/** A colour or black-and-white edition's own words in a title or series name (NFKC). */
+const COLOUR_EDITION = /カラー版|フルカラー|パートカラー|[[【(（]カラー[\]】)）]/u;
+const MONO_EDITION = /モノクロ|白黒版/u;
+
+/** The edition kinds a name marks: 'colour', 'mono' (none for 三ツ星カラーズ). */
+export function colourEditionsOf(s: string | null | undefined): Set<'colour' | 'mono'> {
+  const t = (s ?? '').normalize('NFKC');
+  const out = new Set<'colour' | 'mono'>();
+  if (COLOUR_EDITION.test(t)) out.add('colour');
+  if (MONO_EDITION.test(t)) out.add('mono');
+  return out;
+}
+
+export const OTHER_COLOUR_EDITION_REASON =
+  "The store's record is another edition (colour or black and white) than the book's own names show";
+
+/**
+ * Plan 2's stop 3 (2026-12-01): nine ordinary To LOVEる ダークネス volumes took the カラー版's title,
+ * series and description, because the store search found the colour edition and both models
+ * agreed on it. A title or series that adds a colour or black-and-white edition mark none of the
+ * book's own names carry (Calibre's title and series, the file's title) is the record of another
+ * edition: those values, and the description, cover and store ids from that record, go to review.
+ * Values already written and still as written are not proposed again, so nothing written changes.
+ */
+export function holdOtherColourEdition(
+  out: Stage4Proposal[],
+  ownNames: (string | null | undefined)[],
+): Stage4Proposal[] {
+  const own = new Set<'colour' | 'mono'>();
+  const series = out.find((p) => p.field === 'series');
+  const names = [...ownNames, (series?.old as { name?: string | null } | null)?.name ?? null];
+  for (const n of names) for (const k of colourEditionsOf(n)) own.add(k);
+  const nameOf = (p: Stage4Proposal) =>
+    p.field === 'series'
+      ? ((p.new as { name?: string | null } | null)?.name ?? null)
+      : typeof p.new === 'string'
+        ? p.new
+        : null;
+  let other = false;
+  for (const p of out) {
+    if (p.class !== 'auto' || (p.field !== 'title' && p.field !== 'series')) continue;
+    if ([...colourEditionsOf(nameOf(p))].some((k) => !own.has(k))) other = true;
+  }
+  if (!other) return out;
+  for (const p of out) {
+    if (p.class !== 'auto') continue;
+    if (!['title', 'series', 'description', 'cover', 'identifiers'].includes(p.field)) continue;
+    p.class = 'review';
+    p.reason = OTHER_COLOUR_EDITION_REASON;
+  }
   return out;
 }
 
