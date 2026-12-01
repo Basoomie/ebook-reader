@@ -606,7 +606,12 @@ describe('ids of another volume: the pass', () => {
       },
     );
     PAGES['https://learnnatively.com/book/natm000001/'] = natPage('Manga', '漫画家, 作者');
-    PAGES['https://learnnatively.com/book/natl000002/'] = natPage('Manga', '作者');
+    // N 2's page credits the novelist alone but names the comic's ISBN (はたらく魔王さま! 2):
+    // openBD's record of it decides.
+    PAGES['https://learnnatively.com/book/natl000002/'] = natPage('Manga', '作者', '9784000000901');
+    OPENBD['9784000000901'] = 'N物語 2';
+    LABELS['9784000000901'] = '電撃コミックス';
+    CREDITS['9784000000901'] = ['作者', '漫画家'];
     PAGES['https://www.amazon.co.jp/dp/B0MANGA001'] = amzPage(
       'N物語 1 (MFC)',
       [
@@ -659,7 +664,12 @@ describe('ids of another volume: the pass', () => {
           why: 'Amazon: a comic edition (MFC)',
           removals_json: JSON.stringify({ amazon_jp: 'B0MANGA001', natively: 'natm000001' }),
         },
-        { calibre_uuid: 'n2', verdict: 'unknown', why: 'nothing to judge', removals_json: null },
+        {
+          calibre_uuid: 'n2',
+          verdict: 'wrong',
+          why: 'Natively: a comic edition (電撃コミックス)',
+          removals_json: JSON.stringify({ natively: 'natl000002' }),
+        },
         {
           calibre_uuid: 'n3',
           verdict: 'wrong',
@@ -673,6 +683,14 @@ describe('ids of another volume: the pass', () => {
           removals_json: JSON.stringify({ amazon_jp: 'B0NOVEL004' }),
         },
       ]);
+      // The ISBN N 2's page names was asked once, in one request.
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM fetch_requests WHERE site = 'openbd' AND body LIKE '%9784000000901%'`,
+          )
+          .get(),
+      ).toEqual({ n: 1 });
       // N 3's page was asked by the pass (once).
       expect(
         db
@@ -690,6 +708,9 @@ describe('ids of another volume: the pass', () => {
     } finally {
       BOOKS.splice(-4);
       for (const k of Object.keys(PAGES)) delete PAGES[k];
+      delete OPENBD['9784000000901'];
+      delete LABELS['9784000000901'];
+      delete CREDITS['9784000000901'];
     }
   });
 

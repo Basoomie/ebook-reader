@@ -251,6 +251,8 @@ export class WrongVolumePass {
   private readonly kinds: IdKinds;
   /** The ISBNs Natively pages name that this process asked openBD about (once each). */
   private readonly askedIsbns = new Set<string>();
+  /** Books waiting for the ISBN their Natively page names (uuid → ISBN), not asked yet. */
+  private readonly pendingIsbns = new Map<string, string>();
 
   constructor(private readonly deps: WrongVolumeDeps) {
     this.db = deps.db;
@@ -762,7 +764,9 @@ export class WrongVolumePass {
       )
       .all(this.lib) as BookRow[];
     if (!rows.length) {
-      // Amazon pages asked for their credits: read them, then judge those books again.
+      this.flushIsbnAsks(p);
+      // Amazon pages asked for their credits, ISBNs Natively pages name: read them, then judge
+      // those books again.
       const asked = (
         db
           .prepare(
@@ -788,8 +792,6 @@ export class WrongVolumePass {
       `UPDATE wrong_volume_books SET state = 'asked', request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
     );
     const t0 = performance.now();
-    /** Books waiting for the ISBN their Natively page names (asked in one request below). */
-    const isbnAsks: { uuid: string; isbn: string }[] = [];
     db.transaction(() => {
       for (const [i, r] of rows.entries()) {
         if (i > 0 && performance.now() - t0 > SLICE_MS) break;
@@ -835,7 +837,9 @@ export class WrongVolumePass {
           }
         }
         if (j.askIsbn && r.state !== 'refused') {
-          isbnAsks.push({ uuid: r.calibre_uuid, isbn: j.askIsbn });
+          // Waits for the ISBN its Natively page names: asked with the others (flushIsbnAsks).
+          this.pendingIsbns.set(r.calibre_uuid, j.askIsbn);
+          toAsk.run(null, Date.now(), this.lib, r.calibre_uuid);
           continue;
         }
         p.decide.done++;
@@ -851,24 +855,52 @@ export class WrongVolumePass {
           r.calibre_uuid,
         );
       }
-      // The ISBNs their Natively pages name: one openBD request; each asked once a run (an ISBN
-      // that can't be read leaves the Natively id judged by Natively alone).
-      if (isbnAsks.length) {
-        for (const x of isbnAsks) this.askedIsbns.add(x.isbn);
+    })();
+    if (this.pendingIsbns.size >= OPENBD_BATCH) this.flushIsbnAsks(p);
+    return 'more';
+  }
+
+  /**
+   * The ISBNs Natively pages name, gathered across decide's steps and asked in requests of up
+   * to OPENBD_BATCH (a request per step had made 722 tiny ones in the rehearsal of 2026-11-30);
+   * each asked once a run (an ISBN that can't be read leaves the Natively id judged by Natively
+   * alone). Rows still waiting with no request (gathered before a restart) are judged again.
+   */
+  private flushIsbnAsks(p: WvProgress): void {
+    const db = this.db;
+    const pending = [...this.pendingIsbns];
+    this.pendingIsbns.clear();
+    const setReq = db.prepare(
+      `UPDATE wrong_volume_books SET request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND state = 'asked'`,
+    );
+    const back = db.prepare(
+      `UPDATE wrong_volume_books SET state = 'answered', updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND state = 'asked'`,
+    );
+    db.transaction(() => {
+      for (let i = 0; i < pending.length; i += OPENBD_BATCH) {
+        const part = pending.slice(i, i + OPENBD_BATCH);
+        for (const [, isbn] of part) this.askedIsbns.add(isbn);
         const q = this.deps.queue.enqueue(
           openbdRequest(
-            isbnAsks.map((x) => x.isbn),
+            part.map(([, isbn]) => isbn),
             WV_PRIORITY,
           ),
           null,
         );
         if (q.state === 'queued' || q.state === 'leased') {
-          for (const x of isbnAsks) toAsk.run(q.id, Date.now(), this.lib, x.uuid);
+          for (const [uuid] of part) setReq.run(q.id, Date.now(), this.lib, uuid);
           p.ask.requests++;
-        } else if (q.state === 'done') absorbOpenbd(db, this.deps.queue, q.id);
+        } else {
+          if (q.state === 'done') absorbOpenbd(db, this.deps.queue, q.id);
+          for (const [uuid] of part) back.run(Date.now(), this.lib, uuid);
+        }
       }
+      // Waiting with no request: gathered before a restart.
+      db.prepare(
+        `UPDATE wrong_volume_books SET state = 'answered', updated_at = ?
+         WHERE library_id = ? AND state = 'asked' AND request_id IS NULL`,
+      ).run(Date.now(), this.lib);
     })();
-    return 'more';
   }
 
   private tally(p: WvProgress): void {
