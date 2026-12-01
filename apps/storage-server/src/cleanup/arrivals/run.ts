@@ -66,12 +66,15 @@ import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './cat
 import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
 import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
+  coverDistance,
   IDENTIFY_VERSION,
   identifyStep,
   identityKeys,
+  storeHashes,
   nameKey,
   oneSpelling,
   volumeKey,
+  type Identity,
   type IdentifyState,
   type LibraryManga,
 } from './identify-pictures';
@@ -104,6 +107,12 @@ import {
   type PictureLibrary,
   type PictureVerdictOf,
 } from './pictures';
+import { epubPageHashes, sameInTwoLayouts } from './layouts';
+import { otherScanVerdict } from './other-scan';
+import { openStage3Cache } from '../stage3';
+import { DEFAULT_PICTURE_RULES } from '../stage3-pictures';
+import type { ImageFact } from '../stage3-rules';
+import type { PageHashes } from './extras';
 import {
   hasReaderData,
   libraryHashesOfSize,
@@ -2798,6 +2807,42 @@ export class BookArrivals {
       ),
     );
     if (verdicts === null) return 'wait';
+    // Plan C: two new copies of one volume that only differ by joined two-page spreads are the
+    // same content in two layouts: both stay (never a copy of each other; their pair no longer
+    // held as "the same volume"). Their pages are read again for the spreads' halves.
+    const fileOfKey = new Map(all.map((f) => [-f.id, f]));
+    const layoutPages = new Map<number, PageHashes[] | null>();
+    const pagesOf = async (key: number) => {
+      if (!layoutPages.has(key)) {
+        const f = fileOfKey.get(key);
+        layoutPages.set(
+          key,
+          f
+            ? await epubPageHashes(this.sourcePath(f.pair_key, f.rel_path)).catch(() => null)
+            : null,
+        );
+      }
+      return layoutPages.get(key) ?? null;
+    };
+    const sameBits = getSettings(this.db).convert.extraSameBits;
+    for (const [key, vs] of verdicts)
+      for (let i = 0; i < vs.length; i++) {
+        const v = vs[i];
+        if (v.rule !== 'pictures:pages_split' || v.library !== null || key > v.otherKey) continue;
+        const [pa, pb] = [await pagesOf(key), await pagesOf(v.otherKey)];
+        if (!pa || !pb || !sameInTwoLayouts(pa, pb, sameBits)) continue;
+        const layout = {
+          cls: 'never' as const,
+          rule: 'pictures:layout',
+          reason: 'The same pages in two layouts (one joins the two-page spreads): both stay',
+          keep: null,
+          best: null,
+        };
+        vs[i] = { ...v, ...layout };
+        const back = verdicts.get(v.otherKey) ?? [];
+        const j = back.findIndex((x) => x.otherKey === key && x.rule === 'pictures:pages_split');
+        if (j >= 0) back[j] = { ...back[j], ...layout };
+      }
     this.db.transaction(() => {
       for (const f of all) {
         const fx = h.facts(f);
@@ -4992,6 +5037,20 @@ export class BookArrivals {
       }
       c.done++;
       const facts = f.facts_json ? (JSON.parse(f.facts_json) as Record<string, unknown>) : {};
+      // Plan D: held because its own number's record is another cover, but its pages are another
+      // new book's whose names print another number, and its cover is that book's record cover:
+      // it is that volume (a folder named 41 holding volume 42). Compared again next run with the
+      // volume's title, so the pair is decided like any two copies.
+      if (!st.identity && st.pageHashes && /cover is not its first page/.test(st.held ?? '')) {
+        const as = await this.numbersPartner(facts, st.pageHashes, s.coverMaxBits);
+        if (as) {
+          st = { ...st, identity: as, held: null };
+          facts.picturesV = 1;
+          this.db
+            .prepare('UPDATE calibre_arrival_units SET identify_json = ? WHERE id = ?')
+            .run(JSON.stringify(st), u.id);
+        }
+      }
       facts.identified = st.identity ? st.identity.how : 'no';
       if (st.identity?.series) {
         // One spelling per series (stop 3: とらドラ! and とらドラ！ became two series): the one the
@@ -5028,10 +5087,62 @@ export class BookArrivals {
               v.otherKey === inLibrary.id &&
               (v.library ?? libraryId) === inLibrary.library,
           );
-        if (!st.held && inLibrary && !decidedByPages)
+        // Plan F: another scan of that volume (pages present both ways at presentBits), decided
+        // by D1's better-copy rule; otherwise held as before, with what the pages showed.
+        const scan =
+          !st.held && inLibrary && !decidedByPages
+            ? this.otherScanOf(u.id, inLibrary.library, inLibrary.id)
+            : null;
+        const libBook =
+          inLibrary && scan ? this.snapshotBooks(inLibrary.library).get(inLibrary.id) : undefined;
+        if (scan?.verdict === 'copy' && libBook) {
+          this.db
+            .prepare(
+              `UPDATE calibre_arrival_files SET outcome = 'duplicate', detail = ?, calibre_id = ?, calibre_uuid = ?,
+                 calibre_library_id = ?, decided_at = ? WHERE id = ?`,
+            )
+            .run(
+              `Another scan of Calibre book ${inLibrary!.id}: ${scan.reason}`,
+              inLibrary!.id,
+              libBook.uuid,
+              inLibrary!.library,
+              Date.now(),
+              f.id,
+            );
+        } else if (
+          scan?.verdict === 'better' &&
+          libBook &&
+          inLibrary!.library === libraryId &&
+          !hasReaderData({ main: this.deps.main, libraryId } as PassDeps, libBook.uuid)
+        ) {
+          const pair = {
+            aInB: scan.measure!.aInB,
+            bInA: scan.measure!.bInA,
+            cls: 'duplicate' as const,
+            rule: 'pictures:other_scan',
+            reason: scan.reason,
+            best: null,
+          };
+          facts.better = pair;
+          this.db
+            .prepare(
+              `UPDATE calibre_arrival_files SET outcome = 'better', detail = ?, calibre_id = ?, calibre_uuid = ?,
+                 decided_at = ? WHERE id = ?`,
+            )
+            .run(
+              `Better than Calibre book ${inLibrary!.id} (${scan.reason}); added, then the older copy is removed`,
+              inLibrary!.id,
+              libBook.uuid,
+              Date.now(),
+              f.id,
+            );
+          p.betterOf[String(f.id)] = { calibreId: inLibrary!.id, uuid: libBook.uuid, pair };
+        } else if (!st.held && inLibrary && !decidedByPages)
           st = {
             ...st,
-            held: `The library has this volume already (${inLibrary.title}, Calibre book ${inLibrary.id}): look at both before it is added`,
+            held: `The library has this volume already (${inLibrary.title}, Calibre book ${inLibrary.id}): ${
+              scan && scan.verdict !== 'different' ? `${scan.reason}; ` : ''
+            }look at both before it is added`,
           };
         else if (
           !st.held &&
@@ -5121,6 +5232,72 @@ export class BookArrivals {
     this.log?.(
       `new arrivals: ${rows.length} picture books from earlier runs compared again with this run's`,
     );
+  }
+
+  /**
+   * Plan F: a converted book against the library copy of the volume it was identified as, by the
+   * pages both have read already (the compare's page facts; stage 3's for the library book). Null
+   * when either side's pages are not known.
+   */
+  private otherScanOf(
+    unitId: number,
+    library: string,
+    calibreId: number,
+  ): ReturnType<typeof otherScanVerdict> | null {
+    const q = this.db
+      .prepare('SELECT facts_json FROM calibre_arrival_quality WHERE file = ?')
+      .get(this.conversions.storeFile(String(unitId), 'epub')) as
+      | { facts_json: string }
+      | undefined;
+    const mine = q ? ((JSON.parse(q.facts_json) as { images?: ImageFact[] }).images ?? null) : null;
+    if (!mine?.length) return null;
+    const cache = openStage3Cache(this.deps.cacheDir);
+    let theirs: ImageFact[] | null = null;
+    try {
+      const r = cache
+        .prepare('SELECT facts FROM pictures WHERE library_id = ? AND calibre_id = ?')
+        .get(library, calibreId) as { facts: string } | undefined;
+      theirs = r ? (JSON.parse(r.facts) as ImageFact[]) : null;
+    } finally {
+      cache.close();
+    }
+    if (!theirs?.length) return null;
+    return otherScanVerdict(mine, theirs, DEFAULT_PICTURE_RULES);
+  }
+
+  /**
+   * Plan D: the identity of a new book whose pages this book shares while the names print other
+   * numbers (D1's `numbers` review), when that book's record cover (its own cover matched it) is
+   * also this book's first page. Null when there is none, or more than one volume would fit.
+   */
+  private async numbersPartner(
+    facts: Record<string, unknown>,
+    pageHashes: string[],
+    coverMaxBits: number,
+  ): Promise<Identity | null> {
+    const queue = this.deps.queue;
+    if (!queue) return null;
+    const partners = ((facts.verdicts ?? []) as PictureVerdictOf[]).filter(
+      (v) => v.basis === 'pictures' && v.rule === 'pictures:numbers' && v.otherKey < 0,
+    );
+    const found = new Map<string, Identity>();
+    for (const v of partners) {
+      const r = this.db
+        .prepare(
+          `SELECT u.identify_json FROM calibre_arrival_files f JOIN calibre_arrival_units u ON u.id = f.unit_id
+           WHERE f.id = ? AND f.gone_at IS NULL`,
+        )
+        .get(-v.otherKey) as { identify_json: string | null } | undefined;
+      const other = r?.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
+      const id = other?.identity;
+      const image = other?.req?.image;
+      if (!id || id.how !== 'bookwalker' || image === undefined) continue;
+      const cover = queue.readAnswer(image);
+      if (!cover) continue;
+      const d = coverDistance(await storeHashes(cover), pageHashes);
+      if (d !== null && d <= coverMaxBits) found.set(id.record?.url ?? id.title, id);
+    }
+    return found.size === 1 ? [...found.values()][0] : null;
   }
 
   /**

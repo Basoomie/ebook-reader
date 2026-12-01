@@ -1181,7 +1181,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     ).toEqual({ id: mine.id, decision: 'leave' });
   }, 300_000);
 
-  it('plan A: a copy that arrives in a later run is compared with the books still waiting from earlier runs', async () => {
+  it('plans A, C, E: a later run’s copy meets the waiting books; two layouts both stay; a better copy isn’t held', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
     const fileOf = (rel: string, prefix = '') =>
       env.cleanupDb
@@ -1200,6 +1200,28 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(folder.outcome).toBe('new');
     // Its own zip, the same pages smaller (not the same bytes), found by a later run.
     const smaller = await pages(1000, 12, 500, 70);
+    // Plan C: volume 16 as single pages, and with its last two pages joined into one spread.
+    const v16 = await pages(1300, 12);
+    const put16 = (dir: string, files: Buffer[]) => {
+      fs.mkdirSync(path.join(src, dir), { recursive: true });
+      files.forEach((p, i) =>
+        fs.writeFileSync(path.join(src, `${dir}/${String(i + 1).padStart(3, '0')}.jpg`), p),
+      );
+    };
+    const spread = await sharp({
+      create: { width: 1200, height: 840, channels: 3, background: '#fff' },
+    })
+      .composite([
+        { input: await sharp(v16[10]).resize(600, 840).toBuffer(), left: 0, top: 0 },
+        { input: await sharp(v16[11]).resize(600, 840).toBuffer(), left: 600, top: 0 },
+      ])
+      .jpeg()
+      .toBuffer();
+    put16('Yotsuba/[あずまきよひこ] よつばと 第16巻 [単ページ]', v16);
+    put16('Yotsuba/[あずまきよひこ] よつばと 第16巻 [単ページ+見開き結合]', [
+      ...v16.slice(0, 10),
+      spread,
+    ]);
     // Plan E: a sharper copy of the library's volume 13 (its pages, larger): a better copy by its
     // pages, so the library's hold doesn't hold it.
     const sharper = await pages(300, 12, 900, 92);
@@ -1246,11 +1268,20 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     const better = fileOf('Yotsuba/[あずまきよひこ] よつばと 第13巻 [単ページ]');
     expect(better.outcome).toBe('better');
     expect(JSON.parse(better.facts_json).held).toBeUndefined();
+    // Both layouts of volume 16 stay, neither held as "the same volume".
+    for (const dir of ['[単ページ]', '[単ページ+見開き結合]']) {
+      const f = fileOf(`Yotsuba/[あずまきよひこ] よつばと 第16巻 ${dir}`);
+      expect(f.outcome).toBe('new');
+      const fx = JSON.parse(f.facts_json) as { held?: string; verdicts: { rule: string }[] };
+      expect(fx.verdicts.map((v) => v.rule)).toContain('pictures:layout');
+      expect(fx.held).toBeUndefined();
+    }
     // Out of the way of the next tests (gone from the sources: never added).
-    fs.rmSync(path.join(src, 'Yotsuba/[あずまきよひこ] よつばと 第13巻 [単ページ]'), {
-      recursive: true,
-      force: true,
-    });
+    for (const dir of ['第13巻 [単ページ]', '第16巻 [単ページ]', '第16巻 [単ページ+見開き結合]'])
+      fs.rmSync(path.join(src, `Yotsuba/[あずまきよひこ] よつばと ${dir}`), {
+        recursive: true,
+        force: true,
+      });
   }, 300_000);
 
   it('On with the folder’s conversion switched off adds no converted book; the folder line promises none', async () => {
