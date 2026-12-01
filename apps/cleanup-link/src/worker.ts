@@ -43,8 +43,10 @@ import {
  * writer knows only its own folders).
  * 1.6.0 (WP22b follow-up): renameBookFile may move a link from a part folder of its book up into
  * the book's own folder (part folders Audiobookshelf reads as separate items, joined).
+ * 1.6.1: also the first link of a book whose audio is all in part folders (its metadata.json
+ * marks the book folder).
  */
-export const VERSION = '1.6.0';
+export const VERSION = '1.6.1';
 
 /** A book archive's listing the server refused as too large (WP20g stop 2). */
 const TOO_LARGE = "The archive's list of files is too large to send";
