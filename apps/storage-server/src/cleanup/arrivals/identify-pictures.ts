@@ -364,19 +364,12 @@ async function cropHash(
   t: { buf: Buffer; w: number; h: number },
   left: number,
   width: number,
-  /** A window down a tall picture instead (a jacket scanned sideways, turned upright). */
-  down = false,
 ): Promise<string | null> {
-  const span = down ? t.h : t.w;
-  const l = Math.max(0, Math.min(span - 1, Math.round(left)));
-  const w = Math.max(1, Math.min(Math.floor(width), span - l));
+  const l = Math.max(0, Math.min(t.w - 1, Math.round(left)));
+  const w = Math.max(1, Math.min(Math.floor(width), t.w - l));
   try {
     const part = await sharp(t.buf, { failOn: 'none', limitInputPixels: 100_000_000 })
-      .extract(
-        down
-          ? { left: 0, top: l, width: t.w, height: w }
-          : { left: l, top: 0, width: w, height: t.h },
-      )
+      .extract({ left: l, top: 0, width: w, height: t.h })
       .toBuffer();
     return await pictureHash(part);
   } catch {
@@ -422,22 +415,14 @@ export async function scanHashes(pages: Buffer[]): Promise<string[]> {
           if (h) out.add(h);
         }
       }
-    // Plan I (2026-12-01): a jacket scanned sideways (のんのんびより 2: 14 bits as it is, 4
-    // turned): the page turned a quarter either way, whole, and where it is then a tall jacket a
-    // cover's window slid down it.
+    // Plan I (2026-12-01): a cover scanned sideways (のんのんびより 2: 14 bits as it is, 4
+    // turned): the page turned a quarter either way, whole. (Windows down a turned jacket matched
+    // nothing in the measurement and cost ~170 hashes a book on the server's main thread.)
     for (const deg of [90, 270] as const) {
       const r = await turned(page, deg);
       if (!r) continue;
       const whole = await pictureHash(r.buf);
       if (whole) out.add(whole);
-      if (r.h / r.w <= 1.05) continue;
-      for (const a of COVER_ASPECTS) {
-        const ch = Math.min(r.h, r.w / a);
-        for (let k = 0; k <= JACKET_STEPS; k++) {
-          const h = await cropHash(r, ((r.h - ch) * k) / JACKET_STEPS, ch, true);
-          if (h) out.add(h);
-        }
-      }
     }
   }
   return [...out];
