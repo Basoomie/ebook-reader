@@ -1458,6 +1458,15 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
       path.join(disk.media, 'japanese', [...new0.keys()].find((k) => k.endsWith('metadata.json'))!),
     );
     fs.writeFileSync(path.join(someBook, 'cover.jpg'), 'abs cover');
+    // WP22b follow-up: a daily run after the switch ran stage 1 again, which lists the new
+    // library's files; the move list still accounts for the old library (found live, English).
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, first_seen_at, seen_at)
+         SELECT library, root, 'japanese/新しい場所/a.m4b', ext, kind, size, mtime_ms, dev, ino + 999999, nlink, first_seen_at, seen_at
+         FROM audio_files WHERE root = 'library' AND kind = 'audio' LIMIT 1`,
+      )
+      .run();
     const torrentsBeforeDelete = treeProof(disk.torrents);
     const oldFiles = [...treeProof(path.join(disk.media, 'japanese-old')).entries()].filter(
       ([, e]) => e.line.startsWith('F'),

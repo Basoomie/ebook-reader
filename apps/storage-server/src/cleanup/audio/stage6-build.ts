@@ -1445,14 +1445,19 @@ export class AudioStage6 {
 
     this.checking(p, 'the move list, the labeled books, Audiobookshelf and the reader');
 
-    // 4. The move list covers every audio file of the live library.
-    const libCount = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
-        )
-        .get(this.lib.key) as { n: number }
-    ).n;
+    // 4. The move list covers every audio file of the live library. After the switch the old
+    // library is the one the build listed (its walk before the build, proven unchanged by item 2);
+    // stage 1 may since have listed the new library (a daily run, WP22b follow-up).
+    const audioExt = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
+    const libCount = ctx?.switched
+      ? this.manifest(a, 'before', 'library').filter((e) => !e.isDir && audioExt.test(e.rel)).length
+      : (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM audio_files WHERE library = ? AND root = 'library' AND kind = 'audio' AND gone_at IS NULL`,
+            )
+            .get(this.lib.key) as { n: number }
+        ).n;
     const moveRows = this.db
       .prepare(
         `SELECT outcome, COUNT(*) AS n FROM audio_build_moves WHERE analysis_id = ? GROUP BY outcome`,
@@ -1469,8 +1474,7 @@ export class AudioStage6 {
           .all(this.lib.key) as { rel_path: string }[]
       ).map((r) => r.rel_path),
     );
-    const audioExt = /\.(m4b|m4a|mp3|mp4|aac|flac|ogg|opus|wav|wma)$/i;
-    const arrived = this.manifest(a, 'after', 'library')
+    const arrived = (ctx?.switched ? [] : this.manifest(a, 'after', 'library'))
       .filter((e) => !e.isDir && audioExt.test(e.rel) && !known.has(e.rel))
       .map((e) => e.rel);
     items.push({
