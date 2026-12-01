@@ -82,6 +82,22 @@ export function brokenCopy(a: SidBook, b: SidBook): boolean {
   return ka.length >= 2 && ka === bookKey(b.titles[0] ?? '');
 }
 
+/**
+ * A split edition of a volume: the same series and number, its title the volume's with only a
+ * number added (「えっ、転移失敗!? ……成功？(1)」 beside 「えっ、転移失敗!? ……成功？」), and at most
+ * half its length.
+ */
+export function splitEdition(part: SidBook, whole: SidBook): boolean {
+  const x = part.chars ?? null;
+  const y = whole.chars ?? null;
+  if (!x || !y || x * 2 > y) return false;
+  if (part.series === null || whole.series === null) return false;
+  if (bookKey(part.series) !== bookKey(whole.series) || part.index !== whole.index) return false;
+  const kp = bookKey(part.titles[0] ?? '');
+  const kw = bookKey(whole.titles[0] ?? '');
+  return kw.length >= 2 && kp.startsWith(kw) && /^\d+$/.test(kp.slice(kw.length));
+}
+
 /** Whether two books' lengths are too far apart for one book (both counted). */
 export function lengthsApart(a: SidBook, b: SidBook): boolean {
   const x = a.chars ?? null;
@@ -366,7 +382,14 @@ export function decideGroup(
       .map((b) => b.uuid),
     how,
   });
-  if (byOwner.length === 1) return settle(byOwner[0], 'evidence');
+  if (byOwner.length === 1) {
+    // A split edition (「…成功？(1)」, a third of the volume) never keeps the whole volume's id on its
+    // own evidence: listed (run 4's spot check, 2026-12-01: 転移失敗 1's Natively id).
+    const losers = cs.filter((c) => c !== byOwner[0]).flat();
+    if (byOwner[0].some((k) => losers.some((l) => splitEdition(k, l))))
+      return { kind: 'review', why: 'A split edition of the volume holds its id' };
+    return settle(byOwner[0], 'evidence');
+  }
   if (byOwner.length > 1)
     return { kind: 'review', why: 'The records of two different books give it' };
   if (!LOOKUP_SITE[key as SidKey]) return { kind: 'review', why: 'No record shows whose it is' };

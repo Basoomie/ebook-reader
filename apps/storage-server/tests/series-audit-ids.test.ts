@@ -10,7 +10,13 @@ import {
   otherSubtitle,
   partVolume,
 } from '../src/cleanup/wrong-volume/rules';
-import { lengthsApart, sameBook, type SidBook } from '../src/cleanup/shared-ids/rules';
+import {
+  decideGroup,
+  lengthsApart,
+  sameBook,
+  splitEdition,
+  type SidBook,
+} from '../src/cleanup/shared-ids/rules';
 
 describe('D: the record is another book', () => {
   it('finds a record with no words of the title', () => {
@@ -245,6 +251,29 @@ describe('C: ids on books of very different length', () => {
         r('a', 'りゅうおうのおしごと！ 盤外編1', 112198),
         r('b', 'りゅうおうのおしごと！盤外編1 書き下ろしショートストーリー', 842),
         none,
+      ),
+    ).toBe(false);
+  });
+  it('a split edition never keeps the whole volume’s id on its own evidence (run 4)', () => {
+    const t = (uuid: string, title: string, chars: number, nat: string | null) =>
+      ({
+        ...book(uuid, title, chars, 1),
+        series: 'えっ、転移失敗!? ......成功?',
+        evidence: nat ? { natively: [nat] } : {},
+      }) as SidBook;
+    const whole = t('a', 'えっ、転移失敗!? ……成功？', 151748, null);
+    const part = t('b', 'えっ、転移失敗!? ……成功？(1)', 34938, '1b88a8e25b');
+    expect(splitEdition(part, whole)).toBe(true);
+    expect(decideGroup('natively', '1b88a8e25b', [whole, part], none)).toMatchObject({
+      kind: 'review',
+    });
+    // Another edition with a subtitle of its own is not a split edition (八犬伝 一 運命の仲間).
+    const h = (uuid: string, title: string, chars: number) =>
+      ({ ...book(uuid, title, chars, 1), series: '南総里見八犬伝' }) as SidBook;
+    expect(
+      splitEdition(
+        h('a', '南総里見八犬伝（一） 運命の仲間', 67293),
+        h('b', '南総里見八犬伝 一', 200253),
       ),
     ).toBe(false);
   });
