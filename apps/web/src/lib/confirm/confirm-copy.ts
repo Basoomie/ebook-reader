@@ -1287,6 +1287,19 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
   };
 }
 
+/** Books follow RanobeDB's series: switching it On. */
+export function rdbSeriesOnCopy(books: number): ConfirmCopy {
+  return {
+    title: 'Put the books in their RanobeDB series?',
+    message: [
+      `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the series RanobeDB lists it in, matched by the book's own title: books with no series join theirs, fanbooks, short story collections and side stories go to their own series, and one series under two spellings takes one. Series you edited are never touched.`,
+      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
 /** Ids of another volume: switching it On. */
 export function wrongVolumeOnCopy(books: number): ConfirmCopy {
   return {

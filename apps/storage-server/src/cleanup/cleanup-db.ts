@@ -4023,6 +4023,64 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_trash_batches_open ON calibre_trash_batches (state, lease_until);
     `,
   },
+  {
+    version: 60,
+    name: "Books follow RanobeDB's series",
+    // 2026-12-01 (the series audit's rule A, series-audit-fixes.md; "Approve, build rule A"):
+    // rdb-series/pass.ts. rdb_series_state: the pass's Off/Preview/On and progress per library.
+    // rdb_series_lists: every RanobeDB series list read (stage 4's stored answers and the related
+    // series asked), shared by the libraries. rdb_series_books: each Calibre book, the entry its
+    // own title matches and its decision. rdb_series_spot: the changes drawn for the spot check.
+    sql: `
+      CREATE TABLE rdb_series_state (
+        library_id     TEXT PRIMARY KEY,
+        mode           TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        paused_reason  TEXT,
+        paused_detail  TEXT,
+        updated_at     INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE rdb_series_lists (
+        sid           TEXT PRIMARY KEY,
+        title         TEXT,
+        books_json    TEXT CHECK (books_json IS NULL OR json_valid(books_json)),
+        related_json  TEXT CHECK (related_json IS NULL OR json_valid(related_json)),
+        state         TEXT NOT NULL CHECK (state IN ('stored', 'asked', 'gone', 'failed')),
+        request_id    INTEGER,
+        tries         INTEGER NOT NULL DEFAULT 0,
+        updated_at    INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE INDEX rdb_series_lists_state ON rdb_series_lists (state, sid);
+      CREATE TABLE rdb_series_books (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        title         TEXT NOT NULL,
+        tkey          TEXT NOT NULL,
+        cal_series    TEXT,
+        cal_index     REAL,
+        sid           TEXT,
+        bid           TEXT,
+        grp           TEXT,
+        outcome       TEXT,
+        name          TEXT,
+        idx           REAL,
+        why           TEXT,
+        proposed      TEXT,
+        updated_at    INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX rdb_series_books_outcome ON rdb_series_books (library_id, outcome, calibre_uuid);
+      CREATE TABLE rdb_series_spot (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        position      INTEGER NOT NULL,
+        verdict       TEXT CHECK (verdict IS NULL OR verdict IN ('right', 'wrong')),
+        decided_at    INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

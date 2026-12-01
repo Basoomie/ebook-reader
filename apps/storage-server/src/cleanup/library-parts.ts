@@ -19,6 +19,7 @@ import type { BookmeterListings } from './stage4/bookmeter-listing';
 import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
 import type { SharedIdsPass } from './shared-ids/pass';
+import type { RdbSeriesPass } from './rdb-series/pass';
 import type { SeriesLinksPass } from './series-links/pass';
 import type { WrongVolumePass } from './wrong-volume/pass';
 
@@ -50,6 +51,10 @@ export class LibraryParts {
   sharedIds: SharedIdsPass | null = null;
   sharedIdsRunning: Promise<void> | null = null;
   sharedIdsCache: Cache = null;
+  /** Books follow RanobeDB's series (rdb-series/pass.ts): this library's pass, its loop and its card. */
+  rdbSeries: RdbSeriesPass | null = null;
+  rdbSeriesRunning: Promise<void> | null = null;
+  rdbSeriesCache: Cache = null;
   seriesLinks: SeriesLinksPass | null = null;
   seriesLinksRunning: Promise<void> | null = null;
   seriesLinksCache: Cache = null;

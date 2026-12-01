@@ -70,6 +70,7 @@ import {
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { SharedIdsPass } from './shared-ids/pass';
+import { RdbSeriesPass } from './rdb-series/pass';
 import { SeriesLinksPass } from './series-links/pass';
 import { WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
@@ -703,6 +704,18 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    // Books follow RanobeDB's series: this library's pass (rdb-series/pass.ts).
+    if (a4)
+      parts.rdbSeries = new RdbSeriesPass({
+        db: opts.cleanup,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
     // Store links in a series: this library's pass (series-links/pass.ts).
     if (a4)
       parts.seriesLinks = new SeriesLinksPass({
@@ -779,6 +792,7 @@ export class CleanupService {
     this.runBookmeter();
     this.runListings();
     this.runSharedIds();
+    this.runRdbSeries();
     this.runSeriesLinks();
     this.runWrongVolume();
     if (this.stopped) return;
@@ -1453,6 +1467,7 @@ export class CleanupService {
     this.runLinks();
     this.runListings();
     this.runSharedIds();
+    this.runRdbSeries();
     this.runSeriesLinks();
     this.runWrongVolume();
   }
@@ -1614,6 +1629,58 @@ export class CleanupService {
         P.sharedIdsCache = null;
       }
     })();
+  }
+
+  /**
+   * Books follow RanobeDB's series: each library's pass in its own loop (each step works about
+   * 25 ms). Woken by the 5 s round, by answers (its related lists) and by the card.
+   */
+  runRdbSeries(): void {
+    for (const lib of this.cleanupLibraries()) this.runRdbSeriesOf(lib);
+  }
+
+  private runRdbSeriesOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.rdbSeries;
+    if (P.rdbSeriesRunning || this.stopped || !pass) return;
+    P.rdbSeriesRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError("Cleanup: books follow RanobeDB's series failed:", err);
+      } finally {
+        P.rdbSeriesRunning = null;
+        P.rdbSeriesCache = null;
+      }
+    })();
+  }
+
+  rdbSeriesOf(target: string | null): RdbSeriesPass | null {
+    if (!target) return null;
+    return this.lp(target).rdbSeries;
+  }
+
+  /** Its card; cached 5 s. */
+  rdbSeriesStatus(target: string | null, now = Date.now()): unknown {
+    if (!target) return null;
+    const P = this.lp(target);
+    const pass = P.rdbSeries;
+    if (!pass) return null;
+    if (P.rdbSeriesCache && now - P.rdbSeriesCache.at < 5_000) return P.rdbSeriesCache.value;
+    const value = pass.status(now);
+    P.rdbSeriesCache = { at: now, value };
+    return value;
+  }
+
+  rdbSeriesChanged(target: string | null): void {
+    if (!target) return;
+    this.lp(target).rdbSeriesCache = null;
+    this.runRdbSeriesOf(target);
   }
 
   /** Ids on several books: a library's pass (null: no such cleanup library, or none set up). */

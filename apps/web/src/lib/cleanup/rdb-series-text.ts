@@ -1,0 +1,189 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+/**
+ * Books follow RanobeDB's series: the card's types and words on /cleanup. The server's pass is
+ * cleanup/rdb-series/pass.ts (GET /cleanup/rdb-series, its lists and the spot check).
+ */
+import { etaText, n, type ProgressBar } from './cleanup-text';
+
+export type RdbMode = 'off' | 'analyse' | 'on';
+export type RdbPhase =
+  | 'lists'
+  | 'related'
+  | 'match'
+  | 'decide'
+  | 'propose'
+  | 'spot'
+  | 'write'
+  | 'done';
+export type RdbOutcome = 'join' | 'move' | 'onename' | 'review' | 'leave';
+
+export interface RdbStatus {
+  mode: RdbMode;
+  pausedReason: string | null;
+  pausedDetail: string | null;
+  stage4Done: boolean;
+  progress: {
+    run: number;
+    phase: RdbPhase;
+    lists: { read: number; total: number; asked: number; answered: number };
+    match: { done: number; total: number; matched: number };
+    decide: { done: number; total: number };
+    outcomes: Record<string, number>;
+    propose: {
+      total: number;
+      done: number;
+      proposed: number;
+      held: number;
+      yours: number;
+      undone: number;
+      changed: number;
+    };
+    spot: { drawnAt: number | null; size: number };
+    write: { rebuilt: boolean; batches: string[]; waiting: string | null; followed: number };
+    finishedAt: number | null;
+  };
+  bar: { phase: RdbPhase; done: number; total: number | null; leftMs: number | null };
+  proposals: Record<string, number>;
+  spot: { size: number; right: number; wrong: number; open: number };
+  spotPassed: boolean;
+  spotSize: number;
+}
+
+export interface RdbBook {
+  uuid: string;
+  calibreId: number;
+  title: string;
+  series: string | null;
+  index: number | null;
+  outcome: string | null;
+  name: string | null;
+  number: number | null;
+  why: string | null;
+  entry: { sid: string; bid: string; list: string | null; title: string | null } | null;
+  proposal: string | null;
+}
+
+export interface RdbSpotItem {
+  uuid: string;
+  verdict: 'right' | 'wrong' | null;
+  book: RdbBook | null;
+}
+
+export const RDB_MODE_LABELS: Record<RdbMode, string> = {
+  off: 'Off',
+  analyse: 'Preview',
+  on: 'On'
+};
+
+export const RDB_HINTS: Record<RdbMode, string> = {
+  off: 'Off: nothing is looked at.',
+  analyse:
+    'Preview: matches each book by its own title to RanobeDB’s series lists (side stories and spin-offs too) and works out the series it belongs to. Nothing is written.',
+  on: 'On: books are put in the series RanobeDB gives them, in batches through stage 4: books with no series join theirs, fanbooks, short story collections and side stories go to their own series, one series under two spellings takes one. Undo per batch.'
+};
+
+export const RDB_PHASES: Record<RdbPhase, string> = {
+  lists: 'Reading RanobeDB’s series lists',
+  related: 'Fetching the related series’ lists',
+  match: 'Matching the books by their own titles',
+  decide: 'Working out each book’s series',
+  propose: 'Preparing the changes',
+  spot: 'The spot check waits for you',
+  write: 'Writing the changes to Calibre',
+  done: 'Done'
+};
+
+export const RDB_OUTCOME_LABELS: Record<RdbOutcome, string> = {
+  join: 'Books with no series that join theirs',
+  move: 'Books moving to their own series (fanbooks, short stories, side stories)',
+  onename: 'Books of one series under another spelling',
+  review: 'Books to look at (a number another book holds; never written)',
+  leave: 'Books left alone (their series is your own grouping)'
+};
+
+export const ranobedbSeriesUrl = (sid: string): string => `https://ranobedb.org/series/${sid}`;
+export const ranobedbBookUrl = (bid: string): string => `https://ranobedb.org/book/${bid}`;
+
+/** The step's bar with the time left. */
+export function rdbBar(s: RdbStatus | null): ProgressBar | null {
+  const b = s?.bar;
+  if (!s || !b || s.mode === 'off') return null;
+  const order: RdbPhase[] = ['lists', 'related', 'match', 'decide', 'propose'];
+  const step = order.indexOf(b.phase);
+  if (step < 0 && b.phase !== 'write') return null;
+  const label =
+    (step < 0
+      ? RDB_PHASES[b.phase]
+      : `Step ${step + 1} of ${order.length}: ${RDB_PHASES[b.phase]}`) +
+    (b.total ? ` (${n(b.done)} of ${n(b.total)})` : b.done ? ` (${n(b.done)})` : '');
+  return {
+    label,
+    fraction: b.total ? Math.min(1, b.done / b.total) : 0,
+    eta: b.leftMs === null ? null : etaText(b.leftMs)
+  };
+}
+
+/** The card's lines: what was found and what was written. */
+export function rdbLines(s: RdbStatus | null): string[] {
+  if (!s) return [];
+  const p = s.progress;
+  const o = p.outcomes;
+  const out: string[] = [];
+  if (!s.stage4Done && s.mode !== 'off')
+    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (p.lists.read > 0)
+    out.push(
+      `RanobeDB series lists: ${n(p.lists.read)} read` +
+        (p.lists.asked
+          ? `, ${n(p.lists.answered)} of ${n(p.lists.asked)} related lists fetched`
+          : '') +
+        '.'
+    );
+  if (p.match.matched > 0)
+    out.push(`${n(p.match.matched)} books are a RanobeDB book by their own title.`);
+  const parts = [
+    o.join ? `${n(o.join)} join their series` : null,
+    o.move ? `${n(o.move)} move to their own series` : null,
+    o.onename ? `${n(o.onename)} take their series’ one spelling` : null,
+    o.review ? `${n(o.review)} to look at` : null,
+    o.leave ? `${n(o.leave)} left in your own grouping` : null
+  ].filter((x): x is string => x !== null);
+  if (parts.length) out.push(`Of them: ${parts.join('; ')}.`);
+  const pr = s.proposals;
+  if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)
+    out.push(
+      `Books: ${n((pr.proposed ?? 0) + (pr.queued ?? 0))} to write, ${n(pr.applied ?? 0)} written` +
+        ((pr.skipped ?? 0) ? `, ${n(pr.skipped)} set aside` : '') +
+        ((pr.undone ?? 0) ? `, ${n(pr.undone)} undone` : '') +
+        '.'
+    );
+  const left = [
+    p.propose.held ? `${n(p.propose.held)} wait: another change of their series is open` : null,
+    p.propose.yours ? `${n(p.propose.yours)} whose series you edited` : null,
+    p.propose.undone ? `${n(p.propose.undone)} you undid before` : null,
+    p.propose.changed ? `${n(p.propose.changed)} whose series changed in Calibre since` : null
+  ].filter((x): x is string => x !== null);
+  if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
+  return out;
+}
+
+/** The spot check's line. */
+export function rdbSpotLine(s: RdbStatus | null): string {
+  if (!s || s.spot.size === 0) return '';
+  const marked = s.spot.size - s.spot.open;
+  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  if (s.spot.wrong > 0)
+    return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
+  if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
+  return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
+}
+
+/** "Series 3", or "no series". */
+export function rdbSeriesText(name: string | null, index: number | null): string {
+  return name ? `${name}${index !== null ? ` ${index}` : ''}` : 'no series';
+}

@@ -35,6 +35,7 @@
   import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
   import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
+  import RdbSeriesCard from '$lib/components/cleanup/cleanup-rdb-series.svelte';
   import SeriesLinksCard from '$lib/components/cleanup/cleanup-series-links.svelte';
   import WrongVolumeCard from '$lib/components/cleanup/cleanup-wrong-volume.svelte';
   import TitleFits from '$lib/components/cleanup/cleanup-title-fits.svelte';
@@ -709,6 +710,7 @@
     {/if}
     {#if stage4 && api}
       <SeriesPairsCard {api} />
+      <RdbSeriesCard {api} />
       <SharedIdsCard {api} />
       <SeriesLinksCard {api} />
       <WrongVolumeCard {api} />
