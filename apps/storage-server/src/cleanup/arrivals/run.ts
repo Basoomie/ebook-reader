@@ -4773,6 +4773,16 @@ export class BookArrivals {
       this.conversions.prune();
       p.phaseStartDone = 1;
     }
+    // The count first (a query): the bar's "N of M" and time left also while the disk steps
+    // below wait for Calibre (2026-11-30, stop 2: the bar showed only the step, no time left).
+    const counted = (): number => {
+      const o = this.conversions.open(keys);
+      const left = o.queued + o.converting + o.check;
+      c.total = Math.max(c.total, c.done + left);
+      c.done = c.total - left;
+      return left;
+    };
+    counted();
     // Volumes with extras: their extra pages compared with the volume's (reads the sources).
     const decided = await this.withDisk(
       p,
@@ -4788,10 +4798,8 @@ export class BookArrivals {
     );
     if (built === null) return 'wait';
     const checked = await this.conversions.checkConverted(keys, shouldStop);
+    const left = counted();
     const o = this.conversions.open(keys);
-    const left = o.queued + o.converting + o.check;
-    c.total = Math.max(c.total, c.done + left);
-    c.done = c.total - left;
     if (left === 0) {
       this.next(run.id, p, 'identify');
       return 'more';
