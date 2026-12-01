@@ -15,6 +15,8 @@
  *
  * Every part runs on its own: one failing part is logged, the others go on.
  */
+import { listPoolsSync, parityText, procDir, readDiskStateSync } from '../disk/zfs-state';
+import { secs } from '../cleanup/disk-pace';
 import type Database from 'better-sqlite3';
 import { AI_LIMIT_EVENT } from '../ai/limit-event';
 import { AI_BATCHES_EVENT } from '../ai/batch-event';
@@ -57,6 +59,8 @@ export interface WatcherSources {
   } | null;
   /** The PC's job queue (null: audiobooks off, no PC events). */
   jobs?: { expireLeases(): void } | null;
+  /** Where /proc is (tests: a stand-in folder; default ZFS_PROC_DIR or /proc). */
+  procDir?: string;
   /** WORKER_OFFLINE_SECONDS: the PC counts as off after this long without a heartbeat. */
   workerOfflineSeconds?: number;
   now?: () => number;
@@ -119,6 +123,7 @@ export class NotificationWatcher {
     this.part('the PC', () => this.pc(settings, now));
     const index = this.part('the Calibre index', () => this.index());
     this.part('the Calibre index behind', () => this.indexBehind(settings, now));
+    this.part('the disks', () => this.diskSync(settings, now));
     this.part('cleanup stages', () => this.stages(index ?? null));
     this.part('audiobook cleanup stages', () => this.audioStages());
     this.part('the cleanup helpers', () => this.helpers(settings, now));
@@ -406,6 +411,48 @@ export class NotificationWatcher {
         });
     }
     this.service.clearOthers('index_behind', active);
+  }
+
+  /**
+   * A ZFS pool that hasn't committed a transaction group for longer than the wait (the NAS stall
+   * of 2026-12-01: disk1's sync took 49 minutes while it freed cloned blocks; every write
+   * waited and shfs hung every share 45 minutes in). Read from /proc only, so the alert goes out
+   * while the server still can. One alert per pool; resolved once it commits again.
+   */
+  private diskSync(settings: NotificationSettings, now: number): void {
+    const waitS = settings.waits.diskSyncBehindSeconds;
+    const proc = this.s.procDir ?? procDir();
+    const active = new Set<string>();
+    for (const pool of listPoolsSync(proc)) {
+      const d = readDiskStateSync(proc, pool);
+      const p = d.pool;
+      if (!p || p.behindSeconds < waitS) continue;
+      const key = `disk_sync_behind:${pool}`;
+      active.add(key);
+      const summary = `${pool} has not finished writing for ${secs(p.behindSeconds)}`;
+      const now1 = p.syncing ? `its current write has taken ${secs(p.syncing.seconds)}` : null;
+      const last = p.lastCommitted
+        ? `its last finished write took ${secs(p.lastCommitted.syncSeconds)}`
+        : null;
+      const detail = `${[now1, last].filter(Boolean).join('; ')}; ${parityText(d.parity)}.`;
+      if (
+        this.service.observe(key, 'disk_sync_behind', {
+          startAt: now - p.behindSeconds * 1000,
+          waitMs: waitS * 1000,
+          summary,
+          detail,
+        })
+      )
+        this.messages.push({
+          event: 'disk_sync_behind',
+          lines: [
+            `${summary}: every write to it waits (${detail.replace(/\.$/, '')})`,
+            `Don't delete or copy on ${pool} until it catches up.`,
+          ],
+          link: LINKS.diagnostics,
+        });
+    }
+    this.service.clearOthers('disk_sync_behind', active);
   }
 
   // ---- the AI layer ----

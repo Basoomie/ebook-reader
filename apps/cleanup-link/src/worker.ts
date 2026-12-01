@@ -27,6 +27,8 @@ import {
   type ArchiveEntry
 } from './archive';
 import { inspectLibraryOp, inspectSource, processInfo, type ProcessInfo } from './inspect';
+import { TrashWriter, type TrashEntry } from './trash';
+import { lookAtDisk } from './zfs';
 import {
   LIBRARY_FOLDERS,
   LinkWriter,
@@ -45,8 +47,12 @@ import {
  * the book's own folder (part folders Audiobookshelf reads as separate items, joined).
  * 1.6.1: also the first link of a book whose audio is all in part folders (its metadata.json
  * marks the book folder).
+ * 1.7.0 (disk1-paced-deletes.md, after the NAS stall of 2026-12-01): deletes look at disk1
+ * between entries (a running parity check or a slow sync stops the batch; the rest is handed out
+ * again) and stop at the batch's bytes; Calibre's trash emptied at that pace (trash.ts: list,
+ * delete one entry, remove an emptied old-* folder).
  */
-export const VERSION = '1.6.1';
+export const VERSION = '1.7.0';
 
 /** A book archive's listing the server refused as too large (WP20g stop 2). */
 const TOO_LARGE = "The archive's list of files is too large to send";
@@ -77,7 +83,12 @@ interface BatchOp {
     | 'move_book'
     | 'rmdir'
     | 'reader_link'
-    | 'rename_file';
+    | 'rename_file'
+    // 1.7.0: Calibre's trash (`trash` names the library and the folder).
+    | 'trash_folders'
+    | 'trash_list'
+    | 'trash_delete'
+    | 'trash_rmdir';
   dst: string;
   src: { rel: string; raw: string | null } | null;
   size: number | null;
@@ -94,6 +105,18 @@ interface BatchOp {
   entry?: { name: string; size: number; encoding: 'utf8' | 'cp932' } | null;
   /** WP20g (book_list, book_extract): the book source folder, relative to /data/torrents. */
   root?: string | null;
+  /** 1.7.0: a Calibre trash operation. */
+  trash?: {
+    library: string;
+    folder?: string | null;
+    after?: string | null;
+    limit?: number | null;
+    name?: string | null;
+    ino?: number | null;
+    dev?: number | null;
+    mtimeMs?: number | null;
+    minAgeDays?: number | null;
+  } | null;
   /** WP20g: a split set's other volumes (.002 …), each checked unchanged. */
   volumes?:
     | { rel: string; raw: string | null; size: number; mtimeMs: number; dev: number; ino: number }[]
@@ -115,8 +138,12 @@ interface Batch {
     | 'library_preflight'
     | 'library'
     | 'book_list'
-    | 'book_extract';
+    | 'book_extract'
+    | 'trash_list'
+    | 'trash_delete';
   leaseSeconds: number;
+  /** 1.7.0: a delete batch's pool, slow mark and the bytes it may free. */
+  pace?: { pool: string; slowSyncSeconds: number; maxBytes: number } | null;
   ops: BatchOp[];
 }
 
@@ -141,6 +168,11 @@ export interface OpResult {
   encoding?: 'utf8' | 'cp932';
   listProblem?: string | null;
   bytes?: number;
+  /** 1.7.0: a trash listing (`folders` or a page of `trashEntries`), files deleted. */
+  folders?: string[];
+  trashEntries?: TrashEntry[];
+  more?: boolean;
+  files?: number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -187,6 +219,11 @@ export class LinkWorker {
   stop(): void {
     this.stopped = true;
     this.wake?.();
+  }
+
+  /** A line in the sidecar's log. */
+  note(m: string): void {
+    this.log(m);
   }
 
   private async server(path: string, body: unknown): Promise<Record<string, unknown>> {
@@ -245,6 +282,8 @@ export class LinkWorker {
   /** One preflight or build batch: the results in order, a build stopping at its first failure. */
   async process(batch: Batch): Promise<OpResult[]> {
     const results: OpResult[] = [];
+    // 1.7.0: Calibre's trash (never an audiobook writer's).
+    if (batch.kind === 'trash_list' || batch.kind === 'trash_delete') return this.trashBatch(batch);
     // WP22b: the batch's library's writer (the Calibre import's book batches use the default).
     try {
       this.writer = this.writerFor(batch.library);
@@ -296,8 +335,27 @@ export class LinkWorker {
     }
     if (batch.kind === 'library') return this.libraryBatch(batch);
     if (batch.kind === 'arrival' || batch.kind === 'extract') return this.arrivalBatch(batch);
+    // 1.7.0: a delete batch larger than this sidecar allows is refused whole.
+    const listed = batch.ops
+      .filter((o) => o.kind === 'delete' && o.dir !== true)
+      .reduce((x, o) => x + Math.max(0, o.size ?? 0), 0);
+    if (
+      listed > (this.config.deleteMaxBatchBytes ?? 20 * 1024 ** 3) &&
+      batch.ops.filter((o) => o.kind === 'delete').length > 1
+    )
+      return [
+        {
+          id: batch.ops[0].id,
+          ok: false,
+          error: `A delete batch of ${listed} bytes is more than this sidecar deletes at once (DELETE_MAX_BATCH_GB)`
+        }
+      ];
+    const deletes = new DeletePace(this, batch);
     for (const op of batch.ops) {
       if (this.stopped) break;
+      // 1.7.0: between deleted entries, disk1 is looked at; a running parity check or a slow
+      // sync stops the batch (what is left is handed out again once the server's pace allows).
+      if (op.kind === 'delete' && (await deletes.stopBefore())) break;
       try {
         if (op.kind === 'folder') {
           const r = await this.writer.makeFolder(op.dst);
@@ -355,6 +413,7 @@ export class LinkWorker {
             dir: op.dir === true
           });
           results.push({ id: op.id, ok: true, existed: r.existed, freed: r.freed });
+          deletes.freed += r.freed;
         } else {
           if (!op.src) throw new WriteRefused('A link needs a source');
           const r = await this.writer.linkFile(
@@ -627,6 +686,76 @@ export class LinkWorker {
     return results;
   }
 
+  /** 1.7.0: whether deleting must stop now (disk1's state), logged once per batch. */
+  async diskStop(pool: string, slowSyncSeconds: number): Promise<string | null> {
+    const proc = this.config.procDir ?? (process.env.ZFS_PROC_DIR || '/proc');
+    return (await lookAtDisk(proc, pool, slowSyncSeconds)).stop;
+  }
+
+  get diskDefaults(): { pool: string; slowSyncSeconds: number } {
+    return {
+      pool: this.config.diskPool ?? 'disk1',
+      slowSyncSeconds: this.config.slowSyncSeconds ?? 5
+    };
+  }
+
+  /** 1.7.0: Calibre's trash, listed or emptied one entry at a time at disk1's pace. */
+  private async trashBatch(batch: Batch): Promise<OpResult[]> {
+    const trash = new TrashWriter({
+      dataDir: this.config.dataDir,
+      booksSubdir: this.config.booksSubdir ?? 'media/books',
+      minAgeDays: this.config.trashMinAgeDays ?? 7
+    });
+    const results: OpResult[] = [];
+    const deletes = new DeletePace(this, batch);
+    for (const op of batch.ops) {
+      if (this.stopped) break;
+      const t = op.trash;
+      try {
+        if (!t) throw new WriteRefused('A trash operation needs its library');
+        if (batch.kind === 'trash_list') {
+          if (op.kind === 'trash_folders') {
+            results.push({ id: op.id, ok: true, folders: await trash.folders(t.library) });
+          } else if (op.kind === 'trash_list') {
+            if (!t.folder) throw new WriteRefused('A listing needs its folder');
+            const r = await trash.list(t.library, t.folder, t.after ?? null, t.limit ?? 500);
+            results.push({ id: op.id, ok: true, trashEntries: r.entries, more: r.more });
+          } else throw new WriteRefused(`Not a listing: ${op.kind}`);
+          continue;
+        }
+        if (op.kind === 'trash_delete') {
+          if (await deletes.stopBefore()) break;
+          if (!t.folder || !t.name || typeof t.ino !== 'number' || typeof t.dev !== 'number')
+            throw new WriteRefused('A trash entry needs its folder, name, inode and device');
+          const r = await trash.deleteEntry(
+            t.library,
+            t.folder,
+            t.name,
+            { ino: t.ino, dev: t.dev, mtimeMs: t.mtimeMs ?? -1 },
+            t.minAgeDays ?? 0
+          );
+          deletes.freed += r.freed;
+          results.push({ id: op.id, ok: true, existed: r.existed, freed: r.freed, files: r.files });
+        } else if (op.kind === 'trash_rmdir') {
+          if (!t.folder) throw new WriteRefused('A folder removal needs its folder');
+          const r = await trash.removeFolder(t.library, t.folder);
+          results.push({ id: op.id, ok: true, existed: r.existed });
+        } else throw new WriteRefused(`Not a trash deletion: ${op.kind}`);
+      } catch (err) {
+        results.push({
+          id: op.id,
+          ok: false,
+          error: `${op.kind} ${t?.folder ?? ''}/${t?.name ?? ''}: ${(err as Error).message}`.slice(
+            0,
+            500
+          )
+        });
+        break;
+      }
+    }
+    return results;
+  }
+
   /** Reports a batch's results, trying again until the server has them (they are safe to repeat). */
   private async report(batch: Batch, results: OpResult[]): Promise<void> {
     for (let wait = 2000; ; wait = Math.min(wait * 2, 60_000)) {
@@ -698,5 +827,38 @@ export class LinkWorker {
         });
       }
     }
+  }
+}
+
+/**
+ * 1.7.0: a delete batch's own checks between entries: disk1 looked at (at most every 500 ms; a
+ * running parity check, a slow or unreadable sync stops), and the bytes freed against the
+ * batch's bound. The first entry is always checked.
+ */
+class DeletePace {
+  freed = 0;
+  private lookedAt = 0;
+  private readonly pool: string;
+  private readonly slow: number;
+  private readonly maxBytes: number;
+
+  constructor(
+    private readonly worker: LinkWorker,
+    private readonly batch: Batch
+  ) {
+    const d = worker.diskDefaults;
+    this.pool = batch.pace?.pool ?? d.pool;
+    this.slow = batch.pace?.slowSyncSeconds ?? d.slowSyncSeconds;
+    this.maxBytes = batch.pace?.maxBytes ?? Number.POSITIVE_INFINITY;
+  }
+
+  async stopBefore(): Promise<boolean> {
+    if (this.freed >= this.maxBytes) return true;
+    const now = Date.now();
+    if (this.lookedAt && now - this.lookedAt < 500) return false;
+    this.lookedAt = now;
+    const why = await this.worker.diskStop(this.pool, this.slow);
+    if (why) this.worker.note(`batch ${this.batch.id}: stopped deleting (${why})`);
+    return why !== null;
   }
 }

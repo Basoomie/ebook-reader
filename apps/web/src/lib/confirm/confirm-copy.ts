@@ -1383,6 +1383,35 @@ export function formatsOnCopy(convert: number, fold: number): ConfirmCopy {
   };
 }
 
+// ---- Calibre's trash at disk1's pace (disk1-paced-deletes.md) -----------------------------
+
+/** Switching the trash's deletion On: what goes for good, at what pace. */
+export function trashOnCopy(entries: number, size: string, keepDays: number): ConfirmCopy {
+  return {
+    title: `Delete ${books(entries)} from Calibre’s trash for good?`,
+    message: [
+      `${books(entries)} (${size}) have been in Calibre’s trash longer than ${keepDays} days. They are deleted for good a few GB at a time, each batch waiting until disk1 has written the last one; nothing is deleted while a parity check runs.`,
+      'Once they are gone, Calibre’s trash can’t restore them; the cleanup’s quarantine copies stay.',
+      'Books removed later are deleted the same way once they pass these days, while this stays On.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: true
+  };
+}
+
+/** Deleting a trash folder renamed aside (old-…), with every book in it. */
+export function trashFolderCopy(folder: string, entries: number, size: string): ConfirmCopy {
+  return {
+    title: `Delete ${quoted(folder)} from Calibre’s trash for good?`,
+    message: [
+      `Its ${books(entries)} (${size}) are deleted for good at disk1’s pace while the trash is On, a few GB at a time, then the empty folder.`,
+      'Calibre never reads this folder, so it can’t restore these books; the cleanup’s quarantine copies stay.'
+    ],
+    confirmLabel: 'Delete it',
+    irreversible: true
+  };
+}
+
 /** Undo of a books-without-an-EPUB batch. */
 export function undoFormatsBatchCopy(count: number): ConfirmCopy {
   return {

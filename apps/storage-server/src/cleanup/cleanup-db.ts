@@ -3959,6 +3959,70 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ALTER TABLE wrong_volume_books ADD COLUMN ids_json TEXT CHECK (ids_json IS NULL OR json_valid(ids_json));
     `,
   },
+  {
+    version: 59,
+    name: "Calibre's trash emptied at disk1's pace",
+    // 2026-12-01 (disk1-paced-deletes.md, approved "Approve as recommended"): after the NAS stall
+    // of 2026-12-01, Calibre's trash is emptied by the linking sidecar one batch at a time,
+    // before Calibre's own 14-day expiry deletes it in one go. Per reader library (the cleanup's
+    // ?library=): its mode and listing (calibre_trash_state), every trash entry listed with its
+    // bytes (calibre_trash_entries), the old-* folders the user chose to delete
+    // (calibre_trash_folders) and the sidecar batches (calibre_trash_batches).
+    sql: `
+      CREATE TABLE calibre_trash_state (
+        library       TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        on_at         INTEGER,
+        listed_at     INTEGER,
+        listing_json  TEXT CHECK (listing_json IS NULL OR json_valid(listing_json)),
+        pause_reason  TEXT,
+        pause_detail  TEXT,
+        updated_at    INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE calibre_trash_entries (
+        id         INTEGER PRIMARY KEY,
+        library    TEXT NOT NULL,
+        folder     TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        is_dir     INTEGER NOT NULL,
+        ino        INTEGER NOT NULL,
+        dev        INTEGER NOT NULL,
+        mtime_ms   INTEGER NOT NULL,
+        bytes      INTEGER NOT NULL,
+        files      INTEGER NOT NULL,
+        seen_run   TEXT NOT NULL,
+        state      TEXT NOT NULL DEFAULT 'listed'
+                   CHECK (state IN ('listed', 'claimed', 'deleted', 'gone', 'failed')),
+        batch_id   INTEGER,
+        freed      INTEGER,
+        error      TEXT,
+        done_at    INTEGER,
+        UNIQUE (library, folder, name)
+      );
+      CREATE INDEX calibre_trash_entries_due ON calibre_trash_entries (library, state, folder, mtime_ms);
+      CREATE INDEX calibre_trash_entries_batch ON calibre_trash_entries (batch_id) WHERE batch_id IS NOT NULL;
+      CREATE TABLE calibre_trash_folders (
+        library       TEXT NOT NULL,
+        folder        TEXT NOT NULL,
+        confirmed_at  INTEGER,
+        removed_at    INTEGER,
+        PRIMARY KEY (library, folder)
+      ) WITHOUT ROWID;
+      CREATE TABLE calibre_trash_batches (
+        id           INTEGER PRIMARY KEY,
+        library      TEXT NOT NULL,
+        kind         TEXT NOT NULL CHECK (kind IN ('list', 'delete')),
+        state        TEXT NOT NULL CHECK (state IN ('claimed', 'reported', 'expired')),
+        ops          INTEGER NOT NULL,
+        bytes        INTEGER NOT NULL DEFAULT 0,
+        freed        INTEGER NOT NULL DEFAULT 0,
+        claimed_at   INTEGER NOT NULL,
+        lease_until  INTEGER NOT NULL,
+        reported_at  INTEGER
+      );
+      CREATE INDEX calibre_trash_batches_open ON calibre_trash_batches (state, lease_until);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

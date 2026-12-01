@@ -32,6 +32,7 @@
   import SeriesPairsCard from '$lib/components/cleanup/cleanup-series-pairs.svelte';
   import MoveCard from '$lib/components/cleanup/cleanup-move.svelte';
   import FormatsCard from '$lib/components/cleanup/cleanup-formats.svelte';
+  import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
   import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
   import SeriesLinksCard from '$lib/components/cleanup/cleanup-series-links.svelte';
@@ -730,6 +731,10 @@
     <!-- Books without an EPUB: each library's own pass. -->
     {#if api}
       <FormatsCard {api} />
+    {/if}
+    <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
+    {#if api}
+      <TrashCard {api} />
     {/if}
     {#if api}
       <ArrivalsCard {api} />

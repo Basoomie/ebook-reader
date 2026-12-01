@@ -13,6 +13,7 @@
  * - cleanup.db 54 keeps every Japanese row;
  * - an English daily run (Preview, then On) through the real sidecar, after the Japanese run.
  */
+import { startFakeProc } from './helpers/fake-proc';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import http from 'http';
@@ -375,7 +376,7 @@ describe('the plan and metadata.json for the English library', () => {
 // ---------------------------------------------------------------------------------------------
 describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
   it('the Japanese folder set is exactly the constants; the English one its own', () => {
-    expect(SIDECAR_VERSION).toBe('1.6.1');
+    expect(SIDECAR_VERSION).toBe('1.7.0');
     expect(LIBRARY_FOLDERS.japanese).toEqual({
       torrents: 'japanese',
       build: BUILD_ROOTS,
@@ -620,6 +621,9 @@ describe(
     });
 
     async function setup() {
+      // disk1's /proc, moving (the deletion waits for its commits: disk1-paced-deletes.md).
+      const proc = startFakeProc();
+      process.env.ZFS_PROC_DIR = proc.dir;
       const dir = makeTempDir('wp22b-switch');
       const data = path.join(dir, 'data');
       const media = path.join(data, 'media', 'audiobooks');
@@ -682,6 +686,7 @@ describe(
         await scan.stop();
         await new Promise<void>((r) => server.close(() => r()));
         await env.close();
+        proc.stop();
       };
       const user = { Authorization: `Bearer ${env.userToken()}` };
       return { env, ja, en, media, worker, user, setAbs: (l: typeof absLibs) => (absLibs = l) };
