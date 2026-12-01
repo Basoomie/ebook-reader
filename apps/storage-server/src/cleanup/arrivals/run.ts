@@ -70,6 +70,7 @@ import {
   IDENTIFY_VERSION,
   identifyStep,
   identityKeys,
+  libraryIdentity,
   storeHashes,
   nameKey,
   oneSpelling,
@@ -5374,15 +5375,28 @@ export class BookArrivals {
          WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
            AND f.pair_key IN (${ph})
            AND (json_extract(f.facts_json, '$.identified') = 'no'
-             OR json_extract(f.facts_json, '$.held') = 'identify')
-           AND COALESCE(json_extract(u.identify_json, '$.v'), 1) < ?`,
+             OR json_extract(f.facts_json, '$.held') = 'identify')`,
       )
-      .all(...keys, IDENTIFY_VERSION) as {
+      .all(...keys) as {
       id: number;
       unit_id: number;
       facts_json: string;
       identify_json: string | null;
     }[];
+    // An earlier version's decision, or (plan 2 N) a book the stores could not identify whose
+    // name or series folder is now a library manga series (a run added its first volumes:
+    // ドラえもん): looked at again once, with its names read afresh (plan 2 Q: names stored before
+    // plan K kept 「Angel Beats Heaven Door -05」). Identified by the library, it is never reopened.
+    const manga = this.libraryManga();
+    const again = rows.filter((r) => {
+      const prev = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
+      if ((prev?.v ?? 1) < IDENTIFY_VERSION) return true;
+      if (!prev || prev.identity || prev.step !== 'decided') return false;
+      const u = this.conversions.unitOfFile(r.id);
+      return !!u && !!libraryIdentity(this.conversions.freshNamesOf(u), manga);
+    });
+    rows.length = 0;
+    rows.push(...again);
     if (!rows.length) return;
     const review = this.db.prepare(
       'SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?',
@@ -5395,13 +5409,12 @@ export class BookArrivals {
           | undefined;
         if (rv?.decision) continue;
         if (rv) this.db.prepare('DELETE FROM calibre_arrival_reviews WHERE id = ?').run(rv.id);
-        const prev = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
-        const st = { names: prev?.names, step: 'start', v: IDENTIFY_VERSION };
+        // Plan 2 Q: the names are read afresh (confirmStep reads them when none are stored).
         this.db
           .prepare(
             'UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?',
           )
-          .run(prev?.names ? JSON.stringify(st) : null, now, r.unit_id);
+          .run(JSON.stringify({ step: 'start', v: IDENTIFY_VERSION }), now, r.unit_id);
         const facts = JSON.parse(r.facts_json) as Record<string, unknown>;
         delete facts.identified;
         delete facts.held;

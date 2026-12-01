@@ -1278,6 +1278,11 @@ export class ArrivalConversions {
   }
 
   /** A converted book's names (title, volume, people) as identify decided them. */
+  /** Plan 2 Q: the names read afresh from the folder and file names (never the stored ones). */
+  freshNamesOf(u: UnitRow): NameFacts & { series: string | null } {
+    return bookNames((JSON.parse(u.meta_json) as UnitMeta).chain ?? []);
+  }
+
   namesOf(u: UnitRow): NameFacts & { series: string | null } {
     const ident = u.identify_json
       ? (JSON.parse(u.identify_json) as { names?: NameFacts & { series: string | null } })
