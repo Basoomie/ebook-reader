@@ -24,6 +24,7 @@ import type {
 } from './bookmeter-text';
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
 import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
+import type { RdbBook, RdbMode, RdbOutcome, RdbSpotItem, RdbStatus } from './rdb-series-text';
 import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
 import type { WvMode, WvRemoval, WvSpotItem, WvStatus } from './wrong-volume-text';
 import type { ListingItem, ListingState, ListingsMode, ListingsStatus } from './listings-text';
@@ -2957,6 +2958,49 @@ export class CleanupApi {
       `/cleanup/shared-ids/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
       { verdict }
     ) as Promise<{ counts: SidStatus['spot']; passed: boolean }>;
+  }
+
+  // ---------------------------------------------------------------- Books follow RanobeDB's series
+
+  rdbSeries(): Promise<RdbStatus> {
+    return this.request('GET', '/cleanup/rdb-series') as Promise<RdbStatus>;
+  }
+
+  setRdbSeriesMode(mode: RdbMode): Promise<RdbStatus> {
+    return this.request('PUT', '/cleanup/rdb-series/mode', { mode }) as Promise<RdbStatus>;
+  }
+
+  rdbSeriesAgain(): Promise<RdbStatus> {
+    return this.request('POST', '/cleanup/rdb-series/again', {}) as Promise<RdbStatus>;
+  }
+
+  rdbSeriesList(
+    outcome: RdbOutcome,
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: RdbBook[] }> {
+    const q = new URLSearchParams({ outcome, offset: String(offset), limit: String(limit) });
+    return this.request('GET', `/cleanup/rdb-series/list?${q}`) as Promise<{
+      total: number;
+      items: RdbBook[];
+    }>;
+  }
+
+  rdbSeriesSpot(): Promise<{ items: RdbSpotItem[]; counts: RdbStatus['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/rdb-series/spot') as Promise<{
+      items: RdbSpotItem[];
+      counts: RdbStatus['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setRdbSeriesVerdict(
+    uuid: string,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: RdbStatus['spot']; passed: boolean }> {
+    return this.request('PUT', `/cleanup/rdb-series/spot/${encodeURIComponent(uuid)}`, {
+      verdict
+    }) as Promise<{ counts: RdbStatus['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Store links in a series

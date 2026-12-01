@@ -1,0 +1,1155 @@
+/**
+ * Books follow RanobeDB's series (rule A of the series audit, docs/design/series-audit-fixes.md;
+ * "Approve, build rule A", 2026-12-01). One pass per Calibre library with its own Off / Preview /
+ * On (rdb_series_state, cleanup.db 60). Rules in rules.ts.
+ *
+ * Phases, each resumable, in slices of about 25 ms:
+ *   lists    every RanobeDB series list stage 4 fetched (its stored answers, read off the event
+ *            loop), and every series those name as related (side stories, spin-offs: 本好き's
+ *            ふぁんぶっく 6581 was never fetched) asked through the fetch queue, theirs too.
+ *            Shared by both libraries (rdb_series_lists).
+ *   match    each Calibre book of the library matched to an entry by its own title.
+ *   decide   the library's facts counted (each series' RanobeDB series, each RanobeDB series'
+ *            library name), then each book decided; two books given one number under different
+ *            titles both go to review.
+ *   propose  one stage-4 series change per book (name and number) under this pass's analysis id
+ *            (stage 4's own On never plans them). Never over a series that is the user's, never
+ *            again after the user undid one, held while another automatic series change is open.
+ *   spot     50 changes drawn across join / move / one name; On only with every one marked and
+ *            none wrong.
+ *   write    On only: proposed again from the reader's current snapshot (a book whose series
+ *            changed since is left), written through stage 4's field batches (Undo per batch);
+ *            then stage 4's open review proposals for those books' series are withdrawn (Calibre
+ *            now holds RanobeDB's series; stage 4 decides them again from there).
+ */
+import type Database from 'better-sqlite3';
+import { createHash } from 'crypto';
+import { performance } from 'perf_hooks';
+import { proposalCountsByState } from '../proposal-counts';
+import type { Stage2Batches } from '../stage2-batches';
+import type { Stage4Analysis } from '../stage4/analysis';
+import type { FetchQueue } from '../stage4/queue';
+import { sidSpotShares } from '../shared-ids/pass';
+import { inManga, mangaBooks } from '../format-gate';
+import {
+  RdbTally,
+  buildIndex,
+  decide,
+  entryKey,
+  matchTitle,
+  parseSeriesAnswer,
+  type EntryHit,
+  type RdbList,
+  type RdbOutcome,
+} from './rules';
+
+export const RDB_PHASES = [
+  'lists',
+  'related',
+  'match',
+  'decide',
+  'propose',
+  'spot',
+  'write',
+  'done',
+] as const;
+export type RdbPhase = (typeof RDB_PHASES)[number];
+export type RdbMode = 'off' | 'analyse' | 'on';
+
+export const RDB_SPOT_SIZE = 50;
+export const RDB_SPOT_MAX_WRONG = 0;
+/** Below the daily arrivals' and the stages' own requests. */
+export const RDB_FETCH_PRIORITY = -3;
+const SLICE_MS = 25;
+const FETCH_TRIES = 6;
+const FETCH_RETRY_MS = 10 * 60_000;
+const FETCH_RETRY_MAX_MS = 2 * 3600_000;
+const ANALYSIS_PREFIX = 'rdb-series:';
+export const rdbAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+const seriesKeyOf = (sid: string) => `series:${sid}`;
+const seriesUrl = (sid: string) => `https://ranobedb.org/api/v0/series/${sid}`;
+/** The changes this pass writes. */
+const CHANGES: RdbOutcome[] = ['join', 'move', 'onename'];
+
+export interface RdbProgress {
+  run: number;
+  libraryId: string | null;
+  phase: RdbPhase;
+  cursor: string;
+  startedAt: number | null;
+  phaseStartedAt: number | null;
+  lists: { read: number; total: number; asked: number; answered: number };
+  match: { done: number; total: number; matched: number };
+  decide: { done: number; total: number };
+  /** Books by outcome once decided. */
+  outcomes: Record<string, number>;
+  propose: {
+    total: number;
+    done: number;
+    proposed: number;
+    held: number;
+    yours: number;
+    undone: number;
+    changed: number;
+  };
+  spot: { drawnAt: number | null; size: number };
+  write: {
+    rebuilt: boolean;
+    batches: string[];
+    waiting: string | null;
+    followed: number;
+    finishedAt: number | null;
+  };
+  times: Record<string, number>;
+  longestStepMs: number;
+  finishedAt: number | null;
+}
+
+export function emptyRdbProgress(run = 1, libraryId: string | null = null): RdbProgress {
+  return {
+    run,
+    libraryId,
+    phase: 'lists',
+    cursor: '',
+    startedAt: null,
+    phaseStartedAt: null,
+    lists: { read: 0, total: 0, asked: 0, answered: 0 },
+    match: { done: 0, total: 0, matched: 0 },
+    decide: { done: 0, total: 0 },
+    outcomes: {},
+    propose: { total: 0, done: 0, proposed: 0, held: 0, yours: 0, undone: 0, changed: 0 },
+    spot: { drawnAt: null, size: 0 },
+    write: { rebuilt: false, batches: [], waiting: null, followed: 0, finishedAt: null },
+    times: {},
+    longestStepMs: 0,
+    finishedAt: null,
+  };
+}
+
+export interface RdbState {
+  libraryId: string;
+  mode: RdbMode;
+  progress: RdbProgress;
+  pausedReason: string | null;
+  pausedDetail: string | null;
+  updatedAt: number;
+}
+
+export interface RdbSeriesDeps {
+  db: Database.Database;
+  analysis: Stage4Analysis;
+  queue: FetchQueue;
+  batches: Stage2Batches;
+  libraryId: string;
+  /** Stage 4's analysis, one-time passes and AI check are done (its evidence is final). */
+  stage4Done: () => boolean;
+  /** Why a write must wait now (a batch open, stages 1-3 writing, the safety checks), else null. */
+  writeWait: (libraryId: string) => string | null;
+  log?: (m: string) => void;
+}
+
+export type RdbStep = 'more' | 'wait' | 'idle';
+
+interface BookRow {
+  calibre_uuid: string;
+  calibre_id: number;
+  title: string;
+  tkey: string;
+  cal_series: string | null;
+  cal_index: number | null;
+  sid: string | null;
+  bid: string | null;
+  grp: string | null;
+  outcome: string | null;
+  name: string | null;
+  idx: number | null;
+  why: string | null;
+  proposed: string | null;
+}
+
+/** A book as the page shows it. */
+export interface RdbBookView {
+  uuid: string;
+  calibreId: number;
+  title: string;
+  series: string | null;
+  index: number | null;
+  outcome: string | null;
+  name: string | null;
+  number: number | null;
+  why: string | null;
+  entry: { sid: string; bid: string; list: string | null; title: string | null } | null;
+  proposal: string | null;
+}
+
+export function rdbSpotOrderKey(run: number, uuid: string): string {
+  return createHash('sha256').update(`rdb-spot:${run}:${uuid}`).digest('hex');
+}
+
+export class RdbSeriesPass {
+  private readonly db: Database.Database;
+  private readonly lib: string;
+  /** The title index over every list, built in slices once the lists are read (memory only). */
+  private index: { run: number; built: boolean; cursor: string; lists: RdbList[] } | null = null;
+  private titleIndex: Map<string, EntryHit | null> | null = null;
+  /** The library's facts for the decisions, counted in slices (memory only). */
+  private tally: { run: number; cursor: string; t: RdbTally; done: boolean } | null = null;
+  /** The library's manga (format-gate.ts), read once per run. */
+  private manga: { run: number; books: 'all' | Set<string> } | null = null;
+
+  constructor(private readonly deps: RdbSeriesDeps) {
+    this.db = deps.db;
+    this.lib = deps.libraryId;
+  }
+
+  // ------------------------------------------------------------ state
+
+  state(): RdbState {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO rdb_series_state (library_id, updated_at) VALUES (?, 0)`)
+      .run(this.lib);
+    const r = this.db
+      .prepare('SELECT * FROM rdb_series_state WHERE library_id = ?')
+      .get(this.lib) as {
+      mode: RdbMode;
+      progress_json: string;
+      paused_reason: string | null;
+      paused_detail: string | null;
+      updated_at: number;
+    };
+    const stored = JSON.parse(r.progress_json) as Partial<RdbProgress>;
+    return {
+      libraryId: this.lib,
+      mode: r.mode,
+      progress: stored.phase ? { ...emptyRdbProgress(), ...stored } : emptyRdbProgress(),
+      pausedReason: r.paused_reason,
+      pausedDetail: r.paused_detail,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  private save(p: RdbProgress): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO rdb_series_state (library_id, updated_at) VALUES (?, 0)`)
+      .run(this.lib);
+    this.db
+      .prepare('UPDATE rdb_series_state SET progress_json = ?, updated_at = ? WHERE library_id = ?')
+      .run(JSON.stringify(p), Date.now(), this.lib);
+  }
+
+  setMode(mode: RdbMode): void {
+    if (mode === 'on' && !this.spotPassed())
+      throw new Error('On needs the spot check first: every one of its changes marked, none wrong');
+    this.db
+      .prepare(`INSERT OR IGNORE INTO rdb_series_state (library_id, updated_at) VALUES (?, 0)`)
+      .run(this.lib);
+    this.db
+      .prepare('UPDATE rdb_series_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+      .run(mode, Date.now(), this.lib);
+    this.deps.log?.(`RanobeDB series: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  /** A new run from the start. Refused while a run's changes are being written. */
+  again(): void {
+    const p = this.state().progress;
+    if (p.phase === 'write') throw new Error('The changes are being written: wait for that to end');
+    this.startRun(emptyRdbProgress(p.run + 1, this.lib));
+    this.deps.log?.('RanobeDB series: looking again from the start');
+  }
+
+  private startRun(fresh: RdbProgress): void {
+    const db = this.db;
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'series' AND library_id = ?
+           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+      ).run(this.lib);
+      db.prepare('DELETE FROM rdb_series_books WHERE library_id = ?').run(this.lib);
+      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.lib);
+      this.save(fresh);
+    })();
+    this.index = null;
+    this.titleIndex = null;
+    this.tally = null;
+  }
+
+  async step(): Promise<RdbStep> {
+    const st = this.state();
+    if (st.mode === 'off' || !this.deps.stage4Done()) return 'idle';
+    const p = st.progress;
+    if (p.libraryId !== this.lib) {
+      this.startRun(emptyRdbProgress(p.run + (p.libraryId ? 1 : 0), this.lib));
+      return 'more';
+    }
+    if (p.phase === 'done') return 'idle';
+    p.startedAt ??= Date.now();
+    p.phaseStartedAt ??= Date.now();
+    const phase = p.phase;
+    // The reader's snapshot, read a slice at a time before the step is timed (read whole on the
+    // main thread it held the thread 3.2 s in the rehearsal of 2026-12-01).
+    if (phase === 'related' || phase === 'match' || phase === 'propose' || phase === 'write')
+      await this.deps.analysis.loadSnapshotAsync(this.lib);
+    const t = performance.now();
+    let r: RdbStep;
+    try {
+      r = await this.phaseStep(st, p);
+    } finally {
+      const ms = performance.now() - t;
+      p.times[phase] = (p.times[phase] ?? 0) + ms;
+      if (phase !== 'write' && phase !== 'lists' && ms > p.longestStepMs)
+        p.longestStepMs = Math.round(ms);
+      this.save(p);
+    }
+    return r;
+  }
+
+  private next(p: RdbProgress, phase: RdbPhase): void {
+    this.deps.log?.(`RanobeDB series: ${p.phase} done; ${phase} next`);
+    p.phase = phase;
+    p.cursor = '';
+    p.phaseStartedAt = Date.now();
+    if (phase === 'done') p.finishedAt = Date.now();
+  }
+
+  private async phaseStep(st: RdbState, p: RdbProgress): Promise<RdbStep> {
+    switch (p.phase) {
+      case 'lists':
+        return this.listsStep(p);
+      case 'related':
+        return this.relatedStep(p);
+      case 'match':
+        return this.matchStep(p);
+      case 'decide':
+        return this.decideStep(p);
+      case 'propose':
+        return this.proposeStep(p);
+      case 'spot':
+        return this.spotStep(st, p);
+      case 'write':
+        return this.writeStep(st, p);
+      default:
+        return 'idle';
+    }
+  }
+
+  // ------------------------------------------------------------ lists
+
+  /** Stores a series answer and asks for the series it names that nobody asked for. */
+  private storeList(sid: string, body: Buffer | null, p: RdbProgress): void {
+    let parsed: ReturnType<typeof parseSeriesAnswer> = null;
+    try {
+      parsed = body ? parseSeriesAnswer(sid, JSON.parse(body.toString('utf8'))) : null;
+    } catch {
+      parsed = null;
+    }
+    const now = Date.now();
+    if (!parsed) {
+      this.db
+        .prepare(
+          `INSERT INTO rdb_series_lists (sid, state, updated_at) VALUES (?, 'failed', ?)
+           ON CONFLICT(sid) DO UPDATE SET state = 'failed', updated_at = excluded.updated_at`,
+        )
+        .run(sid, now);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO rdb_series_lists (sid, title, books_json, related_json, state, updated_at)
+         VALUES (?, ?, ?, ?, 'stored', ?)
+         ON CONFLICT(sid) DO UPDATE SET title = excluded.title, books_json = excluded.books_json,
+           related_json = excluded.related_json, state = 'stored', updated_at = excluded.updated_at`,
+      )
+      .run(
+        sid,
+        parsed.list.title,
+        JSON.stringify(parsed.list.books),
+        JSON.stringify(parsed.related),
+        now,
+      );
+    for (const r of parsed.related) this.ask(r, p);
+  }
+
+  /** Asks for a related series' list (once; a list stored or asked already is left). */
+  private ask(sid: string, p: RdbProgress): void {
+    const have = this.db.prepare('SELECT state FROM rdb_series_lists WHERE sid = ?').get(sid) as
+      | { state: string }
+      | undefined;
+    if (have) return;
+    const q = this.deps.queue.enqueue(
+      {
+        site: 'ranobedb',
+        key: seriesKeyOf(sid),
+        url: seriesUrl(sid),
+        priority: RDB_FETCH_PRIORITY,
+      },
+      null,
+    );
+    this.db
+      .prepare(
+        `INSERT INTO rdb_series_lists (sid, state, request_id, tries, updated_at)
+         VALUES (?, 'asked', ?, 0, ?) ON CONFLICT(sid) DO NOTHING`,
+      )
+      .run(sid, q.id, Date.now());
+    p.lists.asked++;
+  }
+
+  /**
+   * Stage 4's stored series answers, a slice at a time by key on (site, key): each read off the
+   * event loop and stored; the series they name are asked.
+   */
+  private async listsStep(p: RdbProgress): Promise<RdbStep> {
+    if (p.cursor === '' && p.lists.read === 0)
+      p.lists.total = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM fetch_requests WHERE site = 'ranobedb'
+               AND key >= 'series:' AND key < 'series;' AND state = 'done'`,
+          )
+          .get() as { n: number }
+      ).n;
+    const rows = this.db
+      .prepare(
+        `SELECT id, key FROM fetch_requests WHERE site = 'ranobedb'
+           AND key > ? AND key < 'series;' AND state = 'done'
+         ORDER BY key LIMIT 50`,
+      )
+      .all(p.cursor || 'series:') as { id: number; key: string }[];
+    if (!rows.length) {
+      this.next(p, 'related');
+      return 'more';
+    }
+    const t0 = performance.now();
+    for (const r of rows) {
+      if (performance.now() - t0 > SLICE_MS * 4) break;
+      p.cursor = r.key;
+      p.lists.read++;
+      const sid = r.key.slice('series:'.length);
+      const have = this.db.prepare(`SELECT state FROM rdb_series_lists WHERE sid = ?`).get(sid) as
+        | { state: string }
+        | undefined;
+      if (have?.state === 'stored') continue;
+      const body = await this.deps.queue.readAnswerAsync(r.id);
+      this.storeList(sid, body, p);
+    }
+    return 'more';
+  }
+
+  /** The related series asked: stored as they come (and theirs asked), until none is open. */
+  private relatedStep(p: RdbProgress): RdbStep | Promise<RdbStep> {
+    const rows = this.db
+      .prepare(
+        `SELECT l.sid, l.request_id, l.tries, r.state FROM rdb_series_lists l
+         LEFT JOIN fetch_requests r ON r.id = l.request_id
+         WHERE l.state = 'asked' AND (r.state IS NULL OR r.state IN ('done', 'gone', 'failed'))
+         LIMIT 50`,
+      )
+      .all() as { sid: string; request_id: number | null; tries: number; state: string | null }[];
+    if (!rows.length) {
+      const open = this.db
+        .prepare(`SELECT 1 FROM rdb_series_lists WHERE state = 'asked' LIMIT 1`)
+        .get();
+      if (open) return 'wait';
+      p.match.total = this.deps.analysis.seriesPairBooks(this.lib)?.length ?? 0;
+      this.next(p, 'match');
+      return 'more';
+    }
+    return (async () => {
+      let moved = false;
+      const t0 = performance.now();
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS * 4) break;
+        if (r.state === null) {
+          // Lost from the queue: asked again.
+          const q = this.deps.queue.enqueue(
+            {
+              site: 'ranobedb',
+              key: seriesKeyOf(r.sid),
+              url: seriesUrl(r.sid),
+              priority: RDB_FETCH_PRIORITY,
+            },
+            null,
+          );
+          this.db
+            .prepare('UPDATE rdb_series_lists SET request_id = ?, updated_at = ? WHERE sid = ?')
+            .run(q.id, Date.now(), r.sid);
+          moved = true;
+          continue;
+        }
+        if (r.state === 'queued' || r.state === 'leased') continue;
+        moved = true;
+        if (r.state === 'failed' && r.tries + 1 < FETCH_TRIES) {
+          const wait = Math.min(FETCH_RETRY_MAX_MS, FETCH_RETRY_MS * 2 ** r.tries);
+          this.deps.queue.requeue(r.request_id!, RDB_FETCH_PRIORITY, Date.now(), Date.now() + wait);
+          this.db
+            .prepare('UPDATE rdb_series_lists SET tries = tries + 1, updated_at = ? WHERE sid = ?')
+            .run(Date.now(), r.sid);
+          continue;
+        }
+        p.lists.answered++;
+        if (r.state === 'gone') {
+          this.db
+            .prepare(`UPDATE rdb_series_lists SET state = 'gone', updated_at = ? WHERE sid = ?`)
+            .run(Date.now(), r.sid);
+          continue;
+        }
+        const body =
+          r.state === 'done' ? await this.deps.queue.readAnswerAsync(r.request_id!) : null;
+        this.storeList(r.sid, body, p);
+      }
+      return moved ? 'more' : 'wait';
+    })();
+  }
+
+  // ------------------------------------------------------------ match
+
+  /** Builds the title index over every stored list, a page of lists at a time. */
+  private buildIndexStep(p: RdbProgress): boolean {
+    if (this.titleIndex && this.index?.run === p.run && this.index.built) return true;
+    if (!this.index || this.index.run !== p.run)
+      this.index = { run: p.run, built: false, cursor: '', lists: [] };
+    const rows = this.db
+      .prepare(
+        `SELECT sid, title, books_json FROM rdb_series_lists
+         WHERE state = 'stored' AND sid > ? ORDER BY sid LIMIT 500`,
+      )
+      .all(this.index.cursor) as { sid: string; title: string; books_json: string }[];
+    if (!rows.length) {
+      this.titleIndex = buildIndex(this.index.lists);
+      this.index.built = true;
+      this.index.lists = [];
+      return true;
+    }
+    for (const r of rows)
+      this.index.lists.push({
+        sid: r.sid,
+        title: r.title,
+        books: JSON.parse(r.books_json) as RdbList['books'],
+      });
+    this.index.cursor = rows[rows.length - 1].sid;
+    return false;
+  }
+
+  private books: {
+    stamp: number;
+    list: NonNullable<ReturnType<Stage4Analysis['seriesPairBooks']>>;
+  } | null = null;
+
+  private libraryBooks() {
+    const stamp = this.deps.analysis.snapshotStamp(this.lib);
+    if (!this.books || this.books.stamp !== stamp)
+      this.books = { stamp, list: this.deps.analysis.seriesPairBooks(this.lib) ?? [] };
+    return this.books.list;
+  }
+
+  private matchStep(p: RdbProgress): RdbStep {
+    if (!this.buildIndexStep(p)) return 'more';
+    const all = this.libraryBooks();
+    if (p.cursor === '') p.match = { done: 0, total: all.length, matched: 0 };
+    const start = p.cursor === '' ? 0 : parseInt(p.cursor, 10);
+    // RanobeDB lists light novels: a manga is no RanobeDB book (every book of a library the move
+    // filled, a book stage 4 decided manga or picture-only, a book tagged so; manga-library's
+    // 「勇者パーティーにかわいい子がいたので、告白してみた。（コミック）」 matched the novel's entries).
+    if (!this.manga || this.manga.run !== p.run)
+      this.manga = { run: p.run, books: mangaBooks(this.db, this.lib) };
+    if (start >= all.length) {
+      p.decide.total = all.length;
+      this.tally = null;
+      this.next(p, 'decide');
+      return 'more';
+    }
+    const put = this.db.prepare(
+      `INSERT OR REPLACE INTO rdb_series_books (library_id, calibre_uuid, calibre_id, title, tkey,
+         cal_series, cal_index, sid, bid, grp, outcome, name, idx, why, proposed, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)`,
+    );
+    const now = Date.now();
+    const t0 = performance.now();
+    let i = start;
+    const manga = this.manga.books;
+    this.db.transaction(() => {
+      for (; i < all.length; i++) {
+        if (i > start && performance.now() - t0 > SLICE_MS) break;
+        const b = all[i];
+        const tags = this.deps.analysis.snapshotBook(this.lib, b.uuid)?.tags ?? [];
+        const comic =
+          inManga(manga, b.uuid) || tags.some((t) => t === 'マンガ' || t === '画像のみ');
+        const hit = comic ? null : matchTitle(this.titleIndex!, b.title);
+        if (hit) p.match.matched++;
+        put.run(
+          this.lib,
+          b.uuid,
+          b.calibreId,
+          b.title,
+          entryKey(b.title),
+          b.series,
+          b.index,
+          hit?.sid ?? null,
+          hit?.bid ?? null,
+          hit?.group ?? null,
+          now,
+        );
+      }
+    })();
+    p.match.done = i;
+    p.cursor = String(i);
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ decide
+
+  private listOf(sid: string): RdbList | null {
+    const r = this.db
+      .prepare(
+        `SELECT sid, title, books_json, related_json FROM rdb_series_lists WHERE sid = ? AND state = 'stored'`,
+      )
+      .get(sid) as
+      | { sid: string; title: string; books_json: string; related_json: string | null }
+      | undefined;
+    return r
+      ? {
+          sid: r.sid,
+          title: r.title,
+          books: JSON.parse(r.books_json) as RdbList['books'],
+          related: (JSON.parse(r.related_json ?? '[]') as string[]).length > 0,
+        }
+      : null;
+  }
+
+  private rowsAfter(cursor: string, limit: number): BookRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM rdb_series_books WHERE library_id = ? AND calibre_uuid > ?
+         ORDER BY calibre_uuid LIMIT ?`,
+      )
+      .all(this.lib, cursor, limit) as BookRow[];
+  }
+
+  private asBook(r: BookRow) {
+    return {
+      uuid: r.calibre_uuid,
+      title: r.title,
+      series: r.cal_series,
+      index: r.cal_index,
+      hit: r.sid && r.bid && r.grp ? { sid: r.sid, bid: r.bid, group: r.grp } : null,
+    };
+  }
+
+  private decideStep(p: RdbProgress): RdbStep {
+    // 1. The library's facts, counted a page at a time (again after a restart: memory only).
+    if (!this.tally || this.tally.run !== p.run)
+      this.tally = { run: p.run, cursor: '', t: new RdbTally(), done: false };
+    if (!this.tally.done) {
+      const rows = this.rowsAfter(this.tally.cursor, 2000);
+      if (!rows.length) {
+        this.tally.done = true;
+        p.cursor = '';
+        p.decide.done = 0;
+        return 'more';
+      }
+      for (const r of rows) this.tally.t.add(this.asBook(r));
+      this.tally.cursor = rows[rows.length - 1].calibre_uuid;
+      return 'more';
+    }
+    // 2. Each book decided.
+    const lib = this.tally.t.library();
+    const rows = this.rowsAfter(p.cursor, 300);
+    if (!rows.length) {
+      this.conflicts();
+      this.countOutcomes(p);
+      p.propose.total = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM rdb_series_books WHERE library_id = ?
+               AND outcome IN ('join', 'move', 'onename')`,
+          )
+          .get(this.lib) as { n: number }
+      ).n;
+      this.next(p, 'propose');
+      return 'more';
+    }
+    const set = this.db.prepare(
+      `UPDATE rdb_series_books SET outcome = ?, name = ?, idx = ?, why = ?, updated_at = ?
+       WHERE library_id = ? AND calibre_uuid = ?`,
+    );
+    const lists = new Map<string, RdbList | null>();
+    const now = Date.now();
+    const t0 = performance.now();
+    this.db.transaction(() => {
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS) break;
+        p.cursor = r.calibre_uuid;
+        p.decide.done++;
+        let list: RdbList | null = null;
+        if (r.sid) {
+          if (!lists.has(r.sid)) lists.set(r.sid, this.listOf(r.sid));
+          list = lists.get(r.sid) ?? null;
+        }
+        const d = decide(this.asBook(r), lib, list);
+        set.run(d.outcome, d.name, d.index, d.why, now, this.lib, r.calibre_uuid);
+      }
+    })();
+    return 'more';
+  }
+
+  /** Two books given one number of one series under different titles: both go to review. */
+  private conflicts(): void {
+    this.db
+      .prepare(
+        `UPDATE rdb_series_books SET outcome = 'review',
+           why = 'Another book is given the same number of ' || name
+         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND idx IS NOT NULL
+           AND (name, idx) IN (
+             SELECT name, idx FROM rdb_series_books
+             WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND idx IS NOT NULL
+             GROUP BY name, idx HAVING COUNT(DISTINCT tkey) > 1)`,
+      )
+      .run(this.lib, this.lib);
+  }
+
+  private countOutcomes(p: RdbProgress): void {
+    const out: Record<string, number> = {};
+    for (const r of this.db
+      .prepare(
+        `SELECT outcome, COUNT(*) AS n FROM rdb_series_books INDEXED BY rdb_series_books_outcome
+         WHERE library_id = ? AND outcome IS NOT NULL GROUP BY outcome`,
+      )
+      .all(this.lib) as { outcome: string; n: number }[])
+      out[r.outcome] = r.n;
+    p.outcomes = out;
+  }
+
+  // ------------------------------------------------------------ proposals
+
+  private isYours(uuid: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM user_fields WHERE library_id = ? AND calibre_uuid = ? AND field IN ('series', 'series_index')`,
+      )
+      .get(this.lib, uuid);
+  }
+
+  /**
+   * The book's series change under the pass's analysis id, from the reader's current snapshot:
+   * left when its Calibre series changed since it was decided. Its earlier open row is replaced.
+   */
+  proposeOne(
+    run: number,
+    uuid: string,
+  ): 'proposed' | 'held' | 'yours' | 'undone' | 'changed' | 'gone' | 'written' {
+    const db = this.db;
+    const lib = this.lib;
+    const r = db
+      .prepare(`SELECT * FROM rdb_series_books WHERE library_id = ? AND calibre_uuid = ?`)
+      .get(lib, uuid) as BookRow | undefined;
+    if (!r || !CHANGES.includes(r.outcome as RdbOutcome) || !r.name) return 'gone';
+    const book = this.deps.analysis.snapshotBook(lib, uuid);
+    if (!book) return 'gone';
+    const ex = this.deps.analysis.calibreExtras(lib, book.calibreId);
+    const series = ex?.series ?? null;
+    const index = ex?.series ? (ex.seriesIndex ?? null) : null;
+    const aid = rdbAnalysisId(run);
+    const rows = db
+      .prepare(
+        `SELECT id, state, class, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series'`,
+      )
+      .all(lib, uuid) as { id: number; state: string; class: string; analysis_id: string | null }[];
+    const ours = (x: { analysis_id: string | null }) =>
+      (x.analysis_id ?? '').startsWith(ANALYSIS_PREFIX);
+    const mine = rows.filter((x) => x.analysis_id === aid);
+    if (mine.some((m) => m.state === 'applied' || m.state === 'queued')) return 'written';
+    const setOut = db.prepare(
+      'UPDATE rdb_series_books SET proposed = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?',
+    );
+    const now = Date.now();
+    let out: 'proposed' | 'held' | 'yours' | 'undone' | 'changed' = 'proposed';
+    if (rows.some((x) => ours(x) && x.state === 'undone')) out = 'undone';
+    else if (this.isYours(uuid)) out = 'yours';
+    else if (series !== r.cal_series || (series !== null && index !== r.cal_index)) out = 'changed';
+    else if (
+      rows.some(
+        (x) => !ours(x) && x.class === 'auto' && (x.state === 'proposed' || x.state === 'queued'),
+      )
+    )
+      out = 'held';
+    db.transaction(() => {
+      for (const m of mine)
+        if (m.state === 'proposed')
+          db.prepare('DELETE FROM proposed_changes WHERE id = ? AND batch_id IS NULL').run(m.id);
+      if (out !== 'proposed') {
+        setOut.run(out, now, lib, uuid);
+        return;
+      }
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'series', ?, ?, 'rdb-series', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+      ).run(
+        lib,
+        book.calibreId,
+        uuid,
+        JSON.stringify({ name: series, index }),
+        JSON.stringify({ name: r.name, index: r.idx }),
+        JSON.stringify({ rdbSeries: { outcome: r.outcome, sid: r.sid, bid: r.bid } }),
+        aid,
+        now,
+        now,
+      );
+      setOut.run('proposed', now, lib, uuid);
+    })();
+    return out;
+  }
+
+  private proposeChunk(p: RdbProgress): boolean {
+    if (p.cursor === '')
+      p.propose = { ...p.propose, done: 0, proposed: 0, held: 0, yours: 0, undone: 0, changed: 0 };
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid FROM rdb_series_books INDEXED BY rdb_series_books_outcome
+         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND calibre_uuid > ?
+         ORDER BY calibre_uuid LIMIT 200`,
+      )
+      .all(this.lib, p.cursor) as { calibre_uuid: string }[];
+    if (!rows.length) return false;
+    this.deps.analysis.loadSnapshot(this.lib);
+    const t0 = performance.now();
+    for (const r of rows) {
+      if (performance.now() - t0 > SLICE_MS) break;
+      p.cursor = r.calibre_uuid;
+      p.propose.done++;
+      const o = this.proposeOne(p.run, r.calibre_uuid);
+      if (o in p.propose) (p.propose as unknown as Record<string, number>)[o]++;
+    }
+    return true;
+  }
+
+  private proposeStep(p: RdbProgress): RdbStep {
+    if (this.proposeChunk(p)) return 'more';
+    this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ the spot check
+
+  private spotStep(st: RdbState, p: RdbProgress): RdbStep {
+    if (p.spot.drawnAt === null) {
+      this.drawSpot(p);
+      return 'more';
+    }
+    if (st.mode === 'on' && this.spotPassed()) {
+      this.next(p, 'write');
+      return 'more';
+    }
+    return 'idle';
+  }
+
+  drawSpot(p: RdbProgress): void {
+    const db = this.db;
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid, outcome FROM rdb_series_books
+         WHERE library_id = ? AND proposed = 'proposed'`,
+      )
+      .all(this.lib) as { calibre_uuid: string; outcome: string }[];
+    const by: Record<string, string[]> = {};
+    for (const r of rows) (by[r.outcome] ??= []).push(r.calibre_uuid);
+    const shares = sidSpotShares(
+      Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
+      RDB_SPOT_SIZE,
+    );
+    const put = db.prepare(
+      `INSERT OR REPLACE INTO rdb_series_spot (library_id, calibre_uuid, position, verdict, decided_at)
+       VALUES (?, ?, ?, NULL, NULL)`,
+    );
+    let pos = 0;
+    db.transaction(() => {
+      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.lib);
+      for (const s of Object.keys(by).sort()) {
+        const pick = by[s]
+          .map((u) => ({ u, k: rdbSpotOrderKey(p.run, u) }))
+          .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
+          .slice(0, shares[s] ?? 0);
+        for (const { u } of pick) put.run(this.lib, u, pos++);
+      }
+    })();
+    p.spot.drawnAt = Date.now();
+    p.spot.size = pos;
+    this.deps.log?.(`RanobeDB series: the spot check is ready (${pos} changes)`);
+  }
+
+  spotCounts(): { size: number; right: number; wrong: number; open: number } {
+    const rows = this.db
+      .prepare(
+        'SELECT verdict, COUNT(*) AS n FROM rdb_series_spot WHERE library_id = ? GROUP BY verdict',
+      )
+      .all(this.lib) as { verdict: string | null; n: number }[];
+    const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
+    const size = rows.reduce((a, r) => a + r.n, 0);
+    return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
+  }
+
+  spotPassed(): boolean {
+    const c = this.spotCounts();
+    return c.size > 0 && c.open === 0 && c.wrong <= RDB_SPOT_MAX_WRONG;
+  }
+
+  setVerdict(uuid: string, verdict: 'right' | 'wrong' | null): void {
+    const st = this.state();
+    if (st.progress.phase === 'write' || st.progress.phase === 'done')
+      throw new Error('The spot check is closed: its changes are being written or were written');
+    const r = this.db
+      .prepare(
+        'UPDATE rdb_series_spot SET verdict = ?, decided_at = ? WHERE library_id = ? AND calibre_uuid = ?',
+      )
+      .run(verdict, verdict ? Date.now() : null, this.lib, uuid);
+    if (r.changes === 0) throw new Error('Not one of the spot check’s changes');
+    if (st.mode === 'on' && !this.spotPassed()) this.setMode('analyse');
+  }
+
+  // ------------------------------------------------------------ writing (On)
+
+  /**
+   * Stage 4's own open review proposals for the series of the books this run wrote are withdrawn:
+   * Calibre holds RanobeDB's series now and stage 4 decides them again from there.
+   */
+  private follow(p: RdbProgress): void {
+    const r = this.db
+      .prepare(
+        `DELETE FROM proposed_changes
+         WHERE library_id = ? AND stage = 4 AND field = 'series' AND state = 'proposed'
+           AND class = 'review' AND batch_id IS NULL
+           AND (analysis_id IS NULL OR analysis_id NOT LIKE '${ANALYSIS_PREFIX}%')
+           AND calibre_uuid IN (
+             SELECT calibre_uuid FROM proposed_changes INDEXED BY proposed_changes_stage
+             WHERE stage = 4 AND state = 'applied' AND library_id = ? AND field = 'series'
+               AND analysis_id = ?)`,
+      )
+      .run(this.lib, this.lib, rdbAnalysisId(p.run));
+    p.write.followed += r.changes;
+  }
+
+  private async writeStep(st: RdbState, p: RdbProgress): Promise<RdbStep> {
+    if (st.mode !== 'on') return 'idle';
+    if (!p.write.rebuilt) {
+      if (this.proposeChunk(p)) return 'more';
+      p.write.rebuilt = true;
+      p.cursor = '';
+      return 'more';
+    }
+    const wait = this.deps.writeWait(this.lib);
+    if (wait) {
+      p.write.waiting = wait;
+      return 'wait';
+    }
+    const r = await this.deps.batches.plan(this.lib, { analysisId: rdbAnalysisId(p.run) });
+    if (r.batch) {
+      p.write.batches.push(r.batch.id);
+      p.write.waiting = 'A batch is being applied';
+      this.deps.log?.(`RanobeDB series: batch ${r.batch.id} planned`);
+      return 'wait';
+    }
+    if (r.reason && !/nothing/i.test(r.reason)) {
+      p.write.waiting = r.reason;
+      return 'wait';
+    }
+    this.follow(p);
+    p.write.waiting = null;
+    p.write.finishedAt = Date.now();
+    this.next(p, 'done');
+    return 'more';
+  }
+
+  // ------------------------------------------------------------ the page
+
+  private view(r: BookRow, run: number): RdbBookView {
+    const list = r.sid
+      ? (this.db
+          .prepare('SELECT title, books_json FROM rdb_series_lists WHERE sid = ?')
+          .get(r.sid) as { title: string | null; books_json: string | null } | undefined)
+      : undefined;
+    const entry =
+      r.sid && r.bid
+        ? {
+            sid: r.sid,
+            bid: r.bid,
+            list: list?.title ?? null,
+            title:
+              (list?.books_json
+                ? (JSON.parse(list.books_json) as RdbList['books']).find((e) => e.id === r.bid)
+                    ?.title
+                : null) ?? null,
+          }
+        : null;
+    const prop = this.db
+      .prepare(
+        `SELECT state FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series' AND analysis_id = ?
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(this.lib, r.calibre_uuid, rdbAnalysisId(run)) as { state: string } | undefined;
+    return {
+      uuid: r.calibre_uuid,
+      calibreId: r.calibre_id,
+      title: r.title,
+      series: r.cal_series,
+      index: r.cal_index,
+      outcome: r.outcome,
+      name: r.name,
+      number: r.idx,
+      why: r.why,
+      entry,
+      proposal: prop?.state ?? (r.proposed && r.proposed !== 'proposed' ? r.proposed : null),
+    };
+  }
+
+  /** The books of one outcome, a page at a time, by series name and number. */
+  listBooks(
+    outcome: string,
+    offset: number,
+    limit: number,
+  ): { total: number; items: RdbBookView[] } {
+    const total = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM rdb_series_books INDEXED BY rdb_series_books_outcome
+           WHERE library_id = ? AND outcome = ?`,
+        )
+        .get(this.lib, outcome) as { n: number }
+    ).n;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM rdb_series_books INDEXED BY rdb_series_books_outcome
+         WHERE library_id = ? AND outcome = ?
+         ORDER BY name, idx, calibre_uuid LIMIT ? OFFSET ?`,
+      )
+      .all(this.lib, outcome, limit, offset) as BookRow[];
+    const run = this.state().progress.run;
+    return { total, items: rows.map((r) => this.view(r, run)) };
+  }
+
+  listSpot(): { uuid: string; verdict: 'right' | 'wrong' | null; book: RdbBookView | null }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.calibre_uuid AS su, s.verdict AS verdict, b.* FROM rdb_series_spot s
+         LEFT JOIN rdb_series_books b ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid
+         WHERE s.library_id = ? ORDER BY s.position`,
+      )
+      .all(this.lib) as (BookRow & { su: string; verdict: 'right' | 'wrong' | null })[];
+    const run = this.state().progress.run;
+    return rows.map((r) => ({
+      uuid: r.su,
+      verdict: r.verdict,
+      book: r.calibre_id !== null && r.calibre_id !== undefined ? this.view(r, run) : null,
+    }));
+  }
+
+  proposalCounts(run: number): Record<string, number> {
+    return proposalCountsByState(this.db, {
+      library: this.lib,
+      stage: 4,
+      analysis: rdbAnalysisId(run),
+      fields: ['series'],
+      states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
+    });
+  }
+
+  status(now = Date.now()): unknown {
+    const st = this.state();
+    const p = st.progress;
+    const proposals = this.proposalCounts(p.run);
+    const listsOpen =
+      p.phase === 'related'
+        ? (
+            this.db
+              .prepare(`SELECT COUNT(*) AS n FROM rdb_series_lists WHERE state = 'asked'`)
+              .get() as { n: number }
+          ).n
+        : 0;
+    return {
+      mode: st.mode,
+      pausedReason: st.pausedReason,
+      pausedDetail: st.pausedDetail,
+      stage4Done: this.deps.stage4Done(),
+      progress: p,
+      bar: rdbBar(p, now, {
+        written: (proposals.applied ?? 0) + (proposals.skipped ?? 0),
+        toWrite: (proposals.proposed ?? 0) + (proposals.queued ?? 0),
+        listsOpen,
+      }),
+      proposals,
+      spot: this.spotCounts(),
+      spotPassed: this.spotPassed(),
+      spotSize: RDB_SPOT_SIZE,
+    };
+  }
+}
+
+// ---------------------------------------------------------------- the card's bar
+
+export interface RdbBar {
+  phase: RdbPhase;
+  done: number;
+  total: number | null;
+  leftMs: number | null;
+}
+
+const MIN_MEASURED = 20;
+
+/** The phase's bar and time left, at the pace this phase has had since it started. */
+export function rdbBar(
+  p: RdbProgress,
+  now: number,
+  w: { written: number; toWrite: number; listsOpen: number },
+): RdbBar {
+  const rate = (done: number, total: number): number | null => {
+    const ms = now - (p.phaseStartedAt ?? now);
+    if (total <= done) return 0;
+    if (done < MIN_MEASURED || ms <= 0) return null;
+    return Math.round(((total - done) * ms) / done);
+  };
+  switch (p.phase) {
+    case 'lists':
+      return {
+        phase: p.phase,
+        done: p.lists.read,
+        total: p.lists.total || null,
+        leftMs: p.lists.total ? rate(p.lists.read, p.lists.total) : null,
+      };
+    case 'related': {
+      const total = p.lists.answered + w.listsOpen;
+      return {
+        phase: p.phase,
+        done: p.lists.answered,
+        total: total || null,
+        leftMs: total ? rate(p.lists.answered, total) : null,
+      };
+    }
+    case 'match':
+      return {
+        phase: p.phase,
+        done: p.match.done,
+        total: p.match.total || null,
+        leftMs: p.match.total ? rate(p.match.done, p.match.total) : null,
+      };
+    case 'decide':
+      return {
+        phase: p.phase,
+        done: p.decide.done,
+        total: p.decide.total || null,
+        leftMs: p.decide.total ? rate(p.decide.done, p.decide.total) : null,
+      };
+    case 'propose':
+      return {
+        phase: p.phase,
+        done: p.propose.done,
+        total: p.propose.total || null,
+        leftMs: p.propose.total ? rate(p.propose.done, p.propose.total) : null,
+      };
+    case 'write': {
+      const total = w.written + w.toWrite;
+      return { phase: p.phase, done: w.written, total: total || null, leftMs: null };
+    }
+    default:
+      return { phase: p.phase, done: 0, total: null, leftMs: null };
+  }
+}

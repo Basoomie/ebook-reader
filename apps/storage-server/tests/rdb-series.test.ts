@@ -1,0 +1,380 @@
+/**
+ * Books follow RanobeDB's series (rule A, docs/design/series-audit-fixes.md). Every case is a
+ * book of the 2026-12-01 measurement (`.tmp-e2e/sdc/audit/ma3-1.txt`) or of 本好き.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  RdbTally,
+  buildIndex,
+  decide,
+  entryPlace,
+  matchTitle,
+  parseSeriesAnswer,
+  shareStart,
+  type RdbBook,
+  type RdbList,
+} from '../src/cleanup/rdb-series/rules';
+
+const HB = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜';
+const lists: RdbList[] = [
+  {
+    sid: '4239',
+    title: '本好きの下剋上 ～司書になるためには手段を選んでいられません～',
+    books: [
+      { id: '14185', title: `${HB} 第一部 兵士の娘I`, sort: 1 },
+      { id: '14359', title: `${HB} 第一部 兵士の娘II`, sort: 2 },
+      { id: '15173', title: `${HB} 第一部 兵士の娘III`, sort: 3 },
+    ],
+  },
+  {
+    sid: '6581',
+    title: '本好きの下剋上(ふぁんぶっく)',
+    books: [
+      { id: '9001', title: `${HB} ふぁんぶっく`, sort: 1 },
+      { id: '9002', title: `${HB} ふぁんぶっく2`, sort: 2 },
+      { id: '9003', title: `${HB} ふぁんぶっく3`, sort: 3 },
+    ],
+  },
+  {
+    sid: '3336',
+    title: '無職転生 ~異世界行ったら本気だす~',
+    books: [
+      { id: '36950', title: '無職転生 ~異世界行ったら本気だす~ 26', sort: 26 },
+      { id: '33293', title: '無職転生 ~異世界行ったら本気だす~ 25', sort: 25 },
+    ],
+  },
+  {
+    sid: '14199',
+    title: '無職転生 ~異世界行ったら本気だす~ スペシャルブック',
+    books: [{ id: '36953', title: '無職転生 ~異世界行ったら本気だす~ スペシャルブック', sort: 1 }],
+  },
+  {
+    sid: '777',
+    title: '人喰い',
+    books: [
+      { id: '1', title: 'MAMA', sort: 1 },
+      { id: '2', title: '雪蟷螂', sort: 2 },
+    ],
+  },
+];
+const index = buildIndex(lists);
+const list = (sid: string) => lists.find((l) => l.sid === sid)!;
+const book = (uuid: string, title: string, series: string | null, n: number | null): RdbBook => ({
+  uuid,
+  title,
+  series,
+  index: n,
+  hit: matchTitle(index, title),
+});
+
+describe('matching by the book’s own title', () => {
+  it('finds the entry the title is, whatever stage 4 picked', () => {
+    expect(matchTitle(index, `${HB} ふぁんぶっく2`)?.sid).toBe('6581');
+    expect(matchTitle(index, '無職転生 ～異世界行ったら本気だす～ 26')?.bid).toBe('36950');
+    expect(matchTitle(index, '本好きの下剋上 第一部 兵士の娘1')).toBeNull();
+  });
+  it('sets a wave-dash subtitle aside when nothing reads as written (本好き’s fanbooks)', () => {
+    const idx = buildIndex([
+      {
+        sid: '6581',
+        title: '本好きの下剋上(ふぁんぶっく)',
+        books: [{ id: '22233', title: '本好きの下剋上ふぁんぶっく2', sort: 2 }],
+      },
+      {
+        sid: '9',
+        title: '魔王と勇者の戦いの裏で',
+        books: [{ id: '5', title: '魔王と勇者の戦いの裏で 1 ～ゲーム世界に転生した～', sort: 1 }],
+      },
+    ]);
+    expect(matchTitle(idx, `${HB} ふぁんぶっく2`)?.bid).toBe('22233');
+    // A title without the subtitle never matches an entry that has one (the junior edition).
+    expect(matchTitle(idx, '魔王と勇者の戦いの裏で 1')).toBeNull();
+    expect(matchTitle(idx, `${HB} ふぁんぶっく3`)).toBeNull();
+  });
+  it('a title of two series’ entries matches neither; same-titled series are one', () => {
+    const two = buildIndex([
+      { sid: 'a', title: 'A', books: [{ id: '1', title: '同じ題名', sort: 1 }] },
+      { sid: 'b', title: 'B', books: [{ id: '2', title: '同じ題名', sort: 1 }] },
+    ]);
+    expect(matchTitle(two, '同じ題名')).toBeNull();
+    const same = buildIndex([
+      { sid: 'a', title: 'ひとつ', books: [{ id: '1', title: '同じ題名', sort: 1 }] },
+      { sid: 'b', title: 'ひとつ', books: [{ id: '2', title: '同じ題名', sort: 1 }] },
+    ]);
+    expect(matchTitle(same, '同じ題名')?.sid).toBe('a');
+  });
+});
+
+describe('decisions', () => {
+  const books = [
+    book('m1', `${HB} 第一部 兵士の娘I`, HB, 1),
+    book('m2', `${HB} 第一部 兵士の娘II`, '本好きの下剋上', 2),
+    book('m3', `${HB} 第一部 兵士の娘Ⅲ`, HB, 3),
+    book('f1', `${HB} ふぁんぶっく`, HB, 1),
+    book('f2', `${HB} ふぁんぶっく2`, null, null),
+    book('f3', `${HB} ふぁんぶっく3`, null, null),
+    book('j1', '本好きの下剋上 第一部 兵士の娘1', '本好きの下剋上', 1),
+    book('u25', '無職転生 ～異世界行ったら本気だす～ 25', '無職転生 ~異世界行ったら本気だす~', 25),
+    book('u26b', '無職転生 ~異世界行ったら本気だす~ 26', null, null),
+    book(
+      'sb',
+      '無職転生 ～異世界行ったら本気だす～ スペシャルブック',
+      '無職転生 ~異世界行ったら本気だす~',
+      1,
+    ),
+    book('mama', 'MAMA', '人喰い三部作', 3),
+    book('yuki', '雪蟷螂', '人喰い三部作', 4),
+  ];
+  const t = new RdbTally();
+  for (const b of books) t.add(b);
+  const lib = t.library();
+  const d = (uuid: string) => {
+    const b = books.find((x) => x.uuid === uuid)!;
+    return decide(b, lib, b.hit ? list(b.hit.sid) : null);
+  };
+  it('a fanbook leaves the main series for RanobeDB’s own title (decision 1)', () => {
+    expect(d('f1')).toMatchObject({
+      outcome: 'move',
+      name: '本好きの下剋上(ふぁんぶっく)',
+      index: 1,
+    });
+    expect(d('f2')).toMatchObject({
+      outcome: 'join',
+      name: '本好きの下剋上(ふぁんぶっく)',
+      index: 2,
+    });
+  });
+  it('a main volume under the short spelling takes the series’ library name, its number kept', () => {
+    expect(d('m2')).toMatchObject({ outcome: 'onename', name: HB, index: 2 });
+    expect(d('m1').outcome).toBe('same');
+  });
+  it('a book no entry is (the junior edition) is left', () => {
+    expect(d('j1').outcome).toBe('none');
+  });
+  it('a second copy with no series joins at its printed number; a special book moves', () => {
+    expect(d('u26b')).toMatchObject({
+      outcome: 'join',
+      name: '無職転生 ~異世界行ったら本気だす~',
+      index: 26,
+    });
+    expect(d('sb')).toMatchObject({
+      outcome: 'move',
+      name: '無職転生 ~異世界行ったら本気だす~ スペシャルブック',
+    });
+  });
+  it('the user’s own grouping under an unrelated name is left', () => {
+    expect(d('mama').outcome).toBe('same');
+    const other = new RdbTally();
+    const lone = book('x', 'MAMA', '別の名前', 1);
+    other.add(lone);
+    other.add(book('y', 'ほかの本', '別の名前', 2));
+    expect(decide(lone, other.library(), list('777')).outcome).toBe('same');
+  });
+  it('a number another book of the series holds under another title is review', () => {
+    const tt = new RdbTally();
+    const a = book('a', '無職転生 ~異世界行ったら本気だす~ 26', null, null);
+    tt.add(a);
+    tt.add(
+      book('b', '無職転生 ~異世界行ったら本気だす~ 25', '無職転生 ~異世界行ったら本気だす~', 26),
+    );
+    expect(decide(a, tt.library(), list('3336'))).toMatchObject({ outcome: 'review' });
+  });
+});
+
+describe('a series being formed takes RanobeDB’s title (decision 1)', () => {
+  it('ten fanbooks coming in, one under another name: all under 「本好きの下剋上(ふぁんぶっく)」', () => {
+    // As in the library: ふぁんぶっく 1 under the main series' name (with its main volumes), 2 with
+    // no series, 3 alone under a name of its own.
+    const one = book('a', `${HB} ふぁんぶっく`, HB, 1);
+    const two = book('b', `${HB} ふぁんぶっく2`, null, null);
+    const three = book('t', `${HB} ふぁんぶっく3`, '本好きの下剋上 ふぁんぶっく', 3);
+    const t = new RdbTally();
+    for (const x of [
+      one,
+      two,
+      three,
+      book('m1', `${HB} 第一部 兵士の娘I`, HB, 1),
+      book('m2', `${HB} 第一部 兵士の娘II`, HB, 2),
+    ])
+      t.add(x);
+    const lib = t.library();
+    expect(decide(one, lib, list('6581'))).toMatchObject({
+      outcome: 'move',
+      name: '本好きの下剋上(ふぁんぶっく)',
+      index: 1,
+    });
+    expect(decide(two, lib, list('6581'))).toMatchObject({
+      outcome: 'join',
+      name: '本好きの下剋上(ふぁんぶっく)',
+    });
+    expect(decide(three, lib, list('6581'))).toMatchObject({
+      outcome: 'onename',
+      name: '本好きの下剋上(ふぁんぶっく)',
+      index: 3,
+    });
+  });
+});
+
+describe('a series of one book', () => {
+  const side: RdbList = {
+    sid: '8813',
+    title: '本好きの下剋上~司書になるためには手段を選んでいられません~貴族院外伝 一年生',
+    books: [{ id: '24737', title: `${HB}貴族院外伝 一年生`, sort: 1 }],
+  };
+  const lone: RdbList = {
+    sid: '1',
+    title: 'ひとりの本',
+    books: [{ id: '2', title: 'ひとりの本', sort: 1 }],
+  };
+  it('is a series as part of a work (related to another), never alone', () => {
+    const idx = buildIndex([side, lone]);
+    const a = {
+      uuid: 'a',
+      title: `${HB}貴族院外伝 一年生`,
+      series: null,
+      index: null,
+      hit: matchTitle(idx, `${HB}貴族院外伝 一年生`),
+    };
+    const b = {
+      uuid: 'b',
+      title: 'ひとりの本',
+      series: null,
+      index: null,
+      hit: matchTitle(idx, 'ひとりの本'),
+    };
+    const t = new RdbTally();
+    t.add(a);
+    t.add(b);
+    expect(decide(a, t.library(), { ...side, related: true })).toMatchObject({
+      outcome: 'join',
+      name: side.title,
+      index: 1,
+    });
+    expect(decide(b, t.library(), lone).outcome).toBe('none');
+  });
+});
+
+describe('helpers', () => {
+  it('names of one work share a start', () => {
+    expect(shareStart(HB, '本好きの下剋上')).toBe(true);
+    expect(shareStart(HB, '本好きの下剋上(ふぁんぶっく)')).toBe(true);
+    expect(shareStart('人喰い三部作', 'MAMA')).toBe(false);
+    // Spellings of one name (the rehearsal's "left alone" list).
+    expect(shareStart('86─エイティシックス─', '86―エイティシックス―')).toBe(true);
+    expect(
+      shareStart('さて、異世界を攻略しようか。', 'さて、異世界（ゲームガルド）を攻略しようか。'),
+    ).toBe(true);
+    // Another edition's series stays apart.
+    expect(shareStart('新装版 ロードス島戦記', 'ロードス島戦記')).toBe(false);
+    expect(
+      shareStart(
+        '君に恋をするなんて、ありえないはずだった',
+        '君に恋をしただけじゃ、何も変わらないはずだった',
+      ),
+    ).toBe(false);
+  });
+  it('an entry’s place in its list', () => {
+    expect(entryPlace(list('6581'), '9003')).toBe(3);
+  });
+  it('reads a RanobeDB series answer with its related series', () => {
+    const r = parseSeriesAnswer('4239', {
+      series: {
+        title_orig: 'X',
+        books: [{ id: 1, title_orig: 'X 1', sort_order: 1 }],
+        child_series: [{ id: 6581, relation_type: 'side story' }],
+      },
+    });
+    expect(r?.list.books[0]).toEqual({ id: '1', title: 'X 1', sort: 1 });
+    expect(r?.related).toEqual(['6581']);
+  });
+});
+
+describe('the spot list’s three findings (rehearsal of 2026-12-01)', () => {
+  it('an edition RanobeDB doesn’t list matches no entry (魔王様、リトライ！【完全版】)', () => {
+    const idx = buildIndex([
+      {
+        sid: '8702',
+        title: '魔王様、リトライ!',
+        books: [{ id: '28601', title: '魔王様、リトライ! : 5', sort: 5 }],
+      },
+    ]);
+    expect(matchTitle(idx, '魔王様、リトライ！【完全版】 ： 5')).toBeNull();
+    expect(matchTitle(idx, '魔王様、リトライ！ ： 5')?.bid).toBe('28601');
+  });
+  it('a book joins the library’s name, never one apart from it (りすか)', () => {
+    const risu: RdbList = {
+      sid: '17989',
+      title: '新本格魔法少女りすか',
+      books: [
+        { id: '1', title: '新本格魔法少女りすか', sort: 1 },
+        { id: '2', title: '新本格魔法少女りすか2', sort: 2 },
+        { id: '3', title: '新本格魔法少女りすか3', sort: 3 },
+        { id: '4', title: '新本格魔法少女りすか4', sort: 4 },
+      ],
+    };
+    const idx = buildIndex([risu]);
+    const mk = (u: string, t: string, s: string | null, i: number | null): RdbBook => ({
+      uuid: u,
+      title: t,
+      series: s,
+      index: i,
+      hit: matchTitle(idx, t),
+    });
+    const one = mk('a', '新本格魔法少女りすか', null, null);
+    const others = [
+      mk('b', '新本格魔法少女りすか2', null, null),
+      mk('c', '新本格魔法少女りすか3', null, null),
+      mk('d', '新本格魔法少女りすか4', 'りすかシリーズ', 4),
+    ];
+    const t = new RdbTally();
+    for (const x of [one, ...others]) t.add(x);
+    expect(decide(one, t.library(), risu)).toMatchObject({
+      outcome: 'join',
+      name: 'りすかシリーズ',
+    });
+  });
+  it('a number only from the list place, where the series’ numbers don’t follow the list: review', () => {
+    const boogie: RdbList = {
+      sid: '180',
+      title: 'ブギーポップ',
+      books: [
+        { id: 'a', title: 'ブギーポップは笑わない', sort: 1 },
+        { id: 'b', title: 'ビートのディシプリン SIDE1', sort: 2 },
+        { id: 'c', title: 'ブギーポップ・リターンズ', sort: 3 },
+      ],
+    };
+    const idx = buildIndex([boogie]);
+    const mk = (u: string, t: string, s: string | null, i: number | null): RdbBook => ({
+      uuid: u,
+      title: t,
+      series: s,
+      index: i,
+      hit: matchTitle(idx, t),
+    });
+    const beat = mk('x', 'ビートのディシプリン SIDE1', null, null);
+    const t = new RdbTally();
+    t.add(beat);
+    t.add(mk('y', 'ブギーポップは笑わない', 'ブギーポップ', 1));
+    t.add(mk('z', 'ブギーポップ・リターンズ', 'ブギーポップ', 2));
+    expect(decide(beat, t.library(), boogie)).toMatchObject({ outcome: 'review' });
+  });
+});
+
+describe('a bonus story is no volume', () => {
+  it('a title printing 掌編 / SS its entry lacks matches no entry', () => {
+    const idx = buildIndex([
+      {
+        sid: '1',
+        title: 'わたし、二番目の彼女でいいから。',
+        books: [
+          { id: '1', title: 'わたし、二番目の彼女でいいから。', sort: 1 },
+          { id: '9', title: 'わたし、二番目の彼女でいいから。 SS集', sort: 9 },
+        ],
+      },
+    ]);
+    expect(
+      matchTitle(idx, 'わたし、二番目の彼女でいいから。【バレンタイン特別賞編掌編2022】'),
+    ).toBeNull();
+    expect(matchTitle(idx, 'わたし、二番目の彼女でいいから。 SS集')?.bid).toBe('9');
+  });
+});

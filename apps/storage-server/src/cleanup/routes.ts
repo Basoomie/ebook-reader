@@ -1679,6 +1679,80 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 
+  // ---- Books follow RanobeDB's series (rdb-series/pass.ts) ----
+
+  const rdbSeriesOr503 = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    const pass = service.rdbSeriesOf(lib);
+    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    return { service, pass, lib };
+  };
+
+  router.get('/cleanup/rdb-series', (req, res) => {
+    const { service, lib } = rdbSeriesOr503(req);
+    res.json(service.rdbSeriesStatus(lib));
+  });
+
+  router.put('/cleanup/rdb-series/mode', (req, res) => {
+    const { service, pass, lib } = rdbSeriesOr503(req);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    try {
+      pass.setMode(mode);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.rdbSeriesChanged(lib);
+    res.json(service.rdbSeriesStatus(lib));
+  });
+
+  router.post('/cleanup/rdb-series/again', (req, res) => {
+    const { service, pass, lib } = rdbSeriesOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.rdbSeriesChanged(lib);
+    res.json(service.rdbSeriesStatus(lib));
+  });
+
+  router.get('/cleanup/rdb-series/list', (req, res) => {
+    const { pass } = rdbSeriesOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    const outcome =
+      q.outcome === 'join' ||
+      q.outcome === 'move' ||
+      q.outcome === 'onename' ||
+      q.outcome === 'leave'
+        ? q.outcome
+        : 'review';
+    res.json(pass.listBooks(outcome, offset, limit));
+  });
+
+  router.get('/cleanup/rdb-series/spot', (req, res) => {
+    const { pass } = rdbSeriesOr503(req);
+    res.json({ items: pass.listSpot(), counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
+  router.put('/cleanup/rdb-series/spot/:uuid', (req, res) => {
+    const { service, pass, lib } = rdbSeriesOr503(req);
+    const v = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    try {
+      pass.setVerdict(String(req.params.uuid), v);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.rdbSeriesChanged(lib);
+    res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
+  });
+
   // ---- Store links in a series (series-links/pass.ts) ----
 
   const seriesLinksOr503 = (req: Request) => {
