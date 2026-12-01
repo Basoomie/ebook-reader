@@ -42,6 +42,8 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import { resolveLink, type AudioLink } from '../../audio/audio-links';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
+import type { DiskPace } from '../disk-pace';
+import { versionAtLeast } from '../stage4/queue';
 import { getSettings } from '../settings';
 import { hashFile, insideRoot, lstatEntry, ReadPacer } from './audio-source-fs';
 import { walkTree, type ManifestEntry } from './build-check';
@@ -162,6 +164,11 @@ export interface SwitchDeps {
   library?: AudioLibrary;
   /** WP22b: whether another library's switch is running (the reader's hold is one). */
   otherRunning?: () => boolean;
+  /**
+   * The pace of bulk deletes on disk1 (disk1-paced-deletes.md): the deletion's batches wait for
+   * it. Without one nothing is deleted.
+   */
+  pace?: DiskPace | null;
 }
 
 export interface SwitchProgress {
@@ -174,8 +181,19 @@ export interface SwitchProgress {
   /** When the pause now on began (pause-time.ts), else null. */
   pausedAt?: number | null;
   phaseTimes: Record<string, number>;
-  /** The step now and how far it is (the card's bar and time left). */
-  current: { step: string; done: number; total: number; startedAt: number } | null;
+  /**
+   * The step now and how far it is (the card's bar and time left); `unit` 'bytes' for the
+   * deletion (disk1-paced-deletes.md), else items.
+   */
+  current: {
+    step: string;
+    done: number;
+    total: number;
+    startedAt: number;
+    unit?: 'bytes';
+    /** Seconds left at the measured pace (waits included), when known. */
+    etaSeconds?: number | null;
+  } | null;
   /** What the phase waits for now (Calibre, the sidecar), or null. */
   waiting: string | null;
   lateArrivals: string[];
@@ -257,12 +275,17 @@ interface OpRow {
   result_json: string | null;
 }
 
+/** The linking sidecar that checks disk1 between deleted entries (disk1-paced-deletes.md). */
+export const PACED_DELETE_SIDECAR_VERSION = '1.7.0';
+
 export interface SwitchBatch {
   id: number;
   /** WP22b: the library whose folders the batch changes (absent: Japanese). */
   library?: string;
   kind: 'switch';
   leaseSeconds: number;
+  /** A delete batch: the pool the sidecar watches between entries, and the bytes it may free. */
+  pace?: { pool: string; slowSyncSeconds: number; maxBytes: number };
   ops: {
     id: number;
     kind: OpRow['kind'];
@@ -320,6 +343,8 @@ export class AudioSwitch {
   private reader: SwitchReader | null = null;
   /** True while a sidecar phase may hand out batches (the switch holds the disk lock). */
   private handing = false;
+  /** The bytes the next delete batch may free (set by the pace's gate, used by one claim). */
+  private paceBytes: number | null = null;
 
   /** WP22b: the library, its audio_switch row and its disk-lock owner name. */
   readonly lib: AudioLibrary;
@@ -651,6 +676,8 @@ export class AudioSwitch {
       )
       .all(p.runId, now) as { id: number }[];
     if (!expired.length) return;
+    // A delete batch's lease ran out: whatever it deleted is ZFS's to commit before the next.
+    if (p.phase === 'delete' && this.deps.pace) void this.deps.pace.end(this.paceOwner(), 0);
     this.db.transaction(() => {
       for (const b of expired) {
         this.db.prepare(`UPDATE audio_switch_batches SET state = 'expired' WHERE id = ?`).run(b.id);
@@ -695,14 +722,24 @@ export class AudioSwitch {
       return null;
     if (this.inFlight(now)) return null;
     const s = getSettings(this.db).audiobooks;
-    const limit = p.phase === 'delete' ? s.deleteBatchOps : 50;
-    const rows = this.db
+    const deleting = p.phase === 'delete';
+    // The deletion: only once the pace's gate opened, and at most its bytes (the listed sizes;
+    // one entry at least).
+    if (deleting && (this.paceBytes === null || !this.deps.pace)) return null;
+    const limit = deleting ? s.deleteBatchOps : 50;
+    let rows = this.db
       .prepare(
         `SELECT * FROM audio_switch_ops WHERE run_id = ? AND phase = ? AND state = 'planned'
          ORDER BY seq LIMIT ?`,
       )
       .all(p.runId, p.phase, limit) as OpRow[];
+    if (deleting) rows = boundByBytes(rows, this.paceBytes!);
     if (!rows.length) return null;
+    const bound = this.paceBytes;
+    if (deleting) {
+      this.paceBytes = null;
+      this.deps.pace!.begin(this.paceOwner());
+    }
     const lease = s.switchLeaseSeconds;
     const rowId = Number(
       this.db
@@ -719,10 +756,15 @@ export class AudioSwitch {
       for (const r of rows) upd.run(rowId, r.id);
     })();
     const metaOf = this.db.prepare('SELECT metadata FROM audio_build_books WHERE id = ?');
+    const disk = getSettings(this.db).disk;
     return {
       id: SWITCH_BATCH_BASE + rowId,
       kind: 'switch',
       leaseSeconds: lease,
+      // The sidecar checks the pool too, between entries (sidecar 1.7.0).
+      ...(deleting
+        ? { pace: { pool: disk.pool, slowSyncSeconds: disk.slowSyncSeconds, maxBytes: bound! } }
+        : {}),
       ops: rows.map((r) => ({
         id: r.id,
         kind: r.kind,
@@ -792,7 +834,17 @@ export class AudioSwitch {
         .run(now, rowId);
     })();
     if (failure) this.setPause('sidecar_failed', failure);
+    if (p.phase === 'delete' && this.deps.pace)
+      void this.deps.pace.end(
+        this.paceOwner(),
+        results.reduce((x, r) => x + (r.ok ? (r.freed ?? 0) : 0), 0),
+      );
     return { accepted };
+  }
+
+  /** The deletion's name with the disk pace (one batch out at a time across deleters). */
+  private paceOwner(): string {
+    return `switch:${this.lib.key}`;
   }
 
   /** Stops handing out batches and gives the disk lock back once nothing is out. */
@@ -871,7 +923,8 @@ export class AudioSwitch {
   ): Promise<'done' | 'wait' | 'paused'> {
     this.expireLeases();
     const c = this.opCounts(p, phase);
-    this.bar(p, label, c.done, c.total);
+    if (phase === 'delete') this.deleteBar(p, label);
+    else this.bar(p, label, c.done, c.total);
     if (c.failed > 0 || this.pause()) {
       this.giveBack();
       if (!this.pause()) this.setPause('sidecar_failed', 'An operation failed (see Details)');
@@ -911,10 +964,73 @@ export class AudioSwitch {
       await sleep(500);
       return 'wait';
     }
+    // The deletion goes at disk1's pace (disk1-paced-deletes.md): one batch, then the pool
+    // commits it; never while a parity check runs or a sync is slow. The disk lock is given
+    // back while it waits (the wait may be hours).
+    if (phase === 'delete' && !this.inFlight() && this.paceBytes === null) {
+      const v = this.deps.stage6.sidecar().version;
+      if (!versionAtLeast(v, PACED_DELETE_SIDECAR_VERSION)) {
+        const w = `Waiting for the linking sidecar ${PACED_DELETE_SIDECAR_VERSION} (it checks disk1 between entries; this one is ${v ?? 'unknown'})`;
+        if (p.waiting !== w) {
+          p.waiting = w;
+          this.save(p);
+        }
+        this.giveBack();
+        await sleep(1000);
+        return 'wait';
+      }
+      if (!this.deps.pace) {
+        this.giveBack();
+        this.setPause('no_pace', 'Deleting needs the disk’s pace (this server has none)');
+        return 'paused';
+      }
+      const g = await this.deps.pace.gate(this.paceOwner());
+      if (g.wait) {
+        if (p.waiting !== g.wait) {
+          p.waiting = g.wait;
+          this.save(p);
+        }
+        this.giveBack();
+        await sleep(1000);
+        return 'wait';
+      }
+      this.paceBytes = g.batchBytes;
+    }
     p.waiting = null;
     this.handing = true;
     await sleep(250);
     return 'wait';
+  }
+
+  /** The deletion's bar by bytes, with time left at the pace measured (waits included). */
+  private deleteBar(p: SwitchProgress, label: string): void {
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN is_dir = 0 THEN size END), 0) AS total,
+                COALESCE(SUM(CASE WHEN is_dir = 0 AND state = 'done' THEN size END), 0) AS done
+         FROM audio_switch_ops WHERE run_id = ? AND phase = 'delete'`,
+      )
+      .get(p.runId) as { total: number; done: number };
+    const pace = this.deps.pace?.pace(this.paceOwner()) ?? null;
+    const etaSeconds = pace && pace > 0 ? Math.round((r.total - r.done) / pace) : null;
+    const c = p.current;
+    if (
+      c?.step === label &&
+      c.done === r.done &&
+      c.total === r.total &&
+      c.unit === 'bytes' &&
+      c.etaSeconds === etaSeconds
+    )
+      return;
+    p.current = {
+      step: label,
+      done: r.done,
+      total: r.total,
+      startedAt: c?.step === label ? c.startedAt : Date.now(),
+      unit: 'bytes',
+      etaSeconds,
+    };
+    this.save(p);
   }
 
   /** Waits while the Calibre cleanup uses the disk (shown on the card). False when stopped. */
@@ -2314,4 +2430,23 @@ export class AudioSwitch {
   static async yieldNow(): Promise<void> {
     await tick();
   }
+}
+
+/**
+ * The first rows of a deletion whose files add up to at most `bytes` (one row at least, so a
+ * file larger than the bound still goes, alone). Folders count nothing.
+ */
+export function boundByBytes<T extends { size: number | null; is_dir: number }>(
+  rows: T[],
+  bytes: number,
+): T[] {
+  const out: T[] = [];
+  let sum = 0;
+  for (const r of rows) {
+    const add = r.is_dir === 1 ? 0 : Math.max(0, r.size ?? 0);
+    if (out.length && sum + add > bytes) break;
+    out.push(r);
+    sum += add;
+  }
+  return out;
 }

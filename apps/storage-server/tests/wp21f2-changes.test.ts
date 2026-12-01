@@ -698,6 +698,39 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
     });
     expect(d.tree(d.torrents)).toEqual(torrents);
   });
+
+  it('renameBookFile 1.6.1: a book whose audio is all in part folders; never a series folder', async () => {
+    const d = disk();
+    // A book with only part folders and its metadata.json (found live: GraphicAudio's Mistborn).
+    const bookDir = path.join(d.lib, '作者', 'シリーズ', 'Vol 1 - 部本');
+    fs.mkdirSync(path.join(bookDir, '部本 (1 of 2)'), { recursive: true });
+    fs.writeFileSync(path.join(bookDir, 'metadata.json'), '{"title":"部本"}');
+    const src = path.join(bookDir, '部本 (1 of 2)', 'p01.mp3');
+    fs.linkSync(path.join(d.lib, '作者', '本P', 'プロローグ.mp3'), src);
+    const ino = d.ino(src);
+    // The series folder above it holds no metadata.json of ours: a lift into it is refused.
+    await expect(
+      d.writer.renameBookFile('japanese/作者/シリーズ', 'Vol 1 - 部本/p01.mp3', 'p01.mp3', ino),
+    ).rejects.toThrow(/Not a book folder/);
+    // A plain rename inside a part folder still needs a file of the book's own at its top.
+    await expect(
+      d.writer.renameBookFile(
+        'japanese/作者/シリーズ/Vol 1 - 部本',
+        '部本 (1 of 2)/p01.mp3',
+        '部本 (1 of 2)/x.mp3',
+        ino,
+      ),
+    ).rejects.toThrow(/Not a book folder/);
+    expect(
+      await d.writer.renameBookFile(
+        'japanese/作者/シリーズ/Vol 1 - 部本',
+        '部本 (1 of 2)/p01.mp3',
+        '01 p01.mp3',
+        ino,
+      ),
+    ).toEqual({ existed: false });
+    expect(d.ino(path.join(bookDir, '01 p01.mp3'))).toBe(ino);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1283,7 +1316,7 @@ describe(
         reader: () => reader,
         tree: () => stage7.existingTree(),
         plan: () => stage7.currentPlan(),
-        sidecarVersion: () => ({ version: '1.6.0', lastSeen: Date.now() }),
+        sidecarVersion: () => ({ version: '1.6.1', lastSeen: Date.now() }),
       });
       const worker = new LinkWorker(
         {

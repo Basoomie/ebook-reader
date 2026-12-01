@@ -28,6 +28,8 @@ export interface NotificationWaits {
   seriesArrivalWaitHours: number;
   /** The Calibre index behind this long alerts (minutes). */
   indexBehindMinutes: number;
+  /** A disk of the NAS (a ZFS pool) not committing this long alerts (seconds). */
+  diskSyncBehindSeconds: number;
 }
 
 export interface NotificationSettings {

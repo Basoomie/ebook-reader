@@ -854,6 +854,20 @@ export class FetchQueue {
     return ids;
   }
 
+  /**
+   * Gives up a site's queued requests under one URL prefix (a source found to refuse every
+   * request: NDL's cover thumbnails answer 403, live 2026-12-01), so their retries stop backing
+   * the site off for everyone else; returns how many.
+   */
+  giveUpQueuedUrls(site: string, urlPrefix: string, why: string, now = Date.now()): number {
+    return this.db
+      .prepare(
+        `UPDATE fetch_requests SET state = 'failed', error = ?, finished_at = ?, updated_at = ?
+         WHERE site = ? AND state = 'queued' AND substr(url, 1, ?) = ?`,
+      )
+      .run(why, now, now, site, urlPrefix.length, urlPrefix).changes;
+  }
+
   /** Puts given-up requests of a site back in the queue (from the page). */
   retryFailed(site: string, now = Date.now()): number {
     return this.db

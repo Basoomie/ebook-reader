@@ -28,7 +28,7 @@ export function secretStateText(info: NotificationSecretInfo | undefined): strin
 export const WAIT_FIELDS: {
   key: keyof NotificationWaits;
   label: string;
-  unit: 'hours' | 'minutes';
+  unit: 'hours' | 'minutes' | 'seconds';
   min: number;
   max: number;
 }[] = [
@@ -80,6 +80,13 @@ export const WAIT_FIELDS: {
     unit: 'minutes',
     min: 10,
     max: 1440
+  },
+  {
+    key: 'diskSyncBehindSeconds',
+    label: 'A disk of the NAS not finishing its writes (ZFS behind)',
+    unit: 'seconds',
+    min: 10,
+    max: 3600
   }
 ];
 

@@ -15,6 +15,7 @@ import type { ArrivalsStatus } from './arrivals-text';
 import type { MoveBook, MoveHold, MoveMode, MoveStatus } from './move-text';
 import type { InheritMode, InheritStatus } from './inherit-text';
 import type { FormatsBook, FormatsList, FormatsMode, FormatsStatus } from './formats-text';
+import type { TrashMode, TrashStatus } from './trash-text';
 import type {
   BookmeterMatch,
   BookmeterMode,
@@ -759,7 +760,19 @@ export interface CleanupSettings {
   arrivals?: BookArrivalSettings;
   /** Manga part C; missing on an older server. */
   convert?: ConvertSettings;
+  /** Deleting on disk1 (disk1-paced-deletes.md); missing on an older server. */
+  disk?: DiskSettings;
   backup: { path: string; verifiedOn: string; confirmedAt: number | null };
+}
+
+/** Bulk deletes on disk1, paced (disk1-paced-deletes.md). */
+export interface DiskSettings {
+  pool: string;
+  deleteBatchGb: number;
+  slowSyncSeconds: number;
+  commitGroups: number;
+  trashKeepDays: number;
+  trashListHours: number;
 }
 
 /** WP20g: one source folder (under the sources mount) whose EPUBs are added to a library. */
@@ -996,6 +1009,9 @@ export interface SwitchStep {
   done: number;
   total: number;
   startedAt: number;
+  /** The deletion counts bytes (disk1-paced-deletes.md), with its own time left. */
+  unit?: 'bytes';
+  etaSeconds?: number | null;
 }
 
 export type SwitchAction = 'switch' | 'undo' | 'delete';
@@ -3186,6 +3202,30 @@ export class CleanupApi {
   }
 
   // ---- Books without an EPUB (non-epub-books.md) ----
+
+  // ---- Calibre's trash at disk1's pace (disk1-paced-deletes.md) ----
+
+  trash(): Promise<TrashStatus> {
+    return this.request('GET', '/cleanup/trash') as Promise<TrashStatus>;
+  }
+
+  setTrashMode(mode: TrashMode): Promise<TrashStatus> {
+    return this.request('PUT', '/cleanup/trash/mode', { mode }) as Promise<TrashStatus>;
+  }
+
+  trashAgain(): Promise<TrashStatus> {
+    return this.request('POST', '/cleanup/trash/again') as Promise<TrashStatus>;
+  }
+
+  trashResume(): Promise<TrashStatus> {
+    return this.request('POST', '/cleanup/trash/resume') as Promise<TrashStatus>;
+  }
+
+  chooseTrashFolder(folder: string, yes: boolean): Promise<TrashStatus> {
+    return this.request('PUT', `/cleanup/trash/folders/${encodeURIComponent(folder)}`, {
+      delete: yes
+    }) as Promise<TrashStatus>;
+  }
 
   formats(): Promise<FormatsStatus> {
     return this.request('GET', '/cleanup/formats') as Promise<FormatsStatus>;

@@ -5,6 +5,7 @@
  * (read-only mounts, the read-only file module, a GET-only ABS client). Every failure is
  * caught and logged; reading is never affected.
  */
+import type { DiskPace } from '../disk-pace';
 import { ENGLISH_SIDECAR_VERSION, LIBRARY_BATCH_BASE, type LibraryBatch } from './library-changes';
 import type Database from 'better-sqlite3';
 import type { DiskLock } from '../disk-lock';
@@ -88,6 +89,8 @@ export interface AudioCleanupOptions {
   db: Database.Database;
   secrets: SecretStore;
   lock: DiskLock;
+  /** The pace of bulk deletes on disk1, shared with the Calibre cleanup (disk1-paced-deletes.md). */
+  pace?: DiskPace | null;
   /** null: CLEANUP_AUDIO_TORRENTS_DIR / CLEANUP_AUDIO_LIBRARY_DIR are not set. */
   roots: AudioRoots | null;
   tools: ToolPaths;
@@ -430,6 +433,7 @@ export class AudioCleanupService {
               media: opts.roots.media ?? null,
             },
             lock,
+            pace: opts.pace ?? null,
             absLibraries: () => this.absLibraries(),
             log: this.log,
           })

@@ -1062,15 +1062,23 @@ export class LinkWriter {
    * an author and the book), checked real and inside media/audiobooks, and holding at least one
    * file that is not Audiobookshelf's own (an author or series folder is never a book).
    */
-  private async libraryBook(book: string | string[], roots: readonly string[]): Promise<string> {
+  private async libraryBook(
+    book: string | string[],
+    roots: readonly string[],
+    partsOnly = false
+  ): Promise<string> {
     const parts = Array.isArray(book) ? book : destination(book, roots);
     if (!roots.includes(parts[0]) || parts.length < 3)
       throw new WriteRefused(`Not a book folder: ${parts.join('/')}`);
     const abs = await this.realFolders(parts);
     const entries = await fs.readdir(abs, { withFileTypes: true });
-    if (!entries.some((e) => e.isFile() && !ABS_OWN.test(e.name) && !e.name.startsWith('.')))
-      throw new WriteRefused(`Not a book folder (no file of its own): ${book}`);
-    return abs;
+    if (entries.some((e) => e.isFile() && !ABS_OWN.test(e.name) && !e.name.startsWith('.')))
+      return abs;
+    // 1.6.1 (WP22b follow-up): a book whose audio is all in its part folders has no file of its
+    // own until the first link goes up; its metadata.json (the build writes one into every book
+    // folder, never into an author's or a series' folder) marks it as a book.
+    if (partsOnly && entries.some((e) => e.isFile() && e.name === METADATA_NAME)) return abs;
+    throw new WriteRefused(`Not a book folder (no file of its own): ${book}`);
   }
 
   /**
@@ -1274,9 +1282,13 @@ export class LinkWriter {
     to: string,
     ino: number
   ): Promise<{ existed: boolean }> {
-    const dir = await this.libraryBook(book, [this.f.library]);
     const fparts = from.split('/');
     const tparts = to.split('/');
+    const dir = await this.libraryBook(
+      book,
+      [this.f.library],
+      fparts.length === 2 && tparts.length === 1
+    );
     for (const p of [...fparts, ...tparts]) checkName(p);
     // 1.6.0 (WP22b follow-up): a link in a part folder of the book may also go up into the book's
     // own folder (part folders Audiobookshelf reads as separate items, joined); nothing else
