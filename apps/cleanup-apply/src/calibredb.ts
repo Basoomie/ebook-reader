@@ -16,6 +16,9 @@
  *   the book has: the EPUB the server checked, from this sidecar's own folder, or a copy's file
  *   from the quarantine onto its twin) and remove_format (one format of one book: only a format
  *   the pass added, as its Undo; the server names it).
+ * - 1.9.1 (manga part C): embed_metadata of one book's EPUB only (`--only-formats EPUB`): Calibre
+ *   writes its own title, authors, series and language into a converted book's EPUB, whose own
+ *   metadata is calibre's placeholder ("in"); its other formats (the kept original) untouched.
  * The password goes in through stdin (`--password <stdin>`), never on the command line.
  *
  * list, set_tags, set_fields, remove, export and add go through the long-lived calibredb helper when there is one
@@ -38,7 +41,8 @@ export type CalibredbCommand =
   | 'set_tags'
   | 'set_fields'
   | 'add_format'
-  | 'remove_format';
+  | 'remove_format'
+  | 'embed_epub';
 
 export const ALLOWED: readonly CalibredbCommand[] = [
   'version',
@@ -53,7 +57,8 @@ export const ALLOWED: readonly CalibredbCommand[] = [
   'set_tags',
   'set_fields',
   'add_format',
-  'remove_format'
+  'remove_format',
+  'embed_epub'
 ];
 
 /**
@@ -367,6 +372,14 @@ export function buildArgs(
       }
       return ['remove_format', ...remote, id, fmt];
     }
+    case 'embed_epub': {
+      // Exactly one book, its EPUB only (never its other formats: a converted book's original).
+      const [id, ...rest] = args;
+      if (!/^\d+$/.test(id ?? '') || rest.length > 0) {
+        throw new Error('embed_epub takes one book id');
+      }
+      return ['embed_metadata', ...remote, '--only-formats', 'EPUB', id];
+    }
   }
 }
 
@@ -610,6 +623,11 @@ ${first.stdout}`;
       throw new Error('The file to add is not in the format or quarantine folder');
     }
     await this.ok('add_format', login, ['--dont-replace', String(calibreId), file]);
+  }
+
+  /** 1.9.1: Calibre's metadata written into one book's EPUB (its other formats untouched). */
+  async embedEpub(login: Login, calibreId: number): Promise<void> {
+    await this.ok('embed_epub', login, [String(calibreId)]);
   }
 
   /** 1.8.0: removes one format of a book (Undo of a format the pass added). */
