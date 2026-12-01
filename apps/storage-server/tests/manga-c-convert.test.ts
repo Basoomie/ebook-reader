@@ -1350,6 +1350,23 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       )
       .get() as { n: number };
     expect(added.n).toBe(0);
+    // Your choices made before this On run were acted on by it: no longer "not applied yet"
+    // (run 34, 2026-12-01: nothing ever set applied_at, so the list kept every choice).
+    const onRun = env.cleanupDb
+      .prepare(`SELECT started_at FROM calibre_arrival_runs ORDER BY id DESC LIMIT 1`)
+      .get() as { started_at: number };
+    const chosenBefore = env.cleanupDb
+      .prepare(
+        `SELECT COUNT(*) AS n, SUM(applied_at IS NULL) AS open FROM calibre_arrival_reviews
+         WHERE decision IS NOT NULL AND decided_at < ?`,
+      )
+      .get(onRun.started_at) as { n: number; open: number };
+    expect(chosenBefore.n).toBeGreaterThan(0);
+    expect(chosenBefore.open).toBe(0);
+    const chosen = await request(env.app)
+      .get('/api/v1/cleanup/arrivals/lists/chosen?limit=200')
+      .set(auth(env.userToken()));
+    expect(chosen.body.total ?? chosen.body.items.length).toBe(0);
     setConvert(true);
     env.service.arrivals.setMode('analyse');
   }, 300_000);
