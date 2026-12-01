@@ -709,6 +709,20 @@ export async function identifyStep(
  * Plan H's steps: NDL Search's answer gives the candidates (identify-ndl.ts), their covers are
  * asked, then each is compared with the book's first pages; exactly one ISBN shown is the book.
  */
+/**
+ * Whether NDL's cover thumbnails are asked (plan H). Off: NDL Search's /thumbnail/ answers the
+ * fetcher 403 (live, 2026-12-01: every request, 919 bytes); another cover source is the user's
+ * choice (a new fetch host).
+ */
+export const NDL_COVERS = false;
+
+/** The print records found, for the reason a book waits (「print records: 9784…, 9784…」). */
+function printsNamed(prints: NdlPrint[]): string {
+  return prints.length
+    ? `print record${prints.length > 1 ? 's' : ''} of this volume (ISBN ${prints.map((p) => p.isbn).join(', ')}), but no cover to compare with its first page`
+    : 'no print record of this volume';
+}
+
 async function ndlStep(
   d: IdentifyDeps,
   q: FetchQueue,
@@ -732,6 +746,9 @@ async function ndlStep(
     const work = (st.native && !n.japanese ? st.native : n.title) || '';
     const cands = ndlCandidates(prints, work, n.volume, nameKey);
     if (!cands.length) return hold('no print record of this volume');
+    // NDL refuses its cover thumbnails to the fetcher (HTTP 403, live 2026-12-01): without a cover
+    // to compare, a print record never identifies the book by itself. It is named in the reason.
+    if (!NDL_COVERS) return { ...hold(printsNamed(cands)), ndlPrints: cands };
     const covers = cands.map((c) => ({
       isbn: c.isbn,
       id: q.enqueue(
@@ -746,6 +763,8 @@ async function ndlStep(
     }));
     return { ...st, step: 'ndlCover', ndlPrints: cands, req: { ...st.req, ndlCovers: covers } };
   }
+  // A book asked for covers before they were found refused waits for none of them.
+  if (!NDL_COVERS) return hold(printsNamed(st.ndlPrints ?? []));
   const covers = st.req?.ndlCovers ?? [];
   for (const c of covers) if (!answered(q, st, c.id)) return { ...st };
   const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));

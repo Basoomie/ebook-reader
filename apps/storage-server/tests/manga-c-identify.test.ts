@@ -306,9 +306,7 @@ describe('manga C: identification through the fetch queue', () => {
   };
   const jpeg = (b: Buffer) => sharp(b).resize(300).jpeg({ quality: 70 }).toBuffer();
 
-  it('plan H: a print never sold digitally is identified by NDL’s record whose cover is its first page', async () => {
-    const cover = await jpeg(page);
-    const otherCover = await jpeg(other);
+  it('plan H: NDL’s print records of the volume are named; without a cover none identifies the book', async () => {
     const ndl = (items: [string, string, string][]) =>
       `<rss><channel>${items
         .map(
@@ -319,46 +317,58 @@ describe('manga C: identification through the fetch queue', () => {
     const asked: string[] = [];
     const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) => {
       asked.push(url);
-      if (url.includes('bookwalker.jp/search/')) return '<html></html>';
       if (url.includes('/api/opensearch'))
         return ndl([
           ['よつばと!', '1', '9784840224581'],
-          ['よつばと!', '1', '9784048000000'],
           ['よつばと!', '2', '9784840226776'],
           ['あずまんが大王', '1', '9784840225007'],
         ]);
-      if (url.includes('/thumbnail/9784840224581')) return cover;
-      if (url.includes('/thumbnail/9784048000000')) return otherCover;
-      return null;
+      return url.includes('bookwalker.jp/search/') ? '<html></html>' : null;
     });
-    // Only the work's own volume 1 records were asked for their covers.
-    expect(asked.filter((u) => u.includes('/thumbnail/')).sort()).toEqual([
-      'https://ndlsearch.ndl.go.jp/thumbnail/9784048000000.jpg',
-      'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
-    ]);
-    expect(st.held).toBeNull();
-    expect(st.identity).toMatchObject({
-      how: 'ndl',
-      title: 'よつばと! 1',
-      authors: ['あずまきよひこ'],
-      series: 'よつばと!',
-      seriesIndex: 1,
-      identifiers: { isbn: '9784840224581' },
-    });
+    // NDL refuses its thumbnails (403, live 2026-12-01): none is asked.
+    expect(asked.some((u) => u.includes('/thumbnail/'))).toBe(false);
+    expect(st.identity).toBeNull();
+    expect(st.held).toBe(
+      'No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784840224581), but no cover to compare with its first page)',
+    );
   });
 
-  it('plan H: no print record whose cover is its first page: it waits, the reason said', async () => {
+  it('plan H: no print record of the volume: it waits, the reason said', async () => {
     const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) =>
       url.includes('/api/opensearch')
-        ? `<rss><channel><item><title>よつばと!</title><dcndl:volume>1</dcndl:volume><dc:identifier xsi:type="dcndl:ISBN">9784840224581</dc:identifier></item></channel></rss>`
-        : url.includes('/thumbnail/')
-          ? null
-          : '<html></html>',
+        ? `<rss><channel><item><title>よつばと!</title><dcndl:volume>2</dcndl:volume><dc:identifier xsi:type="dcndl:ISBN">9784840226776</dc:identifier></item></channel></rss>`
+        : '<html></html>',
     );
     expect(st.identity).toBeNull();
     expect(st.held).toBe(
-      'No store record has its title and volume (NDL Search: no print record’s cover is its first page)',
+      'No store record has its title and volume (NDL Search: no print record of this volume)',
     );
+  });
+
+  it('plan H: queued NDL cover requests are given up, nothing else of the site', () => {
+    const cover = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: 'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
+        url: 'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
+        priority: -1,
+      },
+      { libraryId: 'lib', uuid: 'unit:1', step: 'convert-identify' },
+    ).id;
+    const search = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: 'isbn:9784840224581',
+        url: 'https://ndlsearch.ndl.go.jp/api/opensearch?isbn=9784840224581',
+        priority: -1,
+      },
+      { libraryId: 'lib', uuid: 'unit:1', step: 'convert-identify' },
+    ).id;
+    expect(
+      q.giveUpQueuedUrls('ndlsearch', 'https://ndlsearch.ndl.go.jp/thumbnail/', 'NDL refuses'),
+    ).toBe(1);
+    expect(q.requestState(cover)).toBe('failed');
+    expect(q.requestState(search)).toBe('queued');
   });
 
   it('a record whose cover is the book’s first page identifies it (title, people, BOOK☆WALKER id)', async () => {

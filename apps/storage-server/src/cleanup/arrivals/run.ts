@@ -4877,6 +4877,9 @@ export class BookArrivals {
    * The libraries' manga books (identification), kept per snapshot version: their series by name
    * key, and each volume (series and number) and BOOK☆WALKER id a manga book already has.
    */
+  /** Whether this process has given up the NDL cover requests (see confirmStep). */
+  private ndlCoversGivenUp = false;
+
   private mangaIndex: {
     key: string;
     map: Map<string, LibraryManga[]>;
@@ -4972,6 +4975,17 @@ export class BookArrivals {
     this.withdrawPlaceholderProposals(keys, libraryId);
     this.closeSettledReviews(keys);
     this.reopenIdentified(keys);
+    // NDL's cover thumbnails refuse the fetcher (403): the ones asked before that was known are
+    // given up once per process, so their retries stop backing NDL Search off for everyone.
+    if (!this.ndlCoversGivenUp && this.deps.queue) {
+      this.ndlCoversGivenUp = true;
+      const n = this.deps.queue.giveUpQueuedUrls(
+        'ndlsearch',
+        'https://ndlsearch.ndl.go.jp/thumbnail/',
+        'NDL refuses its cover thumbnails (HTTP 403)',
+      );
+      if (n) this.log?.(`new arrivals: ${n} NDL cover requests given up (NDL answers them 403)`);
+    }
     const open = this.db
       .prepare(
         `SELECT f.id, f.unit_id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
