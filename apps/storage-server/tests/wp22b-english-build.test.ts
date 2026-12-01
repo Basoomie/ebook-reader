@@ -47,6 +47,7 @@ import { CLEANUP_MIGRATIONS, openCleanupDatabase } from '../src/cleanup/cleanup-
 import {
   getAudioStage,
   setAudioStageMode,
+  pauseAudioStage,
   updateAudioStage,
 } from '../src/cleanup/audio/audio-stages';
 import { ENGLISH_AUDIO, JAPANESE_AUDIO, stageRow } from '../src/cleanup/audio/library';
@@ -1137,6 +1138,26 @@ describe('the English daily run (stage 7)', () => {
     setAudioStageMode(done.db, stageRow(ENGLISH_AUDIO, 7), 'analyse');
     done.stage7.requestRun();
     expect(done.stage7.maybeStart()).not.toBeNull();
+  });
+
+  it('a paused daily run counts as one that won’t run today: the other library doesn’t wait for it', () => {
+    // Found live 2026-11-30: the Japanese run paused on stage 8's gate since 2026-11-25 held
+    // every English scheduled run.
+    const t = setup({ running: false, off: false, lastScheduledDay: null });
+    const row = stageRow(ENGLISH_AUDIO, 7);
+    setAudioStageMode(t.db, row, 'analyse');
+    expect(t.stage7.brief().off).toBe(false);
+    pauseAudioStage(t.db, row, 'ebook_gate', 'test');
+    expect(t.stage7.brief().off).toBe(true);
+    setAudioStageMode(t.db, row, 'off');
+    expect(t.stage7.brief().off).toBe(true);
+    // And the English run starts on schedule when the other one reports so.
+    const free = setup({ running: false, off: true, lastScheduledDay: null });
+    setAudioStageMode(free.db, stageRow(ENGLISH_AUDIO, 7), 'analyse');
+    updateSettings(free.db, {
+      audiobooks: { arrivalsTime: '00:00', arrivalsQuietStart: '23:59', arrivalsQuietEnd: '23:59' },
+    });
+    expect(free.stage7.maybeStart()).not.toBeNull();
   });
 });
 
