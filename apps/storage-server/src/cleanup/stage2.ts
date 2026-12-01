@@ -22,6 +22,7 @@ import { snapshotFile } from '../calibre/indexer';
 import { getLibrary } from '../calibre/libraries';
 import { currentCalibreEpub } from '../calibre/live-lookup';
 import { resolveInside, statFile } from '../calibre/source-fs';
+import { blankFileFacts, isConvertedBook } from './arrivals/converted-books';
 import { calibreCoverFacts, readFileMetadata } from './file-metadata';
 import { getSettings, type CleanupSettings } from './settings';
 import { Pacer } from './stage1';
@@ -100,10 +101,22 @@ export function loadEvidence(
     .get(libraryId, uuid, EVIDENCE_KIND) as { version: number; data: Buffer } | undefined;
   if (!r || r.version !== EVIDENCE_VERSION) return null;
   try {
-    return JSON.parse(gunzipSync(r.data).toString('utf8')) as FileEvidence;
+    return convertedBlank(
+      db,
+      uuid,
+      JSON.parse(gunzipSync(r.data).toString('utf8')) as FileEvidence,
+    );
   } catch {
     return null;
   }
+}
+
+/**
+ * A converted picture book's file facts without calibre's placeholder metadata (manga part C:
+ * converted-books.ts); every other book's as read.
+ */
+function convertedBlank(db: Database.Database, uuid: string, ev: FileEvidence): FileEvidence {
+  return ev.file && isConvertedBook(db, uuid) ? { ...ev, file: blankFileFacts(ev.file) } : ev;
 }
 
 export type Stage2Phase = 'read' | 'propose' | 'done';
@@ -472,7 +485,7 @@ export class Stage2Analysis {
       readAt: Date.now(),
     };
     saveEvidence(this.deps.cleanup, libraryId, book.uuid, ev);
-    return { ev, read };
+    return { ev: convertedBlank(this.deps.cleanup, book.uuid, ev), read };
   }
 
   private async readStep(p: Stage2Progress, shouldStop: () => boolean): Promise<Stage2Progress> {

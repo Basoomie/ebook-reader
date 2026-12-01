@@ -79,6 +79,21 @@ export interface ArrivalApi {
   downloadArrival(itemId: number, file: string): Promise<{ sha256: string | null }>;
   /** 1.9.0: one of a converted book's other formats (manga part C). */
   downloadArrivalFormat(itemId: number, n: number, file: string): Promise<void>;
+  /** 1.9.1: converted books whose EPUB still carries calibre's placeholder metadata. */
+  claimEmbed(): Promise<{ embed: EmbedJob | null }>;
+  finishEmbed(results: EmbedResult[]): Promise<unknown>;
+}
+
+/** 1.9.1: converted books of one library to have Calibre's metadata written into their EPUB. */
+export interface EmbedJob {
+  calibreLibrary: string | null;
+  books: { unitId: number; calibreId: number; uuid: string }[];
+}
+
+export interface EmbedResult {
+  unitId: number;
+  outcome: 'embedded' | 'gone' | 'failed';
+  detail: string | null;
 }
 
 /** The add's options beside the title (1.9.0): plain values only, as the allowlist takes them. */
@@ -170,6 +185,45 @@ export class ArrivalWorker {
   }
 
   /** One add or undo batch if the server has one. Returns whether there was one. */
+  /**
+   * 1.9.1 (manga part C): converted books' EPUBs get Calibre's own metadata (embed_metadata, the
+   * EPUB only). Each book is the one the server names (its uuid) or it is left alone.
+   */
+  async embedCycle(own: Login): Promise<boolean> {
+    const { embed } = await this.o.api.claimEmbed();
+    if (!embed || !embed.books.length) return false;
+    const login: Login = embed.calibreLibrary ? { ...own, libraryId: embed.calibreLibrary } : own;
+    const results: EmbedResult[] = [];
+    for (const b of embed.books) {
+      if (this.o.isStopped()) break;
+      try {
+        const book = await this.o.calibredb.book(login, b.calibreId);
+        if (!book || book.uuid !== b.uuid) {
+          results.push({ unitId: b.unitId, outcome: 'gone', detail: 'Not this book any more' });
+          continue;
+        }
+        if (!book.formats.some((f) => /\.epub$/i.test(f) || f.toUpperCase() === 'EPUB')) {
+          results.push({ unitId: b.unitId, outcome: 'gone', detail: 'The book has no EPUB' });
+          continue;
+        }
+        await this.o.calibredb.embedEpub(login, b.calibreId);
+        results.push({ unitId: b.unitId, outcome: 'embedded', detail: null });
+      } catch (err) {
+        results.push({
+          unitId: b.unitId,
+          outcome: 'failed',
+          detail: shorten((err as Error).message, 300)
+        });
+      }
+    }
+    if (results.length) await this.o.api.finishEmbed(results);
+    const ok = results.filter((r) => r.outcome === 'embedded').length;
+    this.o.log.info(
+      `Embedded Calibre's metadata in ${ok} of ${results.length} converted books' EPUBs`
+    );
+    return true;
+  }
+
   async cycle(own: Login): Promise<boolean> {
     const { batch } = await this.o.api.claimArrivals();
     if (!batch) return false;
@@ -430,6 +484,8 @@ export function arrivalApi(
 ): ArrivalApi {
   return {
     claimArrivals: () => call('POST', '/arrivals/claim', {}),
+    claimEmbed: () => call('POST', '/arrivals/embed/claim', {}),
+    finishEmbed: (results) => call('POST', '/arrivals/embed/done', { results }),
     reportArrival: (itemId, r) => call('POST', `/arrivals/items/${itemId}`, r),
     finishArrivals: (batchId, error) =>
       call('POST', `/arrivals/batches/${batchId}/finish`, error ? { error } : {}),

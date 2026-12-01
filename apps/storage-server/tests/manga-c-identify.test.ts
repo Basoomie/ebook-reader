@@ -30,6 +30,7 @@ import {
   type IdentifyState,
   type LibraryManga,
   RETRY_MIN_MS,
+  oneSpelling,
 } from '../src/cleanup/arrivals/identify-pictures';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
@@ -62,6 +63,17 @@ const bwDetail = (title: string, credits: [string, string][], image: string) =>
 </body></html>`;
 
 describe('manga C: identification rules (pure)', () => {
+  it('one spelling per series: the known one wins, width, the minus sign and marks aside (stop 3)', () => {
+    const known = new Map<string, string>([[nameKey('とらドラ!'), 'とらドラ!']]);
+    expect(oneSpelling(known, 'とらドラ！')).toBe('とらドラ!');
+    // The first of the run becomes the known one.
+    expect(oneSpelling(known, '捏造トラップ−NTR−')).toBe('捏造トラップ−NTR−');
+    expect(oneSpelling(known, '捏造トラップ-NTR')).toBe('捏造トラップ−NTR−');
+    expect(nameKey('捏造トラップ−NTR−')).toBe(nameKey('捏造トラップ-NTR'));
+    // Another series stays its own.
+    expect(oneSpelling(known, 'とらドラ・ポータブル!')).toBe('とらドラ・ポータブル!');
+  });
+
   it('a library manga series under the same name gives its name and people; two series of that name, none', () => {
     const manga = new Map<string, LibraryManga[]>([
       [nameKey('よつばと!'), [{ series: 'よつばと!', authors: ['あずまきよひこ'] }]],

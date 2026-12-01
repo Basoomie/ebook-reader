@@ -70,12 +70,26 @@ export interface LibraryManga {
   authors: string[];
 }
 
+/**
+ * One spelling per series (pure): a series whose nameKey is known takes the known spelling;
+ * an unknown one becomes the known spelling for later books (stop 3, 2026-12-01: とらドラ! and
+ * とらドラ！, 捏造トラップ-NTR and 捏造トラップ−NTR− became two series each).
+ */
+export function oneSpelling(known: Map<string, string>, series: string): string {
+  const k = nameKey(series);
+  if (!k) return series;
+  const s = known.get(k);
+  if (s) return s;
+  known.set(k, series);
+  return series;
+}
+
 /** The key two names are compared by (width, case, spaces and marks folded). */
 export function nameKey(s: string): string {
   return s
     .normalize('NFKC')
     .toLowerCase()
-    .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—'"「」『』()（）[\]【】＜＞<>]+/g, '');
+    .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '');
 }
 
 /** A volume's key: its series (by name key) and number. */

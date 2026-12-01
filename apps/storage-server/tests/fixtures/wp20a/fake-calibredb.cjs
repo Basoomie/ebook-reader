@@ -947,6 +947,16 @@ switch (sub) {
     }
     break;
   }
+  case 'embed_metadata': {
+    // 1.9.1: embed_metadata --only-formats EPUB <id> (the stand-in only marks the book changed).
+    const id = Number(argv[argv.length - 1]);
+    if (argv[argv.length - 3] !== '--only-formats' || argv[argv.length - 2] !== 'EPUB')
+      fail('embed_metadata: --only-formats EPUB only');
+    if (!bookRow(id)) fail(`No book with id ${id}`);
+    db.prepare('UPDATE books SET last_modified = ? WHERE id = ?').run(nowText(), id);
+    touchDb();
+    break;
+  }
   default:
     fail(`Unknown command ${sub}`);
 }

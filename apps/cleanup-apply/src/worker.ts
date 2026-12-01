@@ -83,8 +83,10 @@ import { ConvertWorker } from './convert';
  * folder's CBZ, a picture archive, a Kindle file, a saved web page; one EPUB per volume of an
  * archive of several), and a converted book's add with its identified values and its other
  * formats (its original kept beside the EPUB with `add_format --dont-replace`; arrivals.ts).
+ * 1.9.1: a converted book's EPUB gets Calibre's metadata (`embed_metadata --only-formats EPUB`,
+ * one book at a time, after its add): calibre's converter had left its title "in".
  */
-export const SIDECAR_VERSION = '1.9.0';
+export const SIDECAR_VERSION = '1.9.1';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;
@@ -385,6 +387,8 @@ export class Worker {
       // WP20g: the import's add batches when no cleanup batch is waiting.
       const lib: Login = { ...this.login, libraryId: this.login.libraryId };
       if (await this.retry(() => this.arrivals.cycle(lib))) return 'batch';
+      // 1.9.1: converted books' EPUBs get Calibre's metadata (one library's books at a time).
+      if (await this.retry(() => this.arrivals.embedCycle(lib))) return 'batch';
       // 1.8.0: a conversion job of the books without an EPUB (reads Calibre, writes nothing).
       if (await this.formats.cycle(lib)) return 'batch';
       // 1.9.0: a picture book of the import to convert (reads nothing of Calibre, writes nothing).
