@@ -175,6 +175,15 @@ Sessions filled the PC's C: drive twice: 600 GB in five days (2026-11-20 to 11-2
 - **Never delete what isn't yours.** Only the session's own folder; never another session's, and never `.tmp-e2e/wp20a`, `wp20b`, `wp20c` (shared real-calibre test setups), `scripts`, `edits`, `pw-profiles` or `docs-backup-*`.
 - **Docker:** remove the test images a session built (`ttsu-*:<tag>`) when its work is deployed, never `ttsu-irodori:3`, the PC worker's pinned images (`ttsu-keep/*`) or other projects' images. Never run `docker image prune`: it deletes the worker's digest-pinned images.
 
+## NAS disk1: deletes and copies (unbreakable)
+
+On 2026-12-01 the whole NAS stopped for over an hour and needed an unclean reboot: deleting english-old (73 GB) on disk1 during a parity check made ZFS free cloned blocks (block cloning is on; each free is a random read of the block-reference table on one HDD), one disk1 sync took 49 min, every write to disk1 waited, and shfs (every `/mnt/user` share, appdata included) hung behind a session's cross-share `mv`. Details and evidence: `decisions.md` "The NAS stall of 2026-12-01".
+
+- No bulk delete on disk1 in one go or while a parity check runs (`mdResyncPos` ≠ 0 in `/proc/mdstat`): batches of a few GB, each waiting for disk1 to commit, stopping when a sync is slow (disk1's last sync time is in `/proc/spl/kstat/zfs/disk1/txgs`).
+- Never copy or move between user shares through `/mnt/user`; use the pools' own paths (`/mnt/cache/…`, `/mnt/disk1/…`), in the background with a time limit.
+- Before any disk1-heavy step, check disk1's last sync time; if it is over a few seconds, wait and say so.
+- Scratch data never under `appdata/ttsu/db` (ttsu-storage's `/db`) or anywhere the reader's containers mount.
+
 ## Playwright / Windows lockout
 
 - In e2e scripts, never import `chromium` from `playwright-core` (nor `node_modules/playwright-core/index.mjs`). Import it from `C:\Data\Projects\local-ttsu\.tmp-e2e\scripts\lib\pw.mjs` (relative path from the script; `require` it with `createRequire` in CommonJS). Its `chromium.launch()` and `browser.newContext()`/`newPage()`/`close()`/`version()` work as before.
