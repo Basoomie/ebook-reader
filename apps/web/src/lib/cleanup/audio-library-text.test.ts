@@ -104,4 +104,13 @@ describe('the English view’s downloads (WP22b)', () => {
     await ja.audioBuildFile('moves.csv');
     expect(urls).toEqual(['http://s/api/v1/cleanup/audio/build/moves.csv']);
   });
+
+  it('the English deletion names no old copy script (WP22b follow-up)', () => {
+    const t =
+      'The old library is deleted, after stage 6’s check runs again, its PDFs and archives are read again against their torrent twins and the old copy script’s files are kept in _inventory/old-copy-script. Anything not as the build listed it stops the deletion.';
+    expect(libraryText(t, 'english')).toBe(
+      'The old library is deleted, after stage 6’s check runs again, its PDFs and archives are read again against their torrent twins. Anything not as the build listed it stops the deletion.'
+    );
+    expect(libraryText(t, 'japanese')).toBe(t);
+  });
 });
