@@ -231,6 +231,23 @@ describe('C: ids on books of very different length', () => {
   it('a collection and a story of one title are two books', () => {
     expect(sameBook(book('a', '葬列', 225413), book('b', '葬列', 19627), none)).toBe(false);
   });
+  it('a broken file of the same title is the book, a short bonus story is not (the Preview)', () => {
+    const z = (uuid: string, chars: number) =>
+      ({
+        ...book(uuid, 'ゼロの使い魔 11 追憶の二重奏', chars, 11),
+        series: 'ゼロの使い魔',
+      }) as SidBook;
+    expect(sameBook(z('a', 88233), z('b', 105), none)).toBe(true);
+    const r = (uuid: string, title: string, chars: number) =>
+      ({ ...book(uuid, title, chars, 1), series: 'りゅうおうのおしごと! 盤外編' }) as SidBook;
+    expect(
+      sameBook(
+        r('a', 'りゅうおうのおしごと！ 盤外編1', 112198),
+        r('b', 'りゅうおうのおしごと！盤外編1 書き下ろしショートストーリー', 842),
+        none,
+      ),
+    ).toBe(false);
+  });
   it('one text by stage 3 stays one book, whatever the lengths', () => {
     expect(sameBook(book('a', '葬列', 225413), book('b', '葬列', 19627), () => 'same')).toBe(true);
   });

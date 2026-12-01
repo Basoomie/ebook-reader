@@ -70,6 +70,18 @@ export interface SidBook {
  */
 export const LENGTH_APART = 1.4;
 
+/** Under this many characters a book whose title is another's is that book's broken copy. */
+export const BROKEN_CHARS = 1_000;
+
+/** One of the two is a broken file of the other: a few characters, the same title. */
+export function brokenCopy(a: SidBook, b: SidBook): boolean {
+  const x = a.chars ?? null;
+  const y = b.chars ?? null;
+  if (!x || !y || Math.min(x, y) >= BROKEN_CHARS) return false;
+  const ka = bookKey(a.titles[0] ?? '');
+  return ka.length >= 2 && ka === bookKey(b.titles[0] ?? '');
+}
+
 /** Whether two books' lengths are too far apart for one book (both counted). */
 export function lengthsApart(a: SidBook, b: SidBook): boolean {
   const x = a.chars ?? null;
@@ -153,7 +165,9 @@ export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
   if (isOmnibus(ta) !== isOmnibus(tb)) return false;
   // Lengths far apart: two books (another edition's split, a collection and a story), unless
   // stage 3 measured one text.
-  if (lengthsApart(a, b) && textPair(a.uuid, b.uuid) !== 'same') return false;
+  // A text under BROKEN_CHARS whose title reads the same is a broken copy of the book, not another
+  // book (ゼロの使い魔 11 at 105 characters beside the book's 88,233; its Preview, 2026-12-01).
+  if (lengthsApart(a, b) && textPair(a.uuid, b.uuid) !== 'same' && !brokenCopy(a, b)) return false;
   // One series, one number: one book (the user, 2026-11-28: "the same series number means the same
   // book"), whatever their titles and texts say (生徒会の六花 and 生徒会の六花 碧陽学園生徒会議事録6).
   if (
