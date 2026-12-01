@@ -13,6 +13,7 @@
  * stored record prints that same wrong number and not the book's.
  */
 import { printedNumber, squash } from '../stage4/series-order';
+import { kindVerdict, labelKind, mixedLabel, type KindVerdict } from './kind';
 
 export type WvVerdict = 'wrong' | 'right' | 'unknown';
 
@@ -22,6 +23,8 @@ export interface OpenbdRecord {
   title: string;
   label: string | null;
   publisher: string | null;
+  /** The people it credits (onix Contributor); null when stored before they were read. */
+  credits: string[] | null;
 }
 
 /** The number the book's own title prints in its series; a title that is the series name is 1. */
@@ -117,14 +120,10 @@ export function followedWrong(
  * japanese-library held their manga adaptation's ISBN (samples 30/30 and 30/30), 43 manga of
  * manga-library the novel's (40 wrong; 3 manga-bunko editions right). The edition's kind is read
  * from openBD's label (summary.series) and, for a comic, the title's 「@comic」/「THE COMIC」 only
- * (マンガ / 漫画 in a title are the story's words: エロマンガ先生, 春日坂高校漫画研究部).
+ * (マンガ / 漫画 in a title are the story's words: エロマンガ先生, 春日坂高校漫画研究部). Since the
+ * second measurement (`.tmp-e2e/sdc/nk-report.md`) the label is read by kind.ts (NFKC; MFC,
+ * KCDX, KCx, ガンガン; a 小説 title is never a comic) and the credits must differ too.
  */
-const COMIC_LABEL =
-  /コミック|ＣＯＭＩＣ|COMIC|Comic|comic|マンガ|まんが|漫画|(^|[^A-Za-z])KC([^A-Za-z]|$)/;
-const COMIC_TITLE = /@comic|THE COMIC|ＴＨＥ\s*ＣＯＭＩＣ/i;
-const TEXT_LABEL = /文庫|ノベル|NOVEL|Novel|ブックス|BOOKS|Books|新書/;
-/** A text imprint that also prints manga (手塚治虫文庫全集, 劇画 in 講談社+α文庫, まんがで読破). */
-const MANGA_EDITION = /全集|劇画|漫画|まんが|マンガ|コミック|comic/i;
 export const TEXT_FORMATS: readonly string[] = ['ライトノベル', '小説', 'ノンフィクション'];
 export const MANGA_FORMAT = 'マンガ';
 /** A text book has at least this many characters (the reader's count). */
@@ -134,11 +133,7 @@ export const MANGA_MAX_CHARS = 2_000;
 
 /** The kind of edition an ISBN's record is: a comic, a text edition, or not known. */
 export function recordKind(r: { title: string; label: string | null }): 'comic' | 'text' | null {
-  const lab = r.label ?? '';
-  if (COMIC_LABEL.test(lab) || COMIC_TITLE.test(r.title)) return 'comic';
-  if (TEXT_LABEL.test(lab) && !MANGA_EDITION.test(lab) && !MANGA_EDITION.test(r.title))
-    return 'text';
-  return null;
+  return labelKind(r.title, r.label);
 }
 
 /**
@@ -157,36 +152,81 @@ export function hasKindTag(tags: readonly string[]): boolean {
   return tags.some((t) => TEXT_FORMATS.includes(t) || t === MANGA_FORMAT);
 }
 
-/** The ISBN is the other kind of edition than the book: why, else null. */
-export function kindClash(
-  book: { tags: readonly string[]; chars: number | null },
-  record: { title: string; label: string | null } | null,
-): string | null {
+/** The book as the kind rule reads it: its tags, the reader's count, its authors and illustrators. */
+export interface KindBook {
+  tags: readonly string[];
+  chars: number | null;
+  /** Its authors and illustrators (Calibre's); empty when not known. */
+  authors?: readonly string[];
+  illustrators?: readonly string[];
+}
+
+/** The ISBN against the book's kind: the kind rule's verdict and why (kind.ts). */
+export function isbnKind(
+  book: KindBook,
+  record: { title: string; label: string | null; credits?: string[] | null } | null,
+): { verdict: KindVerdict; why: string } | null {
   if (!record) return null;
   const b = bookKind(book.tags, book.chars);
   const r = recordKind(record);
-  if (b === 'text' && r === 'comic') return `a comic edition's ISBN (${record.label ?? 'comic'})`;
-  if (b === 'manga' && r === 'text') return `a text edition's ISBN (${record.label ?? 'text'})`;
-  return null;
+  const v = kindVerdict(
+    { kind: b, authors: book.authors ?? [], illustrators: book.illustrators ?? [] },
+    {
+      source: 'openbd',
+      kind: r,
+      credits: record.credits ?? null,
+      mixed: mixedLabel(record.label),
+    },
+  );
+  if (!b || !r || !v) return null;
+  const why =
+    b === 'text'
+      ? `a comic edition's ISBN (${record.label ?? 'comic'})`
+      : `a text edition's ISBN (${record.label ?? 'text'})`;
+  return { verdict: v, why };
 }
 
-/** The ISBN fits the book: neither another volume of its series nor the other kind of edition. */
+/** The ISBN is the other kind of edition than the book, proven by its credits: why, else null. */
+export function kindClash(
+  book: KindBook,
+  record: { title: string; label: string | null; credits?: string[] | null } | null,
+): string | null {
+  const k = isbnKind(book, record);
+  return k?.verdict === 'wrong' ? k.why : null;
+}
+
+/**
+ * The ISBN fits the book: neither another volume of its series nor the other kind of edition.
+ * `unproven`: its record's label says the other kind but its credits don't prove it (not read
+ * yet, or they are the book's own authors): never taken off, and a pass never adds such an ISBN.
+ */
 export function isbnMisfit(
-  book: { title: string; series: string | null; tags: readonly string[]; chars: number | null },
-  record: { title: string; label: string | null } | null,
-): { verdict: WvVerdict; recordNumber: number | null; why: string; kind: boolean } {
+  book: { title: string; series: string | null } & KindBook,
+  record: { title: string; label: string | null; credits?: string[] | null } | null,
+): {
+  verdict: WvVerdict;
+  recordNumber: number | null;
+  why: string;
+  kind: boolean;
+  unproven: boolean;
+} {
   const v = judgeIsbn(book, record);
-  if (v.verdict === 'wrong') return { ...v, kind: false };
-  const k = kindClash(book, record);
-  if (k) return { verdict: 'wrong', recordNumber: null, why: k, kind: true };
+  if (v.verdict === 'wrong') return { ...v, kind: false, unproven: false };
+  const k = isbnKind(book, record);
+  if (k?.verdict === 'wrong')
+    return { verdict: 'wrong', recordNumber: null, why: k.why, kind: true, unproven: false };
   // Judged by its kind: right when both kinds are known and agree.
-  if (v.verdict === 'unknown' && record) {
-    const b = bookKind(book.tags, book.chars);
-    const r = recordKind(record);
-    if (b && r && ((b === 'text' && r === 'text') || (b === 'manga' && r === 'comic')))
-      return { verdict: 'right', recordNumber: null, why: 'the same kind of edition', kind: true };
-  }
-  return { ...v, kind: false };
+  if (v.verdict === 'unknown' && k?.verdict === 'fits')
+    return {
+      verdict: 'right',
+      recordNumber: null,
+      why: 'the same kind of edition',
+      kind: true,
+      unproven: false,
+    };
+  // The label says the other kind, its credits don't prove it (not read yet, or the book's own
+  // authors): never taken off, never added by a pass either.
+  return { ...v, kind: false, unproven: k?.verdict === 'unproven' || k?.verdict === 'kept' };
 }
 
 /** openBD's answer (a JSON array, one item or null per ISBN asked) as records by ISBN-13. */
@@ -203,11 +243,17 @@ export function parseOpenbd(body: string): Map<string, OpenbdRecord> {
     const s = (x as { summary?: Record<string, unknown> } | null)?.summary;
     if (!s || typeof s.isbn !== 'string') continue;
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const contributors = (x as { onix?: { DescriptiveDetail?: { Contributor?: unknown } } } | null)
+      ?.onix?.DescriptiveDetail?.Contributor;
+    const credits = (Array.isArray(contributors) ? contributors : [])
+      .map((c) => str((c as { PersonName?: { content?: unknown } })?.PersonName?.content))
+      .filter((n): n is string => n !== null);
     out.set(s.isbn.replace(/[^0-9X]/gi, ''), {
       isbn: s.isbn.replace(/[^0-9X]/gi, ''),
       title: str(s.title) ?? '',
       label: str(s.series),
       publisher: str(s.publisher),
+      credits,
     });
   }
   return out;

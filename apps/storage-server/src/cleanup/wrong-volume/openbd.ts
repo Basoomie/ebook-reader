@@ -43,29 +43,63 @@ export function absorbOpenbd(db: Database.Database, queue: FetchQueue, requestId
   if (!answer) return false;
   const records = parseOpenbd(answer.toString('utf8'));
   const put = db.prepare(
-    `INSERT INTO openbd_records (isbn, found, title, label, publisher, read_at) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO openbd_records (isbn, found, title, label, publisher, credits, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (isbn) DO UPDATE SET found = excluded.found, title = excluded.title,
-       label = excluded.label, publisher = excluded.publisher, read_at = excluded.read_at`,
+       label = excluded.label, publisher = excluded.publisher, credits = excluded.credits,
+       read_at = excluded.read_at`,
   );
   const now = Date.now();
   db.transaction(() => {
     for (const isbn of openbdRequestIsbns(req.body)) {
       const r = records.get(isbn);
-      put.run(isbn, r ? 1 : 0, r?.title ?? null, r?.label ?? null, r?.publisher ?? null, now);
+      put.run(
+        isbn,
+        r ? 1 : 0,
+        r?.title ?? null,
+        r?.label ?? null,
+        r?.publisher ?? null,
+        r ? JSON.stringify(r.credits ?? []) : null,
+        now,
+      );
     }
   })();
   return true;
 }
 
+/**
+ * The ISBN was read with everything the rules use: openBD has no record of it, or its record was
+ * read with its credits (records read before cleanup.db 58 are asked again).
+ */
+export const OPENBD_READ_SQL =
+  'SELECT 1 FROM openbd_records WHERE isbn = ? AND (found = 0 OR credits IS NOT NULL)';
+
+export function openbdRead(db: Database.Database, isbn: string): boolean {
+  return !!db.prepare(OPENBD_READ_SQL).get(isbn);
+}
+
 /** undefined: never asked; null: openBD has no record of it; else its record. */
 export function openbdRecord(db: Database.Database, isbn: string): OpenbdRecord | null | undefined {
   const r = db
-    .prepare('SELECT found, title, label, publisher FROM openbd_records WHERE isbn = ?')
+    .prepare('SELECT found, title, label, publisher, credits FROM openbd_records WHERE isbn = ?')
     .get(isbn) as
-    | { found: number; title: string | null; label: string | null; publisher: string | null }
+    | {
+        found: number;
+        title: string | null;
+        label: string | null;
+        publisher: string | null;
+        credits: string | null;
+      }
     | undefined;
   if (!r) return undefined;
-  return r.found ? { isbn, title: r.title ?? '', label: r.label, publisher: r.publisher } : null;
+  return r.found
+    ? {
+        isbn,
+        title: r.title ?? '',
+        label: r.label,
+        publisher: r.publisher,
+        credits: r.credits ? (JSON.parse(r.credits) as string[]) : null,
+      }
+    : null;
 }
 
 /** The reader's character count of a Calibre book (null: not counted, or not in the reader). */

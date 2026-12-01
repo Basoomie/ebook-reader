@@ -3937,6 +3937,28 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       END;
     `,
   },
+  {
+    version: 58,
+    name: 'ids of another volume: the other kind of edition by credits, Amazon and Natively',
+    // 2026-11-30 (`.tmp-e2e/sdc/nk-report.md`, plan approved "Approve the plan"): a record is the
+    // other kind of edition only when its credits say so too (wrong-volume/kind.ts).
+    // openbd_records.credits: the people a record credits (JSON array; NULL for records read
+    // before, which are asked again). natively_kinds: each Natively id's type, credits and ISBN
+    // as its stored book page or a series page lists it. wrong_volume_books.ids_json: what the
+    // pass found for the book's Amazon and Natively ids (their record, kind and why).
+    sql: `
+      ALTER TABLE openbd_records ADD COLUMN credits TEXT;
+      CREATE TABLE natively_kinds (
+        natively_id  TEXT PRIMARY KEY,
+        type         TEXT,
+        credits      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(credits)),
+        isbn13       TEXT,
+        source       TEXT NOT NULL CHECK (source IN ('page', 'series')),
+        read_at      INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      ALTER TABLE wrong_volume_books ADD COLUMN ids_json TEXT CHECK (ids_json IS NULL OR json_valid(ids_json));
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

@@ -33,6 +33,7 @@ export interface WvStatus {
       yours: number;
       undone: number;
       changed: number;
+      restored?: number;
     };
     write: { waiting: string | null; finishedAt: number | null };
   };
@@ -53,6 +54,8 @@ export interface WvRemoval {
   recordNumber: number | null;
   why: string | null;
   removals: Record<string, string>;
+  /** Its Amazon and Natively ids' own records, as judged (absent from a run made before). */
+  ids?: Record<string, { title: string | null; verdict: string | null; why: string | null }>;
   outcome: string | null;
 }
 
@@ -67,8 +70,8 @@ export const WV_MODE_LABELS: Record<WvMode, string> = { off: 'Off', analyse: 'Pr
 export const WV_HINTS: Record<WvMode, string> = {
   off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
   analyse:
-    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and lists the books whose ISBN is another volume of their series or the other kind of edition (a manga’s on a novel, a novel’s on a manga), with the ids that came with it. Nothing is written.',
-  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). Nothing is added; the book’s own ISBN comes back from its 読書メーター listing through Store links in a series.'
+    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it. Nothing is written.',
+  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). Nothing is added; the book’s own ids come back from its 読書メーター listing and its series through Store links in a series.'
 };
 
 export const WV_PHASES: Record<WvPhase, string> = {
@@ -84,6 +87,7 @@ export const WV_PHASES: Record<WvPhase, string> = {
 /** The ids as the card names them. */
 export const KEY_LABELS: Record<string, string> = {
   isbn: 'ISBN',
+  restore: 'ISBN put back',
   natively: 'Natively',
   bookwalker: 'BOOK☆WALKER',
   amazon_jp: 'Amazon',
@@ -98,6 +102,7 @@ export const KEY_LABELS: Record<string, string> = {
 export function idUrl(key: string, id: string): string | null {
   switch (key) {
     case 'isbn':
+    case 'restore':
       return `https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=${encodeURIComponent(id)}`;
     case 'amazon_jp':
       return `https://www.amazon.co.jp/dp/${encodeURIComponent(id)}`;
@@ -122,7 +127,9 @@ export function idUrl(key: string, id: string): string | null {
 
 /** The book as a list line: its title, its series and number, its Calibre id. */
 export function wvBookLine(b: WvRemoval): string {
-  return `${b.title} · ${b.series} ${b.bookNumber} · Calibre ${b.calibreId}`;
+  // A book judged by its kind of edition only has no series or number (stored as '' and 0).
+  const series = b.series ? ` · ${b.series}${b.bookNumber ? ` ${b.bookNumber}` : ''}` : '';
+  return `${b.title}${series} · Calibre ${b.calibreId}`;
 }
 
 /** Why the ISBN is another volume's, as the card says it. */
@@ -130,6 +137,40 @@ export function wvRecordLine(b: WvRemoval): string {
   return b.recordTitle
     ? `openBD: ${b.recordTitle}${b.recordNumber !== null ? ` (volume ${b.recordNumber})` : ''}`
     : (b.why ?? '');
+}
+
+/** An Amazon or Natively id's own record, when the pass takes it off for its kind of edition. */
+function idRecord(b: WvRemoval, key: string): string | null {
+  const v = b.ids?.[key];
+  return v && v.verdict === 'wrong' ? `${KEY_LABELS[key] ?? key}: ${v.title ?? ''}` : null;
+}
+
+/** The id a spot-check item names: the one taken off, or the ISBN put back. */
+export function wvSpotValue(b: WvRemoval, key: string): string {
+  return key === 'restore' ? b.isbn : (b.removals[key] ?? '');
+}
+
+/** The record a spot-check removal is checked against: its own (Amazon, Natively) or the ISBN's. */
+export function wvSpotRecordLine(b: WvRemoval, key: string): string {
+  return idRecord(b, key) ?? wvRecordLine(b);
+}
+
+/** A listed book's records: its ISBN's (when it has one), its Amazon and Natively ids', and what goes. */
+export function wvListLine(b: WvRemoval): string {
+  const parts: string[] = [];
+  if (b.isbn) parts.push(`ISBN ${b.isbn} · ${wvRecordLine(b)}`);
+  for (const k of ['amazon_jp', 'natively']) {
+    const r = idRecord(b, k);
+    if (r) parts.push(r);
+  }
+  if (!parts.length && b.why) parts.push(b.why);
+  const off = Object.entries(b.removals);
+  return (
+    parts.join(' · ') +
+    (off.length
+      ? ` · takes off ${off.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')}`
+      : '')
+  );
 }
 
 /** The bar: the step, how far, the time left from the step's pace so far. */
@@ -163,12 +204,12 @@ export function wvLines(s: WvStatus | null): string[] {
   const out: string[] = [];
   if (p.select.judgeable > 0)
     out.push(
-      `Books whose ISBN can be checked (a series and a number their title prints): ${n(p.select.judgeable)} of ${n(p.select.total)}.`
+      `Books whose ids can be checked (an ISBN with a series and a number their title prints, or a format tag): ${n(p.select.judgeable)} of ${n(p.select.total)}.`
     );
   const v = p.verdicts;
   if (Object.keys(v).length)
     out.push(
-      `ISBNs: ${n(v.right ?? 0)} the book’s own, ${n(v.wrong ?? 0)} another volume’s or the other kind of edition’s, ${n(v.unknown ?? 0)} can’t be told (openBD has no record, or a record without a number or kind).`
+      `Books: ${n(v.right ?? 0)} with their own ids, ${n(v.wrong ?? 0)} holding another volume’s or the other kind of edition’s, ${n(v.unknown ?? 0)} can’t be told (no record, or a record without a number or kind).`
     );
   const r = p.removals;
   if (Object.keys(r).length)
@@ -194,6 +235,10 @@ export function wvLines(s: WvStatus | null): string[] {
     p.propose.changed ? `${n(p.propose.changed)} changed in Calibre since` : null
   ].filter((x): x is string => x !== null);
   if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
+  if (p.propose.restored)
+    out.push(
+      `Put back: ${n(p.propose.restored)} ISBNs an earlier run took off that are the book’s own (a novel printed under a comic label).`
+    );
   return out;
 }
 

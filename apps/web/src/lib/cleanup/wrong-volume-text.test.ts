@@ -7,10 +7,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   idUrl,
+  wvBookLine,
   wvBar,
   wvLines,
+  wvListLine,
   wvRecordLine,
   wvSpotLine,
+  wvSpotRecordLine,
+  wvSpotValue,
   type WvRemoval,
   type WvStatus
 } from './wrong-volume-text';
@@ -48,8 +52,8 @@ const status = (over: Partial<WvStatus['progress']> = {}): WvStatus => ({
 describe('ids of another volume: the card', () => {
   it('says what the run found', () => {
     expect(wvLines(status())).toEqual([
-      'Books whose ISBN can be checked (a series and a number their title prints): 40 of 100.',
-      'ISBNs: 30 the book’s own, 4 another volume’s or the other kind of edition’s, 6 can’t be told (openBD has no record, or a record without a number or kind).',
+      'Books whose ids can be checked (an ISBN with a series and a number their title prints, or a format tag): 40 of 100.',
+      'Books: 30 with their own ids, 4 holding another volume’s or the other kind of edition’s, 6 can’t be told (no record, or a record without a number or kind).',
       'To take off: ISBN 4, Natively 1.',
       'Books: 3 to write, 0 written.',
       'Left alone: 1 wait: another change of their store links is open.'
@@ -78,5 +82,78 @@ describe('ids of another volume: the card', () => {
       why: 'the record is volume 3'
     } as WvRemoval;
     expect(wvRecordLine(b)).toBe('openBD: X物語. 3 (volume 3)');
+  });
+});
+
+describe('ids of another volume: a book line', () => {
+  it('leaves out the series and number a book judged by its kind has none of', () => {
+    const b = { title: 'K物語', series: '', bookNumber: 0, calibreId: 6 } as WvRemoval;
+    expect(wvBookLine(b)).toBe('K物語 · Calibre 6');
+    expect(wvBookLine({ ...b, series: 'X物語', bookNumber: 3 })).toBe(
+      'K物語 · X物語 3 · Calibre 6'
+    );
+  });
+});
+
+describe('ids of another volume: Amazon and Natively ids of the other kind', () => {
+  const b = {
+    title: '八男って、それはないでしょう！ 1',
+    series: '',
+    bookNumber: 0,
+    calibreId: 17421,
+    isbn: '',
+    recordTitle: null,
+    recordNumber: null,
+    why: 'Amazon: a comic edition (MFC)',
+    removals: { amazon_jp: 'B015DS7NL2', natively: 'n1' },
+    ids: {
+      amazon_jp: {
+        title: '八男って、それはないでしょう！ １ (MFC)',
+        verdict: 'wrong',
+        why: 'Amazon: a comic edition (MFC)'
+      },
+      natively: {
+        title: 'Manga; 楠本 弘樹',
+        verdict: 'wrong',
+        why: 'Natively: a comic edition (Manga)'
+      }
+    },
+    outcome: null
+  } as unknown as WvRemoval;
+
+  it('checks each removal against its own record', () => {
+    expect(wvSpotRecordLine(b, 'amazon_jp')).toBe(
+      'Amazon: 八男って、それはないでしょう！ １ (MFC)'
+    );
+    expect(wvSpotRecordLine(b, 'natively')).toBe('Natively: Manga; 楠本 弘樹');
+    expect(
+      wvSpotRecordLine({ ...b, recordTitle: 'X. 3', recordNumber: 3, isbn: '9784' }, 'isbn')
+    ).toBe('openBD: X. 3 (volume 3)');
+  });
+
+  it('lists a book without an ISBN by its ids’ records', () => {
+    expect(wvListLine(b)).toBe(
+      'Amazon: 八男って、それはないでしょう！ １ (MFC) · Natively: Manga; 楠本 弘樹 · takes off Amazon B015DS7NL2, Natively n1'
+    );
+  });
+});
+
+describe('ids of another volume: an ISBN put back', () => {
+  it('names the ISBN and its record', () => {
+    const b = {
+      title: '小説 機動戦士ガンダム 水星の魔女（1）',
+      series: '',
+      bookNumber: 0,
+      calibreId: 8615,
+      isbn: '9784041131466',
+      recordTitle: '小説機動戦士ガンダム水星の魔女 1',
+      recordNumber: null,
+      why: 'put back: the same kind of edition',
+      removals: {},
+      outcome: 'restore'
+    } as WvRemoval;
+    expect(wvSpotValue(b, 'restore')).toBe('9784041131466');
+    expect(idUrl('restore', '9784041131466')).toContain('ndlsearch.ndl.go.jp');
+    expect(wvSpotRecordLine(b, 'restore')).toBe('openBD: 小説機動戦士ガンダム水星の魔女 1');
   });
 });

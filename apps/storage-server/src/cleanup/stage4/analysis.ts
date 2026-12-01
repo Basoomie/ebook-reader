@@ -116,7 +116,9 @@ import {
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
-import { isbnMisfit } from '../wrong-volume/rules';
+import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
+import type { KindBookPeople } from '../wrong-volume/kind';
+import { bookKind, isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N } from '../title-rules';
 import { seriesGroupKey, type LinkFacts } from './link-rules';
@@ -733,6 +735,51 @@ export class Stage4Analysis {
   }
 
   private snapshot: Stage2Snapshot | null = null;
+  private kindsOfIds: IdKinds | null = null;
+  /** Amazon and Natively ids against a book's kind of edition (wrong-volume/id-kind.ts). */
+  get idKinds(): IdKinds {
+    return (this.kindsOfIds ??= new IdKinds(this.db, this.deps.queue));
+  }
+  /**
+   * Never an id whose own record is another volume of the book's series (an ISBN, openBD) or the
+   * other kind of edition (an ISBN, Amazon or Natively id; wrong-volume/kind.ts), proven or not
+   * proven yet. An ISBN openBD was never asked about is not judged here.
+   */
+  refusesId(libraryId: string, book: Stage2Book): (key: string, value: string) => boolean {
+    const series = this.extras?.get(book.calibreId)?.series ?? null;
+    let who: KindBookPeople | null = null;
+    const whoOf = () => (who ??= this.kindOfBook(libraryId, book));
+    return (key, v) => {
+      if (key === 'isbn') {
+        const r = openbdRecord(this.db, v);
+        if (!r) return false;
+        const w = whoOf();
+        const j = isbnMisfit(
+          {
+            title: book.title,
+            series,
+            tags: book.tags ?? [],
+            chars: readerChars(this.deps.main, libraryId, book.uuid),
+            authors: w.authors,
+            illustrators: w.illustrators,
+          },
+          r,
+        );
+        return j.verdict === 'wrong' || j.unproven;
+      }
+      if (key !== 'amazon_jp' && key !== 'natively') return false;
+      return this.idKinds.refuses(whoOf(), key, v);
+    };
+  }
+
+  /** The book's kind of edition and people, as the kind rule reads them (null kind: not known). */
+  kindOfBook(libraryId: string, book: Stage2Book): KindBookPeople {
+    return {
+      kind: bookKind(book.tags ?? [], readerChars(this.deps.main, libraryId, book.uuid)),
+      authors: book.authors,
+      illustrators: book.illustrators ?? [],
+    };
+  }
   private extras: Map<number, Stage4Extras> | null = null;
   private snapshotFor: string | null = null;
   private snapshotMtime = 0;
@@ -2500,24 +2547,9 @@ export class Stage4Analysis {
       null;
     // Never an ISBN whose own record (openBD, read by Ids of another volume) is another volume of
     // the book's series, nor the Natively page found by it.
-    const seriesNow = this.extras?.get(book.calibreId)?.series ?? null;
-    const otherVolume = (v: string): boolean => {
-      const r = openbdRecord(this.db, v);
-      return (
-        !!r &&
-        isbnMisfit(
-          {
-            title: book.title,
-            series: seriesNow,
-            tags: book.tags ?? [],
-            chars: readerChars(this.deps.main, p.libraryId, book.uuid),
-          },
-          r,
-        ).verdict === 'wrong'
-      );
-    };
+    const otherVolume = this.refusesId(p.libraryId, book);
     const storeIsbn = ev.bookmeter.stores?.isbn ?? null;
-    const isbn = storeIsbn && !otherVolume(storeIsbn) ? storeIsbn : null;
+    const isbn = storeIsbn && !otherVolume('isbn', storeIsbn) ? storeIsbn : null;
     const proposals = proposeStage4({
       book,
       extras: this.extras?.get(book.calibreId) ?? null,
@@ -3580,6 +3612,8 @@ export class Stage4Analysis {
       'INSERT OR IGNORE INTO natively_asins (asin, natively_id) VALUES (?, ?)',
     );
     for (const asin of b?.kindleAsins ?? []) addAsin.run(asin, nativelyId);
+    // Its type and credits (the kind of edition: wrong-volume/kind.ts).
+    if (body) absorbNativelyPage(this.db, nativelyId, body.toString('utf8'));
   }
 
   private natively(p: Stage4Progress): void {

@@ -331,6 +331,9 @@ describe('More direct links: the pass', () => {
         return out;
       },
       nativelyId: (asin: string | null) => (asin === 'B00A33COJE' ? 'e8f395a12e' : null),
+      // The kind of edition (wrong-volume/kind.ts): these books' kind is not known here.
+      kindOfBook: () => ({ kind: null, people: [] }),
+      idKinds: { titleRefused: () => false, refuses: () => false },
     }) as unknown as Stage4Analysis;
 
   const pass = () =>

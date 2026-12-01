@@ -117,7 +117,7 @@ describe('ids of another volume: the rules (real cases)', () => {
       ]),
     );
     expect([...recs.values()]).toEqual([
-      { isbn: '9784000000017', title: 'X. 1', label: '電撃文庫', publisher: null },
+      { isbn: '9784000000017', title: 'X. 1', label: '電撃文庫', publisher: null, credits: [] },
     ]);
     expect(parseOpenbd('not json').size).toBe(0);
     const r = openbdRequest(['9784000000031', '9784000000017', '9784000000017'], -4);
@@ -148,9 +148,13 @@ describe('ids of another volume: the kind of edition (real cases)', () => {
     title: string,
     tags: string[],
     chars: number | null,
-    record: { title: string; label: string | null },
+    record: { title: string; label: string | null; credits?: string[] | null },
     series: string | null = null,
-  ) => isbnMisfit({ title, series, tags, chars }, record);
+  ) =>
+    isbnMisfit(
+      { title, series, tags, chars, authors: ['著者'], illustrators: ['絵師'] },
+      { credits: ['著者', '漫画家'], ...record },
+    );
 
   it('a novel holding its manga adaptation’s ISBN is wrong', () => {
     // 塩対応の佐藤さんが俺にだけ甘い 4 (100,721 characters) held 「@comic Vol.4」.
@@ -173,6 +177,7 @@ describe('ids of another volume: the kind of edition (real cases)', () => {
       m('ポーション、わが身を助ける 第5話', ['マンガ'], 0, {
         title: 'ポーション、わが身を助ける. 5',
         label: 'ヒーロー文庫',
+        credits: ['著者'],
       }).verdict,
     ).toBe('wrong');
     expect(recordKind({ title: '火の鳥. 1', label: '手塚治虫文庫全集' })).toBeNull();
@@ -222,6 +227,7 @@ describe('ids of another volume: the pass', () => {
     ids: Record<string, string>;
     tags?: string[];
     chars?: number;
+    authors?: string[];
   };
   // X 1 holds volume 3's ISBN and the Natively page stage 4 found by it (volume 3's); X 2 holds
   // its own; X 3's ISBN openBD doesn't know; Y 1 (no number its title prints) is never asked;
@@ -247,6 +253,10 @@ describe('ids of another volume: the pass', () => {
   };
   /** openBD's labels (summary.series) by ISBN. */
   const LABELS: Record<string, string> = {};
+  /** Stores' pages by URL (Natively, Amazon), served by the fetcher stand-in. */
+  const PAGES: Record<string, string> = {};
+  /** The people openBD's record credits (onix Contributor), by ISBN; default the book's author. */
+  const CREDITS: Record<string, string[]> = {};
   let main: Database.Database;
   const snapshot = () => ({
     books: new Map(
@@ -256,7 +266,7 @@ describe('ids of another volume: the pass', () => {
           uuid: b.uuid,
           calibreId: b.id,
           title: b.title,
-          authors: ['作者'],
+          authors: b.authors ?? ['作者'],
           identifiers: { ...b.ids },
           tags: b.tags ?? [],
         },
@@ -335,11 +345,27 @@ describe('ids of another volume: the pass', () => {
       const got = q.claim(tick(), 0, version).requests;
       if (!got.length) return;
       for (const c of got) {
+        // A store's own page (Natively's, Amazon's) as the site writes it.
+        if (PAGES[c.url] !== undefined) {
+          q.report(c.id, c.leaseToken, answer(PAGES[c.url]), clock);
+          continue;
+        }
         asked++;
         const isbns = /isbn=([^&]*)/.exec(c.body ?? '')?.[1].split(',') ?? [];
         const body = JSON.stringify(
           isbns.map((x) =>
-            OPENBD[x] ? { summary: { isbn: x, title: OPENBD[x], series: LABELS[x] } } : null,
+            OPENBD[x]
+              ? {
+                  summary: { isbn: x, title: OPENBD[x], series: LABELS[x] },
+                  onix: {
+                    DescriptiveDetail: {
+                      Contributor: (CREDITS[x] ?? ['作者']).map((n) => ({
+                        PersonName: { content: n },
+                      })),
+                    },
+                  },
+                }
+              : null,
           ),
         );
         q.report(c.id, c.leaseToken, answer(body), clock);
@@ -472,6 +498,8 @@ describe('ids of another volume: the pass', () => {
     );
     OPENBD['9784000000079'] = 'K物語 1';
     LABELS['9784000000079'] = 'MFコミックス';
+    // The manga credits its artist, whom the novel doesn't.
+    CREDITS['9784000000079'] = ['作者', '漫画家'];
     OPENBD['9784000000086'] = '日本文法';
     LABELS['9784000000086'] = '講談社学術文庫';
     try {
@@ -519,7 +547,228 @@ describe('ids of another volume: the pass', () => {
       for (const x of ['9784000000079', '9784000000086']) {
         delete OPENBD[x];
         delete LABELS[x];
+        delete CREDITS[x];
       }
+    }
+  });
+
+  it('takes off Amazon and Natively ids of the other kind of edition, proven by their credits', async () => {
+    const natPage = (type: string, credits: string, isbn = '') =>
+      `<div class="item-type">${type}</div><div class="author-display" title="${credits}"></div>` +
+      (isbn ? `<div>ISBN13:</div><div>${isbn}</div>` : '');
+    const amzPage = (title: string, authors: [string, string][], crumbs: string[]) =>
+      `<span id="productTitle">${title}</span>` +
+      authors
+        .map(
+          ([n, r]) =>
+            `<span class="author notFaded"><a href="#">${n}</a><span class="a-color-secondary">(${r})</span></span>`,
+        )
+        .join('') +
+      `<div id="wayfinding-breadcrumbs_feature_div"><ul>${crumbs.map((c) => `<li><a href="#">${c}</a></li>`).join('')}</ul></div>`;
+    // N 1: a novel holding the manga's Kindle id and Natively page (both credit its artist).
+    // N 2: a novel whose Natively page Natively types "Manga" but credits the novelist alone
+    // (ランダム・ウォーカー): kept. N 3: a novel whose Amazon id link discovery saved with the
+    // manga's title (MFC) and no page: the page is read, then it goes. N 4: a manga holding the
+    // light novel's Kindle id (Amazon files it under ライトノベル).
+    BOOKS.push(
+      {
+        uuid: 'n1',
+        id: 11,
+        title: 'N物語1',
+        series: null,
+        tags: ['ライトノベル'],
+        ids: { amazon_jp: 'B0MANGA001', natively: 'natm000001' },
+      },
+      {
+        uuid: 'n2',
+        id: 12,
+        title: 'N物語2',
+        series: null,
+        tags: ['ライトノベル'],
+        ids: { natively: 'natl000002' },
+      },
+      {
+        uuid: 'n3',
+        id: 13,
+        title: 'N物語3',
+        series: null,
+        tags: ['ライトノベル'],
+        ids: { amazon_jp: 'B0MANGA003' },
+      },
+      {
+        uuid: 'n4',
+        id: 14,
+        title: 'N物語4',
+        series: null,
+        tags: ['マンガ'],
+        authors: ['漫画家', '作者'],
+        ids: { amazon_jp: 'B0NOVEL004' },
+      },
+    );
+    PAGES['https://learnnatively.com/book/natm000001/'] = natPage('Manga', '漫画家, 作者');
+    // N 2's page credits the novelist alone but names the comic's ISBN (はたらく魔王さま! 2):
+    // openBD's record of it decides.
+    PAGES['https://learnnatively.com/book/natl000002/'] = natPage('Manga', '作者', '9784000000901');
+    OPENBD['9784000000901'] = 'N物語 2';
+    LABELS['9784000000901'] = '電撃コミックス';
+    CREDITS['9784000000901'] = ['作者', '漫画家'];
+    PAGES['https://www.amazon.co.jp/dp/B0MANGA001'] = amzPage(
+      'N物語 1 (MFC)',
+      [
+        ['漫画家', '著'],
+        ['作者', '原作'],
+      ],
+      ['Kindleストア', 'マンガ'],
+    );
+    PAGES['https://www.amazon.co.jp/dp/B0MANGA003'] = amzPage(
+      'N物語 3 (MFC)',
+      [
+        ['漫画家', '著'],
+        ['作者', '原作'],
+      ],
+      ['Kindleストア', 'マンガ'],
+    );
+    PAGES['https://www.amazon.co.jp/dp/B0NOVEL004'] = amzPage(
+      'N物語 4 (オシリス文庫)',
+      [['作者', '著']],
+      ['Kindleストア', 'Kindle本', 'ライトノベル'],
+    );
+    try {
+      for (const u of ['n1', 'n2', 'n3']) counted(u, 90000);
+      counted('n4', 500);
+      // The pages stored before (stage 4's lookups), N 3's Amazon id only as a saved title.
+      for (const [site, key, url] of [
+        ['natively', 'natm000001', 'https://learnnatively.com/book/natm000001/'],
+        ['natively', 'natl000002', 'https://learnnatively.com/book/natl000002/'],
+        ['amazon-dp', 'B0MANGA001', 'https://www.amazon.co.jp/dp/B0MANGA001'],
+        ['amazon-dp', 'B0NOVEL004', 'https://www.amazon.co.jp/dp/B0NOVEL004'],
+      ])
+        q.enqueue({ site, key, url }, null, clock);
+      fetchAll();
+      db.prepare(
+        `INSERT INTO link_discovery_picks (library_id, calibre_uuid, site, calibre_id, store_id, store_title, how, updated_at)
+         VALUES (?, 'n3', 'amazon', 13, 'B0MANGA003', 'N物語 3 (MFC)', 'series', 1)`,
+      ).run(LIB);
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      const rows = db
+        .prepare(
+          `SELECT calibre_uuid, verdict, why, removals_json FROM wrong_volume_books WHERE calibre_uuid LIKE 'n%' ORDER BY calibre_uuid`,
+        )
+        .all();
+      expect(rows).toEqual([
+        {
+          calibre_uuid: 'n1',
+          verdict: 'wrong',
+          why: 'Amazon: a comic edition (MFC)',
+          removals_json: JSON.stringify({ amazon_jp: 'B0MANGA001', natively: 'natm000001' }),
+        },
+        {
+          calibre_uuid: 'n2',
+          verdict: 'wrong',
+          why: 'Natively: a comic edition (電撃コミックス)',
+          removals_json: JSON.stringify({ natively: 'natl000002' }),
+        },
+        {
+          calibre_uuid: 'n3',
+          verdict: 'wrong',
+          why: 'Amazon: a comic edition (MFC)',
+          removals_json: JSON.stringify({ amazon_jp: 'B0MANGA003' }),
+        },
+        {
+          calibre_uuid: 'n4',
+          verdict: 'wrong',
+          why: 'Amazon: a text edition (オシリス文庫)',
+          removals_json: JSON.stringify({ amazon_jp: 'B0NOVEL004' }),
+        },
+      ]);
+      // The ISBN N 2's page names was asked once, in one request.
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM fetch_requests WHERE site = 'openbd' AND body LIKE '%9784000000901%'`,
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+      // N 3's page was asked by the pass (once).
+      expect(
+        db
+          .prepare(
+            `SELECT state FROM fetch_requests WHERE site = 'amazon-dp' AND key = 'B0MANGA003'`,
+          )
+          .get(),
+      ).toEqual({ state: 'done' });
+      const n1 = db
+        .prepare(
+          `SELECT new_json FROM proposed_changes WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'n1'`,
+        )
+        .get() as { new_json: string };
+      expect(JSON.parse(n1.new_json)).toEqual({});
+    } finally {
+      BOOKS.splice(-4);
+      for (const k of Object.keys(PAGES)) delete PAGES[k];
+      delete OPENBD['9784000000901'];
+      delete LABELS['9784000000901'];
+      delete CREDITS['9784000000901'];
+    }
+  });
+
+  it('puts back an ISBN it took off that the rules now judge the book’s own (a 小説 under a comic label)', async () => {
+    // G: 小説 機動戦士ガンダム 水星の魔女（1）, a novel whose own ISBN (printed under
+    // 角川コミックス・エース) an earlier run took off; it holds no ISBN now.
+    BOOKS.push({
+      uuid: 'g1',
+      id: 21,
+      title: '小説 機動戦士ガンダム 水星の魔女（1）',
+      series: null,
+      tags: ['小説'],
+      ids: { amazon_jp: 'B0GUNDAM01' },
+      authors: ['高島雄哉'],
+    });
+    try {
+      counted('g1', 150000);
+      db.prepare(
+        `INSERT INTO openbd_records (isbn, found, title, label, publisher, credits, read_at)
+         VALUES ('9784041131466', 1, '小説機動戦士ガンダム水星の魔女 1', '角川コミックス・エース', 'KADOKAWA', NULL, 1)`,
+      ).run();
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 21, 'g1', 'identifiers', ?, ?, 'wrong-volume', ?, 'auto', 'applied', 'wrong-volume:2', 1, 1)`,
+      ).run(
+        LIB,
+        JSON.stringify({ amazon_jp: 'B0GUNDAM01', isbn: '9784041131466' }),
+        JSON.stringify({ amazon_jp: 'B0GUNDAM01' }),
+        JSON.stringify({ removed: { isbn: '9784041131466' } }),
+      );
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      expect(p.state().progress.propose.restored).toBe(1);
+      const g = db
+        .prepare(
+          `SELECT new_json, evidence_json FROM proposed_changes WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'g1'`,
+        )
+        .get() as { new_json: string; evidence_json: string };
+      expect(JSON.parse(g.new_json)).toEqual({ amazon_jp: 'B0GUNDAM01', isbn: '9784041131466' });
+      expect(JSON.parse(g.evidence_json)).toMatchObject({
+        restored: 1,
+        added: { isbn: '9784041131466' },
+      });
+      expect(
+        p
+          .listSpot()
+          .filter((s) => s.key === 'restore')
+          .map((s) => [s.book.calibreId, s.book.isbn]),
+      ).toEqual([[21, '9784041131466']]);
+      // Written, then never made again.
+      db.prepare(
+        `UPDATE proposed_changes SET state = 'applied' WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'g1'`,
+      ).run();
+      expect(p.restore(1)).toBe(0);
+    } finally {
+      BOOKS.splice(-1);
     }
   });
 

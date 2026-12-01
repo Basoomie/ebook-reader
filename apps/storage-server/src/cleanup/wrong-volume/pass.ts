@@ -8,13 +8,17 @@
  * its own Off / Preview / On (wrong_volume_state, cleanup.db 52).
  *
  * Phases, each resumable (cursors and rows in cleanup.db), in slices of about 25 ms:
- *   select   every book of the reader's Calibre snapshot whose ISBN can be judged: a series and a
- *            number its own title prints (a title that is the series name is 1). Books whose
+ *   select   every book of the reader's Calibre snapshot whose ids can be judged: an ISBN with a
+ *            series and a number its own title prints (a title that is the series name is 1), or
+ *            a format tag and an ISBN, Amazon or Natively id (the kind of edition). Books whose
  *            identifiers are the user's are never looked at.
- *   ask      openBD, one POST per 1,000 ISBNs not read before (openbd_records), behind everything
- *            else; a refused request is put back in line, never decided from nothing.
- *   decide   rules.ts judgeIsbn; for a wrong ISBN, the book's Natively, BOOK☆WALKER and Amazon ids
- *            whose own stored record prints the same wrong number (followedWrong).
+ *   ask      openBD, one POST per 1,000 ISBNs not read before with their credits (openbd_records),
+ *            behind everything else; a refused request is put back in line, never decided from
+ *            nothing. Also the Amazon product pages decide asked for (their credits).
+ *   decide   rules.ts isbnMisfit; for a wrong ISBN, the book's Natively, BOOK☆WALKER and Amazon ids
+ *            whose own stored record prints the same wrong number (followedWrong). Its Amazon and
+ *            Natively ids by their own records (id-kind.ts: the other kind of edition, proven by
+ *            the credits; cleanup.db 58, `.tmp-e2e/sdc/nk-report.md`), whoever wrote them.
  *   propose  one identifiers change per book (the keys it loses, while it still holds those
  *            values), judged again from the reader's current snapshot, under this pass's analysis
  *            id (stage 4's own On never plans them).
@@ -36,9 +40,32 @@ import type { Stage4Analysis } from '../stage4/analysis';
 import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
-import { absorbOpenbd, openbdRecord, openbdRequest, readerChars } from './openbd';
-import type { OpenbdRecord } from './rules';
-import { bookNumber, followedWrong, hasKindTag, isbnMisfit, OPENBD_BATCH } from './rules';
+import type { Stage2Book } from '../stage2-snapshot';
+import { absorbNativelySeries, IdKinds } from './id-kind';
+import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
+import type { OpenbdRecord, WvVerdict } from './rules';
+import { bookKind, bookNumber, followedWrong, hasKindTag, isbnMisfit, OPENBD_BATCH } from './rules';
+
+/** What the pass found for a book's Amazon or Natively id (its record and why it goes). */
+export interface WvIdView {
+  title: string | null;
+  verdict: string | null;
+  why: string | null;
+}
+
+/** A book judged: its ISBN's verdict and record, the ids it loses, its other ids' records. */
+interface Judged {
+  verdict: WvVerdict;
+  recordTitle: string | null;
+  recordNumber: number | null;
+  why: string;
+  removals: Record<string, string> | null;
+  ids: Record<string, WvIdView>;
+  /** An Amazon id whose product page must be read first (its credits). */
+  askPage: string | null;
+  /** The ISBN a Natively page names, to read from openBD first (its record decides). */
+  askIsbn: string | null;
+}
 
 /** Ids a 読書メーター listing gives (its own id, its store list, and Natively found by its ISBN). */
 const LISTING_KEYS = [
@@ -79,6 +106,11 @@ export function isbn13Of(v: string | null | undefined): string | null {
   return d.length === 10 ? isbn13From10(d) : null;
 }
 
+/** The book's people as the kind rule compares them: its authors and its illustrators. */
+export function peopleOf(book: Stage2Book | null): { authors: string[]; illustrators: string[] } {
+  return { authors: book?.authors ?? [], illustrators: book?.illustrators ?? [] };
+}
+
 export interface WvProgress {
   run: number;
   libraryId: string | null;
@@ -103,8 +135,12 @@ export interface WvProgress {
     yours: number;
     undone: number;
     changed: number;
+    /** ISBNs this pass took off before that the rules now judge the book's own: put back. */
+    restored?: number;
   };
   spot: { drawnAt: number | null; size: number };
+  /** The stored Natively series pages read into natively_kinds before select (by key). */
+  nativelySeries?: { cursor: string; pages: number; done: boolean };
   write: { rebuilt: boolean; batches: string[]; waiting: string | null; finishedAt: number | null };
   times: Record<string, number>;
   longestStepMs: number;
@@ -179,6 +215,7 @@ interface BookRow {
   record_number: number | null;
   why: string | null;
   removals_json: string | null;
+  ids_json: string | null;
   proposed: number;
   outcome: string | null;
 }
@@ -190,11 +227,14 @@ export interface WvRemovalView {
   title: string;
   series: string;
   bookNumber: number;
+  /** '' when the book has no ISBN (judged by its Amazon or Natively id). */
   isbn: string;
   recordTitle: string | null;
   recordNumber: number | null;
   why: string | null;
   removals: Record<string, string>;
+  /** Its Amazon and Natively ids' records, as judged. */
+  ids: Record<string, WvIdView>;
   outcome: string | null;
 }
 
@@ -208,10 +248,16 @@ export class WrongVolumePass {
   private readonly lib: string;
   /** The snapshot's Calibre ids in order, kept while the snapshot is the same. */
   private ids: { stamp: number; list: number[] } | null = null;
+  private readonly kinds: IdKinds;
+  /** The ISBNs Natively pages name that this process asked openBD about (once each). */
+  private readonly askedIsbns = new Set<string>();
+  /** Books waiting for the ISBN their Natively page names (uuid → ISBN), not asked yet. */
+  private readonly pendingIsbns = new Map<string, string>();
 
   constructor(private readonly deps: WrongVolumeDeps) {
     this.db = deps.db;
     this.lib = deps.libraryId;
+    this.kinds = new IdKinds(deps.db, deps.queue);
   }
 
   // ------------------------------------------------------------ state
@@ -354,7 +400,41 @@ export class WrongVolumePass {
     return this.ids.list;
   }
 
+  /**
+   * Every stored Natively series page into natively_kinds first (each entry's type and credits):
+   * the Natively ids store links took from a series page are typed only there, and its rows of
+   * an earlier run are gone (the rehearsal of 2026-11-30: 20 such ids were not judged). A few
+   * pages a step, by key.
+   */
+  private indexNativelySeries(p: WvProgress): void {
+    const s = (p.nativelySeries ??= { cursor: 'series:', pages: 0, done: false });
+    const rows = this.db
+      .prepare(
+        `SELECT id, key FROM fetch_requests WHERE site = 'natively' AND key > ? AND key < 'series;'
+           AND state = 'done' ORDER BY key LIMIT 8`,
+      )
+      .all(s.cursor) as { id: number; key: string }[];
+    if (!rows.length) {
+      s.done = true;
+      return;
+    }
+    const t0 = performance.now();
+    for (const [i, r] of rows.entries()) {
+      if (i > 0 && performance.now() - t0 > SLICE_MS) break;
+      s.cursor = r.key;
+      const body = this.deps.queue.readAnswer(r.id);
+      if (body) {
+        absorbNativelySeries(this.db, body.toString('utf8'));
+        s.pages++;
+      }
+    }
+  }
+
   private selectStep(p: WvProgress): WvStep {
+    if (!p.nativelySeries?.done) {
+      this.indexNativelySeries(p);
+      return 'more';
+    }
     const a = this.deps.analysis;
     const ids = this.snapshotIds();
     const snap = a.loadSnapshot(this.lib);
@@ -384,23 +464,37 @@ export class WrongVolumePass {
     const t0 = performance.now();
     this.db.transaction(() => {
       for (let i = lo; i < ids.length; i++) {
-        if (performance.now() - t0 > SLICE_MS) break;
+        // At least one book a step, however slow the step's start was.
+        if (i > lo && performance.now() - t0 > SLICE_MS) break;
         const b = snap.books.get(ids[i]);
         p.cursor = String(ids[i]);
         p.select.books++;
         if (!b) continue;
         const isbn = isbn13Of(b.identifiers.isbn);
-        if (!isbn) continue;
         const series = a.calibreExtras(this.lib, b.calibreId)?.series ?? null;
         const nb = bookNumber(b.title, series);
-        // Judged by its volume (a series and a number its title prints) or by its kind of
-        // edition (a format tag; its character count is read when it is decided).
-        if ((nb === null || !series) && !hasKindTag(b.tags ?? [])) continue;
+        // Judged by its volume (an ISBN, a series and a number its title prints) or by its kind of
+        // edition (a format tag and an ISBN, Amazon or Natively id; its character count is read
+        // when it is decided).
+        const byVolume = !!isbn && nb !== null && !!series;
+        const byKind =
+          hasKindTag(b.tags ?? []) &&
+          (!!isbn || !!b.identifiers.amazon_jp || !!b.identifiers.natively);
+        if (!byVolume && !byKind) continue;
         if (this.isYours(b.uuid)) {
           p.select.yours++;
           continue;
         }
-        put.run(this.lib, b.uuid, b.calibreId, isbn, b.title, series ?? '', nb ?? 0, Date.now());
+        put.run(
+          this.lib,
+          b.uuid,
+          b.calibreId,
+          isbn ?? '',
+          b.title,
+          series ?? '',
+          nb ?? 0,
+          Date.now(),
+        );
         p.select.judgeable++;
       }
     })();
@@ -421,11 +515,11 @@ export class WrongVolumePass {
       )
       .all(this.lib) as { calibre_uuid: string; isbn: string }[];
     if (open.length) {
-      const known = db.prepare('SELECT 1 FROM openbd_records WHERE isbn = ?');
       const set = db.prepare(
         `UPDATE wrong_volume_books SET state = ?, request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
       );
-      const ask = open.filter((r) => !known.get(r.isbn));
+      // A book without an ISBN, or whose ISBN was read with its credits, needs no request.
+      const ask = open.filter((r) => r.isbn !== '' && !openbdRead(db, r.isbn));
       const q = ask.length
         ? this.deps.queue.enqueue(
             openbdRequest(
@@ -450,14 +544,17 @@ export class WrongVolumePass {
     // refused: put back in line (never decided from nothing).
     const reqs = db
       .prepare(
-        `SELECT DISTINCT b.request_id AS id, r.state AS rstate, MAX(b.tries) AS tries
+        `SELECT DISTINCT b.request_id AS id, r.state AS rstate, r.site AS site, MAX(b.tries) AS tries
          FROM wrong_volume_books b JOIN fetch_requests r ON r.id = b.request_id
          WHERE b.library_id = ? AND b.state = 'asked' AND r.state IN ('done', 'gone', 'failed')
          GROUP BY b.request_id LIMIT 20`,
       )
-      .all(this.lib) as { id: number; rstate: string; tries: number }[];
-    for (const r of reqs) {
-      if (performance.now() - t0 > SLICE_MS) break;
+      .all(this.lib) as { id: number; rstate: string; site: string; tries: number }[];
+    // At least one request a step: the slice is measured from the step's start, and reading the
+    // waiting list alone took longer than a slice with 28,652 books asked (the rehearsal of
+    // 2026-11-30: the step went on without absorbing anything).
+    for (const [i, r] of reqs.entries()) {
+      if (i > 0 && performance.now() - t0 > SLICE_MS) break;
       if (r.rstate === 'failed' && r.tries + 1 < TRIES) {
         const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** r.tries);
         this.deps.queue.requeue(r.id, WV_PRIORITY, Date.now(), Date.now() + wait);
@@ -466,7 +563,12 @@ export class WrongVolumePass {
         ).run(Date.now(), this.lib, r.id);
         continue;
       }
-      const ok = r.rstate === 'done' && absorbOpenbd(db, this.deps.queue, r.id);
+      // An Amazon product page (its credits, asked by decide) is stored by the queue itself; a
+      // page never read leaves that id unproven (decide judges the book without it).
+      const ok =
+        r.site === 'amazon-dp'
+          ? true
+          : r.rstate === 'done' && absorbOpenbd(db, this.deps.queue, r.id);
       const n = db
         .prepare(
           `UPDATE wrong_volume_books SET state = ?, updated_at = ? WHERE library_id = ? AND request_id = ? AND state = 'asked'`,
@@ -482,13 +584,16 @@ export class WrongVolumePass {
         .get(this.lib) as { n: number }
     ).n;
     if (waiting) return reqs.length ? 'more' : 'wait';
-    p.decide.total = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state IN ('answered', 'refused')`,
-        )
-        .get(this.lib) as { n: number }
-    ).n;
+    // Back from decide (Amazon pages it asked for): the books already judged count as done.
+    p.decide.total =
+      p.decide.done +
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state IN ('answered', 'refused')`,
+          )
+          .get(this.lib) as { n: number }
+      ).n;
     this.next(p, 'decide');
     return 'more';
   }
@@ -505,10 +610,106 @@ export class WrongVolumePass {
     uuid: string,
     title: string,
     series: string | null,
-    tags: readonly string[],
+    book: Stage2Book | null,
     rec: OpenbdRecord | null,
   ): ReturnType<typeof isbnMisfit> {
-    return isbnMisfit({ title, series: series || null, tags, chars: this.charsOf(uuid) }, rec);
+    return isbnMisfit(
+      {
+        title,
+        series: series || null,
+        tags: book?.tags ?? [],
+        chars: this.charsOf(uuid),
+        ...peopleOf(book),
+      },
+      rec,
+    );
+  }
+
+  /**
+   * The book judged: its ISBN against openBD's record (another volume, or the other kind of
+   * edition: then the ids that followed it), its Amazon and Natively ids against their own
+   * records (the other kind of edition, proven by the credits; kind.ts).
+   */
+  private judgeBook(
+    uuid: string,
+    isbn: string,
+    title: string,
+    series: string | null,
+    bookNum: number,
+    book: Stage2Book | null,
+  ): Judged {
+    const ids = book?.identifiers ?? {};
+    const removals: Record<string, string> = {};
+    const views: Record<string, WvIdView> = {};
+    let verdict: WvVerdict = 'unknown';
+    let why = 'nothing to judge';
+    let recordTitle: string | null = null;
+    let recordNumber: number | null = null;
+    if (isbn) {
+      const rec = openbdRecord(this.db, isbn);
+      const j = this.misfit(uuid, title, series, book, rec ?? null);
+      verdict = j.verdict;
+      why = j.why;
+      recordTitle = rec?.title ?? null;
+      recordNumber = j.recordNumber;
+      if (j.verdict === 'wrong') {
+        if (ids.isbn) removals.isbn = ids.isbn;
+        if (j.kind) {
+          // The other kind of edition: the ids its 読書メーター listing gave in the same change
+          // as the ISBN (the novel's listing on a manga, the manga's on a novel), while held.
+          for (const [k, v] of Object.entries(this.addedWithIsbn(uuid, ids.isbn)))
+            if (LISTING_KEYS.includes(k) && ids[k] === v) removals[k] = v;
+        } else if (j.recordNumber !== null) {
+          for (const key of ['natively', 'bookwalker', 'amazon_jp'] as const) {
+            const v = ids[key];
+            if (v && followedWrong(this.idRecordTitle(key, v), series, j.recordNumber, bookNum))
+              removals[key] = v;
+          }
+        }
+      }
+    }
+    // The Amazon and Natively ids by their own records (whoever wrote them).
+    let askPage: string | null = null;
+    let askIsbn: string | null = null;
+    const kind = bookKind(book?.tags ?? [], this.charsOf(uuid));
+    if (kind) {
+      const who = { kind, ...peopleOf(book) };
+      if (ids.amazon_jp) {
+        const a = this.kinds.amazonKind(who, ids.amazon_jp);
+        if (a.verdict) views.amazon_jp = { title: a.title, verdict: a.verdict, why: a.why };
+        if (a.verdict === 'wrong') removals.amazon_jp = ids.amazon_jp;
+        else if (a.verdict === 'unproven' && !a.page) askPage = ids.amazon_jp;
+      }
+      if (ids.natively) {
+        const n = this.kinds.nativelyKind(who, ids.natively);
+        if (n.verdict) views.natively = { title: n.title, verdict: n.verdict, why: n.why };
+        if (n.verdict === 'wrong') removals.natively = ids.natively;
+        else if (n.askIsbn && !this.askedIsbns.has(n.askIsbn)) askIsbn = n.askIsbn;
+      }
+      if (verdict !== 'wrong') {
+        const idWrong = Object.values(views).find((v) => v.verdict === 'wrong');
+        if (idWrong) {
+          verdict = 'wrong';
+          why = idWrong.why ?? why;
+        } else if (
+          verdict === 'unknown' &&
+          Object.values(views).some((v) => v.verdict === 'fits')
+        ) {
+          verdict = 'right';
+          why = 'the same kind of edition';
+        }
+      }
+    }
+    return {
+      verdict,
+      recordTitle,
+      recordNumber,
+      why,
+      removals: verdict === 'wrong' ? removals : null,
+      ids: views,
+      askPage,
+      askIsbn,
+    };
   }
 
   /** The ids added in the same applied identifiers change that added this ISBN. */
@@ -563,6 +764,20 @@ export class WrongVolumePass {
       )
       .all(this.lib) as BookRow[];
     if (!rows.length) {
+      this.flushIsbnAsks(p);
+      // Amazon pages asked for their credits, ISBNs Natively pages name: read them, then judge
+      // those books again.
+      const asked = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state = 'asked'`,
+          )
+          .get(this.lib) as { n: number }
+      ).n;
+      if (asked) {
+        this.next(p, 'ask');
+        return 'more';
+      }
       this.tally(p);
       p.propose.total = p.verdicts.wrong ?? 0;
       this.next(p, 'propose');
@@ -571,19 +786,23 @@ export class WrongVolumePass {
     const a = this.deps.analysis;
     const set = db.prepare(
       `UPDATE wrong_volume_books SET state = 'judged', verdict = ?, record_title = ?, record_number = ?,
-         why = ?, removals_json = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
+         why = ?, removals_json = ?, ids_json = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
+    );
+    const toAsk = db.prepare(
+      `UPDATE wrong_volume_books SET state = 'asked', request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
     );
     const t0 = performance.now();
     db.transaction(() => {
-      for (const r of rows) {
-        if (performance.now() - t0 > SLICE_MS) break;
-        p.decide.done++;
-        if (r.state === 'refused') {
+      for (const [i, r] of rows.entries()) {
+        if (i > 0 && performance.now() - t0 > SLICE_MS) break;
+        if (r.state === 'refused' && r.isbn !== '' && !openbdRead(db, r.isbn)) {
+          p.decide.done++;
           set.run(
             'unknown',
             null,
             null,
             'openBD never answered',
+            null,
             null,
             Date.now(),
             this.lib,
@@ -591,43 +810,97 @@ export class WrongVolumePass {
           );
           continue;
         }
-        const rec = openbdRecord(db, r.isbn);
         const book = a.snapshotBook(this.lib, r.calibre_uuid);
-        const j = this.misfit(r.calibre_uuid, r.title, r.series, book?.tags ?? [], rec ?? null);
-        let removals: Record<string, string> | null = null;
-        if (j.verdict === 'wrong') {
-          const ids = book?.identifiers ?? {};
-          removals = {};
-          if (ids.isbn) removals.isbn = ids.isbn;
-          if (j.kind) {
-            // The other kind of edition: the ids its 読書メーター listing gave in the same change
-            // as the ISBN (the novel's listing on a manga, the manga's on a novel), while held.
-            for (const [k, v] of Object.entries(this.addedWithIsbn(r.calibre_uuid, ids.isbn)))
-              if (LISTING_KEYS.includes(k) && ids[k] === v) removals[k] = v;
-          } else if (j.recordNumber !== null) {
-            for (const key of ['natively', 'bookwalker', 'amazon_jp'] as const) {
-              const v = ids[key];
-              if (
-                v &&
-                followedWrong(this.idRecordTitle(key, v), r.series, j.recordNumber, r.book_number)
-              )
-                removals[key] = v;
-            }
+        const j = this.judgeBook(
+          r.calibre_uuid,
+          r.isbn,
+          r.title,
+          r.series || null,
+          r.book_number,
+          book,
+        );
+        if (j.askPage && r.state !== 'refused') {
+          // Its Amazon id's product page is read once (the credits decide it); a page that
+          // can't be read leaves the id unproven.
+          const q = this.deps.queue.enqueue(
+            {
+              site: 'amazon-dp',
+              key: j.askPage,
+              url: `https://www.amazon.co.jp/dp/${j.askPage}`,
+              priority: WV_PRIORITY,
+            },
+            null,
+          );
+          if (q.state === 'queued' || q.state === 'leased') {
+            toAsk.run(q.id, Date.now(), this.lib, r.calibre_uuid);
+            continue;
           }
         }
+        if (j.askIsbn && r.state !== 'refused') {
+          // Waits for the ISBN its Natively page names: asked with the others (flushIsbnAsks).
+          this.pendingIsbns.set(r.calibre_uuid, j.askIsbn);
+          toAsk.run(null, Date.now(), this.lib, r.calibre_uuid);
+          continue;
+        }
+        p.decide.done++;
         set.run(
           j.verdict,
-          rec?.title ?? null,
+          j.recordTitle,
           j.recordNumber,
           j.why,
-          removals ? JSON.stringify(removals) : null,
+          j.removals ? JSON.stringify(j.removals) : null,
+          Object.keys(j.ids).length ? JSON.stringify(j.ids) : null,
           Date.now(),
           this.lib,
           r.calibre_uuid,
         );
       }
     })();
+    if (this.pendingIsbns.size >= OPENBD_BATCH) this.flushIsbnAsks(p);
     return 'more';
+  }
+
+  /**
+   * The ISBNs Natively pages name, gathered across decide's steps and asked in requests of up
+   * to OPENBD_BATCH (a request per step had made 722 tiny ones in the rehearsal of 2026-11-30);
+   * each asked once a run (an ISBN that can't be read leaves the Natively id judged by Natively
+   * alone). Rows still waiting with no request (gathered before a restart) are judged again.
+   */
+  private flushIsbnAsks(p: WvProgress): void {
+    const db = this.db;
+    const pending = [...this.pendingIsbns];
+    this.pendingIsbns.clear();
+    const setReq = db.prepare(
+      `UPDATE wrong_volume_books SET request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND state = 'asked'`,
+    );
+    const back = db.prepare(
+      `UPDATE wrong_volume_books SET state = 'answered', updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND state = 'asked'`,
+    );
+    db.transaction(() => {
+      for (let i = 0; i < pending.length; i += OPENBD_BATCH) {
+        const part = pending.slice(i, i + OPENBD_BATCH);
+        for (const [, isbn] of part) this.askedIsbns.add(isbn);
+        const q = this.deps.queue.enqueue(
+          openbdRequest(
+            part.map(([, isbn]) => isbn),
+            WV_PRIORITY,
+          ),
+          null,
+        );
+        if (q.state === 'queued' || q.state === 'leased') {
+          for (const [uuid] of part) setReq.run(q.id, Date.now(), this.lib, uuid);
+          p.ask.requests++;
+        } else {
+          if (q.state === 'done') absorbOpenbd(db, this.deps.queue, q.id);
+          for (const [uuid] of part) back.run(Date.now(), this.lib, uuid);
+        }
+      }
+      // Waiting with no request: gathered before a restart.
+      db.prepare(
+        `UPDATE wrong_volume_books SET state = 'answered', updated_at = ?
+         WHERE library_id = ? AND state = 'asked' AND request_id IS NULL`,
+      ).run(Date.now(), this.lib);
+    })();
   }
 
   private tally(p: WvProgress): void {
@@ -702,17 +975,21 @@ export class WrongVolumePass {
     }
     // Judged again from the book as it is now.
     const series = this.deps.analysis.calibreExtras(lib, book.calibreId)?.series ?? null;
-    const now13 = isbn13Of(book.identifiers.isbn);
-    const rec = now13 ? openbdRecord(db, now13) : undefined;
+    const now13 = isbn13Of(book.identifiers.isbn) ?? '';
     const again =
       now13 === row.isbn
-        ? this.misfit(uuid, book.title, series, book.tags ?? [], rec ?? null)
+        ? this.judgeBook(uuid, now13, book.title, series, bookNumber(book.title, series) ?? 0, book)
         : null;
+    const sameRemovals = (x: Record<string, string> | null, y: Record<string, string>) =>
+      !!x &&
+      Object.keys(x).length === Object.keys(y).length &&
+      Object.entries(x).every(([k, v]) => y[k] === v);
     if (
       !again ||
       again.verdict !== 'wrong' ||
       again.recordNumber !== row.record_number ||
-      again.why !== row.why
+      again.why !== row.why ||
+      !sameRemovals(again.removals, JSON.parse(row.removals_json ?? '{}') as Record<string, string>)
     ) {
       dropMine();
       setOutcome.run(0, 'changed', Date.now(), lib, uuid);
@@ -730,7 +1007,7 @@ export class WrongVolumePass {
     db.transaction(() => {
       dropMine();
       if (this.isYours(uuid)) out = 'yours';
-      else if (!removed.isbn) out = 'nothing';
+      else if (!Object.keys(removed).length) out = 'nothing';
       else if (other) out = 'held';
       if (out !== 'proposed') {
         setOutcome.run(0, out, now, lib, uuid);
@@ -751,6 +1028,8 @@ export class WrongVolumePass {
           record: row.record_title,
           recordNumber: row.record_number,
           bookNumber: row.book_number,
+          why: row.why,
+          ids: row.ids_json ? (JSON.parse(row.ids_json) as Record<string, WvIdView>) : undefined,
         }),
         aid,
         now,
@@ -782,8 +1061,8 @@ export class WrongVolumePass {
     if (!rows.length) return false;
     const t0 = performance.now();
     this.db.transaction(() => {
-      for (const r of rows) {
-        if (performance.now() - t0 > SLICE_MS) break;
+      for (const [i, r] of rows.entries()) {
+        if (i > 0 && performance.now() - t0 > SLICE_MS) break;
         p.cursor = r.calibre_uuid;
         p.propose.done++;
         const o = this.proposeOne(p.run, r.calibre_uuid);
@@ -795,8 +1074,122 @@ export class WrongVolumePass {
 
   private proposeStep(p: WvProgress): WvStep {
     if (this.proposeChunk(p)) return 'more';
-    this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    p.propose.restored = this.restore(p.run);
+    this.next(p, p.propose.proposed + p.propose.restored > 0 ? 'spot' : 'done');
     return 'more';
+  }
+
+  /**
+   * ISBNs this pass took off (any run) that the rules now judge the book's own, proposed back:
+   * run 2 took off the novels' own ISBNs of 小説 機動戦士ガンダム 水星の魔女 and 小説 暁のヨナ,
+   * printed under comic labels (the rehearsal of 2026-11-30). Only while the book holds no ISBN,
+   * its record is read and is neither another volume nor the other kind (proven or by its label),
+   * no other book holds it, the identifiers are not yours and no other change of them is open; a
+   * change the user undid is never made again. Each is a row with outcome 'restore' (verdict
+   * right) and an identifiers proposal under this run's analysis id. Returns how many.
+   */
+  restore(run: number): number {
+    const db = this.db;
+    const lib = this.lib;
+    const a = this.deps.analysis;
+    const aid = wvAnalysisId(run);
+    const taken = db
+      .prepare(
+        `SELECT calibre_uuid AS u, json_extract(evidence_json, '$.removed.isbn') AS isbn, MAX(id) AS id
+         FROM proposed_changes WHERE stage = 4 AND library_id = ? AND field = 'identifiers'
+           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'applied'
+           AND json_extract(evidence_json, '$.removed.isbn') IS NOT NULL
+         GROUP BY calibre_uuid, isbn`,
+      )
+      .all(lib) as { u: string; isbn: string; id: number }[];
+    // Made again from the start each time (from the book as it is now).
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM proposed_changes WHERE stage = 4 AND library_id = ? AND field = 'identifiers'
+           AND analysis_id = ? AND state = 'proposed' AND batch_id IS NULL
+           AND json_extract(evidence_json, '$.restored') = 1`,
+      ).run(lib, aid);
+      db.prepare(
+        `UPDATE wrong_volume_books SET proposed = 0 WHERE library_id = ? AND outcome = 'restore'`,
+      ).run(lib);
+    })();
+    let n = 0;
+    const held = typeof a.heldElsewhere === 'function' ? a.heldElsewhere.bind(a) : null;
+    for (const t of taken) {
+      const book = a.snapshotBook(lib, t.u);
+      if (!book || book.identifiers.isbn) continue;
+      const isbn = isbn13Of(t.isbn);
+      if (!isbn) continue;
+      const rec = openbdRecord(db, isbn);
+      if (!rec) continue;
+      const series = a.calibreExtras(lib, book.calibreId)?.series ?? null;
+      const j = this.misfit(t.u, book.title, series, book, rec);
+      if (j.verdict === 'wrong' || j.unproven) continue;
+      const rows = db
+        .prepare(
+          `SELECT id, state, analysis_id, json_extract(evidence_json, '$.restored') AS restored
+           FROM proposed_changes INDEXED BY proposed_changes_book
+           WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'`,
+        )
+        .all(lib, t.u) as {
+        id: number;
+        state: string;
+        analysis_id: string | null;
+        restored: number | null;
+      }[];
+      // A put-back undone, or already written: never again.
+      if (rows.some((r) => r.restored && (r.state === 'undone' || r.state === 'applied'))) continue;
+      const mineOpen = rows.filter(
+        (r) => r.analysis_id === aid && r.restored && r.state === 'proposed',
+      );
+      const other = rows.some(
+        (r) =>
+          !(r.analysis_id === aid && r.restored) &&
+          (r.state === 'proposed' || r.state === 'queued'),
+      );
+      if (other || this.isYours(t.u) || held?.(lib, t.u)('isbn', isbn)) continue;
+      const now = Date.now();
+      db.transaction(() => {
+        for (const m of mineOpen)
+          db.prepare(
+            "DELETE FROM proposed_changes WHERE id = ? AND state = 'proposed' AND batch_id IS NULL",
+          ).run(m.id);
+        db.prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+             evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+           VALUES (4, ?, ?, ?, 'identifiers', ?, ?, 'wrong-volume', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+        ).run(
+          lib,
+          book.calibreId,
+          t.u,
+          JSON.stringify(book.identifiers),
+          JSON.stringify({ ...book.identifiers, isbn }),
+          JSON.stringify({ added: { isbn }, restored: 1, record: rec.title, why: j.why }),
+          aid,
+          now,
+          now,
+        );
+        db.prepare(
+          `INSERT OR REPLACE INTO wrong_volume_books (library_id, calibre_uuid, calibre_id, isbn, title, series,
+             book_number, state, verdict, record_title, why, proposed, outcome, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'judged', 'right', ?, ?, 1, 'restore', ?)`,
+        ).run(
+          lib,
+          t.u,
+          book.calibreId,
+          isbn,
+          book.title,
+          series ?? '',
+          bookNumber(book.title, series) ?? 0,
+          rec.title,
+          `put back: ${j.why}`,
+          now,
+        );
+      })();
+      n++;
+    }
+    if (n) this.deps.log?.(`Ids of another volume: ${n} ISBN(s) this pass took off put back`);
+    return n;
   }
 
   // ------------------------------------------------------------ the spot check
@@ -834,9 +1227,17 @@ export class WrongVolumePass {
       `INSERT OR REPLACE INTO wrong_volume_spot (library_id, calibre_uuid, key, position, verdict, decided_at)
        VALUES (?, ?, ?, ?, NULL, NULL)`,
     );
+    // Every ISBN put back is checked too (there are few).
+    const restores = db
+      .prepare(
+        `SELECT calibre_uuid FROM wrong_volume_books WHERE library_id = ? AND outcome = 'restore' AND proposed = 1
+         ORDER BY calibre_uuid`,
+      )
+      .all(this.lib) as { calibre_uuid: string }[];
     let pos = 0;
     db.transaction(() => {
       db.prepare('DELETE FROM wrong_volume_spot WHERE library_id = ?').run(this.lib);
+      for (const r of restores) put.run(this.lib, r.calibre_uuid, 'restore', pos++);
       for (const s of Object.keys(by).sort()) {
         const pick = by[s]
           .map((x) => ({ x, k: wvSpotOrderKey(p.run, x.uuid, x.key) }))
@@ -886,6 +1287,7 @@ export class WrongVolumePass {
     if (st.mode !== 'on') return 'idle';
     if (!p.write.rebuilt) {
       if (this.proposeChunk(p)) return 'more';
+      p.propose.restored = this.restore(p.run);
       p.write.rebuilt = true;
       p.cursor = '';
       return 'more';
@@ -926,6 +1328,7 @@ export class WrongVolumePass {
       recordNumber: r.record_number,
       why: r.why,
       removals: JSON.parse(r.removals_json ?? '{}') as Record<string, string>,
+      ids: JSON.parse(r.ids_json ?? '{}') as Record<string, WvIdView>,
       outcome: r.outcome,
     };
   }
