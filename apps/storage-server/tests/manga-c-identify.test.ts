@@ -530,6 +530,60 @@ describe('manga C: identification through the fetch queue', () => {
     expect(st.identity).toMatchObject({ authors: ['竹宮ゆゆこ', '絶叫'], series: 'とらドラ！' });
     expect(st.held).toBe('webpage');
   });
+
+  it('plan 2 P: its own name finds nothing, so the English series folder’s Japanese title is searched', async () => {
+    const cover = await jpeg(page);
+    const urls: string[] = [];
+    const st = await run(bookNames(['To Love Ru', 'とらぶる 第01巻']), (url, body) => {
+      urls.push(decodeURIComponent(url));
+      if (url.includes('anilist')) {
+        expect(JSON.parse(body!).variables.s).toBe('To Love Ru');
+        return '{"data":{"Page":{"media":[{"title":{"native":"To LOVEる -とらぶる-"}}]}}}';
+      }
+      if (url.includes('/search/'))
+        return decodeURIComponent(url).includes('To LOVEる')
+          ? bwList([[UUID, 'To LOVEる -とらぶる- 1']])
+          : bwList([]);
+      if (url.includes('/de'))
+        return bwDetail(
+          'To LOVEる -とらぶる- 1',
+          [['漫画', '矢吹健太朗']],
+          'https://rimg.bookwalker.jp/1/c.jpg',
+        );
+      return url.includes('rimg') ? cover : null;
+    });
+    expect(urls[0]).toContain('とらぶる 1');
+    expect(urls[1]).toContain('graphql.anilist.co');
+    expect(st.identity).toMatchObject({ series: 'To LOVEる -とらぶる-', seriesIndex: 1 });
+    // Nothing found either way: the first reason stays, AniList asked once.
+    const none: string[] = [];
+    const b = await run(bookNames(['One Week Friends', '一週間フレンス 1']), (url) => {
+      none.push(url);
+      if (url.includes('anilist')) return '{"data":{"Page":{"media":[]}}}';
+      return url.includes('/search/') ? bwList([]) : null;
+    });
+    expect(none.filter((u) => u.includes('anilist'))).toHaveLength(1);
+    // A record of another series whose cover is not the book's: the folder's name is asked too.
+    const wrong = await jpeg(other);
+    const seen: string[] = [];
+    const c = await run(bookNames(['To Love Ru', 'とらぶる 第03巻']), (url) => {
+      seen.push(decodeURIComponent(url));
+      if (url.includes('anilist'))
+        return '{"data":{"Page":{"media":[{"title":{"native":"To LOVEる -とらぶる-"}}]}}}';
+      if (url.includes('/search/'))
+        return decodeURIComponent(url).includes('To LOVEる')
+          ? bwList([[UUID, 'To LOVEる -とらぶる- 3']])
+          : bwList([[UUID2, 'とらぶる 3']]);
+      if (url.includes(UUID2))
+        return bwDetail('とらぶる 3', [], 'https://rimg.bookwalker.jp/2/c.jpg');
+      if (url.includes('/de'))
+        return bwDetail('To LOVEる -とらぶる- 3', [], 'https://rimg.bookwalker.jp/3/c.jpg');
+      if (url.includes('rimg.bookwalker.jp/2/')) return wrong;
+      return url.includes('rimg') ? cover : null;
+    });
+    expect(c.identity).toMatchObject({ series: 'To LOVEる -とらぶる-', seriesIndex: 3 });
+    expect(b.held).toMatch(/No store record has its title and volume/);
+  });
 });
 
 describe('manga C held books, plan B: the edition is part of the volume', () => {

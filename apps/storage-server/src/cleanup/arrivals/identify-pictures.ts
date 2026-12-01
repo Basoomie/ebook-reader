@@ -76,6 +76,10 @@ export interface IdentifyState {
     ndl?: number;
     ndlCovers?: { isbn: string; id: number }[];
   };
+  /** Plan 2 P: AniList asked for the series folder's name after its own name found nothing. */
+  alt?: boolean;
+  /** Plan 2 P: why its own name found nothing (the reason kept if the folder's name doesn't help). */
+  altWhy?: string;
   /** Plan H: why the stores could not identify it (kept while NDL Search is asked). */
   ndlWhy?: string;
   /** Plan H: NDL's print records of its work and volume (the covers asked). */
@@ -159,6 +163,16 @@ export function volumeKey(series: string, index: number, editionText = ''): stri
   return `vol:${nameKey(base) || nameKey(series)}#${index}${ed.length ? `|${ed.join(',')}` : ''}`;
 }
 
+/** The bonus marks a store may put on every volume of a series (plan 2 decision 1). */
+const LIST_BONUS = new Set([
+  '特典',
+  '描き下ろし',
+  '描きおろし',
+  '小冊子',
+  'ショートストーリー',
+  '小説付',
+]);
+
 /** The keys an identity is one volume under: its series, number and edition, and its store id. */
 export function identityKeys(id: Identity): string[] {
   const out: string[] = [];
@@ -196,11 +210,21 @@ export function volumeText(n: Names): string {
  * of that name with other people: none (the stores decide).
  */
 export function libraryIdentity(n: Names, manga: Map<string, LibraryManga[]>): Identity | null {
-  const k = nameKey(n.title);
-  if (!k) return null;
-  const hits = manga.get(k) ?? [];
-  const people = new Set(hits.map((h) => h.authors.join('&')));
-  if (!hits.length || people.size !== 1) return null;
+  // Plan 2 M (2026-12-01): the series folder's name too, when it is exactly a library manga
+  // series (「Fairy Tail/フェアリーテイル 第01巻」: the library's FAIRY TAIL). Only an exact name
+  // counts, so a plain grouping folder (old/, Discord/) never names a series.
+  const named = (name: string) => {
+    const k = nameKey(name);
+    const hits = k ? (manga.get(k) ?? []) : [];
+    const people = new Set(hits.map((h) => h.authors.join('&')));
+    return hits.length && people.size === 1 ? hits : null;
+  };
+  const hits = named(n.title) ?? (n.series ? named(anilistQuery(n.series)) : null);
+  if (!hits) return null;
+  // Plan 2 O: a book whose names carry a key edition (カラー, 合本…) the library series lacks is
+  // another edition: the stores decide (the カラー版 records), never the ordinary series.
+  const own = new Set(editionWords(hits[0].series).filter((w) => KEY_EDITIONS.has(w)));
+  if (bookEditions(n).some((w) => KEY_EDITIONS.has(w) && !own.has(w))) return null;
   const vol = volumeText(n);
   return {
     how: 'library',
@@ -286,7 +310,20 @@ export function pickRecord(
     if (series) return series;
   }
   if (seriesList) {
-    const vols = pool.filter((c) => isRecord(c) && sameEdition(c));
+    // Plan 2 decision 1 (2026-12-01): a list whose every volume carries the same bonus or printing
+    // mark the book lacks (「citrus: 1【特典付】」…) is the store's marking of the series, not another
+    // edition: its volumes count. Never a key edition (カラー, 合本…): that is another book.
+    const records = pool.filter(isRecord);
+    const marks = records.map((c) => editionWords(c[1]).join('|'));
+    const listMark =
+      records.length >= 2 && marks.every((m) => m === marks[0]) && marks[0] !== editions.join('|')
+        ? editionWords(records[0][1])
+        : null;
+    const listOnly =
+      listMark &&
+      editions.every((w) => listMark.includes(w)) &&
+      listMark.every((w) => editions.includes(w) || LIST_BONUS.has(w));
+    const vols = pool.filter((c) => isRecord(c) && (sameEdition(c) || !!listOnly));
     // Plan L: the volumes named as the work, by their numbers (closeTitles refused every
     // 「ドラえもん（１０）」 to 「ドラえもん（４５）」 for 「ドラえもん 10」-「ドラえもん 45」: a two-digit
     // number outweighs a short title's letter pairs), then the close titles as before.
@@ -501,7 +538,11 @@ export interface IdentifyDeps {
  * 4 (2026-12-01, the held books' plan): every held book is looked at again too (editions in the
  * volume key, the picture verdict before the library hold, and the rules G-L).
  */
-export const IDENTIFY_VERSION = 4;
+/**
+ * 5 (2026-12-01, plan 2): every held book is looked at again with its names read afresh (rules
+ * M-Q and the decisions).
+ */
+export const IDENTIFY_VERSION = 5;
 
 /** A request asked again after it failed waits 10 minutes, doubling, at most 2 hours. */
 export const RETRY_MIN_MS = 10 * 60_000;
@@ -546,10 +587,7 @@ export async function identifyStep(
     held: why,
   });
   // Plan H: before a book the stores could not identify waits, NDL Search's print records.
-  const work = () =>
-    ((st.native && !n.japanese ? st.native : n.title) || '')
-      .replace(/(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi, '×')
-      .trim();
+  const work = () => (workOf(st) || '').replace(/(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi, '×').trim();
   const toNdl = (why: string, from: IdentifyState = st): IdentifyState => {
     if (n.volume === null || !work())
       return { ...from, step: 'decided', identity: null, held: why };
@@ -563,6 +601,42 @@ export async function identifyStep(
       waiter,
     ).id;
     return { ...from, step: 'ndl', ndlWhy: why, req: { ...from.req, ndl: id } };
+  };
+  // Plan 2 P (2026-12-01): its own name finds no record that passes (none, or one whose cover is
+  // not its first page), and the series folder has an English or romaji name (「To Love Ru/とらぶる
+  // 第01巻」 took To LOVEる ダークネス's list; 「One Week Friends/一週間フレンス 1」): AniList is asked
+  // for that name, and the stores searched with its Japanese title (cover check as ever). Once.
+  const altOrNdl = (why: string, from: IdentifyState = st): IdentifyState => {
+    const s2 = n.series ? anilistQuery(n.series) : '';
+    if (
+      !from.alt &&
+      s2 &&
+      !JAPANESE.test(s2) &&
+      (n.japanese || nameKey(s2) !== nameKey(anilistSearch(n))) &&
+      d.anilist()
+    ) {
+      const aid = q.enqueue(
+        {
+          site: 'anilist',
+          key: `anilist:${nameKey(s2)}`,
+          url: ANILIST_URL,
+          method: 'POST',
+          body: JSON.stringify({ query: ANILIST_QUERY, variables: { s: s2 } }),
+          accept: 'application/json',
+          priority: PRIORITY,
+        },
+        waiter,
+      ).id;
+      return {
+        ...from,
+        step: 'anilist',
+        alt: true,
+        altWhy: why,
+        pick: null,
+        req: { ...from.req, anilist: aid },
+      };
+    }
+    return toNdl(from.alt && from.altWhy ? from.altWhy : why, from);
   };
   if (st.step === 'decided') return st;
   if (st.step === 'ndl' || st.step === 'ndlCover')
@@ -595,7 +669,8 @@ export async function identifyStep(
     const native = id !== undefined ? anilistNative(q.readAnswer(id)) : null;
     // Plan J: an x between katakana is the × the stores write (AniList: 「キスｘシス」; BOOK☆WALKER:
     // 「キス×シス」).
-    const base = (native && !n.japanese ? native : n.title).replace(
+    if (st.alt && !native) return toNdl(st.altWhy ?? 'No store record has its title and volume');
+    const base = (native && (!n.japanese || st.alt) ? native : n.title).replace(
       /(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi,
       '×',
     );
@@ -616,7 +691,7 @@ export async function identifyStep(
     const id = list ? st.req!.series! : st.req!.search!;
     if (!answered(q, st, id)) return { ...st };
     const body = q.readAnswer(id);
-    const base = st.native && !n.japanese ? st.native : n.title;
+    const base = workOf(st);
     const pick = body
       ? pickRecord(
           st.query!,
@@ -625,15 +700,18 @@ export async function identifyStep(
           base,
           bookEditions(n),
           list ? undefined : parseBwKinds(body),
-          n.japanese ? [] : [n.title],
+          [
+            ...(n.japanese ? [] : [n.title]),
+            ...(st.alt && n.series ? [anilistQuery(n.series)] : []),
+          ],
         )
       : null;
-    if (!pick)
-      return toNdl(
-        list
-          ? 'The store’s series list has no volume with its title and number'
-          : 'No store record has its title and volume',
-      );
+    if (!pick) {
+      const why = list
+        ? 'The store’s series list has no volume with its title and number'
+        : 'No store record has its title and volume';
+      return altOrNdl(why);
+    }
     if (!isRecord(pick)) {
       // A series: its list of volumes next (stage 4's bookwalker-series step).
       const lid = q.enqueue(
@@ -680,7 +758,7 @@ export async function identifyStep(
   const distance = coverDistance(coverHashes, pageHashes);
   const record = { url: st.pick!.url, title: st.detail!.title, distance };
   if (distance === null || distance > d.coverMaxBits)
-    return toNdl(
+    return altOrNdl(
       distance === null
         ? 'The store record’s cover could not be compared with its first page'
         : `The store record’s cover is not its first page (${distance} bits apart)`,
@@ -697,7 +775,7 @@ export async function identifyStep(
       how: 'bookwalker',
       title: bookTitle(st.detail!.title),
       authors: authors.length ? authors : n.authors,
-      series: (st.native && !n.japanese ? st.native : n.title) || null,
+      series: workOf(st) || null,
       seriesIndex: n.volume,
       ...(uuid ? { identifiers: { bookwalker: uuid } } : {}),
       record,
@@ -743,7 +821,7 @@ async function ndlStep(
     const id = st.req!.ndl!;
     if (!answered(q, st, id)) return { ...st };
     const prints = parseNdlPrints(q.readAnswer(id) ?? '') ?? [];
-    const work = (st.native && !n.japanese ? st.native : n.title) || '';
+    const work = workOf(st) || '';
     const cands = ndlCandidates(prints, work, n.volume, nameKey);
     if (!cands.length) return hold('no print record of this volume');
     // NDL refuses its cover thumbnails to the fetcher (HTTP 403, live 2026-12-01): without a cover
@@ -779,7 +857,7 @@ async function ndlStep(
   if (shown.length > 1)
     return { ...hold('several print records’ covers are its first page'), pageHashes };
   const p = (st.ndlPrints ?? []).find((x) => x.isbn === shown[0].isbn)!;
-  const work = (st.native && !n.japanese ? st.native : n.title) || p.title;
+  const work = workOf(st) || p.title;
   const authors = ndlNames(p.creators);
   return {
     ...st,
@@ -801,6 +879,14 @@ async function ndlStep(
     },
   };
 }
+
+/** The name of the work a book is searched and filed under: AniList's Japanese title, else its own. */
+function workOf(st: IdentifyState): string {
+  const n = st.names;
+  return st.native && (!n.japanese || st.alt) ? st.native : n.title;
+}
+
+const JAPANESE = /[぀-ヿ㐀-鿿]/;
 
 /** What AniList is asked for a series folder's name: the name without its volume marks. */
 export function anilistQuery(series: string): string {

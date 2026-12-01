@@ -6,7 +6,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { sameInTwoLayouts } from '../src/cleanup/arrivals/layouts';
-import { nameKey, parseBwKinds, pickRecord } from '../src/cleanup/arrivals/identify-pictures';
+import {
+  libraryIdentity,
+  nameKey,
+  parseBwKinds,
+  pickRecord,
+  type LibraryManga,
+} from '../src/cleanup/arrivals/identify-pictures';
+import { chapterNumber, joinedChapters, planUnits } from '../src/cleanup/arrivals/units';
 import { bookNames } from '../src/cleanup/arrivals/identify-names';
 import { otherScanVerdict } from '../src/cleanup/arrivals/other-scan';
 import type { PageHashes } from '../src/cleanup/arrivals/extras';
@@ -157,5 +164,90 @@ describe('manga C held books, plans G, J, K, L: the store pick and the names', (
       title: '特装版付録 SPECIAL BOOK',
       volume: 2,
     });
+  });
+});
+
+describe('manga C held books, plan 2: M, O, decisions 1 and 3', () => {
+  const lib = (...series: [string, string[]][]) => {
+    const m = new Map<string, LibraryManga[]>();
+    for (const [name, authors] of series)
+      m.set(nameKey(name), [...(m.get(nameKey(name)) ?? []), { series: name, authors }]);
+    return m;
+  };
+
+  it('M: the series folder names the library series when it is exactly one', () => {
+    const m = lib(['FAIRY TAIL', ['真島ヒロ']], ['PandoraHearts', ['望月淳']]);
+    expect(libraryIdentity(bookNames(['Fairy Tail', 'フェアリーテイル 第35巻']), m)).toMatchObject({
+      series: 'FAIRY TAIL',
+      seriesIndex: 35,
+      authors: ['真島ヒロ'],
+    });
+    expect(
+      libraryIdentity(bookNames(['Pandora Hearts', 'Pandora Hearts パンドラハーツ 21']), m)?.series,
+    ).toBe('PandoraHearts');
+    // A plain grouping folder is no series.
+    expect(libraryIdentity(bookNames(['old', 'フェアリーテイル 第35巻']), m)).toBeNull();
+  });
+
+  it('O: a カラー版 book is never the ordinary library series; the ordinary one is', () => {
+    const m = lib(['To LOVEる -とらぶる- ダークネス', ['矢吹健太朗']]);
+    expect(
+      libraryIdentity(
+        bookNames(['To LOVEる ダークネス', 'To LOVEる -とらぶる- ダークネス カラー版 3']),
+        m,
+      ),
+    ).toBeNull();
+    expect(
+      libraryIdentity(bookNames(['To LOVEる ダークネス', 'To LOVEる -とらぶる- ダークネス 3']), m)
+        ?.seriesIndex,
+    ).toBe(3);
+  });
+
+  it('decision 1: a list marking every volume 【特典付】 counts; a mixed list or a colour list does not', () => {
+    const v = (n: number, t: string): [string, string] => [
+      `https://bookwalker.jp/de${String(n).padStart(8, '0')}-0000-0000-0000-000000000000/`,
+      t,
+    ];
+    const marked = [
+      v(1, 'citrus: 1【特典付】'),
+      v(2, 'citrus: 2【特典付】'),
+      v(3, 'citrus: 3【特典付】'),
+    ];
+    expect(pickRecord('citrus 2', marked, true, 'citrus', [])?.[1]).toBe('citrus: 2【特典付】');
+    // Only some volumes marked: the mark is an edition, the plain volume is the book's.
+    const mixed = [v(1, 'citrus: 1'), v(2, 'citrus: 2【特典付】'), v(3, 'citrus: 3')];
+    expect(pickRecord('citrus 2', mixed, true, 'citrus', [])).toBeNull();
+    // A whole list of カラー版 is another book, never the ordinary edition's.
+    const colour = [v(1, 'citrus カラー版 1'), v(2, 'citrus カラー版 2')];
+    expect(pickRecord('citrus 2', colour, true, 'citrus', [])).toBeNull();
+  });
+
+  it('decision 3: a volume folder of numbered chapters, with no gap, is one book', async () => {
+    const vol = 'Spice and Wolf/狼と香辛料 第16巻';
+    const ch = (n: number) =>
+      `${vol}/(一般コミック・雑誌) 狼と香辛料 第${String(n).padStart(3, '0')}話`;
+    expect(chapterNumber('狼と香辛料 第094話')).toBe(94);
+    const dirs = [95, 94, 96].map(ch);
+    expect(joinedChapters(vol, dirs)).toEqual([ch(94), ch(95), ch(96)]);
+    expect(joinedChapters(vol, [ch(94), ch(96)])).toBeNull();
+    expect(
+      joinedChapters(
+        'Spice and Wolf/extras',
+        dirs.map((d) => d.replace(vol, 'Spice and Wolf/extras')),
+      ),
+    ).toBeNull();
+    const files = [94, 95, 96].flatMap((n) =>
+      Array.from({ length: 12 }, (_, i) => ({
+        rel: `${ch(n)}/${String(i + 1).padStart(3, '0')}.jpg`,
+        size: 100,
+        mtime: 1,
+        firstSeen: 1,
+      })),
+    );
+    const units = await planUnits(files, 20);
+    expect(units).toHaveLength(1);
+    expect(units[0]).toMatchObject({ rel: vol, pages: 36 });
+    expect(units[0].files[0][0]).toContain('第094話/001.jpg');
+    expect(units[0].files[35][0]).toContain('第096話/012.jpg');
   });
 });

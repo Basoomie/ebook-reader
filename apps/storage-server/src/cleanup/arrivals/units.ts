@@ -240,7 +240,37 @@ export async function planUnits(
     });
   }
 
-  // 3. Picture folders. Folders above another picture folder (not a generic one such as images/).
+  // 3. Plan 2, decision 3 (2026-12-01): a volume folder of magazine chapters (狼と香辛料 第16巻
+  // holding 第094話-第101話) is one book: its chapters joined in order, when the folder holds no
+  // pictures itself, names a volume, and every picture subfolder is a numbered chapter, the
+  // numbers running on with no gap. Anything else is left to the rules below (each too short).
+  for (const d of [...new Set([...pictureDirs].map(dirOf))].sort()) {
+    await tick(50);
+    if (d === '' || pictureDirs.has(d) || [...claimed].some((c) => under(c, d))) continue;
+    const chapters = joinedChapters(d, [...pictureDirs]);
+    if (!chapters) continue;
+    const pages = chapters.flatMap((c) =>
+      byDir
+        .get(c)!
+        .filter((f) => PICTURE.test(f.rel))
+        .sort((a, b) => natural(baseOf(a.rel), baseOf(b.rel))),
+    );
+    if (pages.length < minPages) continue;
+    claimed.add(d);
+    out.push({
+      kind: 'folder',
+      rel: d,
+      files: pages.map((x) => [x.rel, x.size] as [string, number]),
+      pages: pages.length,
+      bytes: pages.reduce((s, x) => s + x.size, 0),
+      titleHint: titleHintOf(d),
+      firstSeen: Math.max(...pages.map((x) => x.firstSeen)),
+      changedAt: Math.max(...pages.map((x) => x.mtime)),
+      signature: signatureOf(pages),
+    });
+  }
+
+  // 4. Picture folders. Folders above another picture folder (not a generic one such as images/).
   const sorted = [...pictureDirs].sort();
   const above = new Set<string>();
   const pictureChildren = new Map<string, number>();
@@ -331,4 +361,27 @@ export async function planUnits(
   }
   await turn();
   return out.sort((a, b) => natural(a.rel, b.rel));
+}
+
+/** A chapter folder's number (「第094話」, 「#95」, 「Chapter 96」), or null. */
+export function chapterNumber(name: string): number | null {
+  const t = name.normalize('NFKC');
+  const m = /第\s*(\d{1,4})\s*話|(?:^|[\s#])(?:ch(?:apter)?\.?\s*|#)(\d{1,4})(?!\d)/i.exec(t);
+  return m ? Number(m[1] ?? m[2]) : null;
+}
+
+/**
+ * Plan 2, decision 3 (pure): the chapter folders a volume folder is joined from, in order, or null.
+ * The folder names a volume; it has at least two picture subfolders, all its direct children, each
+ * a numbered chapter, the numbers running on with no gap and no repeat; no picture folder deeper.
+ */
+export function joinedChapters(folder: string, pictureDirs: string[]): string[] | null {
+  if (parseName(baseOf(folder)).volume === null) return null;
+  const inside = pictureDirs.filter((p) => p.startsWith(`${folder}/`));
+  if (inside.length < 2 || inside.some((p) => dirOf(p) !== folder)) return null;
+  const nums = inside.map((p) => [p, chapterNumber(baseOf(p))] as const);
+  if (nums.some(([, n]) => n === null)) return null;
+  const order = [...nums].sort((a, b) => a[1]! - b[1]!);
+  for (let i = 1; i < order.length; i++) if (order[i][1]! !== order[i - 1][1]! + 1) return null;
+  return order.map(([p]) => p);
 }
