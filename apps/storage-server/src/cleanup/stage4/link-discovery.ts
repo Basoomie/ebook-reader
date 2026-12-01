@@ -710,11 +710,25 @@ export class LinkDiscovery {
       (r) => r.analysis_id !== aid && (r.state === 'proposed' || r.state === 'queued'),
     );
     const yours = this.isYours(lib, uuid);
+    // Never an id of the other kind of edition (wrong-volume/kind.ts): the manga's Kindle id
+    // (MFC) taken for a novel, and the Natively page that followed it (measured 2026-11-30).
+    const kinds = this.deps.analysis.idKinds;
+    const who = this.deps.analysis.kindOfBook(lib, book);
+    const titleOf = new Map(
+      picks.map((x) => [`${LINK_KEY[x.site]}\n${x.store_id}`, x.store_title]),
+    );
+    const held = this.heldByOther(lib, uuid);
     const { ids, added } = linkAddedIds(
       book.identifiers,
       picks.map((x) => ({ site: x.site, id: x.store_id })),
-      this.heldByOther(lib, uuid),
-      (asin) => this.deps.analysis.nativelyId(asin, null),
+      (key, id) =>
+        held(key, id) ||
+        kinds.titleRefused(who, titleOf.get(`${key}\n${id}`) ?? '') ||
+        kinds.refuses(who, key, id),
+      (asin) => {
+        const n = this.deps.analysis.nativelyId(asin, null);
+        return n && !kinds.refuses(who, 'natively', n) ? n : null;
+      },
     );
     const now = Date.now();
     let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';

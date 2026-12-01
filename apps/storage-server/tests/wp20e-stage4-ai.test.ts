@@ -424,7 +424,7 @@ describe('proposals from the decided values', () => {
     expect(ids(proposeStage4(withList))).toMatchObject({ isbn: '9784000000031', honto: '111' });
     const guarded = proposeStage4({
       ...withList,
-      otherVolume: (x: string) => x === '9784000000031',
+      otherVolume: (k: string, x: string) => k === 'isbn' && x === '9784000000031',
     });
     expect(ids(guarded)).toEqual({ bookmeter: 'm1', honto: '111' });
   });

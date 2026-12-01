@@ -151,10 +151,11 @@ export interface ProposalInput {
   /** Another book of the library, not this one's copy or edition, holds the value. */
   heldElsewhere?: ((key: string, value: string) => boolean) | null;
   /**
-   * The ISBN's own record (openBD, as read by Ids of another volume) is another volume of the
-   * book's series: never added (wrong-volume/rules.ts).
+   * The id's own record is another volume of the book's series (an ISBN, openBD) or the other
+   * kind of edition (an ISBN, Amazon or Natively id; proven, or not proven yet): never added
+   * (wrong-volume/rules.ts, wrong-volume/kind.ts).
    */
-  otherVolume?: ((isbn: string) => boolean) | null;
+  otherVolume?: ((key: string, value: string) => boolean) | null;
   /**
    * The series step's choice for this book (series-order.ts, stage4_series_order): its number,
    * a title with its number, a best guess with its reason, or a problem for review.
@@ -1038,7 +1039,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       elsewhere[k] = val;
       continue;
     }
-    if (k === 'isbn' && input.otherVolume?.(val)) {
+    if (input.otherVolume?.(k, val)) {
       elsewhere[k] = val;
       continue;
     }
