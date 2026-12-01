@@ -473,10 +473,10 @@ export class WrongVolumePass {
         const isbn = isbn13Of(b.identifiers.isbn);
         const series = a.calibreExtras(this.lib, b.calibreId)?.series ?? null;
         const nb = bookNumber(b.title, series);
-        // Judged by its volume (an ISBN, a series and a number its title prints) or by its kind of
-        // edition (a format tag and an ISBN, Amazon or Natively id; its character count is read
-        // when it is decided).
-        const byVolume = !!isbn && nb !== null && !!series;
+        // Judged by its ISBN's record (another book, another part or volume: every book with an
+        // ISBN since the series audit, 2026-12-01) or by its kind of edition (a format tag and an
+        // ISBN, Amazon or Natively id; its character count is read when it is decided).
+        const byVolume = !!isbn;
         const byKind =
           hasKindTag(b.tags ?? []) &&
           (!!isbn || !!b.identifiers.amazon_jp || !!b.identifiers.natively);

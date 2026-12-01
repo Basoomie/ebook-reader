@@ -2791,6 +2791,7 @@ export class Stage4Analysis {
       index: ex?.series ? (ex.seriesIndex ?? null) : null,
       evidence,
       printedIsbns: printedIsbns(colophon),
+      chars: readerChars(this.deps.main ?? null, libraryId, uuid),
     };
   }
 
@@ -2815,12 +2816,14 @@ export class Stage4Analysis {
     return (keys) => {
       const uuids = new Set<string>();
       for (const k of keys) for (const u of map.get(k) ?? []) uuids.add(u);
-      return [...uuids].map((u) => this.sidBookTitles(u)).filter((b): b is SidBook => !!b);
+      return [...uuids]
+        .map((u) => this.sidBookTitles(u, libraryId))
+        .filter((b): b is SidBook => !!b);
     };
   }
 
   /** A book as the shared-ids rules compare it, without its store evidence (cheap). */
-  private sidBookTitles(uuid: string): SidBook | null {
+  private sidBookTitles(uuid: string, libraryId: string): SidBook | null {
     const book = this.book(uuid);
     if (!book) return null;
     const ex = this.extras?.get(book.calibreId);
@@ -2832,6 +2835,7 @@ export class Stage4Analysis {
       index: ex?.series ? (ex.seriesIndex ?? null) : null,
       evidence: {},
       printedIsbns: [],
+      chars: readerChars(this.deps.main ?? null, libraryId, uuid),
     };
   }
 

@@ -102,17 +102,24 @@ export function openbdRecord(db: Database.Database, isbn: string): OpenbdRecord 
     : null;
 }
 
+/** One prepared statement per reader database (readerChars runs for every book a pass compares). */
+const CHARS_STATEMENTS = new WeakMap<Database.Database, Database.Statement>();
+
 /** The reader's character count of a Calibre book (null: not counted, or not in the reader). */
 export function readerChars(
   main: Database.Database | null,
   libraryId: string,
   uuid: string,
 ): number | null {
-  const r = main
-    ?.prepare(
+  if (!main) return null;
+  let st = CHARS_STATEMENTS.get(main);
+  if (!st) {
+    st = main.prepare(
       `SELECT b.char_count AS n FROM book_sources s JOIN books b ON b.id = s.book_id
        WHERE s.library_id = ? AND s.calibre_uuid = ? AND s.kind = 'calibre' AND s.missing_at IS NULL LIMIT 1`,
-    )
-    .get(libraryId, uuid) as { n: number | null } | undefined;
+    );
+    CHARS_STATEMENTS.set(main, st);
+  }
+  const r = st.get(libraryId, uuid) as { n: number | null } | undefined;
   return r?.n ?? null;
 }

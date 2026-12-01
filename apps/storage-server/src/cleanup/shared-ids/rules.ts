@@ -58,6 +58,24 @@ export interface SidBook {
   evidence: Partial<Record<string, string[]>>;
   /** ISBNs printed in the book itself (its colophon), digits only. */
   printedIsbns: string[];
+  /** The reader's character count (null: not counted). */
+  chars?: number | null;
+}
+
+/**
+ * Two books whose texts differ this much in length are not one book, whatever their titles say,
+ * unless stage 3 found one text (the series audit, 2026-12-01: 19 of 20 ids on books 1.4x apart
+ * were wrong: 半分の月がのぼる空's 4-volume edition with the 8-volume edition's ids, 葬列 the
+ * collection and the story, 化物語（上） 講談社BOX and the 3-part digital edition).
+ */
+export const LENGTH_APART = 1.4;
+
+/** Whether two books' lengths are too far apart for one book (both counted). */
+export function lengthsApart(a: SidBook, b: SidBook): boolean {
+  const x = a.chars ?? null;
+  const y = b.chars ?? null;
+  if (!x || !y) return false;
+  return Math.max(x, y) / Math.min(x, y) >= LENGTH_APART;
 }
 
 const ROMAN: Record<string, number> = {
@@ -133,6 +151,9 @@ export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
   // An omnibus and a volume are two books, whatever text they share (ゴエティア・ショック 上・下
   // 合冊版 and its 上).
   if (isOmnibus(ta) !== isOmnibus(tb)) return false;
+  // Lengths far apart: two books (another edition's split, a collection and a story), unless
+  // stage 3 measured one text.
+  if (lengthsApart(a, b) && textPair(a.uuid, b.uuid) !== 'same') return false;
   // One series, one number: one book (the user, 2026-11-28: "the same series number means the same
   // book"), whatever their titles and texts say (生徒会の六花 and 生徒会の六花 碧陽学園生徒会議事録6).
   if (

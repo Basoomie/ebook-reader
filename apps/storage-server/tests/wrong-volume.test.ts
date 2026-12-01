@@ -386,7 +386,7 @@ describe('ids of another volume: the pass', () => {
     p.setMode('analyse');
     await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
     expect(asked).toBe(1);
-    expect(p.state().progress.select).toMatchObject({ judgeable: 3, yours: 1 });
+    expect(p.state().progress.select).toMatchObject({ judgeable: 4, yours: 1 });
     expect(
       db
         .prepare(
@@ -415,6 +415,15 @@ describe('ids of another volume: the pass', () => {
         why: 'not in openBD',
         removals_json: null,
       },
+      // A book whose title prints no number is judged too since the series audit (2026-12-01),
+      // for another book or part; its record is neither, so it stays.
+      {
+        calibre_uuid: 'y1',
+        verdict: 'unknown',
+        record_number: null,
+        why: 'the book prints no number',
+        removals_json: null,
+      },
     ]);
     const props = db
       .prepare(
@@ -436,8 +445,9 @@ describe('ids of another volume: the pass', () => {
     expect(
       db.prepare(`SELECT state FROM proposed_changes WHERE analysis_id = 'wrong-volume:1'`).all(),
     ).toEqual([{ state: 'applied' }]);
-    // Every ISBN asked is kept (found or not), so the next run asks nothing.
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM openbd_records`).get()).toEqual({ n: 3 });
+    // Every ISBN asked is kept (found or not), so the next run asks nothing (y1 is asked too since
+    // the series audit).
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM openbd_records`).get()).toEqual({ n: 4 });
     p.again();
     await run(p, (ph) => ph === 'spot' || ph === 'done');
     expect(asked).toBe(1);
@@ -534,7 +544,14 @@ describe('ids of another volume: the pass', () => {
             honto: 'hk',
           }),
         },
-        // The scan (画像のみ, no number in its title) is never selected.
+        // The scan (画像のみ, no number in its title) is judged since every ISBN is (the series
+        // audit, 2026-12-01) and left as it is: its record is no other book, part or volume.
+        {
+          calibre_uuid: 's1',
+          verdict: 'unknown',
+          why: 'the book prints no number',
+          removals_json: null,
+        },
       ]);
       const k = db
         .prepare(

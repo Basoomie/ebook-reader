@@ -61,14 +61,197 @@ export interface WvJudgement {
   why: string;
 }
 
+// ------------------------------------------------- the series audit (2026-12-01, rules D)
+//
+// Measured on japanese-library (`.tmp-e2e/sdc/audit/report.md`, labeled samples): ISBNs of another
+// book (わが闘争 上/下 ← 「ヒトラーはなぜユダヤ人を憎悪したか」, アリアンロッド ← 「ヴィジョンコネクト」,
+// 化物語（上） ← 「アニメ化物語副音声副読本 上」), records numbered by part (本好き 第五部 IV ←
+// 「第4部[8]」, the junior 「兵士の娘1」 ← 「第5部[2]」) and NDL's running count with the volume's own
+// subtitle ((仮)花嫁 7.5 ← 「[10] (離婚しちゃうと絶体絶命!?)」).
+
+const KANJI_NUM: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+};
+const WIDE_ROMAN: Record<string, number> = {
+  Ⅰ: 1,
+  Ⅱ: 2,
+  Ⅲ: 3,
+  Ⅳ: 4,
+  Ⅴ: 5,
+  Ⅵ: 6,
+  Ⅶ: 7,
+  Ⅷ: 8,
+  Ⅸ: 9,
+  Ⅹ: 10,
+  Ⅺ: 11,
+  Ⅻ: 12,
+};
+const ASCII_ROMAN: Record<string, number> = {
+  I: 1,
+  II: 2,
+  III: 3,
+  IV: 4,
+  V: 5,
+  VI: 6,
+  VII: 7,
+  VIII: 8,
+  IX: 9,
+  X: 10,
+  XI: 11,
+  XII: 12,
+};
+const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+
+function kanjiNumber(s: string): number | null {
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s === '十') return 10;
+  const m = /^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(s);
+  if (m) return (m[1] ? KANJI_NUM[m[1]] : 1) * 10 + (m[2] ? KANJI_NUM[m[2]] : 0);
+  return s.length === 1 && KANJI_NUM[s] ? KANJI_NUM[s] : null;
+}
+
+/** The first volume number written in a text: digits, Ⅰ-Ⅻ, ①-⑳, or I-XII as a word. */
+export function firstVolume(text: string): number | null {
+  const raw = text;
+  for (const ch of raw) {
+    if (WIDE_ROMAN[ch]) return WIDE_ROMAN[ch];
+    const ci = CIRCLED.indexOf(ch);
+    if (ci >= 0) return ci + 1;
+    if (/\d/.test(ch.normalize('NFKC'))) break;
+  }
+  const t = raw.normalize('NFKC');
+  const d = /\d+/.exec(t);
+  const r = /(?<![A-Za-z])(XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)(?![A-Za-z])/.exec(t);
+  if (d && (!r || d.index <= r.index)) return Number(d[0]);
+  return r ? ASCII_ROMAN[r[1]] : null;
+}
+
+/**
+ * A title's part and its volume in the part: 「第五部「女神の化身IV」」 is part 5, volume 4;
+ * 「第一部 兵士の娘1」 part 1, volume 1. Null without a part or a volume after it.
+ */
+export function partVolume(title: string): { part: number; volume: number } | null {
+  // Read on the title as written (Ⅰ-Ⅻ and ①-⑳ change length under NFKC).
+  const m = /第\s*([一二三四五六七八九十]+|[0-9０-９]+)\s*部/u.exec(title);
+  if (!m) return null;
+  const part = kanjiNumber(m[1].normalize('NFKC'));
+  if (part === null) return null;
+  const volume = firstVolume(title.slice(m.index + m[0].length));
+  return volume === null ? null : { part, volume };
+}
+
+/** A record's part and volume: 「… 第5部[2]」 (NDL's part with its running count). */
+export function recordPartVolume(recordTitle: string): { part: number; volume: number } | null {
+  const m = /第\s*(\d+)\s*部\s*\[(\d+)\]/.exec(recordTitle.normalize('NFKC'));
+  return m ? { part: Number(m[1]), volume: Number(m[2]) } : null;
+}
+
+/** A title as compared for shared words: NFKC, kana readings in brackets and punctuation aside. */
+function plain(t: string): string {
+  return (
+    t
+      .normalize('NFKC')
+      // Both sides of a parallel title stay (「Made in Abyss = メイドインアビス. 12」).
+      // Edition words in brackets (「雪〔新訳版〕（下）」).
+      .replace(/[〔【［[][^〕】］\]]*(?:版|訳|特典|付)[^〕】］\]]*[〕】］\]]/gu, '')
+      .replace(/[(（〈<《]\s*[ぁ-ゖァ-ヺー・\s]+\s*[)）〉>》]/gu, '')
+      .replace(/[\s・、,。.!?:：\-‐－―—~〜～「」『』()（）[\]【】<>〈〉《》"'“”]/gu, '')
+      .toLowerCase()
+  );
+}
+const CJK = /[぀-ヿ㐀-鿿]/u;
+const COMPANION =
+  /副読本|副音声|ガイドブック|公式ガイド|ファンブック|ふぁんぶっく|画集|設定資料|ビジュアルブック|アートワークス|Art ?Works/iu;
+
+/**
+ * The record is another book: a companion book the title doesn't name (副読本, ガイドブック, 画集…),
+ * or no two characters in common with a title of four or more Japanese characters (readings and
+ * punctuation aside). Null: not shown.
+ */
+export function anotherBook(
+  title: string,
+  recordTitle: string,
+  /** The book's character count: a text-length book is never a companion book itself. */
+  chars: number | null = null,
+): string | null {
+  // A title registered before publication (「タイトル未定」, 「幼女転生（仮）」, 「“複雑なタイトルを
+  // ここに”」) says nothing about the book.
+  if (PLACEHOLDER.test(recordTitle.normalize('NFKC'))) return null;
+  const a = plain(title);
+  const b = plain(recordTitle);
+  const comp = COMPANION.exec(recordTitle.normalize('NFKC'));
+  // A companion book (artbook, guidebook, 副読本) the title doesn't name: another book, when the
+  // book is text-length or its title is not inside the record's (a visual book's own title may
+  // leave out 「公式ビジュアルブック」).
+  if (comp && !COMPANION.test(title.normalize('NFKC')))
+    if ((chars !== null && chars >= TEXT_MIN_CHARS) || !b.includes(a))
+      return `the record is another book (${comp[0]})`;
+  if (!b || [...a].filter((c) => CJK.test(c)).length < 4) return null;
+  for (let i = 0; i + 2 <= a.length; i++) if (b.includes(a.slice(i, i + 2))) return null;
+  // A short record most of whose characters the title has (「空蟬」 for 「“空蝉”ヒカルが…」).
+  if (b.length <= 4 && [...b].filter((c) => a.includes(c)).length * 2 >= b.length) return null;
+  return 'the record is another book (no words in common)';
+}
+const PLACEHOLDER = /未定|[(（]\s*仮\s*[)）]|仮題|タイトルをここに|タイトル未/u;
+
+/**
+ * A record numbered with its volume's own subtitle (「… [10] (離婚しちゃうと絶体絶命!?)」) whose
+ * subtitle shares no three characters with the book's title, the book's title giving a subtitle of
+ * its own (four or more characters beyond the series' name).
+ */
+export function otherSubtitle(
+  title: string,
+  series: string | null,
+  recordTitle: string,
+): string | null {
+  const m = /\[(\d+)\]\s*[(（]([^)）]+)[)）]\s*$/.exec(recordTitle.normalize('NFKC'));
+  if (!m) return null;
+  const sub = plain(m[2]);
+  const own = plain(title);
+  const extra = own.length - (series ? plain(series).length : 0);
+  if (sub.length < 4 || !series || extra < 4) return null;
+  for (let i = 0; i + 3 <= sub.length; i++) if (own.includes(sub.slice(i, i + 3))) return null;
+  return `the record is volume ${m[1]} (${m[2]})`;
+}
+
 /** The book's ISBN against its openBD record (null: openBD has none). */
 export function judgeIsbn(
-  book: { title: string; series: string | null },
+  book: { title: string; series: string | null; chars?: number | null },
   record: { title: string } | null,
 ): WvJudgement {
   const nb = bookNumber(book.title, book.series);
   if (!record)
     return { verdict: 'unknown', bookNumber: nb, recordNumber: null, why: 'not in openBD' };
+  const other = anotherBook(book.title, record.title, book.chars ?? null);
+  if (other) return { verdict: 'wrong', bookNumber: nb, recordNumber: null, why: other };
+  const rp = recordPartVolume(record.title);
+  const bp = rp ? partVolume(book.title) : null;
+  if (rp && bp) {
+    if (rp.part === bp.part && rp.volume === bp.volume)
+      return {
+        verdict: 'right',
+        bookNumber: nb,
+        recordNumber: null,
+        why: 'the same part and volume',
+      };
+    return {
+      verdict: 'wrong',
+      bookNumber: nb,
+      recordNumber: null,
+      why: `the record is part ${rp.part} volume ${rp.volume}`,
+    };
+  }
+  const sub = otherSubtitle(book.title, book.series, record.title);
+  if (sub) return { verdict: 'wrong', bookNumber: nb, recordNumber: null, why: sub };
   if (nb === null)
     return {
       verdict: 'unknown',
