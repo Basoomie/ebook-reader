@@ -58,8 +58,8 @@ export const LIBRARY_BATCH_BASE = 3_000_000_000;
 export const LIBRARY_SIDECAR_VERSION = '1.4.2';
 /** WP22b: the sidecar that knows the English library's folders. */
 export const ENGLISH_SIDECAR_VERSION = '1.5.0';
-/** WP22b follow-up: a link may go up from a part folder into its book's own folder (1.6.0). */
-export const LIFT_SIDECAR_VERSION = '1.6.0';
+/** WP22b follow-up: a link may go up from a part folder into its book's own folder (1.6.1). */
+export const LIFT_SIDECAR_VERSION = '1.6.1';
 const HOLD_MS = 2000;
 const SLICE = 200;
 /** metadata.json and covers in a book folder: ours or Audiobookshelf's, never the reader's. */

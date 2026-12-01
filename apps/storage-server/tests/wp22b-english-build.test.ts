@@ -375,7 +375,7 @@ describe('the plan and metadata.json for the English library', () => {
 // ---------------------------------------------------------------------------------------------
 describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
   it('the Japanese folder set is exactly the constants; the English one its own', () => {
-    expect(SIDECAR_VERSION).toBe('1.6.0');
+    expect(SIDECAR_VERSION).toBe('1.6.1');
     expect(LIBRARY_FOLDERS.japanese).toEqual({
       torrents: 'japanese',
       build: BUILD_ROOTS,
@@ -987,7 +987,7 @@ describe('the English daily run (stage 7)', () => {
     }
     for (const s of [1, 2, 3, 4, 5]) setAudioStageMode(db, stageRow(ENGLISH_AUDIO, s), 'analyse');
     db.prepare(
-      `INSERT OR REPLACE INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 's', '1.6.0', ?)`,
+      `INSERT OR REPLACE INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 's', '1.6.1', ?)`,
     ).run(Date.now() + 3_600_000);
     let n = 0;
     const reanalyse = (stage: 1 | 2) => {
