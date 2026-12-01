@@ -193,6 +193,7 @@ if (database.ok && cleanupDb?.ok) {
       db: cleanupDb.db,
       secrets: cleanup.secrets,
       lock: cleanup.diskLock,
+      pace: cleanup.diskPace,
       roots: config.cleanupAudio
         ? {
             torrents: config.cleanupAudio.torrentsDir,
@@ -243,6 +244,7 @@ if (database.ok && cleanupDb?.ok) {
           db: cleanupDb.db,
           secrets: cleanup.secrets,
           lock: cleanup.diskLock,
+          pace: cleanup.diskPace,
           library: ENGLISH_AUDIO,
           otherReading: () => audioCleanup.readingNow(),
           // WP22b: the English daily run starts after the day's Japanese one.

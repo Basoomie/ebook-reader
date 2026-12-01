@@ -10,6 +10,7 @@
  * Stage 2 (WP20b) adds per-book sidecar routes: verify (what to write), written (what Calibre
  * shows after the write), the EPUB's cover to write and Calibre's old cover to keep.
  */
+import type { DiskState } from '../disk/zfs-state';
 import express, { type NextFunction, type Request, type Response, Router } from 'express';
 import { createReadStream } from 'fs';
 import { ApiError, asyncHandler, sendError } from '../api/errors';
@@ -2165,6 +2166,82 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.moveStatus());
   });
 
+  // ---- Calibre's trash, emptied at disk1's pace (disk1-paced-deletes.md) ----
+
+  const trashOf = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    if (!lib) throw new ApiError(404, 'no_library', 'No such cleanup library');
+    return { service, lib };
+  };
+  const trashStatus = async (service: CleanupService, lib: string) => {
+    const s = service.trash.status(lib);
+    const d = await service.diskPace.state();
+    return { ...s, disk: diskView(d) };
+  };
+
+  router.get(
+    '/cleanup/trash',
+    asyncHandler(async (req, res) => {
+      const { service, lib } = trashOf(req);
+      res.json(await trashStatus(service, lib));
+    }),
+  );
+
+  router.put(
+    '/cleanup/trash/mode',
+    asyncHandler(async (req, res) => {
+      const { service, lib } = trashOf(req);
+      const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+      if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+        throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+      try {
+        service.trash.setMode(lib, mode);
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json(await trashStatus(service, lib));
+    }),
+  );
+
+  router.post(
+    '/cleanup/trash/again',
+    asyncHandler(async (req, res) => {
+      const { service, lib } = trashOf(req);
+      try {
+        service.trash.listAgain(lib);
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json(await trashStatus(service, lib));
+    }),
+  );
+
+  router.post(
+    '/cleanup/trash/resume',
+    asyncHandler(async (req, res) => {
+      const { service, lib } = trashOf(req);
+      service.trash.resume(lib);
+      res.json(await trashStatus(service, lib));
+    }),
+  );
+
+  router.put(
+    '/cleanup/trash/folders/:folder',
+    asyncHandler(async (req, res) => {
+      const { service, lib } = trashOf(req);
+      const yes = (req.body as { delete?: unknown } | undefined)?.delete;
+      if (typeof yes !== 'boolean')
+        throw new ApiError(400, 'bad_choice', 'delete must be true or false');
+      try {
+        service.trash.confirmFolder(lib, req.params.folder, yes);
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json(await trashStatus(service, lib));
+    }),
+  );
+
   // ---- Books without an EPUB (non-epub-books.md) ----
 
   /** The library's pass (`?library=`, default the primary library). */
@@ -2519,4 +2596,16 @@ function safeFileName(title: string): string {
     .join('')
     .slice(0, 120)
     .trim();
+}
+
+/** disk1's state for the cards (the pool's last write, the parity check). */
+export function diskView(d: DiskState) {
+  return {
+    pool: d.pool?.pool ?? null,
+    lastSyncSeconds: d.pool?.lastCommitted?.syncSeconds ?? null,
+    syncingSeconds: d.pool?.syncing?.seconds ?? null,
+    behindSeconds: d.pool?.behindSeconds ?? null,
+    parity: d.parity,
+    error: d.error,
+  };
 }

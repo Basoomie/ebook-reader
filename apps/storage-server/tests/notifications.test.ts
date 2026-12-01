@@ -3,6 +3,7 @@
  * ones), write-only secrets with the key outside ttsu.db, the anti-fatigue rules, the digest,
  * every alert's detection, and the hooks (stage pauses, snapshots, refused changes).
  */
+import { startFakeProc } from './helpers/fake-proc';
 import type Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
@@ -219,6 +220,7 @@ describe('settings', () => {
       refusalQuietHours: 24,
       seriesArrivalWaitHours: 24,
       indexBehindMinutes: 60,
+      diskSyncBehindSeconds: 60,
     });
     // N2 added Stats, off by default.
     expect(d.sections).toEqual({ jobs: true, cleanup: true, data: true, stats: false });
@@ -514,6 +516,43 @@ describe('the Calibre index behind (2026-11-26)', () => {
     e.db.prepare('UPDATE library_index_state SET behind_since = NULL, failures = 0').run();
     await e.round();
     expect(e.svc.store.getProblem('index_behind:lib1')?.resolved_at).toBe(e.clock.t);
+  });
+
+  it('alerts once when a disk stops committing, and resolves when it writes again (disk1-paced-deletes.md)', async () => {
+    const e = await makeEnv();
+    const proc = startFakeProc({ everyMs: 0 });
+    closers.push(() => proc.stop());
+    e.svc.attachWatcher(
+      new NotificationWatcher(e.svc, { db: e.db, procDir: proc.dir, now: () => e.clock.t }),
+    );
+    await withDiscord(e);
+    await e.round();
+    await e.svc.sendDue();
+    expect(e.discord.messages).toEqual([]);
+    // The stall: nothing commits; 55 s is under the wait, 65 s over it.
+    proc.set({ stalled: true, parity: 'running' });
+    for (let i = 0; i < 11; i++) proc.tick();
+    await e.round();
+    await e.svc.sendDue();
+    expect(e.discord.messages).toEqual([]);
+    proc.tick();
+    proc.tick();
+    await e.round();
+    await e.svc.sendDue();
+    expect(e.discord.messages).toHaveLength(1);
+    expect(e.discord.messages[0]).toMatch(/^\*\*disk1 has not finished writing for 6\d s/);
+    expect(e.discord.messages[0]).toMatch(/a parity check is running/);
+    expect(e.discord.messages[0]).toMatch(/Don't delete or copy on disk1 until it catches up/);
+    // Still stuck: no second message.
+    proc.tick();
+    await e.round();
+    await e.svc.sendDue();
+    expect(e.discord.messages).toHaveLength(1);
+    // Writing again.
+    proc.set({ stalled: false });
+    proc.tick();
+    await e.round();
+    expect(e.svc.store.getProblem('disk_sync_behind:disk1')?.resolved_at).toBe(e.clock.t);
   });
 
   it('leaves a switched-off library alone', async () => {

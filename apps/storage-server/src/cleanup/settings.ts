@@ -508,7 +508,29 @@ export interface CleanupSettings {
   formats: FormatSettings;
   /** Manga part C: picture books converted on import (manga-library.md "C"). */
   convert: ConvertSettings;
+  /** Bulk deletes on the NAS's disk1, paced (disk1-paced-deletes.md, after the 2026-12-01 stall). */
+  disk: DiskSettings;
   backup: BackupRecord;
+}
+
+/**
+ * Every bulk delete on disk1 (the audiobook switch's old library, Calibre's trash) goes in
+ * batches and waits for the pool to commit (disk1-paced-deletes.md; the NAS stall of
+ * 2026-12-01: 73 GB deleted in one go made one sync take 49 minutes and hung every share).
+ */
+export interface DiskSettings {
+  /** The ZFS pool the deleted folders are on (its /proc/spl/kstat/zfs/<pool>/txgs). */
+  pool: string;
+  /** A delete batch frees at most this many GB (a slow sync halves the next one). */
+  deleteBatchGb: number;
+  /** A sync longer than this (s) makes the deletes wait until the pool is quick again. */
+  slowSyncSeconds: number;
+  /** After a batch, this many groups born after it must have committed before the next one. */
+  commitGroups: number;
+  /** Calibre's trash: a removed book is deleted for good after this many days (Calibre's own: 14). */
+  trashKeepDays: number;
+  /** Calibre's trash is listed again after this many hours (new removals). */
+  trashListHours: number;
 }
 
 /**
@@ -801,6 +823,14 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     sameMin: 0.95,
     copyExtraMax: 0.001,
     batchSize: 100,
+  },
+  disk: {
+    pool: 'disk1',
+    deleteBatchGb: 2,
+    slowSyncSeconds: 5,
+    commitGroups: 2,
+    trashKeepDays: 13,
+    trashListHours: 24,
   },
   move: {
     targetFolder: 'manga-library',
@@ -1486,6 +1516,36 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
         batchSize: num('Books per write batch', v.batchSize, 1, 2000, true),
       } satisfies FormatSettings;
+    }
+    case 'disk': {
+      const v = group('Deleting on disk1', value, current.disk);
+      if (typeof v.pool !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/.test(v.pool.trim()))
+        throw new SettingsError('Deleting on disk1: the pool must be a ZFS pool name like disk1');
+      return {
+        pool: v.pool.trim(),
+        deleteBatchGb: num('GB freed per delete batch, at most', v.deleteBatchGb, 0.1, 20),
+        slowSyncSeconds: num('A sync counts as slow after (s)', v.slowSyncSeconds, 1, 120),
+        commitGroups: num(
+          'Groups the pool must commit after each batch',
+          v.commitGroups,
+          1,
+          10,
+          true,
+        ),
+        trashKeepDays: num(
+          "Calibre's trash: delete removed books after (days)",
+          v.trashKeepDays,
+          7,
+          365,
+          true,
+        ),
+        trashListHours: num(
+          "Calibre's trash: list it again after (hours)",
+          v.trashListHours,
+          1,
+          168,
+        ),
+      } satisfies DiskSettings;
     }
     case 'move': {
       const v = group('Moving manga', value, current.move);

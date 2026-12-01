@@ -10,7 +10,7 @@
  * report's lines. Pure, tested.
  */
 import type { AudioSwitchStatus, SwitchAction, SwitchProgress } from './cleanup-api';
-import { bytesText, eta, n, type ProgressBar } from './cleanup-text';
+import { bytesText, eta, etaText, n, type ProgressBar } from './cleanup-text';
 
 export const SWITCH_HINT =
   'The switch makes japanese-new the library: japanese is renamed japanese-old and japanese-new japanese (and japanese-generated-new japanese-generated), the five library-only files get their name under the torrents’ _from-library, and the reader’s links follow their files. While it runs the reader holds its audiobooks (no scans, merges, PC jobs or link changes). Until japanese-old is deleted, Undo renames everything back.';
@@ -87,6 +87,14 @@ export function switchBar(
   if (!c) return { label, fraction: 0, eta: null };
   const step = c.step && c.step !== label ? `${label}: ${c.step}` : label;
   if (!c.total) return { label: step, fraction: 0, eta: null };
+  // The deletion: bytes freed, time left at the pace measured with its waits for disk1.
+  if (c.unit === 'bytes')
+    return {
+      label: `${step}: ${bytesText(c.done)} of ${bytesText(c.total)}`,
+      fraction: Math.min(1, c.done / c.total),
+      eta:
+        c.done < c.total && typeof c.etaSeconds === 'number' ? etaText(c.etaSeconds * 1000) : null
+    };
   return {
     label: `${step}: ${n(c.done)} of ${n(c.total)}`,
     fraction: Math.min(1, c.done / c.total),

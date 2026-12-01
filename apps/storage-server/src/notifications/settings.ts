@@ -41,6 +41,12 @@ export interface Waits {
    * 2026-11-26: failed copies went unnoticed).
    */
   indexBehindMinutes: number;
+  /**
+   * A ZFS pool of the NAS that hasn't committed for this long alerts (seconds; the NAS stall of
+   * 2026-12-01: one sync of disk1 took 49 minutes and hung every share). An idle pool commits
+   * every ~5 s.
+   */
+  diskSyncBehindSeconds: number;
 }
 
 export interface NotificationSettings {
@@ -73,6 +79,7 @@ export const WAIT_LIMITS: Record<keyof Waits, [number, number]> = {
   refusalQuietHours: [1, 168],
   seriesArrivalWaitHours: [1, 168],
   indexBehindMinutes: [10, 1440],
+  diskSyncBehindSeconds: [10, 3600],
 };
 
 export function defaultSettings(): NotificationSettings {
@@ -91,6 +98,7 @@ export function defaultSettings(): NotificationSettings {
       refusalQuietHours: 24,
       seriesArrivalWaitHours: 24,
       indexBehindMinutes: 60,
+      diskSyncBehindSeconds: 60,
     },
     // Stats is off by default (approved layout); its three messages start on once it is on.
     sections: { jobs: true, cleanup: true, data: true, stats: false },
