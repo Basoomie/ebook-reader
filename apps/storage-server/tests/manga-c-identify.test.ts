@@ -31,6 +31,8 @@ import {
   type LibraryManga,
   RETRY_MIN_MS,
   oneSpelling,
+  identityKeys,
+  volumeKey,
 } from '../src/cleanup/arrivals/identify-pictures';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
@@ -461,5 +463,32 @@ describe('manga C: identification through the fetch queue', () => {
     expect(decodeURIComponent(urls[1])).toContain('とらドラ！ 5');
     expect(st.identity).toMatchObject({ authors: ['竹宮ゆゆこ', '絶叫'], series: 'とらドラ！' });
     expect(st.held).toBe('webpage');
+  });
+});
+
+describe('manga C held books, plan B: the edition is part of the volume', () => {
+  it('a colour edition and the ordinary one are two volumes; bonus words and モノクロ版 are not', () => {
+    const id = (title: string, series: string) =>
+      identityKeys({ how: 'bookwalker', title, authors: [], series, seriesIndex: 1 })[0];
+    const colour = id(
+      'To LOVEる—とらぶる—ダークネス カラー版 1',
+      'To LOVEる—とらぶる—ダークネス カラー版',
+    );
+    const mono = id('To LOVEる—とらぶる—ダークネス モノクロ版 1', 'To LOVEる—とらぶる—ダークネス');
+    expect(colour).not.toBe(mono);
+    // The library's ordinary copy, titled plainly, meets the モノクロ版 record and a bonus edition.
+    const library = volumeKey(
+      'To LOVEる—とらぶる—ダークネス',
+      1,
+      'To LOVEる—とらぶる—ダークネス 1',
+    );
+    expect(mono).toBe(library);
+    expect(
+      id('To LOVEる—とらぶる—ダークネス 1【電子限定特典付き】', 'To LOVEる—とらぶる—ダークネス'),
+    ).toBe(library);
+    // A colour copy meets the library's colour copy, the edition named in its title only.
+    expect(
+      volumeKey('To LOVEる—とらぶる—ダークネス', 1, 'To LOVEる—とらぶる—ダークネス カラー版 1'),
+    ).toBe(volumeKey('To LOVEる—とらぶる—ダークネス カラー版', 1, ''));
   });
 });

@@ -597,6 +597,15 @@ const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 const EARLY_MAX_BOOKS = 7;
 
 /**
+ * Manga part C held books (plan A, 2026-12-01): picture books still new and not added from an
+ * earlier run are compared again with each run's new ones. Before, a run compared its new books
+ * with the libraries and each other only: a folder read in run 19 and its own zip read in run 20
+ * (the same 236 pages) never met, and both were held as "the same volume". A book compared under
+ * an older version is compared again once.
+ */
+export const ARRIVAL_PICTURES_VERSION = 2;
+
+/**
  * The compare's reading and measuring keep every reader process busy for up to this long under
  * one hold of the disk lock (a new book starts as soon as one finishes), then let the books in
  * flight finish; they stop sooner when another job waits for the disk. Batches of a fixed count
@@ -2075,7 +2084,10 @@ export class BookArrivals {
       return 'more';
     }
     const ph = keys.map(() => '?').join(', ');
-    p.cmp ??= { stage: 'library', cursor: 0, startedAt: Date.now(), startDone: 0 };
+    if (!p.cmp) {
+      this.reopenPictureBooks(keys);
+      p.cmp = { stage: 'library', cursor: 0, startedAt: Date.now(), startDone: 0 };
+    }
     const cmp = p.cmp;
     const c = this.count(p, 'compare');
     // The bar's pace from this stage's start in this process (a restart begins a new pace).
@@ -2798,6 +2810,7 @@ export class BookArrivals {
           ...cross.map((v) => ({ ...v, library: v.library! })),
         ];
         fx.pictures = 'matched';
+        fx.picturesV = ARRIVAL_PICTURES_VERSION;
         h.setFacts.run(JSON.stringify(fx), f.id);
       }
     })();
@@ -4822,7 +4835,7 @@ export class BookArrivals {
   private mangaIndex: {
     key: string;
     map: Map<string, LibraryManga[]>;
-    have: Map<string, { id: number; title: string }>;
+    have: Map<string, { id: number; title: string; library: string }>;
   } | null = null;
 
   private libraryMangaIndex(): NonNullable<typeof this.mangaIndex> {
@@ -4833,7 +4846,7 @@ export class BookArrivals {
     const key = files.map((f) => `${f}:${fs.statSync(f).mtimeMs}`).join('|');
     if (this.mangaIndex?.key === key) return this.mangaIndex;
     const map = new Map<string, LibraryManga[]>();
-    const have = new Map<string, { id: number; title: string }>();
+    const have = new Map<string, { id: number; title: string; library: string }>();
     for (const file of files) {
       const manga = /manga/i.test(path.basename(file)) || this.isMangaLibrary(file);
       const db = new Database(file, { readonly: true, fileMustExist: true });
@@ -4864,10 +4877,10 @@ export class BookArrivals {
           // light novel shares its manga's series name).
           const tags = (r.tags ?? '').split('|');
           if (!manga && !tags.includes('マンガ') && !tags.includes('画像のみ')) continue;
-          const book = { id: r.id, title: r.title };
+          const book = { id: r.id, title: r.title, library: path.basename(file, '.db') };
           if (r.bw) have.set(`bw:${r.bw}`, book);
           if (!r.series) continue;
-          if (r.idx !== null) have.set(volumeKey(r.series, r.idx), book);
+          if (r.idx !== null) have.set(volumeKey(r.series, r.idx, r.title), book);
           const k = nameKey(r.series);
           const authors = (r.authors ?? '').split('|').filter(Boolean);
           const list = map.get(k) ?? [];
@@ -4912,6 +4925,7 @@ export class BookArrivals {
     }
     const ph = keys.map(() => '?').join(', ');
     this.withdrawPlaceholderProposals(keys, libraryId);
+    this.closeSettledReviews(keys);
     this.reopenIdentified(keys);
     const open = this.db
       .prepare(
@@ -4999,12 +5013,35 @@ export class BookArrivals {
         const have = this.libraryMangaIndex().have;
         const inLibrary = idKeys.map((k) => have.get(k)).find(Boolean);
         const twin = idKeys.map((k) => twins.get(k)).find((x) => x !== undefined && x !== f.id);
-        if (!st.held && inLibrary)
+        // Plan E: the pages already decided this book against that library copy (the same
+        // pages, this copy better: added and the older one removed, D1's rule), so the library
+        // hold doesn't hold it again.
+        const decidedByPages =
+          !!inLibrary &&
+          [
+            ...((facts.verdicts ?? []) as PictureVerdictOf[]),
+            ...((facts.crossVerdicts ?? []) as PictureVerdictOf[]),
+          ].some(
+            (v) =>
+              v.basis === 'pictures' &&
+              v.cls === 'duplicate' &&
+              v.otherKey === inLibrary.id &&
+              (v.library ?? libraryId) === inLibrary.library,
+          );
+        if (!st.held && inLibrary && !decidedByPages)
           st = {
             ...st,
             held: `The library has this volume already (${inLibrary.title}, Calibre book ${inLibrary.id}): look at both before it is added`,
           };
-        else if (!st.held && twin !== undefined) {
+        else if (
+          !st.held &&
+          !decidedByPages &&
+          twin !== undefined &&
+          // The pages already showed two editions or layouts of the volume: both stay.
+          !((facts.verdicts ?? []) as PictureVerdictOf[]).some(
+            (v) => v.basis === 'pictures' && v.cls === 'never' && v.otherKey === -twin,
+          )
+        ) {
           st = {
             ...st,
             held: 'Another new book of this run is the same volume: look at both before either is added',
@@ -5037,9 +5074,105 @@ export class BookArrivals {
   }
 
   /**
-   * Converted books decided "not identified" under an earlier IDENTIFY_VERSION are looked at again
-   * (their names kept, the stores asked again; answers already in come from the fetch cache).
-   * A book whose identify review you decided stays as you decided it.
+   * Plan A: the picture books of these folders that an earlier run compared and left new (not
+   * added: held, waiting, or a Preview's) go back into this run's compare with its new ones,
+   * when this run has new picture books to read or they were compared under an older
+   * ARRIVAL_PICTURES_VERSION. Their page facts stay (kept by path, size and mtime); only their
+   * picture verdicts and their checks against the other libraries are made again, then each is
+   * decided again with the rest. A file in an add batch that is not over is never touched.
+   */
+  private reopenPictureBooks(keys: string[]): void {
+    const ph = keys.map(() => '?').join(', ');
+    // Any book this run compares may be a picture book (its pages are read later in the compare).
+    const waiting = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
+           WHERE outcome = 'new' AND pair_key IN (${ph}) AND gone_at IS NULL
+             AND json_extract(facts_json, '$.compared') IS NULL`,
+        )
+        .get(...keys) as { n: number }
+    ).n;
+    const rows = this.db
+      .prepare(
+        `SELECT f.id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_outcome
+         WHERE f.outcome = 'new' AND f.pair_key IN (${ph}) AND f.gone_at IS NULL
+           AND json_extract(f.facts_json, '$.compared') = 1
+           AND json_extract(f.facts_json, '$.pictures') = 'matched'
+           AND (? > 0 OR COALESCE(json_extract(f.facts_json, '$.picturesV'), 1) < ?)
+           AND NOT EXISTS (SELECT 1 FROM calibre_arrival_batch_items i
+                            JOIN calibre_arrival_batches b ON b.id = i.batch_id
+                           WHERE i.file_id = f.id AND b.state NOT IN ('done', 'failed', 'undone'))`,
+      )
+      .all(...keys, waiting, ARRIVAL_PICTURES_VERSION) as { id: number; facts_json: string }[];
+    if (!rows.length) return;
+    const set = this.db.prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?');
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const fx = JSON.parse(r.facts_json) as CompareFacts & Record<string, unknown>;
+        delete fx.compared;
+        fx.pictures = 'read';
+        fx.verdicts = (fx.verdicts ?? []).filter((v) => v.basis !== 'pictures');
+        delete fx.crossVerdicts;
+        delete fx.crossChecked;
+        set.run(JSON.stringify(fx), r.id);
+      }
+    })();
+    this.log?.(
+      `new arrivals: ${rows.length} picture books from earlier runs compared again with this run's`,
+    );
+  }
+
+  /**
+   * A held converted book that the compare has since decided is a copy (plan A: the same pages as
+   * another new book or a library book) is no longer "to look at": its open identify review goes
+   * (one you decided stays).
+   */
+  private closeSettledReviews(keys: string[]): void {
+    const ph = keys.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT f.id, f.unit_id, f.facts_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+         WHERE f.unit_id IS NOT NULL AND f.pair_key IN (${ph}) AND f.gone_at IS NULL
+           AND f.outcome IN ('identical', 'duplicate')
+           AND json_extract(f.facts_json, '$.held') = 'identify'`,
+      )
+      .all(...keys) as { id: number; unit_id: number; facts_json: string }[];
+    if (!rows.length) return;
+    const review = this.db.prepare(
+      'SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?',
+    );
+    const del = this.db.prepare('DELETE FROM calibre_arrival_reviews WHERE id = ?');
+    const setFacts = this.db.prepare(
+      'UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?',
+    );
+    const unheld = this.db.prepare(
+      `UPDATE calibre_arrival_units SET identify_json = json_remove(identify_json, '$.held')
+       WHERE id = ? AND identify_json IS NOT NULL`,
+    );
+    let n = 0;
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const rv = review.get(`identify:${r.unit_id}`) as
+          | { id: number; decision: string | null }
+          | undefined;
+        if (rv?.decision) continue;
+        if (rv) del.run(rv.id);
+        const fx = JSON.parse(r.facts_json) as Record<string, unknown>;
+        delete fx.held;
+        setFacts.run(JSON.stringify(fx), r.id);
+        unheld.run(r.unit_id);
+        n++;
+      }
+    })();
+    if (n)
+      this.log?.(`new arrivals: ${n} held picture books found to be copies, no longer to look at`);
+  }
+
+  /**
+   * Converted books decided "not identified", or held, under an earlier IDENTIFY_VERSION are looked
+   * at again (their names kept, the stores asked again; answers already in come from the fetch
+   * cache). A book whose identify review you decided stays as you decided it.
    */
   private reopenIdentified(keys: string[]): void {
     const ph = keys.map(() => '?').join(', ');
@@ -5048,7 +5181,9 @@ export class BookArrivals {
         `SELECT f.id, f.unit_id, f.facts_json, u.identify_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
            JOIN calibre_arrival_units u ON u.id = f.unit_id
          WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
-           AND f.pair_key IN (${ph}) AND json_extract(f.facts_json, '$.identified') = 'no'
+           AND f.pair_key IN (${ph})
+           AND (json_extract(f.facts_json, '$.identified') = 'no'
+             OR json_extract(f.facts_json, '$.held') = 'identify')
            AND COALESCE(json_extract(u.identify_json, '$.v'), 1) < ?`,
       )
       .all(...keys, IDENTIFY_VERSION) as {

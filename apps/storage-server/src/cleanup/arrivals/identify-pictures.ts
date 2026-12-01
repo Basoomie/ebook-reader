@@ -92,15 +92,45 @@ export function nameKey(s: string): string {
     .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '');
 }
 
-/** A volume's key: its series (by name key) and number. */
-export function volumeKey(series: string, index: number): string {
-  return `vol:${nameKey(series)}#${index}`;
+/**
+ * The edition words that make another book in a volume's key: colour, and a book of another
+ * shape (several volumes in one, or a part of one). Bonus and printing words (特典, 描き下ろし,
+ * 限定版, 新装版…) are left out: a store's title names them where the library's title doesn't, and
+ * a copy must still meet the library's copy of its volume.
+ */
+const KEY_EDITIONS = new Set([
+  'カラー',
+  'フルカラー',
+  'パートカラー',
+  '合本',
+  '分冊',
+  '単話',
+  '連載版',
+  '総集編',
+  'セット',
+]);
+
+/**
+ * A volume's key: its series (by name key), number and edition (plan B, 2026-12-01: カラー版 3 and
+ * the ordinary 3 are two books). The ordinary edition has no word, whatever a store calls it
+ * (モノクロ版 is the ordinary edition beside a カラー版), so an ordinary copy always meets the
+ * ordinary one.
+ */
+export function volumeKey(series: string, index: number, editionText = ''): string {
+  const ed = editionWords(`${editionText} ${series}`).filter((w) => KEY_EDITIONS.has(w));
+  // The edition counts once, whether the series name or the title carries it
+  // (「… カラー版」 the series, or 「… カラー版 1」 the title of the ordinary series' book).
+  let base = series.normalize('NFKC');
+  for (const w of [...KEY_EDITIONS].sort((a, b) => b.length - a.length))
+    base = base.split(`${w}版`).join('').split(w).join('');
+  return `vol:${nameKey(base) || nameKey(series)}#${index}${ed.length ? `|${ed.join(',')}` : ''}`;
 }
 
-/** The keys an identity is one volume under: its series and number, and its store id. */
+/** The keys an identity is one volume under: its series, number and edition, and its store id. */
 export function identityKeys(id: Identity): string[] {
   const out: string[] = [];
-  if (id.series && id.seriesIndex !== null) out.push(volumeKey(id.series, id.seriesIndex));
+  if (id.series && id.seriesIndex !== null)
+    out.push(volumeKey(id.series, id.seriesIndex, id.title));
   if (id.identifiers?.bookwalker) out.push(`bw:${id.identifiers.bookwalker}`);
   return out;
 }
@@ -349,8 +379,10 @@ export interface IdentifyDeps {
  * again once (never one whose review you decided).
  * 3 (the same day): AniList asked whenever a name has no Japanese (it had waited for a fetcher
  * version read from the last fetcher to report, an older one: never asked).
+ * 4 (2026-12-01, the held books' plan): every held book is looked at again too (editions in the
+ * volume key, the picture verdict before the library hold, and the rules G-L).
  */
-export const IDENTIFY_VERSION = 3;
+export const IDENTIFY_VERSION = 4;
 
 /** A request asked again after it failed waits 10 minutes, doubling, at most 2 hours. */
 export const RETRY_MIN_MS = 10 * 60_000;
