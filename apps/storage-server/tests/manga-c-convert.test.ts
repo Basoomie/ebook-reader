@@ -40,6 +40,8 @@ import { archiveFormat } from '../src/cleanup/arrivals/convert';
 import { decideExtras, pageHashes } from '../src/cleanup/arrivals/extras';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { CONVERTED_CHECK_MS } from '../src/cleanup/arrivals/converted-books';
+import { ARRIVAL_PICTURES_VERSION } from '../src/cleanup/arrivals/run';
+import { IDENTIFY_VERSION } from '../src/cleanup/arrivals/identify-pictures';
 import {
   EVIDENCE_VERSION,
   loadEvidence,
@@ -1164,7 +1166,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
           .get(unit) as { v: number | null }
       ).v;
     // Looked at again: decided anew under the current version, its review made again (same reason here).
-    expect(v(old.unit_id)).toBe(3);
+    expect(v(old.unit_id)).toBe(IDENTIFY_VERSION);
     const again = env.cleanupDb
       .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE review_key = ?`)
       .get(`identify:${old.unit_id}`) as { id: number; decision: string | null };
@@ -1177,6 +1179,109 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE id = ?`)
         .get(mine.id),
     ).toEqual({ id: mine.id, decision: 'leave' });
+  }, 300_000);
+
+  it('plans A, C, E: a later run’s copy meets the waiting books; two layouts both stay; a better copy isn’t held', async () => {
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const fileOf = (rel: string, prefix = '') =>
+      env.cleanupDb
+        .prepare(
+          `SELECT f.id, f.outcome, f.detail, f.facts_json FROM calibre_arrival_units u
+             JOIN calibre_arrival_files f ON f.unit_id = u.id
+           WHERE u.rel_path = ? AND u.entry_prefix = ? AND u.gone_at IS NULL ORDER BY f.id DESC LIMIT 1`,
+        )
+        .get(rel, prefix) as {
+        id: number;
+        outcome: string;
+        detail: string | null;
+        facts_json: string;
+      };
+    const folder = fileOf('Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ]');
+    expect(folder.outcome).toBe('new');
+    // Its own zip, the same pages smaller (not the same bytes), found by a later run.
+    const smaller = await pages(1000, 12, 500, 70);
+    // Plan C: volume 16 as single pages, and with its last two pages joined into one spread.
+    const v16 = await pages(1300, 12);
+    const put16 = (dir: string, files: Buffer[]) => {
+      fs.mkdirSync(path.join(src, dir), { recursive: true });
+      files.forEach((p, i) =>
+        fs.writeFileSync(path.join(src, `${dir}/${String(i + 1).padStart(3, '0')}.jpg`), p),
+      );
+    };
+    const spread = await sharp({
+      create: { width: 1200, height: 840, channels: 3, background: '#fff' },
+    })
+      .composite([
+        { input: await sharp(v16[10]).resize(600, 840).toBuffer(), left: 0, top: 0 },
+        { input: await sharp(v16[11]).resize(600, 840).toBuffer(), left: 600, top: 0 },
+      ])
+      .jpeg()
+      .toBuffer();
+    put16('Yotsuba/[あずまきよひこ] よつばと 第16巻 [単ページ]', v16);
+    put16('Yotsuba/[あずまきよひこ] よつばと 第16巻 [単ページ+見開き結合]', [
+      ...v16.slice(0, 10),
+      spread,
+    ]);
+    // Plan E: a sharper copy of the library's volume 13 (its pages, larger): a better copy by its
+    // pages, so the library's hold doesn't hold it.
+    const sharper = await pages(300, 12, 900, 92);
+    fs.mkdirSync(path.join(src, 'Yotsuba/[あずまきよひこ] よつばと 第13巻 [単ページ]'), {
+      recursive: true,
+    });
+    sharper.forEach((p, i) =>
+      fs.writeFileSync(
+        path.join(
+          src,
+          `Yotsuba/[あずまきよひこ] よつばと 第13巻 [単ページ]/${String(i + 1).padStart(3, '0')}.jpg`,
+        ),
+        p,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(src, 'Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ].zip'),
+      makeZip(smaller.map((data, i) => ({ name: `${String(i + 1).padStart(3, '0')}.jpg`, data }))),
+    );
+    // A run may already be going (the folder's state); the zip is then taken by the next one.
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    try {
+      env.service.arrivals.requestRun();
+    } catch {
+      // one is starting: its steps below take the zip
+    }
+    await steps();
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const zip = fileOf('Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ].zip');
+    // A copy of the folder, which stays new (its pages are as sharp or sharper).
+    expect(zip.outcome).toBe('duplicate');
+    expect(zip.detail).toContain(String(folder.id));
+    const again = fileOf('Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ]');
+    expect(again.outcome).toBe('new');
+    expect(JSON.parse(again.facts_json).picturesV).toBe(ARRIVAL_PICTURES_VERSION);
+    // Held for you no more: a copy is never added, so there is nothing to look at.
+    const zipUnit = env.cleanupDb
+      .prepare(`SELECT unit_id FROM calibre_arrival_files WHERE id = ?`)
+      .get(zip.id) as { unit_id: number };
+    const review = env.cleanupDb
+      .prepare(`SELECT decision FROM calibre_arrival_reviews WHERE review_key = ?`)
+      .get(`identify:${zipUnit.unit_id}`);
+    expect(review).toBeUndefined();
+    const better = fileOf('Yotsuba/[あずまきよひこ] よつばと 第13巻 [単ページ]');
+    expect(better.outcome).toBe('better');
+    expect(JSON.parse(better.facts_json).held).toBeUndefined();
+    // Both layouts of volume 16 stay, neither held as "the same volume".
+    for (const dir of ['[単ページ]', '[単ページ+見開き結合]']) {
+      const f = fileOf(`Yotsuba/[あずまきよひこ] よつばと 第16巻 ${dir}`);
+      expect(f.outcome).toBe('new');
+      const fx = JSON.parse(f.facts_json) as { held?: string; verdicts: { rule: string }[] };
+      expect(fx.verdicts.map((v) => v.rule)).toContain('pictures:layout');
+      expect(fx.held).toBeUndefined();
+    }
+    // Out of the way of the next tests (gone from the sources: never added).
+    for (const dir of ['第13巻 [単ページ]', '第16巻 [単ページ]', '第16巻 [単ページ+見開き結合]'])
+      fs.rmSync(path.join(src, `Yotsuba/[あずまきよひこ] よつばと ${dir}`), {
+        recursive: true,
+        force: true,
+      });
   }, 300_000);
 
   it('On with the folder’s conversion switched off adds no converted book; the folder line promises none', async () => {

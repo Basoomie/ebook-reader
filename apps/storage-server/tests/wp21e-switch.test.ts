@@ -22,6 +22,7 @@ import {
   WriteRefused,
 } from '../../cleanup-link/src/writer';
 import { LinkWorker } from '../../cleanup-link/src/worker';
+import { startFakeProc } from './helpers/fake-proc';
 import { clearHold, isHeld, setHold, AudioHoldError } from '../src/audio/audio-hold';
 import { resolveLink, saveLink, getLink } from '../src/audio/audio-links';
 import { AudioScanService } from '../src/audio/scan-service';
@@ -502,7 +503,8 @@ describe('the linking sidecar’s switch abilities (writer.ts)', () => {
       /\b(writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|rename|renameSync|unlink|unlinkSync|rmdir|rmSync|rm|link|linkSync|symlink|copyFile|cp|cpSync|utimes|chmod|chown|truncate|createWriteStream|futimes|lchown)\(|\b(O_CREAT|O_WRONLY|O_RDWR)\b/;
     for (const f of fs
       .readdirSync(LINK_SRC)
-      .filter((x) => x.endsWith('.ts') && x !== 'writer.ts')) {
+      // trash.ts (1.7.0): Calibre's trash only, checked in tests/disk1-paced-deletes.test.ts.
+      .filter((x) => x.endsWith('.ts') && x !== 'writer.ts' && x !== 'trash.ts')) {
       const src = strip(fs.readFileSync(path.join(LINK_SRC, f), 'utf8'));
       expect(src, f).not.toMatch(WRITES);
       expect(src, f).not.toMatch(/fs\.open\(/);
@@ -959,6 +961,9 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
   });
 
   async function setup() {
+    // disk1's /proc, moving (the deletion waits for its commits: disk1-paced-deletes.md).
+    const proc = startFakeProc();
+    process.env.ZFS_PROC_DIR = proc.dir;
     const dir = makeTempDir('wp21e2-switch');
     const data = path.join(dir, 'data');
     const roots = {
@@ -1020,12 +1025,14 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
       await scan.stop();
       await new Promise<void>((r) => server.close(() => r()));
       await env.close();
+      proc.stop();
     };
     const user = { Authorization: `Bearer ${env.userToken()}` };
     return {
       env,
       disk,
       roots,
+      proc,
       worker,
       user,
       scan,
@@ -1827,6 +1834,7 @@ describe('the switch through the linking sidecar and the reader', { timeout: 180
     for (const sql of [
       `SELECT * FROM audio_switch_ops WHERE run_id = 'r' AND phase = 'delete' AND state = 'planned' ORDER BY seq LIMIT 5`,
       `SELECT state, COUNT(*) AS n FROM audio_switch_ops WHERE run_id = 'r' AND phase = 'delete' GROUP BY state`,
+      `SELECT COALESCE(SUM(CASE WHEN is_dir = 0 THEN size END), 0) AS total FROM audio_switch_ops WHERE run_id = 'r' AND phase = 'delete'`,
       `SELECT id FROM audio_switch_batches WHERE run_id = 'r' AND state = 'claimed' AND lease_until < 5`,
       `SELECT * FROM audio_switch_links WHERE run_id = 'r' ORDER BY outcome, book_id LIMIT 10`,
       `SELECT * FROM audio_switch_files WHERE run_id = 'r' AND state = 'planned' ORDER BY lib_rel LIMIT 1`,

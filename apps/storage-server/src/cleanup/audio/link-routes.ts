@@ -16,6 +16,7 @@ import type { CleanupService } from '../cleanup-service';
 import type { AudioCleanupService } from './audio-cleanup-service';
 import type { LinkOpResult } from './stage6-build';
 import { BOOK_ARCHIVE_BATCH_BASE } from '../arrivals/archives';
+import { TRASH_BATCH_BASE, type TrashResult } from '../trash/calibre-trash';
 
 export interface LinkRouteOptions {
   service: CleanupService | null;
@@ -88,6 +89,36 @@ function listing(r: Record<string, unknown>): {
   return out;
 }
 
+/** 1.7.0: a trash listing's or deletion's fields, checked. */
+function trashResult(r: Record<string, unknown>): Partial<TrashResult> {
+  const out: Partial<TrashResult> = {};
+  if (Array.isArray(r.folders))
+    out.folders = (r.folders as unknown[])
+      .filter(
+        (f): f is string => typeof f === 'string' && /^(b|f|old-[A-Za-z0-9._-]{1,100})$/.test(f),
+      )
+      .slice(0, 100);
+  if (Array.isArray(r.trashEntries) && r.trashEntries.length <= 5000) {
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    out.trashEntries = [];
+    for (const e of r.trashEntries as Record<string, unknown>[]) {
+      if (typeof e !== 'object' || e === null || typeof e.name !== 'string') continue;
+      if (!e.name || e.name.length > 255 || /[/\\\0]/.test(e.name)) continue;
+      const ino = n(e.ino);
+      const dev = n(e.dev);
+      const mtimeMs = n(e.mtimeMs);
+      const bytes = n(e.bytes);
+      const files = n(e.files);
+      if (ino === null || dev === null || mtimeMs === null || bytes === null || files === null)
+        continue;
+      out.trashEntries.push({ name: e.name, dir: e.dir === true, ino, dev, mtimeMs, bytes, files });
+    }
+  }
+  if (typeof r.more === 'boolean') out.more = r.more;
+  if (typeof r.files === 'number' && r.files >= 0) out.files = r.files;
+  return out;
+}
+
 export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
   const router = express.Router();
   router.use('/cleanup-link', requireLinkToken(options));
@@ -123,6 +154,7 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
       // English library's switch and daily run as well.
       res.json(
         options.service?.arrivals.archivesActive() ||
+          options.service?.trash.active() ||
           audioServices(options).some((s) => s !== options.audio && s.linkActive())
           ? { ...answer, active: true, pollSeconds: 1 }
           : answer,
@@ -140,6 +172,8 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
       batch = s.linkClaim();
       if (batch) break;
     }
+    // Calibre's trash at disk1's pace (disk1-paced-deletes.md), then the Calibre import's archives.
+    batch ??= options.service?.trash.claim() ?? null;
     res.json({ batch: batch ?? options.service?.arrivals.archiveClaim() ?? null });
   });
 
@@ -178,9 +212,15 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
         ...listing(r),
         bytes: typeof r.bytes === 'number' && r.bytes >= 0 ? r.bytes : undefined,
         absRewrote: r.absRewrote === true,
+        // 1.7.0: Calibre's trash (its folders, a page of entries, the files an entry held).
+        ...trashResult(r),
       });
     }
     try {
+      if (id >= TRASH_BATCH_BASE && options.service) {
+        res.json(options.service.trash.report(id, clean as unknown as TrashResult[]));
+        return;
+      }
       if (id >= BOOK_ARCHIVE_BATCH_BASE && options.service) {
         res.json(
           options.service.arrivals.archiveReport(

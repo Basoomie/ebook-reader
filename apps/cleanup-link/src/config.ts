@@ -19,9 +19,27 @@ export interface LinkConfig {
   archiveCharset: string;
   /** WP20g: 7-Zip (reads split archive sets; never writes files itself). */
   sevenZip: string;
+  /**
+   * 1.7.0 (disk1-paced-deletes.md): where /proc is (the host's ZFS and parity state; a stand-in
+   * folder in tests), the pool to watch when a batch names none, and a sync counting as slow.
+   */
+  procDir: string;
+  diskPool: string;
+  slowSyncSeconds: number;
+  /** A delete batch whose listed files pass this many bytes is refused whole. */
+  deleteMaxBatchBytes: number;
+  /** Calibre's libraries under dataDir (their `.caltrash` only is ever touched). */
+  booksSubdir: string;
+  /** An entry of a Calibre trash's b or f younger than this is never deleted (days). */
+  trashMinAgeDays: number;
 }
 
 export class ConfigError extends Error {}
+
+function positive(value: string | undefined, fallback: number): number {
+  const n = Number(value ?? '');
+  return value !== undefined && value.trim() !== '' && Number.isFinite(n) && n > 0 ? n : fallback;
+}
 
 function mode(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value.trim() === '') return fallback;
@@ -51,6 +69,12 @@ export function loadConfig(env: Record<string, string | undefined>): LinkConfig 
     serverTimeoutSeconds: Number.isFinite(t) && t > 0 ? t : 60,
     bsdtar: (env.BSDTAR ?? 'bsdtar').trim() || 'bsdtar',
     archiveCharset: (env.ARCHIVE_CHARSET ?? 'CP932').trim() || 'CP932',
-    sevenZip: (env.SEVENZIP ?? '7zz').trim() || '7zz'
+    sevenZip: (env.SEVENZIP ?? '7zz').trim() || '7zz',
+    procDir: (env.ZFS_PROC_DIR ?? '/proc').trim() || '/proc',
+    diskPool: (env.DISK_POOL ?? 'disk1').trim() || 'disk1',
+    slowSyncSeconds: positive(env.SLOW_SYNC_SECONDS, 5),
+    deleteMaxBatchBytes: positive(env.DELETE_MAX_BATCH_GB, 20) * 1024 ** 3,
+    booksSubdir: (env.CALIBRE_BOOKS_SUBDIR ?? 'media/books').trim() || 'media/books',
+    trashMinAgeDays: positive(env.TRASH_MIN_AGE_DAYS, 7)
   };
 }

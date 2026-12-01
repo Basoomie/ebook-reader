@@ -379,11 +379,15 @@ export class ArrivalConversions {
         `SELECT file_id FROM calibre_arrival_units WHERE (id = ? OR parent_id = ?) AND file_id IS NOT NULL`,
       )
       .all(u.id, u.id) as { file_id: number }[];
+    // A book in Calibre keeps its row; one not added yet ('better' is also a better copy waiting
+    // for its add) is gone with its source, never added from the store.
     for (const f of files)
       this.db
         .prepare(
           `UPDATE calibre_arrival_files SET gone_at = ? WHERE id = ? AND gone_at IS NULL
-             AND outcome NOT IN ('added', 'better')`,
+             AND outcome <> 'added'
+             AND NOT EXISTS (SELECT 1 FROM calibre_arrival_batch_items i
+                              WHERE i.file_id = calibre_arrival_files.id AND i.state = 'added')`,
         )
         .run(now, f.file_id);
   }

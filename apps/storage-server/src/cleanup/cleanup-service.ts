@@ -5,6 +5,9 @@
  * of it can affect reading (it only reads Calibre, and writes cleanup.db plus the
  * handoff's book_sources rows in ttsu.db).
  */
+import { DiskPace } from './disk-pace';
+import { CalibreTrash } from './trash/calibre-trash';
+import { procDir } from '../disk/zfs-state';
 import { stage4Write, type Stage4Write, type WriteBatchRow } from './stage4/write-progress';
 import type Database from 'better-sqlite3';
 import { existsSync } from 'fs';
@@ -199,6 +202,8 @@ export interface CleanupServiceOptions {
   counterBuild?: string;
   /** The disk lock shared with the audiobook cleanup (WP21a); a new one when not given. */
   diskLock?: DiskLock;
+  /** Tests: a pace reading a stand-in /proc. */
+  diskPace?: DiskPace;
   leaseSeconds?: number;
   /**
    * The shared AI layer (src/ai/core.ts; one per server). Tests may leave it out: a core on
@@ -247,6 +252,10 @@ export class CleanupService {
   readonly secrets: SecretStore;
   /** One disk-heavy job at a time across the Calibre and audiobook cleanups (WP21a). */
   readonly diskLock: DiskLock;
+  /** The pace of every bulk delete on disk1 (disk1-paced-deletes.md). */
+  readonly diskPace: DiskPace;
+  /** Calibre's trash, emptied at disk1's pace (disk1-paced-deletes.md). */
+  readonly trash: CalibreTrash;
   readonly batches: BatchService;
   /** Stage 4 (WP20d): the fetch queue and the online-sources analysis (Preview only). */
   readonly fetchQueue: FetchQueue;
@@ -317,6 +326,18 @@ export class CleanupService {
       log: this.log,
     });
     this.diskLock = opts.diskLock ?? new DiskLock();
+    this.diskPace =
+      opts.diskPace ??
+      new DiskPace({ settings: () => getSettings(this.db).disk, procDir: procDir() });
+    this.trash = new CalibreTrash({
+      db: opts.cleanup,
+      libraries: () => this.cleanupLibraries(),
+      folderOf: (lib) => getLibrary(opts.main, lib)?.folder ?? null,
+      lock: this.diskLock,
+      pace: this.diskPace,
+      settings: () => getSettings(this.db).disk,
+      log: (m) => this.log(m),
+    });
     // A batch being applied is Calibre's own disk work: audiobook jobs wait for it too.
     // A Calibre stage that is On with work left counts as using the disk also between its
     // batches (found live 2026-11-17: 2-6 min gaps while the reader's index takes in a batch).
@@ -919,6 +940,7 @@ export class CleanupService {
     if (timer) {
       this.timer = setInterval(() => void this.tick(), TICK_MS);
       this.timer.unref();
+      this.trash.start();
     }
     void this.tick();
   }
@@ -927,6 +949,7 @@ export class CleanupService {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     await this.ticking;
+    await this.trash.stop();
     for (const P of this.allParts()) {
       await P.analysing;
       await P.analysing2;

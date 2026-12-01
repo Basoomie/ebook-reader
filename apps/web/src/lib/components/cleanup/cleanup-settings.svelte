@@ -364,6 +364,19 @@
                 cacheMaxGB: Number(settings.convert.cacheMaxGB)
               }
             }
+          : {}),
+        // Deleting on disk1 (disk1-paced-deletes.md): only when the server knows them.
+        ...(settings.disk
+          ? {
+              disk: {
+                pool: settings.disk.pool,
+                deleteBatchGb: Number(settings.disk.deleteBatchGb),
+                slowSyncSeconds: Number(settings.disk.slowSyncSeconds),
+                commitGroups: Number(settings.disk.commitGroups),
+                trashKeepDays: Number(settings.disk.trashKeepDays),
+                trashListHours: Number(settings.disk.trashListHours)
+              }
+            }
           : {})
       });
       settings = answer.settings;
@@ -1289,6 +1302,78 @@
             />
           </label>
         {/if}
+      </fieldset>
+    {/if}
+
+    {#if settings.disk}
+      <!-- disk1-paced-deletes.md: every bulk delete on disk1 goes at the pool's pace. -->
+      <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-disk">
+        <legend class={legend}>Deleting on disk1</legend>
+        <p class="text-c-muted sm:col-span-2">
+          Large deletions (an old audiobook library, Calibre’s trash) go a few GB at a time. After
+          each batch the pool must finish writing it; nothing is deleted while a parity check runs
+          or while the pool’s writes are slow.
+        </p>
+        <label class={field}>
+          <span class={label}>ZFS pool of the deleted folders</span>
+          <input class="c-input" type="text" bind:value={settings.disk.pool} />
+        </label>
+        <label class={field}>
+          <span class={label}>Freed per batch, at most (GB)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="0.1"
+            max="20"
+            step="0.1"
+            bind:value={settings.disk.deleteBatchGb}
+            data-testid="cleanup-disk-batch-gb"
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>A write counts as slow after (seconds)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="1"
+            max="120"
+            step="1"
+            bind:value={settings.disk.slowSyncSeconds}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Writes the pool finishes after each batch</span>
+          <input
+            class="c-input"
+            type="number"
+            min="1"
+            max="10"
+            step="1"
+            bind:value={settings.disk.commitGroups}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Calibre’s trash: delete removed books after (days)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="7"
+            max="365"
+            step="1"
+            bind:value={settings.disk.trashKeepDays}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Calibre’s trash: list it again after (hours)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="1"
+            max="168"
+            step="1"
+            bind:value={settings.disk.trashListHours}
+          />
+        </label>
       </fieldset>
     {/if}
 

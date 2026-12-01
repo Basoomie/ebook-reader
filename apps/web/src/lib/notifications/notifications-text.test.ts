@@ -44,7 +44,7 @@ describe('notifications text', () => {
     );
   });
 
-  it('has the seven wait times with the server’s limits', () => {
+  it('has the eight wait times with the server’s limits', () => {
     expect(WAIT_FIELDS.map((w) => w.key)).toEqual([
       'pcWaitingHours',
       'pcProblemMinutes',
@@ -52,7 +52,8 @@ describe('notifications text', () => {
       'fetchHelperMinutes',
       'refusalQuietHours',
       'seriesArrivalWaitHours',
-      'indexBehindMinutes'
+      'indexBehindMinutes',
+      'diskSyncBehindSeconds'
     ]);
   });
 

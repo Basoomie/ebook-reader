@@ -24,6 +24,14 @@ import { parseBwDetail, parseBwList, type Candidate } from '../stage4/parse';
 import { closeTitles, pickByVolume, pyQuote } from '../stage4/pick';
 import type { FetchQueue } from '../stage4/queue';
 import { parseName, type NameFacts } from './identify-names';
+import {
+  ndlCandidates,
+  ndlNames,
+  ndlSearchUrl,
+  ndlThumbnailUrl,
+  parseNdlPrints,
+  type NdlPrint,
+} from './identify-ndl';
 
 /** The fetcher that reaches AniList (its host, and JSON request bodies). */
 export const ANILIST_FETCHER_VERSION = '1.7.0';
@@ -35,7 +43,7 @@ const PRIORITY = -1;
 export type Names = NameFacts & { series: string | null };
 
 export interface Identity {
-  how: 'library' | 'bookwalker';
+  how: 'library' | 'bookwalker' | 'ndl';
   title: string;
   authors: string[];
   series: string | null;
@@ -47,10 +55,31 @@ export interface Identity {
 
 export interface IdentifyState {
   names: Names;
-  step: 'start' | 'anilist' | 'search' | 'series' | 'detail' | 'image' | 'decided';
+  step:
+    | 'start'
+    | 'anilist'
+    | 'search'
+    | 'series'
+    | 'detail'
+    | 'image'
+    | 'ndl'
+    | 'ndlCover'
+    | 'decided';
   native?: string | null;
   query?: string;
-  req?: { anilist?: number; search?: number; series?: number; detail?: number; image?: number };
+  req?: {
+    anilist?: number;
+    search?: number;
+    series?: number;
+    detail?: number;
+    image?: number;
+    ndl?: number;
+    ndlCovers?: { isbn: string; id: number }[];
+  };
+  /** Plan H: why the stores could not identify it (kept while NDL Search is asked). */
+  ndlWhy?: string;
+  /** Plan H: NDL's print records of its work and volume (the covers asked). */
+  ndlPrints?: NdlPrint[];
   pick?: { url: string; title: string } | null;
   detail?: { title: string; credits: { role: string; name: string }[]; image: string | null };
   /** The hashes the book's cover may be found under (scanHashes of its first pages). */
@@ -86,21 +115,55 @@ export function oneSpelling(known: Map<string, string>, series: string): string 
 
 /** The key two names are compared by (width, case, spaces and marks folded). */
 export function nameKey(s: string): string {
-  return s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '');
+  return (
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      // キス×シス, キスｘシス, Kiss×sis: one name (plan J).
+      .replace(/×/g, 'x')
+      .replace(/[\s・·、。,.!?！？~〜～:：\-‐―—−'"「」『』()（）[\]【】＜＞<>]+/g, '')
+  );
 }
 
-/** A volume's key: its series (by name key) and number. */
-export function volumeKey(series: string, index: number): string {
-  return `vol:${nameKey(series)}#${index}`;
+/**
+ * The edition words that make another book in a volume's key: colour, and a book of another
+ * shape (several volumes in one, or a part of one). Bonus and printing words (特典, 描き下ろし,
+ * 限定版, 新装版…) are left out: a store's title names them where the library's title doesn't, and
+ * a copy must still meet the library's copy of its volume.
+ */
+const KEY_EDITIONS = new Set([
+  'カラー',
+  'フルカラー',
+  'パートカラー',
+  '合本',
+  '分冊',
+  '単話',
+  '連載版',
+  '総集編',
+  'セット',
+]);
+
+/**
+ * A volume's key: its series (by name key), number and edition (plan B, 2026-12-01: カラー版 3 and
+ * the ordinary 3 are two books). The ordinary edition has no word, whatever a store calls it
+ * (モノクロ版 is the ordinary edition beside a カラー版), so an ordinary copy always meets the
+ * ordinary one.
+ */
+export function volumeKey(series: string, index: number, editionText = ''): string {
+  const ed = editionWords(`${editionText} ${series}`).filter((w) => KEY_EDITIONS.has(w));
+  // The edition counts once, whether the series name or the title carries it
+  // (「… カラー版」 the series, or 「… カラー版 1」 the title of the ordinary series' book).
+  let base = series.normalize('NFKC');
+  for (const w of [...KEY_EDITIONS].sort((a, b) => b.length - a.length))
+    base = base.split(`${w}版`).join('').split(w).join('');
+  return `vol:${nameKey(base) || nameKey(series)}#${index}${ed.length ? `|${ed.join(',')}` : ''}`;
 }
 
-/** The keys an identity is one volume under: its series and number, and its store id. */
+/** The keys an identity is one volume under: its series, number and edition, and its store id. */
 export function identityKeys(id: Identity): string[] {
   const out: string[] = [];
-  if (id.series && id.seriesIndex !== null) out.push(volumeKey(id.series, id.seriesIndex));
+  if (id.series && id.seriesIndex !== null)
+    out.push(volumeKey(id.series, id.seriesIndex, id.title));
   if (id.identifiers?.bookwalker) out.push(`bw:${id.identifiers.bookwalker}`);
   return out;
 }
@@ -151,6 +214,35 @@ export function libraryIdentity(n: Names, manga: Map<string, LibraryManga[]>): I
 const isRecord = (c: Candidate) => /\/de[0-9a-f-]{20,}/.test(c[0]);
 
 /**
+ * Each BOOK☆WALKER search result's category, by its link (pure): the tag beside its title
+ * (「マンガ」, 「ラノベ」, 「文芸」, 「新文芸」, 「実用」…). Plan G (2026-12-01): 「狼と香辛料 10」 took the
+ * light novel's series list (電撃文庫), 「日常 1」 「異能バトルは日常系のなかで」's.
+ */
+export function parseBwKinds(body: Buffer | string): Map<string, string> {
+  const h = typeof body === 'string' ? body : body.toString('utf8');
+  const out = new Map<string, string>();
+  for (const item of h.split('class="m-book-item ').slice(1)) {
+    const url =
+      /<a href="(https:\/\/bookwalker\.jp\/(?:de[0-9a-f-]{20,}|series\/\d+\/list)\/)"\s+class="m-book-item__title"/.exec(
+        item,
+      )?.[1];
+    const tag = /class="a-tag-[A-Za-z-]+">\s*([^<]+?)\s*</.exec(item)?.[1];
+    if (url && tag && !out.has(url)) out.set(url, tag);
+  }
+  return out;
+}
+
+/** A store title as a work's name: its labels in brackets and its numbers set aside. */
+function workKey(t: string): string {
+  return nameKey(
+    t
+      .normalize('NFKC')
+      .replace(/[(（][^)）]*[)）]/g, ' ')
+      .replace(/第?\d+巻?/g, ' '),
+  );
+}
+
+/**
  * stage 4's BOOK☆WALKER pick for a book's title and volume, among close titles (pure). A search
  * (its first 8 results, as stage 4: recommendations follow) may pick a series, whose list is read
  * next (BOOK☆WALKER's search shows a manga's volumes as one series result: 「夏目友人帳」 for
@@ -168,15 +260,46 @@ export function pickRecord(
    * cover is the same jacket art, so the cover check can't tell them apart).
    */
   editions: string[] = editionWords(query),
+  /**
+   * Plan G: the search results' categories (parseBwKinds); a result another category tags
+   * (light novel, prose…) is never the manga's.
+   */
+  kinds?: Map<string, string>,
+  /**
+   * Plan J: other names of the work (the folder's English name beside the Japanese one AniList
+   * gives: 「Pandora Hearts」 is BOOK☆WALKER's 「PandoraHearts」, which 「パンドラハーツ」 never met).
+   */
+  aliases: string[] = [],
 ): Candidate | null {
   const sameEdition = (c: Candidate) => editionWords(c[1]).join('|') === editions.join('|');
+  const pool = kinds ? results.filter((c) => (kinds.get(c[0]) ?? 'マンガ') === 'マンガ') : results;
+  if (!seriesList) {
+    // Plan G: the work itself, by its own name, wherever it stands among the results (「ドラえもん
+    // （てんとう虫コミックス）」 came 9th, after 「大長編ドラえもん」; 「男子高校生の日常」 1st, yet a
+    // record 「…男子高校生たちの日常 1巻」 won): a record of that name with the number, else the
+    // series of that name.
+    const own = new Set([base, ...aliases].map(workKey).filter(Boolean));
+    const same = pool.filter((c) => sameEdition(c) && own.has(workKey(c[1])));
+    const record = pickByVolume(query, same.filter(isRecord), false, true);
+    if (record) return record;
+    const series = same.find((c) => !isRecord(c));
+    if (series) return series;
+  }
   if (seriesList) {
-    const vols = results.filter((c) => isRecord(c) && sameEdition(c));
-    return pickByVolume(query, closeTitles(query, vols), false, true);
+    const vols = pool.filter((c) => isRecord(c) && sameEdition(c));
+    // Plan L: the volumes named as the work, by their numbers (closeTitles refused every
+    // 「ドラえもん（１０）」 to 「ドラえもん（４５）」 for 「ドラえもん 10」-「ドラえもん 45」: a two-digit
+    // number outweighs a short title's letter pairs), then the close titles as before.
+    const own = new Set([base, ...aliases].map(workKey).filter(Boolean));
+    const named = vols.filter((c) => own.has(workKey(c[1])));
+    return (
+      pickByVolume(query, named, false, true) ??
+      pickByVolume(query, closeTitles(query, vols), false, true)
+    );
   }
   // A series result compared with the numbered query fails a two-digit volume (「ソウルイーター 25」
   // against 「ソウルイーター」: 6 of 8 letter pairs, below the bar; stop 1's sample).
-  const close = results
+  const close = pool
     .slice(0, 8)
     .filter((c) => sameEdition(c) && closeTitles(isRecord(c) ? query : base, [c]).length > 0);
   return pickByVolume(query, close, false, isRecord);
@@ -254,6 +377,23 @@ async function cropHash(
   }
 }
 
+/** A picture turned a quarter either way, margins cut (plan I: jackets scanned sideways). */
+async function turned(
+  bytes: Buffer,
+  deg: 90 | 270,
+): Promise<{ buf: Buffer; w: number; h: number } | null> {
+  try {
+    return await trimmed(
+      await sharp(bytes, { failOn: 'none', limitInputPixels: 100_000_000 })
+        .rotate()
+        .rotate(deg)
+        .toBuffer(),
+    );
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The hashes a book's cover may be found under (pure but for the pictures): each of its first
  * pages whole (margins cut), and where a page is a scanned jacket (wider than tall) a window of
@@ -267,13 +407,22 @@ export async function scanHashes(pages: Buffer[]): Promise<string[]> {
     if (!t) continue;
     const whole = await pictureHash(t.buf);
     if (whole) out.add(whole);
-    if (t.w / t.h <= 1.05) continue;
-    for (const a of COVER_ASPECTS) {
-      const cw = Math.min(t.w, t.h * a);
-      for (let k = 0; k <= JACKET_STEPS; k++) {
-        const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
-        if (h) out.add(h);
+    if (t.w / t.h > 1.05)
+      for (const a of COVER_ASPECTS) {
+        const cw = Math.min(t.w, t.h * a);
+        for (let k = 0; k <= JACKET_STEPS; k++) {
+          const h = await cropHash(t, ((t.w - cw) * k) / JACKET_STEPS, cw);
+          if (h) out.add(h);
+        }
       }
+    // Plan I (2026-12-01): a cover scanned sideways (のんのんびより 2: 14 bits as it is, 4
+    // turned): the page turned a quarter either way, whole. (Windows down a turned jacket matched
+    // nothing in the measurement and cost ~170 hashes a book on the server's main thread.)
+    for (const deg of [90, 270] as const) {
+      const r = await turned(page, deg);
+      if (!r) continue;
+      const whole = await pictureHash(r.buf);
+      if (whole) out.add(whole);
     }
   }
   return [...out];
@@ -349,8 +498,10 @@ export interface IdentifyDeps {
  * again once (never one whose review you decided).
  * 3 (the same day): AniList asked whenever a name has no Japanese (it had waited for a fetcher
  * version read from the last fetcher to report, an older one: never asked).
+ * 4 (2026-12-01, the held books' plan): every held book is looked at again too (editions in the
+ * volume key, the picture verdict before the library hold, and the rules G-L).
  */
-export const IDENTIFY_VERSION = 3;
+export const IDENTIFY_VERSION = 4;
 
 /** A request asked again after it failed waits 10 minutes, doubling, at most 2 hours. */
 export const RETRY_MIN_MS = 10 * 60_000;
@@ -394,7 +545,28 @@ export async function identifyStep(
     identity: null,
     held: why,
   });
+  // Plan H: before a book the stores could not identify waits, NDL Search's print records.
+  const work = () =>
+    ((st.native && !n.japanese ? st.native : n.title) || '')
+      .replace(/(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi, '×')
+      .trim();
+  const toNdl = (why: string, from: IdentifyState = st): IdentifyState => {
+    if (n.volume === null || !work())
+      return { ...from, step: 'decided', identity: null, held: why };
+    const id = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: `ndl-print:${work()}`,
+        url: ndlSearchUrl(work()),
+        priority: PRIORITY,
+      },
+      waiter,
+    ).id;
+    return { ...from, step: 'ndl', ndlWhy: why, req: { ...from.req, ndl: id } };
+  };
   if (st.step === 'decided') return st;
+  if (st.step === 'ndl' || st.step === 'ndlCover')
+    return ndlStep(d, q, waiter, epubFile, st, webpage);
   if (st.step === 'start') {
     const lib = libraryIdentity(n, d.manga());
     if (lib) return { ...st, step: 'decided', identity: lib, held: webpage ? 'webpage' : null };
@@ -421,7 +593,12 @@ export async function identifyStep(
     const id = st.req?.anilist;
     if (id !== undefined && !answered(q, st, id)) return { ...st };
     const native = id !== undefined ? anilistNative(q.readAnswer(id)) : null;
-    const base = native && !n.japanese ? native : n.title;
+    // Plan J: an x between katakana is the × the stores write (AniList: 「キスｘシス」; BOOK☆WALKER:
+    // 「キス×シス」).
+    const base = (native && !n.japanese ? native : n.title).replace(
+      /(?<=[゠-ヿ])[xｘＸ](?=[゠-ヿ])/gi,
+      '×',
+    );
     const query = vol ? `${base} ${vol}` : base;
     const sid = q.enqueue(
       {
@@ -441,10 +618,18 @@ export async function identifyStep(
     const body = q.readAnswer(id);
     const base = st.native && !n.japanese ? st.native : n.title;
     const pick = body
-      ? pickRecord(st.query!, parseBwList(body), list, base, bookEditions(n))
+      ? pickRecord(
+          st.query!,
+          parseBwList(body),
+          list,
+          base,
+          bookEditions(n),
+          list ? undefined : parseBwKinds(body),
+          n.japanese ? [] : [n.title],
+        )
       : null;
     if (!pick)
-      return hold(
+      return toNdl(
         list
           ? 'The store’s series list has no volume with its title and number'
           : 'No store record has its title and volume',
@@ -495,17 +680,12 @@ export async function identifyStep(
   const distance = coverDistance(coverHashes, pageHashes);
   const record = { url: st.pick!.url, title: st.detail!.title, distance };
   if (distance === null || distance > d.coverMaxBits)
-    return {
-      ...st,
-      pageHashes,
-      step: 'decided',
-      identity: null,
-      held:
-        distance === null
-          ? 'The store record’s cover could not be compared with its first page'
-          : `The store record’s cover is not its first page (${distance} bits apart)`,
-      pick: { url: record.url, title: record.title },
-    };
+    return toNdl(
+      distance === null
+        ? 'The store record’s cover could not be compared with its first page'
+        : `The store record’s cover is not its first page (${distance} bits apart)`,
+      { ...st, pageHashes, pick: { url: record.url, title: record.title } },
+    );
   const uuid = /bookwalker\.jp\/de([0-9a-f-]{36})/.exec(record.url)?.[1];
   const authors = authorsOf(st.detail!.credits);
   return {
@@ -521,6 +701,103 @@ export async function identifyStep(
       seriesIndex: n.volume,
       ...(uuid ? { identifiers: { bookwalker: uuid } } : {}),
       record,
+    },
+  };
+}
+
+/**
+ * Plan H's steps: NDL Search's answer gives the candidates (identify-ndl.ts), their covers are
+ * asked, then each is compared with the book's first pages; exactly one ISBN shown is the book.
+ */
+/**
+ * Whether NDL's cover thumbnails are asked (plan H). Off: NDL Search's /thumbnail/ answers the
+ * fetcher 403 (live, 2026-12-01: every request, 919 bytes); another cover source is the user's
+ * choice (a new fetch host).
+ */
+export const NDL_COVERS = false;
+
+/** The print records found, for the reason a book waits (「print records: 9784…, 9784…」). */
+function printsNamed(prints: NdlPrint[]): string {
+  return prints.length
+    ? `print record${prints.length > 1 ? 's' : ''} of this volume (ISBN ${prints.map((p) => p.isbn).join(', ')}), but no cover to compare with its first page`
+    : 'no print record of this volume';
+}
+
+async function ndlStep(
+  d: IdentifyDeps,
+  q: FetchQueue,
+  waiter: { libraryId: string; uuid: string; step: string },
+  epubFile: string,
+  st: IdentifyState,
+  webpage: boolean,
+): Promise<IdentifyState> {
+  const n = st.names;
+  const why = st.ndlWhy ?? 'No store record has its title and volume';
+  const hold = (more: string): IdentifyState => ({
+    ...st,
+    step: 'decided',
+    identity: null,
+    held: `${why} (NDL Search: ${more})`,
+  });
+  if (st.step === 'ndl') {
+    const id = st.req!.ndl!;
+    if (!answered(q, st, id)) return { ...st };
+    const prints = parseNdlPrints(q.readAnswer(id) ?? '') ?? [];
+    const work = (st.native && !n.japanese ? st.native : n.title) || '';
+    const cands = ndlCandidates(prints, work, n.volume, nameKey);
+    if (!cands.length) return hold('no print record of this volume');
+    // NDL refuses its cover thumbnails to the fetcher (HTTP 403, live 2026-12-01): without a cover
+    // to compare, a print record never identifies the book by itself. It is named in the reason.
+    if (!NDL_COVERS) return { ...hold(printsNamed(cands)), ndlPrints: cands };
+    const covers = cands.map((c) => ({
+      isbn: c.isbn,
+      id: q.enqueue(
+        {
+          site: 'ndlsearch',
+          key: ndlThumbnailUrl(c.isbn),
+          url: ndlThumbnailUrl(c.isbn),
+          priority: PRIORITY,
+        },
+        waiter,
+      ).id,
+    }));
+    return { ...st, step: 'ndlCover', ndlPrints: cands, req: { ...st.req, ndlCovers: covers } };
+  }
+  // A book asked for covers before they were found refused waits for none of them.
+  if (!NDL_COVERS) return hold(printsNamed(st.ndlPrints ?? []));
+  const covers = st.req?.ndlCovers ?? [];
+  for (const c of covers) if (!answered(q, st, c.id)) return { ...st };
+  const pageHashes = st.pageHashes ?? (await scanHashes(await firstPages(epubFile)));
+  const shown: { isbn: string; distance: number }[] = [];
+  for (const c of covers) {
+    const img = q.readAnswer(c.id);
+    if (!img) continue;
+    const dist = coverDistance(await storeHashes(img), pageHashes);
+    if (dist !== null && dist <= d.coverMaxBits) shown.push({ isbn: c.isbn, distance: dist });
+  }
+  if (!shown.length) return { ...hold('no print record’s cover is its first page'), pageHashes };
+  if (shown.length > 1)
+    return { ...hold('several print records’ covers are its first page'), pageHashes };
+  const p = (st.ndlPrints ?? []).find((x) => x.isbn === shown[0].isbn)!;
+  const work = (st.native && !n.japanese ? st.native : n.title) || p.title;
+  const authors = ndlNames(p.creators);
+  return {
+    ...st,
+    pageHashes,
+    step: 'decided',
+    held: webpage ? 'webpage' : null,
+    identity: {
+      how: 'ndl',
+      title: `${work} ${n.volume}`,
+      authors: authors.length ? authors : n.authors,
+      series: work,
+      seriesIndex: n.volume,
+      identifiers: { isbn: p.isbn },
+      record: {
+        url: `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${p.isbn}`,
+        title: p.vol ? `${p.title} ${p.vol}` : p.title,
+        distance: shown[0].distance,
+      },
     },
   };
 }

@@ -163,6 +163,14 @@ const EVENTS: EventDef[] = [
     label: 'Calibre changes haven’t reached the reader for a while (the index is behind)',
     kind: 'now',
   },
+  // The NAS stall of 2026-12-01 (disk1-paced-deletes.md): a ZFS pool that stops committing
+  // holds every write to it, and on Unraid every share with it.
+  {
+    id: 'disk_sync_behind',
+    section: 'data',
+    label: 'A disk of the NAS falls behind writing (ZFS)',
+    kind: 'now',
+  },
   {
     id: 'snapshot_failed',
     section: 'data',

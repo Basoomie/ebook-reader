@@ -31,6 +31,8 @@ import {
   type LibraryManga,
   RETRY_MIN_MS,
   oneSpelling,
+  identityKeys,
+  volumeKey,
 } from '../src/cleanup/arrivals/identify-pictures';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
@@ -137,9 +139,10 @@ describe('manga C: identification rules (pure)', () => {
         [],
       ),
     ).toBeNull();
-    // A two-digit volume: the series is compared with the title without its number.
+    // A two-digit volume: the series is compared with the title without its number (plan G: the
+    // work's own name is found with its number set aside, however the title is given).
     const soul: [string, string][] = [['https://bookwalker.jp/series/9/list/', 'ソウルイーター']];
-    expect(pickRecord('ソウルイーター 25', soul)).toBeNull();
+    expect(pickRecord('ソウルイーター 25', soul)?.[0]).toBe(soul[0][0]);
     expect(pickRecord('ソウルイーター 25', soul, false, 'ソウルイーター')?.[0]).toBe(soul[0][0]);
     expect(
       pickRecord(
@@ -303,6 +306,71 @@ describe('manga C: identification through the fetch queue', () => {
   };
   const jpeg = (b: Buffer) => sharp(b).resize(300).jpeg({ quality: 70 }).toBuffer();
 
+  it('plan H: NDL’s print records of the volume are named; without a cover none identifies the book', async () => {
+    const ndl = (items: [string, string, string][]) =>
+      `<rss><channel>${items
+        .map(
+          ([title, vol, isbn]) =>
+            `<item><title>${title}</title><dcndl:volume>${vol}</dcndl:volume><dc:creator>あずま, きよひこ, 1968-</dc:creator><dc:identifier xsi:type="dcndl:ISBN">${isbn}</dc:identifier></item>`,
+        )
+        .join('')}</channel></rss>`;
+    const asked: string[] = [];
+    const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) => {
+      asked.push(url);
+      if (url.includes('/api/opensearch'))
+        return ndl([
+          ['よつばと!', '1', '9784840224581'],
+          ['よつばと!', '2', '9784840226776'],
+          ['あずまんが大王', '1', '9784840225007'],
+        ]);
+      return url.includes('bookwalker.jp/search/') ? '<html></html>' : null;
+    });
+    // NDL refuses its thumbnails (403, live 2026-12-01): none is asked.
+    expect(asked.some((u) => u.includes('/thumbnail/'))).toBe(false);
+    expect(st.identity).toBeNull();
+    expect(st.held).toBe(
+      'No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784840224581), but no cover to compare with its first page)',
+    );
+  });
+
+  it('plan H: no print record of the volume: it waits, the reason said', async () => {
+    const st = await run(bookNames(['Yotsuba', 'よつばと! 第01巻']), (url) =>
+      url.includes('/api/opensearch')
+        ? `<rss><channel><item><title>よつばと!</title><dcndl:volume>2</dcndl:volume><dc:identifier xsi:type="dcndl:ISBN">9784840226776</dc:identifier></item></channel></rss>`
+        : '<html></html>',
+    );
+    expect(st.identity).toBeNull();
+    expect(st.held).toBe(
+      'No store record has its title and volume (NDL Search: no print record of this volume)',
+    );
+  });
+
+  it('plan H: queued NDL cover requests are given up, nothing else of the site', () => {
+    const cover = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: 'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
+        url: 'https://ndlsearch.ndl.go.jp/thumbnail/9784840224581.jpg',
+        priority: -1,
+      },
+      { libraryId: 'lib', uuid: 'unit:1', step: 'convert-identify' },
+    ).id;
+    const search = q.enqueue(
+      {
+        site: 'ndlsearch',
+        key: 'isbn:9784840224581',
+        url: 'https://ndlsearch.ndl.go.jp/api/opensearch?isbn=9784840224581',
+        priority: -1,
+      },
+      { libraryId: 'lib', uuid: 'unit:1', step: 'convert-identify' },
+    ).id;
+    expect(
+      q.giveUpQueuedUrls('ndlsearch', 'https://ndlsearch.ndl.go.jp/thumbnail/', 'NDL refuses'),
+    ).toBe(1);
+    expect(q.requestState(cover)).toBe('failed');
+    expect(q.requestState(search)).toBe('queued');
+  });
+
   it('a record whose cover is the book’s first page identifies it (title, people, BOOK☆WALKER id)', async () => {
     const cover = await jpeg(page);
     const st = await run(bookNames(['Yotsuba', 'よつばと! 第14巻']), (url) =>
@@ -461,5 +529,32 @@ describe('manga C: identification through the fetch queue', () => {
     expect(decodeURIComponent(urls[1])).toContain('とらドラ！ 5');
     expect(st.identity).toMatchObject({ authors: ['竹宮ゆゆこ', '絶叫'], series: 'とらドラ！' });
     expect(st.held).toBe('webpage');
+  });
+});
+
+describe('manga C held books, plan B: the edition is part of the volume', () => {
+  it('a colour edition and the ordinary one are two volumes; bonus words and モノクロ版 are not', () => {
+    const id = (title: string, series: string) =>
+      identityKeys({ how: 'bookwalker', title, authors: [], series, seriesIndex: 1 })[0];
+    const colour = id(
+      'To LOVEる—とらぶる—ダークネス カラー版 1',
+      'To LOVEる—とらぶる—ダークネス カラー版',
+    );
+    const mono = id('To LOVEる—とらぶる—ダークネス モノクロ版 1', 'To LOVEる—とらぶる—ダークネス');
+    expect(colour).not.toBe(mono);
+    // The library's ordinary copy, titled plainly, meets the モノクロ版 record and a bonus edition.
+    const library = volumeKey(
+      'To LOVEる—とらぶる—ダークネス',
+      1,
+      'To LOVEる—とらぶる—ダークネス 1',
+    );
+    expect(mono).toBe(library);
+    expect(
+      id('To LOVEる—とらぶる—ダークネス 1【電子限定特典付き】', 'To LOVEる—とらぶる—ダークネス'),
+    ).toBe(library);
+    // A colour copy meets the library's colour copy, the edition named in its title only.
+    expect(
+      volumeKey('To LOVEる—とらぶる—ダークネス', 1, 'To LOVEる—とらぶる—ダークネス カラー版 1'),
+    ).toBe(volumeKey('To LOVEる—とらぶる—ダークネス カラー版', 1, ''));
   });
 });
