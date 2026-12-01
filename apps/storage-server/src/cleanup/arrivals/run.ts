@@ -4500,8 +4500,18 @@ export class BookArrivals {
     const t = Date.now();
     p.times[p.phase] = (p.times[p.phase] ?? 0) + (t - p.phaseStartedAt);
     const run = this.db
-      .prepare('SELECT mode FROM calibre_arrival_runs WHERE id = ?')
-      .get(runId) as { mode: 'analyse' | 'on' };
+      .prepare('SELECT mode, started_at FROM calibre_arrival_runs WHERE id = ?')
+      .get(runId) as { mode: 'analyse' | 'on'; started_at: number };
+    // Your choices made before an On run that finished have been acted on by it (an item added,
+    // or left out): no longer "not applied yet" (a later change of mind is a new choice).
+    if (state === 'done' && run.mode === 'on')
+      this.db
+        .prepare(
+          `UPDATE calibre_arrival_reviews SET applied_at = ?
+           WHERE decision IS NOT NULL AND applied_at IS NULL AND decided_at < ?
+             AND run_id IN (SELECT id FROM calibre_arrival_runs WHERE library_id IS ?)`,
+        )
+        .run(t, run.started_at, p.libraryId ?? null);
     // Sketches of source files that will not be added (copies, not imported) leave the cache;
     // those that may still be added stay until they are.
     try {
