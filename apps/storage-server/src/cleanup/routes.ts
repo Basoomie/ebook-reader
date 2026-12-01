@@ -33,6 +33,7 @@ import { FormatsError } from './formats/pass';
 import { FORMATS_CONVERT_SIDECAR_VERSION, FORMATS_STAGE } from './field-stages';
 import type { JobFacts } from './formats/check';
 import { arrivalsList, arrivalsStatus, notImportedCsv } from './arrivals/views';
+import { embedClaim, embedDone, type EmbedResult } from './arrivals/embed';
 import { ImportError, importQuarantineCover, quarantineCovers } from './edits/cover-import';
 import { MAX_COVER_BYTES } from './edits/edits';
 import { getSettings, SettingsError, updateSettings } from './settings';
@@ -435,6 +436,41 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         login.libraryId,
       ),
     });
+  });
+
+  // 1.9.1 (manga part C): converted books' EPUBs get Calibre's metadata, never beside a batch.
+  router.post('/cleanup-apply/arrivals/embed/claim', (_req, res) => {
+    const service = serviceOr503(options);
+    const login = service.sidecarConfig();
+    if (!login?.libraryId || service.batches.open() || service.arrivals.addBatches.open()) {
+      res.json({ embed: null });
+      return;
+    }
+    res.json({
+      embed: embedClaim(service.db, (lib) => service.calibreLibraryOf(lib), login.libraryId),
+    });
+  });
+
+  router.post('/cleanup-apply/arrivals/embed/done', (req, res) => {
+    const service = serviceOr503(options);
+    const raw = (req.body as { results?: unknown } | undefined)?.results;
+    if (!Array.isArray(raw)) throw new ApiError(400, 'bad_request', 'results must be a list');
+    const results: EmbedResult[] = [];
+    for (const r of raw as Record<string, unknown>[]) {
+      const outcome = r.outcome;
+      if (
+        !Number.isInteger(r.unitId) ||
+        (outcome !== 'embedded' && outcome !== 'gone' && outcome !== 'failed')
+      )
+        throw new ApiError(400, 'bad_request', 'Each result needs a unit and an outcome');
+      results.push({
+        unitId: r.unitId as number,
+        outcome,
+        detail: typeof r.detail === 'string' ? r.detail.slice(0, 500) : null,
+      });
+    }
+    embedDone(service.db, results);
+    res.json({ ok: true });
   });
 
   router.post('/cleanup-apply/arrivals/items/:id', (req, res) => {

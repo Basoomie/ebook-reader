@@ -471,6 +471,16 @@ describe('manga C: the apply sidecar 1.9.0', () => {
     expect(buildArgs('remove_format', login, ['12', 'MOKURO'])).toContain('MOKURO');
   });
 
+  it('writes Calibre’s metadata into one book’s EPUB only (1.9.1), nothing else', () => {
+    const args = buildArgs('embed_epub', login, ['12']);
+    expect(args[0]).toBe('embed_metadata');
+    expect(args.slice(-3)).toEqual(['--only-formats', 'EPUB', '12']);
+    expect(args).toContain('--with-library');
+    expect(() => buildArgs('embed_epub', login, ['12', '13'])).toThrow();
+    expect(() => buildArgs('embed_epub', login, ['all'])).toThrow();
+    expect(() => buildArgs('embed_epub', login, [])).toThrow();
+  });
+
   it('converts picture books without calibre’s generated title cover, in Japanese; the formats pass keeps its own form', () => {
     const w = path.resolve('/w');
     const args = convertArgs('comic-import', path.join(w, 'in.cbz'), path.join(w, 'out.epub'), w);
@@ -1376,4 +1386,60 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     arrivals.withdrawPlaceholderProposals(['mg|manga'], lib);
     expect(left([later])).toBe(1);
   }, 120_000);
+
+  it('a converted book in Calibre gets Calibre’s metadata in its EPUB, once (sidecar 1.9.1)', async () => {
+    const items = env.cleanupDb
+      .prepare(
+        `SELECT i.id, i.batch_id, f.unit_id FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
+         WHERE f.unit_id IS NOT NULL AND i.state = 'added' ORDER BY i.id`,
+      )
+      .all() as { id: number; batch_id: number; unit_id: number }[];
+    expect(items.length).toBe(2);
+    items.forEach((it, n) =>
+      env.cleanupDb
+        .prepare('UPDATE calibre_arrival_batch_items SET calibre_id = ? WHERE id = ?')
+        .run(500 + n, it.id),
+    );
+    // Never beside an add batch: the claimed one is open.
+    const claim = () =>
+      request(env.app).post('/api/v1/cleanup-apply/arrivals/embed/claim').set(auth(apply)).send({});
+    expect((await claim()).body.embed).toBeNull();
+    env.cleanupDb
+      .prepare(`UPDATE calibre_arrival_batches SET state = 'done' WHERE id = ?`)
+      .run(items[0].batch_id);
+    const job = (await claim()).body.embed as {
+      calibreLibrary: string | null;
+      books: { unitId: number; calibreId: number; uuid: string }[];
+    };
+    expect(job.books.map((b) => [b.unitId, b.calibreId, b.uuid])).toEqual(
+      items.map((it, n) => [it.unit_id, 500 + n, `conv-${it.id}`]),
+    );
+    const done = (results: unknown[]) =>
+      request(env.app)
+        .post('/api/v1/cleanup-apply/arrivals/embed/done')
+        .set(auth(apply))
+        .send({ results })
+        .expect(200);
+    // The first embedded; the second fails, and is given up after three tries.
+    await done([
+      { unitId: items[0].unit_id, outcome: 'embedded', detail: null },
+      { unitId: items[1].unit_id, outcome: 'failed', detail: 'HTTP 500' },
+    ]);
+    expect(((await claim()).body.embed.books as { unitId: number }[]).map((b) => b.unitId)).toEqual(
+      [items[1].unit_id],
+    );
+    for (let i = 0; i < 2; i++)
+      await done([{ unitId: items[1].unit_id, outcome: 'failed', detail: 'HTTP 500' }]);
+    expect((await claim()).body.embed).toBeNull();
+    const st = (unit: number) =>
+      JSON.parse(
+        (
+          env.cleanupDb
+            .prepare('SELECT identify_json FROM calibre_arrival_units WHERE id = ?')
+            .get(unit) as { identify_json: string }
+        ).identify_json,
+      ) as { embedded?: unknown; embedTries?: number };
+    expect(st(items[0].unit_id).embedded).toBe(1);
+    expect(st(items[1].unit_id)).toMatchObject({ embedded: 'failed', embedTries: 3 });
+  }, 60_000);
 });

@@ -11,6 +11,10 @@
    * number (decimals: 3.5 a side story, 3.1 a store bonus), confirm unconfirmed numbers, and
    * the cleanup's suggested series name pair ("Move them into this series" / "Not the same
    * series"). One save writes every changed book; each gets its own history entry.
+   * A series in several libraries (light novels in japanese-library, the manga in
+   * manga-library) is edited one library at a time: `libraries` names them, the first chosen
+   * (2026-12-01: without a library the editor read the primary one and found 0 books of a
+   * manga-library series).
    */
   import { createEventDispatcher, onMount } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
@@ -25,6 +29,8 @@
   export let api: CalibreEditApi;
   export let name: string;
   export let libraryId: string | undefined = undefined;
+  /** The libraries holding the series (the page's books); more than one: a choice. */
+  export let libraries: { id: string; name: string }[] = [];
   export let placement: 'side' | 'center' = 'side';
 
   const dispatch = createEventDispatcher<{ close: void; saved: { name: string; books: number } }>();
@@ -53,9 +59,25 @@
   let renames: SharedRename[] | null = null;
   let pairBusy = false;
 
-  onMount(async () => {
+  let chosen: string | undefined = libraryId ?? libraries[0]?.id;
+
+  onMount(() => load(chosen));
+
+  function pick(id: string) {
+    if (id === chosen) return;
+    chosen = id;
+    view = null;
+    error = '';
+    saveError = '';
+    merge = null;
+    renames = null;
+    void load(id);
+  }
+
+  async function load(lib: string | undefined) {
     try {
-      view = await api.series(name, libraryId);
+      view = await api.series(name, lib);
+      if (lib !== chosen) return;
       rename = view.name;
       rows = view.books.map((b) => ({
         bookId: b.bookId,
@@ -74,7 +96,7 @@
         ? 'Editing needs the library server, which can’t be reached right now.'
         : (err as Error).message;
     }
-  });
+  }
 
   const indexOf = (t: string) => {
     const n = Number(t.replace(',', '.'));
@@ -182,6 +204,23 @@
   testid="series-edit"
   on:close={() => dispatch('close')}
 >
+  {#if libraries.length > 1}
+    <ModalSection title="Library">
+      <p class="mb-2 text-xs text-c-muted">
+        The series is in {libraries.length} libraries; each is edited on its own.
+      </p>
+      <div class="flex flex-wrap gap-2" data-testid="series-edit-libraries">
+        {#each libraries as l (l.id)}
+          <button
+            class="c-chip"
+            aria-pressed={l.id === chosen}
+            disabled={saving}
+            on:click={() => pick(l.id)}>{l.name}</button
+          >
+        {/each}
+      </div>
+    </ModalSection>
+  {/if}
   {#if error}
     <p class="c-notice my-4" role="alert">{error}</p>
   {:else if !view}

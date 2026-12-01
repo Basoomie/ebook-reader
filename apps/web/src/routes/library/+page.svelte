@@ -276,6 +276,20 @@
   /** The series editor (Calibre metadata editing): open on this series page. */
   /** The series whose editor is open (the series page's header, or a card's ⋮). */
   let seriesEditing: string | null = null;
+  /** The libraries holding the series being edited (its editor's library choice). */
+  let seriesEditLibraries: { id: string; name: string }[] = [];
+
+  /** Opens the series editor on the library that holds the series (a choice when several). */
+  async function openSeriesEdit(name: string) {
+    let ids: string[] = [];
+    try {
+      ids = await seriesLibraries({ by: 'series', name } as CatalogGroup);
+    } catch {
+      ids = [];
+    }
+    seriesEditLibraries = ids.map((id) => ({ id, name: libraryNames.get(id) ?? id }));
+    seriesEditing = name;
+  }
   let seriesSaved = false;
 
   /** Who answers the lists: the server, or the offline catalog while offline. */
@@ -2671,7 +2685,7 @@
                       ? 'Editing needs the library server, which can’t be reached right now'
                       : undefined}
                     data-testid="series-edit-open"
-                    on:click={() => (seriesEditing = seriesEditName)}
+                    on:click={() => seriesEditName && void openSeriesEdit(seriesEditName)}
                   >
                     <Fa icon={faPen} />
                     Edit series
@@ -3152,7 +3166,7 @@
                     : null}
                   on:pin={() => toggleGroupPin(g)}
                   on:tierList={() => tierListFromGroup(g)}
-                  on:editSeries={() => (seriesEditing = g.name)}
+                  on:editSeries={() => g.name !== null && void openSeriesEdit(g.name)}
                   on:nextHide={() => toggleNextHidden(g)}
                   on:blur={() => toggleGroupBlur(g)}
                 />
@@ -3435,6 +3449,7 @@
   <SeriesEdit
     api={new CalibreEditApi(connection.serverUrl, connection.token)}
     name={seriesEditing}
+    libraries={seriesEditLibraries}
     placement={$seriesEditAs$ === 'modal' ? 'center' : 'side'}
     on:close={() => (seriesEditing = null)}
     on:saved={onSeriesSaved}
