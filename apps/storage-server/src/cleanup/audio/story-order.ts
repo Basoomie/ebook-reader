@@ -242,3 +242,39 @@ export function linkNumbers(relsInStoryOrder: string[]): string[] | null {
   const width = Math.max(2, String(relsInStoryOrder.length).length);
   return relsInStoryOrder.map((_, i) => `${String(i + 1).padStart(width, '0')} `);
 }
+
+/** Audiobookshelf 2.37.1's disc folders (scandir.js): one level below the book, joined into it. */
+const ABS_DISC_FOLDER = /^(cd|dis[ck])\s*\d{1,3}$/i;
+
+/**
+ * A book whose audio lies in part folders that Audiobookshelf would read as separate items
+ * (WP22b follow-up, 2026-11-30: GraphicAudio's Mistborn 1 in `… (1 of 3)`, `(2 of 3)`,
+ * `(3 of 3)`). ABS 2.37.1 joins a subfolder to its book only when it is one level down and named
+ * `CD N` / `Disc N`; any other folder holding audio becomes an item of its own that never reads
+ * the book's metadata.json. The joined book has every audio file in its own folder, named with
+ * its place in the story order (`01 MISTBORN0101P01.mp3`): ABS takes a track number from the first
+ * number of a file name, and the parts' own names number each part from 1 (or all alike).
+ *
+ * `subsInStoryOrder` are the files' paths inside the book (folders, then the file name). Returns
+ * the joined names in the same order (numbered when there were several folders), or null where nothing changes: every file already at the
+ * top, every folder an ABS disc folder one level down, any file at the top beside folders, or
+ * folders whose names differ by more than their numbers (they may be different books: left as
+ * ABS shows them today). Pure.
+ */
+export function joinPartFolders(
+  subsInStoryOrder: string[][],
+): { names: string[]; numbered: boolean } | null {
+  const dirs = subsInStoryOrder.map((s) => s.slice(0, -1));
+  if (dirs.every((d) => d.length === 0)) return null;
+  if (dirs.some((d) => d.length === 0)) return null;
+  if (dirs.every((d) => d.length === 1 && ABS_DISC_FOLDER.test(d[0]))) return null;
+  const distinct = [...new Set(dirs.map((d) => d.join('/')))];
+  const shape = (d: string) => d.replace(/\d+/g, '#').normalize('NFKC').toLowerCase();
+  if (new Set(distinct.map(shape)).size !== 1) return null;
+  const numbered = distinct.length > 1;
+  const width = Math.max(2, String(subsInStoryOrder.length).length);
+  const names = subsInStoryOrder.map(
+    (s, i) => `${numbered ? `${String(i + 1).padStart(width, '0')} ` : ''}${s[s.length - 1]}`,
+  );
+  return { names, numbered };
+}

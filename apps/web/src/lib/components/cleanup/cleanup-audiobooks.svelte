@@ -719,7 +719,7 @@
                 <p>{L(line)}</p>
               {/each}
               {#each views[stage.stage].found as line}
-                <p data-testid="audio-found-{stage.stage}">{line}</p>
+                <p data-testid="audio-found-{stage.stage}">{L(line)}</p>
               {/each}
               {#if stage.stage === 4 && s4 && stage.mode !== 'off'}
                 <div class="flex flex-col gap-1" data-testid="audio-sites">

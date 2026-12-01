@@ -656,6 +656,48 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
     });
     expect(d.tree(d.torrents)).toEqual(torrents);
   });
+
+  it('renameBookFile 1.6.0: a link in a part folder may go up into its own book folder, nothing else', async () => {
+    const d = disk();
+    const book = 'japanese/作者/本P';
+    const partDir = path.join(d.lib, '作者', '本P', '本P (1 of 2)');
+    fs.mkdirSync(path.join(partDir, 'deeper'), { recursive: true });
+    const inPart = path.join(partDir, 'p01.mp3');
+    fs.linkSync(path.join(d.lib, '作者', '本P', 'プロローグ.mp3'), inPart);
+    fs.rmSync(path.join(d.lib, '作者', '本P', 'プロローグ.mp3'));
+    const ino = d.ino(inPart);
+    const torrents = d.tree(d.torrents);
+    // Into another part folder, down into one, from deeper, over a name: refused.
+    await expect(
+      d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '本P (2 of 2)/p01.mp3', ino),
+    ).rejects.toThrow(/own folder/);
+    await expect(
+      d.writer.renameBookFile(
+        book,
+        'タイトル.mp3',
+        '本P (1 of 2)/01 タイトル.mp3',
+        d.ino(path.join(d.lib, '作者', '本P', 'タイトル.mp3')),
+      ),
+    ).rejects.toThrow(/own folder/);
+    await expect(
+      d.writer.renameBookFile(book, '本P (1 of 2)/deeper/p01.mp3', '01 p01.mp3', ino),
+    ).rejects.toThrow(/own folder|Too deep/);
+    await expect(
+      d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', 'タイトル.mp3', ino),
+    ).rejects.toThrow(/already there/);
+    await expect(
+      d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino + 1),
+    ).rejects.toThrow(/inode/);
+    expect(await d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino)).toEqual({
+      existed: false,
+    });
+    expect(d.ino(path.join(d.lib, '作者', '本P', '01 p01.mp3'))).toBe(ino);
+    expect(fs.existsSync(inPart)).toBe(false);
+    expect(await d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino)).toEqual({
+      existed: true,
+    });
+    expect(d.tree(d.torrents)).toEqual(torrents);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1241,7 +1283,7 @@ describe(
         reader: () => reader,
         tree: () => stage7.existingTree(),
         plan: () => stage7.currentPlan(),
-        sidecarVersion: () => ({ version: '1.4.2', lastSeen: Date.now() }),
+        sidecarVersion: () => ({ version: '1.6.0', lastSeen: Date.now() }),
       });
       const worker = new LinkWorker(
         {
