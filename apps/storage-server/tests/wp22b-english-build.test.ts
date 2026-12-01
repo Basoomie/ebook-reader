@@ -372,9 +372,9 @@ describe('the plan and metadata.json for the English library', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-describe('the linking sidecar per library (writer.ts 1.5.0)', () => {
+describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
   it('the Japanese folder set is exactly the constants; the English one its own', () => {
-    expect(SIDECAR_VERSION).toBe('1.5.0');
+    expect(SIDECAR_VERSION).toBe('1.6.0');
     expect(LIBRARY_FOLDERS.japanese).toEqual({
       torrents: 'japanese',
       build: BUILD_ROOTS,
@@ -551,7 +551,10 @@ describe('cleanup.db 54', () => {
     db.close();
     const after = openCleanupDatabase(file);
     try {
-      expect(after.pragma('user_version', { simple: true })).toBe(54);
+      // Every migration after 53 ran (54 is WP22b's; main's later ones follow it).
+      expect(after.pragma('user_version', { simple: true })).toBe(
+        Math.max(...CLEANUP_MIGRATIONS.map((m) => m.version)),
+      );
       expect(after.pragma('foreign_key_check')).toEqual([]);
       const strip = (rows: unknown[], ...cols: string[]) =>
         (rows as Record<string, unknown>[]).map((r) => {
@@ -983,7 +986,7 @@ describe('the English daily run (stage 7)', () => {
     }
     for (const s of [1, 2, 3, 4, 5]) setAudioStageMode(db, stageRow(ENGLISH_AUDIO, s), 'analyse');
     db.prepare(
-      `INSERT OR REPLACE INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 's', '1.5.0', ?)`,
+      `INSERT OR REPLACE INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 's', '1.6.0', ?)`,
     ).run(Date.now() + 3_600_000);
     let n = 0;
     const reanalyse = (stage: 1 | 2) => {

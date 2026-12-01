@@ -29,7 +29,7 @@ import {
   withFileSuffix,
 } from './build-names';
 import type { SeriesEntry } from './meta-rules';
-import { linkNumbers } from './story-order';
+import { joinPartFolders, linkNumbers } from './story-order';
 
 export const BUILD_PLAN_VERSION = 1;
 
@@ -606,7 +606,24 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
     // gets numbered link names (`01 タイトル-著者-登場人物.mp3`), so every player plays it in
     // order; the torrents' files keep their names. Only new books are planned here: an existing
     // book's links are renamed by stage 7's library changes.
-    const numbers = d.copy.kind === 'parts' ? linkNumbers(subs.map((x) => x.sub.join('/'))) : null;
+    // WP22b follow-up: part folders Audiobookshelf would read as separate items are joined into
+    // the book's own folder (story-order numbers when there were several; `joinPartFolders`).
+    const joined =
+      unitBook && unitBook.kind === 'folder' && d.copy.kind !== 'library_only'
+        ? joinPartFolders(subs.map((x) => x.sub))
+        : null;
+    const joinedDirs = new Set<string>();
+    if (joined) {
+      for (const [i, x] of subs.entries()) {
+        joinedDirs.add(x.sub.slice(0, -1).join('/'));
+        x.sub = [joined.names[i]];
+      }
+      notes.push('part folders joined');
+    }
+    const numbers =
+      d.copy.kind === 'parts' && !joined?.numbered
+        ? linkNumbers(subs.map((x) => x.sub.join('/')))
+        : null;
     if (numbers) notes.push('numbered in story order');
     const files: PlannedFile[] = [];
     for (const [i, x] of subs.entries()) {
@@ -627,7 +644,8 @@ function* planSteps(inputs: PlanInputs): Generator<void, PlanResult> {
           const k = `${nameKey(sub.join('/'))}|${f.size}`;
           if (seen.has(k)) continue;
           seen.add(k);
-          pdfs.push({ fileId: f.id, dst: place(sub) });
+          const flat = joinedDirs.has(sub.slice(0, -1).join('/')) ? [sub[sub.length - 1]] : sub;
+          pdfs.push({ fileId: f.id, dst: place(flat) });
           placed.add(f.id);
         }
         break;

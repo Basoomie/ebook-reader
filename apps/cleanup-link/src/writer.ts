@@ -1278,9 +1278,14 @@ export class LinkWriter {
     const fparts = from.split('/');
     const tparts = to.split('/');
     for (const p of [...fparts, ...tparts]) checkName(p);
+    // 1.6.0 (WP22b follow-up): a link in a part folder of the book may also go up into the book's
+    // own folder (part folders Audiobookshelf reads as separate items, joined); nothing else
+    // leaves its folder.
+    const lift = fparts.length === 2 && tparts.length === 1;
     if (
-      fparts.length !== tparts.length ||
-      fparts.slice(0, -1).join('/') !== tparts.slice(0, -1).join('/')
+      !lift &&
+      (fparts.length !== tparts.length ||
+        fparts.slice(0, -1).join('/') !== tparts.slice(0, -1).join('/'))
     )
       throw new WriteRefused(`A file is renamed in its own folder only: ${from} -> ${to}`);
     if (fparts.length > 2) throw new WriteRefused(`Too deep inside the book: ${from}`);
@@ -1292,7 +1297,7 @@ export class LinkWriter {
         ? await this.realFolders([...destination(book, [this.f.library]), fparts[0]])
         : dir;
     const src = path.join(parent, fparts[fparts.length - 1]);
-    const dst = path.join(parent, tparts[tparts.length - 1]);
+    const dst = path.join(lift ? dir : parent, tparts[tparts.length - 1]);
     const s = await fs.lstat(src, { bigint: true }).catch(() => null);
     const d = await fs.lstat(dst, { bigint: true }).catch(() => null);
     if (d && d.isFile() && Number(d.ino) === ino && !s) return { existed: true };
