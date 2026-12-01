@@ -1181,6 +1181,47 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     ).toEqual({ id: mine.id, decision: 'leave' });
   }, 300_000);
 
+  it('a choice not applied yet is listed and can be taken back; taking back an "add" holds the book again', async () => {
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    const item = env.cleanupDb
+      .prepare(
+        `SELECT r.id, u.file_id FROM calibre_arrival_reviews r JOIN calibre_arrival_units u ON u.id = r.unit_id
+         WHERE r.kind = 'identify' AND r.decision IS NULL ORDER BY r.id LIMIT 1`,
+      )
+      .get() as { id: number; file_id: number };
+    const held = () =>
+      (
+        env.cleanupDb
+          .prepare(
+            `SELECT json_extract(facts_json, '$.held') AS h FROM calibre_arrival_files WHERE id = ?`,
+          )
+          .get(item.file_id) as { h: string | null }
+      ).h;
+    const list = async (name: string) =>
+      (
+        await request(env.app)
+          .get(`/api/v1/cleanup/arrivals/lists/${name}?limit=200`)
+          .set(auth(env.userToken()))
+      ).body as { items: { id: number; decision?: string }[] };
+    await request(env.app)
+      .post(`/api/v1/cleanup/arrivals/reviews/${item.id}`)
+      .set(auth(env.userToken()))
+      .send({ decision: 'add' })
+      .expect(200);
+    expect(held()).toBeNull();
+    expect((await list('chosen')).items.find((x) => x.id === item.id)?.decision).toBe('add');
+    expect((await list('reviews')).items.some((x) => x.id === item.id)).toBe(false);
+    await request(env.app)
+      .post(`/api/v1/cleanup/arrivals/reviews/${item.id}`)
+      .set(auth(env.userToken()))
+      .send({ decision: 'clear' })
+      .expect(200);
+    // Held again (before: no hold, so the next On run would have added it), back on the list.
+    expect(held()).toBe('identify');
+    expect((await list('chosen')).items.some((x) => x.id === item.id)).toBe(false);
+    expect((await list('reviews')).items.some((x) => x.id === item.id)).toBe(true);
+  }, 300_000);
+
   it('plans A, C, E: a later run’s copy meets the waiting books; two layouts both stay; a better copy isn’t held', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
     const fileOf = (rel: string, prefix = '') =>

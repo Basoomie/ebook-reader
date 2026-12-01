@@ -381,6 +381,27 @@ export function arrivalsList(
       .all(...L, lim, off);
     return { total, items };
   }
+  if (list === 'chosen') {
+    // Choices made on "To look at" that no run has applied yet: shown so a choice can be taken
+    // back (they left the list above once made, with no way to change them). A small table.
+    const where = `WHERE r.decision IS NOT NULL AND r.applied_at IS NULL${ofRuns}`;
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n FROM calibre_arrival_reviews r ${where}`).get(...L) as {
+        n: number;
+      }
+    ).n;
+    const items = db
+      .prepare(
+        `SELECT r.id, r.kind, r.decision, r.decided_at, r.calibre_id, r.detail_json, r.unit_id,
+           COALESCE(f.rel_path, u.rel_path) AS rel_path
+         FROM calibre_arrival_reviews r
+         LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
+         LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
+         ${where} ORDER BY r.decided_at DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...L, lim, off);
+    return { total, items };
+  }
   if (list === 'hand') {
     const total = (
       db

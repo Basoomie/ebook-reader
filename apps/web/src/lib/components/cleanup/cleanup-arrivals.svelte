@@ -51,6 +51,7 @@
     { id: 'duplicate', title: 'Same text as a library book' },
     { id: 'better', title: 'Better copies' },
     { id: 'reviews', title: 'To look at' },
+    { id: 'chosen', title: 'Your choices (not applied yet)' },
     { id: 'pictures', title: 'Picture books (converted on import)' },
     { id: 'not_imported', title: 'Not imported' },
     { id: 'too_long', title: 'Too long for a folder name' },
@@ -62,6 +63,17 @@
     { id: 'runs', title: 'Runs' }
   ];
   const PAGE = 25;
+  /** A choice made on "To look at", as the list of choices not applied yet shows it. */
+  const CHOICE_LABELS: Record<string, string> = {
+    add: 'Add it',
+    leave: 'Leave it',
+    convert: 'Convert it',
+    keep_library: 'Keep the library’s',
+    add_new: 'Use the new copy',
+    keep_both: 'Keep both',
+    seen: 'Seen',
+    retry: 'Add it again'
+  };
 
   let status: ArrivalsStatus | null = null;
   let error = '';
@@ -143,6 +155,7 @@
   async function decide(id: number, decision: string) {
     await act(() => api.arrivalsDecide(id, decision));
     await load('reviews', lists.reviews?.offset ?? 0);
+    if (lists.chosen) await load('chosen', lists.chosen.offset ?? 0);
   }
 
   async function undo(batchId: number, books: number) {
@@ -403,6 +416,18 @@
                           on:click={() => decide(num(item.id), 'seen')}>Seen</button
                         >
                       {/if}
+                    </div>
+                  {:else if l.id === 'chosen'}
+                    <span
+                      ><b>{CHOICE_LABELS[str(item.decision)] ?? str(item.decision)}</b>
+                      {str(item.rel_path)}</span
+                    >
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-ghost c-btn-sm"
+                        on:click={() => decide(num(item.id), 'clear')}
+                        >Change (back to To look at)</button
+                      >
                     </div>
                   {:else if l.id === 'pictures'}
                     <span class="break-all"

@@ -5647,8 +5647,11 @@ export class BookArrivals {
     if (!u?.file_id) return;
     this.db
       .prepare(
+        // A choice taken back ('clear') holds the book again as not identified: clearing an 'add'
+        // had left it without a hold, so the next On run would still have added it.
         `UPDATE calibre_arrival_files SET facts_json = CASE ? WHEN 'add' THEN json_remove(facts_json, '$.held')
-           WHEN 'leave' THEN json_set(facts_json, '$.held', 'you') ELSE facts_json END WHERE id = ?`,
+           WHEN 'leave' THEN json_set(facts_json, '$.held', 'you')
+           WHEN 'clear' THEN json_set(facts_json, '$.held', 'identify') ELSE facts_json END WHERE id = ?`,
       )
       .run(decision, u.file_id);
   }
