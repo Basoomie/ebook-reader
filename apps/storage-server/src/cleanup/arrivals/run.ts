@@ -393,6 +393,12 @@ export interface RunProgress {
     startDone: number;
     /** Manga part D1: every library's picture books have page facts for the index. */
     picLibraries?: boolean;
+    /**
+     * The library books the pictures part reads first (counted on the bar, with its time left),
+     * and the new picture books' count it puts back afterwards.
+     */
+    picLibTotal?: number;
+    picNewTotal?: number;
   };
   /**
    * Manga part B: the check against the other libraries after the run's own (p.otherLibraries):
@@ -2710,9 +2716,9 @@ export class BookArrivals {
     }
     // 1. The libraries' picture books (stage 3 read most of them; the rest now, 200 at a time).
     if (!cmp.picLibraries) {
-      p.waiting = "Reading the library's picture books stage 3 has not read yet";
       const left = await h.slice(async () => {
         let n = 0;
+        let pending = 0;
         for (const l of libs) {
           const r = await ensureLibraryPictures(
             this.db,
@@ -2724,13 +2730,32 @@ export class BookArrivals {
             { limit: 200 },
           );
           if (r === null) return null;
-          n += r;
+          n += r.left;
+          pending += r.pending;
         }
+        // The bar counts these reads (its own start, so the time left is their pace).
+        if (cmp.picLibTotal === undefined) {
+          cmp.picNewTotal = h.count.total;
+          cmp.picLibTotal = pending;
+          cmp.startedAt = Date.now();
+          cmp.startDone = 0;
+        }
+        h.count.total = Math.max(cmp.picLibTotal, n);
+        h.count.done = h.count.total - n;
         return n;
       });
+      if (cmp.picLibTotal !== undefined)
+        p.waiting = `Reading the library's picture books stage 3 has not read yet (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`;
+      else p.waiting = "Reading the library's picture books stage 3 has not read yet";
       if (left === null || this.stopRequested) return 'wait';
       if (left > 0) return 'more';
       cmp.picLibraries = true;
+      if (cmp.picLibTotal !== undefined) {
+        h.count.done = 0;
+        h.count.total = cmp.picNewTotal ?? 0;
+        cmp.startedAt = Date.now();
+        cmp.startDone = 0;
+      }
       return 'more';
     }
     // 2. The new picture books' pages (kept by path, size and mtime).

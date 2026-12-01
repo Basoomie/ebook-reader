@@ -1,0 +1,153 @@
+// The arrivals' compare reads the libraries' picture books stage 3 lacks pages for. Run 34
+// (2026-12-01) never left that step: books whose EPUB was rewritten after stage 3 read its text
+// (part C's metadata embed) were read again on every call, since their pages were compared with
+// stage 3's older size and mtime. The step must end, whatever the books are like.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { ensureLibraryPictures } from '../src/cleanup/arrivals/pictures';
+import { SourcePacer } from '../src/cleanup/arrivals/sources-fs';
+import type { SnapshotBook } from '../src/cleanup/stage1';
+import type { Stage3Reader } from '../src/counts/book-text-worker';
+import { makeTempDir } from './helpers/spawn-server';
+
+const LIB = 'lib-a';
+
+function setup() {
+  const dir = makeTempDir('arr-libpics');
+  const s = initCleanupDatabase(dir);
+  if (!s.ok) throw new Error(s.error);
+  const db = s.db;
+  const libDir = path.join(dir, 'library');
+  const cacheDir = path.join(dir, 'cache');
+  const books = new Map<number, SnapshotBook>();
+  const add = (id: number, opts: { file?: boolean; stale?: boolean; pages?: boolean } = {}) => {
+    const rel = `Author/Book ${id} (${id})/book.epub`;
+    const abs = path.join(libDir, rel);
+    const size = 1000 + id;
+    let mtime = 1_700_000_000_000;
+    if (opts.file !== false) {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, Buffer.alloc(size));
+      fs.utimesSync(abs, mtime / 1000, mtime / 1000);
+      const st = fs.statSync(abs);
+      mtime = Math.floor(st.mtimeMs);
+    }
+    // Stage 3's text facts: the file as it was (a rewritten file has another size and mtime now).
+    const factSize = opts.stale ? size - 7 : size;
+    const factMtime = opts.stale ? mtime - 60_000 : mtime;
+    db.prepare(
+      `INSERT INTO text_facts (library_id, calibre_id, calibre_uuid, file_path, size, mtime_ms,
+         samples, image_only, quality_size, quality_mtime_ms, images_json)
+       VALUES (?, ?, ?, ?, ?, ?, '[]', 1, ?, ?, ?)`,
+    ).run(
+      LIB,
+      id,
+      `u${id}`,
+      rel,
+      factSize,
+      factMtime,
+      opts.pages ? factSize : null,
+      opts.pages ? factMtime : null,
+      opts.pages ? '[{"h":"0"}]' : null,
+    );
+    books.set(id, {
+      calibreId: id,
+      uuid: `u${id}`,
+      title: `Book ${id}`,
+      timestamp: null,
+      lastModified: null,
+      filePath: rel,
+      formats: ['EPUB'],
+      tags: [],
+    });
+  };
+  return { db, libDir, cacheDir, books, add };
+}
+
+function fakeReader(fail: Set<string>, reads: string[]): Stage3Reader {
+  return {
+    pictures: async (file: string) => {
+      reads.push(path.basename(path.dirname(file)));
+      if ([...fail].some((f) => file.includes(f)))
+        return { ok: false, code: 'read_failed', message: 'not a zip' };
+      return {
+        ok: true,
+        data: { images: [{ h: '1' }], vertical: true, coverSide: null, bytesRead: 10 },
+      };
+    },
+  } as unknown as Stage3Reader;
+}
+
+describe("the arrivals' read of the library's picture books always ends", () => {
+  it('a rewritten file, a book that cannot be read and a missing file: read once, then nothing left', async () => {
+    const t = setup();
+    t.add(1, { pages: true }); // current: nothing to read
+    t.add(2, { stale: true }); // rewritten after stage 3 read its text (run 34's 66 books)
+    t.add(3); // never read
+    t.add(4); // can't be read
+    t.add(5, { file: false }); // not there (the next snapshot)
+    const reads: string[] = [];
+    const reader = fakeReader(new Set(['Book 4 (4)']), reads);
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    const call = () =>
+      ensureLibraryPictures(t.db, t.cacheDir, reader, lib, new SourcePacer(0), () => false, {
+        limit: 200,
+      });
+    expect(await call()).toEqual({ left: 0, pending: 3 });
+    expect(reads.sort()).toEqual(['Book 2 (2)', 'Book 3 (3)', 'Book 4 (4)']);
+    // Again: nothing is read twice, nothing is left.
+    reads.length = 0;
+    expect(await call()).toEqual({ left: 0, pending: 0 });
+    expect(reads).toEqual([]);
+    const row = (id: number) =>
+      t.db
+        .prepare('SELECT images_json, quality_error FROM text_facts WHERE calibre_id = ?')
+        .get(id) as { images_json: string | null; quality_error: string | null };
+    expect(row(2).images_json).toBe('[{"h":"1"}]');
+    expect(row(4)).toMatchObject({ images_json: null });
+    expect(row(4).quality_error).toMatch(/^read_failed/);
+  });
+
+  it('counts down in parts of `limit`', async () => {
+    const t = setup();
+    for (let id = 1; id <= 5; id++) t.add(id);
+    const reads: string[] = [];
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    const call = () =>
+      ensureLibraryPictures(
+        t.db,
+        t.cacheDir,
+        fakeReader(new Set(), reads),
+        lib,
+        new SourcePacer(0),
+        () => false,
+        { limit: 2 },
+      );
+    expect(await call()).toEqual({ left: 3, pending: 5 });
+    expect(await call()).toEqual({ left: 1, pending: 3 });
+    expect(await call()).toEqual({ left: 0, pending: 1 });
+    expect(await call()).toEqual({ left: 0, pending: 0 });
+  });
+
+  it('a reader process that stopped or crashed is not the book’s fault: tried again next call', async () => {
+    const t = setup();
+    t.add(1);
+    let crash = true;
+    const reader = {
+      pictures: async () =>
+        crash
+          ? { ok: false, code: 'crashed', message: 'exit 1' }
+          : { ok: true, data: { images: [], vertical: null, coverSide: null, bytesRead: 1 } },
+    } as unknown as Stage3Reader;
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    const call = () =>
+      ensureLibraryPictures(t.db, t.cacheDir, reader, lib, new SourcePacer(0), () => false, {
+        limit: 200,
+      });
+    expect(await call()).toBeNull();
+    crash = false;
+    expect(await call()).toEqual({ left: 0, pending: 1 });
+  });
+});

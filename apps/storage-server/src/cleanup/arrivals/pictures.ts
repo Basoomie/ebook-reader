@@ -44,6 +44,7 @@ interface FactRow {
   quality_size: number | null;
   quality_mtime_ms: number | null;
   images_json: string | null;
+  quality_error: string | null;
 }
 
 /** A library's picture books now: image-only, read by stage 3, in Calibre. */
@@ -52,7 +53,7 @@ function pictureRows(db: Database.Database, lib: PictureLibrary): FactRow[] {
     db
       .prepare(
         `SELECT calibre_id, calibre_uuid, size, mtime_ms, file_title, quality_size,
-                quality_mtime_ms, images_json
+                quality_mtime_ms, images_json, quality_error
            FROM text_facts WHERE library_id = ? AND image_only = 1 AND error IS NULL`,
       )
       .all(lib.libraryId) as FactRow[]
@@ -100,8 +101,18 @@ function saveLibraryPictures(
 /**
  * Every picture book of the library has page facts in the cache for the index: copied from
  * text_facts where they are current, read now where not (paced; `limit` books at most a call).
- * `refresh` books are read again whatever they have (their colour was not measured). Returns
- * the books still left, or null when stopped.
+ * `refresh` books are read again whatever they have (their colour was not measured).
+ *
+ * "Current" is the file as it is now: stage 3's text facts keep the size and mtime its text was
+ * read at, and a file rewritten since (part C's embed of Calibre's metadata into converted books)
+ * keeps those until stage 3 reads its text again, so pages read here from the file as it is now
+ * are current when they match the file's own size and mtime (manga part C, run 34: 66 such books
+ * were read again on every call and the step never ended). A book that can't be read is recorded
+ * (`quality_error` at the file's size and mtime) and not read again until its file changes; a
+ * book whose file is not there is left for the next snapshot. Neither holds the step.
+ *
+ * Returns the books still to read (`left`, after this call) and the books this call found to
+ * read (`pending`, before its reads), or null when stopped.
  */
 export async function ensureLibraryPictures(
   db: Database.Database,
@@ -111,7 +122,7 @@ export async function ensureLibraryPictures(
   pacer: SourcePacer,
   shouldStop: () => boolean,
   opts: { limit: number; refresh?: Set<number> },
-): Promise<number | null> {
+): Promise<{ left: number; pending: number } | null> {
   const cache = openStage3Cache(cacheDir);
   try {
     const stored = new Map(
@@ -121,31 +132,59 @@ export async function ensureLibraryPictures(
           .all(lib.libraryId) as { calibre_id: number; size: number; mtime_ms: number }[]
       ).map((r) => [r.calibre_id, r]),
     );
-    const read: FactRow[] = [];
+    const maybe: FactRow[] = [];
     const copy = cache.prepare(
       `INSERT OR REPLACE INTO pictures (library_id, calibre_id, size, mtime_ms, facts) VALUES (?, ?, ?, ?, ?)`,
     );
+    const copyIfOld = (f: FactRow) => {
+      const c = stored.get(f.calibre_id);
+      if (!c || c.size !== f.quality_size || c.mtime_ms !== f.quality_mtime_ms)
+        copy.run(lib.libraryId, f.calibre_id, f.quality_size, f.quality_mtime_ms, f.images_json);
+    };
     cache.transaction(() => {
       for (const f of pictureRows(db, lib)) {
         const current =
           f.images_json !== null && f.quality_size === f.size && f.quality_mtime_ms === f.mtime_ms;
         if (!current || opts.refresh?.has(f.calibre_id)) {
-          read.push(f);
+          maybe.push(f);
           continue;
         }
-        const c = stored.get(f.calibre_id);
-        if (!c || c.size !== f.quality_size || c.mtime_ms !== f.quality_mtime_ms)
-          copy.run(lib.libraryId, f.calibre_id, f.quality_size, f.quality_mtime_ms, f.images_json);
+        copyIfOld(f);
       }
     })();
-    for (const f of read.slice(0, opts.limit)) {
+    // The file as it is now decides what is left to read.
+    const toRead: { f: FactRow; file: string; st: { size: number; mtimeMs: number } }[] = [];
+    const nowCurrent: FactRow[] = [];
+    for (const f of maybe) {
       if (shouldStop()) return null;
       const book = lib.books.get(f.calibre_id)!;
-      const file = resolveInside(lib.libDir, book.filePath) as string;
-      const st = await statFile(file).catch(() => null);
-      if (!st) continue;
+      const file = resolveInside(lib.libDir, book.filePath);
+      const st = file ? await statFile(file).catch(() => null) : null;
+      if (!file || !st) continue;
+      const atFile = f.quality_size === st.size && f.quality_mtime_ms === Math.round(st.mtimeMs);
+      if (atFile && !opts.refresh?.has(f.calibre_id)) {
+        if (f.images_json !== null) nowCurrent.push(f);
+        if (f.images_json !== null || f.quality_error !== null) continue;
+      }
+      toRead.push({ f, file, st });
+    }
+    if (nowCurrent.length) cache.transaction(() => nowCurrent.forEach(copyIfOld))();
+    const pending = toRead.length;
+    let read = 0;
+    for (const { f, file, st } of toRead.slice(0, opts.limit)) {
+      if (shouldStop()) return null;
       const out = await readerPictures(reader, file);
-      if (!out.ok) continue;
+      // The reader process stopped, crashed or could not start: not the book's fault; next turn.
+      if (
+        !out.ok &&
+        (out.code === 'stopped' || out.code === 'start_failed' || out.code === 'crashed')
+      )
+        return null;
+      read++;
+      if (!out.ok) {
+        unreadableLibraryPictures(db, cache, lib.libraryId, f.calibre_id, st, out);
+        continue;
+      }
       await pacer.take(out.data.bytesRead);
       saveLibraryPictures(
         db,
@@ -158,10 +197,35 @@ export async function ensureLibraryPictures(
         out.data.coverSide,
       );
     }
-    return Math.max(0, read.length - opts.limit);
+    return { left: pending - read, pending };
   } finally {
     cache.close();
   }
+}
+
+/** A library book whose pages can't be read: recorded at the file's size and mtime (no pages). */
+function unreadableLibraryPictures(
+  db: Database.Database,
+  cache: Database.Database,
+  libraryId: string,
+  id: number,
+  st: { size: number; mtimeMs: number },
+  out: { code?: string; message?: string },
+): void {
+  const mtime = Math.round(st.mtimeMs);
+  db.prepare(
+    `UPDATE text_facts SET quality_size = ?, quality_mtime_ms = ?, images_json = NULL,
+       quality_at = ?, quality_error = ?
+     WHERE library_id = ? AND calibre_id = ?`,
+  ).run(
+    st.size,
+    mtime,
+    Date.now(),
+    `${out.code ?? 'read_failed'}: ${out.message ?? ''}`.slice(0, 500),
+    libraryId,
+    id,
+  );
+  cache.prepare('DELETE FROM pictures WHERE library_id = ? AND calibre_id = ?').run(libraryId, id);
 }
 
 /** A new file to check: its key (-catalog id), titles, and page facts. */
