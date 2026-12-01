@@ -139,9 +139,8 @@ export function rdbLines(s: RdbStatus | null): string[] {
   if (p.lists.read > 0)
     out.push(
       `RanobeDB series lists: ${n(p.lists.read)} read` +
-        (p.lists.asked
-          ? `, ${n(p.lists.answered)} of ${n(p.lists.asked)} related lists fetched`
-          : '') +
+        // Fetched so far only: `asked` also counts lists found stored later in the read.
+        (p.lists.answered ? `, ${n(p.lists.answered)} related lists fetched` : '') +
         '.'
     );
   if (p.match.matched > 0)
