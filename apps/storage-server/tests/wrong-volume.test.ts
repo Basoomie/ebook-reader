@@ -604,7 +604,26 @@ describe('ids of another volume: the pass', () => {
         authors: ['漫画家', '作者'],
         ids: { amazon_jp: 'B0NOVEL004' },
       },
+      // N 5: a manga whose Natively page says Manga, naming its 文庫 reprint's ISBN
+      // (クレヨンしんちゃん in 双葉文庫名作シリーズ): its own kind, kept.
+      {
+        uuid: 'n5',
+        id: 15,
+        title: 'N物語5',
+        series: null,
+        tags: ['マンガ'],
+        authors: ['漫画家'],
+        ids: { natively: 'natm000005' },
+      },
     );
+    PAGES['https://learnnatively.com/book/natm000005/'] = natPage(
+      'Manga',
+      '漫画家',
+      '9784000000905',
+    );
+    OPENBD['9784000000905'] = 'N物語 5';
+    LABELS['9784000000905'] = '双葉文庫名作シリーズ';
+    CREDITS['9784000000905'] = ['漫画家'];
     PAGES['https://learnnatively.com/book/natm000001/'] = natPage('Manga', '漫画家, 作者');
     // N 2's page credits the novelist alone but names the comic's ISBN (はたらく魔王さま! 2):
     // openBD's record of it decides.
@@ -636,10 +655,12 @@ describe('ids of another volume: the pass', () => {
     try {
       for (const u of ['n1', 'n2', 'n3']) counted(u, 90000);
       counted('n4', 500);
+      counted('n5', 300);
       // The pages stored before (stage 4's lookups), N 3's Amazon id only as a saved title.
       for (const [site, key, url] of [
         ['natively', 'natm000001', 'https://learnnatively.com/book/natm000001/'],
         ['natively', 'natl000002', 'https://learnnatively.com/book/natl000002/'],
+        ['natively', 'natm000005', 'https://learnnatively.com/book/natm000005/'],
         ['amazon-dp', 'B0MANGA001', 'https://www.amazon.co.jp/dp/B0MANGA001'],
         ['amazon-dp', 'B0NOVEL004', 'https://www.amazon.co.jp/dp/B0NOVEL004'],
       ])
@@ -682,6 +703,12 @@ describe('ids of another volume: the pass', () => {
           why: 'Amazon: a text edition (オシリス文庫)',
           removals_json: JSON.stringify({ amazon_jp: 'B0NOVEL004' }),
         },
+        {
+          calibre_uuid: 'n5',
+          verdict: 'right',
+          why: 'the same kind of edition',
+          removals_json: null,
+        },
       ]);
       // The ISBN N 2's page names was asked once, in one request.
       expect(
@@ -706,11 +733,16 @@ describe('ids of another volume: the pass', () => {
         .get() as { new_json: string };
       expect(JSON.parse(n1.new_json)).toEqual({});
     } finally {
-      BOOKS.splice(-4);
+      BOOKS.splice(-5);
       for (const k of Object.keys(PAGES)) delete PAGES[k];
       delete OPENBD['9784000000901'];
       delete LABELS['9784000000901'];
       delete CREDITS['9784000000901'];
+      for (const x of ['9784000000905']) {
+        delete OPENBD[x];
+        delete LABELS[x];
+        delete CREDITS[x];
+      }
     }
   });
 
