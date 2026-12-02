@@ -99,10 +99,12 @@ const SEP = /^[\s\u3000・:：\-‐―—–]+|[\s\u3000・:：\-‐―—–]+$
 
 /**
  * Spin-off, extra and set words: the series order's side-book words, and the extras the WP20e
- * report's lists show (フラグメント, マテリアル, プログレッシブ, 合本版, Art Works Re:BOX …).
+ * report's lists show (フラグメント, マテリアル, プログレッシブ, 合本版, Art Works Re:BOX …). Also
+ * an edition or a children's imprint (rule B, 2026-12-02: 「本好きの下剋上(TOジュニア文庫)」 was
+ * merged into 本好きの下剋上 minutes after rule B wrote it; each edition stays its own series).
  */
 const SPINOFF_EXTRA =
-  /アナザー|フラグメント|マテリアル|プログレッシブ|オルタナティブ|エピソード|エクストラ|すぺしゃる|スペシャル|特別編|盤外編|掌編集|サプリメント|リコレクション|ファンブック|ふぁんぶっく|公式|セット|合本|全\d+巻|(?<![A-Za-z])(?:Appendix|APPEND|Art ?Works|BOX|DLC|Memorial|Secret File|Collector's Edition|Fandisc|addon)(?![A-Za-z])/iu;
+  /ジュニア文庫|つばさ文庫|みらい文庫|青い鳥文庫|フォア文庫|ポプラポケット文庫|ポプラキミノベル|KK文庫|新装版|完全版|愛蔵版|アナザー|フラグメント|マテリアル|プログレッシブ|オルタナティブ|エピソード|エクストラ|すぺしゃる|スペシャル|特別編|盤外編|掌編集|サプリメント|リコレクション|ファンブック|ふぁんぶっく|公式|セット|合本|全\d+巻|(?<![A-Za-z])(?:Appendix|APPEND|Art ?Works|BOX|DLC|Memorial|Secret File|Collector's Edition|Fandisc|addon)(?![A-Za-z])/iu;
 
 /** Whether text added to a series name marks a spin-off, an extra or a set. */
 export function spinoffWord(added: string): string | null {
