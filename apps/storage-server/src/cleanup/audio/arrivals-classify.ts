@@ -71,7 +71,7 @@ export interface ClassifyInput {
   baseline: Set<string> | null;
   /** `dev:ino` of every audio file in the library now. */
   present: Set<string>;
-  /** `dev:ino` of every file the cleanup ever linked (stage 6's and stage 7's manifests). */
+  /** The inodes of every file the cleanup ever linked (stage 6's and stage 7's manifests). */
   everLinked: Set<string>;
   /** Copy keys the user chose "Add anyway" for (held arrivals). */
   addAnyway: Set<string>;
@@ -99,7 +99,12 @@ export interface ClassifyResult {
   unlinkedKnown: number;
 }
 
-const inode = (f: { dev: number; ino: number }) => `${f.dev}:${f.ino}`;
+/**
+ * A file by its inode alone: the library and the torrents are one filesystem (hard links need
+ * it), and the device number changes when the NAS restarts (51 -> 53 after 2026-12-01), so a
+ * stored dev:ino would stop matching the files it names.
+ */
+const inode = (f: { dev: number; ino: number }) => String(f.ino);
 
 export function classifyArrivals(input: ClassifyInput): ClassifyResult {
   const dropped = droppedCopies(input.copies.values(), input.decisions);
@@ -246,7 +251,7 @@ export function buildBaseline(
   return rows.length ? new Set(rows.map((r) => r.rel)) : null;
 }
 
-/** `dev:ino` of every file stage 6 and stage 7 linked (their done link and PDF operations). */
+/** The inodes of every file stage 6 and stage 7 linked (their done link and PDF operations). */
 export function everLinkedInodes(db: Database.Database): Set<string> {
   const out = new Set<string>();
   for (const sql of [

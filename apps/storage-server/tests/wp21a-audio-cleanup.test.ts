@@ -677,6 +677,37 @@ describe('stage 1: identity on a fixture tree', () => {
     expect(p.walk!.audio.library).toBe(6);
   });
 
+  it('a restart that renumbers the disk keeps every hash (51 -> 53, 2026-12-01)', async () => {
+    const roots = makeTree();
+    const db = freshDb();
+    await walkRoots(db, roots);
+    db.prepare("UPDATE audio_files SET sha256 = 'kept', hash_source = 'test'").run();
+    db.prepare('UPDATE audio_files SET dev = dev + 2').run();
+    await walkRoots(db, roots);
+    const rows = db.prepare('SELECT sha256, dev FROM audio_files WHERE gone_at IS NULL').all() as {
+      sha256: string | null;
+      dev: number;
+    }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.sha256 === 'kept')).toBe(true);
+    // The row takes the device number the disk has now.
+    expect(new Set(rows.map((r) => r.dev)).size).toBe(1);
+    // A file whose bytes changed still loses its hash.
+    const f = db
+      .prepare("SELECT root, rel_path FROM audio_files WHERE root = 'library' LIMIT 1")
+      .get() as {
+      root: 'library';
+      rel_path: string;
+    };
+    fs.appendFileSync(path.join(roots.library, f.rel_path), 'x');
+    await walkRoots(db, roots);
+    expect(
+      db
+        .prepare('SELECT sha256 FROM audio_files WHERE root = ? AND rel_path = ?')
+        .get(f.root, f.rel_path),
+    ).toEqual({ sha256: null });
+  });
+
   it('a root that comes back empty marks nothing gone', async () => {
     const roots = makeTree();
     const db = freshDb();

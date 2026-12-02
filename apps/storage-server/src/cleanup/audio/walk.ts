@@ -131,16 +131,16 @@ async function walkOnce(
        rel_path_raw = excluded.rel_path_raw, decoded_path = excluded.decoded_path,
        ext = excluded.ext, kind = excluded.kind,
        sha256 = CASE WHEN audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
-                      AND audio_files.ino = excluded.ino AND audio_files.dev = excluded.dev
+                      AND audio_files.ino = excluded.ino
                      THEN audio_files.sha256 ELSE NULL END,
        hashed_at = CASE WHEN audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
-                      AND audio_files.ino = excluded.ino AND audio_files.dev = excluded.dev
+                      AND audio_files.ino = excluded.ino
                      THEN audio_files.hashed_at ELSE NULL END,
        hash_error = CASE WHEN audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
-                      AND audio_files.ino = excluded.ino AND audio_files.dev = excluded.dev
+                      AND audio_files.ino = excluded.ino
                      THEN audio_files.hash_error ELSE NULL END,
        hash_source = CASE WHEN audio_files.size = excluded.size AND audio_files.mtime_ms = excluded.mtime_ms
-                      AND audio_files.ino = excluded.ino AND audio_files.dev = excluded.dev
+                      AND audio_files.ino = excluded.ino
                      THEN audio_files.hash_source ELSE NULL END,
        size = excluded.size, mtime_ms = excluded.mtime_ms, dev = excluded.dev, ino = excluded.ino,
        nlink = excluded.nlink, seen_at = excluded.seen_at, gone_at = NULL`,

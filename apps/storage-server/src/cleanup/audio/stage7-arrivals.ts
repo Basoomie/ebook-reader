@@ -1089,7 +1089,7 @@ export class AudioStage7 {
 
   // classify ----------------------------------------------------------------------------------
 
-  /** `dev:ino` of the audio files in media/audiobooks/japanese-generated (read only). */
+  /** The inodes of the audio files in media/audiobooks/japanese-generated (read only; see arrivals-classify `inode`). */
   private async generatedInodes(
     stop: () => boolean,
   ): Promise<{ inodes: Set<string>; entries: ManifestEntry[] }> {
@@ -1104,7 +1104,7 @@ export class AudioStage7 {
     const entries = w?.entries ?? [];
     return {
       inodes: new Set(
-        entries.filter((e) => !e.isDir && isAudioName(e.rel)).map((e) => `${e.dev}:${e.ino}`),
+        entries.filter((e) => !e.isDir && isAudioName(e.rel)).map((e) => String(e.ino)),
       ),
       entries,
     };
@@ -1145,14 +1145,14 @@ export class AudioStage7 {
          WHERE b.library = ? AND b.state = 'built' AND o.state = 'done' AND o.kind = 'link'`,
       )
       .all(this.lib.key) as { dev: number; ino: number; design: 'E' | 'F' | 'J' }[])
-      builtDesign.set(`${r.dev}:${r.ino}`, r.design);
+      builtDesign.set(String(r.ino), r.design); // inode alone: dev changes on a restart
     if (builtDesign.size)
       for (const u of input.units) {
         for (const k of u.copyKeys) {
           const c = input.copies.get(k);
           const d = c?.fileIds
             .map((id) => input.files.get(id))
-            .map((f) => (f ? builtDesign.get(`${f.dev}:${f.ino}`) : undefined))
+            .map((f) => (f ? builtDesign.get(String(f.ino)) : undefined))
             .find((x) => x !== undefined);
           if (d) out.set(u.key, d);
         }
