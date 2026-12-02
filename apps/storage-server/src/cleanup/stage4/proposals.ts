@@ -139,6 +139,12 @@ export interface ProposalInput {
    */
   mergedSeries?: ReadonlyMap<string, ReadonlySet<string>> | null;
   /**
+   * The fields Series from RanobeDB (rule A) wrote: the book matched by its own title to its own
+   * RanobeDB entry, measured and spot-checked on its own. Deciding again never changes such a
+   * series while Calibre holds it as written.
+   */
+  appliedRdb?: ReadonlySet<string> | null;
+  /**
    * The merged-away names' keys -> the kept name as written: a decision naming a merged-away
    * series writes the kept name, whatever Calibre holds (a new copy has no series at all).
    */
@@ -738,7 +744,17 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   const oldSeries = { name: extras?.series ?? null, index: extras?.seriesIndex ?? null };
   const newSeries = { name: series, index: series ? index : null };
   let seriesProposed = false;
+  // A series Series from RanobeDB wrote and Calibre still holds as written is the book's (the
+  // re-decision of 2026-12-02 on a live copy: 30 of its 539 books came back as automatic changes
+  // undoing it, NARUTO―ナルト― 木ノ葉秘伝 to NARUTO 4, デート・ア・ライブ アンコール4 onto the main
+  // series' 4, 【雷魔術】 dropped from 雷帝の軌跡's name; 165 more as review items).
+  const rdbKept =
+    !!input.appliedRdb?.has('series') &&
+    fse.ai?.source !== 'user' &&
+    input.applied.has('series') &&
+    stillAsWritten('series', input.applied.get('series'), oldSeries);
   if (
+    !rdbKept &&
     fse.value !== null &&
     (N(newSeries.name ?? '') !== N(oldSeries.name ?? '') ||
       newSeries.index !== oldSeries.index ||

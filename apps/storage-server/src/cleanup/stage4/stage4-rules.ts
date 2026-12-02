@@ -85,7 +85,10 @@ import {
  * (the models' agreed answer doesn't override them), when NDL and the book's sources name the same
  * people; a value the cleanup wrote is corrected by them.
  */
-export const STAGE4_RULES_VERSION = 17;
+export const STAGE4_RULES_VERSION = 18;
+
+/** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
+export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';
@@ -152,6 +155,13 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
 
   const titles = [r.file.opf_title, r.calibre.cal_title];
   const k = editionKind(titles);
+  // A special edition's booklet on its own (「きみが死ぬまで恋をしたい：5 「けんかのあとは」 特装版
+  // 小冊子電子版」) is the volume's bonus, not an edition of it: read as one, it took volume 5's
+  // number beside volume 5 (2026-12-02). A book with the booklet attached (小冊子付き) stays.
+  if (k.kind !== 'sample' && titles.some((t) => !!t && BOOKLET.test(t.normalize('NFKC')))) {
+    k.kind = 'bonus';
+    k.marker = '小冊子';
+  }
   values.kind = KIND_NAME[k.kind];
   auto.kind = true;
 

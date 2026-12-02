@@ -18,7 +18,8 @@ import { writeFileSync } from 'fs';
 import path from 'path';
 import { storedAiValues } from '../src/cleanup/stage4/ai-decide';
 import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analysis';
-import type { FetchQueue } from '../src/cleanup/stage4/queue';
+import { FetchQueue } from '../src/cleanup/stage4/queue';
+import { getSettings } from '../src/cleanup/settings';
 import { orderSeries, type SeriesBook } from '../src/cleanup/stage4/series-order';
 import {
   clearSeriesOrder,
@@ -45,7 +46,12 @@ async function main() {
     calibreDir: '',
     cacheDir: path.resolve(arg('cache')!),
     dbDir: null,
-    queue: {} as FetchQueue,
+    // The stored answers (the kind guards read Amazon and Natively pages); nothing is fetched.
+    queue: new FetchQueue(
+      db,
+      path.join(path.resolve(arg('cache')!), 'cleanup'),
+      () => getSettings(db).fetch,
+    ),
     log,
   });
   if (process.argv.includes('--without-merged-into'))
@@ -152,14 +158,46 @@ async function main() {
     await analysis.proposeWithAi(p, uuid, storedAiValues(db, `${LIB}:${uuid}`));
     if (++n % 500 === 0) log(`proposed ${n}`);
   }
-  const now = new Map<string, { cls: string; nj: string; rr: string | null; id: number }>();
+  const now = new Map<
+    string,
+    {
+      cls: string;
+      nj: string;
+      rr: string | null;
+      id: number;
+      from: string | null;
+      src: string;
+      oj: string | null;
+      ev: string | null;
+    }
+  >();
   for (const r of db
     .prepare(
-      `SELECT calibre_uuid u, calibre_id id, class, new_json nj, review_reason rr FROM proposed_changes
+      `SELECT calibre_uuid u, calibre_id id, class, new_json nj, review_reason rr, source src, old_json oj, evidence_json ev,
+         json_extract(evidence_json, '$.seriesOrder.from') AS "from" FROM proposed_changes
        WHERE stage = 4 AND library_id = ? AND field = 'series' AND state = 'proposed'`,
     )
-    .all(LIB) as { u: string; id: number; class: string; nj: string; rr: string | null }[])
-    now.set(r.u, { cls: r.class, nj: r.nj, rr: r.rr, id: r.id });
+    .all(LIB) as {
+    u: string;
+    id: number;
+    class: string;
+    nj: string;
+    rr: string | null;
+    from: string | null;
+    src: string;
+    oj: string | null;
+    ev: string | null;
+  }[])
+    now.set(r.u, {
+      cls: r.class,
+      nj: r.nj,
+      rr: r.rr,
+      id: r.id,
+      from: r.from,
+      src: r.src,
+      oj: r.oj,
+      ev: r.class === 'auto' ? r.ev : null,
+    });
   const count = (m: Map<string, { cls: string }>) => {
     const o: Record<string, number> = {};
     for (const v of m.values()) o[v.cls] = (o[v.cls] ?? 0) + 1;

@@ -2046,11 +2046,27 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     books.some((b) =>
       [...b.own, ...b.records, ...b.storeSeries, b.title].some((t) => squash(t).includes(nameKey)),
     ) || poolList.some((e) => squash(e.title).includes(nameKey));
+  // Two series under one name: the books' own titles print the same numbers on two of Amazon's
+  // lists (2026-12-02: マージナル・オペレーション 01-05 on its 21-book list, マージナル・オペレーション改
+  // 01-11 on its own 11-book list; 改 07 took 7 and moved ［F］ off it). No number is sure there.
+  const listNumbers = new Map<string, Set<number>>();
+  for (const w of works) {
+    const l = w.b.lists?.amazonList;
+    const n = ownNumbers.get(w.b.uuid);
+    if (!l || n === null || n === undefined || !isMain(w)) continue;
+    listNumbers.set(l, (listNumbers.get(l) ?? new Set()).add(n));
+  }
+  const lists = [...listNumbers.values()].filter((v) => v.size >= 2);
+  const twoLists = lists.some((a, i) =>
+    lists.slice(i + 1).some((c) => [...a].some((n) => c.has(n))),
+  );
   const nameProblem = nameIsTitle
     ? "The series name is one book's title"
-    : !shown && books.some((b) => b.nameFrom === 'models' || b.nameFrom === 'guess')
-      ? 'No book and no store shows this series name'
-      : null;
+    : twoLists
+      ? "Two of the stores' series under one name print the same numbers"
+      : !shown && books.some((b) => b.nameFrom === 'models' || b.nameFrom === 'guess')
+        ? 'No book and no store shows this series name'
+        : null;
 
   // A book whose series is not the cleanup's (Calibre's own or the user's) and has no number:
   // never changed, but listed (stop 1: 「地にはマのつく星が降る！」, 「倫敦スコーンの謎」).

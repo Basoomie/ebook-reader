@@ -2511,10 +2511,12 @@ export class Stage4Analysis {
     // confirmed value may replace them (2026-11-23: (仮)花嫁's volume 3 written 2 and volume 8
     // written with no number were kept by the rules-9 guard on written values).
     const appliedGuess = new Set<string>();
+    // The fields Series from RanobeDB wrote (rule A): the book matched to its own RanobeDB entry.
+    const appliedRdb = new Set<string>();
     for (const a of this.db
       .prepare(
         `SELECT a.field, a.value_json, a.last_modified_after,
-           json_extract(c.evidence_json, '$.unconfirmed') AS guess
+           json_extract(c.evidence_json, '$.unconfirmed') AS guess, c.analysis_id AS by
          FROM applied_values a LEFT JOIN proposed_changes c ON c.id = a.change_id
          WHERE a.library_id = ? AND a.calibre_uuid = ?`,
       )
@@ -2523,10 +2525,12 @@ export class Stage4Analysis {
       value_json: string;
       last_modified_after: string | null;
       guess: number | null;
+      by: string | null;
     }[]) {
       applied.set(a.field, JSON.parse(a.value_json));
       appliedLastModified.set(a.field, a.last_modified_after);
       if (a.guess) appliedGuess.add(a.field);
+      if (a.by?.startsWith('rdb-series:')) appliedRdb.add(a.field);
     }
     // Every name the proposals ask for: the final authors too, which may be the models' (a book
     // whose authors stage 4 changed got no reading: 487 books, among them 西尾維新's whose Calibre
@@ -2567,6 +2571,7 @@ export class Stage4Analysis {
       applied,
       appliedLastModified,
       appliedGuess,
+      appliedRdb,
       calibreCover,
       ai: ai === undefined ? storedAiValues(this.db, `${p.libraryId}:${uuid}`) : ai,
       spelling: this.snapshot ? spellingLookup(this.snapshot.names) : undefined,
@@ -3024,6 +3029,12 @@ export class Stage4Analysis {
    * Every Calibre book's series name, number and title as stage 4 On leaves them (series-order
    * follow-up): an automatic proposal's values, else what the cleanup wrote (applied_values: a
    * number written empty shows as 1 in Calibre), else Calibre's own. Spelled as chosen.
+   * A series proposal held as a best guess or by the step's own review counts as the book's series
+   * here too: the step decides it again (sure, a guess or review). Read as Calibre's, the step left the book out, the
+   * next decision had no step's choice, and the models' number came back automatic (2026-12-02:
+   * 23 held best guesses, To LOVEる ダークネス 11 -> To LOVEる―とらぶる―ダークネス 11, ドラえもん 1 ->
+   * 藤子・F・不二雄大全集 1, 本好きの下剋上 〜…〜 27 -> 本好きの下剋上 27, and 魔術士オーフェンはぐれ旅
+   * 新装版1 held as "another book also prints 1" into the main series; each decision flipped them).
    */
   seriesStateAfterOn(
     p: Stage4Progress,
@@ -3036,7 +3047,11 @@ export class Stage4Analysis {
     for (const r of this.db
       .prepare(
         `SELECT calibre_uuid, field, new_json FROM proposed_changes
-         WHERE stage = 4 AND library_id = ? AND field IN ('series', 'title') AND state = 'proposed' AND class = 'auto'`,
+         WHERE stage = 4 AND library_id = ? AND field IN ('series', 'title') AND state = 'proposed'
+           AND (class = 'auto' OR (field = 'series' AND (
+             (json_extract(evidence_json, '$.unconfirmed') IS NOT NULL
+               AND json_extract(evidence_json, '$.unconfirmed') <> 0)
+             OR json_extract(evidence_json, '$.seriesOrder') IS NOT NULL)))`,
       )
       .all(p.libraryId) as { calibre_uuid: string; field: string; new_json: string }[]) {
       const v = JSON.parse(r.new_json) as unknown;

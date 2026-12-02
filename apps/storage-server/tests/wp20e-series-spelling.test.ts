@@ -540,3 +540,25 @@ describe('a series stage 4 wrote is never removed automatically (series-order st
     });
   });
 });
+
+describe('a series Series from RanobeDB wrote', () => {
+  const written = { name: 'Re:ゼロから始める異世界生活 Re:zeropedia', index: 1 };
+  const withWrite = (rdb: boolean, now = written) => ({
+    ...input('Re：ゼロから始める異世界生活', { series: now.name, seriesIndex: now.index }),
+    applied: new Map<string, unknown>([['series', written]]),
+    appliedRdb: rdb ? new Set(['series']) : null,
+  });
+
+  it('is never changed by deciding again while Calibre holds it as written', () => {
+    expect(seriesOf(proposeStage4(withWrite(true)))).toBeUndefined();
+    // Written by another pass: proposed as before.
+    expect(seriesOf(proposeStage4(withWrite(false)))).toBeDefined();
+  });
+
+  it('is decided again once Calibre holds something else', () => {
+    const p = seriesOf(
+      proposeStage4(withWrite(true, { name: 'Re:ゼロから始める異世界生活', index: 7 })),
+    );
+    expect(p?.new).toMatchObject({ index: 3 });
+  });
+});
