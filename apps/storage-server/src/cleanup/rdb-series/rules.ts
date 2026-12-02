@@ -20,7 +20,7 @@
  * name, else the entry's place in RanobeDB's list; kept as it is for "one name". A number another
  * book of the series holds under another title is review, never written.
  */
-import { printedNumber } from '../stage4/series-order';
+import { isSideTitle, printedNumber } from '../stage4/series-order';
 import { seriesKey } from '../stage4/series-spelling';
 import { bookKey } from '../shared-ids/rules';
 
@@ -175,7 +175,15 @@ export interface RdbBook {
   hit: EntryHit | null;
 }
 
-export type RdbOutcome = 'join' | 'move' | 'onename' | 'same' | 'leave' | 'review' | 'none';
+export type RdbOutcome =
+  | 'join'
+  | 'move'
+  | 'onename'
+  | 'edition'
+  | 'same'
+  | 'leave'
+  | 'review'
+  | 'none';
 
 export interface RdbDecision {
   outcome: RdbOutcome;
@@ -377,4 +385,125 @@ export function parseSeriesAnswer(
     list: { sid, title: String(s.title_orig ?? s.title ?? ''), books },
     related,
   };
+}
+
+// ------------------------------------------------------------ rule B: editions RanobeDB doesn't list
+
+/**
+ * A children's imprint by openBD's own label (rule B, measured 2026-12-02: japanese-library's 25
+ * series holding such books beside other books, manga-library none).
+ */
+export const JUNIOR_IMPRINT =
+  /ジュニア文庫|つばさ文庫|みらい文庫|青い鳥文庫|フォア文庫|ポプラポケット文庫|ポプラキミノベル|KK文庫|ジュニアノベル|カラフル文庫/u;
+
+/** openBD's label as the imprint's name: the part before a " = " reading or a ": " number. */
+export function imprintName(label: string | null | undefined): string | null {
+  const l = (label ?? '')
+    .normalize('NFKC')
+    .split(/\s+=\s+|\s*:\s*/u)[0]
+    .trim();
+  return l || null;
+}
+
+export interface EditionBook {
+  uuid: string;
+  title: string;
+  series: string | null;
+  index: number | null;
+  /** openBD's label of the book's own ISBN, when it has a record. */
+  label: string | null;
+}
+
+export interface EditionDecision {
+  outcome: 'edition' | 'review';
+  name: string;
+  index: number | null;
+  why: string;
+}
+
+const squashed = (s: string) => seriesKey(s || '');
+
+/** A side book's words anywhere in the title (after a part mark 「第一部 兵士の娘 短編集」 too). */
+const SIDE_BOOK = /短編集|外伝|番外編|SS集|アンソロジー|ふぁんぶっく|ファンブック|画集|設定資料/u;
+
+/**
+ * Rule B (decision 3, the user 2026-12-01; built 2026-12-02 "Build rule B"): an edition RanobeDB
+ * doesn't list is its own series, the main title plus its imprint in RanobeDB's brackets
+ * (「本好きの下剋上(TOジュニア文庫)」). A series' books of a children's imprint move there when their
+ * own title carries the series' name and the series also holds the same work in another edition:
+ * a book of the series' name under another imprint, or one on a number a children's book holds
+ * (本好き's TOジュニア文庫 3 and 5 beside main 3 and 5). Series first published by a children's
+ * imprint (夜カフェ, 一年間だけ: their other volumes only lack a record) stay as they are, and so
+ * does a book of another work in the series (海に願いを… beside 明日の世界が…). Numbered by their own
+ * titles; a book printing none, or two on one number of the new series, go to review.
+ */
+export class EditionTally {
+  private readonly bySeries = new Map<string, EditionBook[]>();
+
+  add(b: EditionBook): void {
+    if (!b.series) return;
+    const l = this.bySeries.get(b.series) ?? [];
+    l.push(b);
+    this.bySeries.set(b.series, l);
+  }
+
+  decide(): Map<string, EditionDecision> {
+    const out = new Map<string, EditionDecision>();
+    for (const [series, books] of this.bySeries) {
+      const key = squashed(series);
+      if (!key) continue;
+      const named = (b: EditionBook) => squashed(b.title).includes(key);
+      // The imprint: openBD's label, else the children's imprint the title itself prints
+      // (「双葉社ジュニア文庫 復讐教室 ： 2」 has no record).
+      const imprintOf = (b: EditionBook) =>
+        b.label && JUNIOR_IMPRINT.test(b.label)
+          ? imprintName(b.label)
+          : (/\S*(?:ジュニア文庫|つばさ文庫|みらい文庫|青い鳥文庫|ポプラキミノベル)/u.exec(
+              b.title.normalize('NFKC'),
+            )?.[0] ?? null);
+      const junior = books.filter((b) => imprintOf(b) !== null);
+      if (!junior.length) continue;
+      const others = books.filter((b) => !junior.includes(b) && named(b));
+      const otherImprint = others.some((b) => !!imprintName(b.label));
+      const moving = junior.filter(named);
+      const sameNumber = moving.some((j) =>
+        others.some((o) => o.index !== null && j.index !== null && o.index === j.index),
+      );
+      if (!others.length || !(otherImprint || sameNumber)) continue;
+      const placed = new Map<string, EditionBook[]>();
+      for (const j of moving) {
+        const imprint = imprintOf(j)!;
+        const name = `${series}(${imprint})`;
+        // A side book (短編集, 外伝…) of the edition has no volume number of its own: the 一 of
+        // 「第一部 兵士の娘 短編集」 is the part's.
+        const side = isSideTitle(j.title, series) || SIDE_BOOK.test(j.title.normalize('NFKC'));
+        // A volume number is whole (王様ゲーム's 「起源8.08」 is a date, not volume 8.08).
+        const printed = side ? null : printedNumber(j.title, series);
+        const index = printed !== null && Number.isInteger(printed) ? printed : null;
+        const d: EditionDecision =
+          index === null
+            ? {
+                outcome: 'review',
+                name,
+                index: null,
+                why: side ? 'A side book of the edition' : 'Its own title prints no number',
+              }
+            : { outcome: 'edition', name, index, why: `Another edition: ${imprint}` };
+        out.set(j.uuid, d);
+        if (index !== null) {
+          const k = `${name}\n${index}`;
+          placed.set(k, [...(placed.get(k) ?? []), j]);
+        }
+      }
+      for (const [k, js] of placed)
+        if (js.length > 1)
+          for (const j of js)
+            out.set(j.uuid, {
+              ...out.get(j.uuid)!,
+              outcome: 'review',
+              why: `Another book of ${k.split('\n')[0]} prints the same number`,
+            });
+    }
+    return out;
+  }
 }

@@ -37,7 +37,7 @@
   export let api: CleanupApi;
 
   const MODES: RdbMode[] = ['off', 'analyse', 'on'];
-  const OUTCOMES: RdbOutcome[] = ['join', 'move', 'onename', 'review', 'leave'];
+  const OUTCOMES: RdbOutcome[] = ['join', 'move', 'onename', 'edition', 'review', 'leave'];
   const POLL_MS = 5000;
   const PAGE = 20;
 

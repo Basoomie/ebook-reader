@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  EditionTally,
   RdbTally,
   buildIndex,
   decide,
@@ -376,5 +377,121 @@ describe('a bonus story is no volume', () => {
       matchTitle(idx, 'わたし、二番目の彼女でいいから。【バレンタイン特別賞編掌編2022】'),
     ).toBeNull();
     expect(matchTitle(idx, 'わたし、二番目の彼女でいいから。 SS集')?.bid).toBe('9');
+  });
+});
+
+describe('rule B: an edition RanobeDB does not list is its own series', () => {
+  const b = (
+    uuid: string,
+    title: string,
+    series: string,
+    index: number | null,
+    label: string | null,
+  ) => ({
+    uuid,
+    title,
+    series,
+    index,
+    label,
+  });
+  const run = (books: ReturnType<typeof b>[]) => {
+    const t = new EditionTally();
+    for (const x of books) t.add(x);
+    return t.decide();
+  };
+
+  it('moves the children’s imprint beside the same work on its numbers (本好き)', () => {
+    const S = '本好きの下剋上';
+    const d = run([
+      b('m3', `${S} 第一部 兵士の娘3`, S, 3, null),
+      b('m5', `${S} 第一部 兵士の娘5`, S, 5, null),
+      b('j3', `${S} 第一部 兵士の娘3`, S, 3, 'TOジュニア文庫'),
+      b('j5', `${S} 第一部 兵士の娘5`, S, 5, 'TOジュニア文庫'),
+      b('js', `${S} 第一部 兵士の娘 短編集`, S, 1, 'TOジュニア文庫'),
+    ]);
+    expect(d.get('j3')).toMatchObject({
+      outcome: 'edition',
+      name: `${S}(TOジュニア文庫)`,
+      index: 3,
+    });
+    expect(d.get('j5')).toMatchObject({ outcome: 'edition', index: 5 });
+    expect(d.get('js')).toMatchObject({ outcome: 'review', index: null });
+    expect(d.has('m3')).toBe(false);
+  });
+
+  it('moves it beside another imprint of the work (バッテリー), the imprint read from the label', () => {
+    const d = run([
+      b('a', 'バッテリー', 'バッテリー', 1, '角川文庫'),
+      b('b', 'バッテリーII', 'バッテリー', 2, '角川文庫'),
+      b('j', 'バッテリーIII', 'バッテリー', 3, '角川つばさ文庫 = Kadokawa Tsubasa Bunko'),
+    ]);
+    expect(d.get('j')).toMatchObject({
+      outcome: 'edition',
+      name: 'バッテリー(角川つばさ文庫)',
+      index: 3,
+    });
+  });
+
+  it('leaves a series first published by a children’s imprint, and another work', () => {
+    expect(
+      run([
+        b('1', '夜カフェ（3）', '夜カフェ', 3, '講談社青い鳥文庫'),
+        b('2', '夜カフェ（8）', '夜カフェ', 8, null),
+      ]).size,
+    ).toBe(0);
+    const S = '海に願いを 風に祈りを そして君に誓いを';
+    expect(
+      run([
+        b('1', S, S, 1, '野いちごジュニア文庫'),
+        b('2', '明日の世界が君に優しくありますように', S, 2, 'スターツ出版文庫'),
+      ]).size,
+    ).toBe(0);
+  });
+
+  it('two books on one number of the new series go to review', () => {
+    const S = 'カラダ探し';
+    const d = run([
+      b('o', `${S} 前夜`, S, 1, 'JUMP j BOOKS'),
+      b('a', `${S} 第三夜①`, S, 1, '双葉社ジュニア文庫'),
+      b('c', `${S}①`, S, 1, '双葉社ジュニア文庫'),
+    ]);
+    expect(d.get('a')?.outcome).toBe('review');
+    expect(d.get('c')?.outcome).toBe('review');
+  });
+});
+
+describe('rule B: numbers and imprints from the title', () => {
+  it('reads the imprint a title prints and never takes a date for a number', () => {
+    const t = new EditionTally();
+    t.add({ uuid: 'o', title: '復讐教室', series: '復讐教室', index: 1, label: '双葉文庫' });
+    t.add({
+      uuid: 'a',
+      title: '復讐教室①',
+      series: '復讐教室',
+      index: 1,
+      label: '双葉社ジュニア文庫',
+    });
+    t.add({
+      uuid: 'b',
+      title: '双葉社ジュニア文庫 復讐教室 ： 2',
+      series: '復讐教室',
+      index: 2,
+      label: null,
+    });
+    t.add({
+      uuid: 'g',
+      title: '復讐教室 起源8.08',
+      series: '復讐教室',
+      index: 3,
+      label: '双葉社ジュニア文庫',
+    });
+    const d = t.decide();
+    expect(d.get('b')).toMatchObject({
+      outcome: 'edition',
+      name: '復讐教室(双葉社ジュニア文庫)',
+      index: 2,
+    });
+    expect(d.get('g')).toMatchObject({ outcome: 'review', index: null });
+    expect(d.has('o')).toBe(false);
   });
 });

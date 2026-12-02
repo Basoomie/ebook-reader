@@ -20,7 +20,7 @@ export type RdbPhase =
   | 'spot'
   | 'write'
   | 'done';
-export type RdbOutcome = 'join' | 'move' | 'onename' | 'review' | 'leave';
+export type RdbOutcome = 'join' | 'move' | 'onename' | 'edition' | 'review' | 'leave';
 
 export interface RdbStatus {
   mode: RdbMode;
@@ -103,6 +103,7 @@ export const RDB_OUTCOME_LABELS: Record<RdbOutcome, string> = {
   join: 'Books with no series that join theirs',
   move: 'Books moving to their own series (fanbooks, short stories, side stories)',
   onename: 'Books of one series under another spelling',
+  edition: 'Books of another edition moving to its own series (a children’s imprint)',
   review: 'Books to look at (a number another book holds; never written)',
   leave: 'Books left alone (their series is your own grouping)'
 };
@@ -150,6 +151,7 @@ export function rdbLines(s: RdbStatus | null): string[] {
     o.join ? `${n(o.join)} join their series` : null,
     o.move ? `${n(o.move)} move to their own series` : null,
     o.onename ? `${n(o.onename)} take their series’ one spelling` : null,
+    o.edition ? `${n(o.edition)} move to their edition’s own series` : null,
     o.review ? `${n(o.review)} to look at` : null,
     o.leave ? `${n(o.leave)} left in your own grouping` : null
   ].filter((x): x is string => x !== null);
