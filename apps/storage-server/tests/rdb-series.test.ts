@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EditionTally,
   RdbTally,
+  groupKey,
   buildIndex,
   decide,
   entryPlace,
@@ -493,5 +494,29 @@ describe('rule B: numbers and imprints from the title', () => {
     });
     expect(d.get('g')).toMatchObject({ outcome: 'review', index: null });
     expect(d.has('o')).toBe(false);
+  });
+});
+
+describe('rule A never moves a book out of an edition’s own series (2026-12-02)', () => {
+  it('leaves 最弱テイマー’s TOジュニア文庫 volume in its edition series', () => {
+    const S = '最弱テイマーはゴミ拾いの旅を始めました。';
+    const list = { sid: '1', title: S, books: [{ id: 'b2', title: `${S}2`, sort: 2 }] };
+    const t = new RdbTally();
+    const book = {
+      uuid: 'u',
+      title: `${S}2`,
+      series: `${S}(TOジュニア文庫)`,
+      index: 2,
+      hit: { sid: '1', bid: 'b2', group: groupKey(S) },
+    };
+    t.add(book);
+    t.add({
+      uuid: 'm',
+      title: `${S}3`,
+      series: S,
+      index: 3,
+      hit: { sid: '1', bid: 'b3', group: groupKey(S) },
+    });
+    expect(decide(book, t.library(), list).outcome).toBe('leave');
   });
 });
