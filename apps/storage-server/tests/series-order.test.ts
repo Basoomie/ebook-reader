@@ -1311,3 +1311,51 @@ describe('side books placed by the series list (rules 12, 90 labeled side books)
     expect(choose('はたらく魔王さま!')(20640).from).not.toBe(SIDE_LIST_COUNTED);
   });
 });
+
+describe("two of the stores' series under one name (2026-12-02)", () => {
+  const MO = 'マージナル・オペレーション';
+  const on = (n: number, total: number) => ({
+    amazon: n,
+    amazonTotal: total,
+    ranobedb: null,
+    ranobedbType: null,
+    amazonList: `${total}|${MO}`,
+    ranobedbList: null,
+  });
+  it('prints the same numbers on two Amazon lists: no number is automatic', () => {
+    const main = [1, 2, 3].map((n) =>
+      book({
+        name: MO,
+        storeSeries: [MO],
+        title: `${MO} 0${n}`,
+        index: n,
+        indexFrom: 'store',
+        lists: on(n, 21),
+      }),
+    );
+    const kai = [1, 2, 3, 7].map((n) =>
+      book({ name: MO, storeSeries: [MO], title: `${MO}改 0${n}`, lists: on(n, 11) }),
+    );
+    const got = orderSeries([...main, ...kai]);
+    expect(got.length).toBeGreaterThan(0);
+    for (const c of got.filter((x) => kai.some((k) => k.uuid === x.uuid)))
+      expect(c.review ?? (c.guess ? 'guess' : null)).toBeTruthy();
+  });
+  it('one list, or lists that print other numbers, is no problem', () => {
+    const one = [1, 2, 3].map((n) =>
+      book({ name: MO, storeSeries: [MO], title: `${MO} 0${n}`, lists: on(n, 21) }),
+    );
+    expect(orderSeries(one).some((c) => /under one name/.test(c.review ?? ''))).toBe(false);
+  });
+});
+
+describe('a booklet on its own is a bonus (2026-12-02)', () => {
+  it('reads 特装版小冊子 on its own, not 小冊子付き', async () => {
+    const { BOOKLET } = await import('../src/cleanup/stage4/stage4-rules');
+    expect(BOOKLET.test('きみが死ぬまで恋をしたい:5 「けんかのあとは」 特装版小冊子電子版')).toBe(
+      true,
+    );
+    expect(BOOKLET.test('〇〇 5 特装版 小冊子付き')).toBe(false);
+    expect(BOOKLET.test('〇〇 5【小冊子つき】')).toBe(false);
+  });
+});

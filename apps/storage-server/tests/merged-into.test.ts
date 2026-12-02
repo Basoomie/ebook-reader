@@ -98,3 +98,62 @@ describe('decidedIsSeries', () => {
     expect(decidedIsSeries('物語', '物語', '〈物語〉シリーズ', merged)).toBe(false);
   });
 });
+
+// The series step's state after On counts a series held only as a best guess (2026-12-02: read as
+// Calibre's, the step left the book out and the next decision made the models' number automatic).
+describe('seriesStateAfterOn', () => {
+  const LIB = 'lib';
+  let dir: string;
+  let open: { close: () => void } | null = null;
+  afterEach(() => {
+    open?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('takes automatic proposals, held best guesses and the step reviews, not other review items', () => {
+    dir = makeTempDir('after-on-');
+    const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    open = db;
+    const add = (uuid: string, id: number, cls: string, ev: unknown) =>
+      db
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, evidence_json, created_at, updated_at)
+           VALUES (4, ?, ?, ?, 'series', ?, ?, 'rules', ?, 'proposed', 'a', ?, 0, 0)`,
+        )
+        .run(
+          LIB,
+          id,
+          uuid,
+          JSON.stringify({ name: 'カルブレ', index: 1 }),
+          JSON.stringify({ name: `決定${id}`, index: 5 }),
+          cls,
+          JSON.stringify(ev ?? {}),
+        );
+    add('u1', 1, 'auto', null);
+    add('u2', 2, 'review', { unconfirmed: true });
+    add('u3', 3, 'review', { seriesOrder: { from: 'its own title' } });
+    add('u4', 4, 'review', { ai: {} });
+    const analysis = new Stage4Analysis({
+      libraryId: LIB,
+      cleanup: db,
+      main: null as never,
+      calibreDir: '',
+      cacheDir: dir,
+      dbDir: null,
+      queue: null as never,
+    });
+    const books = new Map(
+      [1, 2, 3, 4].map((i) => [`u${i}`, { uuid: `u${i}`, calibreId: i, title: `本${i}` }]),
+    );
+    Object.assign(analysis, {
+      loadSnapshot: () => ({ books }),
+      seriesSpelling: () => null,
+      extras: new Map([1, 2, 3, 4].map((i) => [i, { series: 'カルブレ', seriesIndex: 1 }])),
+    });
+    const after = analysis.seriesStateAfterOn({ libraryId: LIB } as never);
+    expect(after.get('u1')).toMatchObject({ name: '決定1', index: 5, proposed: true });
+    expect(after.get('u2')).toMatchObject({ name: '決定2', index: 5, proposed: true });
+    expect(after.get('u3')).toMatchObject({ name: '決定3', index: 5, proposed: true });
+    expect(after.get('u4')).toMatchObject({ name: 'カルブレ', index: 1, proposed: false });
+  });
+});
