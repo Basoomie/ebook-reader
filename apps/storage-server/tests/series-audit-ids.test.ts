@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   anotherBook,
+  ownEntryIsbn,
   judgeIsbn,
   otherSubtitle,
   partVolume,
@@ -287,5 +288,122 @@ describe('C: ids on books of very different length', () => {
     expect(
       sameBook(book('a', '時をかける少女', null), book('b', '時をかける少女', 48353), none),
     ).toBe(true);
+  });
+});
+
+describe('D3: a book printing no number, settled by its own RanobeDB entry', () => {
+  const witch = { title: '魔女と猟犬', series: '魔女と猟犬', index: 1 };
+  const rec = { title: '魔女と猟犬 = Witch and Hound. 3' };
+  it('takes off another volume’s ISBN and puts in the one RanobeDB lists', () => {
+    expect(
+      ownEntryIsbn(witch, '9784094530704', rec, { place: 1, isbns: ['9784094518641'] }),
+    ).toMatchObject({ recordNumber: 3, add: '9784094518641' });
+  });
+  it('keeps an ISBN RanobeDB lists for the book (虚構推理短編集 [2] at #4)', () => {
+    expect(
+      ownEntryIsbn(
+        { title: '虚構推理短編集 岩永琴子の純真', series: '虚構推理', index: 4 },
+        '9784065245972',
+        { title: '虚構推理短編集. [2]' },
+        { place: 4, isbns: ['9784065245972', '9786263562264'] },
+      ),
+    ).toBeNull();
+  });
+  it('leaves a book with no RanobeDB entry or ISBNs (下町ロケット ヤタガラス)', () => {
+    expect(
+      ownEntryIsbn(
+        { title: '下町ロケット ヤタガラス', series: '下町ロケット', index: 1 },
+        '9784093865234',
+        { title: '下町ロケット. [4]' },
+        null,
+      ),
+    ).toBeNull();
+  });
+  it('leaves it where the entry is not at the book’s series number, or is the record’s volume', () => {
+    expect(
+      ownEntryIsbn(witch, '9784094530704', rec, { place: 2, isbns: ['9784094518641'] }),
+    ).toBeNull();
+    expect(
+      ownEntryIsbn({ ...witch, index: 3 }, '9784094530704', rec, { place: 3, isbns: ['x'] }),
+    ).toBeNull();
+  });
+  it('puts in nothing where RanobeDB lists no single Japanese ISBN', () => {
+    expect(
+      ownEntryIsbn(witch, '9784094530704', rec, {
+        place: 1,
+        isbns: ['9781975393915', '9786260207977'],
+      }),
+    ).toMatchObject({ add: null });
+  });
+});
+
+describe('D3: record numbers as openBD prints them', () => {
+  it('reads a plain 「 2」 at the end (a ruby reading in the series name)', () => {
+    expect(
+      ownEntryIsbn(
+        { title: '軋む楽園の葬花少女', series: '軋む楽園の葬花少女', index: 1 },
+        '9784048667296',
+        { title: '軋む楽園(エデン)の葬花少女(グリムリーパー) 2' },
+        { place: 1, isbns: ['9784048664134'] },
+      ),
+    ).toMatchObject({ recordNumber: 2, add: '9784048664134' });
+  });
+  it('leaves a record that prints no number at all', () => {
+    expect(
+      ownEntryIsbn(
+        { title: '負けヒロインが多すぎる！', series: '負けヒロインが多すぎる!', index: 1 },
+        '9784094530643',
+        { title: '負けヒロインが多すぎる! = Too Many LOSING Heroines!' },
+        { place: 1, isbns: ['9784094530179'] },
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('D3: a record numbered as a part of something else', () => {
+  const entry = { place: 6, isbns: ['9784864720984'] };
+  it('leaves seasons, episodes, parts and #N (the record is the book itself)', () => {
+    expect(
+      ownEntryIsbn(
+        {
+          title: '魔術士オーフェンはぐれ旅 約束の地で',
+          series: '魔術士オーフェンはぐれ旅',
+          index: 6,
+        },
+        '9784864726405',
+        { title: '魔術士オーフェンはぐれ旅 : 約束の地で : Season 4:The Prelude' },
+        entry,
+      ),
+    ).toBeNull();
+    expect(
+      ownEntryIsbn(
+        { title: 'トリックスターズC PART1', series: 'トリックスターズ', index: 6 },
+        '9784048656672',
+        { title: 'トリックスターズC. pt.1' },
+        entry,
+      ),
+    ).toBeNull();
+    expect(
+      ownEntryIsbn(
+        {
+          title: 'ニンジャスレイヤー第2部-1 ザイバツ強襲！',
+          series: 'ニンジャスレイヤー',
+          index: 6,
+        },
+        '9784047289451',
+        { title: 'ニンジャスレイヤー : KYOTO:HELL ON EARTH #1 (ザイバツ強襲!)' },
+        entry,
+      ),
+    ).toBeNull();
+  });
+  it('leaves a number that is only a digit of the series’ own name (D9)', () => {
+    expect(
+      ownEntryIsbn(
+        { title: 'D9─聖櫃の悪魔操者─', series: 'D9―聖櫃の悪魔操者―', index: 1 },
+        '9784048670000',
+        { title: 'D9-聖櫃の悪魔操者- = Daemon Master of Lost Ark.' },
+        { place: 1, isbns: ['9784048660000'] },
+      ),
+    ).toBeNull();
   });
 });

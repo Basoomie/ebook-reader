@@ -54,6 +54,8 @@ export interface WvRemoval {
   recordNumber: number | null;
   why: string | null;
   removals: Record<string, string>;
+  /** Ids put in a removed one's place (the ISBN RanobeDB lists for the book; absent before). */
+  adds?: Record<string, string>;
   /** Its Amazon and Natively ids' own records, as judged (absent from a run made before). */
   ids?: Record<string, { title: string | null; verdict: string | null; why: string | null }>;
   outcome: string | null;
@@ -165,10 +167,14 @@ export function wvListLine(b: WvRemoval): string {
   }
   if (!parts.length && b.why) parts.push(b.why);
   const off = Object.entries(b.removals);
+  const on = Object.entries(b.adds ?? {});
   return (
     parts.join(' · ') +
     (off.length
       ? ` · takes off ${off.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')}`
+      : '') +
+    (on.length
+      ? ` · puts in ${on.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')} (RanobeDB lists it for this book)`
       : '')
   );
 }

@@ -281,6 +281,71 @@ export function judgeIsbn(
   return { verdict: 'wrong', bookNumber: nb, recordNumber: nr, why: `the record is volume ${nr}` };
 }
 
+/** The RanobeDB entry a book's own title matches (rule A) with the ISBNs RanobeDB lists for it. */
+export interface OwnEntry {
+  /** Its place in its RanobeDB list (1-based). */
+  place: number;
+  isbns: string[];
+}
+
+/**
+ * D3 (the series audit, 2026-12-02): a book whose title prints no number holds an ISBN whose
+ * record numbers another volume. Which side is wrong is settled by the book's own RanobeDB entry
+ * (matched by its own title): when that entry sits at the book's series number, lists ISBNs, and
+ * the held one is not among them, the ISBN is another volume's (measured: 101 books, RanobeDB's
+ * own ISBN confirmed by openBD for 99 of 99). The entry's one Japanese ISBN goes in its place.
+ * Null when that evidence isn't there (下町ロケット ヤタガラス: no source; left alone).
+ */
+export function ownEntryIsbn(
+  book: { title: string; series: string | null; index: number | null },
+  held: string,
+  record: { title: string } | null,
+  entry: OwnEntry | null,
+): { why: string; recordNumber: number; add: string | null } | null {
+  if (!record || !entry || !held || entry.isbns.length === 0 || !book.series) return null;
+  // The title prints no number (a title that is the series' name prints none either).
+  if (printedNumber(book.title, book.series) !== null) return null;
+  // 「[1]」 is a set record (rule D); 「. 3」 or 「[3]」 at the record's end is its volume, also
+  // after a parallel title (「魔女と猟犬 = Witch and Hound. 3」).
+  if (/\[1\]\s*$/.test(record.title)) return null;
+  // 「. 3」, 「[3]」 or a plain 「 2」 at the end (「軋む楽園(エデン)の葬花少女(グリムリーパー) 2」).
+  const tail = /(?:[.．]\s*|\[|\s)([0-9０-９]+)\]?\s*(?:[(（][^)）]*[)）])?\s*$/.exec(
+    record.title.normalize('NFKC'),
+  );
+  // A record numbered as a part of something else is no volume of the series: a season or an
+  // episode (オーフェン 「約束の地で : Season 4:The Pre…」), a part (「トリックスターズC. pt.1」), a
+  // number (ニンジャスレイヤー 「KYOTO:HELL ON EARTH #1」) or a 部 (rule D's part and volume).
+  if (
+    /season|episode|\bpt\b|\bpart\b|#\s*\d|第\s*\S{1,3}\s*部/i.test(record.title.normalize('NFKC'))
+  )
+    return null;
+  const nr = recordNumber(record.title, book.series) ?? (tail ? Number(tail[1]) : null);
+  // The number must be printed in the record, and not only as a digit of the series' own name
+  // (「D9-聖櫃の悪魔操者-」 read as volume 3).
+  if (nr !== null) {
+    const own = numbersIn(book.series);
+    const printed = numbersIn(record.title);
+    if (!printed.includes(nr) || (own.includes(nr) && printed.filter((x) => x === nr).length < 2))
+      return null;
+  }
+  if (
+    nr === null ||
+    nr > 999 ||
+    book.index === null ||
+    entry.place !== book.index ||
+    nr === entry.place
+  )
+    return null;
+  const listed = new Set(entry.isbns.map((x) => x.replace(/[^0-9X]/gi, '')));
+  if (listed.has(held)) return null;
+  const jp = [...listed].filter((x) => x.startsWith('9784'));
+  return {
+    why: `the record is volume ${nr}; RanobeDB lists this book (number ${entry.place}) with another ISBN`,
+    recordNumber: nr,
+    add: jp.length === 1 ? jp[0] : null,
+  };
+}
+
 /**
  * An id that followed a wrong ISBN: its own stored record (Natively, BOOK☆WALKER, Amazon) prints
  * the same wrong number of the series and not the book's.

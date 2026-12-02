@@ -44,7 +44,17 @@ import type { Stage2Book } from '../stage2-snapshot';
 import { absorbNativelySeries, IdKinds } from './id-kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
 import type { OpenbdRecord, WvVerdict } from './rules';
-import { bookKind, bookNumber, followedWrong, hasKindTag, isbnMisfit, OPENBD_BATCH } from './rules';
+import {
+  bookKind,
+  bookNumber,
+  followedWrong,
+  hasKindTag,
+  isbnMisfit,
+  OPENBD_BATCH,
+  ownEntryIsbn,
+  type OwnEntry,
+} from './rules';
+import { entryPlace, type RdbEntry } from '../rdb-series/rules';
 
 /** What the pass found for a book's Amazon or Natively id (its record and why it goes). */
 export interface WvIdView {
@@ -60,6 +70,8 @@ interface Judged {
   recordNumber: number | null;
   why: string;
   removals: Record<string, string> | null;
+  /** Ids put in a removed one's place (D3: the ISBN RanobeDB lists for the book). */
+  adds: Record<string, string> | null;
   ids: Record<string, WvIdView>;
   /** An Amazon id whose product page must be read first (its credits). */
   askPage: string | null;
@@ -215,6 +227,7 @@ interface BookRow {
   record_number: number | null;
   why: string | null;
   removals_json: string | null;
+  adds_json: string | null;
   ids_json: string | null;
   proposed: number;
   outcome: string | null;
@@ -233,6 +246,8 @@ export interface WvRemovalView {
   recordNumber: number | null;
   why: string | null;
   removals: Record<string, string>;
+  /** Ids put in a removed one's place (D3: the ISBN RanobeDB lists for the book). */
+  adds: Record<string, string>;
   /** Its Amazon and Natively ids' records, as judged. */
   ids: Record<string, WvIdView>;
   outcome: string | null;
@@ -340,6 +355,10 @@ export class WrongVolumePass {
     // Read before the step is timed: the reader's snapshot (stage 4's own, once per change).
     if (phase === 'select' || phase === 'decide' || phase === 'propose' || phase === 'write')
       this.deps.analysis.loadSnapshot(this.lib);
+    // D3 checks an ISBN it would put in against the library (heldElsewhere): stage 3's answers
+    // read in slices first (built on the first check, it held the thread 1.4 s, 2026-12-02).
+    if (phase === 'decide' || phase === 'propose' || phase === 'write')
+      await this.deps.analysis.prepareSharedIds(this.lib);
     const t = performance.now();
     let r: WvStep;
     try {
@@ -640,6 +659,7 @@ export class WrongVolumePass {
   ): Judged {
     const ids = book?.identifiers ?? {};
     const removals: Record<string, string> = {};
+    const adds: Record<string, string> = {};
     const views: Record<string, WvIdView> = {};
     let verdict: WvVerdict = 'unknown';
     let why = 'nothing to judge';
@@ -652,6 +672,27 @@ export class WrongVolumePass {
       why = j.why;
       recordTitle = rec?.title ?? null;
       recordNumber = j.recordNumber;
+      // D3: the title prints no number; the book's own RanobeDB entry settles which side is
+      // wrong (rules.ts ownEntryIsbn).
+      // Also over a "right" that only the kind of edition gave (isbnMisfit: a novel's ISBN on a
+      // novel says nothing of the volume); a record that is the book's own volume never meets
+      // D3's conditions.
+      if (j.verdict !== 'wrong' && rec) {
+        const d3 = ownEntryIsbn(
+          { title, series, index: this.seriesIndexOf(book) },
+          isbn,
+          rec,
+          this.ownEntry(uuid),
+        );
+        if (d3) {
+          verdict = 'wrong';
+          why = d3.why;
+          recordNumber = d3.recordNumber;
+          if (ids.isbn) removals.isbn = ids.isbn;
+          if (d3.add && !this.deps.analysis.heldElsewhere(this.lib, uuid)('isbn', d3.add))
+            adds.isbn = d3.add;
+        }
+      }
       if (j.verdict === 'wrong') {
         if (ids.isbn) removals.isbn = ids.isbn;
         if (j.kind) {
@@ -706,10 +747,47 @@ export class WrongVolumePass {
       recordNumber,
       why,
       removals: verdict === 'wrong' ? removals : null,
+      adds: verdict === 'wrong' && Object.keys(adds).length ? adds : null,
       ids: views,
       askPage,
       askIsbn,
     };
+  }
+
+  /** The book's Calibre series number (null without a series). */
+  private seriesIndexOf(book: Stage2Book | null): number | null {
+    if (!book) return null;
+    const ex = this.deps.analysis.calibreExtras(this.lib, book.calibreId);
+    return ex?.series ? (ex.seriesIndex ?? null) : null;
+  }
+
+  /**
+   * The RanobeDB entry the book's own title matches (the "Series from RanobeDB" pass, rule A)
+   * with its place and the ISBNs RanobeDB lists for it (stage 4's stored answer for that same
+   * entry). Null when either is missing.
+   */
+  private ownEntry(uuid: string): OwnEntry | null {
+    const r = this.db
+      .prepare(
+        `SELECT b.sid, b.bid, l.title, l.books_json FROM rdb_series_books b
+         JOIN rdb_series_lists l ON l.sid = b.sid
+         WHERE b.library_id = ? AND b.calibre_uuid = ? AND b.bid IS NOT NULL`,
+      )
+      .get(this.lib, uuid) as
+      | { sid: string; bid: string; title: string | null; books_json: string | null }
+      | undefined;
+    if (!r || !r.books_json) return null;
+    const place = entryPlace(
+      { sid: r.sid, title: r.title ?? '', books: JSON.parse(r.books_json) as RdbEntry[] },
+      r.bid,
+    );
+    if (place === null) return null;
+    const ev = this.deps.analysis.loadOnline(this.lib, uuid) as unknown as {
+      ranobedb?: { book?: { id?: unknown; isbn13?: unknown[] } };
+    } | null;
+    const b = ev?.ranobedb?.book;
+    if (!b || String(b.id) !== r.bid || !Array.isArray(b.isbn13)) return null;
+    return { place, isbns: b.isbn13.map(String) };
   }
 
   /** The ids added in the same applied identifiers change that added this ISBN. */
@@ -786,7 +864,7 @@ export class WrongVolumePass {
     const a = this.deps.analysis;
     const set = db.prepare(
       `UPDATE wrong_volume_books SET state = 'judged', verdict = ?, record_title = ?, record_number = ?,
-         why = ?, removals_json = ?, ids_json = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
+         why = ?, removals_json = ?, ids_json = ?, adds_json = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
     );
     const toAsk = db.prepare(
       `UPDATE wrong_volume_books SET state = 'asked', request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
@@ -802,6 +880,7 @@ export class WrongVolumePass {
             null,
             null,
             'openBD never answered',
+            null,
             null,
             null,
             Date.now(),
@@ -850,6 +929,7 @@ export class WrongVolumePass {
           j.why,
           j.removals ? JSON.stringify(j.removals) : null,
           Object.keys(j.ids).length ? JSON.stringify(j.ids) : null,
+          j.adds ? JSON.stringify(j.adds) : null,
           Date.now(),
           this.lib,
           r.calibre_uuid,
@@ -989,7 +1069,11 @@ export class WrongVolumePass {
       again.verdict !== 'wrong' ||
       again.recordNumber !== row.record_number ||
       again.why !== row.why ||
-      !sameRemovals(again.removals, JSON.parse(row.removals_json ?? '{}') as Record<string, string>)
+      !sameRemovals(
+        again.removals,
+        JSON.parse(row.removals_json ?? '{}') as Record<string, string>,
+      ) ||
+      JSON.stringify(again.adds ?? {}) !== JSON.stringify(JSON.parse(row.adds_json ?? '{}'))
     ) {
       dropMine();
       setOutcome.run(0, 'changed', Date.now(), lib, uuid);
@@ -1002,6 +1086,15 @@ export class WrongVolumePass {
       book.identifiers,
       JSON.parse(row.removals_json ?? '{}') as Record<string, string>,
     );
+    // D3: the book's own ISBN (RanobeDB's) in the removed one's place, only where none is left.
+    const added: Record<string, string> = {};
+    for (const [k, v] of Object.entries(
+      JSON.parse(row.adds_json ?? '{}') as Record<string, string>,
+    ))
+      if (removed[k] !== undefined && ids[k] === undefined) {
+        ids[k] = v;
+        added[k] = v;
+      }
     const now = Date.now();
     let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';
     db.transaction(() => {
@@ -1025,6 +1118,7 @@ export class WrongVolumePass {
         JSON.stringify(ids),
         JSON.stringify({
           removed,
+          ...(Object.keys(added).length ? { added } : {}),
           record: row.record_title,
           recordNumber: row.record_number,
           bookNumber: row.book_number,
@@ -1328,6 +1422,7 @@ export class WrongVolumePass {
       recordNumber: r.record_number,
       why: r.why,
       removals: JSON.parse(r.removals_json ?? '{}') as Record<string, string>,
+      adds: JSON.parse(r.adds_json ?? '{}') as Record<string, string>,
       ids: JSON.parse(r.ids_json ?? '{}') as Record<string, WvIdView>,
       outcome: r.outcome,
     };

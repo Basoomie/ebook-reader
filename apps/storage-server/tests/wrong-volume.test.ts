@@ -282,6 +282,10 @@ describe('ids of another volume: the pass', () => {
       const b = BOOKS.find((x) => x.id === id);
       return b ? { series: b.series, seriesIndex: null, comments: null } : null;
     },
+    // D3 (the book's own RanobeDB entry): none of these books has one.
+    prepareSharedIds: async () => {},
+    loadOnline: () => null,
+    heldElsewhere: () => () => false,
   } as unknown as Stage4Analysis;
 
   beforeEach(() => {
