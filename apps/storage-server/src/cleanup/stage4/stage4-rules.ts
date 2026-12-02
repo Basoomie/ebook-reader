@@ -85,7 +85,10 @@ import {
  * (the models' agreed answer doesn't override them), when NDL and the book's sources name the same
  * people; a value the cleanup wrote is corrected by them.
  */
-export const STAGE4_RULES_VERSION = 18;
+// 18 (2026-12-02): rule A's series kept, held guesses decided again by the series step, a booklet
+// on its own a bonus, two Amazon lists under one name; 19: the step proposes again every book with
+// an open review (decisions.md "Rules 18").
+export const STAGE4_RULES_VERSION = 19;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;

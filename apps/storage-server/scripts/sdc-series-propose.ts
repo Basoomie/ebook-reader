@@ -140,7 +140,7 @@ async function main() {
         c.title !== undefined ||
         c.review !== undefined ||
         (c.guess && a.proposed) ||
-        (open.has(b.uuid) && open.get(b.uuid) !== c.index)
+        open.has(b.uuid)
       )
         changed.push(b.uuid);
     }

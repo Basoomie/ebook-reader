@@ -909,7 +909,9 @@ export class Stage4Ai {
       // A series proposal left for review by the decide phase (the models' number, before the
       // series step chose) is stale when the choice differs: after stop 3 wrote ようこそ 2年生編1
       // as 12, the step chose 12 again (Calibre's), so the book wasn't proposed again and the
-      // decide phase's "1" stayed in review (33 books, 2026-11-23).
+      // decide phase's "1" stayed in review (33 books, 2026-11-23). Every book with an open review
+      // is proposed again, its number the same or not: a held guess the step now confirms on the
+      // same number stayed held (rules 18's live run, 2026-12-02: 40 of manga-library's).
       const open = new Map<string, number | null>();
       for (const r of this.db
         .prepare(
@@ -1011,7 +1013,7 @@ export class Stage4Ai {
             c.title !== undefined ||
             c.review !== undefined ||
             (c.guess && a.proposed) ||
-            (run.open.has(b.uuid) && run.open.get(b.uuid) !== c.index)
+            run.open.has(b.uuid)
           )
             run.changed.push(b.uuid);
         }
