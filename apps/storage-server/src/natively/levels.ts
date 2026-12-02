@@ -79,6 +79,10 @@ export class NativelyLevels {
 
   /** On-open refreshes, first come first served, ahead of the pass. */
   private readonly urgent = new Set<string>();
+  /** Book reviews (2026-12-02): ids read now even when their level is fresh. */
+  private readonly forced = new Set<string>();
+  /** Book reviews: each page read (null: the page is gone), for its written reviews. */
+  onPage: ((id: string, html: string | null, at: number) => void) | null = null;
   private pass: string[] = [];
   private passTotal = 0;
   private passDone = 0;
@@ -322,7 +326,8 @@ export class NativelyLevels {
         continue;
       }
       // Skip an id another request already read while it waited (fresh enough).
-      if (job.urgent && !this.isOld(this.saved(job.id))) {
+      const forced = this.forced.delete(job.id);
+      if (job.urgent && !forced && !this.isOld(this.saved(job.id))) {
         this.settle(job.id);
         continue;
       }
@@ -369,6 +374,7 @@ export class NativelyLevels {
     if (status === 404 || status === 410) {
       this.save(id, { level: null, temporary: false, state: 'gone' });
       this.saveReviews(id, null, true);
+      this.pageRead(id, null);
       this.succeeded();
       return false;
     }
@@ -377,6 +383,7 @@ export class NativelyLevels {
     const parsed = parseNativelyLevel(body);
     this.succeeded();
     this.saveReviews(id, body, false);
+    this.pageRead(id, body);
     if (parsed.kind === 'level') {
       this.save(id, { level: parsed.level, temporary: parsed.temporary, state: 'ok' });
     } else if (parsed.kind === 'none') {
@@ -385,6 +392,28 @@ export class NativelyLevels {
       this.failed(id, "the page's level couldn't be read", false);
     }
     return false;
+  }
+
+  /** Book reviews' hook; never breaks the level's read. */
+  private pageRead(id: string, body: string | null): void {
+    try {
+      this.onPage?.(id, body, this.now());
+    } catch (err) {
+      this.log(`Natively levels: ${id}: the reviews weren't saved: ${(err as Error).message}`);
+    }
+  }
+
+  /** Book reviews: reads the page now (ahead of the pass), even when the level is fresh. */
+  readNow(nativelyId: string): void {
+    if (!this.running || this.stopped) return;
+    this.forced.add(nativelyId);
+    this.urgent.add(nativelyId);
+    this.wakeLoop?.();
+  }
+
+  /** Book reviews: a read of this id is waiting. */
+  isWaiting(nativelyId: string): boolean {
+    return this.urgent.has(nativelyId) || this.forced.has(nativelyId);
   }
 
   /** The page's learners' rating (store ratings); never breaks the level's read. */

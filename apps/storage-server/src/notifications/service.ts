@@ -233,7 +233,13 @@ export class NotificationService {
         return;
       }
       const file =
-        prefix === 'cleanup' ? 'cleanup.db' : prefix === 'summaries' ? 'summaries.db' : 'ttsu.db';
+        prefix === 'cleanup'
+          ? 'cleanup.db'
+          : prefix === 'summaries'
+            ? 'summaries.db'
+            : prefix === 'reviews'
+              ? 'reviews.db'
+              : 'ttsu.db';
       const why = clip((error as Error)?.message ?? String(error ?? ''), 160);
       const summary = `The nightly copy of ${file} failed`;
       if (this.observe(key, 'snapshot_failed', { waitMs: 0, summary, detail: why })) {

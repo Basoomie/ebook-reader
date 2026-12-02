@@ -54,6 +54,8 @@ export interface WvRemoval {
   recordNumber: number | null;
   why: string | null;
   removals: Record<string, string>;
+  /** Ids put in a removed one's place (the ISBN RanobeDB lists for the book; absent before). */
+  adds?: Record<string, string>;
   /** Its Amazon and Natively ids' own records, as judged (absent from a run made before). */
   ids?: Record<string, { title: string | null; verdict: string | null; why: string | null }>;
   outcome: string | null;
@@ -71,7 +73,7 @@ export const WV_HINTS: Record<WvMode, string> = {
   off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
   analyse:
     'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it. Nothing is written.',
-  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). Nothing is added; the book’s own ids come back from its 読書メーター listing and its series through Store links in a series.'
+  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). A book whose title prints no number gets the ISBN its own RanobeDB entry lists in place of the wrong one; nothing else is added (its other ids come back through Store links in a series).'
 };
 
 export const WV_PHASES: Record<WvPhase, string> = {
@@ -165,10 +167,14 @@ export function wvListLine(b: WvRemoval): string {
   }
   if (!parts.length && b.why) parts.push(b.why);
   const off = Object.entries(b.removals);
+  const on = Object.entries(b.adds ?? {});
   return (
     parts.join(' · ') +
     (off.length
       ? ` · takes off ${off.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')}`
+      : '') +
+    (on.length
+      ? ` · puts in ${on.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')} (RanobeDB lists it for this book)`
       : '')
   );
 }

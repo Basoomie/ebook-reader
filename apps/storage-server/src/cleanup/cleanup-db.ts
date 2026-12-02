@@ -4081,6 +4081,16 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 61,
+    name: 'Ids of another volume: the ISBN put in its place',
+    // 2026-12-02 (the series audit's D3): a book whose title prints no number loses an ISBN of
+    // another volume and gets the one its own RanobeDB entry lists (wrong-volume/rules.ts
+    // ownEntryIsbn): the ids put in place, beside removals_json.
+    sql: `
+      ALTER TABLE wrong_volume_books ADD COLUMN adds_json TEXT CHECK (adds_json IS NULL OR json_valid(adds_json));
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

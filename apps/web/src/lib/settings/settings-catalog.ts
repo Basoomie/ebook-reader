@@ -180,6 +180,16 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Book page',
     description: 'This device only.'
   },
+  // Book reviews (2026-12-02): after Book page.
+  {
+    id: 'library-reviews',
+    tab: 'Library',
+    jp: '感想',
+    title: 'Reviews',
+    description:
+      'Other readers’ reviews on the book page, from 読書メーター, Amazon and Natively: kept on the library server.',
+    keywords: 'reviews review 感想 レビュー bookmeter 読書メーター amazon natively spoiler ネタバレ'
+  },
   // Bookmeter sync (2026-11-25): after Book page.
   {
     id: 'library-bookmeter',
@@ -1255,6 +1265,47 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'A button for each on a book’s summary and description, beside its own language. A language is translated the first time you choose it, then kept for offline reading.',
     keywords: 'language translation translate english japanese description'
+  },
+  // Book reviews (2026-12-02)
+  {
+    id: 'review-sources',
+    section: 'library-reviews',
+    title: 'Sources and their order',
+    description:
+      'The tabs of the reviews panel, in this order. A source with no reviews for a book is left out. This device only.',
+    keywords: 'reviews sources tabs order bookmeter 読書メーター amazon natively'
+  },
+  {
+    id: 'review-amazon-summary',
+    section: 'library-reviews',
+    title: 'Amazon’s AI summary',
+    description:
+      'Shown above Amazon’s reviews when Amazon has one (written by Amazon’s AI from its reviews). This device only.',
+    keywords: 'amazon ai summary お客様のご意見 aspects'
+  },
+  {
+    id: 'review-strip',
+    section: 'library-reviews',
+    title: 'Review highlights under the description',
+    description:
+      'A row of review cards after the description: the first source’s best, or every source in turn. Spoilers are never in it. This device only.',
+    keywords: 'highlights carousel strip cards reviews description'
+  },
+  {
+    id: 'review-spoilers',
+    section: 'library-reviews',
+    title: 'Spoilers',
+    description:
+      'Reviews 読書メーター flags, reviews that say ネタバレ, and Natively’s marked parts, until you complete the book. The same on every device.',
+    keywords: 'spoiler spoilers ネタバレ blur hide completed reviews'
+  },
+  {
+    id: 'reviews-server',
+    section: 'library-reviews',
+    title: 'Reading reviews',
+    description:
+      'How many of 読書メーター’s newest reviews are read, and reading ahead for the books you’re reading, next in your series or in a collection. Kept on the library server.',
+    keywords: 'bookmeter 読書メーター pages newest read ahead prefetch refresh'
   },
   {
     id: 'summary-spoiler-blur',

@@ -13,6 +13,7 @@ import type { SummaryService } from './summaries/service';
 import type { SummaryTestService } from './summaries/test-service';
 import type { NativelyLevels } from './natively/levels';
 import type { StoreRatings } from './ratings/service';
+import type { BookReviews } from './reviews/service';
 import type { BookmeterSync } from './bookmeter/service';
 
 export interface AppOptions {
@@ -43,6 +44,8 @@ export interface AppOptions {
   ratings?: StoreRatings | null;
   /** Bookmeter sync (2026-11-25). */
   bookmeter?: BookmeterSync | null;
+  /** Book reviews on the book page (2026-12-02). */
+  reviews?: BookReviews | null;
 }
 
 export function createApp({
@@ -62,6 +65,7 @@ export function createApp({
   natively,
   ratings,
   bookmeter,
+  reviews,
 }: AppOptions): Express {
   const app = express();
 
@@ -117,6 +121,7 @@ export function createApp({
       natively,
       ratings,
       bookmeter,
+      reviews,
     }),
   );
 
