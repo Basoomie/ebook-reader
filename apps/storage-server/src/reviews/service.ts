@@ -1,0 +1,599 @@
+/**
+ * Book reviews on the book page (2026-12-02, docs/design/book-reviews.md): the best reviews from
+ * 読書メーター, Amazon and Natively, kept in reviews.db.
+ *
+ * - **Amazon**: from the `/dp/<ASIN>` page the store ratings read (StoreRatings calls
+ *   `amazonPage` with each page it reads: no request of its own). A book opened with no Amazon
+ *   reviews kept reads stage 4's cached page first (no request), else asks the store ratings for
+ *   the page ahead of the cleanup (`askNow`, one request feeding both).
+ * - **Natively**: from the page the Natively level reads (`nativelyPage`); a book opened with no
+ *   Natively reviews kept has its page read at once (`readNow`).
+ * - **読書メーター**: its own requests through the cleanup's fetch queue (site `bookmeter`),
+ *   `reviews.json` 40 at a time, newest first. A round reads up to the setting's pages (a book
+ *   with fewer reviews reads them all) one page at a time and keeps the best 30 by ナイス. A
+ *   book opened with nothing kept asks page 0 ahead of the cleanup (priority 100, as the store
+ *   covers): the reviews show in seconds; every later page, a refresh of old reviews and the
+ *   read-ahead wait behind the cleanup (-5), so the cleanup's 読書メーター work is never held.
+ * - **Read ahead** (setting, on): books Reading, next in your series or in a collection, listed
+ *   daily, have their 読書メーター reviews read before they are opened.
+ *
+ * Never blocks the book page: everything answers from what is kept; reads happen later.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { brotliDecompress } from 'node:zlib';
+import type Database from 'better-sqlite3';
+import type { FetchQueue } from '../cleanup/stage4/queue';
+import { nextInSeriesIds } from '../catalog/next-in-series';
+import type { NativelyLevels } from '../natively/levels';
+import { stage4CacheFile, type StoreRatings } from '../ratings/service';
+import { setReviewsProgress } from '../progress/sources/reviews';
+import {
+  bookmeterReviewsUrl,
+  parseAmazonReviews,
+  parseBookmeterReviews,
+  parseNativelyWrittenReviews,
+  type ParsedSet,
+} from './parse';
+import { readReviewSettings, saveReviewSettings, type ReviewSettings } from './settings';
+import {
+  bestByNice,
+  pagesWanted,
+  readReviews,
+  readSet,
+  writeSet,
+  type ReviewSite,
+  type StoredReview,
+  type StoredSet,
+} from './store';
+
+const unbrotli = promisify(brotliDecompress);
+
+/** A book opened with nothing kept: page 0 ahead of the cleanup (as the store covers). */
+export const OPEN_PRIORITY = 100;
+/** Old reviews shown while read again, later pages, the read-ahead: behind the cleanup. */
+export const BACKGROUND_PRIORITY = -5;
+
+const DAY = 86_400_000;
+const ID_CHUNK = 500;
+
+export interface ReviewSetView extends StoredSet {
+  /** A read is waiting in the fetch queue (or the Natively reader). */
+  reading: boolean;
+  reviews: StoredReview[];
+}
+
+export interface BookReviewsAnswer {
+  sources: Partial<Record<ReviewSite, ReviewSetView>>;
+  /** The book's ids per site (a source without reviews yet still says it has an id). */
+  ids: Partial<Record<ReviewSite, string>>;
+  refreshing: boolean;
+}
+
+export interface ReviewsProgress {
+  aheadOn: boolean;
+  /** Books on the read-ahead list (with a 読書メーター id), and of them read and fresh. */
+  listed: number;
+  fresh: number;
+  /** 読書メーター pages waiting in the fetch queue. */
+  waiting: number;
+  listedAt: number | null;
+  sets: Record<string, number>;
+  lastError: string | null;
+}
+
+interface Options {
+  /** reviews.db */
+  db: Database.Database;
+  /** ttsu.db (identifiers, statuses, collections; read only). */
+  mainDb: Database.Database;
+  queue: () => FetchQueue | null;
+  /** The cleanup's cache folder (stage 4's cached Amazon pages), or null. */
+  cacheDir: string | null;
+  natively?: NativelyLevels | null;
+  ratings?: StoreRatings | null;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+export class BookReviews {
+  readonly db: Database.Database;
+  private readonly mainDb: Database.Database;
+  private readonly queue: () => FetchQueue | null;
+  private readonly cacheDir: string | null;
+  private readonly natively: NativelyLevels | null;
+  private readonly ratings: StoreRatings | null;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+
+  private timer: NodeJS.Timeout | null = null;
+  private collecting = false;
+  private cacheReads = new Set<string>();
+  private aheadList: string[] = [];
+  private aheadAt: number | null = null;
+  private lastAheadRound = 0;
+  private lastError: string | null = null;
+  private stopped = false;
+
+  constructor(o: Options) {
+    this.db = o.db;
+    this.mainDb = o.mainDb;
+    this.queue = o.queue;
+    this.cacheDir = o.cacheDir;
+    this.natively = o.natively ?? null;
+    this.ratings = o.ratings ?? null;
+    this.now = o.now ?? Date.now;
+    this.log = o.log ?? ((l) => console.log(l));
+  }
+
+  settings(): ReviewSettings {
+    return readReviewSettings(this.db);
+  }
+
+  saveSettings(patch: unknown): ReviewSettings {
+    const before = this.settings();
+    const after = saveReviewSettings(this.db, patch);
+    if (after.readAhead && !before.readAhead) {
+      this.aheadAt = null;
+      void this.aheadRound();
+    }
+    return after;
+  }
+
+  start(): void {
+    this.stopped = false;
+    setReviewsProgress(() => this.progress());
+    this.timer = setInterval(() => {
+      this.collect();
+      if (this.now() - this.lastAheadRound >= 10 * 60_000) void this.aheadRound();
+    }, 30_000);
+    this.timer.unref?.();
+    setTimeout(() => void this.aheadRound(), 60_000).unref?.();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    setReviewsProgress(null);
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** The cleanup's fetch queue has new answers. */
+  answerArrived(): void {
+    this.collect();
+  }
+
+  // ------------------------------------------------------------ the book page
+
+  private bookIds(bookId: string): Partial<Record<ReviewSite, string>> {
+    const rows = this.mainDb
+      .prepare(
+        `SELECT type, value FROM book_identifiers
+          WHERE book_id = ? AND type IN ('bookmeter', 'amazon_jp', 'natively')`,
+      )
+      .all(bookId) as { type: ReviewSite; value: string }[];
+    const ids: Partial<Record<ReviewSite, string>> = {};
+    for (const r of rows) {
+      const v = r.value.trim();
+      if (v) ids[r.type] = v;
+    }
+    return ids;
+  }
+
+  private isOld(set: StoredSet | null, s: ReviewSettings): boolean {
+    if (!set) return true;
+    // A failed read is tried again after a day (three times), then at the setting's pace.
+    if (set.state === 'error' && set.fails < 3) return this.now() - set.checkedAt >= DAY;
+    return this.now() - set.checkedAt >= s.refreshDays * DAY;
+  }
+
+  /** The book's kept reviews; with `fresh`, missing or old ones are read (answered later). */
+  forBook(bookId: string, fresh: boolean): BookReviewsAnswer | null {
+    const exists = this.mainDb.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId);
+    if (!exists) return null;
+    const s = this.settings();
+    const ids = this.bookIds(bookId);
+    const sources: Partial<Record<ReviewSite, ReviewSetView>> = {};
+    let refreshing = false;
+    for (const site of ['bookmeter', 'amazon_jp', 'natively'] as const) {
+      const id = ids[site];
+      if (!id) continue;
+      const set = readSet(this.db, site, id);
+      let reading = this.isReading(site, id);
+      if (fresh && !reading && this.isOld(set, s)) reading = this.readSite(site, id, set, s);
+      if (reading) refreshing = true;
+      if (set) sources[site] = { ...set, reading, reviews: readReviews(this.db, site, id) };
+    }
+    return { sources, ids, refreshing };
+  }
+
+  /** "Read again": every source of the book now, with today's setting. */
+  readAgain(bookId: string): BookReviewsAnswer | null {
+    const s = this.settings();
+    const ids = this.bookIds(bookId);
+    for (const site of ['bookmeter', 'amazon_jp', 'natively'] as const) {
+      const id = ids[site];
+      // A 読書メーター read waiting behind the cleanup is raised ahead of it (askBookmeter).
+      if (id && (site === 'bookmeter' || !this.isReading(site, id)))
+        this.readSite(site, id, null, s, true);
+    }
+    return this.forBook(bookId, false);
+  }
+
+  private isReading(site: ReviewSite, id: string): boolean {
+    if (site === 'bookmeter')
+      return !!this.db.prepare('SELECT 1 FROM bookmeter_requests WHERE site_id = ?').get(id);
+    if (site === 'amazon_jp') {
+      if (this.cacheReads.has(id)) return true;
+      try {
+        return !!this.mainDb
+          .prepare(
+            "SELECT 1 FROM store_rating_requests WHERE site = 'amazon_jp' AND site_id = ? AND urgent = 1",
+          )
+          .get(id);
+      } catch {
+        return false;
+      }
+    }
+    return this.natively?.isWaiting(id) ?? false;
+  }
+
+  /** Starts a read of one site's reviews; true when one is under way. */
+  private readSite(
+    site: ReviewSite,
+    id: string,
+    set: StoredSet | null,
+    s: ReviewSettings,
+    now = false,
+  ): boolean {
+    // Nothing kept yet (or asked by hand): ahead of the cleanup; old ones: behind it.
+    const urgent = now || !set;
+    if (site === 'bookmeter') {
+      const q = this.queue();
+      if (!q) return false;
+      this.askBookmeter(q, id, 0, urgent ? OPEN_PRIORITY : BACKGROUND_PRIORITY, s);
+      return true;
+    }
+    if (site === 'natively') {
+      if (!this.natively) return false;
+      this.natively.readNow(id);
+      return true;
+    }
+    // Amazon: stage 4's cached page first when nothing is kept, else the store ratings' read.
+    if (!set && !now && this.cacheDir) {
+      const file = path.join(this.cacheDir, 'cleanup', stage4CacheFile('amazon_jp', id));
+      if (fs.existsSync(file)) {
+        this.cacheReads.add(id);
+        void this.readCachedAmazon(id, file);
+        return true;
+      }
+    }
+    return this.ratings?.askNow('amazon_jp', id, urgent ? OPEN_PRIORITY : undefined) ?? false;
+  }
+
+  private async readCachedAmazon(id: string, file: string): Promise<void> {
+    try {
+      const [buf, st] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
+      const html = (await unbrotli(buf)).toString('utf8');
+      const parsed = parseAmazonReviews(id, html);
+      if (parsed.kind === 'ok') this.saveWhole('amazon_jp', id, parsed, Math.round(st.mtimeMs));
+      else this.ratings?.askNow('amazon_jp', id, OPEN_PRIORITY);
+    } catch (err) {
+      this.lastError = `Amazon cached page ${id}: ${(err as Error).message}`;
+      this.ratings?.askNow('amazon_jp', id, OPEN_PRIORITY);
+    } finally {
+      this.cacheReads.delete(id);
+    }
+  }
+
+  // ------------------------------------------------------------ pages read elsewhere
+
+  /** An Amazon `/dp/` page the store ratings read (never breaks their read). */
+  amazonPage(asin: string, html: string | null, at: number): void {
+    try {
+      if (html === null) {
+        writeSet(this.db, 'amazon_jp', asin, { state: 'gone' }, at, []);
+        return;
+      }
+      const parsed = parseAmazonReviews(asin, html);
+      if (parsed.kind === 'ok') this.saveWhole('amazon_jp', asin, parsed, at);
+    } catch (err) {
+      this.lastError = `Amazon ${asin}: ${(err as Error).message}`;
+    }
+  }
+
+  /** A Natively book page the level read (null: the page is gone). Never breaks the level. */
+  nativelyPage(id: string, html: string | null, at: number): void {
+    try {
+      if (html === null) {
+        writeSet(this.db, 'natively', id, { state: 'gone' }, at, []);
+        return;
+      }
+      const parsed = parseNativelyWrittenReviews(html);
+      if (parsed.kind === 'ok') this.saveWhole('natively', id, parsed, at);
+    } catch (err) {
+      this.lastError = `Natively ${id}: ${(err as Error).message}`;
+    }
+  }
+
+  private saveWhole(
+    site: ReviewSite,
+    id: string,
+    parsed: Extract<ParsedSet, { kind: 'ok' }>,
+    at: number,
+  ): void {
+    writeSet(
+      this.db,
+      site,
+      id,
+      {
+        state: parsed.reviews.length ? 'ok' : 'none',
+        total: parsed.total,
+        readCount: parsed.reviews.length,
+        pagesRead: 1,
+        pagesWanted: 1,
+        summary: parsed.summary ?? null,
+        aspects: parsed.aspects ?? null,
+      },
+      at,
+      parsed.reviews,
+    );
+  }
+
+  // ------------------------------------------------------------ 読書メーター
+
+  private askBookmeter(
+    q: FetchQueue,
+    id: string,
+    page: number,
+    priority: number,
+    s: ReviewSettings,
+  ): void {
+    const now = this.now();
+    const pending = this.db
+      .prepare('SELECT page, request_id, priority FROM bookmeter_requests WHERE site_id = ?')
+      .get(id) as { page: number; request_id: number; priority: number } | undefined;
+    if (pending) {
+      // Already waiting: raised when asked again ahead of the cleanup.
+      const state = q.requestState(pending.request_id);
+      if (priority > pending.priority && (state === 'queued' || state === 'leased')) {
+        q.requeue(pending.request_id, priority, now);
+        this.db
+          .prepare('UPDATE bookmeter_requests SET priority = ? WHERE site_id = ?')
+          .run(priority, id);
+      }
+      return;
+    }
+    const row = q.enqueue(
+      {
+        site: 'bookmeter',
+        key: `reviews:${id}:${page}`,
+        url: bookmeterReviewsUrl(id, page),
+        accept: 'application/json',
+        priority,
+      },
+      null,
+      now,
+    );
+    if (row.state !== 'queued' && row.state !== 'leased') q.requeue(row.id, priority, now);
+    this.db
+      .prepare(
+        `INSERT INTO bookmeter_requests (site_id, page, request_id, priority, asked_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(id, page, row.id, priority, now);
+    if (page === 0) this.roundSetting.set(id, s.bookmeterPages);
+  }
+
+  /** The setting each round started with (a fetch uses the setting at the time it fetches). */
+  private readonly roundSetting = new Map<string, number>();
+
+  /** Saves every answered 読書メーター page and asks the next one of its round. */
+  collect(): number {
+    const q = this.queue();
+    if (!q || this.collecting) return 0;
+    this.collecting = true;
+    let saved = 0;
+    try {
+      const waiting = this.db
+        .prepare('SELECT site_id, page, request_id, priority FROM bookmeter_requests')
+        .all() as { site_id: string; page: number; request_id: number; priority: number }[];
+      for (const w of waiting) {
+        const state = q.requestState(w.request_id);
+        if (state === 'queued' || state === 'leased') continue;
+        const now = this.now();
+        this.db.prepare('DELETE FROM bookmeter_requests WHERE site_id = ?').run(w.site_id);
+        if (state === 'done') {
+          const body = q.readAnswer(w.request_id);
+          const parsed = body
+            ? parseBookmeterReviews(body.toString('utf8'))
+            : ({ kind: 'unreadable', why: 'no answer' } as const);
+          if (parsed.kind === 'ok') this.saveBookmeterPage(q, w.site_id, w.page, parsed, now);
+          else
+            writeSet(this.db, 'bookmeter', w.site_id, { state: 'error', error: parsed.why }, now);
+        } else if (state === 'gone') {
+          writeSet(this.db, 'bookmeter', w.site_id, { state: 'gone' }, now, []);
+        } else {
+          writeSet(
+            this.db,
+            'bookmeter',
+            w.site_id,
+            { state: 'error', error: 'the fetch failed' },
+            now,
+          );
+        }
+        q.forgetAnswer(w.request_id);
+        saved += 1;
+      }
+    } catch (err) {
+      this.lastError = (err as Error).message;
+      console.error('Book reviews: reading answers failed:', err);
+    } finally {
+      this.collecting = false;
+    }
+    return saved;
+  }
+
+  private saveBookmeterPage(
+    q: FetchQueue,
+    id: string,
+    page: number,
+    parsed: Extract<ParsedSet, { kind: 'ok' }>,
+    now: number,
+  ): void {
+    const before = readSet(this.db, 'bookmeter', id);
+    const total = parsed.total ?? parsed.reviews.length;
+    if (page === 0) {
+      const setting = this.roundSetting.get(id) ?? this.settings().bookmeterPages;
+      this.roundSetting.delete(id);
+      const wanted = total > 0 ? pagesWanted(total, setting) : 1;
+      writeSet(
+        this.db,
+        'bookmeter',
+        id,
+        {
+          state: total > 0 && parsed.reviews.length ? 'ok' : 'none',
+          total,
+          readCount: parsed.reviews.length,
+          pagesRead: 1,
+          pagesWanted: wanted,
+          setting,
+        },
+        now,
+        bestByNice([], parsed.reviews),
+      );
+      if (wanted > 1) this.askBookmeter(q, id, 1, BACKGROUND_PRIORITY, this.settings());
+      return;
+    }
+    // A later page of the round: chosen again with the kept ones.
+    const kept = readReviews(this.db, 'bookmeter', id);
+    const pagesRead = page + 1;
+    writeSet(
+      this.db,
+      'bookmeter',
+      id,
+      {
+        state: 'ok',
+        total,
+        readCount: (before?.readCount ?? 0) + parsed.reviews.length,
+        pagesRead,
+        pagesWanted: before?.pagesWanted ?? pagesRead,
+        setting: before?.setting ?? null,
+      },
+      // The round's start stays its date (when it was read).
+      before?.checkedAt ?? now,
+      bestByNice(kept, parsed.reviews),
+    );
+    if (pagesRead < (before?.pagesWanted ?? 0) && parsed.reviews.length > 0)
+      this.askBookmeter(q, id, page + 1, BACKGROUND_PRIORITY, this.settings());
+  }
+
+  // ------------------------------------------------------------ read ahead
+
+  /** Book ids of every user's Reading books, next volumes and collection books. */
+  private aheadBooks(): string[] {
+    const out = new Set<string>();
+    const users = this.mainDb.prepare('SELECT id FROM users').all() as { id: string }[];
+    for (const { id: user } of users) {
+      const reading = this.mainDb
+        .prepare(
+          `SELECT id FROM sync_records WHERE user_id = ? AND kind = 'book-status'
+             AND deleted_at IS NULL AND json_extract(data, '$.status') = 'reading'`,
+        )
+        .all(user) as { id: string }[];
+      for (const r of reading) out.add(r.id);
+      for (const b of nextInSeriesIds(this.mainDb, user)) out.add(b);
+      const items = this.mainDb
+        .prepare(
+          `SELECT DISTINCT book_id FROM sync_records WHERE user_id = ? AND kind = 'collection-item'
+             AND deleted_at IS NULL AND book_id IS NOT NULL`,
+        )
+        .all(user) as { book_id: string }[];
+      for (const r of items) out.add(r.book_id);
+    }
+    return [...out];
+  }
+
+  private bookmeterIdsOf(books: string[]): string[] {
+    const ids = new Set<string>();
+    for (let i = 0; i < books.length; i += ID_CHUNK) {
+      const chunk = books.slice(i, i + ID_CHUNK);
+      const rows = this.mainDb
+        .prepare(
+          `SELECT value FROM book_identifiers WHERE type = 'bookmeter'
+             AND book_id IN (${chunk.map(() => '?').join(',')})`,
+        )
+        .all(...chunk) as { value: string }[];
+      for (const r of rows) if (r.value.trim()) ids.add(r.value.trim());
+    }
+    return [...ids];
+  }
+
+  /** One read-ahead round: the list once a day, then the due ids up to the queue's room. */
+  async aheadRound(): Promise<void> {
+    if (this.stopped) return;
+    this.lastAheadRound = this.now();
+    try {
+      const s = this.settings();
+      const q = this.queue();
+      if (!s.readAhead || !q) return;
+      if (this.aheadAt === null || this.now() - this.aheadAt >= DAY) {
+        this.aheadList = this.bookmeterIdsOf(this.aheadBooks());
+        this.aheadAt = this.now();
+        await new Promise((r) => setImmediate(r));
+      }
+      const waiting = (
+        this.db
+          .prepare('SELECT COUNT(*) AS n FROM bookmeter_requests WHERE priority < ?')
+          .get(OPEN_PRIORITY) as { n: number }
+      ).n;
+      let room = s.aheadQueued - waiting;
+      for (const id of this.aheadList) {
+        if (room <= 0) break;
+        if (this.isReading('bookmeter', id)) continue;
+        const set = readSet(this.db, 'bookmeter', id);
+        if (!this.isOld(set, s)) continue;
+        this.askBookmeter(q, id, 0, BACKGROUND_PRIORITY, s);
+        room -= 1;
+      }
+    } catch (err) {
+      this.lastError = `read ahead: ${(err as Error).message}`;
+      console.error('Book reviews: the read-ahead round failed:', err);
+    }
+  }
+
+  progress(): ReviewsProgress {
+    const s = this.settings();
+    // Read and not old (an error counts as not read), in chunks of ids.
+    let fresh = 0;
+    const since = this.now() - s.refreshDays * DAY;
+    for (let i = 0; i < this.aheadList.length; i += ID_CHUNK) {
+      const chunk = this.aheadList.slice(i, i + ID_CHUNK);
+      fresh += (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM review_sets WHERE site = 'bookmeter' AND state <> 'error'
+               AND checked_at >= ? AND site_id IN (${chunk.map(() => '?').join(',')})`,
+          )
+          .get(since, ...chunk) as { n: number }
+      ).n;
+    }
+    const sets: Record<string, number> = {};
+    for (const r of this.db
+      .prepare("SELECT site, COUNT(*) AS n FROM review_sets WHERE state = 'ok' GROUP BY site")
+      .all() as { site: string; n: number }[])
+      sets[r.site] = r.n;
+    return {
+      aheadOn: s.readAhead,
+      listed: this.aheadList.length,
+      fresh,
+      waiting: (
+        this.db.prepare('SELECT COUNT(*) AS n FROM bookmeter_requests').get() as { n: number }
+      ).n,
+      listedAt: this.aheadAt,
+      sets,
+      lastError: this.lastError,
+    };
+  }
+}

@@ -1,0 +1,48 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+import { writableBooleanLocalStorageSubject } from '$lib/data/internal/writable-boolean-local-storage-subject';
+import { writableArrayLocalStorageSubject } from '$lib/data/internal/writable-object-local-storage-subject';
+import { writableStringLocalStorageSubject } from '$lib/data/internal/writable-string-local-storage-subject';
+import type { ReviewSite } from '$lib/library/api';
+
+/**
+ * Book reviews on the book page (2026-12-02, docs/design/book-reviews.md), Settings › Library ›
+ * Reviews.
+ */
+
+export const REVIEW_SITES: readonly ReviewSite[] = ['bookmeter', 'amazon_jp', 'natively'];
+
+/** Per device: the sources shown as tabs, in this order (a source left out is hidden). */
+export const reviewSources$ = writableArrayLocalStorageSubject<ReviewSite>()('reviewSources', [
+  ...REVIEW_SITES
+]);
+
+/** Per device: Amazon's AI summary above Amazon's reviews (the user's choice 4: on). */
+export const reviewAmazonSummary$ = writableBooleanLocalStorageSubject()(
+  'reviewAmazonSummary',
+  true
+);
+
+/**
+ * Per device: the review strip under the description (the user's choice 5): off by default,
+ * fed by the first source's best reviews or by every source in turn.
+ */
+export type ReviewStripMode = 'off' | 'first' | 'every';
+export const reviewStrip$ = writableStringLocalStorageSubject<ReviewStripMode>()(
+  'reviewStrip',
+  'off'
+);
+
+/**
+ * Spoilers, the same on every device (as the summaries' blur): blurred until the book is
+ * Completed (default), hidden until then, or always shown.
+ */
+export type ReviewSpoilers = 'blur' | 'hide' | 'show';
+export const reviewSpoilers$ = writableStringLocalStorageSubject<ReviewSpoilers>()(
+  'reviewSpoilers',
+  'blur'
+);

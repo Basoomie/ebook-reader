@@ -19,7 +19,7 @@
    * every figure in full.
    */
   import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
-  import { onDestroy, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import RatingStars from '$lib/components/calibre-edit/rating-stars.svelte';
   import DropdownMenu from '$lib/components/dropdown-menu.svelte';
@@ -46,6 +46,13 @@
   /** Your own rating (Calibre's, 0-10 half stars) and whether the page shows it. */
   export let yourRating: number | null = null;
   export let showYours = false;
+  /**
+   * Book reviews (2026-12-02): how many sources have reviews for this book; the menu then ends
+   * with "Read the reviews", which opens the reviews panel (on:reviews).
+   */
+  export let reviewSources = 0;
+
+  const dispatch = createEventDispatcher<{ reviews: void }>();
 
   const EMPTY: BookRatingsAnswer = { pooled: null, readers: null, sites: {}, refreshing: false };
 
@@ -190,6 +197,7 @@
         label="Ratings from each store"
         panelWidth="w-80"
         testid="details-store-ratings-button"
+        let:close
       >
         <svelte:fragment slot="button">
           <span class="sr-only">{spoken}. Show each store.</span>
@@ -237,6 +245,24 @@
               rated each.
             {/if}{#if checkedText}Checked {checkedText}.{/if}
           </p>
+          {#if reviewSources > 0}
+            <div class="mt-3 border-t pt-3" style="border-color: var(--c-line)">
+              <button
+                type="button"
+                class="c-btn c-btn-secondary c-btn-sm w-full justify-between"
+                data-testid="details-read-reviews"
+                on:click={() => {
+                  close();
+                  dispatch('reviews');
+                }}
+              >
+                <span>Read the reviews</span>
+                <span class="text-xs text-c-muted"
+                  >{reviewSources} {reviewSources === 1 ? 'source' : 'sources'} ›</span
+                >
+              </button>
+            </div>
+          {/if}
         </div>
       </DropdownMenu>
     {:else if headline}
@@ -290,6 +316,15 @@
     <RatingStars rating={yourRating} testid="details-rating-stars" />
     {#if yourRating}<span class="text-sm text-c-muted">Your rating</span>{/if}
   </div>
+{/if}
+{#if !(headline || readers) && reviewSources > 0}
+  <!-- Reviews without store figures (a Natively-only book): their own entry. -->
+  <button
+    type="button"
+    class="c-btn c-btn-ghost c-btn-sm -ml-2 self-start"
+    data-testid="details-read-reviews"
+    on:click={() => dispatch('reviews')}>Read the reviews ›</button
+  >
 {/if}
 
 <style>

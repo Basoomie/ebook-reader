@@ -20,14 +20,15 @@ export const SNAPSHOT_PATTERN = /^ttsu-(\d{8})-(\d{6})Z\.db$/;
  * WP20a: cleanup.db gets its own nightly snapshots in the same folder,
  * cleanup-YYYYMMDD-HHMMSSZ.db, pruned separately (same keep count).
  */
-export type SnapshotPrefix = 'ttsu' | 'cleanup' | 'summaries';
+export type SnapshotPrefix = 'ttsu' | 'cleanup' | 'summaries' | 'reviews';
 
 function patternFor(prefix: SnapshotPrefix): RegExp {
   if (prefix === 'ttsu') return SNAPSHOT_PATTERN;
   // Book summaries session 3: summaries.db (the summaries and the user's edits) the same way.
-  return prefix === 'summaries'
-    ? /^summaries-(\d{8})-(\d{6})Z\.db$/
-    : /^cleanup-(\d{8})-(\d{6})Z\.db$/;
+  if (prefix === 'summaries') return /^summaries-(\d{8})-(\d{6})Z\.db$/;
+  // Book reviews (2026-12-02): reviews.db the same way.
+  if (prefix === 'reviews') return /^reviews-(\d{8})-(\d{6})Z\.db$/;
+  return /^cleanup-(\d{8})-(\d{6})Z\.db$/;
 }
 /** A nightly snapshot older than this means a scheduled run was missed. */
 const NIGHTLY_MS = 24 * 60 * 60 * 1000;

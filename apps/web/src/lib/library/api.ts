@@ -218,6 +218,76 @@ export interface BookRatingsAnswer {
   refreshing: boolean;
 }
 
+/** Book reviews (2026-12-02, docs/design/book-reviews.md): one review as the server keeps it. */
+export interface BookReview {
+  id: string;
+  author: string | null;
+  date: string | null;
+  /** Amazon's stars (1-5). */
+  stars: number | null;
+  /** 読書メーター's ナイス. */
+  nice: number | null;
+  /** Natively's favourites. */
+  favorites: number | null;
+  /** none; flag (the site's flag); self (the writer says ネタバレ); parts (Natively's marked parts). */
+  spoiler: 'none' | 'flag' | 'self' | 'parts';
+  title: string | null;
+  text: string;
+  parts: { text: string; spoiler: boolean }[] | null;
+  verified: boolean;
+}
+
+export type ReviewSite = 'bookmeter' | 'amazon_jp' | 'natively';
+
+/** One source's kept reviews. */
+export interface ReviewSet {
+  site: ReviewSite;
+  siteId: string;
+  state: 'ok' | 'none' | 'gone' | 'error';
+  /** The site's own count (読書メーター's 感想, Amazon's ratings, Natively's reviews). */
+  total: number | null;
+  readCount: number;
+  pagesRead: number;
+  pagesWanted: number;
+  /** The 読書メーター setting the round used (pages; 0 = all). */
+  setting: number | null;
+  /** Amazon's AI summary and its aspect lines. */
+  summary: string | null;
+  aspects: string[];
+  checkedAt: number;
+  fails: number;
+  error: string | null;
+  /** A read is under way. */
+  reading: boolean;
+  reviews: BookReview[];
+}
+
+/** GET /reviews/book/:bookId. */
+export interface BookReviewsAnswer {
+  sources: Partial<Record<ReviewSite, ReviewSet>>;
+  ids: Partial<Record<ReviewSite, string>>;
+  refreshing: boolean;
+}
+
+export interface ReviewSettings {
+  /** 読書メーター pages a round reads: 1, 3, 5, 10, or 0 = all. */
+  bookmeterPages: number;
+  readAhead: boolean;
+  refreshDays: number;
+  aheadQueued: number;
+}
+
+export interface ReviewsProgressAnswer {
+  aheadOn: boolean;
+  listed: number;
+  fresh: number;
+  waiting: number;
+  listedAt: number | null;
+  sets: Record<string, number>;
+  lastError: string | null;
+  settings: ReviewSettings;
+}
+
 export interface RatingSettings {
   refresh: boolean;
   newDays: number;
@@ -982,6 +1052,34 @@ export class LibraryApi {
     options?: RequestOptions
   ): Promise<{ books: BookmeterFinishedBook[] }> {
     return (await this.get('/bookmeter/finished-here', options)).json();
+  }
+
+  /** A book's reviews (2026-12-02); `fresh` reads missing or old ones (answered later). */
+  async bookReviews(
+    bookId: string,
+    fresh: boolean,
+    options?: RequestOptions
+  ): Promise<BookReviewsAnswer> {
+    const qs = fresh ? '?fresh=1' : '';
+    return (await this.get(`/reviews/book/${encodeURIComponent(bookId)}${qs}`, options)).json();
+  }
+
+  /** "Read again": every source of the book now, with today's setting. */
+  async readReviewsAgain(bookId: string, options?: RequestOptions): Promise<BookReviewsAnswer> {
+    return (
+      await this.post(`/reviews/book/${encodeURIComponent(bookId)}/read`, {}, options)
+    ).json();
+  }
+
+  async reviewsProgress(options?: RequestOptions): Promise<ReviewsProgressAnswer> {
+    return (await this.get('/reviews/progress', options)).json();
+  }
+
+  async saveReviewSettings(
+    patch: Partial<ReviewSettings>,
+    options?: RequestOptions
+  ): Promise<{ settings: ReviewSettings }> {
+    return (await this.sendJson('PUT', '/reviews/settings', patch, options)).json();
   }
 
   async ratingsProgress(options?: RequestOptions): Promise<RatingsProgressAnswer> {

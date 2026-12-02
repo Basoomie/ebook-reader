@@ -62,6 +62,8 @@ import { NotificationService } from './notifications/service';
 import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
 import { StoreRatings } from './ratings/service';
+import { BookReviews } from './reviews/service';
+import { openReviewsDb, reviewsDbPath } from './reviews/reviews-db';
 import { BookmeterSync } from './bookmeter/service';
 import { SeriesArrivals } from './series-arrivals/service';
 
@@ -365,6 +367,34 @@ const ratings = database.ok
     })
   : null;
 if (cleanup && ratings) cleanup.onAnswerArrived(() => ratings.answerArrived());
+
+// Book reviews on the book page (2026-12-02): reviews.db beside ttsu.db; Amazon from the store
+// ratings' pages, Natively from the level's, 読書メーター through the same fetch queue.
+// BOOK_REVIEWS=0 turns it off.
+let reviews: BookReviews | null = null;
+if (database.ok && process.env.BOOK_REVIEWS !== '0') {
+  try {
+    reviews = new BookReviews({
+      db: openReviewsDb(reviewsDbPath(config.dbDir)),
+      mainDb: database.db,
+      queue: () => cleanup?.fetchQueue ?? null,
+      cacheDir: config.calibre.cacheDir ?? null,
+      natively,
+      ratings,
+    });
+  } catch (err) {
+    console.error('Error: book reviews are off, reviews.db is unusable:', err);
+  }
+}
+if (reviews) {
+  const r = reviews;
+  if (ratings)
+    ratings.onPage = (site, id, html, at) => {
+      if (site === 'amazon_jp') r.amazonPage(id, html, at);
+    };
+  if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
+  if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());
+}
 
 // Bookmeter sync (2026-11-25): the user's 読書メーター lists, read through the same fetch queue.
 // BOOKMETER_SYNC=0 turns it off.
@@ -746,6 +776,22 @@ if (summaries) {
     console.error('Error: could not schedule summaries.db snapshots:', err);
   }
 }
+// Book reviews: reviews.db's nightly snapshot, as summaries.db's.
+let reviewsSnapshots: SnapshotScheduler | null = null;
+if (reviews) {
+  try {
+    reviewsSnapshots = scheduleSnapshots({
+      db: reviews.db,
+      dir: snapshotDir(config.dbDir),
+      time: config.snapshotTime,
+      keep: config.snapshotKeep,
+      prefix: 'reviews',
+      onResult: (ok, error) => notifications?.snapshotResult('reviews', ok, error),
+    });
+  } catch (err) {
+    console.error('Error: could not schedule reviews.db snapshots:', err);
+  }
+}
 
 const app = createApp({
   config,
@@ -783,10 +829,12 @@ const app = createApp({
   natively,
   ratings,
   bookmeter,
+  reviews,
 });
 cleanup?.start();
 natively?.start();
 ratings?.start();
+reviews?.start();
 bookmeter?.start();
 seriesArrivals?.start();
 cleanupOptions.audio?.start();
@@ -814,9 +862,11 @@ function shutdown(signal: string): void {
   snapshots?.stop();
   cleanupSnapshots?.stop();
   summariesSnapshots?.stop();
+  reviewsSnapshots?.stop();
   void summaries?.stop();
   void natively?.stop();
   ratings?.stop();
+  reviews?.stop();
   bookmeter?.stop();
   seriesArrivals?.stop();
   aiCore?.stop();

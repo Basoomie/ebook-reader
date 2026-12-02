@@ -65,6 +65,8 @@ import { createSummaryRouter } from '../summaries/routes';
 import { createNativelyRouter } from '../natively/routes';
 import type { NativelyLevels } from '../natively/levels';
 import { createRatingsRouter } from '../ratings/routes';
+import { createReviewsRouter } from '../reviews/routes';
+import type { BookReviews } from '../reviews/service';
 import type { StoreRatings } from '../ratings/service';
 import { createBookmeterRouter } from '../bookmeter/routes';
 import type { BookmeterSync } from '../bookmeter/service';
@@ -143,6 +145,8 @@ export interface ApiOptions {
   ratings?: StoreRatings | null;
   /** Bookmeter sync (2026-11-25). Without it its routes answer 503. */
   bookmeter?: BookmeterSync | null;
+  /** Book reviews on the book page (2026-12-02). Without it their routes answer 503. */
+  reviews?: BookReviews | null;
 }
 
 export interface FontOptions {
@@ -184,6 +188,7 @@ export function createApiRouter({
   natively = null,
   ratings = null,
   bookmeter = null,
+  reviews = null,
 }: ApiOptions): Router {
   const router = express.Router();
   // Pushes can carry many records; everything else keeps the small default limit.
@@ -307,6 +312,8 @@ export function createApiRouter({
     router.use(createNativelyRouter(natively));
     // Store ratings on the book page (2026-11-25).
     router.use(createRatingsRouter(ratings));
+    // Book reviews on the book page (2026-12-02).
+    router.use(createReviewsRouter(reviews));
     // Bookmeter sync (2026-11-25): the user's 読書メーター lists.
     router.use(createBookmeterRouter(bookmeter));
     // Uploads (WP7b): a separate source adapter, mounted only when it is on.
