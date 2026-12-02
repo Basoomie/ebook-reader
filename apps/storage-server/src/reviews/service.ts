@@ -185,7 +185,20 @@ export class BookReviews {
     if (!set) return true;
     // A failed read is tried again after a day (three times), then at the setting's pace.
     if (set.state === 'error' && set.fails < 3) return this.now() - set.checkedAt >= DAY;
+    if (this.readsMore(set, s)) return true;
     return this.now() - set.checkedAt >= s.refreshDays * DAY;
+  }
+
+  /**
+   * 読書メーター reviews read with a smaller setting than today's, from a list that has more
+   * than was read (user, 2026-12-02): due now, so a raised setting reaches the books already
+   * read (the read-ahead behind the cleanup, or the book page when opened). A round still
+   * reading, or one that read the whole list, isn't.
+   */
+  private readsMore(set: StoredSet, s: ReviewSettings): boolean {
+    if (set.site !== 'bookmeter' || set.state !== 'ok' || set.total === null) return false;
+    if (set.pagesRead < set.pagesWanted || set.readCount >= set.total) return false;
+    return pagesWanted(set.total, s.bookmeterPages) > set.pagesWanted;
   }
 
   /** The book's kept reviews; with `fresh`, missing or old ones are read (answered later). */
@@ -565,19 +578,23 @@ export class BookReviews {
 
   progress(): ReviewsProgress {
     const s = this.settings();
-    // Read and not old (an error counts as not read), in chunks of ids.
+    // Read and not due (an error, an old set or one read with a smaller setting counts as not
+    // read), in chunks of ids.
     let fresh = 0;
-    const since = this.now() - s.refreshDays * DAY;
     for (let i = 0; i < this.aheadList.length; i += ID_CHUNK) {
       const chunk = this.aheadList.slice(i, i + ID_CHUNK);
-      fresh += (
+      const ids = (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS n FROM review_sets WHERE site = 'bookmeter' AND state <> 'error'
-               AND checked_at >= ? AND site_id IN (${chunk.map(() => '?').join(',')})`,
+            `SELECT site_id FROM review_sets WHERE site = 'bookmeter'
+               AND site_id IN (${chunk.map(() => '?').join(',')})`,
           )
-          .get(since, ...chunk) as { n: number }
-      ).n;
+          .all(...chunk) as { site_id: string }[]
+      ).map((r) => r.site_id);
+      for (const id of ids) {
+        const set = readSet(this.db, 'bookmeter', id);
+        if (set && set.state !== 'error' && !this.isOld(set, s)) fresh += 1;
+      }
     }
     const sets: Record<string, number> = {};
     for (const r of this.db

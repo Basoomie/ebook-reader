@@ -430,6 +430,72 @@ describe('the book page', () => {
     expect(kept.filter((r) => r.spoiler === 'flag').length).toBeGreaterThan(0);
   });
 
+  it('a raised setting reads again the books read with less, not those read whole', async () => {
+    const { e, id, link } = await env();
+    link('Beta', 'bookmeter', '500');
+    link('Gamma', 'bookmeter', '600');
+    const user = listUsers(e.db)[0].id;
+    e.db
+      .prepare(
+        `INSERT INTO sync_records (user_id, kind, id, book_id, device_id, updated_at, rev, data,
+                                   received_at)
+         VALUES (?, 'book-status', ?, ?, 'd', 1, 1, '{"status":"reading"}', 1)`,
+      )
+      .run(user, id('Beta'), id('Beta'));
+    const { q, db: cdb } = fetchQueue();
+    const { reviews, db } = setup(e, q);
+    reviews.forBook(id('Beta'), true);
+    reviews.forBook(id('Gamma'), true);
+    await answerAll(q, (_s, url) =>
+      url.includes('/500/') ? bmPage(110, 0, 40) : bmPage(12, 0, 12),
+    );
+    reviews.collect();
+    expect(reviews.forBook(id('Beta'), true)!.refreshing).toBe(false);
+    expect(reviews.forBook(id('Gamma'), true)!.refreshing).toBe(false);
+    const before = requests(cdb).length;
+
+    saveReviewSettings(db, { bookmeterPages: 3 });
+    await reviews.aheadRound();
+    expect(reviews.progress()).toMatchObject({ listed: 1, fresh: 0 });
+    // Beta (40 of 110 read) is asked again behind the cleanup; Gamma (12 of 12) is not.
+    // The first round's request rows are put back in line, none added.
+    expect(requests(cdb)).toHaveLength(before);
+    expect(
+      requests(cdb)
+        .filter((r) => r.state === 'queued')
+        .map((r) => [r.key, r.priority]),
+    ).toEqual([['reviews:500:0', BACKGROUND_PRIORITY]]);
+    const shown = reviews.forBook(id('Beta'), true)!;
+    expect(shown.refreshing).toBe(true);
+    expect(shown.sources.bookmeter!.reviews).toHaveLength(30);
+    expect(reviews.forBook(id('Gamma'), true)!.refreshing).toBe(false);
+
+    await answerAll(q, (_s, url) => {
+      const p = Number(new URL(url).searchParams.get('offset')) / 40;
+      return bmPage(110, p * 40, p === 2 ? 30 : 40);
+    });
+    reviews.collect();
+    await answerAll(q, (_s, url) => {
+      const p = Number(new URL(url).searchParams.get('offset')) / 40;
+      return bmPage(110, p * 40, p === 2 ? 30 : 40);
+    });
+    reviews.collect();
+    await answerAll(q, (_s, url) => {
+      const p = Number(new URL(url).searchParams.get('offset')) / 40;
+      return bmPage(110, p * 40, p === 2 ? 30 : 40);
+    });
+    reviews.collect();
+    const set = readSet(db, 'bookmeter', '500')!;
+    expect([set.pagesRead, set.pagesWanted, set.readCount, set.setting]).toEqual([3, 3, 110, 3]);
+    expect(reviews.forBook(id('Beta'), true)!.refreshing).toBe(false);
+    expect(reviews.progress()).toMatchObject({ listed: 1, fresh: 1 });
+    // Lowered again: what was read stays (nothing asked).
+    const n = requests(cdb).length;
+    saveReviewSettings(db, { bookmeterPages: 1 });
+    await reviews.aheadRound();
+    expect(requests(cdb)).toHaveLength(n);
+  });
+
   it('reads old reviews again behind the cleanup, and Read again ahead of it', async () => {
     const { e, id, link } = await env();
     link('Beta', 'bookmeter', '500');

@@ -66,10 +66,14 @@
   <section class="c-rstrip mt-6" aria-labelledby="details-reviews" data-testid="review-strip">
     <div class="flex items-baseline justify-between gap-3">
       <h2 id="details-reviews" class="flex min-w-0 items-baseline gap-3">
-        <span class="font-mincho text-lg font-bold text-c-label">感想</span>
-        <span class="text-sm text-c-muted">Reviews</span>
+        <!-- Never shrunk (the phone heading wrapped 感想 a character a line); the source
+             note gives way: cut short, and left out on phones. -->
+        <span class="shrink-0 whitespace-nowrap font-mincho text-lg font-bold text-c-label"
+          >感想</span
+        >
+        <span class="shrink-0 whitespace-nowrap text-sm text-c-muted">Reviews</span>
         {#if !every && firstSite}
-          <span class="truncate text-xs text-c-muted"
+          <span class="hidden min-w-0 truncate text-xs text-c-muted sm:inline"
             >from {SITE_NAMES[firstSite]}{firstSite === 'bookmeter' ? ' · most ナイス' : ''}</span
           >
         {/if}
