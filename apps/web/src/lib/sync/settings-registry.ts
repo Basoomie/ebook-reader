@@ -219,6 +219,12 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   bookLinksSearch: d('Boolean'),
   // lib/library/store-ratings.ts (per device: the store ratings' parts on the book page)
   bookRatingParts: d('Array'),
+  // lib/reviews/settings.ts (book reviews, 2026-12-02): the sources, Amazon's AI summary and the
+  // strip per device; spoilers the same on every device (as the summaries' blur).
+  reviewSources: d('Array'),
+  reviewAmazonSummary: d('Boolean'),
+  reviewStrip: d('String'),
+  reviewSpoilers: g('String'),
 
   // --- lib/summaries/settings.ts (book summaries: languages and spoiler blur the same on every
   // device; the Characters and Relationships layouts per device; the last language chosen

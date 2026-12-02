@@ -582,12 +582,15 @@ export class StoreRatings {
       const now = this.now();
       if (state === 'done') {
         const body = q.readAnswer(w.request_id);
-        const parsed = body
-          ? parsePage(w.site, w.site_id, body.toString('utf8'))
+        const html = body ? body.toString('utf8') : null;
+        const parsed = html
+          ? parsePage(w.site, w.site_id, html)
           : ({ kind: 'unreadable' } as const);
         saveRating(this.db, w.site, w.site_id, parsed, now);
+        if (html) this.pageRead(w.site, w.site_id, html, now);
       } else if (state === 'gone') {
         saveRating(this.db, w.site, w.site_id, { kind: 'gone' }, now);
+        this.pageRead(w.site, w.site_id, null, now);
       } else {
         saveRating(this.db, w.site, w.site_id, { kind: 'error', error: 'the fetch failed' }, now);
       }
@@ -753,6 +756,41 @@ export class StoreRatings {
     const room = s.queuedPerSite - this.waitingFor(site);
     if (room <= 0) return;
     for (const id of this.dueIds(site, room)) this.ask(q, site, id, ROUTINE_PRIORITY);
+  }
+
+  /** Book reviews (2026-12-02): each store page read (null: gone), for its reviews. */
+  onPage: ((site: FetchedSite, id: string, html: string | null, at: number) => void) | null = null;
+
+  private pageRead(site: FetchedSite, id: string, html: string | null, at: number): void {
+    try {
+      this.onPage?.(site, id, html, at);
+    } catch (err) {
+      console.error(`Store ratings: ${site} ${id}: the reviews weren't saved:`, err);
+    }
+  }
+
+  /**
+   * Book reviews: one id's page now, whatever the refresh setting (one request feeds the rating
+   * and the reviews). `priority` defaults to the book page's (behind the cleanup). False without
+   * a fetch queue.
+   */
+  askNow(site: FetchedSite, id: string, priority = OPEN_PRIORITY): boolean {
+    const q = this.queue();
+    if (!q) return false;
+    const pending = this.db
+      .prepare('SELECT request_id FROM store_rating_requests WHERE site = ? AND site_id = ?')
+      .get(site, id) as { request_id: number } | undefined;
+    if (pending) {
+      // Still waiting: raised; answered and not yet saved: saved on the next collect.
+      const state = q.requestState(pending.request_id);
+      if (state === 'queued' || state === 'leased')
+        q.requeue(pending.request_id, priority, this.now());
+    } else this.ask(q, site, id, priority);
+    // Marked urgent, so the book page knows a read is under way.
+    this.db
+      .prepare('UPDATE store_rating_requests SET urgent = 1 WHERE site = ? AND site_id = ?')
+      .run(site, id);
+    return true;
   }
 
   /** Puts one id's page in the fetch queue (a known request is put back in line). */

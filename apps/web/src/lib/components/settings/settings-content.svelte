@@ -44,6 +44,9 @@
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
+  import ReviewSourcesSettings from '$lib/components/settings/review-sources-settings.svelte';
+  import ReviewServerSettings from '$lib/components/settings/review-server-settings.svelte';
+  import { reviewAmazonSummary$, reviewSpoilers$, reviewStrip$ } from '$lib/reviews/settings';
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import ThemePicker from '$lib/components/settings/theme-picker.svelte';
   import AnkiSettings from '$lib/components/anki/anki-settings.svelte';
@@ -1766,6 +1769,46 @@
       </SettingRow>
     </SettingsGroup>
     <!-- Bookmeter sync (2026-11-25): after Book page. -->
+    <!-- Book reviews (2026-12-02): after Book page. -->
+    <SettingsGroup id="library-reviews">
+      <SettingRow id="review-sources" layout="stack">
+        {#if browser}<ReviewSourcesSettings />{/if}
+      </SettingRow>
+      <SettingRow id="review-amazon-summary" settingKey="reviewAmazonSummary" let:labelId>
+        <SettingSwitch
+          bind:checked={$reviewAmazonSummary$}
+          labelledby={labelId}
+          testid="review-amazon-summary"
+        />
+      </SettingRow>
+      <SettingRow id="review-strip" settingKey="reviewStrip" let:labelId>
+        <SettingChoice
+          options={[
+            { id: 'off', text: 'Off' },
+            { id: 'first', text: 'First source' },
+            { id: 'every', text: 'Every source' }
+          ]}
+          bind:value={$reviewStrip$}
+          labelledby={labelId}
+          testid="review-strip-setting"
+        />
+      </SettingRow>
+      <SettingRow id="review-spoilers" settingKey="reviewSpoilers" let:labelId>
+        <SettingChoice
+          options={[
+            { id: 'blur', text: 'Blur until Completed' },
+            { id: 'hide', text: 'Hide until Completed' },
+            { id: 'show', text: 'Show' }
+          ]}
+          bind:value={$reviewSpoilers$}
+          labelledby={labelId}
+          testid="review-spoilers"
+        />
+      </SettingRow>
+      <SettingRow id="reviews-server" shared layout="stack">
+        {#if browser}<ReviewServerSettings />{/if}
+      </SettingRow>
+    </SettingsGroup>
     <SettingsGroup id="library-bookmeter">
       <SettingRow id="bookmeter-sync" shared layout="stack">
         {#if browser}<BookmeterSettings />{/if}

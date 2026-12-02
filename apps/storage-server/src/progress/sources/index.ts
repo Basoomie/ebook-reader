@@ -3,3 +3,4 @@ import './arrivals';
 import './audio';
 import './calibre';
 import './fetch';
+import './reviews';

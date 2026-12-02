@@ -55,6 +55,11 @@
   import { logger } from '$lib/data/logger';
   import { formatPageTitle } from '$lib/functions/format-page-title';
   import { LibraryApi, LibraryApiError } from '$lib/library/api';
+  import type { BookReviewsAnswer, ReviewSite } from '$lib/library/api';
+  import ReviewStrip from '$lib/components/reviews/review-strip.svelte';
+  import ReviewsPanel from '$lib/components/reviews/reviews-panel.svelte';
+  import { reviewCount, stripCards } from '$lib/reviews/reviews';
+  import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
   import { detailRows } from '$lib/library/book-details';
   import {
     collectionMembership,
@@ -190,6 +195,14 @@
   let editApi: CalibreEditApi | undefined;
   let editing = false;
   let historyOpen = false;
+  // Book reviews (2026-12-02, docs/design/book-reviews.md): kept on the server, read on open.
+  let reviews: BookReviewsAnswer | null = null;
+  let reviewsPanel: { site: ReviewSite | null; id: string | null } | null = null;
+  let reviewsBusy = false;
+  let reviewsError = '';
+  let reviewsTimer: ReturnType<typeof setTimeout> | undefined;
+  $: reviewSourceCount = reviewCount(reviews, $reviewSources$);
+  $: stripShown = stripCards(reviews, $reviewSources$, $reviewStrip$).length > 0;
   let seriesEditing: string | null = null;
   /** The values just saved, shown at once until the library has them. */
   let saved: Partial<EditValues> | null = null;
@@ -349,6 +362,7 @@
 
   onDestroy(() => {
     viewTimer.stop();
+    clearTimeout(reviewsTimer);
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibility);
     }
@@ -453,6 +467,7 @@
     void loadOnDevice();
     void loadRelated(book, controller.signal);
     void refreshNativelyLevel(book, controller.signal);
+    void loadReviews(book, controller.signal);
   }
 
   /**
@@ -472,6 +487,50 @@
       }
     } catch {
       // An older server, or Natively unreachable: the saved level stays.
+    }
+  }
+
+  /**
+   * Book reviews: what the server keeps shows at once; missing or old ones are read and the
+   * page asks again while a read is under way (every 3 s, then every 15 s, for up to ~15 min).
+   * Offline, or on an older server, there are none.
+   */
+  async function loadReviews(
+    target: CatalogBookDetail,
+    signal: AbortSignal,
+    fresh = true,
+    tries = 0
+  ) {
+    clearTimeout(reviewsTimer);
+    if (tries === 0 && reviews && book?.id !== target.id) reviews = null;
+    if (offline || !api || target.source === 'upload') return;
+    try {
+      const answer = await api.bookReviews(target.id, fresh, { signal, timeoutSeconds: 20 });
+      if (signal.aborted || destroyed || !book || book.id !== target.id) return;
+      reviews = answer;
+      if (answer.refreshing && tries < 60) {
+        reviewsTimer = setTimeout(
+          () => void loadReviews(target, signal, false, tries + 1),
+          tries < 10 ? 3000 : 15000
+        );
+      }
+    } catch {
+      // An older server or the server out of reach: no reviews.
+    }
+  }
+
+  async function readReviewsAgain() {
+    if (!api || !book) return;
+    const target = book;
+    reviewsBusy = true;
+    reviewsError = '';
+    try {
+      reviews = await api.readReviewsAgain(target.id, { timeoutSeconds: 20 });
+      loadController && void loadReviews(target, loadController.signal, false, 1);
+    } catch (err) {
+      reviewsError = `Not read again: ${(err as Error).message}`;
+    } finally {
+      reviewsBusy = false;
     }
   }
 
@@ -778,6 +837,8 @@
             {offline}
             yourRating={shown.rating ?? null}
             showYours={showRating}
+            reviewSources={reviewSourceCount}
+            on:reviews={() => (reviewsPanel = { site: null, id: null })}
           />
         {/if}
         {#if waitingForLibrary}
@@ -932,21 +993,27 @@
         {/if}
       </div>
 
-      {#if paragraphs.length}
+      {#if paragraphs.length || stripShown}
         <section
           class="c-ddesc min-w-0 border-t pt-5"
           style="border-color: var(--c-gold)"
-          aria-labelledby="details-desc"
+          aria-labelledby={paragraphs.length ? 'details-desc' : 'details-reviews'}
         >
-          <!-- The heading, text and More; session 4b: its language buttons. -->
-          <BookDescription
-            bookId={book.id}
-            description={shown?.description}
-            {paragraphs}
-            libraryLanguage={libraries.find((l) => l.id === book?.libraryId)?.language}
-            languages={shown?.languages}
-            {offline}
-          />
+          {#if paragraphs.length}
+            <!-- The heading, text and More; session 4b: its language buttons. -->
+            <BookDescription
+              bookId={book.id}
+              description={shown?.description}
+              {paragraphs}
+              libraryLanguage={libraries.find((l) => l.id === book?.libraryId)?.language}
+              languages={shown?.languages}
+              {offline}
+            />
+          {/if}
+          <!-- Book reviews (2026-12-02): the strip right after the description (off by default). -->
+          {#if !offline}
+            <ReviewStrip answer={reviews} on:open={(e) => (reviewsPanel = e.detail)} />
+          {/if}
         </section>
       {/if}
 
@@ -1160,6 +1227,20 @@
       editing = false;
       seriesEditing = shown?.series?.name ?? null;
     }}
+  />
+{/if}
+
+{#if reviewsPanel && reviews && book}
+  <ReviewsPanel
+    answer={reviews}
+    bookTitle={shown?.title ?? book.title}
+    completed={state?.status === 'completed'}
+    site={reviewsPanel.site}
+    reviewId={reviewsPanel.id}
+    busy={reviewsBusy}
+    error={reviewsError}
+    on:close={() => (reviewsPanel = null)}
+    on:readAgain={() => void readReviewsAgain()}
   />
 {/if}
 

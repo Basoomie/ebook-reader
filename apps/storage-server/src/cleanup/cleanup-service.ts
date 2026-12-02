@@ -41,6 +41,9 @@ import { Stage4Ai } from './stage4/ai-step';
 import { Stage5, type Stage5Progress } from './stage5/step';
 import { BY_ID as STAGE5_TERMS } from './stage5/vocab';
 import { STAGE4_WRITTEN_FIELDS, EVERY_FIELD_PAUSED } from './stage2-batches';
+
+/** Stage 5's planner while stage 4 is still deciding (it holds no disk then). */
+export const WAITING_FOR_STAGE4 = "Waiting for stage 4's analysis and AI check";
 import { AiCore, type AiCoreDeps } from '../ai/core';
 import { AiRunner } from '../ai/runner';
 import {
@@ -2487,7 +2490,7 @@ export class CleanupService {
       return;
     }
     if (!P.stage5.stage4Ready()) {
-      P.waiting5 = "Waiting for stage 4's analysis and AI check";
+      P.waiting5 = WAITING_FOR_STAGE4;
       return;
     }
     if (P.stage5.needsWork(target)) {
@@ -3618,6 +3621,9 @@ export class CleanupService {
         // last answer) writes nothing until the field resumes; it doesn't hold the disk (manga
         // stage 5's gate-paused fields had held every audiobook read for days).
         if (waiting[stage] === EVERY_FIELD_PAUSED) continue;
+        // Nor does stage 5 while it only waits for stage 4's analysis and AI check (no book file is
+        // read): it had held the audiobooks' daily run for hours on 2026-12-02.
+        if (waiting[stage] === WAITING_FOR_STAGE4) continue;
         if (st.mode === 'on' && !st.pauseReason && count() > 0) {
           return `Calibre stage ${stage} (between batches)`;
         }

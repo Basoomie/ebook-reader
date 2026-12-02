@@ -24,6 +24,7 @@ import { AudioCleanupService, yieldingLock } from '../src/cleanup/audio/audio-cl
 import { buildUnits } from '../src/cleanup/audio/book-units';
 import { importDryRun } from '../src/cleanup/audio/dry-run';
 import { EVERY_FIELD_PAUSED } from '../src/cleanup/stage2-batches';
+import { WAITING_FOR_STAGE4 } from '../src/cleanup/cleanup-service';
 import { makeCleanupEnv } from './helpers/cleanup-env';
 import { seedStage4 } from './helpers/audio-meta-seed';
 import { englishFolderGroups, partMark, siblingFolderParts } from '../src/cleanup/audio/en/units';
@@ -1137,6 +1138,11 @@ describe('WP22a stop 2: a Calibre stage held entirely by paused fields does not 
       (env.service as unknown as { lp(t: string): { waiting5: string | null } }).lp(
         env.libraryId(),
       ).waiting5 = EVERY_FIELD_PAUSED;
+      expect(env.service.calibreApplying()).toBeNull();
+      // Waiting for stage 4's analysis and AI check: nothing read either (2026-12-02, run 19).
+      (env.service as unknown as { lp(t: string): { waiting5: string | null } }).lp(
+        env.libraryId(),
+      ).waiting5 = WAITING_FOR_STAGE4;
       expect(env.service.calibreApplying()).toBeNull();
       // A field resumes: the planner writes again and the stage holds the disk as before.
       (env.service as unknown as { lp(t: string): { waiting5: string | null } }).lp(

@@ -310,6 +310,24 @@ describe('WP21g pairing rules (real names from the stop-1 measurement)', () => {
     ).toMatchObject({ class: 'auto', calibreId: 6371 });
   });
 
+  it('never pairs a booklet on its own, but does pair the edition with one attached', () => {
+    // Live 2026-11-25 (gate label B126): the new arrival's booklet, not yet tagged 画像のみ.
+    expect(
+      pairRecording(
+        audio('おらおらでひとりいぐも', ['若竹千佐子']),
+        [ebook(72800, 'おらおらでひとりいぐも 特別小冊子', ['若竹千佐子'])],
+        S,
+      ).class,
+    ).not.toBe('auto');
+    expect(
+      pairRecording(
+        audio('崩壊世界の魔法杖職人 1', ['A']),
+        [ebook(69915, '崩壊世界の魔法杖職人1 小冊子付き特装版', ['A'])],
+        S,
+      ),
+    ).toMatchObject({ class: 'auto', calibreId: 69915 });
+  });
+
   it('never pairs AI books, radio clips, drama CDs, a manga or a side book', () => {
     for (const a of [
       audio('X', ['A'], { kind: 'ai' }),
