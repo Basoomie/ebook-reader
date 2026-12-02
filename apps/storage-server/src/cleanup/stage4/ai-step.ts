@@ -911,13 +911,15 @@ export class Stage4Ai {
       // as 12, the step chose 12 again (Calibre's), so the book wasn't proposed again and the
       // decide phase's "1" stayed in review (33 books, 2026-11-23). Every book with an open review
       // is proposed again, its number the same or not: a held guess the step now confirms on the
-      // same number stayed held (rules 18's live run, 2026-12-02: 40 of manga-library's).
+      // same number stayed held (rules 18's live run, 2026-12-02: 40 of manga-library's). An
+      // automatic one too: the decide phase's proposal is made without the step's guards (rules
+      // 19's live run: 宇宙一の無責任男シリーズ 4-9 and でたまか 9 automatic over numbers the cleanup
+      // wrote, review once the step proposed them).
       const open = new Map<string, number | null>();
       for (const r of this.db
         .prepare(
           `SELECT calibre_uuid, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
-           WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series'
-             AND class = 'review'`,
+           WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series'`,
         )
         .all(p.libraryId) as { calibre_uuid: string; new_json: string }[]) {
         const v = JSON.parse(r.new_json) as { index?: number | null } | null;

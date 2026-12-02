@@ -71,8 +71,7 @@ async function main() {
   const after = analysis.seriesStateAfterOn(p);
   const open = new Map<string, number | null>();
   for (const [u, v] of before)
-    if (v.cls === 'review')
-      open.set(u, (JSON.parse(v.nj) as { index?: number | null } | null)?.index ?? null);
+    open.set(u, (JSON.parse(v.nj) as { index?: number | null } | null)?.index ?? null);
   const facts: SeriesBook[] = [];
   for (const [uuid, a] of after) {
     if (!a.name) continue;
