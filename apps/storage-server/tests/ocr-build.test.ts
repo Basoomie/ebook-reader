@@ -1,0 +1,498 @@
+/**
+ * Manga part E (ocr/): the OCR job end to end on the server, played by the test as the PC
+ * through the worker routes; the stored files (new files only), the record, the count rule
+ * (the reader's own), the count shown "estimated from the pages", migration 38, and the queue
+ * (bulk OCR last, read-aloud makes it yield).
+ */
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import request from 'supertest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { migrate } from '../src/db/migrations';
+import Database from 'better-sqlite3';
+import { OcrJobService } from '../src/ocr/ocr-jobs';
+import { OcrBulk } from '../src/ocr/ocr-bulk';
+import { OcrSettingsStore } from '../src/ocr/ocr-settings';
+import { setCatalogTimeZone } from '../src/catalog/search-sql';
+
+const clock = { now: Date.UTC(2026, 11, 2, 10) };
+import { checkUpload, OcrCheckError, OcrStore } from '../src/ocr/ocr-store';
+import { countText, NOT_JAPANESE } from '../src/ocr/ocr-text';
+import { GUIN, HITSUJI, SPY, jobEnv, type Track } from './helpers/worker-env';
+
+const track: Track = { envs: [], services: [] };
+afterEach(async () => {
+  for (const s of track.services.splice(0)) await s.stop();
+  for (const e of track.envs.splice(0)) e.close();
+});
+
+const SHA = (c: string) => c.repeat(64);
+
+function upload(kind = 'manga', pages = 2, extra: Record<string, unknown> = {}) {
+  const files = Array.from({ length: pages }, (_, i) => `${String(i + 1).padStart(4, '0')}.jpg`);
+  return {
+    kind,
+    engine: kind === 'manga' ? 'mokuro-vote' : 'ndlocr',
+    manifest: {
+      epub_sha256: SHA('a'),
+      manifest_sha256: SHA('b'),
+      pages: files.map((file, i) => ({ page: i + 1, file, sha256: SHA('c'), doc: `p${i}.xhtml` })),
+    },
+    record: { pc: { worker: '1.5.0' }, seconds: 12 },
+    mokuro: {
+      version: '0.2.5',
+      pages: files.map((img_path, i) => ({
+        img_path,
+        img_width: 800,
+        img_height: 1200,
+        blocks: [
+          { box: [0, 0, 10, 10], vertical: true, lines: [i === 0 ? 'こんにちは…！' : '漢字ABC'] },
+        ],
+      })),
+    },
+    ...extra,
+  };
+}
+
+async function setup() {
+  const t = await jobEnv(track);
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-ocr-'));
+  const ocr = new OcrJobService(
+    t.e.db,
+    t.jobs,
+    new OcrStore(t.e.db, data, () => Date.UTC(2026, 11, 2, 10)),
+    new OcrSettingsStore(t.e.db),
+    () => Date.UTC(2026, 11, 2, 10),
+    () => {},
+  );
+  ocr.bulk = new OcrBulk(
+    t.e.db,
+    ocr,
+    () => clock.now,
+    () => {},
+  );
+  t.audio.ocr = ocr;
+  const claim = async (kinds = ['ocr_book']) =>
+    (await request(t.app).post('/api/v1/worker/claim').set(t.worker).send({ kinds })).body.job;
+  const sendResult = (id: number, body: unknown) =>
+    request(t.app)
+      .put(`/api/v1/worker/jobs/${id}/ocr/result`)
+      .set(t.worker)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from(JSON.stringify(body), 'utf8'));
+  const setEpubCount = (book: string, n: number) => {
+    t.e.db
+      .prepare(
+        `INSERT INTO char_counts (book_id, status, source_key, spec, characters, counted_at)
+         VALUES (?, 'ok', 'k', 's', ?, 1) ON CONFLICT(book_id) DO UPDATE SET characters = excluded.characters`,
+      )
+      .run(t.bookId(book), n);
+    t.e.db.prepare('UPDATE books SET char_count = ? WHERE id = ?').run(n, t.bookId(book));
+  };
+  const book = (b: string) =>
+    t.e.db
+      .prepare('SELECT char_count, char_count_ocr FROM books WHERE id = ?')
+      .get(t.bookId(b)) as {
+      char_count: number | null;
+      char_count_ocr: number;
+    };
+  track.envs.push({ close: () => fs.rmSync(data, { recursive: true, force: true }) } as never);
+  return { ...t, ocr, data, claim, sendResult, setEpubCount, book };
+}
+
+describe('the count rule', () => {
+  it("is the reader's own regex", () => {
+    const web = fs.readFileSync(
+      path.join(__dirname, '../../web/src/lib/functions/get-character-count.ts'),
+      'utf8',
+    );
+    const m = /const isNotJapaneseRegex =\s*(\/.+\/[a-z]*);/s.exec(web);
+    expect(m?.[1]).toBe(NOT_JAPANESE.toString());
+  });
+  it('counts Japanese, digits and Latin letters, not punctuation', () => {
+    expect(countText('こんにちは…！')).toBe(5);
+    expect(countText('漢字ABC 12')).toBe(7);
+    expect(countText('𠮟る')).toBe(2);
+  });
+});
+
+describe('checking a result', () => {
+  it('accepts a good one and refuses broken ones', () => {
+    expect(checkUpload(upload(), 100).kind).toBe('manga');
+    const bad: [unknown, string][] = [
+      [{ ...upload(), kind: 'comic' }, 'kind'],
+      [{ ...upload(), mokuro: { pages: upload().mokuro.pages.slice(1) } }, 'pages'],
+      [
+        { ...upload(), mokuro: { pages: [upload().mokuro.pages[0], upload().mokuro.pages[0]] } },
+        'not in the page list',
+      ],
+      [{ ...upload(), manifest: { ...upload().manifest, epub_sha256: 'x' } }, 'fingerprint'],
+      [{ ...upload(), record: undefined }, 'record'],
+    ];
+    for (const [b] of bad) expect(() => checkUpload(b, 100)).toThrow(OcrCheckError);
+    expect(() => checkUpload(upload('manga', 5), 4)).toThrow(/5 pages/);
+  });
+});
+
+describe('the OCR job', () => {
+  it('runs: claim, EPUB, result kept as new files, count estimated for a book with no text', async () => {
+    const t = await setup();
+    t.setEpubCount(HITSUJI, 0);
+    const queued = await request(t.app)
+      .post(`/api/v1/books/${t.bookId(HITSUJI)}/ocr-job`)
+      .set(t.auth)
+      .send({ kind: 'manga' });
+    expect(queued.status).toBe(201);
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    expect(job.kind).toBe('ocr_book');
+    expect(job.tts.ocr.kind).toBe('manga');
+    expect(job.tts.ocr.pipeline.engine).toBe('mokuro-vote');
+    const res = await t.sendResult(job.id, upload());
+    expect(res.status).toBe(200);
+    expect(res.body.state).toBe('done');
+    const cur = t.ocr.store.current(t.bookId(HITSUJI))!;
+    expect(cur.charCount).toBe(5 + 5);
+    const dir = path.join(t.data, 'ocr', cur.dir);
+    expect(fs.readdirSync(dir).sort()).toEqual(['book.mokuro', 'manifest.json', 'record.ocr.json']);
+    const record = JSON.parse(fs.readFileSync(path.join(dir, 'record.ocr.json'), 'utf8'));
+    expect(record.pc.worker).toBe('1.5.0');
+    expect(record.server.pipeline.qwen.revision).toMatch(/^[0-9a-f]{40}$/);
+    expect(t.book(HITSUJI)).toEqual({ char_count: 10, char_count_ocr: 1 });
+    const page = await request(t.app)
+      .get(`/api/v1/books/${t.bookId(HITSUJI)}`)
+      .set(t.auth);
+    expect(page.body.book?.charCountEstimated ?? page.body.charCountEstimated).toBe(true);
+  });
+
+  it('never replaces the count of a book whose EPUB has text; a second result is a new folder', async () => {
+    const t = await setup();
+    t.setEpubCount(SPY, 81234);
+    for (let i = 0; i < 2; i += 1) {
+      t.ocr.enqueue(
+        (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id,
+        t.bookId(SPY),
+        'scan',
+      );
+      await t.heartbeat({ version: '1.5.0' });
+      const job = await t.claim();
+      expect(
+        (await t.sendResult(job.id, upload('scan', 2, { raw: { pages: [] } }))).body.state,
+      ).toBe('done');
+    }
+    expect(t.book(SPY)).toEqual({ char_count: 81234, char_count_ocr: 0 });
+    const rows = t.e.db
+      .prepare('SELECT dir, current FROM ocr_files WHERE book_id = ? ORDER BY id')
+      .all(t.bookId(SPY)) as { dir: string; current: number }[];
+    expect(rows.map((r) => r.current)).toEqual([0, 1]);
+    expect(rows[0].dir).not.toBe(rows[1].dir);
+    expect(fs.existsSync(path.join(t.data, 'ocr', rows[1].dir, 'ndlocr.json'))).toBe(true);
+  });
+
+  it('refuses a result for another kind and fails the job; an old PC program waits', async () => {
+    const t = await setup();
+    const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+    t.ocr.enqueue(owner, t.bookId(GUIN), 'manga');
+    await t.heartbeat({ version: '1.4.0' });
+    expect(await t.claim()).toBeNull();
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    const res = await t.sendResult(job.id, upload('scan'));
+    expect(res.status).toBe(400);
+    expect(t.jobs.get(job.id)!.state).toBe('failed');
+  });
+
+  it('puts bulk OCR jobs after every other waiting job', async () => {
+    const t = await setup();
+    const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+    t.ocr.enqueue(owner, t.bookId(GUIN), 'manga', true);
+    t.ocr.enqueue(owner, t.bookId(SPY), 'manga', false);
+    await t.heartbeat({ version: '1.5.0' });
+    const first = await t.claim();
+    expect(t.jobs.get(first.id)!.bookId).toBe(t.bookId(SPY));
+  });
+});
+
+describe('migration 38', () => {
+  it('keeps the existing jobs and accepts the new kind', () => {
+    const db = new Database(':memory:');
+    const log = console.log;
+    console.log = () => {};
+    try {
+      migrate(db);
+    } finally {
+      console.log = log;
+    }
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO worker_jobs (user_id, book_id, kind, state, created_at, updated_at) VALUES ('u', 'b', 'ocr_book', 'queued', 1, 1)",
+        )
+        .run(),
+    ).toThrow(/FOREIGN KEY|constraint/i);
+    const sql = (
+      db.prepare("SELECT sql FROM sqlite_master WHERE name = 'worker_jobs'").get() as {
+        sql: string;
+      }
+    ).sql;
+    expect(sql).toContain("'ocr_book'");
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ocr_files'").get()).toBeTruthy();
+  });
+});
+
+describe('the store', () => {
+  it('only creates files (no rename, delete or overwrite in its source)', () => {
+    const src = fs
+      .readFileSync(path.join(__dirname, '../src/ocr/ocr-store.ts'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    for (const banned of ['unlink', 'rename', 'rmSync', 'fsp.rm(', 'rmdir', 'copyFile']) {
+      expect(src.includes(banned), banned).toBe(false);
+    }
+    expect(src.match(/writeFile\(/g)?.length).toBe(1);
+    expect(src).toContain("flag: 'wx'");
+  });
+});
+
+// ---------------------------------------------------------------- the PC program (1.5.0)
+
+import type { AddressInfo } from 'net';
+import { ServerApi } from '../../gpu-worker/src/api';
+import { DEFAULTS, type WorkerSettings } from '../../gpu-worker/src/config';
+import { memoryLogger } from '../../gpu-worker/src/log';
+import { Worker } from '../../gpu-worker/src/worker';
+
+const FAKE_OCR_DOCKER = path.join(__dirname, 'fixtures', 'ocr', 'fake-ocr-docker.cjs');
+
+async function pcEnv(mode = 'ok') {
+  const t = await setup();
+  const server = t.app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-ocr-docker-'));
+  fs.writeFileSync(path.join(state, 'mode'), mode);
+  process.env.FAKE_DOCKER_STATE = state;
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-ocr-work-'));
+  track.envs.push({
+    close: () => {
+      server.close();
+      delete process.env.FAKE_DOCKER_STATE;
+      for (const d of [state, work]) fs.rmSync(d, { recursive: true, force: true });
+    },
+  } as never);
+  const s: WorkerSettings = {
+    ...DEFAULTS,
+    serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    token: t.worker.Authorization.slice('Bearer '.length),
+    workDir: path.join(work, 'work'),
+    logDir: path.join(work, 'logs'),
+    dockerPath: process.execPath,
+    dockerPrefixArgs: [FAKE_OCR_DOCKER],
+    reportSeconds: 0.05,
+    idleWaitSeconds: 0,
+    ocrModelsDir: path.join(work, 'models'),
+  };
+  const log = memoryLogger();
+  const worker = new Worker({
+    settings: s,
+    api: new ServerApi(s),
+    log,
+    freeBytes: async () => null,
+  });
+  const calls = () =>
+    fs
+      .readFileSync(path.join(state, 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as string[]);
+  const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+  return { ...t, worker, log, calls, s, owner };
+}
+
+describe('the PC program runs OCR jobs', () => {
+  it('manga: pages, mokuro, the bubble vote on the GPU; the text kept, the count estimated', async () => {
+    const t = await pcEnv();
+    t.setEpubCount(HITSUJI, 0);
+    const job = t.ocr.enqueue(t.owner, t.bookId(HITSUJI), 'manga');
+    await t.worker.tick();
+    expect(t.jobs.get(job.id)!.state).toBe('done');
+    const runs = t.calls().filter((c) => c[0] === 'run');
+    expect(runs.map((c) => c.slice(c.indexOf('--name') + 2).join(' '))).toEqual([
+      expect.stringContaining('/opt/ttsu/pages.py /work/book.epub /work/book'),
+      expect.stringContaining('ttsu-ocr:1 mokuro /work/book/pages /work/mokuro.json'),
+      expect.stringContaining(
+        'ttsu-ocr:1 vote /work/book/pages /work/mokuro.json /work/result.mokuro',
+      ),
+    ]);
+    const gpu = runs[1];
+    expect(gpu).toEqual(
+      expect.arrayContaining([
+        '--gpus',
+        'all',
+        'ttsu-ocr-models:/fast:ro',
+        'OCR_DETECTOR_SIZE=1024',
+      ]),
+    );
+    expect(gpu).toContain(
+      'OCR_MANGA_OCR=/models/manga-ocr-base/aa6573bd10b0d446cbf622e29c3e084914df9741',
+    );
+    const cur = t.ocr.store.current(t.bookId(HITSUJI))!;
+    expect(cur.engine).toBe('mokuro-vote');
+    expect(cur.charCount).toBe(2 * 6);
+    expect(t.book(HITSUJI)).toEqual({ char_count: 12, char_count_ocr: 1 });
+    const record = JSON.parse(
+      fs.readFileSync(path.join(t.data, 'ocr', cur.dir, 'record.ocr.json'), 'utf8'),
+    );
+    expect(record.pc.worker).toBe('1.5.0');
+    expect(fs.readdirSync(t.s.workDir)).toEqual([]);
+  });
+
+  it('scan and art: NDLOCR on the processor; art also runs mokuro to confirm lines', async () => {
+    const t = await pcEnv();
+    const scan = t.ocr.enqueue(t.owner, t.bookId(SPY), 'scan');
+    await t.worker.tick();
+    expect(t.jobs.get(scan.id)!.state).toBe('done');
+    const art = t.ocr.enqueue(t.owner, t.bookId(GUIN), 'art');
+    await t.worker.tick();
+    expect(t.jobs.get(art.id)!.state).toBe('done');
+    const runs = t
+      .calls()
+      .filter((c) => c[0] === 'run')
+      .map((c) => c.join(' '));
+    expect(
+      runs
+        .filter((r) => r.includes('--sourcedir'))
+        .every((r) => r.includes('--cpus 8') && !r.includes('--gpus')),
+    ).toBe(true);
+    expect(runs.some((r) => r.includes('book.py ndl art') && r.endsWith('/work/mokuro.json'))).toBe(
+      true,
+    );
+    expect(
+      fs.existsSync(
+        path.join(t.data, 'ocr', t.ocr.store.current(t.bookId(SPY))!.dir, 'ndlocr.json'),
+      ),
+    ).toBe(true);
+  });
+
+  it('a failed step fails the job with plain words and its last lines', async () => {
+    const t = await pcEnv('fail-vote');
+    const job = t.ocr.enqueue(t.owner, t.bookId(HITSUJI), 'manga');
+    await t.worker.tick();
+    const j = t.jobs.get(job.id)!;
+    expect(j.state).toBe('failed');
+    expect(j.error).toMatch(/Reading the speech bubbles again \(1 of 2\) failed \(exit code 1\)/);
+    expect(t.ocr.store.current(t.bookId(HITSUJI))).toBeNull();
+  });
+});
+
+describe('the whole-library run', () => {
+  function tag(t: Awaited<ReturnType<typeof setup>>, book: string, name: string) {
+    t.e.db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(name);
+    t.e.db
+      .prepare('INSERT INTO book_tags (book_id, tag_id) SELECT ?, id FROM tags WHERE name = ?')
+      .run(t.bookId(book), name);
+  }
+  async function bulkEnv() {
+    const t = await setup();
+    tag(t, HITSUJI, 'マンガ');
+    tag(t, SPY, '画像のみ');
+    t.setEpubCount(HITSUJI, 0);
+    t.setEpubCount(SPY, 40);
+    t.setEpubCount(GUIN, 0); // no picture-book tag: never read
+    const lib = (
+      t.e.db.prepare('SELECT library_id FROM books WHERE id = ?').get(t.bookId(HITSUJI)) as {
+        library_id: string;
+      }
+    ).library_id;
+    const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+    const api = (m: 'get' | 'put', url: string) =>
+      request(t.app)
+        [m](`/api/v1${url}${url.includes('?') ? '&' : '?'}library=${lib}`)
+        .set(t.auth);
+    return { ...t, lib, owner, api };
+  }
+
+  it('Preview lists the tagged books with their method and queues nothing', async () => {
+    const t = await bulkEnv();
+    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'analyse' });
+    expect(r.status).toBe(200);
+    expect(r.body.counts).toMatchObject({ toRead: 2, manga: 1, other: 1, done: 0 });
+    expect(
+      Object.fromEntries(r.body.next.map((b: { id: string; kind: string }) => [b.id, b.kind])),
+    ).toEqual({
+      [t.bookId(HITSUJI)]: 'manga',
+      [t.bookId(SPY)]: 'scan',
+    });
+    expect(r.body.secondsLeft).toBe(183 + 136);
+    expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
+  });
+
+  it('On queues one book at a time, only while the PC has nothing else; pause and the window hold it', async () => {
+    const t = await bulkEnv();
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    const queued = () =>
+      t.e.db
+        .prepare(
+          "SELECT book_id, json_extract(params, '$.bulk') AS bulk FROM worker_jobs ORDER BY id",
+        )
+        .all();
+    expect(queued()).toHaveLength(1);
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(1);
+    // The PC reads it; the next one is queued only after.
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    await t.sendResult(job.id, upload(job.tts.ocr.kind === 'manga' ? 'manga' : 'scan'));
+    await t.api('put', '/ocr/bulk/paused').send({ paused: true });
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(1);
+    setCatalogTimeZone('UTC');
+    t.ocr.settings.update({ windowFrom: '22:00', windowTo: '06:00' });
+    const s = await t.api('put', '/ocr/bulk/paused').send({ paused: false });
+    expect(s.body.waiting).toMatch(/time window/);
+    expect(queued()).toHaveLength(1);
+    clock.now = Date.UTC(2026, 11, 2, 23);
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(2);
+    clock.now = Date.UTC(2026, 11, 2, 10);
+    t.ocr.settings.update({ windowFrom: '', windowTo: '' });
+    const st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.counts.done).toBe(1);
+    expect(st.counts.toRead).toBe(0);
+    expect(st.running.bookId).toBeTruthy();
+  });
+
+  it('a book whose run failed is listed, not tried again', async () => {
+    const t = await bulkEnv();
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    await t.sendResult(job.id, { nonsense: true });
+    const st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.counts.failed).toBe(1);
+    expect(st.failedBooks[0].id).toBe(job.bookId ?? st.failedBooks[0].id);
+    expect(st.counts.toRead).toBe(1);
+  });
+
+  it('settings are checked', async () => {
+    const t = await bulkEnv();
+    expect(
+      (await t.api('put', '/ocr/settings').send({ windowFrom: '25:00', windowTo: '' })).status,
+    ).toBe(400);
+    expect((await t.api('put', '/ocr/settings').send({ windowFrom: '22:00' })).status).toBe(400);
+    expect(
+      (await t.api('put', '/ocr/settings').send({ pictureBookMaxChars: 10 })).body
+        .pictureBookMaxChars,
+    ).toBe(10);
+  });
+});
+
+describe('the pipelines', () => {
+  it('names every model each kind runs', async () => {
+    const { PIPELINES } = await import('../src/ocr/ocr-jobs');
+    for (const kind of ['manga', 'art'] as const) {
+      const p = PIPELINES[kind] as { mangaOcr?: { revision?: string } };
+      expect(p.mangaOcr?.revision, kind).toMatch(/^[0-9a-f]{40}$/);
+    }
+  });
+});

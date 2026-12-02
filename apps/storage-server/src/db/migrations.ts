@@ -1681,6 +1681,115 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE library_index_state ADD COLUMN last_problem TEXT;
     `,
   },
+  {
+    version: 38,
+    name: 'Text from the pages of image-only books (manga part E)',
+    // Manga part E (ocr/): the PC reads the pages of a book whose EPUB is only pictures.
+    // worker_jobs: rebuilt for the new kind 'ocr_book' (rows kept; tts_job_chapters set aside
+    //   and put back, as in migrations 21 and 24).
+    // ocr_files: every OCR result kept (new files only, under DATA_DIR/ocr/<book>/<dir>): what
+    //   made it (record: engines, versions, models, settings, the PC), the pages it read
+    //   (manifest hash, the EPUB's sha256), and its character count counted the reader's way.
+    //   `current`: the one the book uses (one per book).
+    // books.char_count_ocr: 1 when books.char_count is the OCR count ("estimated from the
+    //   pages": the EPUB itself has no text).
+    sql: `
+      CREATE TABLE tts_job_chapters_keep AS SELECT * FROM tts_job_chapters;
+      DROP TABLE tts_job_chapters;
+
+      CREATE TABLE worker_jobs_v38 (
+        id                     INTEGER PRIMARY KEY,
+        user_id                TEXT NOT NULL REFERENCES users(id),
+        book_id                TEXT,
+        kind                   TEXT NOT NULL CHECK (kind IN ('sync_subtitles', 'generate_audiobook', 'preview_audiobook', 'voice_sample', 'sentence_audio', 'attribute_speakers', 'ocr_book')),
+        library_id             TEXT,
+        audio_folder_rel_path  TEXT,
+        audio_file_name        TEXT,
+        link_confirmed_at      INTEGER,
+        state                  TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed', 'cancelled')),
+        stage                  TEXT CHECK (stage IN ('downloading', 'syncing', 'uploading', 'saving', 'preparing', 'generating', 'assembling')),
+        progress               REAL,
+        message                TEXT,
+        cancel_requested       INTEGER NOT NULL DEFAULT 0,
+        attempts               INTEGER NOT NULL DEFAULT 0,
+        lease_expires_at       INTEGER,
+        output_rel_path        TEXT,
+        linked                 INTEGER NOT NULL DEFAULT 0,
+        error                  TEXT,
+        log_tail               TEXT,
+        params                 TEXT,
+        version                INTEGER,
+        chapters_total         INTEGER,
+        chapters_done          INTEGER NOT NULL DEFAULT 0,
+        claim_chapters         INTEGER,
+        created_at             INTEGER NOT NULL,
+        started_at             INTEGER,
+        finished_at            INTEGER,
+        updated_at             INTEGER NOT NULL,
+        CHECK (kind <> 'sync_subtitles' OR (book_id IS NOT NULL AND library_id IS NOT NULL
+          AND audio_folder_rel_path IS NOT NULL AND audio_file_name IS NOT NULL)),
+        CHECK (kind = 'voice_sample' OR book_id IS NOT NULL)
+      );
+      INSERT INTO worker_jobs_v38 SELECT * FROM worker_jobs;
+      DROP TABLE worker_jobs;
+      ALTER TABLE worker_jobs_v38 RENAME TO worker_jobs;
+      CREATE INDEX worker_jobs_book ON worker_jobs (user_id, book_id, id);
+      CREATE INDEX worker_jobs_state ON worker_jobs (state, id);
+
+      CREATE TABLE tts_job_chapters (
+        job_id       INTEGER NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+        idx          INTEGER NOT NULL,
+        title        TEXT NOT NULL,
+        duration_ms  INTEGER NOT NULL,
+        cues         TEXT NOT NULL,
+        part_file    TEXT NOT NULL,
+        bytes        INTEGER NOT NULL,
+        done_at      INTEGER NOT NULL,
+        PRIMARY KEY (job_id, idx)
+      );
+      INSERT INTO tts_job_chapters SELECT * FROM tts_job_chapters_keep;
+      DROP TABLE tts_job_chapters_keep;
+
+      CREATE TABLE ocr_files (
+        id               INTEGER PRIMARY KEY,
+        book_id          TEXT NOT NULL,
+        kind             TEXT NOT NULL CHECK (kind IN ('manga', 'scan', 'art')),
+        engine           TEXT NOT NULL,
+        dir              TEXT NOT NULL UNIQUE,
+        epub_sha256      TEXT NOT NULL,
+        manifest_sha256  TEXT NOT NULL,
+        pages            INTEGER NOT NULL,
+        char_count       INTEGER NOT NULL,
+        record           TEXT NOT NULL,
+        job_id           INTEGER,
+        pipeline_version INTEGER NOT NULL DEFAULT 0,
+        current          INTEGER NOT NULL DEFAULT 0,
+        created_at       INTEGER NOT NULL
+      );
+      CREATE INDEX ocr_files_book ON ocr_files (book_id, current, id);
+      CREATE UNIQUE INDEX ocr_files_one_current ON ocr_files (book_id) WHERE current = 1;
+      -- The whole-library run looks up each book's OCR jobs.
+      CREATE INDEX worker_jobs_ocr_book ON worker_jobs (book_id) WHERE kind = 'ocr_book';
+
+      ALTER TABLE books ADD COLUMN char_count_ocr INTEGER NOT NULL DEFAULT 0;
+
+      -- The OCR settings (one JSON row, ocr/ocr-settings.ts) and the whole-library run per
+      -- reader library: Off / Preview / On, paused, who switched it on (the jobs' owner).
+      CREATE TABLE ocr_settings (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        json        TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE TABLE ocr_bulk (
+        library_id  TEXT PRIMARY KEY,
+        mode        TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        paused      INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        user_id     TEXT,
+        on_since    INTEGER,
+        updated_at  INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

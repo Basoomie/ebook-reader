@@ -57,6 +57,8 @@ export interface CharCountServiceOptions {
   db: Database.Database;
   calibreDir: string;
   config: CountsConfig;
+  /** Manga part E: an EPUB counting fewer characters takes its pages' OCR count (settings). */
+  ocrBelowChars?: () => number;
   /** The counter bundle; tests pass a stand-in. */
   counterFile?: string;
   /** Uploaded EPUBs (WP7b); without it, uploads are recorded as file_missing. */
@@ -457,7 +459,16 @@ export class CharCountService {
           fileBytes: missing ? null : (identity?.bytes ?? null),
           fileMtimeNs: missing ? null : (identity?.mtimeNs ?? null),
         });
-      this.db.prepare('UPDATE books SET char_count = ? WHERE id = ?').run(characters, src.bookId);
+      // Manga part E (ocr/ocr-store.ts): an EPUB with (almost) no text takes its pages' OCR count, marked.
+      this.db
+        .prepare(
+          `UPDATE books SET
+             char_count = CASE WHEN @c < @below AND o.n IS NOT NULL THEN o.n ELSE @c END,
+             char_count_ocr = CASE WHEN @c < @below AND o.n IS NOT NULL THEN 1 ELSE 0 END
+           FROM (SELECT (SELECT char_count FROM ocr_files WHERE book_id = @id AND current = 1) AS n) AS o
+           WHERE books.id = @id`,
+        )
+        .run({ c: characters, id: src.bookId, below: this.opts.ocrBelowChars?.() ?? 1 });
     })();
     noteFiguresWrite(this.db);
   }

@@ -28,6 +28,16 @@ describe('formatBookCharCount', () => {
     );
   });
 
+  it('marks a count read off the pages as an estimate', () => {
+    expect(
+      formatBookCharCount({
+        charCount: 12040,
+        charCountStatus: 'counted',
+        charCountEstimated: true
+      })
+    ).toBe(`≈${(12040).toLocaleString()} chars`);
+  });
+
   it('says Counting… while pending, also when an old count is still stored', () => {
     expect(formatBookCharCount({ charCount: null, charCountStatus: 'pending' })).toBe('Counting…');
     expect(formatBookCharCount({ charCount: 120, charCountStatus: 'pending' })).toBe('Counting…');

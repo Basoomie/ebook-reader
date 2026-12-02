@@ -7,19 +7,20 @@
 import type { CatalogBook, CatalogLibrary } from './types';
 
 /**
- * The count shown on a library row: "84,786 chars", "Counting…" while the server has
- * not counted the current EPUB, '' when it could not be counted. Plain text only, so
- * e-ink screens never animate.
+ * The count shown on a library row: "84,786 chars", "≈12,040 chars" when it was read off the
+ * pages of a picture book (an estimate), "Counting…" while the server has not counted the
+ * current EPUB, '' when it could not be counted. Plain text only, so e-ink screens never
+ * animate.
  */
 export function formatBookCharCount(
-  book: Pick<CatalogBook, 'charCount' | 'charCountStatus'>
+  book: Pick<CatalogBook, 'charCount' | 'charCountStatus' | 'charCountEstimated'>
 ): string {
   const status = book.charCountStatus ?? (book.charCount === null ? 'pending' : 'counted');
 
   if (status === 'error') return '';
   if (status === 'pending' || book.charCount === null) return 'Counting…';
 
-  return `${book.charCount.toLocaleString()} chars`;
+  return `${book.charCountEstimated ? '≈' : ''}${book.charCount.toLocaleString()} chars`;
 }
 
 /** "Character counts: 41,200 of 65,464 (12 failed)" over the given libraries, or ''. */

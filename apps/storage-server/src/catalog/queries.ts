@@ -77,6 +77,11 @@ export interface BookSummary {
   addedAt: number;
   charCount: number | null;
   charCountStatus: CharCountStatus;
+  /**
+   * Manga part E: the count is the OCR count of the book's pictures (its EPUB has no text),
+   * shown as "estimated from the pages".
+   */
+  charCountEstimated: boolean;
   missing: boolean;
   /** Where the book comes from: a Calibre library, or an upload (WP7b, "Uploaded" badge). */
   source: 'calibre' | 'upload';
@@ -135,6 +140,7 @@ interface BookRow {
   published_at: number | null;
   added_at: number;
   char_count: number | null;
+  char_count_ocr: number;
   natively_level: number | null;
   natively_temporary: number | null;
   rating_x10: number | null;
@@ -167,7 +173,7 @@ export const SQL_CATALOG_SOURCE = "s.kind IN ('calibre', 'upload')";
 // first page drops from ~580 ms to ~1 ms (WP6 benchmark).
 const BOOK_SELECT = `
   SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, se.name AS series_name,
-         b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.description,
+         b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.description,
          b.natively_level, b.natively_temporary, b.rating_x10, b.rating_count, b.rating_score,
          b.readers, b.rating,
          (s.missing_at IS NOT NULL) AS missing, s.has_cover, s.kind AS source_kind,
@@ -276,6 +282,7 @@ function attachLists(
     addedAt: r.added_at,
     charCount: r.char_count,
     charCountStatus: charCountStatus(r, countSpec),
+    charCountEstimated: r.char_count_ocr === 1,
     missing: r.missing === 1,
     source: r.source_kind,
     thumbnail: r.has_cover

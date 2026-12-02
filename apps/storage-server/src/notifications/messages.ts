@@ -30,6 +30,7 @@ export const JOB_KIND_LABEL: Record<string, string> = {
   voice_sample: 'Voice sample',
   sentence_audio: 'Sentence audio',
   attribute_speakers: 'Speaker detection',
+  ocr_book: 'Text from the pages',
 };
 
 /** "A", "A and B", "A, B and 3 more". */

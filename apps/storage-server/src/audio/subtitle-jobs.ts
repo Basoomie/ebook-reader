@@ -64,7 +64,8 @@ export type WorkerJobKind =
   | 'preview_audiobook'
   | 'voice_sample'
   | 'sentence_audio'
-  | 'attribute_speakers';
+  | 'attribute_speakers'
+  | 'ocr_book';
 export type WorkerJobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type WorkerJobStage =
   | 'downloading'
@@ -82,6 +83,7 @@ const ALL_KINDS: WorkerJobKind[] = [
   'voice_sample',
   'sentence_audio',
   'attribute_speakers',
+  'ocr_book',
 ];
 
 export const WORKER_STAGES: WorkerJobStage[] = [
@@ -319,6 +321,8 @@ const YIELDING_KINDS: WorkerJobKind[] = [
   'voice_sample',
   // Season 2 Phase 12 session 5: the speaker model needs the GPU too.
   'attribute_speakers',
+  // Manga part E: reading a book's pages (it starts again later).
+  'ocr_book',
 ];
 
 /**
@@ -1020,7 +1024,8 @@ export class SubtitleJobService {
       if (running) return null;
       const rows = this.db
         .prepare(
-          `${JOB_SELECT} WHERE j.state = 'queued' ORDER BY (j.kind = 'sentence_audio') DESC, j.id`,
+          `${JOB_SELECT} WHERE j.state = 'queued' ORDER BY (j.kind = 'sentence_audio') DESC,
+             (j.kind = 'ocr_book' AND json_extract(j.params, '$.bulk') = 1), j.id`,
         )
         .all() as JobRow[];
       for (const row of rows) {

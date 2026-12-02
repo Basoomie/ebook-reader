@@ -37,7 +37,7 @@ export function detailRows(book: CatalogBookDetail, libraryName: string): Detail
   const source = book.sources.find((s) => !s.missingAt) ?? book.sources[0];
   const length =
     book.charCount !== null && (book.charCountStatus ?? 'counted') === 'counted'
-      ? `${book.charCount.toLocaleString('en')} characters`
+      ? `${book.charCount.toLocaleString('en')} characters${book.charCountEstimated ? ' (estimated from the pages)' : ''}`
       : formatBookCharCount(book);
   const rows: DetailRow[] = [
     { jp: '書名', label: 'Title', value: book.title },
