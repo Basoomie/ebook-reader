@@ -1728,6 +1728,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       q.outcome === 'join' ||
       q.outcome === 'move' ||
       q.outcome === 'onename' ||
+      q.outcome === 'edition' ||
       q.outcome === 'leave'
         ? q.outcome
         : 'review';

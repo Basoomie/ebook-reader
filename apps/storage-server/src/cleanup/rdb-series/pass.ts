@@ -32,6 +32,7 @@ import type { FetchQueue } from '../stage4/queue';
 import { sidSpotShares } from '../shared-ids/pass';
 import { inManga, mangaBooks } from '../format-gate';
 import {
+  EditionTally,
   RdbTally,
   buildIndex,
   decide,
@@ -69,7 +70,7 @@ export const rdbAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`
 const seriesKeyOf = (sid: string) => `series:${sid}`;
 const seriesUrl = (sid: string) => `https://ranobedb.org/api/v0/series/${sid}`;
 /** The changes this pass writes. */
-const CHANGES: RdbOutcome[] = ['join', 'move', 'onename'];
+const CHANGES: RdbOutcome[] = ['join', 'move', 'onename', 'edition'];
 /**
  * The write makes its proposals again from the current snapshot under this version: 2 (the first
  * On, 2026-12-01) leaves books without an EPUB, which the write path refuses as "changed in Calibre
@@ -203,7 +204,13 @@ export class RdbSeriesPass {
   private index: { run: number; built: boolean; cursor: string; lists: RdbList[] } | null = null;
   private titleIndex: Map<string, EntryHit | null> | null = null;
   /** The library's facts for the decisions, counted in slices (memory only). */
-  private tally: { run: number; cursor: string; t: RdbTally; done: boolean } | null = null;
+  private tally: {
+    run: number;
+    cursor: string;
+    t: RdbTally;
+    editions: EditionTally;
+    done: boolean;
+  } | null = null;
   /** The library's manga (format-gate.ts), read once per run. */
   private manga: { run: number; books: 'all' | Set<string> } | null = null;
 
@@ -647,7 +654,13 @@ export class RdbSeriesPass {
   private decideStep(p: RdbProgress): RdbStep {
     // 1. The library's facts, counted a page at a time (again after a restart: memory only).
     if (!this.tally || this.tally.run !== p.run)
-      this.tally = { run: p.run, cursor: '', t: new RdbTally(), done: false };
+      this.tally = {
+        run: p.run,
+        cursor: '',
+        t: new RdbTally(),
+        editions: new EditionTally(),
+        done: false,
+      };
     if (!this.tally.done) {
       const rows = this.rowsAfter(this.tally.cursor, 2000);
       if (!rows.length) {
@@ -656,7 +669,25 @@ export class RdbSeriesPass {
         p.decide.done = 0;
         return 'more';
       }
-      for (const r of rows) this.tally.t.add(this.asBook(r));
+      // Rule B: each series book's imprint by openBD's record of its own ISBN (stored by Ids of
+      // another volume; never asked here).
+      const label = this.db.prepare(
+        `SELECT label FROM openbd_records WHERE isbn = ? AND found = 1`,
+      );
+      for (const r of rows) {
+        this.tally.t.add(this.asBook(r));
+        if (!r.cal_series) continue;
+        const isbn = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers.isbn;
+        this.tally.editions.add({
+          uuid: r.calibre_uuid,
+          title: r.title,
+          series: r.cal_series,
+          index: r.cal_index,
+          label: isbn
+            ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
+            : null,
+        });
+      }
       this.tally.cursor = rows[rows.length - 1].calibre_uuid;
       return 'more';
     }
@@ -664,13 +695,14 @@ export class RdbSeriesPass {
     const lib = this.tally.t.library();
     const rows = this.rowsAfter(p.cursor, 300);
     if (!rows.length) {
+      this.editions(this.tally.editions);
       this.conflicts();
       this.countOutcomes(p);
       p.propose.total = (
         this.db
           .prepare(
             `SELECT COUNT(*) AS n FROM rdb_series_books WHERE library_id = ?
-               AND outcome IN ('join', 'move', 'onename')`,
+               AND outcome IN ('join', 'move', 'onename', 'edition')`,
           )
           .get(this.lib) as { n: number }
       ).n;
@@ -701,16 +733,34 @@ export class RdbSeriesPass {
     return 'more';
   }
 
+  /**
+   * Rule B over the decided books: a children's imprint's books of a series that also holds the same
+   * work in another edition become the edition's own series (rules.ts EditionTally). Never over a
+   * change rule A decided (join, move, one name) for the book.
+   */
+  private editions(t: EditionTally): void {
+    const set = this.db.prepare(
+      `UPDATE rdb_series_books SET outcome = ?, name = ?, idx = ?, why = ?, updated_at = ?
+       WHERE library_id = ? AND calibre_uuid = ?
+         AND (outcome IS NULL OR outcome NOT IN ('join', 'move', 'onename'))`,
+    );
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const [uuid, d] of t.decide())
+        set.run(d.outcome, d.name, d.index, d.why, now, this.lib, uuid);
+    })();
+  }
+
   /** Two books given one number of one series under different titles: both go to review. */
   private conflicts(): void {
     this.db
       .prepare(
         `UPDATE rdb_series_books SET outcome = 'review',
            why = 'Another book is given the same number of ' || name
-         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND idx IS NOT NULL
+         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename', 'edition') AND idx IS NOT NULL
            AND (name, idx) IN (
              SELECT name, idx FROM rdb_series_books
-             WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND idx IS NOT NULL
+             WHERE library_id = ? AND outcome IN ('join', 'move', 'onename', 'edition') AND idx IS NOT NULL
              GROUP BY name, idx HAVING COUNT(DISTINCT tkey) > 1)`,
       )
       .run(this.lib, this.lib);
@@ -828,7 +878,7 @@ export class RdbSeriesPass {
     const rows = this.db
       .prepare(
         `SELECT calibre_uuid FROM rdb_series_books INDEXED BY rdb_series_books_outcome
-         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename') AND calibre_uuid > ?
+         WHERE library_id = ? AND outcome IN ('join', 'move', 'onename', 'edition') AND calibre_uuid > ?
          ORDER BY calibre_uuid LIMIT 200`,
       )
       .all(this.lib, p.cursor) as { calibre_uuid: string }[];

@@ -122,6 +122,11 @@ export function gateLines(g: EbookGate | null | undefined): string[] {
       ? `Gate passed: no wrong automatic pair on ${n(g.labels)} labeled recordings.`
       : `Gate failed: ${n(g.wrong.length)} wrong automatic pair${g.wrong.length === 1 ? '' : 's'}${g.notFound.length ? `, ${n(g.notFound.length)} labeled recordings not found` : ''} (${n(g.labels)} labeled).`
   ];
+  const f = g.followed?.length ?? 0;
+  if (f)
+    out.push(
+      `${n(f)} labeled ebook${f === 1 ? ' was' : 's were'} replaced, removed as a copy or moved back in Calibre: checked against the book that took ${f === 1 ? 'its' : 'their'} place.`
+    );
   for (const [kind, k] of Object.entries(g.kinds))
     out.push(
       `${SOURCE_LABELS[kind] ?? kind}: ${n(k.found)} of ${n(k.withEbook)} found, ${n(k.right)} right${k.wrong ? `, ${n(k.wrong)} wrong` : ''}; ${n(k.noneRight)} of ${n(k.none)} without an ebook left unpaired${k.review ? `; ${n(k.review)} to review` : ''}`
