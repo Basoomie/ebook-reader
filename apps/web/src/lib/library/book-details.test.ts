@@ -60,6 +60,9 @@ describe('book details', () => {
       'File size: 4.4 MB',
       'Library: Light novels · Calibre'
     ]);
+    expect(
+      detailRows({ ...book, charCountEstimated: true }, '').find((r) => r.label === 'Length')?.value
+    ).toBe('182,406 characters (estimated from the pages)');
     const upload = {
       ...book,
       series: null,

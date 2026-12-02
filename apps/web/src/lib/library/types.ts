@@ -50,6 +50,11 @@ export interface CatalogBook {
   charCount: number | null;
   /** Missing from servers before WP3b. */
   charCountStatus?: CharCountStatus;
+  /**
+   * Manga part E: the count comes from the text read off the book's pages (its EPUB holds
+   * pictures only), so it is an estimate. Missing from older servers.
+   */
+  charCountEstimated?: boolean;
   missing: boolean;
   /** Relative, signed thumbnail URL (works in a plain <img>), or null. */
   thumbnail: string | null;
