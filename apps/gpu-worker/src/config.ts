@@ -30,6 +30,13 @@ export const TTS_IMAGE = 'ttsu-irodori:3';
 export const SPEAKER_IMAGE =
   'ghcr.io/ggml-org/llama.cpp@sha256:d68ec493c0ff9105ddfe2e909fff304117bc6e1fffbbd8d94182bd455983c264';
 
+/**
+ * Manga part E (1.5.0): the OCR images, built on this PC from apps/gpu-worker/ocr by
+ * `main.js build-ocr`. Bump a tag whenever its folder changes.
+ */
+export const OCR_IMAGE = 'ttsu-ocr:1';
+export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:2';
+
 export interface WorkerSettings {
   /** The reader's server (the storage server), e.g. http://192.168.1.5:3081. */
   serverUrl: string;
@@ -93,6 +100,21 @@ export interface WorkerSettings {
   speakerGpuMarginMiB: number;
   /** Session 5: where models are downloaded from (tests: a local stand-in). */
   huggingFaceUrl: string;
+  /** Manga part E: the OCR image (mokuro + the bubble readers, book.py). */
+  ocrImage: string;
+  /** Manga part E: NDLOCR-Lite's image (scans and art). */
+  ndlocrImage: string;
+  /** Manga part E: OCR models shared by every Windows account (mounted at /models). */
+  ocrModelsDir: string;
+  /**
+   * Manga part E: a Docker volume holding the large page reader (Qwen3-VL-8B, folder
+   * qwen3-vl-8b), mounted at /fast: it loads in seconds there, minutes from a Windows folder.
+   */
+  ocrFastVolume: string;
+  /** Manga part E: an OCR step that shows no progress for this long is stopped (minutes). */
+  ocrStepMaxMinutes: number;
+  /** Manga part E: processor cores NDLOCR-Lite may use. */
+  ndlocrCpus: number;
 }
 
 export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
@@ -121,6 +143,12 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   speakerRequestMaxMinutes: 10,
   speakerGpuMarginMiB: 4096,
   huggingFaceUrl: 'https://huggingface.co',
+  ocrImage: OCR_IMAGE,
+  ndlocrImage: NDLOCR_IMAGE,
+  ocrModelsDir: 'C:\\Data\\LLM\\Models\\ttsu-reader-ocr',
+  ocrFastVolume: 'ttsu-ocr-models',
+  ocrStepMaxMinutes: 60,
+  ndlocrCpus: 8,
 };
 
 export class ConfigError extends Error {}
@@ -202,6 +230,12 @@ export function parseSettings(raw: unknown): WorkerSettings {
     speakerRequestMaxMinutes: num(r, 'speakerRequestMaxMinutes', 0.01),
     speakerGpuMarginMiB: Math.round(num(r, 'speakerGpuMarginMiB', 0)),
     huggingFaceUrl: str(r, 'huggingFaceUrl').replace(/\/+$/, ''),
+    ocrImage: str(r, 'ocrImage'),
+    ndlocrImage: str(r, 'ndlocrImage'),
+    ocrModelsDir: str(r, 'ocrModelsDir'),
+    ocrFastVolume: str(r, 'ocrFastVolume'),
+    ocrStepMaxMinutes: num(r, 'ocrStepMaxMinutes', 0.01),
+    ndlocrCpus: Math.max(1, Math.round(num(r, 'ndlocrCpus', 1))),
     ttsPrecision: ((p) => {
       if (p !== 'bf16' && p !== 'fp32') throw new ConfigError('ttsPrecision must be bf16 or fp32');
       return p;

@@ -457,7 +457,16 @@ export class CharCountService {
           fileBytes: missing ? null : (identity?.bytes ?? null),
           fileMtimeNs: missing ? null : (identity?.mtimeNs ?? null),
         });
-      this.db.prepare('UPDATE books SET char_count = ? WHERE id = ?').run(characters, src.bookId);
+      // Manga part E (ocr/ocr-store.ts): an EPUB with no text takes its pages' OCR count, marked.
+      this.db
+        .prepare(
+          `UPDATE books SET
+             char_count = CASE WHEN @c = 0 AND o.n IS NOT NULL THEN o.n ELSE @c END,
+             char_count_ocr = CASE WHEN @c = 0 AND o.n IS NOT NULL THEN 1 ELSE 0 END
+           FROM (SELECT (SELECT char_count FROM ocr_files WHERE book_id = @id AND current = 1) AS n) AS o
+           WHERE books.id = @id`,
+        )
+        .run({ c: characters, id: src.bookId });
     })();
     noteFiguresWrite(this.db);
   }

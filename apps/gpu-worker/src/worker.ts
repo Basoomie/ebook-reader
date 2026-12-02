@@ -34,6 +34,7 @@ import { runDocker, SubplzProgress, SubplzRun, subplzArgs } from './subplz';
 import { VoiceEngine } from './engine';
 import { LiveReader } from './live';
 import { isStopped, removeDeletedModels, runClipsWithEngine, runTtsJob } from './tts';
+import { OcrStopped, runOcrJob } from './ocr';
 import { removeDeletedSpeakerModels, runSpeakerJob } from './speakers';
 
 const TTS_KINDS: JobKind[] = [
@@ -52,7 +53,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.4.0: Season 2 Phase 12 session 5, per-character voices: speaker jobs ('attribute_speakers',
  * speakers.ts) with llama.cpp's server (its image pulled by `main.js pull-speakers`).
  */
-export const WORKER_VERSION = '1.4.0';
+export const WORKER_VERSION = '1.5.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -172,15 +173,19 @@ export class Worker {
     const subplz = await has(this.s.image);
     const tts = await has(this.s.ttsImage);
     const speakers = await has(this.s.speakerImage);
+    // Manga part E: both OCR images (pages.py runs in NDLOCR's).
+    const ocr = (await has(this.s.ocrImage)) && (await has(this.s.ndlocrImage));
     const kinds: JobKind[] = [
       ...(subplz ? (['sync_subtitles'] as JobKind[]) : []),
       ...(tts ? TTS_KINDS : []),
       ...(speakers ? (['attribute_speakers'] as JobKind[]) : []),
+      ...(ocr ? (['ocr_book'] as JobKind[]) : []),
     ];
     const missing = [
       ...(subplz ? [] : [`The SubPlz image is not on the PC (docker pull ${this.s.image})`]),
       ...(tts ? [] : [`The TTS program is not on the PC (node main.js build-tts)`]),
       ...(speakers ? [] : [`The speaker program is not on the PC (node main.js pull-speakers)`]),
+      ...(ocr ? [] : [`The page reading program is not on the PC (node main.js build-ocr)`]),
     ];
     return { kinds, problem: missing.length ? missing.join('; ') : null };
   }
@@ -303,7 +308,16 @@ export class Worker {
     try {
       await fsp.rm(jobDir, { recursive: true, force: true });
       await fsp.mkdir(jobDir, { recursive: true });
-      if (job.kind === 'attribute_speakers') {
+      if (job.kind === 'ocr_book') {
+        // Manga part E: the text of an image-only book's pages (ocr.ts).
+        try {
+          await runOcrJob({ job, jobDir, s: this.s, api: this.api, log: this.log });
+        } catch (err) {
+          if (!(err instanceof OcrStopped && err.why === 'yield')) throw err;
+          await this.api.release(job.id);
+          this.log.info(`Job ${job.id}: made way for read-aloud; it starts again later`);
+        }
+      } else if (job.kind === 'attribute_speakers') {
         // Session 5: the speaker model (llama.cpp) answers the server's requests.
         await runSpeakerJob({ job, s: this.s, api: this.api, log: this.log });
       } else if (job.kind === 'sentence_audio') {
@@ -320,7 +334,7 @@ export class Worker {
         await runTtsJob({ job, jobDir, s: this.s, api: this.api, log: this.log });
       }
     } catch (err) {
-      const stopped = isStopped(err);
+      const stopped = isStopped(err) || err instanceof OcrStopped;
       const message = stopped
         ? 'Stopped'
         : plainError((err as Error).message || String(err), this.s.workDir);

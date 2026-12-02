@@ -31,6 +31,8 @@ import { SpeakerJobService } from './audio/speakers/speaker-jobs';
 import { SpeakerModelService } from './audio/speakers/speaker-models';
 import { SpeakerStore } from './audio/speakers/speaker-store';
 import { SpeakerVoices } from './audio/speakers/speaker-voices';
+import { OcrJobService } from './ocr/ocr-jobs';
+import { OcrStore } from './ocr/ocr-store';
 import { ReadAloudService } from './audio/read-aloud';
 import { getBookFor } from './catalog/queries';
 import { VoiceChoiceService } from './audio/tts-voice-choice';
@@ -529,6 +531,7 @@ let speakerBook: SpeakerBookService | null = null;
 let speakerModels: SpeakerModelService | null = null;
 let speakerStore: SpeakerStore | null = null;
 let speakerVoices: SpeakerVoices | null = null;
+let ocrJobs: OcrJobService | null = null;
 if (database.ok && config.audio.dir) {
   audio = new AudioScanService({
     db: database.db,
@@ -635,6 +638,8 @@ if (database.ok && config.audio.dir) {
       models: speakerModels,
     });
     speakerJobs.sweep();
+    // Manga part E: the text of image-only books read on the PC, kept in DATA_DIR/ocr.
+    ocrJobs = new OcrJobService(database.db, jobs, new OcrStore(database.db, config.dataRoot));
     speakerBook = new SpeakerBookService({
       store: speakerStore,
       jobs,
@@ -816,6 +821,7 @@ const app = createApp({
     speakerModels,
     speakerStore,
     speakerVoices,
+    ocr: ocrJobs,
     copyHint: {
       minMinutes: config.audio.copyHintMinMinutes,
       percent: config.audio.copyHintPercent,

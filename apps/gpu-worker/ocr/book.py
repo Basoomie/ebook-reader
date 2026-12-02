@@ -1,0 +1,286 @@
+"""Manga part E: read the text of one book's pages with the pipeline the user chose (option 2).
+
+Runs inside the OCR images on the PC; the PC program (src/ocr.ts) starts one step at a time.
+
+    python book.py mokuro <pages dir> <out.mokuro>                     (ttsu-ocr-vlm) mokuro's own page reading
+    python book.py vote <pages dir> <in.mokuro> <out.mokuro> <work dir>   (ttsu-ocr-vlm) manga: each bubble read
+                    again by Qwen3-VL-8B and PaddleOCR-VL, the reading most like the others kept, xy-cut order,
+                    a vertical "：" read as "…"
+    python book.py ndl <kind> <pages dir> <xml dir> <out.mokuro> <raw.json> [<mokuro of the same pages>]
+                    (any image with Python 3) scans and art: NDLOCR-Lite's lines in its own reading order,
+                    stored in the .mokuro shape; art drops lines thicker than 15 % of the page and
+                    low-confidence lines mokuro doesn't also read
+
+Progress is printed as lines `@@ {"step": ..., "done": n, "total": m}`. The settings come from the
+server's claim (PIPELINES in the storage server's ocr-jobs.ts) through the environment:
+OCR_DETECTOR_SIZE, OCR_MANGA_OCR (a folder), OCR_QWEN (a folder), OCR_PADDLE (repo), OCR_PADDLE_REV,
+OCR_THICK_SHARE, OCR_LOW_CONF. Only writes the named outputs and inside <work dir>.
+"""
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+
+EXT = ('.jpg', '.jpeg', '.png', '.webp', '.avif')
+CROP_PROMPT = ('Transcribe the Japanese text in this image exactly as printed. Vertical lines are read from top to '
+               'bottom, and the lines from right to left. Keep the punctuation as printed. Leave out furigana (small '
+               'readings beside kanji). Output only the text, nothing else.')
+
+
+def progress(step, done, total):
+    print('@@ ' + json.dumps(dict(step=step, done=done, total=total)), flush=True)
+
+
+def natural(name):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', name)]
+
+
+def page_files(d):
+    return sorted((f for f in os.listdir(d) if f.lower().endswith(EXT)), key=natural)
+
+
+def plain(o):
+    if hasattr(o, 'tolist'):
+        return o.tolist()
+    raise TypeError(type(o).__name__)
+
+
+def write_json(path, data):
+    with open(path, 'x', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, default=plain)
+
+
+# ------------------------------------------------------------------ text helpers (the measured rules)
+
+def norm(s):
+    return re.sub(r'\s', '', unicodedata.normalize('NFKC', s or ''))
+
+
+def lev(a, b):
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def semiglobal(t, q):
+    """The fewest edits that put q somewhere inside t."""
+    prev = [0] * (len(t) + 1)
+    for i in range(1, len(q) + 1):
+        cur = [i] + [0] * len(t)
+        for j in range(1, len(t) + 1):
+            cur[j] = min(prev[j - 1] + (q[i - 1] != t[j - 1]), prev[j] + 1, cur[j - 1] + 1)
+        prev = cur
+    return min(prev)
+
+
+def guard(t, ref):
+    """A model's reading with its loops cut and no longer than 1.5x manga-ocr's (+4)."""
+    t = re.sub(r'(.)\1{6,}', lambda m: m.group(1) * 6, t)
+    t = re.sub(r'(..)\1{4,}', lambda m: m.group(1) * 3, t)
+    lim = int(len(ref) * 1.5) + 4
+    return t[:lim] if ref and len(t) > lim else t
+
+
+def medoid(cands):
+    if len(cands) == 1:
+        return cands[0]
+    n = [norm(c) for c in cands]
+    return cands[min(range(len(cands)), key=lambda i: sum(lev(n[i], n[j]) for j in range(len(cands)) if j != i))]
+
+
+def xycut(items, box=lambda it: it['box']):
+    """Rows top to bottom, inside a row columns right to left (the measured story order)."""
+    def gaps(its, axis):
+        lo, hi = (1, 3) if axis == 'y' else (0, 2)
+        iv = sorted((box(it)[lo], box(it)[hi]) for it in its)
+        cuts, end = [], iv[0][1]
+        for a, b in iv[1:]:
+            if a > end:
+                cuts.append((end + a) / 2)
+            end = max(end, b)
+        return cuts
+
+    def rec(its, axis, tried):
+        if len(its) <= 1:
+            return its
+        cuts = gaps(its, axis)
+        if not cuts:
+            if tried:
+                return sorted(its, key=lambda x: (-box(x)[2], box(x)[1]))
+            return rec(its, 'x' if axis == 'y' else 'y', True)
+        lo = 1 if axis == 'y' else 0
+        groups = defaultdict(list)
+        for it in its:
+            c = (box(it)[lo] + box(it)[lo + 2]) / 2
+            groups[sum(1 for k in cuts if c > k)].append(it)
+        keys = sorted(groups) if axis == 'y' else sorted(groups, reverse=True)
+        out = []
+        for k in keys:
+            out += rec(groups[k], 'x' if axis == 'y' else 'y', False)
+        return out
+
+    return rec(list(items), 'y', False)
+
+
+# ------------------------------------------------------------------ steps
+
+def step_mokuro(pages, out):
+    from mokuro import __version__ as version
+    from mokuro.manga_page_ocr import MangaPageOcr
+    size = int(os.environ.get('OCR_DETECTOR_SIZE', '1024'))
+    ocr = MangaPageOcr(os.environ['OCR_MANGA_OCR'], detector_input_size=size)
+    files = page_files(pages)
+    result = []
+    for i, f in enumerate(files, 1):
+        r = ocr(os.path.join(pages, f))
+        r['img_path'] = f
+        result.append(r)
+        progress('mokuro', i, len(files))
+    write_json(out, dict(version=version, pages=result, settings=dict(detector_input_size=size)))
+
+
+def read_crops(model_ref, crops, revision=None, four_bit=False, step='model'):
+    import torch
+    from PIL import Image
+    from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
+    kw = dict(dtype=torch.bfloat16, device_map='cuda')
+    if four_bit:
+        kw['quantization_config'] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16,
+                                                       bnb_4bit_quant_type='nf4')
+    if revision:
+        kw['revision'] = revision
+    proc = AutoProcessor.from_pretrained(model_ref, **({'revision': revision} if revision else {}))
+    model = AutoModelForImageTextToText.from_pretrained(model_ref, **kw).eval()
+    prompt = 'OCR:' if step == 'paddle' else CROP_PROMPT
+    out = {}
+    for i, (key, path) in enumerate(crops, 1):
+        im = Image.open(path).convert('RGB')
+        msgs = [{'role': 'user', 'content': [{'type': 'image', 'image': im}, {'type': 'text', 'text': prompt}]}]
+        inputs = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=True, return_dict=True,
+                                          return_tensors='pt').to(model.device)
+        with torch.no_grad():
+            gen = model.generate(**inputs, max_new_tokens=256, do_sample=False, repetition_penalty=1.05)
+        raw = proc.batch_decode(gen[:, inputs['input_ids'].shape[1]:], skip_special_tokens=True)[0]
+        out[key] = ''.join(t.strip() for t in raw.splitlines() if t.strip())
+        progress(step, i, len(crops))
+    del model
+    torch.cuda.empty_cache()
+    return out
+
+
+def step_vote(pages, src, out, work):
+    from PIL import Image
+    doc = json.load(open(src, encoding='utf-8'))
+    os.makedirs(os.path.join(work, 'crops'), exist_ok=False)
+    crops, horizontal = [], []
+    for p in doc['pages']:
+        im = Image.open(os.path.join(pages, p['img_path'])).convert('RGB')
+        W, H = im.size
+        for i, b in enumerate(p['blocks']):
+            x0, y0, x1, y1 = b['box']
+            pad = int(0.15 * min(x1 - x0, y1 - y0)) + 6
+            key = f"{p['img_path']}#{i}"
+            path = os.path.join(work, 'crops', f"{os.path.splitext(p['img_path'])[0]}-{i:03d}.png")
+            im.crop((max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad))).save(path)
+            crops.append((key, path))
+            if not b.get('vertical'):
+                horizontal.append((key, path))
+    t0 = time.time()
+    qwen = read_crops(os.environ['OCR_QWEN'], crops, four_bit=True, step='qwen') if crops else {}
+    paddle = read_crops(os.environ['OCR_PADDLE'], horizontal, revision=os.environ.get('OCR_PADDLE_REV'),
+                        step='paddle') if horizontal else {}
+    for p in doc['pages']:
+        for i, b in enumerate(p['blocks']):
+            key = f"{p['img_path']}#{i}"
+            mocr = ''.join(b['lines'])
+            cands = [mocr, guard(qwen.get(key, ''), mocr)]
+            if not b.get('vertical'):
+                cands.append(guard(paddle.get(key, ''), mocr))
+            text = medoid(cands)
+            if b.get('vertical'):
+                text = re.sub('[：:]+', '…', text)
+            b['mokuro_lines'] = b['lines']
+            b['lines'] = [text]
+        p['blocks'] = xycut(p['blocks'])
+    doc['settings'] = dict(doc.get('settings') or {}, vote=['manga-ocr', 'qwen3-vl-8b', 'paddleocr-vl (horizontal)'],
+                           order='xycut', vertical_colon='…', vote_seconds=round(time.time() - t0))
+    write_json(out, doc)
+
+
+def read_ndl_xml(path):
+    s = open(path, encoding='utf-8').read()
+    s = re.sub(r'&(?!amp;|lt;|gt;|quot;|apos;)', '&amp;', s)
+    out = []
+    for i, l in enumerate(ET.fromstring(s).iter('LINE')):
+        x, y, w, h = (int(float(l.get(k))) for k in ('X', 'Y', 'WIDTH', 'HEIGHT'))
+        try:
+            order = float(l.get('ORDER'))
+        except (TypeError, ValueError):
+            order = None
+        out.append(dict(box=[x, y, x + w, y + h], type=l.get('TYPE', ''), order=order, doc=i,
+                        text=l.get('STRING', ''), conf=float(l.get('CONF') or 0)))
+    out.sort(key=lambda l: (l['order'] is None, l['order'] or 0, l['doc']))
+    return out
+
+
+def step_ndl(kind, pages, xml_dir, out, raw_out, mokuro=None):
+    from PIL import Image
+    thick = float(os.environ.get('OCR_THICK_SHARE', '0.15'))
+    low = float(os.environ.get('OCR_LOW_CONF', '0.5'))
+    mk = {}
+    if mokuro:
+        for p in json.load(open(mokuro, encoding='utf-8'))['pages']:
+            mk[p['img_path']] = norm(''.join(''.join(b['lines']) for b in p['blocks']))
+    files = page_files(pages)
+    result, raw = [], []
+    for n, f in enumerate(files, 1):
+        W, H = Image.open(os.path.join(pages, f)).size
+        xml = os.path.join(xml_dir, os.path.splitext(f)[0] + '.xml')
+        lines = read_ndl_xml(xml) if os.path.exists(xml) else []
+        raw.append(dict(img_path=f, lines=lines))
+        if kind == 'art':
+            mt = mk.get(f, '')
+
+            def confirmed(t):
+                t = norm(t)
+                if not mt or not t:
+                    return False
+                return t in mt if len(t) <= 3 else semiglobal(mt[:3000], t) <= len(t) * 0.34
+
+            ps = min(W, H)
+            lines = [l for l in lines if not min(l['box'][2] - l['box'][0], l['box'][3] - l['box'][1]) > thick * ps
+                     and not (l['conf'] < low and not confirmed(l['text']))]
+        blocks = [dict(box=l['box'], vertical=(l['box'][3] - l['box'][1]) > (l['box'][2] - l['box'][0]),
+                       lines=[l['text']], font_size=min(l['box'][2] - l['box'][0], l['box'][3] - l['box'][1]),
+                       lines_coords=[], conf=l['conf'], ndl_type=l['type']) for l in lines]
+        result.append(dict(img_path=f, img_width=W, img_height=H, blocks=blocks))
+        progress('convert', n, len(files))
+    write_json(out, dict(version='ndlocr-lite', pages=result,
+                         settings=dict(kind=kind, art_filters=kind == 'art', thick_share=thick, low_conf=low)))
+    write_json(raw_out, dict(pages=raw))
+
+
+def main(argv):
+    cmd = argv[0]
+    if cmd == 'mokuro':
+        step_mokuro(argv[1], argv[2])
+    elif cmd == 'vote':
+        step_vote(argv[1], argv[2], argv[3], argv[4])
+    elif cmd == 'ndl':
+        step_ndl(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6] if len(argv) > 6 else None)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

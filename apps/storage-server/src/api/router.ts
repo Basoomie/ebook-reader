@@ -5,6 +5,7 @@ import type { DatabaseState } from '../db/database';
 import { getSchemaVersion } from '../db/migrations';
 import { PairingRateLimiter, redeemPairingCode } from '../db/pairing';
 import { getAuth, requireUser } from './auth';
+import { createOcrRouter, createOcrWorkerRouter } from '../ocr/ocr-routes';
 import {
   CatalogOptions,
   createCatalogRouter,
@@ -264,6 +265,8 @@ export function createApiRouter({
     router.use(createTtsWorkerRouter(db, audio));
     router.use(createReadAloudWorkerRouter(db, audio));
     router.use(createSpeakerWorkerRouter(db, audio));
+    // Manga part E: the OCR job's EPUB and result.
+    router.use(createOcrWorkerRouter(db, () => audio.ocr ?? null, catalog));
     router.use(createWorkerRouter(db, audio, catalog));
     // The library cleanup's apply sidecar (WP20a): its own token (cleanup.db), only
     // /cleanup-apply/*.
@@ -295,6 +298,7 @@ export function createApiRouter({
     router.use(createSentenceAudioRouter(db, audio));
     router.use(createReadAloudRouter(db, audio));
     router.use(createSpeakerRouter(db, audio));
+    router.use(createOcrRouter(db, () => audio.ocr ?? null));
     router.use(createAudioClipRouter(db, audio));
     // The /cleanup page (WP20a).
     router.use(createCleanupRouter(cleanup));

@@ -32,6 +32,21 @@ fs.mkdirSync(ttsTarget);
 for (const name of ['Dockerfile', 'ttsu_tts.py', 'kana.py']) {
   fs.copyFileSync(path.join(here, 'tts', name), path.join(ttsTarget, name));
 }
+// Manga part E: the page reading program's build folder, for build-ocr.
+const ocrTarget = path.join(app, 'ocr');
+fs.rmSync(ocrTarget, { recursive: true, force: true });
+for (const rel of [
+  'book.py',
+  'pages.py',
+  'fetch_models.py',
+  'mokuro/Dockerfile',
+  'mokuro/constraints.txt',
+  'vlm/Dockerfile',
+  'ndlocr/Dockerfile',
+]) {
+  fs.mkdirSync(path.dirname(path.join(ocrTarget, rel)), { recursive: true });
+  fs.copyFileSync(path.join(here, 'ocr', rel), path.join(ocrTarget, rel));
+}
 fs.copyFileSync(path.join(here, 'config.example.json'), path.join(target, 'config.example.json'));
 fs.copyFileSync(path.join(here, 'start-hidden.vbs'), path.join(target, 'start-hidden.vbs'));
 const config = path.join(target, 'config.json');

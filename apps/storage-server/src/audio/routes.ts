@@ -79,6 +79,8 @@ export interface AudioOptions {
   speakerModels?: SpeakerModelService | null;
   speakerStore?: SpeakerStore | null;
   speakerVoices?: SpeakerVoices | null;
+  /** Manga part E: reading the text of image-only books on the PC; null/omitted = off. */
+  ocr?: import('../ocr/ocr-jobs').OcrJobService | null;
 }
 
 const CONTENT_TYPES: Record<string, string> = {

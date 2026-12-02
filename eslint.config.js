@@ -37,6 +37,8 @@ module.exports = (async () => {
         'apps/storage-server/tests/fixtures/wp17/**',
         // Season 2 Phase 12 session 5: the stand-in speaker model (and its llama.cpp server).
         'apps/storage-server/tests/fixtures/speakers/**',
+        // Manga part E: the stand-in for docker (CommonJS, run by node).
+        'apps/storage-server/tests/fixtures/ocr/**',
         // WP16: the worker's install script (plain Node) and its build output.
         'apps/gpu-worker/scripts/**',
         'apps/gpu-worker/dist/**',

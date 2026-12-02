@@ -13,7 +13,18 @@ export type JobKind =
   | 'preview_audiobook'
   | 'voice_sample'
   | 'sentence_audio'
-  | 'attribute_speakers';
+  | 'attribute_speakers'
+  | 'ocr_book';
+
+/** Manga part E (1.5.0): what an OCR job needs (the server's OcrClaim, in the claim's `tts`). */
+export interface OcrClaim {
+  ocr: {
+    kind: 'manga' | 'scan' | 'art';
+    pipelineVersion: number;
+    pipeline: Record<string, unknown>;
+    maxPages: number;
+  };
+}
 
 /** Session 5: what a speaker job needs (the server's SpeakerClaim, in the claim's `tts`). */
 export interface SpeakerClaim {
@@ -72,7 +83,7 @@ export interface ClaimedJob {
   audioSeconds?: number | null;
   epubSize: number | null;
   /** WP17 kinds only (session 5: a speaker job sends its SpeakerClaim here). */
-  tts?: TtsClaim;
+  tts?: TtsClaim & Partial<OcrClaim>;
   leaseSeconds: number;
 }
 
@@ -451,6 +462,17 @@ export class ServerApi {
     return json.state;
   }
 
+  /** Manga part E: the OCR job's result (one JSON document, sent as bytes). */
+  async uploadOcr(id: number, data: Buffer): Promise<{ state: string; error: string | null }> {
+    return (await (
+      await this.request('PUT', `/worker/jobs/${id}/ocr/result`, undefined, {
+        raw: data,
+        contentType: 'application/octet-stream',
+        timeoutMs: Math.max(this.timeoutMs, 300_000),
+      })
+    ).json()) as { state: string; error: string | null };
+  }
+
   async uploadResult(
     id: number,
     data: Buffer,
@@ -471,7 +493,7 @@ export class ServerApi {
    */
   async download(
     id: number,
-    which: 'epub' | 'audio' | 'voice',
+    which: 'epub' | 'audio' | 'voice' | 'ocr/epub',
     dest: string,
     onBytes: (received: number, total: number | null) => void,
     signal?: AbortSignal,
@@ -484,7 +506,7 @@ export class ServerApi {
       signal,
     });
     if (!res.ok || !res.body) {
-      let message = `Download of the ${which === 'epub' ? 'EPUB' : 'audio file'} failed: HTTP ${res.status}`;
+      let message = `Download of the ${which.endsWith('epub') ? 'EPUB' : 'audio file'} failed: HTTP ${res.status}`;
       let code = 'http_error';
       try {
         const json = (await res.json()) as { error?: { code?: string; message?: string } };
@@ -506,7 +528,7 @@ export class ServerApi {
     await pipeline(source, fs.createWriteStream(dest, { flags: 'wx' }), { signal });
     if (expected !== null && received !== expected) {
       throw new Error(
-        `The ${which === 'epub' ? 'EPUB' : 'audio file'} download was cut short (${received} of ${expected} bytes)`,
+        `The ${which.endsWith('epub') ? 'EPUB' : 'audio file'} download was cut short (${received} of ${expected} bytes)`,
       );
     }
     return received;

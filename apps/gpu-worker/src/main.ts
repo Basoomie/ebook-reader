@@ -6,6 +6,8 @@
  *   node C:\ttsu-worker\app\main.js build-tts  build the TTS program's image (WP17), once per
  *                                            Windows account and after each worker update
  *                                            that changes it
+ *   node C:\ttsu-worker\app\main.js build-ocr  build the page reading program's images (manga
+ *                                            part E), once per Windows account
  *   node C:	tsu-workerappmain.js pull-speakers  download the speaker program's image (season 2
  *                                            phase 12 session 5, llama.cpp), once per Windows account
  *
@@ -116,6 +118,22 @@ async function check(s: WorkerSettings): Promise<boolean> {
       line(false, 'GPU visible to SubPlz', (err as Error).message);
     }
   }
+  // Manga part E: the page reading program's images and its models folder.
+  if (dockerOk) {
+    for (const image of [s.ocrImage, s.ndlocrImage]) {
+      try {
+        await docker(['image', 'inspect', '--format', '{{.Id}}', image]);
+        line(true, 'Page reading program on the PC', image);
+      } catch {
+        line(
+          false,
+          'Page reading program on the PC',
+          `${image} missing: run node main.js build-ocr`,
+        );
+      }
+    }
+    line(fs.existsSync(s.ocrModelsDir), 'Page reading models folder', s.ocrModelsDir);
+  }
   // WP17: the TTS program (its own image, built on this PC) and the shared models folder.
   let ttsOk = false;
   if (dockerOk) {
@@ -217,6 +235,45 @@ function buildTts(s: WorkerSettings): Promise<number> {
   });
 }
 
+/**
+ * Manga part E: builds the page reading program's images from the ocr folder next to the app:
+ * ttsu-ocr-mokuro:1 (the base), the OCR image (mokuro + the bubble readers) and NDLOCR-Lite's.
+ * The models are fetched separately (README).
+ */
+async function buildOcr(s: WorkerSettings): Promise<number> {
+  const context = path.join(__dirname, 'ocr');
+  if (!fs.existsSync(path.join(context, 'book.py'))) {
+    console.error(`No page reading program folder at ${context} (reinstall the worker)`);
+    return 2;
+  }
+  const builds: [string, string][] = [
+    ['ttsu-ocr-mokuro:1', 'mokuro/Dockerfile'],
+    [s.ocrImage, 'vlm/Dockerfile'],
+    [s.ndlocrImage, 'ndlocr/Dockerfile'],
+  ];
+  for (const [tag, file] of builds) {
+    console.log(`Building ${tag} from ${context} (${file})...`);
+    const code = await new Promise<number>((resolve) => {
+      const child = spawn(
+        s.dockerPath,
+        [...s.dockerPrefixArgs, 'build', '-t', tag, '-f', path.join(context, file), context],
+        { stdio: 'inherit', windowsHide: true },
+      );
+      child.on('error', (err) => {
+        console.error(err.message);
+        resolve(1);
+      });
+      child.on('close', (c) => resolve(c ?? 1));
+    });
+    if (code !== 0) {
+      console.log(`The build of ${tag} failed.`);
+      return code;
+    }
+  }
+  console.log('Built the page reading program. Check it with: node main.js check');
+  return 0;
+}
+
 /** Session 5: downloads the speaker program's image (pinned by digest). */
 function pullSpeakers(s: WorkerSettings): Promise<number> {
   console.log(`Downloading ${s.speakerImage} (about 4.4 GB the first time)...`);
@@ -254,11 +311,14 @@ async function main(): Promise<void> {
   if (command === 'build-tts') {
     process.exit(await buildTts(settings));
   }
+  if (command === 'build-ocr') {
+    process.exit(await buildOcr(settings));
+  }
   if (command === 'pull-speakers') {
     process.exit(await pullSpeakers(settings));
   }
   if (command !== 'run') {
-    console.error('Usage: node main.js [run|check|build-tts|pull-speakers]');
+    console.error('Usage: node main.js [run|check|build-tts|build-ocr|pull-speakers]');
     process.exit(2);
   }
   const log = fileLogger(settings.logDir, settings.logMaxMB);
