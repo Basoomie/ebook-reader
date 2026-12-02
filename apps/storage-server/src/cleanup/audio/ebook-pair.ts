@@ -35,7 +35,7 @@ import { SIDE } from '../stage4/series-order';
 import type { SeriesEntry } from './meta-rules';
 
 /** Raised when the rules change (stage 8 decides again from what is stored). */
-export const EBOOK_RULES_VERSION = 1;
+export const EBOOK_RULES_VERSION = 2;
 
 export interface AudioFacts {
   unitKey: string;
@@ -264,11 +264,20 @@ export function ebookExcludedWhy(e: EbookFacts): string | null {
   if (k.kind === 'sample') return `a sample (${k.marker})`;
   if (k.kind === 'bonus') return `a bonus item (${k.marker})`;
   if (k.kind === 'omnibus') return `an omnibus (${k.marker})`;
+  const booklet = BOOKLET.exec(nfkc(e.title));
+  if (booklet) return `a bonus item (${booklet[0]})`;
   const fmt = new Set(e.tags.map((t) => termId(t, FORMAT_IDS)).filter((x) => x !== null));
   if (fmt.has('fmt_manga')) return 'a manga';
   if (fmt.has('fmt_image_only')) return 'image-only';
   return null;
 }
+
+/**
+ * A booklet on its own (「おらおらでひとりいぐも 特別小冊子」, a store's 小冊子電子版) is never the book;
+ * 「小冊子付き特装版」 is the book with one attached. Stage 8's own rule (stage 3's kinds unchanged):
+ * a new arrival's booklet was paired before stage 5 tagged it 画像のみ (2026-11-25, B126).
+ */
+const BOOKLET = /小冊子(?!\s*(?:付|つき|ツキ))/u;
 
 const FORMAT_IDS = new Set([...BY_ID.values()].filter((t) => t.kind === 'format').map((t) => t.id));
 const ALL_IDS = new Set(BY_ID.keys());
