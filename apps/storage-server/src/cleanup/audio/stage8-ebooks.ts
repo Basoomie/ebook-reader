@@ -40,6 +40,7 @@ import {
   type PairResult,
 } from './ebook-pair';
 import { readEbookPage, snapshotIdentity, type EbookBook } from './ebook-snapshot';
+import { ebookSuccessors, type FollowedLabel } from './ebook-successors';
 import type { SeriesEntry } from './meta-rules';
 import type { UnitInputs } from './stage4-online';
 
@@ -235,13 +236,20 @@ export interface EbookGate {
     }
   >;
   wrong: { id: string; title: string; got: number | null; want: number[] | null }[];
+  /** Labels whose Calibre ids were followed to the books that took their place. */
+  followed?: FollowedLabel[];
   error: string | null;
 }
 
+/**
+ * `follow`: a labeled book replaced by a better copy, removed as a copy, folded or moved back
+ * counts its successor (ebook-successors.ts); without it the labels are taken as written.
+ */
 export function scoreEbookGate(
   labels: EbookLabel[],
   unitOf: (torrent: string) => string | null,
   pairOf: (unit: string) => { cls: string; id: number | null; title: string } | null,
+  follow?: (ids: number[]) => number[],
 ): EbookGate {
   const g: EbookGate = {
     passed: false,
@@ -249,6 +257,7 @@ export function scoreEbookGate(
     notFound: [],
     kinds: {},
     wrong: [],
+    followed: [],
     error: null,
   };
   for (const l of labels) {
@@ -267,7 +276,15 @@ export function scoreEbookGate(
       g.notFound.push(l.id);
       continue;
     }
-    const want = l.calibre && l.calibre.length ? l.calibre : null;
+    let want = l.calibre && l.calibre.length ? l.calibre : null;
+    if (want && follow) {
+      const to = follow(want);
+      const from = [...want].sort((a, b) => a - b);
+      if (to.join() !== from.join()) {
+        g.followed!.push({ id: l.id, from, to });
+        want = to;
+      }
+    }
     if (want) k.withEbook++;
     else k.none++;
     if (p.cls === 'review') k.review++;
@@ -1349,12 +1366,18 @@ export class AudioStage8 {
     const pairOf = this.db.prepare(
       'SELECT class, calibre_id, audio_title FROM audio_ebook_pairs WHERE unit_key = ?',
     );
-    return scoreEbookGate(l.labels, this.unitFinder(), (u) => {
-      const r = pairOf.get(u) as
-        | { class: string; calibre_id: number | null; audio_title: string }
-        | undefined;
-      return r ? { cls: r.class, id: r.calibre_id, title: r.audio_title } : null;
-    });
+    const cal = this.deps.calibre();
+    return scoreEbookGate(
+      l.labels,
+      this.unitFinder(),
+      (u) => {
+        const r = pairOf.get(u) as
+          | { class: string; calibre_id: number | null; audio_title: string }
+          | undefined;
+        return r ? { cls: r.class, id: r.calibre_id, title: r.audio_title } : null;
+      },
+      cal ? ebookSuccessors(this.db, cal.libraryId) : undefined,
+    );
   }
 
   private gateStep(p: Stage8Progress): Stage8Step {
