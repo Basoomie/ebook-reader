@@ -207,7 +207,10 @@ export function fieldEquals(
       // Calibre keeps a series_index without a series: the number counts only with a name.
       const v = (value ?? {}) as { name?: string | null; index?: number | null };
       const name = v.name ?? null;
-      if ((current.series ?? null) !== name) return false;
+      // Calibre stores a full-width space in a series name as a plain one (2026-12-02: rule A's
+      // 「異世界賢者の転生無双(U+3000)～…～」 was written and recorded as not shown).
+      const plain = (x: string | null) => (x === null ? null : x.replace(/\u3000/gu, ' '));
+      if (plain(current.series ?? null) !== plain(name)) return false;
       return name === null || v.index === null || v.index === undefined
         ? true
         : current.seriesIndex === v.index;

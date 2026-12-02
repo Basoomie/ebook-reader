@@ -520,3 +520,24 @@ describe('rule A never moves a book out of an edition’s own series (2026-12-02
     expect(decide(book, t.library(), list).outcome).toBe('leave');
   });
 });
+
+describe('a full-width space in a series name (2026-12-02)', () => {
+  it('a series written with one counts as Calibre’s plain-space name after the write', async () => {
+    const { fieldEquals } = await import('../src/cleanup/stage2-batches');
+    const cur = {
+      series: '異世界賢者の転生無双 ～ゲームの知識で異世界最強～',
+      seriesIndex: 3,
+    } as never;
+    expect(
+      fieldEquals(
+        'series',
+        cur,
+        { name: '異世界賢者の転生無双　～ゲームの知識で異世界最強～', index: 3 },
+        false,
+      ),
+    ).toBe(true);
+    expect(fieldEquals('series', cur, { name: '異世界賢者の転生無双', index: 3 }, false)).toBe(
+      false,
+    );
+  });
+});

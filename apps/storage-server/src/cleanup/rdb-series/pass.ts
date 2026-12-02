@@ -852,7 +852,8 @@ export class RdbSeriesPass {
         book.calibreId,
         uuid,
         JSON.stringify({ name: series, index }),
-        JSON.stringify({ name: r.name, index: r.idx }),
+        // As Calibre stores it: a full-width space is a plain one there (RanobeDB's titles have them).
+        JSON.stringify({ name: (r.name ?? '').replace(/\u3000/gu, ' '), index: r.idx }),
         JSON.stringify({ rdbSeries: { outcome: r.outcome, sid: r.sid, bid: r.bid } }),
         aid,
         now,
