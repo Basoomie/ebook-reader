@@ -2580,6 +2580,7 @@ export class Stage4Analysis {
       mergedInto: this.mergedInto(p.libraryId),
       calibreSplit: this.calibreSplit(p.libraryId),
       heldElsewhere: this.heldElsewhere(p.libraryId, uuid),
+      takenOff: this.takenOff(p.libraryId, uuid),
       otherVolume,
       seriesOrder: seriesChoiceOf(this.db, p.libraryId, uuid),
       sameDistance: settings.covers.sameDistance,
@@ -2848,6 +2849,26 @@ export class Stage4Analysis {
    * Whether another book of the library holds the value and is not this book's copy or edition
    * (stage 4 never adds such a value: the user, 2026-11-28).
    */
+  /**
+   * The store ids a cleanup change written to Calibre took off this book or replaced (Ids of
+   * another volume, Bookmeter links, Store ids on several books…): stage 4 never adds them again
+   * (rules 20's live run, 2026-12-02: 10 such ids back in its automatic proposals).
+   */
+  takenOff(libraryId: string, uuid: string): (key: string, value: string) => boolean {
+    const gone = new Set<string>();
+    for (const r of this.db
+      .prepare(
+        `SELECT old_json, new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers' AND state = 'applied'`,
+      )
+      .all(libraryId, uuid) as { old_json: string | null; new_json: string | null }[]) {
+      const o = (r.old_json ? JSON.parse(r.old_json) : null) as Record<string, string> | null;
+      const n = (r.new_json ? JSON.parse(r.new_json) : null) as Record<string, string> | null;
+      for (const [k, v] of Object.entries(o ?? {})) if (v && n?.[k] !== v) gone.add(`${k}\n${v}`);
+    }
+    return (key, value) => gone.has(`${key}\n${value}`);
+  }
+
   heldElsewhere(libraryId: string, uuid: string): (key: string, value: string) => boolean {
     return (key, value) => {
       const others = this.holdersOf(libraryId, key, value).filter((u) => u !== uuid);

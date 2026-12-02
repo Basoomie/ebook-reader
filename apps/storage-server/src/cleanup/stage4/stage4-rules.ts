@@ -87,8 +87,9 @@ import {
  */
 // 18 (2026-12-02): rule A's series kept, held guesses decided again by the series step, a booklet
 // on its own a bonus, two Amazon lists under one name; 19: the step proposes again every book with
-// an open review; 20: and every book with an automatic one (decisions.md "Rules 18").
-export const STAGE4_RULES_VERSION = 20;
+// an open review; 20: and every book with an automatic one; 21: never a store id a written cleanup
+// change took off (decisions.md "Rules 18").
+export const STAGE4_RULES_VERSION = 21;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;

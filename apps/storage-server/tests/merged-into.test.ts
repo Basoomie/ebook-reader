@@ -157,3 +157,50 @@ describe('seriesStateAfterOn', () => {
     expect(after.get('u4')).toMatchObject({ name: 'カルブレ', index: 1, proposed: false });
   });
 });
+
+// Stage 4 never puts back a store id a later pass took off (2026-12-02: rules 20's live run had 10).
+describe('takenOff', () => {
+  const LIB = 'lib';
+  let dir: string;
+  let open: { close: () => void } | null = null;
+  afterEach(() => {
+    open?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads the ids an applied change took off or replaced, not those it kept or added', () => {
+    dir = makeTempDir('taken-off-');
+    const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    open = db;
+    const add = (state: string, o: unknown, n: unknown) =>
+      db
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, evidence_json, created_at, updated_at)
+           VALUES (4, ?, 1, 'u1', 'identifiers', ?, ?, 'x', 'auto', ?, 'wrong-volume:2', '{}', 0, 0)`,
+        )
+        .run(LIB, JSON.stringify(o), JSON.stringify(n), state);
+    add(
+      'applied',
+      { isbn: 'A', honto: 'H', bookmeter: 'B1' },
+      { honto: 'H', bookmeter: 'B2', unext: 'U' },
+    );
+    add('proposed', { natively: 'N' }, {});
+    const analysis = new Stage4Analysis({
+      libraryId: LIB,
+      cleanup: db,
+      main: null as never,
+      calibreDir: '',
+      cacheDir: dir,
+      dbDir: null,
+      queue: null as never,
+    });
+    const off = analysis.takenOff(LIB, 'u1');
+    expect(off('isbn', 'A')).toBe(true);
+    expect(off('bookmeter', 'B1')).toBe(true);
+    expect(off('honto', 'H')).toBe(false);
+    expect(off('bookmeter', 'B2')).toBe(false);
+    expect(off('unext', 'U')).toBe(false);
+    expect(off('natively', 'N')).toBe(false);
+    expect(analysis.takenOff(LIB, 'u2')('isbn', 'A')).toBe(false);
+  });
+});

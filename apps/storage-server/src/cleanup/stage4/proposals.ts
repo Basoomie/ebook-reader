@@ -156,6 +156,8 @@ export interface ProposalInput {
   calibreSplit?: ReadonlyMap<string, string> | null;
   /** Another book of the library, not this one's copy or edition, holds the value. */
   heldElsewhere?: ((key: string, value: string) => boolean) | null;
+  /** A store id a cleanup change written to Calibre took off this book: never added again. */
+  takenOff?: ((key: string, value: string) => boolean) | null;
   /**
    * The id's own record is another volume of the book's series (an ISBN, openBD) or the other
    * kind of edition (an ISBN, Amazon or Natively id; proven, or not proven yet): never added
@@ -1051,6 +1053,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
     if (!val || ids[k] === val) continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
+    if (input.takenOff?.(k, val)) continue; // taken off by a later pass: never put back
     if (input.heldElsewhere?.(k, val)) {
       elsewhere[k] = val;
       continue;
