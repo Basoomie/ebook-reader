@@ -33,6 +33,8 @@ import { SpeakerStore } from './audio/speakers/speaker-store';
 import { SpeakerVoices } from './audio/speakers/speaker-voices';
 import { OcrJobService } from './ocr/ocr-jobs';
 import { OcrStore } from './ocr/ocr-store';
+import { OcrSettingsStore } from './ocr/ocr-settings';
+import { OcrBulk } from './ocr/ocr-bulk';
 import { ReadAloudService } from './audio/read-aloud';
 import { getBookFor } from './catalog/queries';
 import { VoiceChoiceService } from './audio/tts-voice-choice';
@@ -100,6 +102,8 @@ configureSnapshotCopy({
 // If the database can't be opened, the server still starts and /api/v1 reports the
 // reason (health answers 503).
 const database = initDatabase(config.dbDir, config.dataRoot);
+// Manga part E: the OCR settings (the counter reads the picture-book threshold).
+const ocrSettings = database.ok ? new OcrSettingsStore(database.db) : null;
 if (!database.ok) console.error(`Error: database unavailable: ${database.error}`);
 
 // The shared AI layer (book summaries session 1): the provider keys and settings, the model
@@ -442,6 +446,7 @@ if (database.ok && config.calibre.dir) {
         calibreDir: config.calibre.dir,
         config: config.counts,
         uploads: uploadStore,
+        ocrBelowChars: () => ocrSettings?.get().pictureBookMaxChars ?? 1,
       });
       console.log(
         `Character counts: ${config.counts.background ? 'on' : 'off (COUNT_BACKGROUND=false)'}, ` +
@@ -639,7 +644,19 @@ if (database.ok && config.audio.dir) {
     });
     speakerJobs.sweep();
     // Manga part E: the text of image-only books read on the PC, kept in DATA_DIR/ocr.
-    ocrJobs = new OcrJobService(database.db, jobs, new OcrStore(database.db, config.dataRoot));
+    ocrJobs = new OcrJobService(
+      database.db,
+      jobs,
+      new OcrStore(
+        database.db,
+        config.dataRoot,
+        Date.now,
+        () => ocrSettings!.get().pictureBookMaxChars,
+      ),
+      ocrSettings!,
+    );
+    ocrJobs.bulk = new OcrBulk(database.db, ocrJobs);
+    ocrJobs.bulk.start();
     speakerBook = new SpeakerBookService({
       store: speakerStore,
       jobs,

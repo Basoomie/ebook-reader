@@ -12,6 +12,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { migrate } from '../src/db/migrations';
 import Database from 'better-sqlite3';
 import { OcrJobService } from '../src/ocr/ocr-jobs';
+import { OcrBulk } from '../src/ocr/ocr-bulk';
+import { OcrSettingsStore } from '../src/ocr/ocr-settings';
+import { setCatalogTimeZone } from '../src/catalog/search-sql';
+
+const clock = { now: Date.UTC(2026, 11, 2, 10) };
 import { checkUpload, OcrCheckError, OcrStore } from '../src/ocr/ocr-store';
 import { countText, NOT_JAPANESE } from '../src/ocr/ocr-text';
 import { GUIN, HITSUJI, SPY, jobEnv, type Track } from './helpers/worker-env';
@@ -57,8 +62,14 @@ async function setup() {
     t.e.db,
     t.jobs,
     new OcrStore(t.e.db, data, () => Date.UTC(2026, 11, 2, 10)),
-    undefined,
+    new OcrSettingsStore(t.e.db),
     () => Date.UTC(2026, 11, 2, 10),
+    () => {},
+  );
+  ocr.bulk = new OcrBulk(
+    t.e.db,
+    ocr,
+    () => clock.now,
     () => {},
   );
   t.audio.ocr = ocr;
@@ -157,7 +168,7 @@ describe('the OCR job', () => {
 
   it('never replaces the count of a book whose EPUB has text; a second result is a new folder', async () => {
     const t = await setup();
-    t.setEpubCount(SPY, 1234);
+    t.setEpubCount(SPY, 81234);
     for (let i = 0; i < 2; i += 1) {
       t.ocr.enqueue(
         (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id,
@@ -170,7 +181,7 @@ describe('the OCR job', () => {
         (await t.sendResult(job.id, upload('scan', 2, { raw: { pages: [] } }))).body.state,
       ).toBe('done');
     }
-    expect(t.book(SPY)).toEqual({ char_count: 1234, char_count_ocr: 0 });
+    expect(t.book(SPY)).toEqual({ char_count: 81234, char_count_ocr: 0 });
     const rows = t.e.db
       .prepare('SELECT dir, current FROM ocr_files WHERE book_id = ? ORDER BY id')
       .all(t.bookId(SPY)) as { dir: string; current: number }[];
@@ -371,5 +382,107 @@ describe('the PC program runs OCR jobs', () => {
     expect(j.state).toBe('failed');
     expect(j.error).toMatch(/Reading the speech bubbles again \(1 of 2\) failed \(exit code 1\)/);
     expect(t.ocr.store.current(t.bookId(HITSUJI))).toBeNull();
+  });
+});
+
+describe('the whole-library run', () => {
+  function tag(t: Awaited<ReturnType<typeof setup>>, book: string, name: string) {
+    t.e.db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(name);
+    t.e.db
+      .prepare('INSERT INTO book_tags (book_id, tag_id) SELECT ?, id FROM tags WHERE name = ?')
+      .run(t.bookId(book), name);
+  }
+  async function bulkEnv() {
+    const t = await setup();
+    tag(t, HITSUJI, 'マンガ');
+    tag(t, SPY, '画像のみ');
+    t.setEpubCount(HITSUJI, 0);
+    t.setEpubCount(SPY, 40);
+    t.setEpubCount(GUIN, 0); // no picture-book tag: never read
+    const lib = (
+      t.e.db.prepare('SELECT library_id FROM books WHERE id = ?').get(t.bookId(HITSUJI)) as {
+        library_id: string;
+      }
+    ).library_id;
+    const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+    const api = (m: 'get' | 'put', url: string) =>
+      request(t.app)
+        [m](`/api/v1${url}${url.includes('?') ? '&' : '?'}library=${lib}`)
+        .set(t.auth);
+    return { ...t, lib, owner, api };
+  }
+
+  it('Preview lists the tagged books with their method and queues nothing', async () => {
+    const t = await bulkEnv();
+    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'analyse' });
+    expect(r.status).toBe(200);
+    expect(r.body.counts).toMatchObject({ toRead: 2, manga: 1, other: 1, done: 0 });
+    expect(
+      Object.fromEntries(r.body.next.map((b: { id: string; kind: string }) => [b.id, b.kind])),
+    ).toEqual({
+      [t.bookId(HITSUJI)]: 'manga',
+      [t.bookId(SPY)]: 'scan',
+    });
+    expect(r.body.secondsLeft).toBe(183 + 136);
+    expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
+  });
+
+  it('On queues one book at a time, only while the PC has nothing else; pause and the window hold it', async () => {
+    const t = await bulkEnv();
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    const queued = () =>
+      t.e.db
+        .prepare(
+          "SELECT book_id, json_extract(params, '$.bulk') AS bulk FROM worker_jobs ORDER BY id",
+        )
+        .all();
+    expect(queued()).toHaveLength(1);
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(1);
+    // The PC reads it; the next one is queued only after.
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    await t.sendResult(job.id, upload(job.tts.ocr.kind === 'manga' ? 'manga' : 'scan'));
+    await t.api('put', '/ocr/bulk/paused').send({ paused: true });
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(1);
+    setCatalogTimeZone('UTC');
+    t.ocr.settings.update({ windowFrom: '22:00', windowTo: '06:00' });
+    const s = await t.api('put', '/ocr/bulk/paused').send({ paused: false });
+    expect(s.body.waiting).toMatch(/time window/);
+    expect(queued()).toHaveLength(1);
+    clock.now = Date.UTC(2026, 11, 2, 23);
+    t.ocr.bulk!.tick();
+    expect(queued()).toHaveLength(2);
+    clock.now = Date.UTC(2026, 11, 2, 10);
+    t.ocr.settings.update({ windowFrom: '', windowTo: '' });
+    const st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.counts.done).toBe(1);
+    expect(st.counts.toRead).toBe(0);
+    expect(st.running.bookId).toBeTruthy();
+  });
+
+  it('a book whose run failed is listed, not tried again', async () => {
+    const t = await bulkEnv();
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    await t.sendResult(job.id, { nonsense: true });
+    const st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.counts.failed).toBe(1);
+    expect(st.failedBooks[0].id).toBe(job.bookId ?? st.failedBooks[0].id);
+    expect(st.counts.toRead).toBe(1);
+  });
+
+  it('settings are checked', async () => {
+    const t = await bulkEnv();
+    expect(
+      (await t.api('put', '/ocr/settings').send({ windowFrom: '25:00', windowTo: '' })).status,
+    ).toBe(400);
+    expect((await t.api('put', '/ocr/settings').send({ windowFrom: '22:00' })).status).toBe(400);
+    expect(
+      (await t.api('put', '/ocr/settings').send({ pictureBookMaxChars: 10 })).body
+        .pictureBookMaxChars,
+    ).toBe(10);
   });
 });

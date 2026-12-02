@@ -33,6 +33,7 @@
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
   import AudioLinkSection from '$lib/components/audio/audio-link-section.svelte';
+  import BookOcrSection from '$lib/components/ocr/book-ocr-section.svelte';
   import SummarySection from '$lib/components/summaries/summary-section.svelte';
   import BookBookmeterLine from '$lib/components/bookmeter/book-bookmeter-line.svelte';
   import BookDescription from '$lib/components/summaries/book-description.svelte';
@@ -1104,6 +1105,17 @@
         bind:bookOnDevice={onDeviceHere}
         bind:link={audioLink}
       />
+    {/if}
+
+    <!-- Manga part E: the text read off a picture book's pages. -->
+    {#if api && !offline && (book.tags.includes('マンガ') || book.tags.includes('画像のみ') || book.charCountEstimated)}
+      {#key book.id}
+        <BookOcrSection
+          {api}
+          bookId={book.id}
+          suggested={book.tags.includes('マンガ') ? 'manga' : 'scan'}
+        />
+      {/key}
     {/if}
 
     {#if series.length > 1 && book.series}

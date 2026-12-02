@@ -9,7 +9,7 @@
  *   as), the engine's own output when it has one (`ndlocr.json`), `manifest.json` (which
  *   picture of the EPUB each page is) and `record.ocr.json` (what made it).
  * - The newest result is the book's current one. If the book's EPUB has no text (its own count
- *   is 0), its count becomes the OCR count, marked (books.char_count_ocr = 1): "estimated
+ *   is under settings.pictureBookMaxChars), its count becomes the OCR count, marked (books.char_count_ocr = 1): "estimated
  *   from the pages". A book whose EPUB has text keeps its own count.
  */
 import type Database from 'better-sqlite3';
@@ -118,6 +118,8 @@ export class OcrStore {
     private readonly db: Database.Database,
     dataRoot: string,
     private readonly now: () => number = Date.now,
+    /** An EPUB counting fewer characters holds pictures only (settings.pictureBookMaxChars). */
+    private readonly below: () => number = () => 2000,
   ) {
     this.root = path.join(dataRoot, 'ocr');
   }
@@ -170,8 +172,8 @@ export class OcrStore {
       const newId = Number(
         this.db
           .prepare(
-            `INSERT INTO ocr_files (book_id, kind, engine, dir, epub_sha256, manifest_sha256, pages, char_count, record, job_id, current, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            `INSERT INTO ocr_files (book_id, kind, engine, dir, epub_sha256, manifest_sha256, pages, char_count, record, job_id, pipeline_version, current, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
           )
           .run(
             bookId,
@@ -184,6 +186,7 @@ export class OcrStore {
             charCount,
             JSON.stringify(record),
             extra.jobId,
+            Number(extra.serverRecord.pipelineVersion ?? 0),
             at,
           ).lastInsertRowid,
       );
@@ -205,7 +208,7 @@ export class OcrStore {
       .prepare('SELECT char_count FROM ocr_files WHERE book_id = ? AND current = 1')
       .get(bookId) as { char_count: number } | undefined;
     if (!ocr) return;
-    const epubHasNoText = !!epub && epub.status === 'ok' && (epub.characters ?? 0) === 0;
+    const epubHasNoText = !!epub && epub.status === 'ok' && (epub.characters ?? 0) < this.below();
     if (epubHasNoText) {
       this.db
         .prepare('UPDATE books SET char_count = ?, char_count_ocr = 1 WHERE id = ?')

@@ -33,6 +33,7 @@
   import MoveCard from '$lib/components/cleanup/cleanup-move.svelte';
   import FormatsCard from '$lib/components/cleanup/cleanup-formats.svelte';
   import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
+  import OcrCard from '$lib/components/cleanup/cleanup-ocr.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
   import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
   import RdbSeriesCard from '$lib/components/cleanup/cleanup-rdb-series.svelte';
@@ -737,6 +738,10 @@
     <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
     {#if api}
       <TrashCard {api} />
+    {/if}
+    <!-- Manga part E: text from the pages of this library's picture books. -->
+    {#if api}
+      <OcrCard {api} />
     {/if}
     {#if api}
       <ArrivalsCard {api} />

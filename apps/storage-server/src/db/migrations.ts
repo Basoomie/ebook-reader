@@ -1762,13 +1762,32 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         char_count       INTEGER NOT NULL,
         record           TEXT NOT NULL,
         job_id           INTEGER,
+        pipeline_version INTEGER NOT NULL DEFAULT 0,
         current          INTEGER NOT NULL DEFAULT 0,
         created_at       INTEGER NOT NULL
       );
       CREATE INDEX ocr_files_book ON ocr_files (book_id, current, id);
       CREATE UNIQUE INDEX ocr_files_one_current ON ocr_files (book_id) WHERE current = 1;
+      -- The whole-library run looks up each book's OCR jobs.
+      CREATE INDEX worker_jobs_ocr_book ON worker_jobs (book_id) WHERE kind = 'ocr_book';
 
       ALTER TABLE books ADD COLUMN char_count_ocr INTEGER NOT NULL DEFAULT 0;
+
+      -- The OCR settings (one JSON row, ocr/ocr-settings.ts) and the whole-library run per
+      -- reader library: Off / Preview / On, paused, who switched it on (the jobs' owner).
+      CREATE TABLE ocr_settings (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        json        TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE TABLE ocr_bulk (
+        library_id  TEXT PRIMARY KEY,
+        mode        TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        paused      INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        user_id     TEXT,
+        on_since    INTEGER,
+        updated_at  INTEGER NOT NULL
+      );
     `,
   },
 ];

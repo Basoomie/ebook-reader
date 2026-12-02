@@ -14,6 +14,7 @@ import { getBookFor } from '../catalog/queries';
 import { JobRequestError } from '../audio/subtitle-jobs';
 import type { OcrJobService } from './ocr-jobs';
 import type { OcrKind } from './ocr-store';
+import { OcrSettingsError } from './ocr-settings';
 
 function jobId(v: string): number {
   const n = Number(v);
@@ -87,7 +88,7 @@ export function createOcrWorkerRouter(
     asyncHandler(async (req, res) => {
       const s = service();
       const id = jobId(req.params.id);
-      const body = await readBody(req, s.settings.resultMaxMb * 1048576);
+      const body = await readBody(req, s.settings.get().resultMaxMb * 1048576);
       try {
         const job = await s.result(id, body);
         res.json({ state: job.state, error: job.error });
@@ -129,6 +130,54 @@ export function createOcrRouter(db: Database.Database, getOcr: () => OcrJobServi
       res.status(201).json({ job: ocr.enqueue(user.id, req.params.id, kind) });
     } catch (err) {
       rethrow(err);
+    }
+  });
+  // ---- the whole-library run (the card on /cleanup) and the settings ----
+  const on = () => {
+    const ocr = getOcr();
+    if (!ocr || !ocr.bulk) throw new ApiError(503, 'ocr_off', 'Reading the text of pages is off');
+    return { ocr, bulk: ocr.bulk };
+  };
+  const libOf = (req: Request) => {
+    const lib = String(req.query.library ?? '');
+    if (!db.prepare('SELECT 1 FROM libraries WHERE id = ?').get(lib)) {
+      throw new ApiError(404, 'no_library', 'No such library');
+    }
+    return lib;
+  };
+  router.get('/ocr/bulk', (req, res) => {
+    const { bulk } = on();
+    res.json(bulk.status(libOf(req)));
+  });
+  router.put('/ocr/bulk/mode', express.json(), (req, res) => {
+    const { user } = getAuth(res);
+    const { bulk } = on();
+    const lib = libOf(req);
+    const mode = (req.body ?? {}).mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on') {
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    }
+    bulk.setMode(lib, mode, user.id);
+    res.json(bulk.status(lib));
+  });
+  router.put('/ocr/bulk/paused', express.json(), (req, res) => {
+    const { bulk } = on();
+    const lib = libOf(req);
+    const paused = (req.body ?? {}).paused;
+    if (typeof paused !== 'boolean')
+      throw new ApiError(400, 'bad_paused', 'paused must be true or false');
+    bulk.setPaused(lib, paused);
+    res.json(bulk.status(lib));
+  });
+  router.get('/ocr/settings', (_req, res) => {
+    res.json(on().ocr.settings.get());
+  });
+  router.put('/ocr/settings', express.json(), (req, res) => {
+    try {
+      res.json(on().ocr.settings.update(req.body));
+    } catch (err) {
+      if (err instanceof OcrSettingsError) throw new ApiError(400, 'bad_settings', err.message);
+      throw err;
     }
   });
   return router;

@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { BookOcr, OcrKind } from '$lib/ocr/ocr-text';
 import type { OverviewData } from './overview';
 import type {
   CatalogBookDetail,
@@ -1414,6 +1415,18 @@ export class LibraryApi {
   async cancelSubtitleJob(jobId: number, options?: RequestOptions): Promise<SubtitleJob> {
     const response = await this.post(`/audio/subtitle-jobs/${jobId}/cancel`, {}, options);
     return ((await response.json()) as { job: SubtitleJob }).job;
+  }
+
+  /** Manga part E: the book's text from its pages (current file, latest job). */
+  async bookOcr(bookId: string, options?: RequestOptions): Promise<BookOcr> {
+    return (await (
+      await this.get(`/books/${encodeURIComponent(bookId)}/ocr`, options)
+    ).json()) as BookOcr;
+  }
+
+  /** Manga part E: read the book's pages with one method (a new version; the old one is kept). */
+  async startBookOcr(bookId: string, kind: OcrKind, options?: RequestOptions): Promise<void> {
+    await this.post(`/books/${encodeURIComponent(bookId)}/ocr-job`, { kind }, options);
   }
 
   /** WP16: the PC worker's status and the user's waiting/running jobs. */

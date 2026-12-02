@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
 import type {
   SeriesPair,
   SeriesPairChoice,
@@ -3246,6 +3247,34 @@ export class CleanupApi {
   }
 
   // ---- Books without an EPUB (non-epub-books.md) ----
+
+  // ---- Manga part E: text from the pages, the whole-library run (its reader library) ----
+
+  private ocrPath(path: string): string {
+    return `${path}${path.includes('?') ? '&' : '?'}library=${encodeURIComponent(this.library ?? '')}`;
+  }
+
+  ocrBulk(): Promise<OcrBulkStatus> {
+    return this.request('GET', this.ocrPath('/ocr/bulk')) as Promise<OcrBulkStatus>;
+  }
+
+  setOcrBulkMode(mode: OcrBulkMode): Promise<OcrBulkStatus> {
+    return this.request('PUT', this.ocrPath('/ocr/bulk/mode'), { mode }) as Promise<OcrBulkStatus>;
+  }
+
+  setOcrBulkPaused(paused: boolean): Promise<OcrBulkStatus> {
+    return this.request('PUT', this.ocrPath('/ocr/bulk/paused'), {
+      paused
+    }) as Promise<OcrBulkStatus>;
+  }
+
+  ocrSettings(): Promise<OcrSettings> {
+    return this.request('GET', '/ocr/settings') as Promise<OcrSettings>;
+  }
+
+  saveOcrSettings(change: Partial<OcrSettings>): Promise<OcrSettings> {
+    return this.request('PUT', '/ocr/settings', change) as Promise<OcrSettings>;
+  }
 
   // ---- Calibre's trash at disk1's pace (disk1-paced-deletes.md) ----
 

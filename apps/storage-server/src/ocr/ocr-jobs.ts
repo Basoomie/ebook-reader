@@ -20,6 +20,7 @@
 import type Database from 'better-sqlite3';
 import { getBookFor } from '../catalog/queries';
 import { JobRequestError, type SubtitleJobService, type WorkerJob } from '../audio/subtitle-jobs';
+import type { OcrSettingsStore } from './ocr-settings';
 import { checkUpload, OcrCheckError, type OcrKind, type OcrStore } from './ocr-store';
 
 const KIND = 'ocr_book' as const;
@@ -83,21 +84,15 @@ export interface OcrClaim {
   };
 }
 
-export interface OcrSettings {
-  /** The largest result accepted (MB). */
-  resultMaxMb: number;
-  /** The most pages one book may have. */
-  maxPages: number;
-}
-
-export const DEFAULT_OCR_SETTINGS: OcrSettings = { resultMaxMb: 64, maxPages: 3000 };
-
 export class OcrJobService {
+  /** The whole-library run (set by the server once both exist). */
+  bulk: import('./ocr-bulk').OcrBulk | null = null;
+
   constructor(
     private readonly db: Database.Database,
     private readonly jobs: SubtitleJobService,
     readonly store: OcrStore,
-    readonly settings: OcrSettings = DEFAULT_OCR_SETTINGS,
+    readonly settings: OcrSettingsStore,
     private readonly now: () => number = Date.now,
     private readonly log: (m: string) => void = console.log,
   ) {
@@ -163,7 +158,7 @@ export class OcrJobService {
           kind: p.kind,
           pipelineVersion: p.pipelineVersion,
           pipeline: PIPELINES[p.kind],
-          maxPages: this.settings.maxPages,
+          maxPages: this.settings.get().maxPages,
         },
       },
     };
@@ -192,7 +187,7 @@ export class OcrJobService {
     }
     let upload;
     try {
-      upload = checkUpload(parsed, this.settings.maxPages);
+      upload = checkUpload(parsed, this.settings.get().maxPages);
       if (upload.kind !== p.kind)
         throw new OcrCheckError(`The result is for a ${upload.kind}, the job for a ${p.kind}`);
     } catch (err) {
