@@ -41,6 +41,7 @@ export function genericCount(p: Obj, phase = p.phase): { done: number; total: nu
     // The step's own object: { done | answered | rows, total | totalRows } (the passes).
     for (const [d, t] of [
       ['done', 'total'],
+      ['read', 'total'],
       ['answered', 'total'],
       ['rows', 'totalRows'],
       ['series', 'totalSeries'],

@@ -190,6 +190,12 @@ export const PASSES: PassDef[] = [
   },
   { table: 'series_pairs_state', title: 'Series under two names', pause: 'reason' },
   {
+    table: 'rdb_series_state',
+    title: 'Series from RanobeDB',
+    pause: 'reason+detail',
+    fetch: ['lists', 'related'],
+  },
+  {
     table: 'calibre_formats_state',
     title: 'Books without an EPUB',
     pause: 'reason+detail',
