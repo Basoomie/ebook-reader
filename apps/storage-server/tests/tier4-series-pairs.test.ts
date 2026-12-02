@@ -536,3 +536,17 @@ describe('the measuring helpers', () => {
     });
   });
 });
+
+describe('an edition is never a spelling of its main series (rule B, 2026-12-02)', () => {
+  it('a children’s imprint or an edition word added in brackets is a spin-off: kept separate', async () => {
+    const { pairGroup, spinoffWord } = await import('../src/cleanup/series-pairs/pairs');
+    expect(pairGroup('本好きの下剋上', '本好きの下剋上(TOジュニア文庫)').group).toBe('spinoff');
+    expect(
+      pairGroup('ビブリア古書堂の事件手帖', 'ビブリア古書堂の事件手帖(角川つばさ文庫)').group,
+    ).toBe('spinoff');
+    expect(spinoffWord('新装版')).toBe('新装版');
+    expect(pairGroup('お前は俺のモノだろ？', 'お前は俺のモノだろ?~俺様社長の独占溺愛~').group).toBe(
+      'subtitle',
+    );
+  });
+});

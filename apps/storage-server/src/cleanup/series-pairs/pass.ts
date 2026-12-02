@@ -26,6 +26,7 @@ import {
   libraryPairs,
   pairGroup,
   pairSignals,
+  spinoffWord,
   type NamePair,
   type PairAnswer,
   type PairBook,
@@ -462,7 +463,9 @@ export class SeriesPairs {
     const d = this.decision(lib, pair.short, pair.long);
     if (d?.decision === 'different')
       return { answer: 'separate', rule: `decided:${d.by}`, held: null, note: d.note };
-    if (d?.decision === 'merged') {
+    // A merge the rules recorded does not stand for an edition (rule B's names): the rules now
+    // keep them apart. A merge you chose stands.
+    if (d?.decision === 'merged' && !(d.by === 'rules' && spinoffWord(pair.added))) {
       if (s.collisions > 0)
         return { answer: 'review', rule: `decided:${d.by}`, held: 'collision', note: d.note };
       // The write never changes a series field of yours: the merge would stop halfway.

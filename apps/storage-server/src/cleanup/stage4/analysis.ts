@@ -106,7 +106,7 @@ import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
 import type { RefRecord } from './rules-v3';
 import { chooseSpellings, seriesKey, spellingOf } from './series-spelling';
-import { commonName } from '../series-pairs/pairs';
+import { commonName, pairGroup } from '../series-pairs/pairs';
 import {
   matchKeys,
   printedIsbns,
@@ -2615,13 +2615,16 @@ export class Stage4Analysis {
     const into = new Map<string, string>();
     for (const r of this.db
       .prepare(
-        `SELECT name_a, name_b FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
+        `SELECT name_a, name_b, decided_by FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
       )
-      .all(libraryId) as { name_a: string; name_b: string }[]) {
+      .all(libraryId) as { name_a: string; name_b: string; decided_by: string }[]) {
       const [short, long] =
         seriesKey(r.name_a).length <= seriesKey(r.name_b).length
           ? [r.name_a, r.name_b]
           : [r.name_b, r.name_a];
+      // A merge the rules recorded of an edition into its main series does not stand (series
+      // pairs keep an edition apart since 2026-12-02); one you chose does.
+      if (r.decided_by === 'rules' && pairGroup(short, long).group === 'spinoff') continue;
       const keptName = commonName(short, long).name;
       const kept = seriesKey(keptName);
       const other = kept === seriesKey(short) ? seriesKey(long) : seriesKey(short);
