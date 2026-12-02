@@ -1,0 +1,101 @@
+/**
+ * Manga part E: the real end-to-end check (OCR_E2E=<folder with 1373.epub, 1251.epub, 1117.epub>):
+ * the server's OCR routes and store, the PC program 1.5.0 with real Docker, the real images
+ * (ttsu-ocr:1, ttsu-ocr-ndlocr:2) and models. Only the EPUB download is served from the copies.
+ * Skipped unless OCR_E2E is set (it needs the PC's GPU and takes a while).
+ */
+import fs from 'fs';
+import path from 'path';
+import { describe, expect, it } from 'vitest';
+import { ServerApi } from '../../gpu-worker/src/api';
+import { DEFAULTS, type WorkerSettings } from '../../gpu-worker/src/config';
+import { Worker } from '../../gpu-worker/src/worker';
+import { OcrJobService } from '../src/ocr/ocr-jobs';
+import { OcrSettingsStore } from '../src/ocr/ocr-settings';
+import { OcrStore } from '../src/ocr/ocr-store';
+import type { AddressInfo } from 'net';
+import { GUIN, HITSUJI, SPY, jobEnv, type Track } from './helpers/worker-env';
+
+const DIR = process.env.OCR_E2E;
+const track: Track = { envs: [], services: [] };
+
+describe.skipIf(!DIR)('real OCR run', () => {
+  it(
+    'reads a manga, a text-page scan and an art book',
+    async () => {
+      const t = await jobEnv(track);
+      const data = path.join(DIR!, '..', 'data');
+      fs.rmSync(data, { recursive: true, force: true });
+      const ocr = new OcrJobService(
+        t.e.db,
+        t.jobs,
+        new OcrStore(t.e.db, data),
+        new OcrSettingsStore(t.e.db),
+      );
+      t.audio.ocr = ocr;
+      const server = t.app.listen(0, '127.0.0.1');
+      await new Promise((r) => server.once('listening', r));
+      const work = path.join(DIR!, '..', 'work');
+      fs.rmSync(work, { recursive: true, force: true });
+      const s: WorkerSettings = {
+        ...DEFAULTS,
+        serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        token: t.worker.Authorization.slice('Bearer '.length),
+        workDir: work,
+        logDir: path.join(DIR!, '..', 'logs'),
+        idleWaitSeconds: 0,
+        reportSeconds: 10,
+      };
+      const api = new ServerApi(s);
+      const books: [string, string, 'manga' | 'scan' | 'art'][] = [
+        [HITSUJI, '1373', 'manga'],
+        [SPY, '1251', 'scan'],
+        [GUIN, '1117', 'art'],
+      ];
+      const epubOf = new Map<number, string>();
+      const real = api.download.bind(api);
+      api.download = (async (id, which, dest, onBytes, signal) => {
+        if (which !== 'ocr/epub') return real(id, which, dest, onBytes, signal);
+        fs.copyFileSync(epubOf.get(id)!, dest, fs.constants.COPYFILE_EXCL);
+        return fs.statSync(dest).size;
+      }) as typeof api.download;
+      const log = (m: string) => console.log(new Date().toISOString(), m);
+      const worker = new Worker({
+        settings: s,
+        api,
+        log: { info: log, error: log } as never,
+        freeBytes: async () => null,
+      });
+      const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
+      const results: Record<string, unknown>[] = [];
+      for (const [book, src, kind] of books.filter(
+        (b) => !process.env.OCR_E2E_ONLY || b[1] === process.env.OCR_E2E_ONLY,
+      )) {
+        const job = ocr.enqueue(owner, t.bookId(book), kind);
+        epubOf.set(job.id, path.join(DIR!, `${src}.epub`));
+        const t0 = Date.now();
+        await worker.tick();
+        const j = t.jobs.get(job.id)!;
+        const cur = ocr.store.current(t.bookId(book));
+        const r = {
+          src,
+          kind,
+          state: j.state,
+          error: j.error,
+          tail: (j as { logTail?: string | null }).logTail ?? null,
+          minutes: (Date.now() - t0) / 60000,
+          pages: cur?.pages,
+          chars: cur?.charCount,
+          dir: cur?.dir,
+        };
+        log(JSON.stringify(r));
+        results.push(r);
+      }
+      fs.writeFileSync(path.join(DIR!, '..', 'results.json'), JSON.stringify(results, null, 1));
+      server.close();
+      for (const e of track.envs.splice(0)) e.close();
+      expect(results.every((r) => r.state === 'done')).toBe(true);
+    },
+    6 * 3600_000,
+  );
+});

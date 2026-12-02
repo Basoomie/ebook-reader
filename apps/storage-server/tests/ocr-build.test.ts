@@ -486,3 +486,13 @@ describe('the whole-library run', () => {
     ).toBe(10);
   });
 });
+
+describe('the pipelines', () => {
+  it('names every model each kind runs', async () => {
+    const { PIPELINES } = await import('../src/ocr/ocr-jobs');
+    for (const kind of ['manga', 'art'] as const) {
+      const p = PIPELINES[kind] as { mangaOcr?: { revision?: string } };
+      expect(p.mangaOcr?.revision, kind).toMatch(/^[0-9a-f]{40}$/);
+    }
+  });
+});

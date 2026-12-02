@@ -65,6 +65,12 @@ export const PIPELINES: Record<OcrKind, Record<string, unknown>> = {
     ndlocr: { version: '2.0.0', commit: '1f3adc7' },
     order: 'ndlocr',
     tcy: true,
+    // The art filters confirm low-confidence lines with mokuro's reading of the same pages.
+    mokuro: { version: '0.2.5', detectorInputSize: 1024 },
+    mangaOcr: {
+      repo: 'kha-white/manga-ocr-base',
+      revision: 'aa6573bd10b0d446cbf622e29c3e084914df9741',
+    },
     artFilters: { thickShare: 0.15, lowConfidence: 0.5, confirmWithMokuro: true },
   },
 };
