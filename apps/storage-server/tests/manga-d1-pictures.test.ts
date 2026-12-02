@@ -15,6 +15,8 @@ import path from 'path';
 import sharp from 'sharp';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
+import './helpers/step-counts';
 import { CLEANUP_MIGRATIONS } from '../src/cleanup/cleanup-db';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { chromaOfPixels, imageFactOf } from '../src/cleanup/stage3-images';

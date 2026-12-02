@@ -531,6 +531,25 @@ export class CleanupService {
   get listings(): BookmeterListings | null {
     return this.lp(this.targetLibrary()).listings;
   }
+  /**
+   * A stage's line on its card (the stall alert: a line naming a wait is a recorded wait;
+   * progress/sources/common.ts lineWait).
+   */
+  stageLine(libraryId: string, stage: number): string | null {
+    const P = this.lp(libraryId);
+    return stage === 1
+      ? P.waiting
+      : stage === 2
+        ? P.waiting2
+        : stage === 3
+          ? P.waiting3
+          : stage === 4
+            ? P.waiting4
+            : stage === 5
+              ? P.waiting5
+              : null;
+  }
+
   get waiting(): string | null {
     return this.lp(this.targetLibrary()).waiting;
   }

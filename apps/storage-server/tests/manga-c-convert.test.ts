@@ -18,6 +18,8 @@ import { brotliCompressSync } from 'zlib';
 import sharp from 'sharp';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
+import './helpers/step-counts';
 import { addOptionsOk, buildArgs } from '../../cleanup-apply/src/calibredb';
 import { addMetaArgs, arrivalFormatFile } from '../../cleanup-apply/src/arrivals';
 import { archiveVolumes, pictureFolders } from '../../cleanup-apply/src/convert';

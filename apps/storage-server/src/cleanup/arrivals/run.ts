@@ -129,7 +129,9 @@ import { ArrivalStage5, emptyStage5Pass, type Stage5PassProgress } from './stage
 import { MOVE_STAGE } from '../field-stages';
 import type { MovePass } from '../move/pass';
 import { waitsForCount } from '../move/select';
-import type { InheritPass } from '../inherit/pass';
+import { INHERIT_WRITING, type InheritPass } from '../inherit/pass';
+import type { WaitReason } from '../../progress/types';
+import { clearStep, restoreStep, saveStep, showStep, waitFor } from './step-line';
 import { getMoveState, moveArrivalsAnalysisId } from '../move/state';
 
 /** The names shown on /cleanup's disk line (a run is one library's at a time). */
@@ -374,6 +376,11 @@ export interface RunProgress {
   times: Record<string, number>;
   counts: Partial<Record<RunPhase, PhaseCount>>;
   waiting: string | null;
+  /**
+   * The wait the line names, with its reason and since when (step-line.ts waitFor; null while
+   * work goes on). The stall alert leaves a recorded wait alone (run-stall-alert.md).
+   */
+  wait?: { reason: WaitReason; since: number } | null;
   pairs: { key: string; source: string; libraryId: string; firstRun: boolean }[];
   libraryId: string | null;
   /**
@@ -423,6 +430,8 @@ export interface RunProgress {
    * wait for stage 2 showed "about 82 h left").
    */
   waitingSince?: number;
+  /** The add step planned its batches (before: it reads the books to add, counted on the bar). */
+  addPlanned?: boolean;
   /** The index step saw every added book in the reader's snapshot (its slices skip the check). */
   indexSeen?: boolean;
   reviews: number;
@@ -694,6 +703,8 @@ export class BookArrivals {
   private readonly ai4s = new Map<string, ArrivalStage4Ai | null>();
   private readonly s5s = new Map<string, ArrivalStage5 | null>();
   private stepping = false;
+  /** The run the step works on (withDisk saves its recorded wait for the disk). */
+  private stepRunId: number | null = null;
   private stopRequested = false;
   private readonly log: (m: string) => void;
 
@@ -1004,7 +1015,7 @@ export class BookArrivals {
     p.phase = phase;
     p.phaseStartedAt = t;
     p.phaseStartDone = 0;
-    p.waiting = null;
+    clearStep(p);
     delete p.part;
     this.save(runId, p);
   }
@@ -1354,6 +1365,7 @@ export class BookArrivals {
         run = this.currentRun()!;
       }
       const p = run.p;
+      this.stepRunId = run.id;
       const r = await this.phaseStep(run, p, shouldStop);
       this.save(run.id, p);
       return r;
@@ -1379,7 +1391,14 @@ export class BookArrivals {
     shouldStop: () => boolean,
   ): Promise<T | null> {
     if (!this.deps.diskLock.tryAcquire(DISK_OWNER, 'calibre')) {
+      // The wait for the disk is recorded (and saved) while it lasts: the stall alert leaves it
+      // alone. The step's own line comes back once the disk is the run's.
+      const before = saveStep(p);
+      const holder = this.deps.diskLock.state().holder?.owner;
+      waitFor(p, 'disk_lock', `Waiting for the disk${holder ? `: ${holder} is using it` : ''}`);
+      if (this.stepRunId !== null) this.save(this.stepRunId, p);
       const ok = await this.deps.diskLock.acquire(DISK_OWNER, 'calibre', shouldStop);
+      restoreStep(p, before);
       if (!ok) return null;
     }
     try {
@@ -1409,7 +1428,7 @@ export class BookArrivals {
     const settings = getSettings(this.db);
     const busy = this.deps.libraryBusy();
     if (busy && p.phase !== 'scan' && p.phase !== 'archives') {
-      p.waiting = `Waiting for ${busy}`;
+      waitFor(p, 'library_busy', `Waiting for ${busy}`);
       p.waitingSince ??= Date.now();
       return 'wait';
     }
@@ -1443,7 +1462,7 @@ export class BookArrivals {
         return 'more';
       }
     } else if (st !== undefined && getStage(this.db, libraryId, st).mode === 'off') {
-      p.waiting = `Waiting: stage ${st} is Off (set it to Preview or On)`;
+      waitFor(p, 'stage_off', `Waiting: stage ${st} is Off (set it to Preview or On)`);
       return 'wait';
     }
     switch (p.phase) {
@@ -1467,7 +1486,7 @@ export class BookArrivals {
         for (const pair of p.pairs.slice(c.done)) {
           const root = insideSources(this.deps.sourcesDir!, pair.source) as string;
           if (!fs.existsSync(root)) {
-            p.waiting = `The source folder ${pair.source} is missing`;
+            showStep(p, `The source folder ${pair.source} is missing`);
             c.done++;
             continue;
           }
@@ -1504,11 +1523,15 @@ export class BookArrivals {
           return 'more';
         }
         if (!this.linkReady()) {
-          p.waiting = 'Waiting for the linking sidecar (ttsu-cleanup-link) to unpack the archives';
+          waitFor(
+            p,
+            'helper',
+            'Waiting for the linking sidecar (ttsu-cleanup-link) to unpack the archives',
+          );
           return 'wait';
         }
-        p.waiting = `Unpacking archives: ${o.list} to list, ${o.extract} entries to unpack`;
         c.done = c.total - (o.list + o.extract);
+        showStep(p, `Unpacking archives: ${o.list} to list, ${o.extract} entries to unpack`);
         return 'wait';
       }
       case 'convert':
@@ -1573,16 +1596,16 @@ export class BookArrivals {
             (p.writes[`s${stage}`] ??= { batches: [], applied: 0, failed: 0 }).batches.push(
               r.batch.id,
             );
-            p.waiting = `Removing copies (stage ${stage})`;
+            waitFor(p, 'batch', `Removing copies (stage ${stage})`);
             return 'wait';
           }
           if (r.reason) {
-            p.waiting = r.reason;
+            waitFor(p, 'recorded', r.reason);
             return 'wait';
           }
         }
         if (this.deps.batches.open()) {
-          p.waiting = 'A batch is being applied';
+          waitFor(p, 'batch', 'A batch is being applied');
           return 'wait';
         }
         this.next(run.id, p, 'inherit');
@@ -1594,7 +1617,7 @@ export class BookArrivals {
         const pass = run.mode === 'on' ? (this.deps.inherit?.(libraryId) ?? null) : null;
         const why = pass ? await pass.forRun(run.id) : null;
         if (why) {
-          p.waiting = why;
+          waitFor(p, why === INHERIT_WRITING ? 'batch' : 'recorded', why);
           return 'wait';
         }
         this.next(run.id, p, 'stage2');
@@ -1649,7 +1672,8 @@ export class BookArrivals {
               ? 0
               : Math.max(0, c5.total - p.s5.pending)
             : p.s5.decided;
-        p.waiting = p.s5.wait;
+        if (p.s5.wait) waitFor(p, 'recorded', p.s5.wait);
+        else clearStep(p);
         if (r === 'done') this.next(run.id, p, 'write5');
         return r === 'done' ? 'more' : r;
       }
@@ -2177,8 +2201,19 @@ export class BookArrivals {
     const slice = async <T>(fn: () => Promise<T>) => this.withDisk(p, fn, shouldStop);
 
     if (cmp.stage === 'library') {
-      p.waiting = 'Reading library books stages 1 and 3 have not read yet';
-      const ok = await slice(() => this.ensureLibraryFacts(cd, pd, books, srcPacer, shouldStop));
+      // Counted on the bar: the books read of those found without facts.
+      let libSaved = 0;
+      const ok = await slice(() =>
+        this.ensureLibraryFacts(cd, pd, books, srcPacer, shouldStop, (done, total) => {
+          c.done = done;
+          c.total = total;
+          if (total > 0) showStep(p, 'Reading library books stages 1 and 3 have not read yet');
+          if (Date.now() - libSaved >= PROGRESS_SAVE_MS) {
+            libSaved = Date.now();
+            this.save(run.id, p);
+          }
+        }),
+      );
       if (ok === null || ok === false) return 'wait';
       stage('identical', 0, countNew());
       return 'more';
@@ -2235,7 +2270,7 @@ export class BookArrivals {
         stage('text', countNew(`AND json_extract(facts_json, '$.text') IS NOT NULL`), countNew());
         return 'more';
       }
-      p.waiting = 'Looking for identical copies in the library';
+      showStep(p, 'Looking for identical copies in the library');
       // The bar moves during the batch (a batch of 200 can take many minutes when the library's
       // books of the same sizes were never hashed: manga-library's first run, 2026-11-28). Each
       // file's result is written as it is decided, so the saved cursor is safe to resume from.
@@ -2305,7 +2340,7 @@ export class BookArrivals {
       // The library's lookup, once per run and process (a reader process reads it from the
       // file): each book is measured against its library candidates while its text is open.
       if (this.lookup?.run !== run.id) {
-        p.waiting = 'Preparing the lookup of the library books';
+        showStep(p, 'Preparing the lookup of the library books');
         const file = path.join(cd.cacheDir, `arrivals-lookup-${libraryId}`);
         let built: { books: number } | null = null;
         try {
@@ -2317,7 +2352,10 @@ export class BookArrivals {
         return 'more';
       }
       const lookupFile = this.lookup.file;
-      p.waiting = `Reading the new books and measuring them against the library (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')})`;
+      showStep(
+        p,
+        `Reading the new books and measuring them against the library (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')})`,
+      );
       const qCache = new Map<number, Quality | null>();
       const ok = await slice(() =>
         inPool(part, inFlight, endStream, async (f) => {
@@ -2367,8 +2405,12 @@ export class BookArrivals {
     }
 
     if (cmp.stage === 'pairs') {
-      p.waiting = 'Finding the library books with the same text';
       const all = rows('', 1_000_000);
+      // One step over every new book's sketch (the candidate index): counted as its books.
+      c.done = 0;
+      c.total = all.length;
+      if (all.length) showStep(p, 'Finding the library books with the same text');
+      this.save(run.id, p);
       const news = all.map(newText);
       const pairs = await candidatePairsOf(cd, news);
       // Each pair kept with one new book (the first new key), measured once.
@@ -2452,7 +2494,10 @@ export class BookArrivals {
         stage('pictures', 0, countNew(`AND json_extract(facts_json, '$.text.imageOnly') = 1`));
         return 'more';
       }
-      p.waiting = `Measuring the pairs with the same text (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')} books)`;
+      showStep(
+        p,
+        `Measuring the pairs with the same text (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')} books)`,
+      );
       const qCache = new Map<number, Quality | null>();
       const units = groupUnits(owners, BOOKS_PER_COMPARE);
       const ok = await slice(() =>
@@ -2532,7 +2577,10 @@ export class BookArrivals {
       this.next(run.id, p, 'confirm');
       return 'more';
     }
-    p.waiting = `Deciding each new book (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')})`;
+    showStep(
+      p,
+      `Deciding each new book (${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')})`,
+    );
     const set = this.db.prepare(
       `UPDATE calibre_arrival_files SET outcome = ?, detail = ?, calibre_id = ?, calibre_uuid = ?,
          facts_json = ?, decided_at = ?, run_id = ${run.id} WHERE id = ?`,
@@ -2744,9 +2792,12 @@ export class BookArrivals {
         h.count.done = h.count.total - n;
         return n;
       });
-      if (cmp.picLibTotal !== undefined)
-        p.waiting = `Reading the library's picture books stage 3 has not read yet (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`;
-      else p.waiting = "Reading the library's picture books stage 3 has not read yet";
+      // Counted once the first slice has read (null: the disk went to another job first).
+      if (cmp.picLibTotal !== undefined && h.count.total > 0)
+        showStep(
+          p,
+          `Reading the library's picture books stage 3 has not read yet (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`,
+        );
       if (left === null || this.stopRequested) return 'wait';
       if (left > 0) return 'more';
       cmp.picLibraries = true;
@@ -2764,7 +2815,10 @@ export class BookArrivals {
       h.inFlight * 20,
     );
     if (part.length) {
-      p.waiting = `Reading the new picture books' pages (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`;
+      showStep(
+        p,
+        `Reading the new picture books' pages (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`,
+      );
       const ok = await h.slice(() =>
         inPool(part, h.inFlight, h.endStream, async (f) => {
           const fx = h.facts(f);
@@ -2801,7 +2855,14 @@ export class BookArrivals {
       after = page[page.length - 1].id;
     }
     if (!all.length) return 'done';
-    p.waiting = `Comparing the new picture books' pages with the libraries' (${all.length.toLocaleString('en-US')} books)`;
+    // One step over all of them (the index of every library's pages): counted as its books.
+    h.count.done = 0;
+    h.count.total = all.length;
+    showStep(
+      p,
+      `Comparing the new picture books' pages with the libraries' (${all.length.toLocaleString('en-US')} books)`,
+    );
+    h.saveNow();
     const news: NewPictureBook[] = [];
     for (const f of all) {
       const fx = h.facts(f);
@@ -2948,6 +3009,9 @@ export class BookArrivals {
       'UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?',
     );
     const slice = async <T>(fn: () => Promise<T>) => this.withDisk(p, fn, shouldStop);
+    // The bar counts each part of this check on its own (the compare phase's count).
+    const c = this.count(p, 'compare');
+    const stillCount = () => still(0, 1_000_000).length;
 
     if (x.stage === 'library') {
       // No file of this run left to check against it: nothing to read (run 11, 2026-11-28: a
@@ -2971,11 +3035,24 @@ export class BookArrivals {
         nextLibrary();
         return 'more';
       }
-      p.waiting = `Reading the books of ${name} that stages 1 and 3 have not read yet`;
-      const ok = await slice(() => this.ensureLibraryFacts(cd, pd, books, srcPacer, shouldStop));
+      let libSaved = 0;
+      const ok = await slice(() =>
+        this.ensureLibraryFacts(cd, pd, books, srcPacer, shouldStop, (done, total) => {
+          c.done = done;
+          c.total = total;
+          if (total > 0)
+            showStep(p, `Reading the books of ${name} that stages 1 and 3 have not read yet`);
+          if (Date.now() - libSaved >= PROGRESS_SAVE_MS) {
+            libSaved = Date.now();
+            this.save(run.id, p);
+          }
+        }),
+      );
       if (ok === null || ok === false) return 'wait';
       x.stage = 'identical';
       x.cursor = 0;
+      c.done = 0;
+      c.total = stillCount();
       return 'more';
     }
 
@@ -2986,7 +3063,8 @@ export class BookArrivals {
         x.cursor = 0;
         return 'more';
       }
-      p.waiting = `Looking for identical copies in ${name}`;
+      if (c.total < c.done + part.length) c.total = c.done + stillCount();
+      showStep(p, `Looking for identical copies in ${name}`);
       const libPacer = new Pacer(settings.pacing.readMbPerSecond * 1024 * 1024);
       const set = this.db.prepare(
         `UPDATE calibre_arrival_files SET outcome = 'identical', detail = ?, calibre_id = ?,
@@ -3023,6 +3101,7 @@ export class BookArrivals {
               r.id,
             );
           x.cursor = r.id;
+          c.done++;
         }
         return true;
       });
@@ -3051,8 +3130,12 @@ export class BookArrivals {
     };
 
     if (x.stage === 'text') {
-      p.waiting = `Finding the books of ${name} with the same text`;
       const all = still(0, 1_000_000).filter((r) => facts(r).text && !facts(r).text!.error);
+      // One step over their sketches (the other library's index): counted as its books.
+      c.done = 0;
+      c.total = all.length;
+      if (all.length) showStep(p, `Finding the books of ${name} with the same text`);
+      this.save(run.id, p);
       const news = all.map(newText);
       // The new books' sketches are under the run's own library; the other library's index
       // compares them once they are under it too (dropped again when the run finishes).
@@ -3076,7 +3159,12 @@ export class BookArrivals {
         x.cursor = 0;
         return 'more';
       }
-      p.waiting = `Measuring the pairs with the same text in ${name} (${x.cursor} of ${pairs.length})`;
+      c.done = x.cursor;
+      c.total = pairs.length;
+      showStep(
+        p,
+        `Measuring the pairs with the same text in ${name} (${x.cursor} of ${pairs.length})`,
+      );
       const chunk = pairs.slice(x.cursor, x.cursor + 20);
       const byId = this.db.prepare(
         'SELECT id, pair_key, rel_path, size, sha256, facts_json FROM calibre_arrival_files WHERE id = ?',
@@ -3125,7 +3213,11 @@ export class BookArrivals {
       nextLibrary();
       return 'more';
     }
-    p.waiting = `Deciding each new book against ${name}`;
+    if (x.cursor === 0 || c.total < c.done + part.length) {
+      c.done = 0;
+      c.total = stillCount();
+    }
+    showStep(p, `Deciding each new book against ${name}`);
     const set = this.db.prepare(
       `UPDATE calibre_arrival_files SET outcome = ?, detail = ?, calibre_id = ?, calibre_uuid = ?,
          calibre_library_id = ?, facts_json = ?, decided_at = ?, run_id = ? WHERE id = ?`,
@@ -3196,6 +3288,7 @@ export class BookArrivals {
         x.cursor = r.id;
       }
     })();
+    c.done += part.length;
     return 'more';
   }
 
@@ -3210,6 +3303,8 @@ export class BookArrivals {
     books: Map<number, SnapshotBook>,
     pacer: SourcePacer,
     shouldStop: () => boolean,
+    /** The bar: books stat'ed and read, of those found without facts. */
+    progress?: (done: number, total: number) => void,
   ): Promise<boolean> {
     const has = (table: string) =>
       new Set(
@@ -3221,11 +3316,16 @@ export class BookArrivals {
       );
     const facts = has('file_facts');
     const noFacts = [...books.values()].filter((b) => !facts.has(b.calibreId)).slice(0, 2000);
+    progress?.(0, noFacts.length);
     if (noFacts.length) await statBooks(pd, noFacts);
     const text = has('text_facts');
     const noText = [...books.values()].filter((b) => !text.has(b.calibreId)).slice(0, 2000);
+    const total = noFacts.length + noText.length;
+    let done = noFacts.length;
+    progress?.(done, total);
     for (const b of noText) {
       if (shouldStop()) return false;
+      progress?.(done++, total);
       const file = resolveInside(pd.libDir, b.filePath) as string;
       const st = await statFile(file);
       if (!st) continue;
@@ -3354,7 +3454,7 @@ export class BookArrivals {
   private checksWait(p: RunProgress): boolean {
     const c = this.deps.checksPass?.(p.libraryId ?? this.deps.targetLibrary() ?? '');
     if (c && !c.ok) {
-      p.waiting = `Waiting for the safety checks: ${c.failing.join('; ')}`;
+      waitFor(p, 'setup', `Waiting for the safety checks: ${c.failing.join('; ')}`);
       return true;
     }
     return false;
@@ -3367,8 +3467,11 @@ export class BookArrivals {
     shouldStop: () => boolean,
   ): Promise<'more' | 'wait'> {
     const c = this.count(p, 'add');
-    if (c.total === 0 && this.checksWait(p)) return 'wait';
-    if (c.total === 0 && !this.addBatches.busy(run.id)) {
+    // Planned once the adds are planned (a run saved before says so by its count). Before that the
+    // bar counts the books read to be added.
+    p.addPlanned ??= c.total > 0;
+    if (!p.addPlanned && this.checksWait(p)) return 'wait';
+    if (!p.addPlanned && !this.addBatches.busy(run.id)) {
       let ids = this.filesToAdd(run, p);
       if (!ids.length) {
         this.next(run.id, p, 'index');
@@ -3390,7 +3493,17 @@ export class BookArrivals {
         archive_id: number | null;
       }[];
       if (unhashed.length) {
-        p.waiting = 'Reading the books to add';
+        const left = (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM calibre_arrival_files
+               WHERE id IN (SELECT value FROM json_each(?)) AND sha256 IS NULL`,
+            )
+            .get(JSON.stringify(ids)) as { n: number }
+        ).n;
+        c.total = ids.length;
+        c.done = ids.length - left;
+        showStep(p, 'Reading the books to add');
         const pacer = new SourcePacer(getSettings(this.db).pacing.readMbPerSecond * 1024 * 1024);
         const setSha = this.db.prepare(
           'UPDATE calibre_arrival_files SET sha256 = ?, hashed_at = ? WHERE id = ?',
@@ -3434,11 +3547,13 @@ export class BookArrivals {
       }
       this.addBatches.planAdds(run.id, libraryId, ids);
       c.total = ids.length;
+      c.done = 0;
+      p.addPlanned = true;
     }
     const counts = this.addBatches.counts(run.id);
     c.done = (counts.added ?? 0) + (counts.failed ?? 0);
     if (this.addBatches.busy(run.id)) {
-      p.waiting = 'Adding books to Calibre (the apply sidecar)';
+      showStep(p, 'Adding books to Calibre (the apply sidecar)');
       return 'wait';
     }
     // Every item ended: the catalog takes the results.
@@ -3507,7 +3622,11 @@ export class BookArrivals {
       const missing = p.scope.import.filter((id) => !ids.has(id));
       if (missing.length) {
         this.deps.wantIngest(libraryId);
-        p.waiting = `Waiting for the reader's library index to show the ${missing.length} added books`;
+        waitFor(
+          p,
+          'index',
+          `Waiting for the reader's library index to show the ${missing.length} added books`,
+        );
         return 'wait';
       }
       p.indexSeen = true;
@@ -3610,7 +3729,10 @@ export class BookArrivals {
       c.done++;
     }
     if (open) {
-      p.waiting = `Checking the added books in Calibre: ${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')}`;
+      showStep(
+        p,
+        `Checking the added books in Calibre: ${c.done.toLocaleString('en-US')} of ${c.total.toLocaleString('en-US')}`,
+      );
       this.save(run.id, p);
       return 'more';
     }
@@ -3976,7 +4098,7 @@ export class BookArrivals {
     const lib4 = a4?.progress() ?? null;
     if (!a4 || !lib4 || lib4.phase !== 'done') {
       if (a4 && lib4 && lib4.phase !== 'done') {
-        p.waiting = "Waiting for stage 4's own analysis to finish";
+        waitFor(p, 'other_run', "Waiting for stage 4's own analysis to finish");
         return 'wait';
       }
       this.next(run.id, p, 'stage5');
@@ -4003,7 +4125,10 @@ export class BookArrivals {
       const unread = uuids.filter((u) => !seen.has(u));
       // The read's own count (hours for a big run: 9,798 books at ~36 a minute in run 10).
       const before = uuids.length - unread.length;
-      p.waiting = "Reading the new books' files";
+      const c4 = this.count(p, 'stage4');
+      c4.done = before;
+      c4.total = uuids.length;
+      showStep(p, "Reading the new books' files");
       const n = await this.withDisk(
         p,
         () =>
@@ -4023,7 +4148,7 @@ export class BookArrivals {
     c.total = uuids.length;
     c.done = (counts.proposed ?? 0) + (counts.error ?? 0);
     if (!done) {
-      p.waiting = `Looking the new books up online (${c.done} of ${c.total})`;
+      showStep(p, `Looking the new books up online (${c.done} of ${c.total})`);
       return 'wait';
     }
     this.next(run.id, p, 'ai');
@@ -4048,8 +4173,16 @@ export class BookArrivals {
       if (lib4) {
         const g = await ai4.jGate(lib4, design, shouldStop);
         if (!g.gate) {
-          p.waiting =
-            g.wait ?? `Asking the stronger pair about the labeled books (the ${design} gate)`;
+          if (g.wait) waitFor(p, 'recorded', g.wait);
+          else {
+            // The labeled books' questions (two a book) counted on the bar while they are answered.
+            const cg = this.count(p, 'ai');
+            cg.total = g.asked ?? 0;
+            cg.done = Math.max(0, cg.total - (g.pending ?? 0));
+            if (cg.total > 0)
+              showStep(p, `Asking the stronger pair about the labeled books (the ${design} gate)`);
+            else clearStep(p);
+          }
           return 'wait';
         }
         p.jGate = g.gate;
@@ -4062,7 +4195,8 @@ export class BookArrivals {
     const uuids = this.stage4Uuids(p);
     const r = await ai4.step(p.stage4, p.ai, uuids, p.jGate, shouldStop);
     p.cost = p.ai.cost;
-    p.waiting = p.ai.wait;
+    if (p.ai.wait) waitFor(p, 'recorded', p.ai.wait);
+    else clearStep(p);
     const c = this.count(p, 'ai');
     if (p.ai.phase === 'cheap' || p.ai.phase === 'strong') {
       // While the models answer: their questions (two a book), each pair counted on its own.
@@ -4100,13 +4234,13 @@ export class BookArrivals {
     this.writeCount(p, p.phase, [stage], libraryId, run.id);
     if (this.checksWait(p)) return 'wait';
     if (this.deps.batches.open()) {
-      p.waiting = 'A batch is being applied';
+      waitFor(p, 'batch', 'A batch is being applied');
       return 'wait';
     }
     const r = await planner.plan(libraryId, { analysisId: arrivalAnalysisId(run.id) });
     if (r.batch) {
       w.batches.push(r.batch.id);
-      p.waiting = `Writing stage ${stage}'s changes to Calibre`;
+      waitFor(p, 'batch', `Writing stage ${stage}'s changes to Calibre`);
       return 'wait';
     }
     // Changes an earlier run held (a field its gate paused, resumed since): written now, through
@@ -4115,7 +4249,7 @@ export class BookArrivals {
       const o = await planner.plan(libraryId, { analysisId: older });
       if (o.batch) {
         w.batches.push(o.batch.id);
-        p.waiting = `Writing stage ${stage}'s changes an earlier run held`;
+        waitFor(p, 'batch', `Writing stage ${stage}'s changes an earlier run held`);
         return 'wait';
       }
     }
@@ -4123,7 +4257,7 @@ export class BookArrivals {
     if (r.reason && r.reason !== 'A batch is being applied') {
       // Nothing left to write is no reason; a pause (a field, the library changed) waits.
       if (!/nothing|paused/i.test(r.reason)) {
-        p.waiting = r.reason;
+        waitFor(p, 'recorded', r.reason);
         return 'wait';
       }
       if (/paused/i.test(r.reason)) heldWhy = r.reason;
@@ -4154,7 +4288,13 @@ export class BookArrivals {
         const all = await ai4.proposeExisting(lib4, so, () => false);
         this.save(run.id, p);
         if (!all) {
-          p.waiting = `Proposing the series changes of books already in the library (${so.existingDone} of ${so.existing.length})`;
+          const cw = this.count(p, p.phase);
+          cw.done = so.existingDone ?? 0;
+          cw.total = so.existing.length;
+          showStep(
+            p,
+            `Proposing the series changes of books already in the library (${so.existingDone} of ${so.existing.length})`,
+          );
           return 'more';
         }
         this.deps.log?.(
@@ -4226,7 +4366,11 @@ export class BookArrivals {
     const lastWrite = applied.reduce((m, r) => Math.max(m, r.updated_at), 0);
     if (applied.length && (!st || st.mtimeMs < lastWrite)) {
       this.deps.wantIngest(libraryId);
-      p.waiting = "Waiting for the reader's index to copy Calibre's metadata.db after the writes";
+      waitFor(
+        p,
+        'index',
+        "Waiting for the reader's index to copy Calibre's metadata.db after the writes",
+      );
       return 'wait';
     }
     const books = this.snapshotBooks(libraryId);
@@ -4302,7 +4446,11 @@ export class BookArrivals {
         .reduce((a, b) => Math.max(a, b), 0);
       if (!st || st.mtimeMs < lastBatch) {
         this.deps.wantIngest(libraryId);
-        p.waiting = "Waiting for the reader's index to copy Calibre's metadata.db after the tags";
+        waitFor(
+          p,
+          'index',
+          "Waiting for the reader's index to copy Calibre's metadata.db after the tags",
+        );
         return 'wait';
       }
     }
@@ -4318,14 +4466,18 @@ export class BookArrivals {
         const since = (p.moveCountWaitSince ??= Date.now());
         const limit = getSettings(this.db).move.arrivalsCountWaitMinutes * 60_000;
         if (Date.now() - since < limit) {
-          p.waiting = `Waiting for the reader to count ${uncounted.toLocaleString('en-US')} of the ${mine.length.toLocaleString('en-US')} manga and image-only books before moving them`;
+          waitFor(
+            p,
+            'index',
+            `Waiting for the reader to count ${uncounted.toLocaleString('en-US')} of the ${mine.length.toLocaleString('en-US')} manga and image-only books before moving them`,
+          );
           return 'wait';
         }
         this.deps.log?.(
           `New arrivals: run ${run.id}: ${uncounted} tagged books still uncounted after the wait; they are held for review`,
         );
       }
-      p.waiting = null;
+      clearStep(p);
       const held: Record<string, number> = {};
       for (const d of mine) if (d.hold) held[d.hold] = (held[d.hold] ?? 0) + 1;
       p.move = {
@@ -4361,7 +4513,7 @@ export class BookArrivals {
     cm.done = Math.max(0, p.move.auto - left);
     const wait = mv.writeWait(libraryId, target);
     if (wait) {
-      p.waiting = wait;
+      waitFor(p, 'recorded', wait);
       return 'wait';
     }
     if (left === 0) {
@@ -4374,7 +4526,7 @@ export class BookArrivals {
           .get(libraryId, analysisId) as { n: number }
       ).n;
       if (this.deps.batches.moves.awaitingIngest()) {
-        p.waiting = "Waiting for the reader's index to take in the move";
+        waitFor(p, 'index', "Waiting for the reader's index to take in the move");
         return 'wait';
       }
       this.next(run.id, p, 'report');
@@ -4388,8 +4540,9 @@ export class BookArrivals {
     );
     if (batch) {
       p.move.batches.push(batch.id);
-      p.waiting = 'Moving manga to the manga library';
-    } else p.waiting = reason;
+      waitFor(p, 'batch', 'Moving manga to the manga library');
+    } else if (reason) waitFor(p, 'recorded', reason);
+    else clearStep(p);
     return 'wait';
   }
 
@@ -4902,10 +5055,14 @@ export class BookArrivals {
     if (checked > 0 || built > 0) return 'more';
     if (o.queued + o.converting === 0) return 'more';
     if (!this.convertSidecarReady()) {
-      p.waiting = `Waiting for the apply sidecar ${CONVERT_SIDECAR_VERSION} to convert the picture books`;
+      waitFor(
+        p,
+        'helper',
+        `Waiting for the apply sidecar ${CONVERT_SIDECAR_VERSION} to convert the picture books`,
+      );
       return 'wait';
     }
-    p.waiting = `Converting picture books: ${o.converting ? 'one now, ' : ''}${o.queued} to go`;
+    showStep(p, `Converting picture books: ${o.converting ? 'one now, ' : ''}${o.queued} to go`);
     return 'wait';
   }
 
@@ -5228,7 +5385,11 @@ export class BookArrivals {
       await yieldNow();
     }
     if (waiting) {
-      p.waiting = `Identifying converted books in the stores: ${waiting.toLocaleString('en-US')} waiting for an answer`;
+      waitFor(
+        p,
+        'fetch',
+        `Identifying converted books in the stores: ${waiting.toLocaleString('en-US')} waiting for an answer`,
+      );
       return 'wait';
     }
     return 'more';

@@ -36,6 +36,9 @@ import {
 } from './messages';
 import type { NotificationService } from './service';
 import type { NotificationSettings } from './settings';
+import { checkStalls } from './stalls';
+import type { ProgressEnv } from '../progress/types';
+import '../progress/sources';
 
 /** Failures of these kinds alert (user 2026-11-18: not previews or voice samples). */
 export const ALERT_JOB_KINDS = [
@@ -61,6 +64,11 @@ export interface WatcherSources {
   jobs?: { expireLeases(): void } | null;
   /** Where /proc is (tests: a stand-in folder; default ZFS_PROC_DIR or /proc). */
   procDir?: string;
+  /**
+   * What the stall alert's progress sources may ask the running services (the helpers, the disk
+   * lock, each stage's line on its card). Absent: the sources read cleanup.db only.
+   */
+  progress?: Omit<ProgressEnv, 'now' | 'cleanupDb' | 'mainDb' | 'diskBusy'> | null;
   /** WORKER_OFFLINE_SECONDS: the PC counts as off after this long without a heartbeat. */
   workerOfflineSeconds?: number;
   now?: () => number;
@@ -138,6 +146,7 @@ export class NotificationWatcher {
     this.part('refused changes', () => this.refusalsQuiet(settings, now));
     this.part('the AI spending limit', () => this.aiLimit());
     this.part('failing AI batches', () => this.aiBatches());
+    this.part('stalled jobs', () => this.stalls(settings, now));
     for (const m of this.messages) this.service.notify(m, settings);
   }
 
@@ -453,6 +462,27 @@ export class NotificationWatcher {
         });
     }
     this.service.clearOthers('disk_sync_behind', active);
+  }
+
+  /** Long-running jobs whose progress has stopped (notifications/stalls.ts). */
+  private stalls(settings: NotificationSettings, now: number): void {
+    const proc = this.s.procDir ?? procDir();
+    const env: ProgressEnv = {
+      ...(this.s.progress ?? {}),
+      cleanupDb: this.s.cleanupDb ?? null,
+      mainDb: this.s.db,
+      now,
+      // Paced deletes wait while a parity check runs or a pool syncs slowly (disk-pace.ts).
+      diskBusy: () => {
+        for (const pool of listPoolsSync(proc)) {
+          const d = readDiskStateSync(proc, pool);
+          if (d.parity.state === 'running') return parityText(d.parity);
+          if (d.pool && d.pool.behindSeconds >= 5) return `${pool} syncs slowly`;
+        }
+        return null;
+      },
+    };
+    this.messages.push(...checkStalls(this.service, settings, env, this.logError));
   }
 
   // ---- the AI layer ----

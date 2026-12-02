@@ -11,6 +11,8 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
+import './helpers/step-counts';
 import { listLibraries, updateLibrary } from '../src/calibre/libraries';
 import {
   CLEANUP_MIGRATIONS,

@@ -680,6 +680,26 @@ if (notifications && database.ok) {
       cleanup,
       jobs,
       workerOfflineSeconds: jobs ? config.audio.worker.offlineSeconds : undefined,
+      // The stall alert (run-stall-alert.md): what the progress sources ask the running services.
+      progress: {
+        helpers: () => {
+          const a = cleanup?.sidecar();
+          const f = cleanup?.fetcher();
+          return {
+            applyOnline: a && a.lastSeenAt !== null ? a.online : null,
+            fetchOnline: f && f.lastSeenAt !== null ? f.online : null,
+          };
+        },
+        diskLock: () => cleanup?.diskLock.state().holder ?? null,
+        stageLine: (kind, library, stage) => {
+          if (kind === 'calibre') return cleanup ? cleanup.stageLine(library, stage) : undefined;
+          const audio =
+            library === 'japanese'
+              ? cleanupOptions.audio
+              : cleanupOptions.audioLibraries?.[library as 'english'];
+          return audio ? audio.stageLine(stage) : undefined;
+        },
+      },
     }),
   );
   // A paused stage is looked at at once, not on the next round.

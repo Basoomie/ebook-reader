@@ -89,6 +89,9 @@ export interface InheritEvidence {
   from?: number[];
 }
 
+/** The new arrivals run's line while this pass writes its batch (the run waits for the batch). */
+export const INHERIT_WRITING = 'Writing the values the replaced books had';
+
 export class InheritPass {
   constructor(
     private readonly deps: InheritDeps,
@@ -524,7 +527,7 @@ export class InheritPass {
       return null;
     }
     const w = await this.writeNext(now);
-    return w.batch ? 'Writing the values the replaced books had' : (w.reason ?? null);
+    return w.batch ? INHERIT_WRITING : (w.reason ?? null);
   }
 
   counts(): Record<string, number> {

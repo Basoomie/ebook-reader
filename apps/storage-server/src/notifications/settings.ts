@@ -14,6 +14,8 @@ import '../ai/limit-event';
 import '../ai/batch-event';
 // Registers the book summaries' failure alert.
 import '../summaries/summary-event';
+// Registers the stall alert of long-running jobs (on by default).
+import '../progress/stall-event';
 
 export type Channel = 'discord' | 'email';
 export const CHANNELS: Channel[] = ['discord', 'email'];
@@ -47,6 +49,12 @@ export interface Waits {
    * every ~5 s.
    */
   diskSyncBehindSeconds: number;
+  /**
+   * A long-running job (a new arrivals run, a cleanup stage or pass, an audiobook stage, a batch,
+   * the online lookups) whose progress hasn't moved for this long, with no wait it records,
+   * alerts (minutes; run-stall-alert.md, after run 34 of 2026-12-01).
+   */
+  runStalledMinutes: number;
 }
 
 export interface NotificationSettings {
@@ -80,6 +88,7 @@ export const WAIT_LIMITS: Record<keyof Waits, [number, number]> = {
   seriesArrivalWaitHours: [1, 168],
   indexBehindMinutes: [10, 1440],
   diskSyncBehindSeconds: [10, 3600],
+  runStalledMinutes: [5, 1440],
 };
 
 export function defaultSettings(): NotificationSettings {
@@ -99,6 +108,7 @@ export function defaultSettings(): NotificationSettings {
       seriesArrivalWaitHours: 24,
       indexBehindMinutes: 60,
       diskSyncBehindSeconds: 60,
+      runStalledMinutes: 15,
     },
     // Stats is off by default (approved layout); its three messages start on once it is on.
     sections: { jobs: true, cleanup: true, data: true, stats: false },

@@ -221,7 +221,11 @@ describe('settings', () => {
       seriesArrivalWaitHours: 24,
       indexBehindMinutes: 60,
       diskSyncBehindSeconds: 60,
+      runStalledMinutes: 15,
     });
+    // The stall alert starts on (run-stall-alert.md), unlike the series-arrival alert.
+    expect(d.events.run_stalled).toEqual({ discord: true, email: true });
+    expect(d.events.run_stalled_cleared).toEqual({ discord: true, email: true });
     // N2 added Stats, off by default.
     expect(d.sections).toEqual({ jobs: true, cleanup: true, data: true, stats: false });
     expect(d.events.job_failed).toEqual({ discord: true, email: true });

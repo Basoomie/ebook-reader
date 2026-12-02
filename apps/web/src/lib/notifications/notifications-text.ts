@@ -87,6 +87,13 @@ export const WAIT_FIELDS: {
     unit: 'seconds',
     min: 10,
     max: 3600
+  },
+  {
+    key: 'runStalledMinutes',
+    label: 'A long-running job (cleanup, new arrivals, audiobooks) not moving',
+    unit: 'minutes',
+    min: 5,
+    max: 1440
   }
 ];
 

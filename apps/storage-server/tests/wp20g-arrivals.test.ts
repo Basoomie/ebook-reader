@@ -15,6 +15,8 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
+import './helpers/step-counts';
 import { buildArgs } from '../../cleanup-apply/src/calibredb';
 import { clockNow } from '../src/cleanup/audio/arrivals-schedule';
 import { ArrivalBatches } from '../src/cleanup/arrivals/add-batches';
