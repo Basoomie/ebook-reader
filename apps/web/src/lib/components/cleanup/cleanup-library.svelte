@@ -132,10 +132,16 @@
 
   $: stages = status?.stages ?? [];
   $: stage1 = stages.find((s) => s.stage === 1);
-  $: stage2 = stages.find((s) => s.stage === 2 && s.built);
-  $: stage3 = stages.find((s) => s.stage === 3 && s.built);
-  $: stage4 = stages.find((s) => s.stage === 4 && s.built);
-  $: stage5 = stages.find((s) => s.stage === 5 && s.built);
+  // English books part A: a library whose language has no rules shows stage 1 and the safety
+  // checks only (an older server sends no rules: every stage as before).
+  $: rules = status?.rules ?? null;
+  $: ruled = (n: number) => !rules || rules.stages.includes(n);
+  $: stage2 = stages.find((s) => s.stage === 2 && s.built && ruled(2));
+  $: stage3 = stages.find((s) => s.stage === 3 && s.built && ruled(3));
+  $: stage4 = stages.find((s) => s.stage === 4 && s.built && ruled(4));
+  $: stage5 = stages.find((s) => s.stage === 5 && s.built && ruled(5));
+  $: passes = !rules || rules.passes;
+  $: arrivals = !rules || rules.arrivals;
   $: bars3 = [
     stage3 ? stage3Progress(stage3, status?.stage3, Date.now()) : null,
     stage3 ? stage3ApplyProgress(status?.stage3, stage3, Date.now()) : null
@@ -728,27 +734,30 @@
     {/if}
     <!-- Manga part B: the move goes from the primary library to the manga library: its card
          is the primary library's. -->
-    {#if api && primary}
+    {#if api && primary && passes}
       <MoveCard {api} />
     {/if}
     <!-- Books without an EPUB: each library's own pass. -->
-    {#if api}
+    {#if api && passes}
       <FormatsCard {api} />
     {/if}
     <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
-    {#if api}
+    {#if api && passes}
       <TrashCard {api} />
     {/if}
     <!-- Manga part E: text from the pages of this library's picture books. -->
     {#if api}
       <OcrCard {api} />
     {/if}
-    {#if api}
+    {#if api && arrivals}
       <ArrivalsCard {api} />
     {/if}
     <!-- Replaced books: what a new arrival kept over a library book takes over from it. -->
-    {#if api}
+    {#if api && passes}
       <InheritCard {api} />
+    {/if}
+    {#if rules?.note}
+      <p class="max-w-prose text-sm text-c-muted" data-testid="cleanup-no-rules">{rules.note}.</p>
     {/if}
   </section>
 

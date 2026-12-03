@@ -204,7 +204,7 @@
     const modes =
       l.on === 0 && l.preview === 0
         ? 'every stage Off'
-        : `${l.on} of 5 stages On${l.preview ? `, ${l.preview} in Preview` : ''}`;
+        : `${l.on} of ${l.rules?.stages.length ?? 5} stages On${l.preview ? `, ${l.preview} in Preview` : ''}`;
     return `${n(l.present)} books · ${modes}${l.paused ? ' · paused' : ''}`;
   }
 </script>

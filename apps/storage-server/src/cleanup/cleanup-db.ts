@@ -16,6 +16,7 @@ import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
 import { hasAiData, moveAiToShared } from './ai-move';
+import { getSettings } from './settings';
 
 export const CLEANUP_DB_FILENAME = 'cleanup.db';
 
@@ -23,6 +24,8 @@ export function cleanupDbPath(dbDir: string): string {
   return path.join(dbDir, CLEANUP_DB_FILENAME);
 }
 
+/** English books part A: the migration that writes the cleanup's libraries into settings. */
+export const LIBRARIES_LIST_VERSION = 62;
 /** Manga part B: the migration that gives every stage, pass and import run its library. */
 export const LIBRARY_SCOPE_VERSION = 38;
 /** WP22a: the audiobook cleanup's two libraries (audio_files rebuilt, the English stages). */
@@ -4091,6 +4094,28 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ALTER TABLE wrong_volume_books ADD COLUMN adds_json TEXT CHECK (adds_json IS NULL OR json_valid(adds_json));
     `,
   },
+  {
+    version: LIBRARIES_LIST_VERSION,
+    name: 'English books part A: the libraries the cleanup works on, in settings',
+    // english-library-plan.md 1.1 (the user's answer Q1 (a) and "the hardcoded japanese-library
+    // default removed", 2026-12-03): the list the server derived until now (the primary library,
+    // then the move's target), written once as the setting 'libraries', so a live server keeps
+    // exactly its libraries while the code no longer knows any folder by name. The server puts the
+    // list in _cleanup_libraries before this runs (migrateCleanup, derivedLibrariesOf); without it
+    // (a tool, a test) nothing is written and the list stays unset (derived at run time). A list
+    // already saved is never replaced.
+    sql: `
+      CREATE TEMP TABLE IF NOT EXISTS _cleanup_libraries (pos INTEGER NOT NULL, library_id TEXT NOT NULL);
+      INSERT INTO settings (key, value_json, updated_at)
+        SELECT 'libraries',
+               (SELECT json_group_array(library_id)
+                  FROM (SELECT library_id FROM _cleanup_libraries ORDER BY pos)),
+               CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE EXISTS (SELECT 1 FROM _cleanup_libraries)
+          AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'libraries');
+      DELETE FROM _cleanup_libraries;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
@@ -4125,6 +4150,27 @@ export function primaryLibraryOf(
   }
 }
 
+/**
+ * The libraries the cleanup worked on before migration LIBRARIES_LIST_VERSION, as
+ * CleanupService.cleanupLibraries() derived them: the primary library (primaryLibraryOf), then
+ * the reader library in the move's target folder (settings move.targetFolder), each once.
+ */
+export function derivedLibrariesOf(cleanup: Database.Database, main: Database.Database): string[] {
+  const out: string[] = [];
+  const primary = primaryLibraryOf(cleanup, main);
+  if (primary) out.push(primary);
+  try {
+    const folder = getSettings(cleanup).move.targetFolder;
+    const row = main.prepare('SELECT id FROM libraries WHERE folder = ?').get(folder) as
+      | { id: string }
+      | undefined;
+    if (row && !out.includes(row.id)) out.push(row.id);
+  } catch {
+    // No move target: the primary library alone.
+  }
+  return out;
+}
+
 export function cleanupSchemaVersion(db: Database.Database): number {
   return db.pragma('user_version', { simple: true }) as number;
 }
@@ -4142,6 +4188,11 @@ export interface CleanupMigrateOptions {
    * absent: the migration finds it from the database itself (the newest stage 1-5 batch).
    */
   primaryLibrary?: (db: Database.Database) => string | null;
+  /**
+   * English books part A: the libraries the cleanup works on, asked just before migration
+   * LIBRARIES_LIST_VERSION, which writes them into settings once. Absent: nothing is written.
+   */
+  cleanupLibraries?: (db: Database.Database) => string[];
 }
 
 export function migrateCleanup(db: Database.Database, opts: CleanupMigrateOptions = {}): number {
@@ -4173,6 +4224,15 @@ export function migrateCleanup(db: Database.Database, opts: CleanupMigrateOption
           db.exec('DELETE FROM _cleanup_primary');
           const primary = opts.primaryLibrary?.(db) ?? null;
           if (primary) db.prepare('INSERT INTO _cleanup_primary VALUES (?)').run(primary);
+        }
+        if (migration.version === LIBRARIES_LIST_VERSION) {
+          db.exec(
+            'CREATE TEMP TABLE IF NOT EXISTS _cleanup_libraries (pos INTEGER NOT NULL, library_id TEXT NOT NULL)',
+          );
+          db.exec('DELETE FROM _cleanup_libraries');
+          const libs = opts.cleanupLibraries?.(db) ?? [];
+          const put = db.prepare('INSERT INTO _cleanup_libraries VALUES (?, ?)');
+          libs.forEach((id, i) => put.run(i, id));
         }
         // Only references this migration breaks count (an older orphan elsewhere is not its own).
         const check = () =>
@@ -4243,6 +4303,7 @@ export function initCleanupDatabase(
         ? {
             beforeAiMove: (c) => void moveAiToShared(c, mainDb, dbDir, { log: opts.log }),
             primaryLibrary: (c) => primaryLibraryOf(c, mainDb),
+            cleanupLibraries: (c) => derivedLibrariesOf(c, mainDb),
           }
         : {},
     );

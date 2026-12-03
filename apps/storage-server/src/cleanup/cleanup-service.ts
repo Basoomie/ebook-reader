@@ -32,6 +32,8 @@ import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
 import { Stage2Analysis, type Stage2Progress } from './stage2';
 import { listFieldPauses, loadGold, resumeField } from './stage2-gate';
+import { hasStage, noRulesMessage, rulesForLanguage, type LangRules } from './lang/rules';
+import { setRuleCodeResolver } from './lang/scope';
 import { STAGE3_WAITING_SQL, Stage3Analysis, type PairRow, type Stage3Progress } from './stage3';
 import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
 import { oneTimePassesDone, Stage4Analysis, type Stage4Progress } from './stage4/analysis';
@@ -106,6 +108,18 @@ import {
   type StageMode,
   updateStage,
 } from './stages';
+
+/** English books part A: what a library's language rule set covers (the page's view). */
+export interface RulesSummary {
+  /** The stages that run in the library (stage 1 always). */
+  stages: number[];
+  /** The passes with cards, Calibre's trash and Replaced books. */
+  passes: boolean;
+  /** New arrivals into the library. */
+  arrivals: boolean;
+  /** Why only stage 1 and the safety checks run there; null with the language's rules. */
+  note: string | null;
+}
 
 export interface CheckResult {
   name: string;
@@ -304,6 +318,8 @@ export class CleanupService {
   constructor(private readonly opts: CleanupServiceOptions) {
     this.log = opts.log ?? console.log;
     this.logError = opts.logError ?? console.error;
+    // English books part A: the gate and pause code asks a library's language group here.
+    setRuleCodeResolver((lib) => this.rulesOf(lib).code || null);
     this.secrets = new SecretStore(opts.cleanup, opts.main);
     this.aiCore =
       opts.aiCore ??
@@ -337,7 +353,8 @@ export class CleanupService {
       new DiskPace({ settings: () => getSettings(this.db).disk, procDir: procDir() });
     this.trash = new CalibreTrash({
       db: opts.cleanup,
-      libraries: () => this.cleanupLibraries(),
+      // English books part A: only libraries whose language has the passes (Q2 (a)).
+      libraries: () => this.cleanupLibraries().filter((l) => this.rulesOf(l).passes),
       folderOf: (lib) => getLibrary(opts.main, lib)?.folder ?? null,
       lock: this.diskLock,
       pace: this.diskPace,
@@ -432,7 +449,15 @@ export class CleanupService {
       reader: () => this.stage3Reader(),
       counterBuild: opts.counterBuild ?? counterBuild(),
       targetLibrary: () => this.targetLibrary(),
-      libraries: () => this.cleanupLibraries(),
+      // English books part A: runs only in libraries whose language has the stages; a new copy
+      // is checked against every library for identical files, for the same text only within its
+      // language (Q18 (a)).
+      libraries: () => this.cleanupLibraries().filter((l) => this.rulesOf(l).arrivals),
+      allLibraries: () => this.cleanupLibraries(),
+      sameText: (a, b) => {
+        const code = this.rulesOf(a).code;
+        return code !== '' && code === this.rulesOf(b).code;
+      },
       libraryBusy: () => this.libraryBusy(),
       wantIngest: (lib) => {
         this.arrivalsIngestUntil.set(lib, Date.now() + 10 * 60_000);
@@ -492,15 +517,78 @@ export class CleanupService {
     null,
   );
 
-  /** The parts of a library (made on first use); without a library, parts with nothing in them. */
+  /**
+   * The parts of a library (made on first use); without a library, parts with nothing in them.
+   * English books part A: made under the rule set of the library's language; when the reader's
+   * language for it changes, made again once nothing of the old parts runs.
+   */
   lp(libraryId: string | null): LibraryParts {
     if (!libraryId) return this.noParts;
     let parts = this.partsByLibrary.get(libraryId);
+    const rules = this.rulesOf(libraryId);
+    if (parts && parts.rulesCode !== rules.code && parts.idle() && !this.stopped) {
+      this.log(
+        `Cleanup: the language of ${this.libraryName(libraryId)} changed; its stages follow the ${rules.code || 'no'} rules now`,
+      );
+      parts.analysis3?.close();
+      this.partsByLibrary.delete(libraryId);
+      parts = undefined;
+    }
     if (!parts) {
-      parts = this.makeParts(libraryId);
+      parts = this.makeParts(libraryId, rules);
+      parts.rulesCode = rules.code;
       this.partsByLibrary.set(libraryId, parts);
     }
     return parts;
+  }
+
+  /** English books part A: the language the reader records for a library (read each time). */
+  libraryLanguage(libraryId: string): string | null {
+    return getLibrary(this.opts.main, libraryId)?.language ?? null;
+  }
+
+  /**
+   * The rule set of a library's language (lang/rules.ts). NO_RULES (no language, or a language
+   * without rules): stage 1 and the safety checks only.
+   */
+  rulesOf(libraryId: string | null): LangRules {
+    return rulesForLanguage(libraryId ? this.libraryLanguage(libraryId) : null);
+  }
+
+  /** Why a stage can't run in a library whose language has no rules for it; null when it can. */
+  noRulesFor(libraryId: string | null, stage: number): string | null {
+    if (!libraryId || hasStage(this.rulesOf(libraryId), stage)) return null;
+    return noRulesMessage(this.libraryLanguage(libraryId), `Stage ${stage}`);
+  }
+
+  /** Why new arrivals can't run into a library (its language has no stages 2-5); null when they can. */
+  noArrivalsFor(libraryId: string | null): string | null {
+    if (!libraryId || this.rulesOf(libraryId).arrivals) return null;
+    return noRulesMessage(this.libraryLanguage(libraryId), 'New arrivals');
+  }
+
+  /**
+   * English books part A: a new or changed import pair into a library without its language's
+   * stages is refused (the import waits for stages 2 and 3: english-library-plan.md section 2).
+   * A pair saved before is left as it is.
+   */
+  arrivalPairsRefusal(value: unknown): string | null {
+    const pairs = (value as { pairs?: unknown } | null)?.pairs;
+    if (!Array.isArray(pairs)) return null;
+    const before = getSettings(this.db).arrivals.pairs;
+    for (const p of pairs as { id?: unknown; source?: unknown; libraryId?: unknown }[]) {
+      if (!p || typeof p.libraryId !== 'string' || !p.libraryId) continue;
+      if (before.some((b) => b.id === p.id && b.libraryId === p.libraryId)) continue;
+      const why = this.noArrivalsFor(p.libraryId);
+      if (why) return `${typeof p.source === 'string' && p.source ? p.source : 'A pair'}: ${why}`;
+    }
+    return null;
+  }
+
+  /** Why a pass (or Calibre's trash, or new arrivals) can't run in a library; null when it can. */
+  noPassesFor(libraryId: string | null, what = 'This pass'): string | null {
+    if (!libraryId || this.rulesOf(libraryId).passes) return null;
+    return noRulesMessage(this.libraryLanguage(libraryId), what);
   }
 
   /**
@@ -577,8 +665,11 @@ export class CleanupService {
     return [...this.partsByLibrary.values()];
   }
 
-  private makeParts(libraryId: string): LibraryParts {
+  private makeParts(libraryId: string, rules: LangRules): LibraryParts {
     const opts = this.opts;
+    // English books part A: a stage the language has no rules for is never made (null), as when
+    // the Calibre folder is not set up; its round and card say why (noRulesFor).
+    const calibreDir = opts.calibreDir;
     const analysis = opts.calibreDir
       ? new Stage1Analysis({
           cleanup: opts.cleanup,
@@ -589,44 +680,47 @@ export class CleanupService {
           log: this.log,
         })
       : null;
-    const analysis2 = opts.calibreDir
-      ? new Stage2Analysis({
-          cleanup: opts.cleanup,
-          libraryId,
-          main: opts.main,
-          calibreDir: opts.calibreDir,
-          cacheDir: opts.cacheDir,
-          dbDir: opts.dbDir ?? null,
-          log: this.log,
-        })
-      : null;
-    const analysis3 = opts.calibreDir
-      ? new Stage3Analysis({
-          cleanup: opts.cleanup,
-          libraryId,
-          main: opts.main,
-          calibreDir: opts.calibreDir,
-          cacheDir: opts.cacheDir,
-          dbDir: opts.dbDir ?? null,
-          reader: () => this.stage3Reader(),
-          counterBuild: opts.counterBuild ?? counterBuild(),
-          log: this.log,
-          // Manga part D1: the picture phase reads nothing while a batch is written.
-          calibreWriting: () => !!this.batches?.open(),
-        })
-      : null;
-    const analysis4 = opts.calibreDir
-      ? new Stage4Analysis({
-          cleanup: opts.cleanup,
-          libraryId,
-          main: opts.main,
-          calibreDir: opts.calibreDir,
-          cacheDir: opts.cacheDir,
-          dbDir: opts.dbDir ?? null,
-          queue: this.fetchQueue,
-          log: this.log,
-        })
-      : null;
+    const analysis2 =
+      calibreDir && hasStage(rules, 2)
+        ? new Stage2Analysis({
+            cleanup: opts.cleanup,
+            libraryId,
+            main: opts.main,
+            calibreDir,
+            cacheDir: opts.cacheDir,
+            dbDir: opts.dbDir ?? null,
+            log: this.log,
+          })
+        : null;
+    const analysis3 =
+      calibreDir && hasStage(rules, 3)
+        ? new Stage3Analysis({
+            cleanup: opts.cleanup,
+            libraryId,
+            main: opts.main,
+            calibreDir,
+            cacheDir: opts.cacheDir,
+            dbDir: opts.dbDir ?? null,
+            reader: () => this.stage3Reader(),
+            counterBuild: opts.counterBuild ?? counterBuild(),
+            log: this.log,
+            // Manga part D1: the picture phase reads nothing while a batch is written.
+            calibreWriting: () => !!this.batches?.open(),
+          })
+        : null;
+    const analysis4 =
+      calibreDir && hasStage(rules, 4)
+        ? new Stage4Analysis({
+            cleanup: opts.cleanup,
+            libraryId,
+            main: opts.main,
+            calibreDir,
+            cacheDir: opts.cacheDir,
+            dbDir: opts.dbDir ?? null,
+            queue: this.fetchQueue,
+            log: this.log,
+          })
+        : null;
     const stage4Ai = analysis4
       ? new Stage4Ai({
           db: opts.cleanup,
@@ -637,7 +731,7 @@ export class CleanupService {
         })
       : null;
     const stage5 =
-      analysis4 && stage4Ai
+      analysis4 && stage4Ai && hasStage(rules, 5)
         ? new Stage5({
             db: opts.cleanup,
             libraryId,
@@ -649,7 +743,7 @@ export class CleanupService {
           })
         : null;
     const bookmeter =
-      analysis4 && stage4Ai
+      analysis4 && stage4Ai && rules.passes
         ? new BookmeterMore({
             db: opts.cleanup,
             analysis: analysis4,
@@ -663,7 +757,8 @@ export class CleanupService {
             log: this.log,
           })
         : null;
-    const a4 = analysis4;
+    // The one-time passes come with the language's rules (Q2 (a)).
+    const a4 = rules.passes ? analysis4 : null;
     const seriesPairs = a4
       ? new SeriesPairs({
           db: opts.cleanup,
@@ -766,6 +861,7 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    if (!rules.passes) return parts;
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
       {
@@ -1029,16 +1125,51 @@ export class CleanupService {
   }
 
   /**
-   * Manga part B: the Calibre libraries the cleanup works on, primary first: the primary library
-   * (targetLibrary()) and the move's target (manga-library), when the reader has them.
+   * The Calibre libraries the cleanup works on, primary first. English books part A: the list in
+   * settings (`libraries`, in its order; a library the reader no longer has is left out). Unset
+   * (a server whose cleanup.db never had migration 62 run with ttsu.db: a tool, a test), derived
+   * as manga part B did: the chosen library (targetLibraryId), then the move's target.
    */
   cleanupLibraries(): string[] {
+    const list = getSettings(this.db).libraries;
+    if (list) return list.filter((id) => getLibrary(this.opts.main, id) !== null);
     const out: string[] = [];
     const primary = this.targetLibrary();
     if (primary) out.push(primary);
     const second = this.move?.targetLibrary() ?? null;
     if (second && !out.includes(second)) out.push(second);
     return out;
+  }
+
+  /**
+   * English books part A (the user's choice 2026-12-03): why a new list of the cleanup's
+   * libraries can't be saved; null when it can. A library added must be on in the reader with its
+   * language (today's message); a library taken out keeps all its state (adding it back resumes),
+   * but not while one of its batches is open, nor while it is the move's target and the move is
+   * not Off.
+   */
+  librariesChangeRefusal(next: unknown): string | null {
+    if (next === null) return null;
+    if (!Array.isArray(next)) return null; // the settings' own check words it
+    const ids = next.filter((v): v is string => typeof v === 'string');
+    const before = this.cleanupLibraries();
+    for (const id of ids) {
+      if (before.includes(id)) continue;
+      const lib = getLibrary(this.opts.main, id);
+      if (!lib) return `The reader has no library ${id}`;
+      if (!lib.enabled || !lib.language || !lib.available)
+        return `Switch the library "${lib.folder || id}" on in the reader, with its language, first`;
+    }
+    const open = this.batches.open();
+    for (const id of before) {
+      if (ids.includes(id)) continue;
+      const name = this.libraryName(id);
+      if (open && (open.libraryId === id || open.targetLibraryId === id))
+        return `A batch of ${name} is being applied: take it out of the cleanup after it`;
+      if (this.move.targetLibrary() === id && this.move.state().mode !== 'off')
+        return `${name} is the move's target: switch the move Off first`;
+    }
+    return null;
   }
 
   /** The library a request names (?library=), else the primary library. */
@@ -1072,12 +1203,16 @@ export class CleanupService {
     }
   }
 
+  /**
+   * The primary library: the first of the cleanup's libraries. English books part A: no folder
+   * is known by name (the japanese-library default went; cleanup.db 62 wrote the list it gave).
+   * Unset list: the chosen library (targetLibraryId), else none.
+   */
   targetLibrary(): string | null {
-    const id = getSettings(this.db).targetLibraryId;
-    if (id && getLibrary(this.opts.main, id)) return id;
-    // Default: the library in the folder "japanese-library" (the plan's scope), if any.
-    const lib = listLibraries(this.opts.main).find((l) => l.folder === 'japanese-library');
-    return lib?.id ?? null;
+    const s = getSettings(this.db);
+    if (s.libraries) return this.cleanupLibraries()[0] ?? null;
+    const id = s.targetLibraryId;
+    return id && getLibrary(this.opts.main, id) ? id : null;
   }
 
   /** Records the sidecar's heartbeat and its safety-check results. */
@@ -1350,6 +1485,8 @@ export class CleanupService {
     }
     const target = this.libraryOr(libraryId);
     if (!target) throw new Error('Choose the library first');
+    const noRules = mode !== 'off' ? this.noRulesFor(target, stage) : null;
+    if (noRules) throw new Error(noRules);
     setStageMode(this.db, target, stage, mode);
     const P = this.lp(target);
     const analysis =
@@ -1385,6 +1522,8 @@ export class CleanupService {
         'A new-arrivals run is working on its books; run the analysis again after it',
       );
     if (!target) throw new Error('Choose the library first');
+    const noRules = this.noRulesFor(target, stage);
+    if (noRules) throw new Error(noRules);
     const P = this.lp(target);
     if (stage === 5) {
       const p5 = P.stage5?.restart(target);
@@ -1992,6 +2131,8 @@ export class CleanupService {
     const t = getLibrary(this.opts.main, target);
     if (!t || !t.enabled || !t.language)
       return `Switch the library "${t?.folder ?? target}" on in the reader, with its language, first`;
+    if (!this.cleanupLibraries().includes(target))
+      return `Add the library "${t.folder}" to the cleanup's libraries first (Settings tab)`;
     if (!this.calibreLibraryOf(target))
       return `The content server doesn't list the library "${t.folder}"`;
     const check = this.checks().find((c) => c.name === 'move_target');
@@ -2488,7 +2629,7 @@ export class CleanupService {
         stage.mode === 'off'
           ? null
           : target
-            ? 'The Calibre folder is not set up'
+            ? (this.noRulesFor(target, 5) ?? 'The Calibre folder is not set up')
             : 'Choose the library';
       return;
     }
@@ -2804,7 +2945,7 @@ export class CleanupService {
         stage.mode === 'off'
           ? null
           : target
-            ? 'The Calibre folder is not set up'
+            ? (this.noRulesFor(target, 4) ?? 'The Calibre folder is not set up')
             : 'Choose the library';
       return;
     }
@@ -3509,7 +3650,7 @@ export class CleanupService {
         stage.mode === 'off'
           ? null
           : target
-            ? 'The Calibre folder is not set up'
+            ? (this.noRulesFor(target, 3) ?? 'The Calibre folder is not set up')
             : 'Choose the library';
       return;
     }
@@ -3767,7 +3908,7 @@ export class CleanupService {
         stage.mode === 'off'
           ? null
           : target
-            ? 'The Calibre folder is not set up'
+            ? (this.noRulesFor(target, 2) ?? 'The Calibre folder is not set up')
             : 'Choose the library';
       return;
     }
@@ -4336,6 +4477,8 @@ export class CleanupService {
     const present = lib ? presentBookCount(this.opts.main, lib.id) : undefined;
     return {
       stages: target ? listStages(this.db, target) : [],
+      // English books part A: what this library's language rule set covers.
+      rules: target ? this.rulesSummary(target) : null,
       cleanupLibraries: this.cleanupLibraries().map((id) => this.librarySummary(id)),
       // The disk lock shared with the audiobook cleanup (WP21a).
       disk: this.diskLock.state(),
@@ -4354,6 +4497,11 @@ export class CleanupService {
         id: l.id,
         name: l.name,
         folder: l.folder,
+        // English books part A: what the cleanup's list editor shows for each reader library.
+        language: l.language,
+        enabled: l.enabled,
+        available: l.available,
+        rules: this.rulesSummary(l.id),
       })),
       // The content server's name for the library to clean (found automatically if possible).
       calibre:
@@ -4386,6 +4534,20 @@ export class CleanupService {
   }
 
   /**
+   * English books part A: what a library's language rule set covers, for the page (stage 1 and
+   * the safety checks always run).
+   */
+  rulesSummary(id: string): RulesSummary {
+    const r = this.rulesOf(id);
+    return {
+      stages: [1, ...r.stages],
+      passes: r.passes,
+      arrivals: r.arrivals,
+      note: r.stages.length ? null : noRulesMessage(this.libraryLanguage(id), 'The cleanup'),
+    };
+  }
+
+  /**
    * One library's line for the page (the picker's buttons, the columns' headings): its name,
    * its books in the reader's index, how many stages are On or in Preview, whether one is
    * paused. The count is cached per library by the reader's index version (presentBookCount).
@@ -4399,6 +4561,8 @@ export class CleanupService {
     on: number;
     preview: number;
     paused: boolean;
+    language: string | null;
+    rules: RulesSummary;
   } {
     const lib = getLibrary(this.opts.main, id);
     const stages = listStages(this.db, id).filter((s) => s.stage >= 1 && s.stage <= 5);
@@ -4413,6 +4577,9 @@ export class CleanupService {
       paused:
         stages.some((s) => s.pauseReason !== null) ||
         [2, 4, 5].some((st) => listFieldPauses(this.db, id, st).length > 0),
+      // English books part A: the language's rule set (stage 1 and the safety checks always run).
+      language: this.libraryLanguage(id),
+      rules: this.rulesSummary(id),
     };
   }
 }
