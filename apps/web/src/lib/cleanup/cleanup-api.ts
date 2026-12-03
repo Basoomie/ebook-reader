@@ -1177,6 +1177,8 @@ export interface EbookGate {
   wrong: { id: string; title: string; got: number | null; want: number[] | null }[];
   /** Labels whose Calibre ids were followed to the books that took their place. */
   followed?: { id: string; from: number[]; to: number[] }[];
+  /** Automatic pairs to ebooks added after the labels were made: never judged by them, listed. */
+  addedLater?: { id: string; title: string; got: number; ebook: string | null }[];
   error: string | null;
 }
 

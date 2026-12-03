@@ -40,7 +40,7 @@ import {
   type PairResult,
 } from './ebook-pair';
 import { readEbookPage, snapshotIdentity, type EbookBook } from './ebook-snapshot';
-import { ebookSuccessors, type FollowedLabel } from './ebook-successors';
+import { ebookAddedLater, ebookSuccessors, type FollowedLabel } from './ebook-successors';
 import type { SeriesEntry } from './meta-rules';
 import type { UnitInputs } from './stage4-online';
 
@@ -238,19 +238,31 @@ export interface EbookGate {
   wrong: { id: string; title: string; got: number | null; want: number[] | null }[];
   /** Labels whose Calibre ids were followed to the books that took their place. */
   followed?: FollowedLabel[];
+  /**
+   * Automatic pairs to an ebook added to Calibre after the labels were made, which no label
+   * names: the labels can't say whether they are right, so they never fail the gate; listed.
+   */
+  addedLater?: { id: string; title: string; got: number; ebook: string | null }[];
   error: string | null;
 }
 
-/**
- * `follow`: a labeled book replaced by a better copy, removed as a copy, folded or moved back
- * counts its successor (ebook-successors.ts); without it the labels are taken as written.
- */
+export interface EbookGateRecords {
+  /** A labeled book replaced by a better copy, removed as a copy, folded or moved back counts its successor (ebook-successors.ts). */
+  follow?: (ids: number[]) => number[];
+  /** The ebook was added to Calibre after the labels were made (ebook-successors.ts). */
+  addedLater?: (id: number) => boolean;
+}
+
+/** Without `records` the labels are taken as written. */
 export function scoreEbookGate(
   labels: EbookLabel[],
   unitOf: (torrent: string) => string | null,
-  pairOf: (unit: string) => { cls: string; id: number | null; title: string } | null,
-  follow?: (ids: number[]) => number[],
+  pairOf: (
+    unit: string,
+  ) => { cls: string; id: number | null; title: string; ebook?: string | null } | null,
+  records: EbookGateRecords = {},
 ): EbookGate {
+  const { follow, addedLater } = records;
   const g: EbookGate = {
     passed: false,
     labels: labels.length,
@@ -258,8 +270,11 @@ export function scoreEbookGate(
     kinds: {},
     wrong: [],
     followed: [],
+    addedLater: [],
     error: null,
   };
+  // An ebook any label names was seen by whoever wrote the labels.
+  const named = new Set(labels.flatMap((l) => l.calibre ?? []));
   for (const l of labels) {
     const k = (g.kinds[l.kind] ??= {
       withEbook: 0,
@@ -284,6 +299,16 @@ export function scoreEbookGate(
         g.followed!.push({ id: l.id, from, to });
         want = to;
       }
+    }
+    if (
+      p.cls === 'auto' &&
+      p.id !== null &&
+      !(want ?? []).includes(p.id) &&
+      !named.has(p.id) &&
+      addedLater?.(p.id)
+    ) {
+      g.addedLater!.push({ id: l.id, title: p.title, got: p.id, ebook: p.ebook ?? null });
+      continue;
     }
     if (want) k.withEbook++;
     else k.none++;
@@ -1364,7 +1389,9 @@ export class AudioStage8 {
     if (!l.labels)
       return { passed: false, labels: 0, notFound: [], kinds: {}, wrong: [], error: l.error };
     const pairOf = this.db.prepare(
-      'SELECT class, calibre_id, audio_title FROM audio_ebook_pairs WHERE unit_key = ?',
+      `SELECT p.class, p.calibre_id, p.audio_title, b.title AS ebook FROM audio_ebook_pairs p
+       LEFT JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
+       WHERE p.unit_key = ?`,
     );
     const cal = this.deps.calibre();
     return scoreEbookGate(
@@ -1372,11 +1399,16 @@ export class AudioStage8 {
       this.unitFinder(),
       (u) => {
         const r = pairOf.get(u) as
-          | { class: string; calibre_id: number | null; audio_title: string }
+          | { class: string; calibre_id: number | null; audio_title: string; ebook: string | null }
           | undefined;
-        return r ? { cls: r.class, id: r.calibre_id, title: r.audio_title } : null;
+        return r ? { cls: r.class, id: r.calibre_id, title: r.audio_title, ebook: r.ebook } : null;
       },
-      cal ? ebookSuccessors(this.db, cal.libraryId) : undefined,
+      cal
+        ? {
+            follow: ebookSuccessors(this.db, cal.libraryId),
+            addedLater: ebookAddedLater(this.db, cal.libraryId),
+          }
+        : {},
     );
   }
 
