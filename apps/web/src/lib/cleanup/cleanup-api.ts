@@ -282,8 +282,12 @@ export interface Stage4Status {
   readings: { state: string; n: number }[];
   natively: { listed: number; read: number | null; withIsbn: number | null; asins: number };
   fields: { field: string; class: string; n: number }[];
-  /** Stage 4's re-read of empty file reads, while it runs (REREAD_VERSION). */
+  /**
+   * Stage 4's re-read of empty file reads (REREAD_VERSION) or of failed ones (ERROR_READ_VERSION:
+   * kind 'failed'), while it runs.
+   */
   reread?: {
+    kind?: 'empty' | 'failed';
     done: number;
     total: number;
     read: number;

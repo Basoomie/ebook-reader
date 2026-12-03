@@ -4134,6 +4134,14 @@ export class BookArrivals {
       p.stage4 = a4.arrivalView(lib4, run.id);
       this.save(run.id, p);
     }
+    if (!p.stage4Read && this.deps.batches.awaitingIngest(2, libraryId)) {
+      // Stage 4 reads each file where the reader's snapshot has it and compares with Calibre's
+      // values there: a stage-2 write it hasn't taken in renamed the book's folder (Calibre names
+      // it after the title and author), so the read found no file and the book was never decided
+      // (723 books of runs 8-34, read 5-23 s after their stage-2 batch, 2026-12-03).
+      waitFor(p, 'index', "Waiting for the reader's index to take in stage 2's changes");
+      return 'wait';
+    }
     if (!p.stage4Read) {
       // Resumable: only the books without a row of this run's view yet.
       const seen = new Set(

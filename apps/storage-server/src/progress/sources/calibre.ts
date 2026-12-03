@@ -41,6 +41,7 @@ const STAGE4_PASSES = [
   'bookwalkerRetry',
   'bookmeterEditions',
   'repick',
+  'errorRead',
 ];
 
 interface StageRow {

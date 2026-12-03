@@ -326,15 +326,25 @@ export function booksLine(status: Stage4Status): string {
  * for the whole Preview): while any book waits for the sites. The lookups never had a bar, only
  * booksLine (the user, 2026-11-22: "why do I not see the progress?").
  */
-/** The re-read of files first read with no text (stage 4's one-time pass), while it runs. */
+/**
+ * The re-read of files first read with no text, or of files whose read failed (stage 4's one-time
+ * passes), while it runs.
+ */
 export function rereadBar(status: Stage4Status): ProgressBar | null {
   const r = status.reread;
   if (!r || !r.total) return null;
-  const parts = [
-    `Reading again the files first read with no text: ${n(r.done)} of ${n(r.total)} books`,
-    `${n(r.read)} read again`,
-    `${n(r.changed)} have text`
-  ];
+  const parts =
+    r.kind === 'failed'
+      ? [
+          `Reading again the files that couldn’t be read: ${n(r.done)} of ${n(r.total)} books`,
+          `${n(r.changed)} read now`,
+          `${n(r.read - r.changed)} still can’t be read`
+        ]
+      : [
+          `Reading again the files first read with no text: ${n(r.done)} of ${n(r.total)} books`,
+          `${n(r.read)} read again`,
+          `${n(r.changed)} have text`
+        ];
   return {
     label: parts.join(' · '),
     fraction: Math.min(1, r.done / r.total),

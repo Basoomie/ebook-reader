@@ -3327,7 +3327,10 @@ export class CleanupService {
     }
     const fields = P.fields4Cache.value;
     if (!P.reread4Cache || now - P.reread4Cache.at > 30_000)
-      P.reread4Cache = { at: now, value: P.analysis4?.rereadBar(p, now) ?? null };
+      P.reread4Cache = {
+        at: now,
+        value: P.analysis4?.rereadBar(p, now) ?? P.analysis4?.errorReadBar(p, now) ?? null,
+      };
     const reread = P.reread4Cache.value;
     const ai = P.stage4Ai?.progress() ?? null;
     const value = {
@@ -3340,7 +3343,8 @@ export class CleanupService {
       readings,
       natively: { ...natively, asins: nativelyAsins },
       fields,
-      // The empty file reads read again (REREAD_VERSION), while that pass runs.
+      // The empty (REREAD_VERSION) or failed (ERROR_READ_VERSION) file reads read again, while
+      // that pass runs.
       reread,
       // Counted once when the AI check finished (reading the proposals' evidence took 5 s).
       unconfirmed: Object.entries(ai?.unconfirmed ?? {}).map(([field, n]) => ({ field, n })),
