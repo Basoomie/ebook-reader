@@ -496,3 +496,86 @@ describe('the pipelines', () => {
     }
   });
 });
+
+describe('the pages and text for a mokuro reader', () => {
+  it('downloads the read pages as a CBZ named as the .mokuro names them, and the .mokuro', async () => {
+    const { ZipFile } = await import('../src/migration/zip-read');
+    const { createHash } = await import('crypto');
+    const t = await setup();
+    const id = t.bookId(HITSUJI);
+    // The book's file in the test library becomes a small EPUB with two pictures.
+    const { getBookFileFor } = await import('../src/catalog/queries');
+    const { locateCalibreFile } = await import('../src/catalog/file-hashes');
+    const { writeStoredZip } = await import('../src/cleanup/arrivals/zip-write');
+    const loc = getBookFileFor(t.e.db, { id: 'x' }, id)!;
+    const epub = (await locateCalibreFile(t.calibreDir, loc))!.file;
+    const pics = [Buffer.from('picture one'), Buffer.from('picture two')];
+    const ws = fs.createWriteStream(epub);
+    await writeStoredZip(
+      [
+        { name: 'mimetype', data: Buffer.from('application/epub+zip'), size: 20 },
+        ...pics.map((d, i) => ({ name: `OEBPS/i${i}.jpg`, data: d, size: d.length })),
+      ],
+      ws,
+    );
+    await new Promise((r) => ws.end(r));
+    const zip = await ZipFile.open(epub, (f) => fs.promises.open(f, 'r'));
+    const picks = zip.entries.filter((e) => e.name.endsWith('.jpg'));
+    const datas = await Promise.all(picks.map((e) => zip.readBytes(e, 1e8)));
+    await zip.close();
+    const u = upload('manga', 2);
+    u.manifest.pages = picks.map((e, i) => ({
+      page: i + 1,
+      file: `${String(i + 1).padStart(4, '0')}.jpg`,
+      path: e.name,
+      sha256: createHash('sha256').update(datas[i]).digest('hex'),
+      doc: 'x',
+    })) as never;
+    t.ocr.enqueue((t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id, id, 'manga');
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    expect((await t.sendResult(job.id, u)).body.state).toBe('done');
+    const bin = (url: string) =>
+      request(t.app)
+        .get(url)
+        .set(t.auth)
+        .buffer(true)
+        .parse((res, cb) => {
+          const c: Buffer[] = [];
+          res.on('data', (d: Buffer) => c.push(d));
+          res.on('end', () => cb(null, Buffer.concat(c)));
+        });
+    const cbz = await bin(`/api/v1/books/${id}/ocr/download/cbz`);
+    expect(cbz.status).toBe(200);
+    expect(Number(cbz.headers['content-length'])).toBe((cbz.body as Buffer).length);
+    const out = path.join(t.data, 'out.cbz');
+    fs.writeFileSync(out, cbz.body as Buffer);
+    const back = await ZipFile.open(out, (f) => fs.promises.open(f, 'r'));
+    expect(back.entries.map((e) => e.name)).toEqual(['0001.jpg', '0002.jpg']);
+    expect(await back.readBytes(back.get('0002.jpg')!, 1e8)).toEqual(datas[1]);
+    await back.close();
+    const mk = await request(t.app).get(`/api/v1/books/${id}/ocr/download/mokuro`).set(t.auth);
+    const doc = JSON.parse(mk.text);
+    expect(doc.pages.map((p: { img_path: string }) => p.img_path)).toEqual([
+      '0001.jpg',
+      '0002.jpg',
+    ]);
+    expect(doc.volume).toBeTruthy();
+    expect(doc.volume_uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4/);
+    expect(Object.keys(doc.pages[0].blocks[0]).sort()).toEqual([
+      'box',
+      'font_size',
+      'lines',
+      'lines_coords',
+      'vertical',
+    ]);
+    // A page that changed since the reading is refused.
+    t.e.db.prepare('UPDATE ocr_files SET dir = dir WHERE 1').run();
+    const man = path.join(t.data, 'ocr', t.ocr.store.current(id)!.dir, 'manifest.json');
+    fs.chmodSync(man, 0o666);
+    const m = JSON.parse(fs.readFileSync(man, 'utf8'));
+    m.pages[0].sha256 = 'f'.repeat(64);
+    fs.writeFileSync(man, JSON.stringify(m));
+    expect((await bin(`/api/v1/books/${id}/ocr/download/cbz`)).status).toBe(409);
+  });
+});

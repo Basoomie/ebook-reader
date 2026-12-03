@@ -1424,6 +1424,15 @@ export class LibraryApi {
     ).json()) as BookOcr;
   }
 
+  /** Manga part E: the pages (.cbz) or the text (.mokuro) for a mokuro reader. */
+  async downloadOcr(id: string, what: 'cbz' | 'mokuro', signal: AbortSignal): Promise<Blob> {
+    const response = await this.get(`/books/${encodeURIComponent(id)}/ocr/download/${what}`, {
+      signal,
+      timeoutSeconds: 0
+    });
+    return response.blob();
+  }
+
   /** Manga part E: read the book's pages with one method (a new version; the old one is kept). */
   async startBookOcr(bookId: string, kind: OcrKind, options?: RequestOptions): Promise<void> {
     await this.post(`/books/${encodeURIComponent(bookId)}/ocr-job`, { kind }, options);
