@@ -316,6 +316,12 @@ interface Evidence2 {
   extra?: Record<string, { old: unknown; new: unknown }> | null;
   epub?: { path: string; size: number | null; mtimeMs: number | null };
   cover?: { entry: string; sha256: string; hadCover: boolean };
+  /**
+   * Converted books' placeholders (placeholders/pass.ts): the picture Calibre had before a
+   * placeholder cover replaced it, written back from the cover archive (by its SHA-256). Calibre
+   * holds the placeholder (a cover) at the analysis; `lastModified` is the book's then.
+   */
+  restoreCover?: { sha256: string };
 }
 
 export interface Stage2SidecarBook {
@@ -1039,6 +1045,14 @@ export class Stage2Batches {
         return EDITED;
       return null;
     }
+    if (r.field === 'cover' && ev.restoreCover) {
+      // An archived picture put back over a placeholder: Calibre must still hold that cover.
+      if (!book.hasCover) return EDITED;
+      if (!sameTime(book.lastModified, ev.lastModified)) return EDITED;
+      if (!this.archive?.file(ev.restoreCover.sha256))
+        return 'The earlier cover is not in the archive';
+      return null;
+    }
     if (r.field === 'cover') {
       if (!ev.epub || !ev.cover) return 'No cover facts';
       const st = book.filePath ? await statFile(resolveInside(libDir, book.filePath)) : null;
@@ -1373,7 +1387,9 @@ export class Stage2Batches {
       const cv =
         this.stage === 4
           ? { hadCover: (ev as { hadCover?: boolean }).hadCover === true }
-          : ev.cover;
+          : ev.restoreCover
+            ? { hadCover: true }
+            : ev.cover;
       // A cover can't be compared through `list`: a book that had one and changed since the
       // analysis is left alone; one that had none must still have none.
       // Verified before (the sidecar restarted): a write since then shows as a new last_modified.
@@ -1895,6 +1911,24 @@ export class Stage2Batches {
       return { bytes: out4.bytes, ext: out4.ext, sha256: out4.sha256 };
     }
     const ev = JSON.parse(r.evidence_json) as Evidence2;
+    if (ev.restoreCover) {
+      // Converted books' placeholders: the earlier picture from the cover archive, as kept.
+      const file = this.archive?.file(ev.restoreCover.sha256) ?? null;
+      const kept = file ? await fs.promises.readFile(file).catch(() => null) : null;
+      if (!kept) throw new BatchError(409, 'cover_gone', 'The earlier cover is not in the archive');
+      if (createHash('sha256').update(kept).digest('hex') !== ev.restoreCover.sha256)
+        throw new BatchError(
+          409,
+          'cover_changed',
+          'The archived cover does not read back the same',
+        );
+      const sr = getSettings(this.db).covers;
+      const outR = await coverForCalibre(kept, {
+        maxBytes: sr.maxMb * 1024 * 1024,
+        maxSide: sr.maxSide,
+      });
+      return { bytes: outR.bytes, ext: outR.ext, sha256: outR.sha256 };
+    }
     if (!ev.cover || !ev.epub) throw new BatchError(404, 'not_found', 'No cover facts');
     const libDir = this.libDir(batch.libraryId);
     // Where the analysis read the EPUB, else where the book is now: every Calibre write can

@@ -22,7 +22,7 @@ import { snapshotFile } from '../calibre/indexer';
 import { getLibrary } from '../calibre/libraries';
 import { currentCalibreEpub } from '../calibre/live-lookup';
 import { resolveInside, statFile } from '../calibre/source-fs';
-import { blankFileFacts, isConvertedBook } from './arrivals/converted-books';
+import { blankFileFacts, convertedKindOf } from './arrivals/converted-books';
 import { calibreCoverFacts, readFileMetadata } from './file-metadata';
 import { getSettings, type CleanupSettings } from './settings';
 import { Pacer } from './stage1';
@@ -112,11 +112,13 @@ export function loadEvidence(
 }
 
 /**
- * A converted picture book's file facts without calibre's placeholder metadata (manga part C:
- * converted-books.ts); every other book's as read.
+ * A converted book's file facts without calibre's placeholder metadata (manga part C and the
+ * formats pass's conversions without source metadata: converted-books.ts); every other book's
+ * as read.
  */
 function convertedBlank(db: Database.Database, uuid: string, ev: FileEvidence): FileEvidence {
-  return ev.file && isConvertedBook(db, uuid) ? { ...ev, file: blankFileFacts(ev.file) } : ev;
+  const kind = ev.file ? convertedKindOf(db, uuid) : null;
+  return ev.file && kind ? { ...ev, file: blankFileFacts(ev.file, kind) } : ev;
 }
 
 export type Stage2Phase = 'read' | 'propose' | 'done';

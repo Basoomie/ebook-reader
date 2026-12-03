@@ -15,6 +15,7 @@ import type {
 import type { ArrivalsStatus } from './arrivals-text';
 import type { MoveBook, MoveHold, MoveMode, MoveStatus } from './move-text';
 import type { InheritMode, InheritStatus } from './inherit-text';
+import type { PlaceholderMode, PlaceholderStatus } from './placeholders-text';
 import type { FormatsBook, FormatsList, FormatsMode, FormatsStatus } from './formats-text';
 import type { TrashMode, TrashStatus } from './trash-text';
 import type {
@@ -791,7 +792,13 @@ export interface CleanupSettings {
   libraryChangedPausePercent: number;
   /** A batch pauses its stage only when more than this share of its items failed. */
   failedPausePercent: number;
-  covers: { maxMb: number; maxSide: number; sameDistance: number; largerPercent: number };
+  covers: {
+    maxMb: number;
+    maxSide: number;
+    sameDistance: number;
+    largerPercent: number;
+    blankEntropy: number;
+  };
   /** Missing on an older server. */
   duplicates?: DuplicateSettings;
   /** The audiobook cleanup (WP21a); missing on an older server. */
@@ -3236,6 +3243,19 @@ export class CleanupApi {
   }
 
   // ---- Replaced books: what a better copy takes over from the book it replaced ----
+
+  placeholders(offset = 0): Promise<PlaceholderStatus> {
+    return this.request(
+      'GET',
+      `/cleanup/placeholders?offset=${offset}`
+    ) as Promise<PlaceholderStatus>;
+  }
+
+  setPlaceholdersMode(mode: PlaceholderMode): Promise<PlaceholderStatus> {
+    return this.request('PUT', '/cleanup/placeholders/mode', {
+      mode
+    }) as Promise<PlaceholderStatus>;
+  }
 
   inherit(offset = 0): Promise<InheritStatus> {
     return this.request('GET', `/cleanup/inherit?offset=${offset}`) as Promise<InheritStatus>;

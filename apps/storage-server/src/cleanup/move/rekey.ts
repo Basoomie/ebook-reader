@@ -46,6 +46,8 @@ const WITH_ID = [
   // Book covers (edits/cover-archive.ts, cleanup.db v37): the pictures kept and still wanted.
   'cover_archive',
   'cover_archive_wanted',
+  // Converted books' placeholders (placeholders/pass.ts, cleanup.db 63): one row per book.
+  'calibre_placeholder_books',
 ];
 /** Tables keyed by (library_id, calibre_uuid) without a calibre_id. */
 const WITHOUT_ID = [
@@ -58,6 +60,8 @@ const WITHOUT_ID = [
   'link_discovery_spot',
   'bookmeter_listing_waiters',
   'bookmeter_listing_spot',
+  // Stage 4's books to look up again (cleanup.db 63).
+  'stage4_relook',
 ];
 
 /**

@@ -320,11 +320,12 @@ registerProgressSource({
   },
 });
 
-// ---- batches (the apply helper's writes; Replaced books writes only through them) ----
+// ---- batches (the apply helper's writes; Replaced books and the converted books'
+// placeholders write only through them) ----
 
 registerProgressSource({
   id: 'calibre-batches',
-  tables: ['batches', 'calibre_inherit_state'],
+  tables: ['batches', 'calibre_inherit_state', 'calibre_placeholder_state'],
   list(env) {
     const db = env.cleanupDb;
     if (!db) return [];
