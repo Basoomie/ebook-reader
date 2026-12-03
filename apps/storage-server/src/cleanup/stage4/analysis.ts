@@ -1351,6 +1351,12 @@ export class Stage4Analysis {
     return this.byUuid?.get(uuid) ?? null;
   }
 
+  /** Calibre's title now, from the snapshot (the series step's rules-25 check). */
+  calibreTitle(p: Stage4Progress, uuid: string): string | null {
+    this.loadSnapshot(p.libraryId);
+    return this.book(uuid)?.title ?? null;
+  }
+
   private record(book: Stage2Book, ref: RefFile, ev: OnlineEvidence): RefRecord {
     const r = this.baseRecord(book, ref, ev);
     // BookWalker settles the book: the rules read its page in Amazon's place.

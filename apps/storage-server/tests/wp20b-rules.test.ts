@@ -395,8 +395,9 @@ describe('titles Calibre would turn into bad folder names (NAS run 2026-11-14)',
     expect(
       repeatsItself(cleanTitle(`${longVolume}【電子書籍限定書き下ろしSS付き】 ${series}`)),
     ).toBe(true);
+    // A store's series tag after the title goes with the title rules (stage 4 rules 25).
+    expect(cleanTitle('怪盗探偵山猫 「怪盗探偵山猫」シリーズ')).toBe('怪盗探偵山猫');
     for (const t of [
-      '怪盗探偵山猫 「怪盗探偵山猫」シリーズ',
       'Another エピソードS（角川文庫版） Another',
       'おしかけメイド隊2 おしかけメイド隊シリーズ',
     ]) {

@@ -92,7 +92,11 @@ import {
 // image-only (the reader read no pages of <opf:itemref> / single-quoted packages); 23: a series
 // name wrapped whole in 「」/『』 is written without them (series-wrap.ts); 24: the series step
 // proposes those books outside the analysis too (new arrivals, inherit, series pairs: proposesAgain).
-export const STAGE4_RULES_VERSION = 24;
+// 25: a store's series tag after the title (「三毛猫ホームズ」シリーズ) goes with the title rules, and a
+// title whose only change is that is written over a title the cleanup wrote (title-rules.ts), also a
+// tag the models kept (13536) and Amazon's half-width ｢｣; the series step proposes again the books
+// outside the analysis whose Calibre title carries one (new arrivals: 三毛猫ホームズ 25-31).
+export const STAGE4_RULES_VERSION = 25;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;
