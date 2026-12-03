@@ -65,6 +65,7 @@ import {
 } from '$lib/recently-viewed/settings';
 import { libraryThemes$ } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
+import { wordCountLanguages$ } from '$lib/library/count-unit';
 import {
   seriesKeptMaxPercent$,
   seriesKeptMinMonths$,
@@ -123,6 +124,7 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   recentlyViewedTags: recentlyViewedTags$,
   nextInSeriesOn: nextInSeriesOn$,
   nextInSeriesBonus: nextInSeriesBonus$,
+  wordCountLanguages: wordCountLanguages$,
   seriesKeptMinReaders: seriesKeptMinReaders$,
   seriesKeptNeighbourPercent: seriesKeptNeighbourPercent$,
   seriesKeptMaxPercent: seriesKeptMaxPercent$,

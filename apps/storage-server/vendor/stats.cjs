@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server copy of the Stats page code, bundled
  * from the web app (apps/web/src/lib/stats/server-entry.ts).
  * Rebuild with `pnpm build:server-stats` in apps/web after changing that code.
- * build: 498931e088698832
+ * build: eae8f99de9450958
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -348,6 +348,12 @@ function periodToParam(period) {
 }
 
 // src/lib/stats/stats-view.ts
+function emptyWordTotals() {
+  return { words: 0, speedSeconds: 0, speedWords: 0 };
+}
+function wordSpeed(totals) {
+  return totals.speedSeconds > 0 ? Math.round(60 * totals.speedWords / totals.speedSeconds) : 0;
+}
 function unknownBookTitle(bookId) {
   return `Unknown book (${bookId.slice(0, 8)})`;
 }
@@ -375,9 +381,28 @@ function inManualCompletion(entry, readThroughs) {
   const rt = readThroughOfEntry(rts, entry);
   return !!rt?.finished && rt.manual;
 }
-function addCounted(totals, entry, readThroughs) {
+function ratioOf(books, bookId) {
+  const r = books.get(bookId)?.wordRatio;
+  return typeof r === "number" && r > 0 ? r : null;
+}
+function addCounted(totals, entry, readThroughs, ratio = null, words) {
   if (entry.excluded) return;
-  addToTotals(totals, inManualCompletion(entry, readThroughs) ? { ...entry, chars: 0 } : entry);
+  const e = inManualCompletion(entry, readThroughs) ? { ...entry, chars: 0 } : entry;
+  if (ratio === null) {
+    addToTotals(totals, e);
+    return;
+  }
+  totals.entries += 1;
+  totals.lookups += e.lookups;
+  const w = words?.();
+  if (w) w.words += e.chars * ratio;
+  if (e.source !== "completion") {
+    totals.seconds += e.seconds;
+    if (w) {
+      w.speedSeconds += e.seconds;
+      w.speedWords += e.chars * ratio;
+    }
+  }
 }
 var byTime = (a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id);
 function buildStatsView(input) {
@@ -388,6 +413,18 @@ function buildStatsView(input) {
   const dayMap = /* @__PURE__ */ new Map();
   const bookMap = /* @__PURE__ */ new Map();
   const summary = emptyTotals();
+  const heatmapWords = /* @__PURE__ */ new Map();
+  const heatWordsOf = (day) => {
+    let w = heatmapWords.get(day);
+    if (!w) heatmapWords.set(day, w = emptyWordTotals());
+    return w;
+  };
+  const wordSummary = emptyWordTotals();
+  let anyWords = false;
+  const summaryWords = () => {
+    anyWords = true;
+    return wordSummary;
+  };
   const bookRow = (bookId) => {
     let row = bookMap.get(bookId);
     if (!row) {
@@ -402,16 +439,18 @@ function buildStatsView(input) {
         lookups: 0,
         completed: false,
         manual: false,
-        totals: emptyTotals()
+        totals: emptyTotals(),
+        wordTotals: emptyWordTotals()
       };
       bookMap.set(bookId, row);
     }
     return row;
   };
   for (const entry of filtered) {
+    const ratio = ratioOf(books, entry.bookId);
     let heat = heatmapDays.get(entry.day);
     if (!heat) heatmapDays.set(entry.day, heat = emptyTotals());
-    addCounted(heat, entry, readThroughs);
+    addCounted(heat, entry, readThroughs, ratio, () => heatWordsOf(entry.day));
     if (!entry.excluded) {
       const key = `${entry.bookId}|${entry.day}`;
       let row = heatmapRowMap.get(key);
@@ -425,18 +464,33 @@ function buildStatsView(input) {
         heatmapRowMap.set(key, row);
       }
       if (entry.source !== "completion") row.readingTime += entry.seconds;
-      if (!inManualCompletion(entry, readThroughs)) row.charactersRead += entry.chars;
+      if (!inManualCompletion(entry, readThroughs)) {
+        if (ratio === null) row.charactersRead += entry.chars;
+        else row.wordsRead = (row.wordsRead ?? 0) + entry.chars * ratio;
+      }
     }
     if (!inPeriod(entry.day, period)) continue;
     let day = dayMap.get(entry.day);
     if (!day) dayMap.set(entry.day, day = { day: entry.day, totals: emptyTotals(), entries: [] });
     day.entries.push(entry);
-    addCounted(day.totals, entry, readThroughs);
-    addCounted(summary, entry, readThroughs);
-    if (!entry.excluded) addCounted(bookRow(entry.bookId).totals, entry, readThroughs);
+    const dayRow = day;
+    addCounted(day.totals, entry, readThroughs, ratio, () => dayRow.words ??= emptyWordTotals());
+    addCounted(summary, entry, readThroughs, ratio, summaryWords);
+    if (!entry.excluded) {
+      const row = bookRow(entry.bookId);
+      addCounted(row.totals, entry, readThroughs, ratio, () => row.wordTotals);
+    }
   }
   let booksCompleted = 0;
   let manualChars = 0;
+  let manualWords = 0;
+  const manualWordsOf = (bookId, rt, ratio) => {
+    const info = bookInfo(books, bookId);
+    if (rt.charCount === void 0 || rt.charCount === null) {
+      if (typeof info.wordCount === "number") return info.wordCount;
+    }
+    return (rt.charCount ?? info.charCount ?? 0) * ratio;
+  };
   for (const [bookId, rts] of readThroughs) {
     if (!passesBookFilters(bookId, input)) continue;
     for (const rt of rts) {
@@ -448,7 +502,22 @@ function buildStatsView(input) {
       row.completed = true;
       if (rt.manual) {
         row.manual = true;
-        if (!filter.device) {
+        const ratio = ratioOf(books, bookId);
+        if (!filter.device && ratio !== null) {
+          const words = manualWordsOf(bookId, rt, ratio);
+          manualWords += words;
+          anyWords = true;
+          row.wordTotals.words += words;
+          if (rt.finishedOn) {
+            heatWordsOf(rt.finishedOn).words += words;
+            let day = dayMap.get(rt.finishedOn);
+            if (!day) {
+              day = { day: rt.finishedOn, totals: emptyTotals(), entries: [] };
+              dayMap.set(rt.finishedOn, day);
+            }
+            (day.words ??= emptyWordTotals()).words += words;
+          }
+        } else if (!filter.device) {
           const chars = rt.charCount ?? bookInfo(books, bookId).charCount ?? 0;
           manualChars += chars;
           row.totals.chars += chars;
@@ -474,6 +543,11 @@ function buildStatsView(input) {
         if (!rt.finished || !rt.manual || !rt.finishedOn || inPeriod(rt.finishedOn, period)) {
           continue;
         }
+        const ratio = ratioOf(books, bookId);
+        if (ratio !== null) {
+          heatWordsOf(rt.finishedOn).words += manualWordsOf(bookId, rt, ratio);
+          continue;
+        }
         let heat = heatmapDays.get(rt.finishedOn);
         if (!heat) heatmapDays.set(rt.finishedOn, heat = emptyTotals());
         heat.chars += rt.charCount ?? bookInfo(books, bookId).charCount ?? 0;
@@ -484,13 +558,16 @@ function buildStatsView(input) {
   const daysRead = days.filter(
     (d) => d.entries.some((e) => !e.excluded && (e.seconds > 0 || e.chars > 0))
   ).length;
-  const bookRows = [...bookMap.values()].map(({ totals, ...row }) => ({
+  const bookRows = [...bookMap.values()].map(({ totals, wordTotals, ...row }) => ({
     ...row,
     seconds: totals.seconds,
     chars: totals.chars,
     speed: readingSpeed(totals),
-    lookups: totals.lookups
-  })).filter((row) => row.seconds > 0 || row.chars > 0 || row.completed || row.lookups > 0).sort((a, b) => b.seconds - a.seconds || b.chars - a.chars || a.title.localeCompare(b.title));
+    lookups: totals.lookups,
+    ...ratioOf(books, row.bookId) !== null ? { words: Math.round(wordTotals.words), wordSpeed: wordSpeed(wordTotals) } : {}
+  })).filter(
+    (row) => row.seconds > 0 || row.chars > 0 || !!row.words || row.completed || row.lookups > 0
+  ).sort((a, b) => b.seconds - a.seconds || b.chars - a.chars || a.title.localeCompare(b.title));
   return {
     summary: {
       seconds: summary.seconds,
@@ -499,11 +576,18 @@ function buildStatsView(input) {
       lookups: summary.lookups,
       booksCompleted,
       daysRead,
-      manualChars
+      manualChars,
+      ...anyWords ? {
+        words: Math.round(wordSummary.words + manualWords),
+        wordSpeed: wordSpeed(wordSummary),
+        manualWords: Math.round(manualWords),
+        wordSeconds: wordSummary.speedSeconds
+      } : {}
     },
     books: bookRows,
     days,
     heatmapDays,
+    heatmapWords,
     heatmapRows: [...heatmapRowMap.values()].sort(
       (a, b) => a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0
     )
@@ -527,19 +611,23 @@ function formatDuration(seconds) {
 function formatSummaryValue(key, value) {
   if (key === "seconds") return formatDuration(value);
   if (key === "speed") return value ? `${formatNumber(value)} / h` : "–";
+  if (key === "wordSpeed") return value ? `${formatNumber(value)} wpm` : "–";
   return formatNumber(value);
+}
+function summaryValue(summary, key) {
+  return summary[key] ?? 0;
 }
 var MINUS = "−";
 function changeLine(key, current, previous, against) {
-  const cur = current[key];
-  const prev = previous[key];
-  if (key === "speed" && (!cur || !prev)) {
+  const cur = summaryValue(current, key);
+  const prev = summaryValue(previous, key);
+  if ((key === "speed" || key === "wordSpeed") && (!cur || !prev)) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
   if (diff === 0) return `No change vs ${against}`;
   const sign = diff > 0 ? "+" : MINUS;
-  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" ? `${formatNumber(Math.abs(diff))} / h` : formatNumber(Math.abs(diff));
+  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" ? `${formatNumber(Math.abs(diff))} / h` : key === "wordSpeed" ? `${formatNumber(Math.abs(diff))} wpm` : formatNumber(Math.abs(diff));
   if (!prev) return `${sign}${amount} vs ${against} (none then)`;
   const percent = Math.abs(diff) / prev * 100;
   const pct = percent < 1 ? "<1" : String(Math.round(percent));

@@ -29,13 +29,16 @@ import type { LocalRecord } from '$lib/sync/sync-db';
 
 export const STAT_GOAL_KIND = 'stat-goal';
 
-export type GoalMetric = 'time' | 'chars' | 'speed';
+/** English library part G: `words` and `wordSpeed` (words per minute) for books counted in words. */
+export type GoalMetric = 'time' | 'chars' | 'speed' | 'words' | 'wordSpeed';
 export type GoalPeriod = 'day' | 'week' | 'month';
 
 export const GOAL_METRICS: { metric: GoalMetric; label: string; unit: string }[] = [
   { metric: 'time', label: 'Reading time', unit: 'minutes' },
   { metric: 'chars', label: 'Characters', unit: 'characters' },
-  { metric: 'speed', label: 'Reading speed', unit: 'characters per hour' }
+  { metric: 'speed', label: 'Reading speed', unit: 'characters per hour' },
+  { metric: 'words', label: 'Words', unit: 'words' },
+  { metric: 'wordSpeed', label: 'Words per minute', unit: 'words per minute' }
 ];
 
 export const GOAL_PERIODS: { period: GoalPeriod; label: string; adjective: string }[] = [
@@ -62,7 +65,7 @@ export interface GoalWrite {
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const METRICS = new Set<string>(['time', 'chars', 'speed']);
+const METRICS = new Set<string>(['time', 'chars', 'speed', 'words', 'wordSpeed']);
 const PERIODS = new Set<string>(['day', 'week', 'month']);
 
 export function goalsFromRecords(records: LocalRecord[]): StatGoal[] {
@@ -134,20 +137,35 @@ export function goalProgress(goal: StatGoal, period: StatsPeriod, input: GoalInp
     filter: { device: null, library: null, book: null },
     period
   });
+  // English library part G: characters and character speed count the character books, words and
+  // words per minute the word books (Stats keeps the units apart); time counts every book.
   const value =
     goal.metric === 'time'
       ? summary.seconds
       : goal.metric === 'chars'
         ? summary.chars
-        : summary.speed;
-  const counted = goal.metric !== 'speed' || summary.seconds >= Math.max(0, input.speedMinSeconds);
+        : goal.metric === 'words'
+          ? (summary.words ?? 0)
+          : goal.metric === 'wordSpeed'
+            ? (summary.wordSpeed ?? 0)
+            : summary.speed;
+  const wordSeconds = summary.wordSeconds ?? 0;
+  const speedSeconds =
+    goal.metric === 'wordSpeed'
+      ? wordSeconds
+      : goal.metric === 'speed'
+        ? summary.seconds - wordSeconds
+        : summary.seconds;
+  const counted =
+    (goal.metric !== 'speed' && goal.metric !== 'wordSpeed') ||
+    speedSeconds >= Math.max(0, input.speedMinSeconds);
   return {
     value,
     target: goal.target,
     ratio: counted && goal.target > 0 ? value / goal.target : 0,
     met: counted && value >= goal.target,
     counted,
-    seconds: summary.seconds
+    seconds: speedSeconds
   };
 }
 
@@ -255,6 +273,7 @@ function formatGoalDuration(seconds: number): string {
 export function formatGoalValue(metric: GoalMetric, value: number): string {
   if (metric === 'time') return formatGoalDuration(value);
   if (metric === 'speed') return `${formatGoalNumber(value)} / h`;
+  if (metric === 'wordSpeed') return `${formatGoalNumber(value)} wpm`;
   return formatGoalNumber(value);
 }
 

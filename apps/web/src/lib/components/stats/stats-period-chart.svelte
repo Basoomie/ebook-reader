@@ -2,6 +2,7 @@
   import {
     bucketReadout,
     CHART_MEASURES,
+    WORD_CHART_MEASURES,
     formatMeasure,
     runningReadout,
     type ChartMeasure,
@@ -23,6 +24,9 @@
   export let comparison: PeriodComparison;
   export let measure: ChartMeasure;
   export let today: string;
+  /** English library part G: the reading shown has books counted in words. */
+  export let hasWords = false;
+  $: measures = hasWords ? [...CHART_MEASURES, ...WORD_CHART_MEASURES] : CHART_MEASURES;
 
   const dispatch = createEventDispatcher<{ measure: ChartMeasure }>();
   const UNIT = { week: 'week', month: 'month', year: 'year' } as const;
@@ -139,7 +143,7 @@
   </div>
   <div class="px-4 pt-3 sm:px-5">
     <div class="c-stats-seg" role="group" aria-label="Chart measure">
-      {#each CHART_MEASURES as choice (choice.measure)}
+      {#each measures as choice (choice.measure)}
         <button
           type="button"
           aria-pressed={measure === choice.measure}

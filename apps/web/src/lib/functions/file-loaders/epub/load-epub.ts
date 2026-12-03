@@ -12,6 +12,8 @@ import getEpubCoverImageFilename from './get-epub-cover-image-filename';
 import { isOPFType } from './types';
 import reduceObjToBlobs from '../utils/reduce-obj-to-blobs';
 import { importHTMLFixMode$, restrictImportFixToAnchor$ } from '$lib/data/store';
+import { countWords } from '$lib/functions/get-word-count';
+import { unitOfLanguage, wordCountLanguages$ } from '$lib/library/count-unit';
 
 export default async function loadEpub(
   file: File,
@@ -88,6 +90,10 @@ export default async function loadEpub(
     blobs: blobData,
     coverImage,
     characters: result.characters,
+    // English library part G (Q14c): a book whose own language counts in words gets its words.
+    ...(unitOfLanguage(displayData.language, wordCountLanguages$.getValue()) === 'words'
+      ? { words: countWords(result.element) }
+      : {}),
     sections: result.sections,
     lastBookModified,
     lastBookOpen: 0

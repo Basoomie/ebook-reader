@@ -1075,7 +1075,8 @@ const statSessionFixKind: KindSpec = {
   },
 };
 
-export const STAT_GOAL_METRICS = ['time', 'chars', 'speed'] as const;
+/** English library part G: words and wordSpeed (words per minute) for books counted in words. */
+export const STAT_GOAL_METRICS = ['time', 'chars', 'speed', 'words', 'wordSpeed'] as const;
 export const STAT_GOAL_PERIODS = ['day', 'week', 'month'] as const;
 const MAX_GOAL_TARGET = 1_000_000_000;
 

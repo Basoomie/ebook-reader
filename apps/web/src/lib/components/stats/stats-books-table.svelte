@@ -32,14 +32,27 @@
   );
   const dispatch = createEventDispatcher<{ pick: string }>();
 
-  type Key = 'title' | 'seconds' | 'chars' | 'speed' | 'lookups';
+  type Key = 'title' | 'seconds' | 'chars' | 'words' | 'speed' | 'lookups';
   const COLUMNS: { key: Key; label: string; wide?: boolean }[] = [
     { key: 'title', label: 'Book' },
     { key: 'seconds', label: 'Time' },
     { key: 'chars', label: 'Characters' },
+    { key: 'words', label: 'Words' },
     { key: 'speed', label: 'Speed', wide: true },
     { key: 'lookups', label: 'Lookups', wide: true }
   ];
+  /**
+   * English library part G: the Words column only when a book counted in words is listed; such a
+   * book's speed is words per minute, its characters "–".
+   */
+  $: hasWords = rows.some((r) => r.words !== undefined);
+  $: columns = hasWords ? COLUMNS : COLUMNS.filter((c) => c.key !== 'words');
+  const valueOf = (r: StatsBookRow, key: Exclude<Key, 'title'>) =>
+    key === 'words'
+      ? (r.words ?? -1)
+      : key === 'speed' && r.wordSpeed !== undefined
+        ? r.wordSpeed
+        : r[key];
 
   let sortKey: Key = 'seconds';
   let descending = true;
@@ -51,7 +64,10 @@
     id: sortKey,
     label: sortKey,
     compare: (a, b) => {
-      const order = sortKey === 'title' ? compareText(a.title, b.title) : a[sortKey] - b[sortKey];
+      const order =
+        sortKey === 'title'
+          ? compareText(a.title, b.title)
+          : valueOf(a, sortKey) - valueOf(b, sortKey);
       return (descending ? -order : order) || compareText(a.title, b.title);
     }
   } as ListSort<StatsBookRow>;
@@ -103,7 +119,7 @@
     <table class="c-books w-full text-sm">
       <thead>
         <tr>
-          {#each COLUMNS as col (col.key)}
+          {#each columns as col (col.key)}
             <th
               class:c-wide={col.wide}
               aria-sort={sortKey === col.key ? (descending ? 'descending' : 'ascending') : 'none'}
@@ -171,7 +187,7 @@
             <td class="c-num">{formatDuration(row.seconds)}</td>
             <td class="c-num">
               <span class="inline-flex items-center justify-end gap-2">
-                {formatNumber(row.chars)}
+                {row.words !== undefined ? '–' : formatNumber(row.chars)}
                 <span
                   class="c-share hidden sm:inline-block"
                   style:width="{Math.round((row.chars / maxChars) * 48)}px"
@@ -179,12 +195,25 @@
                 />
               </span>
             </td>
-            <td class="c-num c-wide">{row.speed ? formatNumber(row.speed) : '–'}</td>
+            {#if hasWords}
+              <td class="c-num" data-testid="stats-book-words"
+                >{row.words !== undefined ? formatNumber(row.words) : '–'}</td
+              >
+            {/if}
+            <td class="c-num c-wide"
+              >{row.wordSpeed !== undefined
+                ? row.wordSpeed
+                  ? `${formatNumber(row.wordSpeed)} wpm`
+                  : '–'
+                : row.speed
+                  ? formatNumber(row.speed)
+                  : '–'}</td
+            >
             <td class="c-num c-wide">{formatNumber(row.lookups)}</td>
           </tr>
         {:else}
           <tr>
-            <td colspan="5" class="py-6 text-center text-sm text-c-muted">
+            <td colspan={columns.length} class="py-6 text-center text-sm text-c-muted">
               Nothing matches “{query.trim()}”.
             </td>
           </tr>

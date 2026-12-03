@@ -55,6 +55,16 @@ export interface CatalogBook {
    * pictures only), so it is an estimate. Missing from older servers.
    */
   charCountEstimated?: boolean;
+  /**
+   * English library part G (ttsu.db 40): a word book's word count (its library counts in words);
+   * null for other books and before it is counted. Missing from older servers and offline copies.
+   */
+  wordCount?: number | null;
+  /**
+   * The unit the book's length and reading are shown in for this user ('words': its library's
+   * language is in wordCountLanguages). Missing from older servers: characters.
+   */
+  countUnit?: 'chars' | 'words';
   missing: boolean;
   /** Relative, signed thumbnail URL (works in a plain <img>), or null. */
   thumbnail: string | null;
@@ -166,7 +176,7 @@ export interface GroupTile {
 }
 
 export interface GroupChars {
-  /** Sum of the counts the group's books have. */
+  /** Sum of the counts the group's books have (character books; word books are in `words`). */
   total: number;
   counted: number;
   /** Not counted yet, or waiting for a recount. */
@@ -181,6 +191,8 @@ export interface CatalogGroup {
   bookCount: number;
   newestAddedAt: number;
   chars: GroupChars;
+  /** English library part G: the group's word books' words; absent while it has none. */
+  words?: GroupChars;
   /** Series: the lowest-index volume. */
   cover?: GroupTile | null;
   /** Series: every book, in series order (for "3/12 read"). */

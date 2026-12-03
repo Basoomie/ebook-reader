@@ -127,7 +127,8 @@ export function catalogBooks(db: Database.Database, ids: string[]): Map<string, 
     const chunk = ids.slice(i, i + 500);
     const found = db
       .prepare(
-        `SELECT b.id, b.library_id, b.title, b.char_count, (s.missing_at IS NOT NULL) AS missing
+        `SELECT b.id, b.library_id, b.title, b.char_count, b.word_count,
+                (s.missing_at IS NOT NULL) AS missing
          FROM books b
          JOIN book_sources s ON s.book_id = b.id AND s.kind IN ('calibre', 'upload')
          JOIN libraries l ON l.id = b.library_id AND l.enabled = 1
@@ -138,6 +139,7 @@ export function catalogBooks(db: Database.Database, ids: string[]): Map<string, 
       library_id: string;
       title: string;
       char_count: number | null;
+      word_count: number | null;
       missing: number;
     }[];
     for (const b of found) {
@@ -146,6 +148,10 @@ export function catalogBooks(db: Database.Database, ids: string[]): Map<string, 
         libraryId: b.library_id,
         missing: b.missing === 1,
         charCount: b.char_count,
+        // English library part G: a book counted in words (migration 40), as the Stats page.
+        ...(b.word_count !== null && b.word_count > 0 && b.char_count
+          ? { wordRatio: b.word_count / b.char_count, wordCount: b.word_count }
+          : {}),
       });
     }
   }
@@ -164,7 +170,12 @@ export function statsInputFrom(
   const entries = stats.statEntriesFromRecords(records.filter((r) => r.kind !== 'read-through'));
   const states = stats.bookStatesFrom(records.filter((r) => r.kind === 'read-through'));
   const readThroughs = new Map([...states].map(([id, s]) => [id, s.readThroughs]));
-  return { entries, readThroughs, books: books([...readThroughs.keys()]) };
+  // English library part G: every book with reading too, so a book counted in words is known.
+  const ids = new Set([
+    ...readThroughs.keys(),
+    ...records.flatMap((r) => (r.kind !== 'read-through' && r.bookId ? [r.bookId] : [])),
+  ]);
+  return { entries, readThroughs, books: books([...ids]) };
 }
 
 export function loadStatsInput(db: Database.Database, userId: string): StatsInput {
@@ -184,14 +195,27 @@ export function periodSummary(input: StatsInput, period: StatsPeriod): StatsSumm
 
 const MINUS = '−';
 
-export type LineKey = 'chars' | 'seconds' | 'speed' | 'lookups';
+export type LineKey = 'chars' | 'seconds' | 'speed' | 'lookups' | 'words' | 'wordSpeed';
 export const LINE_KEYS: LineKey[] = ['chars', 'seconds', 'speed', 'lookups'];
+/**
+ * English library part G: the lines of books counted in words, after Speed, only when the period
+ * has word reading (the characters lines are then the character books' alone).
+ */
+export const WORD_LINE_KEYS: LineKey[] = ['words', 'wordSpeed'];
 const LINE_LABEL: Record<LineKey, string> = {
   chars: 'Characters',
   seconds: 'Reading time',
   speed: 'Speed',
   lookups: 'Lookups',
+  words: 'Words',
+  wordSpeed: 'Words per minute',
 };
+
+/** The message's lines: the word lines only when the period has word reading. */
+export function lineKeys(current: StatsSummary): LineKey[] {
+  if (current.words === undefined) return LINE_KEYS;
+  return ['chars', 'seconds', 'speed', ...WORD_LINE_KEYS, 'lookups'];
+}
 
 /**
  * The change from the previous period, by the Stats page's own rules (`changeLine` in
@@ -211,11 +235,14 @@ export type Change =
 export function formatValue(key: LineKey, value: number): string {
   if (key === 'seconds') return stats.formatDuration(value);
   if (key === 'speed') return value ? `${stats.formatNumber(value)} / h` : '–';
+  if (key === 'wordSpeed') return value ? `${stats.formatNumber(value)} wpm` : '–';
   return stats.formatNumber(value);
 }
 
 export function changeOf(key: LineKey, cur: number, prev: number): Change {
-  if (key === 'speed' && (!cur || !prev)) return !cur ? { kind: 'none' } : { kind: 'speed-new' };
+  if ((key === 'speed' || key === 'wordSpeed') && (!cur || !prev)) {
+    return !cur ? { kind: 'none' } : { kind: 'speed-new' };
+  }
   const diff = cur - prev;
   if (diff === 0) return { kind: 'same' };
   const sign = diff > 0 ? '+' : MINUS;
@@ -224,7 +251,9 @@ export function changeOf(key: LineKey, cur: number, prev: number): Change {
       ? stats.formatDuration(Math.abs(diff))
       : key === 'speed'
         ? `${stats.formatNumber(Math.abs(diff))} / h`
-        : stats.formatNumber(Math.abs(diff));
+        : key === 'wordSpeed'
+          ? `${stats.formatNumber(Math.abs(diff))} wpm`
+          : stats.formatNumber(Math.abs(diff));
   if (!prev) return { kind: 'new', sign, amount };
   const pct = (Math.abs(diff) / prev) * 100;
   return { kind: 'percent', sign, amount, percent: pct < 1 ? '<1' : String(Math.round(pct)) };
@@ -259,8 +288,8 @@ export function reportLine(
   format: TextFormat,
 ): string {
   const label = LINE_LABEL[key];
-  const value = formatValue(key, cur[key]);
-  const change = prev ? changeText(key, cur[key], prev[key]) : null;
+  const value = formatValue(key, cur[key] ?? 0);
+  const change = prev ? changeText(key, cur[key] ?? 0, prev[key] ?? 0) : null;
   if (format === 'markdown') {
     return `- **${label}:** ${value}${change ? ` *(${change})*` : ''}`;
   }
@@ -330,9 +359,11 @@ export function reportText(
   }
   const vs = o.before ? `vs ${previousTitle(o.period, o.previous)}` : null;
   const foot = md ? [`-# ${vs ? `${vs} · ` : ''}${link}`] : [...(vs ? [vs] : []), link];
-  return [head, ...LINE_KEYS.map((k) => reportLine(k, o.current, o.before, format)), ...foot].join(
-    '\n',
-  );
+  return [
+    head,
+    ...lineKeys(o.current).map((k) => reportLine(k, o.current, o.before, format)),
+    ...foot,
+  ].join('\n');
 }
 
 /**

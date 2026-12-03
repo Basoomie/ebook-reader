@@ -63,10 +63,11 @@ export async function countEpubFile(
 export async function countEpubBlob(
   epub: Blob,
   options: EpubHtmlImportOptions = defaultEpubImportOptions,
-  extractOptions: ExtractEpubOptions = {}
+  extractOptions: ExtractEpubOptions = {},
+  countOptions: { words?: boolean } = {}
 ): Promise<EpubCountResult> {
   // A fresh window per book: jsdom would otherwise keep every parsed chapter (node-dom.ts).
-  return countEpub(epub, prepareNode(true), options, extractOptions);
+  return countEpub(epub, prepareNode(true), options, extractOptions, countOptions);
 }
 
 /**

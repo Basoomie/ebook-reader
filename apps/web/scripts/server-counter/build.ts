@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { EPUB_COUNT_VERSION } from '../../src/lib/functions/file-loaders/epub/count-epub';
+import { WORD_COUNT_VERSION } from '../../src/lib/functions/get-word-count';
 
 export const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const serverCounterOutput = path.resolve(
@@ -81,6 +82,7 @@ export async function buildServerCounter(): Promise<ServerCounterBuild> {
     ').\n' +
     ' * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.\n' +
     ` * epub-count-version: ${EPUB_COUNT_VERSION}\n` +
+    ` * word-count-version: ${WORD_COUNT_VERSION}\n` +
     ` * build: ${buildId}\n` +
     ' */\n';
 

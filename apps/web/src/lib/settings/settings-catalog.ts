@@ -134,6 +134,16 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     description: 'The library search box’s recent searches, the same on every device.',
     keywords: 'search history recent searches'
   },
+  // English library part G (2026-12-03): before Next in your series.
+  {
+    id: 'library-word-counts',
+    tab: 'Library',
+    jp: '語数',
+    title: 'Count in words',
+    description:
+      'Books in these languages show their length, progress and speed in words instead of characters. The same on every device.',
+    keywords: 'words word count english length wpm words per minute language characters'
+  },
   // Recently viewed (2026-11-24): after Search.
   {
     id: 'library-next-in-series',
@@ -622,6 +632,14 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'search history recent searches delete forget clear'
   },
   // Library › Recently viewed (2026-11-24)
+  {
+    id: 'word-count-languages',
+    section: 'library-word-counts',
+    title: 'Languages counted in words',
+    description:
+      'Language codes, separated by commas (en, fr). A library book follows its library’s language, a book only on this device its own. Places and stored statistics stay in characters.',
+    keywords: 'words word count english language codes'
+  },
   {
     id: 'next-in-series-on',
     section: 'library-next-in-series',

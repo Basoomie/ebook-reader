@@ -40,6 +40,11 @@ interface BooksDbV6BookData {
   coverImage?: string | Blob;
   hasThumb: boolean;
   characters: number;
+  /**
+   * English library part G: the book's words (get-word-count.ts), only for a book whose language
+   * counts in words (wordCountLanguages). Counted at import, or once later from elementHtml.
+   */
+  words?: number;
   sections?: Section[];
   lastBookModified: number;
   lastBookOpen: number;

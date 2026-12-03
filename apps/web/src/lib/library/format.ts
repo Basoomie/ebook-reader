@@ -21,14 +21,28 @@ export function plural(n: number, one: string, many: string): string {
  * "1,234,567 chars", "1,234,567+ chars · 2 still counting",
  * "1,234,567+ chars · 1 couldn't be counted", or "Counting…" before any count.
  */
-export function formatGroupChars(chars: GroupChars): string {
+export function formatGroupChars(chars: GroupChars, unit: 'chars' | 'words' = 'chars'): string {
   if (chars.counted === 0 && chars.total === 0) {
     return chars.pending > 0 ? 'Counting…' : '';
   }
   const incomplete = chars.pending + chars.failed > 0;
-  const parts = [`${chars.total.toLocaleString()}${incomplete ? '+' : ''} chars`];
+  const parts = [`${chars.total.toLocaleString()}${incomplete ? '+' : ''} ${unit}`];
   if (chars.pending > 0) parts.push(`${chars.pending.toLocaleString()} still counting`);
   if (chars.failed > 0) parts.push(`${chars.failed.toLocaleString()} couldn't be counted`);
+  return parts.join(' · ');
+}
+
+/**
+ * A group's length (English library part G): its character books' characters and its word books'
+ * words, each on its own ("84,000 chars · 12,000 words" for a group with both).
+ */
+export function formatGroupLength(group: Pick<CatalogGroup, 'chars' | 'words'>): string {
+  const { chars, words } = group;
+  const hasChars = chars.counted + chars.pending + chars.failed > 0 || chars.total > 0;
+  const parts = [
+    hasChars || !words ? formatGroupChars(chars) : '',
+    words ? formatGroupChars(words, 'words') : ''
+  ].filter(Boolean);
   return parts.join(' · ');
 }
 
