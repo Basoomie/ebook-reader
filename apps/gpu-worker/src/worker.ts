@@ -53,7 +53,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.4.0: Season 2 Phase 12 session 5, per-character voices: speaker jobs ('attribute_speakers',
  * speakers.ts) with llama.cpp's server (its image pulled by `main.js pull-speakers`).
  */
-export const WORKER_VERSION = '1.5.0';
+export const WORKER_VERSION = '1.5.1';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 

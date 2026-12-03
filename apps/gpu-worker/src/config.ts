@@ -35,7 +35,7 @@ export const SPEAKER_IMAGE =
  * `main.js build-ocr`. Bump a tag whenever its folder changes.
  */
 export const OCR_IMAGE = 'ttsu-ocr:1';
-export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:2';
+export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:3';
 
 export interface WorkerSettings {
   /** The reader's server (the storage server), e.g. http://192.168.1.5:3081. */

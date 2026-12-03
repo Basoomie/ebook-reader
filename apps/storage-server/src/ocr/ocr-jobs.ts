@@ -27,6 +27,8 @@ const KIND = 'ocr_book' as const;
 
 /** The first PC program that runs OCR jobs. */
 export const OCR_WORKER_VERSION = '1.5.0';
+/** 12b: the first PC program that reads only some pages (a ZIP of pictures). */
+export const PAGES_WORKER_VERSION = '1.5.1';
 
 /**
  * The pipeline per kind, sent with the claim; a change of any value here is a new pipeline (the
@@ -79,7 +81,20 @@ export interface OcrJobParams {
   kind: OcrKind;
   bulk: boolean;
   pipelineVersion: number;
+  /** 12b: only some pages of a book the import could not identify (no book in the library). */
+  mode?: 'pages';
+  /** The pages' folder under DATA_DIR/ocr (mode 'pages'). */
+  pagesDir?: string;
+  /** Who asked for the pages (mode 'pages': `unit-<id>` of the new arrivals). */
+  key?: string;
 }
+
+/** 12b: where a book's page reading stands. */
+export type PagesState =
+  | { state: 'none' }
+  | { state: 'waiting'; jobId: number }
+  | { state: 'failed'; jobId: number; error: string | null }
+  | { state: 'read'; jobId: number; dir: string };
 
 export interface OcrClaim {
   ocr: {
@@ -146,6 +161,68 @@ export class OcrJobService {
     return this.jobs.get(id)!;
   }
 
+  /**
+   * 12b: reads some pages of a book that is not in the library yet (the new arrivals' held
+   * picture books): kept under DATA_DIR/ocr/pages/<key>/ and read by the text-page method, after
+   * every other job. A page reading already waiting for the key is reused.
+   */
+  async requestPages(key: string, pages: { name: string; data: Buffer }[]): Promise<number> {
+    const open = this.db
+      .prepare(
+        `SELECT id FROM worker_jobs WHERE kind = ? AND book_id IS NULL AND state IN ('queued', 'running')
+           AND json_extract(params, '$.key') = ?`,
+      )
+      .get(KIND, key) as { id: number } | undefined;
+    if (open) return open.id;
+    const owner = this.db.prepare('SELECT id FROM users ORDER BY created_at, id LIMIT 1').get() as
+      | { id: string }
+      | undefined;
+    if (!owner) throw new JobRequestError(409, 'no_user', 'There is no user to own the job');
+    const dir = await this.store.savePages(key, pages);
+    const params: OcrJobParams = {
+      kind: 'scan',
+      bulk: true,
+      pipelineVersion: PIPELINE_VERSION,
+      mode: 'pages',
+      pagesDir: dir,
+      key,
+    };
+    const now = this.now();
+    const id = Number(
+      this.db
+        .prepare(
+          `INSERT INTO worker_jobs (user_id, book_id, kind, state, params, created_at, updated_at)
+           VALUES (?, NULL, ?, 'queued', ?, ?, ?)`,
+        )
+        .run(owner.id, KIND, JSON.stringify(params), now, now).lastInsertRowid,
+    );
+    this.log(`GPU worker: OCR of ${pages.length} pages queued for ${key} (job ${id})`);
+    this.jobs.notify();
+    return id;
+  }
+
+  /** 12b: the latest page reading of a key. */
+  pagesState(key: string): PagesState {
+    const j = this.db
+      .prepare(
+        `SELECT id, state, error, params FROM worker_jobs WHERE kind = ? AND book_id IS NULL
+           AND json_extract(params, '$.key') = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(KIND, key) as
+      | { id: number; state: string; error: string | null; params: string }
+      | undefined;
+    if (!j) return { state: 'none' };
+    if (j.state === 'queued' || j.state === 'running') return { state: 'waiting', jobId: j.id };
+    const dir = (JSON.parse(j.params) as OcrJobParams).pagesDir!;
+    if (j.state === 'done' && this.store.pagesResult(dir))
+      return { state: 'read', jobId: j.id, dir };
+    return {
+      state: 'failed',
+      jobId: j.id,
+      error: j.error ?? (j.state === 'cancelled' ? 'Stopped' : null),
+    };
+  }
+
   private params(job: WorkerJob): OcrJobParams | null {
     const p = job.params as OcrJobParams | null;
     return p && typeof p.kind === 'string' ? p : null;
@@ -155,12 +232,14 @@ export class OcrJobService {
     const p = this.params(job);
     if (!p) return { error: 'This job has no settings' };
     const v = this.jobs.workerVersion();
-    if (v && !versionAtLeast(v, OCR_WORKER_VERSION)) {
-      return { wait: `Waiting for the PC program ${OCR_WORKER_VERSION} or newer` };
+    const need = p.mode === 'pages' ? PAGES_WORKER_VERSION : OCR_WORKER_VERSION;
+    if (v && !versionAtLeast(v, need)) {
+      return { wait: `Waiting for the PC program ${need} or newer` };
     }
     return {
       tts: {
         ocr: {
+          ...(p.mode === 'pages' ? { pagesOnly: true } : {}),
           kind: p.kind,
           pipelineVersion: p.pipelineVersion,
           pipeline: PIPELINES[p.kind],
@@ -204,6 +283,30 @@ export class OcrJobService {
     this.jobs.holdSaving(id, true);
     try {
       this.jobs.update(id, { stage: 'saving', progress: 0.99 });
+      if (p.mode === 'pages') {
+        try {
+          await this.store.savePagesResult(p.pagesDir!, upload);
+        } catch (err) {
+          const error = `Could not save the text: ${(err as Error).message}`;
+          this.jobs.update(id, {
+            state: 'failed',
+            error,
+            finished_at: this.now(),
+            lease_expires_at: null,
+          });
+          return this.jobs.get(id)!;
+        }
+        this.jobs.update(id, {
+          state: 'done',
+          stage: null,
+          progress: 1,
+          output_rel_path: `ocr/${p.pagesDir}`,
+          finished_at: this.now(),
+          lease_expires_at: null,
+        });
+        this.log(`GPU worker: job ${id} read the pages of ${p.key}`);
+        return this.jobs.get(id)!;
+      }
       let saved;
       try {
         saved = await this.store.save(job.bookId!, upload, {

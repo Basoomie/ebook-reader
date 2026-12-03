@@ -190,6 +190,8 @@ export function libraryIdFromFolder(folder: string): string {
 }
 
 export interface CleanupServiceOptions {
+  /** Manga part E 12b: the PC's page reading (set once the OCR jobs exist). */
+  ocrPages?: () => import('./arrivals/run').OcrPages | null;
   cleanup: Database.Database;
   main: Database.Database;
   calibreDir: string | null;
@@ -412,6 +414,7 @@ export class CleanupService {
     });
     this.attribution = new ChangeAttribution({ cleanup: opts.cleanup, main: opts.main });
     this.arrivals = new BookArrivals({
+      ocrPages: opts.ocrPages,
       cleanup: opts.cleanup,
       main: opts.main,
       calibreDir: opts.calibreDir,

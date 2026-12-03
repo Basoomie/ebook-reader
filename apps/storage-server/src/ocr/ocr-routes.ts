@@ -12,7 +12,7 @@ import { ApiError, asyncHandler } from '../api/errors';
 import { sendBookFile, type CatalogOptions } from '../api/catalog-routes';
 import { getBookFileFor, getBookFor } from '../catalog/queries';
 import { locateCalibreFile } from '../catalog/file-hashes';
-import { storedZipSize } from '../cleanup/arrivals/zip-write';
+import { storedZipSize, writeStoredZip } from '../cleanup/arrivals/zip-write';
 import { cbzEntries, mokuroForDownload, OcrDownloadError, writeCbz } from './ocr-download';
 import path from 'path';
 import { JobRequestError } from '../audio/subtitle-jobs';
@@ -85,6 +85,27 @@ export function createOcrWorkerRouter(
         rethrow(err);
       }
       await sendBookFile(db, catalog, { id: job.userId }, job.bookId!, res);
+    }),
+  );
+  // 12b: the pages of a book that is not in the library (a ZIP of the pictures, stored).
+  router.get(
+    '/worker/jobs/:id/ocr/pages',
+    asyncHandler(async (req, res) => {
+      let job;
+      try {
+        job = service().held(jobId(req.params.id));
+      } catch (err) {
+        rethrow(err);
+      }
+      const p = job.params as { mode?: string; pagesDir?: string } | null;
+      if (p?.mode !== 'pages' || !p.pagesDir)
+        throw new ApiError(404, 'not_found', 'This job reads a whole book');
+      const files = await service().store.pageFiles(p.pagesDir);
+      const entries = files.map((f) => ({ name: f.name, file: f.file, size: f.size }));
+      res.set('Content-Type', 'application/zip');
+      res.set('Content-Length', String(storedZipSize(entries)));
+      await writeStoredZip(entries, res);
+      res.end();
     }),
   );
   router.put(

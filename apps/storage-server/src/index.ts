@@ -179,6 +179,8 @@ let cleanup: CleanupService | null = null;
 if (database.ok && cleanupDb?.ok) {
   try {
     cleanup = new CleanupService({
+      // Manga part E 12b: the OCR jobs are made later (with the GPU worker's queue).
+      ocrPages: () => ocrJobs,
       cleanup: cleanupDb.db,
       main: database.db,
       calibreDir: config.calibre.dir,

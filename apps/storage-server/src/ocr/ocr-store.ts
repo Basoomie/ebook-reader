@@ -105,6 +105,25 @@ export function checkUpload(body: unknown, maxPages: number): OcrUpload {
   return u as OcrUpload;
 }
 
+/** The one write of this module: a new file, never over an existing one. */
+function writeNew(file: string, data: Buffer): Promise<void> {
+  return fsp.writeFile(file, data, { flag: 'wx' });
+}
+
+/** A new folder `<parent>/<time>[-n]` (never an existing one). */
+async function newFolder(parent: string, at: number, suffix = ''): Promise<string> {
+  await fsp.mkdir(parent, { recursive: true });
+  for (let n = 0; ; n += 1) {
+    const dir = path.join(parent, `${stamp(at)}${suffix}${n ? `-${n}` : ''}`);
+    try {
+      await fsp.mkdir(dir);
+      return dir;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || n > 50) throw err;
+    }
+  }
+}
+
 function stamp(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -160,7 +179,7 @@ export class OcrStore {
       savedAt: new Date(at).toISOString(),
     };
     const write = (name: string, data: unknown) =>
-      fsp.writeFile(path.join(dir, name), JSON.stringify(data), { encoding: 'utf8', flag: 'wx' });
+      writeNew(path.join(dir, name), Buffer.from(JSON.stringify(data), 'utf8'));
     await write('book.mokuro', u.mokuro);
     if (u.raw !== undefined) await write(`${u.engine}.json`, u.raw);
     await write('manifest.json', u.manifest);
@@ -230,6 +249,60 @@ export class OcrStore {
   get(id: number): OcrFile | null {
     const r = this.db.prepare('SELECT * FROM ocr_files WHERE id = ?').get(id) as Row | undefined;
     return r ? view(r) : null;
+  }
+
+  // ---- 12b: some pages of a picture book the import could not identify ----
+
+  /**
+   * Keeps the pages to read (named 0001.jpg… by their place in the book) in a new folder
+   * `DATA_DIR/ocr/pages/<key>/<time>/`; returns the folder relative to the OCR root.
+   */
+  async savePages(key: string, pages: { name: string; data: Buffer }[]): Promise<string> {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(key)) throw new OcrCheckError('Not a page key');
+    if (!pages.length) throw new OcrCheckError('No pages to read');
+    const dir = await newFolder(path.join(this.root, 'pages', key), this.now());
+    for (const p of pages) {
+      if (!/^\d{4}\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(p.name)) {
+        throw new OcrCheckError(`Not a page name: ${p.name}`);
+      }
+      await writeNew(path.join(dir, p.name), p.data);
+    }
+    return path.relative(this.root, dir).split(path.sep).join('/');
+  }
+
+  /** The pages' files in a page folder (for the PC), in order. */
+  async pageFiles(rel: string): Promise<{ name: string; file: string; size: number }[]> {
+    const dir = this.pagesDir(rel);
+    const names = (await fsp.readdir(dir)).filter((n) => /^\d{4}\./.test(n)).sort();
+    return Promise.all(
+      names.map(async (name) => {
+        const file = path.join(dir, name);
+        return { name, file, size: (await fsp.stat(file)).size };
+      }),
+    );
+  }
+
+  /** Keeps the text the PC read off the pages (result.mokuro beside them, written once). */
+  async savePagesResult(rel: string, u: OcrUpload): Promise<void> {
+    await writeNew(
+      path.join(this.pagesDir(rel), 'result.mokuro'),
+      Buffer.from(JSON.stringify(u.mokuro), 'utf8'),
+    );
+  }
+
+  /** The text read off the pages, or null while it isn't there. */
+  pagesResult(rel: string): MokuroDoc | null {
+    const file = path.join(this.pagesDir(rel), 'result.mokuro');
+    if (!fs.existsSync(file)) return null;
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as MokuroDoc;
+  }
+
+  private pagesDir(rel: string): string {
+    const dir = path.resolve(this.root, rel);
+    if (!dir.startsWith(path.resolve(this.root, 'pages') + path.sep)) {
+      throw new OcrCheckError('Not a page folder');
+    }
+    return dir;
   }
 
   /** The current `.mokuro` of a book, as stored (for the later reader and summaries). */

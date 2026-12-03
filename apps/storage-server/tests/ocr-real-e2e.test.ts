@@ -1,7 +1,7 @@
 /**
  * Manga part E: the real end-to-end check (OCR_E2E=<folder with 1373.epub, 1251.epub, 1117.epub>):
  * the server's OCR routes and store, the PC program 1.5.0 with real Docker, the real images
- * (ttsu-ocr:1, ttsu-ocr-ndlocr:2) and models. Only the EPUB download is served from the copies.
+ * (ttsu-ocr:1, ttsu-ocr-ndlocr:3) and models. Only the EPUB download is served from the copies.
  * Skipped unless OCR_E2E is set (it needs the PC's GPU and takes a while).
  */
 import fs from 'fs';
@@ -98,4 +98,58 @@ describe.skipIf(!DIR)('real OCR run', () => {
     },
     6 * 3600_000,
   );
+});
+
+const PAGES = process.env.OCR_E2E_PAGES;
+describe.skipIf(!PAGES)('real page reading (12b)', () => {
+  it('reads the copied pages of a held book and finds its ISBN', async () => {
+    const { pageIsbns } = await import('../src/cleanup/arrivals/identify-isbn');
+    const t = await jobEnv(track);
+    const data = path.join(PAGES!, '..', '..', 'pages-data');
+    fs.rmSync(data, { recursive: true, force: true });
+    const ocr = new OcrJobService(
+      t.e.db,
+      t.jobs,
+      new OcrStore(t.e.db, data),
+      new OcrSettingsStore(t.e.db),
+    );
+    t.audio.ocr = ocr;
+    const server = t.app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    const work = path.join(PAGES!, '..', '..', 'pages-work');
+    fs.rmSync(work, { recursive: true, force: true });
+    const s: WorkerSettings = {
+      ...DEFAULTS,
+      serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      token: t.worker.Authorization.slice('Bearer '.length),
+      workDir: work,
+      logDir: path.join(work, '..', 'pages-logs'),
+      idleWaitSeconds: 0,
+    };
+    const log = (m: string) => console.log(new Date().toISOString(), m);
+    const worker = new Worker({
+      settings: s,
+      api: new ServerApi(s),
+      log: { info: log, error: log } as never,
+      freeBytes: async () => null,
+    });
+    const pages = fs
+      .readdirSync(PAGES!)
+      .filter((n) => /^\d{4}\.(jpg|png|webp)$/i.test(n))
+      .map((name) => ({
+        name: name.toLowerCase(),
+        data: fs.readFileSync(path.join(PAGES!, name)),
+      }));
+    await ocr.requestPages('unit-test', pages);
+    await worker.tick();
+    const st = ocr.pagesState('unit-test');
+    log(JSON.stringify(st));
+    expect(st.state).toBe('read');
+    const isbns = pageIsbns(ocr.store.pagesResult((st as { dir: string }).dir)!);
+    log(`ISBNs: ${isbns.join(', ')}`);
+    fs.writeFileSync(path.join(PAGES!, '..', '..', 'pages-isbns.txt'), isbns.join('\n'));
+    server.close();
+    for (const e of track.envs.splice(0)) e.close();
+    expect(isbns.length).toBeGreaterThan(0);
+  }, 1800_000);
 });

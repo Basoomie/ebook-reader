@@ -23,6 +23,8 @@ import { editionWords } from '../stage3-pictures';
 import { parseBwDetail, parseBwList, type Candidate } from '../stage4/parse';
 import { closeTitles, pickByVolume, pyQuote } from '../stage4/pick';
 import type { FetchQueue } from '../stage4/queue';
+import { openbdRequest } from '../wrong-volume/openbd';
+import { judgePageIsbns, pageIsbns, parseOpenbdSummaries } from './identify-isbn';
 import { parseName, type NameFacts } from './identify-names';
 import {
   ndlCandidates,
@@ -43,7 +45,7 @@ const PRIORITY = -1;
 export type Names = NameFacts & { series: string | null };
 
 export interface Identity {
-  how: 'library' | 'bookwalker' | 'ndl';
+  how: 'library' | 'bookwalker' | 'ndl' | 'pages';
   title: string;
   authors: string[];
   series: string | null;
@@ -64,6 +66,8 @@ export interface IdentifyState {
     | 'image'
     | 'ndl'
     | 'ndlCover'
+    | 'pagesCheck'
+    | 'pagesOpenbd'
     | 'decided';
   native?: string | null;
   query?: string;
@@ -75,7 +79,16 @@ export interface IdentifyState {
     image?: number;
     ndl?: number;
     ndlCovers?: { isbn: string; id: number }[];
+    /** 12b: openBD asked about the ISBNs its pages print. */
+    openbd?: number;
   };
+  /**
+   * 12b: its first and last pages were sent to the PC to be read (the reason it was held then,
+   * and the job); `done` once the text was looked at.
+   */
+  pages?: { why: string; jobId: number; done?: boolean };
+  /** 12b: the valid ISBNs its pages print. */
+  pageIsbns?: string[];
   /** Plan 2 P: AniList asked for the series folder's name after its own name found nothing. */
   alt?: boolean;
   /** Plan 2 P: why its own name found nothing (the reason kept if the folder's name doesn't help). */
@@ -504,6 +517,40 @@ export async function firstPages(epub: string, n = COVER_PAGES): Promise<Buffer[
   }
 }
 
+/**
+ * 12b: a converted EPUB's first `front` and last `back` pages, named 0001.jpg… by their place in
+ * the book (a book shorter than both gives each page once).
+ */
+export async function frontAndBackPages(
+  epub: string,
+  front: number,
+  back: number,
+): Promise<{ name: string; data: Buffer }[]> {
+  if (!fs.existsSync(epub)) return [];
+  const zip = await ZipFile.open(epub, openSourceFile);
+  try {
+    const pics = zip.entries
+      .filter((e) => /\.(jpe?g|png|gif|webp|avif)$/i.test(e.name) && !/cover_image/i.test(e.name))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    const picks = new Set<number>();
+    for (let i = 0; i < Math.min(front, pics.length); i++) picks.add(i);
+    for (let i = Math.max(0, pics.length - back); i < pics.length; i++) picks.add(i);
+    const out: { name: string; data: Buffer }[] = [];
+    for (const i of [...picks].sort((a, b) => a - b)) {
+      const ext = (/\.([a-z]+)$/i.exec(pics[i].name)?.[1] ?? 'jpg')
+        .toLowerCase()
+        .replace('jpeg', 'jpg');
+      out.push({
+        name: `${String(i + 1).padStart(4, '0')}.${ext}`,
+        data: await zip.readBytes(pics[i], 64 * 1024 * 1024),
+      });
+    }
+    return out;
+  } finally {
+    await zip.close();
+  }
+}
+
 /** The Japanese title AniList gives an English or romaji series name (its first manga). */
 export function anilistNative(body: Buffer | string | null): string | null {
   if (!body) return null;
@@ -875,6 +922,69 @@ async function ndlStep(
         url: `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${p.isbn}`,
         title: p.vol ? `${p.title} ${p.vol}` : p.title,
         distance: shown[0].distance,
+      },
+    },
+  };
+}
+
+/**
+ * 12b: a held book whose pages were read: the ISBNs they print, asked of openBD, and judged
+ * (identify-isbn.ts). Identified, or held again with the reason it was held for and what its
+ * pages showed.
+ */
+export async function pagesIsbnStep(
+  d: IdentifyDeps,
+  unitId: number,
+  st: IdentifyState,
+  pagesText: () => import('../../ocr/ocr-text').MokuroDoc | null,
+  webpage: boolean,
+): Promise<IdentifyState> {
+  const q = d.queue;
+  const waiter = { libraryId: d.libraryId, uuid: `unit:${unitId}`, step: 'convert-identify' };
+  const base = st.pages?.why ?? st.held ?? 'No store record has its title and volume';
+  const hold = (more: string): IdentifyState => ({
+    ...st,
+    step: 'decided',
+    identity: null,
+    held: `${base} (${more})`,
+  });
+  if (st.step === 'pagesCheck') {
+    const doc = pagesText();
+    if (!doc) return hold('its pages could not be read');
+    const isbns = pageIsbns(doc);
+    if (!isbns.length) return { ...hold('its pages print no ISBN'), pageIsbns: [] };
+    const id = q.enqueue(openbdRequest(isbns, PRIORITY), waiter).id;
+    return { ...st, step: 'pagesOpenbd', pageIsbns: isbns, req: { ...st.req, openbd: id } };
+  }
+  const id = st.req!.openbd!;
+  if (!answered(q, st, id)) return { ...st };
+  const n = st.names;
+  const records = parseOpenbdSummaries((q.readAnswer(id) ?? '').toString('utf8'));
+  const work = workOf(st) || n.title;
+  const j = judgePageIsbns({
+    isbns: st.pageIsbns ?? [],
+    works: [...new Set([work, n.title, st.native ?? ''].filter(Boolean))],
+    volume: n.volume,
+    records,
+    ndlPrints: st.ndlPrints ?? [],
+    key: nameKey,
+  });
+  if (!j.isbn || !j.record) return hold(j.why ?? 'its pages print no ISBN of this volume');
+  return {
+    ...st,
+    step: 'decided',
+    held: webpage ? 'webpage' : null,
+    identity: {
+      how: 'pages',
+      title: n.volume !== null ? `${work} ${n.volume}` : work,
+      authors: j.authors.length ? j.authors : n.authors,
+      series: n.volume !== null ? work : null,
+      seriesIndex: n.volume,
+      identifiers: { isbn: j.isbn },
+      record: {
+        url: `https://ndlsearch.ndl.go.jp/search?cs=bib&f-isbn=${j.isbn}`,
+        title: j.record.title,
+        distance: null,
       },
     },
   };

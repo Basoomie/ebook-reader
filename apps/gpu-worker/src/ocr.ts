@@ -249,8 +249,9 @@ export async function runOcrJob({
   try {
     await report();
     checkStop();
+    // 12b: a book not in the library sends only the pages to read (a ZIP of pictures).
     const epub = path.join(jobDir, 'book.epub');
-    await api.download(job.id, 'ocr/epub', epub, () => undefined);
+    await api.download(job.id, claim.pagesOnly ? 'ocr/pages' : 'ocr/epub', epub, () => undefined);
     stage = 'preparing';
     await run(
       'pages',
@@ -345,7 +346,7 @@ export async function runOcrJob({
       manifest: await read('book/manifest.json'),
       record: {
         pc: {
-          worker: '1.5.0',
+          worker: '1.5.1',
           ocrImage: s.ocrImage,
           ndlocrImage: s.ndlocrImage,
           images: await imageIds(

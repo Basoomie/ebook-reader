@@ -10,3 +10,4 @@ apps/storage-server/tests/fixtures/natively/
 apps/storage-server/tests/fixtures/store-ratings/
 apps/storage-server/tests/fixtures/book-reviews/
 apps/storage-server/tests/fixtures/manga-ndl-roles/
+apps/storage-server/tests/fixtures/held-isbn/

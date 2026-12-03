@@ -1790,6 +1790,72 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 39,
+    name: 'Page reading of books not in the library (manga part E, 12b)',
+    // 12b: the new arrivals' held picture books have some pages read before they are in the
+    // library: an 'ocr_book' job without a book (params.mode 'pages'). worker_jobs rebuilt for
+    // that check only (rows kept; tts_job_chapters set aside and put back, as in 38).
+    sql: `
+      CREATE TABLE tts_job_chapters_keep AS SELECT * FROM tts_job_chapters;
+      DROP TABLE tts_job_chapters;
+
+      CREATE TABLE worker_jobs_v39 (
+        id                     INTEGER PRIMARY KEY,
+        user_id                TEXT NOT NULL REFERENCES users(id),
+        book_id                TEXT,
+        kind                   TEXT NOT NULL CHECK (kind IN ('sync_subtitles', 'generate_audiobook', 'preview_audiobook', 'voice_sample', 'sentence_audio', 'attribute_speakers', 'ocr_book')),
+        library_id             TEXT,
+        audio_folder_rel_path  TEXT,
+        audio_file_name        TEXT,
+        link_confirmed_at      INTEGER,
+        state                  TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed', 'cancelled')),
+        stage                  TEXT CHECK (stage IN ('downloading', 'syncing', 'uploading', 'saving', 'preparing', 'generating', 'assembling')),
+        progress               REAL,
+        message                TEXT,
+        cancel_requested       INTEGER NOT NULL DEFAULT 0,
+        attempts               INTEGER NOT NULL DEFAULT 0,
+        lease_expires_at       INTEGER,
+        output_rel_path        TEXT,
+        linked                 INTEGER NOT NULL DEFAULT 0,
+        error                  TEXT,
+        log_tail               TEXT,
+        params                 TEXT,
+        version                INTEGER,
+        chapters_total         INTEGER,
+        chapters_done          INTEGER NOT NULL DEFAULT 0,
+        claim_chapters         INTEGER,
+        created_at             INTEGER NOT NULL,
+        started_at             INTEGER,
+        finished_at            INTEGER,
+        updated_at             INTEGER NOT NULL,
+        CHECK (kind <> 'sync_subtitles' OR (book_id IS NOT NULL AND library_id IS NOT NULL
+          AND audio_folder_rel_path IS NOT NULL AND audio_file_name IS NOT NULL)),
+        CHECK (kind IN ('voice_sample', 'ocr_book') OR book_id IS NOT NULL)
+      );
+      INSERT INTO worker_jobs_v39 SELECT * FROM worker_jobs;
+      DROP TABLE worker_jobs;
+      ALTER TABLE worker_jobs_v39 RENAME TO worker_jobs;
+      CREATE INDEX worker_jobs_book ON worker_jobs (user_id, book_id, id);
+      CREATE INDEX worker_jobs_state ON worker_jobs (state, id);
+
+      CREATE TABLE tts_job_chapters (
+        job_id       INTEGER NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+        idx          INTEGER NOT NULL,
+        title        TEXT NOT NULL,
+        duration_ms  INTEGER NOT NULL,
+        cues         TEXT NOT NULL,
+        part_file    TEXT NOT NULL,
+        bytes        INTEGER NOT NULL,
+        done_at      INTEGER NOT NULL,
+        PRIMARY KEY (job_id, idx)
+      );
+      INSERT INTO tts_job_chapters SELECT * FROM tts_job_chapters_keep;
+      DROP TABLE tts_job_chapters_keep;
+
+      CREATE INDEX worker_jobs_ocr_book ON worker_jobs (book_id) WHERE kind = 'ocr_book';
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
