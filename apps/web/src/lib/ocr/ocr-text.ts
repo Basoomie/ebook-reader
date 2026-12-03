@@ -40,8 +40,8 @@ export interface OcrSettings {
   pictureBookMaxChars: number;
   windowFrom: string;
   windowTo: string;
-  mangaSecondsPerBook: number;
-  otherSecondsPerBook: number;
+  mangaBookSeconds: number;
+  otherBookSeconds: number;
 }
 
 export const OCR_KIND_LABELS: Record<OcrKind, string> = {

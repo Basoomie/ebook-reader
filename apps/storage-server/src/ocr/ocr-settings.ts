@@ -23,8 +23,8 @@ export interface OcrSettings {
    */
   mangaBubbleBatch: number;
   /** The time a book takes before any has been read (seconds), for the time left. */
-  mangaSecondsPerBook: number;
-  otherSecondsPerBook: number;
+  mangaBookSeconds: number;
+  otherBookSeconds: number;
 }
 
 export const DEFAULT_OCR_SETTINGS: OcrSettings = {
@@ -34,9 +34,11 @@ export const DEFAULT_OCR_SETTINGS: OcrSettings = {
   windowFrom: '',
   windowTo: '',
   mangaBubbleBatch: 8,
-  // Measured at stop 2 on this PC (option 2): ~165 h for ~3,250 manga, ~55 h for ~1,450 others.
-  mangaSecondsPerBook: 183,
-  otherSecondsPerBook: 136,
+  // Measured on this PC with the real program (2026-12-03): a 203-page manga 26.5 min (PC program
+  // 1.5.2); a 202-page scan 3.3 min. The planning figures (183 s and 136 s) were about 10x too low;
+  // the keys were renamed so a saved copy of them is not used.
+  mangaBookSeconds: 1590,
+  otherBookSeconds: 200,
 };
 
 export class OcrSettingsError extends Error {}
@@ -62,8 +64,8 @@ export function checkSettings(base: OcrSettings, change: unknown): OcrSettings {
   num('mangaBubbleBatch', 1, 32);
   out.mangaBubbleBatch = Math.round(out.mangaBubbleBatch);
   num('pictureBookMaxChars', 1, 1_000_000);
-  num('mangaSecondsPerBook', 1, 86_400);
-  num('otherSecondsPerBook', 1, 86_400);
+  num('mangaBookSeconds', 1, 86_400);
+  num('otherBookSeconds', 1, 86_400);
   for (const k of ['windowFrom', 'windowTo'] as const) {
     if (c[k] === undefined) continue;
     const v = c[k];

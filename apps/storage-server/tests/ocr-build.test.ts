@@ -426,7 +426,7 @@ describe('the whole-library run', () => {
       [t.bookId(HITSUJI)]: 'manga',
       [t.bookId(SPY)]: 'scan',
     });
-    expect(r.body.secondsLeft).toBe(183 + 136);
+    expect(r.body.secondsLeft).toBe(1590 + 200);
     expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
   });
 
@@ -487,6 +487,13 @@ describe('the whole-library run', () => {
       (await t.api('put', '/ocr/settings').send({ pictureBookMaxChars: 10 })).body
         .pictureBookMaxChars,
     ).toBe(10);
+    // A copy saved before the measured times (the old keys) is not used for the time left.
+    t.e.db
+      .prepare(
+        "UPDATE ocr_settings SET json = json_set(json, '$.mangaSecondsPerBook', 183) WHERE id = 1",
+      )
+      .run();
+    expect(new OcrSettingsStore(t.e.db).get().mangaBookSeconds).toBe(1590);
   });
 });
 
