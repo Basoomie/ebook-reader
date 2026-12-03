@@ -1010,7 +1010,16 @@ export class Stage4Ai {
             storeAgrees: !!c?.storeAgrees,
           });
           if (c) so.choices++;
-          if (proposesAgain(b, c, a.proposed, run.open.has(b.uuid))) run.changed.push(b.uuid);
+          if (
+            proposesAgain(
+              b,
+              c,
+              a.proposed,
+              run.open.has(b.uuid),
+              this.deps.analysis.calibreTitle(p, b.uuid),
+            )
+          )
+            run.changed.push(b.uuid);
         }
         so.cursor++;
         so.done++;

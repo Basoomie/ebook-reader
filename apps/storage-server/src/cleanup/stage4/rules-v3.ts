@@ -8,7 +8,7 @@
  * P and AU with the Python original's. The decided rules beyond v3 live in stage4-rules.ts;
  * this file stays the plain port.
  */
-import { N, NA, PY_SPACE, nfkc, pyStrip, stripMarkersV3 } from '../title-rules';
+import { N, NA, PY_SPACE, nfkc, pyStrip, stripMarkersV3, stripSeriesTag } from '../title-rules';
 import type { NdlEvidence } from './ndl-credits';
 import { unwrapSeries } from './series-wrap';
 
@@ -231,6 +231,9 @@ export function clean(
 ): string | null | undefined {
   if (!t) return t;
   let s = stripImprint(stripMarkersV3(t), imprints);
+  // Rules 25: a store's series tag after the title (and the imprint before it) goes.
+  const untagged = stripSeriesTag(s);
+  if (untagged !== s) s = stripImprint(untagged, imprints);
   s = s.replace(re(`[${S}]*(中公文庫|新潮文庫)$`), '');
   for (const se of series) {
     if (!se) continue;

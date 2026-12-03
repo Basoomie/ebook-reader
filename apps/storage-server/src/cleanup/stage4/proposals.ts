@@ -20,7 +20,9 @@ import {
   looksLikeMojibake,
   normalizeName,
   nfkc,
+  dropSeriesTag,
   pyStrip,
+  stripSeriesTag,
 } from '../title-rules';
 import {
   AMAZON_JP,
@@ -336,6 +338,21 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           : null;
       if (d !== null && d <= input.sameDistance) return;
     }
+    // Rules 25: a title whose only change is the title rules' own removal of a store's series tag
+    // (「三毛猫ホームズ」シリーズ, and the imprint before it) is no new decision: written as the
+    // stage-2 rules write their cleaning, also over a title the cleanup wrote and for a book whose
+    // other values are guesses (24 titles held in review or never proposed, 2026-12-03).
+    const tagOnly =
+      p.field === 'title' &&
+      typeof current === 'string' &&
+      typeof p.new === 'string' &&
+      stripSeriesTag(current) !== current &&
+      nfkc(dropSeriesTag(current)) === nfkc(p.new) &&
+      p.reason !== LONG_AUTHOR_REASON;
+    if (tagOnly) {
+      p.class = 'auto';
+      p.reason = null;
+    }
     // Garbled text (a file read in the wrong encoding) never goes into Calibre (lessons 2),
     // whichever source gave it: the AI's fallback to the rules' guess found one (WP20e stop 1).
     if (p.class === 'auto' && GARBLE_FIELDS.has(p.field) && garbled(p.new)) {
@@ -352,6 +369,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       p.class === 'auto' &&
       asWritten &&
       !byNdl &&
+      !tagOnly &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
       !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut
@@ -377,7 +395,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // new bugs or incorrect fields, and especially must not overwrite a correct field with an
     // incorrect one"; the live Preview's guessed series numbers made 10 right numbers of the
     // labeled books wrong). It is listed for review with its suggestion, also for an empty field.
-    if (p.class === 'auto' && (p.evidence as { unconfirmed?: unknown } | undefined)?.unconfirmed) {
+    if (
+      p.class === 'auto' &&
+      !tagOnly &&
+      (p.evidence as { unconfirmed?: unknown } | undefined)?.unconfirmed
+    ) {
       p.class = 'review';
       p.reason = emptyValue(current)
         ? 'A best guess: listed, not written'
@@ -451,7 +473,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // The series step's title (the store's form with the volume number, or the file's own when
   // the models added a number no source prints).
   const soTitle = input.seriesOrder?.title ?? null;
-  const title = soTitle
+  const decidedTitle = soTitle
     ? soTitle
     : ft.ai && ft.ai.source !== 'rules'
       ? ft.value
@@ -468,6 +490,9 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           ],
           book.authors,
         );
+  // Rules 25: a series tag the models kept from the file (both answered 13536's title with its
+  // 「涼宮ハルヒ」シリーズ) goes as the title rules take it off.
+  const title = decidedTitle ? dropSeriesTag(decidedTitle) : decidedTitle;
   // Authors in stage 2's name form, Calibre's own spelling for case-only differences.
   const fau = field<string[]>(
     'au',
