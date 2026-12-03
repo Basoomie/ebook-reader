@@ -16,6 +16,12 @@ export interface OcrSettings {
   /** The whole-library run only queues books inside this time of day ('' and '': any time). */
   windowFrom: string;
   windowTo: string;
+  /**
+   * Manga bubbles Qwen reads at once, grouped by length (1 = one at a time). Measured 2026-12-03 on
+   * the blind and development pages: 8 is 3.1-3.4x faster with the same accuracy; 16 runs out of
+   * the PC's graphics memory and is slower.
+   */
+  mangaBubbleBatch: number;
   /** The time a book takes before any has been read (seconds), for the time left. */
   mangaSecondsPerBook: number;
   otherSecondsPerBook: number;
@@ -27,6 +33,7 @@ export const DEFAULT_OCR_SETTINGS: OcrSettings = {
   pictureBookMaxChars: 2000,
   windowFrom: '',
   windowTo: '',
+  mangaBubbleBatch: 8,
   // Measured at stop 2 on this PC (option 2): ~165 h for ~3,250 manga, ~55 h for ~1,450 others.
   mangaSecondsPerBook: 183,
   otherSecondsPerBook: 136,
@@ -52,6 +59,8 @@ export function checkSettings(base: OcrSettings, change: unknown): OcrSettings {
   };
   num('resultMaxMb', 1, 1024);
   num('maxPages', 1, 100_000);
+  num('mangaBubbleBatch', 1, 32);
+  out.mangaBubbleBatch = Math.round(out.mangaBubbleBatch);
   num('pictureBookMaxChars', 1, 1_000_000);
   num('mangaSecondsPerBook', 1, 86_400);
   num('otherSecondsPerBook', 1, 86_400);

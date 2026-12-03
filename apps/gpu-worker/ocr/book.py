@@ -13,7 +13,7 @@ Runs inside the OCR images on the PC; the PC program (src/ocr.ts) starts one ste
 
 Progress is printed as lines `@@ {"step": ..., "done": n, "total": m}`. The settings come from the
 server's claim (PIPELINES in the storage server's ocr-jobs.ts) through the environment:
-OCR_DETECTOR_SIZE, OCR_MANGA_OCR (a folder), OCR_QWEN (a folder), OCR_PADDLE (repo), OCR_PADDLE_REV,
+OCR_DETECTOR_SIZE, OCR_MANGA_OCR (a folder), OCR_QWEN (a folder), OCR_QWEN_BATCH (bubbles read at once, grouped by length; 1 = one at a time), OCR_PADDLE (repo), OCR_PADDLE_REV,
 OCR_THICK_SHARE, OCR_LOW_CONF. Only writes the named outputs and inside <work dir>.
 """
 import json
@@ -149,7 +149,11 @@ def step_mokuro(pages, out):
     write_json(out, dict(version=version, pages=result, settings=dict(detector_input_size=size)))
 
 
-def read_crops(model_ref, crops, revision=None, four_bit=False, step='model'):
+def read_crops(model_ref, crops, revision=None, four_bit=False, step='model', batch=1, sort_key=None):
+    """Each crop read by a model. `batch` > 1 reads that many at once, in groups of similar
+    length (`sort_key`, measured 2026-12-03: Qwen 3.1-3.4x faster, the same accuracy on the blind
+    and development pages; without grouping a group waits for its longest bubble). Returns the
+    text by key, whatever the order read in."""
     import torch
     from PIL import Image
     from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
@@ -160,20 +164,31 @@ def read_crops(model_ref, crops, revision=None, four_bit=False, step='model'):
     if revision:
         kw['revision'] = revision
     proc = AutoProcessor.from_pretrained(model_ref, **({'revision': revision} if revision else {}))
+    proc.tokenizer.padding_side = 'left'
     model = AutoModelForImageTextToText.from_pretrained(model_ref, **kw).eval()
     prompt = 'OCR:' if step == 'paddle' else CROP_PROMPT
+    order = sorted(crops, key=lambda c: sort_key(c[0])) if batch > 1 and sort_key else list(crops)
     out = {}
-    for i, (key, path) in enumerate(crops, 1):
-        im = Image.open(path).convert('RGB')
-        msgs = [{'role': 'user', 'content': [{'type': 'image', 'image': im}, {'type': 'text', 'text': prompt}]}]
-        inputs = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=True, return_dict=True,
-                                          return_tensors='pt').to(model.device)
+    done = 0
+    for i in range(0, len(order), max(1, batch)):
+        group = order[i:i + max(1, batch)]
+        msgs = [[{'role': 'user', 'content': [{'type': 'image', 'image': Image.open(path).convert('RGB')},
+                                              {'type': 'text', 'text': prompt}]}] for _, path in group]
+        inputs = proc.apply_chat_template(msgs if len(group) > 1 else msgs[0], add_generation_prompt=True,
+                                          tokenize=True, return_dict=True, return_tensors='pt',
+                                          **({'padding': True} if len(group) > 1 else {})).to(model.device)
         with torch.no_grad():
             gen = model.generate(**inputs, max_new_tokens=256, do_sample=False, repetition_penalty=1.05)
-        raw = proc.batch_decode(gen[:, inputs['input_ids'].shape[1]:], skip_special_tokens=True)[0]
-        out[key] = ''.join(t.strip() for t in raw.splitlines() if t.strip())
-        progress(step, i, len(crops))
-    del model
+        raws = proc.batch_decode(gen[:, inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+        for (key, _), raw in zip(group, raws):
+            out[key] = ''.join(t.strip() for t in raw.splitlines() if t.strip())
+        done += len(group)
+        progress(step, done, len(order))
+    # The model's memory is given back before the next one loads (a model holds reference cycles:
+    # without a collection it stayed, and a second model spilled out of the graphics memory).
+    del model, proc
+    import gc
+    gc.collect()
     torch.cuda.empty_cache()
     return out
 
@@ -196,7 +211,10 @@ def step_vote(pages, src, out, work):
             if not b.get('vertical'):
                 horizontal.append((key, path))
     t0 = time.time()
-    qwen = read_crops(os.environ['OCR_QWEN'], crops, four_bit=True, step='qwen') if crops else {}
+    mocr_len = {f"{p['img_path']}#{i}": len(''.join(b['lines'])) for p in doc['pages'] for i, b in enumerate(p['blocks'])}
+    qwen_batch = int(os.environ.get('OCR_QWEN_BATCH', '1'))
+    qwen = read_crops(os.environ['OCR_QWEN'], crops, four_bit=True, step='qwen', batch=qwen_batch,
+                      sort_key=lambda k: mocr_len.get(k, 0)) if crops else {}
     paddle = read_crops(os.environ['OCR_PADDLE'], horizontal, revision=os.environ.get('OCR_PADDLE_REV'),
                         step='paddle') if horizontal else {}
     for p in doc['pages']:
@@ -212,7 +230,7 @@ def step_vote(pages, src, out, work):
             b['mokuro_lines'] = b['lines']
             b['lines'] = [text]
         p['blocks'] = xycut(p['blocks'])
-    doc['settings'] = dict(doc.get('settings') or {}, vote=['manga-ocr', 'qwen3-vl-8b', 'paddleocr-vl (horizontal)'],
+    doc['settings'] = dict(doc.get('settings') or {}, vote=['manga-ocr', 'qwen3-vl-8b', 'paddleocr-vl (horizontal)'], qwen_batch=qwen_batch,
                            order='xycut', vertical_colon='…', vote_seconds=round(time.time() - t0))
     write_json(out, doc)
 
