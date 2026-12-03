@@ -60,7 +60,7 @@ const garbled = (v: unknown): boolean =>
         ? looksLikeMojibake((v as { name: string }).name)
         : false;
 import type { StoreIds } from './store-links';
-import { seriesKey, spellingOf } from './series-spelling';
+import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,
   RDB_PLACE_SURE,
@@ -692,8 +692,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       : null;
   // (Not a name merged away since it was written: new arrivals wrote 忘却探偵シリーズ after the
   // merge into 忘却探偵, and keeping it would hold the books outside the merged series.)
+  // (Nor a name wrapped whole in 「」/『』: the brackets go, rules 23.)
   const keepWritten =
     !!writtenName &&
+    !wrappedSeries(writtenName) &&
     !!decidedSeries &&
     seriesKey(decidedSeries) === seriesKey(writtenName) &&
     !input.mergedInto?.has(seriesKey(writtenName));
@@ -717,17 +719,24 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       : mergedName !== null
         ? respell(mergedName)
         : null;
-  const named = keepWritten
-    ? writtenName
-    : keepMerged
-      ? oldName
-      : keptMerged !== null
-        ? keptMerged
-        : respell(decidedSeries);
+  // A name wrapped whole in 「」/『』 is written without them, however it came (the decision, a
+  // merge, Calibre's own name kept; rules 23: 「六とん」 beside 六とん); a value the user set never.
+  const unwrap = (n: string | null) => (n && fse.ai?.source !== 'user' ? unwrapSeries(n) : n);
+  const named = unwrap(
+    keepWritten
+      ? writtenName
+      : keepMerged
+        ? oldName
+        : keptMerged !== null
+          ? keptMerged
+          : respell(decidedSeries),
+  );
   // A series Calibre holds under two spellings: the one spelling, whichever way the name came
   // (2026-11-28: each side was kept as written, 最強少年はチートな(元)/（元）貴族だった stayed split).
   const unsplit =
-    named && fse.ai?.source !== 'user' ? (input.calibreSplit?.get(seriesKey(named)) ?? null) : null;
+    named && fse.ai?.source !== 'user'
+      ? unwrap(input.calibreSplit?.get(seriesKey(named)) ?? null)
+      : null;
   const series = unsplit ?? named;
   const spelling =
     unsplit !== null && unsplit !== named
@@ -755,8 +764,16 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     fse.ai?.source !== 'user' &&
     input.applied.has('series') &&
     stillAsWritten('series', input.applied.get('series'), oldSeries);
+  // Calibre's name and number kept, only its 「」/『』 dropped: a spelling change (below), whatever
+  // the decision's confirmation (rules 23).
+  const onlyUnwrapped =
+    oldSeries.name !== null &&
+    newSeries.name !== oldSeries.name &&
+    newSeries.name === unwrap(oldSeries.name) &&
+    newSeries.index === oldSeries.index;
   if (
     !rdbKept &&
+    !onlyUnwrapped &&
     fse.value !== null &&
     (N(newSeries.name ?? '') !== N(oldSeries.name ?? '') ||
       newSeries.index !== oldSeries.index ||
@@ -897,10 +914,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   }
   // Calibre's own name kept (no change proposed) but spelled another way than the series' chosen
   // spelling: only the spelling changes, the number stays.
-  const chosenNow = respell(oldSeries.name);
+  // (A written name wrapped whole in 「」/『』 loses them too: rules 23.)
+  const chosenNow = unwrap(respell(oldSeries.name));
   if (
     !seriesProposed &&
-    !writtenName &&
+    (!writtenName || wrappedSeries(writtenName)) &&
     oldSeries.name &&
     chosenNow &&
     chosenNow !== oldSeries.name

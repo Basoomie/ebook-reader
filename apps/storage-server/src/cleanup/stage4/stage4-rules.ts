@@ -89,8 +89,9 @@ import {
 // on its own a bonus, two Amazon lists under one name; 19: the step proposes again every book with
 // an open review; 20: and every book with an automatic one; 21: never a store id a written cleanup
 // change took off (decisions.md "Rules 18"); 22: a book whose own file has text is never
-// image-only (the reader read no pages of <opf:itemref> / single-quoted packages).
-export const STAGE4_RULES_VERSION = 22;
+// image-only (the reader read no pages of <opf:itemref> / single-quoted packages); 23: a series
+// name wrapped whole in 「」/『』 is written without them (series-wrap.ts).
+export const STAGE4_RULES_VERSION = 23;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;

@@ -10,6 +10,7 @@
  */
 import { N, NA, PY_SPACE, nfkc, pyStrip, stripMarkersV3 } from '../title-rules';
 import type { NdlEvidence } from './ndl-credits';
+import { unwrapSeries } from './series-wrap';
 
 const S = PY_SPACE;
 const re = (source: string, flags = '') => new RegExp(source, `u${flags}`);
@@ -290,7 +291,10 @@ export function amzSeries(series: string | null | undefined): [string | null, nu
 
 const JA = /[ぁ-んァ-ン一-龥]/u;
 
-/** A trailing シリーズ is dropped only when the stem starts the title (decided). */
+/**
+ * A trailing シリーズ is dropped only when the stem starts the title (decided); a name wrapped
+ * whole in 「」/『』 loses them (rules 23: 「六とん」シリーズ -> 六とん, never 「六とん」).
+ */
 export function seriesName(
   se: string | null | undefined,
   title: string,
@@ -301,9 +305,9 @@ export function seriesName(
   if (JA.test(nfkc(title)) && !JA.test(s) && !(N(title) ?? '').startsWith(N(s) ?? '')) return null;
   if (s.endsWith('シリーズ')) {
     const stem = pyStrip(s.slice(0, -4));
-    if (stem && (N(title) ?? '').startsWith(N(stem) ?? '')) return stem;
+    if (stem && (N(title) ?? '').startsWith(N(stem) ?? '')) return unwrapSeries(stem);
   }
-  return s;
+  return unwrapSeries(s);
 }
 
 export function colophonIllustrators(f: RefRecord['file']): string[] {

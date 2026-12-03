@@ -94,7 +94,8 @@ describe('pairGroup', () => {
 describe('commonName', () => {
   it.each([
     ['十津川警部', '十津川警部シリーズ', '十津川警部'],
-    ['「涼宮ハルヒ」', '「涼宮ハルヒ」シリーズ', '「涼宮ハルヒ」'],
+    // Rules 23: a name wrapped whole in 「」 is kept without them.
+    ['「涼宮ハルヒ」', '「涼宮ハルヒ」シリーズ', '涼宮ハルヒ'],
     ['デューン・', 'デューン・シリーズ', 'デューン'],
     [
       '本好きの下剋上',

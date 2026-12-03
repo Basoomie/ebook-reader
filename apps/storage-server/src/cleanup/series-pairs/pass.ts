@@ -17,7 +17,7 @@
  */
 import type Database from 'better-sqlite3';
 import type { Stage2Batches } from '../stage2-batches';
-import { seriesKey } from '../stage4/series-spelling';
+import { seriesKey, unwrapSeries } from '../stage4/series-spelling';
 import {
   CANDIDATE_RULES,
   PROPOSED_RULE_IDS,
@@ -666,7 +666,9 @@ export class SeriesPairs {
         ['long', books.long],
       ] as const) {
         const from = side === 'short' ? r.short_name : r.long_name;
-        if (from === r.kept_name) continue;
+        // The kept name without a 「」/『』 wrapping the whole of it (stage 4 rules 23).
+        const kept = unwrapSeries(r.kept_name);
+        if (from === kept) continue;
         for (const b of list) {
           // Written, being written, or undone by the user: never proposed again.
           if (already.get(lib, b.uuid)) continue;
@@ -675,12 +677,12 @@ export class SeriesPairs {
             b.calibreId,
             b.uuid,
             JSON.stringify({ name: from, index: b.index }),
-            JSON.stringify({ name: r.kept_name, index: b.index }),
+            JSON.stringify({ name: kept, index: b.index }),
             JSON.stringify({
               seriesPair: {
                 short: r.short_name,
                 long: r.long_name,
-                kept: r.kept_name,
+                kept,
                 rule: r.rule,
               },
             }),
