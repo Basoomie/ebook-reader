@@ -34,8 +34,10 @@ import type { Format } from '../stage4/rules-v3';
  * book held ライトノベル and 小説: 130 in japanese-library), and only a format stage 4 decided
  * automatically is a tag (a best guess is never written).
  * 4 (2026-12-02): 画像のみ comes off a book whose own file has text (`ruledOut`).
+ * 5 (2026-12-03): nor is it added to one: a format stage 4 decided image-only before its re-read
+ *   found the file's text (11602 地方自治のしくみがわかる本 lost ノンフィクション for 画像のみ).
  */
-export const STAGE5_RULES_VERSION = 4;
+export const STAGE5_RULES_VERSION = 5;
 
 export type Source = 'models' | 'ranobedb' | 'store';
 

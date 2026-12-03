@@ -102,3 +102,12 @@ describe('the re-read pass runs to its end (2026-12-02, live)', () => {
     expect(a.oneTimePassesDone(running)).toBe(false);
   });
 });
+
+describe('画像のみ is never added to a book whose file has text (stage 5 rules 5)', () => {
+  it('a format decided image-only keeps the book\u2019s own format tag', async () => {
+    const { tagChange } = await import('../src/cleanup/stage5/decide');
+    const ch = tagChange([], 'image-only', ['ノンフィクション'], [], [], undefined, ['image-only']);
+    expect(ch.add).toEqual([]);
+    expect(ch.remove).toEqual([]);
+  });
+});
