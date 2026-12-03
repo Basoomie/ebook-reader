@@ -163,6 +163,8 @@ export interface Stage5Progress {
   /** The stage-4 analysis and AI check it builds on (a newer one starts stage 5 over). */
   stage4AnalysisId: string;
   stage4AiFinishedAt: number | null;
+  /** Stage 4's re-read pass's changed books this run was decided with (stage5RulesKey). */
+  stage4RereadChanged?: number;
   /** The last STAGE5_RETRY a failed run was taken up again under (once per value). */
   retried?: number;
   phase: Stage5Phase;
@@ -222,9 +224,27 @@ export function stage5AskKey(db: Database.Database): string {
 }
 
 /** What the decisions and proposals depend on besides the answers: done again when it changes. */
-export function stage5RulesKey(db: Database.Database, stage4AiFinishedAt: number | null): string {
+export function stage5RulesKey(
+  db: Database.Database,
+  stage4AiFinishedAt: number | null,
+  rereadChanged = 0,
+): string {
   const s = getSettings(db);
-  return sha([STAGE5_RULES_VERSION, stage4AiFinishedAt, s.gate.stage5, s.customTags]);
+  // Stage 4's re-read pass (REREAD_VERSION) changes books' file reads after its AI check: the
+  // books it found text in are decided again (画像のみ). Left out when it changed none, so the
+  // keys of runs before it stay as they were.
+  return sha([
+    STAGE5_RULES_VERSION,
+    stage4AiFinishedAt,
+    s.gate.stage5,
+    s.customTags,
+    ...(rereadChanged ? [rereadChanged] : []),
+  ]);
+}
+
+/** The books stage 4's finished re-read pass found text in (0 while it runs or never ran). */
+function rereadChangedOf(p4: Stage4Progress | null): number {
+  return p4?.reread?.phase === 'done' ? p4.reread.changed : 0;
 }
 
 function emptyCounts(): Stage5Counts {
@@ -317,6 +337,7 @@ export class Stage5 {
       analysisId: randomUUID(),
       stage4AnalysisId: p4.analysisId,
       stage4AiFinishedAt: ai4?.finishedAt ?? null,
+      stage4RereadChanged: rereadChangedOf(p4),
       phase: 'marks',
       startedAt: Date.now(),
       finishedAt: null,
@@ -357,7 +378,7 @@ export class Stage5 {
     const ai4 = this.deps.stage4Ai.progress();
     return (
       p.askKey !== stage5AskKey(this.db) ||
-      p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null)
+      p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4))
     );
   }
 
@@ -486,6 +507,7 @@ export class Stage5 {
         p.error = null;
         p.finishedAt = null;
         p.stage4AiFinishedAt = ai4?.finishedAt ?? null;
+        p.stage4RereadChanged = rereadChangedOf(p4);
         p.items = 0;
         p.labeledItems = 0;
         // As a re-decide (below): the books whose evidence changed are asked (only those; the
@@ -497,10 +519,13 @@ export class Stage5 {
         p.askKey = null;
         this.redo(p);
         this.next(p, 'models');
-      } else if (p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null)) {
+      } else if (
+        p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4))
+      ) {
         // Stage 4 decided again, or the bars or the custom tags changed: the evidence (Calibre's
         // title, the format, the description) is built again; the answers stay where it is the same.
         p.stage4AiFinishedAt = ai4?.finishedAt ?? null;
+        p.stage4RereadChanged = rereadChangedOf(p4);
         p.items = 0;
         p.labeledItems = 0;
         // Every book is queued again: the runner asks only where the evidence changed (a question
@@ -556,7 +581,7 @@ export class Stage5 {
           const r = await this.proposeStep(p4, p, shouldStop);
           this.time(p, 'propose', Date.now() - t0, r.items);
           if (r.finished) {
-            p.rulesKey = stage5RulesKey(this.db, p.stage4AiFinishedAt);
+            p.rulesKey = stage5RulesKey(this.db, p.stage4AiFinishedAt, p.stage4RereadChanged ?? 0);
             p.finishedAt = Date.now();
             this.next(p, 'done');
             this.deps.log?.(
