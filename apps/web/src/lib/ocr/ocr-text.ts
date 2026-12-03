@@ -40,7 +40,7 @@ export interface OcrSettings {
   pictureBookMaxChars: number;
   windowFrom: string;
   windowTo: string;
-  mangaBookSeconds: number;
+  mangaSeconds: number;
   otherBookSeconds: number;
 }
 

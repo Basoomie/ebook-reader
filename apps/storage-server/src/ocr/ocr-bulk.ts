@@ -179,15 +179,20 @@ export class OcrBulk {
 
   private secondsPerBook(kind: 'manga' | 'other'): number {
     const s = this.ocr.settings.get();
+    // Manga read by a PC program before 1.5.3 (Qwen read every bubble) took 2-4x longer than now.
     const r = this.db
       .prepare(
         `SELECT AVG(json_extract(record, '$.seconds')) AS avg, COUNT(*) AS n FROM (
-           SELECT record FROM ocr_files WHERE ${kind === 'manga' ? "kind = 'manga'" : "kind <> 'manga'"}
+           SELECT record FROM ocr_files WHERE ${
+             kind === 'manga'
+               ? "kind = 'manga' AND json_extract(record, '$.pc.worker') NOT IN ('1.5.0', '1.5.1', '1.5.2')"
+               : "kind <> 'manga'"
+           }
              AND json_extract(record, '$.seconds') > 0 ORDER BY id DESC LIMIT 20)`,
       )
       .get() as { avg: number | null; n: number };
     if (r.n >= 3 && r.avg) return r.avg;
-    return kind === 'manga' ? s.mangaBookSeconds : s.otherBookSeconds;
+    return kind === 'manga' ? s.mangaSeconds : s.otherBookSeconds;
   }
 
   status(lib: string): BulkStatus {

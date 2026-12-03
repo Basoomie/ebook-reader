@@ -47,6 +47,12 @@ export const PIPELINES: Record<OcrKind, Record<string, unknown>> = {
       repo: 'Qwen/Qwen3-VL-8B-Instruct',
       revision: '0c351dd01ed87e9c1b53cbc748cba10e6187ff3b',
       quant: 'nf4',
+      // Qwen reads one bubble at a time, and only the horizontal bubbles whose PaddleOCR-VL
+      // reading differs from manga-ocr's: everywhere else the vote keeps manga-ocr's reading
+      // whatever Qwen reads (measured 2026-12-03 on 6 real manga, 1,101 pages: every page the
+      // same as Qwen reading every bubble, 2-4x faster; PC program 1.5.3).
+      whereNeeded: true,
+      batch: 1,
     },
     paddle: {
       repo: 'PaddlePaddle/PaddleOCR-VL',
@@ -249,15 +255,9 @@ export class OcrJobService {
     };
   }
 
-  /**
-   * The pipeline sent to the PC: PIPELINES with the settings that tune its speed (the manga
-   * bubbles Qwen reads at once, grouped by length: measured 2026-12-03, the same accuracy).
-   */
+  /** The pipeline sent to the PC. */
   pipelineOf(kind: OcrKind): Record<string, unknown> {
-    const p = PIPELINES[kind];
-    if (kind !== 'manga') return p;
-    const qwen = p.qwen as Record<string, unknown>;
-    return { ...p, qwen: { ...qwen, batch: this.settings.get().mangaBubbleBatch } };
+    return PIPELINES[kind];
   }
 
   /** The running OCR job the PC may read the EPUB of. */
