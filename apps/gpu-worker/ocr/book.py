@@ -194,44 +194,61 @@ def read_crops(model_ref, crops, revision=None, four_bit=False, step='model', ba
 
 
 def step_vote(pages, src, out, work):
+    """Each bubble's reading: manga-ocr's (mokuro), Qwen3-VL-8B's and, for a horizontal bubble,
+    PaddleOCR-VL's; the reading most like the others is kept (`medoid`: on a tie, manga-ocr's).
+    Qwen only reads where its reading can change that (OCR_QWEN_WHERE_NEEDED, on by default): a
+    vertical bubble has two readings, which always tie, so manga-ocr's is kept; a horizontal one
+    whose PaddleOCR-VL reading is manga-ocr's (as `medoid` compares them) keeps it whatever Qwen
+    reads. So PaddleOCR-VL reads first, then Qwen the horizontal bubbles where the two differ.
+    Measured 2026-12-03: the same text on every test bubble; Qwen needed for ~9 % of them."""
     from PIL import Image
     doc = json.load(open(src, encoding='utf-8'))
     os.makedirs(os.path.join(work, 'crops'), exist_ok=False)
-    crops, horizontal = [], []
+    where_needed = os.environ.get('OCR_QWEN_WHERE_NEEDED', '1') == '1'
+    crops, horizontal, mocr = [], [], {}
     for p in doc['pages']:
-        im = Image.open(os.path.join(pages, p['img_path'])).convert('RGB')
-        W, H = im.size
+        im = None
         for i, b in enumerate(p['blocks']):
+            key = f"{p['img_path']}#{i}"
+            mocr[key] = ''.join(b['lines'])
+            if where_needed and b.get('vertical'):
+                continue
+            if im is None:
+                im = Image.open(os.path.join(pages, p['img_path'])).convert('RGB')
+                W, H = im.size
             x0, y0, x1, y1 = b['box']
             pad = int(0.15 * min(x1 - x0, y1 - y0)) + 6
-            key = f"{p['img_path']}#{i}"
             path = os.path.join(work, 'crops', f"{os.path.splitext(p['img_path'])[0]}-{i:03d}.png")
             im.crop((max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad))).save(path)
             crops.append((key, path))
             if not b.get('vertical'):
                 horizontal.append((key, path))
     t0 = time.time()
-    mocr_len = {f"{p['img_path']}#{i}": len(''.join(b['lines'])) for p in doc['pages'] for i, b in enumerate(p['blocks'])}
     qwen_batch = int(os.environ.get('OCR_QWEN_BATCH', '1'))
-    qwen = read_crops(os.environ['OCR_QWEN'], crops, four_bit=True, step='qwen', batch=qwen_batch,
-                      sort_key=lambda k: mocr_len.get(k, 0)) if crops else {}
     paddle = read_crops(os.environ['OCR_PADDLE'], horizontal, revision=os.environ.get('OCR_PADDLE_REV'),
                         step='paddle') if horizontal else {}
+    if where_needed:
+        ask = [(k, path) for k, path in horizontal if norm(guard(paddle.get(k, ''), mocr[k])) != norm(mocr[k])]
+    else:
+        ask = crops
+    qwen = read_crops(os.environ['OCR_QWEN'], ask, four_bit=True, step='qwen', batch=qwen_batch,
+                      sort_key=lambda k: len(mocr.get(k, ''))) if ask else {}
     for p in doc['pages']:
         for i, b in enumerate(p['blocks']):
             key = f"{p['img_path']}#{i}"
-            mocr = ''.join(b['lines'])
-            cands = [mocr, guard(qwen.get(key, ''), mocr)]
+            m = mocr[key]
+            cands = [m, guard(qwen.get(key, ''), m)]
             if not b.get('vertical'):
-                cands.append(guard(paddle.get(key, ''), mocr))
+                cands.append(guard(paddle.get(key, ''), m))
             text = medoid(cands)
             if b.get('vertical'):
                 text = re.sub('[：:]+', '…', text)
             b['mokuro_lines'] = b['lines']
             b['lines'] = [text]
         p['blocks'] = xycut(p['blocks'])
-    doc['settings'] = dict(doc.get('settings') or {}, vote=['manga-ocr', 'qwen3-vl-8b', 'paddleocr-vl (horizontal)'], qwen_batch=qwen_batch,
-                           order='xycut', vertical_colon='…', vote_seconds=round(time.time() - t0))
+    doc['settings'] = dict(doc.get('settings') or {}, vote=['manga-ocr', 'qwen3-vl-8b', 'paddleocr-vl (horizontal)'],
+                           qwen_batch=qwen_batch, qwen_where_needed=where_needed, qwen_read=len(ask),
+                           bubbles=len(mocr), order='xycut', vertical_colon='…', vote_seconds=round(time.time() - t0))
     write_json(out, doc)
 
 
