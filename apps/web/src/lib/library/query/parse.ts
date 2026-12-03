@@ -14,11 +14,13 @@
  *   query   := term (whitespace term)*        whitespace includes U+3000
  *   term    := ["-"] (filter | regex | text)  terms combine with AND; "-" negates
  *   filter  := field (":" | "：") value       field names ignore case
- *   field   := author | illustrator | series | tag | chars | level | rating | ratings | readers
+ *   field   := author | illustrator | series | tag | chars | words | level | rating | ratings | readers
  *              | kept | myrating | status | favorite | on
  *   author/illustrator/series/tag value := ["="] item ("," item)*   "=" exact; "," = any of
  *   item    := "quoted" | /regex/[i] | bare  (a quoted item is never split at commas)
- *   chars   := [<|<=|>|>=|=] N  |  N-N       N: digits, "," or "_" separators, "k" = 1000
+ *   chars   := [<|<=|>|>=|=] N  |  N-N       N: digits, "," or "_" separators, "k" = 1000;
+ *                                            books that count in characters only
+ *   words   := like chars                    books that count in words only (English library)
  *   level   := [<|<=|>|>=|=] N  |  N-N       the Natively level (N: digits)
  *   rating  := [<|<=|>|>=|=] S  |  S-S       readers' stars on the stores (Amazon and BOOK☆WALKER
  *                                            pooled); S: 0-5 with one decimal; a bare whole
@@ -82,8 +84,10 @@ export type QueryTerm =
   | (TermBase & { type: 'any'; matcher: Matcher })
   /** author: / illustrator: / series: / tag: with one or more alternatives (any of them). */
   | (TermBase & { type: 'field'; field: TextField; matchers: Matcher[] })
-  /** chars: inclusive bounds; null = open. */
+  /** chars: inclusive bounds; null = open. Books that count in characters only. */
   | (TermBase & { type: 'chars'; min: number | null; max: number | null })
+  /** words: inclusive bounds; null = open. Books that count in words only (English library). */
+  | (TermBase & { type: 'words'; min: number | null; max: number | null })
   /** level: the Natively level, inclusive bounds; null = open. Books without one never match. */
   | (TermBase & { type: 'level'; min: number | null; max: number | null })
   /**
@@ -140,6 +144,7 @@ const FIELDS = [
   'series',
   'tag',
   'chars',
+  'words',
   'level',
   'rating',
   'ratings',
@@ -155,7 +160,7 @@ const FIELDS = [
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 
@@ -286,6 +291,7 @@ function parseCharsNumber(raw: string): number | null {
 }
 
 const CHARS_HELP = 'Use chars:<150000, chars:>=50k or chars:50000-150000.';
+const WORDS_HELP = 'Use words:<80000, words:>=50k or words:50000-100000.';
 const LEVEL_HELP = 'Use level:<25, level:>=30 or level:20-29.';
 
 function parseLevelNumber(raw: string): number | null {
@@ -298,10 +304,10 @@ function parseRange(
   raw: string,
   start: number,
   end: number,
-  field: 'chars' | 'level' = 'chars'
+  field: 'chars' | 'words' | 'level' = 'chars'
 ): { min: number | null; max: number | null } {
-  const HELP = field === 'chars' ? CHARS_HELP : LEVEL_HELP;
-  const parseNumber = field === 'chars' ? parseCharsNumber : parseLevelNumber;
+  const HELP = field === 'chars' ? CHARS_HELP : field === 'words' ? WORDS_HELP : LEVEL_HELP;
+  const parseNumber = field === 'level' ? parseLevelNumber : parseCharsNumber;
   if (raw === '') throw new QueryError(`${field}: needs a number. ${HELP}`, start, end);
   const range = /^([^-]+)-([^-]+)$/.exec(raw);
   if (range) {
@@ -537,6 +543,7 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
   const valueStart = s.pos;
   if (
     field === 'chars' ||
+    field === 'words' ||
     field === 'level' ||
     field === 'rating' ||
     field === 'ratings' ||
@@ -553,6 +560,8 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
     const end = s.pos;
     if (field === 'chars')
       return { type: 'chars', negated, start, end, ...parseRange(raw, start, end) };
+    if (field === 'words')
+      return { type: 'words', negated, start, end, ...parseRange(raw, start, end, 'words') };
     if (field === 'level')
       return { type: 'level', negated, start, end, ...parseRange(raw, start, end, 'level') };
     if (field === 'rating' || field === 'myrating')

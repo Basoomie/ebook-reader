@@ -53,7 +53,7 @@
     : [];
 
   export let api: CleanupApi;
-  export let libraries: { id: string; name: string; folder: string }[] = [];
+  export let libraries: CleanupStatus['libraries'] = [];
   /** The content server's libraries and the one in use (from the status). */
   export let calibre: CleanupStatus['calibre'] | null = null;
 
@@ -140,6 +140,55 @@
   let titleBar: number | '' = '';
   /** The content server library chosen by hand ('' = found automatically). */
   let serverLibrary = '';
+  /**
+   * English books part A: the Calibre libraries the cleanup works on, in order (the first is the
+   * default). Kept apart from settings (the app compiles Svelte immutable).
+   */
+  let libraryList: string[] = [];
+
+  /** Every reader library: the cleanup's own in their order, then the others. */
+  $: libraryRows = [
+    ...libraryList
+      .map((id) => libraries.find((l) => l.id === id))
+      .filter((l): l is CleanupStatus['libraries'][number] => !!l),
+    ...libraries.filter((l) => !libraryList.includes(l.id))
+  ];
+
+  /** Why a library can't be added to the list (it must be on in the reader, with its language). */
+  function cannotAdd(l: CleanupStatus['libraries'][number], list: string[]): string | null {
+    if (list.includes(l.id)) return null;
+    if (!l.enabled || !l.language) return 'Switch it on in the reader, with its language, first';
+    if (!l.available) return 'Its folder is not there';
+    return null;
+  }
+
+  function languageName(tag: string | null): string {
+    if (!tag) return 'no language';
+    try {
+      return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? tag;
+    } catch {
+      return tag;
+    }
+  }
+
+  function setInList(id: string, on: boolean) {
+    libraryList = on
+      ? libraryList.includes(id)
+        ? libraryList
+        : [...libraryList, id]
+      : libraryList.filter((x) => x !== id);
+    saved = false;
+  }
+
+  function moveInList(id: string, by: -1 | 1) {
+    const at = libraryList.indexOf(id);
+    const to = at + by;
+    if (at < 0 || to < 0 || to >= libraryList.length) return;
+    const next = [...libraryList];
+    [next[at], next[to]] = [next[to], next[at]];
+    libraryList = next;
+    saved = false;
+  }
   /** Stage 3's limits for extra text inside the chapters, in % ('' = not set yet). */
   let spreadKeepBoth: number | '' = '';
   let spreadIgnore: number | '' = '';
@@ -163,6 +212,8 @@
       noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
       titleBar = settings.gate.fieldPercent.title ?? '';
       serverLibrary = settings.calibreLibraryId;
+      libraryList =
+        settings.libraries ?? (settings.targetLibraryId ? [settings.targetLibraryId] : []);
       spreadKeepBoth = percentOf(settings.duplicates?.spreadKeepBoth);
       spreadIgnore = percentOf(settings.duplicates?.spreadIgnore);
       void loadAi();
@@ -196,7 +247,10 @@
         contentServerUrl: settings.contentServerUrl,
         calibreLibraryId: serverLibrary,
         calibreUsername: settings.calibreUsername,
-        targetLibraryId: settings.targetLibraryId || null,
+        // English books part A: the list; the first is also kept as the library to clean (as an
+        // older build reads it).
+        libraries: libraryList,
+        targetLibraryId: libraryList[0] ?? (settings.targetLibraryId || null),
         models: settings.models,
         pacing: {
           readMbPerSecond: Number(settings.pacing.readMbPerSecond),
@@ -1127,7 +1181,7 @@
             <label class="{field} min-w-0 flex-1">
               <span class={label}>Calibre library</span>
               <select class="c-input w-full min-w-0" bind:value={pair.libraryId}>
-                {#each libraries as lib (lib.id)}
+                {#each libraries.filter((l) => l.rules.arrivals || l.id === pair.libraryId) as lib (lib.id)}
                   <option value={lib.id}>{lib.name} ({lib.folder || 'root'})</option>
                 {/each}
               </select>
@@ -1183,10 +1237,7 @@
             on:click={() => {
               if (!settings?.arrivals) return;
               const lib =
-                settings.targetLibraryId ??
-                libraries.find((l) => l.folder === 'japanese-library')?.id ??
-                libraries[0]?.id ??
-                '';
+                libraryList.find((id) => libraries.find((l) => l.id === id)?.rules.arrivals) ?? '';
               settings = {
                 ...settings,
                 arrivals: {
@@ -1379,19 +1430,65 @@
 
     <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
       <legend class={legend}>Library</legend>
-      <label class={field}>
-        <span class={label}>Library to clean</span>
-        <select
-          class="c-input w-full min-w-0"
-          bind:value={settings.targetLibraryId}
-          data-testid="cleanup-target"
-        >
-          <option value={null}>The library in “japanese-library”</option>
-          {#each libraries as lib (lib.id)}
-            <option value={lib.id}>{lib.name} ({lib.folder || 'root'})</option>
+      <div class="{field} sm:col-span-2" data-testid="cleanup-libraries">
+        <span class={label}>Libraries the cleanup works on (the first is the default)</span>
+        <ul class="flex flex-col gap-1">
+          {#each libraryRows as lib, i (lib.id)}
+            <li
+              class="flex flex-wrap items-center gap-2"
+              data-testid="cleanup-library-{lib.folder}"
+            >
+              <label
+                class="flex min-h-[3rem] min-w-0 flex-1 items-center gap-2"
+                title={cannotAdd(lib, libraryList) ?? ''}
+              >
+                <input
+                  type="checkbox"
+                  checked={libraryList.includes(lib.id)}
+                  disabled={!!cannotAdd(lib, libraryList)}
+                  on:change={(e) => setInList(lib.id, e.currentTarget.checked)}
+                />
+                <span class="min-w-0">
+                  <span class="font-bold">{lib.name}</span>
+                  <span class="text-c-muted"
+                    >({lib.folder || 'root'}) · {languageName(lib.language)}</span
+                  >
+                  {#if libraryList.includes(lib.id) && i === 0}<span class="c-chip c-chip-sm"
+                      >default</span
+                    >{/if}
+                  {#if cannotAdd(lib, libraryList)}<span class="block text-xs text-c-muted"
+                      >{cannotAdd(lib, libraryList)}</span
+                    >
+                  {:else if lib.rules.note}<span class="block text-xs text-c-muted"
+                      >Only stage 1 (identical files) and the safety checks: no rules for {languageName(
+                        lib.language
+                      )} books yet</span
+                    >{/if}
+                </span>
+              </label>
+              {#if libraryList.includes(lib.id)}
+                <button
+                  type="button"
+                  class="c-btn c-btn-ghost c-btn-icon"
+                  aria-label="Move {lib.name} up"
+                  disabled={i === 0}
+                  on:click={() => moveInList(lib.id, -1)}>↑</button
+                >
+                <button
+                  type="button"
+                  class="c-btn c-btn-ghost c-btn-icon"
+                  aria-label="Move {lib.name} down"
+                  disabled={i === libraryList.length - 1}
+                  on:click={() => moveInList(lib.id, 1)}>↓</button
+                >
+              {/if}
+            </li>
           {/each}
-        </select>
-      </label>
+        </ul>
+        <span class="text-xs text-c-muted"
+          >A library taken off the list keeps everything the cleanup did and found there.</span
+        >
+      </div>
       <div class={field} data-testid="cleanup-server-library">
         <span class={label}>On the content server</span>
         {#if needsServerLibrary && calibre}

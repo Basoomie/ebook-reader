@@ -133,7 +133,8 @@ async function main() {
         review: c?.review ?? null,
         storeAgrees: !!c?.storeAgrees,
       });
-      if (proposesAgain(b, c, a.proposed, open.has(b.uuid))) changed.push(b.uuid);
+      if (proposesAgain(b, c, a.proposed, open.has(b.uuid), analysis.calibreTitle(p, b.uuid)))
+        changed.push(b.uuid);
     }
   }
   writeSeriesOrder(db, LIB, rows);

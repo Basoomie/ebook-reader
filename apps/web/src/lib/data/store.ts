@@ -288,6 +288,8 @@ export const pacerMode$ = writableStringLocalStorageSubject<
 >()('pacerMode', 'off');
 
 export const pacerSpeed$ = writableNumberLocalStorageSubject()('pacerSpeed', 18000);
+/** English library part G: the pacer speed for books counted in words, in words per minute. */
+export const pacerWordsPerMinute$ = writableNumberLocalStorageSubject()('pacerWordsPerMinute', 250);
 
 /** Turn the page (scroll, in continuous mode) at the end of the screen, else wait. */
 export const pacerTurnPages$ = writableBooleanLocalStorageSubject()('pacerTurnPages', true);

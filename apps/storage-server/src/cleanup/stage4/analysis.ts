@@ -290,6 +290,12 @@ export interface Stage4Progress {
    * stores credit everyone 「著」 asked NDL Search for their record.
    */
   ndlRoles?: { phase: 'books' | 'done'; version: number; cursor: string; asked: number };
+  /**
+   * The failed file reads' one-time pass (ERROR_READ_VERSION, errorReadStep): every book left
+   * 'error' because its file read failed is read again where Calibre has it now; one that reads is
+   * looked up like any book of the analysis.
+   */
+  errorRead?: ErrorReadState;
   /** Books the final pass has proposed again (for its time left). */
   finalDone?: number;
   /** Each step's answers and the new requests they led to (stage4/eta.ts, the time left). */
@@ -513,6 +519,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
     reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
     ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
+    errorRead: doneErrorRead(),
   };
 }
 
@@ -621,9 +628,53 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     // pass stop after its first 300 records (2026-12-02, live).
     p.reread?.phase === 'done' &&
     (p.reread.version ?? 0) >= REREAD_VERSION &&
-    (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION
+    (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION &&
+    p.errorRead?.phase === 'done' &&
+    (p.errorRead.version ?? 0) >= ERROR_READ_VERSION
   );
 }
+
+/**
+ * The failed file reads' one-time pass (errorReadStep). 1 (2026-12-03): new arrivals read their
+ * books where the reader's snapshot had them right after the run's own stage-2 write had renamed
+ * the folder ('file_missing': 723 books of runs 8-34), and a container.xml naming its package in
+ * single quotes failed before rules 22 (16 books); neither was ever read again (the re-read pass
+ * reads only reads that have a file).
+ */
+export const ERROR_READ_VERSION = 1;
+
+export interface ErrorReadState {
+  phase: 'running' | 'done';
+  version: number;
+  /** The last book passed (calibre_uuid order). */
+  cursor: string;
+  /** Books passed, of the books 'error' with a failed read when the pass began. */
+  done: number;
+  total: number;
+  /** Read now and sent back to the lookups. */
+  reopened: number;
+  /** No longer in Calibre with an EPUB (removed, moved, its EPUB taken off). */
+  gone: number;
+  /** Still unreadable where Calibre has it (the reader can't open them either: a new file). */
+  unreadable: number;
+  startedAt?: number;
+}
+
+function doneErrorRead(): ErrorReadState {
+  return {
+    phase: 'done',
+    version: ERROR_READ_VERSION,
+    cursor: '',
+    done: 0,
+    total: 0,
+    reopened: 0,
+    gone: 0,
+    unreadable: 0,
+  };
+}
+
+/** Books the failed reads' pass reads a step. */
+const ERROR_READ_CHUNK = 50;
 
 /**
  * The NDL roles' one-time pass (ndlRolesStep, rules 17): every proposed book the new rule asks
@@ -640,6 +691,8 @@ const NDL_PRIORITY = -3;
 export const REREAD_VERSION = 1;
 /** The re-read pass on the stage-4 card (rereadBar). */
 export interface RereadBar {
+  /** Which pass: the empty reads (rules 22) or the failed reads (ERROR_READ_VERSION). */
+  kind?: 'empty' | 'failed';
   done: number;
   total: number;
   read: number;
@@ -884,6 +937,7 @@ export class Stage4Analysis {
       // An arrival view asks NDL in its own lookups (afterCore).
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
+      errorRead: doneErrorRead(),
     } as Stage4Progress;
   }
 
@@ -1120,7 +1174,8 @@ export class Stage4Analysis {
       else if ((p.titleFit?.version ?? 0) < TITLE_FIT_VERSION) await this.titleFitStep(p);
       else if (p.reread?.phase !== 'done' || (p.reread.version ?? 0) < REREAD_VERSION)
         await this.rereadStep(p);
-      else await this.ndlRolesStep(p);
+      else if ((p.ndlRoles?.version ?? 0) < NDL_ROLES_VERSION) await this.ndlRolesStep(p);
+      else await this.errorReadStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
@@ -1349,6 +1404,12 @@ export class Stage4Analysis {
 
   private book(uuid: string): Stage2Book | null {
     return this.byUuid?.get(uuid) ?? null;
+  }
+
+  /** Calibre's title now, from the snapshot (the series step's rules-25 check). */
+  calibreTitle(p: Stage4Progress, uuid: string): string | null {
+    this.loadSnapshot(p.libraryId);
+    return this.book(uuid)?.title ?? null;
   }
 
   private record(book: Stage2Book, ref: RefFile, ev: OnlineEvidence): RefRecord {
@@ -4155,6 +4216,95 @@ export class Stage4Analysis {
    * their lookup and wait for it; the analysis goes back to its lookups when any did. 200 a step,
    * sliced (as bookmeterEditionsStep).
    */
+  /**
+   * Once (ERROR_READ_VERSION), a few books a step: every book of the library left 'error' by a
+   * failed file read (its stored read has no file) is read again where the snapshot has it now.
+   * One that reads moves into this analysis as 'read' (an arrivals view's book too: its run is
+   * over) and the analysis goes back to its lookups, so it is looked up, decided, checked by the
+   * AI step and proposed like any book; stage 4's own On writes it. A book no longer in Calibre
+   * with an EPUB, or a file still unreadable, stays 'error' (counted on the card).
+   */
+  private async errorReadStep(p: Stage4Progress): Promise<void> {
+    const db = this.db;
+    const t = performance.now();
+    const failedReads = `SELECT s.calibre_uuid FROM stage4_books s
+       JOIN evidence_records e ON e.library_id = s.library_id AND e.calibre_uuid = s.calibre_uuid AND e.kind = ?
+       WHERE s.library_id = ? AND s.state = 'error'`;
+    let st =
+      p.errorRead?.phase === 'running' && p.errorRead.version === ERROR_READ_VERSION
+        ? p.errorRead
+        : null;
+    if (!st) {
+      // The total for the bar: the 'error' rows with a stored read (a few hundred at most).
+      const total = (
+        db.prepare(`SELECT COUNT(*) AS n FROM (${failedReads})`).get(REF_KIND, p.libraryId) as {
+          n: number;
+        }
+      ).n;
+      st = { ...doneErrorRead(), phase: 'running', total, startedAt: Date.now() };
+    }
+    p.errorRead = st;
+    const rows = db
+      .prepare(`${failedReads} AND s.calibre_uuid > ? ORDER BY s.calibre_uuid LIMIT ?`)
+      .all(REF_KIND, p.libraryId, st.cursor, ERROR_READ_CHUNK) as { calibre_uuid: string }[];
+    if (!rows.length) {
+      p.errorRead = { ...st, phase: 'done', version: ERROR_READ_VERSION };
+      this.log(
+        `Stage 4: failed file reads read again: ${st.reopened} read now and looked up again, ${st.gone} no longer in Calibre with an EPUB, ${st.unreadable} still unreadable`,
+      );
+      if (st.reopened > 0) {
+        p.phase = 'lookups';
+        p.finishedAt = null;
+      }
+      addTime(p, 'error read', performance.now() - t);
+      return;
+    }
+    await this.loadSnapshotAsync(p.libraryId);
+    const libDir = this.libraryDir(p.libraryId);
+    for (const r of rows) {
+      st.cursor = r.calibre_uuid;
+      st.done++;
+      // Only a failed read: an 'error' with a file is the proposals' 'evidence missing' (the
+      // fixed picker's pass proposes those again).
+      if (this.loadRef(p.libraryId, r.calibre_uuid)?.file) continue;
+      const book = this.book(r.calibre_uuid);
+      if (!book?.filePath) {
+        st.gone++;
+        continue;
+      }
+      const { ev } = await this.readBook(p, libDir, p.libraryId, book, true);
+      if (!ev?.file) {
+        st.unreadable++;
+        continue;
+      }
+      db.prepare(
+        `UPDATE stage4_books SET analysis_id = ?, calibre_id = ?, state = 'read', error = NULL, updated_at = ?
+         WHERE library_id = ? AND calibre_uuid = ?`,
+      ).run(p.analysisId, book.calibreId, Date.now(), p.libraryId, r.calibre_uuid);
+      st.reopened++;
+    }
+    addTime(p, 'error read', performance.now() - t);
+  }
+
+  /** The failed reads' pass on the stage-4 card while it runs (the re-read pass's bar). */
+  errorReadBar(p: Stage4Progress | null, now = Date.now()): RereadBar | null {
+    const r = p?.errorRead;
+    if (!p || p.phase !== 'done' || !r || r.phase === 'done' || !r.total) return null;
+    const left = Math.max(0, r.total - r.done);
+    const etaSeconds =
+      r.startedAt && r.done >= ERROR_READ_CHUNK && now > r.startedAt
+        ? Math.round((((now - r.startedAt) / r.done) * left) / 1000)
+        : null;
+    return {
+      done: r.done,
+      total: r.total,
+      read: r.reopened + r.unreadable,
+      changed: r.reopened,
+      etaSeconds,
+      kind: 'failed',
+    };
+  }
+
   private async ndlRolesStep(p: Stage4Progress): Promise<void> {
     const r0 = (p.ndlRoles ??= { phase: 'books', version: 0, cursor: '', asked: 0 });
     if (r0.version >= NDL_ROLES_VERSION) return;

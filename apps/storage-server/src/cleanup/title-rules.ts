@@ -131,9 +131,35 @@ function stripImprint(t: string, flavour: Flavour): string {
   return s;
 }
 
+/**
+ * A store's series tag after the title (stage 4 rules 25): 「三毛猫ホームズ」シリーズ, 『X』シリーズ
+ * after a space, or （「成瀬」シリーズ）. 24 japanese-library titles carried one (2026-12-03),
+ * written into the file by the store; it names the series, never the book. The words before it
+ * stay; a title that is only a tag is left as it is.
+ */
+const SERIES_TAG = re(
+  `(?:${WS}*[\\(（][「『｢][^「」『』｢｣]+[」』｣]シリーズ[\\)）]|${WS}+[「『｢][^「」『』｢｣]+[」』｣]シリーズ)${WS}*$`,
+);
+
+export function stripSeriesTag(t: string): string {
+  const m = SERIES_TAG.exec(t);
+  if (!m) return t;
+  const rest = pyStrip(t.slice(0, m.index));
+  return rest || t;
+}
+
+/** The series tag and the imprint before it gone (stage 2's form); any other title as it is. */
+export function dropSeriesTag(t: string): string {
+  const u = stripSeriesTag(t);
+  return u === t ? t : stripImprint(u, 'stage2');
+}
+
 function cleanWith(t: string | null | undefined, flavour: Flavour): string {
   if (!t) return t ?? '';
   let s = stripImprint(stripMarkers(t, flavour), flavour);
+  // The tag stands after the imprint (ぼくらの太平洋戦争（角川つばさ文庫） 「ぼくら」シリーズ).
+  const untagged = stripSeriesTag(s);
+  if (untagged !== s) s = stripImprint(untagged, flavour);
   s = s.replace(re(`${WS}*(中公文庫|新潮文庫)$`), '');
   return s;
 }

@@ -28,6 +28,7 @@ import type {
   GroupTile
 } from '$lib/library/types';
 import type { BookState } from '$lib/sync/book-state';
+import { unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
 import type { LocalRecord } from '$lib/sync/sync-db';
 import { summaryOf } from './copies';
 import { fieldNames, groupNameMatches, matchesQuery, type MatchContext } from './match';
@@ -90,6 +91,41 @@ export interface OfflineData {
   bookmeterLists?: ReadonlyMap<string, ReadonlySet<string>>;
   /** The best (newest) place of each book on a 読みたい本 list: 読書メーター order. */
   bookmeterWishRank?: ReadonlyMap<string, number>;
+  /** English library part G: the wordCountLanguages setting (absent = the default, English). */
+  wordLanguages?: readonly string[];
+}
+
+/**
+ * A group's lengths, as the server's groups.ts addCount: the character books' counts in `chars`,
+ * the word books' (English library part G) apart in `words`, only when the group has any.
+ */
+export function groupLengths(
+  books: readonly CatalogBook[],
+  unitOf: (book: CatalogBook) => CountUnit
+): Pick<CatalogGroup, 'chars' | 'words'> {
+  const chars = { total: 0, counted: 0, pending: 0, failed: 0 };
+  let words: typeof chars | null = null;
+  for (const b of books) {
+    const status = b.charCountStatus ?? 'pending';
+    if (unitOf(b) === 'chars') {
+      chars.total += b.charCount ?? 0;
+      chars[status === 'counted' ? 'counted' : status === 'error' ? 'failed' : 'pending'] += 1;
+      continue;
+    }
+    words ??= { total: 0, counted: 0, pending: 0, failed: 0 };
+    words.total += b.wordCount ?? 0;
+    if (status === 'counted' && b.wordCount != null) words.counted += 1;
+    else if (status === 'error') words.failed += 1;
+    else words.pending += 1;
+  }
+  return words ? { chars, words } : { chars };
+}
+
+/** The unit each stored book counts in (its library's language and the setting). */
+export function offlineUnitOf(data: OfflineData): (book: CatalogBook) => CountUnit {
+  const languages = new Map(data.libraries.map((l) => [l.id, l.language]));
+  const words = data.wordLanguages ?? ['en'];
+  return (book) => unitOfLanguage(languages.get(book.libraryId) ?? null, words);
 }
 
 /** Next in your series of one read of the device's data (computed once per read). */
@@ -375,6 +411,7 @@ export class OfflineCatalog {
       },
       bookmeterLists: (id) => data.bookmeterLists?.get(id) ?? NO_LISTS,
       seriesTab: tab.seriesTab ?? false,
+      unitOf: offlineUnitOf(data),
       figure: (book, key) => {
         const figures = this.figures(data);
         const f = tab.seriesTab
@@ -595,18 +632,14 @@ export class OfflineCatalog {
     rows.sort(groupComparator(sort, (r) => values.get(r.name) ?? null));
     const { items, nextCursor } = page(rows, query.cursor, query.limit);
     const spread = tileSpreader();
+    const unitOf = offlineUnitOf(data);
     const groups: CatalogGroup[] = items.map((r) => {
       const card: CatalogGroup = {
         by: query.by,
         name: r.name,
         bookCount: r.bookCount,
         newestAddedAt: r.newestAddedAt,
-        chars: {
-          total: r.books.reduce((n, b) => n + (b.charCount ?? 0), 0),
-          counted: r.books.filter((b) => b.charCountStatus === 'counted').length,
-          pending: r.books.filter((b) => (b.charCountStatus ?? 'pending') === 'pending').length,
-          failed: r.books.filter((b) => b.charCountStatus === 'error').length
-        }
+        ...groupLengths(r.books, unitOf)
       };
       if (query.by === 'series' && r.name !== null) {
         const ordered = [...r.books].sort(seriesOrder);

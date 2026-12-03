@@ -39,7 +39,12 @@ export function speedEstimate(
   bookId: string,
   entries: StatEntry[],
   recentSeconds: number,
-  minSeconds: number
+  minSeconds: number,
+  /**
+   * English library part G: which books' reading the overall speed may use (the books counted in
+   * the same unit as this one, word-books.ts sameUnitAs). Absent: every book, as before.
+   */
+  sameUnit?: (bookId: string) => boolean
 ): SpeedEstimate | null {
   const min = Math.max(1, minSeconds);
   const book = entries.filter((e) => e.bookId === bookId && tracked(e)).sort(newestFirst);
@@ -61,6 +66,7 @@ export function speedEstimate(
   let allChars = 0;
   for (const e of entries) {
     if (!tracked(e)) continue;
+    if (sameUnit && !sameUnit(e.bookId)) continue;
     allSeconds += e.seconds;
     allChars += e.chars;
   }

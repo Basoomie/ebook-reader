@@ -96,6 +96,8 @@ describe('Settings › Library (calibre-metadata-display.md)', () => {
       'Theme and display', // was Look (library themes, 2026-11-24)
       // Search history (2026-11-24): after Look.
       'Search',
+      // English library part G (2026-12-03): Count in words, before Next in your series.
+      'Count in words',
       // Next in your series (2026-11-25): after Search.
       'Next in your series',
       // Recently viewed (2026-11-24): after Search.

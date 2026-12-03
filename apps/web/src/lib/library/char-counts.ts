@@ -13,11 +13,17 @@ import type { CatalogBook, CatalogLibrary } from './types';
  * animate.
  */
 export function formatBookCharCount(
-  book: Pick<CatalogBook, 'charCount' | 'charCountStatus' | 'charCountEstimated'>
+  book: Pick<CatalogBook, 'charCount' | 'charCountStatus' | 'charCountEstimated'> &
+    Partial<Pick<CatalogBook, 'wordCount' | 'countUnit'>>
 ): string {
   const status = book.charCountStatus ?? (book.charCount === null ? 'pending' : 'counted');
 
   if (status === 'error') return '';
+  // English library part G: a book counted in words shows its words ("Counting…" until then).
+  if (book.countUnit === 'words') {
+    if (book.wordCount === null || book.wordCount === undefined) return 'Counting…';
+    return `${book.wordCount.toLocaleString()} ${book.wordCount === 1 ? 'word' : 'words'}`;
+  }
   if (status === 'pending' || book.charCount === null) return 'Counting…';
 
   return `${book.charCountEstimated ? '≈' : ''}${book.charCount.toLocaleString()} chars`;

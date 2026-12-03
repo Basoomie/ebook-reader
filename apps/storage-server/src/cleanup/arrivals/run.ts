@@ -397,6 +397,12 @@ export interface RunProgress {
    * text). Absent in a run made before (it checks its own library only, as it did).
    */
   otherLibraries?: string[];
+  /**
+   * English books part A (Q18 (a)): those of otherLibraries in another language (or with no
+   * rules), checked for identical files only, never for the same text or pictures. Absent when
+   * every other library shares the run's language (as every run made before).
+   */
+  identicalOnly?: string[];
   /** The run's books (Calibre ids) by where they came from. */
   scope: { import: number[]; hand: number[] };
   /** Pairs measured in compare: file id -> the library copy it lost to or beat. */
@@ -535,6 +541,13 @@ export interface ArrivalsDeps {
    * own runs, mode and baseline; one run at a time across them). Absent: the primary one only.
    */
   libraries?: () => string[];
+  /**
+   * English books part A: every library the cleanup works on (a new copy is checked against each
+   * for identical files), and whether two of them share their language's rules (the same text
+   * and pictures are checked only then: Q18 (a)). Absent: the libraries above, all one language.
+   */
+  allLibraries?: () => string[];
+  sameText?: (a: string, b: string) => boolean;
   /** Whether a stage's own analysis is running (an arrivals run never overlaps one). */
   libraryBusy: () => string | null;
   /** Asks the reader's index to copy metadata.db at once (books were added). */
@@ -1157,7 +1170,11 @@ export class BookArrivals {
     p.libraryId = target;
     // Manga part B: a run made now checks new copies against the other libraries too (a run made
     // before has no such field and works as it did: run 7).
-    p.otherLibraries = this.libraries().filter((l) => l !== target);
+    p.otherLibraries = (this.deps.allLibraries?.() ?? this.libraries()).filter((l) => l !== target);
+    const identicalOnly = p.otherLibraries.filter(
+      (l) => !!this.deps.sameText && !this.deps.sameText(target, l),
+    );
+    if (identicalOnly.length) p.identicalOnly = identicalOnly;
     if (followUp) p.followUp = followUp;
     const id = Number(
       this.db
@@ -2774,6 +2791,7 @@ export class BookArrivals {
     const reader = this.deps.reader();
     const libs: PictureLibrary[] = [{ libraryId, libDir, books }];
     for (const other of p.otherLibraries ?? []) {
+      if ((p.identicalOnly ?? []).includes(other)) continue;
       const row = getLibrary(this.deps.main, other);
       if (!row || !this.deps.calibreDir || !fs.existsSync(snapshotFile(this.deps.cacheDir, other)))
         continue;
@@ -2990,6 +3008,7 @@ export class BookArrivals {
     };
     if (x.at >= others.length) return 'done';
     const lib = others[x.at];
+    const onlyIdentical = (p.identicalOnly ?? []).includes(lib);
     const row = getLibrary(this.deps.main, lib);
     if (!row || !this.deps.calibreDir || !fs.existsSync(snapshotFile(this.deps.cacheDir, lib))) {
       nextLibrary();
@@ -3056,6 +3075,14 @@ export class BookArrivals {
         nextLibrary();
         return 'more';
       }
+      // English books part A: identical files need no text of that library (hashed when asked).
+      if (onlyIdentical) {
+        x.stage = 'identical';
+        x.cursor = 0;
+        c.done = 0;
+        c.total = stillCount();
+        return 'more';
+      }
       let libSaved = 0;
       const ok = await slice(() =>
         this.ensureLibraryFacts(cd, pd, books, srcPacer, shouldStop, (done, total) => {
@@ -3080,7 +3107,8 @@ export class BookArrivals {
     if (x.stage === 'identical') {
       const part = still(x.cursor, 200);
       if (!part.length) {
-        x.stage = 'text';
+        // English books part A: another language's library: straight to deciding (no text).
+        x.stage = onlyIdentical ? 'decide' : 'text';
         x.cursor = 0;
         return 'more';
       }
@@ -3988,7 +4016,16 @@ export class BookArrivals {
         // Manga part B (answer 3): the same books against the other libraries, review only.
         for (const other of p.otherLibraries ?? []) {
           if (shouldStop()) return false;
-          await this.crossHand(run.id, libraryId, other, hand, news, pacer, shouldStop);
+          await this.crossHand(
+            run.id,
+            libraryId,
+            other,
+            hand,
+            news,
+            pacer,
+            shouldStop,
+            (p.identicalOnly ?? []).includes(other),
+          );
         }
         return true;
       },
@@ -4013,6 +4050,7 @@ export class BookArrivals {
     own: Map<number, NewText>,
     pacer: SourcePacer,
     shouldStop: () => boolean,
+    identicalOnly = false,
   ): Promise<void> {
     const row = getLibrary(this.deps.main, other);
     if (!row || !this.deps.calibreDir || !fs.existsSync(snapshotFile(this.deps.cacheDir, other)))
@@ -4053,6 +4091,8 @@ export class BookArrivals {
         found.add(b.calibreId);
       }
     }
+    // English books part A: another language's library is checked for identical files only.
+    if (identicalOnly) return;
     // The same text: the hand books' sketches under the other library, at keys of their own.
     const keyOf = (calibreId: number) => -(HAND_CROSS_KEY + calibreId);
     const news = new Map<number, NewText>();
@@ -4133,6 +4173,14 @@ export class BookArrivals {
     if (!p.stage4) {
       p.stage4 = a4.arrivalView(lib4, run.id);
       this.save(run.id, p);
+    }
+    if (!p.stage4Read && this.deps.batches.awaitingIngest(2, libraryId)) {
+      // Stage 4 reads each file where the reader's snapshot has it and compares with Calibre's
+      // values there: a stage-2 write it hasn't taken in renamed the book's folder (Calibre names
+      // it after the title and author), so the read found no file and the book was never decided
+      // (723 books of runs 8-34, read 5-23 s after their stage-2 batch, 2026-12-03).
+      waitFor(p, 'index', "Waiting for the reader's index to take in stage 2's changes");
+      return 'wait';
     }
     if (!p.stage4Read) {
       // Resumable: only the books without a row of this run's view yet.

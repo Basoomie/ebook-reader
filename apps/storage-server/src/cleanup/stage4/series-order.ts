@@ -30,7 +30,7 @@
  * Every best guess is written (the user: "I don't mind a best guess, but I should know which
  * items were a best guess") and listed with its reason on the stage-4 card.
  */
-import { cleanTitle, lightNormalize, pyStrip } from '../title-rules';
+import { cleanTitle, lightNormalize, pyStrip, stripSeriesTag } from '../title-rules';
 import { nfkc } from './ref-text';
 import { titleKey } from './pick';
 import { seriesKey } from './series-spelling';
@@ -2288,8 +2288,11 @@ export function proposesAgain(
   c: SeriesChoice | undefined,
   proposed: boolean,
   open: boolean,
+  /** Calibre's title now: one ending in a store's series tag is proposed again (rules 25). */
+  calibreTitle?: string | null,
 ): boolean {
   if (wrappedSeries(b.name)) return true;
+  if (calibreTitle && stripSeriesTag(calibreTitle) !== calibreTitle) return true;
   if (!c) return false;
   return (
     c.index !== b.index ||

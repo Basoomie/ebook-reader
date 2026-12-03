@@ -9,6 +9,7 @@ import { CalibreIndexer } from '../../src/calibre/indexer';
 import { listLibraries, updateLibrary } from '../../src/calibre/libraries';
 import { createApplyToken } from '../../src/cleanup/apply-tokens';
 import { initCleanupDatabase } from '../../src/cleanup/cleanup-db';
+import { getSettings, updateSettings } from '../../src/cleanup/settings';
 import { CleanupService, type CleanupServiceOptions } from '../../src/cleanup/cleanup-service';
 import {
   AudioCleanupService,
@@ -209,6 +210,10 @@ export async function makeCleanupEnv({
     setup: async () => {
       await indexer.start({ timer: false });
       updateLibrary(db, libraryId(), { language: 'ja', enabled: true });
+      // English books part A: no folder default any more; the library to clean is chosen (as
+      // cleanup.db 62 writes it on a server with the reader's libraries).
+      if (getSettings(cleanupState.db).targetLibraryId === null)
+        updateSettings(cleanupState.db, { targetLibraryId: libraryId() });
       await env.index();
     },
   };

@@ -471,6 +471,13 @@ export interface CleanupSettings {
   calibreUsername: string;
   /** The reader library (id) the cleanup works on; null = not chosen. */
   targetLibraryId: string | null;
+  /**
+   * English books part A (english-library-plan.md 1.1): the reader libraries the cleanup works
+   * on, in order; the first is the default for ?library= (the primary library). null = derived
+   * as before part A (targetLibraryId, then the move's target). cleanup.db 62 wrote the derived
+   * list once, so a live server always has it.
+   */
+  libraries: string[] | null;
   /** Model per task (stored only in WP20a; used from WP20e). */
   models: Record<string, string>;
   pacing: PacingSettings;
@@ -672,6 +679,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   calibreLibraryId: '',
   calibreUsername: '',
   targetLibraryId: null,
+  libraries: null,
   models: {
     'stage4.primary': 'claude-haiku-5-5',
     'stage4.secondary': 'gpt-6-luna',
@@ -1722,6 +1730,20 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
     case 'targetLibraryId':
       if (value === null) return null;
       return text('Library', value, 100);
+    case 'libraries': {
+      if (value === null) return null;
+      if (!Array.isArray(value)) throw new SettingsError('The libraries must be a list');
+      if (value.length === 0) throw new SettingsError('Keep at least one library in the cleanup');
+      if (value.length > 20) throw new SettingsError('At most 20 libraries');
+      const out: string[] = [];
+      for (const v of value) {
+        const id = text('Library', v, 100);
+        if (!id) throw new SettingsError('A library id is empty');
+        if (out.includes(id)) throw new SettingsError('A library is listed twice');
+        out.push(id);
+      }
+      return out;
+    }
     case 'models': {
       if (!isObj(value)) throw new SettingsError('Models must be an object');
       const out: Record<string, string> = { ...current.models };

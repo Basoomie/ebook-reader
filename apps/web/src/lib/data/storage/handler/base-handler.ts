@@ -374,6 +374,7 @@ export abstract class BaseStorageHandler {
         | 'hasThumb'
         | 'coverImage'
         | 'characters'
+        | 'words'
         | 'lastBookModified'
         | 'lastBookOpen'
         | 'storageSource'

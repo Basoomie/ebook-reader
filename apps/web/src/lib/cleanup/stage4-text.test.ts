@@ -25,6 +25,7 @@ import {
   gateRows,
   readingLine,
   readingsLine,
+  rereadBar,
   siteLine,
   timeLeftLine,
   sourceName,
@@ -375,5 +376,28 @@ describe("stage 4 On's progress bar (WP20e)", () => {
     expect(writtenLine(w(6000, 206_140, 7200), 'on')).toBeNull();
     expect(writtenLine(w(0, 206_140, null), 'analyse')).toBeNull();
     expect(writeBar(null, 'on')).toBeNull();
+  });
+});
+
+describe("stage 4's re-read passes on the card", () => {
+  const st = (reread: Stage4Status['reread']) => ({ reread }) as unknown as Stage4Status;
+  it('names the failed reads read again, those read now and those still unreadable', () => {
+    expect(
+      rereadBar(
+        st({ kind: 'failed', done: 300, total: 773, read: 280, changed: 262, etaSeconds: 600 })
+      )
+    ).toEqual({
+      label:
+        'Reading again the files that couldn’t be read: 300 of 773 books · 262 read now · 18 still can’t be read',
+      fraction: 300 / 773,
+      eta: 'about 10 min left (estimate)'
+    });
+  });
+  it('keeps the empty reads pass as it was', () => {
+    expect(
+      rereadBar(st({ done: 10, total: 100, read: 4, changed: 2, etaSeconds: null }))?.label
+    ).toBe(
+      'Reading again the files first read with no text: 10 of 100 books · 4 read again · 2 have text'
+    );
   });
 });

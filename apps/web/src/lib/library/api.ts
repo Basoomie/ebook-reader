@@ -56,6 +56,7 @@ import type {
   VoiceList,
   VoicePreset
 } from '$lib/audio/tts-types';
+import { noteBookUnit } from './word-books';
 import type {
   FixInput,
   FixList,
@@ -74,6 +75,20 @@ export type LibraryApiErrorKind =
   | 'unauthorized'
   /** Any other error answer; see `code`. */
   | 'server';
+
+/**
+ * English library part G: remembers which books count in words (and their ratio) as the catalog
+ * says, for the reader's figures and speed estimates on this device (word-books.ts). Never throws.
+ */
+function noteBooks(books: readonly CatalogBook[] | undefined) {
+  try {
+    for (const b of books ?? []) {
+      noteBookUnit(b.id, b.countUnit ?? 'chars', b.wordCount, b.charCount);
+    }
+  } catch {
+    // Only the figures' unit depends on it.
+  }
+}
 
 export class LibraryApiError extends Error {
   constructor(
@@ -764,7 +779,9 @@ export class LibraryApi {
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
     const qs = params.toString();
-    return (await this.get(`/books${qs ? `?${qs}` : ''}`, options)).json();
+    const page: CatalogPage = await (await this.get(`/books${qs ? `?${qs}` : ''}`, options)).json();
+    noteBooks(page.books);
+    return page;
   }
 
   /** How many books a list has (WP19a, the same filters as books()). */
@@ -897,7 +914,11 @@ export class LibraryApi {
     q?: string,
     options?: RequestOptions
   ): Promise<{ books: CatalogBook[] }> {
-    return (await this.post('/books/lookup', { ids, ...(q ? { q } : {}) }, options)).json();
+    const answer: { books: CatalogBook[] } = await (
+      await this.post('/books/lookup', { ids, ...(q ? { q } : {}) }, options)
+    ).json();
+    noteBooks(answer.books);
+    return answer;
   }
 
   /**
@@ -908,7 +929,11 @@ export class LibraryApi {
     ids: readonly string[],
     options?: RequestOptions
   ): Promise<{ books: CatalogBook[] }> {
-    return (await this.post('/books/lookup', { ids, includeMissing: true }, options)).json();
+    const answer: { books: CatalogBook[] } = await (
+      await this.post('/books/lookup', { ids, includeMissing: true }, options)
+    ).json();
+    noteBooks(answer.books);
+    return answer;
   }
 
   /**
@@ -928,7 +953,11 @@ export class LibraryApi {
   }
 
   async book(id: string, options?: RequestOptions): Promise<CatalogBookDetail> {
-    return (await this.get(`/books/${encodeURIComponent(id)}`, options)).json();
+    const book: CatalogBookDetail = await (
+      await this.get(`/books/${encodeURIComponent(id)}`, options)
+    ).json();
+    noteBooks([book]);
+    return book;
   }
 
   /**

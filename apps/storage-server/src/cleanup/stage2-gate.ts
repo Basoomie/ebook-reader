@@ -19,6 +19,7 @@ import path from 'path';
 import { gateBar, type CleanupSettings } from './settings';
 import type { ApplyGroup, FieldProposal } from './stage2-rules';
 import { stageLibraries } from './stages';
+import { pauseScopeOf } from './lang/scope';
 import {
   type GoldLabel,
   type GroupScore,
@@ -238,13 +239,16 @@ export function listFieldPauses(
   libraryId: string,
   stage: number,
 ): FieldPause[] {
+  // English books part A: the shared (gate) pauses are those of the library's language group
+  // ('' for Japanese, as before; lang/scope.ts).
+  const shared = pauseScopeOf(libraryId);
   const rows = db
     .prepare(
       `SELECT field, reason, detail, paused_at FROM stage_field_pauses
-       WHERE stage = ? AND library_id IN (?, '')
-       ORDER BY field, library_id = '' -- the library's own pause first`,
+       WHERE stage = ? AND library_id IN (?, ?)
+       ORDER BY field, library_id = ? -- the library's own pause first`,
     )
-    .all(stage, libraryId) as {
+    .all(stage, libraryId, shared, shared) as {
     field: string;
     reason: FieldPause['reason'];
     detail: string | null;
@@ -271,7 +275,7 @@ export function pauseField(
   detail: string | null,
   now = Date.now(),
 ): void {
-  const lib = SHARED_PAUSE_REASONS.includes(reason) ? ALL_LIBRARIES : libraryId;
+  const lib = SHARED_PAUSE_REASONS.includes(reason) ? pauseScopeOf(libraryId) : libraryId;
   db.prepare(
     `INSERT INTO stage_field_pauses (stage, library_id, field, reason, detail, paused_at)
      VALUES (?, ?, ?, ?, ?, ?)
@@ -292,14 +296,16 @@ export function resumeField(
   stage: number,
   field?: string,
 ): void {
+  const shared = pauseScopeOf(libraryId);
   if (field)
     db.prepare(
-      `DELETE FROM stage_field_pauses WHERE stage = ? AND library_id IN (?, '') AND field = ?`,
-    ).run(stage, libraryId, field);
+      `DELETE FROM stage_field_pauses WHERE stage = ? AND library_id IN (?, ?) AND field = ?`,
+    ).run(stage, libraryId, shared, field);
   else
-    db.prepare(`DELETE FROM stage_field_pauses WHERE stage = ? AND library_id IN (?, '')`).run(
+    db.prepare(`DELETE FROM stage_field_pauses WHERE stage = ? AND library_id IN (?, ?)`).run(
       stage,
       libraryId,
+      shared,
     );
 }
 

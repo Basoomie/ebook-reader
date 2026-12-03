@@ -24,7 +24,7 @@ interface TermBase {
 export type QueryTerm =
   | (TermBase & { type: 'any'; matcher: Matcher })
   | (TermBase & { type: 'field'; field: TextField; matchers: Matcher[] })
-  | (TermBase & { type: 'chars'; min: number | null; max: number | null })
+  | (TermBase & { type: 'chars' | 'words'; min: number | null; max: number | null })
   | (TermBase & { type: 'level'; min: number | null; max: number | null })
   | (TermBase & { type: 'rating' | 'myrating'; min: number | null; max: number | null })
   | (TermBase & { type: 'ratings' | 'readers'; min: number | null; max: number | null })

@@ -22,6 +22,7 @@ import {
   TITLE_FIT_VERSION,
   NDL_ROLES_VERSION,
   REREAD_VERSION,
+  ERROR_READ_VERSION,
 } from '../src/cleanup/stage4/analysis';
 
 describe('one spelling per series', () => {
@@ -411,6 +412,7 @@ describe("the AI step's spelling phase", () => {
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
+      errorRead: { phase: 'done', version: ERROR_READ_VERSION },
       ai,
     };
     const proposed: string[] = [];
@@ -474,6 +476,7 @@ describe('the evidence built again (series-order follow-up, stop 2)', () => {
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
+      errorRead: { phase: 'done', version: ERROR_READ_VERSION },
       ai,
     };
     const step = new Stage4Ai({
