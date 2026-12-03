@@ -73,6 +73,8 @@
     fraction: number;
     /** Characters read and the book's count, when the count is known. */
     chars: { read: number; total: number } | null;
+    /** English library part G: the same for a book counted in words. */
+    words?: { read: number; total: number } | null;
     timeLeft: string | null;
   } | null = () => null;
 
@@ -175,9 +177,11 @@
             </div>
             <p class="text-xs text-c-muted" data-testid="home-hero-progress">
               {[
-                heroProgress.chars
-                  ? `${heroProgress.chars.read.toLocaleString('en')} / ${heroProgress.chars.total.toLocaleString('en')} chars`
-                  : '',
+                heroProgress.words
+                  ? `${heroProgress.words.read.toLocaleString('en')} / ${heroProgress.words.total.toLocaleString('en')} words`
+                  : heroProgress.chars
+                    ? `${heroProgress.chars.read.toLocaleString('en')} / ${heroProgress.chars.total.toLocaleString('en')} chars`
+                    : '',
                 `${Math.floor(heroProgress.fraction * 100)}%`,
                 heroProgress.timeLeft ? `${heroProgress.timeLeft} left` : ''
               ]

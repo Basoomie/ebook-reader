@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 6a9acf49cf687901
+ * build: 1e5c2b2b89bfb892
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -71,6 +71,7 @@ var FIELDS = [
   "series",
   "tag",
   "chars",
+  "words",
   "level",
   "rating",
   "ratings",
@@ -83,7 +84,7 @@ var FIELDS = [
   "bookmeter",
   "added"
 ];
-var FIELD_RE = /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+var FIELD_RE = /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 var FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 function isSpace(ch) {
   return ch !== void 0 && /\s/.test(ch);
@@ -195,6 +196,7 @@ function parseCharsNumber(raw) {
   return Number.isSafeInteger(value) ? value : null;
 }
 var CHARS_HELP = "Use chars:<150000, chars:>=50k or chars:50000-150000.";
+var WORDS_HELP = "Use words:<80000, words:>=50k or words:50000-100000.";
 var LEVEL_HELP = "Use level:<25, level:>=30 or level:20-29.";
 function parseLevelNumber(raw) {
   if (!/^\d+$/.test(raw)) return null;
@@ -202,8 +204,8 @@ function parseLevelNumber(raw) {
   return Number.isSafeInteger(value) ? value : null;
 }
 function parseRange(raw, start, end, field = "chars") {
-  const HELP = field === "chars" ? CHARS_HELP : LEVEL_HELP;
-  const parseNumber = field === "chars" ? parseCharsNumber : parseLevelNumber;
+  const HELP = field === "chars" ? CHARS_HELP : field === "words" ? WORDS_HELP : LEVEL_HELP;
+  const parseNumber = field === "level" ? parseLevelNumber : parseCharsNumber;
   if (raw === "") throw new QueryError(`${field}: needs a number. ${HELP}`, start, end);
   const range = /^([^-]+)-([^-]+)$/.exec(raw);
   if (range) {
@@ -393,11 +395,13 @@ function parseWordList(raw) {
 }
 function parseField(s, field, negated, start) {
   const valueStart = s.pos;
-  if (field === "chars" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added") {
+  if (field === "chars" || field === "words" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added") {
     const raw = s.readBare(false);
     const end = s.pos;
     if (field === "chars")
       return { type: "chars", negated, start, end, ...parseRange(raw, start, end) };
+    if (field === "words")
+      return { type: "words", negated, start, end, ...parseRange(raw, start, end, "words") };
     if (field === "level")
       return { type: "level", negated, start, end, ...parseRange(raw, start, end, "level") };
     if (field === "rating" || field === "myrating")

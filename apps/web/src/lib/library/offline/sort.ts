@@ -21,6 +21,8 @@ import type { CatalogBook } from '$lib/library/types';
  */
 
 const HIGH_NUMBER = 9000000000000000;
+/** Puts one unit's lengths after the other's (the server's WORD_GROUP, 1e15). */
+const WORD_GROUP = 1000000000000000;
 const HIGH_TEXT = String.fromCodePoint(0x10ffff);
 
 /** Code point order (SQLite BINARY on UTF-8), unlike `<` on UTF-16 code units. */
@@ -62,8 +64,17 @@ function sortValue(
     case 'author':
       return book.authorSort ?? (asc ? HIGH_TEXT : '');
     case 'chars':
-      // A count of 0 goes with the books not counted (the server's migration 28).
-      return asc ? book.charCount || HIGH_NUMBER : (book.charCount ?? -1);
+      // Length: the server's migration 40 (English library part G). Books counted in characters
+      // first, then books counted in words, in both directions; a count of 0 goes with the books
+      // not counted (migration 28). Exactly today's order when no book has a word count.
+      if (book.wordCount == null) {
+        return asc
+          ? book.charCount || HIGH_NUMBER
+          : book.charCount == null
+            ? -1
+            : book.charCount + WORD_GROUP;
+      }
+      return asc ? (book.wordCount ? book.wordCount + WORD_GROUP : HIGH_NUMBER) : book.wordCount;
     case 'published':
       return book.publishedAt ?? (asc ? HIGH_NUMBER : -HIGH_NUMBER);
     case 'level':

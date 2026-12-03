@@ -1,0 +1,129 @@
+/**
+ * @license BSD-3-Clause
+ * Copyright (c) 2026, ッツ Reader Authors
+ * All rights reserved.
+ */
+
+/**
+ * English library part G: the unit rules (count-unit.ts), the device's word-books record
+ * (word-books.ts) and the offline length sort (the server's order: characters first, then words,
+ * in both directions).
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  charsPerHourFromWpm,
+  charsToWords,
+  normalizeWordLanguages,
+  primaryLanguage,
+  unitOfLanguage,
+  wordRatio,
+  wordsPerMinute
+} from './count-unit';
+import { bookComparator } from './offline/sort';
+import type { CatalogBook } from './types';
+import {
+  noteBookUnit,
+  readerWordsOf,
+  resetWordBooksForTest,
+  sameUnitAs,
+  wordRatioOf
+} from './word-books';
+
+describe('count units', () => {
+  it('follows the primary language subtag', () => {
+    expect(primaryLanguage('en-GB')).toBe('en');
+    expect(primaryLanguage('')).toBe('');
+    expect(unitOfLanguage('en-US', ['en'])).toBe('words');
+    expect(unitOfLanguage('ja', ['en'])).toBe('chars');
+    expect(unitOfLanguage(null, ['en'])).toBe('chars');
+    expect(unitOfLanguage('en', [])).toBe('chars');
+    expect(normalizeWordLanguages(['EN-gb', 'fr', 'en', 3])).toEqual(['en', 'fr']);
+    expect(normalizeWordLanguages('en')).toEqual(['en']);
+  });
+
+  it('turns characters read into words by the book’s ratio', () => {
+    expect(wordRatio(0, 100)).toBeNull();
+    expect(wordRatio(20, 100)).toBe(0.2);
+    expect(charsToWords(55, 0.2)).toBe(11);
+    // 15,000 chars/h at 0.2 words a char = 3,000 words/h = 50 wpm, and back.
+    expect(wordsPerMinute(15_000, 0.2)).toBe(50);
+    expect(charsPerHourFromWpm(50, 0.2)).toBe(15_000);
+    expect(charsPerHourFromWpm(50, 0)).toBe(0);
+  });
+});
+
+describe('the device’s word books', () => {
+  const store = new Map<string, string>();
+  Object.assign(globalThis, {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear()
+    }
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    resetWordBooksForTest();
+  });
+
+  it('notes word books with their ratio and forgets a book that counts in characters again', () => {
+    noteBookUnit('a', 'words', 200, 1000);
+    noteBookUnit('b', 'chars', null, 500);
+    expect(wordRatioOf('a')).toBe(0.2);
+    expect(wordRatioOf('b')).toBeNull();
+    resetWordBooksForTest();
+    expect(wordRatioOf('a')).toBe(0.2); // kept in localStorage
+    expect(sameUnitAs('a')('b')).toBe(false);
+    expect(sameUnitAs('b')('c')).toBe(true);
+    noteBookUnit('a', 'chars', null, 1000);
+    expect(wordRatioOf('a')).toBeNull();
+  });
+
+  it('a word book not counted yet keeps its earlier ratio', () => {
+    noteBookUnit('a', 'words', 200, 1000);
+    noteBookUnit('a', 'words', null, 1000);
+    expect(wordRatioOf('a')).toBe(0.2);
+  });
+
+  it('the reader shows words for a stored book in a word language, characters otherwise', () => {
+    expect(readerWordsOf({ words: 50, characters: 250, language: 'en' }, 'x', ['en'], 250)).toEqual(
+      { ratio: 0.2, total: 50 }
+    );
+    expect(wordRatioOf('x')).toBe(0.2);
+    expect(readerWordsOf({ words: 50, characters: 250, language: 'ja' }, 'y', ['en'], 250)).toBe(
+      null
+    );
+    expect(readerWordsOf({ characters: 250, language: 'en' }, 'z', ['en'], 250)).toBeNull();
+    // A library book the catalog said counts in words, without a stored copy.
+    noteBookUnit('lib', 'words', 300, 1200);
+    expect(readerWordsOf(null, 'lib', ['en'], 1200)).toEqual({ ratio: 0.25, total: 300 });
+  });
+});
+
+describe('offline length sort', () => {
+  const book = (id: string, charCount: number | null, wordCount?: number | null) =>
+    ({ id, charCount, wordCount }) as unknown as CatalogBook;
+  const books = [
+    book('ja-long', 9000),
+    book('en-short', 600, 100),
+    book('ja-short', 1000),
+    book('en-long', 6000, 1000),
+    book('ja-none', null),
+    book('en-uncounted', 700, null)
+  ];
+  const order = (dir: 'asc' | 'desc') =>
+    [...books].sort(bookComparator({ key: 'chars', dir })).map((b) => b.id);
+
+  it('puts character books first, then word books, in both directions', () => {
+    expect(order('asc')).toEqual([
+      'en-uncounted',
+      'ja-short',
+      'ja-long',
+      'en-short',
+      'en-long',
+      'ja-none'
+    ]);
+    expect(order('desc').slice(0, 4)).toEqual(['ja-long', 'ja-short', 'en-uncounted', 'en-long']);
+  });
+});

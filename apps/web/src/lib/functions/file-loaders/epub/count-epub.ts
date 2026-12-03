@@ -9,6 +9,7 @@ import extractEpub, { type ExtractEpubOptions } from './extract-epub';
 import generateEpubHtml, { type EpubHtmlImportOptions } from './generate-epub-html';
 import { getCharacterCount } from '$lib/functions/get-character-count';
 import { getParagraphNodes } from '$lib/components/book-reader/get-paragraph-nodes';
+import { countWords } from '$lib/functions/get-word-count';
 
 /**
  * Version of the counting rules. The server stores it with every count and recounts
@@ -25,6 +26,8 @@ export interface EpubCountResult {
   sections: Section[];
   /** The imported HTML, as stored in `elementHtml`. */
   elementHtml: string;
+  /** Words in the same HTML (get-word-count.ts), only when asked for (`{ words: true }`). */
+  words?: number;
 }
 
 /**
@@ -36,7 +39,8 @@ export async function countEpub(
   epub: Blob,
   document: Document,
   options: EpubHtmlImportOptions,
-  extractOptions: ExtractEpubOptions = {}
+  extractOptions: ExtractEpubOptions = {},
+  countOptions: { words?: boolean } = {}
 ): Promise<EpubCountResult> {
   const { contents, result: data, contentsDirectory } = await extractEpub(epub, extractOptions);
   const result = generateEpubHtml(data, contents, document, contentsDirectory, options);
@@ -44,7 +48,8 @@ export async function countEpub(
   return {
     characters: result.characters,
     sections: result.sections,
-    elementHtml: result.element.innerHTML
+    elementHtml: result.element.innerHTML,
+    ...(countOptions.words ? { words: countWords(result.element) } : {})
   };
 }
 
@@ -60,4 +65,13 @@ export function countHtml(elementHtml: string, document: Document) {
   container.innerHTML = elementHtml;
 
   return getParagraphNodes(container).reduce((acc, node) => acc + getCharacterCount(node), 0);
+}
+
+/** Words of already imported HTML (`elementHtml`), by get-word-count.ts. */
+export function countHtmlWords(elementHtml: string, document: Document) {
+  const container = document.createElement('div');
+
+  container.innerHTML = elementHtml;
+
+  return countWords(container);
 }

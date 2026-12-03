@@ -71,7 +71,8 @@
         : '';
 
   function valueHint(field: string): string {
-    if (field === 'chars' || field === 'level') return 'Type a number, or pick an example';
+    if (field === 'chars' || field === 'words' || field === 'level')
+      return 'Type a number, or pick an example';
     return '';
   }
 

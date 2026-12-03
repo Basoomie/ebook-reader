@@ -15,6 +15,8 @@ export interface CountSource {
   filePath: string;
   fileSize: number | null;
   lastModified: number | null;
+  /** English library part G: a word book, whose words are counted with its characters. */
+  words?: boolean;
 }
 
 export function countSourceKey(src: Pick<CountSource, 'lastModified' | 'filePath' | 'fileSize'>) {
@@ -56,6 +58,9 @@ export interface CountRecord {
   /** The counted file's identity (migration 17; null for counts made before it). */
   fileBytes: number | null;
   fileMtimeNs: string | null;
+  /** Migration 40: a word book's words and the word spec they were counted with. */
+  words: number | null;
+  wordSpec: string | null;
 }
 
 interface CountRow {
@@ -73,6 +78,8 @@ interface CountRow {
   counted_at: number;
   file_bytes: number | null;
   file_mtime_ns: string | null;
+  words: number | null;
+  word_spec: string | null;
 }
 
 export function getCountRecord(db: Database.Database, bookId: string): CountRecord | null {
@@ -95,6 +102,8 @@ export function getCountRecord(db: Database.Database, bookId: string): CountReco
     countedAt: r.counted_at,
     fileBytes: r.file_bytes,
     fileMtimeNs: r.file_mtime_ns,
+    words: r.words ?? null,
+    wordSpec: r.word_spec ?? null,
   };
 }
 

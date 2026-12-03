@@ -94,6 +94,8 @@
   import { timeLeftMinMinutes$, timeLeftRecentMinutes$ } from '$lib/data/store';
   import type { StatEntry } from '$lib/stats/aggregate';
   import { formatTimeLeft, secondsLeft, speedEstimate } from '$lib/stats/time-left';
+  import { charsToWords, wordRatio } from '$lib/library/count-unit';
+  import { sameUnitAs } from '$lib/library/word-books';
   import {
     libraryCoverBlur$,
     libraryInfoLine$,
@@ -679,12 +681,19 @@
         book.id,
         statEntries,
         Math.max(1, Number($timeLeftRecentMinutes$) || 60) * 60,
-        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60
+        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60,
+        sameUnitAs(book.id)
       );
       const seconds = secondsLeft(chars.total - chars.read, estimate);
       timeLeft = seconds === null ? null : formatTimeLeft(seconds);
     }
-    return { fraction: best.fraction, chars, timeLeft };
+    // English library part G: a book counted in words shows words read (Q14b).
+    const ratio = book.countUnit === 'words' ? wordRatio(book.wordCount, book.charCount) : null;
+    const words =
+      chars && ratio !== null
+        ? { read: charsToWords(chars.read, ratio), total: book.wordCount ?? 0 }
+        : null;
+    return { fraction: best.fraction, chars, words, timeLeft };
   };
 
   /** Statistics never block Home: without them the hero has no time left. */

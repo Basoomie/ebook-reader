@@ -43,6 +43,8 @@ export interface StatsImageModel {
   period: string;
   /** "Device: Boox · Book: …", or '' without filters. */
   filter: string;
+  /** The large number's label: "Characters read", or with books counted in words "Words read"/"Read". */
+  charsLabel: string;
   chars: string;
   time: string;
   speed: string;
@@ -78,13 +80,32 @@ function dayChars(view: StatsView, day: string): number {
 }
 
 /** The chart: by hour for a day, by day up to 31 days, by month up to 2 years, else by year. */
+function lengthFigures(
+  s: StatsView['summary']
+): Pick<StatsImageModel, 'charsLabel' | 'chars' | 'speed'> {
+  const speed = s.speed ? `${formatNumber(s.speed)} / h` : '–';
+  if (s.words === undefined)
+    return { charsLabel: 'Characters read', chars: formatNumber(s.chars), speed };
+  const wpm = s.wordSpeed ? `${formatNumber(s.wordSpeed)} wpm` : '–';
+  if (!s.chars && !s.speed) {
+    return { charsLabel: 'Words read', chars: formatNumber(s.words), speed: wpm };
+  }
+  return {
+    charsLabel: 'Read',
+    chars: `${formatNumber(s.chars)} chars · ${formatNumber(s.words)} words`,
+    speed: `${speed} · ${wpm}`
+  };
+}
+
 export function chartFor(view: StatsView, period: StatsPeriod, today: string) {
   if (period.kind === 'day' && period.from) {
     const values = new Array(24).fill(0) as number[];
+    // English library part G: characters by hour are the character books' (as every chart).
+    const wordBooks = new Set(view.books.filter((b) => b.words !== undefined).map((b) => b.bookId));
     for (const day of view.days) {
       if (day.day !== period.from) continue;
       for (const e of day.entries) {
-        if (e.excluded || e.startedAt === null) continue;
+        if (e.excluded || e.startedAt === null || wordBooks.has(e.bookId)) continue;
         values[new Date(e.startedAt).getHours()] += e.chars;
       }
     }
@@ -226,9 +247,9 @@ export function buildStatsImageModel(input: StatsImageInput): StatsImageModel {
     header: 'ッツ READER',
     period: periodLabel(period),
     filter: input.filters.join(' · '),
-    chars: formatNumber(s.chars),
+    // English library part G: words beside characters only when books counted in words were read.
+    ...lengthFigures(s),
     time: formatDuration(s.seconds),
-    speed: s.speed ? `${formatNumber(s.speed)} / h` : '–',
     daysRead,
     completed: String(s.booksCompleted),
     lookups: formatNumber(s.lookups),

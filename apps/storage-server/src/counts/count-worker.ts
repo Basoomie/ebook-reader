@@ -16,6 +16,8 @@ export interface ChildRequest {
   id: number;
   file: string;
   options: CountImportOptions;
+  /** English library part G: count the book's words too (a word book). */
+  words?: boolean;
 }
 
 /** Child -> parent. */
@@ -27,13 +29,15 @@ export type ChildMessage =
       id: number;
       ok: true;
       characters: number;
+      /** Only when the request asked for words. */
+      words?: number;
       bytesRead: number;
       durationMs: number;
     }
   | { type: 'result'; id: number; ok: false; code: CountErrorCode; message: string };
 
 export type CountOutcome =
-  | { ok: true; characters: number; bytesRead: number; durationMs: number }
+  | { ok: true; characters: number; words?: number; bytesRead: number; durationMs: number }
   | { ok: false; code: CountErrorCode; message: string; durationMs: number }
   /** The worker was closed while counting (server shutting down): record nothing. */
   | { ok: false; code: 'stopped'; message: string; durationMs: number };
@@ -90,7 +94,11 @@ export class CountWorker {
   }
 
   /** Counts one EPUB. Throws only CounterStartError. */
-  async count(file: string, options: CountImportOptions): Promise<CountOutcome> {
+  async count(
+    file: string,
+    options: CountImportOptions,
+    countOptions: { words?: boolean } = {},
+  ): Promise<CountOutcome> {
     if (this.closed) return stoppedOutcome(0);
     if (this.child && this.booksInProcess >= this.opts.booksPerProcess) this.kill();
     const child = await this.start();
@@ -110,7 +118,9 @@ export class CountWorker {
       }, this.opts.timeoutMs);
       this.pending = { id, child, started, timer, resolve };
       this.booksInProcess++;
-      const request: ChildRequest = { id, file, options };
+      const request: ChildRequest = countOptions.words
+        ? { id, file, options, words: true }
+        : { id, file, options };
       child.send(request);
     });
   }
@@ -190,6 +200,7 @@ export class CountWorker {
             this.settle(message.id, {
               ok: true,
               characters: message.characters,
+              ...(typeof message.words === 'number' ? { words: message.words } : {}),
               bytesRead: message.bytesRead,
               durationMs: message.durationMs,
             });

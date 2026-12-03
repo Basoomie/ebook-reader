@@ -44,6 +44,9 @@ export interface StatsBookInfo {
   libraryId: string | null;
   missing: boolean;
   charCount: number | null;
+  /** English library part G: a book counted in words (words ÷ characters, its words). */
+  wordRatio?: number | null;
+  wordCount?: number | null;
 }
 
 export interface StatsSummary {
@@ -54,9 +57,22 @@ export interface StatsSummary {
   booksCompleted: number;
   daysRead: number;
   manualChars: number;
+  /** English library part G: only when the period has reading of books counted in words. */
+  words?: number;
+  wordSpeed?: number;
+  manualWords?: number;
+  wordSeconds?: number;
 }
 
-export type SummaryKey = 'seconds' | 'chars' | 'speed' | 'booksCompleted' | 'lookups' | 'daysRead';
+export type SummaryKey =
+  | 'seconds'
+  | 'chars'
+  | 'speed'
+  | 'booksCompleted'
+  | 'lookups'
+  | 'daysRead'
+  | 'words'
+  | 'wordSpeed';
 
 interface StatsBundle {
   statEntriesFromRecords(records: StatsRecord[]): StatEntry[];

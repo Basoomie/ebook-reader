@@ -39,6 +39,7 @@ import { OfflineCatalog, type OfflineData } from './offline-catalog';
 import { firstServerAnswer, serverReachability, type FirstAnswer } from './reachability';
 import { serverCheckSeconds } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
+import { normalizeWordLanguages, wordCountLanguages$ } from '$lib/library/count-unit';
 import { listsByBook, wishRankByBook } from '$lib/bookmeter/plan';
 
 /**
@@ -388,7 +389,8 @@ export async function loadOfflineData(): Promise<OfflineData> {
     nextOn: nextInSeriesOn$.getValue(),
     nextBonus: nextInSeriesBonus$.getValue(),
     bookmeterLists: listsByBook(bm.entries),
-    bookmeterWishRank: wishRankByBook(bm.entries)
+    bookmeterWishRank: wishRankByBook(bm.entries),
+    wordLanguages: normalizeWordLanguages(wordCountLanguages$.getValue())
   };
 }
 
@@ -408,6 +410,8 @@ export function offlineCatalog(): OfflineCatalog {
     nextInSeriesApi().hidden.subscribe(invalidate);
     nextInSeriesOn$.subscribe(invalidate);
     nextInSeriesBonus$.subscribe(invalidate);
+    // English library part G: which languages count in words.
+    wordCountLanguages$.subscribe(invalidate);
     // Bookmeter sync: the lists changed (a pull, or a change applied here).
     bookmeterApi().view.subscribe(invalidate);
   }
