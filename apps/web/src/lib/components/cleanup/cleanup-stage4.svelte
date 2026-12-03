@@ -40,6 +40,7 @@
     aiLine,
     booksLine,
     lookupBar,
+    rereadBar,
     fieldCounts,
     gateRows,
     mangaGateRows,
@@ -70,6 +71,7 @@
   $: aiProgress = aiBar(status?.ai);
   $: writeProgress = writeBar(status?.write, stage.mode);
   $: lookupProgress = status ? lookupBar(status) : null;
+  $: rereadProgress = status ? rereadBar(status) : null;
   $: written = writtenLine(status?.write, stage.mode);
   $: unconfirmedTotal = (status?.unconfirmed ?? []).reduce((a, u) => a + u.n, 0);
 
@@ -289,6 +291,28 @@
             aria-valuenow={Math.floor(writeProgress.fraction * 100)}
           >
             <div class="h-full bg-c-fill" style="width: {writeProgress.fraction * 100}%" />
+          </div>
+        </div>
+      {/if}
+      {#if rereadProgress}
+        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-reread-progress">
+          <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+            <span>{rereadProgress.label}</span>
+            <span
+              >{Math.floor(rereadProgress.fraction * 100)} %{rereadProgress.eta
+                ? ` · ${rereadProgress.eta}`
+                : ''}</span
+            >
+          </div>
+          <div
+            class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+            role="progressbar"
+            aria-label={rereadProgress.label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.floor(rereadProgress.fraction * 100)}
+          >
+            <div class="h-full bg-c-fill" style="width: {rereadProgress.fraction * 100}%" />
           </div>
         </div>
       {/if}

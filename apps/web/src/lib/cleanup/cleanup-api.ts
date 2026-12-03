@@ -282,6 +282,14 @@ export interface Stage4Status {
   readings: { state: string; n: number }[];
   natively: { listed: number; read: number | null; withIsbn: number | null; asins: number };
   fields: { field: string; class: string; n: number }[];
+  /** Stage 4's re-read of empty file reads, while it runs (REREAD_VERSION). */
+  reread?: {
+    done: number;
+    total: number;
+    read: number;
+    changed: number;
+    etaSeconds: number | null;
+  } | null;
   /** Automatic values that are the AI's best guess, marked unconfirmed (WP20e). */
   unconfirmed?: { field: string; n: number }[];
   /** The AI check after the rules (WP20e); null before it starts. */

@@ -2841,7 +2841,11 @@ export class CleanupService {
           if (this.stopped) break;
           if (getStage(this.db, target, 4).mode === 'off') break;
           const stop4 = () => this.stopped || getStage(this.db, target, 4).mode === 'off';
-          if (!(await this.diskFor(4, owner4, analysis.progress()?.phase, stop4))) break;
+          // The re-read pass reads book files: it holds the disk like the reading (Calibre first).
+          const p4 = analysis.progress();
+          const phase4 =
+            p4?.phase === 'done' && p4.reread && p4.reread.phase !== 'done' ? 'read' : p4?.phase;
+          if (!(await this.diskFor(4, owner4, phase4, stop4))) break;
           const before = analysis.progress();
           const done = await analysis.step(stop4);
           if (done) {
@@ -3319,6 +3323,9 @@ export class CleanupService {
       };
     }
     const fields = P.fields4Cache.value;
+    if (!P.reread4Cache || now - P.reread4Cache.at > 30_000)
+      P.reread4Cache = { at: now, value: P.analysis4?.rereadBar(p, now) ?? null };
+    const reread = P.reread4Cache.value;
     const ai = P.stage4Ai?.progress() ?? null;
     const value = {
       waiting: P.waiting4,
@@ -3330,6 +3337,8 @@ export class CleanupService {
       readings,
       natively: { ...natively, asins: nativelyAsins },
       fields,
+      // The empty file reads read again (REREAD_VERSION), while that pass runs.
+      reread,
       // Counted once when the AI check finished (reading the proposals' evidence took 5 s).
       unconfirmed: Object.entries(ai?.unconfirmed ?? {}).map(([field, n]) => ({ field, n })),
       // The AI check (WP20e): its phase, the answers, the wait, the cost and the gate.

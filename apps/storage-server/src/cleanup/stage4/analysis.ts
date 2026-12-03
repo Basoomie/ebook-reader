@@ -281,6 +281,9 @@ export interface Stage4Progress {
     cursor: string;
     read: number;
     changed: number;
+    /** When this run started and the records it has passed since (the card's bar and time left). */
+    startedAt?: number;
+    rows?: number;
   };
   /**
    * Rules 17's one-time pass (NDL_ROLES_VERSION, manga-ndl-roles.md): the proposed manga whose
@@ -614,7 +617,10 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     (p.repick.version ?? 1) >= REPICK_VERSION &&
     (p.readingNotes?.version ?? 0) >= READINGS_VERSION &&
     (p.titleFit?.version ?? 0) >= TITLE_FIT_VERSION &&
-    (p.reread?.version ?? 0) >= REREAD_VERSION &&
+    // Done, not only started: the running state carries the version too, and counting it made the
+    // pass stop after its first 300 records (2026-12-02, live).
+    p.reread?.phase === 'done' &&
+    (p.reread.version ?? 0) >= REREAD_VERSION &&
     (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION
   );
 }
@@ -632,6 +638,14 @@ const NDL_PRIORITY = -3;
  * package whose tags carry a prefix (<opf:itemref>) or whose attributes use single quotes.
  */
 export const REREAD_VERSION = 1;
+/** The re-read pass on the stage-4 card (rereadBar). */
+export interface RereadBar {
+  done: number;
+  total: number;
+  read: number;
+  changed: number;
+  etaSeconds: number | null;
+}
 /** Characters the reader counts that make an empty stored read worth reading again. */
 const REREAD_TEXT_CHARS = 5000;
 
@@ -1104,7 +1118,8 @@ export class Stage4Analysis {
         await this.repickStep(p);
       else if ((p.readingNotes?.version ?? 0) < READINGS_VERSION) this.readingNotesStep(p);
       else if ((p.titleFit?.version ?? 0) < TITLE_FIT_VERSION) await this.titleFitStep(p);
-      else if ((p.reread?.version ?? 0) < REREAD_VERSION) await this.rereadStep(p);
+      else if (p.reread?.phase !== 'done' || (p.reread.version ?? 0) < REREAD_VERSION)
+        await this.rereadStep(p);
       else await this.ndlRolesStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
@@ -3980,6 +3995,35 @@ export class Stage4Analysis {
    * the reader counts at least REREAD_TEXT_CHARS characters in (or hasn't counted) is read again with
    * the fixed reader; when it finds text now, the book is proposed again from its stored answers.
    */
+  /**
+   * The re-read pass's bar on the stage-4 card while it runs: the stored reads passed of all, the
+   * files read again, those that had text, and the time left from this run's pace.
+   */
+  rereadBar(p: Stage4Progress | null, now = Date.now()): RereadBar | null {
+    const r = p?.reread;
+    if (!p || p.phase !== 'done' || !r || r.phase === 'done') return null;
+    const count = (sql: string, ...args: unknown[]) =>
+      (this.db.prepare(sql).get(...args) as { n: number }).n;
+    const total = count(
+      'SELECT COUNT(*) AS n FROM evidence_records WHERE library_id = ? AND kind = ?',
+      p.libraryId,
+      REF_KIND,
+    );
+    const done = count(
+      'SELECT COUNT(*) AS n FROM evidence_records WHERE library_id = ? AND kind = ? AND calibre_uuid <= ?',
+      p.libraryId,
+      REF_KIND,
+      r.cursor,
+    );
+    const rows = r.rows ?? 0;
+    const left = Math.max(0, total - done);
+    const etaSeconds =
+      r.startedAt && rows >= 300 && now > r.startedAt
+        ? Math.round((((now - r.startedAt) / rows) * left) / 1000)
+        : null;
+    return { done, total, read: r.read, changed: r.changed, etaSeconds };
+  }
+
   private async rereadStep(p: Stage4Progress): Promise<void> {
     const t = performance.now();
     const r0 = p.reread?.phase === 'running' ? p.reread : null;
@@ -3990,6 +4034,9 @@ export class Stage4Analysis {
       read: 0,
       changed: 0,
     };
+    // A run from before the bar (deployed without it) counts from here.
+    st.startedAt ??= Date.now();
+    st.rows ??= 0;
     p.reread = st;
     const rows = this.db
       .prepare(
@@ -4008,6 +4055,7 @@ export class Stage4Analysis {
     let libDir: string | null = null;
     for (const r of rows) {
       st.cursor = r.calibre_uuid;
+      st.rows = (st.rows ?? 0) + 1;
       let ev: RefEvidence | null = null;
       try {
         ev = ungz<RefEvidence>(r.data);

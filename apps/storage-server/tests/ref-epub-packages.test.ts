@@ -81,3 +81,24 @@ describe('画像のみ never stays on a book whose file has text (stage 5 rules 
     expect(ch3.remove).toEqual(['画像のみ']);
   });
 });
+
+describe('the re-read pass runs to its end (2026-12-02, live)', () => {
+  it('a running pass is not done though it carries the version', async () => {
+    const a = await import('../src/cleanup/stage4/analysis');
+    const done = {
+      phase: 'done',
+      bookmeterEditions: { phase: 'done', cursor: '', changed: 0, reopened: 0 },
+      repick: { phase: 'done', version: a.REPICK_VERSION },
+      readingNotes: { phase: 'done', version: a.READINGS_VERSION, changed: 0, ambiguous: 0 },
+      titleFit: { phase: 'done', version: a.TITLE_FIT_VERSION, books: 0 },
+      reread: { phase: 'done', version: a.REREAD_VERSION, cursor: '', read: 0, changed: 0 },
+      ndlRoles: { phase: 'done', version: a.NDL_ROLES_VERSION, cursor: '', asked: 0 },
+    } as unknown as import('../src/cleanup/stage4/analysis').Stage4Progress;
+    expect(a.oneTimePassesDone(done)).toBe(true);
+    const running = {
+      ...done,
+      reread: { phase: 'running', version: a.REREAD_VERSION, cursor: 'x', read: 0, changed: 0 },
+    } as typeof done;
+    expect(a.oneTimePassesDone(running)).toBe(false);
+  });
+});

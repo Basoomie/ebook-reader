@@ -7,6 +7,7 @@
  * (CleanupService): one writer at a time across all libraries.
  */
 import type { Stage1Analysis } from './stage1';
+import type { RereadBar } from './stage4/analysis';
 import type { Stage2Analysis } from './stage2';
 import type { Stage3Analysis } from './stage3';
 import type { Stage4Analysis } from './stage4/analysis';
@@ -73,6 +74,8 @@ export class LibraryParts {
     value: { site: string; n: number }[];
   } | null = null;
   fields4Cache: { at: number; value: { field: string; class: string; n: number }[] } | null = null;
+  /** Stage 4's re-read pass bar, counted at most every 30 s. */
+  reread4Cache: { at: number; value: RereadBar | null } | null = null;
   /** Books written per finished stage-4 batch (counted once each; write-progress.ts). */
   batchBooks = new Map<string, number>();
   /** Stage 5's books written (each once) and the finished batches already counted. */
