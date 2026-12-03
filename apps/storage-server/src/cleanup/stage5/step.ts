@@ -47,7 +47,7 @@ import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
 import { storedAiValues } from '../stage4/ai-decide';
 import type { Stage4Ai } from '../stage4/ai-step';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
-import type { Format } from '../stage4/rules-v3';
+import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
 import {
   STAGE5_RULES_VERSION,
   byKind,
@@ -643,6 +643,15 @@ export class Stage5 {
     return this.formats.map;
   }
 
+  /**
+   * The book carries 画像のみ and its own file has text (stage 4's stored read): it is not image-only.
+   * Read only for a book with that tag (one stored read each).
+   */
+  private textFile(libraryId: string, uuid: string, tags: readonly string[]): boolean {
+    if (!tags.some((t) => t === FORMAT_TAGS['image-only'].ja)) return false;
+    return (this.deps.analysis.loadRef(libraryId, uuid)?.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
+  }
+
   /** Calibre's series and description per book (the snapshot's extras, one map per snapshot). */
   private extras(p4: Stage4Progress) {
     // Once per step: loadSnapshot looks at the snapshot file on every call (52,000 looks held
@@ -1161,7 +1170,15 @@ export class Stage5 {
             })
           : null;
         const format = inside ? (formats.get(b.uuid) ?? null) : null;
-        const ch = tagChange(ids, format, b.tags, settings.customTags, added.get(b.uuid) ?? []);
+        const ch = tagChange(
+          ids,
+          format,
+          b.tags,
+          settings.customTags,
+          added.get(b.uuid) ?? [],
+          undefined,
+          this.textFile(p4.libraryId, b.uuid, b.tags) ? ['image-only'] : [],
+        );
         del.run(p4.libraryId, b.uuid);
         if (inside) {
           const k = byKind(ids ?? []);

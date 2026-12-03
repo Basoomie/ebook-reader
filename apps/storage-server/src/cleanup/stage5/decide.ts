@@ -33,8 +33,9 @@ import type { Format } from '../stage4/rules-v3';
  * 3 (manga D2, 2026-11-28): the decided format tag replaces the book's other format tags (one
  * book held ライトノベル and 小説: 130 in japanese-library), and only a format stage 4 decided
  * automatically is a tag (a best guess is never written).
+ * 4 (2026-12-02): 画像のみ comes off a book whose own file has text (`ruledOut`).
  */
-export const STAGE5_RULES_VERSION = 3;
+export const STAGE5_RULES_VERSION = 4;
 
 export type Source = 'models' | 'ranobedb' | 'store';
 
@@ -166,6 +167,11 @@ export function tagChange(
    * list (left out); a format's label likewise. Without it, stage 5's own vocabulary.
    */
   list?: { label: (id: string) => string | null; format: (f: Format) => string | null },
+  /**
+   * Formats the book cannot be (2026-12-02: 画像のみ on a book whose own file has text): their
+   * labels are taken off whatever stage 4 decided, and never added.
+   */
+  ruledOut: readonly Format[] = [],
 ): TagChange {
   const have = new Set(current.map((t) => t.toLowerCase()));
   const removedByUser = new Set(
@@ -178,7 +184,7 @@ export function tagChange(
       if (l) labels.add(l);
     }
   let formatLabel: string | null = null;
-  if (ids && format) {
+  if (ids && format && !ruledOut.includes(format)) {
     formatLabel = list ? list.format(format) : (FORMAT_TAGS[format]?.ja ?? null);
     if (formatLabel) labels.add(formatLabel);
   }
@@ -193,10 +199,17 @@ export function tagChange(
       .filter((x): x is string => !!x)
       .map((x) => x.toLowerCase()),
   );
+  const ruledOutLabels = new Set(
+    ruledOut
+      .flatMap((f) => [FORMAT_TAGS[f].ja, list ? list.format(f) : null])
+      .filter((x): x is string => !!x)
+      .map((x) => x.toLowerCase()),
+  );
   const otherFormat = (t: string) =>
-    formatLabel !== null &&
-    formatLabels.has(t.toLowerCase()) &&
-    t.toLowerCase() !== formatLabel.toLowerCase();
+    ruledOutLabels.has(t.toLowerCase()) ||
+    (formatLabel !== null &&
+      formatLabels.has(t.toLowerCase()) &&
+      t.toLowerCase() !== formatLabel.toLowerCase());
   const remove = current.filter(
     (t) => (isRemovedTag(t) || otherFormat(t)) && !isCustomTag(t, [...customTags]),
   );

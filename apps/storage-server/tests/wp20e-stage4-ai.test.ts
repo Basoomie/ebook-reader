@@ -30,6 +30,7 @@ import {
   REPICK_VERSION,
   TITLE_FIT_VERSION,
   NDL_ROLES_VERSION,
+  REREAD_VERSION,
 } from '../src/cleanup/stage4/analysis';
 
 describe('changed in Calibre after the cleanup wrote it', () => {
@@ -619,6 +620,7 @@ describe('asking the given-up questions again (WP20e stop 2)', () => {
       readingNotes: { phase: 'done', version: READINGS_VERSION },
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
+      reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
       ai,
     };
     const runner = cleanupRunner(db, makeAiCore().core);
@@ -711,6 +713,7 @@ describe("the AI check's gate in steps (its progress bar)", () => {
       readingNotes: { phase: 'done', version: READINGS_VERSION },
       titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
+      reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
       ai,
     };
     const labeled = Array.from({ length: 250 }, (_, i) => ({

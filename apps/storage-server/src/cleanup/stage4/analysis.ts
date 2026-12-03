@@ -272,6 +272,17 @@ export interface Stage4Progress {
    */
   titleFit?: { phase: 'done'; version: number; books: number };
   /**
+   * The file reads stage 4's reader got empty (REREAD_VERSION, 2026-12-02): a book whose stored read
+   * has no text while the reader counts text (or has no count) is read again and proposed again.
+   */
+  reread?: {
+    phase: 'running' | 'done';
+    version: number;
+    cursor: string;
+    read: number;
+    changed: number;
+  };
+  /**
    * Rules 17's one-time pass (NDL_ROLES_VERSION, manga-ndl-roles.md): the proposed manga whose
    * stores credit everyone 「著」 asked NDL Search for their record.
    */
@@ -497,6 +508,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     },
     readingNotes: { phase: 'done', version: READINGS_VERSION, changed: 0, ambiguous: 0 },
     titleFit: { phase: 'done', version: TITLE_FIT_VERSION, books: 0 },
+    reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
     ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
   };
 }
@@ -602,6 +614,7 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     (p.repick.version ?? 1) >= REPICK_VERSION &&
     (p.readingNotes?.version ?? 0) >= READINGS_VERSION &&
     (p.titleFit?.version ?? 0) >= TITLE_FIT_VERSION &&
+    (p.reread?.version ?? 0) >= REREAD_VERSION &&
     (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION
   );
 }
@@ -613,6 +626,14 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
 export const NDL_ROLES_VERSION = 1;
 /** NDL Search behind the cleanup's own lookups (priority added to the book's). */
 const NDL_PRIORITY = -3;
+
+/**
+ * The empty file reads' one-time pass (rereadStep). 1 (2026-12-02): ref-epub.ts read no pages of a
+ * package whose tags carry a prefix (<opf:itemref>) or whose attributes use single quotes.
+ */
+export const REREAD_VERSION = 1;
+/** Characters the reader counts that make an empty stored read worth reading again. */
+const REREAD_TEXT_CHARS = 5000;
 
 /** The fitted titles' one-time pass (titleFitStep). 1: titles too long fitted, not held. */
 export const TITLE_FIT_VERSION = 1;
@@ -848,6 +869,7 @@ export class Stage4Analysis {
       },
       // An arrival view asks NDL in its own lookups (afterCore).
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
+      reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
     } as Stage4Progress;
   }
 
@@ -1082,6 +1104,7 @@ export class Stage4Analysis {
         await this.repickStep(p);
       else if ((p.readingNotes?.version ?? 0) < READINGS_VERSION) this.readingNotesStep(p);
       else if ((p.titleFit?.version ?? 0) < TITLE_FIT_VERSION) await this.titleFitStep(p);
+      else if ((p.reread?.version ?? 0) < REREAD_VERSION) await this.rereadStep(p);
       else await this.ndlRolesStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
@@ -1173,12 +1196,14 @@ export class Stage4Analysis {
     libDir: string,
     libraryId: string,
     book: Stage2Book,
+    force = false,
   ): Promise<{ ev: RefEvidence | null; read: boolean }> {
     if (!book.filePath) return { ev: null, read: false };
     const epub = resolveInside(libDir, book.filePath);
     const st = await statFile(epub);
     const old = this.loadRef(libraryId, book.uuid);
     if (
+      !force &&
       old &&
       st &&
       old.path === book.filePath &&
@@ -3950,6 +3975,64 @@ export class Stage4Analysis {
    * (the user hasn't decided) is proposed again from its stored answers, so its title is fitted
    * for Calibre's names (title-fit.ts) and its other fields keep the classes the rules give them.
    */
+  /**
+   * Once (REREAD_VERSION), a page of stored file reads at a time: a read with no text whose book
+   * the reader counts at least REREAD_TEXT_CHARS characters in (or hasn't counted) is read again with
+   * the fixed reader; when it finds text now, the book is proposed again from its stored answers.
+   */
+  private async rereadStep(p: Stage4Progress): Promise<void> {
+    const t = performance.now();
+    const r0 = p.reread?.phase === 'running' ? p.reread : null;
+    const st = r0 ?? {
+      phase: 'running' as const,
+      version: REREAD_VERSION,
+      cursor: '',
+      read: 0,
+      changed: 0,
+    };
+    p.reread = st;
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid, data FROM evidence_records
+         WHERE library_id = ? AND kind = ? AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 300`,
+      )
+      .all(p.libraryId, REF_KIND, st.cursor) as { calibre_uuid: string; data: Buffer }[];
+    if (!rows.length) {
+      p.reread = { ...st, phase: 'done', version: REREAD_VERSION };
+      this.log(
+        `Stage 4: ${st.read} empty file reads read again, ${st.changed} found text and were proposed again`,
+      );
+      addTime(p, 'reread', performance.now() - t);
+      return;
+    }
+    let libDir: string | null = null;
+    for (const r of rows) {
+      st.cursor = r.calibre_uuid;
+      let ev: RefEvidence | null = null;
+      try {
+        ev = ungz<RefEvidence>(r.data);
+      } catch {
+        continue;
+      }
+      if (!ev?.file || ev.file.chars !== 0) continue;
+      const counted = readerChars(this.deps.main ?? null, p.libraryId, r.calibre_uuid);
+      if (counted !== null && counted < REREAD_TEXT_CHARS) continue;
+      if (libDir === null) {
+        await this.loadSnapshotAsync(p.libraryId);
+        libDir = this.libraryDir(p.libraryId);
+      }
+      const book = this.book(r.calibre_uuid);
+      if (!book?.filePath) continue;
+      const { ev: now } = await this.readBook(p, libDir, p.libraryId, book, true);
+      st.read++;
+      if ((now?.file?.chars ?? 0) > 0) {
+        st.changed++;
+        await this.proposeBook(p, r.calibre_uuid);
+      }
+    }
+    addTime(p, 'reread', performance.now() - t);
+  }
+
   private async titleFitStep(p: Stage4Progress): Promise<void> {
     const t = performance.now();
     const rows = this.db

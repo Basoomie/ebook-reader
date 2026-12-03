@@ -68,6 +68,13 @@ export interface RefRecord {
   ndl?: NdlEvidence | null;
 }
 
+/**
+ * Characters below which a book with pictures may be "image-only". A book whose own file holds this
+ * many is never image-only, whoever says so (2026-12-02: the models answered "image-only" for
+ * novels stage 4's reader had read no pages of; 画像のみ written on 37 of them).
+ */
+export const IMAGE_ONLY_MAX_CHARS = 5000;
+
 export type Format = 'light novel' | 'novel' | 'manga' | 'nonfiction' | 'image-only';
 
 export interface V3Values {
@@ -563,7 +570,7 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
     P.fmt = 'nonfiction';
   else P.fmt = 'novel';
   AU.fmt = Boolean(aId && bcs && !['Kindleストア Kindle本', '本'].includes(bcs));
-  if ((f.chars || 0) < 5000 && (f.images || 0) > 10 && P.fmt !== 'manga') {
+  if ((f.chars || 0) < IMAGE_ONLY_MAX_CHARS && (f.images || 0) > 10 && P.fmt !== 'manga') {
     P.fmt =
       kw.split(',').slice(-2, -1).includes('マンガ') || nfkc(ft).includes('コミック')
         ? 'manga'

@@ -18,7 +18,7 @@ import { getSettings } from '../settings';
 import { getStage } from '../stages';
 import { storedAiValues } from '../stage4/ai-decide';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
-import type { Format } from '../stage4/rules-v3';
+import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
 import { STAGE5_RULES_VERSION, byKind, ownTerms, tagChange, type OwnTerms } from '../stage5/decide';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
@@ -232,10 +232,25 @@ export class ArrivalStage5 {
         const a = appliedTags.get(view.libraryId, uuid) as { value_json: string } | undefined;
         const added = a ? ((JSON.parse(a.value_json) as { added?: string[] }).added ?? []) : [];
         const format = formats.get(uuid) ?? null;
-        const ch = tagChange(ids, format, b.tags, settings.customTags, added, {
-          label: (id) => vocab.byId.get(id)?.ja ?? null,
-          format: (fm) => vocab.formats[fm]?.ja ?? null,
-        });
+        // 画像のみ never stays on a book whose own file has text (stage 5 rules 4).
+        const imageOnly = vocab.formats['image-only']?.ja ?? null;
+        const textFile =
+          imageOnly !== null &&
+          b.tags.includes(imageOnly) &&
+          (this.deps.analysis.loadRef(view.libraryId, uuid)?.file?.chars ?? 0) >=
+            IMAGE_ONLY_MAX_CHARS;
+        const ch = tagChange(
+          ids,
+          format,
+          b.tags,
+          settings.customTags,
+          added,
+          {
+            label: (id) => vocab.byId.get(id)?.ja ?? null,
+            format: (fm) => vocab.formats[fm]?.ja ?? null,
+          },
+          textFile ? ['image-only'] : [],
+        );
         del.run(view.libraryId, uuid, view.analysisId);
         if (!ch.add.length && !ch.remove.length) continue;
         const sources: Record<string, unknown> = {};

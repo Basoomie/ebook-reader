@@ -35,7 +35,7 @@ import { fitTitle, type TitleFit } from '../title-fit';
 import type { Stage2Book } from '../stage2-snapshot';
 import { sameTime } from '../stage2-batches';
 import { chooseDescription, cleanDescription, type RemovedLine } from './desc';
-import type { RefRecord } from './rules-v3';
+import { IMAGE_ONLY_MAX_CHARS, type RefRecord } from './rules-v3';
 import type { Stage4Decision } from './stage4-rules';
 import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
 
@@ -920,12 +920,27 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   }
 
   // Format and edition kind (no Calibre field yet; stage 5 makes the format a tag).
-  const ffmt = field<string>(
+  const ffmt0 = field<string>(
     'fmt',
     v.fmt,
     d.auto.fmt,
     d.amazonRejected ?? 'Amazon does not confirm the format',
   );
+  // A book whose own file has text is never image-only: the rules' format (not image-only) stands,
+  // sure only when the rules are.
+  const fileText = (input.record.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
+  const ffmt =
+    ffmt0.value === 'image-only' && fileText
+      ? {
+          ...ffmt0,
+          value: v.fmt === 'image-only' ? null : v.fmt,
+          auto: d.auto.fmt && v.fmt !== 'image-only',
+          unconfirmed: false,
+          reason: d.auto.fmt
+            ? null
+            : 'The file has text, so not image-only; the format is not confirmed',
+        }
+      : ffmt0;
   if (ffmt.value !== null)
     push(
       withAi(

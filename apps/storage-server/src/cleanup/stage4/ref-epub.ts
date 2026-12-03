@@ -75,7 +75,7 @@ export async function readRefEpub(file: string, counted?: { bytes: number }): Pr
       return decodeIgnore(await zip.readBytes(e, 64 * 1024 * 1024));
     };
     const container = await read('META-INF/container.xml');
-    const opfPath = /full-path="([^"]+)"/.exec(container)?.[1];
+    const opfPath = /full-path=["']([^"']+)["']/.exec(container)?.[1];
     if (!opfPath) throw new Error('container.xml names no OPF');
     const x = await read(opfPath);
     const slash = opfPath.lastIndexOf('/');
@@ -84,10 +84,14 @@ export async function readRefEpub(file: string, counted?: { bytes: number }): Pr
       normpath((base ? base + '/' : '') + unescapeHtml(unquote(href)));
 
     const items = new Map<string, [string, string]>();
-    for (const m of x.matchAll(/<item\b[^>]*>/g)) {
+    // A namespace prefix on the package's tags (「<opf:item>」, 「<opf:itemref>」) is the same tag:
+    // read without it, 415 japanese-library books had no pages, 94 of them novels the reader
+    // counts 50,000+ characters in, decided "image-only" and tagged 画像のみ (2026-12-02).
+    for (const m of x.matchAll(/<(?:[\w-]+:)?item\b[^>]*>/g)) {
       const tag = m[0];
-      const i = /\bid="([^"]+)"/.exec(tag);
-      const h = /\bhref="([^"]+)"/.exec(tag);
+      // Either quote (「idref='p-001'」: ブッダ物語's package, read without single quotes, had no pages).
+      const i = /\bid=["']([^"']+)["']/.exec(tag);
+      const h = /\bhref=["']([^"']+)["']/.exec(tag);
       if (i && h) items.set(i[1], [h[1], tag]);
     }
     const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -96,7 +100,7 @@ export async function readRefEpub(file: string, counted?: { bytes: number }): Pr
       const attrs = m[1];
       const name = pyStrip(unescapeHtml(m[2]));
       const role = /role="([^"]+)"/.exec(attrs);
-      const cid = /\bid="([^"]+)"/.exec(attrs);
+      const cid = /\bid=["']([^"']+)["']/.exec(attrs);
       let r = role ? role[1] : null;
       if (!r && cid) {
         const rm =
@@ -111,7 +115,7 @@ export async function readRefEpub(file: string, counted?: { bytes: number }): Pr
     const asin = identifiers.map((s) => /\bB0[0-9A-Z]{8}\b/.exec(s)?.[0]).find(Boolean) ?? null;
     const desc = /<dc:description[^>]*>([\s\S]*?)<\/dc:description>/.exec(x)?.[1] ?? '';
 
-    const spine = all(/<itemref[^>]*idref="([^"]+)"/g)
+    const spine = all(/<(?:[\w-]+:)?itemref\b[^>]*idref=["']([^"']+)["']/g)
       .filter((s) => items.has(s))
       .map((s) => items.get(s)![0]);
     const plain = async (href: string) => {
