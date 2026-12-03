@@ -47,6 +47,7 @@ import {
   addSeriesChecks,
   emptyChecks,
   orderSeries,
+  proposesAgain,
   type SeriesBook,
   type SeriesChecks,
   type SeriesChoice,
@@ -1008,16 +1009,8 @@ export class Stage4Ai {
             review: c?.review ?? null,
             storeAgrees: !!c?.storeAgrees,
           });
-          if (!c) continue;
-          so.choices++;
-          if (
-            c.index !== b.index ||
-            c.title !== undefined ||
-            c.review !== undefined ||
-            (c.guess && a.proposed) ||
-            run.open.has(b.uuid)
-          )
-            run.changed.push(b.uuid);
+          if (c) so.choices++;
+          if (proposesAgain(b, c, a.proposed, run.open.has(b.uuid))) run.changed.push(b.uuid);
         }
         so.cursor++;
         so.done++;

@@ -10,6 +10,11 @@ import {
 } from '../src/cleanup/stage4/series-spelling';
 import { seriesName, type RefRecord } from '../src/cleanup/stage4/rules-v3';
 import { proposeStage4 } from '../src/cleanup/stage4/proposals';
+import {
+  proposesAgain,
+  type SeriesBook,
+  type SeriesChoice,
+} from '../src/cleanup/stage4/series-order';
 import { commonName } from '../src/cleanup/series-pairs/pairs';
 import type { Stage4Decision } from '../src/cleanup/stage4/stage4-rules';
 import type { Stage2Book } from '../src/cleanup/stage2-snapshot';
@@ -181,5 +186,31 @@ describe('series proposals without the wrapping 「」/『』', () => {
       ),
     );
     expect(p?.new).toMatchObject({ name: '「六とん」' });
+  });
+});
+
+describe('the series step proposes a wrapped name again (rules 24)', () => {
+  const book = (name: string, index: number | null) =>
+    ({ uuid: 'u', calibreId: 1, name, index }) as unknown as SeriesBook;
+  const choice = (index: number | null, more: Partial<SeriesChoice> = {}) =>
+    ({ uuid: 'u', index, ...more }) as SeriesChoice;
+
+  it('a book whose series name is wrapped whole, with or without a choice', () => {
+    expect(proposesAgain(book('「三毛猫ホームズ」', 26), undefined, false, false)).toBe(true);
+    expect(proposesAgain(book('『銃口』', 1), choice(1), false, false)).toBe(true);
+  });
+
+  it('nothing else changes', () => {
+    expect(proposesAgain(book('三毛猫ホームズ', 26), undefined, false, true)).toBe(false);
+    expect(proposesAgain(book('三毛猫ホームズ', 26), choice(26), false, false)).toBe(false);
+    expect(proposesAgain(book('「館」シリーズ', 2), choice(2), false, false)).toBe(false);
+    expect(proposesAgain(book('三毛猫ホームズ', 26), choice(27), false, false)).toBe(true);
+    expect(proposesAgain(book('三毛猫ホームズ', 26), choice(26), false, true)).toBe(true);
+    expect(
+      proposesAgain(book('三毛猫ホームズ', 26), choice(26, { guess: true }), true, false),
+    ).toBe(true);
+    expect(
+      proposesAgain(book('三毛猫ホームズ', 26), choice(26, { guess: true }), false, false),
+    ).toBe(false);
   });
 });
