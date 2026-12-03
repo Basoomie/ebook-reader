@@ -7,7 +7,8 @@
 
   /**
    * Manga part E on /cleanup: "Text from the pages", the whole-library run of this library's
-   * picture books (Off / Preview / On, Pause, the time window), the share read with the time
+   * picture books (Off / On, Pause, the time window; no Preview: Off already shows the list and
+   * the time it would take, user 2026-12-02), the share read with the time
    * left, the book being read, the books next and those that could not be read.
    */
   import { onDestroy, onMount } from 'svelte';
@@ -27,7 +28,7 @@
 
   export let api: CleanupApi;
 
-  const MODES: OcrBulkMode[] = ['off', 'analyse', 'on'];
+  const MODES: OcrBulkMode[] = ['off', 'on'];
   const POLL_MS = 15000;
   const HINTS: Record<OcrBulkMode, string> = {
     off: 'Nothing is read.',
@@ -130,7 +131,7 @@
         ? ` · ${n(status.counts.failed)} could not be read`
         : ''}{left ? ` · ${left} of PC time left` : ''}
     </p>
-    {#if share !== null && status.mode !== 'off'}
+    {#if share !== null && status.mode === 'on'}
       <div
         class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
         role="progressbar"

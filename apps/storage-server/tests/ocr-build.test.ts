@@ -412,9 +412,9 @@ describe('the whole-library run', () => {
     return { ...t, lib, owner, api };
   }
 
-  it('Preview lists the tagged books with their method and queues nothing', async () => {
+  it('Off lists the tagged books with their method and queues nothing', async () => {
     const t = await bulkEnv();
-    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'analyse' });
+    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'off' });
     expect(r.status).toBe(200);
     expect(r.body.counts).toMatchObject({ toRead: 2, manga: 1, other: 1, done: 0 });
     expect(
