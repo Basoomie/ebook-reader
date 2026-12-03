@@ -277,7 +277,40 @@ export class RdbTally {
 }
 
 /** The decision for one book (see the file's comment). */
+/** An edition or a children's imprint in a series name (rule B's names, 新装版 series). */
+const EDITION_NAME =
+  /ジュニア文庫|つばさ文庫|みらい文庫|青い鳥文庫|フォア文庫|ポプラキミノベル|KK文庫|新装版|完全版|愛蔵版|決定版|改訂版/u;
+
+const nfkcName = (s: string) => (s || '').normalize('NFKC');
+
+/**
+ * A book in an edition's own series (rule B's 「最弱テイマー…(TOジュニア文庫)」, a 新装版 series)
+ * stays there when the change would take it out (2026-12-02: run 3 would have moved the TOジュニア
+ * 2 back into the main series as "one name": its title reads the same as the main entry).
+ */
 export function decide(
+  b: RdbBook,
+  lib: RdbLibrary,
+  list: RdbList | null,
+  pending: Map<string, Map<number, string>> = new Map(),
+): RdbDecision {
+  const d = decideBook(b, lib, list, pending);
+  const ed = b.series ? (EDITION_NAME.exec(nfkcName(b.series))?.[0] ?? null) : null;
+  if (
+    ed &&
+    (d.outcome === 'join' || d.outcome === 'move' || d.outcome === 'onename') &&
+    !nfkcName(d.name ?? '').includes(ed)
+  )
+    return {
+      outcome: 'leave',
+      name: null,
+      index: null,
+      why: 'Its series is an edition of its own',
+    };
+  return d;
+}
+
+function decideBook(
   b: RdbBook,
   lib: RdbLibrary,
   list: RdbList | null,
