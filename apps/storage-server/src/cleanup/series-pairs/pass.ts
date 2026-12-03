@@ -187,6 +187,8 @@ export interface SpBookView {
   index: number | null;
   kind: PairBook['kind'];
   links: { site: string; url: string }[];
+  /** The book's series name in Calibre (a side holds every spelling of its key). */
+  series?: string | null;
 }
 
 export interface SpState {
@@ -232,7 +234,11 @@ export class SeriesPairs {
 
   private readonly db: Database.Database;
   /** The library's books by series name, kept for one run's slices. */
-  private library: { at: number; byName: Map<string, SpLibraryBook[]> } | null = null;
+  private library: {
+    at: number;
+    byName: Map<string, SpLibraryBook[]>;
+    byKey?: Map<string, SpLibraryBook[]>;
+  } | null = null;
   /** Each book's pair facts, read once per run (a big pair is read over several slices). */
   private facts = new Map<string, PairBook>();
   /** The snapshot version a finished run last looked for new pairs at. */
@@ -386,6 +392,25 @@ export class SeriesPairs {
     }
     this.library = { at: Date.now(), byName };
     return byName;
+  }
+
+  /**
+   * Every book of one side of a pair: all the names with that name's key, not only the name as
+   * written (「涼宮ハルヒ」 beside 涼宮ハルヒ, 2026-12-03: the pair of the short spelling with
+   * only #10 and #11 merged 「涼宮ハルヒ」シリーズ's two #1 books into 涼宮ハルヒ, whose #1 the
+   * other spelling's pair held for review).
+   */
+  private sideBooks(name: string): SpLibraryBook[] {
+    const lib = this.library;
+    if (!lib) return [];
+    if (!lib.byKey) {
+      lib.byKey = new Map();
+      for (const [n, bs] of lib.byName) {
+        const k = seriesKey(n);
+        lib.byKey.set(k, [...(lib.byKey.get(k) ?? []), ...bs]);
+      }
+    }
+    return lib.byKey.get(seriesKey(name)) ?? [];
   }
 
   /** The pairs of the library as it is now (one transaction; about 450 rows). */
@@ -545,15 +570,18 @@ export class SeriesPairs {
     for (const r of rows) {
       // The pair's books, one at a time (解註謡曲全集 has 199): a slice that runs out returns
       // and the next one goes on from the books already read.
-      const all = [...(byName.get(r.short_name) ?? []), ...(byName.get(r.long_name) ?? [])];
+      const shortLib = this.sideBooks(r.short_name);
+      const longLib = this.sideBooks(r.long_name);
+      const all = [...shortLib, ...longLib];
       for (const b of all) {
         if (this.facts.has(b.uuid)) continue;
         if (performance.now() - t0 > SLICE_MS) return 'more';
         this.facts.set(b.uuid, this.pairBook(lib, b));
       }
       if (performance.now() - t0 > SLICE_MS) return 'more';
-      const shortBooks = (byName.get(r.short_name) ?? []).map((b) => this.facts.get(b.uuid)!);
-      const longBooks = (byName.get(r.long_name) ?? []).map((b) => this.facts.get(b.uuid)!);
+      const shortBooks = shortLib.map((b) => this.facts.get(b.uuid)!);
+      const longBooks = longLib.map((b) => this.facts.get(b.uuid)!);
+      const seriesOf = new Map(all.map((b) => [b.uuid, b.series]));
       const pair: NamePair = {
         short: r.short_name,
         long: r.long_name,
@@ -573,6 +601,7 @@ export class SeriesPairs {
         index: b.index,
         kind: b.kind,
         links: b.links,
+        series: seriesOf.get(b.uuid) ?? null,
       });
       upd.run(
         JSON.stringify(s),
@@ -652,7 +681,7 @@ export class SeriesPairs {
     const already = this.db.prepare(
       `SELECT state FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series' AND analysis_id LIKE 'series-pairs:%'
-         AND state IN ('applied', 'queued', 'undone')`,
+         AND (state IN ('applied', 'queued', 'undone') OR (state = 'proposed' AND analysis_id = ?))`,
     );
     const ins = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
@@ -665,13 +694,15 @@ export class SeriesPairs {
         ['short', books.short],
         ['long', books.long],
       ] as const) {
-        const from = side === 'short' ? r.short_name : r.long_name;
+        const sideName = side === 'short' ? r.short_name : r.long_name;
         // The kept name without a 「」/『』 wrapping the whole of it (stage 4 rules 23).
         const kept = unwrapSeries(r.kept_name);
-        if (from === kept) continue;
         for (const b of list) {
+          // A side holds every spelling of its key: each book from the name it has.
+          const from = b.series ?? sideName;
+          if (from === kept) continue;
           // Written, being written, or undone by the user: never proposed again.
-          if (already.get(lib, b.uuid)) continue;
+          if (already.get(lib, b.uuid, aid)) continue;
           ins.run(
             lib,
             b.calibreId,

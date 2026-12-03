@@ -341,3 +341,74 @@ describe('series under two names: the pass', () => {
     expect(proposals().map((x) => x.state)).toEqual(['undone']);
   });
 });
+
+describe('series under two names: a side holds every spelling of its key', () => {
+  it('a pair of one spelling never merges past the clash the other spelling holds (涼宮ハルヒ, 2026-12-03)', async () => {
+    const dir = makeTempDir('series-pairs-');
+    const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    try {
+      const book = (calibreId: number, title: string, series: string, index: number) => ({
+        uuid: `u${calibreId}`,
+        calibreId,
+        title,
+        authors: ['谷川流'],
+        identifiers: {},
+        series,
+        index,
+      });
+      // 「涼宮ハルヒ」 (only #10 and #11) and 涼宮ハルヒ have one key; 涼宮ハルヒ holds #1.
+      const books: SpLibraryBook[] = [
+        book(50, '涼宮ハルヒの憂鬱', '涼宮ハルヒ', 1),
+        book(51, '涼宮ハルヒの溜息', '涼宮ハルヒ', 2),
+        book(52, '涼宮ハルヒの驚愕（前）', '「涼宮ハルヒ」', 10),
+        book(53, '涼宮ハルヒの驚愕（後）', '「涼宮ハルヒ」', 11),
+        book(54, '涼宮ハルヒ劇場 act.2', '「涼宮ハルヒ」シリーズ', 1),
+      ];
+      const facts = new Map<string, SpFacts>(
+        books.map((b) => [
+          b.uuid,
+          {
+            kind: 'full',
+            own: [b.title],
+            amazonSeries: null,
+            ranobedbSeries: null,
+            bookwalkerUrl: null,
+            asin: null,
+          },
+        ]),
+      );
+      const pass = new SeriesPairs({
+        db,
+        source: { books: () => books, facts: (_l, u) => facts.get(u) ?? null, stamp: () => 1 },
+        batches: { plan: async () => ({ batch: null, reason: 'Nothing left to write' }) },
+        targetLibrary: () => LIB,
+        writeWait: () => null,
+      });
+      pass.setMode('analyse');
+      for (let i = 0; i < 200; i++) {
+        const r = await pass.step();
+        if (r === 'idle' || r === 'wait') break;
+      }
+      const pairs = db
+        .prepare(
+          'SELECT short_name, answer, held, books_json FROM series_pairs ORDER BY short_name',
+        )
+        .all() as { short_name: string; answer: string; held: string | null; books_json: string }[];
+      expect(pairs.map((p) => [p.short_name, p.answer, p.held])).toEqual([
+        ['「涼宮ハルヒ」', 'review', 'collision'],
+        ['涼宮ハルヒ', 'review', 'collision'],
+      ]);
+      // Each side shows every book of its key, with the name it has.
+      const shown = JSON.parse(pairs[0].books_json) as { short: { series: string }[] };
+      expect(shown.short.map((b) => b.series).sort()).toEqual(
+        ['「涼宮ハルヒ」', '「涼宮ハルヒ」', '涼宮ハルヒ', '涼宮ハルヒ'].sort(),
+      );
+      expect(
+        db.prepare(`SELECT COUNT(*) n FROM proposed_changes WHERE source = 'series-pairs'`).get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
