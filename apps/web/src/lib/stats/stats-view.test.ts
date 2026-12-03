@@ -222,3 +222,66 @@ describe('buildStatsView', () => {
     expect(tmwLog(buildStatsView(input([])), 'x', 'chars')).toBeNull();
   });
 });
+
+describe('buildStatsView: books counted in words (English library part G)', () => {
+  const EN = '55555555-5555-4555-8555-555555555555';
+  const withWords = new Map<string, StatsBookInfo>([
+    ...books,
+    [
+      EN,
+      {
+        title: 'An English Book',
+        libraryId: 'lib-en',
+        missing: false,
+        charCount: 400_000,
+        wordCount: 80_000,
+        wordRatio: 0.2
+      }
+    ]
+  ]);
+
+  it('keeps words apart: time every book, characters and speed the character books', () => {
+    const view = buildStatsView(
+      input([...records, session(EN, A, '2026-11-11', 1200, 20_000)], { books: withWords })
+    );
+    const charsOnly = buildStatsView(input(records));
+    // Characters and character speed are exactly the character books'.
+    expect(view.summary.chars).toBe(charsOnly.summary.chars);
+    expect(view.summary.speed).toBe(charsOnly.summary.speed);
+    // Time and lookups are every book's.
+    expect(view.summary.seconds).toBe(charsOnly.summary.seconds + 1200);
+    expect(view.summary.lookups).toBe(charsOnly.summary.lookups + 2);
+    // 20,000 characters × 0.2 = 4,000 words in 20 minutes = 200 words per minute.
+    expect(view.summary).toMatchObject({ words: 4000, wordSpeed: 200, manualWords: 0 });
+    const row = view.books.find((b) => b.bookId === EN)!;
+    expect(row).toMatchObject({ chars: 0, speed: 0, words: 4000, wordSpeed: 200, seconds: 1200 });
+    expect(view.books.find((b) => b.bookId === B1)!.words).toBeUndefined();
+    const day = view.days.find((d) => d.day === '2026-11-11')!;
+    expect(day.totals).toMatchObject({ seconds: 1200, chars: 0, speedSeconds: 0, speedChars: 0 });
+    expect(day.words).toEqual({ words: 4000, speedSeconds: 1200, speedWords: 4000 });
+    expect(view.heatmapDays.get('2026-11-11')!.chars).toBe(0);
+    expect(view.heatmapWords.get('2026-11-11')!.words).toBe(4000);
+    // `.log reading` lists character books only; `.log readtime` every book.
+    expect(tmwLog(view, 'x', 'chars')).not.toContain('An English Book');
+    expect(tmwLog(view, 'x', 'minutes')).toContain('An English Book');
+  });
+
+  it('adds no word figures when nothing counted in words was read', () => {
+    const view = buildStatsView(input(records, { books: withWords }));
+    expect(view.summary).not.toHaveProperty('words');
+    expect(view.summary).toEqual(buildStatsView(input(records)).summary);
+  });
+
+  it("counts a manual completion of a word book as the book's words", () => {
+    const view = buildStatsView(
+      input([], {
+        books: withWords,
+        readThroughs: new Map([
+          [EN, [rt(EN, 1, { finished: true, finishedOn: '2026-11-11', manual: true })]]
+        ])
+      })
+    );
+    expect(view.summary).toMatchObject({ chars: 0, words: 80_000, manualWords: 80_000 });
+    expect(view.books[0]).toMatchObject({ bookId: EN, words: 80_000, completed: true });
+  });
+});

@@ -90,12 +90,29 @@ export interface CleanupLibrarySummary {
   preview: number;
   /** A stage or a field of it is paused. */
   paused: boolean;
+  /** English books part A: the library's language in the reader, and what its rule set covers. */
+  language: string | null;
+  rules: CleanupRules;
+}
+
+/** English books part A: what a library's language rule set covers. */
+export interface CleanupRules {
+  /** The stages that run here (stage 1 always). */
+  stages: number[];
+  /** The passes with cards, Calibre's trash and Replaced books. */
+  passes: boolean;
+  /** New arrivals into this library. */
+  arrivals: boolean;
+  /** Why only stage 1 and the safety checks run here; null with the language's rules. */
+  note: string | null;
 }
 
 export interface CleanupStatus {
   available: boolean;
   error?: string;
   stages: CleanupStage[];
+  /** English books part A: what this library's language rule set covers (older server: absent). */
+  rules?: CleanupRules | null;
   waiting: string | null;
   checks: CleanupCheck[];
   sidecar: {
@@ -108,7 +125,15 @@ export interface CleanupStatus {
     problem: string | null;
   };
   target: { id: string; name: string; folder: string; present: number } | null;
-  libraries: { id: string; name: string; folder: string }[];
+  libraries: {
+    id: string;
+    name: string;
+    folder: string;
+    language: string | null;
+    enabled: boolean;
+    available: boolean;
+    rules: CleanupRules;
+  }[];
   /** The content server's libraries and its id for the library to clean (auto = found by itself). */
   calibre: { id: string | null; auto: boolean; libraries: string[] };
   stage1: {
@@ -747,6 +772,11 @@ export interface CleanupSettings {
   calibreLibraryId: string;
   calibreUsername: string;
   targetLibraryId: string | null;
+  /**
+   * English books part A: the Calibre libraries the cleanup works on, in order (the first is the
+   * default). Null only before the server's migration 62 fills it.
+   */
+  libraries: string[] | null;
   models: Record<string, string>;
   pacing: {
     readMbPerSecond: number;

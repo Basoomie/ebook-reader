@@ -15,7 +15,13 @@ import {
   weekdayOf,
   type StatsPeriod
 } from '$lib/stats/periods';
-import type { StatsSummary, StatsView } from '$lib/stats/stats-view';
+import {
+  emptyWordTotals,
+  wordSpeed,
+  type StatsSummary,
+  type StatsView,
+  type WordTotals
+} from '$lib/stats/stats-view';
 
 /**
  * Season 2 Phase 11: a week, month or year compared with the one before it, and the
@@ -117,13 +123,28 @@ export function showsWhole(c: PeriodComparison): boolean {
   return c.state === 'running' && c.previousSame.to !== c.previous.to;
 }
 
-export type SummaryKey = 'seconds' | 'chars' | 'speed' | 'booksCompleted' | 'lookups' | 'daysRead';
+export type SummaryKey =
+  | 'seconds'
+  | 'chars'
+  | 'speed'
+  | 'booksCompleted'
+  | 'lookups'
+  | 'daysRead'
+  /** English library part G: books counted in words (absent from a summary without them). */
+  | 'words'
+  | 'wordSpeed';
 
 /** How a total is written on its tile. */
 export function formatSummaryValue(key: SummaryKey, value: number): string {
   if (key === 'seconds') return formatDuration(value);
   if (key === 'speed') return value ? `${formatNumber(value)} / h` : '–';
+  if (key === 'wordSpeed') return value ? `${formatNumber(value)} wpm` : '–';
   return formatNumber(value);
+}
+
+/** A summary's value (a word figure absent from a summary without word reading is 0). */
+export function summaryValue(summary: StatsSummary, key: SummaryKey): number {
+  return summary[key] ?? 0;
 }
 
 const MINUS = '−';
@@ -139,9 +160,9 @@ export function changeLine(
   previous: StatsSummary,
   against: string
 ): string | null {
-  const cur = current[key];
-  const prev = previous[key];
-  if (key === 'speed' && (!cur || !prev)) {
+  const cur = summaryValue(current, key);
+  const prev = summaryValue(previous, key);
+  if ((key === 'speed' || key === 'wordSpeed') && (!cur || !prev)) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
@@ -152,7 +173,9 @@ export function changeLine(
       ? formatDuration(Math.abs(diff))
       : key === 'speed'
         ? `${formatNumber(Math.abs(diff))} / h`
-        : formatNumber(Math.abs(diff));
+        : key === 'wordSpeed'
+          ? `${formatNumber(Math.abs(diff))} wpm`
+          : formatNumber(Math.abs(diff));
   if (!prev) return `${sign}${amount} vs ${against} (none then)`;
   const percent = (Math.abs(diff) / prev) * 100;
   const pct = percent < 1 ? '<1' : String(Math.round(percent));
@@ -162,7 +185,7 @@ export function changeLine(
 // ---------------------------------------------------------------------------------
 // Charts
 
-export type ChartMeasure = 'chars' | 'time' | 'speed' | 'lookups';
+export type ChartMeasure = 'chars' | 'time' | 'speed' | 'lookups' | 'words' | 'wordSpeed';
 
 export const CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
   { measure: 'chars', label: 'Characters' },
@@ -171,13 +194,32 @@ export const CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
   { measure: 'lookups', label: 'Lookups' }
 ];
 
+/**
+ * English library part G: the measures offered only when the reading shown has books counted in
+ * words (the user's answer of 2026-12-03: the Words measure only with word reading).
+ */
+export const WORD_CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
+  { measure: 'words', label: 'Words' },
+  { measure: 'wordSpeed', label: 'Words per minute' }
+];
+
 export function chartMeasureFromParam(value: string | null): ChartMeasure {
-  return CHART_MEASURES.some((m) => m.measure === value) ? (value as ChartMeasure) : 'chars';
+  return [...CHART_MEASURES, ...WORD_CHART_MEASURES].some((m) => m.measure === value)
+    ? (value as ChartMeasure)
+    : 'chars';
 }
 
 /** The measure of some totals; null = nothing to show (speed without tracked time). */
-export function measureOf(totals: StatTotals, measure: ChartMeasure): number | null {
+export function measureOf(
+  totals: StatTotals,
+  measure: ChartMeasure,
+  words?: WordTotals | null
+): number | null {
   switch (measure) {
+    case 'words':
+      return Math.round(words?.words ?? 0);
+    case 'wordSpeed':
+      return words && words.speedSeconds > 0 ? wordSpeed(words) : null;
     case 'time':
       return totals.seconds;
     case 'lookups':
@@ -194,6 +236,7 @@ export function formatMeasure(measure: ChartMeasure, value: number | null): stri
   if (value === null) return '–';
   if (measure === 'time') return formatDuration(value);
   if (measure === 'speed') return `${formatNumber(value)} / h`;
+  if (measure === 'wordSpeed') return `${formatNumber(value)} wpm`;
   return formatNumber(value);
 }
 
@@ -261,6 +304,27 @@ function sumDays(days: Map<string, StatTotals>, keys: string[]): StatTotals {
   return out;
 }
 
+/** English library part G: the word totals of some days (null when none of them has any). */
+function sumWordDays(days: Map<string, WordTotals>, keys: string[]): WordTotals | null {
+  let out: WordTotals | null = null;
+  for (const key of keys) {
+    const w = days.get(key);
+    if (!w) continue;
+    out ??= emptyWordTotals();
+    out.words += w.words;
+    out.speedSeconds += w.speedSeconds;
+    out.speedWords += w.speedWords;
+  }
+  return out;
+}
+
+function addWordsInto(sum: WordTotals, w: WordTotals | undefined) {
+  if (!w) return;
+  sum.words += w.words;
+  sum.speedSeconds += w.speedSeconds;
+  sum.speedWords += w.speedWords;
+}
+
 function daysOf(period: StatsPeriod): string[] {
   const out: string[] = [];
   if (!period.from || !period.to) return out;
@@ -286,7 +350,9 @@ export function periodChart(
 ): PeriodChart | null {
   if (c.state === 'future') return null;
   const days = view.heatmapDays;
-  const value = (keys: string[]) => measureOf(sumDays(days, keys), measure);
+  const wordDays = view.heatmapWords ?? new Map<string, WordTotals>();
+  const value = (keys: string[]) =>
+    measureOf(sumDays(days, keys), measure, sumWordDays(wordDays, keys));
   const curFrom = c.period.from as string;
   const prevFrom = c.previous.from as string;
   const buckets: ChartBucket[] = [];
@@ -347,6 +413,8 @@ export function periodChart(
   };
   const curSum = emptyTotals();
   const prevSum = emptyTotals();
+  const curWords = emptyWordTotals();
+  const prevWords = emptyWordTotals();
   for (let i = 0; i < length; i += 1) {
     const cur = curDays[i] ?? null;
     const prev = prevDays[i] ?? null;
@@ -354,11 +422,13 @@ export function periodChart(
     running.previousDays.push(prev);
     if (cur && cur <= today) {
       addInto(curSum, days.get(cur));
-      running.current.push(measureOf(curSum, measure));
+      addWordsInto(curWords, wordDays.get(cur));
+      running.current.push(measureOf(curSum, measure, curWords));
     } else running.current.push(null);
     if (prev) {
       addInto(prevSum, days.get(prev));
-      running.previous.push(measureOf(prevSum, measure));
+      addWordsInto(prevWords, wordDays.get(prev));
+      running.previous.push(measureOf(prevSum, measure, prevWords));
     } else running.previous.push(null);
     const tickDay = cur ?? prev;
     running.ticks.push(tickDay ? runningTick(c.kind, tickDay) : '');

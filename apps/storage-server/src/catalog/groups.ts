@@ -17,6 +17,7 @@
  */
 import type Database from 'better-sqlite3';
 import { SQL_COUNT_SOURCE_KEY } from '../counts/count-records';
+import { countingWordLibraryIds } from '../counts/word-units';
 import { catalogVersion } from './catalog-version';
 import { parseOrThrow, usesRegex } from './query-parser';
 import {
@@ -98,7 +99,10 @@ export interface GroupCard {
   name: string | null;
   bookCount: number;
   newestAddedAt: number;
+  /** The character books' counts (English library part G: word books are in `words`). */
   chars: GroupChars;
+  /** Part G: the group's word books' word counts; absent while it has none. */
+  words?: GroupChars;
   /** Series: the lowest-index volume. */
   cover?: GroupTile | null;
   /** Series: every book, in series order. */
@@ -152,6 +156,41 @@ export interface GroupRow {
   counted: number;
   pending: number;
   failed: number;
+  /**
+   * English library part G: the group's word books (a library counted in words), summed apart
+   * from the character books above; absent while the group has none.
+   */
+  words?: { total: number; counted: number; pending: number; failed: number };
+}
+
+/** A new group row (no books yet). */
+function newRow(gid: number | null): GroupRow {
+  return { gid, name: null, n: 0, newest: 0, total: 0, counted: 0, pending: 0, failed: 0 };
+}
+
+/**
+ * Adds one book's count to its group: a character book to the characters, a word book (`word`,
+ * its library counts in words) to the words. A word book is counted once its words are.
+ */
+function addCount(
+  row: GroupRow,
+  word: boolean,
+  chars: number | null,
+  words: number | null,
+  cs: string,
+): void {
+  if (!word) {
+    row.total = (row.total ?? 0) + (chars ?? 0);
+    if (cs === 'c') row.counted += 1;
+    else if (cs === 'p') row.pending += 1;
+    else row.failed += 1;
+    return;
+  }
+  const w = (row.words ??= { total: 0, counted: 0, pending: 0, failed: 0 });
+  w.total += words ?? 0;
+  if (cs === 'c' && words !== null) w.counted += 1;
+  else if (cs === 'e') w.failed += 1;
+  else w.pending += 1;
 }
 
 const GROUPING: Record<GroupBy, { join: string; gid: string; table: string }> = {
@@ -248,7 +287,14 @@ export function aggregateGroups(
   opts: Pick<ListGroupsOptions, 'by' | 'libraryId' | 'includeMissing' | 'countSpec'>,
 ): GroupRow[] {
   const spec = opts.countSpec ?? null;
-  const key = JSON.stringify([opts.by, opts.libraryId ?? '', !!opts.includeMissing, spec]);
+  const wordLibs = new Set(countingWordLibraryIds(db));
+  const key = JSON.stringify([
+    opts.by,
+    opts.libraryId ?? '',
+    !!opts.includeMissing,
+    spec,
+    [...wordLibs],
+  ]);
   const changes = catalogVersion(db);
   let cache = aggregateCache.get(db);
   if (!cache) {
@@ -261,33 +307,32 @@ export function aggregateGroups(
   // GROUP BY over the joined rows (227k tag links on 65k books) sorts them all and
   // took ~0.9 s for tags on the PC; this takes a fraction of that (WP7a benchmark).
   const base = joinConds(visibilitySql(opts));
-  const books = new Map<string, [number | null, number, number | null, string]>();
-  for (const [id, seriesId, addedAt, chars, cs] of db
+  type AggBook = [number | null, number, number | null, string, string, number | null];
+  const books = new Map<string, AggBook>();
+  for (const [id, seriesId, addedAt, chars, cs, libraryId, words] of db
     .prepare(
-      `SELECT b.id, b.series_id, b.added_at, b.char_count, ${COUNT_STATE} AS cs
+      `SELECT b.id, b.series_id, b.added_at, b.char_count, ${COUNT_STATE} AS cs, b.library_id,
+              b.word_count
          ${SQL_BOOK_FROM}
          LEFT JOIN char_counts c ON c.book_id = b.id
          ${base.sql}`,
     )
     .raw()
     .iterate(spec, spec, ...base.params) as IterableIterator<
-    [string, number | null, number, number | null, string]
+    [string, number | null, number, number | null, string, string, number | null]
   >) {
-    books.set(id, [seriesId, addedAt, chars, cs]);
+    books.set(id, [seriesId, addedAt, chars, cs, libraryId, words]);
   }
   const byGroup = new Map<number | null, GroupRow>();
-  const addTo = (gid: number | null, book: [number | null, number, number | null, string]) => {
+  const addTo = (gid: number | null, book: AggBook) => {
     let row = byGroup.get(gid);
     if (!row) {
-      row = { gid, name: null, n: 0, newest: 0, total: 0, counted: 0, pending: 0, failed: 0 };
+      row = newRow(gid);
       byGroup.set(gid, row);
     }
     row.n += 1;
     if (book[1] > row.newest) row.newest = book[1];
-    row.total = (row.total ?? 0) + (book[2] ?? 0);
-    if (book[3] === 'c') row.counted += 1;
-    else if (book[3] === 'p') row.pending += 1;
-    else row.failed += 1;
+    addCount(row, wordLibs.has(book[4]), book[2], book[5], book[3]);
   };
   if (opts.by === 'series') {
     for (const book of books.values()) addTo(book[0], book);
@@ -541,11 +586,12 @@ function planScopedGroups(
   // (kind 1). The book-to-author/tag links are walked here in finish(): joining them in
   // SQL (320k rows for tags on a 66k-book collection) took 1.3 s on the live library.
   const nameRows = names.sql
-    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}`
+    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}`
     : '';
   return {
     sql: `SELECT 0 AS kind, b.id AS id, b.series_id AS sid, b.series_index AS sidx,
-                 b.added_at AS added, b.char_count AS chars, ${COUNT_STATE} AS cs, ${hitSql} AS hit
+                 b.added_at AS added, b.char_count AS chars, ${COUNT_STATE} AS cs, ${hitSql} AS hit,
+                 b.library_id AS lib, b.word_count AS words
             ${SQL_BOOK_FROM}
             LEFT JOIN char_counts c ON c.book_id = b.id
             ${where.sql}
@@ -572,6 +618,8 @@ interface ScopedRaw {
   chars: number | null;
   cs: string;
   hit: number;
+  lib: string | null;
+  words: number | null;
 }
 
 function scopedData(
@@ -583,6 +631,7 @@ function scopedData(
 ): ScopedData {
   const books = new Map<string, ScopedRaw>();
   const namedHits = new Set<number | null>();
+  const wordLibs = new Set(countingWordLibraryIds(db));
   for (const r of raw) {
     if (r.kind === 1) namedHits.add(r.sid);
     else books.set(r.id as string, r);
@@ -594,17 +643,14 @@ function scopedData(
     let row = byGroup.get(gid);
     let list = members.get(gid);
     if (!row || !list) {
-      row = { gid, name: null, n: 0, newest: 0, total: 0, counted: 0, pending: 0, failed: 0 };
+      row = newRow(gid);
       list = [];
       byGroup.set(gid, row);
       members.set(gid, list);
     }
     row.n += 1;
     if (r.added > row.newest) row.newest = r.added;
-    row.total = (row.total ?? 0) + (r.chars ?? 0);
-    if (r.cs === 'c') row.counted += 1;
-    else if (r.cs === 'p') row.pending += 1;
-    else row.failed += 1;
+    addCount(row, r.lib !== null && wordLibs.has(r.lib), r.chars, r.words, r.cs);
     list.push({ id: r.id as string, seriesId: r.sid, seriesIndex: r.sidx, addedAt: r.added });
     // A group is listed when one of its books matches (and, with a name term, its name).
     if (r.hit && (!byName || gid === null || namedHits.has(gid))) hits.add(gid);
@@ -650,6 +696,7 @@ function baseCard(by: GroupBy, r: GroupRow): GroupCard {
     bookCount: r.n,
     newestAddedAt: r.newest,
     chars: { total: r.total ?? 0, counted: r.counted, pending: r.pending, failed: r.failed },
+    ...(r.words ? { words: { ...r.words } } : {}),
   };
 }
 

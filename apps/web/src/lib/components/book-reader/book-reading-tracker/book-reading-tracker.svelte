@@ -9,6 +9,7 @@
     TrackerAutoPause
   } from '$lib/components/book-reader/book-reading-tracker/book-reading-tracker';
   import { shouldAutoResume } from '$lib/components/book-reader/book-reading-tracker/tracker-auto';
+  import { sameUnitAs } from '$lib/library/word-books';
   import BookTimerMenu from '$lib/components/book-reader/book-reading-tracker/book-reading-tracker-menu.svelte';
   import type { SectionWithProgress } from '$lib/components/book-reader/book-toc/book-toc';
   import type { AutoScroller } from '$lib/components/book-reader/types';
@@ -83,6 +84,8 @@
   export let wasTrackerPaused: boolean;
   export let exploredCharCount: number;
   export let bookCharCount: number;
+  /** English library part G: words ÷ characters of a book counted in words, else null. */
+  export let wordRatio: number | null = null;
   export let sectionData: SectionWithProgress[];
   export let frozenPosition: number;
   export let autoScroller: AutoScroller | undefined;
@@ -814,7 +817,8 @@
         bookId ?? '',
         data.entries,
         Math.max(1, Number($timeLeftRecentMinutes$) || 60) * 60,
-        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60
+        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60,
+        sameUnitAs(bookId)
       );
       updateTimeToFinishBook();
     } catch ({ message }: any) {
@@ -977,6 +981,7 @@
       {goalRows}
       speedMinMinutes={$speedGoalMinMinutes$}
       speedEstimate={bookSpeedEstimate}
+      {wordRatio}
       {timeToFinishBook}
       {exploredCharCount}
       {lastExploredCharCount}

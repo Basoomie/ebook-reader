@@ -3,7 +3,7 @@
    * A series, author, tag or "No series" card in the browse tabs (WP7a). A link to the
    * group's own page; when a cover in it is hidden, the first tap shows it instead.
    */
-  import { formatGroupChars, groupCount, groupTitle } from '$lib/library/format';
+  import { formatGroupLength, groupCount, groupTitle } from '$lib/library/format';
   import type { CatalogGroup } from '$lib/library/types';
   import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
@@ -42,7 +42,7 @@
     kindLabel ?? '',
     groupCount(group),
     isSeries && readCount > 0 ? `${readCount}/${group.bookCount} read` : '',
-    isSeries ? formatGroupChars(group.chars) : ''
+    isSeries ? formatGroupLength(group) : ''
   ].filter(Boolean);
 
   function onClick(ev: MouseEvent) {

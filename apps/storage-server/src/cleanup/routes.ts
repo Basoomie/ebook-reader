@@ -1260,6 +1260,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       throw new ApiError(400, 'bad_request', 'Send an object of settings');
     }
     try {
+      // English books part A: the cleanup's libraries, and the import pairs' libraries.
+      const refusal =
+        ('libraries' in body ? service.librariesChangeRefusal(body.libraries) : null) ??
+        ('arrivals' in body ? service.arrivalPairsRefusal(body.arrivals) : null);
+      if (refusal) throw new ApiError(400, 'bad_setting', refusal);
       const settings = updateSettings(service.db, body);
       void service.tick();
       res.json({ settings, secrets: service.secrets.info() });
@@ -1544,7 +1549,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.lp(lib).bookmeter;
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -1612,7 +1622,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.sharedIdsOf(lib);
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -1685,7 +1700,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.rdbSeriesOf(lib);
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -1760,7 +1780,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.seriesLinksOf(lib);
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -1828,7 +1853,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.wrongVolumeOf(lib);
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -1895,7 +1925,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.lp(lib).links;
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
   const linkSite = (v: unknown) =>
@@ -1987,7 +2022,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.lp(lib).listings;
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
   const LISTING_STATES = [
@@ -2077,7 +2117,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.lp(lib).seriesPairs;
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -2086,7 +2131,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.inheritOf(lib);
-    if (!pass) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
     return { service, pass, lib };
   };
 
@@ -2271,6 +2321,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
         throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
       try {
+        const noRules = mode !== 'off' ? service.noPassesFor(lib, "Calibre's trash") : null;
+        if (noRules) throw new Error(noRules);
         service.trash.setMode(lib, mode);
       } catch (err) {
         throw new ApiError(409, 'not_now', (err as Error).message);
@@ -2324,6 +2376,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const service = serviceOr503(options);
     const lib = libOf(service, req);
     const pass = service.formatsOf(lib);
+    const noRules = service.noPassesFor(lib);
+    if (noRules && !pass) throw new ApiError(503, 'no_rules', noRules);
     if (!pass || !lib) throw new ApiError(404, 'no_library', 'No such cleanup library');
     return { service, pass, lib };
   };
@@ -2443,6 +2497,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const mode = (req.body as { mode?: unknown } | undefined)?.mode;
     if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
       throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    const noRules = mode !== 'off' ? service.noArrivalsFor(libOf(service, req)) : null;
+    if (noRules) throw new ApiError(409, 'not_now', noRules);
     service.arrivals.setMode(mode, libOf(service, req));
     void service.tick();
     res.json(arrivalsStatus(service.arrivals, service.db, libOf(service, req)));

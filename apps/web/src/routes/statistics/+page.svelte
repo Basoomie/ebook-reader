@@ -128,6 +128,11 @@
     book: params.get('book') || null
   } as StatsFilter;
   $: view = buildStatsView({ entries, readThroughs, books, filter, period });
+  /**
+   * English library part G: the reading shown (filters applied, any period) has books counted in
+   * words: then the Words tiles, the chart's word measures and the table's Words column show.
+   */
+  $: hasWords = view.summary.words !== undefined || view.heatmapWords.size > 0;
   // Phase 11: a week, month or year beside the one before it (same rules as the totals).
   $: measure = chartMeasureFromParam(params.get('measure'));
   $: comparison = periodComparison(period, todayKey, weekStart);
@@ -231,6 +236,8 @@
     'seconds',
     'chars',
     'speed',
+    'words',
+    'wordSpeed',
     'booksCompleted',
     'lookups',
     'daysRead'
@@ -241,6 +248,9 @@
     { key: 'seconds', label: 'Reading time', id: 'time' },
     { key: 'chars', label: 'Characters', id: 'chars' },
     { key: 'speed', label: 'Speed', id: 'speed' },
+    // English library part G: shown only when the reading shown has books counted in words.
+    { key: 'words', label: 'Words', id: 'words' },
+    { key: 'wordSpeed', label: 'Words per minute', id: 'word-speed' },
     { key: 'booksCompleted', label: 'Books completed', id: 'completed' },
     { key: 'lookups', label: 'Dictionary lookups', id: 'lookups' },
     { key: 'daysRead', label: 'Days read', id: 'days' }
@@ -254,6 +264,9 @@
         return formatNumber(summary.chars);
       case 'speed':
         return summary.speed ? `${formatNumber(summary.speed)} / h` : '–';
+      case 'words':
+      case 'wordSpeed':
+        return formatSummaryValue(key, summary[key] ?? 0);
       case 'lookups':
         return formatNumber(summary.lookups);
       default:
@@ -292,7 +305,7 @@
     for (const key of SUMMARY_KEYS) {
       out[key] = {
         change: changeLine(key, current, same, against),
-        whole: whole ? `${wholeLabel(c)}: ${formatSummaryValue(key, whole[key])}` : null
+        whole: whole ? `${wholeLabel(c)}: ${formatSummaryValue(key, whole[key] ?? 0)}` : null
       };
     }
     return out;
@@ -737,7 +750,7 @@
   {:else}
     <!-- Totals -->
     <dl class="c-tiles" data-testid="stats-summary" aria-label="Totals for {label}">
-      {#each TILES as tile (tile.key)}
+      {#each TILES.filter((t) => hasWords || (t.key !== 'words' && t.key !== 'wordSpeed')) as tile (tile.key)}
         <div class="c-tile-box">
           <dt class="text-xs font-semibold uppercase tracking-wider text-c-muted">{tile.label}</dt>
           <dd class="c-tile-value" data-testid="stats-total-{tile.id}">
@@ -786,6 +799,7 @@
           {comparison}
           {measure}
           today={todayKey}
+          {hasWords}
           on:measure={(ev) => navigate({ measure: ev.detail })}
         />
       {:else if comparison?.state === 'future'}

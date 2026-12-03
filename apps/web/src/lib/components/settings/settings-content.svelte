@@ -110,6 +110,7 @@
   } from '$lib/library/search-settings';
   import { nextInSeriesApi, recentlyViewedApi, searchHistoryApi } from '$lib/sync/sync-service';
   import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
+  import { normalizeWordLanguages, wordCountLanguages$ } from '$lib/library/count-unit';
   import {
     DEFAULT_OVERVIEW_LEVEL_BOOKS,
     DEFAULT_OVERVIEW_PACE_DAYS,
@@ -1374,6 +1375,23 @@
         >
           {libraryHistoryCount ? `Clear ${libraryHistoryCount}` : 'Nothing to clear'}
         </button>
+      </SettingRow>
+    </SettingsGroup>
+    <!-- English library part G (2026-12-03): which languages count in words. -->
+    <SettingsGroup id="library-word-counts">
+      <SettingRow id="word-count-languages" settingKey="wordCountLanguages" let:labelId>
+        <input
+          type="text"
+          class="{textField} max-w-xs"
+          aria-labelledby={labelId}
+          data-testid="word-count-languages"
+          value={$wordCountLanguages$.join(', ')}
+          placeholder="none"
+          on:change={(ev) =>
+            wordCountLanguages$.next(
+              normalizeWordLanguages(ev.currentTarget.value.split(/[\s,]+/))
+            )}
+        />
       </SettingRow>
     </SettingsGroup>
     <!-- Next in your series (2026-11-25): before Recently viewed. -->

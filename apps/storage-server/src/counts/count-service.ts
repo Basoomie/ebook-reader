@@ -43,6 +43,7 @@ import {
   countImportOptions,
   countSpec,
   readCounterInfo,
+  wordSpec,
 } from './counter-bundle';
 import {
   countSourceKey,
@@ -52,6 +53,7 @@ import {
   SQL_CURRENT,
 } from './count-records';
 import { CounterStartError, CountOutcome, CountWorker } from './count-worker';
+import { countingWordLibraryIds } from './word-units';
 
 export interface CharCountServiceOptions {
   db: Database.Database;
@@ -72,6 +74,12 @@ const PROGRESS_LOG_EVERY = 1000;
 
 export class CharCountService {
   readonly spec: string;
+  /**
+   * English library part G: the spec of a word count (the character spec plus WORD_COUNT_VERSION);
+   * null when the bundle counts no words. Books of a word library (counts/word-units.ts) are
+   * counted for both; every other book only for characters, as before.
+   */
+  readonly wordSpec: string | null;
   readonly counter: CounterInfo;
   private readonly db: Database.Database;
   private readonly opts: CharCountServiceOptions;
@@ -96,6 +104,30 @@ export class CharCountService {
     this.logError = opts.logError ?? console.error;
     this.counter = readCounterInfo(opts.counterFile ?? COUNTER_BUNDLE);
     this.spec = countSpec(this.counter.version, opts.config);
+    this.wordSpec = wordSpec(this.spec, this.counter.wordVersion);
+  }
+
+  /** The libraries whose books are counted in words now (none without word rules). */
+  wordLibraries(): string[] {
+    return this.wordSpec === null ? [] : countingWordLibraryIds(this.db);
+  }
+
+  /**
+   * A book keeps books.word_count only while its library counts in words: the length sort and
+   * the Library tell word books by it. Run before each pass (the partial index books_word_count).
+   */
+  private dropStaleWordCounts(wordLibs: string): void {
+    const n = this.db
+      .prepare(
+        `UPDATE books SET word_count = NULL
+          WHERE word_count IS NOT NULL
+            AND library_id NOT IN (SELECT value FROM json_each(@wordLibs))`,
+      )
+      .run({ wordLibs }).changes;
+    if (n > 0) {
+      noteFiguresWrite(this.db);
+      this.log(`Word counts: ${n} books no longer count in words`);
+    }
   }
 
   /**
@@ -104,7 +136,7 @@ export class CharCountService {
    * an unchanged source and spec are not pending.
    */
   pending(limit: number, after?: PendingCursor): (CountSource & PendingCursor)[] {
-    return drainWindows(this.pendingWindows(limit, after));
+    return drainWindows(this.pendingWindows(limit, after, JSON.stringify(this.wordLibraries())));
   }
 
   /**
@@ -113,16 +145,27 @@ export class CharCountService {
    * nothing to count the query walked every book at once, 0.46-0.85 s on the NAS after every
    * index).
    */
-  pendingAsync(limit: number, after?: PendingCursor): Promise<(CountSource & PendingCursor)[]> {
-    return drainWindowsAsync(this.pendingWindows(limit, after));
+  pendingAsync(
+    limit: number,
+    after?: PendingCursor,
+    wordLibs: string = JSON.stringify(this.wordLibraries()),
+  ): Promise<(CountSource & PendingCursor)[]> {
+    return drainWindowsAsync(this.pendingWindows(limit, after, wordLibs));
   }
 
-  private pendingWindows(limit: number, after?: PendingCursor) {
+  /**
+   * `wordLibs`: the word libraries as a JSON list. A word book is pending too while its words
+   * aren't current (another word spec, or a count without one: made before migration 40 or
+   * while its library counted in characters); the character count is made again with them,
+   * by the same import, to the same value.
+   */
+  private pendingWindows(limit: number, after: PendingCursor | undefined, wordLibs: string) {
     // Same plan as the thumbnail pass: walk books_added in order and stop at `limit`.
     const query = (window: boolean) =>
       this.db.prepare(
         `SELECT b.id AS book_id, b.added_at, s.kind, l.folder, s.file_path, s.file_size,
-                s.calibre_last_modified
+                s.calibre_last_modified,
+                (b.library_id IN (SELECT value FROM json_each(@wordLibs))) AS words
            FROM books b INDEXED BY books_added
            CROSS JOIN book_sources s
              ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
@@ -131,7 +174,10 @@ export class CharCountService {
           WHERE s.file_path IS NOT NULL
             AND (s.kind = 'upload' OR s.meta_hash IS NOT NULL)
             AND ${AFTER_CURSOR} ${window ? `AND ${DOWN_TO_LAST}` : ''}
-            AND NOT ${SQL_CURRENT}
+            AND (NOT ${SQL_CURRENT}
+                 OR (b.library_id IN (SELECT value FROM json_each(@wordLibs))
+                     AND (c.word_spec IS NOT @wordSpec
+                          OR (c.status = 'ok' AND b.word_count IS NULL))))
           ORDER BY b.added_at DESC, b.id DESC LIMIT @limit`,
       );
     const inWindow = query(true);
@@ -144,9 +190,17 @@ export class CharCountService {
               lastAddedAt: last.addedAt,
               lastBookId: last.bookId,
               spec: this.spec,
+              wordSpec: this.wordSpec,
+              wordLibs,
               limit: remaining,
             })
-          : toEnd.all({ ...cursor, spec: this.spec, limit: remaining })) as {
+          : toEnd.all({
+              ...cursor,
+              spec: this.spec,
+              wordSpec: this.wordSpec,
+              wordLibs,
+              limit: remaining,
+            })) as {
           book_id: string;
           added_at: number;
           kind: 'calibre' | 'upload';
@@ -154,6 +208,7 @@ export class CharCountService {
           file_path: string;
           file_size: number | null;
           calibre_last_modified: number | null;
+          words: number;
         }[]
       ).map((r) => ({
         bookId: r.book_id,
@@ -163,6 +218,7 @@ export class CharCountService {
         filePath: r.file_path,
         fileSize: r.file_size,
         lastModified: r.calibre_last_modified,
+        ...(r.words === 1 && this.wordSpec !== null ? { words: true } : {}),
       })),
     );
   }
@@ -269,9 +325,12 @@ export class CharCountService {
       halt: null as string | null,
     };
     let cursor: PendingCursor | undefined;
+    // The word libraries of this pass (the setting read once per pass).
+    const wordLibs = JSON.stringify(this.wordLibraries());
+    this.dropStaleWordCounts(wordLibs);
     try {
       while (!this.stopped && !pass.halt) {
-        const batch = await this.pendingAsync(BACKGROUND_BATCH, cursor);
+        const batch = await this.pendingAsync(BACKGROUND_BATCH, cursor, wordLibs);
         if (batch.length === 0) break;
         const last = batch[batch.length - 1];
         cursor = { addedAt: last.addedAt, bookId: last.bookId };
@@ -373,6 +432,8 @@ export class CharCountService {
   private keepIfUnchanged(src: CountSource, identity: FileIdentity): boolean {
     const previous = getCountRecord(this.db, src.bookId);
     if (!previous || previous.spec !== this.spec) return false;
+    // A word book keeps only a result that has its words (part G).
+    if (src.words && previous.wordSpec !== this.wordSpec) return false;
     const stored = { bytes: previous.fileBytes, mtimeNs: previous.fileMtimeNs };
     if (previous.status === 'error') {
       // A failure was made from the file it names, never from one found there later: "older
@@ -387,6 +448,11 @@ export class CharCountService {
           WHERE book_id = ?`,
       )
       .run(countSourceKey(src), identity.bytes, identity.mtimeNs, src.bookId);
+    if (src.words && previous.status === 'ok') {
+      this.db
+        .prepare('UPDATE books SET word_count = ? WHERE id = ?')
+        .run(previous.words, src.bookId);
+    }
     return true;
   }
 
@@ -408,7 +474,7 @@ export class CharCountService {
         durationMs: 0,
       });
     }
-    return worker.count(file, options);
+    return worker.count(file, options, src.words ? { words: true } : {});
   }
 
   /** Stores one outcome and updates books.char_count in the same transaction. */
@@ -426,21 +492,25 @@ export class CharCountService {
           : 0) + 1;
     const characters = outcome.ok ? outcome.characters : null;
     const missing = !outcome.ok && outcome.code === 'file_missing';
+    // Part G: a word book's words (or its failure) under the word spec; any other book none.
+    const askedWords = !!src.words && this.wordSpec !== null;
+    const words = askedWords && outcome.ok ? (outcome.words ?? null) : null;
     this.db.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO char_counts (book_id, status, source_key, spec, characters, build,
              attempts, error_code, error, duration_ms, bytes_read, counted_at, file_bytes,
-             file_mtime_ns)
+             file_mtime_ns, words, word_spec)
            VALUES (@bookId, @status, @key, @spec, @characters, @build, @attempts, @errorCode,
-             @error, @durationMs, @bytesRead, @now, @fileBytes, @fileMtimeNs)
+             @error, @durationMs, @bytesRead, @now, @fileBytes, @fileMtimeNs, @words, @wordSpec)
            ON CONFLICT(book_id) DO UPDATE SET status = excluded.status,
              source_key = excluded.source_key, spec = excluded.spec,
              characters = excluded.characters, build = excluded.build,
              attempts = excluded.attempts, error_code = excluded.error_code,
              error = excluded.error, duration_ms = excluded.duration_ms,
              bytes_read = excluded.bytes_read, counted_at = excluded.counted_at,
-             file_bytes = excluded.file_bytes, file_mtime_ns = excluded.file_mtime_ns`,
+             file_bytes = excluded.file_bytes, file_mtime_ns = excluded.file_mtime_ns,
+             words = excluded.words, word_spec = excluded.word_spec`,
         )
         .run({
           bookId: src.bookId,
@@ -458,7 +528,13 @@ export class CharCountService {
           // A missing file's failure was made from no file (see keepIfUnchanged).
           fileBytes: missing ? null : (identity?.bytes ?? null),
           fileMtimeNs: missing ? null : (identity?.mtimeNs ?? null),
+          words,
+          wordSpec: askedWords && (outcome.ok ? words !== null : true) ? this.wordSpec : null,
         });
+      // Only a word book has a word count; a book counted as characters has none.
+      this.db
+        .prepare('UPDATE books SET word_count = ? WHERE id = ? AND word_count IS NOT ?')
+        .run(words, src.bookId, words);
       // Manga part E (ocr/ocr-store.ts): an EPUB with (almost) no text takes its pages' OCR count, marked.
       this.db
         .prepare(

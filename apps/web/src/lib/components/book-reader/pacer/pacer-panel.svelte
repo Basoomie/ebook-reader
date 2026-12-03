@@ -15,13 +15,15 @@
     pacerKeepBehind$,
     pacerMode$,
     pacerSpeed$,
+    pacerWordsPerMinute$,
     pacerTurnPages$,
     viewMode$,
     writingMode$
   } from '$lib/data/store';
   import { ViewMode } from '$lib/data/view-mode';
   import type { SpeedEstimate } from '$lib/stats/time-left';
-  import { clampSpeed, stepSpeed } from './pacer-clock';
+  import { clampSpeed, clampWpm, stepSpeed, stepWpm } from './pacer-clock';
+  import { wordsPerMinute } from '$lib/library/count-unit';
 
   export let supported = true;
   export let running = false;
@@ -30,6 +32,11 @@
   export let failed = false;
   /** Your recent speed in this book (the "Time left" estimate). */
   export let loadSpeed: () => Promise<SpeedEstimate | null> = async () => null;
+  /**
+   * English library part G: the book's words ÷ characters when it counts in words; then the speed
+   * is words per minute (its own setting), else characters per hour as before.
+   */
+  export let wordRatio: number | null = null;
 
   const dispatch = createEventDispatcher<{ close: void; toggle: void }>();
 
@@ -131,43 +138,85 @@
       </div>
     {/if}
 
-    <h3 class="mt-4 mb-1 font-medium">Speed (characters per hour)</h3>
-    <div class="grid grid-cols-[auto_1fr_auto] items-center gap-2">
-      <button
-        class={stepButton}
-        aria-label="Slower"
-        data-testid="pacer-slower"
-        on:click={() => pacerSpeed$.next(stepSpeed($pacerSpeed$, -1))}>−</button
-      >
-      <span class="text-center text-lg" data-testid="pacer-speed"
-        >{format(clampSpeed($pacerSpeed$))} / h</span
-      >
-      <button
-        class={stepButton}
-        aria-label="Faster"
-        data-testid="pacer-faster"
-        on:click={() => pacerSpeed$.next(stepSpeed($pacerSpeed$, 1))}>+</button
-      >
-    </div>
-    <p class="mt-1 text-sm">
-      {format(clampSpeed($pacerSpeed$) / 60)} a minute. Keys: "," slower, "." faster, S start or pause.
-    </p>
-    {#if estimate}
-      <div class="mt-2 flex flex-wrap items-center gap-2">
-        <span class="text-sm" data-testid="pacer-my-speed"
-          >{estimate.source === 'book' ? 'Your recent speed in this book' : 'Your overall speed'}: {format(
-            estimate.speed
-          )} / h</span
+    {#if wordRatio !== null}
+      <h3 class="mt-4 mb-1 font-medium">Speed (words per minute)</h3>
+      <div class="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+        <button
+          class={stepButton}
+          aria-label="Slower"
+          data-testid="pacer-slower"
+          on:click={() => pacerWordsPerMinute$.next(stepWpm($pacerWordsPerMinute$, -1))}>−</button
+        >
+        <span class="text-center text-lg" data-testid="pacer-speed"
+          >{format(clampWpm($pacerWordsPerMinute$))} wpm</span
         >
         <button
-          class={button}
-          data-testid="pacer-use-speed"
-          on:click={() => estimate && pacerSpeed$.next(clampSpeed(estimate.speed))}
-          >Use my speed</button
+          class={stepButton}
+          aria-label="Faster"
+          data-testid="pacer-faster"
+          on:click={() => pacerWordsPerMinute$.next(stepWpm($pacerWordsPerMinute$, 1))}>+</button
         >
       </div>
-    {:else if estimate === null}
-      <p class="mt-2 text-sm">Not enough tracked reading yet to know your speed.</p>
+      <p class="mt-1 text-sm">Keys: "," slower, "." faster, S start or pause.</p>
+      {#if estimate}
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <span class="text-sm" data-testid="pacer-my-speed"
+            >{estimate.source === 'book' ? 'Your recent speed in this book' : 'Your overall speed'}: {format(
+              wordsPerMinute(estimate.speed, wordRatio)
+            )} wpm</span
+          >
+          <button
+            class={button}
+            data-testid="pacer-use-speed"
+            on:click={() =>
+              estimate &&
+              wordRatio !== null &&
+              pacerWordsPerMinute$.next(clampWpm(wordsPerMinute(estimate.speed, wordRatio)))}
+            >Use my speed</button
+          >
+        </div>
+      {:else if estimate === null}
+        <p class="mt-2 text-sm">Not enough tracked reading yet to know your speed.</p>
+      {/if}
+    {:else}
+      <h3 class="mt-4 mb-1 font-medium">Speed (characters per hour)</h3>
+      <div class="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+        <button
+          class={stepButton}
+          aria-label="Slower"
+          data-testid="pacer-slower"
+          on:click={() => pacerSpeed$.next(stepSpeed($pacerSpeed$, -1))}>−</button
+        >
+        <span class="text-center text-lg" data-testid="pacer-speed"
+          >{format(clampSpeed($pacerSpeed$))} / h</span
+        >
+        <button
+          class={stepButton}
+          aria-label="Faster"
+          data-testid="pacer-faster"
+          on:click={() => pacerSpeed$.next(stepSpeed($pacerSpeed$, 1))}>+</button
+        >
+      </div>
+      <p class="mt-1 text-sm">
+        {format(clampSpeed($pacerSpeed$) / 60)} a minute. Keys: "," slower, "." faster, S start or pause.
+      </p>
+      {#if estimate}
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <span class="text-sm" data-testid="pacer-my-speed"
+            >{estimate.source === 'book' ? 'Your recent speed in this book' : 'Your overall speed'}: {format(
+              estimate.speed
+            )} / h</span
+          >
+          <button
+            class={button}
+            data-testid="pacer-use-speed"
+            on:click={() => estimate && pacerSpeed$.next(clampSpeed(estimate.speed))}
+            >Use my speed</button
+          >
+        </div>
+      {:else if estimate === null}
+        <p class="mt-2 text-sm">Not enough tracked reading yet to know your speed.</p>
+      {/if}
     {/if}
 
     <div class="mt-4 grid grid-cols-[1fr_auto] items-center gap-2">

@@ -6,6 +6,7 @@
 
 import type { Matcher, ParsedQuery, QueryTerm, TextField } from '$lib/library/query/parse';
 import type { CatalogBook } from '$lib/library/types';
+import type { CountUnit } from '$lib/library/count-unit';
 import type { BookState } from '$lib/sync/book-state';
 import { figureMatches, type FigureKey } from '$lib/library/series-figures';
 
@@ -48,6 +49,23 @@ export interface MatchContext {
    */
   figure?(book: CatalogBook, key: FigureKey): number | null;
   seriesTab?: boolean;
+  /**
+   * English library part G: the unit the book counts in (its library's language and the
+   * wordCountLanguages setting). Absent: a book with a word count counts in words.
+   */
+  unitOf?(book: CatalogBook): CountUnit;
+}
+
+/** chars: and words: test only the books of their own unit (the units are never mixed). */
+function lengthOf(book: CatalogBook, unit: CountUnit, ctx: MatchContext): number | null {
+  const own = ctx.unitOf
+    ? ctx.unitOf(book)
+    : book.wordCount !== null && book.wordCount !== undefined
+      ? 'words'
+      : 'chars';
+  if (own !== unit) return null;
+  const n = unit === 'words' ? book.wordCount : book.charCount;
+  return n === null || n === undefined ? null : n;
 }
 
 const regexCache = new Map<string, RegExp>();
@@ -112,9 +130,10 @@ function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boo
       );
     case 'field':
       return fieldMatches(book, term.field, term.matchers);
-    case 'chars': {
-      const n = book.charCount;
-      if (n === null || n === undefined) return false;
+    case 'chars':
+    case 'words': {
+      const n = lengthOf(book, term.type, ctx);
+      if (n === null) return false;
       return (term.min === null || n >= term.min) && (term.max === null || n <= term.max);
     }
     case 'level': {
@@ -186,10 +205,12 @@ export function termHolds(book: CatalogBook, term: QueryTerm, ctx: MatchContext)
     const value = ctx.figure?.(book, term.type) ?? null;
     return figureMatches(value, term.min, term.max, term.negated);
   }
-  if (term.type === 'chars' && term.negated) {
-    // A book without a count is never included, negated or not.
-    const n = book.charCount;
-    return n !== null && n !== undefined && !termMatches(book, { ...term, negated: false }, ctx);
+  if ((term.type === 'chars' || term.type === 'words') && term.negated) {
+    // A book without a count (or of the other unit) is never included, negated or not.
+    return (
+      lengthOf(book, term.type, ctx) !== null &&
+      !termMatches(book, { ...term, negated: false }, ctx)
+    );
   }
   if (
     (term.type === 'rating' ||

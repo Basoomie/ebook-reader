@@ -59,7 +59,8 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
   illustrator: 'Illustrator name contains the text',
   series: 'Series name contains the text',
   tag: 'Tag contains the text',
-  chars: 'Number of characters: <150000, 50k-150k',
+  chars: 'Number of characters (books that count in characters): <150000, 50k-150k',
+  words: 'Number of words (books that count in words): <80000, 50k-100k',
   level: 'Natively level: <25, 20-29',
   rating: "Readers' stars on the stores: >=4, 3.5-4.5",
   ratings: 'How many people rated it: >=100',
@@ -74,7 +75,7 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
 };
 
 const FIELD_AT =
-  /^(author|illustrator|series|tag|chars|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -190,6 +191,11 @@ const EXAMPLES: Record<string, { value: string; detail: string }[]> = {
     { value: '<100000', detail: 'Fewer than 100,000 characters' },
     { value: '>=50k', detail: '50,000 or more (k = 1,000)' },
     { value: '50k-150k', detail: '50,000 to 150,000' }
+  ],
+  words: [
+    { value: '<80000', detail: 'Fewer than 80,000 words' },
+    { value: '>=50k', detail: '50,000 or more (k = 1,000)' },
+    { value: '50k-100k', detail: '50,000 to 100,000' }
   ],
   level: [
     { value: '<25', detail: 'Natively level under 25' },

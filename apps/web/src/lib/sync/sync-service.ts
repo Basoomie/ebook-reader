@@ -4,6 +4,8 @@
  * All rights reserved.
  */
 
+import { wordRatio } from '$lib/library/count-unit';
+import { wordRatioOf } from '$lib/library/word-books';
 import { browser } from '$app/environment';
 import { logger } from '$lib/data/logger';
 import { MergeMode } from '$lib/data/merge-mode';
@@ -1417,7 +1419,9 @@ export function statsApi() {
               title: title ?? unknownBookTitle(id),
               libraryId: link?.libraryId ?? null,
               missing: false,
-              charCount: link?.characters ?? null
+              charCount: link?.characters ?? null,
+              // English library part G: a book this device knows counts in words.
+              wordRatio: wordRatioOf(id)
             });
           }
         }
@@ -1436,7 +1440,13 @@ export function statsApi() {
               libraryId: b.libraryId,
               missing: b.missing,
               charCount: b.charCount,
-              thumbnail: b.thumbnail ? api.absolute(b.thumbnail) : null
+              thumbnail: b.thumbnail ? api.absolute(b.thumbnail) : null,
+              ...(b.countUnit === 'words'
+                ? {
+                    wordRatio: wordRatio(b.wordCount, b.charCount) ?? wordRatioOf(b.id),
+                    wordCount: b.wordCount ?? null
+                  }
+                : {})
             });
           }
         }

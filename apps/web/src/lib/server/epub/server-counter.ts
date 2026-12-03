@@ -25,6 +25,7 @@ import type { BookScript } from './book-script';
 import type { BookText } from './book-text';
 
 export { EPUB_COUNT_VERSION } from '$lib/functions/file-loaders/epub/count-epub';
+export { WORD_COUNT_VERSION } from '$lib/functions/get-word-count';
 export { BOOK_SCRIPT_VERSION } from './book-script';
 export { ImportHTMLFixMode } from '$lib/data/import-html-fix-mode';
 export { defaultEpubImportOptions };
@@ -71,6 +72,8 @@ export async function bookTextForServer(
 export interface ServerCountResult {
   characters: number;
   sections: Section[];
+  /** English library part G: the book's words (get-word-count.ts), only when asked for. */
+  words?: number;
 }
 
 /**
@@ -80,9 +83,15 @@ export interface ServerCountResult {
  */
 export async function countEpubForServer(
   epub: Blob,
-  options: EpubHtmlImportOptions = defaultEpubImportOptions
+  options: EpubHtmlImportOptions = defaultEpubImportOptions,
+  countOptions: { words?: boolean } = {}
 ): Promise<ServerCountResult> {
-  const { characters, sections } = await countEpubBlob(epub, options, { imageData: false });
+  const { characters, sections, words } = await countEpubBlob(
+    epub,
+    options,
+    { imageData: false },
+    countOptions
+  );
 
-  return { characters, sections };
+  return words === undefined ? { characters, sections } : { characters, sections, words };
 }

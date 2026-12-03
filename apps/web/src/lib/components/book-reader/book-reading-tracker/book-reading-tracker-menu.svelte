@@ -12,6 +12,7 @@
     faXmark,
     type IconDefinition
   } from '@fortawesome/free-solid-svg-icons';
+  import { charsToWords, wordsPerMinute } from '$lib/library/count-unit';
   import type { TrackingHistory } from '$lib/components/book-reader/book-reading-tracker/book-reading-tracker';
   import {
     getChapterData,
@@ -56,6 +57,11 @@
   export let bookStartDate: string;
   /** WP12: the book has no library id, so its reading isn't saved. */
   export let statsUnavailable = false;
+  /**
+   * English library part G: this book's words ÷ characters when it counts in words (null for a
+   * book counted in characters). Only the figures shown change: words read and words per minute.
+   */
+  export let wordRatio: number | null = null;
 
   const dispatch = createEventDispatcher<{
     trackerMenuClosed: void;
@@ -253,7 +259,7 @@
           class:mt-3={statistic.id !== 'All Time' && statistic.id !== 'Book Completion'}
           on:click={() => handleBlurredKey('charactersRead')}
         >
-          Characters Read:
+          {wordRatio === null ? 'Characters Read:' : 'Words Read:'}
         </button>
         <div
           role="button"
@@ -263,7 +269,9 @@
           on:click={() => handleBlurredKey('charactersRead')}
           on:keyup={dummyFn}
         >
-          {statistic.charactersRead}
+          {wordRatio === null
+            ? statistic.charactersRead
+            : charsToWords(statistic.charactersRead, wordRatio)}
         </div>
         <button class="text-left" on:click={() => handleBlurredKey('lastReadingSpeed')}>
           Reading Speed:
@@ -275,7 +283,9 @@
           on:click={() => handleBlurredKey('lastReadingSpeed')}
           on:keyup={dummyFn}
         >
-          {statistic.lastReadingSpeed} / h
+          {wordRatio === null
+            ? `${statistic.lastReadingSpeed} / h`
+            : `${wordsPerMinute(statistic.lastReadingSpeed, wordRatio)} wpm`}
         </div>
         <button class="text-left" on:click={() => handleBlurredKey('readingTime')}>
           Reading Time:

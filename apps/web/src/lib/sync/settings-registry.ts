@@ -121,6 +121,7 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   // --- pacer (per device, Season 2 Phase 10) ---
   pacerMode: d('String'),
   pacerSpeed: d('Number'),
+  pacerWordsPerMinute: d('Number'),
   pacerTurnPages: d('Boolean'),
   pacerKeepBehind: d('Number'),
   pacerEinkStep: d('String'),
@@ -268,6 +269,8 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   // --- lib/library/next-in-series-settings.ts (every device; the server reads both) ---
   nextInSeriesOn: g('Boolean'),
   nextInSeriesBonus: g('Boolean'),
+  // English library part G: the languages whose books count in words (the server reads it).
+  wordCountLanguages: g('Array'),
 
   // --- lib/library/series-figures-settings.ts (every device; the server reads them) ---
   seriesKeptMinReaders: g('Number'),

@@ -6,6 +6,7 @@
  * library ''). With one library this is exactly the gate as before.
  */
 import type Database from 'better-sqlite3';
+import { pauseScopeOf } from './lang/scope';
 
 /** Saves one library's part of a stage's gate (replaces its earlier one). */
 export function saveGatePart(
@@ -36,7 +37,12 @@ export function gateParts<T>(
       'SELECT library_id, data_json FROM stage_gate_parts WHERE stage = ? AND part = ? ORDER BY library_id',
     )
     .all(stage, part) as { library_id: string; data_json: string }[];
-  const out = rows.map((r) => ({ libraryId: r.library_id, data: JSON.parse(r.data_json) as T }));
+  // English books part A: one gate per language group (lang/scope.ts); every Japanese library is
+  // in the group '' as before.
+  const scope = first !== undefined ? pauseScopeOf(first) : null;
+  const out = rows
+    .filter((r) => scope === null || pauseScopeOf(r.library_id) === scope)
+    .map((r) => ({ libraryId: r.library_id, data: JSON.parse(r.data_json) as T }));
   if (first) out.sort((a, b) => (a.libraryId === first ? -1 : b.libraryId === first ? 1 : 0));
   return out;
 }

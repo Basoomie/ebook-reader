@@ -103,7 +103,7 @@ export function drawStatsImage(ctx: Ctx, model: StatsImageModel, covers: CoverIm
   vertical(ctx, '読書記録', 990, 170, 44, `700 44px ${MINCHO}`, 54);
 
   // Characters
-  text(ctx, 'Characters read', LEFT, 236, `400 30px ${SANS}`, GREY);
+  text(ctx, model.charsLabel, LEFT, 236, `400 30px ${SANS}`, GREY);
   text(ctx, model.chars, LEFT - 6, 372, fitted(ctx, model.chars, 148, 700, 860));
 
   // Six numbers

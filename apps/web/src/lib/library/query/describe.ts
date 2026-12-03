@@ -60,7 +60,7 @@ function describeField(term: Extract<QueryTerm, { type: 'field' }>): string {
 }
 
 /** chars: and level: from the text as typed ("<100k" reads "under 100,000", not "at most 99,999"). */
-function describeRange(raw: string, unit: 'characters' | 'level'): string {
+function describeRange(raw: string, unit: 'characters' | 'words' | 'level'): string {
   const value = raw.replace(/^[^:：]*[:：]/, '');
   const num = (s: string) => {
     const k = /^(\d+(?:\.\d+)?)k$/i.exec(s);
@@ -85,19 +85,19 @@ function describeRange(raw: string, unit: 'characters' | 'level'): string {
         return `Natively level ${n}`;
     }
   }
-  if (range) return `${num(range[1])} to ${num(range[2])} characters`;
+  if (range) return `${num(range[1])} to ${num(range[2])} ${unit}`;
   const n = num(op[2]);
   switch (op[1]) {
     case '<':
-      return `under ${n} characters`;
+      return `under ${n} ${unit}`;
     case '<=':
-      return `${n} characters or fewer`;
+      return `${n} ${unit} or fewer`;
     case '>':
-      return `over ${n} characters`;
+      return `over ${n} ${unit}`;
     case '>=':
-      return `${n} characters or more`;
+      return `${n} ${unit} or more`;
     default:
-      return `exactly ${n} characters`;
+      return `exactly ${n} ${unit}`;
   }
 }
 
@@ -214,6 +214,10 @@ function describeTerm(term: QueryTerm, text: string): string {
       return describeField(term);
     case 'chars': {
       const d = describeRange(raw, 'characters');
+      return term.negated ? `not ${d}` : d;
+    }
+    case 'words': {
+      const d = describeRange(raw, 'words');
       return term.negated ? `not ${d}` : d;
     }
     case 'level': {

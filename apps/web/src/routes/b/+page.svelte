@@ -118,6 +118,7 @@
     readerBottomBar$,
     pacerMode$,
     pacerSpeed$,
+    pacerWordsPerMinute$,
     pacerTurnPages$,
     pacerKeepBehind$,
     pacerEinkStep$,
@@ -163,7 +164,7 @@
   import { LibraryApi } from '$lib/library/api';
   import { getLibraryStore } from '$lib/library/library-db';
   import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
-  import { stepSpeed } from '$lib/components/book-reader/pacer/pacer-clock';
+  import { engineSpeed, stepSpeed, stepWpm } from '$lib/components/book-reader/pacer/pacer-clock';
   import type { Pacer, PacerSettings, PacerState } from '$lib/components/book-reader/pacer/pacer';
   import BookSearchDialog from '$lib/components/book-reader/book-search-dialog.svelte';
   import {
@@ -279,6 +280,8 @@
   } from '$lib/audio/whispersync-reader';
   import { leavingForgetsLastBook } from '$lib/home/open-target';
   import { formatTimeLeft, secondsLeft, speedEstimate } from '$lib/stats/time-left';
+  import { charsToWords, wordCountLanguages$ } from '$lib/library/count-unit';
+  import { readerWordsOf, sameUnitAs } from '$lib/library/word-books';
   import OnTrackDot from '$lib/components/book-reader/on-track-dot.svelte';
   import {
     goalTrackLine,
@@ -440,6 +443,12 @@
   let statusGate: AutoStartGate | undefined;
   /** WP8a: the open book's catalog id (only catalog books have a status), once known. */
   let stateBookId: string | null = null;
+  /**
+   * English library part G: this book's words when it counts in words (its library's unit as
+   * this device last saw it, else its own language tag), with words ÷ characters (Q14b). Places
+   * stay in characters; only the figures shown change.
+   */
+  $: readerWords = readerWordsOf($rawBookData$, stateBookId, $wordCountLanguages$, bookCharCount);
   let startOverNotice = '';
   /** WP11c: one line after opening at a highlight that couldn't be placed (tap to close). */
   let openNotice = '';
@@ -1510,7 +1519,12 @@
   function pacerSettings(): PacerSettings {
     return {
       mode: $pacerMode$,
-      speed: Number($pacerSpeed$),
+      // English library part G: a book counted in words goes at its words per minute.
+      speed: engineSpeed(
+        Number($pacerSpeed$),
+        Number($pacerWordsPerMinute$),
+        readerWords?.ratio ?? null
+      ),
       turnPages: $pacerTurnPages$,
       keep: Number($pacerKeepBehind$),
       einkStep: $pacerEinkStep$ === 'line' ? 'line' : 'sentence',
@@ -1609,7 +1623,8 @@
       bookId ?? '',
       entries,
       Math.max(1, Number($timeLeftRecentMinutes$) || 60) * 60,
-      Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60
+      Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60,
+      sameUnitAs(bookId)
     );
   }
 
@@ -3008,7 +3023,9 @@
         bookId ?? '',
         entries,
         Math.max(1, Number($timeLeftRecentMinutes$) || 60) * 60,
-        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60
+        Math.max(0, Number($timeLeftMinMinutes$) || 0) * 60,
+        // English library part G: only books counted in the same unit as this one.
+        sameUnitAs(bookId)
       );
       const book = formatTimeLeft(secondsLeft(bookCharCount - exploredCharCount, estimate));
       let chapter = '–';
@@ -3262,7 +3279,11 @@
     // Season 2 pacer: "," slower, "." faster (typed characters, like `[` and `]`).
     if ((ev.key === ',' || ev.key === '.') && $pacerMode$ !== 'off' && !isTypingTarget(ev.target)) {
       ev.preventDefault();
-      pacerSpeed$.next(stepSpeed($pacerSpeed$, ev.key === '.' ? 1 : -1));
+      if (readerWords) {
+        pacerWordsPerMinute$.next(stepWpm($pacerWordsPerMinute$, ev.key === '.' ? 1 : -1));
+      } else {
+        pacerSpeed$.next(stepSpeed($pacerSpeed$, ev.key === '.' ? 1 : -1));
+      }
       return;
     }
 
@@ -4092,6 +4113,7 @@
       {frozenPosition}
       {exploredCharCount}
       {bookCharCount}
+      wordRatio={readerWords?.ratio ?? null}
       {autoScroller}
       {blockDataUpdates}
       bind:wasTrackerPaused
@@ -4184,6 +4206,7 @@
     ended={pacerState.ended}
     failed={pacerState.failed}
     loadSpeed={pacerSpeedEstimate}
+    wordRatio={readerWords?.ratio ?? null}
     on:toggle={() => void togglePacer()}
     on:close={() => (showPacerPanel = false)}
   />
@@ -4525,7 +4548,11 @@
   {#if showFooter && bookCharCount}
     <!-- prettier-ignore -->
     {@const currentProgress = [
-      $showCharacterCounter$ ? `${exploredCharCount} / ${bookCharCount}` : '',
+      $showCharacterCounter$
+        ? readerWords
+          ? `${charsToWords(exploredCharCount, readerWords.ratio)} / ${readerWords.total} words`
+          : `${exploredCharCount} / ${bookCharCount}`
+        : '',
       $showPercentage$ ? `${((exploredCharCount / bookCharCount) * 100).toFixed(2)}%` : '',
       $showFooterChapterCharacterCounter$ || $showFooterChapterPercentage$ ? 'T' : ''
     ]

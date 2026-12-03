@@ -96,7 +96,7 @@
   import { coverGrid } from '$lib/library/cover-size';
   import {
     authorHref,
-    formatGroupChars,
+    formatGroupLength,
     groupCount,
     groupTitle,
     plural
@@ -492,7 +492,9 @@
         : (collectionName ?? '')
       : 'Library';
   $: parsedApplied = parseQuery(appliedQuery);
-  $: usesChars = parsedApplied.ok && parsedApplied.query.terms.some((t) => t.type === 'chars');
+  $: usesChars =
+    parsedApplied.ok &&
+    parsedApplied.query.terms.some((t) => t.type === 'chars' || t.type === 'words');
   $: uncounted = enabledLibraries
     .filter((l) => !appliedLibrary || l.id === appliedLibrary)
     .reduce((n, l) => n + (l.counts ? l.counts.pending + l.counts.errors : 0), 0);
@@ -2626,7 +2628,7 @@
                   groupInfo.bookIds
                     ? `${seriesReadCount(groupInfo.bookIds, states)}/${groupInfo.bookCount} read`
                     : '',
-                  groupInfo.by === 'series' ? formatGroupChars(groupInfo.chars) : '',
+                  groupInfo.by === 'series' ? formatGroupLength(groupInfo) : '',
                   // Store ratings: volume 1's figures (later volumes rate higher).
                   groupInfo.by === 'series' && groupInfo.name !== null
                     ? (volumeOneText(groupInfo.cover, $ratingFeatures$) ?? '')

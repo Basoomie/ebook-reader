@@ -1856,6 +1856,34 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX worker_jobs_ocr_book ON worker_jobs (book_id) WHERE kind = 'ocr_book';
     `,
   },
+  {
+    version: 40,
+    name: 'word counts (English library, part G)',
+    // Books of a library whose language counts in words (the synced setting wordCountLanguages,
+    // English by default) get a word count beside their character count, made by the same
+    // counter over the same import (counts/word-units.ts). char_counts keeps it with its own
+    // spec (word_spec: the character spec plus WORD_COUNT_VERSION), so the character counts and
+    // EPUB_COUNT_VERSION never move for it and no other book is counted again.
+    // books.word_count is set only for a word book (NULL for every other book): the length
+    // sort's discriminator. "Length" lists character books first, then word books, each by its
+    // own unit, in both directions; books without a count last (catalog/sort.ts, which must use
+    // exactly these expressions). With no word book the order is exactly migration 28's.
+    sql: `
+      ALTER TABLE char_counts ADD COLUMN words INTEGER;
+      ALTER TABLE char_counts ADD COLUMN word_spec TEXT;
+      ALTER TABLE books ADD COLUMN word_count INTEGER;
+
+      DROP INDEX books_sort_chars_asc;
+      DROP INDEX books_sort_chars_desc;
+      CREATE INDEX books_sort_length_asc ON books (
+        CASE WHEN word_count IS NULL THEN IFNULL(NULLIF(char_count, 0), 9000000000000000)
+             ELSE IFNULL(NULLIF(word_count, 0) + 1000000000000000, 9000000000000000) END, id);
+      CREATE INDEX books_sort_length_desc ON books (
+        CASE WHEN word_count IS NULL THEN IFNULL(char_count + 1000000000000000, -1)
+             ELSE word_count END, id);
+      CREATE INDEX books_word_count ON books (library_id) WHERE word_count IS NOT NULL;
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

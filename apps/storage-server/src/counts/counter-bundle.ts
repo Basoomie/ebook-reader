@@ -14,6 +14,11 @@ export interface CounterInfo {
   file: string;
   /** EPUB_COUNT_VERSION: the counting rules. Part of the spec; a change recounts every book. */
   version: number;
+  /**
+   * WORD_COUNT_VERSION (English library part G): the word rules, part of the word spec only, so a
+   * change recounts the word books alone. Null for a bundle without words (then none are counted).
+   */
+  wordVersion: number | null;
   /** Bundle build id, for diagnostics only. */
   build: string;
 }
@@ -31,8 +36,14 @@ export function readCounterInfo(file: string = COUNTER_BUNDLE): CounterInfo {
   }
   const version = /epub-count-version: (\d+)/.exec(header);
   const build = /build: ([0-9a-f]+)/.exec(header);
+  const wordVersion = /word-count-version: (\d+)/.exec(header);
   if (!version || !build) throw new Error(`${file} has no counter header (rebuild it)`);
-  return { file, version: Number(version[1]), build: build[1] };
+  return {
+    file,
+    version: Number(version[1]),
+    wordVersion: wordVersion ? Number(wordVersion[1]) : null,
+    build: build[1],
+  };
 }
 
 /** The import settings the counter is given (the reader's EpubHtmlImportOptions). */
@@ -54,4 +65,12 @@ export function countImportOptions(config: CountsConfig): CountImportOptions {
  */
 export function countSpec(version: number, config: CountsConfig): string {
   return `v${version}|${config.importFixMode}|${config.restrictFixToAnchor ? 'anchor' : 'all'}`;
+}
+
+/**
+ * What a stored word count was made with: the character spec (the same import) plus the word
+ * rules, e.g. 'v1|Off|anchor|w1'. Null when the bundle counts no words.
+ */
+export function wordSpec(charSpec: string, wordVersion: number | null): string | null {
+  return wordVersion === null ? null : `${charSpec}|w${wordVersion}`;
 }

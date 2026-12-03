@@ -5,7 +5,9 @@
  *
  * - author/series/tag and plain text: the matching author, series and tag ids are
  *   computed once per term from their small tables (IN (SELECT ...)), never per book.
- * - chars: books.char_count; books without a count never match (also when negated).
+ * - chars: books.char_count; books without a count never match (also when negated). Only books
+ *   counted in characters; words: books.word_count, only books counted in words (English library
+ *   part G: their library's language is in the user's wordCountLanguages, word-units.ts).
  * - rating/ratings/readers: the store ratings' columns (migration 33), myrating: books.rating;
  *   books without a value never match (also when negated).
  * - kept: (any tab) and, on the Series tab, rating:/ratings:/readers: test the series' figures
@@ -19,6 +21,7 @@
  * - text and `=` match the folded copies (title_fold, name_fold; fold.ts), so full-width
  *   and half-width letters and digits match alike; patterns see the original text.
  */
+import { wordLibrarySql } from '../counts/word-units';
 import type Database from 'better-sqlite3';
 import { foldForSearch } from './fold';
 import type { Matcher, ParsedQuery, QueryStatus, QueryTerm, TextField } from './query-parser';
@@ -269,12 +272,23 @@ export function termSql(
     const range = charsSql(min, max, 'b.added_at');
     return term.negated ? { sql: `NOT ${range.sql}`, params: range.params } : range;
   }
-  if (term.type === 'chars') {
-    const range = charsSql(term.min, term.max);
+  if (term.type === 'chars' || term.type === 'words') {
+    // English library part G (Q14d): chars: only books counted in characters, words: only books
+    // counted in words (their library's language is in the user's wordCountLanguages).
+    const words = term.type === 'words';
+    const column = words ? 'b.word_count' : 'b.char_count';
+    const range = charsSql(term.min, term.max, column);
+    const library = {
+      sql: `${words ? '' : 'NOT '}${wordLibrarySql('b.library_id')}`,
+      params: [userId],
+    };
     // A book without a count is never included, negated or not.
     return term.negated
-      ? { sql: `(b.char_count IS NOT NULL AND NOT ${range.sql})`, params: range.params }
-      : range;
+      ? {
+          sql: `(${column} IS NOT NULL AND ${library.sql} AND NOT ${range.sql})`,
+          params: [...library.params, ...range.params],
+        }
+      : { sql: `(${library.sql} AND ${range.sql})`, params: [...library.params, ...range.params] };
   }
   if (term.type === 'level') {
     const range = charsSql(term.min, term.max, 'b.natively_level');

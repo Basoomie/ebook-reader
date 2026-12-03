@@ -106,6 +106,15 @@
       .catch((error) => console.warn('Fonts: not started', error));
   });
 
+  // English library part G: books on this device in a word language get their word count once,
+  // in the background (never while the reader is open). Loaded separately; a failure only
+  // leaves those books "Counting…".
+  onMount(() => {
+    import('$lib/library/device-word-counts')
+      .then(({ startDeviceWordCounts }) => startDeviceWordCounts())
+      .catch((error) => console.warn('Word counts: not started', error));
+  });
+
   // Record sync (WP4) runs in the background. Loaded separately so that no
   // problem in it can affect the rest of the app.
   onMount(() => {

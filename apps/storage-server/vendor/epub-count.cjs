@@ -3,7 +3,8 @@
  * web app EPUB import and counting code (apps/web/src/lib/server/epub/server-counter.ts).
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
- * build: 23a13f17cb84d94a
+ * word-count-version: 1
+ * build: 0e6877c252b3cbe6
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -449,6 +450,7 @@ __export(server_counter_exports, {
   BOOK_SCRIPT_VERSION: () => BOOK_SCRIPT_VERSION,
   EPUB_COUNT_VERSION: () => EPUB_COUNT_VERSION,
   ImportHTMLFixMode: () => ImportHTMLFixMode,
+  WORD_COUNT_VERSION: () => WORD_COUNT_VERSION,
   bookScriptForServer: () => bookScriptForServer,
   bookTextForServer: () => bookTextForServer,
   countEpubForServer: () => countEpubForServer,
@@ -14467,8 +14469,8 @@ function getParagraphNodes(node) {
     if (n.nodeName === "RT") {
       return false;
     }
-    const isHidden = n instanceof HTMLElement && (n.attributes.getNamedItem("aria-hidden") || n.attributes.getNamedItem("hidden"));
-    if (isHidden) {
+    const isHidden2 = n instanceof HTMLElement && (n.attributes.getNamedItem("aria-hidden") || n.attributes.getNamedItem("hidden"));
+    if (isHidden2) {
       return false;
     }
     return true;
@@ -14761,15 +14763,93 @@ function relative(fromPath, toPath) {
   return import_path_browserify2.default.join(toParts.slice(fromParts.length - toParts.length).join("/"), toFilename);
 }
 
+// src/lib/functions/get-word-count.ts
+var WORD_COUNT_VERSION = 1;
+var WORD_RE = /[\p{L}\p{N}\p{M}]+(?:['’ʼ\-‐‑][\p{L}\p{N}\p{M}]+)*/gu;
+function countWordsInText(text) {
+  let n = 0;
+  WORD_RE.lastIndex = 0;
+  while (WORD_RE.exec(text)) n++;
+  return n;
+}
+var BREAKS = /* @__PURE__ */ new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "BR",
+  "CAPTION",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HR",
+  "IMG",
+  "LI",
+  "MAIN",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "SVG",
+  "TABLE",
+  "TD",
+  "TH",
+  "TR",
+  "UL"
+]);
+function isHidden(node) {
+  const el = node;
+  return !!el.attributes && !!(el.attributes.getNamedItem("aria-hidden") || el.attributes.getNamedItem("hidden"));
+}
+function wordText(root) {
+  const parts = [];
+  const walk = (node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        parts.push(child.textContent ?? "");
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const name = child.nodeName.toUpperCase();
+      if (name === "RT" || isHidden(child)) continue;
+      if (isNodeGaiji(child) || BREAKS.has(name)) {
+        parts.push("\n");
+        walk(child);
+        parts.push("\n");
+        continue;
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return parts.join("");
+}
+function countWords(root) {
+  return countWordsInText(wordText(root));
+}
+
 // src/lib/functions/file-loaders/epub/count-epub.ts
 var EPUB_COUNT_VERSION = 1;
-async function countEpub(epub, document2, options, extractOptions = {}) {
+async function countEpub(epub, document2, options, extractOptions = {}, countOptions = {}) {
   const { contents, result: data, contentsDirectory } = await extractEpub(epub, extractOptions);
   const result = generateEpubHtml(data, contents, document2, contentsDirectory, options);
   return {
     characters: result.characters,
     sections: result.sections,
-    elementHtml: result.element.innerHTML
+    elementHtml: result.element.innerHTML,
+    ...countOptions.words ? { words: countWords(result.element) } : {}
   };
 }
 
@@ -15621,8 +15701,8 @@ function prepareNode(fresh = false) {
   configure({ useWebWorkers: false });
   return document2;
 }
-async function countEpubBlob(epub, options = defaultEpubImportOptions, extractOptions = {}) {
-  return countEpub(epub, prepareNode(true), options, extractOptions);
+async function countEpubBlob(epub, options = defaultEpubImportOptions, extractOptions = {}, countOptions = {}) {
+  return countEpub(epub, prepareNode(true), options, extractOptions, countOptions);
 }
 async function bookScriptEpubBlob(epub, options = defaultEpubImportOptions, scriptOptions = {}) {
   const document2 = prepareNode(true);
@@ -15675,15 +15755,21 @@ async function illustrationsForServer(epub, options = defaultEpubImportOptions) 
 async function bookTextForServer(epub, options = defaultEpubImportOptions) {
   return bookTextEpubBlob(epub, options);
 }
-async function countEpubForServer(epub, options = defaultEpubImportOptions) {
-  const { characters, sections } = await countEpubBlob(epub, options, { imageData: false });
-  return { characters, sections };
+async function countEpubForServer(epub, options = defaultEpubImportOptions, countOptions = {}) {
+  const { characters, sections, words } = await countEpubBlob(
+    epub,
+    options,
+    { imageData: false },
+    countOptions
+  );
+  return words === void 0 ? { characters, sections } : { characters, sections, words };
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   BOOK_SCRIPT_VERSION,
   EPUB_COUNT_VERSION,
   ImportHTMLFixMode,
+  WORD_COUNT_VERSION,
   bookScriptForServer,
   bookTextForServer,
   countEpubForServer,

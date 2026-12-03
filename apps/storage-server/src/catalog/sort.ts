@@ -58,6 +58,8 @@ export const DEFAULT_BOOK_SORT: BookSort = { key: 'added', dir: 'desc' };
 /** Stand-ins for NULL so that books without a value sort last. */
 const HIGH_NUMBER = 9000000000000000;
 const HIGH_TEXT = String.fromCodePoint(0x10ffff);
+/** Length: word books' values start here, above every character count (migration 40). */
+const WORD_GROUP = 1000000000000000;
 
 interface SortColumn {
   type: 'number' | 'string';
@@ -73,6 +75,8 @@ export interface SortRow {
   title_sort: string | null;
   author_sort: string | null;
   char_count: number | null;
+  /** Migration 40: set only for a word book (the length sort's discriminator). */
+  word_count?: number | null;
   published_at: number | null;
   added_at: number;
   natively_level: number | null;
@@ -103,13 +107,27 @@ const COLUMNS: Record<BookSortKey, SortColumn> = {
     sql: { asc: 'IFNULL(b.author_sort, char(1114111))', desc: "IFNULL(b.author_sort, '')" },
     value: (r, dir) => r.author_sort ?? (dir === 'asc' ? HIGH_TEXT : ''),
   },
+  // Length (migration 40): character books (no word_count) first, then word books, each by its
+  // own unit, in both directions; zero and no count last.
   chars: {
     type: 'number',
     sql: {
-      asc: `IFNULL(NULLIF(b.char_count, 0), ${HIGH_NUMBER})`,
-      desc: 'IFNULL(b.char_count, -1)',
+      asc:
+        `CASE WHEN b.word_count IS NULL THEN IFNULL(NULLIF(b.char_count, 0), ${HIGH_NUMBER}) ` +
+        `ELSE IFNULL(NULLIF(b.word_count, 0) + ${WORD_GROUP}, ${HIGH_NUMBER}) END`,
+      desc:
+        `CASE WHEN b.word_count IS NULL THEN IFNULL(b.char_count + ${WORD_GROUP}, -1) ` +
+        'ELSE b.word_count END',
     },
-    value: (r, dir) => (dir === 'asc' ? r.char_count || HIGH_NUMBER : (r.char_count ?? -1)),
+    value: (r, dir) => {
+      const words = r.word_count ?? null;
+      if (dir === 'asc') {
+        if (words === null) return r.char_count || HIGH_NUMBER;
+        return words ? words + WORD_GROUP : HIGH_NUMBER;
+      }
+      if (words === null) return r.char_count === null ? -1 : r.char_count + WORD_GROUP;
+      return words;
+    },
   },
   published: {
     type: 'number',

@@ -86,6 +86,11 @@ export class LibraryParts {
   };
   /** Books read at each status (the reading's measured rate over the last minutes). */
   readMarks: { at: number; n: number; analysisId: string }[] = [];
+  /**
+   * English books part A: the language rule set these parts were made under ('ja', 'en', '' for
+   * none). The stage objects a language has no rules for are never made (null).
+   */
+  rulesCode = '';
 
   constructor(
     readonly libraryId: string,
@@ -100,6 +105,23 @@ export class LibraryParts {
     readonly links: LinkDiscovery | null,
     readonly listings: BookmeterListings | null,
   ) {}
+
+  /** Nothing of these parts is running (they may be made again under another rule set). */
+  idle(): boolean {
+    return (
+      this.busy() === null &&
+      !this.bookmeterRunning &&
+      !this.seriesPairsRunning &&
+      !this.linksRunning &&
+      !this.listingsRunning &&
+      !this.formatsRunning &&
+      !this.inheritRunning &&
+      !this.sharedIdsRunning &&
+      !this.rdbSeriesRunning &&
+      !this.seriesLinksRunning &&
+      !this.wrongVolumeRunning
+    );
+  }
 
   /** A library-wide analysis of this library is running (stage 1-5), as words for the page. */
   busy(): string | null {
