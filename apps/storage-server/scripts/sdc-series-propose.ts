@@ -20,7 +20,7 @@ import { storedAiValues } from '../src/cleanup/stage4/ai-decide';
 import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analysis';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { getSettings } from '../src/cleanup/settings';
-import { orderSeries, type SeriesBook } from '../src/cleanup/stage4/series-order';
+import { orderSeries, proposesAgain, type SeriesBook } from '../src/cleanup/stage4/series-order';
 import {
   clearSeriesOrder,
   writeSeriesOrder,
@@ -133,15 +133,7 @@ async function main() {
         review: c?.review ?? null,
         storeAgrees: !!c?.storeAgrees,
       });
-      if (!c) continue;
-      if (
-        c.index !== b.index ||
-        c.title !== undefined ||
-        c.review !== undefined ||
-        (c.guess && a.proposed) ||
-        open.has(b.uuid)
-      )
-        changed.push(b.uuid);
+      if (proposesAgain(b, c, a.proposed, open.has(b.uuid))) changed.push(b.uuid);
     }
   }
   writeSeriesOrder(db, LIB, rows);

@@ -17,7 +17,7 @@
  */
 import { nfkc } from '../title-rules';
 import { SIDE, addSeriesChecks, emptyChecks, type SeriesBook } from '../stage4/series-order';
-import { seriesKey } from '../stage4/series-spelling';
+import { seriesKey, unwrapSeries } from '../stage4/series-spelling';
 
 /** The shorter key must be at least this long (the WP20e report's list). */
 export const MIN_KEY = 3;
@@ -143,10 +143,12 @@ export function pairGroup(short: string, long: string): { group: PairGroup; adde
  * the long name: `cut` says so.
  */
 export function commonName(short: string, long: string): { name: string; cut: boolean } {
+  // (Without a 「」/『』 wrapping the whole name: stage 4 rules 23.)
   const added = codepoints(seriesKey(long)).slice(codepoints(seriesKey(short)).length);
-  if (added.length === 1 && added[0] === 'ー') return { name: long.trim(), cut: true };
+  if (added.length === 1 && added[0] === 'ー')
+    return { name: unwrapSeries(long.trim()), cut: true };
   const n = short.trim().replace(/[\s\u3000・:：\-‐]+$/u, '');
-  return { name: n || short.trim(), cut: false };
+  return { name: unwrapSeries(n || short.trim()), cut: false };
 }
 
 /** One Calibre book under one of the two names, with what stage 4 stored about its series. */

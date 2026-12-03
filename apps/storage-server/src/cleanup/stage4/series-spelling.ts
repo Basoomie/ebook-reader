@@ -15,12 +15,16 @@
  *   3. the spelling most of its books would have after stage 4 On;
  *   4. on a tie, the spelling most of its books have in Calibre now;
  *   5. then the first in code-point order (the same answer on every run).
+ * A spelling wrapped whole in 「」 or 『』 never wins over the same name without them (rules 23).
  * A value the user set is counted and never changed. Short and full names (本好きの下剋上 and
  * the name with its subtitle) are different keys: spin-offs look the same, so they are not
  * merged here.
  */
 import { nfkc } from '../title-rules';
 import { OPEN_DASH } from './bw-standin';
+import { wrappedSeries } from './series-wrap';
+
+export { unwrapSeries, wrappedSeries } from './series-wrap';
 
 /** Spaces, dashes, wave dashes, ・, colons, ! and ?, Japanese punctuation, quotes and brackets. */
 const IGNORED =
@@ -108,6 +112,9 @@ export function chooseSpellings(books: Iterable<SpellingBook>): Map<string, stri
         }),
     );
     if (whole.length) names = whole;
+    // A name wrapped whole in 「」/『』 yields to any spelling without them (rules 23).
+    const plain = names.filter(([n]) => !wrappedSeries(n));
+    if (plain.length) names = plain;
     if (names.length === 1) {
       out.set(key, names[0][0]);
       continue;

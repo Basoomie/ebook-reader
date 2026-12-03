@@ -34,6 +34,7 @@ import { cleanTitle, lightNormalize, pyStrip } from '../title-rules';
 import { nfkc } from './ref-text';
 import { titleKey } from './pick';
 import { seriesKey } from './series-spelling';
+import { wrappedSeries } from './series-wrap';
 
 /** A RanobeDB place where the list's places are the series' numbers (proposals.ts: automatic). */
 /** A side book placed after the count of RanobeDB's main volumes before it (proposals.ts: automatic). */
@@ -2273,3 +2274,28 @@ export function orderLibrary(books: SeriesBook[]): SeriesChoice[] {
 
 /** For tests and the stop-1 tool: whether a title's words (number aside) match. */
 export const _test = { subKey, plain, squash, titleKey };
+
+/**
+ * Whether the series step proposes a book of a decided series again: its choice changes the
+ * number or the title, sends it to review or makes it a best guess of a proposed book, or the
+ * book has an open series proposal. Also every book whose series name is wrapped whole in 「」 or
+ * 『』 (rules 23): the decide phase proposes only the analysis's own books, so the books new
+ * arrivals, the inherit pass or a series-pairs merge wrote are reached here. The step and the
+ * measuring tool (`scripts/sdc-series-propose.ts`) both use this.
+ */
+export function proposesAgain(
+  b: SeriesBook,
+  c: SeriesChoice | undefined,
+  proposed: boolean,
+  open: boolean,
+): boolean {
+  if (wrappedSeries(b.name)) return true;
+  if (!c) return false;
+  return (
+    c.index !== b.index ||
+    c.title !== undefined ||
+    c.review !== undefined ||
+    (c.guess && proposed) ||
+    open
+  );
+}
