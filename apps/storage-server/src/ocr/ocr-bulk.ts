@@ -187,7 +187,7 @@ export class OcrBulk {
       )
       .get() as { avg: number | null; n: number };
     if (r.n >= 3 && r.avg) return r.avg;
-    return kind === 'manga' ? s.mangaSecondsPerBook : s.otherSecondsPerBook;
+    return kind === 'manga' ? s.mangaBookSeconds : s.otherBookSeconds;
   }
 
   status(lib: string): BulkStatus {

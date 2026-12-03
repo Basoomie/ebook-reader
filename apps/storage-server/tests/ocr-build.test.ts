@@ -149,6 +149,8 @@ describe('the OCR job', () => {
     expect(job.kind).toBe('ocr_book');
     expect(job.tts.ocr.kind).toBe('manga');
     expect(job.tts.ocr.pipeline.engine).toBe('mokuro-vote');
+    // The bubbles Qwen reads at once come from the settings (measured 2026-12-03: 8).
+    expect(job.tts.ocr.pipeline.qwen.batch).toBe(8);
     const res = await t.sendResult(job.id, upload());
     expect(res.status).toBe(200);
     expect(res.body.state).toBe('done');
@@ -319,9 +321,9 @@ describe('the PC program runs OCR jobs', () => {
     const runs = t.calls().filter((c) => c[0] === 'run');
     expect(runs.map((c) => c.slice(c.indexOf('--name') + 2).join(' '))).toEqual([
       expect.stringContaining('/opt/ttsu/pages.py /work/book.epub /work/book'),
-      expect.stringContaining('ttsu-ocr:1 mokuro /work/book/pages /work/mokuro.json'),
+      expect.stringContaining('ttsu-ocr:2 mokuro /work/book/pages /work/mokuro.json'),
       expect.stringContaining(
-        'ttsu-ocr:1 vote /work/book/pages /work/mokuro.json /work/result.mokuro',
+        'ttsu-ocr:2 vote /work/book/pages /work/mokuro.json /work/result.mokuro',
       ),
     ]);
     const gpu = runs[1];
@@ -331,6 +333,7 @@ describe('the PC program runs OCR jobs', () => {
         'all',
         'ttsu-ocr-models:/fast:ro',
         'OCR_DETECTOR_SIZE=1024',
+        'OCR_QWEN_BATCH=8',
       ]),
     );
     expect(gpu).toContain(
@@ -343,7 +346,7 @@ describe('the PC program runs OCR jobs', () => {
     const record = JSON.parse(
       fs.readFileSync(path.join(t.data, 'ocr', cur.dir, 'record.ocr.json'), 'utf8'),
     );
-    expect(record.pc.worker).toBe('1.5.1');
+    expect(record.pc.worker).toBe('1.5.2');
     expect(fs.readdirSync(t.s.workDir)).toEqual([]);
   });
 
@@ -423,7 +426,7 @@ describe('the whole-library run', () => {
       [t.bookId(HITSUJI)]: 'manga',
       [t.bookId(SPY)]: 'scan',
     });
-    expect(r.body.secondsLeft).toBe(183 + 136);
+    expect(r.body.secondsLeft).toBe(1590 + 200);
     expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
   });
 
@@ -484,6 +487,13 @@ describe('the whole-library run', () => {
       (await t.api('put', '/ocr/settings').send({ pictureBookMaxChars: 10 })).body
         .pictureBookMaxChars,
     ).toBe(10);
+    // A copy saved before the measured times (the old keys) is not used for the time left.
+    t.e.db
+      .prepare(
+        "UPDATE ocr_settings SET json = json_set(json, '$.mangaSecondsPerBook', 183) WHERE id = 1",
+      )
+      .run();
+    expect(new OcrSettingsStore(t.e.db).get().mangaBookSeconds).toBe(1590);
   });
 });
 

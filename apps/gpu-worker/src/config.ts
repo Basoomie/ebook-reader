@@ -34,7 +34,7 @@ export const SPEAKER_IMAGE =
  * Manga part E (1.5.0): the OCR images, built on this PC from apps/gpu-worker/ocr by
  * `main.js build-ocr`. Bump a tag whenever its folder changes.
  */
-export const OCR_IMAGE = 'ttsu-ocr:1';
+export const OCR_IMAGE = 'ttsu-ocr:2';
 export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:3';
 
 export interface WorkerSettings {

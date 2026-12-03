@@ -242,11 +242,22 @@ export class OcrJobService {
           ...(p.mode === 'pages' ? { pagesOnly: true } : {}),
           kind: p.kind,
           pipelineVersion: p.pipelineVersion,
-          pipeline: PIPELINES[p.kind],
+          pipeline: this.pipelineOf(p.kind),
           maxPages: this.settings.get().maxPages,
         },
       },
     };
+  }
+
+  /**
+   * The pipeline sent to the PC: PIPELINES with the settings that tune its speed (the manga
+   * bubbles Qwen reads at once, grouped by length: measured 2026-12-03, the same accuracy).
+   */
+  pipelineOf(kind: OcrKind): Record<string, unknown> {
+    const p = PIPELINES[kind];
+    if (kind !== 'manga') return p;
+    const qwen = p.qwen as Record<string, unknown>;
+    return { ...p, qwen: { ...qwen, batch: this.settings.get().mangaBubbleBatch } };
   }
 
   /** The running OCR job the PC may read the EPUB of. */
@@ -313,7 +324,7 @@ export class OcrJobService {
           jobId: id,
           serverRecord: {
             pipelineVersion: p.pipelineVersion,
-            pipeline: PIPELINES[p.kind],
+            pipeline: this.pipelineOf(p.kind),
             bulk: p.bulk,
           },
         });
