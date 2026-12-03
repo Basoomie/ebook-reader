@@ -10,7 +10,11 @@ import express, { type Request, type Router } from 'express';
 import { requireWorker, getAuth } from '../api/auth';
 import { ApiError, asyncHandler } from '../api/errors';
 import { sendBookFile, type CatalogOptions } from '../api/catalog-routes';
-import { getBookFor } from '../catalog/queries';
+import { getBookFileFor, getBookFor } from '../catalog/queries';
+import { locateCalibreFile } from '../catalog/file-hashes';
+import { storedZipSize } from '../cleanup/arrivals/zip-write';
+import { cbzEntries, mokuroForDownload, OcrDownloadError, writeCbz } from './ocr-download';
+import path from 'path';
 import { JobRequestError } from '../audio/subtitle-jobs';
 import type { OcrJobService } from './ocr-jobs';
 import type { OcrKind } from './ocr-store';
@@ -100,7 +104,11 @@ export function createOcrWorkerRouter(
   return router;
 }
 
-export function createOcrRouter(db: Database.Database, getOcr: () => OcrJobService | null): Router {
+export function createOcrRouter(
+  db: Database.Database,
+  getOcr: () => OcrJobService | null,
+  catalog: CatalogOptions,
+): Router {
   const router = express.Router();
   const bookOr404 = (userId: string, bookId: string) => {
     if (!getBookFor(db, { id: userId }, bookId))
@@ -132,6 +140,49 @@ export function createOcrRouter(db: Database.Database, getOcr: () => OcrJobServi
       rethrow(err);
     }
   });
+  // ---- the pages and text for a mokuro reader (ocr-download.ts) ----
+  router.get(
+    '/books/:id/ocr/download/:what',
+    asyncHandler(async (req, res) => {
+      const { user } = getAuth(res);
+      const what = req.params.what;
+      if (what !== 'cbz' && what !== 'mokuro')
+        throw new ApiError(404, 'not_found', 'Not a download');
+      const book = getBookFor(db, { id: user.id }, req.params.id);
+      if (!book) throw new ApiError(404, 'not_found', 'No such book');
+      const ocr = getOcr();
+      const cur = ocr?.store.current(req.params.id);
+      if (!ocr || !cur) throw new ApiError(404, 'no_text', "This book's pages have not been read");
+      const dir = path.join(ocr.store.root, cur.dir);
+      if (what === 'mokuro') {
+        const body = await mokuroForDownload(dir, book.title, book.id, book.series?.name ?? null);
+        res.set('Content-Type', 'application/json');
+        res.set('Content-Length', String(body.length));
+        res.end(body);
+        return;
+      }
+      const location = getBookFileFor(db, { id: user.id }, req.params.id);
+      if (!location || location.kind !== 'calibre' || location.missing || !catalog.calibreDir) {
+        throw new ApiError(404, 'file_missing', 'The book file is not in the library');
+      }
+      const found = await locateCalibreFile(catalog.calibreDir, location);
+      if (!found)
+        throw new ApiError(404, 'file_missing', 'The book file was not found in the library');
+      let entries;
+      try {
+        entries = await cbzEntries(found.file, dir);
+      } catch (err) {
+        if (err instanceof OcrDownloadError)
+          throw new ApiError(409, 'pages_changed', `${err.message}: read the pages again`);
+        throw err;
+      }
+      res.set('Content-Type', 'application/vnd.comicbook+zip');
+      res.set('Content-Length', String(storedZipSize(entries)));
+      await writeCbz(entries, res);
+      res.end();
+    }),
+  );
+
   // ---- the whole-library run (the card on /cleanup) and the settings ----
   const on = () => {
     const ocr = getOcr();

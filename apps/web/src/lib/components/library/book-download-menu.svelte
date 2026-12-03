@@ -29,6 +29,7 @@
     downloadChoices,
     downloadSizes,
     epubFileName,
+    mokuroFileName,
     formatDownloadSize,
     subtitleFileName
   } from '$lib/library/book-download';
@@ -47,7 +48,7 @@
   /** The size beside an item's name, on the same line (no added height). */
   const sizeClass = 'ml-auto pl-3 text-xs text-c-muted tabular-nums';
 
-  let busy: '' | 'book' | 'cover' | 'subtitles' = '';
+  let busy: '' | 'book' | 'cover' | 'subtitles' | 'cbz' | 'mokuro' = '';
   let controller: AbortController | undefined;
   let open = false;
 
@@ -59,6 +60,38 @@
   let coverSizeFor = '';
   let sizeController: AbortController | undefined;
   $: if (open && choices.cover && coverSizeFor !== book.id) loadCoverSize(book.id);
+
+  // Manga part E: a picture book whose pages were read offers them for a mokuro reader.
+  let ocrReady = false;
+  let ocrFor = '';
+  $: if (open && choices.book && ocrFor !== book.id) loadOcr(book.id);
+
+  function loadOcr(id: string) {
+    ocrFor = id;
+    ocrReady = false;
+    if (
+      !book.tags.includes('マンガ') &&
+      !book.tags.includes('画像のみ') &&
+      !book.charCountEstimated
+    )
+      return;
+    api
+      .bookOcr(id)
+      .then((r) => {
+        if (ocrFor === id) ocrReady = !!r.current;
+      })
+      .catch(() => undefined);
+  }
+
+  function saveOcr(what: 'cbz' | 'mokuro') {
+    const target = book;
+    void run(what, async (signal) => {
+      downloadBlob(
+        await api.downloadOcr(target.id, what, signal),
+        mokuroFileName(target.title, what)
+      );
+    });
+  }
 
   function loadCoverSize(id: string) {
     coverSizeFor = id;
@@ -81,7 +114,7 @@
   });
 
   async function run(
-    kind: 'book' | 'cover' | 'subtitles',
+    kind: 'book' | 'cover' | 'subtitles' | 'cbz' | 'mokuro',
     task: (signal: AbortSignal) => Promise<void>
   ) {
     if (busy) return;
@@ -177,6 +210,30 @@
         </span>
       {/if}
     </button>
+    {#if ocrReady}
+      <button
+        type="button"
+        class={item}
+        data-testid="details-download-cbz"
+        on:click={() => {
+          close();
+          saveOcr('cbz');
+        }}
+      >
+        Pages for a mokuro reader (.cbz)
+      </button>
+      <button
+        type="button"
+        class={item}
+        data-testid="details-download-mokuro"
+        on:click={() => {
+          close();
+          saveOcr('mokuro');
+        }}
+      >
+        Text for a mokuro reader (.mokuro)
+      </button>
+    {/if}
     {#if choices.cover}
       <button
         type="button"

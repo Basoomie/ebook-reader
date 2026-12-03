@@ -79,3 +79,22 @@ export function ebookSuccessors(
   };
   return (ids) => [...new Set(ids.flatMap(follow))].sort((a, b) => a - b);
 }
+
+/**
+ * Stage 8's gate: the ebook was added to Calibre after the labels were made (from the library of
+ * 2026-11-22; the new arrivals' baseline was taken 2026-11-23 01:01 UTC and their first book came
+ * 2026-11-25), as the cleanup recorded it (`calibre_known_books`):
+ * brought in by the new arrivals (import), added by hand, or moved in from another library. Books
+ * the baseline found, an EPUB given to a book already there (format) and a book Undo put back were
+ * all in the library the labels were made from.
+ */
+export function ebookAddedLater(
+  db: Database.Database,
+  libraryId: string,
+): (calibreId: number) => boolean {
+  const q = db.prepare(
+    `SELECT 1 FROM calibre_known_books WHERE library_id = ? AND calibre_id = ?
+       AND origin IN ('import', 'hand', 'move')`,
+  );
+  return (id) => q.get(libraryId, id) !== undefined;
+}

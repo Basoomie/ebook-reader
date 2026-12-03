@@ -80,6 +80,14 @@ export function epubFileName(title: string | undefined): string {
   return `${fileTitle(title, 100) || 'book'}.epub`;
 }
 
+/**
+ * Manga part E: `<title>.cbz` and `<title>.mokuro`: a mokuro reader pairs the two by their
+ * same name.
+ */
+export function mokuroFileName(title: string | undefined, what: 'cbz' | 'mokuro'): string {
+  return `${fileTitle(title, 100) || 'book'}.${what}`;
+}
+
 const COVER_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',

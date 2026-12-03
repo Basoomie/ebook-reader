@@ -127,6 +127,13 @@ export function gateLines(g: EbookGate | null | undefined): string[] {
     out.push(
       `${n(f)} labeled ebook${f === 1 ? ' was' : 's were'} replaced, removed as a copy or moved back in Calibre: checked against the book that took ${f === 1 ? 'its' : 'their'} place.`
     );
+  const later = g.addedLater ?? [];
+  if (later.length) {
+    out.push(
+      `${n(later.length)} labeled recording${later.length === 1 ? ' was' : 's were'} paired with an ebook added to Calibre after the labels were made. The labels can’t say whether ${later.length === 1 ? 'that pair is' : 'those pairs are'} right, so ${later.length === 1 ? 'it doesn’t' : 'they don’t'} stop the run. Look ${later.length === 1 ? 'it' : 'them'} over:`
+    );
+    for (const a of later) out.push(`${a.title} → ${a.ebook ?? `ebook ${a.got}`}`);
+  }
   for (const [kind, k] of Object.entries(g.kinds))
     out.push(
       `${SOURCE_LABELS[kind] ?? kind}: ${n(k.found)} of ${n(k.withEbook)} found, ${n(k.right)} right${k.wrong ? `, ${n(k.wrong)} wrong` : ''}; ${n(k.noneRight)} of ${n(k.none)} without an ebook left unpaired${k.review ? `; ${n(k.review)} to review` : ''}`

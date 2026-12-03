@@ -3,7 +3,8 @@
  * (src/cleanup/audio/ebook-successors.ts): a better copy a new arrival kept (live 2026-12-02:
  * B024 3746 -> 70569), a copy stage 1/3 removed, a copy folded into its EPUB twin (B168
  * 3059 -> 31285), a chain of those, a removal or a move Undo put back; a book moved to another
- * library or gone with no record stays as written. On a migrated cleanup.db, through
+ * library or gone with no record stays as written. An ebook added to Calibre after the labels
+ * were made, which no label names, is listed and never fails the gate. On a migrated cleanup.db, through
  * AudioStage8.evaluateGate.
  */
 import fs from 'fs';
@@ -138,7 +139,7 @@ describe('stage 8 gate: labeled ids followed to their successors', () => {
       [{ id: 'B235', kind: 'audible_standalone', torrent: 't.m4b', calibre: [6831, 45348] }],
       () => 'u',
       () => ({ cls: 'auto', id: 70405, title: '29歳独身は異世界で自由に生きた……かった。' }),
-      ebookSuccessors(db, LIB),
+      { follow: ebookSuccessors(db, LIB) },
     );
     expect(g.passed).toBe(true);
     expect(g.followed).toEqual([{ id: 'B235', from: [6831, 45348], to: [70405] }]);
@@ -155,7 +156,7 @@ describe('stage 8 gate: labeled ids followed to their successors', () => {
       ['u2', 'ぼくたちのリメイク 2.m4b', 31285, 'auto'], // folded (3059 -> 31285)
       ['u3', '無職転生 8.m4b', 79229, 'auto'], // replaced (17937 -> 79229)
       ['u4', 'お母さん 上.m4b', null, 'review'], // removed, not paired automatically
-      ['u5', '神様 7.m4b', 81826, 'auto'], // a new ebook where the label says none: still wrong
+      ['u5', '神様 7.m4b', 81826, 'auto'], // an ebook where the label says none
     ];
     for (const [key, torrent, id, cls] of units) {
       db.prepare(
@@ -214,7 +215,7 @@ describe('stage 8 gate: labeled ids followed to their successors', () => {
     );
     expect(asWritten.wrong.map((w) => w.id)).toEqual(['B024', 'B196']);
 
-    // A label of none whose pair is a new ebook is no successor: still wrong.
+    // A label of none whose pair is an ebook the cleanup has no record of adding: wrong.
     text.v = JSON.stringify({
       books: [
         ...labels,
@@ -224,5 +225,64 @@ describe('stage 8 gate: labeled ids followed to their successors', () => {
     const g2 = s8.evaluateGate();
     expect(g2.passed).toBe(false);
     expect(g2.wrong).toEqual([{ id: 'B178', title: '神様 7.m4b', got: 81826, want: null }]);
+
+    // In the library the labels were made from (the baseline), or an EPUB given to a book
+    // already there: the labels saw it, still wrong.
+    const known = (origin: string) =>
+      db
+        .prepare(
+          `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at)
+           VALUES (?, 81826, 'u81826', ?, 0)
+           ON CONFLICT (library_id, calibre_id) DO UPDATE SET origin = excluded.origin`,
+        )
+        .run(LIB, origin);
+    for (const origin of ['baseline', 'format', 'undo']) {
+      known(origin);
+      expect(s8.evaluateGate().wrong.map((w) => w.id)).toEqual(['B178']);
+    }
+    // Added later (live 2026-12-02: 19 such labels, all from new arrivals run 7 on 2026-11-25):
+    // the labels can't judge it, so it never stops the run; listed to look over.
+    for (const origin of ['import', 'hand', 'move']) {
+      known(origin);
+      const g3 = s8.evaluateGate();
+      expect(g3.passed).toBe(true);
+      expect(g3.wrong).toEqual([]);
+      expect(g3.addedLater).toEqual([{ id: 'B178', title: '神様 7.m4b', got: 81826, ebook: null }]);
+    }
+    // Another library's record never counts.
+    db.prepare('UPDATE calibre_known_books SET library_id = ? WHERE calibre_id = 81826').run(OTHER);
+    expect(s8.evaluateGate().wrong.map((w) => w.id)).toEqual(['B178']);
+  });
+
+  it('a second copy added later (B152) is listed; an ebook a label names is judged as before', () => {
+    const later = new Set([78204, 76557]);
+    const pairs: Record<string, number> = { a: 78204, b: 76557, c: 76557 };
+    const score = (labels: { id: string; calibre: number[] | null }[]) =>
+      scoreEbookGate(
+        labels.map((l) => ({ ...l, kind: 'k', torrent: l.id })),
+        (t) => ({ B152: 'a', B034: 'b', B999: 'c' })[t] ?? null,
+        (u) => ({ cls: 'auto', id: pairs[u], title: u, ebook: `ebook ${pairs[u]}` }),
+        { addedLater: (id) => later.has(id) },
+      );
+    // 屍人荘の殺人: labeled 37707, paired with the copy new arrivals added beside it.
+    const g = score([{ id: 'B152', calibre: [37707] }]);
+    expect(g.passed).toBe(true);
+    expect(g.addedLater).toEqual([{ id: 'B152', title: 'a', got: 78204, ebook: 'ebook 78204' }]);
+    expect(g.kinds.k).toMatchObject({ withEbook: 0, found: 0, wrong: 0 });
+    // B034 names 76557 (the hand fix): another recording paired with it is judged by the labels.
+    const g2 = score([
+      { id: 'B034', calibre: [76557] },
+      { id: 'B999', calibre: null },
+    ]);
+    expect(g2.addedLater).toEqual([]);
+    expect(g2.wrong.map((w) => w.id)).toEqual(['B999']);
+    // Without the records: as written.
+    expect(
+      scoreEbookGate(
+        [{ id: 'B152', kind: 'k', torrent: 'B152', calibre: [37707] }],
+        () => 'a',
+        () => ({ cls: 'auto', id: 78204, title: 'a' }),
+      ).wrong.map((w) => w.id),
+    ).toEqual(['B152']);
   });
 });
