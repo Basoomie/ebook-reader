@@ -563,6 +563,14 @@ export interface ConvertSettings {
   colourChroma: number;
   /** A volume page is black and white below this chroma (scans on tinted paper measured 3-6). */
   bwChroma: number;
+  /**
+   * Manga part E 12b: a picture book the import can't identify has its first and last pages read
+   * on the PC; an ISBN printed there whose record is its own title and volume identifies it.
+   */
+  pagesIsbn: boolean;
+  /** How many pages from the front and from the back are read (measured: 3 and 6). */
+  pagesFront: number;
+  pagesBack: number;
 }
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
@@ -810,6 +818,9 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     colourSwapBits: 14,
     colourChroma: 20,
     bwChroma: 15,
+    pagesIsbn: true,
+    pagesFront: 3,
+    pagesBack: 6,
   },
   formats: {
     textKeptMin: 0.97,
@@ -1459,6 +1470,9 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
         colourChroma: num('A page is in colour from (chroma)', v.colourChroma, 0, 255),
         bwChroma: num('A page is black and white below (chroma)', v.bwChroma, 0, 255),
+        pagesIsbn: bool('Read the ISBN off an unidentified book’s pages', v.pagesIsbn),
+        pagesFront: num('Pages read from the front', v.pagesFront, 0, 50, true),
+        pagesBack: num('Pages read from the back', v.pagesBack, 0, 50, true),
       } satisfies ConvertSettings;
     }
     case 'formats': {

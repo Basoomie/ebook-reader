@@ -343,7 +343,7 @@ describe('the PC program runs OCR jobs', () => {
     const record = JSON.parse(
       fs.readFileSync(path.join(t.data, 'ocr', cur.dir, 'record.ocr.json'), 'utf8'),
     );
-    expect(record.pc.worker).toBe('1.5.0');
+    expect(record.pc.worker).toBe('1.5.1');
     expect(fs.readdirSync(t.s.workDir)).toEqual([]);
   });
 
@@ -412,9 +412,9 @@ describe('the whole-library run', () => {
     return { ...t, lib, owner, api };
   }
 
-  it('Preview lists the tagged books with their method and queues nothing', async () => {
+  it('Off lists the tagged books with their method and queues nothing', async () => {
     const t = await bulkEnv();
-    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'analyse' });
+    const r = await t.api('put', '/ocr/bulk/mode').send({ mode: 'off' });
     expect(r.status).toBe(200);
     expect(r.body.counts).toMatchObject({ toRead: 2, manga: 1, other: 1, done: 0 });
     expect(
@@ -577,5 +577,51 @@ describe('the pages and text for a mokuro reader', () => {
     m.pages[0].sha256 = 'f'.repeat(64);
     fs.writeFileSync(man, JSON.stringify(m));
     expect((await bin(`/api/v1/books/${id}/ocr/download/cbz`)).status).toBe(409);
+  });
+});
+
+describe('12b: reading some pages of a book not in the library', () => {
+  it('queues the pages, waits for PC program 1.5.1, hands over the pictures and keeps the text', async () => {
+    const { ZipFile } = await import('../src/migration/zip-read');
+    const t = await setup();
+    const pages = [
+      { name: '0001.jpg', data: Buffer.from('front') },
+      { name: '0190.jpg', data: Buffer.from('back') },
+    ];
+    const id = await t.ocr.requestPages('unit-7', pages);
+    expect(await t.ocr.requestPages('unit-7', pages)).toBe(id);
+    expect(t.ocr.pagesState('unit-7')).toEqual({ state: 'waiting', jobId: id });
+    await t.heartbeat({ version: '1.5.0' });
+    expect(await t.claim()).toBeNull();
+    await t.heartbeat({ version: '1.5.1' });
+    const job = await t.claim();
+    expect(job.id).toBe(id);
+    expect(job.tts.ocr).toMatchObject({ kind: 'scan', pagesOnly: true });
+    const zipRes = await request(t.app)
+      .get(`/api/v1/worker/jobs/${id}/ocr/pages`)
+      .set(t.worker)
+      .buffer(true)
+      .parse((res, cb) => {
+        const c: Buffer[] = [];
+        res.on('data', (d: Buffer) => c.push(d));
+        res.on('end', () => cb(null, Buffer.concat(c)));
+      });
+    expect(zipRes.status).toBe(200);
+    const file = path.join(t.data, 'p.zip');
+    fs.writeFileSync(file, zipRes.body as Buffer);
+    const z = await ZipFile.open(file, (f) => fs.promises.open(f, 'r'));
+    expect(z.entries.map((e) => e.name)).toEqual(['0001.jpg', '0190.jpg']);
+    await z.close();
+    const u = upload('scan', 2);
+    u.manifest.pages[1].file = '0190.jpg';
+    u.mokuro.pages[1].img_path = '0190.jpg';
+    u.mokuro.pages[1].blocks[0].lines = ['ISBN978-4-08-874278-6'];
+    expect((await t.sendResult(id, u)).body.state).toBe('done');
+    const st = t.ocr.pagesState('unit-7');
+    expect(st.state).toBe('read');
+    const doc = t.ocr.store.pagesResult((st as { dir: string }).dir)!;
+    expect(doc.pages[1].blocks[0].lines).toEqual(['ISBN978-4-08-874278-6']);
+    // No book was given the text, no count changed.
+    expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM ocr_files').get()).toEqual({ n: 0 });
   });
 });

@@ -23,6 +23,8 @@ export interface OcrClaim {
     pipelineVersion: number;
     pipeline: Record<string, unknown>;
     maxPages: number;
+    /** 12b (1.5.1): only some pages, from /worker/jobs/:id/ocr/pages. */
+    pagesOnly?: boolean;
   };
 }
 
@@ -493,7 +495,7 @@ export class ServerApi {
    */
   async download(
     id: number,
-    which: 'epub' | 'audio' | 'voice' | 'ocr/epub',
+    which: 'epub' | 'audio' | 'voice' | 'ocr/epub' | 'ocr/pages',
     dest: string,
     onBytes: (received: number, total: number | null) => void,
     signal?: AbortSignal,
@@ -506,7 +508,7 @@ export class ServerApi {
       signal,
     });
     if (!res.ok || !res.body) {
-      let message = `Download of the ${which.endsWith('epub') ? 'EPUB' : 'audio file'} failed: HTTP ${res.status}`;
+      let message = `Download of the ${which.startsWith('ocr/') || which === 'epub' ? 'EPUB' : 'audio file'} failed: HTTP ${res.status}`;
       let code = 'http_error';
       try {
         const json = (await res.json()) as { error?: { code?: string; message?: string } };
@@ -528,7 +530,7 @@ export class ServerApi {
     await pipeline(source, fs.createWriteStream(dest, { flags: 'wx' }), { signal });
     if (expected !== null && received !== expected) {
       throw new Error(
-        `The ${which.endsWith('epub') ? 'EPUB' : 'audio file'} download was cut short (${received} of ${expected} bytes)`,
+        `The ${which.startsWith('ocr/') || which === 'epub' ? 'EPUB' : 'audio file'} download was cut short (${received} of ${expected} bytes)`,
       );
     }
     return received;

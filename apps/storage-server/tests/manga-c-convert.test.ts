@@ -732,16 +732,20 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   const MOKURO_RECORD = '7a1c3d4e-0000-4000-8000-0000000000aa';
   // The fetcher's clock runs ahead (each claim a minute later), so the sites' pace never holds it.
   let fetchClock = Date.now();
+  // 12b: openBD's answer (the test sets it), and the fetcher's version (openBD from 1.8.0).
+  let openbdAnswer = '[]';
+  let fetcherVersion = '1.7.0';
   const playFetch = async () => {
     const q = env.service.fetchQueue;
     for (let i = 0; i < 20; i++) {
       fetchClock = Math.max(fetchClock, Date.now()) + 60_000;
-      const got = q.claim(fetchClock, 0, '1.7.0').requests;
+      const got = q.claim(fetchClock, 0, fetcherVersion).requests;
       if (!got.length) return;
       for (const c of got) {
         const u = decodeURIComponent(c.url);
         let body: Buffer | string = '';
-        if (u.includes('/search/'))
+        if (u.includes('api.openbd.jp')) body = openbdAnswer;
+        else if (u.includes('/search/'))
           body = u.includes('word=日本史 上')
             ? `<a href="https://bookwalker.jp/de${MOKURO_RECORD}/" class="m-book-item__title" title="たぶん世界一わかりやすい日本史 上">x</a>`
             : '<html></html>';
@@ -1607,4 +1611,138 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(st(items[0].unit_id).embedded).toBe(1);
     expect(st(items[1].unit_id)).toMatchObject({ embedded: 'failed', embedTries: 3 });
   }, 60_000);
+
+  it('12b: a held book’s first and last pages are read once; the ISBN they print identifies it when openBD agrees', async () => {
+    // Preview, so no run waits for the sidecar's adds (the On runs above are done with).
+    env.service.arrivals.stopRun();
+    env.service.arrivals.setMode('analyse');
+    await steps();
+    env.service.arrivals.stopRun();
+    const heldUnits = () =>
+      env.cleanupDb
+        .prepare(
+          `SELECT r.unit_id, u.kind, u.identify_json FROM calibre_arrival_reviews r JOIN calibre_arrival_units u ON u.id = r.unit_id
+           WHERE r.kind = 'identify' AND r.decision IS NULL ORDER BY r.unit_id`,
+        )
+        .all() as { unit_id: number; kind: string; identify_json: string }[];
+    // The PC's page reading, played: every request kept; read at once.
+    const asked = new Map<string, { name: string; data: Buffer }[]>();
+    const ISBN = '9784088742786';
+    let target = -1;
+    const fake = {
+      requestPages: async (key: string, pages: { name: string; data: Buffer }[]) => {
+        asked.set(key, pages);
+        return asked.size;
+      },
+      pagesState: (key: string) =>
+        asked.has(key)
+          ? { state: 'read' as const, jobId: 1, dir: key }
+          : { state: 'none' as const },
+      store: {
+        pagesResult: (key: string) => ({
+          pages: [
+            {
+              img_path: '0001.jpg',
+              blocks: [
+                {
+                  box: [0, 0, 1, 1],
+                  lines:
+                    key === `unit-${target}` ? [`ISBN978-4-08-874278-6 C9979`] : ['発行所 某社'],
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    };
+    // The held folder the stores could not identify (an earlier test decided it: taken back).
+    env.cleanupDb
+      .prepare(
+        `UPDATE calibre_arrival_reviews SET decision = NULL, decided_at = NULL WHERE kind = 'identify' AND decision IS NOT NULL`,
+      )
+      .run();
+    const unidentified = () =>
+      (
+        env.cleanupDb
+          .prepare(
+            `SELECT u.id FROM calibre_arrival_units u JOIN calibre_arrival_files f ON f.unit_id = u.id
+             WHERE json_extract(f.facts_json, '$.identified') = 'no' AND f.gone_at IS NULL AND u.kind IN ('folder', 'mokuro')
+               AND json_extract(f.facts_json, '$.held') = 'identify'`,
+          )
+          .all() as { id: number }[]
+      ).map((r) => r.id);
+    const sent = unidentified().map((id) => ({ unit_id: id }));
+    expect(sent.length).toBeGreaterThan(0);
+    target = sent[0].unit_id;
+    const names = JSON.parse(
+      (
+        env.cleanupDb
+          .prepare('SELECT identify_json AS j FROM calibre_arrival_units WHERE id = ?')
+          .get(target) as { j: string }
+      ).j,
+    ).names as { title: string; volume: number | null };
+    openbdAnswer = JSON.stringify([
+      {
+        summary: {
+          isbn: ISBN,
+          title: names.volume !== null ? `${names.title} ${names.volume}` : names.title,
+          volume: '',
+          series: '',
+          author: '作者,太郎',
+        },
+      },
+    ]);
+    fetcherVersion = '1.8.0';
+    (env.service.arrivals as unknown as { deps: { ocrPages: () => typeof fake } }).deps.ocrPages =
+      () => fake;
+    try {
+      // Run 1: the held books' pages are sent to be read (folders and mokuro volumes only).
+      env.service.arrivals.requestRun();
+      await steps();
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      expect([...asked.keys()].sort()).toEqual(sent.map((h) => `unit-${h.unit_id}`).sort());
+      for (const pages of asked.values()) {
+        expect(pages.length).toBeGreaterThan(0);
+        expect(pages.every((p) => /^\d{4}\.(jpg|png|webp)$/.test(p.name))).toBe(true);
+      }
+      // Run 2: their text is in: the one whose pages print its ISBN is identified, the rest wait
+      // with what their pages showed.
+      env.service.arrivals.requestRun();
+      await steps();
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      const st = JSON.parse(
+        (
+          env.cleanupDb
+            .prepare('SELECT identify_json AS j FROM calibre_arrival_units WHERE id = ?')
+            .get(target) as { j: string }
+        ).j,
+      );
+      expect(st.identity?.how).toBe('pages');
+      expect(st.identity?.identifiers).toEqual({ isbn: ISBN });
+      expect(st.identity?.authors).toEqual(['作者太郎']);
+      expect(
+        env.cleanupDb
+          .prepare(
+            'SELECT 1 FROM calibre_arrival_reviews WHERE review_key = ? AND decision IS NULL',
+          )
+          .get(`identify:${target}`),
+      ).toBeUndefined();
+      expect(unidentified()).not.toContain(target);
+      const still = heldUnits().filter((h) => sent.some((x) => x.unit_id === h.unit_id));
+      expect(still.length).toBe(sent.length - 1);
+      for (const h of still)
+        expect(JSON.parse(h.identify_json).held).toMatch(/\(its pages print no ISBN\)$/);
+      // Asked once: a third run sends no page again.
+      const n = asked.size;
+      env.service.arrivals.requestRun();
+      await steps();
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      expect(asked.size).toBe(n);
+    } finally {
+      (env.service.arrivals as unknown as { deps: { ocrPages?: unknown } }).deps.ocrPages =
+        undefined;
+      fetcherVersion = '1.7.0';
+      openbdAnswer = '[]';
+    }
+  }, 300_000);
 });

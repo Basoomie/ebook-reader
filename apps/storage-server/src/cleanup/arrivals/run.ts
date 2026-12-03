@@ -33,6 +33,8 @@
  * index between them.
  */
 import Database from 'better-sqlite3';
+import type { PagesState } from '../../ocr/ocr-jobs';
+import type { MokuroDoc } from '../../ocr/ocr-text';
 import fs from 'fs';
 import path from 'path';
 import { snapshotFile } from '../../calibre/indexer';
@@ -63,12 +65,19 @@ import { clockNow, nextScheduledRun, scheduledRunDue } from '../audio/arrivals-s
 import { ArrivalBatches } from './add-batches';
 import { BookArchives } from './archives';
 import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './catalog';
-import { ArrivalConversions, CONVERT_SIDECAR_VERSION, type ConvertJob } from './convert';
+import {
+  ArrivalConversions,
+  CONVERT_SIDECAR_VERSION,
+  type ConvertJob,
+  type UnitRow,
+} from './convert';
 import { versionAtLeast, type FetchQueue } from '../stage4/queue';
 import {
   coverDistance,
   IDENTIFY_VERSION,
   identifyStep,
+  frontAndBackPages,
+  pagesIsbnStep,
   identityKeys,
   libraryIdentity,
   storeHashes,
@@ -551,7 +560,19 @@ export interface ArrivalsDeps {
   } | null;
   /** Manga part C: the cleanup's fetch queue (a converted book's identification asks the stores). */
   queue?: FetchQueue;
+  /**
+   * Manga part E 12b: the PC's page reading (OcrJobService), or null where there is none: a held
+   * picture book's first and last pages are read for a printed ISBN.
+   */
+  ocrPages?: () => OcrPages | null;
   log?: (m: string) => void;
+}
+
+/** What 12b uses of the OCR jobs (ocr/ocr-jobs.ts). */
+export interface OcrPages {
+  requestPages(key: string, pages: { name: string; data: Buffer }[]): Promise<number>;
+  pagesState(key: string): PagesState;
+  store: { pagesResult(rel: string): MokuroDoc | null };
 }
 
 interface StateRow {
@@ -5168,6 +5189,7 @@ export class BookArrivals {
     this.withdrawPlaceholderProposals(keys, libraryId);
     this.closeSettledReviews(keys);
     this.reopenIdentified(keys);
+    await this.askPagesOfHeld(keys);
     // NDL's cover thumbnails refuse the fetcher (403): the ones asked before that was known are
     // given up once per process, so their retries stop backing NDL Search off for everyone.
     if (!this.ndlCoversGivenUp && this.deps.queue) {
@@ -5215,7 +5237,28 @@ export class BookArrivals {
         step: prev.step ?? 'start',
         ...prev,
       } as IdentifyState;
+      const ocr = this.deps.ocrPages?.() ?? null;
+      const idDeps = {
+        db: this.db,
+        queue: queue!,
+        manga: () => this.libraryManga(),
+        coverMaxBits: s.coverMaxBits,
+        anilist: () => true,
+        libraryId,
+      };
       if (!queue) st = { ...st, step: 'decided', identity: null, held: 'No online lookups here' };
+      else if (st.step === 'pagesCheck' || st.step === 'pagesOpenbd')
+        // 12b: its pages were read: the ISBN they print.
+        st = await pagesIsbnStep(
+          idDeps,
+          u.id,
+          st,
+          () => {
+            const ps = ocr?.pagesState(`unit-${u.id}`);
+            return ps?.state === 'read' ? ocr!.store.pagesResult(ps.dir) : null;
+          },
+          u.kind === 'webpage',
+        );
       else
         st = await identifyStep(
           {
@@ -5235,6 +5278,33 @@ export class BookArrivals {
           u.kind === 'webpage',
         );
       st.v = IDENTIFY_VERSION;
+      // 12b: held, and its pages never read: its first and last pages go to the PC (behind
+      // every other job); a later run looks at it again once they are read (reopenIdentified).
+      if (
+        st.step === 'decided' &&
+        !st.identity &&
+        st.held &&
+        !st.pages &&
+        u.kind !== 'webpage' &&
+        s.pagesIsbn &&
+        ocr
+      ) {
+        try {
+          const pages = await frontAndBackPages(
+            this.conversions.storeFile(String(u.id), 'epub'),
+            s.pagesFront,
+            s.pagesBack,
+          );
+          if (pages.length) {
+            const jobId = await ocr.requestPages(`unit-${u.id}`, pages);
+            st = { ...st, pages: { why: st.held, jobId } };
+          }
+        } catch (err) {
+          this.log?.(
+            `new arrivals: the pages of book ${u.id} were not sent to be read: ${(err as Error).message}`,
+          );
+        }
+      }
       this.db
         .prepare('UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(st), Date.now(), u.id);
@@ -5562,6 +5632,55 @@ export class BookArrivals {
    * at again (their names kept, the stores asked again; answers already in come from the fetch
    * cache). A book whose identify review you decided stays as you decided it.
    */
+  /**
+   * 12b: picture books held as not identified whose pages were never read (held before 12b, or
+   * held while there was no PC program): their first and last pages are sent to be read, from the
+   * converted EPUB if it is still there, else from the source folder. Once per book.
+   */
+  private async askPagesOfHeld(keys: string[]): Promise<void> {
+    const s = getSettings(this.db).convert;
+    const ocr = this.deps.ocrPages?.() ?? null;
+    if (!s.pagesIsbn || !ocr) return;
+    const ph = keys.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT f.unit_id, u.identify_json FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+           JOIN calibre_arrival_units u ON u.id = f.unit_id
+         WHERE f.unit_id IS NOT NULL AND f.gone_at IS NULL AND f.outcome IN ('new', 'better')
+           AND f.pair_key IN (${ph}) AND json_extract(f.facts_json, '$.identified') = 'no'
+           AND json_extract(u.identify_json, '$.pages') IS NULL
+           AND u.kind IN ('folder', 'mokuro')`,
+      )
+      .all(...keys) as { unit_id: number; identify_json: string | null }[];
+    for (const r of rows) {
+      const st = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
+      if (!st || st.step !== 'decided' || st.identity || !st.held) continue;
+      const decided = this.db
+        .prepare('SELECT decision FROM calibre_arrival_reviews WHERE review_key = ?')
+        .get(`identify:${r.unit_id}`) as { decision: string | null } | undefined;
+      if (decided?.decision) continue;
+      const u = this.db
+        .prepare('SELECT * FROM calibre_arrival_units WHERE id = ?')
+        .get(r.unit_id) as UnitRow | undefined;
+      if (!u) continue;
+      try {
+        const epub = this.conversions.storeFile(String(u.id), 'epub');
+        const pages = fs.existsSync(epub)
+          ? await frontAndBackPages(epub, s.pagesFront, s.pagesBack)
+          : await this.conversions.sourcePages(u, s.pagesFront, s.pagesBack);
+        if (!pages.length) continue;
+        const jobId = await ocr.requestPages(`unit-${u.id}`, pages);
+        this.db
+          .prepare('UPDATE calibre_arrival_units SET identify_json = ? WHERE id = ?')
+          .run(JSON.stringify({ ...st, pages: { why: st.held, jobId } }), u.id);
+      } catch (err) {
+        this.log?.(
+          `new arrivals: the pages of book ${u.id} were not sent to be read: ${(err as Error).message}`,
+        );
+      }
+    }
+  }
+
   private reopenIdentified(keys: string[]): void {
     const ph = keys.map(() => '?').join(', ');
     const rows = this.db
@@ -5584,9 +5703,20 @@ export class BookArrivals {
     // ドラえもん): looked at again once, with its names read afresh (plan 2 Q: names stored before
     // plan K kept 「Angel Beats Heaven Door -05」). Identified by the library, it is never reopened.
     const manga = this.libraryManga();
+    // 12b: a held book whose pages were read since (or whose reading failed) is looked at again
+    // from where it was: only the pages' ISBN is new.
+    const ocr = this.deps.ocrPages?.() ?? null;
+    const pagesIn = new Set<number>();
     const again = rows.filter((r) => {
       const prev = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
       if ((prev?.v ?? 1) < IDENTIFY_VERSION) return true;
+      if (prev?.pages && !prev.pages.done && !prev.identity && ocr) {
+        const ps = ocr.pagesState(`unit-${r.unit_id}`);
+        if (ps.state === 'read') {
+          pagesIn.add(r.unit_id);
+          return true;
+        }
+      }
       if (!prev || prev.identity || prev.step !== 'decided') return false;
       const u = this.conversions.unitOfFile(r.id);
       return !!u && !!libraryIdentity(this.conversions.freshNamesOf(u), manga);
@@ -5606,11 +5736,22 @@ export class BookArrivals {
         if (rv?.decision) continue;
         if (rv) this.db.prepare('DELETE FROM calibre_arrival_reviews WHERE id = ?').run(rv.id);
         // Plan 2 Q: the names are read afresh (confirmStep reads them when none are stored).
+        // 12b: a book whose pages were read goes on from where it was held.
+        const prev = r.identify_json ? (JSON.parse(r.identify_json) as IdentifyState) : null;
+        const next =
+          pagesIn.has(r.unit_id) && prev
+            ? {
+                ...prev,
+                step: 'pagesCheck',
+                pages: { ...prev.pages!, done: true },
+                v: IDENTIFY_VERSION,
+              }
+            : { step: 'start', v: IDENTIFY_VERSION };
         this.db
           .prepare(
             'UPDATE calibre_arrival_units SET identify_json = ?, updated_at = ? WHERE id = ?',
           )
-          .run(JSON.stringify({ step: 'start', v: IDENTIFY_VERSION }), now, r.unit_id);
+          .run(JSON.stringify(next), now, r.unit_id);
         const facts = JSON.parse(r.facts_json) as Record<string, unknown>;
         delete facts.identified;
         delete facts.held;

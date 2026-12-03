@@ -1,5 +1,6 @@
 /**
- * Manga part E: the whole-library run (a card on /cleanup per reader library: Off / Preview / On).
+ * Manga part E: the whole-library run (a card on /cleanup per reader library: Off / On; the
+ * status lists the books either way, so the card has no Preview: user 2026-12-02).
  *
  * The books: present, tagged マンガ (the manga method) or 画像のみ (the text-page method; user
  * 2026-12-02: tags only, a book can be read again with another method from its page), whose
@@ -149,7 +150,7 @@ export class OcrBulk {
   /** Why the run waits now, or null when it may queue the next book. */
   private waitReason(lib: string): string | null {
     const r = this.row(lib);
-    if (r.mode !== 'on') return r.mode === 'off' ? 'Off' : 'Preview only lists the books';
+    if (r.mode !== 'on') return 'Off';
     if (r.paused) return 'Paused';
     const w = this.windowOpen();
     if (!w.open) return `Waiting for the time window (${w.from}–${w.to})`;

@@ -102,6 +102,8 @@ def main(epub, out):
     epub_sha = h.hexdigest()
     with zipfile.ZipFile(epub) as z:
         names = set(z.namelist())
+        if "META-INF/container.xml" not in names:
+            return pictures_zip(z, epub_sha, pages_dir, out)
         images = {n for n in names if IMAGE.search(n)}
         container = z.read("META-INF/container.xml").decode("utf-8", "replace")
         opf_path = FULL_PATH.search(container).group(1)
@@ -159,6 +161,30 @@ def main(epub, out):
         with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as w:
             json.dump(manifest, w, ensure_ascii=False, indent=1)
     print("pages %d skipped %d pictures %d" % (len(pages), len(skipped), len(images)))
+
+
+def pictures_zip(z, zip_sha, pages_dir, out):
+    """12b: a ZIP of page pictures named NNNN.<ext> by their place in the book (the server's page
+    reading of a book not in the library): the pages in name order, the manifest as for an EPUB."""
+    pages = []
+    for name in sorted(n for n in z.namelist() if IMAGE.search(n) and "/" not in n):
+        ext = posixpath.splitext(name)[1].lower()
+        data = z.read(name)
+        entry = {"doc": None, "path": name, "sha256": hashlib.sha256(data).hexdigest(),
+                 "bytes": len(data), "size": image_size(data)}
+        if ext not in MOKURO_EXT:
+            continue
+        entry["page"] = len(pages) + 1
+        entry["file"] = name if ext != ".jpeg" else name[:-5] + ".jpg"
+        with open(os.path.join(pages_dir, entry["file"]), "wb") as w:
+            w.write(data)
+        pages.append(entry)
+    manifest = {"source": "pages-zip", "epub_sha256": zip_sha, "pages": pages, "skipped": []}
+    body = json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    manifest["manifest_sha256"] = hashlib.sha256(body).hexdigest()
+    with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as w:
+        json.dump(manifest, w, ensure_ascii=False, indent=1)
+    print("pages %d (pictures zip)" % len(pages))
 
 
 if __name__ == "__main__":

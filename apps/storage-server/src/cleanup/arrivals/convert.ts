@@ -933,6 +933,33 @@ export class ArrivalConversions {
     };
   }
 
+  /**
+   * 12b: a picture folder's first `front` and last `back` pages from its source (the converted
+   * EPUB of a book held before 12b is gone), named 0001.jpg… by their place in the book. Only
+   * folders and mokuro volumes (archives, web pages and Kindle files have no page list here).
+   */
+  async sourcePages(
+    u: UnitRow,
+    front: number,
+    back: number,
+  ): Promise<{ name: string; data: Buffer }[]> {
+    if (u.kind !== 'folder' && u.kind !== 'mokuro') return [];
+    const files = (JSON.parse(u.meta_json) as UnitMeta).files ?? [];
+    const picks = new Set<number>();
+    for (let i = 0; i < Math.min(front, files.length); i++) picks.add(i);
+    for (let i = Math.max(0, files.length - back); i < files.length; i++) picks.add(i);
+    const out: { name: string; data: Buffer }[] = [];
+    for (const i of [...picks].sort((a, b) => a - b)) {
+      const [rel, size] = files[i];
+      const data = await fs.promises.readFile(this.deps.sourcePath(u.pair_key, rel));
+      if (data.length !== size)
+        throw new ConvertError(409, 'changed', 'The folder changed since it was looked at');
+      const ext = (/\.([a-z]+)$/i.exec(rel)?.[1] ?? 'jpg').toLowerCase().replace('jpeg', 'jpg');
+      out.push({ name: `${String(i + 1).padStart(4, '0')}.${ext}`, data });
+    }
+    return out;
+  }
+
   /** The job's source, streamed (only while it is being converted). */
   jobSource(id: number) {
     return this.sourceOf(this.converting(id));

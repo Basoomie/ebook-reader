@@ -1,0 +1,2834 @@
+[
+{
+"unit": 126,
+"names": {
+"title": "FAIRY TAIL フェアリーテイル",
+"volume": 47,
+"part": null,
+"range": null,
+"authors": [
+"真島ヒロ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Fairy Tail"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "No store record has its title and volume",
+"lines": []
+},
+{
+"unit": 70,
+"names": {
+"title": "Doraemon Plus",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": false,
+"series": "old"
+},
+"native": "ドラえもんプラス",
+"alt": false,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart)",
+"lines": []
+},
+{
+"unit": 348,
+"names": {
+"title": "NTR Netsuzou Trap",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": false,
+"series": "old"
+},
+"native": "捏造トラップ―NTR―",
+"alt": false,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (26 bits apart)",
+"lines": [
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"電話03-5312-7427(編集部)",
+"03-5312-6150(販売部)",
+"IDコミックスISBN978-4-7580-7659-3"
+]
+},
+{
+"unit": 672,
+"names": {
+"title": "桜Trick アンソロジーコミック",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [
+"アンソロジー"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "桜Trick"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "The library has this volume already (桜Trick 1巻, Calibre book 7906): look at both before it is added",
+"lines": []
+},
+{
+"unit": 9,
+"names": {
+"title": "まばたき",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "まばたき"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "No store record has its title and volume",
+"lines": []
+},
+{
+"unit": 22,
+"names": {
+"title": "姉の友人",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "姉の友人"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (18 bits apart)",
+"lines": [
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"電話・03-5373-7001(代表)",
+"初出:トーチweb2019年7月～2019年12月&描き下ろし",
+"ISBN978-4-8458-6059-3 C0979 Printed in Japan",
+"100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000チエー"
+]
+},
+{
+"unit": 263,
+"names": {
+"title": "Kobayashi-san Maid Drago",
+"volume": 8,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": false,
+"series": "Kobayashi-san Maid Drago v08b"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"初出「月刊アクション」2018年4月号～2019年1月号",
+"発行所株式会社双葉社162・8540東京都新宿区東五軒町3・28",
+"電話03-5261-4818(営業)03-5261-4804(編集)",
+"【電話】03・5261・4822(製作部)定価はカバーに表示してあります。",
+"ISBN978-4-575-85267.7 C9979"
+]
+},
+{
+"unit": 276,
+"names": {
+"title": "夏目友人帳 公式ファンブック",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Natsumes Book of Friends"
+},
+"native": null,
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume",
+"lines": [
+"1929979006488",
+"9784592186960",
+"ISBN978-4-592-18696-0",
+"9784592186960",
+"1929979006488",
+"ISBN978-4-592-18696-0",
+"電話・編集03(3526)8035",
+"販売03 (3526) 8010",
+"制作 03 (3526) 8020",
+"ISBN978-4-592-18696-0"
+]
+},
+{
+"unit": 582,
+"names": {
+"title": "特装版付録 SPECIAL BOOK",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [
+"特装版"
+],
+"japanese": true,
+"series": "Toradora"
+},
+"native": "とらドラ！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048674003",
+"title": "とらドラ! : 特装版",
+"vol": "2",
+"creators": [
+"竹宮, ゆゆこ, 1978-",
+"絶叫"
+]
+},
+{
+"isbn": "4840234388",
+"title": "とらドラ!",
+"vol": "2",
+"creators": [
+"竹宮, ゆゆこ, 1978-"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 9784048674003, 4840234388), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 410,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-178721-7 (な) Printed in Japan",
+"ISBN4-06-178721-7"
+]
+},
+{
+"unit": 411,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-178731-4",
+"(1000000000404a)はさぞかし"
+]
+},
+{
+"unit": 412,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-178744-6",
+"1000000000000000000000",
+"あげてあげて,000000000000000",
+"ISBN4-06-178744-6(な) Printed in Japan",
+"2003/11/20 No.35"
+]
+},
+{
+"unit": 413,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-178753-5",
+"ISBN4-06-178753-5(な)"
+]
+},
+{
+"unit": 414,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-178764-0",
+"19999499943943",
+"100円が1000000万円を求めること",
+"ISBN4-06-178764-0(な)Printed in Japan"
+]
+},
+{
+"unit": 415,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 6,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061787728",
+"1910279003901",
+"ISBN4-06-178772-1",
+"(二十五年)に於て、 ( ) ( ) (2) (2) (2) (2) (2) (2) (2) (2(2) (2(2) (2) (2) (28",
+"1000000000000000000000万円を100円",
+"100000000000000",
+"北海道の危機なん、たまれたそれから 6000000000000000000000000",
+"$000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"ISBN4-06-178772-1(な)"
+]
+},
+{
+"unit": 416,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 7,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061787810",
+"1919979003907",
+"ISBN4-06-178781-0",
+"0,00000000000000000000",
+"2413361515151",
+"2000000000000000000000",
+"ISBN4-06-178781-0(な)Printed in Japan",
+"2004/05/16No.42"
+]
+},
+{
+"unit": 417,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 8,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061787902",
+"1919979003907"
+]
+},
+{
+"unit": 418,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 9,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061787971",
+"ISBN4-06-178797-7",
+"1919979003907",
+"1000000000000000000000",
+"ISBN4-06-178797-7(な)Printed in Japan"
+]
+},
+{
+"unit": 419,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 10,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"0,00000000000000000000",
+"9784061788060",
+"1919979003907",
+"10000000000000000000"
+]
+},
+{
+"unit": 420,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 11,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788091",
+"ISBN4-06-178809-4",
+"ISBN4-06-178809-4(な)Printed in Japan"
+]
+},
+{
+"unit": 421,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 12,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788145",
+"ISBN4-06-178814-0",
+"1919979003907",
+"128 100 10 1,,,00(12 (127 (126",
+"ISBN4-06-178814-0(な)Printed in Japan"
+]
+},
+{
+"unit": 422,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 13,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788206",
+"ISBN4-06-178820-5",
+"20000000000000000000",
+"ISBN4-06-178820-5(な)Printed in Japan"
+]
+},
+{
+"unit": 423,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 14,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788268",
+"ISBN4-06-178826-4",
+"1919979003907",
+"1000000000000000000000",
+"(電話03-5395-3603)",
+"ISBN4-06-178826-4(な)Printed in Japan"
+]
+},
+{
+"unit": 424,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 15,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788350",
+"ISBN4-06-178835-3",
+"(電話03-5395-3603)",
+"ISBN4-06-178835-3(な)Printed in Japan"
+]
+},
+{
+"unit": 425,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 16,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788411",
+"ISBN4-06-178841-8",
+"1919979004003",
+"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"(3 かい30000000000000000",
+"(電話03-5395-3603)",
+"ISBN4-06-178841-8(な)Printed in Japan"
+]
+},
+{
+"unit": 426,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 17,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788497",
+"ISBN4-06-178849-3",
+"1919979004003",
+"(電話03-5395-3603)",
+"ISBN4-06-178849-3(な)Printed in Japan"
+]
+},
+{
+"unit": 427,
+"names": {
+"title": "美少女戦士セーラームーン",
+"volume": 18,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Sailor Moon"
+},
+"native": "美少女戦士セーラームーン",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"9784061788589",
+"ISBN4-06-178858-2",
+"1929979003906",
+"12.88 198 1988 1988 198 1988 1988 199981,000",
+"(電話03-5395-3603)",
+"ISBN4-06-178858-2 (な) Printed in Japan"
+]
+},
+{
+"unit": 504,
+"names": {
+"title": "Mahouka Koukou Rettousei Natsuyasu",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": false,
+"series": "The Irregular at Magic HS"
+},
+"native": null,
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"102-8177東京都千代田区富士見2-13-3",
+"03-3238-8745(営業)",
+"102-8584東京都千代田区富士見1-8-19",
+"03-5216-8398(編集)"
+]
+},
+{
+"unit": 505,
+"names": {
+"title": "Mahouka Koukou Rettousei Natsuyasu",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": false,
+"series": "The Irregular at Magic HS"
+},
+"native": null,
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume (NDL Search: no print record of this volume)",
+"lines": [
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"102-8177東京都千代田区富士見2-13-3",
+"03-3238-8745(営業)",
+"102-8584東京都千代田区富士見1-8-19",
+"03-5216-8398(編集)",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+]
+},
+{
+"unit": 554,
+"names": {
+"title": "To LOVEる ダークネス",
+"volume": 17,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To LOVEる ダークネス カラー版"
+},
+"native": null,
+"alt": false,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (14 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"リント 10000000000000"
+]
+},
+{
+"unit": 626,
+"names": {
+"title": "よつばと",
+"volume": 14,
+"part": null,
+"range": null,
+"authors": [
+"あずまきよひこ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048937054",
+"title": "よつばと!",
+"vol": "14",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048937054), but no cover to compare with its first page)",
+"lines": [
+"ISBN978-4-04-893705-4",
+"102-8177東京都千代田区富士見2-13-3",
+"電話:0570-06-4008(ナビダイヤル)",
+"[電話]0570-06-4008(土日祝日を除く11時～13時、14時～17時)",
+"初出＝月刊コミック電撃大王 2016年278月号、2017年25610",
+"Printed in Japan ISBN978-4-04-893705-4 C9979"
+]
+},
+{
+"unit": 627,
+"names": {
+"title": "よつばと!",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "4840224668",
+"title": "よつばと!",
+"vol": "1",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048690669",
+"title": "よつばと!",
+"vol": "1",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 4840224668, 9784048690669), but no cover to compare with its first page)",
+"lines": [
+"9784840224666",
+"1929979006006",
+"ISBN4-8402-2466-8",
+"電話03-52815215(編集)",
+"電話03-3238-8605(営業)",
+"(03・3401・2382)にご連絡ください。",
+"ISBN4-8402-2466-8 C9979"
+]
+},
+{
+"unit": 628,
+"names": {
+"title": "よつばと!",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "4840226741",
+"title": "よつばと!",
+"vol": "2",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048691888",
+"title": "よつばと!",
+"vol": "2",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 4840226741, 9784048691888), but no cover to compare with its first page)",
+"lines": [
+"9784840226745",
+"1929979006006",
+"ISBN4-8402-2674-1",
+"電話03-3238-8605(営業)",
+"(03・3401・2382)にご連絡ください。",
+"ISBN4-8402-2674-1 C9979"
+]
+},
+{
+"unit": 629,
+"names": {
+"title": "よつばと!",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "4840228957",
+"title": "よつばと!",
+"vol": "3",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048692946",
+"title": "よつばと!",
+"vol": "3",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 4840228957, 9784048692946), but no cover to compare with its first page)",
+"lines": [
+"9784840228954",
+"1929979006006",
+"ISBN4-8402-2895-7",
+"E006 6299799799999999",
+"電話03-52815215(編集)",
+"62660 COGGPC・20000-",
+"(1) (191919191919) 19191911119"
+]
+},
+{
+"unit": 630,
+"names": {
+"title": "よつばと!",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "484023163X",
+"title": "よつばと!",
+"vol": "4",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048668507",
+"title": "よつばと!",
+"vol": "4",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 484023163X, 9784048668507), but no cover to compare with its first page)",
+"lines": [
+"9784840231633",
+"1929979006006",
+"電話03-5281-5215(編集)",
+"電話03-3238-8605(営業)",
+"(03・3401・2382)にご連絡ください。",
+"ISBN4-8402-3163-X C9979"
+]
+},
+{
+"unit": 631,
+"names": {
+"title": "よつばと!",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "4840234418",
+"title": "よつばと!",
+"vol": "5",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048668514",
+"title": "よつばと!",
+"vol": "5",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 4840234418, 9784048668514), but no cover to compare with its first page)",
+"lines": [
+"9784840234412",
+"1929979006006",
+"ISBN4-8402-3441-8",
+"電話03-5281-5215(編集)",
+"102-8177東京都千代田区富士見2-13-3",
+"電話03-3238-8605(営業)",
+"日本著作権センター(03・3401・2382)にご連絡ください。",
+"Printed in Japan ISBN4-8402-3441-8 C9979"
+]
+},
+{
+"unit": 632,
+"names": {
+"title": "よつばと!",
+"volume": 6,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "4840237026",
+"title": "よつばと!",
+"vol": "6",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048690676",
+"title": "よつばと!",
+"vol": "6",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 4840237026, 9784048690676), but no cover to compare with its first page)",
+"lines": [
+"9784840237024",
+"1929979006006",
+"ISBN4-8402-3702-6",
+"E0069999999997999979",
+"電話03-52815215(編集)",
+"電話03-3238-8605(営業)",
+"(03・3401・2382)にご連絡ください。",
+"ISBN4-8402-3702-6 C9979"
+]
+},
+{
+"unit": 633,
+"names": {
+"title": "よつばと!",
+"volume": 7,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784840240536",
+"title": "よつばと!",
+"vol": "7",
+"creators": [
+"あずま, きよひこ"
+]
+},
+{
+"isbn": "9784048691024",
+"title": "よつばと!",
+"vol": "7",
+"creators": [
+"あずま きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print records of this volume (ISBN 9784840240536, 9784048691024), but no cover to compare with its first page)",
+"lines": [
+"1929979006006",
+"9784840240536",
+"ISBN978-4-8402-4053-6",
+"9784840240536",
+"1929979006006",
+"ISBN978-4-8402-4053-6",
+"ます「よつばと!」2008カレンダー2007月11月30日発売",
+"せまのよつばとひめくり20082008月3月10日発売予定",
+"電話03-5281-5215(編集)",
+"102-8177東京都千代田区富士見2-13-3",
+"電話03-3238-8605(営業)",
+"日本著作権センター(03・3401・2382)にご連絡ください。",
+"Printed in Japan ISBN978-4-8402-4053-6 C9979"
+]
+},
+{
+"unit": 634,
+"names": {
+"title": "よつばと!",
+"volume": 8,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048671514",
+"title": "よつばと!",
+"vol": "8",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048671514), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 635,
+"names": {
+"title": "よつばと!",
+"volume": 9,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048682473",
+"title": "よつばと!",
+"vol": "9",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048682473), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 636,
+"names": {
+"title": "よつばと!",
+"volume": 10,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048701433",
+"title": "よつばと!",
+"vol": "10",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048701433), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 637,
+"names": {
+"title": "よつばと!",
+"volume": 11,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048860970",
+"title": "よつばと!",
+"vol": "11",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048860970), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 638,
+"names": {
+"title": "よつばと!",
+"volume": 12,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048913522",
+"title": "よつばと!",
+"vol": "12",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048913522), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 639,
+"names": {
+"title": "よつばと!",
+"volume": 13,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yotsuba"
+},
+"native": "よつばと！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048655941",
+"title": "よつばと!",
+"vol": "13",
+"creators": [
+"あずま, きよひこ"
+]
+}
+],
+"held": "No store record has its title and volume (NDL Search: print record of this volume (ISBN 9784048655941), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 241,
+"names": {
+"title": "涼宮ハルヒの憂鬱 アンソロジー",
+"volume": null,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Melancholy of Haruhi Suzumiya"
+},
+"native": "涼宮ハルヒの憂鬱",
+"alt": true,
+"ndlPrints": [],
+"held": "No store record has its title and volume",
+"lines": [
+"9784047152267",
+"ISBN978-4-04-715226-7",
+"1920979005600",
+"102-8078東京都千代田区富士見2-13-3電話/(03)3238-8663(編集)",
+"102-8177東京都千代田区富士見2-13-3電話/(03)3238-8521(営業)",
+"ISBN978-4-04-715226-7C0979"
+]
+},
+{
+"unit": 529,
+"names": {
+"title": "とらぶる",
+"volume": 10,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (16 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088745435",
+"1929979003906",
+"ISBN978-4-08-874543-5",
+"1929979003906",
+"ISBN978-4-08-874543-5",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874543-5 C9979"
+]
+},
+{
+"unit": 428,
+"names": {
+"title": "しろくまカフェ",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [
+"ヒガアロハ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Shirokuma Cafe"
+},
+"native": "しろくまカフェ",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"00000000000000000000000",
+"『月刊flowers』2006年4、5、10、11月号、2007年1～3.",
+"101-8001東京都千代田区一ツ橋2-3-1",
+"TEL販売03-5281-3556/編集03-3230-5826",
+"社負担にて、お取り替えいたします。制作局TEI.0120-336-082",
+"TEL03-3401-2382の許諾を受けてください。",
+"ISBN978-4-09-167030-4",
+"9784091670304",
+"1929979006488",
+"ISBN978-4-09-167030-4"
+]
+},
+{
+"unit": 429,
+"names": {
+"title": "しろくまカフェ",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [
+"ヒガアロハ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Shirokuma Cafe"
+},
+"native": "しろくまカフェ",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"『月刊flowers』2009年5、6月号、2008年3、4、6、5、7、8月号、",
+"『flowers増刊凛花」第4号、「月刊flowers」9～12月号、2009年1、2、4、3月号、",
+"101-8001東京都千代田区一ツ橋2-3-1",
+"TEL販売03-5281-3556/編集03-3230-5826",
+"社負担にて、お取り替えいたします。制作局TE1,0120-336-082",
+"TE1.03-3401-2382の許諾を受けてください。",
+"ISBN978-4-09-167038-0",
+"10000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"9784091670380",
+"1929979006488",
+"ISBN978-4-09-167038-0"
+]
+},
+{
+"unit": 430,
+"names": {
+"title": "しろくまカフェ",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [
+"ヒガアロハ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Shirokuma Cafe"
+},
+"native": "しろくまカフェ",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (18 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"『月刊flowers』2010年1～3月号、2009年12月号、2010年4月号、",
+"「月刊flowers」2010年5、6、8、10、11月号.",
+"2009年10、11月号、2010年7月号増刊「凍花」、",
+"101-8001東京都千代田区一ツ橋2-3-1",
+"TEL販売03-5281-3556/編集03-3230-5826",
+"社負担にて,お取り替えいたします。制作局TEL,0120-336-082",
+"注入日本複製権センター(IRRC)TEL03-3401-2382の許諾を受けてください.",
+"ISBN978-4-09-167046-5",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"9784091670465",
+"ISBN978-4-09-167046-5"
+]
+},
+{
+"unit": 431,
+"names": {
+"title": "しろくまカフェ",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [
+"ヒガアロハ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Shirokuma Cafe"
+},
+"native": "しろくまカフェ",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (18 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"WEBコミック「dコミック」2010年～2011年、「月刊flowers」2010年9月～2011年2月号、",
+"2011年3月号増刊『凍花』、2011年7月号増刊『漢花」、2010年11月号増刊『遺花」、",
+"101-8001東京都千代田区一ツ橋2-3-1",
+"TEL販売03-5281-3556/編集03-3230-5826",
+"社負担にて、お取り替えいたします。製作局TEL0120-336-082",
+"法人日本複製権センター(IRRC)TEL03-3401-2382の許諾を受けてください。",
+"ISBN978-4-09-167052-6",
+"9784091670526",
+"1929979006488",
+"ISBN978-4-09-167052-6"
+]
+},
+{
+"unit": 432,
+"names": {
+"title": "しろくまカフェ",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [
+"ヒガアロハ"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Shirokuma Cafe"
+},
+"native": "しろくまカフェ",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (18 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784091670564",
+"ISBN978-4-09-167056-4",
+"1,00000000000000000000",
+"描きおろし、「月刊11flowers」2013年6月号、2012年3月増刊『凍花」、10月号、1月号、「ちゃお」",
+"5月号、月刊11f10年7月号、2012年5月号、4月号、11月号、11月号、11月号、11月号、",
+"9月号、12月号、2013年1～3月号、2008年11月号増刊『漢花」、2012年3月号、2013年5月号",
+"101-8001東京都千代田区一ツ橋2-3-1",
+"TEL販売03-5281-3556/編集03-3230-5826",
+"社負担にてお取り替えいたします。020120-336-082",
+"法人日本複製権センター(JRRC)TEL03-3401-2382の許諾を受けてください。",
+"ISBN978-4-09-167056-4"
+]
+},
+{
+"unit": 520,
+"names": {
+"title": "とらぶる",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088742786",
+"1929979003906",
+"ISBN4-08-874278-8",
+"9784088742786",
+"1929979003906",
+"ISBN4-08-874278-8",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN4-08-874278-8 C9979"
+]
+},
+{
+"unit": 521,
+"names": {
+"title": "とらぶる",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088743226",
+"1929979003906",
+"ISBN978-4-08-874322-6",
+"9784088743226",
+"ISBN978-4-08-874322-6",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874322-6 C9979"
+]
+},
+{
+"unit": 522,
+"names": {
+"title": "とらぶる",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088743455",
+"1929979003906",
+"ISBN978-4-08-874345-5",
+"9784088743455",
+"1929979003906",
+"ISBN978-4-08-874345-5",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874345-5 C9979"
+]
+},
+{
+"unit": 523,
+"names": {
+"title": "とらぶる",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088743707",
+"1929979003906",
+"ISBN978-4-08-874370-7",
+"9784088743707",
+"1929979003906",
+"ISBN978-4-08-874370-7",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874370-7 C9979"
+]
+},
+{
+"unit": 524,
+"names": {
+"title": "とらぶる",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088744056",
+"1929979003906",
+"ISBN978-4-08-874405-6",
+"9784088744056",
+"ISBN978-4-08-874405-6",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874405-6 C9979"
+]
+},
+{
+"unit": 525,
+"names": {
+"title": "とらぶる",
+"volume": 6,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (16 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088744285",
+"1929979003906",
+"ISBN978-4-08-874428-5",
+"1929979003906",
+"ISBN978-4-08-874428-5",
+"1.J.Jリジナルグッスリルグップ0000000ドジイドグル車2号2号図",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+]
+},
+{
+"unit": 526,
+"names": {
+"title": "とらぶる",
+"volume": 7,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088744698",
+"1929979003906",
+"ISBN978-4-08-874469-8",
+"9784088744698",
+"ISBN978-4-08-874469-8",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874469-8 C9979"
+]
+},
+{
+"unit": 527,
+"names": {
+"title": "とらぶる",
+"volume": 8,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088744889",
+"1929979003906",
+"ISBN978-4-08-874488-9",
+"9784088744889",
+"1929979003906",
+"ISBN978-4-08-874488-9",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874488-9 C9979"
+]
+},
+{
+"unit": 528,
+"names": {
+"title": "とらぶる",
+"volume": 9,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088745145",
+"1929979003906",
+"ISBN978-4-08-874514-5",
+"9784088745145",
+"1929979003906",
+"ISBN978-4-08-874514-5",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874514-5 C9979"
+]
+},
+{
+"unit": 530,
+"names": {
+"title": "とらぶる",
+"volume": 11,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (16 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"9784088745671",
+"1929979004002",
+"ISBN978-4-08-874567-1",
+"9784088745671",
+"1929979004002",
+"ISBN978-4-08-874567-1",
+"E004440440099999979 E0"
+]
+},
+{
+"unit": 531,
+"names": {
+"title": "とらぶる",
+"volume": 12,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN978-4-08-874618-0",
+"9784088746180",
+"1929979004002",
+"ISBN978-4-08-874618-0",
+"C9979 14400979 94000000",
+"1929979004002",
+"ISBN978-4-08-874618-0",
+"C9979 14400979 94000000",
+"100000000000000000",
+"電話 東京 03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874618-0 C9979"
+]
+},
+{
+"unit": 532,
+"names": {
+"title": "とらぶる",
+"volume": 13,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088746524",
+"title": "To loveる(とらぶる)",
+"vol": "vol.13 (祭りの夜に)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: print record of this volume (ISBN 9784088746524), but no cover to compare with its first page)",
+"lines": [
+"9784088746524",
+"1929979004002",
+"ISBN978-4-08-874652-4",
+"ISBN978-4-08-874652-4",
+"9784088746524",
+"1929979004002",
+"ISBN978-4-08-874652-4",
+"500000000000000000000000",
+"9784088746524",
+"1929979004002",
+"ISBN978-4-08-874652-4",
+"2515 HUMAL 4787875500",
+"電話 東京 03(5211)2651",
+"03(3230)6233(編集部)",
+"電話 東京 03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874652-4 C9979"
+]
+},
+{
+"unit": 533,
+"names": {
+"title": "とらぶる",
+"volume": 14,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088746760",
+"title": "To loveる(とらぶる)",
+"vol": "vol.14 (恋友)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (18 bits apart) (NDL Search: print record of this volume (ISBN 9784088746760), but no cover to compare with its first page)",
+"lines": [
+"1,,000000000000円",
+"9784088746760",
+"ISBN978-4-08-874676-0",
+"ISBN978-4-08-874676-0",
+"9784088746760",
+"1929979004002",
+"ISBN978-4-08-874676-0",
+"9784088746760",
+"1929979004002",
+"ISBN978-4-08-874676-0",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874676-0 C9979"
+]
+},
+{
+"unit": 575,
+"names": {
+"title": "とらドラ!",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [
+"竹宮ゆゆこ",
+"絶叫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Toradora"
+},
+"native": "とらドラ！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048674003",
+"title": "とらドラ! : 特装版",
+"vol": "2",
+"creators": [
+"竹宮, ゆゆこ, 1978-",
+"絶叫"
+]
+},
+{
+"isbn": "4840234388",
+"title": "とらドラ!",
+"vol": "2",
+"creators": [
+"竹宮, ゆゆこ, 1978-"
+]
+}
+],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: print records of this volume (ISBN 9784048674003, 4840234388), but no cover to compare with its first page)",
+"lines": [
+"1920076008504",
+"ISBN978-4-04-867400-3",
+"- -P0 000000000000000",
+"1920076008504",
+"ISBN978-4-04-867400-3",
+"9784048674003",
+"1920076008504",
+"SBN978-4-04-867400-3",
+"com com the the the the the the the the the the the the and the the and the the and0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"the the the the the the the the the the the the the the the and the the the the the the the the the0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"160-8326東京都新宿区西新宿4-34-7",
+"電話03-6866-7306(編集)",
+"102-8177東京都千代田区富士見2-13-3",
+"電話03-3238-8605(営業)",
+"ISBN978-4-04-867400-3C0076",
+"初出月刊電撃大王2008年5月号～10月号、12月号、2009年1月号"
+]
+},
+{
+"unit": 534,
+"names": {
+"title": "とらぶる",
+"volume": 15,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088747149",
+"title": "To loveる(とらぶる)",
+"vol": "vol.15 (花びら姫)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: print record of this volume (ISBN 9784088747149), but no cover to compare with its first page)",
+"lines": [
+"9784088747149",
+"1929979004002",
+"ISBN978-4-08-874714-9",
+"ISBN978-4-08-874714-9",
+"2000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"9784088747149",
+"1929979004002",
+"ISBN978-4-08-874714-9",
+"9784088747149",
+"1929979004002",
+"ISBN978-4-08-874714-9",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874714-9 C9979"
+]
+},
+{
+"unit": 535,
+"names": {
+"title": "とらぶる",
+"volume": 16,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088747361",
+"title": "To loveる(とらぶる)",
+"vol": "vol.16 (男子とチョコと…私)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: print record of this volume (ISBN 9784088747361), but no cover to compare with its first page)",
+"lines": [
+"ISBN978-4-08-874736-1",
+"9784088747361",
+"1929979004002",
+"ISBN978-4-08-874736-1",
+"9784088747361",
+"1929979004002",
+"ISBN978-4-08-874736-1",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874736-1 C9979"
+]
+},
+{
+"unit": 536,
+"names": {
+"title": "とらぶる",
+"volume": 17,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088747651",
+"title": "To loveる(とらぶる)",
+"vol": "vol.17 (オンナノコノキモチ)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: print record of this volume (ISBN 9784088747651), but no cover to compare with its first page)",
+"lines": [
+"ISBN978-4-08-874765-1",
+"9784088747651",
+"1929979004002",
+"ISBN978-4-08-874765-1",
+"E00499977999999999799",
+"978408874765'",
+"1929979004002",
+"ISBN978-4-08-874765-1",
+"E00499977999999999799",
+"電話東京03(5211)2651",
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-874765-1 C9979"
+]
+},
+{
+"unit": 537,
+"names": {
+"title": "とらぶる",
+"volume": 18,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "To Love Ru"
+},
+"native": "To LOVEる -とらぶる-",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784088700229",
+"title": "To loveる(とらぶる)",
+"vol": "vol.18 (大スキ)",
+"creators": [
+"矢吹, 健太朗"
+]
+}
+],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: print record of this volume (ISBN 9784088700229), but no cover to compare with its first page)",
+"lines": [
+"03(3230)6233(編集部)",
+"電話東京03(3230)6191(販売部)",
+"03(3230)6076(読者係)",
+"ISBN978-4-08-908105-1 C9979"
+]
+},
+{
+"unit": 576,
+"names": {
+"title": "とらドラ!",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [
+"竹宮ゆゆこ",
+"絶叫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Toradora"
+},
+"native": "とらドラ！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048683685",
+"title": "とらドラ!",
+"vol": "3",
+"creators": [
+"竹宮, ゆゆこ, 1978-",
+"絶叫"
+]
+},
+{
+"isbn": "4840235511",
+"title": "とらドラ!",
+"vol": "3",
+"creators": [
+"竹宮, ゆゆこ, 1978-"
+]
+}
+],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: print records of this volume (ISBN 9784048683685, 4840235511), but no cover to compare with its first page)",
+"lines": [
+"1929979005702",
+"9784048683685",
+"ISBN978-4-04-868368-5",
+"160-8326東京都新宿区西新宿4-34-7",
+"電話03-6866-7306(編集)",
+"102-8177東京都千代田区富士見2-13-3",
+"電話03-3238-8605(営業)",
+"ISBN978-4-04-868368-5C9979",
+"ISBN978-4-04-868368-5 C9979",
+"初出月刊電撃大王2009年3月号～4月号、6月号～12月号、2010年1月号"
+]
+},
+{
+"unit": 579,
+"names": {
+"title": "とらドラ!",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [
+"竹宮ゆゆこ",
+"絶叫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Toradora Manga v04"
+},
+"native": "とらドラ！",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048702447",
+"title": "とらドラ!",
+"vol": "4",
+"creators": [
+"竹宮, ゆゆこ, 1978-",
+"絶叫"
+]
+},
+{
+"isbn": "9784840236812",
+"title": "とらドラ!",
+"vol": "4",
+"creators": [
+"竹宮, ゆゆこ, 1978-"
+]
+}
+],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: print records of this volume (ISBN 9784048702447, 9784840236812), but no cover to compare with its first page)",
+"lines": [
+"10,000000000000000006%0,00",
+"20000000000000000000000"
+]
+},
+{
+"unit": 23,
+"names": {
+"title": "鉄腕アトム 別巻",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"雑誌41933-51ISBN4-06-173251-XC9979\\563E(3)"
+]
+},
+{
+"unit": 24,
+"names": {
+"title": "鉄腕アトム 別巻",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173252-8(マ)Printed in Japan",
+"雑誌41933-52 ISBN4-06-173252-8C9979\\534E(3)"
+]
+},
+{
+"unit": 25,
+"names": {
+"title": "鉄腕アトム",
+"volume": 1,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"雑誌41933-21 ISBN4-06-173221-8 C9979 \\563E (3)",
+"雑誌41933-21 ISBN4-06-173221-8 C9979 \\563E (3)"
+]
+},
+{
+"unit": 26,
+"names": {
+"title": "鉄腕アトム",
+"volume": 2,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173222-6(マ)Printed in Japan",
+"雑誌41933-22ISBN4-06-17322-6C997979563E(3)"
+]
+},
+{
+"unit": 27,
+"names": {
+"title": "鉄腕アトム",
+"volume": 3,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173223-4(マ)Printed in Japan",
+"雑誌41933-23ISBN4-06-173223-4C9979\\563E(2)"
+]
+},
+{
+"unit": 28,
+"names": {
+"title": "鉄腕アトム",
+"volume": 4,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173224-2(マ)Printed in Japan",
+"雑誌41933-24ISBN4-06-173224-2C9979563E(4)"
+]
+},
+{
+"unit": 29,
+"names": {
+"title": "鉄腕アトム",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173225-0(マ)Printed in Japan",
+"雑誌41933-25ISBN4-06-173225-0C9979\\563E(3)"
+]
+},
+{
+"unit": 30,
+"names": {
+"title": "鉄腕アトム",
+"volume": 6,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"10000000000000000000",
+"$,,,0000000000000",
+"1313131(31 未来人カオス(1)",
+"0.00000000000000000000",
+"239238 237 236 235 234234 232 232 230 229228",
+"0.0000000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"0.0000000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"......000..2010201.....",
+"0,00000000000000000000",
+"0,00000000000000000000",
+"0,0000000000000000000000",
+"0,0000000000000000000000",
+"0.0000000000000000000000",
+"雑誌41933-26ISBN4-06-173226-9C997979 +563E (4)"
+]
+},
+{
+"unit": 31,
+"names": {
+"title": "鉄腕アトム",
+"volume": 7,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"0.00000000000000000000",
+"0.00000000000000000000",
+"0,0000000000000000000000",
+"0,000000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"0.00000000000000000000",
+"00000000//1911010/09.2",
+"1...,,,,,.,.91172.000000",
+"0.0000000000000000000000",
+"0,0000000000000000000000",
+"0.0000000000000000000000",
+"雑誌 41933-27 ISBN4-06-173227-7 C9979 \\583E (4"
+]
+},
+{
+"unit": 32,
+"names": {
+"title": "鉄腕アトム",
+"volume": 8,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"0.00000000000000000000",
+"0.00000000000000000000",
+"111111111111111",
+"191919191991 191911111111111111111111119",
+"$0000000000000000000000",
+"12000000000000000000)(7)",
+"0.000000000000000000000",
+"6,,0,0000000000000000000",
+"13333111111111111)",
+"0,000000000000000000000",
+"0.00000000000000000000",
+"0.0000000000000000000000",
+"00,0000000000000000000",
+"0,00000000000000000000",
+"雑誌41933-28ISBN4-06-173228-5C9979 +563E(3)"
+]
+},
+{
+"unit": 33,
+"names": {
+"title": "鉄腕アトム",
+"volume": 9,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"2000000000000000000000",
+"ISBN4-06-173229-3(マ)Printed in Japan",
+"雑誌41933-29ISBN4-06-173229-3C9979\\563E(3)"
+]
+},
+{
+"unit": 34,
+"names": {
+"title": "鉄腕アトム",
+"volume": 10,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"00,0000000000000000000",
+"ISBN4-06-173230-7 (▽)Printed in Japan",
+"雑誌41933-30ISBN4-06-173230-7C9979\\563E(3)"
+]
+},
+{
+"unit": 35,
+"names": {
+"title": "鉄腕アトム",
+"volume": 11,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173231-5(マ)Printed in Japan",
+"雑誌41933-31ISBN4-06-173231-5C9979\\563E(3)"
+]
+},
+{
+"unit": 36,
+"names": {
+"title": "鉄腕アトム",
+"volume": 12,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173232-3(マ)Printed in Japan",
+"雑誌41933-32ISBN4-06-173232-3 C9979 \\563E (3)"
+]
+},
+{
+"unit": 37,
+"names": {
+"title": "鉄腕アトム",
+"volume": 13,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173233-1 (マ) Printed in Japan",
+"雑誌 41933-33 ISBN4-06-173233-1 C9979 +534E (3)"
+]
+},
+{
+"unit": 38,
+"names": {
+"title": "鉄腕アトム",
+"volume": 14,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (26 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"雑誌41933-34 ISBN4-06-173234-X C9979 \\563E (3)"
+]
+},
+{
+"unit": 39,
+"names": {
+"title": "鉄腕アトム",
+"volume": 15,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173235-8(マ)Printed in Japan",
+"雑誌41933-35ISBN4-06-173235-8C9979\\563E(3)"
+]
+},
+{
+"unit": 40,
+"names": {
+"title": "鉄腕アトム",
+"volume": 16,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173236-6 (マ) Printed in Japan",
+"雑誌41933-36ISBN4-06-173236-6-6 C9979 \\563E (3)"
+]
+},
+{
+"unit": 41,
+"names": {
+"title": "鉄腕アトム",
+"volume": 17,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (24 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173237-4(マ) Printed in Japan"
+]
+},
+{
+"unit": 42,
+"names": {
+"title": "鉄腕アトム",
+"volume": 18,
+"part": null,
+"range": null,
+"authors": [
+"手塚治虫"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Astro Boy"
+},
+"native": "鉄腕 アトム",
+"alt": true,
+"ndlPrints": [],
+"held": "The store record’s cover is not its first page (18 bits apart) (NDL Search: no print record of this volume)",
+"lines": [
+"ISBN4-06-173238-2(マ)Printed in Japan",
+"雑誌41933-38 ISBN4-06-173238-2 C9979 +563E (3)"
+]
+},
+{
+"unit": 342,
+"names": {
+"title": "のんのんびより 第8.",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Non Non Biyori"
+},
+"native": "のんのんびより",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784840150019",
+"title": "のんのんびより",
+"vol": "5",
+"creators": [
+"あっと"
+]
+}
+],
+"held": "The store record’s cover is not its first page (26 bits apart) (NDL Search: print record of this volume (ISBN 9784840150019), but no cover to compare with its first page)",
+"lines": [
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"102-8177東京都千代田区富士見2-13-3",
+"0570-002-001(カスタマーサポートセンター)"
+]
+},
+{
+"unit": 663,
+"names": {
+"title": "ゆるゆり 第10.",
+"volume": 5,
+"part": null,
+"range": null,
+"authors": [],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Yuru Yuri"
+},
+"native": "ゆるゆり",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784758006965",
+"title": "ゆるゆり : コミックアンソロジー",
+"vol": "vol. 5",
+"creators": []
+}
+],
+"held": "The store record’s cover is not its first page (22 bits apart) (NDL Search: print record of this volume (ISBN 9784758006965), but no cover to compare with its first page)",
+"lines": []
+},
+{
+"unit": 729,
+"names": {
+"title": "狼と香辛料",
+"volume": 16,
+"part": null,
+"range": null,
+"authors": [
+"小梅けいと",
+"支倉凍砂"
+],
+"label": null,
+"marks": [],
+"japanese": true,
+"series": "Spice and Wolf"
+},
+"native": "狼と香辛料",
+"alt": true,
+"ndlPrints": [
+{
+"isbn": "9784048702652",
+"title": "狼と香辛料",
+"vol": "16 (太陽の金貨 下)",
+"creators": [
+"支倉, 凍砂"
+]
+},
+{
+"isbn": "9784048935968",
+"title": "狼と香辛料",
+"vol": "16",
+"creators": [
+"小梅, けいと"
+]
+}
+],
+"held": "The store record’s cover is not its first page (20 bits apart) (NDL Search: print records of this volume (ISBN 9784048702652, 9784048935968), but no cover to compare with its first page)",
+"lines": []
+}
+]
