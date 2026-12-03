@@ -232,11 +232,11 @@ export class ArrivalStage5 {
         const a = appliedTags.get(view.libraryId, uuid) as { value_json: string } | undefined;
         const added = a ? ((JSON.parse(a.value_json) as { added?: string[] }).added ?? []) : [];
         const format = formats.get(uuid) ?? null;
-        // 画像のみ never stays on a book whose own file has text (stage 5 rules 4).
+        // 画像のみ never stays on, nor is added to, a book whose own file has text (stage 5 rules 4).
         const imageOnly = vocab.formats['image-only']?.ja ?? null;
         const textFile =
           imageOnly !== null &&
-          b.tags.includes(imageOnly) &&
+          (b.tags.includes(imageOnly) || format === 'image-only') &&
           (this.deps.analysis.loadRef(view.libraryId, uuid)?.file?.chars ?? 0) >=
             IMAGE_ONLY_MAX_CHARS;
         const ch = tagChange(

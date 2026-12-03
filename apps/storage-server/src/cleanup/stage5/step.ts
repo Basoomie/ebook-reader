@@ -647,7 +647,8 @@ export class Stage5 {
 
   /** Stage 4's decided format per book: its format proposals (the AI value where asked). */
   private formatOf(p4: Stage4Progress): Map<string, Format> {
-    const key = `${p4.analysisId}|${p4.finishedAt}|${this.deps.stage4Ai.progress()?.finishedAt}`;
+    // The re-read pass re-proposes formats after the AI check: its state is part of the key.
+    const key = `${p4.analysisId}|${p4.finishedAt}|${this.deps.stage4Ai.progress()?.finishedAt}|${p4.reread?.phase}:${p4.reread?.changed}`;
     if (this.formats?.key !== key) {
       const map = new Map<string, Format>();
       for (const r of this.db
@@ -669,11 +670,18 @@ export class Stage5 {
   }
 
   /**
-   * The book carries 画像のみ and its own file has text (stage 4's stored read): it is not image-only.
-   * Read only for a book with that tag (one stored read each).
+   * The book's own file has text (stage 4's stored read): it is not image-only. Read only for a
+   * book that carries 画像のみ or that stage 4 decided image-only (one stored read each): a book
+   * decided image-only before stage 4's re-read found its text was given 画像のみ (11602, live).
    */
-  private textFile(libraryId: string, uuid: string, tags: readonly string[]): boolean {
-    if (!tags.some((t) => t === FORMAT_TAGS['image-only'].ja)) return false;
+  private textFile(
+    libraryId: string,
+    uuid: string,
+    tags: readonly string[],
+    format: Format | null,
+  ): boolean {
+    if (format !== 'image-only' && !tags.some((t) => t === FORMAT_TAGS['image-only'].ja))
+      return false;
     return (this.deps.analysis.loadRef(libraryId, uuid)?.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
   }
 
@@ -1202,7 +1210,7 @@ export class Stage5 {
           settings.customTags,
           added.get(b.uuid) ?? [],
           undefined,
-          this.textFile(p4.libraryId, b.uuid, b.tags) ? ['image-only'] : [],
+          this.textFile(p4.libraryId, b.uuid, b.tags, format) ? ['image-only'] : [],
         );
         del.run(p4.libraryId, b.uuid);
         if (inside) {
