@@ -276,8 +276,14 @@
   import {
     createReaderWhispersync,
     withinRequestTime,
-    type ReaderWhispersync
+    type ReaderWhispersync,
+    type WhispersyncHideFacts
   } from '$lib/audio/whispersync-reader';
+  import {
+    audiobookHideFor$,
+    hideAudiobook,
+    hideForListsSomething
+  } from '$lib/audio/audiobook-hide';
   import { leavingForgetsLastBook } from '$lib/home/open-target';
   import { formatTimeLeft, secondsLeft, speedEstimate } from '$lib/stats/time-left';
   import { charsToWords, wordCountLanguages$ } from '$lib/library/count-unit';
@@ -366,6 +372,28 @@
   let whispersyncReady = false;
   let whispersyncNotice = false;
   let stopWhispersyncWatch: (() => void) | undefined;
+  // "Hide the Audiobook section for books in these libraries or with these tags" (2026-12-04):
+  // the Audiobook menu isn't mounted for such a book without a linked audiobook or audio on
+  // this device. Its facts are read only while the setting lists something; until they are
+  // known the menu waits (no flash), and whatever can't be read shows the menu.
+  let whispersyncFacts: WhispersyncHideFacts | null = null;
+  let whispersyncFactsFor: ReaderWhispersync | undefined;
+  $: hideListed = hideForListsSomething($audiobookHideFor$);
+  // The setting filled in while a book is open. (A newly opened book starts its read in
+  // setUpWhispersync: this statement runs before that one and isn't run again in the same update.)
+  $: if (hideListed) loadWhispersyncFacts(whispersync);
+  $: whispersyncHidden =
+    hideListed &&
+    (whispersyncFacts === null ||
+      hideAudiobook(whispersyncFacts.book, $audiobookHideFor$, whispersyncFacts));
+
+  function loadWhispersyncFacts(ws: ReaderWhispersync | undefined) {
+    if (!ws || whispersyncFactsFor === ws) return;
+    whispersyncFactsFor = ws;
+    void ws.hideFacts().then((facts) => {
+      if (whispersync === ws) whispersyncFacts = facts;
+    });
+  }
 
   $: if ($rawBookData$ && readerDb && whispersync?.localId !== $rawBookData$.id) {
     setUpWhispersync($rawBookData$.id, $rawBookData$.title, readerDb);
@@ -380,6 +408,8 @@
     stopWhispersyncWatch?.();
     whispersyncReady = false;
     whispersyncNotice = false;
+    whispersyncFacts = null;
+    whispersyncFactsFor = undefined;
     const ws = createReaderWhispersync({
       localId,
       title,
@@ -387,6 +417,7 @@
       leave: (route) => void leaveReader(route, false)
     });
     whispersync = ws;
+    if (hideForListsSomething(audiobookHideFor$.getValue())) loadWhispersyncFacts(ws);
     let mounted = false;
     void withinRequestTime(ws.ready, null).then(() => {
       if (whispersync !== ws) return;
@@ -4528,7 +4559,7 @@
             on:keyup={dummyFn}
             role="none"
           >
-            {#if $rawBookData$ && bookContentEl && readerDb && whispersync && whispersyncReady}
+            {#if $rawBookData$ && bookContentEl && readerDb && whispersync && whispersyncReady && !whispersyncHidden}
               <AudioBookMenu
                 componentContainerElement={whisperContainerEl}
                 bookContentElement={bookContentEl}

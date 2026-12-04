@@ -271,6 +271,9 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   nextInSeriesBonus: g('Boolean'),
   // English library part G: the languages whose books count in words (the server reads it).
   wordCountLanguages: g('Array'),
+  // --- lib/audio/audiobook-hide.ts: the libraries and tags whose books hide the Audiobook
+  // section and the reader's Audiobook menu (every device; 2026-12-04) ---
+  audiobookHideFor: g('Object'),
 
   // --- lib/library/series-figures-settings.ts (every device; the server reads them) ---
   seriesKeptMinReaders: g('Number'),

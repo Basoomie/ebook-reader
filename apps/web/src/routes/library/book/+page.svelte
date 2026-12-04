@@ -1102,6 +1102,7 @@
         {book}
         {store}
         {libraries}
+        hideAs={book}
         bind:bookOnDevice={onDeviceHere}
         bind:link={audioLink}
       />

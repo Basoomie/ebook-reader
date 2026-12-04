@@ -414,6 +414,26 @@ describe("converted books' placeholders: the pass", () => {
       state: string;
     }[];
 
+  it('counts a conversion whose write was recorded skipped (a timeout hid it; 2026-12-04)', () => {
+    const db = env.cleanupDb;
+    const set = (state: string, at: number) =>
+      db
+        .prepare(
+          `UPDATE proposed_changes SET state = ?, updated_at = ?
+           WHERE stage = 12 AND field = 'epub' AND calibre_uuid = ?`,
+        )
+        .run(state, at, uuids.COMIC);
+    try {
+      set('skipped', 2);
+      expect(convertedKinds(db, Date.now() + 1e9).get(uuids.COMIC)).toBe('placeholder');
+      set('proposed', 4);
+      expect(convertedKinds(db, Date.now() + 3e9).has(uuids.COMIC)).toBe(false);
+    } finally {
+      set('applied', 1);
+      convertedKinds(db, Date.now() + 4e9);
+    }
+  });
+
   it('finds only the placeholder conversions', () => {
     const kinds = convertedKinds(env.cleanupDb);
     expect(kinds.get(uuids.COMIC)).toBe('placeholder');
