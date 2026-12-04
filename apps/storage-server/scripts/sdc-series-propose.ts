@@ -133,7 +133,16 @@ async function main() {
         review: c?.review ?? null,
         storeAgrees: !!c?.storeAgrees,
       });
-      if (proposesAgain(b, c, a.proposed, open.has(b.uuid), analysis.calibreTitle(p, b.uuid)))
+      if (
+        proposesAgain(
+          b,
+          c,
+          a.proposed,
+          open.has(b.uuid),
+          analysis.calibreTitle(p, b.uuid),
+          analysis.calibreSplit(LIB).get(key) ?? null,
+        )
+      )
         changed.push(b.uuid);
     }
   }

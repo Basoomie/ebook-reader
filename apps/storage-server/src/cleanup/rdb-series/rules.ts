@@ -445,6 +445,41 @@ export interface EditionBook {
   index: number | null;
   /** openBD's label of the book's own ISBN, when it has a record. */
   label: string | null;
+  /**
+   * The children's edition the book's own Amazon record names (R2, series audit 2026-12-03:
+   * 本好き's TOジュニア文庫 volumes have no ISBN record): its imprint, and its place on Amazon's list
+   * of that edition (「全24冊中7番目」 of 「【TOジュニア文庫】本好きの下剋上」), when the list is the
+   * edition's own.
+   */
+  own?: OwnEdition | null;
+}
+
+export interface OwnEdition {
+  imprint: string;
+  place: number | null;
+}
+
+/**
+ * The children's edition a book's own Amazon record names: the record by the book's saved ASIN only
+ * (a search pick may be another edition; the colophon was measured unusable: author notes and ads
+ * name つばさ文庫), its title's bracket that ends with the imprint (「【TOジュニア文庫】…」, 「… (角川
+ * つばさ文庫)」, never 「（つばさ文庫版）」), and its place on Amazon's list when the list names it.
+ */
+export function ownEditionOf(
+  amazon: { title?: string | null; searched?: boolean; series?: string | null } | null | undefined,
+): OwnEdition | null {
+  if (!amazon || amazon.searched !== false || !amazon.title) return null;
+  const t = amazon.title.normalize('NFKC');
+  let imprint: string | null = null;
+  for (const m of t.matchAll(/[【([]([^【】()[\]]{1,30})[】)\]]/gu)) {
+    const c = m[1].trim();
+    if (new RegExp(`(?:${JUNIOR_IMPRINT.source})$`, 'u').test(c)) imprint = c;
+  }
+  if (!imprint) return null;
+  const line = (amazon.series ?? '').normalize('NFKC');
+  const at = /全\s*(\d+)\s*(?:冊|巻)中\s*(?:第\s*)?(\d+)\s*(?:番目|巻)/u.exec(line);
+  const place = at && line.slice(at.index + at[0].length).includes(imprint) ? Number(at[2]) : null;
+  return { imprint, place };
 }
 
 export interface EditionDecision {
@@ -488,12 +523,15 @@ export class EditionTally {
       const named = (b: EditionBook) => squashed(b.title).includes(key);
       // The imprint: openBD's label, else the children's imprint the title itself prints
       // (「双葉社ジュニア文庫 復讐教室 ： 2」 has no record).
+      // R2: else the imprint the book's own Amazon record or colophon names.
       const imprintOf = (b: EditionBook) =>
         b.label && JUNIOR_IMPRINT.test(b.label)
           ? imprintName(b.label)
           : (/\S*(?:ジュニア文庫|つばさ文庫|みらい文庫|青い鳥文庫|ポプラキミノベル)/u.exec(
               b.title.normalize('NFKC'),
-            )?.[0] ?? null);
+            )?.[0] ??
+            b.own?.imprint ??
+            null);
       const junior = books.filter((b) => imprintOf(b) !== null);
       if (!junior.length) continue;
       const others = books.filter((b) => !junior.includes(b) && named(b));
@@ -502,7 +540,11 @@ export class EditionTally {
       const sameNumber = moving.some((j) =>
         others.some((o) => o.index !== null && j.index !== null && o.index === j.index),
       );
-      if (!others.length || !(otherImprint || sameNumber)) continue;
+      // R2: or the edition's own series is there already (本好きの下剋上(TOジュニア文庫) holds 3 and 5,
+      // the main edition lives under 本好きの下剋上 〜…〜: the Calibre series 本好きの下剋上 held only
+      // the other junior volumes and the 合本, so nothing showed a second edition).
+      const editionThere = moving.some((j) => this.bySeries.has(`${series}(${imprintOf(j)})`));
+      if ((!others.length || !(otherImprint || sameNumber)) && !editionThere) continue;
       const placed = new Map<string, EditionBook[]>();
       for (const j of moving) {
         const imprint = imprintOf(j)!;
@@ -512,7 +554,11 @@ export class EditionTally {
         const side = isSideTitle(j.title, series) || SIDE_BOOK.test(j.title.normalize('NFKC'));
         // A volume number is whole (王様ゲーム's 「起源8.08」 is a date, not volume 8.08).
         const printed = side ? null : printedNumber(j.title, series);
-        const index = printed !== null && Number.isInteger(printed) ? printed : null;
+        // R2: the place on Amazon's list of the edition by the book's own record (a later part's
+        // volume prints only the part's count: 「第二部 神殿の巫女見習い1」 is 7 of the list).
+        const place = side ? null : (j.own?.place ?? null);
+        const index =
+          place !== null ? place : printed !== null && Number.isInteger(printed) ? printed : null;
         const d: EditionDecision =
           index === null
             ? {

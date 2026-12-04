@@ -2290,9 +2290,16 @@ export function proposesAgain(
   open: boolean,
   /** Calibre's title now: one ending in a store's series tag is proposed again (rules 25). */
   calibreTitle?: string | null,
+  /**
+   * The series' one spelling (Stage4Analysis.calibreSplit): a book under another is proposed
+   * again (R4: new arrivals' copies, outside stage 4's analysis, kept 本好きの下剋上~…~ 短編集 3
+   * beside its series-mates respelled 〜…〜).
+   */
+  chosen?: string | null,
 ): boolean {
   if (wrappedSeries(b.name)) return true;
   if (calibreTitle && stripSeriesTag(calibreTitle) !== calibreTitle) return true;
+  if (chosen && chosen !== b.name) return true;
   if (!c) return false;
   return (
     c.index !== b.index ||

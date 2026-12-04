@@ -9,7 +9,7 @@ import {
   stripSeriesTag,
 } from '../src/cleanup/title-rules';
 import { proposesAgain, type SeriesBook } from '../src/cleanup/stage4/series-order';
-import { clean, type RefRecord } from '../src/cleanup/stage4/rules-v3';
+import { clean, listNamedAfterBook, type RefRecord } from '../src/cleanup/stage4/rules-v3';
 import { proposeStage4 } from '../src/cleanup/stage4/proposals';
 import type { Stage4Decision } from '../src/cleanup/stage4/stage4-rules';
 import type { Stage2Book } from '../src/cleanup/stage2-snapshot';
@@ -154,5 +154,72 @@ describe('a title the cleanup wrote with the tag', () => {
   it('any other change to a written title stays in review', () => {
     const p = titleOf(proposeStage4(input(decision('三毛猫ホームズの世紀末 27'), written)));
     expect(p).toMatchObject({ class: 'review', reason: 'Would replace a value the cleanup wrote' });
+  });
+});
+
+// R1 (series audit, 2026-12-03): Amazon's tag forms after a title, bare or in 〈〉, before the
+// imprint; the titles are japanese-library records that never matched their book.
+describe('R1: a trailing series tag in Amazon record titles', () => {
+  const R1: [string, string][] = [
+    ['春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)', '春期限定いちごタルト事件'],
+    ['倫敦スコーンの謎 〈小市民〉シリーズ (創元推理文庫)', '倫敦スコーンの謎'],
+    ['厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)', '厭魅の如き憑くもの'],
+    [
+      '目薬αで殺菌します DISINFECTANT α FOR THE EYES Ｇシリーズ (講談社文庫)',
+      '目薬αで殺菌します DISINFECTANT α FOR THE EYES',
+    ],
+    [
+      '無責任カルテット3 邪教殲滅 無責任シリーズ (富士見ファンタジア文庫)',
+      '無責任カルテット3 邪教殲滅',
+    ],
+    ['王とサーカス 太刀洗万智シリーズ (創元推理文庫)', '王とサーカス'],
+  ];
+  it.each(R1)('%s', (amazon, own) => {
+    expect(clean(amazon, [], [own])).toBe(own.normalize('NFKC'));
+  });
+
+  it('stays when no other source prints the title without it', () => {
+    expect(clean('春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)', [], [])).toBe(
+      '春期限定いちごタルト事件 小市民シリーズ',
+    );
+    expect(
+      clean('春期限定いちごタルト事件 小市民シリーズ', [], ['夏期限定トロピカルパフェ事件']),
+    ).toBe('春期限定いちごタルト事件 小市民シリーズ');
+  });
+
+  it('a title that is a series name, or names one inside, stays', () => {
+    expect(
+      clean('〈物語〉シリーズ セカンドシーズン', [], ['〈物語〉シリーズ セカンドシーズン']),
+    ).toBe('〈物語〉シリーズ セカンドシーズン');
+    expect(clean('小市民シリーズ', [], ['小市民'])).toBe('小市民シリーズ');
+  });
+});
+
+describe('R1: an Amazon series list named after the book itself', () => {
+  it("the record title's series tag is the series", () => {
+    expect(
+      listNamedAfterBook('厭魅の如き憑くもの', '厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)'),
+    ).toBe('刀城言耶シリーズ');
+  });
+  it('a list with a name of its own stays', () => {
+    expect(
+      listNamedAfterBook('｢館｣シリーズ', '黒猫館の殺人〈新装改訂版〉 館シリーズ (講談社文庫)'),
+    ).toBe('｢館｣シリーズ');
+    expect(
+      listNamedAfterBook('小市民シリーズ', '倫敦スコーンの謎 〈小市民〉シリーズ (創元推理文庫)'),
+    ).toBe('小市民シリーズ');
+  });
+  it('only spaces and the last bracket are set aside, never letters', () => {
+    expect(
+      listNamedAfterBook(
+        '厭魅の如き憑くもの',
+        '厭魅の如き憑くもの　刀城言耶シリーズ　（講談社文庫）',
+      ),
+    ).toBe('刀城言耶シリーズ');
+    expect(listNamedAfterBook('厭魅', '厭魅 刀城言耶シリーズs (講談社文庫)')).toBe('厭魅');
+  });
+  it('no tag in the record title: the list name stays', () => {
+    expect(listNamedAfterBook('ハリー・ポッター', 'ハリー・ポッター')).toBe('ハリー・ポッター');
+    expect(listNamedAfterBook(null, '厭魅の如き憑くもの 刀城言耶シリーズ')).toBeNull();
   });
 });

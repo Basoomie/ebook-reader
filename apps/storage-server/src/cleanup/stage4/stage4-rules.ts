@@ -96,7 +96,14 @@ import {
 // title whose only change is that is written over a title the cleanup wrote (title-rules.ts), also a
 // tag the models kept (13536) and Amazon's half-width ｢｣; the series step proposes again the books
 // outside the analysis whose Calibre title carries one (new arrivals: 三毛猫ホームズ 25-31).
-export const STAGE4_RULES_VERSION = 25;
+// 26 (2026-12-03, the series audit R1, R3, R4, R6): the Amazon record's trailing store series tag
+// set aside when identifying the book (小市民), a series the cleanup wrote with no number counted as
+// its own (倫敦スコーンの謎), one spelling for a series formed from another's name (〜/~) and for
+// names differing only by full/half-width marks, and two books far apart in length that share
+// their text one way only are two books for a value another book holds (化物語（上）); an Amazon
+// list named after the book itself gives way to the record title's series tag (刀城言耶シリーズ), and
+// a respelling that keeps Calibre's number is written whatever the number's confirmation.
+export const STAGE4_RULES_VERSION = 26;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;

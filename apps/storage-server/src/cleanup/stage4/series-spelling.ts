@@ -139,3 +139,141 @@ export function spellingOf(
 ): string {
   return map?.get(seriesKey(name)) ?? name;
 }
+
+/** Spellings of one character the series' key folds together (wave dashes; NFKC does the rest). */
+const WAVES = /[~～〜]/u;
+const SPACE = /[\s\u3000]/u;
+
+/**
+ * `name` starts with `parent` spelled another way (series audit R4, 2026-12-03): the name with that
+ * part in the parent's own spelling, or null. Only wave dashes, full/half width, letter case and
+ * spaces may differ (「本好きの下剋上~司書…~ 短編集」 under 「本好きの下剋上 〜司書…〜」; 「懲役警察 B Side
+ * Diary(合本版)」 under 「懲役警察 B side diary」); a character one has and the other lacks is another
+ * series (「ホーンテッド・キャンパス」 is not 「ホーンテッド!」 spelled otherwise).
+ */
+export function respellPrefix(name: string, parent: string): string | null {
+  const a = [...name];
+  const p = [...parent];
+  let i = 0;
+  let j = 0;
+  while (j < p.length) {
+    if (i < a.length && same(a[i], p[j])) {
+      i++;
+      j++;
+    } else if (i < a.length && SPACE.test(a[i])) i++;
+    else if (SPACE.test(p[j])) j++;
+    else return null;
+  }
+  const rest = a.slice(i).join('');
+  if (!rest.trim()) return null;
+  const out = parent + rest;
+  return out === name ? null : out;
+}
+
+function same(x: string, y: string): boolean {
+  if (x === y) return true;
+  if (WAVES.test(x) && WAVES.test(y)) return true;
+  if (SPACE.test(x) || SPACE.test(y)) return false;
+  return nfkc(x).toLowerCase() === nfkc(y).toLowerCase();
+}
+
+/**
+ * The one spelling of every series Calibre holds now (chooseSpellings over Calibre's names), with
+ * the user's own spelling first and split-off series in their parent's spelling (R4):
+ * `user` the series names the user set, `counts` Calibre's names with their books.
+ */
+export function calibreSpellings(
+  counts: ReadonlyMap<string, number>,
+  user: Iterable<string>,
+): Map<string, string> {
+  const books: SpellingBook[] = [];
+  for (const [n, c] of counts) for (let i = 0; i < c; i++) books.push({ after: n, now: n });
+  const map = chooseSpellings(books);
+  const mine = new Set<string>();
+  for (const n of user) {
+    const k = seriesKey(n);
+    if (!k || mine.has(k)) continue;
+    mine.add(k);
+    // Only a name Calibre holds now: the user's value on a book.
+    if (counts.has(n) && [...counts.keys()].some((m) => m !== n && seriesKey(m) === k))
+      map.set(k, n);
+  }
+  // Split-off series: a name whose key starts with another series' key (5 characters or more) and
+  // whose shared part is that series spelled otherwise, the parent holding at least as many books.
+  const byKey = new Map<string, string[]>();
+  for (const n of counts.keys()) {
+    const k = seriesKey(n);
+    if (k) byKey.set(k, [...(byKey.get(k) ?? []), n]);
+  }
+  for (const [k, names] of byKey) {
+    if (mine.has(k)) continue;
+    // The longest other key this one starts with (by its prefixes: every pair would be 81 M checks).
+    const cps = [...k];
+    let parentKey: string | null = null;
+    for (let len = cps.length - 1; len >= 5 && !parentKey; len--) {
+      const pk = cps.slice(0, len).join('');
+      if (byKey.has(pk)) parentKey = pk;
+    }
+    if (!parentKey) continue;
+    const parentNames = byKey.get(parentKey)!;
+    const parent = map.get(parentKey) ?? parentNames[0];
+    const parentBooks = parentNames.reduce((s, n) => s + (counts.get(n) ?? 0), 0);
+    const childBooks = names.reduce((s, n) => s + (counts.get(n) ?? 0), 0);
+    if (parentBooks < childBooks) continue;
+    const name = map.get(k) ?? names[0];
+    const out = respellPrefix(name, parent);
+    if (out && out !== name && seriesKey(out) === k) map.set(k, out);
+  }
+  return map;
+}
+
+/** A book of a series as the series step sees it after its proposals (heldRespellings). */
+export interface RespellBook {
+  /** Calibre's series name now. */
+  now: string | null;
+  /** Its open series proposal, if any. */
+  proposal: { id: number; auto: boolean; name: string | null } | null;
+  title: string;
+}
+
+/**
+ * R4 (rehearsal of 2026-12-03): the automatic respellings of one series to hold for review, so
+ * that its automatic changes never leave it under more spellings than Calibre has now. A series
+ * whose other book keeps the old spelling (its change in review: フルメタル・パニック! アナザー 13,
+ * its number 12.5 to decide; or not proposed) is respelled together or not at all: its spelling
+ * changes wait, with the reason naming the book that keeps the old spelling. Empty when nothing
+ * is split by the automatic changes.
+ */
+export function heldRespellings(books: readonly RespellBook[]): {
+  ids: number[];
+  reason: string | null;
+} {
+  const before = new Set<string>();
+  const after = new Set<string>();
+  for (const b of books) {
+    if (b.now) before.add(b.now);
+    const name = b.proposal?.auto ? b.proposal.name : b.now;
+    if (name) after.add(name);
+  }
+  if (after.size <= 1 || after.size <= before.size) return { ids: [], reason: null };
+  const ids: number[] = [];
+  const respelled = new Set<string>();
+  for (const b of books) {
+    const p = b.proposal;
+    if (!p?.auto || !p.name || !b.now || p.name === b.now) continue;
+    if (seriesKey(p.name) !== seriesKey(b.now)) continue;
+    ids.push(p.id);
+    respelled.add(b.now);
+  }
+  if (!ids.length) return { ids: [], reason: null };
+  const keeps = books.find(
+    (b) =>
+      b.now !== null && respelled.has(b.now) && !(b.proposal?.auto && b.proposal.name !== b.now),
+  );
+  return {
+    ids,
+    reason: keeps
+      ? `Held so the series keeps one spelling: 「${keeps.title}」 keeps 「${keeps.now}」 for now`
+      : 'Held so the series keeps one spelling',
+  };
+}

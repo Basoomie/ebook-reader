@@ -9,6 +9,7 @@
  *     --main <ttsu.db copy> --cache <folder holding calibre/<library>.db> --out <snapshot.json>
  *     [--library <id>] [--rollback] (one transaction, rolled back: the copy stays as it was)
  *     [--no-series] (decide only; by default the series step runs after it, as on a deploy)
+ *     [--evidence <calibre id,...>] (those books' proposals carry their evidence_json as `ev`)
  */
 import Database from 'better-sqlite3';
 import { writeFileSync } from 'fs';
@@ -59,8 +60,9 @@ async function main() {
     a: unknown,
     stop: () => boolean,
   ) => Promise<{ finished: boolean; items: number }>;
-  const steps = ai as unknown as { decideStep: Step; seriesStep: Step };
+  const steps = ai as unknown as { decideStep: Step; spellingStep: Step; seriesStep: Step };
   const decide = steps.decideStep.bind(ai);
+  const spelling = steps.spellingStep.bind(ai);
   const series = steps.seriesStep.bind(ai);
   const t0 = Date.now();
   for (;;) {
@@ -69,8 +71,14 @@ async function main() {
     if ((prog.decided as number) % 2000 < r.items) log(`decided ${prog.decided}`);
   }
   log(`decided ${prog.decided} books in ${((Date.now() - t0) / 60000).toFixed(1)} min`);
-  // Then the series step, as the deploy runs it after decide and spelling.
+  // Then the spelling and series steps, as the deploy runs them after decide.
   if (!process.argv.includes('--no-series')) {
+    prog.cursor = 0;
+    for (;;) {
+      const r = await spelling(p, prog, () => false);
+      if (r.finished) break;
+    }
+    log(`spelling step: ${JSON.stringify(prog.spelling ?? null)}`);
     prog.cursor = 0;
     for (;;) {
       const r = await series(p, prog, () => false);
@@ -81,7 +89,8 @@ async function main() {
   }
   const rows = db
     .prepare(
-      `SELECT calibre_uuid u, calibre_id id, field, class, old_json oj, new_json nj, review_reason rr
+      `SELECT calibre_uuid u, calibre_id id, field, class, old_json oj, new_json nj, review_reason rr,
+              evidence_json ev
        FROM proposed_changes WHERE stage = 4 AND library_id = ? AND state = 'proposed'`,
     )
     .all(LIB) as {
@@ -92,10 +101,19 @@ async function main() {
     oj: string | null;
     nj: string | null;
     rr: string | null;
+    ev: string | null;
   }[];
+  const withEv = new Set((arg('evidence') ?? '').split(',').filter(Boolean).map(Number));
   const out: Record<string, unknown> = {};
   for (const r of rows)
-    out[`${r.u}|${r.field}`] = { id: r.id, cls: r.class, oj: r.oj, nj: r.nj, rr: r.rr };
+    out[`${r.u}|${r.field}`] = {
+      id: r.id,
+      cls: r.class,
+      oj: r.oj,
+      nj: r.nj,
+      rr: r.rr,
+      ...(withEv.has(r.id) ? { ev: r.ev } : {}),
+    };
   writeFileSync(arg('out')!, JSON.stringify({ decided: prog.decided, proposals: out }));
   if (rollback) db.exec('ROLLBACK');
   log(`open proposals ${rows.length}`);

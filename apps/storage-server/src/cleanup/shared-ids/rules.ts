@@ -13,7 +13,11 @@
 import { nfkc } from '../title-rules';
 
 /** Stage 3's answer for two books: one text, two texts, or never compared (null). */
-export type TextPair = (a: string, b: string) => 'same' | 'different' | null;
+/**
+ * Stage 3's answer for two books: `same` one text, `part` both kept with the text shared one way
+ * only (one holds the other and more), `different` two texts, null not compared.
+ */
+export type TextPair = (a: string, b: string) => 'same' | 'part' | 'different' | null;
 
 /** The ids this pass looks at (every key Calibre holds in the library may be shared). */
 export const SID_KEYS = [
@@ -183,6 +187,8 @@ export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
   // stage 3 measured one text.
   // A text under BROKEN_CHARS whose title reads the same is a broken copy of the book, not another
   // book (ゼロの使い魔 11 at 105 characters beside the book's 88,233; its Preview, 2026-12-01).
+  // Stage 3's `part` (kept both, one copy holding the other's text and more) is no one text here:
+  // 化物語（上） in three parts inside the 講談社BOX edition's two (series audit R6, 2026-12-03).
   if (lengthsApart(a, b) && textPair(a.uuid, b.uuid) !== 'same' && !brokenCopy(a, b)) return false;
   // One series, one number: one book (the user, 2026-11-28: "the same series number means the same
   // book"), whatever their titles and texts say (生徒会の六花 and 生徒会の六花 碧陽学園生徒会議事録6).
@@ -197,7 +203,7 @@ export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
     return true;
   // Stage 3 compared their texts: its answer stands (探偵はもう、死んでいる。 1-4, titled alike).
   const measured = textPair(a.uuid, b.uuid);
-  if (measured === 'same') return true;
+  if (measured === 'same' || measured === 'part') return true;
   if (measured === 'different') return false;
   // One series, two numbers: two volumes, however alike their titles (探偵はもう、死んでいる。
   // 1-4 are titled alike in Calibre; 2026-11-28).
@@ -212,6 +218,15 @@ export function sameBook(a: SidBook, b: SidBook, textPair: TextPair): boolean {
     return false;
   const ka = bookKey(ta);
   return ka.length >= 2 && ka === bookKey(tb);
+}
+
+/** Two clusters hold books stage 3 found one inside the other (`part`), lengths far apart. */
+function splitWork(cs: SidBook[][], textPair: TextPair): boolean {
+  for (let i = 0; i < cs.length; i++)
+    for (let j = i + 1; j < cs.length; j++)
+      for (const a of cs[i])
+        for (const b of cs[j]) if (textPair(a.uuid, b.uuid) === 'part') return true;
+  return false;
 }
 
 /** The books in clusters of one book each (union of every same-book pair). */
@@ -372,6 +387,16 @@ export function decideGroup(
 ): SidDecision {
   const cs = clusters(books, textPair);
   if (cs.length < 2) return { kind: 'same' };
+  // Two of them hold one text, one inside the other, far apart in length (two editions that split
+  // the work differently, a collection and a story it holds): which one a store id is can't be
+  // told from the books' own evidence (stage 4 took it from one listing for both: 化物語（下）'s
+  // print ISBN kept on the digital 3-part edition) or a title both share; page counts of the
+  // records don't tell either (120 to 1,000+ characters a page; series audit R6, 2026-12-03).
+  if (splitWork(cs, textPair))
+    return {
+      kind: 'review',
+      why: 'Two editions of one work, or a collection and a work in it, hold it',
+    };
   const byOwner = cs.filter((c) => c.some((b) => owns(b, key, value)));
   const settle = (keep: SidBook[], how: SidHow): SidDecision => ({
     kind: 'settled',

@@ -42,7 +42,7 @@ import {
 import { oneTimePassesDone, type Stage4Analysis, type Stage4Progress } from './analysis';
 import { SCORED_FIELDS, FIELD_NAMES } from './score';
 import { STAGE4_RULES_VERSION } from './stage4-rules';
-import { chooseSpellings, seriesKey } from './series-spelling';
+import { chooseSpellings, heldRespellings, seriesKey, type RespellBook } from './series-spelling';
 import {
   addSeriesChecks,
   emptyChecks,
@@ -984,6 +984,7 @@ export class Stage4Ai {
     }
     if (so.part === 'order') {
       const rows: SeriesOrderRow[] = [];
+      const split = this.deps.analysis.calibreSplit(p.libraryId);
       while (so.cursor < run.groups.length && n < SLICE * 4) {
         await y.maybe();
         if (shouldStop()) break;
@@ -1017,6 +1018,7 @@ export class Stage4Ai {
               a.proposed,
               run.open.has(b.uuid),
               this.deps.analysis.calibreTitle(p, b.uuid),
+              split.get(key) ?? null,
             )
           )
             run.changed.push(b.uuid);
@@ -1052,7 +1054,65 @@ export class Stage4Ai {
       so.done++;
       n++;
     }
+    if (so.cursor >= run.changed.length) this.holdSplitRespellings(p, run);
     return { finished: so.cursor >= run.changed.length, items: n };
+  }
+
+  /**
+   * R4 (rehearsal of 2026-12-03): after the series step's proposals, a series whose automatic
+   * changes would leave it under more spellings than Calibre has (a book of it in review keeps the
+   * old spelling) keeps its spelling changes for review: respelled together or not at all.
+   */
+  private holdSplitRespellings(
+    p: Stage4Progress,
+    run: { groups: SeriesBook[][]; after: Map<string, { name: string | null; title: string }> },
+  ): void {
+    const open = new Map<
+      string,
+      { id: number; auto: boolean; old: string | null; name: string | null }
+    >();
+    for (const r of this.db
+      .prepare(
+        `SELECT id, calibre_uuid, class, old_json, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series'`,
+      )
+      .all(p.libraryId) as {
+      id: number;
+      calibre_uuid: string;
+      class: string;
+      old_json: string | null;
+      new_json: string | null;
+    }[]) {
+      const o = r.old_json ? (JSON.parse(r.old_json) as { name?: string | null } | null) : null;
+      const v = r.new_json ? (JSON.parse(r.new_json) as { name?: string | null } | null) : null;
+      open.set(r.calibre_uuid, {
+        id: r.id,
+        auto: r.class === 'auto',
+        old: o?.name ?? null,
+        name: v?.name ?? null,
+      });
+    }
+    const hold = this.db.prepare(
+      `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ? WHERE id = ? AND class = 'auto'`,
+    );
+    const now = Date.now();
+    let held = 0;
+    this.db.transaction(() => {
+      for (const g of run.groups) {
+        const books: RespellBook[] = g.map((b) => {
+          const o = open.get(b.uuid);
+          return {
+            now: o ? o.old : (run.after.get(b.uuid)?.name ?? b.name),
+            proposal: o ? { id: o.id, auto: o.auto, name: o.name } : null,
+            title: run.after.get(b.uuid)?.title ?? '',
+          };
+        });
+        const h = heldRespellings(books);
+        for (const id of h.ids) held += hold.run(h.reason, now, id).changes;
+      }
+    })();
+    if (held)
+      this.deps.log?.(`Stage 4: ${held} series respellings held so each series keeps one spelling`);
   }
 
   /**

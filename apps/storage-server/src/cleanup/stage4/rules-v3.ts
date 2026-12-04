@@ -244,8 +244,28 @@ export function clean(
         s = cand;
     }
   }
+  // R1 (series audit, 2026-12-03): a store's series tag in the other forms Amazon prints after the
+  // title, bare or in 〈〉/《》 (「春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)」, 「倫敦スコーンの謎
+  // 〈小市民〉シリーズ」, 「厭魅の如き憑くもの 刀城言耶シリーズ」): it goes only when what is left is the
+  // book's own title as another source prints it (100 japanese-library books had no Amazon id saved
+  // because their record never matched).
+  const tag = TRAILING_SERIES_TAG.exec(s);
+  if (tag) {
+    const cand = pyStrip(stripImprint(s.slice(0, tag.index), imprints));
+    if (
+      cpLen(cand) >= 2 &&
+      N(cand) !== N(s) &&
+      confirm.some((c) => c && N(cand) === N(stripImprint(stripMarkersV3(c), imprints)))
+    )
+      s = cand;
+  }
   return s;
 }
+
+/** A trailing 「Xシリーズ」 after a space: bare, or with X in 〈〉《》「」『』｢｣ (R1). */
+const TRAILING_SERIES_TAG = re(
+  `[${S}]+[〈《「『｢<]?[^${S}〈〉《》「」『』｢｣<>]{1,30}[〉》」』｣>]?シリーズ[${S}]*$`,
+);
 
 export function titleNumber(
   t: string | null | undefined,
@@ -281,6 +301,24 @@ export function hasVolumeNumber(t: string): boolean {
       `(${D}+|[IVX]{1,4}(?![A-Za-z])|その[一二三四五六七八九十]|[①-⑳])[${S}]*([^${S}]{0,30})$`,
     ).test(s) && !re(`${D}+(年|歳|の|つ|人|日|カ|ヶ|%|冊|話)`).test(s)
   );
+}
+
+/**
+ * Amazon names some series lists after their first volume (「全8冊中1番目の本 厭魅の如き憑くもの」 for
+ * 刀城言耶シリーズ): where the list's name is this record's own title and the record's title carries a
+ * store series tag after it (「厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)」), the tag is the series
+ * (the R1 rehearsal of 2026-12-03 renamed 刀城言耶シリーズ 1 to 「厭魅の如き憑くもの」 from the list).
+ */
+export function listNamedAfterBook(
+  listName: string | null,
+  title: string | null | undefined,
+): string | null {
+  if (!listName || !title) return listName;
+  const t = pyStrip(title.replace(/[\s\u3000]*[(（][^()（）]*[)）][\s\u3000]*$/u, ''));
+  const tag = TRAILING_SERIES_TAG.exec(t);
+  if (!tag) return listName;
+  const head = pyStrip(t.slice(0, tag.index));
+  return N(head) === N(listName) ? pyStrip(tag[0]) : listName;
 }
 
 export function amzSeries(series: string | null | undefined): [string | null, number | null] {
@@ -377,7 +415,8 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
   let A: AmazonView | null = null;
   if (ap) {
     const authors = ap.authors || [];
-    const [se, ix] = amzSeries(ap.series);
+    const [listName, ix] = amzSeries(ap.series);
+    const se = listNamedAfterBook(listName, ap.title);
     A = {
       t: ap.title,
       au: authors
