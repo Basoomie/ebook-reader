@@ -46,13 +46,18 @@ import { hammingHex, type FileFacts } from '../stage2-rules';
 import { plannerSnapshot, type Stage2Book } from '../stage2-snapshot';
 import { yoursOf } from '../edits/yours';
 import type { CoverArchive } from '../edits/cover-archive';
-import type { Stage2Batches } from '../stage2-batches';
+import { EDITED, sameTime, type Stage2Batches } from '../stage2-batches';
 import { convertedKinds } from '../arrivals/converted-books';
 import { EVIDENCE_KIND } from '../stage2';
-import { withdrawOwnOpen } from '../stage4/relook';
+import { heldBySnapshot, withdrawOwnOpen } from '../stage4/relook';
 
 export const PLACEHOLDER_ANALYSIS = 'placeholders';
 const SOURCE = 'placeholders';
+/**
+ * How many times a change refused as changed in Calibre since the analysis is decided again (the
+ * first decision's refusal plus this many).
+ */
+const RETRIES = 2;
 /** Books looked at in one step (each reads a few rows, at most one cover and one EPUB entry). */
 const STEP_BOOKS = 25;
 /** The fields stage 2 takes from a file whose placeholder values are put back. */
@@ -237,6 +242,66 @@ export class PlaceholderPass {
     return out;
   }
 
+  /**
+   * Books whose change the planner refused as changed in Calibre since the analysis while the
+   * field still holds stage 2's placeholder value: another cleanup write (stage 5's tags, live
+   * 2026-12-03) moves a book's last-modified time, which a cover's check compares. Decided again
+   * from the current snapshot once it holds that write (the book's last-modified is no longer the
+   * refused change's, and it holds every cleanup write of the book), at most RETRIES times a field and once per refusal, never while a change of
+   * the field is open or written.
+   */
+  async retryable(): Promise<{ uuid: string; calibreId: number }[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid AS u, calibre_id AS id, field, COUNT(*) AS n, MAX(updated_at) AS at,
+           json_extract(evidence_json, '$.lastModified') AS lm
+         FROM proposed_changes INDEXED BY proposed_changes_stage
+         WHERE stage = 2 AND library_id = ? AND analysis_id = '${PLACEHOLDER_ANALYSIS}'
+           AND state = 'skipped' AND review_reason = ?
+         GROUP BY calibre_uuid, field`,
+      )
+      .all(this.libraryId, EDITED) as {
+      u: string;
+      id: number;
+      field: string;
+      n: number;
+      at: number;
+      lm: string | null;
+    }[];
+    if (rows.length === 0) return [];
+    const other = this.db.prepare(
+      `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND analysis_id = '${PLACEHOLDER_ANALYSIS}'
+         AND field = ? AND state <> 'skipped' LIMIT 1`,
+    );
+    // Every write the cleanup made to the book is in the snapshot (the write-time check compares
+    // Calibre's last-modified with the one this decision reads).
+    const writes = this.db.prepare(
+      `SELECT last_modified_after AS m FROM applied_values
+       WHERE library_id = ? AND calibre_uuid = ? AND last_modified_after IS NOT NULL`,
+    );
+    const decided = this.db.prepare(
+      'SELECT decided_at AS d FROM calibre_placeholder_books WHERE library_id = ? AND calibre_uuid = ?',
+    );
+    const snap = await plannerSnapshot(snapshotFile(this.deps.cacheDir, this.libraryId));
+    const out = new Map<string, number>();
+    for (const r of rows) {
+      if (r.n > RETRIES || out.has(r.u)) continue;
+      // Once a field's latest refusal: decided again only after a refusal newer than the decision.
+      const d = decided.get(this.libraryId, r.u) as { d: number } | undefined;
+      if (d && d.d >= r.at) continue;
+      if (other.get(this.libraryId, r.u, r.field)) continue;
+      const book = snap.byUuid.get(r.u);
+      if (!book || sameTime(book.lastModified, r.lm)) continue;
+      const held = (writes.all(this.libraryId, r.u) as { m: string }[]).every((w) =>
+        heldBySnapshot(book.lastModified, w.m),
+      );
+      if (!held) continue;
+      out.set(r.u, book.calibreId);
+    }
+    return [...out].map(([uuid, calibreId]) => ({ uuid, calibreId }));
+  }
+
   private libDir(): string | null {
     const lib = getLibrary(this.deps.main, this.libraryId);
     return lib && this.deps.calibreDir ? path.join(this.deps.calibreDir, lib.folder) : null;
@@ -279,6 +344,7 @@ export class PlaceholderPass {
   async propose(
     list: { uuid: string; calibreId: number }[],
     now = Date.now(),
+    opts: { retry?: boolean } = {},
   ): Promise<{ books: number; changes: number; withdrawn: number }> {
     const libDir = this.libDir();
     if (!libDir) return { books: 0, changes: 0, withdrawn: 0 };
@@ -358,6 +424,10 @@ export class PlaceholderPass {
        ON CONFLICT (library_id, calibre_uuid) DO UPDATE SET reason = excluded.reason,
          created_at = excluded.created_at, checked_at = NULL, done_at = NULL, outcome = NULL`,
     );
+    const before = this.db.prepare(
+      `SELECT state, fields_json, notes_json FROM calibre_placeholder_books
+       WHERE library_id = ? AND calibre_uuid = ?`,
+    );
     let changes = 0;
     let withdrawn = 0;
     this.db.transaction(() => {
@@ -365,6 +435,25 @@ export class PlaceholderPass {
         for (const [calibreId, field, o, n, ev] of r.inserts) {
           insert.run(this.libraryId, calibreId, r.uuid, field, o, n, ev, now, now);
           changes++;
+        }
+        if (opts.retry) {
+          // Decided again: the book's first decision stays on the card, with this one added;
+          // stage 4 looks the book up again already (its title was written).
+          const was = before.get(this.libraryId, r.uuid) as
+            | { state: string; fields_json: string; notes_json: string }
+            | undefined;
+          const fields = [...new Set([...JSON.parse(was?.fields_json ?? '[]'), ...r.fields])];
+          const notes = [...JSON.parse(was?.notes_json ?? '[]'), ...r.notes];
+          record.run(
+            this.libraryId,
+            r.uuid,
+            r.calibreId,
+            r.inserts.length ? 'proposed' : (was?.state ?? r.state),
+            JSON.stringify(fields),
+            JSON.stringify(notes),
+            now,
+          );
+          continue;
         }
         record.run(
           this.libraryId,
@@ -521,6 +610,16 @@ export class PlaceholderPass {
           `Converted books' placeholders: ${r.books} books, ${r.changes} changes; stage 4's ${r.withdrawn} proposals made under the placeholder title withdrawn`,
         );
       return true;
+    }
+    if (mode === 'on' && this.open() === 0 && !this.deps.writeWait(this.libraryId)) {
+      const again = await this.retryable();
+      if (again.length) {
+        const r = await this.propose(again, now, { retry: true });
+        this.deps.log?.(
+          `Converted books' placeholders: ${r.books} books changed in Calibre since the analysis decided again, ${r.changes} changes`,
+        );
+        return true;
+      }
     }
     if (mode !== 'on' || this.open() === 0) {
       if (progress.waiting) this.saveProgress({ ...progress, waiting: null }, now);

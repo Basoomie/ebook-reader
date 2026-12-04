@@ -367,7 +367,7 @@ export interface WrittenReport {
   coverSkipped?: string | null;
 }
 
-const EDITED = 'Changed in Calibre since the analysis (left as it is)';
+export const EDITED = 'Changed in Calibre since the analysis (left as it is)';
 const EDITED_AFTER = 'Changed in Calibre since the cleanup wrote it (left as it is)';
 /** The user's edit: Calibre no longer had the value the form showed. */
 export const EDITED_FORM = 'Changed in Calibre since you opened the form (left as it is)';
