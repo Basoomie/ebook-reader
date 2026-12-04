@@ -257,7 +257,8 @@
           itemDelaySeconds: Number(settings.pacing.itemDelaySeconds),
           batchSize: Number(settings.pacing.batchSize),
           maxBatchPercent: Number(settings.pacing.maxBatchPercent),
-          lookupChunk: Number(settings.pacing.lookupChunk)
+          lookupChunk: Number(settings.pacing.lookupChunk),
+          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce)
         },
         customTags: customTagsText
           .split(/\r?\n/)
@@ -1634,6 +1635,17 @@
           max="100"
           step="1"
           bind:value={settings.pacing.lookupChunk}
+        />
+      </label>
+      <label class={field}>
+        <span class={label}>Book files checked at once (stage 2)</span>
+        <input
+          class="c-input"
+          type="number"
+          min="1"
+          max="64"
+          step="1"
+          bind:value={settings.pacing.checkFilesAtOnce}
         />
       </label>
     </fieldset>
