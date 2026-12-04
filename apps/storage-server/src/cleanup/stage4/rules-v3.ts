@@ -303,6 +303,24 @@ export function hasVolumeNumber(t: string): boolean {
   );
 }
 
+/**
+ * Amazon names some series lists after their first volume (「全8冊中1番目の本 厭魅の如き憑くもの」 for
+ * 刀城言耶シリーズ): where the list's name is this record's own title and the record's title carries a
+ * store series tag after it (「厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)」), the tag is the series
+ * (the R1 rehearsal of 2026-12-03 renamed 刀城言耶シリーズ 1 to 「厭魅の如き憑くもの」 from the list).
+ */
+export function listNamedAfterBook(
+  listName: string | null,
+  title: string | null | undefined,
+): string | null {
+  if (!listName || !title) return listName;
+  const t = pyStrip(title.replace(/[\s\u3000]*[(（][^()（）]*[)）][\s\u3000]*$/u, ''));
+  const tag = TRAILING_SERIES_TAG.exec(t);
+  if (!tag) return listName;
+  const head = pyStrip(t.slice(0, tag.index));
+  return N(head) === N(listName) ? pyStrip(tag[0]) : listName;
+}
+
 export function amzSeries(series: string | null | undefined): [string | null, number | null] {
   const s = series || '';
   let m = re(`全${D}+[冊巻]中(?:第)?(${D}+)(?:番目の本|巻)[${S}]+(.*)`).exec(s);
@@ -397,7 +415,8 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
   let A: AmazonView | null = null;
   if (ap) {
     const authors = ap.authors || [];
-    const [se, ix] = amzSeries(ap.series);
+    const [listName, ix] = amzSeries(ap.series);
+    const se = listNamedAfterBook(listName, ap.title);
     A = {
       t: ap.title,
       au: authors

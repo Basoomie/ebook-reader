@@ -100,7 +100,9 @@ import {
 // set aside when identifying the book (小市民), a series the cleanup wrote with no number counted as
 // its own (倫敦スコーンの謎), one spelling for a series formed from another's name (〜/~) and for
 // names differing only by full/half-width marks, and two books far apart in length that share
-// their text one way only are two books for a value another book holds (化物語（上）).
+// their text one way only are two books for a value another book holds (化物語（上）); an Amazon
+// list named after the book itself gives way to the record title's series tag (刀城言耶シリーズ), and
+// a respelling that keeps Calibre's number is written whatever the number's confirmation.
 export const STAGE4_RULES_VERSION = 26;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */

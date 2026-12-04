@@ -788,6 +788,23 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   const index = so ? so.index : (fix.value?.n ?? null);
   const oldSeries = { name: extras?.series ?? null, index: extras?.seriesIndex ?? null };
   const newSeries = { name: series, index: series ? index : null };
+  // Calibre's own name kept (no change proposed) but spelled another way than the series' chosen
+  // spelling: only the spelling changes, the number stays.
+  // (A written name wrapped whole in 「」/『』 loses them too: rules 23.)
+  // R4 (series audit, 2026-12-03): the one spelling of a series Calibre holds under two (the
+  // user's first; a split-off series in its parent's spelling) also for a name the cleanup wrote,
+  // Series from RanobeDB's included: a written name kept its spelling only against the decision's
+  // (辺境モブ貴族…? stayed beside the user's ？, 本好きの下剋上~…~ 短編集 beside 〜…〜).
+  const splitNow =
+    oldSeries.name && fse.ai?.source !== 'user'
+      ? unwrap(input.calibreSplit?.get(seriesKey(oldSeries.name)) ?? null)
+      : null;
+  const chosenNow =
+    splitNow && splitNow !== oldSeries.name
+      ? splitNow
+      : !writtenName || wrappedSeries(writtenName)
+        ? unwrap(respell(oldSeries.name))
+        : null;
   let seriesProposed = false;
   // A series Series from RanobeDB wrote and Calibre still holds as written is the book's (the
   // re-decision of 2026-12-02 on a live copy: 30 of its 539 books came back as automatic changes
@@ -805,9 +822,22 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     newSeries.name !== oldSeries.name &&
     newSeries.name === unwrap(oldSeries.name) &&
     newSeries.index === oldSeries.index;
+  // R4 (rehearsal of 2026-12-03): the same for a decision that only spells Calibre's name the
+  // series' one way, its number Calibre's: written as the spelling change below, whatever the
+  // decision's confirmation (この素晴らしい世界に祝福を！エクストラ 1 and 8 and きゅーきゅーキュート！SS 1,
+  // numbers only guessed, were held while their series-mates were respelled: one series under two
+  // spellings in Calibre).
+  const onlyRespelled =
+    oldSeries.name !== null &&
+    newSeries.name !== null &&
+    newSeries.name !== oldSeries.name &&
+    newSeries.name === chosenNow &&
+    seriesKey(newSeries.name) === seriesKey(oldSeries.name) &&
+    newSeries.index === oldSeries.index;
   if (
     !rdbKept &&
     !onlyUnwrapped &&
+    !onlyRespelled &&
     (fse.value !== null || keptAbsent) &&
     (N(newSeries.name ?? '') !== N(oldSeries.name ?? '') ||
       newSeries.index !== oldSeries.index ||
@@ -955,23 +985,6 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       oldSeries,
     );
   }
-  // Calibre's own name kept (no change proposed) but spelled another way than the series' chosen
-  // spelling: only the spelling changes, the number stays.
-  // (A written name wrapped whole in 「」/『』 loses them too: rules 23.)
-  // R4 (series audit, 2026-12-03): the one spelling of a series Calibre holds under two (the
-  // user's first; a split-off series in its parent's spelling) also for a name the cleanup wrote,
-  // Series from RanobeDB's included: a written name kept its spelling only against the decision's
-  // (辺境モブ貴族…? stayed beside the user's ？, 本好きの下剋上~…~ 短編集 beside 〜…〜).
-  const splitNow =
-    oldSeries.name && fse.ai?.source !== 'user'
-      ? unwrap(input.calibreSplit?.get(seriesKey(oldSeries.name)) ?? null)
-      : null;
-  const chosenNow =
-    splitNow && splitNow !== oldSeries.name
-      ? splitNow
-      : !writtenName || wrappedSeries(writtenName)
-        ? unwrap(respell(oldSeries.name))
-        : null;
   if (!seriesProposed && oldSeries.name && chosenNow && chosenNow !== oldSeries.name) {
     push(
       {

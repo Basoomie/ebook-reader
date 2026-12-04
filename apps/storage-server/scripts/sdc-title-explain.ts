@@ -1,6 +1,6 @@
 /**
  * Explains stage 4's title, series and identifiers decision for given books on a working copy of
- * cleanup.db: Calibre's and the file's titles, the rules' cleaned titles, the decided title, the
+ * cleanup.db (rolled back): Calibre's and the file's titles, the rules' cleaned titles, the decided title, the
  * stored AI values, and the proposals the book would get now. Reads only.
  *
  *   npx ts-node --transpile-only scripts/sdc-title-explain.ts --db <cleanup.db copy> --main <ttsu.db>
@@ -21,7 +21,9 @@ const arg = (n: string) => {
 
 async function main() {
   const LIB = arg('library') ?? '6efee4ba-c851-4f7b-9804-998f52a5d024';
-  const db = new Database(arg('db')!, { readonly: true, fileMustExist: true });
+  // Writable in one transaction, rolled back: proposing reads Natively pages into their tables.
+  const db = new Database(arg('db')!, { fileMustExist: true });
+  db.exec('BEGIN');
   const mainDb = new Database(arg('main')!, { readonly: true, fileMustExist: true });
   const cache = path.resolve(arg('cache')!);
   const analysis = new Stage4Analysis({
@@ -60,19 +62,41 @@ async function main() {
           authors: (r?.amazon?.product as { authors?: unknown } | undefined)?.authors ?? null,
           bw: (r?.bookwalker as { title?: string } | undefined)?.title ?? null,
           decided: inp?.decision.values.t,
+          series: {
+            se: inp?.decision.values.se,
+            ix: inp?.decision.values.ix,
+            auto: inp?.decision.auto.se,
+          },
+          amazonSeries: (r?.amazon?.product as { series?: unknown } | undefined)?.series ?? null,
+          traceAmazon: inp?.decision.trace.amazon ?? null,
+          rb: {
+            title: (r?.ranobedb?.book as { title_orig?: string } | undefined)?.title_orig ?? null,
+            authorMatch: r?.ranobedb?.author_match ?? null,
+            series:
+              (r?.ranobedb?.series as { title_orig?: string } | undefined)?.title_orig ?? null,
+          },
+          cleaned2: inp?.decision.trace.cleaned ?? null,
           auto: inp?.decision.auto.t,
           amazonIdentified: inp?.decision.trace.amazonIdentified,
           cleaned: inp?.decision.trace.cleaned,
           aiTitle: (ai as unknown as { values?: Record<string, unknown> } | null)?.values?.t ?? ai,
           proposals: (res?.proposals ?? [])
-            .filter((x) => ['title', 'series', 'identifiers'].includes(x.field))
-            .map((x) => ({ f: x.field, new: x.new, cls: x.class, why: x.reason, src: x.source })),
+            .filter((x) => ['title', 'series', 'identifiers', 'description'].includes(x.field))
+            .map((x) => ({
+              f: x.field,
+              new: x.field === 'description' ? String(x.new).slice(0, 80) : x.new,
+              cls: x.class,
+              why: x.reason,
+              src: x.source,
+              ev: x.evidence,
+            })),
         },
         null,
         0,
       ),
     );
   }
+  db.exec('ROLLBACK');
 }
 main().catch((e) => {
   console.error(e);

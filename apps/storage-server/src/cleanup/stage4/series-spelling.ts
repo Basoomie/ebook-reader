@@ -226,3 +226,54 @@ export function calibreSpellings(
   }
   return map;
 }
+
+/** A book of a series as the series step sees it after its proposals (heldRespellings). */
+export interface RespellBook {
+  /** Calibre's series name now. */
+  now: string | null;
+  /** Its open series proposal, if any. */
+  proposal: { id: number; auto: boolean; name: string | null } | null;
+  title: string;
+}
+
+/**
+ * R4 (rehearsal of 2026-12-03): the automatic respellings of one series to hold for review, so
+ * that its automatic changes never leave it under more spellings than Calibre has now. A series
+ * whose other book keeps the old spelling (its change in review: フルメタル・パニック! アナザー 13,
+ * its number 12.5 to decide; or not proposed) is respelled together or not at all: its spelling
+ * changes wait, with the reason naming the book that keeps the old spelling. Empty when nothing
+ * is split by the automatic changes.
+ */
+export function heldRespellings(books: readonly RespellBook[]): {
+  ids: number[];
+  reason: string | null;
+} {
+  const before = new Set<string>();
+  const after = new Set<string>();
+  for (const b of books) {
+    if (b.now) before.add(b.now);
+    const name = b.proposal?.auto ? b.proposal.name : b.now;
+    if (name) after.add(name);
+  }
+  if (after.size <= 1 || after.size <= before.size) return { ids: [], reason: null };
+  const ids: number[] = [];
+  const respelled = new Set<string>();
+  for (const b of books) {
+    const p = b.proposal;
+    if (!p?.auto || !p.name || !b.now || p.name === b.now) continue;
+    if (seriesKey(p.name) !== seriesKey(b.now)) continue;
+    ids.push(p.id);
+    respelled.add(b.now);
+  }
+  if (!ids.length) return { ids: [], reason: null };
+  const keeps = books.find(
+    (b) =>
+      b.now !== null && respelled.has(b.now) && !(b.proposal?.auto && b.proposal.name !== b.now),
+  );
+  return {
+    ids,
+    reason: keeps
+      ? `Held so the series keeps one spelling: 「${keeps.title}」 keeps 「${keeps.now}」 for now`
+      : 'Held so the series keeps one spelling',
+  };
+}

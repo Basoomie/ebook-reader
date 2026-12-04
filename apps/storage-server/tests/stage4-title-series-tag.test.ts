@@ -9,7 +9,7 @@ import {
   stripSeriesTag,
 } from '../src/cleanup/title-rules';
 import { proposesAgain, type SeriesBook } from '../src/cleanup/stage4/series-order';
-import { clean, type RefRecord } from '../src/cleanup/stage4/rules-v3';
+import { clean, listNamedAfterBook, type RefRecord } from '../src/cleanup/stage4/rules-v3';
 import { proposeStage4 } from '../src/cleanup/stage4/proposals';
 import type { Stage4Decision } from '../src/cleanup/stage4/stage4-rules';
 import type { Stage2Book } from '../src/cleanup/stage2-snapshot';
@@ -192,5 +192,34 @@ describe('R1: a trailing series tag in Amazon record titles', () => {
       clean('〈物語〉シリーズ セカンドシーズン', [], ['〈物語〉シリーズ セカンドシーズン']),
     ).toBe('〈物語〉シリーズ セカンドシーズン');
     expect(clean('小市民シリーズ', [], ['小市民'])).toBe('小市民シリーズ');
+  });
+});
+
+describe('R1: an Amazon series list named after the book itself', () => {
+  it("the record title's series tag is the series", () => {
+    expect(
+      listNamedAfterBook('厭魅の如き憑くもの', '厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)'),
+    ).toBe('刀城言耶シリーズ');
+  });
+  it('a list with a name of its own stays', () => {
+    expect(
+      listNamedAfterBook('｢館｣シリーズ', '黒猫館の殺人〈新装改訂版〉 館シリーズ (講談社文庫)'),
+    ).toBe('｢館｣シリーズ');
+    expect(
+      listNamedAfterBook('小市民シリーズ', '倫敦スコーンの謎 〈小市民〉シリーズ (創元推理文庫)'),
+    ).toBe('小市民シリーズ');
+  });
+  it('only spaces and the last bracket are set aside, never letters', () => {
+    expect(
+      listNamedAfterBook(
+        '厭魅の如き憑くもの',
+        '厭魅の如き憑くもの　刀城言耶シリーズ　（講談社文庫）',
+      ),
+    ).toBe('刀城言耶シリーズ');
+    expect(listNamedAfterBook('厭魅', '厭魅 刀城言耶シリーズs (講談社文庫)')).toBe('厭魅');
+  });
+  it('no tag in the record title: the list name stays', () => {
+    expect(listNamedAfterBook('ハリー・ポッター', 'ハリー・ポッター')).toBe('ハリー・ポッター');
+    expect(listNamedAfterBook(null, '厭魅の如き憑くもの 刀城言耶シリーズ')).toBeNull();
   });
 });
