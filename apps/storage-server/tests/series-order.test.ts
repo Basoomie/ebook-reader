@@ -402,6 +402,32 @@ describe('the order of a series', () => {
     expect(part.map((b) => cp.get(b.uuid))).toEqual([2, 3]);
   });
 
+  it('rules 27: a volume in parts printing no number never takes the number another title prints', () => {
+    // ポポロクロニクル (2026-12-03): the models put 白き竜 下 on 2, the number 「2 星を抱く者」 prints,
+    // so 2 上 was decided 2 (automatic) and 2 下 3. Reading order: 白き竜 上 1, 下 2, 2 上 3, 2 下 4;
+    // no store lists the series, so the places are best guesses.
+    const name = 'ポポロクロニクル';
+    const books = [
+      book({ name, title: 'ポポロクロニクル 白き竜 下', index: 2, indexFrom: 'models' }),
+      book({ name, title: 'ポポロクロニクル2 星を抱く者 上', index: 2, indexFrom: 'models' }),
+      book({ name, title: 'ポポロクロニクル2 星を抱く者 下', index: 2, indexFrom: 'models' }),
+    ];
+    const c = new Map(orderSeries(books).map((x) => [x.uuid, x]));
+    expect(books.map((b) => c.get(b.uuid)?.index)).toEqual([2, 3, 4]);
+    expect(books.every((b) => c.get(b.uuid)?.guess)).toBe(true);
+    // 南国戦隊シュレイオー: 上 1, 下 2, ダマスカス・ハート〈上〉〈2〉 3, 〈下〉〈2〉 4.
+    const s = '南国戦隊シュレイオー';
+    const sb = [
+      book({ name: s, title: `${s} 上`, index: 1, indexFrom: 'models' }),
+      book({ name: s, title: `${s} 下`, index: 2, indexFrom: 'models' }),
+      book({ name: s, title: `${s} ダマスカス・ハート〈上〉〈2〉`, index: 2, indexFrom: 'models' }),
+      book({ name: s, title: `${s} ダマスカス・ハート〈下〉〈2〉`, index: 2, indexFrom: 'models' }),
+    ];
+    const cs = new Map(orderSeries(sb).map((x) => [x.uuid, x]));
+    expect(sb.map((b) => cs.get(b.uuid)?.index)).toEqual([1, 2, 3, 4]);
+    // A volume in parts printing its own number is unchanged and sure (ホライゾン above).
+  });
+
   it('a side book goes to N.5 after the volume before it, never on a main number', () => {
     const name = '痛いのは嫌なので防御力に極振りしたいと思います。';
     const books = [
@@ -509,7 +535,7 @@ describe('the order of a series', () => {
   it('the checks count shared numbers and missing ones, and whether they are marked', () => {
     const name = 'Z';
     const books = [
-      book({ name, title: 'Z 1', index: 1, indexFrom: 'calibre' }),
+      book({ name, title: 'Z 1', index: 1, indexFrom: 'models' }),
       book({ name, title: 'Z 別', index: 1, indexFrom: 'calibre', own: ['Z 別'] }),
       book({ name, title: 'Z 3', index: null, indexFrom: 'calibre' }),
     ];

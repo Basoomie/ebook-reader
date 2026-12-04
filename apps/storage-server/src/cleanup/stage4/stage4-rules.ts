@@ -103,7 +103,10 @@ import {
 // their text one way only are two books for a value another book holds (化物語（上）); an Amazon
 // list named after the book itself gives way to the record title's series tag (刀城言耶シリーズ), and
 // a respelling that keeps Calibre's number is written whatever the number's confirmation.
-export const STAGE4_RULES_VERSION = 26;
+// 27: a manga's illustrator only from a record crediting its pictures, illustrators the cleanup wrote
+// that the credits prove wrong taken off (illustrator-credits.ts); a volume in parts printing no
+// number never on another title's printed number (series-order.ts; ポポロクロニクル).
+export const STAGE4_RULES_VERSION = 27;
 
 /** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
 export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;
