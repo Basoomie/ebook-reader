@@ -16,9 +16,21 @@ export interface OcrSettings {
   /** The whole-library run only queues books inside this time of day ('' and '': any time). */
   windowFrom: string;
   windowTo: string;
-  /** The time a book takes before any has been read (seconds), for the time left. */
-  mangaSeconds: number;
-  otherBookSeconds: number;
+  /**
+   * The time a book takes before 3 have been read that way (seconds), for the time left: alone,
+   * and beside the other kind (a manga with a book of text pages read beside it, and the other way).
+   */
+  mangaSecondsEach: number;
+  mangaBesideSecondsEach: number;
+  otherSecondsEach: number;
+  otherBesideSecondsEach: number;
+  /**
+   * While a manga is read (the graphics card), the whole-library run reads a book of text pages
+   * beside it (NDLOCR-Lite, the processor only; PC program 1.5.4). Measured 2026-12-04 on 6 manga
+   * and 17 scans: a manga then takes 853 s instead of 545 s and a scan 315 s instead of 217 s,
+   * together about a quarter less time than one after the other; every text the same.
+   */
+  scansBesideManga: boolean;
 }
 
 export const DEFAULT_OCR_SETTINGS: OcrSettings = {
@@ -27,12 +39,15 @@ export const DEFAULT_OCR_SETTINGS: OcrSettings = {
   pictureBookMaxChars: 2000,
   windowFrom: '',
   windowTo: '',
-  // Measured on this PC with the real program (2026-12-03): 6 manga of 133-206 pages 10.6 min on
-  // average (PC program 1.5.3: Qwen only where it can change the vote; 1.5.2 took 26.5 min for one
-  // of them); a 202-page scan 3.3 min. The keys were renamed each time the figure changed, so a
-  // copy saved with an older figure is not used.
-  mangaSeconds: 640,
-  otherBookSeconds: 200,
+  // Measured on this PC with the real program (2026-12-04, PC program 1.5.4): 6 manga of 133-206
+  // pages 545 s on average alone and 853 s with scans read beside them (1.5.3: 688 s); a 202-page
+  // scan 217 s alone and 315 s beside a manga (16 runs). The keys were renamed each time the
+  // figures changed, so a copy saved with older figures is not used.
+  mangaSecondsEach: 545,
+  mangaBesideSecondsEach: 853,
+  otherSecondsEach: 217,
+  otherBesideSecondsEach: 315,
+  scansBesideManga: true,
 };
 
 export class OcrSettingsError extends Error {}
@@ -56,8 +71,15 @@ export function checkSettings(base: OcrSettings, change: unknown): OcrSettings {
   num('resultMaxMb', 1, 1024);
   num('maxPages', 1, 100_000);
   num('pictureBookMaxChars', 1, 1_000_000);
-  num('mangaSeconds', 1, 86_400);
-  num('otherBookSeconds', 1, 86_400);
+  num('mangaSecondsEach', 1, 86_400);
+  num('mangaBesideSecondsEach', 1, 86_400);
+  num('otherSecondsEach', 1, 86_400);
+  num('otherBesideSecondsEach', 1, 86_400);
+  if (c.scansBesideManga !== undefined) {
+    if (typeof c.scansBesideManga !== 'boolean')
+      throw new OcrSettingsError('scansBesideManga must be true or false');
+    out.scansBesideManga = c.scansBesideManga;
+  }
   for (const k of ['windowFrom', 'windowTo'] as const) {
     if (c[k] === undefined) continue;
     const v = c[k];

@@ -29,6 +29,14 @@ export interface OcrBulkStatus {
     progress: number | null;
     stage: string | null;
   } | null;
+  /** A book of text pages read beside the manga (PC program 1.5.4; older servers: none). */
+  beside?: {
+    jobId: number;
+    bookId: string;
+    title: string;
+    progress: number | null;
+    stage: string | null;
+  } | null;
   secondsLeft: number;
   next: OcrBulkBook[];
   failedBooks: (OcrBulkBook & { error: string | null })[];
@@ -40,8 +48,12 @@ export interface OcrSettings {
   pictureBookMaxChars: number;
   windowFrom: string;
   windowTo: string;
-  mangaSeconds: number;
-  otherBookSeconds: number;
+  mangaSecondsEach: number;
+  mangaBesideSecondsEach: number;
+  otherSecondsEach: number;
+  otherBesideSecondsEach: number;
+  /** Read a book of text pages beside each manga (PC program 1.5.4). */
+  scansBesideManga?: boolean;
 }
 
 export const OCR_KIND_LABELS: Record<OcrKind, string> = {

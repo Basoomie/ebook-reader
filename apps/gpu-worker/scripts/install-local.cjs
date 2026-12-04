@@ -39,6 +39,7 @@ for (const rel of [
   'book.py',
   'pages.py',
   'fetch_models.py',
+  'fast_models.py',
   'mokuro/Dockerfile',
   'mokuro/constraints.txt',
   'vlm/Dockerfile',

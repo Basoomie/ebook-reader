@@ -180,6 +180,26 @@ interface JobRow {
   claim_chapters: number | null;
 }
 
+/** Manga part E: an OCR job queued to be read beside a manga (`params.lane` 'cpu'). */
+function cpuLane(params: string | null): boolean {
+  if (!params) return false;
+  try {
+    return (JSON.parse(params) as { lane?: unknown }).lane === 'cpu';
+  } catch {
+    return false;
+  }
+}
+
+/** Manga part E: a manga's OCR in the usual lane. */
+function mangaOcr(row: { kind: WorkerJobKind; params: string | null }): boolean {
+  if (row.kind !== 'ocr_book' || !row.params || cpuLane(row.params)) return false;
+  try {
+    return (JSON.parse(row.params) as { kind?: unknown }).kind === 'manga';
+  } catch {
+    return false;
+  }
+}
+
 const JOB_SELECT = `SELECT j.*, b.title AS book_title FROM worker_jobs j
   LEFT JOIN books b ON b.id = j.book_id`;
 
@@ -266,6 +286,11 @@ export interface HeartbeatInput {
   problem?: unknown;
   /** The job the worker is working on, or null when idle. */
   currentJobId?: unknown;
+  /**
+   * Manga part E (worker 1.5.4): every job the worker is working on (a manga and a book of text
+   * pages read beside it); replaces currentJobId when present.
+   */
+  currentJobIds?: unknown;
   /** Read-aloud (worker 1.2.0+): its voice process, or null when none is loaded. */
   engine?: unknown;
 }
@@ -976,20 +1001,26 @@ export class SubtitleJobService {
       );
     this.recordEngine(input.engine);
     // A worker that says it is idle has lost any job it was holding (the PC restarted).
-    const current =
-      typeof input.currentJobId === 'number' && Number.isInteger(input.currentJobId)
-        ? input.currentJobId
-        : null;
-    const orphans = this.db
-      .prepare(
-        `SELECT id, kind, attempts, cancel_requested FROM worker_jobs WHERE state = 'running' AND id IS NOT ?`,
-      )
-      .all(current) as {
-      id: number;
-      kind: WorkerJobKind;
-      attempts: number;
-      cancel_requested: number;
-    }[];
+    const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+    const held = new Set<number>(
+      Array.isArray(input.currentJobIds)
+        ? input.currentJobIds.filter(isId)
+        : isId(input.currentJobId)
+          ? [input.currentJobId]
+          : [],
+    );
+    const orphans = (
+      this.db
+        .prepare(
+          `SELECT id, kind, attempts, cancel_requested FROM worker_jobs WHERE state = 'running'`,
+        )
+        .all() as {
+        id: number;
+        kind: WorkerJobKind;
+        attempts: number;
+        cancel_requested: number;
+      }[]
+    ).filter((j) => !held.has(j.id));
     for (const j of orphans) {
       if (this.saving.has(j.id)) continue;
       this.requeueOrFail(j, 'The worker restarted during the job');
@@ -1003,7 +1034,14 @@ export class SubtitleJobService {
    * The next job for the worker, or null. `kinds` (WP17): the kinds the PC can run now
    * (its programs); omitted = every kind.
    */
-  claim(kinds?: WorkerJobKind[], engine?: unknown): ClaimedJob | null {
+  /**
+   * The next job for the PC. Manga part E (worker 1.5.4): `lane` 'cpu' asks for a book of text
+   * pages queued to be read beside a manga (`params.lane` 'cpu', NDLOCR-Lite on the processor
+   * only), given only while the one job running is a manga's OCR. While such a job runs, the
+   * usual claim gives only a manga's OCR (the pair measured: both finish sooner than one after
+   * the other); any other job waits until it ends.
+   */
+  claim(kinds?: WorkerJobKind[], engine?: unknown, lane?: 'cpu'): ClaimedJob | null {
     const now = this.now();
     this.db
       .prepare(
@@ -1020,8 +1058,13 @@ export class SubtitleJobService {
     if (this.live()) return null;
     if (this.warm()) kinds = (kinds ?? ALL_KINDS).filter((k) => k === 'sentence_audio');
     return this.db.transaction((): ClaimedJob | null => {
-      const running = this.db.prepare("SELECT 1 FROM worker_jobs WHERE state = 'running'").get();
-      if (running) return null;
+      const running = this.db
+        .prepare("SELECT kind, params FROM worker_jobs WHERE state = 'running'")
+        .all() as { kind: WorkerJobKind; params: string | null }[];
+      const beside = running.filter((r) => cpuLane(r.params));
+      if (lane === 'cpu') {
+        if (beside.length > 0 || running.length !== 1 || !mangaOcr(running[0])) return null;
+      } else if (running.length > beside.length) return null;
       const rows = this.db
         .prepare(
           `${JOB_SELECT} WHERE j.state = 'queued' ORDER BY (j.kind = 'sentence_audio') DESC,
@@ -1030,6 +1073,10 @@ export class SubtitleJobService {
         .all() as JobRow[];
       for (const row of rows) {
         if (kinds && !kinds.includes(row.kind)) continue;
+        if (lane === 'cpu' ? !cpuLane(row.params) : running.length > 0 && cpuLane(row.params))
+          continue;
+        // Beside a book of text pages only a manga's OCR starts; anything else waits for it.
+        if (lane !== 'cpu' && beside.length > 0 && !mangaOcr(row)) return null;
         if (row.kind !== 'sync_subtitles') {
           const handler = this.kinds.get(row.kind);
           const prepared = handler

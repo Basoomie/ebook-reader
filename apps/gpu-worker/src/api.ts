@@ -238,6 +238,8 @@ export class ServerApi {
     ttsImage?: string;
     problem: string | null;
     currentJobId: number | null;
+    /** 1.5.4: every job the worker is working on (a manga and a book read beside it). */
+    currentJobIds?: number[];
     engine?: EngineReport | null;
     wait?: number;
   }): Promise<HeartbeatAnswer> {
@@ -248,10 +250,17 @@ export class ServerApi {
     ).json()) as HeartbeatAnswer;
   }
 
-  /** The next job of one of `kinds` (WP17: the kinds this PC can run now). */
-  async claim(kinds?: JobKind[], engine?: EngineReport | null): Promise<ClaimedJob | null> {
+  /**
+   * The next job of one of `kinds` (WP17: the kinds this PC can run now). `lane` 'cpu' (1.5.4):
+   * a book of text pages to read beside the manga being read.
+   */
+  async claim(
+    kinds?: JobKind[],
+    engine?: EngineReport | null,
+    lane?: 'cpu',
+  ): Promise<ClaimedJob | null> {
     const json = (await (
-      await this.request('POST', '/worker/claim', { kinds, engine })
+      await this.request('POST', '/worker/claim', { kinds, engine, ...(lane ? { lane } : {}) })
     ).json()) as {
       job: ClaimedJob | null;
     };

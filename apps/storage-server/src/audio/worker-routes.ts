@@ -125,12 +125,13 @@ export function createWorkerRouter(
   router.post('/worker/claim', (req, res) => {
     const jobs = jobsOr503(options);
     // WP17: the kinds the PC can run (its programs); a WP16 worker sends none (= all).
-    const body = (req.body ?? {}) as { kinds?: unknown; engine?: unknown };
+    const body = (req.body ?? {}) as { kinds?: unknown; engine?: unknown; lane?: unknown };
     const raw = body.kinds;
     const kinds = Array.isArray(raw)
       ? (raw.filter((k) => typeof k === 'string') as WorkerJobKind[])
       : undefined;
-    res.json({ job: jobs.claim(kinds, body.engine) });
+    // Manga part E (1.5.4): 'cpu' asks for a book of text pages to read beside a manga.
+    res.json({ job: jobs.claim(kinds, body.engine, body.lane === 'cpu' ? 'cpu' : undefined) });
   });
 
   router.get(

@@ -110,6 +110,7 @@ export async function jobEnv(track: Track, config: Partial<WorkerConfig> = {}) {
     tick: (ms: number) => {
       clock += ms;
     },
+    now: () => clock,
     tree: () => treeHashes(root),
     setClock: (ms: number) => {
       clock = ms;

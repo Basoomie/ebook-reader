@@ -8,7 +8,9 @@
  *                                            that changes it
  *   node C:\ttsu-worker\app\main.js build-ocr  build the page reading program's images (manga
  *                                            part E), once per Windows account
- *   node C:	tsu-workerappmain.js pull-speakers  download the speaker program's image (season 2
+ *   node C:\ttsu-worker\app\main.js ocr-models  copy the page readers' models into the fast
+ *                                            Docker volume (1.5.4), once per Windows account
+ *   node C:\ttsu-worker\app\main.js pull-speakers  download the speaker program's image (season 2
  *                                            phase 12 session 5, llama.cpp), once per Windows account
  *
  * Settings: C:\ttsu-worker\config.json (see config.example.json). Only one worker runs at
@@ -133,6 +135,27 @@ async function check(s: WorkerSettings): Promise<boolean> {
       }
     }
     line(fs.existsSync(s.ocrModelsDir), 'Page reading models folder', s.ocrModelsDir);
+    // 1.5.4: the models' copies in the fast volume (without them they load from the folder).
+    try {
+      await docker([
+        'run',
+        '--rm',
+        '-v',
+        `${s.ocrFastVolume}:/fast:ro`,
+        '--entrypoint',
+        'sh',
+        s.ocrImage,
+        '-c',
+        'test -d /fast/qwen3-vl-8b -a -d /fast/hf/hub/models--PaddlePaddle--PaddleOCR-VL -a -d /fast/manga-ocr-base -a -f /fast/cache/manga-ocr/comictextdetector.pt',
+      ]);
+      line(true, 'Page reading models in the fast volume', s.ocrFastVolume);
+    } catch {
+      line(
+        false,
+        'Page reading models in the fast volume',
+        'not all there: run node main.js ocr-models',
+      );
+    }
   }
   // WP17: the TTS program (its own image, built on this PC) and the shared models folder.
   let ttsOk = false;
@@ -274,6 +297,41 @@ async function buildOcr(s: WorkerSettings): Promise<number> {
   return 0;
 }
 
+/**
+ * 1.5.4: copies the page readers' models from the models folder into the fast Docker volume
+ * (ocr/fast_models.py: each copy checked byte for byte before it is put in place).
+ */
+function copyOcrModels(s: WorkerSettings): Promise<number> {
+  console.log(`Copying the page readers' models into the Docker volume ${s.ocrFastVolume}...`);
+  return new Promise((resolve) => {
+    const child = spawn(
+      s.dockerPath,
+      [
+        ...s.dockerPrefixArgs,
+        'run',
+        '--rm',
+        '-v',
+        `${s.ocrModelsDir}:/models:ro`,
+        '-v',
+        `${s.ocrFastVolume}:/fast`,
+        '--entrypoint',
+        'python',
+        s.ocrImage,
+        '/opt/ttsu/fast_models.py',
+      ],
+      { stdio: 'inherit', windowsHide: true },
+    );
+    child.on('error', (err) => {
+      console.error(err.message);
+      resolve(1);
+    });
+    child.on('close', (code) => {
+      console.log(code === 0 ? 'Done. Check it with: node main.js check' : 'The copy failed.');
+      resolve(code ?? 1);
+    });
+  });
+}
+
 /** Session 5: downloads the speaker program's image (pinned by digest). */
 function pullSpeakers(s: WorkerSettings): Promise<number> {
   console.log(`Downloading ${s.speakerImage} (about 4.4 GB the first time)...`);
@@ -314,11 +372,14 @@ async function main(): Promise<void> {
   if (command === 'build-ocr') {
     process.exit(await buildOcr(settings));
   }
+  if (command === 'ocr-models') {
+    process.exit(await copyOcrModels(settings));
+  }
   if (command === 'pull-speakers') {
     process.exit(await pullSpeakers(settings));
   }
   if (command !== 'run') {
-    console.error('Usage: node main.js [run|check|build-tts|build-ocr|pull-speakers]');
+    console.error('Usage: node main.js [run|check|build-tts|build-ocr|ocr-models|pull-speakers]');
     process.exit(2);
   }
   const log = fileLogger(settings.logDir, settings.logMaxMB);

@@ -12,8 +12,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { migrate } from '../src/db/migrations';
 import Database from 'better-sqlite3';
 import { OcrJobService } from '../src/ocr/ocr-jobs';
-import { OcrBulk } from '../src/ocr/ocr-bulk';
-import { OcrSettingsStore } from '../src/ocr/ocr-settings';
+import { besideTimeLeft, OcrBulk } from '../src/ocr/ocr-bulk';
+import { DEFAULT_OCR_SETTINGS, OcrSettingsStore } from '../src/ocr/ocr-settings';
+
+const M = DEFAULT_OCR_SETTINGS.mangaSecondsEach;
+const S = DEFAULT_OCR_SETTINGS.otherSecondsEach;
 import { setCatalogTimeZone } from '../src/catalog/search-sql';
 
 const clock = { now: Date.UTC(2026, 11, 2, 10) };
@@ -63,7 +66,7 @@ async function setup() {
     t.jobs,
     new OcrStore(t.e.db, data, () => Date.UTC(2026, 11, 2, 10)),
     new OcrSettingsStore(t.e.db),
-    () => Date.UTC(2026, 11, 2, 10),
+    () => t.now(),
     () => {},
   );
   ocr.bulk = new OcrBulk(
@@ -321,9 +324,9 @@ describe('the PC program runs OCR jobs', () => {
     const runs = t.calls().filter((c) => c[0] === 'run');
     expect(runs.map((c) => c.slice(c.indexOf('--name') + 2).join(' '))).toEqual([
       expect.stringContaining('/opt/ttsu/pages.py /work/book.epub /work/book'),
-      expect.stringContaining('ttsu-ocr:3 mokuro /work/book/pages /work/mokuro.json'),
+      expect.stringContaining('ttsu-ocr:4 mokuro /work/book/pages /work/mokuro.json'),
       expect.stringContaining(
-        'ttsu-ocr:3 vote /work/book/pages /work/mokuro.json /work/result.mokuro',
+        'ttsu-ocr:4 vote /work/book/pages /work/mokuro.json /work/result.mokuro',
       ),
     ]);
     const gpu = runs[1];
@@ -335,6 +338,8 @@ describe('the PC program runs OCR jobs', () => {
         'OCR_DETECTOR_SIZE=1024',
         'OCR_QWEN_BATCH=1',
         'OCR_QWEN_WHERE_NEEDED=1',
+        // 1.5.4: two manga-ocr readers on the book's pages at once.
+        'OCR_MOKURO_READERS=2',
       ]),
     );
     expect(gpu).toContain(
@@ -347,7 +352,26 @@ describe('the PC program runs OCR jobs', () => {
     const record = JSON.parse(
       fs.readFileSync(path.join(t.data, 'ocr', cur.dir, 'record.ocr.json'), 'utf8'),
     );
-    expect(record.pc.worker).toBe('1.5.3');
+    expect(record.pc.worker).toBe('1.5.4');
+    expect(record.pc.mokuroReaders).toBe(2);
+    expect(fs.readdirSync(t.s.workDir)).toEqual([]);
+  });
+
+  it('1.5.4: a book of text pages queued beside a manga is read while the manga is', async () => {
+    const t = await pcEnv();
+    t.setEpubCount(HITSUJI, 0);
+    const manga = t.ocr.enqueue(t.owner, t.bookId(HITSUJI), 'manga', true);
+    const scan = t.ocr.enqueue(t.owner, t.bookId(SPY), 'scan', true, 'cpu');
+    await t.worker.tick();
+    await t.worker.besideRun();
+    expect(t.jobs.get(manga.id)!.state).toBe('done');
+    expect(t.jobs.get(scan.id)!.state).toBe('done');
+    const names = t
+      .calls()
+      .filter((c) => c[0] === 'run')
+      .map((c) => c[c.indexOf('--name') + 1]);
+    expect(new Set(names)).toEqual(new Set([`ttsu-ocr-${manga.id}`, `ttsu-ocr-${scan.id}`]));
+    expect(t.ocr.store.current(t.bookId(SPY))!.engine).toBe('ndlocr');
     expect(fs.readdirSync(t.s.workDir)).toEqual([]);
   });
 
@@ -427,20 +451,23 @@ describe('the whole-library run', () => {
       [t.bookId(HITSUJI)]: 'manga',
       [t.bookId(SPY)]: 'scan',
     });
-    expect(r.body.secondsLeft).toBe(640 + 200);
+    expect(r.body.secondsLeft).toBe(M + S);
     expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
-    // The time left follows the books read since: manga read before PC program 1.5.3 (Qwen read
-    // every bubble) are not counted.
+    // The time left follows the books read since: manga read before PC program 1.5.4 are not
+    // counted.
     const read = t.e.db.prepare(
       `INSERT INTO ocr_files (book_id, kind, engine, dir, epub_sha256, manifest_sha256, pages,
          char_count, record, created_at) VALUES ('gone', 'manga', 'mokuro-vote', ?, '', '', 1, 1, ?, 0)`,
     );
     for (let i = 0; i < 3; i++)
       read.run(`old${i}`, JSON.stringify({ pc: { worker: '1.5.2' }, seconds: 1500 }));
-    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(640 + 200);
+    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(M + S);
     for (let i = 0; i < 3; i++)
-      read.run(`new${i}`, JSON.stringify({ pc: { worker: '1.5.3' }, seconds: 600 }));
-    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(600 + 200);
+      read.run(`mid${i}`, JSON.stringify({ pc: { worker: '1.5.3' }, seconds: 640 }));
+    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(M + S);
+    for (let i = 0; i < 3; i++)
+      read.run(`new${i}`, JSON.stringify({ pc: { worker: '1.5.4' }, seconds: 300 }));
+    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(300 + S);
   });
 
   it('On queues one book at a time, only while the PC has nothing else; pause and the window hold it', async () => {
@@ -455,11 +482,11 @@ describe('the whole-library run', () => {
     expect(queued()).toHaveLength(1);
     t.ocr.bulk!.tick();
     expect(queued()).toHaveLength(1);
-    // The PC reads it; the next one is queued only after.
+    // The PC reads it; the next one is queued only after (paused here: none).
     await t.heartbeat({ version: '1.5.0' });
     const job = await t.claim();
-    await t.sendResult(job.id, upload(job.tts.ocr.kind === 'manga' ? 'manga' : 'scan'));
     await t.api('put', '/ocr/bulk/paused').send({ paused: true });
+    await t.sendResult(job.id, upload(job.tts.ocr.kind === 'manga' ? 'manga' : 'scan'));
     t.ocr.bulk!.tick();
     expect(queued()).toHaveLength(1);
     setCatalogTimeZone('UTC');
@@ -476,6 +503,154 @@ describe('the whole-library run', () => {
     expect(st.counts.done).toBe(1);
     expect(st.counts.toRead).toBe(0);
     expect(st.running.bookId).toBeTruthy();
+  });
+
+  it('queues the next book as soon as the PC sends the text of one', async () => {
+    const t = await bulkEnv();
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    await t.heartbeat({ version: '1.5.0' });
+    const job = await t.claim();
+    await t.sendResult(job.id, upload(job.tts.ocr.kind === 'manga' ? 'manga' : 'scan'));
+    const states = t.e.db.prepare('SELECT state FROM worker_jobs ORDER BY id').all();
+    expect(states).toEqual([{ state: 'done' }, { state: 'queued' }]);
+  });
+
+  it('1.5.4: a book of text pages beside each manga; beside it only a manga starts', async () => {
+    const t = await bulkEnv();
+    tag(t, GUIN, 'マンガ');
+    // The newest first: HITSUJI, then GUIN (manga), SPY (text pages).
+    const added = t.e.db.prepare('UPDATE books SET added_at = ? WHERE id = ?');
+    added.run(3000, t.bookId(HITSUJI));
+    added.run(2000, t.bookId(GUIN));
+    added.run(1000, t.bookId(SPY));
+    await t.heartbeat({ version: '1.5.4' });
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    const lane = (book: string) =>
+      t.e.db
+        .prepare(
+          "SELECT state, json_extract(params, '$.lane') AS lane FROM worker_jobs WHERE book_id = ? ORDER BY id DESC",
+        )
+        .get(t.bookId(book));
+    expect(lane(HITSUJI)).toEqual({ state: 'queued', lane: null });
+    const cpuClaim = async () =>
+      (
+        await request(t.app)
+          .post('/api/v1/worker/claim')
+          .set(t.worker)
+          .send({ kinds: ['ocr_book'], lane: 'cpu' })
+      ).body.job;
+    // Nothing beside a queued manga; the manga runs, then the text pages are queued beside it.
+    expect(await cpuClaim()).toBeNull();
+    const m1 = await t.claim();
+    expect(m1.tts.ocr.kind).toBe('manga');
+    t.ocr.bulk!.tick();
+    expect(lane(SPY)).toEqual({ state: 'queued', lane: 'cpu' });
+    // The usual claim leaves it to the PC's second lane.
+    expect(await t.claim()).toBeNull();
+    const s1 = await cpuClaim();
+    expect(s1.tts.ocr.kind).toBe('scan');
+    expect(await cpuClaim()).toBeNull();
+    let st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.running.bookId).toBe(t.bookId(HITSUJI));
+    expect(st.beside.bookId).toBe(t.bookId(SPY));
+    // Read beside each other until one kind runs out, then the rest alone.
+    expect(st.secondsLeft).toBe(
+      Math.round(
+        besideTimeLeft(st.counts.manga, st.counts.other, {
+          manga: M,
+          mangaBeside: DEFAULT_OCR_SETTINGS.mangaBesideSecondsEach,
+          other: S,
+          otherBeside: DEFAULT_OCR_SETTINGS.otherBesideSecondsEach,
+        }),
+      ),
+    );
+    // The manga's text arrives: the next manga is queued at once and starts beside the scan.
+    await t.sendResult(m1.id, upload('manga'));
+    expect(lane(GUIN)).toEqual({ state: 'queued', lane: null });
+    const m2 = await t.claim();
+    expect(m2.tts.ocr.kind).toBe('manga');
+    // A heartbeat naming both jobs keeps both; one naming only the manga gives the scan back.
+    await t.heartbeat({ version: '1.5.4', currentJobIds: [m2.id, s1.id] });
+    expect(t.jobs.get(s1.id)!.state).toBe('running');
+    await t.heartbeat({ version: '1.5.4', currentJobId: m2.id });
+    expect(t.jobs.get(s1.id)!.state).toBe('queued');
+    expect(t.jobs.get(m2.id)!.state).toBe('running');
+    st = (await t.api('get', '/ocr/bulk')).body;
+    expect(st.running.bookId).toBe(t.bookId(GUIN));
+  });
+
+  it('beside a book of text pages, any job but a manga waits for it to end', async () => {
+    const t = await bulkEnv();
+    await t.heartbeat({ version: '1.5.4' });
+    const m = t.ocr.enqueue(t.owner, t.bookId(HITSUJI), 'manga', true);
+    const s1 = t.ocr.enqueue(t.owner, t.bookId(SPY), 'scan', true, 'cpu');
+    expect((await t.claim()).id).toBe(m.id);
+    const side = (
+      await request(t.app)
+        .post('/api/v1/worker/claim')
+        .set(t.worker)
+        .send({ kinds: ['ocr_book'], lane: 'cpu' })
+    ).body.job;
+    expect(side.id).toBe(s1.id);
+    t.tick(100_000);
+    await t.sendResult(m.id, upload('manga'));
+    // The record says how much of the manga's time a scan was read beside it.
+    const rec = (id: number) =>
+      JSON.parse(
+        (
+          t.e.db.prepare('SELECT record FROM ocr_files WHERE job_id = ?').get(id) as {
+            record: string;
+          }
+        ).record,
+      );
+    expect(rec(m.id).server.besideShare).toBe(1);
+    // Your own job (text pages of another book) waits until the scan beside is done.
+    const yours = t.ocr.enqueue(t.owner, t.bookId(GUIN), 'scan');
+    expect(await t.claim()).toBeNull();
+    expect(t.jobs.get(yours.id)!.state).toBe('queued');
+    await t.sendResult(s1.id, upload('scan'));
+    expect(rec(s1.id).server.lane).toBe('cpu');
+    expect((await t.claim()).id).toBe(yours.id);
+  });
+
+  it('without scansBesideManga (or before PC program 1.5.4) nothing is queued beside', async () => {
+    const t = await bulkEnv();
+    tag(t, GUIN, 'マンガ');
+    const added = t.e.db.prepare('UPDATE books SET added_at = ? WHERE id = ?');
+    added.run(3000, t.bookId(HITSUJI));
+    await t.heartbeat({ version: '1.5.3' });
+    await t.api('put', '/ocr/bulk/mode').send({ mode: 'on' });
+    const m = await t.claim();
+    t.ocr.bulk!.tick();
+    const n = () =>
+      (
+        t.e.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM worker_jobs WHERE json_extract(params, '$.lane') = 'cpu'",
+          )
+          .get() as { n: number }
+      ).n;
+    expect(n()).toBe(0);
+    // One after the other: the two left (GUIN, SPY) add up.
+    expect((await t.api('get', '/ocr/bulk')).body.secondsLeft).toBe(M + S);
+    await t.heartbeat({ version: '1.5.4', currentJobId: m.id });
+    t.ocr.settings.update({ scansBesideManga: false });
+    t.ocr.bulk!.tick();
+    expect(n()).toBe(0);
+    t.ocr.settings.update({ scansBesideManga: true });
+    t.ocr.bulk!.tick();
+    expect(n()).toBe(1);
+  });
+
+  it('the time left beside: side by side until one kind runs out, then the rest alone', () => {
+    const secs = { manga: 500, mangaBeside: 800, other: 200, otherBeside: 300 };
+    // 2 manga (1,600 s beside) and 10 scans (3,000 s beside): the manga run out at 1,600 s, then
+    // the scans left (10 - 1,600/300) are read alone at 200 s.
+    expect(besideTimeLeft(2, 10, secs)).toBeCloseTo(1600 + (10 - 1600 / 300) * 200);
+    // 10 manga, 2 scans: the scans run out at 600 s, the rest of the manga alone.
+    expect(besideTimeLeft(10, 2, secs)).toBeCloseTo(600 + (10 - 600 / 800) * 500);
+    expect(besideTimeLeft(3, 0, secs)).toBe(1500);
+    expect(besideTimeLeft(0, 3, secs)).toBe(600);
   });
 
   it('a book whose run failed is listed, not tried again', async () => {
@@ -503,10 +678,13 @@ describe('the whole-library run', () => {
     // A copy saved before the measured times (the old keys) is not used for the time left.
     t.e.db
       .prepare(
-        "UPDATE ocr_settings SET json = json_set(json, '$.mangaSecondsPerBook', 183, '$.mangaBookSeconds', 1590) WHERE id = 1",
+        "UPDATE ocr_settings SET json = json_set(json, '$.mangaSecondsPerBook', 183, '$.mangaBookSeconds', 1590, '$.mangaSeconds', 640, '$.otherBookSeconds', 200) WHERE id = 1",
       )
       .run();
-    expect(new OcrSettingsStore(t.e.db).get().mangaSeconds).toBe(640);
+    expect(new OcrSettingsStore(t.e.db).get()).toMatchObject({
+      mangaSecondsEach: M,
+      otherSecondsEach: S,
+    });
   });
 });
 
