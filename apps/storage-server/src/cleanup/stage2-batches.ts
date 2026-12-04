@@ -35,6 +35,7 @@ import { heldByGroup } from './format-gate';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
 import { readStage4ExtrasAsync, type Stage4Extras } from './stage4/snapshot4';
+import { crossBookHolds } from './stage4/rules28';
 import { LONG_AUTHOR_REASON, NAME_MAX_BYTES, calibreNameBytes } from './stage2-rules';
 import { fitTitle } from './title-fit';
 import { CALIBRE_AUTHOR_WORDS } from './calibre-names';
@@ -573,6 +574,43 @@ export class Stage2Batches {
   }
 
   /**
+   * Rules 28 (stage 4): the automatic proposals about to be planned that would give one store
+   * record to two or more books are held for review (rules28.ts crossBookHolds), and left out.
+   */
+  private holdCrossBook<
+    R extends {
+      id: number;
+      calibre_uuid: string;
+      field: string;
+      old_json: string | null;
+      new_json: string | null;
+      evidence_json: string | null;
+    },
+  >(rows: R[]): R[] {
+    const holds = crossBookHolds(
+      rows.map((r) => ({
+        id: r.id,
+        uuid: r.calibre_uuid,
+        field: r.field,
+        auto: true,
+        old: r.old_json ? (JSON.parse(r.old_json) as unknown) : null,
+        new: r.new_json ? (JSON.parse(r.new_json) as unknown) : null,
+        evidence: r.evidence_json ? (JSON.parse(r.evidence_json) as Record<string, unknown>) : null,
+      })),
+    );
+    if (!holds.size) return rows;
+    const hold = this.db.prepare(
+      `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ?
+       WHERE id = ? AND class = 'auto' AND state = 'proposed'`,
+    );
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const [id, why] of holds) hold.run(why, now, id);
+    })();
+    return rows.filter((r) => !holds.has(r.id));
+  }
+
+  /**
    * `analysisId` (WP20g): plan the proposals of a new-arrivals run (arrivals:<run>) instead of the
    * stage's current analysis; then only that run's own proposals (no decided ones of the library).
    */
@@ -599,7 +637,7 @@ export class Stage2Batches {
         : this.stage === 5
           ? new Set<string>(STAGE5_WRITTEN_FIELDS)
           : null;
-    const rows = this.db
+    let rows = this.db
       .prepare(
         `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, evidence_json, created_at FROM proposed_changes
          WHERE stage = ${this.stage} AND library_id = ? AND state = 'proposed' AND class = 'auto'
@@ -624,6 +662,9 @@ export class Stage2Batches {
       evidence_json: string;
       created_at?: number;
     }[];
+    // Rules 28: one store record never goes to two books, also when a book was proposed again
+    // after the series step's own hold (new arrivals, "Write them too").
+    if (this.stage === 4) rows = this.holdCrossBook(rows);
     // Counted only when something is left: this plan runs every round while other stages
     // apply, and the count reads 60,000+ rows (it blocked the server between stage 3's batches).
     const present = rows.length > 0 ? presentBookCount(this.deps.main, libraryId) : 0;

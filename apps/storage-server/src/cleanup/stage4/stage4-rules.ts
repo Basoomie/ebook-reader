@@ -108,7 +108,12 @@ import {
 // number never on another title's printed number (series-order.ts; ポポロクロニクル); the Google
 // Books run's description cleared only when proven another book's (desc.ts googleDescriptionWrong:
 // another language, another volume), and a booklet named in English a bonus like 小冊子 (BOOKLET).
-export const STAGE4_RULES_VERSION = 27;
+// 28: the audit before On (rules28.ts): nothing written from a record no evidence proves this
+// book's (a title of only a number, a 10-page file for a novel, one record for several books),
+// authors over nothing only as a record, the file or the title credits them, never dropping a
+// credited author, another volume's or the other kind's description, an illustrator nobody
+// credits, design-only people from the work's 合本 page.
+export const STAGE4_RULES_VERSION = 28;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

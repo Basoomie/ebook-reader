@@ -52,7 +52,19 @@ import {
   designOnly,
   illustratorBacked,
   ownBookwalkerCredits,
+  workBookwalkerCredits,
 } from './illustrator-credits';
+import {
+  identityless,
+  inFileText,
+  nameKey,
+  otherKindRecord,
+  recordVolumeBeyondTitle,
+  sameNameSet,
+  shortWorkTitle,
+  titleCredits,
+  tooShortForNovel,
+} from './rules28';
 
 const AI_SOURCE_TEXT: Record<string, string> = {
   secondary_guess: "the second model's answer",
@@ -496,9 +508,9 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   );
   // A book whose own file has text is never image-only: the rules' format (not image-only) stands,
   // sure only when the rules are.
-  const fileText = (input.record.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
+  const fileHasText = (input.record.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
   const ffmt =
-    ffmt0.value === 'image-only' && fileText
+    ffmt0.value === 'image-only' && fileHasText
       ? {
           ...ffmt0,
           value: v.fmt === 'image-only' ? null : v.fmt,
@@ -513,6 +525,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   const mangaFmt = ffmt.value !== null && MANGA_FORMATS.has(ffmt.value);
   const mangaSure = mangaFmt && ffmt.auto && !ffmt.unconfirmed;
   const bwCredits = ownBookwalkerCredits(record, d);
+  // Rules 28: the roles a BOOK☆WALKER page of the same work gives (its 合本 too), for design-only
+  // credits (エイルン・ラストコード: only the 【合本版】's page lists 汐山このむ as メカデザイン).
+  const workCredits = bwCredits ?? workBookwalkerCredits(record, book.title);
+  const fileText = `${record.file.front_text ?? ''} ${record.file.colophon_text ?? ''}`;
 
   // Title
   const ft = field<string>('t', v.t, d.auto.t, 'The online sources do not confirm the title');
@@ -663,6 +679,32 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       cls = 'review';
       reason = "A company's name, not a person's";
     }
+    // Rules 28 (rules28.ts): the models' authors over nothing only when a record of this book,
+    // the file or the title's own credit names exactly them; never dropping someone a record of
+    // this book credits as an author.
+    if (cls === 'auto' && fau.ai && fau.ai.source !== 'rules') {
+      const fromNothing =
+        book.authors.length === 0 || book.authors.every((a) => /^unknown$/iu.test(a.trim()));
+      const credited = (a: string) =>
+        authorCredited(a, record, d) ||
+        (d.trace.ranobedbIdentified &&
+          (d.trace.ranobedb?.au ?? []).some((x) => nameKey(x) === nameKey(a))) ||
+        (record.file.creators ?? []).some(
+          (c) => (c.role === 'aut' || !c.role) && nameKey(c.name) === nameKey(a),
+        ) ||
+        inFileText(a, fileText);
+      const tag = titleCredits(book.title);
+      const dropped = book.authors.filter(
+        (b) => !authors.some((a) => nameKey(a) === nameKey(b)) && authorCredited(b, record, d),
+      );
+      if (fromNothing && !authors.every(credited) && !(tag && sameNameSet(tag, authors))) {
+        cls = 'review';
+        reason = `No record of this book credits ${authors.filter((a) => !credited(a)).join(', ')}`;
+      } else if (dropped.length) {
+        cls = 'review';
+        reason = `Would drop ${dropped.join(', ')}, whom a record of this book credits as an author`;
+      }
+    }
     const prop = withAi(
       {
         field: 'authors',
@@ -717,7 +759,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       .filter((a) => a !== '');
     // Rules 27: a person the book's own page credits only with a design role (メカデザイン) is not
     // added as its illustrator (エイルン・ラストコード: two of three proposed).
-    const designOut = decidedIll.filter((a) => !inCalibre(a) && designOnly(a, bwCredits));
+    const designOut = decidedIll.filter((a) => !inCalibre(a) && designOnly(a, workCredits));
     const ill = decidedIll.filter((a) => !designOut.includes(a));
     if (fil.value !== null && !sameNames(ill, book.illustrators)) {
       let cls: 'auto' | 'review' = fil.auto ? 'auto' : 'review';
@@ -735,6 +777,25 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       if (cls === 'auto' && unbacked.length) {
         cls = 'review';
         reason = `No record of this book credits ${unbacked.join(', ')} as its illustrator`;
+      }
+      // Rules 28: on any book, the models' illustrator is someone a record of this book credits
+      // (Amazon's 著 is how つばさ文庫 lists its artist), never one of its authors, or someone
+      // its own file names (阪急電車's 徒花スクモ and 半分の月がのぼる空's 「山本」: nobody).
+      if (cls === 'auto' && !mangaFmt && fil.ai && fil.ai.source !== 'rules') {
+        const amazonPeople = d.trace.amazonIdentified
+          ? (record.amazon?.product?.authors ?? []).map((a) => a.name)
+          : [];
+        const anyCredit = (a: string) =>
+          illustratorBacked(a, record, d, ffmt.value) ||
+          (amazonPeople.some((x) => nameKey(x) === nameKey(a)) &&
+            !authorsAfter.some((x) => nameKey(x) === nameKey(a))) ||
+          (bwCredits ?? []).some((c) => nameKey(c.name) === nameKey(a)) ||
+          inFileText(a, fileText);
+        const none = ill.filter((a) => !inCalibre(a) && !anyCredit(a));
+        if (none.length) {
+          cls = 'review';
+          reason = `No record of this book credits ${none.join(', ')}`;
+        }
       }
       const isrc =
         d.trace.ranobedbIdentified && v.il.length
@@ -1169,14 +1230,33 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !onlySpacing(extras?.comments, cleaned.text) &&
       !sameText(extras?.comments, cleaned.text)
     ) {
+      // Rules 28: never another volume's description (the record prints 7 after the title the
+      // book prints with no number) or the other kind of edition's (the novel's blurb on its manga).
+      const fromAmazon = /^amazon/u.test(dsrc ?? '');
+      const otherVolume =
+        fromAmazon && amazonTitle ? recordVolumeBeyondTitle(book.title, amazonTitle) : null;
+      // A picture book (image-only) may be a novel's scan: the novel's record is the other kind
+      // only when the rules did not identify it as the book (ロリのヒモ 1, the comic, took the
+      // MF文庫J novel's blurb from the models' match).
+      const otherKind =
+        fromAmazon &&
+        otherKindRecord(
+          amazonTitle,
+          ffmt.value === 'manga' || (ffmt.value === 'image-only' && !d.trace.amazonIdentified),
+        );
       push(
         {
           field: 'description',
           old: extras?.comments ?? null,
           new: cleaned.text,
-          class: 'auto',
+          class: otherVolume !== null || otherKind ? 'review' : 'auto',
           source: dsrc ?? 'none',
-          reason: null,
+          reason:
+            otherVolume !== null
+              ? `The store record is volume ${otherVolume}; the book's title prints no number`
+              : otherKind
+                ? "The store record is the other kind of edition (a novel's, not the manga's)"
+                : null,
           evidence: cleaned.removed.length
             ? { removed: cleaned.removed as RemovedLine[] }
             : undefined,
@@ -1344,8 +1424,34 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       );
     }
   }
+  // Rules 28 (rules28.ts): a book nothing names (a title of only a number: 「8 | mokuro」 found
+  // イクサガミ（８）) or a picture file too short for the novel its record is (a 10-page SS got
+  // 女神の化身XII's title and ids): only what the file itself gives stays automatic.
+  // A title of only a number names a book with an author of its own (川島誠's 「800」).
+  const nameless =
+    book.authors.every((a) => /^unknown$/iu.test(a.trim())) &&
+    identityless([book.title, record.file.opf_title ?? null]);
+  const rdbTitle = record.ranobedb?.book?.title_orig ?? null;
+  const tooShort =
+    !nameless &&
+    tooShortForNovel(record.file) &&
+    (d.trace.ranobedbIdentified || otherKindRecord(amazonTitle, true)) &&
+    ![book.title, amazonTitle, rdbTitle].some(shortWorkTitle);
+  if (nameless || tooShort)
+    for (const p of out)
+      if (p.class === 'auto' && !FILE_SOURCES.has(p.source) && !FILE_FIELDS.has(p.field)) {
+        p.class = 'review';
+        p.reason = nameless
+          ? 'The title is only a number: no record can be proven this book'
+          : `A file of ${record.file.images ?? 0} pictures is not the novel its record is`;
+      }
   return holdOtherColourEdition(out, [book.title, record.file.opf_title ?? null]);
 }
+
+/** Rules 28: proposals that come from the book's own file (or no record), kept by its guards. */
+const FILE_SOURCES = new Set(['file', 'colophon', 'title-fit', 'rules', 'ndl', 'generated']);
+/** The format and edition kind are read from the file itself (its text and pictures). */
+const FILE_FIELDS = new Set(['format', 'kind']);
 
 /** A colour or black-and-white edition's own words in a title or series name (NFKC). */
 const COLOUR_EDITION = /カラー版|フルカラー|パートカラー|[[【(（]カラー[\]】)）]/u;

@@ -43,6 +43,7 @@ import { oneTimePassesDone, type Stage4Analysis, type Stage4Progress } from './a
 import { SCORED_FIELDS, FIELD_NAMES } from './score';
 import { STAGE4_RULES_VERSION } from './stage4-rules';
 import { chooseSpellings, heldRespellings, seriesKey, type RespellBook } from './series-spelling';
+import { crossBookHolds, type OpenProposal } from './rules28';
 import {
   addSeriesChecks,
   emptyChecks,
@@ -1054,8 +1055,58 @@ export class Stage4Ai {
       so.done++;
       n++;
     }
-    if (so.cursor >= run.changed.length) this.holdSplitRespellings(p, run);
+    if (so.cursor >= run.changed.length) {
+      this.holdSplitRespellings(p, run);
+      this.holdCrossBook(p);
+    }
     return { finished: so.cursor >= run.changed.length, items: n };
+  }
+
+  /**
+   * Rules 28 (rules28.ts crossBookHolds): after the series step's proposals, a store record the
+   * proposals would give two or more books holds those books' record values for review, and a
+   * person a page of the work credits only with design is not added to its other volumes.
+   */
+  private holdCrossBook(p: Stage4Progress): void {
+    const rows = (
+      this.db
+        .prepare(
+          `SELECT id, calibre_uuid, field, class, old_json, new_json, evidence_json
+           FROM proposed_changes INDEXED BY proposed_changes_counts
+           WHERE stage = 4 AND library_id = ? AND state = 'proposed'
+             AND field IN ('identifiers', 'series', 'description', 'title', 'illustrator', 'authors', 'author_sort', 'cover')`,
+        )
+        .all(p.libraryId) as {
+        id: number;
+        calibre_uuid: string;
+        field: string;
+        class: string;
+        old_json: string | null;
+        new_json: string | null;
+        evidence_json: string | null;
+      }[]
+    ).map(
+      (r): OpenProposal => ({
+        id: r.id,
+        uuid: r.calibre_uuid,
+        field: r.field,
+        auto: r.class === 'auto',
+        old: r.old_json ? JSON.parse(r.old_json) : null,
+        new: r.new_json ? JSON.parse(r.new_json) : null,
+        evidence: r.evidence_json ? (JSON.parse(r.evidence_json) as Record<string, unknown>) : null,
+      }),
+    );
+    const holds = crossBookHolds(rows);
+    if (!holds.size) return;
+    const hold = this.db.prepare(
+      `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ? WHERE id = ? AND class = 'auto'`,
+    );
+    const now = Date.now();
+    let held = 0;
+    this.db.transaction(() => {
+      for (const [id, why] of holds) held += hold.run(why, now, id).changes;
+    })();
+    if (held) this.deps.log?.(`Stage 4: ${held} changes held (one store record, several books)`);
   }
 
   /**
