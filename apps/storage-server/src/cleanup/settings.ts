@@ -29,6 +29,13 @@ export interface PacingSettings {
   maxBatchPercent: number;
   /** Books the sidecar looks up in Calibre with one call (before and after its writes). */
   lookupChunk: number;
+  /**
+   * Books whose files stage 2 checks at the same time (is the EPUB or cover.jpg changed since
+   * it was read). Each check waits ~0.3 s on the NAS's share layer, so one at a time is
+   * ~2.5 books/s and 16 at once ~25 (measured 2026-12-04). Files that changed are still read
+   * one at a time at the reading speed.
+   */
+  checkFilesAtOnce: number;
 }
 
 /** The check on the labeled books, for every stage and field. */
@@ -722,6 +729,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     batchSize: 500,
     maxBatchPercent: 2,
     lookupChunk: 25,
+    checkFilesAtOnce: 16,
   },
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
@@ -1809,6 +1817,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           MAX_BATCH_PERCENT,
         ),
         lookupChunk: num('Books per Calibre look-up', v.lookupChunk, 1, 100, true),
+        checkFilesAtOnce: num('Files checked at once', v.checkFilesAtOnce, 1, 64, true),
       };
     }
     case 'tagList': {

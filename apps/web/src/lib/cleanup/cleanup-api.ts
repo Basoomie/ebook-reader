@@ -785,6 +785,7 @@ export interface CleanupSettings {
     batchSize: number;
     maxBatchPercent: number;
     lookupChunk: number;
+    checkFilesAtOnce: number;
   };
   customTags: string[];
   gate: GateSettings;

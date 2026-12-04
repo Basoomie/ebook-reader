@@ -150,6 +150,13 @@
           : ' · waiting for the PC'}
       </p>
     {/if}
+    {#if status.beside}
+      <p class="text-sm" data-testid="ocr-beside">
+        Also reading: {status.beside.title}{status.beside.progress !== null
+          ? ` · ${Math.floor(status.beside.progress * 100)} %`
+          : ' · waiting for the PC'}
+      </p>
+    {/if}
     {#if status.mode === 'on' && status.waiting}
       <p class="text-sm text-c-muted" data-testid="ocr-waiting">{status.waiting}</p>
     {/if}

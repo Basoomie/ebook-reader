@@ -22,6 +22,10 @@
  * answered as soon as there is work, so read-aloud and clips start without the 30-s poll.
  * The voice is let go when the server says its keep time is over, on Pause, and before any
  * other job (an audiobook chapter needs nearly all of the GPU's memory).
+ *
+ * Manga part E (1.5.4): while a manga's OCR runs, the worker asks for a book of text pages to
+ * read beside it (`claim` lane 'cpu': NDLOCR-Lite on the processor only, its own folder and
+ * container); that one may go on after the manga ends. The check-in names both jobs.
  */
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -53,7 +57,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.4.0: Season 2 Phase 12 session 5, per-character voices: speaker jobs ('attribute_speakers',
  * speakers.ts) with llama.cpp's server (its image pulled by `main.js pull-speakers`).
  */
-export const WORKER_VERSION = '1.5.3';
+export const WORKER_VERSION = '1.5.4';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -123,6 +127,9 @@ export class Worker {
   private readonly log: Logger;
   private readonly freeBytes: (dir: string) => Promise<number | null>;
   private currentJobId: number | null = null;
+  /** 1.5.4: the book of text pages read beside a manga, and its run. */
+  private sideJobId: number | null = null;
+  private side: Promise<void> | null = null;
   private stopping = false;
   private wake: (() => void) | null = null;
   private lastProblem: string | null | undefined = undefined;
@@ -222,7 +229,8 @@ export class Worker {
       image: this.s.image,
       ttsImage: this.s.ttsImage,
       problem,
-      currentJobId: this.currentJobId,
+      currentJobId: this.currentJobId ?? this.sideJobId,
+      currentJobIds: [this.currentJobId, this.sideJobId].filter((id): id is number => id !== null),
       engine: this.engine.report(),
       wait: this.s.idleWaitSeconds,
     });
@@ -300,9 +308,48 @@ export class Worker {
     });
   }
 
-  /** WP17: a TTS job (tts.ts); reports a failure, always removes its folder. */
-  private async runTts(job: ClaimedJob): Promise<void> {
-    this.currentJobId = job.id;
+  /**
+   * 1.5.4: while the manga's OCR runs (until `done` resolves), asks every reportSeconds for a
+   * book of text pages to read beside it, one at a time.
+   */
+  private async askBeside(done: Promise<void>): Promise<void> {
+    let over = false;
+    void done.finally(() => {
+      over = true;
+    });
+    while (!over && !this.stopping) {
+      if (!this.side) {
+        try {
+          const job = await this.api.claim(['ocr_book'], this.engine.report(), 'cpu');
+          if (job) {
+            this.log.info(`Job ${job.id}: read beside the manga`);
+            this.side = this.runTts(job, true).finally(() => {
+              this.side = null;
+            });
+          }
+        } catch (err) {
+          this.log.error(`Asking for a book to read beside the manga: ${(err as Error).message}`);
+        }
+      }
+      await Promise.race([
+        done,
+        new Promise((r) => setTimeout(r, this.s.reportSeconds * 1000).unref()),
+      ]);
+    }
+  }
+
+  /** The book read beside a manga, if one is being read (tests). */
+  besideRun(): Promise<void> | null {
+    return this.side;
+  }
+
+  /**
+   * WP17: a TTS job (tts.ts); reports a failure, always removes its folder. `side` (1.5.4): a
+   * book of text pages read beside a manga.
+   */
+  private async runTts(job: ClaimedJob, side = false): Promise<void> {
+    if (side) this.sideJobId = job.id;
+    else this.currentJobId = job.id;
     const jobDir = jobDirFor(this.s.workDir, job.id);
     this.log.info(`Job ${job.id} (${job.kind}): "${job.bookTitle ?? 'voice sample'}"`);
     try {
@@ -311,7 +358,15 @@ export class Worker {
       if (job.kind === 'ocr_book') {
         // Manga part E: the text of an image-only book's pages (ocr.ts).
         try {
-          await runOcrJob({ job, jobDir, s: this.s, api: this.api, log: this.log });
+          const run = runOcrJob({ job, jobDir, s: this.s, api: this.api, log: this.log });
+          if (!side && job.tts?.ocr?.kind === 'manga') {
+            const ended = run.then(
+              () => undefined,
+              () => undefined,
+            );
+            void this.askBeside(ended);
+          }
+          await run;
         } catch (err) {
           if (!(err instanceof OcrStopped && err.why === 'yield')) throw err;
           await this.api.release(job.id);
@@ -352,7 +407,8 @@ export class Worker {
       await fsp.rm(jobDir, { recursive: true, force: true }).catch((e) => {
         this.log.error(`Job ${job.id}: could not remove ${jobDir}: ${(e as Error).message}`);
       });
-      this.currentJobId = null;
+      if (side) this.sideJobId = null;
+      else this.currentJobId = null;
     }
   }
 

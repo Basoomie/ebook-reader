@@ -21,7 +21,7 @@ import { gunzipSync, gzipSync } from 'zlib';
 import { snapshotFile } from '../calibre/indexer';
 import { getLibrary } from '../calibre/libraries';
 import { currentCalibreEpub } from '../calibre/live-lookup';
-import { resolveInside, statFile } from '../calibre/source-fs';
+import { resolveInside, statFile, type SourceStat } from '../calibre/source-fs';
 import { blankFileFacts, convertedKindOf } from './arrivals/converted-books';
 import { calibreCoverFacts, readFileMetadata } from './file-metadata';
 import { getSettings, type CleanupSettings } from './settings';
@@ -190,7 +190,14 @@ export function emptyStage2Progress(libraryId: string, now = Date.now()): Stage2
   };
 }
 
-const READ_CHUNK = 20;
+/** Books per read step: four rounds of the default 16 file checks at once. */
+const READ_CHUNK = 64;
+
+/** A book's file lookups at its snapshot path (checkBook). */
+export interface BookStats {
+  st: SourceStat | null;
+  coverSt: SourceStat | null;
+}
 const PROPOSE_CHUNK = 1000;
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -408,11 +415,27 @@ export class Stage2Analysis {
     return this.readPacer;
   }
 
+  /**
+   * The file checks of a book at its snapshot path (its EPUB and, when Calibre lists one, its
+   * cover.jpg), looked up before readBook so that many books' checks can wait on the NAS at
+   * once; readBook then decides exactly as with its own lookups.
+   */
+  async checkBook(libDir: string, book: Stage2Book): Promise<BookStats | undefined> {
+    if (!book.filePath) return undefined;
+    const st = await statFile(resolveInside(libDir, book.filePath));
+    if (!st) return { st: null, coverSt: null };
+    const coverSt = book.hasCover
+      ? await statFile(resolveInside(libDir, `${book.path}/cover.jpg`))
+      : null;
+    return { st, coverSt };
+  }
+
   /** Reads (or reuses) one book's evidence. */
   async readBook(
     libDir: string,
     libraryId: string,
     book: Stage2Book,
+    checked?: BookStats,
   ): Promise<{ ev: FileEvidence | null; read: boolean }> {
     if (!book.filePath) return { ev: null, read: false };
     // The analysis keeps one snapshot for its whole run, and any Calibre write moves a book's
@@ -421,7 +444,7 @@ export class Stage2Analysis {
     // analysed because stage-2 batches moved their folders during the analysis).
     let filePath = book.filePath;
     let epub = resolveInside(libDir, filePath);
-    let st = await statFile(epub);
+    let st = checked ? checked.st : await statFile(epub);
     if (!st) {
       const now = await currentCalibreEpub(libDir, book.uuid, book.calibreId);
       if (now && now !== filePath) {
@@ -432,7 +455,13 @@ export class Stage2Analysis {
     }
     const folder = filePath === book.filePath ? book.path : path.posix.dirname(filePath);
     const coverFile = resolveInside(libDir, `${folder}/cover.jpg`);
-    const coverSt = book.hasCover ? await statFile(coverFile) : null;
+    // The cover looked up beforehand is used only when the book is still at its snapshot path.
+    const coverSt =
+      checked && checked.st && filePath === book.filePath
+        ? checked.coverSt
+        : book.hasCover
+          ? await statFile(coverFile)
+          : null;
     const old = loadEvidence(this.deps.cleanup, libraryId, book.uuid);
     const sameFile =
       old !== null &&
@@ -527,10 +556,23 @@ export class Stage2Analysis {
       return p;
     }
     const labeled = new Set(p.labeledIds);
+    // The chunk's file checks wait on the NAS together (checkFilesAtOnce at a time); the books
+    // are then decided one by one in id order, exactly as before (a changed file is read alone).
+    const atOnce = getSettings(this.deps.cleanup).pacing.checkFilesAtOnce;
+    const checked = new Map<number, BookStats | undefined>();
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(atOnce, ids.length) }, async () => {
+        while (next < ids.length && !shouldStop()) {
+          const id = ids[next++];
+          checked.set(id, await this.checkBook(libDir, snap.books.get(id)!));
+        }
+      }),
+    );
     for (const id of ids) {
       if (shouldStop()) break;
       const book = snap.books.get(id)!;
-      const { ev, read } = await this.readBook(libDir, p.libraryId, book);
+      const { ev, read } = await this.readBook(libDir, p.libraryId, book, checked.get(id));
       p.cursor = id;
       // The labeled books are counted once, in the "all" pass.
       if (p.pass === 'all') {
@@ -602,15 +644,33 @@ export class Stage2Analysis {
     }
     if (!this.spelling) this.spelling = this.rebuildSpelling(p, snap);
     // A field stage 2 already queued, applied, undid, or the user kept is never proposed again
-    // for that book: a later change by the user is theirs.
-    const done = new Set(
+    // for that book: a later change by the user is theirs. R5's corrections are the exception
+    // (`mayCorrect`): over a value stage 2 itself applied and Calibre still holds.
+    const done = new Set<string>();
+    const appliedOnly = new Map<string, string>();
+    for (const r of db
+      .prepare(
+        `SELECT calibre_uuid || '|' || field AS k, state, decided_by, new_json FROM proposed_changes
+         WHERE stage = 2 AND library_id = ?
+         AND (state IN ('queued', 'applied', 'undone', 'kept')
+              OR (state = 'proposed' AND decided_by IS NOT NULL))
+         ORDER BY id`,
+      )
+      .iterate(p.libraryId) as Iterable<{
+      k: string;
+      state: string;
+      decided_by: string | null;
+      new_json: string;
+    }>) {
+      if (r.state === 'applied' && !r.decided_by && (!done.has(r.k) || appliedOnly.has(r.k)))
+        appliedOnly.set(r.k, r.new_json);
+      else appliedOnly.delete(r.k);
+      done.add(r.k);
+    }
+    const yours = new Set(
       (
         db
-          .prepare(
-            `SELECT calibre_uuid || '|' || field AS k FROM proposed_changes WHERE stage = 2 AND library_id = ?
-             AND (state IN ('queued', 'applied', 'undone', 'kept')
-                  OR (state = 'proposed' AND decided_by IS NOT NULL))`,
-          )
+          .prepare(`SELECT calibre_uuid || '|' || field AS k FROM user_fields WHERE library_id = ?`)
           .all(p.libraryId) as { k: string }[]
       ).map((r) => r.k),
     );
@@ -657,7 +717,8 @@ export class Stage2Analysis {
         const ev = loadEvidence(db, p.libraryId, book.uuid);
         if (!ev?.file) continue;
         for (const prop of this.proposalsFor(book, ev, settings, this.spelling!)) {
-          if (done.has(`${book.uuid}|${prop.field}`)) continue;
+          const dk = `${book.uuid}|${prop.field}`;
+          if (done.has(dk) && !(mayCorrect(prop, appliedOnly.get(dk)) && !yours.has(dk))) continue;
           const key = `${book.uuid}|${prop.field}|${prop.class}|${JSON.stringify(prop.new ?? null)}`;
           if (already.has(key)) continue;
           already.add(key);
@@ -860,4 +921,24 @@ export class Stage2Analysis {
       }
     }
   }
+}
+
+/**
+ * R5's correction of a field stage 2 itself wrote: only when every stage-2 record of the field is
+ * an applied write nobody decided, and Calibre still holds what R5 corrects as stage 2 wrote it
+ * (the languages or publisher; for identifiers the ISBN, other ids may have been added since).
+ */
+export function mayCorrect(prop: FieldProposal, written: string | undefined): boolean {
+  if (!prop.corrects || written === undefined) return false;
+  let w: unknown;
+  try {
+    w = JSON.parse(written);
+  } catch {
+    return false;
+  }
+  if (prop.field === 'identifiers') {
+    const isbn = (prop.old as Record<string, string> | null)?.isbn;
+    return !!isbn && (w as Record<string, string> | null)?.isbn === isbn;
+  }
+  return JSON.stringify(w) === JSON.stringify(prop.old ?? null);
 }

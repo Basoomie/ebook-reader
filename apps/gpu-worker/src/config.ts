@@ -34,8 +34,8 @@ export const SPEAKER_IMAGE =
  * Manga part E (1.5.0): the OCR images, built on this PC from apps/gpu-worker/ocr by
  * `main.js build-ocr`. Bump a tag whenever its folder changes.
  */
-export const OCR_IMAGE = 'ttsu-ocr:3';
-export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:3';
+export const OCR_IMAGE = 'ttsu-ocr:4';
+export const NDLOCR_IMAGE = 'ttsu-ocr-ndlocr:4';
 
 export interface WorkerSettings {
   /** The reader's server (the storage server), e.g. http://192.168.1.5:3081. */
@@ -107,14 +107,20 @@ export interface WorkerSettings {
   /** Manga part E: OCR models shared by every Windows account (mounted at /models). */
   ocrModelsDir: string;
   /**
-   * Manga part E: a Docker volume holding the large page reader (Qwen3-VL-8B, folder
-   * qwen3-vl-8b), mounted at /fast: it loads in seconds there, minutes from a Windows folder.
+   * Manga part E: a Docker volume holding the page readers' models, mounted at /fast: Qwen3-VL-8B
+   * (folder qwen3-vl-8b) and, 1.5.4, copies of PaddleOCR-VL, manga-ocr and the text detector
+   * (`main.js ocr-models`). They load in seconds there, a minute or more from a Windows folder.
    */
   ocrFastVolume: string;
   /** Manga part E: an OCR step that shows no progress for this long is stopped (minutes). */
   ocrStepMaxMinutes: number;
   /** Manga part E: processor cores NDLOCR-Lite may use. */
   ndlocrCpus: number;
+  /**
+   * 1.5.4: manga-ocr readers working on one book's pages at once (each loads its own models,
+   * ~0.9 GB of graphics memory). Measured: 2 do 1.5x the work of 1 in the same time, 3 no more.
+   */
+  ocrMokuroReaders: number;
 }
 
 export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
@@ -149,6 +155,7 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   ocrFastVolume: 'ttsu-ocr-models',
   ocrStepMaxMinutes: 60,
   ndlocrCpus: 8,
+  ocrMokuroReaders: 2,
 };
 
 export class ConfigError extends Error {}
@@ -236,6 +243,7 @@ export function parseSettings(raw: unknown): WorkerSettings {
     ocrFastVolume: str(r, 'ocrFastVolume'),
     ocrStepMaxMinutes: num(r, 'ocrStepMaxMinutes', 0.01),
     ndlocrCpus: Math.max(1, Math.round(num(r, 'ndlocrCpus', 1))),
+    ocrMokuroReaders: Math.max(1, Math.round(num(r, 'ocrMokuroReaders', 1))),
     ttsPrecision: ((p) => {
       if (p !== 'bf16' && p !== 'fp32') throw new ConfigError('ttsPrecision must be bf16 or fp32');
       return p;

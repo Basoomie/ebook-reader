@@ -129,6 +129,11 @@ export interface FieldProposal {
   extra?: Record<string, { old: unknown; new: unknown }>;
   /** A title too long for Calibre's names, fitted (title-fit.ts): what it was and how. */
   fit?: TitleFitNote;
+  /**
+   * R5: corrects another language's edition's value. Stage 2 proposes it even over a value stage
+   * 2 itself wrote earlier (its first runs copied these from the files), never over yours.
+   */
+  corrects?: true;
 }
 
 /** How a title too long for Calibre's names was fitted (kept with the proposal's evidence). */
@@ -441,7 +446,9 @@ function identifierProposal(cal: CalibreFacts, file: FileFacts): FieldProposal |
   // the file it is taken off when it is a Chinese or Korean edition's, else reviewed.
   const other = otherLanguageEdition(cal, file);
   const isbn = cal.identifiers.isbn;
+  let corrects = false;
   if (other && isbn && !/^9784/.test(isbn.replace(/[-\s]/g, ''))) {
+    corrects = true;
     const own = fileJapaneseIsbn(file);
     if (own) next.isbn = own;
     else {
@@ -461,6 +468,7 @@ function identifierProposal(cal: CalibreFacts, file: FileFacts): FieldProposal |
     source: 'file',
     group: null,
     reason: reasons.length ? reasons.join('; ') : null,
+    ...(corrects ? { corrects: true as const } : {}),
   };
 }
 
@@ -598,6 +606,7 @@ function publisherProposal(
       source: 'file',
       group: null,
       reason: own ? null : `${OTHER_EDITION}; the file names no publisher`,
+      corrects: true,
     };
   }
   if (!raw) return null;
@@ -625,6 +634,7 @@ function languageProposal(cal: CalibreFacts, file: FileFacts): FieldProposal | n
       source: 'file',
       group: null,
       reason: null,
+      corrects: true,
     };
   if (cal.languages.length > 0) return null;
   const langs = [...new Set(file.languages.map(calibreLanguage).filter((l): l is string => !!l))];
