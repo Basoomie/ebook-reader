@@ -36,10 +36,23 @@ import {
 import { fitTitle, type TitleFit } from '../title-fit';
 import type { Stage2Book } from '../stage2-snapshot';
 import { sameTime } from '../stage2-batches';
-import { chooseDescription, cleanDescription, type RemovedLine } from './desc';
+import {
+  chooseDescription,
+  cleanDescription,
+  googleDescriptionWrong,
+  type RemovedLine,
+} from './desc';
 import { IMAGE_ONLY_MAX_CHARS, type RefRecord } from './rules-v3';
 import type { Stage4Decision } from './stage4-rules';
 import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
+import { MANGA_FORMATS } from '../format-gate';
+import {
+  authorCredited,
+  creditedAsNone,
+  designOnly,
+  illustratorBacked,
+  ownBookwalkerCredits,
+} from './illustrator-credits';
 
 const AI_SOURCE_TEXT: Record<string, string> = {
   secondary_guess: "the second model's answer",
@@ -312,8 +325,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // leaves the illustrators (NDL's statement names everyone: not absence).
   const ndlCredits = d.trace.mangaCredits === 'ndl';
   let ndlAuthorsAuto = false;
+  let creditsMoved = false;
   const push = (p: Stage4Proposal, current: unknown, appliedField = p.field) => {
     if (JSON.stringify(p.old) === JSON.stringify(p.new)) return;
+    // Rules 27: an illustrator the book's own credits prove wrong, taken off a value the cleanup
+    // wrote (illustrator-credits.ts): proof, not absence.
+    // The sort follows authors such a move changed automatically.
+    const byCredits = p.source === 'manga-credits' || (p.field === 'author_sort' && creditsMoved);
     const byNdl =
       ndlCredits &&
       (p.field === 'authors' ||
@@ -369,6 +387,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       p.class === 'auto' &&
       asWritten &&
       !byNdl &&
+      !byCredits &&
       !tagOnly &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
@@ -384,6 +403,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     if (
       p.class === 'auto' &&
       !byNdl &&
+      !byCredits &&
       emptyValue(p.new) &&
       !emptyValue(current) &&
       !(p.field === 'description' && p.source === 'rules')
@@ -466,6 +486,33 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       : p;
   const srcOf = (x: { ai: { source: string } | null }, rulesSrc: string) =>
     x.ai && x.ai.source !== 'rules' ? `ai:${x.ai.source}` : rulesSrc;
+
+  // The format (decided first: the credits rules below read it).
+  const ffmt0 = field<string>(
+    'fmt',
+    v.fmt,
+    d.auto.fmt,
+    d.amazonRejected ?? 'Amazon does not confirm the format',
+  );
+  // A book whose own file has text is never image-only: the rules' format (not image-only) stands,
+  // sure only when the rules are.
+  const fileText = (input.record.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
+  const ffmt =
+    ffmt0.value === 'image-only' && fileText
+      ? {
+          ...ffmt0,
+          value: v.fmt === 'image-only' ? null : v.fmt,
+          auto: d.auto.fmt && v.fmt !== 'image-only',
+          unconfirmed: false,
+          reason: d.auto.fmt
+            ? null
+            : 'The file has text, so not image-only; the format is not confirmed',
+        }
+      : ffmt0;
+  // Rules 27: a manga's or image-only book's credits (illustrator-credits.ts).
+  const mangaFmt = ffmt.value !== null && MANGA_FORMATS.has(ffmt.value);
+  const mangaSure = mangaFmt && ffmt.auto && !ffmt.unconfirmed;
+  const bwCredits = ownBookwalkerCredits(record, d);
 
   // Title
   const ft = field<string>('t', v.t, d.auto.t, 'The online sources do not confirm the title');
@@ -628,6 +675,26 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       fau,
     );
     push(prop, book.authors);
+    // Rules 27: on a manga, confirmed authors that only add people Calibre holds as illustrators
+    // (the manga's artist, written as its illustrator before manga D2's credits) move them to the
+    // authors: the illustrators the cleanup wrote follow below.
+    const added = authors.filter((a) => !book.authors.some((b) => NA(b) === NA(a)));
+    if (
+      prop.class === 'review' &&
+      prop.reason === 'Would replace a value the cleanup wrote' &&
+      mangaSure &&
+      fau.auto &&
+      !fau.unconfirmed &&
+      book.authors.length > 0 &&
+      book.authors.every((b, i) => authors[i] !== undefined && NA(authors[i]) === NA(b)) &&
+      added.length > 0 &&
+      added.every((a) => (book.illustrators ?? []).some((x) => NA(x) === NA(a)))
+    ) {
+      prop.class = 'auto';
+      prop.reason = null;
+      prop.evidence = { ...(prop.evidence ?? {}), credits: { moved: added } };
+      creditsMoved = true;
+    }
     // After push's guards (a value the cleanup wrote kept, a best guess listed): a reading for
     // authors held for review would not match the names Calibre shows (manga D2 rehearsal: 自省録
     // would have had the translator's reading beside マルクス・アウレーリウス).
@@ -643,15 +710,31 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       d.auto.il,
       'The online sources do not confirm the illustrators',
     );
-    const ill = (fil.value ?? [])
+    const calibreIll = book.illustrators;
+    const inCalibre = (a: string) => calibreIll.some((x) => NA(x) === NA(a));
+    const decidedIll = (fil.value ?? [])
       .map((a) => spell('illustrator', normalizeName(a)))
       .filter((a) => a !== '');
+    // Rules 27: a person the book's own page credits only with a design role (メカデザイン) is not
+    // added as its illustrator (エイルン・ラストコード: two of three proposed).
+    const designOut = decidedIll.filter((a) => !inCalibre(a) && designOnly(a, bwCredits));
+    const ill = decidedIll.filter((a) => !designOut.includes(a));
     if (fil.value !== null && !sameNames(ill, book.illustrators)) {
       let cls: 'auto' | 'review' = fil.auto ? 'auto' : 'review';
       let reason = fil.reason;
       if (ill.some((a) => a.includes('&'))) {
         cls = 'review';
         reason = 'A name holds "&", which Calibre splits into two names';
+      }
+      // Rules 27: on a manga, an illustrator is added only when a record of this book credits
+      // that person with its pictures (NDL's roles decide on their own).
+      const unbacked =
+        mangaFmt && d.trace.mangaCredits !== 'ndl'
+          ? ill.filter((a) => !inCalibre(a) && !illustratorBacked(a, record, d, ffmt.value))
+          : [];
+      if (cls === 'auto' && unbacked.length) {
+        cls = 'review';
+        reason = `No record of this book credits ${unbacked.join(', ')} as its illustrator`;
       }
       const isrc =
         d.trace.ranobedbIdentified && v.il.length
@@ -668,11 +751,48 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
             class: cls,
             source: srcOf(fil, isrc),
             reason,
+            ...(designOut.length ? { evidence: { credits: { designOnly: designOut } } } : {}),
           },
           fil,
         ),
         book.illustrators,
       );
+    }
+    // Rules 27: an illustrator the cleanup wrote on a manga is taken off when the book's credits
+    // prove it wrong: the person is one of its authors (manga D2: no author is also its
+    // illustrator), or its own BOOK☆WALKER page credits them only as キャラクター原案, 監修 and the
+    // like. Never a name the cleanup didn't write; never over a decided change written as it is.
+    const written = input.applied.get('illustrator');
+    const wrote = Array.isArray(written) ? (written as unknown[]).map(String) : [];
+    if (mangaSure && wrote.length && d.trace.mangaCredits !== 'ndl') {
+      // A record of the book crediting the person with its pictures keeps them: a コミックノベル's
+      // 「絵」 (くちびるピアニシモ: 圭島ユウ), a picture book's 作・絵.
+      const why = (x: string) =>
+        !wrote.some((w) => NA(w) === NA(x)) || illustratorBacked(x, record, d, ffmt.value)
+          ? null
+          : authorsAfter.some((a) => NA(a) === NA(x)) && authorCredited(x, record, d)
+            ? 'author'
+            : creditedAsNone(x, bwCredits)
+              ? 'credited as neither'
+              : null;
+      const proven = calibreIll.filter((x) => why(x) !== null);
+      const decidedAuto = out.some((p) => p.field === 'illustrator' && p.class === 'auto');
+      if (proven.length && !decidedAuto) {
+        const at = out.findIndex((p) => p.field === 'illustrator');
+        if (at >= 0) out.splice(at, 1);
+        push(
+          {
+            field: 'illustrator',
+            old: calibreIll,
+            new: calibreIll.filter((x) => !proven.includes(x)),
+            class: 'auto',
+            source: 'manga-credits',
+            reason: null,
+            evidence: { credits: { removed: proven.map((x) => ({ name: x, why: why(x) })) } },
+          },
+          calibreIll,
+        );
+      }
     }
   }
 
@@ -1005,28 +1125,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     );
   }
 
-  // Format and edition kind (no Calibre field yet; stage 5 makes the format a tag).
-  const ffmt0 = field<string>(
-    'fmt',
-    v.fmt,
-    d.auto.fmt,
-    d.amazonRejected ?? 'Amazon does not confirm the format',
-  );
-  // A book whose own file has text is never image-only: the rules' format (not image-only) stands,
-  // sure only when the rules are.
-  const fileText = (input.record.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
-  const ffmt =
-    ffmt0.value === 'image-only' && fileText
-      ? {
-          ...ffmt0,
-          value: v.fmt === 'image-only' ? null : v.fmt,
-          auto: d.auto.fmt && v.fmt !== 'image-only',
-          unconfirmed: false,
-          reason: d.auto.fmt
-            ? null
-            : 'The file has text, so not image-only; the format is not confirmed',
-        }
-      : ffmt0;
+  // Format and edition kind (no Calibre field yet; stage 5 makes the format a tag); decided
+  // above, with the other fields.
   if (ffmt.value !== null)
     push(
       withAi(
@@ -1093,18 +1193,30 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // models were asked again and disagreed about Amazon's record).
     !input.applied.has('description')
   ) {
-    push(
-      {
-        field: 'description',
-        old: extras.comments,
-        new: '',
-        class: 'auto',
-        source: 'rules',
-        reason: null,
-        evidence: { rule: 'No confirmed description; the Google Books run wrote this one' },
-      },
-      extras.comments,
-    );
+    // Rules 27: only a description proven another book's is cleared (desc.ts
+    // googleDescriptionWrong); 7 of the 9 the rule cleared were right for their book (A History of
+    // the Federal Reserve). Any other stays as Calibre has it.
+    const anotherBook = googleDescriptionWrong(extras.comments, {
+      title: book.title,
+      fileText: `${record.file.front_text ?? ''}${record.file.colophon_text ?? ''}`,
+      fileJapanese: ((record.file.language as string[] | undefined) ?? []).includes('ja'),
+    });
+    if (anotherBook)
+      push(
+        {
+          field: 'description',
+          old: extras.comments,
+          new: '',
+          class: 'auto',
+          source: 'rules',
+          reason: null,
+          evidence: {
+            rule: 'No confirmed description; the Google Books run wrote this one',
+            anotherBook,
+          },
+        },
+        extras.comments,
+      );
   }
 
   // Cover: only a small file cover replaced by the same picture; a 帯 cover only without any cover.
