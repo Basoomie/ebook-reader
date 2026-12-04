@@ -25,6 +25,14 @@
  *
  * Nothing else is written; a book Calibre no longer holds, a file that can't be read and a book
  * whose placeholders the placeholders pass still has open are never handed out.
+ *
+ * Zero regressions (rules.ts `holdReason`, checked at every look and again when handed out): a
+ * book is `held`, never embedded, while Calibre's authors leave out someone its EPUB credits,
+ * while the cleanup has an open change (any stage or class) of a field whose value the embed
+ * would write, and, for a placeholder conversion, while Calibre's title or authors are still the
+ * ones the placeholders pass put back (the file name calibre took when the book was added) until
+ * stage 4 has written them after looking the book up again or they are yours. It is due again,
+ * and embedded on its own, once they are settled.
  */
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -40,8 +48,9 @@ import { EMBED_PER_JOB, EMBED_TRIES } from '../arrivals/embed';
 import {
   calibreChanged,
   fileDiffers,
+  holdReason,
   parseOpf,
-  peopleDropped,
+  sameValue,
   type CalibreValues,
   type FollowField,
 } from './rules';
@@ -201,6 +210,70 @@ function placeholdersOpen(db: Database.Database, libraryId: string): Set<string>
 }
 
 /**
+ * Why a book's EPUB must not take Calibre's values now (rules.ts `holdReason`), from the
+ * cleanup's own records of the book: the fields that are yours, its open changes, and the title
+ * and authors stage 4 wrote after looking it up again (a placeholder conversion's, see
+ * stage4/relook.ts).
+ */
+export function holdDetail(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+  kind: FollowKind,
+  calibre: CalibreValues,
+  fileAuthors: readonly string[],
+): string | null {
+  const yours = new Set(
+    (
+      db
+        .prepare('SELECT field FROM user_fields WHERE library_id = ? AND calibre_uuid = ?')
+        .all(libraryId, uuid) as { field: string }[]
+    ).map((r) => r.field),
+  );
+  const open = (
+    db
+      .prepare(
+        `SELECT DISTINCT field FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND state IN ('proposed', 'queued')
+           AND field IN ('title', 'authors', 'series', 'series_index', 'languages')`,
+      )
+      .all(libraryId, uuid) as { field: string }[]
+  ).map((r) => r.field);
+  const confirmed = new Set<string>();
+  if (kind === 'placeholder') {
+    // Stage 4's writes count from its look again at the book (the placeholders pass's relook),
+    // else from the conversion's write: before that it looked the book up under "in".
+    const relook = db
+      .prepare(
+        'SELECT created_at AS at FROM stage4_relook WHERE library_id = ? AND calibre_uuid = ?',
+      )
+      .get(libraryId, uuid) as { at: number } | undefined;
+    const converted = relook
+      ? undefined
+      : (db
+          .prepare(
+            `SELECT MAX(written_at) AS at FROM calibre_format_writes
+             WHERE calibre_uuid = ? AND kind = 'convert'`,
+          )
+          .get(uuid) as { at: number | null } | undefined);
+    const written = db
+      .prepare(
+        `SELECT field, new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND state = 'applied'
+           AND field IN ('title', 'authors') AND updated_at >= ?`,
+      )
+      .all(libraryId, uuid, relook?.at ?? converted?.at ?? 0) as {
+      field: 'title' | 'authors';
+      new_json: string | null;
+    }[];
+    for (const w of written)
+      if (w.new_json !== null && sameValue(w.field, JSON.parse(w.new_json), calibre))
+        confirmed.add(w.field);
+  }
+  return holdReason({ kind, calibre, fileAuthors, yours, open, confirmed });
+}
+
+/**
  * The next books to embed, across the libraries whose follow is On (one library per job, as the
  * sidecar's job is): due books whose last change in Calibre is `quietMinutes` old, and books
  * handed out before whose lease ran out.
@@ -221,22 +294,46 @@ export function followClaim(
   ).map((r) => r.l);
   for (const lib of libs) {
     const held = placeholdersOpen(db, lib);
-    const rows = (
-      db
-        .prepare(
-          `SELECT id, calibre_uuid, calibre_id FROM calibre_epub_follow
-           WHERE library_id = ? AND (state = 'due' OR (state = 'claimed' AND claimed_until < ?))
-             AND changed_at <= ?
-           ORDER BY changed_at, id`,
-        )
-        .all(lib, now, now - s.quietMinutes * 60_000) as {
-        id: number;
-        calibre_uuid: string;
-        calibre_id: number;
-      }[]
-    )
-      .filter((r) => !held.has(r.calibre_uuid))
-      .slice(0, EMBED_PER_JOB);
+    // A hold found since the last look (a cleanup change opened meanwhile) is recorded here.
+    const hold = db.prepare(
+      `UPDATE calibre_epub_follow SET state = 'held', detail = ?, claimed_until = NULL, updated_at = ?
+       WHERE id = ?`,
+    );
+    const rows: { id: number; calibre_uuid: string; calibre_id: number }[] = [];
+    for (const r of db
+      .prepare(
+        `SELECT id, calibre_uuid, calibre_id, kind, due_fp, file_authors_json FROM calibre_epub_follow
+         WHERE library_id = ? AND (state = 'due' OR (state = 'claimed' AND claimed_until < ?))
+           AND changed_at <= ?
+         ORDER BY changed_at, id`,
+      )
+      .all(lib, now, now - s.quietMinutes * 60_000) as {
+      id: number;
+      calibre_uuid: string;
+      calibre_id: number;
+      kind: FollowKind;
+      due_fp: string | null;
+      file_authors_json: string | null;
+    }[]) {
+      if (rows.length >= EMBED_PER_JOB) break;
+      if (held.has(r.calibre_uuid)) continue;
+      const cal = valuesOf(r.due_fp);
+      const detail = cal
+        ? holdDetail(
+            db,
+            lib,
+            r.calibre_uuid,
+            r.kind,
+            cal,
+            JSON.parse(r.file_authors_json ?? '[]') as string[],
+          )
+        : null;
+      if (detail) {
+        hold.run(detail, now, r.id);
+        continue;
+      }
+      rows.push({ id: r.id, calibre_uuid: r.calibre_uuid, calibre_id: r.calibre_id });
+    }
     if (!rows.length) continue;
     const claim = db.prepare(
       `UPDATE calibre_epub_follow SET state = 'claimed', claimed_until = ?, updated_at = ? WHERE id = ?`,
@@ -751,18 +848,18 @@ export class EpubFollow {
   }
 
   /**
-   * Zero regressions: a book whose Calibre authors drop someone its EPUB credits is held (the
-   * manga artist a Calibre record lost, say), unless authors is a field you set in Calibre or the
-   * reader. It is due again once Calibre names them (or you set the authors).
+   * Zero regressions (rules.ts `holdReason`): a due book whose Calibre values are known wrong or
+   * in doubt is held, never handed out, and due again once they are settled.
    */
   private settleHold(id: number, now: number): void {
     const row = this.db
       .prepare(
-        'SELECT calibre_uuid, state, due_fp, file_authors_json, detail FROM calibre_epub_follow WHERE id = ?',
+        'SELECT calibre_uuid, kind, state, due_fp, file_authors_json, detail FROM calibre_epub_follow WHERE id = ?',
       )
       .get(id) as
       | {
           calibre_uuid: string;
+          kind: FollowKind;
           state: FollowState;
           due_fp: string | null;
           file_authors_json: string | null;
@@ -771,18 +868,17 @@ export class EpubFollow {
       | undefined;
     if (!row || (row.state !== 'due' && row.state !== 'held')) return;
     const cal = valuesOf(row.due_fp);
-    const lost = cal
-      ? peopleDropped(JSON.parse(row.file_authors_json ?? '[]') as string[], cal.authors)
-      : [];
-    const yours =
-      lost.length > 0 &&
-      this.db
-        .prepare(
-          `SELECT 1 FROM user_fields WHERE library_id = ? AND calibre_uuid = ? AND field = 'authors'`,
+    const detail = cal
+      ? holdDetail(
+          this.db,
+          this.libraryId,
+          row.calibre_uuid,
+          row.kind,
+          cal,
+          JSON.parse(row.file_authors_json ?? '[]') as string[],
         )
-        .get(this.libraryId, row.calibre_uuid) !== undefined;
-    if (lost.length && !yours) {
-      const detail = `Calibre's authors leave out ${lost.join(', ')}, whom the EPUB credits`;
+      : null;
+    if (detail) {
       if (row.state !== 'held' || row.detail !== detail)
         this.update(id, { state: 'held', detail }, now);
     } else if (row.state === 'held') this.update(id, { state: 'due', detail: null }, now);

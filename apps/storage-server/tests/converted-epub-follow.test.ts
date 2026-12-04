@@ -22,6 +22,7 @@ import {
   parseOpf,
   peopleDropped,
   type CalibreValues,
+  holdReason,
 } from '../src/cleanup/epub-follow/rules';
 import { FOLLOW_BASE, zipSignature, type EpubFollow } from '../src/cleanup/epub-follow/follow';
 import { statFileSync } from '../src/calibre/source-fs';
@@ -170,6 +171,82 @@ describe('converted EPUBs follow Calibre: the rules', () => {
     expect(peopleDropped(['Ann  Lee'], ['ann lee'])).toEqual([]);
   });
 
+  it('holds what the cleanup knows wrong or in doubt, never an empty field (holdReason)', () => {
+    const cal = {
+      title: '02df1853d258f5f5',
+      authors: ['Unknown'],
+      series: null,
+      seriesIndex: null,
+      languages: ['eng'],
+      cover: null,
+    };
+    const base = {
+      kind: 'placeholder' as const,
+      calibre: cal,
+      fileAuthors: ['Unknown'],
+      yours: new Set<string>(),
+      open: [] as string[],
+      confirmed: new Set<string>(),
+    };
+    // A placeholder conversion's title as the placeholders pass put it back: held. Calibre's
+    // "Unknown" is no value to confirm.
+    expect(holdReason(base)).toBe(
+      "Calibre's title is still the converted file's, not confirmed by stage 4 or by you",
+    );
+    expect(holdReason({ ...base, confirmed: new Set(['title']) })).toBeNull();
+    expect(holdReason({ ...base, yours: new Set(['title']) })).toBeNull();
+    const named = { ...cal, title: '漫画 1', authors: ['作者'] };
+    expect(holdReason({ ...base, calibre: named, confirmed: new Set(['title']) })).toBe(
+      "Calibre's authors are still the converted file's, not confirmed by stage 4 or by you",
+    );
+    // An import's values are part C's: only open changes and dropped people hold it.
+    expect(holdReason({ ...base, kind: 'import', calibre: named })).toBeNull();
+    // An open change of a field Calibre holds a value of: held, any class or stage.
+    expect(holdReason({ ...base, kind: 'import', calibre: named, open: ['authors'] })).toBe(
+      'The cleanup has an open change of its authors: written into the EPUB once settled',
+    );
+    expect(
+      holdReason({ ...base, kind: 'import', calibre: named, open: ['series_index', 'title'] }),
+    ).toBe('The cleanup has an open change of its title: written into the EPUB once settled');
+    // A change that only fills an empty field holds nothing (the embed writes no value there).
+    expect(
+      holdReason({
+        ...base,
+        kind: 'import',
+        calibre: { ...named, languages: [] },
+        open: ['series', 'languages'],
+      }),
+    ).toBeNull();
+    expect(
+      holdReason({
+        ...base,
+        kind: 'import',
+        calibre: { ...named, series: '漫画', seriesIndex: 1 },
+        open: ['series_index'],
+      }),
+    ).toBe('The cleanup has an open change of its series: written into the EPUB once settled');
+    // Your field: never held for the cleanup's change of it.
+    expect(
+      holdReason({
+        ...base,
+        kind: 'import',
+        calibre: named,
+        open: ['title'],
+        yours: new Set(['title']),
+      }),
+    ).toBeNull();
+    // Dropped people first.
+    expect(
+      holdReason({
+        ...base,
+        kind: 'import',
+        calibre: named,
+        fileAuthors: ['作者', '絵師'],
+        open: ['title'],
+      }),
+    ).toBe("Calibre's authors leave out 絵師, whom the EPUB credits");
+  });
+
   it('the zip signature leaves out only the OPF and the covers', () => {
     const e = (name: string, crc: number) => ({ name, crc32: crc, size: 1 });
     const base = [e('content.opf', 1), e('cover_image.jpg', 2), e('a.xhtml', 3)];
@@ -185,6 +262,9 @@ describe('converted EPUBs follow Calibre: the rules', () => {
     ).not.toBe(sig);
   });
 });
+
+/** A time after every look-again stage 4 records in these tests. */
+const LATER = Date.UTC(2100, 0, 1);
 
 describe('converted EPUBs follow Calibre: the pass', () => {
   let env: CleanupEnv;
@@ -332,6 +412,21 @@ describe('converted EPUBs follow Calibre: the pass', () => {
       db.prepare(
         `INSERT INTO calibre_format_store (change_id, state, stored_size, stored_mtime, checked_at) VALUES (?, 'same', ?, ?, 1)`,
       ).run(change, st.size, st.mtimeMs);
+    }
+    // Stage 4 looked the placeholder conversions up again and wrote their title and authors (the
+    // values Calibre holds): settled, so not held (holdReason).
+    const confirm = db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, ?, 'null', ?, 'stage4', '{}', 'auto', 'applied', 'stage4:1', ?, ?)`,
+    );
+    for (const [k, title] of [
+      ['COMIC', '今日もいい天気 2'],
+      ['TXT', '半分の月'],
+    ] as const) {
+      // Written after stage 4's look again (stage4_relook.created_at, made when the book is indexed).
+      confirm.run(lib, ids[k], uuids[k], 'title', JSON.stringify(title), LATER, LATER);
+      confirm.run(lib, ids[k], uuids[k], 'authors', JSON.stringify(['作者']), LATER, LATER);
     }
     // The held book's placeholders still open.
     db.prepare(
@@ -487,7 +582,14 @@ describe('converted EPUBs follow Calibre: the pass', () => {
     expect(row('FRESH')).toMatchObject({ state: 'failed', tries: 3 });
     expect(await claim()).toBeNull();
 
-    // Calibre's title changes: due again once quiet.
+    // Calibre's title changes in Calibre's own program (so the title is yours, as the edits'
+    // attribution records it): due again once quiet.
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since)
+         VALUES (?, ?, 'title', '"今日もいい天気 第2巻"', 'calibre', 3)`,
+      )
+      .run(lib, uuids.COMIC);
     const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
     meta
       .prepare(
@@ -590,6 +692,79 @@ describe('converted EPUBs follow Calibre: the pass', () => {
     await follow.step();
     expect(row('FRESH')).toMatchObject({ kind: 'import', reason: 'first' });
     expect(await follow.step()).toBe(false);
+  });
+
+  it('a placeholder conversion waits until stage 4 has written its title and authors', async () => {
+    const db = env.cleanupDb;
+    db.prepare(`DELETE FROM proposed_changes WHERE stage = 4 AND calibre_uuid = ?`).run(
+      uuids.COMIC,
+    );
+    await steps();
+    expect(row('COMIC')).toMatchObject({
+      state: 'held',
+      detail:
+        "Calibre's title and authors are still the converted file's, not confirmed by stage 4 or by you",
+    });
+    const write = db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, ?, 'null', ?, 'stage4', '{}', 'auto', 'applied', 'stage4:1', ?, ?)`,
+    );
+    // Stage 4 looks the book up again (the placeholders pass's relook) at 3.
+    db.prepare(
+      `INSERT OR REPLACE INTO stage4_relook (library_id, calibre_uuid, reason, created_at, done_at, outcome)
+       VALUES (?, ?, 'placeholder', 3, 4, 'reopened')`,
+    ).run(lib, uuids.COMIC);
+    // Written before stage 4 looked the book up again (under the file's title "in"): no proof.
+    write.run(lib, ids.COMIC, uuids.COMIC, 'title', '"今日もいい天気 2"', 2, 2);
+    write.run(lib, ids.COMIC, uuids.COMIC, 'authors', '["作者"]', 2, 2);
+    // Written after, but not the value Calibre holds now.
+    write.run(lib, ids.COMIC, uuids.COMIC, 'title', '"今日もいい天気 第2巻"', LATER, LATER);
+    await follow.lookAgain();
+    expect(row('COMIC')).toMatchObject({ state: 'held' });
+    expect(row('COMIC')!.detail).toMatch(/^Calibre's title and authors are/);
+    write.run(lib, ids.COMIC, uuids.COMIC, 'title', '"今日もいい天気 2"', LATER, LATER);
+    write.run(lib, ids.COMIC, uuids.COMIC, 'authors', '["作者"]', LATER, LATER);
+    await follow.lookAgain();
+    expect(row('COMIC')).toMatchObject({ state: 'due', detail: null });
+  });
+
+  it('an open cleanup change holds a book, also one found when it is handed out', async () => {
+    const db = env.cleanupDb;
+    const open = db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, ?, 'null', ?, 'stage4', '{}', ?, 'proposed', 'stage4:2', 5, 5)`,
+    );
+    // A review of the comic's title; a series for the TXT, which has none: holds nothing.
+    const review = Number(
+      open.run(lib, ids.COMIC, uuids.COMIC, 'title', '"今日もいい天気（2）"', 'review')
+        .lastInsertRowid,
+    );
+    open.run(lib, ids.TXT, uuids.TXT, 'series', '{"name":"半分の月","index":1}', 'review');
+    await steps();
+    expect(row('COMIC')).toMatchObject({
+      state: 'held',
+      detail: 'The cleanup has an open change of its title: written into the EPUB once settled',
+    });
+    expect(row('TXT')).toMatchObject({ state: 'due' });
+    db.prepare(`UPDATE proposed_changes SET state = 'skipped' WHERE id = ?`).run(review);
+    await follow.lookAgain();
+    expect(row('COMIC')).toMatchObject({ state: 'due', detail: null });
+    // A change opened after the last look: the claim leaves the book out and holds it.
+    open.run(lib, ids.COMIC, uuids.COMIC, 'authors', '["別の作者"]', 'auto');
+    await request(env.app)
+      .put('/api/v1/cleanup/placeholders/epub-mode')
+      .set(auth(user))
+      .send({ mode: 'on' })
+      .expect(200);
+    db.prepare(`UPDATE calibre_arrival_units SET identify_json = '{"embedded":1}'`).run();
+    const job = (await claim())!;
+    expect(job.books.map((b) => b.uuid)).toEqual([uuids.TXT]);
+    expect(row('COMIC')).toMatchObject({
+      state: 'held',
+      detail: 'The cleanup has an open change of its authors: written into the EPUB once settled',
+    });
   });
 
   it('a book gone from Calibre is never handed out', async () => {

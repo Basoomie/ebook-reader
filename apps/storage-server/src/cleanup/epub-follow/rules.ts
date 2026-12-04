@@ -194,3 +194,85 @@ export function calibreChanged(before: CalibreValues, now: CalibreValues): Follo
   if (before.cover !== null && now.cover !== null && before.cover !== now.cover) out.push('cover');
   return out;
 }
+
+/** The book fields an open cleanup change can make Calibre's value doubtful for the embed. */
+const PROPOSAL_FIELD: Record<string, 'title' | 'authors' | 'series' | 'languages'> = {
+  title: 'title',
+  authors: 'authors',
+  series: 'series',
+  series_index: 'series',
+  languages: 'languages',
+};
+
+/** Whether Calibre holds a value of the field that the embed would put into the EPUB. */
+function holdsValue(cal: CalibreValues, field: 'title' | 'authors' | 'series' | 'languages') {
+  if (field === 'title') return cal.title.trim() !== '';
+  if (field === 'authors')
+    return cal.authors.some((a) => {
+      const k = personKey(a);
+      return k !== '' && !NO_PERSON.has(k);
+    });
+  if (field === 'series') return cal.series !== null && cal.series !== '';
+  return cal.languages.length > 0;
+}
+
+const valueKey = (v: unknown): string =>
+  (Array.isArray(v) ? v.map(String).join('|') : String(v ?? ''))
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+
+/** A cleanup write's value (title text or the authors list) is the value Calibre holds now. */
+export function sameValue(
+  field: 'title' | 'authors',
+  written: unknown,
+  cal: CalibreValues,
+): boolean {
+  return valueKey(written) === valueKey(field === 'title' ? cal.title : cal.authors);
+}
+
+export interface HoldInput {
+  kind: 'placeholder' | 'import';
+  calibre: CalibreValues;
+  /** The authors the EPUB credits now. */
+  fileAuthors: readonly string[];
+  /** The book's fields that are yours (user_fields). */
+  yours: ReadonlySet<string>;
+  /** Fields of the cleanup's open changes of the book (proposed or queued, any stage or class). */
+  open: readonly string[];
+  /** Fields whose Calibre value stage 4 wrote after it looked the book up again. */
+  confirmed: ReadonlySet<string>;
+}
+
+/**
+ * Zero regressions: why the book's EPUB must not take Calibre's values now, or null.
+ *
+ * - Calibre's authors leave out someone the EPUB credits (not when authors is yours).
+ * - The cleanup has an open change of a field whose value the embed would write: Calibre's value
+ *   is decided wrong (automatic) or in doubt (review). A change that only adds to an empty field
+ *   (a series where Calibre has none) holds nothing: the embed writes no value there.
+ * - A placeholder conversion whose title or authors Calibre still holds as the placeholders pass
+ *   put them back (the name calibre took from the file when the book was added): embedded once
+ *   stage 4 has written them after looking the book up again, or they are yours.
+ */
+export function holdReason(i: HoldInput): string | null {
+  const lost = i.yours.has('authors') ? [] : peopleDropped(i.fileAuthors, i.calibre.authors);
+  if (lost.length) return `Calibre's authors leave out ${lost.join(', ')}, whom the EPUB credits`;
+  const open = [
+    ...new Set(
+      i.open
+        .map((f) => PROPOSAL_FIELD[f])
+        .filter((f) => f && !i.yours.has(f) && holdsValue(i.calibre, f)),
+    ),
+  ];
+  if (open.length)
+    return `The cleanup has an open change of its ${open.join(', ')}: written into the EPUB once settled`;
+  if (i.kind === 'placeholder') {
+    const unsure = (['title', 'authors'] as const).filter(
+      (f) => holdsValue(i.calibre, f) && !i.yours.has(f) && !i.confirmed.has(f),
+    );
+    if (unsure.length)
+      return `Calibre's ${unsure.join(' and ')} ${unsure.join() === 'title' ? 'is' : 'are'} still the converted file's, not confirmed by stage 4 or by you`;
+  }
+  return null;
+}
