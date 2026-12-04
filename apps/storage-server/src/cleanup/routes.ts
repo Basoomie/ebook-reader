@@ -2156,6 +2156,36 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.inheritStatus(lib));
   });
 
+  // Converted books' placeholders put back (placeholders/pass.ts): its card.
+  const placeholdersOr503 = (req: Request) => {
+    const service = serviceOr503(options);
+    const lib = libOf(service, req);
+    const pass = service.placeholdersOf(lib);
+    if (!pass)
+      throw new ApiError(
+        503,
+        'no_calibre',
+        service.noPassesFor(lib) ?? 'No Calibre library is set up',
+      );
+    return { service, pass, lib };
+  };
+
+  router.get('/cleanup/placeholders', (req, res) => {
+    const { pass } = placeholdersOr503(req);
+    const offset = Math.max(0, Number((req.query as { offset?: string }).offset ?? 0) || 0);
+    res.json(pass.view(offset));
+  });
+
+  router.put('/cleanup/placeholders/mode', (req, res) => {
+    const { service, pass, lib } = placeholdersOr503(req);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    pass.setMode(mode);
+    service.placeholdersChanged(lib);
+    res.json(pass.view());
+  });
+
   router.get('/cleanup/series-pairs', (req, res) => {
     const { service } = seriesPairsOr503(req);
     res.json(service.seriesPairsStatus(libOf(service, req)));

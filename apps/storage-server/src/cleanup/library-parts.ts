@@ -19,6 +19,7 @@ import type { LinkDiscovery } from './stage4/link-discovery';
 import type { BookmeterListings } from './stage4/bookmeter-listing';
 import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
+import type { PlaceholderPass } from './placeholders/pass';
 import type { SharedIdsPass } from './shared-ids/pass';
 import type { RdbSeriesPass } from './rdb-series/pass';
 import type { SeriesLinksPass } from './series-links/pass';
@@ -48,6 +49,9 @@ export class LibraryParts {
   /** Replaced books (inherit/pass.ts): this library's pass and its running loop. */
   inherit: InheritPass | null = null;
   inheritRunning: Promise<void> | null = null;
+  /** Converted books' placeholders (placeholders/pass.ts): this library's pass and its loop. */
+  placeholders: PlaceholderPass | null = null;
+  placeholdersRunning: Promise<void> | null = null;
   /** Ids on several books (shared-ids/pass.ts): this library's pass, its loop and its card. */
   sharedIds: SharedIdsPass | null = null;
   sharedIdsRunning: Promise<void> | null = null;
@@ -116,6 +120,7 @@ export class LibraryParts {
       !this.listingsRunning &&
       !this.formatsRunning &&
       !this.inheritRunning &&
+      !this.placeholdersRunning &&
       !this.sharedIdsRunning &&
       !this.rdbSeriesRunning &&
       !this.seriesLinksRunning &&

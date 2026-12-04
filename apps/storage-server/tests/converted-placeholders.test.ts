@@ -1,0 +1,597 @@
+/**
+ * Converted books' placeholders (arrivals/converted-books.ts, placeholders/pass.ts,
+ * stage4/relook.ts): "Books without an EPUB" converted pictures and text files with calibre's
+ * converter, whose EPUB carries calibre's placeholder title "in", language English and a
+ * generated cover. The guard (stages 2 and 4 never read them), and the pass that puts back what
+ * stage 2 wrote from them, through stage 2's field batches with the real apply sidecar and the
+ * stand-in calibredb: titles and languages as they were, a real cover byte for byte from the
+ * cover archive, a picture book without a cover before gets its own first page, a text book
+ * keeps calibre's picture, a field that is yours and a book converted with its own metadata are
+ * left alone; stage 4 is told to look each book up again.
+ */
+import Database from 'better-sqlite3';
+import { createHash } from 'crypto';
+import fs from 'fs';
+import http from 'http';
+import type { AddressInfo } from 'net';
+import path from 'path';
+import sharp from 'sharp';
+import { gzipSync } from 'zlib';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Calibredb } from '../../cleanup-apply/src/calibredb';
+import type { SidecarConfig } from '../../cleanup-apply/src/config';
+import { Worker } from '../../cleanup-apply/src/worker';
+import {
+  blankFileFacts,
+  blankRefFile,
+  CONVERTED_CHECK_MS,
+  convertedKinds,
+  convertedUuids,
+  formatPlaceholder,
+} from '../src/cleanup/arrivals/converted-books';
+import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { imageFacts } from '../src/cleanup/file-metadata';
+import {
+  emptyStage4Progress,
+  Stage4Analysis,
+  type Stage4Progress,
+} from '../src/cleanup/stage4/analysis';
+import {
+  blankPicture,
+  PLACEHOLDER_ANALYSIS,
+  type PlaceholderPass,
+} from '../src/cleanup/placeholders/pass';
+import type { FileFacts } from '../src/cleanup/stage2-rules';
+import type { RefFile } from '../src/cleanup/stage4/ref-epub';
+import {
+  heldBySnapshot,
+  relookOpen,
+  relookWaitsFor,
+  withdrawOwnOpen,
+} from '../src/cleanup/stage4/relook';
+import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
+import { makeZip } from './helpers/epub-fixture';
+import { makeTempDir } from './helpers/spawn-server';
+import {
+  addStage2Tables,
+  calibreRecord,
+  coverImage,
+  makeMetaEpub,
+  setStage2Fields,
+} from './helpers/stage2-fixture';
+
+const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
+const PASSWORD = 'calibre-test-password';
+const quiet = { info: () => {}, error: () => {} };
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+const listen = (s: http.Server) =>
+  new Promise<number>((resolve) =>
+    s.listen(0, '127.0.0.1', () => resolve((s.address() as AddressInfo).port)),
+  );
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+describe("converted books' placeholders: the guard", () => {
+  it('picture, text and HTML conversions carry placeholders; Kindle and HTMLZ do not', () => {
+    expect(formatPlaceholder('comic', 'CBZ')).toBe(true);
+    expect(formatPlaceholder('txt', 'TXT')).toBe(true);
+    expect(formatPlaceholder('html', 'HTML')).toBe(true);
+    expect(formatPlaceholder('convert', 'TXT')).toBe(true);
+    expect(formatPlaceholder('convert', 'AZW3')).toBe(false);
+    expect(formatPlaceholder('convert', 'MOBI')).toBe(false);
+    expect(formatPlaceholder('htmlz', 'HTMLZ')).toBe(false);
+    expect(formatPlaceholder('rebuild', 'ZIP')).toBe(false);
+    expect(formatPlaceholder('extract', 'ZIP')).toBe(false);
+  });
+
+  it('a blank page is no cover (entropy below covers.blankEntropy)', async () => {
+    const white = await sharp({
+      create: { width: 400, height: 600, channels: 3, background: '#ffffff' },
+    })
+      .jpeg()
+      .toBuffer();
+    expect(await blankPicture(white, 1)).toBe(true);
+    expect(await blankPicture(await coverImage(400, 600, 30), 1)).toBe(false);
+    expect(await blankPicture(Buffer.from('not a picture'), 1)).toBe(true);
+  });
+
+  it("a placeholder's language and cover are left out too; part C's stay", () => {
+    const f: FileFacts = {
+      title: 'in',
+      creators: [{ name: 'Unknown', role: 'aut' }],
+      publishers: ['calibre'],
+      languages: ['eng'],
+      identifiers: ['urn:uuid:x'],
+      asin: 'B0X',
+      cover: {
+        entry: 'cover_image.jpg',
+        mediaType: 'image/jpeg',
+        bytes: 1,
+        sha256: 'a',
+        width: 1200,
+        height: 1600,
+        dhash: '0',
+      },
+    };
+    expect(blankFileFacts(f, 'placeholder')).toMatchObject({
+      title: null,
+      creators: [],
+      publishers: [],
+      identifiers: [],
+      asin: null,
+      languages: [],
+      cover: null,
+    });
+    expect(blankFileFacts(f, 'import')).toMatchObject({ languages: ['eng'], cover: f.cover });
+    const r = { opf_title: 'in', language: ['en'] } as unknown as RefFile;
+    expect(blankRefFile(r, 'placeholder')).toMatchObject({ opf_title: null, language: [] });
+    expect(blankRefFile(r, 'import')).toMatchObject({ opf_title: null, language: ['en'] });
+  });
+});
+
+describe("converted books' placeholders: the pass", () => {
+  let env: CleanupEnv;
+  let server: http.Server;
+  let calibreServer: http.Server;
+  let url: string;
+  let lib: string;
+  let ids: Record<string, number>;
+  let uuids: Record<string, string>;
+  let pass: PlaceholderPass;
+  let original: Buffer;
+  let firstPage: Buffer;
+
+  /** calibre's comic conversion: a title page with its generated cover, then the pictures. */
+  async function comicEpub(page: Buffer, blankFirst = false): Promise<Buffer> {
+    const generated = await coverImage(1200, 1600, 7);
+    const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>in</dc:title><dc:language>en</dc:language>
+<dc:identifier id="uid">urn:uuid:1</dc:identifier><meta name="cover" content="cover"/></metadata>
+<manifest><item id="titlepage" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
+<item id="p1" href="index_split_000.xhtml" media-type="application/xhtml+xml"/>
+<item id="cover" href="cover_image.jpg" media-type="image/jpeg"/>
+<item id="img1" href="images/00001.jpg" media-type="image/jpeg"/>
+<item id="p0" href="index_split_blank.xhtml" media-type="application/xhtml+xml"/>
+<item id="img0" href="images/00000.jpg" media-type="image/jpeg"/></manifest>
+<spine><itemref idref="titlepage"/>${blankFirst ? '<itemref idref="p0"/>' : ''}<itemref idref="p1"/></spine></package>`;
+    const page1 = (src: string) =>
+      `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><img src="${src}"/></body></html>`;
+    return makeZip([
+      { name: 'mimetype', data: 'application/epub+zip' },
+      {
+        name: 'META-INF/container.xml',
+        data: `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+      },
+      { name: 'content.opf', data: opf },
+      { name: 'titlepage.xhtml', data: page1('cover_image.jpg') },
+      { name: 'index_split_000.xhtml', data: page1('images/00001.jpg') },
+      { name: 'cover_image.jpg', data: generated },
+      { name: 'images/00001.jpg', data: page },
+      { name: 'index_split_blank.xhtml', data: page1('images/00000.jpg') },
+      {
+        name: 'images/00000.jpg',
+        data: await sharp({
+          create: { width: 800, height: 1200, channels: 3, background: '#ffffff' },
+        })
+          .jpeg()
+          .toBuffer(),
+      },
+    ]);
+  }
+
+  beforeEach(async () => {
+    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    env = made.env;
+    addStage2Tables(env.lib);
+    original = await sharp(await coverImage(900, 600, 10))
+      .rotate(90)
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    firstPage = await sharp(await coverImage(800, 1200, 120))
+      .flop()
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    const book = (title: string, epub: Buffer, cover: 'jpeg' | 'none' = 'none') =>
+      env.lib.addBook({ title, authors: ['作者'], cover, epub });
+    const text = makeMetaEpub({ title: 'in', language: 'en', pages: ['<p>本文です。</p>'] });
+    ids = {
+      // A picture book that had a cover: stage 2 wrote "in", English and calibre's picture.
+      COMIC: await book('in', await comicEpub(firstPage)),
+      // A picture book without a cover before: it gets its own first page.
+      // Its archive starts with a blank page: the first picture after it.
+      PAGE: await book('in', await comicEpub(firstPage, true)),
+      // A text file: its title back; it has no picture, so calibre's picture stays.
+      TXT: await book('in', text),
+      // A Kindle file's conversion carries the book's own metadata: nothing to put back.
+      AZW3: await book('別の題', makeMetaEpub({ title: '別の題', language: 'ja' })),
+      // The title is yours now: left as it is.
+      YOURS: await book('in', await comicEpub(firstPage)),
+    };
+    for (let i = 0; i < 20; i++) await book(`棚の本 ${i}`, makeMetaEpub({ title: `棚の本 ${i}` }));
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    uuids = Object.fromEntries(
+      Object.entries(ids).map(([k, id]) => [
+        k,
+        (meta.prepare('SELECT uuid FROM books WHERE id = ?').get(id) as { uuid: string }).uuid,
+      ]),
+    );
+    meta.close();
+    // calibre's generated picture is the cover now (each book its own: "in" on a plain page).
+    const placeholders: Record<string, Buffer> = {};
+    for (const k of ['COMIC', 'PAGE', 'TXT', 'YOURS']) {
+      placeholders[k] = await coverImage(1200, 1600, 7);
+      fs.writeFileSync(path.join(env.lib.bookDir(ids[k]), 'cover.jpg'), placeholders[k]);
+      const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+      db.prepare('UPDATE books SET has_cover = 1 WHERE id = ?').run(ids[k]);
+      db.close();
+    }
+    setStage2Fields(env.lib, ids.COMIC, { languages: ['eng'] });
+    await made.setup();
+    server = http.createServer(env.app);
+    calibreServer = http.createServer((_req, res) => {
+      res.setHeader('Server', 'calibre 9.18.0');
+      res.end('<html></html>');
+    });
+    url = `http://127.0.0.1:${await listen(server)}`;
+    const cport = await listen(calibreServer);
+    const user = env.userToken();
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(user))
+      .send({
+        contentServerUrl: `http://127.0.0.1:${cport}`,
+        calibreUsername: 'u',
+        pacing: {
+          itemDelaySeconds: 0,
+          batchSize: 500,
+          maxBatchPercent: 10,
+          readMbPerSecond: 0,
+          lookupChunk: 2,
+        },
+      })
+      .expect(200);
+    await request(env.app)
+      .put('/api/v1/cleanup/secrets/calibrePassword')
+      .set(auth(user))
+      .send({ value: PASSWORD })
+      .expect(200);
+    lib = env.libraryId();
+    const db = env.cleanupDb;
+    // The formats pass's conversions, written.
+    const methods: Record<string, [string, string]> = {
+      COMIC: ['comic', 'CBZ'],
+      PAGE: ['comic', 'CBZ'],
+      TXT: ['txt', 'TXT'],
+      AZW3: ['convert', 'AZW3'],
+      YOURS: ['comic', 'CBZ'],
+    };
+    for (const [k, [method, sf]] of Object.entries(methods)) {
+      const change = Number(
+        db
+          .prepare(
+            `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+               source, evidence_json, class, state, analysis_id, created_at, updated_at)
+             VALUES (12, ?, ?, ?, 'epub', 'null', '{}', 'formats', '{}', 'auto', 'applied', 'formats:1', 1, 1)`,
+          )
+          .run(lib, ids[k], uuids[k]).lastInsertRowid,
+      );
+      db.prepare(
+        `INSERT INTO calibre_format_books (library_id, calibre_uuid, calibre_id, run, title, source_format,
+           state, result_json, change_id, updated_at) VALUES (?, ?, ?, 1, ?, ?, 'proposed', ?, ?, 1)`,
+      ).run(lib, uuids[k], ids[k], k, sf, JSON.stringify({ method }), change);
+    }
+    // What stage 2 read from each file (as stored: before the guard) and wrote from it.
+    const written = async (
+      k: string,
+      field: string,
+      oldV: unknown,
+      newV: unknown,
+    ): Promise<number> => {
+      const change = Number(
+        db
+          .prepare(
+            `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+               source, evidence_json, class, state, analysis_id, created_at, updated_at)
+             VALUES (2, ?, ?, ?, ?, ?, ?, 'file', '{}', 'auto', 'applied', 'arrivals:30', 1, 1)`,
+          )
+          .run(lib, ids[k], uuids[k], field, JSON.stringify(oldV), JSON.stringify(newV))
+          .lastInsertRowid,
+      );
+      db.prepare(
+        `INSERT INTO applied_values (library_id, calibre_uuid, field, value_json, source, batch_id, applied_at, change_id)
+         VALUES (?, ?, ?, ?, 'file', 'b-30', 1, ?)`,
+      ).run(lib, uuids[k], field, JSON.stringify(newV), change);
+      return change;
+    };
+    for (const k of ['COMIC', 'PAGE', 'TXT', 'YOURS']) {
+      const facts = (await imageFacts(placeholders[k]))!;
+      const file: FileFacts = {
+        title: 'in',
+        creators: [],
+        publishers: [],
+        languages: ['en'],
+        identifiers: [],
+        asin: null,
+        cover: {
+          entry: 'cover_image.jpg',
+          mediaType: 'image/jpeg',
+          bytes: placeholders[k].length,
+          sha256: sha(placeholders[k]),
+          ...facts,
+        },
+      };
+      db.prepare(
+        `INSERT INTO evidence_records (library_id, calibre_uuid, kind, version, data, created_at)
+         VALUES (?, ?, 'file', 1, ?, 1)`,
+      ).run(lib, uuids[k], gzipSync(JSON.stringify({ v: 1, path: '', file, readAt: 1 })));
+      const cover = { width: facts.width, height: facts.height, dhash: facts.dhash };
+      await written(k, 'title', `${k} の本`, 'in');
+      if (k === 'COMIC') {
+        await written(k, 'languages', ['jpn'], ['eng']);
+        const c = await written(k, 'cover', { width: 600, height: 900, dhash: 'x' }, cover);
+        // The picture Calibre had, kept before the write (Stage2Batches.keepCurrentCover).
+        await env.service.coverArchive.keep(
+          { libraryId: lib, uuid: uuids[k], calibreId: ids[k] },
+          original,
+          'before',
+          c,
+        );
+      } else {
+        await written(k, 'cover', null, cover);
+      }
+    }
+    await written('AZW3', 'title', '別の題 1', '別の題');
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since)
+       VALUES (?, ?, 'title', '"in"', 'edit', 1)`,
+    ).run(lib, uuids.YOURS);
+    await env.index();
+    // The converted set is checked at most every CONVERTED_CHECK_MS (it was read before the rows).
+    await new Promise((r) => setTimeout(r, CONVERTED_CHECK_MS + 50));
+    pass = env.service.placeholdersOf(lib)!;
+  });
+
+  afterEach(async () => {
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => calibreServer.close(r));
+    await env.close();
+  });
+
+  function worker() {
+    const config: SidecarConfig = {
+      serverUrl: url,
+      token: env.applyToken(),
+      quarantineDir: makeTempDir('quarantine'),
+      calibredb: process.execPath,
+      minFreeMb: 1,
+      calibredbTimeoutSeconds: 60,
+      checkSeconds: 3600,
+      requestTimeoutSeconds: 10,
+      trashRestoreWaitSeconds: 3,
+      removeWaitSeconds: 3,
+      waitPollSeconds: 0.1,
+      writeWaitSeconds: 2,
+      coverTmpDir: makeTempDir('covers'),
+    };
+    const calibredb = new Calibredb({
+      program: process.execPath,
+      prefixArgs: [FAKE],
+      timeoutMs: 60_000,
+      env: {
+        FAKE_CALIBRE_LIBRARY: env.lib.dir,
+        FAKE_PASSWORD: PASSWORD,
+        FAKE_VERSION: '9.18.0',
+        FAKE_ILLUSTRATOR: '1',
+      },
+      helper: null,
+    });
+    return new Worker({ config, calibredb, log: quiet, retryMinMs: 20, retryMaxMs: 100 });
+  }
+
+  async function drain(w: Worker) {
+    for (let round = 0; round < 10; round++) {
+      const more = await pass.step();
+      for (let i = 0; i < 20; i++) {
+        const c = await w.cycle();
+        if (c === 'idle' && !env.service.batches.open()) break;
+      }
+      if (!more && pass.open() === 0) return;
+    }
+  }
+
+  const proposals = () =>
+    env.cleanupDb
+      .prepare(
+        `SELECT calibre_id AS id, field, old_json AS o, new_json AS n, state FROM proposed_changes
+         WHERE analysis_id = ? ORDER BY calibre_id, field`,
+      )
+      .all(PLACEHOLDER_ANALYSIS) as {
+      id: number;
+      field: string;
+      o: string;
+      n: string;
+      state: string;
+    }[];
+
+  it('finds only the placeholder conversions', () => {
+    const kinds = convertedKinds(env.cleanupDb);
+    expect(kinds.get(uuids.COMIC)).toBe('placeholder');
+    expect(kinds.get(uuids.TXT)).toBe('placeholder');
+    expect(kinds.has(uuids.AZW3)).toBe(false);
+    // Part C's set (identified before the add) is not these.
+    expect(convertedUuids(env.cleanupDb).size).toBe(0);
+    expect(
+      pass
+        .books()
+        .map((b) => b.calibreId)
+        .sort((a, b) => a - b),
+    ).toEqual([ids.COMIC, ids.PAGE, ids.TXT, ids.YOURS].sort((a, b) => a - b));
+  });
+
+  it('Preview lists what goes back; On writes it; stage 4 looks each book up again', async () => {
+    expect(pass.state().mode).toBe('analyse');
+    // A stage-4 proposal made from the lookups under "in".
+    const stage4 = env.cleanupDb.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+           source, evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, ?, 'null', '{"name":"in","index":1}', 'models', '{}', 'auto', 'proposed', ?, 1, 1)`,
+    );
+    stage4.run(lib, ids.COMIC, uuids.COMIC, 'series', 'a4');
+    // A new-arrivals run's stage 4 looked it up the same way; another pass's proposal stays.
+    stage4.run(lib, ids.TXT, uuids.TXT, 'series', 'arrivals:30');
+    stage4.run(lib, ids.TXT, uuids.TXT, 'identifiers', 'series-links:2');
+    while (await pass.step()) {
+      /* looks at every book */
+    }
+    const p = proposals();
+    const by = (k: string, field: string) => p.find((x) => x.id === ids[k] && x.field === field);
+    const name = (id: number) => Object.keys(ids).find((k) => ids[k] === id);
+    expect(p.map((x) => `${name(x.id)}:${x.field}`)).toEqual([
+      'COMIC:cover',
+      'COMIC:languages',
+      'COMIC:title',
+      'PAGE:cover',
+      'PAGE:title',
+      'TXT:title',
+      // Only the title is yours: its cover goes back like the others'.
+      'YOURS:cover',
+    ]);
+    expect(JSON.parse(by('COMIC', 'title')!.n)).toBe('COMIC の本');
+    expect(JSON.parse(by('COMIC', 'languages')!.n)).toEqual(['jpn']);
+    expect(JSON.parse(by('COMIC', 'cover')!.n)).toMatchObject({ sha256: sha(original) });
+    expect(JSON.parse(by('PAGE', 'cover')!.n)).toMatchObject({ sha256: sha(firstPage) });
+    // Nothing written in Preview.
+    expect(calibreRecord(env.lib, ids.COMIC)!.title).toBe('in');
+    // Every looked-at book is on stage 4's list; stage 4 waits for the pass's writes.
+    for (const k of ['COMIC', 'PAGE', 'TXT', 'YOURS'])
+      expect(relookOpen(env.cleanupDb, lib, uuids[k])).toBe(true);
+    expect(relookOpen(env.cleanupDb, lib, uuids.AZW3)).toBe(false);
+    expect(relookWaitsFor(env.cleanupDb, lib, uuids.COMIC, 'placeholder').done).toBe(false);
+    // Stage 4's own proposals for the listed books are withdrawn at once.
+    expect(
+      env.cleanupDb
+        .prepare(`SELECT analysis_id FROM proposed_changes WHERE stage = 4 ORDER BY analysis_id`)
+        .all(),
+    ).toEqual([{ analysis_id: 'series-links:2' }]);
+    expect(withdrawOwnOpen(env.cleanupDb, lib, uuids.COMIC, 'a4')).toBe(0);
+
+    pass.setMode('on');
+    await drain(worker());
+    expect(proposals().map((x) => x.state)).toEqual(Array(7).fill('applied'));
+    const comic = calibreRecord(env.lib, ids.COMIC)!;
+    expect(comic.title).toBe('COMIC の本');
+    expect(comic.languages).toEqual(['jpn']);
+    const coverNow = (k: string) =>
+      fs.readFileSync(
+        path.join(env.lib.dir, String(calibreRecord(env.lib, ids[k])!.path), 'cover.jpg'),
+      );
+    // The real cover back, as it was.
+    expect(sha(coverNow('COMIC'))).toBe(sha(original));
+    expect(sha(coverNow('PAGE'))).toBe(sha(firstPage));
+    expect((await imageFacts(coverNow('COMIC')))!.dhash).toBe((await imageFacts(original))!.dhash);
+    expect((await imageFacts(coverNow('PAGE')))!.dhash).toBe((await imageFacts(firstPage))!.dhash);
+    expect(calibreRecord(env.lib, ids.PAGE)!.title).toBe('PAGE の本');
+    expect(calibreRecord(env.lib, ids.TXT)!.title).toBe('TXT の本');
+    // Yours and the Kindle conversion: as they were.
+    expect(calibreRecord(env.lib, ids.YOURS)!.title).toBe('in');
+    expect(calibreRecord(env.lib, ids.AZW3)!.title).toBe('別の題');
+    const w = relookWaitsFor(env.cleanupDb, lib, uuids.COMIC, 'placeholder');
+    expect(w.done).toBe(true);
+    expect(w.after).not.toBeNull();
+    expect(heldBySnapshot(null, w.after)).toBe(false);
+    expect(heldBySnapshot(w.after, w.after)).toBe(true);
+    const view = pass.view() as { books: number; looked: number; open: number };
+    expect(view).toMatchObject({ books: 4, looked: 4, open: 0 });
+  });
+});
+
+describe('stage 4 looks the listed books up again (stage4/relook.ts)', () => {
+  const LIB = 'lib';
+  let dir: string;
+  let open: { close: () => void } | null = null;
+  afterEach(() => {
+    open?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads every due book before its lookups; a book with a write to come waits; a gone one is done', async () => {
+    dir = makeTempDir('stage4-relook-');
+    const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    open = db;
+    const analysis = new Stage4Analysis({
+      libraryId: LIB,
+      cleanup: db,
+      main: null as never,
+      calibreDir: '',
+      cacheDir: dir,
+      dbDir: null,
+      queue: null as never,
+    });
+    const uuids = Array.from({ length: 30 }, (_, i) => `u${String(i).padStart(2, '0')}`);
+    const list = db.prepare(
+      `INSERT INTO stage4_relook (library_id, calibre_uuid, reason, created_at) VALUES (?, ?, 'placeholder', ?)`,
+    );
+    uuids.forEach((u, i) => list.run(LIB, u, i));
+    list.run(LIB, 'u-gone', 99);
+    // u00's title is still to be put back: it waits.
+    db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+         source, evidence_json, class, state, analysis_id, created_at, updated_at)
+       VALUES (2, ?, 1, 'u00', 'title', '"in"', '"本"', 'placeholders', '{}', 'auto', 'proposed', 'placeholders', 1, 1)`,
+    ).run(LIB);
+    const books = new Map(
+      uuids.map((u, i) => [
+        u,
+        {
+          uuid: u,
+          calibreId: i + 1,
+          filePath: `${u}.epub`,
+          lastModified: '2026-12-03 00:00:00+00:00',
+        },
+      ]),
+    );
+    const read: string[] = [];
+    Object.assign(analysis, {
+      byUuid: books,
+      loadSnapshotAsync: async () => ({ books }),
+      libraryDir: () => dir,
+      readBook: async (_p: unknown, _d: string, _l: string, b: { uuid: string }) => {
+        read.push(b.uuid);
+        return { ev: { file: { chars: 1000 } }, read: true };
+      },
+      log: () => undefined,
+    });
+    const p = {
+      ...emptyStage4Progress(LIB),
+      analysisId: 'lib-analysis',
+      phase: 'done',
+      finishedAt: 9,
+    } as unknown as Stage4Progress;
+    expect(analysis.relookPending(LIB)).toBe(true);
+    const step = (
+      analysis as unknown as { relookStep: (p: Stage4Progress) => Promise<void> }
+    ).relookStep.bind(analysis);
+    await step(p);
+    // The first 25 read; the analysis stays done until every due book is read.
+    expect(p.phase).toBe('done');
+    await step(p);
+    expect(p.phase).toBe('lookups');
+    expect(p.finishedAt).toBeNull();
+    expect(read.sort()).toEqual(uuids.slice(1));
+    const outcome = (u: string) =>
+      (
+        db.prepare('SELECT outcome FROM stage4_relook WHERE calibre_uuid = ?').get(u) as {
+          outcome: string;
+        }
+      ).outcome;
+    expect(outcome('u00')).toBe('waiting');
+    expect(outcome('u-gone')).toBe('gone');
+    expect(outcome('u29')).toBe('reopened');
+    expect(relookOpen(db, LIB, 'u00')).toBe(true);
+    expect(relookOpen(db, LIB, 'u29')).toBe(false);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM stage4_books WHERE state = 'read'`).get()).toEqual(
+      { n: 29 },
+    );
+  });
+});

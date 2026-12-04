@@ -284,7 +284,8 @@
           maxMb: Number(settings.covers.maxMb),
           maxSide: Number(settings.covers.maxSide),
           sameDistance: Number(settings.covers.sameDistance),
-          largerPercent: Number(settings.covers.largerPercent)
+          largerPercent: Number(settings.covers.largerPercent),
+          blankEntropy: Number(settings.covers.blankEntropy)
         },
         ...(settings.duplicates
           ? {
@@ -1731,6 +1732,17 @@
           max="500"
           step="1"
           bind:value={settings.covers.largerPercent}
+        />
+      </label>
+      <label class={field}>
+        <span class={label}>A picture is a blank page below this entropy (0-8)</span>
+        <input
+          class="c-input"
+          type="number"
+          min="0"
+          max="8"
+          step="0.1"
+          bind:value={settings.covers.blankEntropy}
         />
       </label>
     </fieldset>

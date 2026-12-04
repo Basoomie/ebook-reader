@@ -101,7 +101,15 @@ import {
 } from './proposals';
 import { storedAiValues, type Stage4AiValues } from './ai-decide';
 import { FetchQueue, LABELED_PRIORITY } from './queue';
-import { blankRefFile, isConvertedBook } from '../arrivals/converted-books';
+import { blankRefFile, convertedKindOf } from '../arrivals/converted-books';
+import {
+  heldBySnapshot,
+  markRelook,
+  relookDue,
+  relookOpen,
+  relookWaitsFor,
+  withdrawOwnOpen,
+} from './relook';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
 import type { RefRecord } from './rules-v3';
@@ -296,6 +304,8 @@ export interface Stage4Progress {
    * looked up like any book of the analysis.
    */
   errorRead?: ErrorReadState;
+  /** Books listed to look up again (stage4/relook.ts) read so far, before their lookups start. */
+  relookOpened?: number;
   /** Books the final pass has proposed again (for its time left). */
   finalDone?: number;
   /** Each step's answers and the new requests they led to (stage4/eta.ts, the time left). */
@@ -1197,6 +1207,11 @@ export class Stage4Analysis {
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
+    if (p && p.phase === 'done' && !p.error && this.relookPending(p.libraryId)) {
+      await this.relookStep(p);
+      this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
+      return p.phase === 'done';
+    }
     if (!p || p.phase === 'done') return true;
     try {
       const q = p;
@@ -1250,10 +1265,16 @@ export class Stage4Analysis {
     if (!r) return null;
     try {
       const ev = ungz<RefEvidence>(r.data);
-      // Manga part C: a converted picture book's file title and people are calibre's placeholder.
-      return ev.file && isConvertedBook(this.db, uuid)
-        ? { ...ev, file: blankRefFile(ev.file) }
-        : ev;
+      // A converted book's file title and people are calibre's placeholder (manga part C), and
+      // a formats-pass conversion without source metadata also its language and generated
+      // cover (converted-books.ts).
+      const kind = ev.file ? convertedKindOf(this.db, uuid) : null;
+      if (!ev.file || !kind) return ev;
+      return {
+        ...ev,
+        file: blankRefFile(ev.file, kind),
+        ...(kind === 'placeholder' ? { cover: null } : {}),
+      };
     } catch {
       return null;
     }
@@ -3446,6 +3467,11 @@ export class Stage4Analysis {
   ): void {
     const db = this.db;
     const now = Date.now();
+    // A book listed to look up again (stage4/relook.ts): nothing proposed from its old lookups.
+    if (relookOpen(db, p.libraryId, book.uuid)) {
+      withdrawOwnOpen(db, p.libraryId, book.uuid, p.analysisId);
+      return;
+    }
     // The book's own rows by the book index. Left to itself SQLite takes proposed_changes_counts
     // (four equal columns) and walks every stage-4 proposal of the field: found live 2026-11-20,
     // ~0.6 s per book mid-run and 1.9 s per book at the library's size (10 fields, PC), against
@@ -4337,6 +4363,76 @@ export class Stage4Analysis {
       st.reopened++;
     }
     addTime(p, 'error read', performance.now() - t);
+  }
+
+  /** Whether books listed to look up again are due a look (stage4/relook.ts). */
+  relookPending(libraryId: string, now = Date.now()): boolean {
+    return relookDue(this.db, libraryId, now, 1).length > 0;
+  }
+
+  /**
+   * Books another pass listed to look up again (stage4/relook.ts): their own open proposals
+   * withdrawn at once; read again and sent back to the lookups once the pass is done with them
+   * and the reader's snapshot holds its writes.
+   */
+  private async relookStep(p: Stage4Progress): Promise<void> {
+    const t = performance.now();
+    const now = Date.now();
+    const rows = relookDue(this.db, p.libraryId, now);
+    if (!rows.length) return;
+    await this.loadSnapshotAsync(p.libraryId);
+    const libDir = this.libraryDir(p.libraryId);
+    let reopened = 0;
+    for (const r of rows) {
+      const u = r.calibre_uuid;
+      withdrawOwnOpen(this.db, p.libraryId, u, p.analysisId);
+      const book = this.book(u);
+      if (!book) {
+        markRelook(this.db, p.libraryId, u, 'gone', now);
+        continue;
+      }
+      const w = relookWaitsFor(this.db, p.libraryId, u, r.reason);
+      if (!w.done || !heldBySnapshot(book.lastModified, w.after)) {
+        markRelook(this.db, p.libraryId, u, 'waiting', now);
+        continue;
+      }
+      const { ev } = await this.readBook(p, libDir, p.libraryId, book, true);
+      if (!ev?.file) {
+        this.db
+          .prepare(
+            `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, error, updated_at)
+             VALUES (?, ?, ?, ?, 0, 'error', ?, ?)
+             ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET calibre_id = excluded.calibre_id,
+               analysis_id = excluded.analysis_id, state = 'error', error = excluded.error,
+               updated_at = excluded.updated_at`,
+          )
+          .run(p.libraryId, u, book.calibreId, p.analysisId, ev?.error ?? 'file_missing', now);
+        markRelook(this.db, p.libraryId, u, 'unreadable', now);
+        continue;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, updated_at)
+           VALUES (?, ?, ?, ?, 0, 'read', ?)
+           ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET calibre_id = excluded.calibre_id,
+             analysis_id = excluded.analysis_id, state = 'read', error = NULL,
+             updated_at = excluded.updated_at`,
+        )
+        .run(p.libraryId, u, book.calibreId, p.analysisId, now);
+      markRelook(this.db, p.libraryId, u, 'reopened', now);
+      reopened++;
+    }
+    // Every listed book due now is read before the lookups start (one run looks them all up).
+    p.relookOpened = (p.relookOpened ?? 0) + reopened;
+    if (p.relookOpened > 0 && relookDue(this.db, p.libraryId, now, 1).length === 0) {
+      this.log(
+        `Stage 4: ${p.relookOpened} books read again and looked up again (listed by a pass)`,
+      );
+      p.relookOpened = 0;
+      p.phase = 'lookups';
+      p.finishedAt = null;
+    }
+    addTime(p, 'relook', performance.now() - t);
   }
 
   /** The failed reads' pass on the stage-4 card while it runs (the re-read pass's bar). */

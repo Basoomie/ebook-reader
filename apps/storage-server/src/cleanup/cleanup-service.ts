@@ -74,6 +74,7 @@ import {
 } from './stage4/bookmeter-more';
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
+import { PlaceholderPass } from './placeholders/pass';
 import { SharedIdsPass } from './shared-ids/pass';
 import { RdbSeriesPass } from './rdb-series/pass';
 import { SeriesLinksPass } from './series-links/pass';
@@ -873,6 +874,23 @@ export class CleanupService {
       },
       libraryId,
     );
+    // Converted books' placeholders put back: this library's pass (placeholders/pass.ts).
+    parts.placeholders = new PlaceholderPass(
+      {
+        db: opts.cleanup,
+        main: opts.main,
+        cacheDir: opts.cacheDir,
+        calibreDir: opts.calibreDir,
+        batches: this.batches,
+        archive: {
+          keptBefore: (id) => this.coverArchive.keptBefore(id),
+          file: (sha) => this.coverArchive.file(sha),
+        },
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      },
+      libraryId,
+    );
     // Books without an EPUB: this library's pass (non-epub-books.md).
     parts.formats = new FormatsPass({
       db: opts.cleanup,
@@ -1628,6 +1646,7 @@ export class CleanupService {
     this.runMove();
     this.runFormats();
     this.runInherit();
+    this.runPlaceholders();
     this.runLinks();
     this.runListings();
     this.runSharedIds();
@@ -1764,6 +1783,44 @@ export class CleanupService {
   /** After the user's change on the page: work at once. */
   inheritChanged(target: string | null): void {
     if (target) this.runInheritOf(target);
+  }
+
+  /**
+   * Converted books' placeholders: each library's pass in its own loop (a step looks at 25 books
+   * or plans one batch). Woken by the 5 s round and by the card.
+   */
+  runPlaceholders(): void {
+    for (const lib of this.cleanupLibraries()) this.runPlaceholdersOf(lib);
+  }
+
+  private runPlaceholdersOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.placeholders;
+    if (P.placeholdersRunning || this.stopped || !pass) return;
+    P.placeholdersRunning = (async () => {
+      try {
+        for (let i = 0; i < 1000; i++) {
+          if (this.stopped) break;
+          if (!(await pass.step())) break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError("Cleanup: converted books' placeholders failed:", err);
+      } finally {
+        P.placeholdersRunning = null;
+      }
+    })();
+  }
+
+  /** Converted books' placeholders: a library's pass (null: no such cleanup library). */
+  placeholdersOf(target: string | null): PlaceholderPass | null {
+    if (!target) return null;
+    return this.lp(target).placeholders;
+  }
+
+  /** After the user's change on the page: work at once. */
+  placeholdersChanged(target: string | null): void {
+    if (target) this.runPlaceholdersOf(target);
   }
 
   /**
@@ -2960,7 +3017,7 @@ export class CleanupService {
       // The one-time passes (Bookmeter's edition check, the fixed picker's picks), then the AI
       // check (WP20e). A pass that reopens books sends the analysis back to its lookups, which
       // wait for the fetcher like any lookup (the round above, next time).
-      if (!oneTimePassesDone(p) || P.stage4Ai?.needsWork()) {
+      if (!oneTimePassesDone(p) || P.analysis4.relookPending(target) || P.stage4Ai?.needsWork()) {
         P.waiting4 = null;
         this.runAnalysis4(target);
         return;

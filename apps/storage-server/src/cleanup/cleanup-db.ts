@@ -4116,6 +4116,46 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       DELETE FROM _cleanup_libraries;
     `,
   },
+  {
+    version: 63,
+    name: "Converted books' placeholders put back, and stage 4's books to look up again",
+    // 2026-12-03 (stage 4's error books' spot check): the formats pass's conversions without
+    // source metadata carried calibre's placeholder title "in", language and generated cover,
+    // and stage 2 wrote them over the books' own (placeholders/pass.ts). calibre_placeholder_state:
+    // the pass's own Off/Preview/On per Calibre library. calibre_placeholder_books: one row per
+    // converted book, what was proposed to put back (or why nothing). stage4_relook: books stage 4 reads and looks up again from the start,
+    // once the pass that asked is done with the book and the reader's index holds its writes
+    // (stage4/relook.ts); meanwhile stage 4 proposes nothing for them.
+    sql: `
+      CREATE TABLE calibre_placeholder_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'analyse' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE calibre_placeholder_books (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        state        TEXT NOT NULL CHECK (state IN ('proposed', 'nothing', 'gone')),
+        fields_json  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(fields_json)),
+        notes_json   TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(notes_json)),
+        decided_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE TABLE stage4_relook (
+        library_id     TEXT NOT NULL,
+        calibre_uuid   TEXT NOT NULL,
+        reason         TEXT NOT NULL,
+        created_at     INTEGER NOT NULL,
+        checked_at     INTEGER,
+        done_at        INTEGER,
+        outcome        TEXT,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX stage4_relook_open ON stage4_relook (library_id, created_at) WHERE done_at IS NULL;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

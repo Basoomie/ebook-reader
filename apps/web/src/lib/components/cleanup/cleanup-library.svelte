@@ -35,6 +35,7 @@
   import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
   import OcrCard from '$lib/components/cleanup/cleanup-ocr.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
+  import PlaceholdersCard from '$lib/components/cleanup/cleanup-placeholders.svelte';
   import SharedIdsCard from '$lib/components/cleanup/cleanup-shared-ids.svelte';
   import RdbSeriesCard from '$lib/components/cleanup/cleanup-rdb-series.svelte';
   import SeriesLinksCard from '$lib/components/cleanup/cleanup-series-links.svelte';
@@ -755,6 +756,10 @@
     <!-- Replaced books: what a new arrival kept over a library book takes over from it. -->
     {#if api && passes}
       <InheritCard {api} />
+    {/if}
+    <!-- Converted books' placeholders: the values taken from calibre's placeholders put back. -->
+    {#if api && passes}
+      <PlaceholdersCard {api} />
     {/if}
     {#if rules?.note}
       <p class="max-w-prose text-sm text-c-muted" data-testid="cleanup-no-rules">{rules.note}.</p>

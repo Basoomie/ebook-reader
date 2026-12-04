@@ -1568,3 +1568,16 @@ export function deleteTierRankCopy(name: string, count: number): ConfirmCopy {
     confirmLabel: 'Delete rank'
   };
 }
+
+export function placeholdersOnCopy(values: number): ConfirmCopy {
+  return {
+    title: `Write ${values.toLocaleString()} ${values === 1 ? 'value' : 'values'} back to Calibre?`,
+    message: [
+      "Each title, author, language and cover the cleanup took from a converted book's placeholder is put back as it was before (a cover from the cover archive; a picture book that had none gets its own first page). A value changed in Calibre since stays.",
+      'Stage 4 then looks each book up again under its own title.',
+      'Each batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}

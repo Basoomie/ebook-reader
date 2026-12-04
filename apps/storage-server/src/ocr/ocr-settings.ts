@@ -16,14 +16,8 @@ export interface OcrSettings {
   /** The whole-library run only queues books inside this time of day ('' and '': any time). */
   windowFrom: string;
   windowTo: string;
-  /**
-   * Manga bubbles Qwen reads at once, grouped by length (1 = one at a time). Measured 2026-12-03 on
-   * the blind and development pages: 8 is 3.1-3.4x faster with the same accuracy; 16 runs out of
-   * the PC's graphics memory and is slower.
-   */
-  mangaBubbleBatch: number;
   /** The time a book takes before any has been read (seconds), for the time left. */
-  mangaBookSeconds: number;
+  mangaSeconds: number;
   otherBookSeconds: number;
 }
 
@@ -33,11 +27,11 @@ export const DEFAULT_OCR_SETTINGS: OcrSettings = {
   pictureBookMaxChars: 2000,
   windowFrom: '',
   windowTo: '',
-  mangaBubbleBatch: 8,
-  // Measured on this PC with the real program (2026-12-03): a 203-page manga 26.5 min (PC program
-  // 1.5.2); a 202-page scan 3.3 min. The planning figures (183 s and 136 s) were about 10x too low;
-  // the keys were renamed so a saved copy of them is not used.
-  mangaBookSeconds: 1590,
+  // Measured on this PC with the real program (2026-12-03): 6 manga of 133-206 pages 10.6 min on
+  // average (PC program 1.5.3: Qwen only where it can change the vote; 1.5.2 took 26.5 min for one
+  // of them); a 202-page scan 3.3 min. The keys were renamed each time the figure changed, so a
+  // copy saved with an older figure is not used.
+  mangaSeconds: 640,
   otherBookSeconds: 200,
 };
 
@@ -61,10 +55,8 @@ export function checkSettings(base: OcrSettings, change: unknown): OcrSettings {
   };
   num('resultMaxMb', 1, 1024);
   num('maxPages', 1, 100_000);
-  num('mangaBubbleBatch', 1, 32);
-  out.mangaBubbleBatch = Math.round(out.mangaBubbleBatch);
   num('pictureBookMaxChars', 1, 1_000_000);
-  num('mangaBookSeconds', 1, 86_400);
+  num('mangaSeconds', 1, 86_400);
   num('otherBookSeconds', 1, 86_400);
   for (const k of ['windowFrom', 'windowTo'] as const) {
     if (c[k] === undefined) continue;

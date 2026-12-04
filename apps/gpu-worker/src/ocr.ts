@@ -276,13 +276,16 @@ export async function runOcrJob({
     const m = (pipe.mokuro ?? {}) as { detectorInputSize?: number };
     const mo = (pipe.mangaOcr ?? {}) as { revision?: string };
     const pd = (pipe.paddle ?? {}) as { repo?: string; revision?: string };
+    const qw = (pipe.qwen ?? {}) as { batch?: number; whereNeeded?: boolean };
     const af = (pipe.artFilters ?? {}) as { thickShare?: number; lowConfidence?: number };
     const env: Record<string, string> = {
       OCR_DETECTOR_SIZE: String(m.detectorInputSize ?? 1024),
       OCR_MANGA_OCR: `/models/manga-ocr-base/${mo.revision ?? ''}`,
       OCR_QWEN: '/fast/qwen3-vl-8b',
-      // 1.5.2: the bubbles read at once (the server's setting; 1 before it sent one).
-      OCR_QWEN_BATCH: String((pipe.qwen as { batch?: number } | undefined)?.batch ?? 1),
+      // The bubbles Qwen reads at once (1.5.2), and 1.5.3: only where its reading can change the
+      // vote (the server's pipeline; a claim without it has Qwen read every bubble).
+      OCR_QWEN_BATCH: String(qw.batch ?? 1),
+      OCR_QWEN_WHERE_NEEDED: qw.whereNeeded ? '1' : '0',
       OCR_PADDLE: pd.repo ?? 'PaddlePaddle/PaddleOCR-VL',
       OCR_PADDLE_REV: pd.revision ?? '',
       OCR_THICK_SHARE: String(af.thickShare ?? 0.15),
@@ -348,7 +351,7 @@ export async function runOcrJob({
       manifest: await read('book/manifest.json'),
       record: {
         pc: {
-          worker: '1.5.2',
+          worker: '1.5.3',
           ocrImage: s.ocrImage,
           ndlocrImage: s.ndlocrImage,
           images: await imageIds(

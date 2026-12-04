@@ -100,6 +100,11 @@ export interface CoverSettings {
   sameDistance: number;
   /** A cover counts as larger when its longest side is at least this much bigger (%). */
   largerPercent: number;
+  /**
+   * A picture whose entropy (bits, sharp's) is below this is a blank page, never a cover
+   * (measured 2026-12-03 on converted books: blank and credits pages 0.00-0.15, covers 1.65+).
+   */
+  blankEntropy: number;
 }
 
 /** The audiobook cleanup (WP21a). Audiobookshelf is only read. */
@@ -727,7 +732,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   reviewAlarmPercent: 5,
   libraryChangedPausePercent: 5,
   failedPausePercent: 1,
-  covers: { maxMb: 10, maxSide: 4096, sameDistance: 5, largerPercent: 10 },
+  covers: { maxMb: 10, maxSide: 4096, sameDistance: 5, largerPercent: 10, blankEntropy: 1 },
   duplicates: { ...DEFAULT_DUPLICATE_SETTINGS },
   audiobooks: {
     absUrl: '',
@@ -1845,6 +1850,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         maxSide: num('Longest cover side (px)', v.maxSide, 500, 20000, true),
         sameDistance: num('Same cover picture up to (hash distance)', v.sameDistance, 0, 32, true),
         largerPercent: num('A cover is larger by (%)', v.largerPercent, 0, 500),
+        blankEntropy: num('A blank page below (entropy)', v.blankEntropy, 0, 8),
       };
     }
     case 'duplicates': {
