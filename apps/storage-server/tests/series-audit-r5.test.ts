@@ -11,6 +11,7 @@ import {
   type CalibreFacts,
   type FileFacts,
 } from '../src/cleanup/stage2-rules';
+import { mayCorrect } from '../src/cleanup/stage2';
 
 const JA =
   '終物語 上 西尾維新 講談社 本書は二〇一三年十月に講談社ＢＯＸより刊行されたものです。私立直江津高校の二年生、阿良々木暦は、ある日の放課後、後輩の忍野扇に呼び出された。';
@@ -152,5 +153,39 @@ describe("another language's edition", () => {
       class: 'auto',
       new: ['jpn', 'eng'],
     });
+  });
+});
+
+describe("R5 over a value stage 2 wrote itself (2026-12-04: 45 books in japanese-library's Preview)", () => {
+  it('marks its corrections, and only those', () => {
+    expect(field(cal(), file(), 'identifiers')?.corrects).toBe(true);
+    expect(field(cal(), file(), 'publisher')?.corrects).toBe(true);
+    expect(field(cal({ languages: ['zho'] }), file(), 'languages')?.corrects).toBe(true);
+    // A plain identifiers change (the file's Amazon id) is no correction.
+    const c = cal({ identifiers: { isbn: '9784062836029' }, publisher: '講談社' });
+    expect(field(c, file({ asin: 'B00XYZ1234' }), 'identifiers')?.corrects).toBeUndefined();
+    expect(
+      field(cal({ languages: [] }), file({ frontText: ZH, colophonText: ZH }), 'languages')
+        ?.corrects,
+    ).toBeUndefined();
+  });
+  it('passes only while Calibre still holds what stage 2 wrote', () => {
+    const lang = field(cal({ languages: ['zho'] }), file(), 'languages')!;
+    expect(mayCorrect(lang, '["zho"]')).toBe(true);
+    expect(mayCorrect(lang, '["eng"]')).toBe(false);
+    expect(mayCorrect(lang, undefined)).toBe(false);
+    const ids = field(cal(), file(), 'identifiers')!;
+    // Other ids added since stage 2's write don't matter; the ISBN must be the one written.
+    expect(mayCorrect(ids, '{"isbn":"9789571064673"}')).toBe(true);
+    expect(mayCorrect(ids, '{"isbn":"9789570000000","bookwalker":"x"}')).toBe(false);
+    const pub = field(cal(), file(), 'publisher')!;
+    expect(mayCorrect(pub, '"尖端出版"')).toBe(true);
+    expect(mayCorrect(pub, '"角川"')).toBe(false);
+    const plain = field(
+      cal({ identifiers: { isbn: '9784062836029' } }),
+      file({ asin: 'B00XYZ1234' }),
+      'identifiers',
+    )!;
+    expect(mayCorrect(plain, '{"isbn":"9784062836029"}')).toBe(false);
   });
 });

@@ -644,15 +644,33 @@ export class Stage2Analysis {
     }
     if (!this.spelling) this.spelling = this.rebuildSpelling(p, snap);
     // A field stage 2 already queued, applied, undid, or the user kept is never proposed again
-    // for that book: a later change by the user is theirs.
-    const done = new Set(
+    // for that book: a later change by the user is theirs. R5's corrections are the exception
+    // (`mayCorrect`): over a value stage 2 itself applied and Calibre still holds.
+    const done = new Set<string>();
+    const appliedOnly = new Map<string, string>();
+    for (const r of db
+      .prepare(
+        `SELECT calibre_uuid || '|' || field AS k, state, decided_by, new_json FROM proposed_changes
+         WHERE stage = 2 AND library_id = ?
+         AND (state IN ('queued', 'applied', 'undone', 'kept')
+              OR (state = 'proposed' AND decided_by IS NOT NULL))
+         ORDER BY id`,
+      )
+      .iterate(p.libraryId) as Iterable<{
+      k: string;
+      state: string;
+      decided_by: string | null;
+      new_json: string;
+    }>) {
+      if (r.state === 'applied' && !r.decided_by && (!done.has(r.k) || appliedOnly.has(r.k)))
+        appliedOnly.set(r.k, r.new_json);
+      else appliedOnly.delete(r.k);
+      done.add(r.k);
+    }
+    const yours = new Set(
       (
         db
-          .prepare(
-            `SELECT calibre_uuid || '|' || field AS k FROM proposed_changes WHERE stage = 2 AND library_id = ?
-             AND (state IN ('queued', 'applied', 'undone', 'kept')
-                  OR (state = 'proposed' AND decided_by IS NOT NULL))`,
-          )
+          .prepare(`SELECT calibre_uuid || '|' || field AS k FROM user_fields WHERE library_id = ?`)
           .all(p.libraryId) as { k: string }[]
       ).map((r) => r.k),
     );
@@ -699,7 +717,8 @@ export class Stage2Analysis {
         const ev = loadEvidence(db, p.libraryId, book.uuid);
         if (!ev?.file) continue;
         for (const prop of this.proposalsFor(book, ev, settings, this.spelling!)) {
-          if (done.has(`${book.uuid}|${prop.field}`)) continue;
+          const dk = `${book.uuid}|${prop.field}`;
+          if (done.has(dk) && !(mayCorrect(prop, appliedOnly.get(dk)) && !yours.has(dk))) continue;
           const key = `${book.uuid}|${prop.field}|${prop.class}|${JSON.stringify(prop.new ?? null)}`;
           if (already.has(key)) continue;
           already.add(key);
@@ -902,4 +921,24 @@ export class Stage2Analysis {
       }
     }
   }
+}
+
+/**
+ * R5's correction of a field stage 2 itself wrote: only when every stage-2 record of the field is
+ * an applied write nobody decided, and Calibre still holds what R5 corrects as stage 2 wrote it
+ * (the languages or publisher; for identifiers the ISBN, other ids may have been added since).
+ */
+export function mayCorrect(prop: FieldProposal, written: string | undefined): boolean {
+  if (!prop.corrects || written === undefined) return false;
+  let w: unknown;
+  try {
+    w = JSON.parse(written);
+  } catch {
+    return false;
+  }
+  if (prop.field === 'identifiers') {
+    const isbn = (prop.old as Record<string, string> | null)?.isbn;
+    return !!isbn && (w as Record<string, string> | null)?.isbn === isbn;
+  }
+  return JSON.stringify(w) === JSON.stringify(prop.old ?? null);
 }
