@@ -208,3 +208,66 @@ export function chooseDescription(
   if (d) return { source: 'ranobedb', text: d[0] };
   return { source: null, text: null };
 }
+
+const KANA = /[\u3041-\u3096\u30a1-\u30fa\u30fc]/u;
+const HAN = /\p{Script=Han}/gu;
+const KANJI_DIGITS: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+/** The volume number a book's own title ends with (「…(1)」, 「… 3巻」, 「… 03」), or null. */
+function titleVolume(title: string): number | null {
+  const m = /(?:[(（]\s*(\d{1,3})\s*[)）]|(\d{1,3})\s*巻|\s(\d{1,3}))\s*$/u.exec(
+    nfkc(title).trim(),
+  );
+  const n = m ? parseInt(m[1] ?? m[2] ?? m[3], 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** 一 to 九十九 written in kanji, else 0. */
+function kanjiVolume(v: string): number {
+  const ten = v.indexOf('十');
+  if (ten < 0) return v.length === 1 ? (KANJI_DIGITS[v] ?? 0) : 0;
+  const tens = ten === 0 ? 1 : (KANJI_DIGITS[v.slice(0, ten)] ?? 0);
+  const ones = ten === v.length - 1 ? 0 : (KANJI_DIGITS[v.slice(ten + 1)] ?? 0);
+  return tens * 10 + ones;
+}
+
+/** The volumes a description names as 第N巻. */
+function namedVolumes(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of nfkc(text).matchAll(/第\s*(\d{1,3}|[一二三四五六七八九十]{1,3})\s*巻/gu)) {
+    const n = /^\d/u.test(m[1]) ? parseInt(m[1], 10) : kanjiVolume(m[1]);
+    if (n > 0) out.add(n);
+  }
+  return out;
+}
+
+/**
+ * Rules 27 (2026-12-04, the error books' spot check: 5213's right description cleared): the
+ * description the Google Books run wrote on a book no store gives one for is cleared only when it
+ * is proven another book's. Of the 9 books the rule cleared (both libraries, measured on live
+ * copies) 7 descriptions were right for their book and 2 another book's: a Japanese novel with
+ * its Taiwanese edition's Chinese blurb (阪急電車), and volume 1 with volume 2's (ハイパーウルトラ
+ * ガーリッシュ(1): 「…第2巻」). Returns why it is another book's, or null (Calibre's stays).
+ */
+export function googleDescriptionWrong(
+  text: string,
+  book: { title: string; fileText: string; fileJapanese: boolean },
+): 'language' | 'volume' | null {
+  const plain = text.replace(/<[^>]*>/gu, '');
+  const japaneseBook = book.fileJapanese || KANA.test(book.fileText) || KANA.test(book.title);
+  if (japaneseBook && !KANA.test(plain) && (plain.match(HAN)?.length ?? 0) >= 30) return 'language';
+  const own = titleVolume(book.title);
+  const named = namedVolumes(plain);
+  if (own !== null && named.size === 1 && !named.has(own)) return 'volume';
+  return null;
+}

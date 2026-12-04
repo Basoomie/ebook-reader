@@ -21,7 +21,7 @@ import { gunzipSync, gzipSync } from 'zlib';
 import { snapshotFile } from '../calibre/indexer';
 import { getLibrary } from '../calibre/libraries';
 import { currentCalibreEpub } from '../calibre/live-lookup';
-import { resolveInside, statFile } from '../calibre/source-fs';
+import { resolveInside, statFile, type SourceStat } from '../calibre/source-fs';
 import { blankFileFacts, convertedKindOf } from './arrivals/converted-books';
 import { calibreCoverFacts, readFileMetadata } from './file-metadata';
 import { getSettings, type CleanupSettings } from './settings';
@@ -190,7 +190,14 @@ export function emptyStage2Progress(libraryId: string, now = Date.now()): Stage2
   };
 }
 
-const READ_CHUNK = 20;
+/** Books per read step: four rounds of the default 16 file checks at once. */
+const READ_CHUNK = 64;
+
+/** A book's file lookups at its snapshot path (checkBook). */
+export interface BookStats {
+  st: SourceStat | null;
+  coverSt: SourceStat | null;
+}
 const PROPOSE_CHUNK = 1000;
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -408,11 +415,27 @@ export class Stage2Analysis {
     return this.readPacer;
   }
 
+  /**
+   * The file checks of a book at its snapshot path (its EPUB and, when Calibre lists one, its
+   * cover.jpg), looked up before readBook so that many books' checks can wait on the NAS at
+   * once; readBook then decides exactly as with its own lookups.
+   */
+  async checkBook(libDir: string, book: Stage2Book): Promise<BookStats | undefined> {
+    if (!book.filePath) return undefined;
+    const st = await statFile(resolveInside(libDir, book.filePath));
+    if (!st) return { st: null, coverSt: null };
+    const coverSt = book.hasCover
+      ? await statFile(resolveInside(libDir, `${book.path}/cover.jpg`))
+      : null;
+    return { st, coverSt };
+  }
+
   /** Reads (or reuses) one book's evidence. */
   async readBook(
     libDir: string,
     libraryId: string,
     book: Stage2Book,
+    checked?: BookStats,
   ): Promise<{ ev: FileEvidence | null; read: boolean }> {
     if (!book.filePath) return { ev: null, read: false };
     // The analysis keeps one snapshot for its whole run, and any Calibre write moves a book's
@@ -421,7 +444,7 @@ export class Stage2Analysis {
     // analysed because stage-2 batches moved their folders during the analysis).
     let filePath = book.filePath;
     let epub = resolveInside(libDir, filePath);
-    let st = await statFile(epub);
+    let st = checked ? checked.st : await statFile(epub);
     if (!st) {
       const now = await currentCalibreEpub(libDir, book.uuid, book.calibreId);
       if (now && now !== filePath) {
@@ -432,7 +455,13 @@ export class Stage2Analysis {
     }
     const folder = filePath === book.filePath ? book.path : path.posix.dirname(filePath);
     const coverFile = resolveInside(libDir, `${folder}/cover.jpg`);
-    const coverSt = book.hasCover ? await statFile(coverFile) : null;
+    // The cover looked up beforehand is used only when the book is still at its snapshot path.
+    const coverSt =
+      checked && checked.st && filePath === book.filePath
+        ? checked.coverSt
+        : book.hasCover
+          ? await statFile(coverFile)
+          : null;
     const old = loadEvidence(this.deps.cleanup, libraryId, book.uuid);
     const sameFile =
       old !== null &&
@@ -527,10 +556,23 @@ export class Stage2Analysis {
       return p;
     }
     const labeled = new Set(p.labeledIds);
+    // The chunk's file checks wait on the NAS together (checkFilesAtOnce at a time); the books
+    // are then decided one by one in id order, exactly as before (a changed file is read alone).
+    const atOnce = getSettings(this.deps.cleanup).pacing.checkFilesAtOnce;
+    const checked = new Map<number, BookStats | undefined>();
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(atOnce, ids.length) }, async () => {
+        while (next < ids.length && !shouldStop()) {
+          const id = ids[next++];
+          checked.set(id, await this.checkBook(libDir, snap.books.get(id)!));
+        }
+      }),
+    );
     for (const id of ids) {
       if (shouldStop()) break;
       const book = snap.books.get(id)!;
-      const { ev, read } = await this.readBook(libDir, p.libraryId, book);
+      const { ev, read } = await this.readBook(libDir, p.libraryId, book, checked.get(id));
       p.cursor = id;
       // The labeled books are counted once, in the "all" pass.
       if (p.pass === 'all') {

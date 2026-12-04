@@ -785,6 +785,7 @@ export interface CleanupSettings {
     batchSize: number;
     maxBatchPercent: number;
     lookupChunk: number;
+    checkFilesAtOnce: number;
   };
   customTags: string[];
   gate: GateSettings;
@@ -813,7 +814,14 @@ export interface CleanupSettings {
   convert?: ConvertSettings;
   /** Deleting on disk1 (disk1-paced-deletes.md); missing on an older server. */
   disk?: DiskSettings;
+  epubFollow?: EpubFollowSettings;
   backup: { path: string; verifiedOn: string; confirmedAt: number | null };
+}
+
+/** Converted EPUBs follow Calibre (the server's epub-follow/follow.ts). */
+export interface EpubFollowSettings {
+  quietMinutes: number;
+  leaseMinutes: number;
 }
 
 /** Bulk deletes on disk1, paced (disk1-paced-deletes.md). */
@@ -3244,11 +3252,17 @@ export class CleanupApi {
 
   // ---- Replaced books: what a better copy takes over from the book it replaced ----
 
-  placeholders(offset = 0): Promise<PlaceholderStatus> {
+  placeholders(offset = 0, epubOffset = 0): Promise<PlaceholderStatus> {
     return this.request(
       'GET',
-      `/cleanup/placeholders?offset=${offset}`
+      `/cleanup/placeholders?offset=${offset}&epubOffset=${epubOffset}`
     ) as Promise<PlaceholderStatus>;
+  }
+
+  setEpubFollowMode(mode: PlaceholderMode): Promise<PlaceholderStatus> {
+    return this.request('PUT', '/cleanup/placeholders/epub-mode', {
+      mode
+    }) as Promise<PlaceholderStatus>;
   }
 
   setPlaceholdersMode(mode: PlaceholderMode): Promise<PlaceholderStatus> {

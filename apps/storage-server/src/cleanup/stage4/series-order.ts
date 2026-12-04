@@ -1229,13 +1229,57 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     // Each book by its own volume number where its title prints one: a number the stores gave
     // can count the parts already (ウィザーズ・ブレインIV＜下＞ on the store's 5, VII＜中＞ on 12),
     // and read as a volume number it was counted twice (VII＜中＞ 22; 2026-11-28).
+    const printedWhole = (w: Work) =>
+      w.printed !== null && Math.floor(w.printed) === w.printed && w.printed >= 1;
+    // Rules 27: a volume in parts whose title prints no number has only the number some source
+    // gave it. Where that is the number another volume's title prints (ポポロクロニクル 白き竜 下 on
+    // the models' 2 beside 「ポポロクロニクル2 星を抱く者 上/下」: 2 上 was written 2, its 下 3), it
+    // is no volume number: such a volume takes the lowest number no title prints, as a best guess,
+    // and counts its parts (a 下 alone: an 上 before it). Every book from its place on is a guess.
+    const printedVols = new Map<number, Set<string>>();
+    for (const w of mains)
+      if (printedWhole(w))
+        printedVols.set(
+          w.printed!,
+          (printedVols.get(w.printed!) ?? new Set<string>()).add(partBase(w.b.title)),
+        );
+    const unsure = new Map<string, { min: number; ranks: Set<number> }>();
+    for (const w of mains) {
+      const r = partRank(w.b.title);
+      if (printedWhole(w) || r === 0) continue;
+      const base = partBase(w.b.title);
+      const by = printedVols.get(w.index!);
+      if (by && [...by].some((b) => b !== base))
+        unsure.set(base, { min: w.index!, ranks: new Set() });
+    }
+    for (const w of mains) {
+      const u = !printedWhole(w) ? unsure.get(partBase(w.b.title)) : undefined;
+      if (!u) continue;
+      u.min = Math.min(u.min, w.index!);
+      u.ranks.add(partRank(w.b.title));
+    }
+    const guessedVol = new Map<string, number>();
+    const guessedPlaces = new Map<number, number>();
+    {
+      const usedVols = new Set<number>(printedVols.keys());
+      for (const w of mains)
+        if (!printedWhole(w) && !unsure.has(partBase(w.b.title)) && w.index !== null)
+          usedVols.add(Math.floor(w.index));
+      for (const [base, u] of [...unsure].sort((a, c) => a[1].min - c[1].min)) {
+        let v = 1;
+        while (usedVols.has(v)) v++;
+        usedVols.add(v);
+        guessedVol.set(base, v);
+        guessedPlaces.set(v, u.ranks.has(2) ? 3 : 2);
+      }
+    }
     const vol = (w: Work) =>
-      w.printed !== null && Math.floor(w.printed) === w.printed && w.printed >= 1
-        ? w.printed
-        : w.index!;
+      printedWhole(w) ? w.printed! : (guessedVol.get(partBase(w.b.title)) ?? w.index!);
     for (const w of mains) note(vol(w), partRank(w.b.title));
     for (const e of poolList) note(printedNumber(e.title, name), partRank(e.title));
     const places = (v: number) => {
+      const g = guessedPlaces.get(v);
+      if (g !== undefined) return g;
       const r = ranksOf.get(v);
       return !r || r.size < 2 ? 1 : r.has(2) ? 3 : 2;
     };
@@ -1244,6 +1288,8 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       for (let u = 1; u < v; u++) s += places(u);
       return s;
     };
+    // The first place a guessed volume takes: every place from it on rests on the guess.
+    const guessFrom = guessedVol.size ? Math.min(...[...guessedVol.values()].map(start)) + 1 : null;
 
     for (const w of mains) {
       const v = vol(w);
@@ -1256,21 +1302,24 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       else pos = start(v) + (r === 0 || r === 1 ? 1 : r === 2 ? 2 : places(v));
 
       const parts = r > 0;
+      const onGuess = guessFrom !== null && pos >= guessFrom;
       // Already on its place (a store's number that counts the parts): the reading order is
       // where it comes from, so its printed volume (IV of IV＜下＞ on 5) is no problem to review.
-      if (pos === w.index && v !== w.index && w.ours)
+      if (pos === w.index && v !== w.index && w.ours && !onGuess)
         w.from = parts
           ? 'the reading order (a volume in parts)'
           : 'the reading order (the series has volumes in parts)';
-      if (pos !== w.index)
+      if (pos !== w.index || (onGuess && !w.guess))
         set(
           w,
           pos,
           parts
             ? 'the reading order (a volume in parts)'
             : 'the reading order (the series has volumes in parts)',
-          w.guess,
-          w.reason,
+          w.guess || onGuess,
+          onGuess && !w.guess
+            ? 'A volume in parts prints no number of its own: its place is a best guess'
+            : w.reason,
         );
     }
     // Bonuses and omnibus editions after the last place of their volume.

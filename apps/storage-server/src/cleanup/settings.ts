@@ -29,6 +29,13 @@ export interface PacingSettings {
   maxBatchPercent: number;
   /** Books the sidecar looks up in Calibre with one call (before and after its writes). */
   lookupChunk: number;
+  /**
+   * Books whose files stage 2 checks at the same time (is the EPUB or cover.jpg changed since
+   * it was read). Each check waits ~0.3 s on the NAS's share layer, so one at a time is
+   * ~2.5 books/s and 16 at once ~25 (measured 2026-12-04). Files that changed are still read
+   * one at a time at the reading speed.
+   */
+  checkFilesAtOnce: number;
 }
 
 /** The check on the labeled books, for every stage and field. */
@@ -522,7 +529,20 @@ export interface CleanupSettings {
   convert: ConvertSettings;
   /** Bulk deletes on the NAS's disk1, paced (disk1-paced-deletes.md, after the 2026-12-01 stall). */
   disk: DiskSettings;
+  /** Converted EPUBs follow Calibre (converted-epub-metadata.md, epub-follow/follow.ts). */
+  epubFollow: EpubFollowSettings;
   backup: BackupRecord;
+}
+
+/** Converted EPUBs follow Calibre: Calibre's values written into the EPUB again after a change. */
+export interface EpubFollowSettings {
+  /**
+   * A book whose title, authors, series, language or cover changed in Calibre is written into its
+   * EPUB once this many minutes passed without another change (several writes, one embed).
+   */
+  quietMinutes: number;
+  /** A book handed to the apply sidecar and not answered for this long is handed out again. */
+  leaseMinutes: number;
 }
 
 /**
@@ -709,6 +729,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     batchSize: 500,
     maxBatchPercent: 2,
     lookupChunk: 25,
+    checkFilesAtOnce: 16,
   },
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
@@ -847,6 +868,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     sameMin: 0.95,
     copyExtraMax: 0.001,
     batchSize: 100,
+  },
+  epubFollow: {
+    quietMinutes: 30,
+    leaseMinutes: 15,
   },
   disk: {
     pool: 'disk1',
@@ -1574,6 +1599,25 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
       } satisfies DiskSettings;
     }
+    case 'epubFollow': {
+      const v = group('Converted EPUBs follow Calibre', value, current.epubFollow);
+      return {
+        quietMinutes: num(
+          'Write a change into the EPUB after it has been quiet for (minutes)',
+          v.quietMinutes,
+          0,
+          1440,
+          true,
+        ),
+        leaseMinutes: num(
+          'Hand a book out again when not answered for (minutes)',
+          v.leaseMinutes,
+          5,
+          240,
+          true,
+        ),
+      } satisfies EpubFollowSettings;
+    }
     case 'move': {
       const v = group('Moving manga', value, current.move);
       if (
@@ -1773,6 +1817,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           MAX_BATCH_PERCENT,
         ),
         lookupChunk: num('Books per Calibre look-up', v.lookupChunk, 1, 100, true),
+        checkFilesAtOnce: num('Files checked at once', v.checkFilesAtOnce, 1, 64, true),
       };
     }
     case 'tagList': {

@@ -22,6 +22,7 @@
  */
 import { isSideTitle, printedNumber } from '../stage4/series-order';
 import { seriesKey } from '../stage4/series-spelling';
+import { unwrapSeries } from '../stage4/series-wrap';
 import { bookKey } from '../shared-ids/rules';
 
 export interface RdbEntry {
@@ -245,13 +246,19 @@ export class RdbTally {
     const seriesGroup = new Map<string, string>();
     for (const [s, m] of this.perSeries) seriesGroup.set(s, top(m));
     // A group's library name: the name most of its books carry; on a tie, the one that reads as
-    // RanobeDB's own title (the group's key), then by name.
+    // RanobeDB's own title (the group's key), then by name. A name wrapped whole in 「」/『』 never
+    // wins over its plain spelling among the group's names (stage 4 rules 23 writes the plain one;
+    // the 2026-12-04 Preview had 「あるゾンビ少女」 2 : あるゾンビ少女 2 decided by 「 sorting first).
     const groupName = new Map<string, string>();
     for (const [g, m] of this.perGroup) {
       const own = [...m].filter(([s]) => seriesGroup.get(s) === g);
       if (!own.length) continue;
+      const names = new Set(own.map(([s]) => s));
+      const wrappedOfPlain = (s: string) =>
+        Number(unwrapSeries(s) !== s && names.has(unwrapSeries(s)));
       own.sort(
         (a, b) =>
+          wrappedOfPlain(a[0]) - wrappedOfPlain(b[0]) ||
           b[1] - a[1] ||
           Number(seriesKey(b[0]) === g) - Number(seriesKey(a[0]) === g) ||
           (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),

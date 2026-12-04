@@ -411,3 +411,47 @@ registerProgressSource({
     return out;
   },
 });
+
+// ---- Converted EPUBs follow Calibre (embeds by the apply helper) ----
+
+registerProgressSource({
+  id: 'calibre-epub-follow',
+  tables: ['calibre_epub_follow_state', 'calibre_epub_follow'],
+  list(env) {
+    const db = env.cleanupDb;
+    if (!db) return [];
+    const libs = db
+      .prepare(`SELECT library_id AS l FROM calibre_epub_follow_state WHERE mode = 'on'`)
+      .all() as { l: string }[];
+    if (!libs.length) return [];
+    // A book changed in Calibre waits for its quiet time first: not work that should move yet.
+    const ready = env.now - getSettings(db).epubFollow.quietMinutes * 60_000;
+    const out: ProgressEntry[] = [];
+    for (const { l } of libs) {
+      const c = db
+        .prepare(
+          `SELECT SUM(state = 'due' AND changed_at <= ?) AS due, SUM(state = 'claimed') AS claimed,
+             SUM(state = 'embedded') AS embedded
+           FROM calibre_epub_follow WHERE library_id = ?`,
+        )
+        .get(ready, l) as { due: number | null; claimed: number | null; embedded: number | null };
+      const due = c.due ?? 0;
+      const claimed = c.claimed ?? 0;
+      if (due + claimed === 0) continue;
+      const embedded = c.embedded ?? 0;
+      out.push({
+        key: `epub-follow:${l}`,
+        title: `Converted EPUBs follow Calibre${lib(env, l)}`,
+        link: cleanupLink(l),
+        step: 'embedding',
+        part: null,
+        done: embedded,
+        total: embedded + due + claimed,
+        marks: [embedded, due, claimed],
+        wait: null,
+        needs: ['batch', 'apply'],
+      });
+    }
+    return out;
+  },
+});

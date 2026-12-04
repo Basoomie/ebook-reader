@@ -4156,6 +4156,54 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX stage4_relook_open ON stage4_relook (library_id, created_at) WHERE done_at IS NULL;
     `,
   },
+  {
+    version: 64,
+    name: 'Converted EPUBs follow Calibre',
+    // 2026-12-04 (converted-epub-metadata.md, approved "as recommended"): the formats pass's
+    // conversions without source metadata kept calibre's placeholders ("in", English, a generated
+    // cover) inside the EPUB after their Calibre records were put right, and part C's imports are
+    // embedded only once. calibre_epub_follow_state: the pass's own Off/Preview/On per Calibre
+    // library. calibre_epub_follow: one row per converted book, Calibre's values its EPUB holds
+    // (calibre_fp) or is to be given (due_fp), handed to the apply sidecar's embed job
+    // (epub-follow/follow.ts). Nothing else changes.
+    sql: `
+      CREATE TABLE calibre_epub_follow_state (
+        library_id    TEXT PRIMARY KEY,
+        mode          TEXT NOT NULL DEFAULT 'analyse' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        updated_at    INTEGER NOT NULL
+      );
+      CREATE TABLE calibre_epub_follow (
+        id            INTEGER PRIMARY KEY,
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        kind          TEXT NOT NULL CHECK (kind IN ('placeholder', 'import')),
+        state         TEXT NOT NULL CHECK (state IN ('same', 'due', 'claimed', 'embedded', 'gone', 'failed', 'unreadable', 'held')),
+        reason        TEXT CHECK (reason IN ('first', 'changed')),
+        calibre_fp    TEXT,
+        due_fp        TEXT,
+        fields_json   TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(fields_json)),
+        file_title    TEXT,
+        -- The authors the EPUB credits now (read at the first look, Calibre's after an embed).
+        file_authors_json TEXT CHECK (file_authors_json IS NULL OR json_valid(file_authors_json)),
+        changed_at    INTEGER NOT NULL,
+        tries         INTEGER NOT NULL DEFAULT 0,
+        detail        TEXT,
+        claimed_until INTEGER,
+        undoable      INTEGER NOT NULL DEFAULT 0,
+        zip_sig       TEXT,
+        store_due     INTEGER NOT NULL DEFAULT 0,
+        embeds        INTEGER NOT NULL DEFAULT 0,
+        embedded_at   INTEGER,
+        checked_at    INTEGER NOT NULL,
+        updated_at    INTEGER NOT NULL,
+        UNIQUE (library_id, calibre_uuid)
+      );
+      CREATE INDEX calibre_epub_follow_state_idx ON calibre_epub_follow (library_id, state, changed_at);
+      CREATE INDEX calibre_epub_follow_store ON calibre_epub_follow (library_id) WHERE store_due = 1;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

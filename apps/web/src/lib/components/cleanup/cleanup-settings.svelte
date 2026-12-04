@@ -257,7 +257,8 @@
           itemDelaySeconds: Number(settings.pacing.itemDelaySeconds),
           batchSize: Number(settings.pacing.batchSize),
           maxBatchPercent: Number(settings.pacing.maxBatchPercent),
-          lookupChunk: Number(settings.pacing.lookupChunk)
+          lookupChunk: Number(settings.pacing.lookupChunk),
+          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce)
         },
         customTags: customTagsText
           .split(/\r?\n/)
@@ -430,6 +431,15 @@
                 commitGroups: Number(settings.disk.commitGroups),
                 trashKeepDays: Number(settings.disk.trashKeepDays),
                 trashListHours: Number(settings.disk.trashListHours)
+              }
+            }
+          : {}),
+        // Converted EPUBs follow Calibre: only when the server knows them.
+        ...(settings.epubFollow
+          ? {
+              epubFollow: {
+                quietMinutes: Number(settings.epubFollow.quietMinutes),
+                leaseMinutes: Number(settings.epubFollow.leaseMinutes)
               }
             }
           : {})
@@ -1357,6 +1367,43 @@
       </fieldset>
     {/if}
 
+    {#if settings.epubFollow}
+      <!-- epub-follow/follow.ts: Calibre's values written into converted books' EPUBs. -->
+      <fieldset
+        class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        data-testid="cleanup-epub-follow"
+      >
+        <legend class={legend}>Converted EPUBs follow Calibre</legend>
+        <p class="text-c-muted sm:col-span-2">
+          When a converted book’s title, authors, series, language or cover changes in Calibre, its
+          EPUB is written again once the book has had no other change for a while (several changes,
+          one write).
+        </p>
+        <label class={field}>
+          <span class={label}>Write after the last change (minutes)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="0"
+            max="1440"
+            step="1"
+            bind:value={settings.epubFollow.quietMinutes}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Hand a book out again when not answered for (minutes)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="5"
+            max="240"
+            step="1"
+            bind:value={settings.epubFollow.leaseMinutes}
+          />
+        </label>
+      </fieldset>
+    {/if}
+
     {#if settings.disk}
       <!-- disk1-paced-deletes.md: every bulk delete on disk1 goes at the pool's pace. -->
       <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-disk">
@@ -1588,6 +1635,17 @@
           max="100"
           step="1"
           bind:value={settings.pacing.lookupChunk}
+        />
+      </label>
+      <label class={field}>
+        <span class={label}>Book files checked at once (stage 2)</span>
+        <input
+          class="c-input"
+          type="number"
+          min="1"
+          max="64"
+          step="1"
+          bind:value={settings.pacing.checkFilesAtOnce}
         />
       </label>
     </fieldset>

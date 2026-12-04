@@ -10,6 +10,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
 import request from 'supertest';
+import zlib from 'zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Calibredb, buildArgs } from '../../cleanup-apply/src/calibredb';
 import { CalibredbHelper } from '../../cleanup-apply/src/calibredb-helper';
@@ -927,6 +928,62 @@ describe('stage 2: metadata and covers from the files', () => {
         .all(ids.B1) as { field: string }[]
     ).map((r) => r.field);
     expect(fields).toEqual(expect.arrayContaining(['title', 'authors', 'cover']));
+  });
+
+  it("checking 16 books' files at once decides exactly as checking one at a time (2026-12-04)", async () => {
+    // A moved book too: its lookup at the snapshot path fails and it is found where it is now.
+    const from = env.lib.bookDir(ids.B1);
+    const to = path.join(env.lib.dir, 'Moved', `Book ${ids.B1} (${ids.B1})`);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(from, to);
+    const putAtOnce = (n: number) =>
+      request(env.app)
+        .put('/api/v1/cleanup/settings')
+        .set(auth(user))
+        .send({ pacing: { checkFilesAtOnce: n } })
+        .expect(200);
+    const result = () => {
+      const p = getStage(env.cleanupDb, env.libraryId(), 2).progress as Record<string, any>;
+      const evidence = (
+        env.cleanupDb
+          .prepare(
+            `SELECT calibre_uuid, data FROM evidence_records WHERE kind = 'file' ORDER BY calibre_uuid`,
+          )
+          .all() as { calibre_uuid: string; data: Buffer }[]
+      ).map((r) => {
+        const ev = JSON.parse(zlib.gunzipSync(r.data).toString());
+        delete ev.readAt;
+        return [r.calibre_uuid, ev];
+      });
+      const props = proposals().map((r) => [
+        r.calibre_id,
+        r.field,
+        r.class,
+        r.source,
+        r.state,
+        r.new_json,
+        r.review_reason,
+      ]);
+      return {
+        counts: [p.readDone, p.filesRead, p.reused, p.readErrors, p.booksWithoutEpub],
+        evidence,
+        props,
+      };
+    };
+    await putAtOnce(1);
+    await setMode('analyse');
+    const one = result();
+    expect(one.counts[0]).toBe(30);
+    // Everything stage 2 keeps is forgotten, then the same analysis with 16 at once.
+    env.cleanupDb.prepare(`DELETE FROM evidence_records WHERE kind = 'file'`).run();
+    env.cleanupDb.prepare(`DELETE FROM proposed_changes WHERE stage = 2`).run();
+    await putAtOnce(16);
+    await request(env.app).post('/api/v1/cleanup/stages/2/analyse').set(auth(user)).expect(200);
+    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+      await env.service.tick();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(result()).toEqual(one);
   });
 
   it('a book whose folder moved after the analysis still gets its cover (read from where it is now)', async () => {

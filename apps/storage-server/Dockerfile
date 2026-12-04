@@ -21,6 +21,9 @@ COPY --from=builder /app/dist ./dist
 # Character counter (WP3b): generated from the web app's import code, see apps/web/scripts/build-server-counter.ts.
 COPY vendor/ ./vendor/
 EXPOSE 3001
+# File lookups on the NAS's share layer wait ~0.3 s each; stage 2 checks 16 books' files at once
+# (cleanup pacing checkFilesAtOnce), more than Node's default 4 threads would let through.
+ENV UV_THREADPOOL_SIZE=24
 # Unhealthy when the database is unavailable (the legacy endpoints still work then).
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3001}/api/v1/health" || exit 1
