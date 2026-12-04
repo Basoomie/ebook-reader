@@ -20,6 +20,7 @@ import type { BookmeterListings } from './stage4/bookmeter-listing';
 import type { FormatsPass } from './formats/pass';
 import type { InheritPass } from './inherit/pass';
 import type { PlaceholderPass } from './placeholders/pass';
+import type { EpubFollow } from './epub-follow/follow';
 import type { SharedIdsPass } from './shared-ids/pass';
 import type { RdbSeriesPass } from './rdb-series/pass';
 import type { SeriesLinksPass } from './series-links/pass';
@@ -52,6 +53,9 @@ export class LibraryParts {
   /** Converted books' placeholders (placeholders/pass.ts): this library's pass and its loop. */
   placeholders: PlaceholderPass | null = null;
   placeholdersRunning: Promise<void> | null = null;
+  /** Converted EPUBs follow Calibre (epub-follow/follow.ts): this library's pass and its loop. */
+  epubFollow: EpubFollow | null = null;
+  epubFollowRunning: Promise<void> | null = null;
   /** Ids on several books (shared-ids/pass.ts): this library's pass, its loop and its card. */
   sharedIds: SharedIdsPass | null = null;
   sharedIdsRunning: Promise<void> | null = null;
@@ -121,6 +125,7 @@ export class LibraryParts {
       !this.formatsRunning &&
       !this.inheritRunning &&
       !this.placeholdersRunning &&
+      !this.epubFollowRunning &&
       !this.sharedIdsRunning &&
       !this.rdbSeriesRunning &&
       !this.seriesLinksRunning &&

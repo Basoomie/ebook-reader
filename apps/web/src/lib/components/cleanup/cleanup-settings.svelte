@@ -432,6 +432,15 @@
                 trashListHours: Number(settings.disk.trashListHours)
               }
             }
+          : {}),
+        // Converted EPUBs follow Calibre: only when the server knows them.
+        ...(settings.epubFollow
+          ? {
+              epubFollow: {
+                quietMinutes: Number(settings.epubFollow.quietMinutes),
+                leaseMinutes: Number(settings.epubFollow.leaseMinutes)
+              }
+            }
           : {})
       });
       settings = answer.settings;
@@ -1354,6 +1363,43 @@
             />
           </label>
         {/if}
+      </fieldset>
+    {/if}
+
+    {#if settings.epubFollow}
+      <!-- epub-follow/follow.ts: Calibre's values written into converted books' EPUBs. -->
+      <fieldset
+        class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        data-testid="cleanup-epub-follow"
+      >
+        <legend class={legend}>Converted EPUBs follow Calibre</legend>
+        <p class="text-c-muted sm:col-span-2">
+          When a converted book’s title, authors, series, language or cover changes in Calibre, its
+          EPUB is written again once the book has had no other change for a while (several changes,
+          one write).
+        </p>
+        <label class={field}>
+          <span class={label}>Write after the last change (minutes)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="0"
+            max="1440"
+            step="1"
+            bind:value={settings.epubFollow.quietMinutes}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Hand a book out again when not answered for (minutes)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="5"
+            max="240"
+            step="1"
+            bind:value={settings.epubFollow.leaseMinutes}
+          />
+        </label>
       </fieldset>
     {/if}
 

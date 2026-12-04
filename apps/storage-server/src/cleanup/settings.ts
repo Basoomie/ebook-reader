@@ -522,7 +522,20 @@ export interface CleanupSettings {
   convert: ConvertSettings;
   /** Bulk deletes on the NAS's disk1, paced (disk1-paced-deletes.md, after the 2026-12-01 stall). */
   disk: DiskSettings;
+  /** Converted EPUBs follow Calibre (converted-epub-metadata.md, epub-follow/follow.ts). */
+  epubFollow: EpubFollowSettings;
   backup: BackupRecord;
+}
+
+/** Converted EPUBs follow Calibre: Calibre's values written into the EPUB again after a change. */
+export interface EpubFollowSettings {
+  /**
+   * A book whose title, authors, series, language or cover changed in Calibre is written into its
+   * EPUB once this many minutes passed without another change (several writes, one embed).
+   */
+  quietMinutes: number;
+  /** A book handed to the apply sidecar and not answered for this long is handed out again. */
+  leaseMinutes: number;
 }
 
 /**
@@ -847,6 +860,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     sameMin: 0.95,
     copyExtraMax: 0.001,
     batchSize: 100,
+  },
+  epubFollow: {
+    quietMinutes: 30,
+    leaseMinutes: 15,
   },
   disk: {
     pool: 'disk1',
@@ -1573,6 +1590,25 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           168,
         ),
       } satisfies DiskSettings;
+    }
+    case 'epubFollow': {
+      const v = group('Converted EPUBs follow Calibre', value, current.epubFollow);
+      return {
+        quietMinutes: num(
+          'Write a change into the EPUB after it has been quiet for (minutes)',
+          v.quietMinutes,
+          0,
+          1440,
+          true,
+        ),
+        leaseMinutes: num(
+          'Hand a book out again when not answered for (minutes)',
+          v.leaseMinutes,
+          5,
+          240,
+          true,
+        ),
+      } satisfies EpubFollowSettings;
     }
     case 'move': {
       const v = group('Moving manga', value, current.move);

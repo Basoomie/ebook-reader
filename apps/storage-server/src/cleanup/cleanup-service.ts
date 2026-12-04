@@ -75,6 +75,7 @@ import {
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { PlaceholderPass } from './placeholders/pass';
+import { EpubFollow } from './epub-follow/follow';
 import { SharedIdsPass } from './shared-ids/pass';
 import { RdbSeriesPass } from './rdb-series/pass';
 import { SeriesLinksPass } from './series-links/pass';
@@ -891,6 +892,17 @@ export class CleanupService {
       },
       libraryId,
     );
+    // Converted EPUBs follow Calibre: this library's pass (epub-follow/follow.ts).
+    parts.epubFollow = new EpubFollow(
+      {
+        db: opts.cleanup,
+        main: opts.main,
+        cacheDir: opts.cacheDir,
+        calibreDir: opts.calibreDir,
+        log: this.log,
+      },
+      libraryId,
+    );
     // Books without an EPUB: this library's pass (non-epub-books.md).
     parts.formats = new FormatsPass({
       db: opts.cleanup,
@@ -1647,6 +1659,7 @@ export class CleanupService {
     this.runFormats();
     this.runInherit();
     this.runPlaceholders();
+    this.runEpubFollow();
     this.runLinks();
     this.runListings();
     this.runSharedIds();
@@ -1812,6 +1825,40 @@ export class CleanupService {
     })();
   }
 
+  /**
+   * Converted EPUBs follow Calibre: each library's pass in its own loop (a step records one
+   * embedded file, or compares a slice of the books when the snapshot changed). Woken by the 5 s
+   * round and by the card.
+   */
+  runEpubFollow(): void {
+    for (const lib of this.cleanupLibraries()) this.runEpubFollowOf(lib);
+  }
+
+  private runEpubFollowOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.epubFollow;
+    if (P.epubFollowRunning || this.stopped || !pass) return;
+    P.epubFollowRunning = (async () => {
+      try {
+        for (let i = 0; i < 1000; i++) {
+          if (this.stopped) break;
+          if (!(await pass.step())) break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: converted EPUBs following Calibre failed:', err);
+      } finally {
+        P.epubFollowRunning = null;
+      }
+    })();
+  }
+
+  /** Converted EPUBs follow Calibre: a library's pass (null: no such cleanup library). */
+  epubFollowOf(target: string | null): EpubFollow | null {
+    if (!target) return null;
+    return this.lp(target).epubFollow;
+  }
+
   /** Converted books' placeholders: a library's pass (null: no such cleanup library). */
   placeholdersOf(target: string | null): PlaceholderPass | null {
     if (!target) return null;
@@ -1821,6 +1868,12 @@ export class CleanupService {
   /** After the user's change on the page: work at once. */
   placeholdersChanged(target: string | null): void {
     if (target) this.runPlaceholdersOf(target);
+  }
+
+  /** After the user's change on the card or the sidecar's answers: work at once. */
+  epubFollowChanged(target: string | null = null): void {
+    if (target) this.runEpubFollowOf(target);
+    else this.runEpubFollow();
   }
 
   /**
