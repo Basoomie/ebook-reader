@@ -504,6 +504,58 @@ describe("converted books' placeholders: the pass", () => {
     const view = pass.view() as { books: number; looked: number; open: number };
     expect(view).toMatchObject({ books: 4, looked: 4, open: 0 });
   });
+
+  it('a cover refused because another write changed the book is decided again and written', async () => {
+    while (await pass.step()) {
+      /* looks at every book */
+    }
+    // Another cleanup write (live: stage 5's tags) moves the book's last-modified time after
+    // the pass decided; the reader's index takes it in.
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    meta
+      .prepare('UPDATE books SET last_modified = ? WHERE id = ?')
+      .run('2026-12-04 00:24:15.898341+00:00', ids.COMIC);
+    meta.close();
+    await env.index();
+    // One book of this small library is over the share that holds a whole batch (live: 11 of 253).
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(env.userToken()))
+      .send({ libraryChangedPausePercent: 100 })
+      .expect(200);
+    pass.setMode('on');
+    const w = worker();
+    await drain(w);
+    const comic = () =>
+      proposals()
+        .filter((x) => x.id === ids.COMIC)
+        .sort((a, b) => `${a.field}:${a.state}`.localeCompare(`${b.field}:${b.state}`));
+    // The title and language went in; the cover was refused (its check compares last-modified).
+    expect(comic().map((x) => `${x.field}:${x.state}`)).toEqual([
+      'cover:skipped',
+      'languages:applied',
+      'title:applied',
+    ]);
+    // Not decided again until the index holds the batch's own writes.
+    expect(await pass.retryable()).toEqual([]);
+    await env.index();
+    expect((await pass.retryable()).map((b) => b.calibreId)).toEqual([ids.COMIC]);
+    await drain(w);
+    expect(comic().map((x) => `${x.field}:${x.state}`)).toEqual([
+      'cover:applied',
+      'cover:skipped',
+      'languages:applied',
+      'title:applied',
+    ]);
+    const cover = fs.readFileSync(
+      path.join(env.lib.dir, String(calibreRecord(env.lib, ids.COMIC)!.path), 'cover.jpg'),
+    );
+    expect(sha(cover)).toBe(sha(original));
+    // Decided again once: nothing more to do.
+    await env.index();
+    expect(await pass.retryable()).toEqual([]);
+    expect(pass.open()).toBe(0);
+  });
 });
 
 describe('stage 4 looks the listed books up again (stage4/relook.ts)', () => {
