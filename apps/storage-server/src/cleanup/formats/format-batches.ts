@@ -228,9 +228,11 @@ export class FormatBatches {
       notes.set(r.id, { addFormat });
     }
     if (ok.length === 0) return { batch: null, reason: null };
-    // Another writer (the user's edits, another stage) may have opened a batch meanwhile.
-    if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
-    const batch = this.batches.createBatch(FORMATS_STAGE, libraryId, 'apply', null, ok, now);
+    // Another writer (the user's edits, another stage) may have opened a batch meanwhile:
+    // createApplyBatch checks again in the same transaction as the insert.
+    const made = this.batches.createApplyBatch(FORMATS_STAGE, libraryId, ok, now);
+    if (!made.batch) return made;
+    const batch = made.batch;
     const note = this.db.prepare(
       'UPDATE batch_items SET format_json = ? WHERE batch_id = ? AND change_id = ?',
     );

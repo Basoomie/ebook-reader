@@ -813,10 +813,7 @@ export class Stage2Batches {
       })();
     }
     if (keep.length === 0) return { batch: null, reason: null };
-    return {
-      batch: this.batches.createBatch(this.stage, libraryId, 'apply', null, keep),
-      reason: null,
-    };
+    return this.batches.createApplyBatch(this.stage, libraryId, keep);
   }
 
   /** The snapshot time liftNameHolds last looked at (it reads the snapshot only when it changed). */

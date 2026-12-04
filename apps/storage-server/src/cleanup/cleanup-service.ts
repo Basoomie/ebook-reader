@@ -1102,6 +1102,11 @@ export class CleanupService {
   }
 
   start({ timer = true }: { timer?: boolean } = {}): void {
+    try {
+      this.batches.repairDuplicateBatches();
+    } catch (e) {
+      this.log(`Cleanup: the duplicate-batch repair failed: ${(e as Error).message}`);
+    }
     if (timer) {
       this.timer = setInterval(() => void this.tick(), TICK_MS);
       this.timer.unref();
