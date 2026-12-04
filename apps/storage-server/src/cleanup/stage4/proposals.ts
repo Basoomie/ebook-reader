@@ -36,7 +36,12 @@ import {
 import { fitTitle, type TitleFit } from '../title-fit';
 import type { Stage2Book } from '../stage2-snapshot';
 import { sameTime } from '../stage2-batches';
-import { chooseDescription, cleanDescription, type RemovedLine } from './desc';
+import {
+  chooseDescription,
+  cleanDescription,
+  googleDescriptionWrong,
+  type RemovedLine,
+} from './desc';
 import { IMAGE_ONLY_MAX_CHARS, type RefRecord } from './rules-v3';
 import type { Stage4Decision } from './stage4-rules';
 import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
@@ -1188,18 +1193,30 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // models were asked again and disagreed about Amazon's record).
     !input.applied.has('description')
   ) {
-    push(
-      {
-        field: 'description',
-        old: extras.comments,
-        new: '',
-        class: 'auto',
-        source: 'rules',
-        reason: null,
-        evidence: { rule: 'No confirmed description; the Google Books run wrote this one' },
-      },
-      extras.comments,
-    );
+    // Rules 27: only a description proven another book's is cleared (desc.ts
+    // googleDescriptionWrong); 7 of the 9 the rule cleared were right for their book (A History of
+    // the Federal Reserve). Any other stays as Calibre has it.
+    const anotherBook = googleDescriptionWrong(extras.comments, {
+      title: book.title,
+      fileText: `${record.file.front_text ?? ''}${record.file.colophon_text ?? ''}`,
+      fileJapanese: ((record.file.language as string[] | undefined) ?? []).includes('ja'),
+    });
+    if (anotherBook)
+      push(
+        {
+          field: 'description',
+          old: extras.comments,
+          new: '',
+          class: 'auto',
+          source: 'rules',
+          reason: null,
+          evidence: {
+            rule: 'No confirmed description; the Google Books run wrote this one',
+            anotherBook,
+          },
+        },
+        extras.comments,
+      );
   }
 
   // Cover: only a small file cover replaced by the same picture; a 帯 cover only without any cover.

@@ -1384,4 +1384,14 @@ describe('a booklet on its own is a bonus (2026-12-02)', () => {
     expect(BOOKLET.test('〇〇 5 特装版 小冊子付き')).toBe(false);
     expect(BOOKLET.test('〇〇 5【小冊子つき】')).toBe(false);
   });
+
+  it('rules 27: a booklet named in English, never one that comes with the book', async () => {
+    const { BOOKLET } = await import('../src/cleanup/stage4/stage4-rules');
+    expect(BOOKLET.test('Houseki No Kuni V13 Special Edition Booklet')).toBe(true);
+    expect(BOOKLET.test('booklet3')).toBe(true);
+    expect(BOOKLET.test('Foo Vol 2 with Booklet')).toBe(false);
+    expect(BOOKLET.test('Foo 2 + booklet')).toBe(false);
+    expect(BOOKLET.test('Bookletter')).toBe(false);
+    expect(BOOKLET.test('ebooklet')).toBe(false);
+  });
 });

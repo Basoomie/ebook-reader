@@ -108,8 +108,13 @@ import {
 // number never on another title's printed number (series-order.ts; ポポロクロニクル).
 export const STAGE4_RULES_VERSION = 27;
 
-/** A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). */
-export const BOOKLET = /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))/u;
+/**
+ * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in
+ * English (「Houseki No Kuni V13 Special Edition Booklet」 was a special edition, the 小冊子 rule
+ * read only Japanese), never one that comes with the book ("with Booklet", "+ booklet").
+ */
+export const BOOKLET =
+  /小冊子(?![^】)）\]」』]{0,6}(?:付|つき|ツキ))|(?<![a-z])(?<!(?:with|w\/|plus|and|\+|&)\s*)booklet(?![a-z])/iu;
 
 /** The gold labels' names for the kinds. */
 export type Kind = 'full' | 'sample' | 'bonus' | 'special edition' | 'omnibus';
