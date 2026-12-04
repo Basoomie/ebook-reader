@@ -371,6 +371,69 @@ describe('stage 4 On: written through the field-write path', () => {
     expect(comments(ids.S1)).toBe('古いあらすじ');
   });
 
+  it('rules 28: one store record proposed for two books is held when the batch is planned', async () => {
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
+    const uuidOf = (id: number) =>
+      (meta.prepare('SELECT uuid FROM books WHERE id = ?').get(id) as { uuid: string }).uuid;
+    const put = env.cleanupDb.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+         evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, ?, ?, ?, 'amazon-asin', '{}', 'auto', NULL, 'proposed', 'a4', 1, 1)`,
+    );
+    // S2 is proposed again after the series step (new arrivals): S1's Amazon id and a series.
+    put.run(env.libraryId(), ids.S2, uuidOf(ids.S2), 'identifiers', '{}', '{"amazon_jp":"B0X"}');
+    put.run(
+      env.libraryId(),
+      ids.S2,
+      uuidOf(ids.S2),
+      'series',
+      '{"name":null,"index":null}',
+      '{"name":"シリーズ","index":1}',
+    );
+    meta.close();
+    await env.service.batches.stage4.plan(env.libraryId());
+    const rows = env.cleanupDb
+      .prepare(
+        `SELECT calibre_id, field, class, review_reason FROM proposed_changes
+         WHERE stage = 4 AND field IN ('identifiers', 'series', 'title') AND calibre_id IN (?, ?)`,
+      )
+      .all(ids.S1, ids.S2) as {
+      calibre_id: number;
+      field: string;
+      class: string;
+      review_reason: string | null;
+    }[];
+    const of = (id: number, f: string) => rows.find((r) => r.calibre_id === id && r.field === f);
+    for (const [id, f] of [
+      [ids.S1, 'identifiers'],
+      [ids.S1, 'series'],
+      [ids.S1, 'title'],
+      [ids.S2, 'identifiers'],
+      [ids.S2, 'series'],
+    ] as const) {
+      expect(of(id, f)?.class).toBe('review');
+      expect(of(id, f)?.review_reason).toMatch(/amazon_jp:B0X \(2 books\)/);
+    }
+    // The authors and their reading are the record's too: nothing of the two books is written.
+    for (const f of ['authors', 'author_sort'])
+      expect(
+        (
+          env.cleanupDb
+            .prepare(
+              `SELECT class FROM proposed_changes WHERE stage = 4 AND calibre_id = ? AND field = ?`,
+            )
+            .get(ids.S1, f) as { class: string }
+        ).class,
+      ).toBe('review');
+    await runBatch(worker());
+    const r = calibreRecord(env.lib, ids.S1)!;
+    expect(r.authors).toEqual(['古い作者']);
+    expect(r.title).toBe('古い題名');
+    expect(r.identifiers).toEqual({});
+    expect(series(ids.S1)?.name ?? null).toBeNull();
+    expect(calibreRecord(env.lib, ids.S2)!.identifiers).toEqual({});
+  });
+
   it('a sidecar older than 1.1.0 never gets a stage-4 batch', async () => {
     await env.service.batches.stage4.plan(env.libraryId());
     env.cleanupDb.prepare(`UPDATE sidecar_status SET version = '1.0.0' WHERE id = 1`).run();

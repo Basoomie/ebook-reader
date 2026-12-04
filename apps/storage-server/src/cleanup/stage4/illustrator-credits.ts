@@ -65,6 +65,25 @@ export function ownBookwalkerCredits(r: RefRecord, d: Stage4Decision): Credit[] 
   return cleaned && N(cleaned) === N(d.values.t) && credits.length ? credits : null;
 }
 
+/**
+ * Rules 28: the credits of a BOOK☆WALKER page of the same work when it is not the book's own page:
+ * its 合本 (「【合本版】エイルン・ラストコード ～架空世界より戦場へ～ 全１０巻」 for volume 6). Only for
+ * design-only roles, never to back a credit.
+ */
+export function workBookwalkerCredits(r: RefRecord, bookTitle: string): Credit[] | null {
+  const detail = r.bookwalker?.detail as { credits?: Credit[]; title?: string } | null | undefined;
+  const credits = detail?.credits ?? [];
+  const t = nfkc(detail?.title ?? '');
+  if (!credits.length || !/合本/u.test(t)) return null;
+  const key = (s: string) =>
+    nfkc(s)
+      .replace(/【[^】]*】|\[[^\]]*\]/gu, '')
+      .replace(/[\s\u3000]*(?:\d+|[IVX]+)?[\s\u3000]*$/u, '')
+      .replace(/[\s\u3000・:：~〜～\-―]/gu, '');
+  const own = key(bookTitle);
+  return own.length >= 4 && key(t).includes(own) ? credits : null;
+}
+
 const rolesOf = (name: string, credits: readonly Credit[]) =>
   creditEntries(credits)
     .filter((c) => NA(c.name) === NA(name))

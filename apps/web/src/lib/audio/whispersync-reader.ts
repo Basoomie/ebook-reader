@@ -14,6 +14,7 @@
 import type { IDBPDatabase } from 'idb';
 import { logger } from '$lib/data/logger';
 import type { AudioLink } from '$lib/audio/audio-types';
+import type { HideBook, HideState } from '$lib/audio/audiobook-hide';
 import { keepSubtitle, localSource, storedAudio } from '$lib/audio/offline/audio-offline';
 import type { AudioCopy } from '$lib/audio/offline/audio-offline-db';
 import {
@@ -54,6 +55,17 @@ export interface ReaderWhispersync {
   onMatchSaved(): Promise<void>;
   /** Calls `onChange` when a sync brings newer whispersync data of this book. */
   watch(onChange: () => void): () => void;
+  /**
+   * What "Hide the Audiobook section for books in these libraries or with these tags" needs
+   * (2026-12-04), read once when first asked (only while the setting lists something). Never
+   * throws; whatever can't be read is unknown, and unknown never hides.
+   */
+  hideFacts(): Promise<WhispersyncHideFacts>;
+}
+
+export interface WhispersyncHideFacts extends HideState {
+  /** The library book (library, tags, upload); null: not a library book, or not readable. */
+  book: HideBook | null;
 }
 
 const warn = (message: string) => logger.warn(`Whispersync: ${message}`);
@@ -322,10 +334,41 @@ export function createReaderWhispersync(options: {
     }
   };
 
+  let hideFactsPromise: Promise<WhispersyncHideFacts> | null = null;
+  async function readHideFacts(): Promise<WhispersyncHideFacts> {
+    const unknown: WhispersyncHideFacts = { book: null, linked: null, audioOnDevice: false };
+    try {
+      const [{ answer, api }, copy] = await Promise.all([linkAnswer(), downloaded()]);
+      const linked = answer.ok ? answer.link?.state === 'linked' : null;
+      const audioOnDevice = !!copy;
+      if (linked !== false || audioOnDevice || !api) return { ...unknown, linked, audioOnDevice };
+      const bookId = await bookIdPromise;
+      if (!bookId) return { ...unknown, linked, audioOnDevice };
+      const book = await withinRequestTime(
+        api.book(bookId).then(
+          (b): HideBook => ({
+            libraryId: b.libraryId,
+            tags: b.tags,
+            source: b.source
+          })
+        ),
+        null
+      );
+      return { book, linked, audioOnDevice };
+    } catch (error) {
+      warn(`hide setting: ${(error as Error)?.message ?? error}`);
+      return unknown;
+    }
+  }
+
   return {
     localId: options.localId,
     linkedAudio,
     ready,
+    hideFacts() {
+      hideFactsPromise ??= readHideFacts();
+      return hideFactsPromise;
+    },
     onPositionSaved() {
       clearTimeout(positionTimer);
       const seconds = Math.max(0, Number(syncDebounceSeconds$.getValue()) || 0);

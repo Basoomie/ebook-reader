@@ -188,7 +188,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     tab: 'Library',
     jp: '書誌',
     title: 'Book page',
-    description: 'This device only.'
+    description: 'This device only, except the settings marked All devices.'
   },
   // Book reviews (2026-12-02): after Book page.
   {
@@ -1410,6 +1410,17 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
       'Other readers’ ratings from Amazon and BOOK☆WALKER (and 読書メーター’s readers and Natively’s learners) on the book page, for the Rating, Most rated and Most read sorts and the rating:, ratings: and readers: searches. Which ones this device shows; the rest is kept on the library server.',
     keywords:
       'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively sort rating: ratings: readers: myrating:'
+  },
+  // Hide the Audiobook section for chosen libraries or tags (2026-12-04, manga-library.md
+  // "After E"): one synced setting.
+  {
+    id: 'audiobook-hide',
+    section: 'library-book-page',
+    title: 'Hide the Audiobook section for books in these libraries or with these tags',
+    description:
+      'A book in any of these libraries, or with any of these tags, shows no Audiobook section on its page and no Audiobook menu in the reader. A book with a linked audiobook, or audio stored on this device, still shows them; uploaded books always do.',
+    keywords:
+      'audiobook audio hide section manga picture books whispersync tags libraries マンガ 画像のみ'
   },
   {
     id: 'series-edit-as',
