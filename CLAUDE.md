@@ -151,6 +151,7 @@ Stop condition: each work package is finished on its own branch, with a summary 
 
 ## Standing rules
 
+- **Zero regressions (unbreakable).** Every change to the library, the cleanup's rules or its data must be a pure improvement: no book or series may end up worse than it is now, in any field. Values known to be wrong are never written, and a write that includes them is never offered as an option ("On now, fix later" is not an option; Undo is not a fix). Before any write, On or deploy that changes results: the before/after on live copies, every changed book checked, and every spot-check or labeled item marked wrong resolved (fixed and checked again, or held out of the write). If anything known-wrong remains, the only options to offer are fixing it or holding those changes. "Measured accuracy is good" or "most changes are right" never justifies writing the wrong ones.
 - Never write into or near Calibre-managed ebook folders. Calibre libraries are read-only to this app: the storage server and the web app never write to them. The only writer is the cleanup apply sidecar (`ttsu-cleanup-apply`), only through the running Calibre content server via `calibredb --with-library http://…`, and only for cleanup batches and the user's edits from the reader (decided by the user for the Phase 6 cleanup, 2026-11-13; the user's edits added with Calibre metadata editing, 2026-11-23).
 - Preserve whispersync's match/re-match/reset semantics; do not "improve" them.
 - Keep audio out of the replicator.
