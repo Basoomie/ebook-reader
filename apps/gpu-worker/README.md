@@ -103,6 +103,18 @@ Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster 
 - The log is `C:\ttsu-worker\logs\worker.log`.
 - The first job downloads SubPlz's model into the cache folder, so it takes longer.
 
+## Page reading program (manga part E)
+
+The text of picture books (manga and pages of text) is read by two images built on this PC from `app\ocr\` (`node C:\ttsu-worker\app\main.js build-ocr`, in each Windows account): `ttsu-ocr:4` (mokuro, Qwen3-VL-8B, PaddleOCR-VL; the graphics card) and `ttsu-ocr-ndlocr:4` (NDLOCR-Lite; the processor only). The models are in `C:\Data\LLM\Models\ttsu-reader-ocr` (shared by every account) and, because they load in a minute or more from a Windows folder and in seconds from Docker's own disk, copied into the Docker volume `ttsu-ocr-models` (per account):
+
+```
+node C:\ttsu-worker\app\main.js ocr-models
+```
+
+It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr and the text detector, checks every file byte for byte, and leaves a copy already there alone. `check` then says `OK  Page reading models in the fast volume`. Without a copy a model loads from the folder (slower, the same text).
+
+1.5.4 (measured on 6 real manga, every page's text the same): each manga's pages are read by two manga-ocr readers at once (`ocrMokuroReaders`), and while a manga is read the server may hand out a book of text pages to read beside it on the processor (the reader's OCR settings, `scansBesideManga`).
+
 ## Settings (`config.json`)
 
 | Key                      | Default                                   | Meaning                                                          |
@@ -120,6 +132,11 @@ Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster 
 | ttsImage                 | `ttsu-irodori:3`                          | The TTS program's image (built by `build-tts`)                   |
 | ttsModelsDir             | `C:\Data\LLM\Models\ttsu-reader-tts`      | TTS models, shared by every Windows account                      |
 | ttsBatchSize             | 8                                         | Sentences per model call (more is faster, needs more GPU memory) |
+| ocrModelsDir             | `C:\Data\LLM\Models\ttsu-reader-ocr`      | Page reading models, shared by every Windows account             |
+| ocrFastVolume            | `ttsu-ocr-models`                         | Docker volume with the models' copies (`ocr-models`)             |
+| ocrStepMaxMinutes        | 60                                        | A page reading step that shows no progress for this long stops   |
+| ndlocrCpus               | 8                                         | Processor cores NDLOCR-Lite may use                              |
+| ocrMokuroReaders         | 2                                         | manga-ocr readers on one book's pages at once (~0.9 GB GPU each) |
 | ttsChapterMaxMinutes     | 120                                       | A TTS run that shows no progress for this long is stopped        |
 | ttsPrecision             | `bf16`                                    | Model precision on the GPU (`bf16` or `fp32`)                    |
 | idleWaitSeconds          | 25                                        | An idle check-in waits this long on the server for work (1.2.0)  |

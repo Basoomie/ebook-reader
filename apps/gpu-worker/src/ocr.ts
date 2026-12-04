@@ -288,6 +288,8 @@ export async function runOcrJob({
       OCR_QWEN_WHERE_NEEDED: qw.whereNeeded ? '1' : '0',
       OCR_PADDLE: pd.repo ?? 'PaddlePaddle/PaddleOCR-VL',
       OCR_PADDLE_REV: pd.revision ?? '',
+      // 1.5.4: manga-ocr readers on the book's pages at once (the PC's own setting).
+      OCR_MOKURO_READERS: String(s.ocrMokuroReaders),
       OCR_THICK_SHARE: String(af.thickShare ?? 0.15),
       OCR_LOW_CONF: String(af.lowConfidence ?? 0.5),
     };
@@ -351,7 +353,8 @@ export async function runOcrJob({
       manifest: await read('book/manifest.json'),
       record: {
         pc: {
-          worker: '1.5.3',
+          worker: '1.5.4',
+          mokuroReaders: s.ocrMokuroReaders,
           ocrImage: s.ocrImage,
           ndlocrImage: s.ndlocrImage,
           images: await imageIds(

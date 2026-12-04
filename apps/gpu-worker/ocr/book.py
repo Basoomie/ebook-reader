@@ -14,7 +14,13 @@ Runs inside the OCR images on the PC; the PC program (src/ocr.ts) starts one ste
 Progress is printed as lines `@@ {"step": ..., "done": n, "total": m}`. The settings come from the
 server's claim (PIPELINES in the storage server's ocr-jobs.ts) through the environment:
 OCR_DETECTOR_SIZE, OCR_MANGA_OCR (a folder), OCR_QWEN (a folder), OCR_QWEN_BATCH (bubbles read at once, grouped by length; 1 = one at a time), OCR_PADDLE (repo), OCR_PADDLE_REV,
-OCR_THICK_SHARE, OCR_LOW_CONF. Only writes the named outputs and inside <work dir>.
+OCR_THICK_SHARE, OCR_LOW_CONF, OCR_MOKURO_READERS (manga-ocr readers working on a book's pages at
+once; 1.5.4). Only writes the named outputs and inside <work dir>.
+
+1.5.4: the models load from the Docker volume mounted at /fast when `main.js ocr-models` has copied
+them there (the same files; minutes from the Windows folder, seconds from the volume): PaddleOCR-VL's
+Hugging Face cache (/fast/hf), manga-ocr (/fast/manga-ocr-base/<revision>) and the comic text
+detector (/fast/cache/manga-ocr). A model without a copy there loads from /models as before.
 """
 import json
 import os
@@ -134,18 +140,63 @@ def xycut(items, box=lambda it: it['box']):
 
 # ------------------------------------------------------------------ steps
 
-def step_mokuro(pages, out):
-    from mokuro import __version__ as version
+def fast_models():
+    """1.5.4: each model from the fast volume when its copy is there (see the top)."""
+    mo = os.environ.get('OCR_MANGA_OCR', '')
+    if mo.startswith('/models/') and os.path.isfile(os.path.join('/fast', mo[len('/models/'):], 'pytorch_model.bin')):
+        os.environ['OCR_MANGA_OCR'] = '/fast/' + mo[len('/models/'):]
+    repo, rev = os.environ.get('OCR_PADDLE', ''), os.environ.get('OCR_PADDLE_REV', '')
+    if repo and rev and os.path.isdir(f"/fast/hf/hub/models--{repo.replace('/', '--')}/snapshots/{rev}"):
+        os.environ['HF_HOME'] = '/fast/hf'
+
+
+_reader = None
+FAST_DETECTOR = '/fast/cache/manga-ocr/comictextdetector.pt'
+
+
+def _start_reader(ref, size):
+    global _reader
     from mokuro.manga_page_ocr import MangaPageOcr
+    if os.path.isfile(FAST_DETECTOR):
+        # Only the detector's folder: the rest of XDG_CACHE_HOME (torch's kernel cache) stays.
+        from pathlib import Path
+        from mokuro.cache import cache
+        cache.root = Path(FAST_DETECTOR).parent
+    _reader = MangaPageOcr(ref, detector_input_size=size)
+
+
+def _read_page(path):
+    return _reader(path)
+
+
+def step_mokuro(pages, out):
+    """mokuro's reading of each page (comic text detector, then manga-ocr line by line). With
+    OCR_MOKURO_READERS > 1 that many processes read the pages at once, each with its own models
+    (measured 2026-12-04: two readers do 1.5x the work in the same time, three no more; every page
+    read the same as by one reader). A page's reading never depends on the other pages."""
+    from mokuro import __version__ as version
     size = int(os.environ.get('OCR_DETECTOR_SIZE', '1024'))
-    ocr = MangaPageOcr(os.environ['OCR_MANGA_OCR'], detector_input_size=size)
+    ref = os.environ['OCR_MANGA_OCR']
     files = page_files(pages)
-    result = []
-    for i, f in enumerate(files, 1):
-        r = ocr(os.path.join(pages, f))
+    readers = max(1, min(int(os.environ.get('OCR_MOKURO_READERS', '1')), len(files)))
+    result = [None] * len(files)
+    if readers == 1:
+        _start_reader(ref, size)
+        for i, f in enumerate(files):
+            result[i] = _read_page(os.path.join(pages, f))
+            progress('mokuro', i + 1, len(files))
+    else:
+        # A process that dies (out of memory) ends the step with an error, never a hang.
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        with ProcessPoolExecutor(readers, mp_context=multiprocessing.get_context('spawn'),
+                                 initializer=_start_reader, initargs=(ref, size)) as pool:
+            todo = {pool.submit(_read_page, os.path.join(pages, f)): i for i, f in enumerate(files)}
+            for n, fut in enumerate(as_completed(todo), 1):
+                result[todo[fut]] = fut.result()
+                progress('mokuro', n, len(files))
+    for f, r in zip(files, result):
         r['img_path'] = f
-        result.append(r)
-        progress('mokuro', i, len(files))
     write_json(out, dict(version=version, pages=result, settings=dict(detector_input_size=size)))
 
 
@@ -307,6 +358,7 @@ def step_ndl(kind, pages, xml_dir, out, raw_out, mokuro=None):
 
 def main(argv):
     cmd = argv[0]
+    fast_models()
     if cmd == 'mokuro':
         step_mokuro(argv[1], argv[2])
     elif cmd == 'vote':

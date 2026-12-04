@@ -3,6 +3,8 @@
  * the server's OCR routes and store, the PC program 1.5.0 with real Docker, the real images
  * (ttsu-ocr:1, ttsu-ocr-ndlocr:3) and models. Only the EPUB download is served from the copies.
  * Skipped unless OCR_E2E is set (it needs the PC's GPU and takes a while).
+ * OCR_E2E_BESIDE=<manga>,<scan> (EPUB names in the folder; PC program 1.5.4): the manga queued as
+ * usual and the scan in the second lane, so the PC reads the scan beside the manga.
  */
 import fs from 'fs';
 import path from 'path';
@@ -68,8 +70,49 @@ describe.skipIf(!DIR)('real OCR run', () => {
       });
       const owner = (t.e.db.prepare('SELECT id FROM users').get() as { id: string }).id;
       const results: Record<string, unknown>[] = [];
+      const beside = process.env.OCR_E2E_BESIDE?.split(',');
+      if (beside) {
+        const m = ocr.enqueue(owner, t.bookId(HITSUJI), 'manga', true);
+        const sc = ocr.enqueue(owner, t.bookId(SPY), 'scan', true, 'cpu');
+        epubOf.set(m.id, path.join(DIR!, `${beside[0]}.epub`));
+        epubOf.set(sc.id, path.join(DIR!, `${beside[1]}.epub`));
+        const t0 = Date.now();
+        await worker.tick();
+        // The scan beside may still be running when the manga's text is sent.
+        while (['queued', 'running'].includes(t.jobs.get(sc.id)!.state)) {
+          await new Promise((r) => setTimeout(r, 5000));
+        }
+        for (const [job, book, src, kind] of [
+          [m, HITSUJI, beside[0], 'manga'],
+          [sc, SPY, beside[1], 'scan'],
+        ] as const) {
+          const j = t.jobs.get(job.id)!;
+          const cur = ocr.store.current(t.bookId(book));
+          const r = {
+            src,
+            kind,
+            state: j.state,
+            error: j.error,
+            startedAt: j.startedAt,
+            finishedAt: j.finishedAt,
+            minutes: (Date.now() - t0) / 60000,
+            pages: cur?.pages,
+            chars: cur?.charCount,
+            dir: cur?.dir,
+            record: JSON.parse(
+              (
+                t.e.db.prepare('SELECT record FROM ocr_files WHERE job_id = ?').get(job.id) as
+                  | { record: string }
+                  | undefined
+              )?.record ?? 'null',
+            ),
+          };
+          log(JSON.stringify(r));
+          results.push(r);
+        }
+      }
       for (const [book, src, kind] of books.filter(
-        (b) => !process.env.OCR_E2E_ONLY || b[1] === process.env.OCR_E2E_ONLY,
+        (b) => !beside && (!process.env.OCR_E2E_ONLY || b[1] === process.env.OCR_E2E_ONLY),
       )) {
         const job = ocr.enqueue(owner, t.bookId(book), kind);
         epubOf.set(job.id, path.join(DIR!, `${src}.epub`));
