@@ -105,7 +105,9 @@ import {
 // a respelling that keeps Calibre's number is written whatever the number's confirmation.
 // 27: a manga's illustrator only from a record crediting its pictures, illustrators the cleanup wrote
 // that the credits prove wrong taken off (illustrator-credits.ts); a volume in parts printing no
-// number never on another title's printed number (series-order.ts; ポポロクロニクル).
+// number never on another title's printed number (series-order.ts; ポポロクロニクル); the Google
+// Books run's description cleared only when proven another book's (desc.ts googleDescriptionWrong:
+// another language, another volume), and a booklet named in English a bonus like 小冊子 (BOOKLET).
 export const STAGE4_RULES_VERSION = 27;
 
 /**
