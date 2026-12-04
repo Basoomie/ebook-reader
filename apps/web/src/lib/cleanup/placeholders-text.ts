@@ -37,6 +37,93 @@ export interface PlaceholderStatus {
   list: PlaceholderItem[];
   listTotal: number;
   offset: number;
+  /** Converted EPUBs follow Calibre (the server's epub-follow/follow.ts): its own mode. */
+  epub: EpubFollowStatus | null;
+}
+
+export interface EpubFollowItem {
+  calibreId: number;
+  kind: 'placeholder' | 'import';
+  state: 'due' | 'claimed' | 'failed' | 'unreadable' | 'held';
+  reason: 'first' | 'changed' | null;
+  fields: string[];
+  /** The title inside the EPUB when it was first looked at. */
+  fileTitle: string | null;
+  /** Calibre's title to be written. */
+  title: string | null;
+  detail: string | null;
+  tries: number;
+}
+
+export interface EpubFollowStatus {
+  mode: PlaceholderMode;
+  books: number;
+  counts: Record<string, number>;
+  kinds: Record<string, number>;
+  quietMinutes: number;
+  list: EpubFollowItem[];
+  listTotal: number;
+  offset: number;
+}
+
+export const EPUB_FOLLOW_HINTS: Record<PlaceholderMode, string> = {
+  off: 'Off: the converted EPUBs are not looked at.',
+  analyse:
+    'Preview: the EPUBs whose title, authors, series, language or cover differ from Calibre are listed. Nothing is written.',
+  on: "On: Calibre's values are written into each listed EPUB, and again whenever they change in Calibre."
+};
+
+const EPUB_FIELDS: Record<string, string> = {
+  title: 'title',
+  authors: 'authors',
+  series: 'series',
+  languages: 'language',
+  cover: 'cover'
+};
+
+const EPUB_STATES: Record<string, string> = {
+  due: 'to write',
+  claimed: 'being written',
+  failed: 'failed',
+  unreadable: 'could not be read',
+  held: 'held'
+};
+
+/** One EPUB: "in → 今日もいい天気 2 · title, language · to write". */
+export function epubFollowLine(item: EpubFollowItem): string {
+  const fields = item.fields.map((f) => EPUB_FIELDS[f] ?? f).join(', ');
+  const what =
+    item.reason === 'changed'
+      ? `changed in Calibre: ${fields}`
+      : item.fileTitle !== null && item.title !== null && item.fileTitle !== item.title
+        ? `${item.fileTitle} → ${item.title}${fields ? ` · ${fields}` : ''}`
+        : fields;
+  const state = EPUB_STATES[item.state] ?? item.state;
+  return [what, item.detail ? `${state} (${item.detail})` : state].filter(Boolean).join(' · ');
+}
+
+/** The EPUB section's lines: books, written, to write, listed. */
+export function epubFollowLines(st: EpubFollowStatus | null): string[] {
+  if (!st) return [];
+  const c = (k: string) => st.counts[k] ?? 0;
+  const looked = Object.values(st.counts).reduce((a, b) => a + b, 0);
+  const out = [`${n(looked)} of ${n(st.books)} converted EPUBs looked at`];
+  if (c('same') || c('embedded'))
+    out.push(
+      `Hold Calibre's values: ${n(c('same') + c('embedded'))} (${n(c('embedded'))} written)`
+    );
+  if (c('due') || c('claimed'))
+    out.push(
+      `To write: ${n(c('due') + c('claimed'))} (a book changed in Calibre waits ${n(st.quietMinutes)} minutes for its last change)`
+    );
+  if (c('failed')) out.push(`Failed: ${n(c('failed'))}`);
+  if (c('held'))
+    out.push(
+      `Held: ${n(c('held'))} (Calibre's authors leave out someone the EPUB credits; written once Calibre names them)`
+    );
+  if (c('unreadable')) out.push(`Could not be read: ${n(c('unreadable'))}`);
+  if (c('gone')) out.push(`No longer in Calibre: ${n(c('gone'))}`);
+  return out;
 }
 
 export const PLACEHOLDER_MODE_LABELS: Record<PlaceholderMode, string> = {

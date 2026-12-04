@@ -35,6 +35,7 @@ import { FORMATS_CONVERT_SIDECAR_VERSION, FORMATS_STAGE } from './field-stages';
 import type { JobFacts } from './formats/check';
 import { arrivalsList, arrivalsStatus, notImportedCsv } from './arrivals/views';
 import { embedClaim, embedDone, type EmbedResult } from './arrivals/embed';
+import { FOLLOW_BASE, followClaim, followDone } from './epub-follow/follow';
 import { ImportError, importQuarantineCover, quarantineCovers } from './edits/cover-import';
 import { MAX_COVER_BYTES } from './edits/edits';
 import { getSettings, SettingsError, updateSettings } from './settings';
@@ -447,8 +448,13 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
       res.json({ embed: null });
       return;
     }
+    const libraryOf = (lib: string) => service.calibreLibraryOf(lib);
+    // Part C's first embeds first, then the converted books whose EPUB is to follow Calibre
+    // (epub-follow/follow.ts; ids above FOLLOW_BASE).
     res.json({
-      embed: embedClaim(service.db, (lib) => service.calibreLibraryOf(lib), login.libraryId),
+      embed:
+        embedClaim(service.db, libraryOf, login.libraryId) ??
+        followClaim(service.db, libraryOf, login.libraryId),
     });
   });
 
@@ -470,7 +476,15 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         detail: typeof r.detail === 'string' ? r.detail.slice(0, 500) : null,
       });
     }
-    embedDone(service.db, results);
+    embedDone(
+      service.db,
+      results.filter((r) => r.unitId < FOLLOW_BASE),
+    );
+    const follow = results.filter((r) => r.unitId >= FOLLOW_BASE);
+    if (follow.length) {
+      followDone(service.db, follow);
+      service.epubFollowChanged();
+    }
     res.json({ ok: true });
   });
 
@@ -2170,10 +2184,36 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     return { service, pass, lib };
   };
 
+  // The card also holds "Converted EPUBs follow Calibre" (epub-follow/follow.ts), its own mode.
+  const placeholdersView = (
+    service: ReturnType<typeof serviceOr503>,
+    pass: { view: (offset?: number) => unknown },
+    lib: string | null,
+    offset = 0,
+    epubOffset = 0,
+  ) => ({
+    ...(pass.view(offset) as object),
+    epub: service.epubFollowOf(lib)?.view(epubOffset) ?? null,
+  });
+
   router.get('/cleanup/placeholders', (req, res) => {
-    const { pass } = placeholdersOr503(req);
-    const offset = Math.max(0, Number((req.query as { offset?: string }).offset ?? 0) || 0);
-    res.json(pass.view(offset));
+    const { service, pass, lib } = placeholdersOr503(req);
+    const q = req.query as { offset?: string; epubOffset?: string };
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const epubOffset = Math.max(0, Number(q.epubOffset ?? 0) || 0);
+    res.json(placeholdersView(service, pass, lib, offset, epubOffset));
+  });
+
+  router.put('/cleanup/placeholders/epub-mode', (req, res) => {
+    const { service, pass, lib } = placeholdersOr503(req);
+    const follow = service.epubFollowOf(lib);
+    if (!follow) throw new ApiError(503, 'no_calibre', 'No Calibre library is set up');
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    follow.setMode(mode);
+    service.epubFollowChanged(lib);
+    res.json(placeholdersView(service, pass, lib));
   });
 
   router.put('/cleanup/placeholders/mode', (req, res) => {
@@ -2183,7 +2223,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
     pass.setMode(mode);
     service.placeholdersChanged(lib);
-    res.json(pass.view());
+    res.json(placeholdersView(service, pass, lib));
   });
 
   router.get('/cleanup/series-pairs', (req, res) => {

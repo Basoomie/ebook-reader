@@ -1569,6 +1569,19 @@ export function deleteTierRankCopy(name: string, count: number): ConfirmCopy {
   };
 }
 
+export function epubFollowOnCopy(books: number): ConfirmCopy {
+  return {
+    title: `Write Calibre's values into ${books.toLocaleString()} converted ${books === 1 ? 'EPUB' : 'EPUBs'}?`,
+    message: [
+      "Calibre's title, authors, series, language and cover are written into each listed EPUB (calibre's own embed). Its pages and text stay as they are.",
+      'From then on an EPUB is written again whenever those values change in Calibre.',
+      'A device holding a copy fetches the new file and keeps the title it stored.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
 export function placeholdersOnCopy(values: number): ConfirmCopy {
   return {
     title: `Write ${values.toLocaleString()} ${values === 1 ? 'value' : 'values'} back to Calibre?`,
