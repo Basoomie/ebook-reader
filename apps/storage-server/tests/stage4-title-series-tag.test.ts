@@ -156,3 +156,41 @@ describe('a title the cleanup wrote with the tag', () => {
     expect(p).toMatchObject({ class: 'review', reason: 'Would replace a value the cleanup wrote' });
   });
 });
+
+// R1 (series audit, 2026-12-03): Amazon's tag forms after a title, bare or in 〈〉, before the
+// imprint; the titles are japanese-library records that never matched their book.
+describe('R1: a trailing series tag in Amazon record titles', () => {
+  const R1: [string, string][] = [
+    ['春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)', '春期限定いちごタルト事件'],
+    ['倫敦スコーンの謎 〈小市民〉シリーズ (創元推理文庫)', '倫敦スコーンの謎'],
+    ['厭魅の如き憑くもの 刀城言耶シリーズ (講談社文庫)', '厭魅の如き憑くもの'],
+    [
+      '目薬αで殺菌します DISINFECTANT α FOR THE EYES Ｇシリーズ (講談社文庫)',
+      '目薬αで殺菌します DISINFECTANT α FOR THE EYES',
+    ],
+    [
+      '無責任カルテット3 邪教殲滅 無責任シリーズ (富士見ファンタジア文庫)',
+      '無責任カルテット3 邪教殲滅',
+    ],
+    ['王とサーカス 太刀洗万智シリーズ (創元推理文庫)', '王とサーカス'],
+  ];
+  it.each(R1)('%s', (amazon, own) => {
+    expect(clean(amazon, [], [own])).toBe(own.normalize('NFKC'));
+  });
+
+  it('stays when no other source prints the title without it', () => {
+    expect(clean('春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)', [], [])).toBe(
+      '春期限定いちごタルト事件 小市民シリーズ',
+    );
+    expect(
+      clean('春期限定いちごタルト事件 小市民シリーズ', [], ['夏期限定トロピカルパフェ事件']),
+    ).toBe('春期限定いちごタルト事件 小市民シリーズ');
+  });
+
+  it('a title that is a series name, or names one inside, stays', () => {
+    expect(
+      clean('〈物語〉シリーズ セカンドシーズン', [], ['〈物語〉シリーズ セカンドシーズン']),
+    ).toBe('〈物語〉シリーズ セカンドシーズン');
+    expect(clean('小市民シリーズ', [], ['小市民'])).toBe('小市民シリーズ');
+  });
+});

@@ -244,8 +244,28 @@ export function clean(
         s = cand;
     }
   }
+  // R1 (series audit, 2026-12-03): a store's series tag in the other forms Amazon prints after the
+  // title, bare or in 〈〉/《》 (「春期限定いちごタルト事件 小市民シリーズ (創元推理文庫)」, 「倫敦スコーンの謎
+  // 〈小市民〉シリーズ」, 「厭魅の如き憑くもの 刀城言耶シリーズ」): it goes only when what is left is the
+  // book's own title as another source prints it (100 japanese-library books had no Amazon id saved
+  // because their record never matched).
+  const tag = TRAILING_SERIES_TAG.exec(s);
+  if (tag) {
+    const cand = pyStrip(stripImprint(s.slice(0, tag.index), imprints));
+    if (
+      cpLen(cand) >= 2 &&
+      N(cand) !== N(s) &&
+      confirm.some((c) => c && N(cand) === N(stripImprint(stripMarkersV3(c), imprints)))
+    )
+      s = cand;
+  }
   return s;
 }
+
+/** A trailing 「Xシリーズ」 after a space: bare, or with X in 〈〉《》「」『』｢｣ (R1). */
+const TRAILING_SERIES_TAG = re(
+  `[${S}]+[〈《「『｢<]?[^${S}〈〉《》「」『』｢｣<>]{1,30}[〉》」』｣>]?シリーズ[${S}]*$`,
+);
 
 export function titleNumber(
   t: string | null | undefined,

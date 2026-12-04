@@ -25,6 +25,7 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
+import { gunzipSync } from 'zlib';
 import { proposalCountsByState } from '../proposal-counts';
 import type { Stage2Batches } from '../stage2-batches';
 import type { Stage4Analysis } from '../stage4/analysis';
@@ -33,6 +34,7 @@ import { sidSpotShares } from '../shared-ids/pass';
 import { inManga, mangaBooks } from '../format-gate';
 import {
   EditionTally,
+  ownEditionOf,
   RdbTally,
   buildIndex,
   decide,
@@ -662,7 +664,8 @@ export class RdbSeriesPass {
         done: false,
       };
     if (!this.tally.done) {
-      const rows = this.rowsAfter(this.tally.cursor, 2000);
+      // 250 a turn: each series book's stage-4 evidence is unzipped for its own Amazon record (R2).
+      const rows = this.rowsAfter(this.tally.cursor, 250);
       if (!rows.length) {
         this.tally.done = true;
         p.cursor = '';
@@ -674,6 +677,23 @@ export class RdbSeriesPass {
       const label = this.db.prepare(
         `SELECT label FROM openbd_records WHERE isbn = ? AND found = 1`,
       );
+      // R2: the children's edition the book's own Amazon record (by its saved ASIN) names, from
+      // stage 4's evidence (nothing fetched).
+      const evidence = this.db.prepare(
+        `SELECT evidence FROM ai_items WHERE stage = 'calibre4' AND item_key = ?`,
+      );
+      const ownOf = (uuid: string) => {
+        const r = evidence.get(`${this.lib}:${uuid}`) as { evidence: Buffer | null } | undefined;
+        if (!r?.evidence) return null;
+        try {
+          const ev = JSON.parse(gunzipSync(r.evidence).toString('utf8')) as {
+            amazon?: { title?: string | null; searched?: boolean; series?: string | null } | null;
+          };
+          return ownEditionOf(ev.amazon);
+        } catch {
+          return null;
+        }
+      };
       for (const r of rows) {
         this.tally.t.add(this.asBook(r));
         if (!r.cal_series) continue;
@@ -686,6 +706,7 @@ export class RdbSeriesPass {
           label: isbn
             ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
             : null,
+          own: ownOf(r.calibre_uuid),
         });
       }
       this.tally.cursor = rows[rows.length - 1].calibre_uuid;

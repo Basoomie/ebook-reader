@@ -105,7 +105,7 @@ import { blankRefFile, isConvertedBook } from '../arrivals/converted-books';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
 import type { RefRecord } from './rules-v3';
-import { chooseSpellings, seriesKey, spellingOf } from './series-spelling';
+import { calibreSpellings, seriesKey, spellingOf } from './series-spelling';
 import { commonName, pairGroup } from '../series-pairs/pairs';
 import {
   matchKeys,
@@ -797,23 +797,41 @@ export interface RefEvidence {
 /** Stage 3's pair answers are read again after this long, a page at a time (shared ids). */
 const PAIRS_MAX_AGE_MS = 10 * 60_000;
 const PAIRS_PAGE = 5000;
-type PairRow = { id: number; a_uuid: string; b_uuid: string; class: string; rule: string | null };
+type PairRow = {
+  id: number;
+  a_uuid: string;
+  b_uuid: string;
+  class: string;
+  rule: string | null;
+  a_in_b: number | null;
+  b_in_a: number | null;
+};
+/** Stage 3's answer for two books: one text, part of one text (kept both, shared one way), two. */
+export type PairAnswer = 'same' | 'part' | 'different';
 /**
  * What a stage-3 pair says of two books: one text (duplicate, both kept) or two (different, an
  * omnibus and a volume). "Never the same book" from a title's word alone (a store-bonus SS, a
  * sample), its text never measured, says nothing: a full book whose title names its bundled
  * short story is filed so (ふつつかな悪女ではございますが 2 and its copy, 141,725 characters each,
- * 2026-11-29).
+ * 2026-11-29). Both kept with the text the same only one way (under stage 3's "Same text both
+ * ways from") is `part`: one copy holds the other's text and more (化物語（上） in three parts
+ * inside the 講談社BOX edition's two, a collection and a story it holds; series audit R6,
+ * 2026-12-03); shared ids read it as one book only when their lengths are close.
  */
-export function stage3PairAnswer(r: {
-  class: string;
-  rule: string | null;
-}): 'same' | 'different' | null {
+export function stage3PairAnswer(
+  r: { class: string; rule: string | null; a_in_b?: number | null; b_in_a?: number | null },
+  bothWays = 0,
+): PairAnswer | null {
   if (r.class === 'never' && (r.rule === 'bonus' || r.rule === 'sample')) return null;
-  return r.class === 'duplicate' || r.class === 'keep_both' ? 'same' : 'different';
+  if (r.class === 'duplicate') return 'same';
+  if (r.class === 'keep_both')
+    return r.a_in_b != null && r.b_in_a != null && Math.min(r.a_in_b, r.b_in_a) < bothWays
+      ? 'part'
+      : 'same';
+  return 'different';
 }
-function putPair(map: Map<string, 'same' | 'different'>, r: PairRow): void {
-  const a = stage3PairAnswer(r);
+function putPair(map: Map<string, PairAnswer>, r: PairRow, bothWays: number): void {
+  const a = stage3PairAnswer(r, bothWays);
   if (a) map.set([r.a_uuid, r.b_uuid].sort().join('|'), a);
 }
 
@@ -2750,7 +2768,7 @@ export class Stage4Analysis {
   private textPairCache: {
     lib: string;
     at: number;
-    map: Map<string, 'same' | 'different'>;
+    map: Map<string, PairAnswer>;
   } | null = null;
 
   /** Stage 3's answers are read again on the next use (the shared-ids recheck before writing). */
@@ -2764,15 +2782,16 @@ export class Stage4Analysis {
    * shared-ids pass reads them in slices first (`prepareSharedIds`), so only stage 4's own check
    * of a value another book holds ever reads them in one go (85 ms on the live copy).
    */
-  textPairs(libraryId: string, now = Date.now()): Map<string, 'same' | 'different'> {
+  textPairs(libraryId: string, now = Date.now()): Map<string, PairAnswer> {
     if (this.textPairCache?.lib === libraryId && now - this.textPairCache.at < PAIRS_MAX_AGE_MS)
       return this.textPairCache.map;
-    const map = new Map<string, 'same' | 'different'>();
+    const map = new Map<string, PairAnswer>();
+    const both = getSettings(this.db).duplicates.bothWays;
     const page = this.pairPage();
     for (let after = 0; ; ) {
       const rows = page.all(after, libraryId) as PairRow[];
       if (!rows.length) break;
-      for (const r of rows) putPair(map, r);
+      for (const r of rows) putPair(map, r, both);
       after = rows[rows.length - 1].id;
     }
     this.textPairCache = { lib: libraryId, at: now, map };
@@ -2781,7 +2800,7 @@ export class Stage4Analysis {
 
   private pairPage() {
     return this.db.prepare(
-      `SELECT id, a_uuid, b_uuid, class, rule FROM content_pairs WHERE id > ? AND library_id = ?
+      `SELECT id, a_uuid, b_uuid, class, rule, a_in_b, b_in_a FROM content_pairs WHERE id > ? AND library_id = ?
          AND class IN ('duplicate', 'keep_both', 'different', 'never') ORDER BY id LIMIT ${PAIRS_PAGE}`,
     );
   }
@@ -2795,12 +2814,13 @@ export class Stage4Analysis {
     if (
       !(this.textPairCache?.lib === libraryId && now - this.textPairCache.at < PAIRS_MAX_AGE_MS)
     ) {
-      const map = new Map<string, 'same' | 'different'>();
+      const map = new Map<string, PairAnswer>();
+      const both = getSettings(this.db).duplicates.bothWays;
       const page = this.pairPage();
       for (let after = 0; ; ) {
         const rows = page.all(after, libraryId) as PairRow[];
         if (!rows.length) break;
-        for (const r of rows) putPair(map, r);
+        for (const r of rows) putPair(map, r, both);
         after = rows[rows.length - 1].id;
         await new Promise((res) => setImmediate(res));
       }
@@ -3002,10 +3022,22 @@ export class Stage4Analysis {
     this.loadSnapshot(libraryId);
     const extras = this.extras;
     if (this.splitCache && this.splitCache.extras === extras) return this.splitCache.map;
-    const books: { after: string | null; now: string | null }[] = [];
+    const counts = new Map<string, number>();
     for (const ex of extras?.values() ?? [])
-      if (ex.series) books.push({ after: ex.series, now: ex.series });
-    const map = chooseSpellings(books);
+      if (ex.series) counts.set(ex.series, (counts.get(ex.series) ?? 0) + 1);
+    // R4 (series audit, 2026-12-03): the user's own spelling is the one spelling (辺境モブ貴族…？ on
+    // 2 books by the user, ? on 1 by stage 4), and a split-off series takes its parent's spelling
+    // for the shared part (本好きの下剋上~…~ 短編集 under 本好きの下剋上 〜…〜).
+    const user: string[] = [];
+    for (const r of this.db
+      .prepare(`SELECT value_json FROM user_fields WHERE library_id = ? AND field = 'series'`)
+      .all(libraryId) as { value_json: string | null }[]) {
+      const name = r.value_json
+        ? ((JSON.parse(r.value_json) as { name?: string | null } | null)?.name ?? null)
+        : null;
+      if (name) user.push(name);
+    }
+    const map = calibreSpellings(counts, user);
     this.splitCache = { extras, map };
     return map;
   }
@@ -3241,13 +3273,29 @@ export class Stage4Analysis {
       ? undefined
       : (this.db
           .prepare(
-            `SELECT value_json FROM applied_values WHERE library_id = ? AND calibre_uuid = ? AND field = 'series'`,
+            `SELECT value_json, source FROM applied_values WHERE library_id = ? AND calibre_uuid = ? AND field = 'series'`,
           )
-          .get(p.libraryId, uuid) as { value_json: string } | undefined);
+          .get(p.libraryId, uuid) as { value_json: string; source: string | null } | undefined);
     const seriesName = after.name;
+    // R3 (series audit, 2026-12-03): a series the cleanup wrote with no number, still as written
+    // in Calibre and not yours, is the cleanup's own even when stage 4 decides another spelling or
+    // no series today (倫敦スコーンの謎: written 〈小市民〉シリーズ, decided 小市民シリーズ; 地にはマのつく星が降る！:
+    // written （マ）シリーズ, decided ㋮シリーズ). Read as Calibre's own, the step never numbered it and
+    // only listed it ("No number, and the cleanup did not decide this book's series").
+    let writtenNoNumber = false;
     if (written) {
       const s = JSON.parse(written.value_json) as { name?: string | null; index?: number | null };
-      if (s?.name && N(s.name) === N(seriesName)) after = { ...after, index: s.index ?? null };
+      if (s?.name && N(s.name) === N(seriesName)) {
+        after = { ...after, index: s.index ?? null };
+        writtenNoNumber =
+          (s.index ?? null) === null &&
+          written.source !== 'user' &&
+          !this.db
+            .prepare(
+              `SELECT 1 FROM user_fields WHERE library_id = ? AND calibre_uuid = ? AND field = 'series'`,
+            )
+            .get(p.libraryId, uuid);
+      }
     }
     const ref = this.loadRef(p.libraryId, uuid)?.file ?? null;
     const ev = book && ref ? this.loadOnline(p.libraryId, uuid) : null;
@@ -3286,12 +3334,17 @@ export class Stage4Analysis {
     const decided = (ai?.se?.value as { name?: string | null } | null)?.name ?? d.values.se ?? null;
     const spell = this.seriesSpelling(p);
     const decidedSpelled = decided && spell ? spellingOf(spell, decided) : decided;
-    const ours = decidedIsSeries(
+    const decidedOurs = decidedIsSeries(
       decided,
       decidedSpelled,
       seriesName,
       this.mergedSeries(p.libraryId),
     );
+    const calIndex = this.extras?.get(book.calibreId)?.seriesIndex ?? null;
+    // R3: the number is the step's to find (a best guess unless a store or the title backs it);
+    // the name stays as written.
+    const heldWritten = !decidedOurs && writtenNoNumber && (calIndex === null || calIndex === 1);
+    const ours = decidedOurs || heldWritten;
     // The step starts from stage 4's decided number, never from a pending proposal's: that
     // proposal carries the step's own earlier choice (proposals.ts reads stage4_series_order),
     // and read back as the decided number it counted the 〈物語〉 series' parts again on every
@@ -3360,8 +3413,8 @@ export class Stage4Analysis {
       calibreId: book.calibreId,
       name: seriesName,
       index: startIndex,
-      indexFrom: ours ? fromAi('ix', d.auto.ix) : 'calibre',
-      nameFrom: ours ? fromAi('se', d.auto.se) : 'calibre',
+      indexFrom: heldWritten ? 'guess' : ours ? fromAi('ix', d.auto.ix) : 'calibre',
+      nameFrom: heldWritten ? 'calibre' : ours ? fromAi('se', d.auto.se) : 'calibre',
       kind: kinds[d.values.kind] ?? 'full',
       own,
       title: after.title,

@@ -724,6 +724,15 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     !!decidedSeries &&
     seriesKey(decidedSeries) === seriesKey(writtenName) &&
     !input.mergedInto?.has(seriesKey(writtenName));
+  // R3 (series audit, 2026-12-03): a series the cleanup wrote, still as written, stays when stage
+  // 4 decides no series today (absence is no evidence); the series step may give it a number,
+  // written automatically only from the book itself or its store list (nameKept below).
+  const keptAbsent =
+    !decidedSeries &&
+    !!writtenName &&
+    !wrappedSeries(writtenName) &&
+    !input.mergedInto?.has(seriesKey(writtenName)) &&
+    !!input.seriesOrder;
   // A name merged into the book's current one (series under two names): Calibre's name stays,
   // only the number may change.
   const keepMerged =
@@ -748,7 +757,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // merge, Calibre's own name kept; rules 23: 「六とん」 beside 六とん); a value the user set never.
   const unwrap = (n: string | null) => (n && fse.ai?.source !== 'user' ? unwrapSeries(n) : n);
   const named = unwrap(
-    keepWritten
+    keepWritten || keptAbsent
       ? writtenName
       : keepMerged
         ? oldName
@@ -766,7 +775,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   const spelling =
     unsplit !== null && unsplit !== named
       ? { spelling: { asDecided: decidedSeries, split: true } }
-      : keepWritten
+      : keepWritten || keptAbsent
         ? { spelling: { asDecided: writtenName } }
         : keepMerged || keptMerged !== null
           ? { spelling: { asDecided: decidedSeries, merged: true } }
@@ -799,7 +808,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   if (
     !rdbKept &&
     !onlyUnwrapped &&
-    fse.value !== null &&
+    (fse.value !== null || keptAbsent) &&
     (N(newSeries.name ?? '') !== N(oldSeries.name ?? '') ||
       newSeries.index !== oldSeries.index ||
       (newSeries.name !== null && newSeries.name !== oldSeries.name && spelling !== undefined))
@@ -878,8 +887,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       newSeries.name !== null &&
       oldSeries.name !== null &&
       seriesKey(newSeries.name) === seriesKey(oldSeries.name);
-    const nameAuto = fse.auto || nameKept;
-    const nameUnconfirmed = fse.unconfirmed && !nameKept;
+    // R3: a name kept only because the cleanup wrote it goes on automatically only with a number
+    // the book itself or its store list backs.
+    const nameAuto = keptAbsent ? nameKept : fse.auto || nameKept;
+    const nameUnconfirmed = (fse.unconfirmed || keptAbsent) && !nameKept;
     const auto =
       !removesWritten &&
       !loneNumber &&
@@ -914,7 +925,14 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
                 : `The series order gives ${newSeries.index ?? 'no number'}; the book's own sources give ${decidedN ?? 'none'}`
               : so
                 ? (so.review ??
-                  (nameUnconfirmed || !nameAuto ? fse.reason : so.guess ? so.reason : null))
+                  (keptAbsent && !nameKept
+                    ? (so.guess && so.reason) ||
+                      'Stage 4 decides no series now; the series the cleanup wrote is kept'
+                    : nameUnconfirmed || !nameAuto
+                      ? fse.reason
+                      : so.guess
+                        ? so.reason
+                        : null))
                 : auto && !unconfirmed
                   ? null
                   : fse.unconfirmed || !fse.auto
@@ -940,14 +958,21 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // Calibre's own name kept (no change proposed) but spelled another way than the series' chosen
   // spelling: only the spelling changes, the number stays.
   // (A written name wrapped whole in 「」/『』 loses them too: rules 23.)
-  const chosenNow = unwrap(respell(oldSeries.name));
-  if (
-    !seriesProposed &&
-    (!writtenName || wrappedSeries(writtenName)) &&
-    oldSeries.name &&
-    chosenNow &&
-    chosenNow !== oldSeries.name
-  ) {
+  // R4 (series audit, 2026-12-03): the one spelling of a series Calibre holds under two (the
+  // user's first; a split-off series in its parent's spelling) also for a name the cleanup wrote,
+  // Series from RanobeDB's included: a written name kept its spelling only against the decision's
+  // (辺境モブ貴族…? stayed beside the user's ？, 本好きの下剋上~…~ 短編集 beside 〜…〜).
+  const splitNow =
+    oldSeries.name && fse.ai?.source !== 'user'
+      ? unwrap(input.calibreSplit?.get(seriesKey(oldSeries.name)) ?? null)
+      : null;
+  const chosenNow =
+    splitNow && splitNow !== oldSeries.name
+      ? splitNow
+      : !writtenName || wrappedSeries(writtenName)
+        ? unwrap(respell(oldSeries.name))
+        : null;
+  if (!seriesProposed && oldSeries.name && chosenNow && chosenNow !== oldSeries.name) {
     push(
       {
         field: 'series',
@@ -956,7 +981,12 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         class: 'auto',
         source: 'spelling',
         reason: null,
-        evidence: { spelling: { asDecided: oldSeries.name } },
+        evidence: {
+          spelling: {
+            asDecided: oldSeries.name,
+            ...(chosenNow === splitNow ? { split: true } : {}),
+          },
+        },
       },
       oldSeries,
     );

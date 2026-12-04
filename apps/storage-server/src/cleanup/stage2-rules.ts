@@ -425,18 +425,42 @@ export function asinFromIdentifiers(ids: readonly string[]): string | null {
 }
 
 function identifierProposal(cal: CalibreFacts, file: FileFacts): FieldProposal | null {
+  const next: Record<string, string> = { ...cal.identifiers };
+  let cls: 'auto' | 'review' = 'auto';
+  const reasons: string[] = [];
   const asin = file.asin;
-  if (!asin) return null;
   const current = cal.identifiers[AMAZON_JP];
-  if (current && current.toUpperCase() === asin) return null;
+  if (asin && !(current && current.toUpperCase() === asin)) {
+    next[AMAZON_JP] = asin;
+    if (current) {
+      cls = 'review';
+      reasons.push(`Calibre already has another Amazon JP id (${current})`);
+    }
+  }
+  // R5: another language's edition's ISBN gives way to the file's own Japanese ISBN; with none in
+  // the file it is taken off when it is a Chinese or Korean edition's, else reviewed.
+  const other = otherLanguageEdition(cal, file);
+  const isbn = cal.identifiers.isbn;
+  if (other && isbn && !/^9784/.test(isbn.replace(/[-\s]/g, ''))) {
+    const own = fileJapaneseIsbn(file);
+    if (own) next.isbn = own;
+    else {
+      delete next.isbn;
+      if (!ZH_KO_ISBN.test(isbn.replace(/[-\s]/g, ''))) {
+        cls = 'review';
+        reasons.push(`${OTHER_EDITION}; the file names no Japanese ISBN`);
+      }
+    }
+  }
+  if (JSON.stringify(next) === JSON.stringify(cal.identifiers)) return null;
   return {
     field: 'identifiers',
     old: cal.identifiers,
-    new: { ...cal.identifiers, [AMAZON_JP]: asin },
-    class: current ? 'review' : 'auto',
+    new: next,
+    class: cls,
     source: 'file',
     group: null,
-    reason: current ? `Calibre already has another Amazon JP id (${current})` : null,
+    reason: reasons.length ? reasons.join('; ') : null,
   };
 }
 
@@ -456,13 +480,126 @@ export function calibreLanguage(code: string): string | null {
   return LANGS[c] ?? null;
 }
 
+// ------------------------------------------------- R5: another language's edition (series audit)
+
+/** The ISBN registration groups of Chinese and Korean editions (978-957/986/626, 978-7, 978-89, 979-11). */
+const ZH_KO_ISBN = /^(?:978957|978986|978626|9787|97889|97911)/;
+
+/**
+ * The book's own text is Japanese (R5, series audit 2026-12-03), read from its front matter and
+ * colophon (40 letters or more): Chinese and Japanese letters are at least 20 % of the letters and
+ * kana at least 10 % of those. Measured on the 931 books of japanese-library whose Calibre ISBN,
+ * publisher or language is another edition's (m19): every Japanese text 14 % kana or more of its
+ * CJK letters (金閣寺, 究極のお伊勢参り: kanji-heavy), Chinese translations 0 % (狼と香辛料XXI: 0 of
+ * 1,203), English translations under 1 % CJK letters. The declared language is not read: converters
+ * write wrong ones.
+ */
+export function japaneseText(file: FileFacts): boolean {
+  const n = scriptCounts(file);
+  return n.letters >= 40 && n.cjk >= n.letters * 0.2 && n.kana >= n.cjk * 0.1;
+}
+
+/** The letters of the book's front matter and colophon by script. */
+function scriptCounts(file: FileFacts): {
+  letters: number;
+  cjk: number;
+  kana: number;
+  latin: number;
+} {
+  const n = { letters: 0, cjk: 0, kana: 0, latin: 0 };
+  for (const ch of `${file.frontText ?? ''}${file.colophonText ?? ''}`) {
+    if (!/\p{L}/u.test(ch)) continue;
+    n.letters++;
+    if (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(ch)) {
+      n.kana++;
+      n.cjk++;
+    } else if (/\p{Script=Han}/u.test(ch)) n.cjk++;
+    else if (/\p{Script=Latin}/u.test(ch)) n.latin++;
+  }
+  return n;
+}
+
+/**
+ * The text is in large part Latin letters (40 % or more of its front matter and colophon): the
+ * language Calibre has is kept after Japanese (ShINC's photo books, IBC's 対訳 readers).
+ */
+function muchLatin(file: FileFacts): boolean {
+  const n = scriptCounts(file);
+  return n.letters > 0 && n.latin >= n.letters * 0.4;
+}
+
+/** A publisher's name compared without width, case, spaces and 株式会社. */
+function publisherKey(name: string): string {
+  return nfkc(name)
+    .toLowerCase()
+    .replace(/株式会社|\(株\)|㈱|[\s・]/gu, '');
+}
+
+/** An ISBN-10 as ISBN-13. */
+function isbn13(ten: string): string {
+  const core = `978${ten.slice(0, 9)}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(core[i]) * (i % 2 === 0 ? 1 : 3);
+  return `${core}${(10 - (sum % 10)) % 10}`;
+}
+
+/** The Japanese (978-4) ISBN the file's own identifiers give, or null. */
+export function fileJapaneseIsbn(file: FileFacts): string | null {
+  for (const raw of file.identifiers) {
+    const s = nfkc(raw)
+      .replace(/^(?:urn:)?isbn[:\s]*/i, '')
+      .replace(/[-\s]/g, '');
+    if (/^9784\d{9}$/.test(s)) return s;
+    if (/^4\d{8}[\dX]$/i.test(s)) return isbn13(s);
+  }
+  return null;
+}
+
+/**
+ * Calibre's metadata is another language's edition of this Japanese book (R5): its language names
+ * no Japanese, or its ISBN is a Chinese or Korean edition's. Calibre's Google run took a
+ * translation's record (台灣角川 終物語, Yen Press Re:ゼロ, Scholastic ハリー・ポッター). Pottermore's and
+ * KDP's own ISBNs (978-1, 979-8) on a book Calibre has as Japanese are never this.
+ */
+function otherLanguageEdition(cal: CalibreFacts, file: FileFacts): 'language' | 'isbn' | null {
+  if (!japaneseText(file)) return null;
+  if (cal.languages.length > 0 && !cal.languages.includes('jpn')) return 'language';
+  const isbn = cal.identifiers.isbn;
+  if (isbn && ZH_KO_ISBN.test(isbn.replace(/[-\s]/g, ''))) return 'isbn';
+  return null;
+}
+
+const OTHER_EDITION = "Calibre's metadata is another language's edition of this Japanese book";
+
 function publisherProposal(
   cal: CalibreFacts,
   file: FileFacts,
   spelling: SpellingLookup,
 ): FieldProposal | null {
-  if (cal.publisher && cal.publisher.trim() !== '') return null;
   const raw = file.publishers.map((p) => pyStrip(p)).find((p) => p !== '' && !looksLikeMojibake(p));
+  if (cal.publisher && cal.publisher.trim() !== '') {
+    // R5: another language's edition's publisher gives way to the file's own; with none in the
+    // file its removal is reviewed (absence is no evidence).
+    if (!otherLanguageEdition(cal, file)) return null;
+    // Calibre's publisher is the book's own when it is the file's, width, case and 株式会社 aside
+    // (株式会社ＫＡＤＯＫＡＷＡ). Not when the text merely names it: a list of the author's other
+    // books does (ねじまき鳥クロニクル names 講談社; its publisher is 新潮社).
+    if (raw && publisherKey(raw) === publisherKey(cal.publisher)) return null;
+    // With no publisher in the file, a name in kana is a Japanese publisher's: left as it is
+    // (アイビーシーパブリッシング's ドラキュラ translation).
+    if (!raw && /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(cal.publisher)) return null;
+    const own = raw ? spelling('publisher', lightNormalize(raw)) : null;
+    if (own === cal.publisher) return null;
+    return {
+      field: 'publisher',
+      old: cal.publisher,
+      new: own,
+      class: own ? 'auto' : 'review',
+      source: 'file',
+      group: null,
+      reason: own ? null : `${OTHER_EDITION}; the file names no publisher`,
+    };
+  }
   if (!raw) return null;
   const value = spelling('publisher', lightNormalize(raw));
   return {
@@ -477,6 +614,18 @@ function publisherProposal(
 }
 
 function languageProposal(cal: CalibreFacts, file: FileFacts): FieldProposal | null {
+  // R5: a Japanese text Calibre has in another language is Japanese (the old language kept after
+  // it when much of the text is Latin letters: a bilingual book loses nothing).
+  if (otherLanguageEdition(cal, file) === 'language')
+    return {
+      field: 'languages',
+      old: cal.languages,
+      new: muchLatin(file) ? ['jpn', ...cal.languages] : ['jpn'],
+      class: 'auto',
+      source: 'file',
+      group: null,
+      reason: null,
+    };
   if (cal.languages.length > 0) return null;
   const langs = [...new Set(file.languages.map(calibreLanguage).filter((l): l is string => !!l))];
   if (langs.length === 0) return null;
