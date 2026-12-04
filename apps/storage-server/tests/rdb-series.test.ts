@@ -541,3 +541,53 @@ describe('a full-width space in a series name (2026-12-02)', () => {
     );
   });
 });
+
+describe('a series under its plain and its 「」-wrapped spelling (2026-12-04 Preview)', () => {
+  // japanese-library: 災難Ⅰ/Ⅱ under あるゾンビ少女, 入学Ⅰ/Ⅱ under 「あるゾンビ少女」, two each; the
+  // tie went to 「 by sorting first and the plain spelling's books were to take the brackets.
+  const S = 'あるゾンビ少女';
+  const zl: RdbList = {
+    sid: 'z',
+    title: 'あるゾンビ少女の災難',
+    books: [
+      { id: 'b1', title: 'あるゾンビ少女の災難Ⅰ', sort: 1 },
+      { id: 'b2', title: 'あるゾンビ少女の災難Ⅱ', sort: 2 },
+      { id: 'b3', title: 'あるゾンビ少女の入学Ⅰ', sort: 3 },
+      { id: 'b4', title: 'あるゾンビ少女の入学Ⅱ', sort: 4 },
+    ],
+  };
+  const zb = (uuid: string, n: number, series: string): RdbBook => ({
+    uuid,
+    title: zl.books[n - 1].title,
+    series,
+    index: n,
+    hit: { sid: 'z', bid: `b${n}`, group: groupKey(S) },
+  });
+  const run = (books: RdbBook[]) => {
+    const t = new RdbTally();
+    for (const b of books) t.add(b);
+    const lib = t.library();
+    return books.map((b) => decide(b, lib, zl));
+  };
+  it('the plain spelling is the name: the wrapped books lose the brackets, numbers kept', () => {
+    const d = run([
+      zb('s1', 1, S),
+      zb('s2', 2, S),
+      zb('n1', 3, `「${S}」`),
+      zb('n2', 4, `「${S}」`),
+    ]);
+    expect(d[0].outcome).toBe('same');
+    expect(d[1].outcome).toBe('same');
+    expect(d[2]).toMatchObject({ outcome: 'onename', name: S, index: 3 });
+    expect(d[3]).toMatchObject({ outcome: 'onename', name: S, index: 4 });
+  });
+  it('also when more books carry the wrapped one', () => {
+    const d = run([zb('s1', 1, S), zb('n0', 2, `「${S}」`), zb('n1', 3, `「${S}」`)]);
+    expect(d[0].outcome).toBe('same');
+    expect(d[1]).toMatchObject({ outcome: 'onename', name: S, index: 2 });
+  });
+  it('a wrapped name with no plain spelling beside it is the name as before', () => {
+    const d = run([zb('n1', 1, `「${S}」`), zb('n2', 2, `「${S}」`)]);
+    expect(d.map((x) => x.outcome)).toEqual(['same', 'same']);
+  });
+});
