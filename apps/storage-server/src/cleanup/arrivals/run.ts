@@ -1702,6 +1702,27 @@ export class BookArrivals {
           this.count(p, 'stage2').done = uuids.length;
           this.count(p, 'stage2').total = uuids.length;
         }
+        // English: what an earlier On run held is decided again with today's rules first (Preview
+        // runs too, so the values can be checked before a run writes them).
+        if (stage2?.decidesHeldAgain) {
+          for (const { analysisId, uuids: held } of this.heldOpen2(libraryId, run.id)) {
+            showStep(p, `Deciding again the stage-2 changes run ${analysisId.slice(9)} held`);
+            const n = await this.withDisk(
+              p,
+              () =>
+                stage2Pass(
+                  { ...this.passDeps(run.id, libraryId, libDir, p, ['read']), analysisId },
+                  stage2,
+                  held,
+                  shouldStop,
+                ),
+              shouldStop,
+            );
+            if (n === null) return 'wait';
+            if (shouldStop()) return 'more';
+          }
+          clearStep(p);
+        }
         this.next(run.id, p, 'write2');
         return 'more';
       }
@@ -3843,15 +3864,22 @@ export class BookArrivals {
     for (const b of hand) ins.run(run.id, libraryId, b.calibreId, b.uuid, 'hand', null);
     // No new book in Calibre: stages 1-5 have nothing to do (and nothing waits for them); an On
     // run still writes the changes earlier runs held (a field paused by its gate, resumed since).
+    // English held changes are decided again first (the stage-2 step), in Preview runs too.
+    const redecide =
+      !!this.deps.stage2(libraryId)?.decidesHeldAgain &&
+      getStage(this.db, libraryId, 2).mode !== 'off' &&
+      this.heldOpen2(libraryId, run.id).length > 0;
     this.next(
       run.id,
       p,
       !this.emptyScope(p)
         ? 'stage1'
-        : run.mode === 'on' &&
-            [2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length)
-          ? 'write2'
-          : 'check',
+        : redecide
+          ? 'stage2'
+          : run.mode === 'on' &&
+              [2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length)
+            ? 'write2'
+            : 'check',
     );
     return 'more';
   }
@@ -4433,6 +4461,37 @@ export class BookArrivals {
         return r?.mode === 'on' && r.state !== 'failed';
       })
       .map((id) => arrivalAnalysisId(id));
+  }
+
+  /**
+   * The books whose stage-2 changes an earlier On run still holds (proposed, undecided, in no
+   * batch), by run: what a later run would write as they were proposed.
+   */
+  private heldOpen2(libraryId: string, runId: number): { analysisId: string; uuids: string[] }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT analysis_id, calibre_uuid FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 2 AND library_id = ? AND state = 'proposed' AND decided_by IS NULL
+           AND analysis_id LIKE 'arrivals:%' AND analysis_id <> ?
+           AND id NOT IN (SELECT change_id FROM batch_items)`,
+      )
+      .all(libraryId, arrivalAnalysisId(runId)) as { analysis_id: string; calibre_uuid: string }[];
+    const run = this.db.prepare('SELECT mode, state FROM calibre_arrival_runs WHERE id = ?');
+    const by = new Map<string, string[]>();
+    for (const r of rows) {
+      const id = Number(r.analysis_id.slice('arrivals:'.length));
+      const st = Number.isInteger(id)
+        ? (run.get(id) as { mode: string; state: string } | undefined)
+        : undefined;
+      // A Preview run's proposals are only shown, and a failed run's are never written later.
+      if (st?.mode !== 'on' || st.state === 'failed') continue;
+      let u = by.get(r.analysis_id);
+      if (!u) by.set(r.analysis_id, (u = []));
+      u.push(r.calibre_uuid);
+    }
+    return [...by.entries()]
+      .sort((a, b) => Number(a[0].slice(9)) - Number(b[0].slice(9)))
+      .map(([analysisId, uuids]) => ({ analysisId, uuids }));
   }
 
   /** Every field the run wrote compared with Calibre's metadata.db as the reader copied it. */

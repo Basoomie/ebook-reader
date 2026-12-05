@@ -62,6 +62,7 @@ import {
   loadEnLabels,
   type EnScoredBook,
 } from './en/stage2-gate';
+import { AMAZON_US } from './en/stage2-rules';
 
 export const EVIDENCE_KIND = 'file';
 export const EVIDENCE_VERSION = 1;
@@ -240,6 +241,15 @@ export class Stage2Analysis {
   private ownValues: Map<string, Map<string, string>> | null = null;
 
   constructor(private readonly deps: Stage2Deps) {}
+
+  /**
+   * Whether the changes an earlier new-arrivals run held are decided again before any run writes
+   * them: English, whose rules read the import's facts (run 43 held 8 values the rules fixed since:
+   * the user, 2026-12-05). Japanese keeps writing them as they were proposed.
+   */
+  get decidesHeldAgain(): boolean {
+    return this.lang.importFacts;
+  }
 
   private get lang(): Stage2Lang {
     return this.deps.lang ?? JA_STAGE2;
@@ -693,12 +703,75 @@ export class Stage2Analysis {
     if (!ev.file) return [];
     const lib = this.progress()?.libraryId ?? null;
     const cal = lib ? this.calFacts(lib, book, ev) : calibreFactsOf(book, ev.cover?.facts ?? null);
+    const holders = lib && this.lang.importFacts ? this.amazonHolders(lib) : null;
     return this.lang.propose(
       cal,
       ev.file,
-      { ...proposalOptions(settings, spelling), calibreId: book.calibreId },
+      {
+        ...proposalOptions(settings, spelling),
+        calibreId: book.calibreId,
+        amazonElsewhere: holders
+          ? (asin) => [...(holders.get(asin) ?? [])].some((u) => u !== book.uuid)
+          : null,
+      },
       this.sourceName(book),
     );
+  }
+
+  private holderCache: {
+    snap: Stage2Snapshot;
+    stamp: string;
+    map: Map<string, Set<string>>;
+  } | null = null;
+  /**
+   * English libraries: which books carry each Amazon id, in their file (its ASIN) or in Calibre
+   * (amazon). Read again when the library's snapshot or the files' evidence changes.
+   */
+  private amazonHolders(libraryId: string): Map<string, Set<string>> {
+    const snap = this.currentSnapshot(libraryId);
+    const st = this.deps.cleanup
+      .prepare(
+        `SELECT COUNT(*) AS n, MAX(created_at) AS t FROM evidence_records
+         WHERE library_id = ? AND kind = ?`,
+      )
+      .get(libraryId, EVIDENCE_KIND) as { n: number; t: number | null };
+    const stamp = `${libraryId}|${st.n}|${st.t ?? 0}`;
+    if (this.holderCache && this.holderCache.snap === snap && this.holderCache.stamp === stamp)
+      return this.holderCache.map;
+    const map = new Map<string, Set<string>>();
+    const add = (asin: string, uuid: string) => {
+      const k = asin.trim().toUpperCase();
+      if (k === '') return;
+      let s = map.get(k);
+      if (!s) map.set(k, (s = new Set()));
+      s.add(uuid);
+    };
+    const inLibrary = new Set<string>();
+    for (const b of snap.books.values()) {
+      inLibrary.add(b.uuid);
+      const a = b.identifiers[AMAZON_US];
+      if (a) add(a, b.uuid);
+    }
+    for (const r of this.deps.cleanup
+      .prepare(
+        `SELECT calibre_uuid, version, data FROM evidence_records WHERE library_id = ? AND kind = ?`,
+      )
+      .iterate(libraryId, EVIDENCE_KIND) as Iterable<{
+      calibre_uuid: string;
+      version: number;
+      data: Buffer;
+    }>) {
+      // Only books Calibre still holds (a copy stage 1 removed keeps its evidence).
+      if (r.version !== EVIDENCE_VERSION || !inLibrary.has(r.calibre_uuid)) continue;
+      try {
+        const ev = JSON.parse(gunzipSync(r.data).toString('utf8')) as FileEvidence;
+        if (ev.file?.asin) add(ev.file.asin, r.calibre_uuid);
+      } catch {
+        // An unreadable record carries nothing.
+      }
+    }
+    this.holderCache = { snap, stamp, map };
+    return map;
   }
 
   private rebuildSpelling(p: Stage2Progress, snap: Stage2Snapshot): SpellingLookup {
