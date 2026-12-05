@@ -742,6 +742,16 @@ export class Stage5 {
     return (this.deps.analysis.loadRef(libraryId, uuid)?.file?.chars ?? 0) >= IMAGE_ONLY_MAX_CHARS;
   }
 
+  /**
+   * The book carries 画像のみ and its own file is pictures only (stage 4's stored read, a known
+   * count under IMAGE_ONLY_MAX_CHARS; an unread file is not evidence): rules 6.
+   */
+  private pictureFile(libraryId: string, uuid: string, tags: readonly string[]): boolean {
+    if (!tags.some((t) => t === FORMAT_TAGS['image-only'].ja)) return false;
+    const chars = this.deps.analysis.loadRef(libraryId, uuid)?.file?.chars;
+    return typeof chars === 'number' && chars < IMAGE_ONLY_MAX_CHARS;
+  }
+
   /** Calibre's series and description per book (the snapshot's extras, one map per snapshot). */
   private extras(p4: Stage4Progress) {
     // Once per step: loadSnapshot looks at the snapshot file on every call (52,000 looks held
@@ -1357,6 +1367,7 @@ export class Stage5 {
           added.get(b.uuid) ?? [],
           undefined,
           this.textFile(p4.libraryId, b.uuid, b.tags, format) ? ['image-only'] : [],
+          this.pictureFile(p4.libraryId, b.uuid, b.tags),
         );
         del.run(p4.libraryId, b.uuid);
         if (inside) {

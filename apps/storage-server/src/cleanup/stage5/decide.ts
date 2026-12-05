@@ -36,8 +36,12 @@ import type { Format } from '../stage4/rules-v3';
  * 4 (2026-12-02): 画像のみ comes off a book whose own file has text (`ruledOut`).
  * 5 (2026-12-03): nor is it added to one: a format stage 4 decided image-only before its re-read
  *   found the file's text (11602 地方自治のしくみがわかる本 lost ノンフィクション for 画像のみ).
+ * 6 (2026-12-05): nor does it come off a book whose own file is pictures only (under
+ *   IMAGE_ONLY_MAX_CHARS) for a text format decided from a store record (manga-library: 46 books,
+ *   e.g. 学戦都市アスタリスク, 907 characters, would have lost 画像のみ for ライトノベル): the file's
+ *   own fact stays, the text format's tag is not added (`pictureOnly`).
  */
-export const STAGE5_RULES_VERSION = 5;
+export const STAGE5_RULES_VERSION = 6;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -199,7 +203,21 @@ export function tagChange(
    * labels are taken off whatever stage 4 decided, and never added.
    */
   ruledOut: readonly Format[] = [],
+  /**
+   * The book's own file is pictures only (stage 4's stored read, under IMAGE_ONLY_MAX_CHARS) and it
+   * carries 画像のみ: a text format decided from a record does not replace it (rules 6). A manga
+   * or image-only format still does, as before.
+   */
+  pictureOnly = false,
 ): TagChange {
+  if (
+    pictureOnly &&
+    format &&
+    format !== 'image-only' &&
+    format !== 'manga' &&
+    current.some((t) => t === FORMAT_TAGS['image-only'].ja)
+  )
+    format = null;
   const have = new Set(current.map((t) => t.toLowerCase()));
   const removedByUser = new Set(
     addedBefore.map((t) => t.toLowerCase()).filter((t) => !have.has(t)),
