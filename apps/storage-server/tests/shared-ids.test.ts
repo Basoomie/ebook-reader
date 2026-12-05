@@ -12,12 +12,15 @@ import { stage3PairAnswer, type Stage4Analysis } from '../src/cleanup/stage4/ana
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import {
   lookupRequest,
+  parseBookmeterBook,
   parseGoogleBooksPage,
   parseNdlSearch,
 } from '../src/cleanup/shared-ids/records';
 import {
   bookKey,
+  decideByKind,
   decideGroup,
+  isPart,
   matchKeys,
   otherVolume,
   recordKeys,
@@ -314,6 +317,142 @@ describe('shared ids: the records', () => {
     for (const r of [n, g, a]) expect(allowedUrl(r.url)).not.toBeNull();
     expect(allowedUrl('https://books.google.co.jp/elsewhere')).toBeNull();
     expect(lookupRequest('honto', 'x', -3)).toBeNull();
+  });
+});
+
+describe('shared ids: 合本s, parts and bonus shorts (2026-12-04)', () => {
+  const vol = book({ uuid: 'v', titles: ['引きこもり令嬢は話のわかる聖獣番1'], chars: 120_000 });
+  const omni = book({
+    uuid: 'o',
+    titles: ['【合本版】引きこもり令嬢は話のわかる聖獣番 全3巻'],
+    chars: 360_000,
+  });
+
+  it('reads 分冊版 and 単話 titles as parts', () => {
+    expect(isPart('デッキひとつで異世界探訪1 分冊版 第3話')).toBe(true);
+    expect(isPart('ある話【第2話】')).toBe(true);
+    expect(isPart('デッキひとつで異世界探訪1')).toBe(false);
+  });
+
+  it("a 合本 never keeps volume 1's id: the id's own record decides", () => {
+    expect(decideGroup('bookmeter', '1', [vol, omni], none)).toEqual({ kind: 'lookup' });
+    const d = decideGroup('bookmeter', '1', [vol, omni], none, [
+      '引きこもり令嬢は話のわかる聖獣番1',
+    ]);
+    expect(d).toMatchObject({ kind: 'settled', keep: ['v'], lose: ['o'], how: 'record' });
+  });
+
+  it("a 合本's own page stays with the 合本", () => {
+    const d = decideGroup('amazon_jp', 'B0BWJYR815', [vol, omni], none, [
+      '【合本版】引きこもり令嬢は話のわかる聖獣番 全3巻',
+    ]);
+    expect(d).toMatchObject({ kind: 'settled', keep: ['o'], lose: ['v'] });
+  });
+
+  it("a part never keeps the volume's ISBN", () => {
+    const part = book({
+      uuid: 'p',
+      titles: ['デッキひとつで異世界探訪1 分冊版 第1話'],
+      chars: 30_000,
+    });
+    const whole = book({ uuid: 'w', titles: ['デッキひとつで異世界探訪1'], chars: 120_000 });
+    const d = decideGroup('isbn', '9784000000000', [whole, part], none, [
+      'デッキひとつで異世界探訪 1',
+    ]);
+    expect(d).toMatchObject({ kind: 'settled', keep: ['w'], lose: ['p'] });
+  });
+
+  it("reads 読書メーター's 「N巻」 as volume N", () => {
+    const v4 = book({
+      uuid: 'v4',
+      titles: ['俺は星間国家の悪徳領主！④'],
+      index: 4,
+      series: '俺は星間国家の悪徳領主!',
+      chars: 141_215,
+    });
+    const ss = book({
+      uuid: 'ss',
+      titles: ['安士の逃亡生活'],
+      index: 4.1,
+      series: '俺は星間国家の悪徳領主!',
+      chars: 2_624,
+    });
+    expect(sameAsRecord(matchKeys(v4), recordKeys(['俺は星間国家の悪徳領主! 4巻']))).toBe(true);
+    expect(decideByKind('bookmeter', [[v4], [ss]], ['俺は星間国家の悪徳領主! 4巻'])).toMatchObject({
+      keep: ['v4'],
+      lose: ['ss'],
+    });
+    expect(decideByKind('bookmeter', [[v4], [ss]], ['俺は星間国家の悪徳領主! 5巻'])).toBeNull();
+  });
+
+  it('a record of another volume, or Google without a volume, never settles the keeper', () => {
+    // Google's 引きこもり令嬢 4 on volume 1 and the 合本 1-2: left to the rules below.
+    expect(
+      decideByKind('google', [[vol], [omni]], ['引きこもり令嬢は話のわかる聖獣番 4'], false),
+    ).toBeNull();
+    const v2 = book({
+      uuid: 'v2',
+      titles: ['あの頃イイ感じだった女子たちと同じクラスになりました2'],
+      chars: 119_000,
+    });
+    const ss = book({
+      uuid: 'ss',
+      titles: [
+        'あの頃イイ感じだった女子たちと同じクラスになりました2 BOOK☆WALKER限定書き下ろしショートストーリー',
+      ],
+      chars: 1_476,
+    });
+    expect(
+      decideByKind(
+        'google',
+        [[v2], [ss]],
+        ['あの頃イイ感じだった女子たちと同じクラスになりました'],
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      decideByKind(
+        'google',
+        [[v2], [ss]],
+        ['あの頃イイ感じだった女子たちと同じクラスになりました 2'],
+        false,
+      ),
+    ).toMatchObject({ keep: ['v2'], lose: ['ss'] });
+  });
+
+  it("a key whose record can't be read leaves a 合本 pair as it was", () => {
+    expect(decideByKind('honto', [[vol], [omni]], null)).toBeNull();
+  });
+
+  it("a bonus short never keeps the volume's id; a record naming the short leaves it alone", () => {
+    const v = book({ uuid: 'v', titles: ['悪徳領主4'], chars: 140_000 });
+    const ss = book({ uuid: 's', titles: ['悪徳領主4 特典SS'], chars: 2_000 });
+    expect(decideByKind('natively', [[v], [ss]], null)).toMatchObject({
+      kind: 'settled',
+      keep: ['v'],
+      lose: ['s'],
+      how: 'evidence',
+    });
+    expect(decideByKind('bookmeter', [[v], [ss]], ['悪徳領主4'])).toMatchObject({ keep: ['v'] });
+    expect(decideByKind('bookmeter', [[v], [ss]], ['悪徳領主4 特典ショートストーリー'])).toBeNull();
+    // Two long books are no bonus pair.
+    const v2 = book({ uuid: 'w', titles: ['悪徳領主4'], chars: 100_000 });
+    expect(decideByKind('natively', [[v], [v2]], null)).toBeNull();
+  });
+
+  it("reads 読書メーター's and BOOK☆WALKER's pages", () => {
+    expect(
+      parseBookmeterBook(
+        '<title>『化物語(上) (講談社BOX)』｜感想・レビュー - 読書メーター</title>',
+      ),
+    ).toEqual(['化物語(上) (講談社BOX)']);
+    expect(parseBookmeterBook('<html></html>')).toBeNull();
+    const b = lookupRequest('bookmeter', '580220', -3)!;
+    expect(b).toMatchObject({ site: 'bookmeter', key: 'book:580220' });
+    const w = lookupRequest('bookwalker', '1234abcd-1234-1234-1234-1234567890ab', -3)!;
+    expect(w.site).toBe('bookwalker');
+    for (const r of [b, w]) expect(allowedUrl(r.url)).not.toBeNull();
+    expect(lookupRequest('bookmeter', 'x/../y', -3)).toBeNull();
   });
 });
 

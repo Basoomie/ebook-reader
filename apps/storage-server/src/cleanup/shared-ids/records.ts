@@ -5,9 +5,9 @@
  * record says there is no such book.
  */
 import { unescapeHtml } from '../stage4/ref-text';
-import { parseAmazonDp } from '../stage4/parse';
+import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { RequestSpec } from '../stage4/queue';
-import { LOOKUP_SITE, isbnDigits } from './rules';
+import { isbnDigits, recordSiteOf } from './rules';
 
 const text = (b: Buffer | string): string => (typeof b === 'string' ? b : b.toString('utf8'));
 const clean = (s: string): string =>
@@ -82,8 +82,18 @@ export function parseAmazonRecord(body: Buffer | string): string[] | null {
 
 /** The request that looks a value up, or null when its key is never looked up. */
 export function lookupRequest(key: string, value: string, priority: number): RequestSpec | null {
-  const site = LOOKUP_SITE[key as keyof typeof LOOKUP_SITE];
+  const site = recordSiteOf(key);
   if (!site) return null;
+  if (site === 'bookmeter') {
+    if (!/^\d{1,10}$/.test(value)) return null;
+    return { site, key: `book:${value}`, url: `https://bookmeter.com/books/${value}`, priority };
+  }
+  if (site === 'bookwalker') {
+    if (!/^[0-9a-f-]{20,40}$/.test(value)) return null;
+    // Stage 4's own key (the page's address): a page asked before is answered from the cache.
+    const url = `https://bookwalker.jp/de${value}/`;
+    return { site, key: url, url, priority };
+  }
   if (site === 'ndlsearch') {
     const d = isbnDigits(value);
     if (d.length !== 13) return null;
@@ -113,5 +123,19 @@ export function recordTitles(site: string, body: Buffer | string): string[] | nu
   if (site === 'ndlsearch') return parseNdlSearch(body);
   if (site === 'googlebooks') return parseGoogleBooksPage(body);
   if (site === 'amazon-dp') return parseAmazonRecord(body);
+  if (site === 'bookmeter') return parseBookmeterBook(body);
+  if (site === 'bookwalker') {
+    const t = parseBwDetail(body).title;
+    return t ? [t] : null;
+  }
   return null;
+}
+
+/** A 読書メーター book page's title: 「『化物語(上)』｜感想・レビュー - 読書メーター」. */
+export function parseBookmeterBook(body: Buffer | string): string[] | null {
+  const h = text(body);
+  const t = /<title>([^<]*)<\/title>/.exec(h);
+  if (!t) return null;
+  const m = /^『(.*)』｜/u.exec(clean(t[1]));
+  return m && m[1].trim() ? [m[1].trim()] : null;
 }
