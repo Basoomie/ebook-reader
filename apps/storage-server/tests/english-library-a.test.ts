@@ -103,17 +103,21 @@ describe('the rule sets', () => {
     expect([STAGE4_SPEC.stage, STAGE5_SPEC.stage]).toEqual(['calibre4', 'calibre5']);
   });
 
-  it('picks the rules by the language’s primary subtag; English and no language get stage 1 only', () => {
+  it('picks the rules by the language’s primary subtag; no language gets stage 1 only, English stages 2 and 3 and the import (part C)', () => {
     expect(rulesForLanguage('ja')).toBe(JA_RULES);
     expect(rulesForLanguage('ja-JP')).toBe(JA_RULES);
     expect(rulesForLanguage('en-US')).toBe(EN_RULES);
     expect(rulesForLanguage('fr')).toBe(NO_RULES);
     expect(rulesForLanguage(null)).toBe(NO_RULES);
-    for (const r of [EN_RULES, NO_RULES]) {
-      expect(hasStage(r, 1)).toBe(true);
-      for (const st of [2, 3, 4, 5]) expect(hasStage(r, st)).toBe(false);
-      expect(r.passes || r.arrivals).toBe(false);
-    }
+    expect(hasStage(NO_RULES, 1)).toBe(true);
+    for (const st of [2, 3, 4, 5]) expect(hasStage(NO_RULES, st)).toBe(false);
+    expect(NO_RULES.passes || NO_RULES.arrivals).toBe(false);
+    // Part C: English has stages 2 and 3 and the import; stages 4 and 5 and the passes not yet.
+    for (const st of [1, 2, 3]) expect(hasStage(EN_RULES, st)).toBe(true);
+    for (const st of [4, 5]) expect(hasStage(EN_RULES, st)).toBe(false);
+    expect(EN_RULES.arrivals).toBe(true);
+    expect(EN_RULES.passes).toBe(false);
+    expect(EN_RULES.ai).toBeNull();
   });
 });
 
@@ -155,7 +159,7 @@ describe('the gate and the shared pauses per language group', () => {
   });
 });
 
-describe('an English library in the cleanup: stage 1 and the safety checks only', () => {
+describe('an English library in the cleanup: stages 1-3 and the import (part C), nothing else', () => {
   let env: CleanupEnv;
   const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
   const libOf = (folder: string) => listLibraries(env.db).find((l) => l.folder === folder)!.id;
@@ -210,9 +214,12 @@ describe('an English library in the cleanup: stage 1 and the safety checks only'
       .get(`/api/v1/cleanup/status?library=${E()}`)
       .set(auth(env.userToken()))
       .expect(200);
-    expect(st.body.rules.stages).toEqual([1]);
+    expect(st.body.rules.stages).toEqual([1, 2, 3]);
     expect(st.body.rules.passes).toBe(false);
-    expect(st.body.rules.note).toMatch(/no rules for English books yet/);
+    expect(st.body.rules.arrivals).toBe(true);
+    expect(st.body.rules.note).toBe(
+      'The cleanup has no rules for stages 4 and 5 of English books yet: only stages 1, 2 and 3, new arrivals and the safety checks run in this library',
+    );
     const ja = await request(env.app)
       .get(`/api/v1/cleanup/status?library=${M()}`)
       .set(auth(env.userToken()))
@@ -225,46 +232,45 @@ describe('an English library in the cleanup: stage 1 and the safety checks only'
     });
   });
 
-  it('runs only stage 1 there: stages 2-5, the passes, the trash and new arrivals are refused', async () => {
+  it('runs stages 1-3 there: stages 4 and 5 and the passes are refused', async () => {
     const parts = env.service.lp(E());
     expect(parts.analysis).not.toBeNull();
-    expect([parts.analysis2, parts.analysis3, parts.analysis4, parts.stage5]).toEqual([
-      null,
-      null,
-      null,
-      null,
-    ]);
+    expect(parts.analysis2).not.toBeNull();
+    expect(parts.analysis3).not.toBeNull();
+    expect([parts.analysis4, parts.stage5, parts.inherit]).toEqual([null, null, null]);
     await request(env.app)
       .put(`/api/v1/cleanup/stages/1?library=${E()}`)
       .set(auth(env.userToken()))
       .send({ mode: 'analyse' })
       .expect(200);
     expect(getStage(env.cleanupDb, E(), 1).mode).toBe('analyse');
-    for (const st of [2, 3, 4, 5]) {
+    for (const st of [4, 5]) {
       const r = await request(env.app)
         .put(`/api/v1/cleanup/stages/${st}?library=${E()}`)
         .set(auth(env.userToken()))
         .send({ mode: 'analyse' })
         .expect(409);
-      expect(r.body.error.message).toMatch(/no rules for English books/);
+      expect(r.body.error.message).toBe(
+        `Stage ${st} has no rules for English books yet: only stages 1, 2 and 3 and the safety checks run in this library`,
+      );
       expect(getStage(env.cleanupDb, E(), st).mode).toBe('off');
     }
-    await request(env.app)
-      .put(`/api/v1/cleanup/arrivals/mode?library=${E()}`)
-      .set(auth(env.userToken()))
-      .send({ mode: 'analyse' })
-      .expect(409);
+    expect(env.service.noRulesFor(E(), 2)).toBeNull();
+    expect(env.service.noRulesFor(E(), 3)).toBeNull();
+    expect(env.service.noArrivalsFor(E())).toBeNull();
+    expect(env.service.noPassesFor(E(), 'Calibre’s trash')).toMatch(/no rules for English books/);
     // Japanese libraries are untouched by the English library's rules.
     expect(env.service.lp(env.libraryId()).analysis2).not.toBeNull();
     expect(env.service.lp(M()).analysis4).not.toBeNull();
   });
 
-  it('refuses an import pair into the English library', async () => {
+  it('takes an import pair into the English library (part C)', async () => {
     const arrivals = getSettings(env.cleanupDb).arrivals;
-    const r = await put({
-      arrivals: { ...arrivals, pairs: [{ id: 'en', source: 'books/english', libraryId: E() }] },
-    }).expect(400);
-    expect(r.body.error.message).toMatch(/New arrivals has no rules for English books/);
+    const pairs = [{ id: 'en', source: 'books/english', libraryId: E() }];
+    expect(env.service.arrivalPairsRefusal({ pairs })).toBeNull();
+    await put({ arrivals: { ...arrivals, pairs } }).expect(200);
+    expect(getSettings(env.cleanupDb).arrivals.pairs.map((p) => p.libraryId)).toEqual([E()]);
+    await put({ arrivals: { ...arrivals, pairs: [] } }).expect(200);
   });
 
   it('refuses a library the reader has off, the move’s target while the move runs, and an empty list', async () => {

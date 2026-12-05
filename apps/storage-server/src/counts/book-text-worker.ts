@@ -23,7 +23,7 @@ import type {
   TextMeasureResult,
   TextResult,
 } from './book-text-child';
-import { doWork, type BookTextModule } from '../cleanup/stage3-work';
+import { doWork, type ReaderModule } from '../cleanup/stage3-work';
 
 export type Outcome<T> =
   | { ok: true; data: T }
@@ -383,7 +383,7 @@ export class Stage3Worker implements Stage3Reader {
  */
 export class InProcessReader implements Stage3Reader {
   constructor(
-    private readonly mod: BookTextModule,
+    private readonly mod: ReaderModule,
     private readonly importOptions: unknown,
   ) {}
 

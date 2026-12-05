@@ -32,6 +32,18 @@ export function countWordsInText(text: string): number {
   return n;
 }
 
+/**
+ * The words of plain text, in order, by the rule above (English books part C: stage 3 compares
+ * English books by their words). `countWordsInText(text)` is this list's length.
+ */
+export function wordsInText(text: string): string[] {
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  WORD_RE.lastIndex = 0;
+  while ((m = WORD_RE.exec(text))) out.push(m[0]);
+  return out;
+}
+
 /** Elements that start a new line of text (no layout in Node, so by name). */
 const BREAKS = new Set([
   'ADDRESS',

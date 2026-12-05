@@ -7,7 +7,9 @@
 import {
   describe,
   doWork,
+  isWordsModule,
   type BookTextModule,
+  type ReaderModule,
   type CompareResult,
   type IndexResult,
   type LibIndexResult,
@@ -63,11 +65,15 @@ function send(message: Stage3ChildMessage): void {
 // Only when forked (a test may import the types).
 if (require.main === module) {
   process.on('disconnect', () => process.exit(0));
-  let reader: BookTextModule | null = null;
+  let reader: ReaderModule | null = null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    reader = require(process.argv[2]) as BookTextModule;
-    if (typeof reader.bookTextForServer !== 'function') {
+    reader = require(process.argv[2]) as ReaderModule;
+    // The counter bundle (characters), or the words bundle of a word library (part C).
+    if (
+      typeof (reader as BookTextModule).bookTextForServer !== 'function' &&
+      !isWordsModule(reader)
+    ) {
       throw new Error(
         'the counter bundle has no bookTextForServer (rebuild vendor/epub-count.cjs)',
       );

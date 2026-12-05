@@ -41,6 +41,15 @@ import {
 } from './stage1';
 import type { CompareResult, ComparedPair } from '../counts/book-text-child';
 import { loadGatePairs, type GatePairResult, type Stage3Gate } from './stage3-gate';
+import { englishLabelsFile, loadEnLabels } from './en/stage2-gate';
+import {
+  asLabeled,
+  englishPairsFile,
+  loadEnPairs,
+  outcomeOf,
+  type EnPairLabel,
+  type EnPairOutcome,
+} from './en/stage3-gate';
 import { epubImageFacts, sampleChroma } from './stage3-images';
 import {
   asMeasure,
@@ -60,6 +69,7 @@ import {
   type PictureVerdict,
 } from './stage3-pictures';
 import { calibreBookKind, type EditionKind } from './stage3-kinds';
+import { JA_STAGE3, type Stage3Lang } from './stage3-lang';
 import {
   bestCopy,
   classifyPair,
@@ -208,6 +218,12 @@ export interface Stage3Deps {
   /** The counter bundle's build id: a file read with another build is read again. */
   counterBuild: string;
   /**
+   * English books part C: what stage 3 takes from the library's language (stage3-lang.ts).
+   * Without it: Japanese, as before. A word library is read by reader processes started with
+   * the words bundle (`reader`), whose build id is then `counterBuild`.
+   */
+  lang?: Stage3Lang;
+  /**
    * Manga part D1: whether a Calibre batch is being written now. The picture phase reads no
    * file meanwhile (lessons 1-3: reads of disk1 slow Calibre's writes).
    */
@@ -220,8 +236,6 @@ export interface Stage3Deps {
 /** Books per compare request (each read once per request). */
 const BOOKS_PER_COMPARE = 8;
 const COMPARE_CHUNK = 200;
-const MIN_RUN = 100;
-const MIN_CONTEXT = 500;
 /** Reader books per booksWithReaderData call in the copy choice (its own chunk size). */
 const READER_DATA_CHUNK = 400;
 const NOT_IN_LIBRARY = 'Not checked: a copy is no longer in the library';
@@ -851,8 +865,12 @@ export function recordReviewDecisions(
 export const STAGE3_RULES_VERSION = 5;
 
 /** What the saved classes depend on: the rules and the classifying settings. */
-export function stage3RulesKey(s: ReturnType<typeof getSettings>['duplicates']): string {
-  return [
+export function stage3RulesKey(
+  s: ReturnType<typeof getSettings>['duplicates'],
+  lang: Stage3Lang = JA_STAGE3,
+): string {
+  s = lang.pairSettings(s);
+  const key = [
     STAGE3_RULES_VERSION,
     s.bothWays,
     s.superset,
@@ -860,6 +878,8 @@ export function stage3RulesKey(s: ReturnType<typeof getSettings>['duplicates']):
     s.spreadKeepBoth,
     s.spreadIgnore,
   ].join('|');
+  // Japanese: the key as it always was. Another language adds its own rules' version.
+  return lang.rulesKey ? `${key}|${lang.rulesKey}` : key;
 }
 
 /** A file's edition kind from every title it has (stage 3, P2). */
@@ -867,8 +887,11 @@ function kindForBook(
   book: Stage3Book,
   fileTitle: string | null,
   titleBefore: (uuid: string) => string | null,
+  lang: Stage3Lang = JA_STAGE3,
+  sourceName: ((uuid: string) => string | null) | null = null,
 ) {
-  return calibreBookKind(fileTitle, book, titleBefore(book.uuid));
+  const more = lang.sourceNameKind && sourceName ? [sourceName(book.uuid)] : [];
+  return calibreBookKind(fileTitle, book, titleBefore(book.uuid), lang.kind, more);
 }
 
 export class Stage3Analysis {
@@ -877,6 +900,30 @@ export class Stage3Analysis {
   private cacheDb: Database.Database | null = null;
 
   constructor(private readonly deps: Stage3Deps) {}
+
+  /** The library's language rules (Japanese unless the service says otherwise). */
+  private get lang(): Stage3Lang {
+    return this.deps.lang ?? JA_STAGE3;
+  }
+
+  /**
+   * English books part C: the name (without .epub) of the source file the import added a book
+   * from, by its Calibre UUID (null: not added by the import). Only for a language whose kind
+   * reads it (`sourceNameKind`); Japanese never asks. One indexed lookup per book.
+   */
+  private sourceNames(libraryId: string): ((uuid: string) => string | null) | null {
+    if (!this.lang.sourceNameKind) return null;
+    const q = this.deps.cleanup.prepare(
+      `SELECT rel_path FROM calibre_arrival_files
+       WHERE calibre_uuid = ? AND outcome IN ('added', 'better')
+         AND (calibre_library_id IS NULL OR calibre_library_id = ?)
+       ORDER BY id DESC LIMIT 1`,
+    );
+    return (uuid) => {
+      const r = q.get(uuid, libraryId) as { rel_path: string } | undefined;
+      return r ? path.posix.basename(r.rel_path, '.epub') : null;
+    };
+  }
 
   progress(): Stage3Progress | null {
     const p = getStage(this.deps.cleanup, this.deps.libraryId, 3)
@@ -1044,7 +1091,9 @@ export class Stage3Analysis {
     try {
       const r = this.deps.main
         .prepare(
-          `SELECT cc.characters, cc.file_bytes FROM book_sources bs
+          // A word library's length is in words: the reader's own word count (part G).
+          `SELECT ${this.lang.unit === 'words' ? 'cc.words' : 'cc.characters'} AS characters,
+             cc.file_bytes FROM book_sources bs
            JOIN char_counts cc ON cc.book_id = bs.book_id
            WHERE bs.kind = 'calibre' AND bs.library_id = ? AND bs.calibre_uuid = ?
              AND cc.status = 'ok' LIMIT 1`,
@@ -1063,7 +1112,7 @@ export class Stage3Analysis {
   needsReclassify(p: Stage3Progress): boolean {
     if (p.error) return false;
     if (p.phase !== 'done' && p.phase !== 'quality' && p.phase !== 'group') return false;
-    return p.rulesKey !== stage3RulesKey(getSettings(this.deps.cleanup).duplicates);
+    return p.rulesKey !== stage3RulesKey(getSettings(this.deps.cleanup).duplicates, this.lang);
   }
 
   /**
@@ -1137,6 +1186,7 @@ export class Stage3Analysis {
         await sl.maybeTurn();
       }
       const titleBefore = (uuid: string): string | null => before.get(uuid)?.v ?? null;
+      const sourceName = this.sourceNames(p.libraryId);
 
       // The kinds from the titles; only what changes is written.
       sl.part('kinds');
@@ -1167,7 +1217,7 @@ export class Stage3Analysis {
         async (r) => {
           const book = books.get(r.calibre_id);
           if (book) {
-            const k = kindForBook(book, r.file_title, titleBefore);
+            const k = kindForBook(book, r.file_title, titleBefore, this.lang, sourceName);
             if (r.kind !== k.kind || r.kind_marker !== k.marker || r.kind_by !== 'title')
               kinds.add(() => setKind.run(k.kind, k.marker, p.libraryId, r.calibre_id));
           }
@@ -1290,7 +1340,7 @@ export class Stage3Analysis {
       p.finishedAt = null;
       p.phaseStartedAt = Date.now();
       p.phaseStartDone = 0;
-      p.rulesKey = stage3RulesKey(dup);
+      p.rulesKey = stage3RulesKey(dup, this.lang);
       this.qualityPipe = null;
       check();
       this.save(p, 'analysing');
@@ -1386,6 +1436,7 @@ export class Stage3Analysis {
         return null;
       }
     };
+    const sourceName = this.sourceNames(p.libraryId);
     type Out = TextOut;
     const readOne = async (book: Stage3Book): Promise<Out | null> => {
       if (pipe.stopped) return null;
@@ -1408,7 +1459,8 @@ export class Stage3Analysis {
       const cached = sketchRow.get(p.libraryId, book.calibreId) as
         | { size: number; mtime_ms: number; build: string }
         | undefined;
-      const kindOf = (fileTitle: string | null) => kindForBook(book, fileTitle, titleBefore);
+      const kindOf = (fileTitle: string | null) =>
+        kindForBook(book, fileTitle, titleBefore, this.lang, sourceName);
       if (
         old &&
         old.error === null &&
@@ -1479,7 +1531,7 @@ export class Stage3Analysis {
       await pipe.pace(out.data.bytesRead + counted.bytes);
       const kind = kindOf(fileTitle);
       const imageOnly =
-        out.data.characters < dup.imageOnlyMaxChars && (imageEntries ?? 0) > 0 ? 1 : 0;
+        out.data.characters < this.lang.imageOnlyMax(dup) && (imageEntries ?? 0) > 0 ? 1 : 0;
       const sketch = Uint32Array.from(out.data.sketch);
       return {
         reused: false,
@@ -1690,7 +1742,35 @@ export class Stage3Analysis {
 
     // The gate's pairs are measured even if the index didn't find them.
     const gateFile = this.gateFile();
-    const gate = gateFile ? loadGatePairs(gateFile) : { pairs: null, error: null };
+    const gate =
+      gateFile && this.lang.labels === 'calibre-id'
+        ? loadGatePairs(gateFile)
+        : { pairs: null, error: null };
+    // English books part C: the English labeled pairs name their files (en/stage3-gate.ts).
+    for (const g of this.enLabeledPairs(p.libraryId).found) {
+      const [x, y] = g.aId < g.bId ? [g.aId, g.bId] : [g.bId, g.aId];
+      const a = books.get(x);
+      const b = books.get(y);
+      const fa = facts.get(x);
+      const fb = facts.get(y);
+      // As the index's own pairs: only books with text to compare.
+      const textOf = (f: FactRow | undefined) =>
+        !!f && f.error === null && f.image_only === 0 && (f.samples ?? 0) > 0;
+      if (!a || !b || x === y || !textOf(fa) || !textOf(fb)) continue;
+      if (pairs.some((q) => q.a === x && q.b === y)) continue;
+      pairs.push({
+        analysis: p.analysisId,
+        lib: p.libraryId,
+        a: x,
+        aUuid: a.uuid,
+        b: y,
+        bUuid: b.uuid,
+        source: 'gate',
+        shared: null,
+        estA: null,
+        estB: null,
+      });
+    }
     if (gate.pairs) {
       const map = this.labeledIds(
         p.libraryId,
@@ -1747,7 +1827,7 @@ export class Stage3Analysis {
       p.phase = 'compare';
       // The classes are made from here on with these rules and settings (a change later makes
       // the finished analysis classify again; the copy choice never stamps this itself).
-      p.rulesKey = stage3RulesKey(getSettings(this.deps.cleanup).duplicates);
+      p.rulesKey = stage3RulesKey(getSettings(this.deps.cleanup).duplicates, this.lang);
       this.save(p, 'analysing');
     })();
     this.deps.log?.(
@@ -2314,7 +2394,7 @@ export class Stage3Analysis {
       const out = await this.deps.reader().compare(
         list,
         r.pairs.map((x) => [x.a_id, x.b_id] as [number, number]),
-        { minRun: MIN_RUN, minContext: MIN_CONTEXT },
+        { minRun: this.lang.minRun, minContext: this.lang.minContext },
       );
       if (out.ok) await pipe.pace(out.data.bytesRead);
       else if (out.stopped) return null;
@@ -2411,7 +2491,8 @@ export class Stage3Analysis {
       this.pairBook(facts.get(pair.a_id), pair.a_id),
       this.pairBook(facts.get(pair.b_id), pair.b_id),
       m as Parameters<typeof classifyPair>[2],
-      s,
+      this.lang.pairSettings(s),
+      this.lang.pairOptions,
     );
   }
 
@@ -2425,7 +2506,7 @@ export class Stage3Analysis {
     sl: Slicer,
     check: () => void = () => this.assertCurrent(p.analysisId),
   ): Promise<void> {
-    const s = getSettings(this.deps.cleanup).duplicates;
+    const s = this.lang.pairSettings(getSettings(this.deps.cleanup).duplicates);
     const facts = await this.factsAsync(p.libraryId, sl, 'calibre_id, kind, chars');
     type OmniRow = Pick<
       PairRow,
@@ -2467,7 +2548,7 @@ export class Stage3Analysis {
       const f = facts.get(container);
       if (!f || f.kind === 'omnibus' || f.kind === 'sample' || f.kind === 'bonus') continue;
       const heldBooks = held.map((id) => this.pairBook(facts.get(id), id));
-      if (omnibusByText(heldBooks, overlap)) changed.push(container);
+      if (omnibusByText(heldBooks, overlap, this.lang.minOmnibusUnits)) changed.push(container);
     }
     if (changed.length === 0) return;
     const setKind = this.deps.cleanup.prepare(
@@ -3332,6 +3413,7 @@ export class Stage3Analysis {
     facts = this.facts(p.libraryId),
     sl?: Slicer,
   ): Promise<Stage3Gate> {
+    if (this.lang.labels === 'sha256') return this.evaluateGateEn(p, facts, sl);
     const problems: string[] = [];
     const s = getSettings(this.deps.cleanup).duplicates;
     const gate: Stage3Gate = {
@@ -3562,6 +3644,214 @@ export class Stage3Analysis {
     // 5. Manga part D1: the labeled picture pairs (by UUID: they name manga-library's books).
     gate.pictures = this.pictureGate(p, problems);
 
+    gate.passed = problems.length === 0;
+    return gate;
+  }
+
+  /**
+   * English books part C: the import's record of the file it added a book from: SHA-256 → the
+   * book's Calibre id now (through stage 1's and 3's removals to the copy kept).
+   */
+  private booksBySha(libraryId: string, shas: string[]): Map<string, number> {
+    const byUuid = new Map(
+      [...this.loadBooks(libraryId).values()].map((b) => [b.uuid, b.calibreId]),
+    );
+    const removal = this.removalMap(libraryId);
+    const find = this.deps.cleanup.prepare(
+      `SELECT calibre_uuid, calibre_id FROM calibre_arrival_files INDEXED BY calibre_arrival_files_sha
+       WHERE sha256 = ? AND calibre_uuid IS NOT NULL AND outcome IN ('added', 'better')`,
+    );
+    const out = new Map<string, number>();
+    for (const sha of new Set(shas)) {
+      for (const r of find.all(sha) as { calibre_uuid: string; calibre_id: number | null }[]) {
+        const id = byUuid.get(r.calibre_uuid);
+        if (id !== undefined) out.set(sha, id);
+        else if (r.calibre_id !== null && removal.has(r.calibre_id) && !out.has(sha))
+          out.set(sha, removal.get(r.calibre_id)!);
+      }
+    }
+    return out;
+  }
+
+  /** The English labeled pairs (en/stage3-gate.ts) and those with both books in this library. */
+  private enLabeledPairs(libraryId: string): {
+    file: string | null;
+    pairs: EnPairLabel[] | null;
+    error: string | null;
+    found: (EnPairLabel & { aId: number; bId: number })[];
+  } {
+    if (this.lang.labels !== 'sha256') return { file: null, pairs: null, error: null, found: [] };
+    const file = englishPairsFile(this.labeledFile());
+    const loaded = file ? loadEnPairs(file) : { pairs: null, error: 'No file is set' };
+    if (!loaded.pairs) return { file, pairs: null, error: loaded.error, found: [] };
+    const ids = this.booksBySha(
+      libraryId,
+      loaded.pairs.flatMap((l) => [l.aSha256, l.bSha256]),
+    );
+    const found = loaded.pairs.flatMap((l) => {
+      const aId = ids.get(l.aSha256);
+      const bId = ids.get(l.bSha256);
+      return aId === undefined || bId === undefined ? [] : [{ ...l, aId, bId }];
+    });
+    return { file, pairs: loaded.pairs, error: null, found };
+  }
+
+  /**
+   * English books part C: the gate of an English library, on the English labels (pairs and
+   * books named by their files' SHA-256). A labeled pair is checked when both its copies are in
+   * the library (the import keeps a same-text copy out, so most copies never meet here); a pair
+   * the labels say stays that stage 3 would remove fails the gate, and so does a labeled copy
+   * not found as the same text. The kinds and the text length as for Japanese; an omnibus or a
+   * special edition its title doesn't name is listed, not failed (it only turns "never" into
+   * review: no copy is removed by a kind).
+   */
+  private async evaluateGateEn(
+    p: Stage3Progress,
+    facts: Map<number, FactRow>,
+    sl?: Slicer,
+  ): Promise<Stage3Gate> {
+    const problems: string[] = [];
+    const gate: Stage3Gate = {
+      checkedAt: Date.now(),
+      passed: false,
+      problems,
+      pairs: null,
+      spread: null,
+      kinds: null,
+      textLength: null,
+    };
+    const labeled = this.enLabeledPairs(p.libraryId);
+    if (!labeled.pairs) {
+      problems.push(`The labeled pairs: ${labeled.error}`);
+    } else {
+      const rows = this.deps.cleanup.prepare(
+        'SELECT * FROM content_pairs WHERE analysis_id = ? AND a_id = ? AND b_id = ?',
+      );
+      const results: GatePairResult[] = [];
+      let same = 0;
+      let wrongRemovals = 0;
+      let missedCopies = 0;
+      for (const g of labeled.found) {
+        if (g.aId === g.bId) {
+          same++;
+          continue;
+        }
+        const swap = g.aId > g.bId;
+        const [x, y] = swap ? [g.bId, g.aId] : [g.aId, g.bId];
+        const row = rows.get(p.analysisId, x, y) as PairRow | undefined;
+        // What stage 3 does with the pair: a copy goes only when the copy to keep is chosen.
+        const got: EnPairOutcome = !row
+          ? 'none'
+          : row.class === 'duplicate' && row.keep_id !== null
+            ? 'remove'
+            : row.class === 'duplicate' || row.class === 'review'
+              ? 'review'
+              : outcomeOf(row.class);
+        const ok = asLabeled(g, got);
+        if (!ok && got === 'remove') wrongRemovals++;
+        else if (!ok) missedCopies++;
+        results.push({
+          key: g.key,
+          group: g.relation,
+          a: g.aId,
+          b: g.bId,
+          expected: g.expected,
+          got: ok ? g.expected : got,
+          measured: { aInB: 0, bInA: 0 },
+          ours:
+            row && row.a_in_b !== null && row.b_in_a !== null
+              ? swap
+                ? { aInB: row.b_in_a, bInA: row.a_in_b }
+                : { aInB: row.a_in_b, bInA: row.b_in_a }
+              : null,
+          foundByIndex: row?.source === 'index',
+          note: row ? (row.error ?? row.rule) : 'Not compared by text',
+        });
+      }
+      const checked = results.length;
+      gate.pairs = {
+        file: labeled.file!,
+        total: labeled.pairs.length,
+        sameAfterStage1: same,
+        notInLibrary: labeled.pairs.length - labeled.found.length,
+        checked,
+        asMeasured: checked - wrongRemovals - missedCopies,
+        results,
+      };
+      if (wrongRemovals)
+        problems.push(`${wrongRemovals} labeled pairs whose copies both stay would lose a copy`);
+      if (missedCopies)
+        problems.push(`${missedCopies} labeled copies were not found as the same text`);
+    }
+
+    await sl?.maybeTurn();
+    const booksFile = this.labeledFile();
+    const loaded = booksFile
+      ? loadEnLabels(englishLabelsFile(booksFile))
+      : { labels: null, error: 'No file is set' };
+    if (!loaded.labels) {
+      problems.push(`The labeled books: ${loaded.error}`);
+    } else {
+      const ids = this.booksBySha(p.libraryId, Object.keys(loaded.labels));
+      const missed: { id: number; label: string; got: string }[] = [];
+      let guards = 0;
+      let samplesMissed = 0;
+      let compared = 0;
+      let equal = 0;
+      const differing: { id: number; ours: number; reader: number }[] = [];
+      for (const [sha, label] of Object.entries(loaded.labels)) {
+        const id = ids.get(sha);
+        if (id === undefined) continue;
+        const f = facts.get(id);
+        if (!f || f.error) continue;
+        const want = label.edition === 'special edition' ? 'special' : label.edition;
+        if (want === 'sample' || want === 'bonus' || want === 'omnibus') {
+          guards++;
+          if (f.kind !== want) {
+            missed.push({ id, label: want, got: f.kind ?? 'none' });
+            if (want !== 'omnibus') samplesMissed++;
+          }
+        }
+        if (f.reader_chars !== null && f.chars !== null) {
+          compared++;
+          if (f.reader_chars === f.chars) equal++;
+          else differing.push({ id, ours: f.chars, reader: f.reader_chars });
+        }
+      }
+      gate.kinds = {
+        guards,
+        recognized: guards - missed.length,
+        missed,
+        imageOnly: 0,
+        imageOnlyRecognized: 0,
+        imageOnlyMissed: [],
+      };
+      gate.textLength = { compared, equal, differing };
+      if (samplesMissed) problems.push(`${samplesMissed} labeled previews not recognized`);
+      if (differing.length)
+        problems.push(
+          `${differing.length} labeled books' text length differs from the reader's count`,
+        );
+    }
+    await sl?.maybeTurn();
+    // Library-wide: stage 3's text length against the reader's own count of the same file.
+    const books = this.loadBooks(p.libraryId);
+    let compared = 0;
+    let differing = 0;
+    for (const f of facts.values()) {
+      if (!books.has(f.calibre_id) || f.error || f.reader_chars === null || f.chars === null)
+        continue;
+      compared++;
+      if (f.reader_chars !== f.chars) differing++;
+    }
+    p.readerCompared = compared;
+    p.readerDiffering = differing;
+    const alarm = getSettings(this.deps.cleanup).reviewAlarmPercent;
+    if (compared > 0 && (100 * differing) / compared > alarm) {
+      problems.push(
+        `${differing} of ${compared} books' text length differs from the reader's own count (more than ${alarm} %)`,
+      );
+    }
     gate.passed = problems.length === 0;
     return gate;
   }

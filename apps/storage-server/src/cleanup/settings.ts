@@ -1912,6 +1912,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       const optional = (name: string, x: unknown) => (x === null ? null : share(name, x));
       const out: DuplicateSettings = {
         bothWays: share('Same text both ways from', v.bothWays),
+        bothWaysWords: share('Same text both ways in a word library from', v.bothWaysWords),
         superset: share('One copy holds the other from', v.superset),
         reviewFloor: share('Different books below', v.reviewFloor),
         spreadKeepBoth: optional(
@@ -1922,6 +1923,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         imageOnlyMaxChars: num(
           'Image-only books: fewer characters than',
           v.imageOnlyMaxChars,
+          0,
+          100_000,
+          true,
+        ),
+        imageOnlyMaxWords: num(
+          'Image-only books in a word library: fewer words than',
+          v.imageOnlyMaxWords,
           0,
           100_000,
           true,
@@ -1952,6 +1960,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       if (out.reviewFloor > out.bothWays || out.bothWays > out.superset) {
         throw new SettingsError(
           'The limits must go up: different books below ≤ same text both ways ≤ one copy holds the other',
+        );
+      }
+      if (out.reviewFloor > out.bothWaysWords || out.bothWaysWords > out.superset) {
+        throw new SettingsError(
+          'The limits must go up: different books below ≤ same text both ways in a word library ≤ one copy holds the other',
         );
       }
       if ((out.spreadKeepBoth === null) !== (out.spreadIgnore === null)) {

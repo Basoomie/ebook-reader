@@ -76,11 +76,16 @@ export function calibreBookKind(
   fileTitle: string | null,
   book: { title: string | null; filePath: string },
   titleBefore: string | null = null,
+  /** English books part C: the library's language's kind words (stage3-lang.ts). */
+  kind: (titles: (string | null | undefined)[]) => KindResult = editionKind,
+  /** English books part C: the import's source file name (stage3-lang.ts `sourceNameKind`). */
+  more: (string | null)[] = [],
 ): KindResult {
-  return editionKind([
+  return kind([
     fileTitle,
     book.title,
     path.posix.basename(book.filePath, '.epub'),
     titleBefore,
+    ...more,
   ]);
 }
