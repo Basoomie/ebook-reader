@@ -250,6 +250,12 @@ export class ArrivalStage5 {
             format: (fm) => vocab.formats[fm]?.ja ?? null,
           },
           textFile ? ['image-only'] : [],
+          imageOnly !== null &&
+            b.tags.includes(imageOnly) &&
+            (() => {
+              const chars = this.deps.analysis.loadRef(view.libraryId, uuid)?.file?.chars;
+              return typeof chars === 'number' && chars < IMAGE_ONLY_MAX_CHARS;
+            })(),
         );
         del.run(view.libraryId, uuid, view.analysisId);
         if (!ch.add.length && !ch.remove.length) continue;

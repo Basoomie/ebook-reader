@@ -36,10 +36,14 @@ import type { Format } from '../stage4/rules-v3';
  * 4 (2026-12-02): 画像のみ comes off a book whose own file has text (`ruledOut`).
  * 5 (2026-12-03): nor is it added to one: a format stage 4 decided image-only before its re-read
  *   found the file's text (11602 地方自治のしくみがわかる本 lost ノンフィクション for 画像のみ).
+ * 6 (2026-12-05): nor does it come off a book whose own file is pictures only (under
+ *   IMAGE_ONLY_MAX_CHARS) for a text format decided from a store record (manga-library: 46 books,
+ *   e.g. 学戦都市アスタリスク, 907 characters, would have lost 画像のみ for ライトノベル): the file's
+ *   own fact stays, the text format's tag is not added (`pictureOnly`).
  */
-export const STAGE5_RULES_VERSION = 5;
+export const STAGE5_RULES_VERSION = 6;
 
-export type Source = 'models' | 'ranobedb' | 'store';
+export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
 /** One book's own terms, with where each came from. */
 export interface OwnTerms {
@@ -87,6 +91,31 @@ export function ownTerms(i: OwnInputs): OwnTerms {
   if (i.ranobedbTags) for (const id of fromRanobedb(i.ranobedbTags)) add(id, 'ranobedb');
   for (const id of fromStoreCategories(i.storeCategories)) add(id, 'store');
   return { terms, asked: !!(a && b), oneModel };
+}
+
+/**
+ * A manga's own terms from the sources (manga genres from the catalogs, 2026-12-05; "genres are
+ * facts": a term is written only when a source states it): the models' terms are dropped except
+ * the ones that held on both blind samples (`modelTerms`) and the adaptation tags, and every
+ * term a source states (`stated`: the publisher, Wikipedia, MyAnimeList AND AniList) is added.
+ */
+export function mangaOwn(
+  own: OwnTerms,
+  stated: ReadonlyMap<string, string>,
+  modelTerms: ReadonlySet<string>,
+): OwnTerms {
+  const terms: Record<string, Source[]> = {};
+  for (const [id, src] of Object.entries(own.terms)) {
+    const keep = src.filter(
+      (x) => x !== 'models' || modelTerms.has(id) || BY_ID.get(id)?.kind === 'adaptation',
+    );
+    if (keep.length) terms[id] = keep;
+  }
+  for (const id of stated.keys()) {
+    const l = (terms[id] ??= []);
+    if (!l.includes('catalogs')) l.push('catalogs');
+  }
+  return { ...own, terms };
 }
 
 /** Where a series' term came from: which books, by which source. */
@@ -174,7 +203,21 @@ export function tagChange(
    * labels are taken off whatever stage 4 decided, and never added.
    */
   ruledOut: readonly Format[] = [],
+  /**
+   * The book's own file is pictures only (stage 4's stored read, under IMAGE_ONLY_MAX_CHARS) and it
+   * carries 画像のみ: a text format decided from a record does not replace it (rules 6). A manga
+   * or image-only format still does, as before.
+   */
+  pictureOnly = false,
 ): TagChange {
+  if (
+    pictureOnly &&
+    format &&
+    format !== 'image-only' &&
+    format !== 'manga' &&
+    current.some((t) => t === FORMAT_TAGS['image-only'].ja)
+  )
+    format = null;
   const have = new Set(current.map((t) => t.toLowerCase()));
   const removedByUser = new Set(
     addedBefore.map((t) => t.toLowerCase()).filter((t) => !have.has(t)),

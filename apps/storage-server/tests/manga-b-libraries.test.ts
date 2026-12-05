@@ -22,6 +22,7 @@ import {
 } from '../src/cleanup/cleanup-db';
 import { gateParts, saveGatePart, unionOfParts } from '../src/cleanup/gate-parts';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
+import { mapMangaLabels } from '../src/cleanup/format-gate';
 import {
   listFieldPauses,
   mapLabeledIds,
@@ -234,6 +235,13 @@ describe('the stages, their pauses and the gate per library', () => {
       ['30', 30],
     ]);
     expect([...mapLabeledIds(db, 'M', ['10', '20', '30'])]).toEqual([['20', 7]]);
+    // The catalogs' genre labels name a manga-library book by its own Calibre id (`n<id>`): it
+    // counts in the manga library only (a library books were moved into), never the primary.
+    expect([...mapMangaLabels(db, 'M', ['20', 'n55', '10'])]).toEqual([
+      ['mn55', 55],
+      ['m20', 7],
+    ]);
+    expect([...mapMangaLabels(db, 'J', ['n55', '10'])]).toEqual([['m10', 10]]);
     db.close();
   });
 

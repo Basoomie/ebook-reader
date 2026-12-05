@@ -1,0 +1,182 @@
+/**
+ * The source rule for a manga's genres (decided with the user 2026-12-05: "genres are facts": a
+ * genre is written only when a source states it). A genre is true when
+ *   - the publisher's categories or description name it (the store record stage 4 identified),
+ *   - Japanese Wikipedia's infobox ジャンル names it, or
+ *   - MyAnimeList AND AniList both list it.
+ * Measured on 218 labeled units (two blind samples): 154 get a term, 94.4 % right against the
+ * frozen labels, the rest mostly gaps in the labels, not wrong terms.
+ */
+import type { AniHit, MalPage } from './parse';
+
+type Rule = [RegExp, string[]];
+
+/** Words (categories, 'ジャンル') → ids. */
+const WORDS: Rule[] = [
+  [/ラブコメ/, ['romance', 'comedy', 'romcom']],
+  [/恋愛|ラブストーリー|ラブ・ストーリー|ロマンス/, ['romance']],
+  [/ギャグ|コメディ/, ['comedy']],
+  [/ファンタジー/, ['fantasy']],
+  [/異世界/, ['isekai']],
+  [/転生/, ['reincarnation']],
+  [/(^|[^A-Za-z])SF|サイエンス・?フィクション/, ['scifi']],
+  [/学園/, ['school']],
+  [/日常/, ['slice']],
+  [/百合/, ['yuri']],
+  [/ボーイズラブ|(^|[^A-Za-z])BL([^A-Za-z]|$)/, ['bl']],
+  [/グルメ|料理/, ['cooking']],
+  [/冒険/, ['adventure']],
+  [/バトル|アクション/, ['action']],
+  [/ホラー|ゾンビ/, ['horror']],
+  [/ミステリー|推理|サスペンス/, ['mystery']],
+  [/ハーレム/, ['harem']],
+  [
+    /スポーツ|テニス|野球|サッカー|バスケ|バレーボール|ボクシング|ゴルフ|陸上|水泳|競馬/,
+    ['sports'],
+  ],
+];
+/** The description names fewer things: only what a blurb states outright. */
+const DESCRIPTION_WORDS: Rule[] = [
+  [/ラブコメ/, ['romance', 'comedy', 'romcom']],
+  [/百合/, ['yuri']],
+  [/ボーイズラブ/, ['bl']],
+  [/異世界/, ['isekai']],
+  [/転生/, ['reincarnation']],
+  [/ハーレム/, ['harem']],
+];
+/** The category every manga carries; it says nothing about the story. */
+const GENERIC_CATEGORY = /コミック・ラノベ・BL|コミック・アニメ・BL/;
+
+const MAL_IDS: Record<string, string> = {
+  Action: 'action',
+  Adventure: 'adventure',
+  Comedy: 'comedy',
+  Drama: 'drama',
+  Fantasy: 'fantasy',
+  Horror: 'horror',
+  Mystery: 'mystery',
+  Suspense: 'mystery',
+  Romance: 'romance',
+  'Sci-Fi': 'scifi',
+  'Slice of Life': 'slice',
+  Sports: 'sports',
+  Ecchi: 'ecchi',
+  Erotica: 'adult',
+  'Girls Love': 'yuri',
+  'Boys Love': 'bl',
+  Gourmet: 'cooking',
+  School: 'school',
+  Harem: 'harem',
+  'Reverse Harem': 'harem',
+  Isekai: 'isekai',
+  Reincarnation: 'reincarnation',
+  'Gag Humor': 'comedy',
+};
+const ANI_GENRES: Record<string, string> = {
+  Action: 'action',
+  Adventure: 'adventure',
+  Comedy: 'comedy',
+  Drama: 'drama',
+  Ecchi: 'ecchi',
+  Fantasy: 'fantasy',
+  Horror: 'horror',
+  Mystery: 'mystery',
+  Romance: 'romance',
+  'Sci-Fi': 'scifi',
+  'Slice of Life': 'slice',
+  Sports: 'sports',
+  Thriller: 'mystery',
+};
+const ANI_TAGS: Record<string, string> = {
+  Isekai: 'isekai',
+  Reincarnation: 'reincarnation',
+  School: 'school',
+  'Female Harem': 'harem',
+  'Male Harem': 'harem',
+  Yuri: 'yuri',
+  "Boys' Love": 'bl',
+  Cooking: 'cooking',
+  Food: 'cooking',
+  Zombie: 'horror',
+};
+/** An AniList tag counts from this rank (percent of voters). */
+export const ANI_TAG_MIN_RANK = 60;
+
+const fromWords = (rules: Rule[], text: string | null | undefined): Set<string> => {
+  const s = new Set<string>();
+  if (!text) return s;
+  for (const [re, ids] of rules) if (re.test(text)) ids.forEach((i) => s.add(i));
+  return s;
+};
+
+/** The publisher's own words (the identified record's categories and description). */
+export function fromPublisher(
+  categories: readonly string[],
+  description: string | null,
+): Set<string> {
+  const cats = categories.filter((c) => !GENERIC_CATEGORY.test(c)).join(' ');
+  const desc = (description ?? '').replace(/『[^』]*』/g, '').replace(/アンチハーレム/g, '');
+  return new Set([...fromWords(WORDS, cats), ...fromWords(DESCRIPTION_WORDS, desc)]);
+}
+
+/** The ids MyAnimeList lists (genres and themes). */
+export function malIds(p: Pick<MalPage, 'genres' | 'themes'> | null): Set<string> {
+  return new Set(
+    [...(p?.genres ?? []), ...(p?.themes ?? [])]
+      .map((x) => MAL_IDS[x])
+      .filter((x): x is string => !!x),
+  );
+}
+
+/** The ids AniList lists (genres and the non-spoiler tags of rank ≥ ANI_TAG_MIN_RANK). */
+export function aniIds(h: Pick<AniHit, 'genres' | 'tags'> | null): Set<string> {
+  const s = new Set<string>();
+  if (!h) return s;
+  for (const g of h.genres) if (ANI_GENRES[g]) s.add(ANI_GENRES[g]);
+  for (const t of h.tags)
+    if (t.rank >= ANI_TAG_MIN_RANK && ANI_TAGS[t.name]) s.add(ANI_TAGS[t.name]);
+  return s;
+}
+
+export type CatalogSource = 'publisher' | 'wikipedia' | 'catalogs';
+
+export interface CatalogInputs {
+  categories: readonly string[];
+  description: string | null;
+  wikiGenre: string | null;
+  mal: Pick<MalPage, 'genres' | 'themes'> | null;
+  ani: Pick<AniHit, 'genres' | 'tags'> | null;
+}
+
+/** The ids a source states for the book, each with the source that states it (a first only). */
+export function catalogTerms(i: CatalogInputs): Map<string, CatalogSource> {
+  const out = new Map<string, CatalogSource>();
+  const put = (ids: Iterable<string>, s: CatalogSource) => {
+    for (const id of ids) if (!out.has(id)) out.set(id, s);
+  };
+  put(fromPublisher(i.categories, i.description), 'publisher');
+  put(fromWords(WORDS, i.wikiGenre), 'wikipedia');
+  const ani = aniIds(i.ani);
+  put(
+    [...malIds(i.mal)].filter((x) => ani.has(x)),
+    'catalogs',
+  );
+  if (out.has('romance') && out.has('comedy') && !out.has('romcom'))
+    out.set('romcom', out.get('romance')!);
+  return out;
+}
+
+/**
+ * The story tags the models may still give a manga: the ones that held on both blind samples
+ * (every other model-given term on a manga is dropped; the catalogs decide the rest).
+ */
+export const MANGA_MODEL_TERMS: ReadonlySet<string> = new Set([
+  'romance',
+  'school',
+  'modern',
+  'yuri',
+  'harem',
+  'cooking',
+  'sports',
+  'bl',
+]);

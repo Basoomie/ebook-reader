@@ -439,6 +439,10 @@ export const CALIBRE_FETCH_SITES = [
   // Ids of another volume (wrong-volume/, 2026-11-30): openBD's record of each ISBN, up to 1,000
   // ISBNs per POST. Fetcher 1.8.0 and later only.
   'openbd',
+  // Manga genres from the catalogs (stage5/catalogs/, 2026-12-05): MyAnimeList's manga pages and
+  // search, and Japanese Wikipedia's API. Fetcher 1.9.0 and later only.
+  'myanimelist',
+  'jawiki',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -906,6 +910,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       anilist: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       openbd: { enabled: true, intervalSeconds: 2, inFlight: 1 },
+      // The measured pace of the catalog lookups (2.5 s between MyAnimeList requests ran 218
+      // series without a refusal); Wikipedia's API asks for one request at a time.
+      myanimelist: { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      jawiki: { enabled: true, intervalSeconds: 1, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },

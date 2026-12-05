@@ -112,3 +112,43 @@ describe('画像のみ is never added to a book whose file has text (stage 5 rul
     expect(ch.remove).toEqual([]);
   });
 });
+
+describe('画像のみ stays on a book whose file is pictures only (stage 5 rules 6)', () => {
+  it('a text format decided from a record neither replaces it nor is added', async () => {
+    const { tagChange } = await import('../src/cleanup/stage5/decide');
+    // 学戦都市アスタリスク (manga-library, 907 characters): the record says light novel.
+    const ch = tagChange(
+      ['comedy'],
+      'light novel',
+      ['画像のみ', '学園'],
+      [],
+      [],
+      undefined,
+      [],
+      true,
+    );
+    expect(ch.remove).toEqual([]);
+    expect(ch.add.includes('ライトノベル')).toBe(false);
+    // Nonfiction likewise; a book without 画像のみ is decided as before.
+    expect(tagChange([], 'nonfiction', ['画像のみ'], [], [], undefined, [], true)).toEqual({
+      add: [],
+      remove: [],
+    });
+    expect(tagChange([], 'nonfiction', ['社会'], [], [], undefined, [], true).add).toEqual([
+      'ノンフィクション',
+    ]);
+  });
+  it('a manga or image-only format still decides as before', async () => {
+    const { tagChange } = await import('../src/cleanup/stage5/decide');
+    const m = tagChange([], 'manga', ['画像のみ'], [], [], undefined, [], true);
+    expect(m.add).toEqual(['マンガ']);
+    expect(m.remove).toEqual(['画像のみ']);
+    expect(tagChange([], 'image-only', ['マンガ'], [], [], undefined, [], true).add).toEqual([
+      '画像のみ',
+    ]);
+  });
+  it('without the picture-only fact a text format replaces it (a file with text)', async () => {
+    const { tagChange } = await import('../src/cleanup/stage5/decide');
+    expect(tagChange([], 'nonfiction', ['画像のみ'], [], []).remove).toEqual(['画像のみ']);
+  });
+});
