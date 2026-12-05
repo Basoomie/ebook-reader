@@ -97,6 +97,7 @@ import { booksWithReaderData } from './handoff';
 import { LinkDiscovery } from './stage4/link-discovery';
 import { BookmeterListings } from './stage4/bookmeter-listing';
 import { CALIBRE_FETCH_SITES, type FetchSite } from './settings';
+import { MangaCatalogs } from './stage5/catalogs/store';
 import {
   BUILT_STAGES,
   PREVIEW_ONLY_STAGES,
@@ -741,6 +742,7 @@ export class CleanupService {
             analysis: analysis4,
             stage4Ai: stage4Ai,
             dbDir: opts.dbDir ?? null,
+            catalogs: new MangaCatalogs(opts.cleanup, this.fetchQueue),
             log: this.log,
           })
         : null;

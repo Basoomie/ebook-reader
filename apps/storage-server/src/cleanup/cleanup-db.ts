@@ -4204,6 +4204,31 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_epub_follow_store ON calibre_epub_follow (library_id) WHERE store_due = 1;
     `,
   },
+  {
+    version: 65,
+    name: 'Manga genres from the catalogs',
+    // 2026-12-05 (manga-anilist-evidence-plan.md, "Genres from the sources"; the user's "Yes, build
+    // it"): one row per manga work (its series name or title with its authors) looked up on
+    // AniList, MyAnimeList and Japanese Wikipedia by stage 5 (stage5/catalogs/lookup.ts): `st_json`
+    // the resumable lookup (its fetch requests), `result_json` what the catalogs state. Nothing
+    // else changes.
+    sql: `
+      CREATE TABLE manga_catalog_units (
+        library_id   TEXT NOT NULL,
+        unit_key     TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        authors_json TEXT NOT NULL CHECK (json_valid(authors_json)),
+        rules        INTEGER NOT NULL,
+        state        TEXT NOT NULL CHECK (state IN ('open', 'done')),
+        st_json      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(st_json)),
+        result_json  TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
+        priority     INTEGER NOT NULL DEFAULT 0,
+        updated_at   INTEGER NOT NULL,
+        PRIMARY KEY (library_id, unit_key)
+      ) WITHOUT ROWID;
+      CREATE INDEX manga_catalog_units_open ON manga_catalog_units (library_id, priority DESC, updated_at) WHERE state = 'open';
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

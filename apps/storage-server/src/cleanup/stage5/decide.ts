@@ -39,7 +39,7 @@ import type { Format } from '../stage4/rules-v3';
  */
 export const STAGE5_RULES_VERSION = 5;
 
-export type Source = 'models' | 'ranobedb' | 'store';
+export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
 /** One book's own terms, with where each came from. */
 export interface OwnTerms {
@@ -87,6 +87,31 @@ export function ownTerms(i: OwnInputs): OwnTerms {
   if (i.ranobedbTags) for (const id of fromRanobedb(i.ranobedbTags)) add(id, 'ranobedb');
   for (const id of fromStoreCategories(i.storeCategories)) add(id, 'store');
   return { terms, asked: !!(a && b), oneModel };
+}
+
+/**
+ * A manga's own terms from the sources (manga genres from the catalogs, 2026-12-05; "genres are
+ * facts": a term is written only when a source states it): the models' terms are dropped except
+ * the ones that held on both blind samples (`modelTerms`) and the adaptation tags, and every
+ * term a source states (`stated`: the publisher, Wikipedia, MyAnimeList AND AniList) is added.
+ */
+export function mangaOwn(
+  own: OwnTerms,
+  stated: ReadonlyMap<string, string>,
+  modelTerms: ReadonlySet<string>,
+): OwnTerms {
+  const terms: Record<string, Source[]> = {};
+  for (const [id, src] of Object.entries(own.terms)) {
+    const keep = src.filter(
+      (x) => x !== 'models' || modelTerms.has(id) || BY_ID.get(id)?.kind === 'adaptation',
+    );
+    if (keep.length) terms[id] = keep;
+  }
+  for (const id of stated.keys()) {
+    const l = (terms[id] ??= []);
+    if (!l.includes('catalogs')) l.push('catalogs');
+  }
+  return { ...own, terms };
 }
 
 /** Where a series' term came from: which books, by which source. */

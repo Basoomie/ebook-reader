@@ -51,6 +51,7 @@ import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
 import {
   STAGE5_RULES_VERSION,
   byKind,
+  mangaOwn,
   ownTerms,
   seriesUnion,
   tagChange,
@@ -73,6 +74,10 @@ import {
   type Stage5Answer,
 } from './prompt';
 import { BY_ID, FORMAT_TAGS, GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
+import { CATALOG_RULES_VERSION } from './catalogs/lookup';
+import { catalogTerms, MANGA_MODEL_TERMS } from './catalogs/rules';
+import type { CatalogResult } from './catalogs/lookup';
+import { unitKeyOf, type MangaCatalogs } from './catalogs/store';
 
 const STAGE = 5;
 /**
@@ -96,7 +101,15 @@ class Yielder {
   }
 }
 
-export type Stage5Phase = 'marks' | 'evidence' | 'models' | 'decide' | 'gate' | 'propose' | 'done';
+export type Stage5Phase =
+  | 'marks'
+  | 'evidence'
+  | 'models'
+  | 'catalogs'
+  | 'decide'
+  | 'gate'
+  | 'propose'
+  | 'done';
 
 /** Scores of one view of the labeled books (genres with subjects, and tags). */
 export interface GateView {
@@ -190,6 +203,8 @@ export interface Stage5Progress {
   counts: Stage5Counts | null;
   phaseStartedAt?: number;
   phaseStartDone?: number;
+  /** The catalogs phase has opened every manga work (then it waits for the lookups). */
+  catalogsWalked?: boolean;
   /** Books the propose phase has worked through (the cursor is a Calibre id, not a count). */
   proposed?: number;
   modelsStart?: { at: number; done: Record<string, number> } | null;
@@ -207,6 +222,12 @@ export interface Stage5Deps {
   analysis: Stage4Analysis;
   stage4Ai: Stage4Ai;
   dbDir?: string | null;
+  /**
+   * Manga genres from the catalogs (2026-12-05): a manga's genres and tags come from what a
+   * source states (the publisher, Wikipedia, MyAnimeList AND AniList), not from the models.
+   * Without it a manga is decided as before.
+   */
+  catalogs?: MangaCatalogs | null;
   log?: (m: string) => void;
 }
 
@@ -228,6 +249,7 @@ export function stage5RulesKey(
   db: Database.Database,
   stage4AiFinishedAt: number | null,
   rereadChanged = 0,
+  catalogs = 0,
 ): string {
   const s = getSettings(db);
   // Stage 4's re-read pass (REREAD_VERSION) changes books' file reads after its AI check: the
@@ -239,6 +261,9 @@ export function stage5RulesKey(
     s.gate.stage5,
     s.customTags,
     ...(rereadChanged ? [rereadChanged] : []),
+    // Manga genres from the catalogs: only a library with manga books (the text libraries' keys
+    // stay as they were).
+    ...(catalogs ? [`catalogs${catalogs}`] : []),
   ]);
 }
 
@@ -314,7 +339,13 @@ export class Stage5 {
     p.phase = phase;
     p.cursor = 0;
     p.phaseStartedAt = Date.now();
-    p.phaseStartDone = phase === 'decide' ? p.decided : 0;
+    if (phase === 'decide') this.catalogResultsCache = null;
+    p.phaseStartDone =
+      phase === 'decide'
+        ? p.decided
+        : phase === 'catalogs' && this.deps.catalogs
+          ? this.deps.catalogs.progress(this.deps.libraryId).done
+          : 0;
     p.proposed = 0;
     p.modelsStart =
       phase === 'models' ? { at: Date.now(), done: this.doneByModel(p.analysisId) } : null;
@@ -378,7 +409,8 @@ export class Stage5 {
     const ai4 = this.deps.stage4Ai.progress();
     return (
       p.askKey !== stage5AskKey(this.db) ||
-      p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4))
+      p.rulesKey !==
+        stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4), this.catalogsPart(p4))
     );
   }
 
@@ -445,6 +477,15 @@ export class Stage5 {
         else if (secs !== null) secs = Math.max(secs, own);
       }
       return { phase: p.phase, done, total, secondsLeft: secs };
+    }
+    if (p.phase === 'catalogs' && this.deps.catalogs) {
+      const c = this.deps.catalogs.progress(this.deps.libraryId);
+      return {
+        phase: p.phase,
+        done: c.done,
+        total: c.total,
+        secondsLeft: since(c.done, c.total),
+      };
     }
     if (p.phase === 'evidence')
       return {
@@ -520,7 +561,8 @@ export class Stage5 {
         this.redo(p);
         this.next(p, 'models');
       } else if (
-        p.rulesKey !== stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4))
+        p.rulesKey !==
+        stage5RulesKey(this.db, ai4?.finishedAt ?? null, rereadChangedOf(p4), this.catalogsPart(p4))
       ) {
         // Stage 4 decided again, or the bars or the custom tags changed: the evidence (Calibre's
         // title, the format, the description) is built again; the answers stay where it is the same.
@@ -558,6 +600,16 @@ export class Stage5 {
           const r = await this.modelsStep(p, shouldStop);
           this.time(p, 'models', Date.now() - t0, 0);
           if (r === 'done') {
+            this.next(p, 'catalogs');
+            return 'more';
+          }
+          this.save(p);
+          return r;
+        }
+        case 'catalogs': {
+          const r = await this.catalogsStep(p4, p, shouldStop);
+          this.time(p, 'catalogs', Date.now() - t0, 0);
+          if (r === 'done') {
             this.next(p, 'decide');
             return 'more';
           }
@@ -581,7 +633,12 @@ export class Stage5 {
           const r = await this.proposeStep(p4, p, shouldStop);
           this.time(p, 'propose', Date.now() - t0, r.items);
           if (r.finished) {
-            p.rulesKey = stage5RulesKey(this.db, p.stage4AiFinishedAt, p.stage4RereadChanged ?? 0);
+            p.rulesKey = stage5RulesKey(
+              this.db,
+              p.stage4AiFinishedAt,
+              p.stage4RereadChanged ?? 0,
+              this.catalogsPart(p4),
+            );
             p.finishedAt = Date.now();
             this.next(p, 'done');
             this.deps.log?.(
@@ -885,6 +942,76 @@ export class Stage5 {
     return r.sent > 0 || r.answered > 0 ? 'more' : 'wait';
   }
 
+  private catalogResultsCache: { key: string; map: Map<string, CatalogResult> } | null = null;
+  /** The finished lookups of this library (read once per analysis and decide). */
+  private catalogResults(p4: Stage4Progress): Map<string, CatalogResult> {
+    // Read again at the start of every decide phase (next() clears it): the lookups may have moved.
+    const key = `${p4.analysisId}|${this.progress()?.analysisId}`;
+    if (this.catalogResultsCache?.key !== key)
+      this.catalogResultsCache = { key, map: this.deps.catalogs!.results(p4.libraryId) };
+    return this.catalogResultsCache.map;
+  }
+
+  /** The catalogs' rules version while this library has manga books to look up, else 0. */
+  private catalogsPart(p4: Stage4Progress): number {
+    if (!this.deps.catalogs) return 0;
+    const m = this.mangaNow(p4);
+    return m === 'all' || m.size > 0 ? CATALOG_RULES_VERSION : 0;
+  }
+
+  /** The work a manga book is looked up as: its Calibre series, else its title. */
+  private workOf(p4: Stage4Progress, calibreId: number, title: string): string {
+    return (this.extras(p4).get(calibreId)?.series ?? title).trim();
+  }
+
+  /**
+   * Manga genres from the catalogs: every manga work is opened (labeled books' first), then the
+   * lookups run through the fetch queue until each has its answer. Nothing is decided for a manga
+   * before its work is answered (a refused request waits, it never counts as "not found").
+   */
+  private async catalogsStep(
+    p4: Stage4Progress,
+    p: Stage5Progress,
+    shouldStop: () => boolean,
+  ): Promise<Stage5StepResult> {
+    const cats = this.deps.catalogs;
+    if (!cats) return 'done';
+    const manga = this.mangaNow(p4);
+    if (manga !== 'all' && manga.size === 0) return 'done';
+    const runner = this.deps.runner;
+    if (!p.catalogsWalked) {
+      const rows = this.slice(this.books(p4), p.cursor, SLICE);
+      if (!rows.length) {
+        p.catalogsWalked = true;
+        return 'more';
+      }
+      const labeled = this.labeledSet(p4).ids;
+      const units: { name: string; authors: string[]; priority: number }[] = [];
+      const y = new Yielder();
+      for (const r of rows) {
+        await y.maybe();
+        p.cursor = r.calibre_id;
+        if (!inManga(manga, r.calibre_uuid)) continue;
+        const ev = runner.evidenceOf<Stage5Item>(
+          STAGE5_SPEC,
+          this.itemKey(p4.libraryId, r.calibre_uuid),
+        );
+        if (!ev) continue;
+        units.push({
+          name: this.workOf(p4, r.calibre_id, ev.evidence.title),
+          authors: ev.evidence.authors,
+          priority: labeled.has(r.calibre_id) ? 10 : 0,
+        });
+      }
+      cats.ensure(p4.libraryId, units);
+      return 'more';
+    }
+    const r = cats.step(p4.libraryId, 80);
+    if (r.open === 0) return 'done';
+    if (shouldStop()) return 'more';
+    return r.moved > 0 ? 'more' : 'wait';
+  }
+
   private async decideStep(
     p4: Stage4Progress,
     p: Stage5Progress,
@@ -894,6 +1021,10 @@ export class Stage5 {
     const rows = this.slice(this.books(p4), p.cursor, SLICE);
     if (!rows.length) return { finished: true, items: 0 };
     const now = Date.now();
+    // Manga genres from the catalogs: the finished lookups, once per run of the phase.
+    const cats = this.deps.catalogs;
+    const manga = cats ? this.mangaNow(p4) : null;
+    const results = cats ? this.catalogResults(p4) : null;
     const out = [];
     const y = new Yielder();
     for (const r of rows) {
@@ -906,13 +1037,28 @@ export class Stage5 {
         const b = runner.answerOf(STAGE5_SPEC, 'secondary', key);
         const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
         const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
-        const own = ownTerms({
+        let own = ownTerms({
           primary: pa,
           secondary: pb,
           ranobedbTags: ev.evidence.ranobedb_tags,
           storeCategories: ev.evidence.amazon_categories,
           adaptationText: adaptationText(ev.evidence),
         });
+        if (manga && results && inManga(manga, r.calibre_uuid)) {
+          const work = this.workOf(p4, r.calibre_id, ev.evidence.title);
+          const c: CatalogResult | undefined = results.get(unitKeyOf(work, ev.evidence.authors));
+          own = mangaOwn(
+            own,
+            catalogTerms({
+              categories: ev.evidence.amazon_categories,
+              description: ev.evidence.description,
+              wikiGenre: c?.wiki?.genre ?? null,
+              mal: c?.mal ?? null,
+              ani: c?.ani ?? null,
+            }),
+            MANGA_MODEL_TERMS,
+          );
+        }
         if (own.asked) p.asked += 1;
         p.oneModel += own.oneModel;
         p.droppedTerms += (pa?.dropped ?? 0) + (pb?.dropped ?? 0);

@@ -50,6 +50,9 @@ const ANILIST_SITES = new Set<string>(['anilist']);
 /** Ids of another volume: openBD (its host) from fetcher 1.8.0. */
 export const OPENBD_SITES_VERSION = '1.8.0';
 const OPENBD_SITES = new Set<string>(['openbd']);
+/** Manga genres from the catalogs: MyAnimeList and Japanese Wikipedia (their hosts) from 1.9.0. */
+export const CATALOG_SITES_VERSION = '1.9.0';
+const CATALOG_SITES = new Set<string>(['myanimelist', 'jawiki']);
 
 /** True when version a.b.c is at least min (an unknown version counts as older). */
 export function versionAtLeast(v: string | null, min: string): boolean {
@@ -433,6 +436,7 @@ export class FetchQueue {
     const intlSites = versionAtLeast(fetcherVersion, AUDIBLE_INTL_VERSION);
     const anilistSites = versionAtLeast(fetcherVersion, ANILIST_SITES_VERSION);
     const openbdSites = versionAtLeast(fetcherVersion, OPENBD_SITES_VERSION);
+    const catalogSites = versionAtLeast(fetcherVersion, CATALOG_SITES_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
     // (found live 2026-11-18: 50 searches answered in a day, 30,103 waiting).
@@ -452,6 +456,7 @@ export class FetchQueue {
       if (!intlSites && AUDIBLE_INTL_SITES.has(site)) continue;
       if (!anilistSites && ANILIST_SITES.has(site)) continue;
       if (!openbdSites && OPENBD_SITES.has(site)) continue;
+      if (!catalogSites && CATALOG_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {
         if (b.until) soonest = Math.min(soonest, b.until);

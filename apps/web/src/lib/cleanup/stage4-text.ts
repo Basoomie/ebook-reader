@@ -178,7 +178,9 @@ export const SITE_NAMES: Record<string, string> = {
   sudachi: 'Generated readings (Sudachi)',
   ndlsearch: 'NDL Search (ISBN records, manga credits)',
   googlebooks: 'Google Books (book pages)',
-  openbd: 'openBD (ISBN records)'
+  openbd: 'openBD (ISBN records)',
+  myanimelist: 'MyAnimeList (manga genres)',
+  jawiki: 'Japanese Wikipedia (manga genres)'
 };
 
 export const FIELD_NAMES: Record<string, string> = {
