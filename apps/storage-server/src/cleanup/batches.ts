@@ -689,16 +689,11 @@ export class BatchService {
     }
     const ok = candidates.filter((c) => !verdict.changedIds.includes(c.id));
     if (ok.length === 0) return { batch: null, reason: null };
-    return {
-      batch: this.createBatch(
-        stage,
-        libraryId,
-        'apply',
-        null,
-        ok.map((c) => c.id),
-      ),
-      reason: null,
-    };
+    return this.createApplyBatch(
+      stage,
+      libraryId,
+      ok.map((c) => c.id),
+    );
   }
 
   /**
@@ -850,6 +845,111 @@ export class BatchService {
     };
   }
 
+  /**
+   * A planner's apply batch. Planners check open() first, then read for seconds (snapshots,
+   * files, the index) before they plan; meanwhile another planner (stage 4's round runs on
+   * every fetch answer) may have planned the same changes. So the check is made again here,
+   * in the same transaction as the insert, and only changes still proposed are taken.
+   */
+  createApplyBatch(
+    stage: number,
+    libraryId: string,
+    changeIds: number[],
+    now = Date.now(),
+  ): { batch: BatchRow | null; reason: string | null } {
+    return this.db.transaction(() => {
+      if (this.open()) return { batch: null, reason: 'A batch is being applied' };
+      const still = this.db.prepare(
+        `SELECT 1 FROM proposed_changes WHERE id = ? AND state = 'proposed' AND batch_id IS NULL`,
+      );
+      const ids = changeIds.filter((cid) => still.get(cid) !== undefined);
+      if (ids.length === 0) return { batch: null, reason: null };
+      return { batch: this.createBatch(stage, libraryId, 'apply', null, ids, now), reason: null };
+    })();
+  }
+
+  /**
+   * Puts right what planners racing each other left before createApplyBatch (2026-12-04,
+   * manga-library: 94 planned batches of the same 248 stage-4 changes while the first was
+   * being written). An apply batch never claimed whose changes an earlier open batch already
+   * holds is removed with its items (nothing was ever written by it); every proposal that
+   * pointed at a removed batch points again at the earliest batch that holds it, or, queued
+   * in none, is a proposal again. Runs at start; finds nothing once planners can't race.
+   */
+  repairDuplicateBatches(now = Date.now()): {
+    removed: string[];
+    repointed: number;
+    freed: number;
+  } {
+    return this.db.transaction(() => {
+      const open = this.db
+        .prepare(
+          `SELECT id, stage, claimed_at FROM batches
+           WHERE kind = 'apply' AND state IN ('planned', 'claimed') ORDER BY created_at, rowid`,
+        )
+        .all() as { id: string; stage: number; claimed_at: number | null }[];
+      const itemsOf = this.db.prepare(
+        'SELECT change_id, state FROM batch_items WHERE batch_id = ?',
+      );
+      const held = new Set<number>();
+      const removed: string[] = [];
+      for (const b of open) {
+        const items = itemsOf.all(b.id) as { change_id: number; state: string }[];
+        const dup =
+          b.stage !== EDIT_STAGE &&
+          b.claimed_at === null &&
+          items.length > 0 &&
+          items.every((i) => i.state === 'pending') &&
+          items.some((i) => held.has(i.change_id));
+        if (dup) {
+          removed.push(b.id);
+          continue;
+        }
+        for (const i of items) held.add(i.change_id);
+      }
+      if (removed.length === 0) return { removed, repointed: 0, freed: 0 };
+      const gone = new Set(removed);
+      const changes = new Set<number>();
+      for (const id of removed)
+        for (const i of itemsOf.all(id) as { change_id: number }[]) changes.add(i.change_id);
+      for (const id of removed) {
+        this.db.prepare('DELETE FROM batch_items WHERE batch_id = ?').run(id);
+        this.db.prepare('DELETE FROM batch_item_counts WHERE batch_id = ?').run(id);
+        this.db.prepare('DELETE FROM batches WHERE id = ?').run(id);
+      }
+      const holder = this.db.prepare(
+        `SELECT b.id FROM batch_items i JOIN batches b ON b.id = i.batch_id
+         WHERE i.change_id = ? AND b.kind = 'apply' ORDER BY b.created_at, b.rowid LIMIT 1`,
+      );
+      const cur = this.db.prepare('SELECT state, batch_id FROM proposed_changes WHERE id = ?');
+      const point = this.db.prepare(
+        'UPDATE proposed_changes SET batch_id = ?, updated_at = ? WHERE id = ?',
+      );
+      const free = this.db.prepare(
+        `UPDATE proposed_changes SET state = 'proposed', batch_id = NULL, updated_at = ? WHERE id = ?`,
+      );
+      let repointed = 0;
+      let freed = 0;
+      for (const cid of changes) {
+        const p = cur.get(cid) as { state: string; batch_id: string | null } | undefined;
+        if (!p || p.batch_id === null || !gone.has(p.batch_id)) continue;
+        const h = holder.get(cid) as { id: string } | undefined;
+        if (h) {
+          point.run(h.id, now, cid);
+          repointed++;
+        } else if (p.state === 'queued') {
+          free.run(now, cid);
+          freed++;
+        }
+      }
+      this.deps.log?.(
+        `Cleanup: removed ${removed.length} duplicate planned batches (${removed.join(', ')}); ` +
+          `${repointed} changes point at the batch that holds them, ${freed} proposed again`,
+      );
+      return { removed, repointed, freed };
+    })();
+  }
+
   createBatch(
     stage: number,
     libraryId: string,
@@ -860,6 +960,11 @@ export class BatchService {
   ): BatchRow {
     const id = randomUUID();
     this.db.transaction(() => {
+      // One cleanup batch at a time (one writer): the user's edits are the only apply batches
+      // planned beside an open one. A planner reaches this through createApplyBatch, which
+      // checks first; this is the backstop.
+      if (kind === 'apply' && stage !== EDIT_STAGE && this.open())
+        throw new BatchError(409, 'busy', 'Another batch is open; the batch was not planned');
       this.db
         .prepare(
           `INSERT INTO batches (id, stage, library_id, kind, undo_of, state, item_count, created_at, updated_at)
@@ -876,10 +981,20 @@ export class BatchService {
       if (stage === EDIT_STAGE)
         this.db.prepare('UPDATE batches SET snapshot_saved = 1 WHERE id = ?').run(id);
       if (kind === 'apply') {
+        // Only a change still proposed is queued: one already in a batch (or decided since)
+        // is never queued twice (2026-12-04: concurrent planners queued 248 changes 94 times).
         const queue = this.db.prepare(
-          `UPDATE proposed_changes SET state = 'queued', batch_id = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE proposed_changes SET state = 'queued', batch_id = ?, updated_at = ?
+           WHERE id = ? AND state = 'proposed'`,
         );
-        for (const cid of changeIds) queue.run(id, now, cid);
+        for (const cid of changeIds) {
+          if (queue.run(id, now, cid).changes !== 1)
+            throw new BatchError(
+              409,
+              'not_proposed',
+              `Change ${cid} is no longer a proposal; the batch was not planned`,
+            );
+        }
       }
     })();
     this.deps.log?.(`Cleanup: planned ${kind} batch ${id} (${changeIds.length} items)`);

@@ -59,11 +59,14 @@ function stamp(db: Database.Database): string | null {
     const a = db
       .prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM calibre_arrival_batch_items')
       .get() as { n: number; u: number | null };
-    // The formats pass's written conversions (their proposals follow a moved book: rekey.ts).
+    // The formats pass's conversions (their proposals follow a moved book: rekey.ts). Written ones,
+    // and those recorded skipped: a content-server timeout hides a finished add_format
+    // (japanese-library 2590, 2026-12-04: Calibre holds the EPUB, its change says skipped). Never
+    // written, the book has no EPUB of ours; a later EPUB of its own only loses its file facts.
     const f = db
       .prepare(
         `SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM proposed_changes INDEXED BY proposed_changes_stage
-         WHERE stage = 12 AND state = 'applied'`,
+         WHERE stage = 12 AND state IN ('applied', 'skipped')`,
       )
       .get() as { n: number; u: number | null };
     const m = db.prepare('SELECT MAX(id) AS n, MAX(undone_at) AS u FROM calibre_moves').get() as {
@@ -101,7 +104,7 @@ export function convertedKinds(
          json_extract(b.result_json, '$.method') AS m
        FROM proposed_changes AS p INDEXED BY proposed_changes_stage
          JOIN calibre_format_books b ON b.change_id = p.id
-       WHERE p.stage = 12 AND p.state = 'applied' AND p.field = 'epub'`,
+       WHERE p.stage = 12 AND p.state IN ('applied', 'skipped') AND p.field = 'epub'`,
     )
     .all() as { u: string; sf: string | null; m: string | null }[])
     if (formatPlaceholder(r.m, r.sf)) kinds.set(r.u, 'placeholder');

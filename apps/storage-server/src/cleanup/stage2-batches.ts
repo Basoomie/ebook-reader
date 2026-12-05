@@ -813,10 +813,7 @@ export class Stage2Batches {
       })();
     }
     if (keep.length === 0) return { batch: null, reason: null };
-    return {
-      batch: this.batches.createBatch(this.stage, libraryId, 'apply', null, keep),
-      reason: null,
-    };
+    return this.batches.createApplyBatch(this.stage, libraryId, keep);
   }
 
   /** The snapshot time liftNameHolds last looked at (it reads the snapshot only when it changed). */
@@ -1109,9 +1106,16 @@ export class Stage2Batches {
   }
 
   /**
-   * Calibre still has the analysed value, or a value stage 2 itself wrote since (a review
-   * decision after the normalization was applied): that is not a user's edit. Returns the
+   * Calibre still has the analysed value, or a value this same stage wrote since (stage 2: a
+   * review decision after the normalization was applied): that is not a user's edit. Returns the
    * value Calibre has (it becomes the undo record's old value), or null.
+   *
+   * Only this stage's own write counts (2026-12-04): applied_values holds every stage's writes,
+   * and a proposal of one stage made before another stage wrote the field never saw that value,
+   * so writing its whole new value put an older decision over a newer one (jl's stage-2 batch
+   * 4b15bab7 took off stage 4's store links of 2 books written an hour before; on 11-23 stage 2
+   * put 10 titles back to its 11-15 form over stage 4's). Such a change is skipped as changed
+   * since the analysis; the stage decides it again from what Calibre holds.
    */
   private matchingOld(
     libraryId: string,
@@ -1123,9 +1127,13 @@ export class Stage2Batches {
     if (fieldEquals(field, current, old)) return { value: old };
     const own = this.db
       .prepare(
-        'SELECT value_json FROM applied_values WHERE library_id = ? AND calibre_uuid = ? AND field = ?',
+        `SELECT a.value_json FROM applied_values a JOIN batches b ON b.id = a.batch_id
+         WHERE a.library_id = ? AND a.calibre_uuid = ? AND a.field = ?
+           AND (b.stage = ? OR ? = ${EDIT_STAGE})`,
       )
-      .get(libraryId, uuid, field) as { value_json: string } | undefined;
+      // The user's own edit is newer than any cleanup decision: it is written over a value any
+      // stage wrote since the form was opened, as before.
+      .get(libraryId, uuid, field, this.stage, this.stage) as { value_json: string } | undefined;
     if (own) {
       const v = JSON.parse(own.value_json) as unknown;
       if (fieldEquals(field, current, v, false)) return { value: v };

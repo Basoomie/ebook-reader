@@ -62,6 +62,7 @@
   import BookLinksSettings from '$lib/components/settings/book-links-settings.svelte';
   import NativelyLevelSettings from '$lib/components/settings/natively-level-settings.svelte';
   import StoreRatingsSettings from '$lib/components/settings/store-ratings-settings.svelte';
+  import AudiobookHideSettings from '$lib/components/settings/audiobook-hide-settings.svelte';
   import BookmeterSettings from '$lib/components/settings/bookmeter-settings.svelte';
   import {
     bookLinksMoreAs$,
@@ -1784,6 +1785,10 @@
       </SettingRow>
       <SettingRow id="store-ratings" shared layout="stack">
         {#if browser}<StoreRatingsSettings />{/if}
+      </SettingRow>
+      <!-- Hide the Audiobook section for chosen libraries or tags (2026-12-04). -->
+      <SettingRow id="audiobook-hide" settingKey="audiobookHideFor" layout="stack" let:labelId>
+        {#if browser}<AudiobookHideSettings labelledby={labelId} />{/if}
       </SettingRow>
     </SettingsGroup>
     <!-- Bookmeter sync (2026-11-25): after Book page. -->

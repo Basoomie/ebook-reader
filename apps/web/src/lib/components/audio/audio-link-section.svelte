@@ -38,6 +38,7 @@
   import type { OpenTarget } from '$lib/library/open-calibre-book';
   import type { CatalogLibrary } from '$lib/library/types';
   import { storedAudio } from '$lib/audio/offline/audio-offline';
+  import { audiobookHideFor$, hideAudiobook, type HideBook } from '$lib/audio/audiobook-hide';
   import {
     CHANGED_NOTICE,
     MISSING_NOTICE,
@@ -96,6 +97,11 @@
   export let book: OpenTarget | null = null;
   export let store: LibraryStore | null = null;
   export let libraries: readonly CatalogLibrary[] = [];
+  /**
+   * The book as the hide setting reads it (library, tags, upload or not): "Hide the Audiobook
+   * section for books in these libraries or with these tags" (2026-12-04). null: never hidden.
+   */
+  export let hideAs: HideBook | null = null;
   /** Bound up (read-only for the parent): the book page's Download menu uses it. */
   export let link: AudioLink | null = null;
 
@@ -134,7 +140,18 @@
 
   $: view = linkView(link);
   $: subView = subtitleView(link);
-  $: visible = loaded && (audioEnabled || link !== null || loadError !== '' || hasAudioCopy);
+  /**
+   * Hidden by the setting: only once the link is known not to be an audiobook (a load error
+   * means unknown, which never hides) and no audio of the book is stored on this device.
+   */
+  $: hiddenBySetting = hideAudiobook(hideAs, $audiobookHideFor$, {
+    linked: loadError !== '' ? null : link?.state === 'linked',
+    audioOnDevice: hasAudioCopy
+  });
+  $: visible =
+    loaded &&
+    !hiddenBySetting &&
+    (audioEnabled || link !== null || loadError !== '' || hasAudioCopy);
   $: merging = mergeActive(mergeJob);
   $: linked = link?.state === 'linked';
   $: currentFolderPath = link?.state === 'linked' ? link.folderRelPath : null;
