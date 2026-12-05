@@ -115,6 +115,8 @@ export interface V3Trace {
   titleNumber: number | null;
   position: number | null;
   side: boolean;
+  /** Rules 29: two sources put the book on the same volume (store ids may follow it). */
+  volumeSure?: boolean;
   imprints: string[];
   keywords: string;
 }
@@ -260,6 +262,20 @@ export function clean(
       s = cand;
   }
   return s;
+}
+
+/**
+ * Rules 29: two cleaned titles name the same book when they are equal, or equal once a trailing
+ * 「。」 on one of them is set aside (the file's 「…ダクネスさん。」 beside every store's 「…ダクネスさん」).
+ * Identity only: the title itself is decided as before.
+ */
+export function sameIdentity(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (N(a) === N(b)) return true;
+  const drop = (x: string) => pyStrip(nfkc(x)).replace(/。+$/u, '');
+  const da = drop(a);
+  const db = drop(b);
+  return da !== pyStrip(nfkc(a)) || db !== pyStrip(nfkc(b)) ? !!da && N(da) === N(db) : false;
 }
 
 /** A trailing 「Xシリーズ」 after a space: bare, or with X in 〈〉《》「」『』｢｣ (R1). */
@@ -464,9 +480,11 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
   const aId =
     A !== null &&
     (asinHit ||
-      (N(ctAmz) === N(ctFile) && (fauth.length === 0 || overlap([...A.au, ...A.il], fauth))));
+      (sameIdentity(ctAmz, ctFile) && (fauth.length === 0 || overlap([...A.au, ...A.il], fauth))));
   // (N(ct_file), N(ct_amz) if a_id else None): a missing RanobeDB title matches the None.
-  const dId = Dv !== null && [N(ctFile), aId ? N(ctAmz) : null].includes(N(ctRdb));
+  const dId =
+    Dv !== null &&
+    ([N(ctFile), aId ? N(ctAmz) : null].includes(N(ctRdb)) || sameIdentity(ctRdb, ctFile));
 
   const P = {} as V3Values;
   const AU = {} as V3Auto;
@@ -504,7 +522,8 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
       break;
     }
   }
-  const agree = [aId ? ctAmz : null, dId ? ctRdb : null, ctBw].filter((x) => x && N(x) === N(t));
+  // Rules 29: a trailing 「。」 on one side only is the same title (the title itself stays as decided).
+  const agree = [aId ? ctAmz : null, dId ? ctRdb : null, ctBw].filter((x) => sameIdentity(x, t));
   P.t = t;
   AU.t = agree.length >= 1 && (aId || dId);
   const nt = nfkc(t);
@@ -577,6 +596,7 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
   P.ix = tn !== null ? tn : pos;
   const numbered = hasVolumeNumber(t);
   let side = false;
+  let volumeSure = false;
   if (se === null || se === undefined) {
     P.ix = null;
     AU.se = aId && !A!.se_present && !(Dv && dId && !Dv.single) && !numbered;
@@ -591,6 +611,16 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
       !side &&
       ((tn !== null && (tn === pos || (dId && Dv!.ix === tn))) ||
         (tn === null && pos !== null && (!dId || Dv!.ix === pos)));
+    // Rules 29: the volume two sources agree on, whatever each calls the series (Amazon's
+    // 「小市民シリーズ」 beside RanobeDB's 「〈小市民〉シリーズ」): the store ids follow it.
+    // A title marking its volume without a number (上/下) is no side book when RanobeDB doesn't
+    // call it one: both lists placing it on the same number are enough.
+    volumeSure =
+      dId &&
+      !Dv!.sub &&
+      Dv!.ix !== null &&
+      ((tn !== null && Dv!.ix === tn && (pos === null || pos === tn)) ||
+        (tn === null && pos !== null && Dv!.ix === pos));
   }
 
   // format
@@ -644,6 +674,7 @@ export function decide(r: RefRecord): { P: V3Values; AU: V3Auto; trace: V3Trace 
       titleNumber: tn,
       position: pos,
       side,
+      volumeSure,
       imprints,
       keywords: kw,
     },

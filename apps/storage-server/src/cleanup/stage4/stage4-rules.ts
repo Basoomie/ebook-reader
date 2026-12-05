@@ -113,7 +113,10 @@ import {
 // authors over nothing only as a record, the file or the title credits them, never dropping a
 // credited author, another volume's or the other kind's description, an illustrator nobody
 // credits, design-only people from the work's 合本 page.
-export const STAGE4_RULES_VERSION = 28;
+// 29: store ids follow the volume two sources agree on whatever each calls the series (Amazon's
+// 「小市民シリーズ」 beside RanobeDB's 「〈小市民〉シリーズ」), and a title with a trailing 「。」 the stores
+// don't print is still the book when identifying it (このすば 3「…ダクネスさん。」).
+export const STAGE4_RULES_VERSION = 29;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

@@ -1595,7 +1595,12 @@ export function evidenceStoreIds(
   // Rules 17: NDL's record confirms a manga's credits, not its store records: their ids are
   // accepted as before the record (rehearsal: 26 books would otherwise have gained store ids).
   const au = d.trace.mangaCredits === 'ndl' ? !!d.trace.ndl?.auBefore : d.auto.au;
-  const accepted = d.auto.t && au && d.auto.fmt && (d.auto.ix || v.se === null);
+  // Rules 29: or the volume two sources agree on (their series names may differ), for a single
+  // volume only, its special editions too (a 合本 holding 1-2 sits on volume 1's place; a sample or
+  // a bonus is not the volume).
+  const volumeSure =
+    !!d.trace.volumeSure && (d.values.kind === 'full' || d.values.kind === 'special edition');
+  const accepted = d.auto.t && au && d.auto.fmt && (d.auto.ix || v.se === null || volumeSure);
   const prod = record.amazon?.product as { asin?: string | null } | null | undefined;
   if (d.trace.amazonIdentified && accepted) out.push([AMAZON_JP, prod?.asin ?? null]);
   if (d.trace.ranobedbIdentified && accepted)
