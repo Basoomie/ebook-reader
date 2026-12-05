@@ -242,6 +242,15 @@ export class Stage2Analysis {
 
   constructor(private readonly deps: Stage2Deps) {}
 
+  /**
+   * Whether the changes an earlier new-arrivals run held are decided again before any run writes
+   * them: English, whose rules read the import's facts (run 43 held 8 values the rules fixed since:
+   * the user, 2026-12-05). Japanese keeps writing them as they were proposed.
+   */
+  get decidesHeldAgain(): boolean {
+    return this.lang.importFacts;
+  }
+
   private get lang(): Stage2Lang {
     return this.deps.lang ?? JA_STAGE2;
   }
