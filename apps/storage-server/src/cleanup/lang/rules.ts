@@ -66,12 +66,16 @@ export const JA_RULES: LangRules = {
   fetchSites: CALIBRE_FETCH_SITES,
 };
 
-/** English: empty until parts C-F (its keys will be its own: calibre4en, calibre5en, …). */
+/**
+ * English: stages 2 and 3 and the import (part C; the rules are in src/cleanup/en/, switched in
+ * by stage2-lang.ts and stage3-lang.ts). Stages 4 and 5 and the passes come with parts D-F (their
+ * keys will be their own: calibre4en, calibre5en, …).
+ */
 export const EN_RULES: LangRules = {
   code: 'en',
-  stages: [],
+  stages: [2, 3],
   passes: false,
-  arrivals: false,
+  arrivals: true,
   pauseScope: 'lang:en',
   ai: null,
   versions: null,
@@ -112,12 +116,37 @@ export function hasStage(rules: LangRules, stage: number): boolean {
   return stage === 1 || rules.stages.includes(stage);
 }
 
-/** The words for a stage that a library's language has no rules for. */
-export function noRulesMessage(language: string | null, what = 'This stage'): string {
+/**
+ * The words for a stage (or a pass) that a library's language has no rules for. `stages` are the
+ * stages its rule set does have (none: the words of part A, unchanged).
+ */
+export function noRulesMessage(
+  language: string | null,
+  what = 'This stage',
+  stages: readonly number[] = [],
+): string {
   const name = language ? languageName(language) : null;
+  const runs = stages.length
+    ? `only stages ${[1, ...stages].join(', ').replace(/, (\d+)$/, ' and $1')} and the safety checks run in this library`
+    : 'only stage 1 (identical files) and the safety checks run in this library';
   return name
-    ? `${what} has no rules for ${name} books yet: only stage 1 (identical files) and the safety checks run in this library`
-    : `${what} needs the library's language (set it in the reader): only stage 1 (identical files) and the safety checks run in this library`;
+    ? `${what} has no rules for ${name} books yet: ${runs}`
+    : `${what} needs the library's language (set it in the reader): ${runs}`;
+}
+
+const listed = (ns: readonly number[]) => ns.join(', ').replace(/, (\d+)$/, ' and $1');
+
+/**
+ * English books part C: the note under a library whose rule set has some stages but not all
+ * (English: stages 2 and 3 and the import; stages 4 and 5 and the passes come later). null for
+ * a full rule set.
+ */
+export function partialRulesNote(language: string | null, rules: LangRules): string | null {
+  const missing = [2, 3, 4, 5].filter((s) => !rules.stages.includes(s));
+  if (missing.length === 0 || rules.stages.length === 0) return null;
+  const name = language ? languageName(language) : 'these';
+  const runs = `stages ${listed([1, ...rules.stages])}${rules.arrivals ? ', new arrivals' : ''} and the safety checks`;
+  return `The cleanup has no rules for stage${missing.length > 1 ? 's' : ''} ${listed(missing)} of ${name} books yet: only ${runs} run in this library`;
 }
 
 function languageName(tag: string): string {

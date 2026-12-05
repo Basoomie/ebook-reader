@@ -57,17 +57,19 @@ const parser = new XMLParser({
 });
 
 type Node = Record<string, unknown>;
-const asArray = (v: unknown): unknown[] =>
+/** A parsed OPF element (for a language's own reading of the package, part C). */
+export type OpfNode = Node;
+export const asArray = (v: unknown): unknown[] =>
   v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
 
-function text(v: unknown): string {
+export function text(v: unknown): string {
   if (typeof v === 'string') return v;
   if (typeof v === 'number') return String(v);
   if (v && typeof v === 'object' && '#text' in v) return String((v as Node)['#text']);
   return '';
 }
 
-function attr(v: unknown, name: string): string | undefined {
+export function attr(v: unknown, name: string): string | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const n = v as Node;
   const a = n[`@_${name}`] ?? n[`@_opf:${name}`];
@@ -87,7 +89,7 @@ function decodeHref(href: string): string {
   }
 }
 
-function findEntry(zip: ZipFile, dir: string, href: string): ZipEntryInfo | undefined {
+export function findEntry(zip: ZipFile, dir: string, href: string): ZipEntryInfo | undefined {
   const name = path.posix.normalize(path.posix.join(dir, decodeHref(href.split('#')[0])));
   const exact = zip.get(name);
   if (exact) return exact;
@@ -168,6 +170,7 @@ export async function imageFacts(image: Buffer): Promise<CoverFacts | null> {
   }
 }
 
+export type OpfPackage = Opf;
 interface Opf {
   zip: ZipFile;
   dir: string;
@@ -312,6 +315,11 @@ export interface ReadFileMetadataOptions {
   layout?: boolean;
   /** Gets the number of bytes read from the file (for pacing). */
   counted?: { bytes: number };
+  /**
+   * A language's own reading of the open package, added to the facts (part C: the English
+   * titles, sort names, series field and pages). Japanese passes none: its facts are unchanged.
+   */
+  extra?: (opf: OpfPackage, metas: readonly OpfNode[]) => Promise<Partial<FileFacts>>;
 }
 
 /** source-fs's read-only opener, counting the bytes read. */
@@ -392,6 +400,7 @@ export async function readFileMetadata(
         // Evidence text is optional.
       }
     }
+    if (options.extra) Object.assign(facts, await options.extra(opf, metas));
     return facts;
   } finally {
     await zip.close();

@@ -21,6 +21,7 @@ import {
 } from './title-rules';
 import { CALIBRE_AUTHOR_WORDS, NAME_MAX_BYTES, calibreNameBytes } from './calibre-names';
 import { fitTitle } from './title-fit';
+import type { EnFileEvidence } from './en/file-facts';
 
 export { NAME_MAX_BYTES, calibreNameBytes };
 
@@ -73,6 +74,8 @@ export interface FileFacts {
   colophonText?: string;
   /** Stage 3 only (readFileMetadata's `layout` option). */
   layout?: EpubLayout;
+  /** English libraries only (part C): what the English rules read beside the fields above. */
+  en?: EnFileEvidence;
 }
 
 /** Stage 3: how the EPUB is laid out and which images it holds. */
@@ -111,10 +114,16 @@ export interface CalibreFacts {
    * analysis would have written 179 file values back over stage 4's, nearly all wrong).
    */
   owned?: readonly Stage2Field[];
+  /**
+   * English libraries (part C): fields whose value Calibre holds now is the one stage 2 itself
+   * wrote. It stands for the file's own value (better rules may write it again); it is never
+   * "Calibre's own".
+   */
+  wroteHere?: readonly Stage2Field[];
 }
 
 /** Calibre's value of this field came from a later cleanup stage and is still there. */
-const owns = (cal: CalibreFacts, field: Stage2Field) => cal.owned?.includes(field) ?? false;
+export const owns = (cal: CalibreFacts, field: Stage2Field) => cal.owned?.includes(field) ?? false;
 
 export interface FieldProposal {
   field: Stage2Field;
@@ -376,7 +385,7 @@ function authorProposals(
   return out;
 }
 
-function coverProposal(
+export function coverProposal(
   cal: CalibreFacts,
   file: FileFacts,
   o: Required<Stage2Options>,
@@ -686,11 +695,12 @@ export const LONG_AUTHOR_REASON =
  * 2026-11-22). A first author too long on its own is bad data: that author change goes to review,
  * and with Calibre's own first author too long nothing is fitted (review, as before).
  */
-function keepNamesShort(
+export function keepNamesShort(
   cal: CalibreFacts,
   file: FileFacts,
   out: FieldProposal[],
   calibreId: number,
+  group: (cal: CalibreFacts, file: FileFacts) => ApplyGroup = titleGroup,
 ): void {
   const first = () => (valueAfterAuto('authors', cal, out) as string[])[0] ?? 'Unknown';
   const bytes = () =>
@@ -749,7 +759,7 @@ function keepNamesShort(
     new: cal.title,
     class: 'auto',
     source: 'normalize',
-    group: titleGroup(cal, file),
+    group: group(cal, file),
     reason: null,
     extra: { sort: { old: cal.titleSort, new: titleSort(cal.title) } },
   };

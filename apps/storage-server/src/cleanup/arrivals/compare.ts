@@ -21,7 +21,8 @@ import { readFileMetadata } from '../file-metadata';
 import { getSettings, isCustomTag } from '../settings';
 import { openStage3Cache, stage3CacheFile } from '../stage3';
 import { epubImageFacts } from '../stage3-images';
-import { calibreBookKind, editionKind, type EditionKind } from '../stage3-kinds';
+import { calibreBookKind, type EditionKind } from '../stage3-kinds';
+import { JA_STAGE3, type Stage3Lang } from '../stage3-lang';
 import {
   bestCopy,
   classifyPair,
@@ -78,14 +79,17 @@ export interface CompareDeps {
   /** The library's folder (Calibre books are read through it, read only). */
   libDir: string;
   reader: Stage3Reader;
+  /**
+   * English books part C: the library's language rules for stage 3 (stage3-lang.ts); Japanese
+   * without it. `reader` is then the reader of that language's text.
+   */
+  lang?: Stage3Lang;
   /** Calibre's books with an EPUB (id -> path, title, tags, date added). */
   books: Map<number, { filePath: string; title: string; tags: string[]; timestamp: number | null }>;
   log?: (m: string) => void;
 }
 
 export const BOOKS_PER_COMPARE = 8;
-const MIN_RUN = 100;
-const MIN_CONTEXT = 500;
 /** The candidate index's thresholds (the whole index and the per-book lookup use the same). */
 const MIN_SHARED = 2;
 const MIN_ESTIMATE = 0.05;
@@ -165,7 +169,8 @@ export async function readNewText(
   } catch {
     // The reader's import decides whether the file can be read at all.
   }
-  const kind = editionKind([fileTitle, ...titles, path.posix.basename(file, '.epub')]);
+  const lang = deps.lang ?? JA_STAGE3;
+  const kind = lang.kind([fileTitle, ...titles, path.posix.basename(file, '.epub')]);
   const base: NewText = {
     key,
     file,
@@ -197,8 +202,8 @@ export async function readNewText(
       minShared: MIN_SHARED,
       minEstimate: MIN_ESTIMATE,
       maxBooks: early.maxBooks,
-      minRun: MIN_RUN,
-      minContext: MIN_CONTEXT,
+      minRun: lang.minRun,
+      minContext: lang.minContext,
     });
     if (r.ok) {
       out = { ok: true, data: r.data.text };
@@ -223,7 +228,7 @@ export async function readNewText(
     ...base,
     chars: out.data.characters,
     importChars: out.data.importCharacters,
-    imageOnly: out.data.characters < s.imageOnlyMaxChars && imageEntries.length > 0,
+    imageOnly: out.data.characters < lang.imageOnlyMax(s) && imageEntries.length > 0,
     ruby: out.data.ruby,
     toc: out.data.tocEntries,
     samples: sketch.length,
@@ -389,7 +394,10 @@ export async function measurePairs(
     const out = await deps.reader.compare(
       books,
       r.pairs.map((p) => [p.a, p.b] as [number, number]),
-      { minRun: MIN_RUN, minContext: MIN_CONTEXT },
+      {
+        minRun: (deps.lang ?? JA_STAGE3).minRun,
+        minContext: (deps.lang ?? JA_STAGE3).minContext,
+      },
     );
     if (!out.ok) {
       for (const pr of r.pairs)
@@ -561,7 +569,8 @@ export async function judgePair(
     a,
     b,
     { aInB: m.aInB, bInA: m.bInA, extraA: m.extraA, extraB: m.extraB },
-    s.duplicates,
+    (deps.lang ?? JA_STAGE3).pairSettings(s.duplicates),
+    (deps.lang ?? JA_STAGE3).pairOptions,
   );
   const base = {
     newKey,
@@ -628,7 +637,16 @@ export function saveLibraryText(
     .prepare('SELECT samples FROM sketches WHERE library_id = ? AND calibre_id = ?')
     .get(deps.libraryId, sketchFromKey) as { samples: Buffer } | undefined;
   const mtime = Math.round(file.mtimeMs);
-  const kind = calibreBookKind(t.fileTitle, book);
+  const lang = deps.lang ?? JA_STAGE3;
+  // English books part C: the source file's name counts, as stage 3 reads it from the import's
+  // record (Japanese: never, as before).
+  const kind = calibreBookKind(
+    t.fileTitle,
+    book,
+    null,
+    lang.kind,
+    lang.sourceNameKind ? [path.posix.basename(t.file, '.epub')] : [],
+  );
   if (row) {
     cache
       .prepare(

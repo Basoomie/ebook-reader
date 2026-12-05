@@ -292,11 +292,17 @@
           ? {
               duplicates: {
                 bothWays: Number(settings.duplicates.bothWays),
+                ...(settings.duplicates.bothWaysWords === undefined
+                  ? {}
+                  : { bothWaysWords: Number(settings.duplicates.bothWaysWords) }),
                 superset: Number(settings.duplicates.superset),
                 reviewFloor: Number(settings.duplicates.reviewFloor),
                 spreadKeepBoth: shareOf(spreadKeepBoth),
                 spreadIgnore: shareOf(spreadIgnore),
                 imageOnlyMaxChars: Number(settings.duplicates.imageOnlyMaxChars),
+                ...(settings.duplicates.imageOnlyMaxWords === undefined
+                  ? {}
+                  : { imageOnlyMaxWords: Number(settings.duplicates.imageOnlyMaxWords) }),
                 imageMatchDistance: Number(settings.duplicates.imageMatchDistance),
                 commonWindowBooks: Number(settings.duplicates.commonWindowBooks),
                 textTimeoutSeconds: Number(settings.duplicates.textTimeoutSeconds),
@@ -1507,6 +1513,12 @@
                   {#if cannotAdd(lib, libraryList)}<span class="block text-xs text-c-muted"
                       >{cannotAdd(lib, libraryList)}</span
                     >
+                  {:else if lib.rules.note && lib.rules.stages.length > 1}<span
+                      class="block text-xs text-c-muted"
+                      >Stages {lib.rules.stages.join(', ')}{lib.rules.arrivals
+                        ? ' and new arrivals'
+                        : ''}: no rules for the other stages of {languageName(lib.language)} books yet</span
+                    >
                   {:else if lib.rules.note}<span class="block text-xs text-c-muted"
                       >Only stage 1 (identical files) and the safety checks: no rules for {languageName(
                         lib.language
@@ -1822,6 +1834,19 @@
             bind:value={settings.duplicates.bothWays}
           />
         </label>
+        {#if settings.duplicates.bothWaysWords !== undefined}
+          <label class={field}>
+            <span class={label}>Same text both ways in English libraries from (0-1)</span>
+            <input
+              class="c-input"
+              type="number"
+              min="0"
+              max="1"
+              step="0.01"
+              bind:value={settings.duplicates.bothWaysWords}
+            />
+          </label>
+        {/if}
         <label class={field}>
           <span class={label}>One copy holds the other from (0-1)</span>
           <input
@@ -1883,6 +1908,19 @@
             bind:value={settings.duplicates.imageOnlyMaxChars}
           />
         </label>
+        {#if settings.duplicates.imageOnlyMaxWords !== undefined}
+          <label class={field}>
+            <span class={label}>Picture books in English libraries: fewer words than</span>
+            <input
+              class="c-input"
+              type="number"
+              min="0"
+              max="100000"
+              step="1"
+              bind:value={settings.duplicates.imageOnlyMaxWords}
+            />
+          </label>
+        {/if}
         <label class={field}>
           <span class={label}>Same picture up to this difference (0-32)</span>
           <input

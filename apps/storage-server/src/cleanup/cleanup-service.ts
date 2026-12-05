@@ -17,6 +17,9 @@ import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
 import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
+import { WORDS_BUNDLE, readWordsBuild } from '../counts/words-bundle';
+import { stage2LangOf } from './stage2-lang';
+import { stage3LangOf, type Stage3Lang } from './stage3-lang';
 import { BatchService, REMOVAL_STAGES } from './batches';
 import { EditService } from './edits/edits';
 import { ChangeAttribution } from './edits/attribution';
@@ -32,7 +35,13 @@ import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
 import { Stage2Analysis, type Stage2Progress } from './stage2';
 import { listFieldPauses, loadGold, resumeField } from './stage2-gate';
-import { hasStage, noRulesMessage, rulesForLanguage, type LangRules } from './lang/rules';
+import {
+  hasStage,
+  noRulesMessage,
+  partialRulesNote,
+  rulesForLanguage,
+  type LangRules,
+} from './lang/rules';
 import { setRuleCodeResolver } from './lang/scope';
 import { STAGE3_WAITING_SQL, Stage3Analysis, type PairRow, type Stage3Progress } from './stage3';
 import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
@@ -222,6 +231,12 @@ export interface CleanupServiceOptions {
   stage3Reader?: Stage3Reader;
   /** Stage 3: the counter bundle's build id (read from the bundle when not given). */
   counterBuild?: string;
+  /**
+   * English books part C: a stand-in for the reader processes of a word library (tests), and
+   * the words bundle's build id (read from the bundle when not given).
+   */
+  stage3WordsReader?: Stage3Reader;
+  wordsBuild?: string;
   /** The disk lock shared with the audiobook cleanup (WP21a); a new one when not given. */
   diskLock?: DiskLock;
   /** Tests: a pace reading a stand-in /proc. */
@@ -251,6 +266,15 @@ function counterBuild(): string {
     return readCounterInfo(COUNTER_BUNDLE).build;
   } catch {
     return 'unknown';
+  }
+}
+
+/** The words bundle's build id (its header), or "unknown" when it can't be read. */
+function wordsBuild(): string {
+  try {
+    return readWordsBuild(WORDS_BUNDLE);
+  } catch {
+    return 'wunknown';
   }
 }
 
@@ -311,6 +335,8 @@ export class CleanupService {
   /** Books written per finished stage-4 batch (counted once each; write-progress.ts). */
   private batchBooks = new Map<string, number>();
   private reader3: Stage3Reader | null = null;
+  /** English books part C: the reader processes of the word libraries (the words bundle). */
+  private reader3Words: Stage3Reader | null = null;
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<void> | null = null;
   private stopped = false;
@@ -448,8 +474,12 @@ export class CleanupService {
       inherit: (lib) => this.lp(lib).inherit,
       analysis4: (lib) => this.lp(lib).analysis4,
       runner: this.aiRunner,
-      reader: () => this.stage3Reader(),
+      reader: (lib) => this.stage3Reader(lib),
       counterBuild: opts.counterBuild ?? counterBuild(),
+      counterBuildOf: (lib) => this.counterBuildOf(lib),
+      stage3Lang: (lib) => this.stage3Lang(lib),
+      hasStage: (lib, stage) => hasStage(this.rulesOf(lib), stage),
+      hasPasses: (lib) => this.rulesOf(lib).passes,
       targetLibrary: () => this.targetLibrary(),
       // English books part A: runs only in libraries whose language has the stages; a new copy
       // is checked against every library for identical files, for the same text only within its
@@ -560,13 +590,21 @@ export class CleanupService {
   /** Why a stage can't run in a library whose language has no rules for it; null when it can. */
   noRulesFor(libraryId: string | null, stage: number): string | null {
     if (!libraryId || hasStage(this.rulesOf(libraryId), stage)) return null;
-    return noRulesMessage(this.libraryLanguage(libraryId), `Stage ${stage}`);
+    return noRulesMessage(
+      this.libraryLanguage(libraryId),
+      `Stage ${stage}`,
+      this.rulesOf(libraryId).stages,
+    );
   }
 
   /** Why new arrivals can't run into a library (its language has no stages 2-5); null when they can. */
   noArrivalsFor(libraryId: string | null): string | null {
     if (!libraryId || this.rulesOf(libraryId).arrivals) return null;
-    return noRulesMessage(this.libraryLanguage(libraryId), 'New arrivals');
+    return noRulesMessage(
+      this.libraryLanguage(libraryId),
+      'New arrivals',
+      this.rulesOf(libraryId).stages,
+    );
   }
 
   /**
@@ -590,7 +628,7 @@ export class CleanupService {
   /** Why a pass (or Calibre's trash, or new arrivals) can't run in a library; null when it can. */
   noPassesFor(libraryId: string | null, what = 'This pass'): string | null {
     if (!libraryId || this.rulesOf(libraryId).passes) return null;
-    return noRulesMessage(this.libraryLanguage(libraryId), what);
+    return noRulesMessage(this.libraryLanguage(libraryId), what, this.rulesOf(libraryId).stages);
   }
 
   /**
@@ -691,6 +729,7 @@ export class CleanupService {
             calibreDir,
             cacheDir: opts.cacheDir,
             dbDir: opts.dbDir ?? null,
+            lang: stage2LangOf(rules.code),
             log: this.log,
           })
         : null;
@@ -703,8 +742,9 @@ export class CleanupService {
             calibreDir,
             cacheDir: opts.cacheDir,
             dbDir: opts.dbDir ?? null,
-            reader: () => this.stage3Reader(),
-            counterBuild: opts.counterBuild ?? counterBuild(),
+            reader: () => this.stage3Reader(libraryId),
+            counterBuild: this.counterBuildOf(libraryId, rules),
+            lang: stage3LangOf(rules.code),
             log: this.log,
             // Manga part D1: the picture phase reads nothing while a batch is written.
             calibreWriting: () => !!this.batches?.open(),
@@ -1070,8 +1110,50 @@ export class CleanupService {
     };
   }
 
-  /** The reader processes for stage 3 (started on first use; their number follows the settings). */
-  private stage3Reader(): Stage3Reader {
+  /** English books part C: what stage 3 takes from a library's language (Japanese by default). */
+  stage3Lang(libraryId: string | null | undefined): Stage3Lang {
+    return stage3LangOf(libraryId ? this.rulesOf(libraryId).code : null);
+  }
+
+  /** The build id of the bundle a library's text is read with (the counter's; a word library: the words bundle's). */
+  private counterBuildOf(libraryId: string | null | undefined, rules?: LangRules): string {
+    const code = rules ? rules.code : libraryId ? this.rulesOf(libraryId).code : '';
+    return stage3LangOf(code).unit === 'words'
+      ? (this.opts.wordsBuild ?? wordsBuild())
+      : (this.opts.counterBuild ?? counterBuild());
+  }
+
+  /**
+   * The reader processes of the word libraries: the same pool code started with the words
+   * bundle (started on first use, so a server without a word library never starts one).
+   */
+  private stage3WordsReader(): Stage3Reader {
+    if (this.opts.stage3WordsReader) return this.opts.stage3WordsReader;
+    const dup = getSettings(this.db).duplicates;
+    if (!this.reader3Words) {
+      this.reader3Words = new Stage3Worker(
+        {
+          bundle: WORDS_BUNDLE,
+          importOptions: this.opts.countImport ?? {
+            importHTMLFixMode: 'Off',
+            restrictImportFixToAnchor: true,
+          },
+          timeoutMs: () => getSettings(this.db).duplicates.textTimeoutSeconds * 1000,
+          log: this.log,
+        },
+        dup.textWorkers,
+      );
+    }
+    (this.reader3Words as Stage3Worker).resize?.(dup.textWorkers);
+    return this.reader3Words;
+  }
+
+  /**
+   * The reader processes for stage 3 (started on first use; their number follows the settings).
+   * With a library: the readers of its language's text (a word library: the words bundle).
+   */
+  private stage3Reader(libraryId?: string | null): Stage3Reader {
+    if (libraryId && this.stage3Lang(libraryId).unit === 'words') return this.stage3WordsReader();
     if (this.opts.stage3Reader) return this.opts.stage3Reader;
     const dup = getSettings(this.db).duplicates;
     if (!this.reader3) {
@@ -1120,6 +1202,7 @@ export class CleanupService {
       await P.analysing2;
     }
     this.reader3?.close();
+    this.reader3Words?.close();
     for (const P of this.allParts()) {
       await P.analysing3;
       P.analysis3?.close();
@@ -4657,7 +4740,9 @@ export class CleanupService {
       stages: [1, ...r.stages],
       passes: r.passes,
       arrivals: r.arrivals,
-      note: r.stages.length ? null : noRulesMessage(this.libraryLanguage(id), 'The cleanup'),
+      note: r.stages.length
+        ? partialRulesNote(this.libraryLanguage(id), r)
+        : noRulesMessage(this.libraryLanguage(id), 'The cleanup'),
     };
   }
 
