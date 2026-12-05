@@ -134,19 +134,30 @@ function authorProposalsEn(
   return [proposal('review', problem ?? "Calibre has its own author, different from the file's")];
 }
 
-function identifierProposalEn(cal: CalibreFacts, file: FileFacts): FieldProposal | null {
+function identifierProposalEn(
+  cal: CalibreFacts,
+  file: FileFacts,
+  o: Required<Stage2Options>,
+): FieldProposal | null {
   const asin = file.asin;
   if (!asin) return null;
   const current = cal.identifiers[AMAZON_US];
   if (current && current.toUpperCase() === asin) return null;
+  // Another book carries the same id: one of them is wrong ("Reality Transurfing 3" carried its
+  // omnibus's B00PY8ICSA, run 43): never written by itself.
+  const elsewhere = o.amazonElsewhere?.(asin) ?? false;
   return {
     field: 'identifiers',
     old: cal.identifiers,
     new: { ...cal.identifiers, [AMAZON_US]: asin },
-    class: current ? 'review' : 'auto',
+    class: current || elsewhere ? 'review' : 'auto',
     source: 'file',
     group: null,
-    reason: current ? `Calibre already has another Amazon id (${current})` : null,
+    reason: current
+      ? `Calibre already has another Amazon id (${current})`
+      : elsewhere
+        ? `Another book's file or Calibre record carries the same Amazon id (${asin})`
+        : null,
   };
 }
 
@@ -233,6 +244,7 @@ export function proposeStage2En(
     coverSameDistance: options.coverSameDistance ?? 5,
     coverLargerFactor: options.coverLargerFactor ?? 1.1,
     calibreId: options.calibreId ?? 999999,
+    amazonElsewhere: options.amazonElsewhere ?? null,
   };
   const out: FieldProposal[] = [
     ...titleProposalsEn(cal, file, d),
@@ -240,7 +252,7 @@ export function proposeStage2En(
   ];
   for (const p of [
     coverProposal(cal, file, o),
-    identifierProposalEn(cal, file),
+    identifierProposalEn(cal, file, o),
     publisherProposalEn(cal, file, o),
     languageProposalEn(cal, file),
     illustratorProposalEn(cal, d, o),

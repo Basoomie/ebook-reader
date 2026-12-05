@@ -165,6 +165,11 @@ export interface Stage2Options {
   coverLargerFactor?: number;
   /** The book's Calibre id (its folder name ends with it); unknown = the longest, 6 digits. */
   calibreId?: number;
+  /**
+   * English libraries: whether another book's file or Calibre record carries this Amazon id
+   * (two books carry one id only when they are the same book: the user, 2026-11-28).
+   */
+  amazonElsewhere?: ((asin: string) => boolean) | null;
 }
 
 export const PROCESSED_TAG = 'metadata-processed';
@@ -778,6 +783,7 @@ export function proposeStage2(
     coverSameDistance: options.coverSameDistance ?? 5,
     coverLargerFactor: options.coverLargerFactor ?? 1.1,
     calibreId: options.calibreId ?? 999999,
+    amazonElsewhere: null,
   };
   const out: FieldProposal[] = [
     ...titleProposals(cal, file),

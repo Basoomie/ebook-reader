@@ -253,6 +253,8 @@ export function decideTitleEn(
       )
         continue;
       if (t.type && !['subtitle', 'short', 'expanded', 'extended'].includes(t.type)) continue;
+      // A document's file name is no title of the book's.
+      if (DOCUMENT_NAME.test(text)) continue;
       const ct = cleanTitleEn(text, authors);
       // A second title that is the edition ("50th Anniversary Edition") is no subtitle.
       if (ct.title === '' || ct.editions.length > 0) continue;
@@ -365,6 +367,11 @@ export function decideTitleEn(
     }
   }
 
+  // A subtitle set in brackets ("(The Art of Realizing Your Desires)") is written without them.
+  if (sub) {
+    const wrapped = /^\(([^()]+)\)$/.exec(tidySpaces(sub));
+    if (wrapped) sub = tidySpaces(wrapped[1]);
+  }
   title = sub ? `${main}: ${sub}` : main;
 
   // The series: the title's own words or its bracket, else the name's, else the file's field
@@ -422,15 +429,34 @@ export interface EnDecision {
 }
 
 /** Everything the English stage 2 decides from one file. */
+/**
+ * A title that is a document's file name ("Microsoft Word - Getty.doc"): the file's title and
+ * author fields were filled by a word processor, not the book.
+ */
+const DOCUMENT_NAME =
+  /^microsoft (?:word|powerpoint|excel)\b|\.(?:docx?|rtf|odt|pdf|pages|wpd|indd|qxd|txt)$/i;
+
 export function decideEn(
-  rawTitle: string | null,
-  creators: readonly EnCreator[],
+  fileTitle: string | null,
+  fileCreators: readonly EnCreator[],
   en: EnFileFacts,
   sourceName: string | null,
 ): EnDecision {
+  const an = annaName(sourceName);
+  let rawTitle = fileTitle;
+  let creators = fileCreators;
+  let documentProblem: string | null = null;
+  if (DOCUMENT_NAME.test(tidySpaces(fileTitle))) {
+    // The source file's name gives the title, sure where the book prints it; the author the
+    // word processor wrote is nobody's (the name's authors are taken below where the pages
+    // name them as the author).
+    const nameMain = an ? splitSubtitle(cleanTitleEn(an.title).title).main : '';
+    if (an && nameMain !== '' && pagesPrint(en.pages, nameMain)) rawTitle = an.title;
+    else documentProblem = "The file's title is a document's file name";
+    if (an) creators = [];
+  }
   let people = decidePeople(creators, en.pages, rawTitle);
   const records = cipRecords(en.pages);
-  const an = annaName(sourceName);
   const mainTitleKey = mainKey(splitSubtitle(cleanTitleEn(rawTitle).title).main);
   const nameAuthors = an
     ? splitPeople(an.authors)
@@ -508,7 +534,16 @@ export function decideEn(
         };
     }
   }
+  // A document's author left with nobody the book names: shown for review.
+  if (creators !== fileCreators && people.authors.length === 0)
+    people = {
+      ...people,
+      problem: people.problem ?? "The file's author is a word processor's user",
+    };
   const names = [...people.authors, ...people.dropped.map((d) => d.name)];
-  const title = decideTitleEn(rawTitle, en, sourceName, names, creators);
+  // A document's title page closes at the name's author too (its own author is nobody's).
+  if (creators !== fileCreators) names.push(...nameAuthors);
+  let title = decideTitleEn(rawTitle, en, sourceName, names, creators);
+  if (documentProblem) title = { ...title, problem: title.problem ?? documentProblem };
   return { title, people };
 }

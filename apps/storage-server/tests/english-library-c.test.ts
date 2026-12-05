@@ -448,6 +448,12 @@ describe('English stage 2: what is proposed', () => {
     expect(clash.new).toEqual({ amazon: 'B00X47ZVXM', isbn: '9781455586660' });
     const same = imported(file, { identifiers: { amazon: 'b00x47zvxm' } });
     expect(proposeStage2En(same, file).some((p) => p.field === 'identifiers')).toBe(false);
+    // Another book carries the same id (run 43: a volume carried its omnibus's): review only.
+    const shared = proposeStage2En(imported(file), file, {
+      amazonElsewhere: (a) => a === 'B00X47ZVXM',
+    }).find((p) => p.field === 'identifiers')!;
+    expect(shared.class).toBe('review');
+    expect(shared.reason).toMatch(/Another book/);
   });
 
   it('fills the publisher and the language only where Calibre has none', () => {
@@ -640,5 +646,107 @@ describe('the English stage-3 labels', () => {
     expect(EN_STAGE2.factsCurrent(fileOf())).toBe(false);
     expect(EN_STAGE2.factsCurrent(fileOf({ en: en() }))).toBe(true);
     expect(EN_STAGE2.factsCurrent(fileOf({ en: en({ v: 0 }) }))).toBe(false);
+  });
+});
+
+describe('English stage 2: what the first On run wrote wrong (run 43, 2026-12-05)', () => {
+  const dec = (
+    title: string,
+    creators: { name: string; role: string | null }[],
+    pages: string[],
+    source: string | null = null,
+    titles: { text: string; type: string | null }[] = [],
+  ) => decideEn(title, creators, en({ titles, creators, pages }), source);
+  const aut = (name: string) => ({ name, role: 'aut' });
+
+  it('never reads a contents page’s chapters as the subtitle', () => {
+    const d = dec(
+      'Lord Of The Flies',
+      [aut('Golding, William')],
+      [
+        'LORD OF THE FLIES\nWILLIAM GOLDING\nLORD OF THE FLIES\n_\n1\nCHAPTER ONE The Sound of the Shell\n1\nCHAPTER TWO Fire on the Mountain',
+      ],
+    );
+    expect(d.title.title).toBe('Lord Of The Flies');
+  });
+
+  it('closes the title at the author’s given name set on a line of its own', () => {
+    const d = dec(
+      'The Perennial Philosophy (P.S.)',
+      [aut('Aldous Huxley')],
+      ['The\nPERENNIAL\nPHILOSOPHY\nALDOUS\nHUXLEY'],
+    );
+    expect(d.title.title).toBe('The Perennial Philosophy');
+  });
+
+  it('never takes a reviewer’s quotation on a praise page as the subtitle', () => {
+    const d = dec(
+      "What They Don't Teach You at Harvard Business School",
+      [aut('Mark H. McCormack')],
+      [
+        'Praise for\nWhat They Don’t Teach You at Harvard Business School\n“Clear, concise, and informative…Like a good mentor, this book will be a valuable aid throughout your business career.”\n—The Wall Street Journal',
+      ],
+    );
+    expect(d.title.title).toBe("What They Don't Teach You at Harvard Business School");
+  });
+
+  it('keeps the article the file’s title has when the pages set it on a line of its own', () => {
+    const d = dec(
+      "The Complete Software Developer's Career Guide",
+      [aut('John Z. Sonmez')],
+      ['The\nComplete\nSoftware\nDeveloper’s\nCareer Guide\nJohn Sonmez'],
+    );
+    expect(d.title.title).toBe("The Complete Software Developer's Career Guide");
+  });
+
+  it('writes a subtitle printed in brackets without them', () => {
+    const d = dec(
+      'Feeling Is the Secret ( Metaphysical Pocket Book )',
+      [aut('Neville Goddard')],
+      ['FEELING IS THE SECRET\n(THE ART OF REALIZING YOUR DESIRES)\nNeville Goddard\n(1905-1972)'],
+    );
+    expect(d.title.title).toBe('Feeling Is the Secret: The Art of Realizing Your Desires');
+  });
+
+  it('takes the title from the source name when the file’s is a document’s file name', () => {
+    const d = dec(
+      'Microsoft Word - Getty.doc',
+      [aut('scott')],
+      ['HOW\nTO BE\nRICH\nJ.\nPAUL\nGETTY\nCONTENTS\nPREFACE By J. Paul Getty\nvi'],
+      'How To Be Rich - -- J_ Paul Getty -- 2009 -- ed1afc8b1f24c76ad4fad915827cc3f5 .epub',
+      [{ text: 'Microsoft Word - Getty.doc', type: null }],
+    );
+    expect(d.title.title).toBe('How To Be Rich');
+    expect(d.title.problem).toBeNull();
+    // The word processor's user is nobody's author.
+    expect(d.people.authors).not.toContain('scott');
+    // Not printed: the title stays a problem (review).
+    const n = dec('Microsoft Word - Getty.doc', [aut('scott')], ['Something else'], null);
+    expect(n.title.problem).toBe("The file's title is a document's file name");
+  });
+
+  it('never joins a name into a web address’s handle the pages print beside it', () => {
+    const d = dec(
+      'The Millionaire Fastlane',
+      [aut('MJ DeMarco')],
+      [
+        'by MJ DeMarco\nCopyright 2011 MJ DeMarco, All rights reserved.',
+        'Fastlane Articles\nhttp://www.FastlaneEntrepreneurs.com\nMJDeMarco\nhttp://www.MJDeMarco.com',
+      ],
+    );
+    expect(d.people.authors).toEqual(['MJ DeMarco']);
+  });
+
+  it('reads a role note after a name in the author field ("(FRW)" wrote the foreword)', () => {
+    const d = dec(
+      'Wim Hof Method : Activate Your Full Human Potential (9781683644101)',
+      [{ name: 'Hof, Wim; Epel, Elissa (FRW)', role: null }],
+      ['© 2020 Wim Hof\nForeword © 2020 Elissa Epel'],
+    );
+    expect(d.people.authors).toEqual(['Wim Hof']);
+    expect(d.people.dropped).toEqual([{ name: 'Elissa Epel', credit: 'other' }]);
+    const ill = dec('X Y Z', [{ name: 'Ann Lee; Bo Kim (ill.)', role: null }], []);
+    expect(ill.people.authors).toEqual(['Ann Lee']);
+    expect(ill.people.illustrators).toEqual(['Bo Kim']);
   });
 });

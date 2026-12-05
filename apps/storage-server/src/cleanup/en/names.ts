@@ -104,16 +104,64 @@ export function sortNameEn(name: string): string {
   return `${last}, ${words.join(' ')}${suffix}`;
 }
 
-/** The people one creator field names (a field may hold several). */
-export function splitPeople(raw: string | null | undefined): string[] {
+/**
+ * What a bracketed note after a name says the person did ("(FRW)", "(ed.)", "(Translator)"):
+ * MARC relator codes and the usual words. Null for a note that is no role.
+ */
+function noteCredit(note: string): Credit | null {
+  const k = normEn(note);
+  if (/^(?:aut|author)$/.test(k)) return 'author';
+  if (/^(?:trl|tr|trans|translated|translator|translation)\b/.test(k)) return 'translator';
+  if (/^(?:edt|ed|eds|edited|editor|editors)\b/.test(k)) return 'editor';
+  if (/^(?:ill|illus|illustrated|illustrator|illustrations)\b/.test(k)) return 'illustrator';
+  if (
+    /^(?:frw|aui|aft|ctb|nrt|com|pref|intro|foreword|introduction|afterword|preface|contributor|narrator|adapter|compiler)\b/.test(
+      k,
+    )
+  )
+    return 'other';
+  return null;
+}
+
+/** A role note in brackets after a name, kept as a mark through the split ("⟦editor⟧"). */
+const NOTE_IN_BRACKETS = /\s*[([]([^()[\]]{1,40})[)\]]/g;
+const NOTE_MARK = /\s*⟦(\w+)⟧/;
+
+/**
+ * The people one creator field names (a field may hold several), each with the role a note
+ * after the name gives it ("Hof, Wim; Epel, Elissa (FRW)": Elissa Epel wrote the foreword).
+ */
+export function splitPeopleWithRoles(
+  raw: string | null | undefined,
+): { name: string; note: Credit | null }[] {
   let s = tidySpaces(raw);
   if (s === '') return [];
-  s = s.replace(/\s*\[[^\]]*\]/g, '').replace(ROLE_NOTE, '');
-  s = s.replace(DEGREES_END, '');
-  const out: string[] = [];
+  s = s.replace(/\s*\[[^\]]*\]/g, '');
+  s = s.replace(NOTE_IN_BRACKETS, (m: string, inner: string) => {
+    const credit = noteCredit(inner);
+    return credit ? ` ⟦${credit}⟧` : m;
+  });
+  s = s.replace(ROLE_NOTE, '');
+  const out: { name: string; note: Credit | null }[] = [];
   for (const chunk of s.split(/\s*(?:;|&|\/|\band\b|\bwith\b)\s*/i)) {
-    const part = tidySpaces(chunk.replace(/^[,\s]+|[,\s]+$/g, ''));
-    if (part === '') continue;
+    const mark = NOTE_MARK.exec(chunk);
+    const note = mark ? (mark[1] as Credit) : null;
+    const plain = mark ? chunk.replace(NOTE_MARK, '') : chunk;
+    for (const name of splitChunk(plain)) out.push({ name, note });
+  }
+  return out;
+}
+
+/** The people one creator field names (a field may hold several). */
+export function splitPeople(raw: string | null | undefined): string[] {
+  return splitPeopleWithRoles(raw).map((p) => p.name);
+}
+
+/** The people of one part of a creator field (between ";", "&", "and"…). */
+function splitChunk(chunk: string): string[] {
+  const out: string[] = [];
+  const part = tidySpaces(chunk.replace(DEGREES_END, '').replace(/^[,\s]+|[,\s]+$/g, ''));
+  if (part !== '') {
     const pieces = part
       .split(',')
       .map((x) => tidySpaces(x))
@@ -345,12 +393,15 @@ export function printedName(
   const last = want[want.length - 1].key;
   const middles = want.slice(1, -1).map((t) => t.key);
   let typo: PrintedName | null = null;
+  // The joined form ("TurtleMe") only for a name the pages never print as the file has it: a
+  // web address's handle ("MJDeMarco" beside "by MJ DeMarco") is no spelling of the name.
+  const joinedOk = want.length >= 2 && !pagesName(pages, name);
   for (const page of pages) {
     for (const line of page.split('\n')) {
       const toks = tokensOf(line);
       if (toks.length === 0) continue;
       // The joined form on a line of its own.
-      if (want.length >= 2 && toks.length <= 2) {
+      if (joinedOk && toks.length <= 2) {
         const hit = toks.find((t) => t.key === want.map((w) => w.key).join(''));
         if (hit && toks.every((t) => t.key === hit.key))
           return { name: unshout(cleanToken(hit.raw, true)), how: 'bare' };
@@ -584,10 +635,19 @@ export function decidePeople(
       problem = problem ?? "The file's author field holds the title";
       continue;
     }
-    for (const p of splitPeople(c.name)) {
+    for (const { name: p, note } of splitPeopleWithRoles(c.name)) {
       if (notAPerson(p)) continue;
       let n = repairGarbled(pages, personName(p));
       if (notAPerson(n)) continue;
+      // The file's own note says what the person did ("Epel, Elissa (FRW)"), as a role would.
+      if (note === 'illustrator') {
+        add(illustrators, n);
+        continue;
+      }
+      if (note && note !== 'author') {
+        dropped.push({ name: n, credit: note });
+        continue;
+      }
       // The name as the book itself prints it (a middle initial, "Jr.", a lost letter).
       n = printedName(pages, n)?.name ?? n;
       const suffix = printedSuffix(pages, n);

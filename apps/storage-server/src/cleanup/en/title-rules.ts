@@ -470,6 +470,8 @@ function endsTitle(line: string, authorKeys: readonly string[]): boolean {
   )
     return true;
   if (/^(?:1[5-9]|20)\d\d$/.test(k)) return true;
+  // A contents page's lines: a page number, a chapter's heading.
+  if (/^\d+$/.test(k) || /^(?:chapter|prologue|epilogue)\b/.test(k)) return true;
   // "Written and Illustrated by" with the name on the next line.
   if (/ by$/.test(k) && k.split(' ').length <= 6) return true;
   return false;
@@ -492,6 +494,9 @@ export function titlePageSubtitle(
   if (want === '') return null;
   const authorKeys = authors.map((a) => normEn(a)).filter((a) => a !== '');
   const surnames = authorKeys.map((a) => a.split(' ').pop()!).filter((a) => a.length >= 3);
+  // The author's name set over several lines ("ALDOUS" / "HUXLEY"): a line of their names' words.
+  const nameWords = new Set(authorKeys.flatMap((a) => a.split(' ')));
+  const ofNames = (lk: string) => lk !== '' && lk.split(' ').every((w) => nameWords.has(w));
   for (const page of pages.slice(0, 8)) {
     const lines = page
       .split('\n')
@@ -499,6 +504,8 @@ export function titlePageSubtitle(
       .filter((l) => l !== '');
     // A contents page lists the works inside the book: its lines are no title page.
     if (lines.slice(0, 3).some((l) => /^(?:table of )?contents$/i.test(l))) continue;
+    // A page of praise quotes the reviewers under the title: no title page either.
+    if (/^praise for\b/i.test(lines[0] ?? '')) continue;
     for (let i = 0; i < Math.min(lines.length, 12); i++) {
       // The title may be set on several lines.
       let joined = '';
@@ -513,7 +520,11 @@ export function titlePageSubtitle(
         for (; k < lines.length && k <= j + 6; k++) {
           const l = lines[k];
           const lk = normEn(l);
-          if (endsTitle(l, authorKeys) || surnames.some((s) => lk.split(' ').includes(s))) {
+          if (
+            endsTitle(l, authorKeys) ||
+            ofNames(lk) ||
+            surnames.some((s) => lk.split(' ').includes(s))
+          ) {
             closed = true;
             break;
           }
@@ -527,8 +538,13 @@ export function titlePageSubtitle(
         const said = sub.findIndex((l) => /^[—–―-]\s*\p{Lu}/u.test(l));
         if (said >= 0) sub.splice(Math.max(0, said - 1));
         if (sub.length === 0) continue;
-        const text = tidyLine(sub.join(' '));
+        let text = tidyLine(sub.join(' '));
+        // A subtitle set in brackets ("(The Art of Realizing Your Desires)").
+        const wrapped = /^\(([^()]+)\)$/.exec(text);
+        if (wrapped) text = tidySpaces(wrapped[1]);
         if (text.length < 4 || text.length > 220) continue;
+        // A quotation (a reviewer's words) is no subtitle.
+        if (/^["“‘'«]/.test(text)) continue;
         // A sentence (a blurb, "First published in 1917.") is no subtitle.
         if (/\.$/.test(text) || (!exclaimed && /!$/.test(text))) continue;
         if (pageEnds && text.split(' ').length < 4) continue;
@@ -646,7 +662,7 @@ export function printedMain(pages: readonly string[], main: string): string | nu
       .filter((l) => l !== '');
     for (let i = 0; i < lines.length; i++) {
       let joined = '';
-      for (let j = i; j < Math.min(lines.length, i + 4); j++) {
+      for (let j = i; j < Math.min(lines.length, i + 6); j++) {
         joined = tidySpaces(`${joined} ${lines[j]}`);
         if (titleKeyEn(joined) === exact) return null;
         const lk = looseKey(joined);
@@ -655,6 +671,10 @@ export function printedMain(pages: readonly string[], main: string): string | nu
       }
     }
   }
+  if (!found) return null;
+  // Never drops the article the file's title has (the pages may set it on a line of its own).
+  const article = /^(the|a|an)\s/i.exec(tidySpaces(main));
+  if (article && !/^(?:the|a|an)\s/i.test(found)) found = `${article[1]} ${found}`;
   return found;
 }
 
