@@ -80,7 +80,16 @@ export function mapMangaLabels(
   ids: string[],
 ): Map<string, number> {
   const out = new Map<string, number>();
-  for (const [id, calibreId] of mapLabeledIds(db, libraryId, ids))
+  // `n<calibre id>` (2026-12-05, the catalogs' genre labels): a book of the manga library named by
+  // its own Calibre id (it never was in the japanese-library, so no move leads to it).
+  const own = ids.filter((id) => /^n\d+$/.test(id));
+  if (own.length && isMangaLibrary(db, libraryId))
+    for (const id of own) out.set(`${MANGA_GID_PREFIX}${id}`, Number(id.slice(1)));
+  for (const [id, calibreId] of mapLabeledIds(
+    db,
+    libraryId,
+    ids.filter((id) => !/^n\d+$/.test(id)),
+  ))
     out.set(`${MANGA_GID_PREFIX}${id}`, calibreId);
   return out;
 }
