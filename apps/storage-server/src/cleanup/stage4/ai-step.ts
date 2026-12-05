@@ -21,6 +21,7 @@ import { waitIsNote, waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
 import { dropOtherItems, itemDesigns, valueCounts, writeDecisions } from '../ai-decide/values';
 import { getSettings, stage4Bar } from '../settings';
+import { convertedKinds } from '../arrivals/converted-books';
 import { pauseField, resumeField } from '../stage2-gate';
 import { MANGA_FORMATS, setMangaPause } from '../format-gate';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
@@ -116,6 +117,8 @@ export interface Stage4AiProgress {
   /** How the evidence was built (STAGE4_EVIDENCE_BUILD; absent = 1). */
   evidenceBuild?: number;
   decided: number;
+  /** The books the decide step goes through (the analysis's and the arrivals runs'). */
+  decideTotal?: number;
   invented: number;
   ai: {
     queued: number;
@@ -373,7 +376,7 @@ export class Stage4Ai {
       };
     }
     if (ai.phase === 'decide') {
-      const total = ai.items;
+      const total = ai.decideTotal ?? ai.items;
       return { phase: ai.phase, done: ai.decided, total, secondsLeft: since(ai.decided, total) };
     }
     if (ai.phase === 'spelling') {
@@ -664,18 +667,41 @@ export class Stage4Ai {
     p: Stage4Progress,
     after: number,
     limit: number,
+    withArrivals = false,
   ): { calibre_uuid: string; calibre_id: number; labeled: number }[] {
     // Read once per analysis and finish, sorted here: the ordered query per slice sorted all
     // 52,000 books each time (345 ms on a copy of the live cleanup.db; once: 62 ms).
-    const key = `${p.analysisId}|${p.finishedAt}`;
+    const key = `${p.analysisId}|${p.finishedAt}|${withArrivals}`;
     if (this.list?.key !== key) {
-      const rows = this.db
-        .prepare(
-          `SELECT calibre_uuid, calibre_id, labeled FROM stage4_books WHERE analysis_id = ? AND state = 'proposed'`,
-        )
-        .all(p.analysisId) as { calibre_uuid: string; calibre_id: number; labeled: number }[];
-      rows.sort((a, b) => a.calibre_id - b.calibre_id);
-      this.list = { key, rows };
+      // Rules 29 (deciding): the books a new-arrivals run added are decided again too, from their
+      // stored answers and the run's design, and proposed under stage 4's own analysis (as the
+      // runs' proposeExisting does): a rules deploy had never reached them (6,208 + 632 books on
+      // 2026-12-05, このすば 3 among them). Never asked again: the evidence and question steps
+      // keep the analysis's own books. A converted book a run added is left out: its stored
+      // answers were looked up from calibre's placeholder title ("in"), and the guesses they
+      // gave (フルーツバスケット 4 as "In These Words 4") were withdrawn once
+      // (withdrawPlaceholderProposals); deciding them again would offer those guesses again.
+      const rows = (
+        withArrivals
+          ? this.db
+              .prepare(
+                `SELECT calibre_uuid, calibre_id, labeled, analysis_id FROM stage4_books
+                 WHERE library_id = ? AND state = 'proposed'
+                   AND (analysis_id = ? OR analysis_id LIKE 'arrivals:%')`,
+              )
+              .all(p.libraryId, p.analysisId)
+          : this.db
+              .prepare(
+                `SELECT calibre_uuid, calibre_id, labeled, analysis_id FROM stage4_books WHERE analysis_id = ? AND state = 'proposed'`,
+              )
+              .all(p.analysisId)
+      ) as { calibre_uuid: string; calibre_id: number; labeled: number; analysis_id: string }[];
+      const converted = withArrivals ? convertedKinds(this.db) : null;
+      const unique = rows
+        .filter((r) => r.analysis_id === p.analysisId || !converted?.has(r.calibre_uuid))
+        .map(({ calibre_uuid, calibre_id, labeled }) => ({ calibre_uuid, calibre_id, labeled }));
+      unique.sort((a, b) => a.calibre_id - b.calibre_id);
+      this.list = { key, rows: unique };
     }
     const rows = this.list.rows;
     let lo = 0;
@@ -780,7 +806,8 @@ export class Stage4Ai {
     shouldStop: () => boolean,
   ): Promise<{ finished: boolean; items: number }> {
     const runner = this.deps.runner;
-    const rows = this.books(p, ai.cursor, SLICE);
+    const rows = this.books(p, ai.cursor, SLICE, true);
+    ai.decideTotal = this.list?.rows.length ?? ai.decideTotal;
     if (!rows.length) {
       ai.rulesKey = stage4AiRulesKey();
       return { finished: true, items: 0 };

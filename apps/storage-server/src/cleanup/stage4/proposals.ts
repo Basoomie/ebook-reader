@@ -682,7 +682,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // Rules 28 (rules28.ts): the models' authors over nothing only when a record of this book,
     // the file or the title's own credit names exactly them; never dropping someone a record of
     // this book credits as an author.
-    if (cls === 'auto' && fau.ai && fau.ai.source !== 'rules') {
+    if (cls === 'auto' && fau.ai && fau.ai.source !== 'rules' && fau.ai.source !== 'user') {
       const fromNothing =
         book.authors.length === 0 || book.authors.every((a) => /^unknown$/iu.test(a.trim()));
       const credited = (a: string) =>
@@ -771,7 +771,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       // Rules 27: on a manga, an illustrator is added only when a record of this book credits
       // that person with its pictures (NDL's roles decide on their own).
       const unbacked =
-        mangaFmt && d.trace.mangaCredits !== 'ndl'
+        mangaFmt && d.trace.mangaCredits !== 'ndl' && fil.ai?.source !== 'user'
           ? ill.filter((a) => !inCalibre(a) && !illustratorBacked(a, record, d, ffmt.value))
           : [];
       if (cls === 'auto' && unbacked.length) {
@@ -781,7 +781,14 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       // Rules 28: on any book, the models' illustrator is someone a record of this book credits
       // (Amazon's 著 is how つばさ文庫 lists its artist), never one of its authors, or someone
       // its own file names (阪急電車's 徒花スクモ and 半分の月がのぼる空's 「山本」: nobody).
-      if (cls === 'auto' && !mangaFmt && fil.ai && fil.ai.source !== 'rules') {
+      // Never a value the user set.
+      if (
+        cls === 'auto' &&
+        !mangaFmt &&
+        fil.ai &&
+        fil.ai.source !== 'rules' &&
+        fil.ai.source !== 'user'
+      ) {
         const amazonPeople = d.trace.amazonIdentified
           ? (record.amazon?.product?.authors ?? []).map((a) => a.name)
           : [];

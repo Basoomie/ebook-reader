@@ -386,7 +386,8 @@ describe('proposals from the decided values', () => {
     // "must not introduce any new bugs or incorrect fields": also into an empty field.
     expect(il).toMatchObject({ class: 'review', new: ['別の人'], source: 'ai:secondary_guess' });
     expect(il.evidence).toMatchObject({ unconfirmed: true });
-    expect(il.reason).toBe('A best guess: listed, not written');
+    // Rules 28: no record credits the guess, which says more than "a best guess".
+    expect(il.reason).toBe('No record of this book credits 別の人');
     expect(ps.find((p) => p.field === 'format')).toMatchObject({
       class: 'auto',
       new: 'novel',
