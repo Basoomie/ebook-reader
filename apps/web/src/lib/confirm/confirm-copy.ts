@@ -1287,6 +1287,19 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
   };
 }
 
+/** Ids on several books: writing the user's choices on the list of two editions. */
+export function sharedIdsChoicesCopy(chosen: number): ConfirmCopy {
+  return {
+    title: 'Write your choices to Calibre?',
+    message: [
+      `Each of the ${chosen.toLocaleString()} ${chosen === 1 ? 'id' : 'ids'} you chose goes to the book you chose for it: it comes off the other books of its set, and goes on the chosen book where that book has no other value of that store. Store links you edited are never touched, and nothing else changes.`,
+      'They are written in one batch through stage 4; the batch can be undone from the batches list.'
+    ],
+    confirmLabel: 'Write them',
+    irreversible: false
+  };
+}
+
 /** Books follow RanobeDB's series: switching it On. */
 export function rdbSeriesOnCopy(books: number): ConfirmCopy {
   return {

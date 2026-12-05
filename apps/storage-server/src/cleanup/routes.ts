@@ -1694,6 +1694,70 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ items: pass.listSpot(), counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 
+  // The list of two editions (shared-ids/choices.ts): the user's choice of each id's book(s).
+  router.get('/cleanup/shared-ids/editions', (req, res) => {
+    const { pass } = sharedIdsOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(50, Math.max(1, Number(q.limit ?? 10) || 10));
+    res.json(pass.choices.sets(offset, limit));
+  });
+
+  const uuids = (v: unknown): string[] | null =>
+    Array.isArray(v) &&
+    v.length <= 20 &&
+    v.every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x))
+      ? (v as string[])
+      : null;
+
+  router.put('/cleanup/shared-ids/editions/choice', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const books = uuids(b.books);
+    const owners = b.owners === null ? null : uuids(b.owners);
+    if (typeof b.key !== 'string' || typeof b.value !== 'string' || !books || books.length < 2)
+      throw new ApiError(400, 'bad_choice', 'key, value and the set of books are needed');
+    if (owners === null && b.owners !== null)
+      throw new ApiError(400, 'bad_choice', 'owners must be a list of the set’s books, or null');
+    try {
+      pass.choices.choose({ key: b.key, value: b.value, books, owners });
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+    res.json({ ok: true });
+  });
+
+  router.post('/cleanup/shared-ids/editions/add', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const books = uuids(b.books);
+    const owners = uuids(b.owners);
+    if (typeof b.link !== 'string' || b.link.length > 500 || !books || books.length < 2 || !owners)
+      throw new ApiError(
+        400,
+        'bad_choice',
+        'a link, the set of books and the chosen book are needed',
+      );
+    try {
+      res.json(pass.choices.add({ link: b.link, books, owners }));
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+  });
+
+  router.post('/cleanup/shared-ids/editions/write', (req, res) => {
+    const { service, pass, lib } = sharedIdsOr503(req);
+    try {
+      pass.choices.startWrite();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.sharedIdsChanged(lib);
+    res.json(service.sharedIdsStatus(lib));
+  });
+
   router.put('/cleanup/shared-ids/spot/:uuid/:key', (req, res) => {
     const { service, pass, lib } = sharedIdsOr503(req);
     const v = (req.body as { verdict?: unknown } | undefined)?.verdict;

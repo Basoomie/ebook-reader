@@ -6,6 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  choiceIdOrigin,
+  choiceWriteLine,
+  idPageUrl,
   recordUrl,
   removalsByKey,
   sidBar,
@@ -91,5 +94,39 @@ describe('Ids on several books: the card', () => {
     );
     expect(recordUrl('honto', 'x')).toBeNull();
     expect(removalsByKey(status())[0]).toEqual({ key: 'isbn', n: 930 });
+  });
+});
+
+describe('the list of two editions', () => {
+  const books = [
+    { uuid: 'd', calibreId: 6345, title: 'a', series: null, number: null, chars: 1 },
+    { uuid: 'p', calibreId: 56358, title: 'b', series: null, number: null, chars: 2 }
+  ];
+  it('links each id to its own page', () => {
+    expect(idPageUrl('bookmeter', '11072380')).toBe('https://bookmeter.com/books/11072380');
+    expect(idPageUrl('rakuten', 'rb/4173912')).toBe('https://books.rakuten.co.jp/rb/4173912/');
+    expect(idPageUrl('isbn', '9784062836029')).toContain('ndlsearch');
+  });
+  it('says where an id comes from and what the write did', () => {
+    const id = { key: 'k', value: 'v', record: null, owners: null, status: null };
+    expect(choiceIdOrigin({ ...id, origin: 'held', holders: ['d', 'p'] }, books)).toBe(
+      'Held by A, B'
+    );
+    expect(choiceIdOrigin({ ...id, origin: 'found', holders: [] }, books)).toBe(
+      'Found for both by More direct links'
+    );
+    const p = {
+      run: 1,
+      startedAt: 1,
+      finishedAt: 2,
+      books: { proposed: 2, held: 1, yours: 0, undone: 0, nothing: 0, gone: 0 },
+      conflicts: [],
+      batches: ['b'],
+      waiting: null
+    };
+    expect(choiceWriteLine({ ...p, phase: 'done' })).toBe(
+      'Your choices: 2 books written; 1 held (another change of its store links is open).'
+    );
+    expect(choiceWriteLine({ ...p, phase: 'idle' })).toBeNull();
   });
 });

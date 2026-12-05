@@ -31,6 +31,7 @@
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsOnCopy } from '$lib/confirm/confirm-copy';
   import GroupItem from './cleanup-shared-id-group.svelte';
+  import Editions from './cleanup-shared-id-editions.svelte';
 
   export let api: CleanupApi;
 
@@ -292,6 +293,7 @@
         </details>
       {/if}
     {/each}
+    <Editions {api} {status} onStatus={(s) => (status = s)} />
     {#if canLookAgain}
       <div>
         <button

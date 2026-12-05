@@ -4229,6 +4229,29 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX manga_catalog_units_open ON manga_catalog_units (library_id, priority DESC, updated_at) WHERE state = 'open';
     `,
   },
+  {
+    version: 66,
+    name: 'Ids on several books: the editions decided on the list',
+    // 2026-12-05 (the user: two editions that split a work differently may share a number, never
+    // an id; the review list with every id moving on evidence, approved 2026-12-04): the user's
+    // choice of the book(s) an id belongs to, among a set of books on the card's list of two
+    // editions (`books_json`; `owners_json` [] = none of them). `origin`: held (the books hold
+    // it), found (link discovery found it for them all), added (pasted on the list). Written by
+    // the card's "Write my choices" (shared_ids_state.choice_json, stage 4's field batches).
+    sql: `
+      CREATE TABLE shared_ids_choices (
+        library_id  TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        books_json  TEXT NOT NULL CHECK (json_valid(books_json)),
+        owners_json TEXT NOT NULL CHECK (json_valid(owners_json)),
+        origin      TEXT NOT NULL CHECK (origin IN ('held', 'found', 'added')),
+        decided_at  INTEGER NOT NULL,
+        PRIMARY KEY (library_id, key, value)
+      ) WITHOUT ROWID;
+      ALTER TABLE shared_ids_state ADD COLUMN choice_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(choice_json));
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

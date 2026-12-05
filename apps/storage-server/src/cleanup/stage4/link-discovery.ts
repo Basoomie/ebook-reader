@@ -415,7 +415,10 @@ export class LinkDiscovery {
 
   private heldByOther(lib: string, uuid: string): (key: string, id: string) => boolean {
     const maps = this.heldIds(lib);
+    // An id the user gave to other books on the list of two editions (Ids on several books).
+    const away = this.deps.analysis.chosenAway(lib, uuid);
     return (key, id) => {
+      if (away(key, id)) return true;
       const who = maps.get(key)?.get(id);
       return who !== undefined && who !== uuid;
     };
@@ -718,6 +721,7 @@ export class LinkDiscovery {
       picks.map((x) => [`${LINK_KEY[x.site]}\n${x.store_id}`, x.store_title]),
     );
     const held = this.heldByOther(lib, uuid);
+    const away = this.deps.analysis.chosenAway(lib, uuid);
     const { ids, added } = linkAddedIds(
       book.identifiers,
       picks.map((x) => ({ site: x.site, id: x.store_id })),
@@ -727,7 +731,7 @@ export class LinkDiscovery {
         kinds.refuses(who, key, id),
       (asin) => {
         const n = this.deps.analysis.nativelyId(asin, null);
-        return n && !kinds.refuses(who, 'natively', n) ? n : null;
+        return n && !kinds.refuses(who, 'natively', n) && !away('natively', n) ? n : null;
       },
     );
     const now = Date.now();

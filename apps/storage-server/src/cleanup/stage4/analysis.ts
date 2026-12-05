@@ -3014,8 +3014,59 @@ export class Stage4Analysis {
     return (key, value) => gone.has(`${key}\n${value}`);
   }
 
+  /**
+   * The ids the user gave to other books on the "Ids on several books" list of two editions
+   * (shared_ids_choices, cleanup.db 66): this book was one of the set and is not among the books
+   * chosen. No pass ever puts such an id on it (the user, 2026-12-04: editions that split a work
+   * differently never share an id).
+   */
+  chosenAway(libraryId: string, uuid: string): (key: string, value: string) => boolean {
+    const away = this.choicesAway(libraryId).get(uuid);
+    return (key, value) => !!away?.has(`${key}\n${value}`);
+  }
+
+  private choiceCache: { lib: string; stamp: string; map: Map<string, Set<string>> } | null = null;
+  /** Per book, the ids chosen for other books of its set (read again when the choices change). */
+  private choicesAway(libraryId: string): Map<string, Set<string>> {
+    try {
+      const s = this.db
+        .prepare(
+          'SELECT COUNT(*) AS n, MAX(decided_at) AS t FROM shared_ids_choices WHERE library_id = ?',
+        )
+        .get(libraryId) as { n: number; t: number | null };
+      const stamp = `${s.n}:${s.t ?? 0}`;
+      const c = this.choiceCache;
+      if (c && c.lib === libraryId && c.stamp === stamp) return c.map;
+      const map = new Map<string, Set<string>>();
+      for (const r of this.db
+        .prepare(
+          'SELECT key, value, books_json, owners_json FROM shared_ids_choices WHERE library_id = ?',
+        )
+        .all(libraryId) as {
+        key: string;
+        value: string;
+        books_json: string;
+        owners_json: string;
+      }[]) {
+        const owners = JSON.parse(r.owners_json) as string[];
+        for (const u of JSON.parse(r.books_json) as string[]) {
+          if (owners.includes(u)) continue;
+          if (!map.has(u)) map.set(u, new Set());
+          map.get(u)!.add(`${r.key}\n${r.value}`);
+        }
+      }
+      this.choiceCache = { lib: libraryId, stamp, map };
+      return map;
+    } catch {
+      // cleanup.db before 66 (tests on older copies): no choices.
+      return new Map();
+    }
+  }
+
   heldElsewhere(libraryId: string, uuid: string): (key: string, value: string) => boolean {
+    const away = this.chosenAway(libraryId, uuid);
     return (key, value) => {
+      if (away(key, value)) return true;
       const others = this.holdersOf(libraryId, key, value).filter((u) => u !== uuid);
       if (!others.length) return false;
       const me = this.sidBook(libraryId, uuid);

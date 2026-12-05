@@ -8,6 +8,7 @@
  * Ids on several books: the card's types and words on /cleanup. The server's pass is
  * cleanup/shared-ids/pass.ts (GET /cleanup/shared-ids, its lists and the spot check).
  */
+import { BOOK_LINKS } from '$lib/book-links/links';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export type SidMode = 'off' | 'analyse' | 'on';
@@ -54,6 +55,42 @@ export interface SidStatus {
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
   spotSize: number;
+  /** The list of two editions: the write of the user's choices, and the counts. */
+  choices?: { progress: SidChoiceProgress; count: { chosen: number; sets: number } };
+}
+
+export interface SidChoiceProgress {
+  run: number;
+  phase: 'idle' | 'propose' | 'write' | 'done';
+  startedAt: number | null;
+  finishedAt: number | null;
+  books: Record<'proposed' | 'held' | 'yours' | 'undone' | 'nothing' | 'gone', number>;
+  conflicts: { uuid: string; key: string; value: string; holds: string }[];
+  batches: string[];
+  waiting: string | null;
+}
+
+/** One id of a set of two editions on the list, with the user's choice. */
+export interface SidChoiceId {
+  key: string;
+  value: string;
+  origin: 'held' | 'found' | 'added';
+  holders: string[];
+  record: string[] | null;
+  owners: string[] | null;
+  status: string | null;
+}
+
+export interface SidChoiceSet {
+  books: {
+    uuid: string;
+    calibreId: number | null;
+    title: string | null;
+    series: string | null;
+    number: number | null;
+    chars: number | null;
+  }[];
+  ids: SidChoiceId[];
 }
 
 export interface SidGroup {
@@ -138,6 +175,48 @@ export function recordUrl(key: string, value: string): string | null {
   if (['amazon_jp', 'amazon', 'asin', 'mobi-asin'].includes(key))
     return `https://www.amazon.co.jp/dp/${encodeURIComponent(value)}`;
   return null;
+}
+
+/** The page of an id: the store's own page (the book page's links), else where its record is. */
+export function idPageUrl(key: string, value: string): string | null {
+  const def = BOOK_LINKS.find((d) => d.key === key);
+  return def ? def.direct(encodeURIComponent(value).replace(/%2F/g, '/')) : recordUrl(key, value);
+}
+
+/** A set's books by letter: A, B, C… */
+export const bookLetter = (i: number): string => String.fromCharCode(65 + i);
+
+/** Where an id of a set comes from, and who holds it now. */
+export function choiceIdOrigin(id: SidChoiceId, books: SidChoiceSet['books']): string {
+  const who = id.holders.map((u) => bookLetter(books.findIndex((b) => b.uuid === u)));
+  if (id.origin === 'found')
+    return `Found for ${books.length === 2 ? 'both' : 'several'} by More direct links${who.length ? `; ${who.join(', ')} holds it` : ''}`;
+  if (id.origin === 'added')
+    return `Added on this list${who.length ? `; ${who.join(', ')} holds it` : ''}`;
+  return who.length ? `Held by ${who.join(', ')}` : 'Held by none of them now';
+}
+
+/** The state of a chosen id. */
+export function choiceStatusText(status: string | null): string | null {
+  if (status === 'as-chosen') return 'In Calibre as chosen';
+  if (status === 'to-write') return 'To write';
+  if (status === 'queued') return 'Being written';
+  if (status === 'proposed') return 'Ready to write';
+  return null;
+}
+
+/** The write of the user's choices, in one line. */
+export function choiceWriteLine(p: SidChoiceProgress | undefined): string | null {
+  if (!p || p.phase === 'idle') return null;
+  const b = p.books;
+  const left = [
+    b.held ? `${n(b.held)} held (another change of its store links is open)` : '',
+    b.yours ? `${n(b.yours)} yours (never changed)` : '',
+    b.undone ? `${n(b.undone)} undone (not written again)` : ''
+  ].filter(Boolean);
+  if (p.phase === 'done')
+    return `Your choices: ${n(b.proposed)} ${b.proposed === 1 ? 'book' : 'books'} written${left.length ? `; ${left.join(', ')}` : ''}.`;
+  return `Writing your choices: ${n(b.proposed)} ${b.proposed === 1 ? 'book' : 'books'}${p.waiting ? ` (${p.waiting})` : ''}.`;
 }
 
 /** The step's bar: "Step 1 of 4: … (1,200 of 52,120)" with the time left. */
@@ -229,6 +308,6 @@ export function sidSpotLine(s: SidStatus | null): string {
 }
 
 /** "Series 3" or "". */
-export function sidSeriesText(b: SidGroup['books'][number]): string {
+export function sidSeriesText(b: { series: string | null; number: number | null }): string {
   return b.series ? `${b.series}${b.number !== null ? ` ${b.number}` : ''}` : '';
 }

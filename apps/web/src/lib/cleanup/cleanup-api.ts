@@ -25,7 +25,14 @@ import type {
   BookmeterStatus
 } from './bookmeter-text';
 import type { LinkItem, LinkSite, LinkState, LinksMode, LinksStatus } from './links-text';
-import type { SidGroup, SidMode, SidOutcome, SidSpotItem, SidStatus } from './shared-ids-text';
+import type {
+  SidChoiceSet,
+  SidGroup,
+  SidMode,
+  SidOutcome,
+  SidSpotItem,
+  SidStatus
+} from './shared-ids-text';
 import type { RdbBook, RdbMode, RdbOutcome, RdbSpotItem, RdbStatus } from './rdb-series-text';
 import type { SlLink, SlMode, SlPart, SlSpotItem, SlStatus } from './series-links-text';
 import type { WvMode, WvRemoval, WvSpotItem, WvStatus } from './wrong-volume-text';
@@ -3024,6 +3031,40 @@ export class CleanupApi {
       `/cleanup/shared-ids/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(key)}`,
       { verdict }
     ) as Promise<{ counts: SidStatus['spot']; passed: boolean }>;
+  }
+
+  sharedIdsEditions(
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: SidChoiceSet[] }> {
+    const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    return this.request('GET', `/cleanup/shared-ids/editions?${q}`) as Promise<{
+      total: number;
+      items: SidChoiceSet[];
+    }>;
+  }
+
+  /** The user's choice of the book(s) an id of a set is ([] = none, null = forget it). */
+  setSharedIdsChoice(
+    key: string,
+    value: string,
+    books: string[],
+    owners: string[] | null
+  ): Promise<{ ok: true }> {
+    return this.request('PUT', '/cleanup/shared-ids/editions/choice', {
+      key,
+      value,
+      books,
+      owners
+    }) as Promise<{ ok: true }>;
+  }
+
+  addSharedIdsChoice(link: string, books: string[], owners: string[]): Promise<unknown> {
+    return this.request('POST', '/cleanup/shared-ids/editions/add', { link, books, owners });
+  }
+
+  writeSharedIdsChoices(): Promise<SidStatus> {
+    return this.request('POST', '/cleanup/shared-ids/editions/write', {}) as Promise<SidStatus>;
   }
 
   // ---------------------------------------------------------------- Books follow RanobeDB's series

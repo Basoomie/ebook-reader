@@ -312,6 +312,8 @@ describe('More direct links: the pass', () => {
       snapshotStamp: () => stamp,
       linkFacts: (_lib: string, uuid: string) => books.get(uuid) ?? null,
       snapshotIds: (uuid: string) => books.get(uuid)?.calibre.ids ?? null,
+      // No choices on the list of two editions (Ids on several books).
+      chosenAway: () => () => false,
       snapshotBook: (_lib: string, uuid: string) => {
         const f = books.get(uuid);
         return f ? { calibreId: f.calibreId, uuid, identifiers: f.calibre.ids } : null;

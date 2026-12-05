@@ -950,8 +950,12 @@ export class BookmeterListings {
       (r) => r.analysis_id !== aid && (r.state === 'proposed' || r.state === 'queued'),
     );
     const yours = this.isYours(lib, uuid);
-    // The saved id changed since the search (by you or another pass): nothing to replace.
-    const gone = !d.pick || book.identifiers.bookmeter !== row.saved_id;
+    // The saved id changed since the search (by you or another pass): nothing to replace. Nor
+    // when the pick is a listing the user gave to another edition on the list of Ids on several
+    // books (an edition's own listing is never swapped for the other edition's).
+    const away = this.deps.analysis.chosenAway(lib, uuid);
+    const gone =
+      !d.pick || book.identifiers.bookmeter !== row.saved_id || away('bookmeter', d.pick.id);
     const now = Date.now();
     let out: 'proposed' | 'held' | 'yours' | 'gone' = 'proposed';
     db.transaction(() => {

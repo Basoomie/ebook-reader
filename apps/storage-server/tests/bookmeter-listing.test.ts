@@ -417,6 +417,8 @@ describe('Bookmeter links: the pass', () => {
           .map((b) => ({ uuid: b.uuid, calibreId: b.id, saved: b.ids.bookmeter }))
           .sort((a, b) => (a.uuid < b.uuid ? -1 : 1)),
       bookmeterFacts: (_lib: string, uuid: string) => facts(uuid),
+      // No choices on the list of two editions (Ids on several books).
+      chosenAway: () => () => false,
       snapshotBook: (_lib: string, uuid: string) => {
         const b = books.get(uuid);
         return b

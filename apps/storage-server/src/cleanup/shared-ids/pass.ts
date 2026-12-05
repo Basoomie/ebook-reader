@@ -30,6 +30,7 @@ import { performance } from 'perf_hooks';
 import type { Stage2Batches } from '../stage2-batches';
 import type { Stage4Analysis } from '../stage4/analysis';
 import type { FetchQueue } from '../stage4/queue';
+import { SidChoices } from './choices';
 import { lookupRequest, recordTitles } from './records';
 import { LOOKUP_SITE, decideGroup, type SidBook, type SidDecision, type SidHow } from './rules';
 
@@ -256,9 +257,21 @@ export class SharedIdsPass {
   private readonly db: Database.Database;
   private readonly lib: string;
 
+  /** The list of two editions: the user's choices and their write (choices.ts). */
+  readonly choices: SidChoices;
+
   constructor(private readonly deps: SharedIdsDeps) {
     this.db = deps.db;
     this.lib = deps.libraryId;
+    this.choices = new SidChoices({
+      db: deps.db,
+      main: deps.main,
+      analysis: deps.analysis,
+      batches: deps.batches,
+      libraryId: deps.libraryId,
+      writeWait: deps.writeWait,
+      log: deps.log,
+    });
   }
 
   // ------------------------------------------------------------ state
@@ -339,6 +352,11 @@ export class SharedIdsPass {
 
   /** One step of the pass; 'idle' when there is nothing to do now, 'wait' on the lookups. */
   async step(): Promise<SidStep> {
+    // The user's choices on the list of two editions are written whatever the pass's mode.
+    if (this.deps.main) {
+      const c = await this.choices.step();
+      if (c !== 'idle') return c;
+    }
     const st = this.state();
     if (st.mode === 'off' || !this.deps.main || !this.deps.stage4Done()) return 'idle';
     const p = st.progress;
@@ -1227,6 +1245,7 @@ export class SharedIdsPass {
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
       spotSize: SID_SPOT_SIZE,
+      choices: { progress: this.choices.progress(), count: this.choices.count() },
     };
   }
 }
