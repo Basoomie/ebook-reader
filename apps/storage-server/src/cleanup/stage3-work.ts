@@ -34,7 +34,9 @@ import {
   type IndexStats,
   type LibraryLookup,
 } from './stage3-index';
+import { WORD_SAMPLE_MOD, wordUnits } from './en/shingles';
 import {
+  SAMPLE_MOD,
   containment,
   extraText,
   sketchFromBlob,
@@ -58,6 +60,30 @@ export interface BookTextModule {
     ruby: number;
     tocEntries: number;
   }>;
+}
+
+/**
+ * English books part C: the words bundle's entry (vendor/epub-words.cjs). A reader process
+ * started with it compares books by their words (en/shingles.ts): the same requests and
+ * results, a unit being a word (TextResult.characters is then the book's words).
+ */
+export interface BookWordsModule {
+  bookWordsForServer(
+    epub: unknown,
+    options: unknown,
+  ): Promise<{
+    words: string[];
+    importCharacters: number;
+    chapters: { start: number; label: string }[];
+    ruby: number;
+    tocEntries: number;
+  }>;
+}
+
+export type ReaderModule = BookTextModule | BookWordsModule;
+
+export function isWordsModule(m: ReaderModule): m is BookWordsModule {
+  return typeof (m as BookWordsModule).bookWordsForServer === 'function';
 }
 
 export interface TextRequest {
@@ -221,13 +247,12 @@ interface LoadedBook {
   chapters: number[];
 }
 
-function loaded(text: string, chapters: { start: number }[]): LoadedBook {
-  const cps = toCodePoints(text);
-  const hashes = windowHashes(cps);
+function loaded(units: Uint32Array, chapters: { start: number }[]): LoadedBook {
+  const hashes = windowHashes(units);
   return {
     hashes,
     set: sortedUnique(hashes),
-    length: cps.length,
+    length: units.length,
     chapters: chapters.map((c) => c.start),
   };
 }
@@ -280,13 +305,38 @@ function loadLookup(out: string): { lookup: LibraryLookup; files: string[] } {
   return lookupLoaded;
 }
 
-/** Does one request with the given counter bundle. Never throws. */
-export async function doWork(reader: BookTextModule, req: Stage3Request): Promise<WorkResult> {
+/**
+ * Does one request with the given bundle (the counter bundle: characters; the words bundle:
+ * words). Never throws.
+ */
+export async function doWork(reader: ReaderModule, req: Stage3Request): Promise<WorkResult> {
+  // The units the windows are made of, and how many windows the sketch keeps.
+  const mod = isWordsModule(reader) ? WORD_SAMPLE_MOD : SAMPLE_MOD;
   const readText = async (file: string, options: unknown) => {
     const source = await openSourceBlob(file);
     try {
+      if (isWordsModule(reader)) {
+        const w = await reader.bookWordsForServer(source.blob, options);
+        return {
+          units: wordUnits(w.words),
+          characters: w.words.length,
+          importCharacters: w.importCharacters,
+          chapters: w.chapters,
+          ruby: w.ruby,
+          tocEntries: w.tocEntries,
+          bytesRead: source.bytesRead(),
+        };
+      }
       const t = await reader.bookTextForServer(source.blob, options);
-      return { ...t, bytesRead: source.bytesRead() };
+      return {
+        units: toCodePoints(t.text),
+        characters: t.characters,
+        importCharacters: t.importCharacters,
+        chapters: t.chapters,
+        ruby: t.ruby,
+        tocEntries: t.tocEntries,
+        bytesRead: source.bytesRead(),
+      };
     } finally {
       await source.close().catch(() => {});
     }
@@ -296,11 +346,11 @@ export async function doWork(reader: BookTextModule, req: Stage3Request): Promis
   if (req.type === 'text') {
     try {
       const t = await readText(req.file, req.options);
-      const hashes = windowHashes(toCodePoints(t.text));
+      const hashes = windowHashes(t.units);
       const data: TextResult = {
         characters: t.characters,
         importCharacters: t.importCharacters,
-        sketch: Array.from(sketchOf(hashes)),
+        sketch: Array.from(sketchOf(hashes, mod)),
         chapters: t.chapters.map((c) => c.start),
         ruby: t.ruby,
         tocEntries: t.tocEntries,
@@ -322,7 +372,7 @@ export async function doWork(reader: BookTextModule, req: Stage3Request): Promis
       try {
         const t = await readText(b.file, req.options);
         bytesRead += t.bytesRead;
-        books.set(b.key, loaded(t.text, t.chapters));
+        books.set(b.key, loaded(t.units, t.chapters));
         characters[b.key] = t.characters;
       } catch (err) {
         failed.push({ key: b.key, message: describe(err) });
@@ -354,9 +404,9 @@ export async function doWork(reader: BookTextModule, req: Stage3Request): Promis
       return { ok: false, code: errorCode(err), message: describe(err) };
     }
     try {
-      const own = loaded(t.text, t.chapters);
+      const own = loaded(t.units, t.chapters);
       // As the text request makes it (window hashes of the same text).
-      const sketch = sketchOf(own.hashes);
+      const sketch = sketchOf(own.hashes, mod);
       const text: TextResult = {
         characters: t.characters,
         importCharacters: t.importCharacters,
@@ -383,7 +433,7 @@ export async function doWork(reader: BookTextModule, req: Stage3Request): Promis
         try {
           const lt = await readText(fileOf.get(c.b)!, req.options);
           libraryBytesRead += lt.bytesRead;
-          pairs.push(measured(req.key, own, c.b, loaded(lt.text, lt.chapters), opts));
+          pairs.push(measured(req.key, own, c.b, loaded(lt.units, lt.chapters), opts));
         } catch (err) {
           failed.push({ key: c.b, message: describe(err) });
         }

@@ -756,12 +756,16 @@ export interface GateSettings {
 /** Stage 3: the thresholds of plan section 5 (shared settings, group "duplicates"). */
 export interface DuplicateSettings {
   bothWays: number;
+  /** English books part C: "same text both ways" in a library compared by its words. */
+  bothWaysWords?: number;
   superset: number;
   reviewFloor: number;
   /** null until set after the Preview report (until then such pairs go to review). */
   spreadKeepBoth: number | null;
   spreadIgnore: number | null;
   imageOnlyMaxChars: number;
+  /** English books part C: the same limit, in words, for a library compared by its words. */
+  imageOnlyMaxWords?: number;
   imageMatchDistance: number;
   commonWindowBooks: number;
   textTimeoutSeconds: number;

@@ -41,6 +41,7 @@ import { snapshotFile } from '../../calibre/indexer';
 import { getLibrary } from '../../calibre/libraries';
 import { resolveInside, statFile } from '../../calibre/source-fs';
 import type { Stage3Reader } from '../../counts/book-text-worker';
+import type { Stage3Lang } from '../stage3-lang';
 import type { AiRunner } from '../../ai/runner';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { readFileMetadata } from '../file-metadata';
@@ -533,8 +534,24 @@ export interface ArrivalsDeps {
   inherit?: (libraryId: string) => InheritPass | null;
   analysis4: (libraryId: string) => Stage4Analysis | null;
   runner: AiRunner;
-  reader: () => Stage3Reader;
+  /** The reader processes; with a library, those of its language's text (part C). */
+  reader: (libraryId?: string) => Stage3Reader;
   counterBuild: string;
+  /** English books part C: the build id a library's text is read with (else `counterBuild`). */
+  counterBuildOf?: (libraryId: string) => string;
+  /** English books part C: a library's language rules for stage 3 (Japanese without it). */
+  stage3Lang?: (libraryId: string) => Stage3Lang;
+  /**
+   * English books part C: whether the library's language has rules for a stage (stages 4 and 5
+   * come with parts D-F for English). A run passes the steps of a stage without rules; without
+   * this every stage is there, as before.
+   */
+  hasStage?: (libraryId: string, stage: number) => boolean;
+  /**
+   * English books part C: whether the library's language has the passes (the manga move among
+   * them). Without this every library has them, as before.
+   */
+  hasPasses?: (libraryId: string) => boolean;
   targetLibrary: () => string | null;
   /**
    * Manga part B: the Calibre libraries the cleanup works on, the primary one first (each has its
@@ -763,7 +780,7 @@ export class BookArrivals {
       db: deps.cleanup,
       cacheDir: deps.cacheDir,
       sourcePath: (pairKey, rel) => this.sourcePath(pairKey, rel),
-      reader: deps.reader,
+      reader: () => deps.reader(),
       log: this.log,
     });
     this.addBatches.itemExtras = (fileId) => this.addExtras(fileId);
@@ -1493,6 +1510,11 @@ export class BookArrivals {
       write5: 5,
     };
     const st = stageOf[p.phase];
+    // A stage the library's language has no rules for is not waited for: its steps are passed.
+    if (st !== undefined && st >= 4 && this.deps.hasStage && !this.deps.hasStage(libraryId, st)) {
+      this.next(run.id, p, st === 4 ? 'stage5' : 'check');
+      return 'more';
+    }
     // A run without new books only writes what earlier runs held: a stage that is Off is passed.
     if (st !== undefined && this.emptyScope(p) && /^write/.test(p.phase)) {
       if (getStage(this.db, libraryId, st).mode === 'off') {
@@ -1752,6 +1774,11 @@ export class BookArrivals {
     };
   }
 
+  /** The build id a library's stage-3 text facts carry (a word library: the words bundle's). */
+  private buildOf(libraryId: string): string {
+    return this.deps.counterBuildOf?.(libraryId) ?? this.deps.counterBuild;
+  }
+
   private compareDeps(
     libraryId: string,
     libDir: string,
@@ -1763,7 +1790,8 @@ export class BookArrivals {
       cacheDir: this.deps.cacheDir,
       libraryId,
       libDir,
-      reader: this.deps.reader(),
+      reader: this.deps.reader(libraryId),
+      lang: this.deps.stage3Lang?.(libraryId),
       books: b,
       log: this.log,
     };
@@ -3389,7 +3417,7 @@ export class BookArrivals {
           lastModified: b.lastModified,
         },
         st,
-        this.deps.counterBuild,
+        this.buildOf(pd.libraryId),
         t,
       );
     }
@@ -3764,7 +3792,7 @@ export class BookArrivals {
             lastModified: b.lastModified,
           },
           st,
-          this.deps.counterBuild,
+          this.buildOf(libraryId),
           {
             ...facts.text,
             key: -f.id,
@@ -3962,7 +3990,7 @@ export class BookArrivals {
                 lastModified: b.lastModified,
               },
               st,
-              this.deps.counterBuild,
+              this.buildOf(libraryId),
               t,
             );
         }
@@ -4479,7 +4507,9 @@ export class BookArrivals {
     libraryId: string,
     shouldStop: () => boolean,
   ): Promise<'more' | 'wait'> {
-    const mv = this.deps.move?.() ?? null;
+    // The move is one of the Japanese rule set's passes: a library without them (English) has
+    // no manga to move, and its run never takes part in it.
+    const mv = (this.deps.hasPasses?.(libraryId) ?? true) ? (this.deps.move?.() ?? null) : null;
     const mode = mv ? getMoveState(this.db).mode : 'off';
     const uuids = new Set(this.scopeUuids(p, libraryId));
     const target = mv?.pass.targetLibrary() ?? null;

@@ -439,6 +439,10 @@ export const CALIBRE_FETCH_SITES = [
   // Ids of another volume (wrong-volume/, 2026-11-30): openBD's record of each ISBN, up to 1,000
   // ISBNs per POST. Fetcher 1.8.0 and later only.
   'openbd',
+  // Manga genres from the catalogs (stage5/catalogs/, 2026-12-05): MyAnimeList's manga pages and
+  // search, and Japanese Wikipedia's API. Fetcher 1.9.0 and later only.
+  'myanimelist',
+  'jawiki',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -906,6 +910,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       googlebooks: { enabled: true, intervalSeconds: 5, inFlight: 1 },
       anilist: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       openbd: { enabled: true, intervalSeconds: 2, inFlight: 1 },
+      // The measured pace of the catalog lookups (2.5 s between MyAnimeList requests ran 218
+      // series without a refusal); Wikipedia's API asks for one request at a time.
+      myanimelist: { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      jawiki: { enabled: true, intervalSeconds: 1, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
@@ -1904,6 +1912,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       const optional = (name: string, x: unknown) => (x === null ? null : share(name, x));
       const out: DuplicateSettings = {
         bothWays: share('Same text both ways from', v.bothWays),
+        bothWaysWords: share('Same text both ways in a word library from', v.bothWaysWords),
         superset: share('One copy holds the other from', v.superset),
         reviewFloor: share('Different books below', v.reviewFloor),
         spreadKeepBoth: optional(
@@ -1914,6 +1923,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         imageOnlyMaxChars: num(
           'Image-only books: fewer characters than',
           v.imageOnlyMaxChars,
+          0,
+          100_000,
+          true,
+        ),
+        imageOnlyMaxWords: num(
+          'Image-only books in a word library: fewer words than',
+          v.imageOnlyMaxWords,
           0,
           100_000,
           true,
@@ -1944,6 +1960,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       if (out.reviewFloor > out.bothWays || out.bothWays > out.superset) {
         throw new SettingsError(
           'The limits must go up: different books below ≤ same text both ways ≤ one copy holds the other',
+        );
+      }
+      if (out.reviewFloor > out.bothWaysWords || out.bothWaysWords > out.superset) {
+        throw new SettingsError(
+          'The limits must go up: different books below ≤ same text both ways in a word library ≤ one copy holds the other',
         );
       }
       if ((out.spreadKeepBoth === null) !== (out.spreadIgnore === null)) {

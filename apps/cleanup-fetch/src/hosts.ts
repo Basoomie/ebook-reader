@@ -30,7 +30,11 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'graphql.anilist.co',
   // Ids of another volume (1.8.0, 2026-11-30): openBD's records of ISBNs (the publisher's
   // registration; one POST names up to 1,000 ISBNs).
-  'api.openbd.jp'
+  'api.openbd.jp',
+  // Manga genres from the catalogs (1.9.0, 2026-12-05): MyAnimeList's manga pages and search
+  // (its API refuses clients without a key) and Japanese Wikipedia's API (a page's infobox).
+  'myanimelist.net',
+  'ja.wikipedia.org'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

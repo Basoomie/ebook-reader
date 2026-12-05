@@ -96,6 +96,7 @@ import { initCleanupDatabase } from './cleanup/cleanup-db';
 import { listStages, stageLibraries } from './cleanup/stages';
 import { recordReviewDecisions, resumeFailedStage3 } from './cleanup/stage3';
 import { continueArrivalsStage4 } from './cleanup/arrivals/run';
+import { findStaleWrites, proposeStaleRepairs } from './cleanup/stale-writes';
 import { snapshotFile } from './calibre/indexer';
 import { importDryRun, runAudioDryRun } from './cleanup/audio/dry-run';
 
@@ -364,6 +365,8 @@ const USAGE = `Usage:
                                              Claude's; your own decisions stay)
   cli cleanup arrivals-continue <run>        New arrivals: stages 4-5 and the move for a finished On
                                              run's books that stage 4 never read (a new run)
+  cli cleanup stale-writes [--apply]         Writes made on a stale base (an older decision over a newer
+                                             one) that still stand; --apply proposes their repair once
   cli cleanup resume 3                       Resume stage 3's failed analysis at the step that failed
                                              (keeps the books read and the pairs measured)
   cli cleanup audio-dryrun --stage 0|1|2 --out <folder>
@@ -1097,6 +1100,24 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         const out = resumeFailedStage3(db, cliLibrary(db, rest));
         console.log(out.message);
         if (!out.ok) process.exitCode = 1;
+        break;
+      }
+      case 'stale-writes': {
+        // 2026-12-04: the writes made on a stale base (an older decision written over a newer
+        // one) that still stand; --apply proposes their repair once, for the stage's own On.
+        const all = findStaleWrites(db);
+        const show = (v: unknown) => JSON.stringify(v);
+        for (const s of all) {
+          console.log(
+            `${s.libraryId.slice(0, 8)} book ${s.calibreId} ${s.field}: stage ${s.stage} batch ${s.batchId.slice(0, 8)} over stage ${s.overwrittenStage ?? '?'} ${(s.overwrittenBatch ?? '').slice(0, 8)}`,
+          );
+          console.log(`  Calibre had  ${show(s.overwritten)}`);
+          console.log(`  proposal     ${show(s.proposalOld)} -> ${show(s.proposalNew)}`);
+          console.log(s.skip ? `  left: ${s.skip}` : `  repair       ${show(s.repair)}`);
+        }
+        const due = all.filter((s) => !s.skip && s.repair !== null).length;
+        console.log(`${all.length} written on a stale base, ${due} to repair.`);
+        if (rest.includes('--apply')) console.log(`Proposed ${proposeStaleRepairs(db, all)}.`);
         break;
       }
       case 'decide': {

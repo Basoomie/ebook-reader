@@ -16,6 +16,11 @@ import type { ExtraText } from './stage3-sketch';
 export interface DuplicateSettings {
   /** Containment both ways for "same text" (0.8). */
   bothWays: number;
+  /**
+   * English books part C: "same text" both ways in a library compared by its words (0.95; the
+   * user's choice at stop 1: editions with their own index, bio or contents share 86-89 %).
+   */
+  bothWaysWords: number;
   /** One-way containment for a superset (0.95). */
   superset: number;
   /** Below this in both directions: different books (0.1). */
@@ -26,6 +31,11 @@ export interface DuplicateSettings {
   spreadIgnore: number | null;
   /** Fewer counted characters than this with images: an image-only book (1,000). */
   imageOnlyMaxChars: number;
+  /**
+   * English books part C: the same limit for a library compared by its words (200: about 1,000
+   * characters of English).
+   */
+  imageOnlyMaxWords: number;
   /** pHash distance (of 64 bits) at which two illustrations are the same picture (10). */
   imageMatchDistance: number;
   /** Sketch samples found in more books than this are dropped from the index (50). */
@@ -38,11 +48,13 @@ export interface DuplicateSettings {
 
 export const DEFAULT_DUPLICATE_SETTINGS: DuplicateSettings = {
   bothWays: 0.8,
+  bothWaysWords: 0.95,
   superset: 0.95,
   reviewFloor: 0.1,
   spreadKeepBoth: null,
   spreadIgnore: null,
   imageOnlyMaxChars: 1000,
+  imageOnlyMaxWords: 200,
   imageMatchDistance: 10,
   commonWindowBooks: 50,
   textTimeoutSeconds: 120,
@@ -110,12 +122,32 @@ function spreadVerdict(m: PairMeasure, s: DuplicateSettings): PairVerdict | null
   return null;
 }
 
+/**
+ * The copy holding all of the other's text: the other has no extra run at all (its extra text,
+ * if any, is shorter than the shortest counted run) and the holder has some. null = neither, or
+ * both have text of their own.
+ */
+function holderOf(m: PairMeasure): 'a' | 'b' | null {
+  const none = (e: ExtraText | null) => e !== null && e.runs.length === 0;
+  const some = (e: ExtraText | null) => e !== null && e.runs.length > 0;
+  if (none(m.extraB) && some(m.extraA)) return 'a';
+  if (none(m.extraA) && some(m.extraB)) return 'b';
+  return null;
+}
+
 /** The class of a measured pair (rules 2-6; image-only books never reach this). */
 export function classifyPair(
   a: PairBook,
   b: PairBook,
   m: PairMeasure,
   s: DuplicateSettings,
+  /**
+   * English books part C (the user's choice at stop 1): when one copy of a same-text pair has
+   * no text the other lacks (no extra run at all), the other holds everything it has, so extra
+   * text in the holder doesn't send the pair to review: the holder is the copy to keep. Off (as
+   * before) for Japanese.
+   */
+  options: { holderWithoutOwnText?: boolean } = {},
 ): PairVerdict {
   const both = Math.min(m.aInB, m.bInA) >= s.bothWays;
   const most = Math.max(m.aInB, m.bInA);
@@ -170,6 +202,17 @@ export function classifyPair(
       container,
     };
   }
+  if (verdict && options.holderWithoutOwnText) {
+    const holder = holderOf(m);
+    if (holder) {
+      return {
+        cls: 'superset',
+        rule: 'holds_all',
+        reason: `Same text (${overlap}); one copy has no text the other lacks`,
+        container: holder,
+      };
+    }
+  }
   if (verdict) return spreadVerdict(m, s) ?? verdict;
   if (most >= s.reviewFloor) {
     return { cls: 'review', rule: 'partial', reason: `Part of the text in common (${overlap})` };
@@ -186,6 +229,7 @@ export function classifyPair(
 export function omnibusByText(
   held: PairBook[],
   overlap: (x: number, y: number) => boolean,
+  /** In the library's text units (characters; words in a word library). */
   minChars = 10_000,
 ): boolean {
   const real = held.filter((h) => h.kind !== 'sample' && h.kind !== 'bonus' && h.chars >= minChars);

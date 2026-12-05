@@ -268,7 +268,9 @@ export class MoveBatches {
       })();
     }
     if (ok.length === 0) return { batch: null, reason: null };
-    const batch = this.batches.createBatch(MOVE_STAGE, libraryId, 'apply', null, ok);
+    const made = this.batches.createApplyBatch(MOVE_STAGE, libraryId, ok);
+    if (!made.batch) return made;
+    const batch = made.batch;
     this.db
       .prepare('UPDATE batches SET target_library_id = ? WHERE id = ?')
       .run(targetId, batch.id);

@@ -44,11 +44,8 @@ import {
   type FileFacts,
   type SpellingLookup,
   type Stage2Field,
-  authorGroup,
-  proposeStage2,
-  titleGroup,
 } from './stage2-rules';
-import type { ScoredBook } from './stage2-score';
+import type { GoldLabel, ScoredBook } from './stage2-score';
 import {
   calibreFactsOf,
   readStage2Snapshot,
@@ -58,6 +55,13 @@ import {
 } from './stage2-snapshot';
 import { getStage, updateStage } from './stages';
 import { attachMarks } from './marks';
+import { JA_STAGE2, type Stage2Lang } from './stage2-lang';
+import {
+  englishLabelsFile,
+  evaluateGateEn,
+  loadEnLabels,
+  type EnScoredBook,
+} from './en/stage2-gate';
 
 export const EVIDENCE_KIND = 'file';
 export const EVIDENCE_VERSION = 1;
@@ -210,6 +214,8 @@ export interface Stage2Deps {
   cacheDir: string;
   /** DB_DIR (for the default labels file). */
   dbDir?: string | null;
+  /** The library's language rules (part C); Japanese when not given, as before. */
+  lang?: Stage2Lang;
   log?: (m: string) => void;
 }
 
@@ -230,8 +236,14 @@ export class Stage2Analysis {
   /** Fields a later cleanup stage wrote, with the value written (applied_values), per book. */
   private laterValues: Map<string, Map<string, string>> | null = null;
   private readPacerBps = -1;
+  /** English libraries: the fields stage 2 itself wrote, with the value written, per book. */
+  private ownValues: Map<string, Map<string, string>> | null = null;
 
   constructor(private readonly deps: Stage2Deps) {}
+
+  private get lang(): Stage2Lang {
+    return this.deps.lang ?? JA_STAGE2;
+  }
 
   progress(): Stage2Progress | null {
     const p = getStage(this.deps.cleanup, this.deps.libraryId, 2)
@@ -251,6 +263,7 @@ export class Stage2Analysis {
     this.snapshot = null;
     this.spelling = null;
     this.laterValues = null;
+    this.ownValues = null;
     this.save(p, 'analysing');
     return p;
   }
@@ -258,6 +271,7 @@ export class Stage2Analysis {
   invalidate(): void {
     this.snapshot = null;
     this.laterValues = null;
+    this.ownValues = null;
   }
 
   /**
@@ -335,13 +349,91 @@ export class Stage2Analysis {
     return {
       ...calibreFactsOf(book, ev.cover?.facts ?? null),
       owned: this.ownedFields(libraryId, book),
+      ...(this.lang.importFacts ? { wroteHere: this.wroteHere(libraryId, book) } : {}),
     };
+  }
+
+  /**
+   * English libraries: the title and authors Calibre holds now that stage 2 itself wrote (its
+   * applied value, still there). Read once per analysis.
+   */
+  private wroteHere(libraryId: string, book: Stage2Book): Stage2Field[] {
+    if (!this.ownValues) {
+      const m = new Map<string, Map<string, string>>();
+      for (const r of this.deps.cleanup
+        .prepare(
+          `SELECT a.calibre_uuid, a.field, a.value_json FROM applied_values a
+           JOIN batches b ON b.id = a.batch_id
+           WHERE a.library_id = ? AND a.field IN ('title', 'authors') AND b.stage = 2`,
+        )
+        .iterate(libraryId) as Iterable<{
+        calibre_uuid: string;
+        field: string;
+        value_json: string;
+      }>) {
+        let f = m.get(r.calibre_uuid);
+        if (!f) m.set(r.calibre_uuid, (f = new Map()));
+        f.set(r.field, r.value_json);
+      }
+      this.ownValues = m;
+    }
+    const own = this.ownValues.get(book.uuid);
+    if (!own) return [];
+    const out: Stage2Field[] = [];
+    const title = own.get('title');
+    if (title !== undefined && JSON.parse(title) === book.title) out.push('title');
+    const authors = own.get('authors');
+    if (
+      authors !== undefined &&
+      JSON.stringify(JSON.parse(authors)) === JSON.stringify(book.authors)
+    )
+      out.push('authors');
+    return out;
+  }
+
+  /**
+   * English libraries: the name of the file the import added this book from (an Anna's Archive
+   * name carries a title, authors and ids; Calibre renames its own copy). Null for a book added
+   * by hand.
+   */
+  private sourceName(book: Stage2Book): string | null {
+    if (!this.lang.importFacts) return null;
+    const r = this.deps.cleanup
+      .prepare(
+        `SELECT rel_path FROM calibre_arrival_files INDEXED BY calibre_arrival_files_book
+         WHERE calibre_uuid = ? AND outcome IN ('added', 'better') ORDER BY id DESC LIMIT 1`,
+      )
+      .get(book.uuid) as { rel_path: string } | undefined;
+    return r ? path.posix.basename(r.rel_path.replace(/\\/g, '/')) : null;
   }
 
   referenceFile(): string | null {
     const s = getSettings(this.deps.cleanup).gate.labeledBooksFile;
-    if (s) return s;
-    return this.deps.dbDir ? defaultReferenceFile(this.deps.dbDir) : null;
+    const japanese = s || (this.deps.dbDir ? defaultReferenceFile(this.deps.dbDir) : null);
+    if (!japanese || this.lang.labels === 'calibre-id') return japanese;
+    return englishLabelsFile(japanese);
+  }
+
+  /**
+   * The labeled books that are in the library now: label key → Calibre id. Japanese labels are
+   * keyed by Calibre id; the English ones by the file's SHA-256, which the import recorded for
+   * the file it added the book from.
+   */
+  private labeledNow(libraryId: string, snap: Stage2Snapshot, keys: string[]): Map<string, number> {
+    if (this.lang.labels === 'calibre-id') return mapLabeledIds(this.deps.cleanup, libraryId, keys);
+    const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b.calibreId]));
+    const find = this.deps.cleanup.prepare(
+      `SELECT calibre_uuid FROM calibre_arrival_files INDEXED BY calibre_arrival_files_sha
+       WHERE sha256 = ? AND calibre_uuid IS NOT NULL AND outcome IN ('added', 'better')`,
+    );
+    const out = new Map<string, number>();
+    for (const key of keys) {
+      for (const r of find.all(key) as { calibre_uuid: string }[]) {
+        const id = byUuid.get(r.calibre_uuid);
+        if (id !== undefined) out.set(key, id);
+      }
+    }
+    return out;
   }
 
   private libraryDir(libraryId: string): string {
@@ -402,6 +494,10 @@ export class Stage2Analysis {
   private gold() {
     const file = this.referenceFile();
     if (!file) return { gold: null, error: 'No labeled-books file is set' };
+    if (this.lang.labels === 'sha256') {
+      const { labels, error } = loadEnLabels(file);
+      return { gold: labels as unknown as Record<string, GoldLabel> | null, error };
+    }
     return loadGold(file);
   }
 
@@ -468,7 +564,8 @@ export class Stage2Analysis {
       st !== null &&
       old.path === filePath &&
       old.size === st.size &&
-      old.mtimeMs === st.mtimeMs;
+      old.mtimeMs === st.mtimeMs &&
+      (old.file === null || this.lang.factsCurrent(old.file));
     const sameCover =
       old !== null &&
       (coverSt === null
@@ -487,7 +584,7 @@ export class Stage2Analysis {
         read = true;
         const counted = { bytes: 0 };
         try {
-          file = await readFileMetadata(epub, { counted });
+          file = await readFileMetadata(epub, { counted, extra: this.lang.extra });
         } catch (err) {
           error = `read: ${String((err as Error).message ?? err).slice(0, 300)}`;
         }
@@ -529,7 +626,7 @@ export class Stage2Analysis {
       const { gold, error } = this.gold();
       p.labelsError = error;
       if (gold) {
-        const mapped = mapLabeledIds(this.deps.cleanup, p.libraryId, Object.keys(gold));
+        const mapped = this.labeledNow(p.libraryId, snap, Object.keys(gold));
         p.labeledIds = [...new Set([...mapped.values()])]
           .filter((id) => snap.books.get(id)?.filePath)
           .sort((a, b) => a - b);
@@ -596,10 +693,12 @@ export class Stage2Analysis {
     if (!ev.file) return [];
     const lib = this.progress()?.libraryId ?? null;
     const cal = lib ? this.calFacts(lib, book, ev) : calibreFactsOf(book, ev.cover?.facts ?? null);
-    return proposeStage2(cal, ev.file, {
-      ...proposalOptions(settings, spelling),
-      calibreId: book.calibreId,
-    });
+    return this.lang.propose(
+      cal,
+      ev.file,
+      { ...proposalOptions(settings, spelling), calibreId: book.calibreId },
+      this.sourceName(book),
+    );
   }
 
   private rebuildSpelling(p: Stage2Progress, snap: Stage2Snapshot): SpellingLookup {
@@ -813,8 +912,8 @@ export class Stage2Analysis {
       if (!ev?.file) continue;
       books += 1;
       const cal = this.calFacts(p.libraryId, book, ev);
-      const tg = titleGroup(cal, ev.file);
-      const ag = authorGroup(cal, ev.file);
+      const tg = this.lang.titleGroup(cal, ev.file);
+      const ag = this.lang.authorGroup(cal, ev.file);
       groups.title[tg] = (groups.title[tg] ?? 0) + 1;
       groups.authors[ag] = (groups.authors[ag] ?? 0) + 1;
       if (book.authors.some((a) => a.trim() === '不明')) unknownJa += 1;
@@ -839,7 +938,7 @@ export class Stage2Analysis {
     const snap = this.loadSnapshot(p.libraryId);
     const settings = getSettings(this.deps.cleanup);
     const spelling = spellingLookup(snap.names);
-    const mapped = mapLabeledIds(this.deps.cleanup, p.libraryId, Object.keys(gold));
+    const mapped = this.labeledNow(p.libraryId, snap, Object.keys(gold));
     const out: ScoredBook[] = [];
     let missing = 0;
     for (const [goldId, calibreId] of mapped) {
@@ -881,11 +980,12 @@ export class Stage2Analysis {
       'books',
       this.deps.libraryId,
     );
-    const gate = evaluateGate(
-      parts.flatMap((x) => x.data.books),
-      parts.reduce((a, x) => a + x.data.missing, 0),
-      getSettings(db),
-    );
+    const all = parts.flatMap((x) => x.data.books);
+    const missed = parts.reduce((a, x) => a + x.data.missing, 0);
+    const gate =
+      this.lang.labels === 'sha256'
+        ? evaluateGateEn(all as unknown as EnScoredBook[], missed, getSettings(db))
+        : evaluateGate(all, missed, getSettings(db));
     updateStage(db, this.deps.libraryId, 2, { precision: { gate, final, labelsError: null } });
     if (final) applyGate(db, this.deps.libraryId, gate);
     return gate;
