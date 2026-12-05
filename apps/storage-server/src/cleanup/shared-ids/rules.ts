@@ -49,6 +49,21 @@ export const LOOKUP_SITE: Partial<Record<SidKey, 'ndlsearch' | 'googlebooks' | '
   'mobi-asin': 'amazon-dp',
 };
 
+/**
+ * Keys whose record is read only to tell a single volume from a 合本 or a bonus short (the edition
+ * pairs, 2026-12-04): 読書メーター's listing page and BOOK☆WALKER's book page give its title.
+ */
+export const KIND_LOOKUP_SITE: Partial<Record<SidKey, 'bookmeter' | 'bookwalker'>> = {
+  bookmeter: 'bookmeter',
+  bookwalker: 'bookwalker',
+};
+
+/** The site a key's record is read from, by either rule (null: never read). */
+export type RecordSite = 'ndlsearch' | 'googlebooks' | 'amazon-dp' | 'bookmeter' | 'bookwalker';
+export function recordSiteOf(key: string): RecordSite | null {
+  return LOOKUP_SITE[key as SidKey] ?? KIND_LOOKUP_SITE[key as SidKey] ?? null;
+}
+
 /** One Calibre book holding a shared value, with what tells whose the value is. */
 export interface SidBook {
   uuid: string;
@@ -145,6 +160,24 @@ const OMNIBUS =
 export function isOmnibus(title: string): boolean {
   return OMNIBUS.test(nfkc(title));
 }
+
+/** A part of a volume sold on its own: 「デッキひとつで異世界探訪1（分冊版）【第5話】」, 単話. */
+const PART = /分冊|【第\s*\d+\s*話】|単話/u;
+
+/** Whether a title is a part of a volume sold on its own. */
+export function isPart(title: string): boolean {
+  return PART.test(nfkc(title));
+}
+
+/**
+ * A bonus short holding the volume's id: at most BONUS_MAX_CHARS characters and a twentieth of the
+ * volume or less (悪徳領主 4-8's BOOK☆WALKER shorts of 1-2k characters held each volume's
+ * 読書メーター listing of 380-480 pages; 2026-12-04).
+ */
+export const BONUS_MAX_CHARS = 5_000;
+export const BONUS_SHARE = 20;
+/** A record that is a bonus short itself (its id then belongs to the short). */
+const BONUS_RECORD = /ショートストーリー|SS|特典|書き下ろし/u;
 
 /**
  * The words a book's title says once editions, store marks, punctuation and the way the volume is
@@ -317,8 +350,13 @@ export function matchKeys(
 
 /** A record's titles as keys. */
 export function recordKeys(record: string[]): Set<string> {
+  // 読書メーター's 「俺は星間国家の悪徳領主! 4巻」 is volume 4: a 巻 after the number is read as the
+  // number alone too (2026-12-04).
   return new Set(
-    record.flatMap((t) => [bookKey(t), bookKey(t, true)]).filter((k) => k.length >= 2),
+    record
+      .flatMap((t) => [bookKey(t), bookKey(t, true)])
+      .flatMap((k) => (/\d巻$/u.test(k) ? [k, k.slice(0, -1)] : [k]))
+      .filter((k) => k.length >= 2),
   );
 }
 
@@ -387,6 +425,8 @@ export function decideGroup(
 ): SidDecision {
   const cs = clusters(books, textPair);
   if (cs.length < 2) return { kind: 'same' };
+  const byKind = decideByKind(key, cs, record, bareTitleIsVolume);
+  if (byKind) return byKind;
   // Two of them hold one text, one inside the other, far apart in length (two editions that split
   // the work differently, a collection and a story it holds): which one a store id is can't be
   // told from the books' own evidence (stage 4 took it from one listing for both: 化物語（下）'s
@@ -469,4 +509,81 @@ export function decideGroup(
       ? 'Its record matches two different books'
       : 'Its record matches none of the books',
   };
+}
+
+/**
+ * The edition pairs' rules (2026-12-04), decided before the books' own evidence (stage 4 took one
+ * listing for both): (2) a bonus short never keeps the volume's id, unless the id's record is the
+ * short itself; (1) a 合本 or a part sold on its own never keeps a single volume's id: the id's own
+ * record tells which it is (a 合本's own Amazon page, 「チート薬師のスローライフ…【合本版】」, stays
+ * with the 合本). Null: neither rule decides.
+ */
+export function decideByKind(
+  key: string,
+  cs: SidBook[][],
+  record: string[] | null,
+  bareTitleIsVolume = true,
+): SidDecision | null {
+  const title = (b: SidBook) => b.titles[0] ?? '';
+  // A record decides only for the book it is: one of another volume (Google's 引きこもり令嬢 4 on
+  // volume 1 and the 合本 1-2), or Google's title without a volume, is left to the rules below.
+  const recordIs = (keep: SidBook[]): boolean => {
+    const keys = recordKeys(record ?? []);
+    const numbered = [...keys].some((k) => /\d|[上中下]巻?$/u.test(k));
+    if (!bareTitleIsVolume && !numbered) return false;
+    return keep.some((b) => sameAsRecord(matchKeys(b), keys));
+  };
+  const whole = (c: SidBook[]) => c.every((b) => !isOmnibus(title(b)) && !isPart(title(b)));
+  const site = recordSiteOf(key);
+  const keepOnly = (keep: SidBook[], how: SidHow): SidDecision => ({
+    kind: 'settled',
+    keep: keep.map((b) => b.uuid),
+    lose: cs
+      .filter((c) => c !== keep)
+      .flat()
+      .map((b) => b.uuid),
+    how,
+  });
+  // (2) A bonus short beside the volume.
+  const all = cs.flat();
+  if (all.every((b) => (b.chars ?? 0) > 0)) {
+    const longest = Math.max(...all.map((b) => b.chars as number));
+    const big = cs.filter((c) => c.some((b) => b.chars === longest));
+    const rest = cs.filter((c) => !big.includes(c));
+    if (
+      big.length === 1 &&
+      whole(big[0]) &&
+      rest.length &&
+      rest.every((c) =>
+        c.every(
+          (b) =>
+            (b.chars as number) < BONUS_MAX_CHARS && (b.chars as number) * BONUS_SHARE <= longest,
+        ),
+      )
+    ) {
+      if (!site) return keepOnly(big[0], 'evidence');
+      if (record === null) return { kind: 'lookup' };
+      if (!record.length || record.some((t) => BONUS_RECORD.test(nfkc(t)))) return null;
+      if (!recordIs(big[0])) return null;
+      return keepOnly(big[0], 'record');
+    }
+  }
+  // (1) 合本s and parts beside one single volume.
+  const plain = cs.filter(whole);
+  const other = cs.filter((c) => !whole(c));
+  if (plain.length !== 1 || !other.length) return null;
+  if (!other.every((c) => c.every((b) => isOmnibus(title(b)) || isPart(title(b))))) return null;
+  if (!site) return null;
+  if (record === null) return { kind: 'lookup' };
+  if (!record.length) return null;
+  if (record.some((t) => isOmnibus(t) || isPart(t))) {
+    if (other.length !== 1) return null;
+    // The record names the kind; a 合本 record kept by the 合本, a part's by the part.
+    const omniRecord = record.some(isOmnibus);
+    if (!other[0].every((b) => (omniRecord ? isOmnibus(title(b)) : isPart(title(b))))) return null;
+    if (!recordIs(other[0])) return null;
+    return keepOnly(other[0], 'record');
+  }
+  if (!recordIs(plain[0])) return null;
+  return keepOnly(plain[0], 'record');
 }
