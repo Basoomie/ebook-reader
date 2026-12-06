@@ -11,6 +11,15 @@ export interface ReadAheadProgress {
   listed: number;
   fresh: number;
   waiting: number;
+  /** "What readers say" read-ahead (null: off on this server). */
+  readersSay?: {
+    on: boolean;
+    listed: number;
+    done: number;
+    open: number;
+    wait: string | null;
+    waitKind: string | null;
+  } | null;
 }
 
 let provider: (() => ReadAheadProgress) | null = null;
@@ -31,7 +40,29 @@ registerProgressSource({
     } catch {
       return [];
     }
-    if (!p.aheadOn || p.listed === 0 || p.fresh >= p.listed) return [];
+    const out: ProgressEntry[] = [];
+    const rs = p.readersSay;
+    if (rs && rs.on && rs.listed > 0 && rs.done < rs.listed) {
+      const limit = rs.waitKind === 'limit_reached' || rs.waitKind === 'no_limit';
+      out.push({
+        key: 'reviews:readers-say',
+        title: 'Writing review summaries ahead',
+        link: '/settings?tab=library',
+        step: 'read ahead',
+        part: null,
+        done: rs.done,
+        total: rs.listed,
+        marks: [rs.open],
+        wait: limit
+          ? { reason: 'ai_limit', text: rs.wait ?? 'The monthly AI limit' }
+          : rs.wait
+            ? { reason: 'recorded', text: rs.wait }
+            : rs.open > 0
+              ? { reason: 'ai', text: 'Its questions are out at the AI provider’s batch' }
+              : null,
+      });
+    }
+    if (!p.aheadOn || p.listed === 0 || p.fresh >= p.listed) return out;
     const entry: ProgressEntry = {
       key: 'reviews:ahead',
       title: 'Reading 読書メーター reviews ahead',
@@ -46,6 +77,6 @@ registerProgressSource({
           : null,
       needs: ['fetch'],
     };
-    return [entry];
+    return [entry, ...out];
   },
 });
