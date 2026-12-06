@@ -1696,13 +1696,16 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
         const entries = new Map<number, string | null>();
         for (const e of w.b.pool)
           if (e.from === 'ranobedb' && e.order != null) entries.set(e.order, e.type ?? null);
-        const kept = (m: Work) => !m.guess && m.index !== null && m.index === m.b.index;
+        // Kept: sure, on the number Calibre holds. Not the step's start (m.b.index): on a rules
+        // deploy the series order is cleared before deciding, so a book whose stored answer differs
+        // (よりみち3回目！ the models' 17.5) starts from that pending number, and the live run held
+        // よりみち4回目！ although Calibre and the step both had 3回目 on 17.6 (2026-12-06).
+        const kept = (m: Work) => !m.guess && m.index !== null && m.index === m.b.calibreIndex;
         if (
           prev &&
           sides.includes(prev) &&
           placed.includes(prev) &&
           kept(prev) &&
-          prev.b.calibreIndex === prev.index &&
           kept(before) &&
           Math.floor(prev.index!) === Math.floor(before.index!) &&
           prev.index! > before.index! &&

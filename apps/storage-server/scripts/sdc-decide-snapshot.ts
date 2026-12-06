@@ -10,6 +10,9 @@
  *     [--library <id>] [--rollback] (one transaction, rolled back: the copy stays as it was)
  *     [--no-series] (decide only; by default the series step runs after it, as on a deploy)
  *     [--evidence <calibre id,...>] (those books' proposals carry their evidence_json as `ev`)
+ *     [--keep-order] (keep the last series step's choices while deciding; a rules deploy clears
+ *     them first (ai-step.ts step), so by default they are cleared here too: rules 31's live run,
+ *     2026-12-06, decided otherwise than a measurement that kept them)
  */
 import Database from 'better-sqlite3';
 import { writeFileSync } from 'fs';
@@ -17,6 +20,7 @@ import path from 'path';
 import { getSettings } from '../src/cleanup/settings';
 import { getStage } from '../src/cleanup/stages';
 import { Stage4Ai } from '../src/cleanup/stage4/ai-step';
+import { clearSeriesOrder } from '../src/cleanup/stage4/series-order-store';
 import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analysis';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { cleanupAi } from './lib/cleanup-ai';
@@ -64,6 +68,8 @@ async function main() {
   const decide = steps.decideStep.bind(ai);
   const spelling = steps.spellingStep.bind(ai);
   const series = steps.seriesStep.bind(ai);
+  // As the deploy: the rules key changed, so the series order is cleared before deciding.
+  if (!process.argv.includes('--keep-order')) clearSeriesOrder(db, LIB);
   const t0 = Date.now();
   for (;;) {
     const r = await decide(p, prog, () => false);

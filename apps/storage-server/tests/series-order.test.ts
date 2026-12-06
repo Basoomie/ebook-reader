@@ -485,6 +485,20 @@ describe('the order of a series', () => {
     const moved = make();
     moved[4] = { ...moved[4], calibreIndex: 3 };
     expect(pick(moved).from).not.toContain(SIDE_AFTER_SIDE);
+    // The earlier side book starting from a pending unconfirmed number (a rules deploy clears the
+    // series order before deciding: the models' 17.5) while Calibre holds 17.6: still this rule
+    // (rules 31's live run, 2026-12-06).
+    const pending = make();
+    pending[4] = { ...pending[4], index: 17.5 };
+    expect(pick(pending)).toMatchObject({
+      index: 17.7,
+      from: `a side book ${SIDE_AFTER_SIDE} after volume 17`,
+      guess: false,
+    });
+    // The volume before them not on a number Calibre holds: not this rule.
+    const unheld = make();
+    unheld[2] = { ...unheld[2], calibreIndex: null };
+    expect(pick(unheld).from).not.toContain(SIDE_AFTER_SIDE);
   });
 
   it('rules 30: a first part with no number counts from the later parts, less their places', () => {
