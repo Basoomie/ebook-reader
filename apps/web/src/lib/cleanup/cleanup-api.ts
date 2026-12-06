@@ -218,6 +218,8 @@ export interface Stage5Counts {
   outside: number;
   outsideChanged: number;
   inBatch: number;
+  /** Books whose new-arrivals change still waits (left for that run to write). */
+  arrivals?: number;
 }
 
 export interface Stage5Progress {

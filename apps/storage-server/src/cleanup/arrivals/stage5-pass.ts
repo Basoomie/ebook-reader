@@ -16,6 +16,7 @@ import { runSpend } from '../../ai/spend';
 import { writeDecisions } from '../ai-decide/values';
 import { getSettings } from '../settings';
 import { getStage } from '../stages';
+import { inManga, mangaBooks } from '../format-gate';
 import { storedAiValues } from '../stage4/ai-decide';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
@@ -56,13 +57,19 @@ export class ArrivalStage5 {
     return this.deps.db;
   }
 
-  /** Stage 4's decided format of the run's books (their format proposals under the run's id). */
+  /**
+   * Stage 4's decided format of the run's books (their format proposals under the run's id). Only
+   * an automatic one, as the library's stage 5 (rules 8): a format stage 4 holds for review is a
+   * best guess (2026-12-06: さくら荘 2, 4-6 would have been tagged ライトノベル, 涼宮ハルヒの憂鬱(3)
+   * 画像のみ).
+   */
   private formats(view: Stage4Progress): Map<string, Format> {
     const map = new Map<string, Format>();
     for (const r of this.db
       .prepare(
         `SELECT calibre_uuid, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
-         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?`,
+         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?
+           AND class = 'auto'`,
       )
       .all(view.libraryId, view.analysisId) as { calibre_uuid: string; new_json: string }[]) {
       const v = JSON.parse(r.new_json) as unknown;
@@ -71,12 +78,24 @@ export class ArrivalStage5 {
     return map;
   }
 
-  /** The sets the library's stage-5 gate holds back (its last result). */
-  private held(libraryId: string): { genres: boolean; tags: boolean } {
+  /**
+   * The sets the library's stage-5 gate holds back (its last result), by the book's group: the
+   * manga group's for books judged manga or image-only (format-gate.ts), as the library's own
+   * stage 5 does (manga D2). Before 2026-12-06 the text group's held every book here and only the
+   * planner's whole-change hold kept a manga book's paused terms out (and its format tag with them).
+   */
+  private held(libraryId: string): (uuid: string) => { genres: boolean; tags: boolean } {
     const p = getStage(this.db, libraryId, 5).progress as {
-      gate?: { held?: { genres: boolean; tags: boolean } };
+      gate?: {
+        held?: { genres: boolean; tags: boolean };
+        manga?: { held?: { genres: boolean; tags: boolean } };
+      };
     };
-    return p.gate?.held ?? { genres: false, tags: false };
+    const text = p.gate?.held ?? { genres: false, tags: false };
+    const manga = p.gate?.manga?.held ?? text;
+    if (text.genres === manga.genres && text.tags === manga.tags) return () => text;
+    const books = mangaBooks(this.db, libraryId);
+    return (uuid) => (inManga(books, uuid) ? manga : text);
   }
 
   async step(
@@ -185,6 +204,14 @@ export class ArrivalStage5 {
     return 'done';
   }
 
+  /**
+   * An earlier On run's changes proposed again from its stored decisions (arrivals/run.ts
+   * reproposeHeld5): the run's view and books, the library's tags as they are now.
+   */
+  repropose(view: Stage4Progress, uuids: string[]): number {
+    return this.propose(view, uuids);
+  }
+
   /** One `tags` change per book from its own terms (read back: a user value wins). */
   private propose(view: Stage4Progress, uuids: string[]): number {
     const settings = getSettings(this.db);
@@ -192,7 +219,7 @@ export class ArrivalStage5 {
     const snap = this.deps.analysis.loadSnapshot(view.libraryId);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
     const formats = this.formats(view);
-    const held = this.held(view.libraryId);
+    const heldOf = this.held(view.libraryId);
     const ownOf = this.db.prepare(
       `SELECT value_json FROM ai_values WHERE stage = 'calibre5' AND item_key = ? AND field = ?`,
     );
@@ -220,6 +247,7 @@ export class ArrivalStage5 {
           | { value_json: string }
           | undefined;
         const own = r ? (JSON.parse(r.value_json) as OwnTerms) : null;
+        const held = heldOf(uuid);
         const ids = own
           ? Object.keys(own.terms).filter((id) => {
               const k = vocab.byId.get(id)?.kind;
