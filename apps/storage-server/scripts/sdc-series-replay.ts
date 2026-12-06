@@ -72,6 +72,9 @@ async function main() {
   analysis.seriesBook = (pp, u, a) => {
     const f = sb(pp, u, a);
     if (f) console.log('FACT', f.calibreId, JSON.stringify({ ...f, pool: f.pool.length }));
+    if (f && process.argv.includes('--pool'))
+      for (const e of f.pool)
+        if (e.order != null) console.log('POOL', f.calibreId, JSON.stringify(e));
     return f;
   };
   if (process.argv.includes('--drop'))
