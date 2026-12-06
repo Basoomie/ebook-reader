@@ -19,6 +19,7 @@ import {
   freeReviews,
   rewriteTargets,
   samePoint,
+  parseCheck,
   shownPoints,
   validCites,
   type ModelReview,
@@ -155,6 +156,30 @@ describe('the pure rules', () => {
     ]);
   });
 
+  it('counts only the cited reviews that back a point', () => {
+    const first: WrittenPoint[] = [
+      { kind: 'liked', text: '百合に馴染みがなくても楽しめる', cites: ['B1', 'A2'] },
+      { kind: 'liked', text: '絵が綺麗', cites: ['B3'] },
+      { kind: 'criticised', text: '展開が急ぎ足', cites: ['B4', 'B5'] },
+    ];
+    const v = (i: number, unbacked: string[]) => ({
+      i,
+      support: 'yes',
+      spoiler: false,
+      sameAs: '',
+      unbacked,
+      note: '',
+    });
+    const check1 = { points: [v(0, ['A2']), v(1, ['B3']), v(2, [])] };
+    expect(shownPoints(first, check1, [], null)).toEqual([
+      { kind: 'liked', text: '百合に馴染みがなくても楽しめる', cites: ['B1'] },
+      { kind: 'criticised', text: '展開が急ぎ足', cites: ['B4', 'B5'] },
+    ]);
+    expect(
+      parseCheck({ points: [{ i: 0, support: 'yes', unbacked: [' A2 '] }], missing: '' }),
+    ).toMatchObject({ points: [{ unbacked: ['A2'] }] });
+  });
+
   it('is due again only after enough new reviews', () => {
     const s = { readersSayRewriteNew: 5, readersSayRewriteShare: 25 };
     const old = Array.from({ length: 30 }, (_, i) => `b:${i}`);
@@ -225,6 +250,7 @@ function standIn(s: StandIn): (p: 'anthropic' | 'openai') => ProviderClient {
               i: p.i,
               support: v.support,
               spoiler: !!v.spoiler,
+              unbacked: [],
               same_as: v.sameAs ?? '',
               note: v.support === 'yes' ? '' : 'not in the reviews',
             };

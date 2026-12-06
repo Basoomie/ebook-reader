@@ -16,7 +16,7 @@
 import type { AiStageSpec } from '../ai/types';
 import type { StoredReview, ReviewSite } from './store';
 
-export const READERS_SAY_PROMPT = 'rs1';
+export const READERS_SAY_PROMPT = 'rs2';
 export const READERS_SAY_EVIDENCE_VERSION = 1;
 
 export type ReadersSayRole = 'writer' | 'checker';
@@ -180,6 +180,8 @@ export interface PointVerdict {
   spoiler: boolean;
   /** "" or "S<n>": the point already on the card that says the same view (rechecks only). */
   sameAs: string;
+  /** Cited review ids that don't say it (left out of the point's count; none left: not shown). */
+  unbacked: string[];
   note: string;
 }
 
@@ -273,6 +275,7 @@ const CHECK_SYSTEM = `You check a "What readers say" card written from a book's 
 Judge each point's OWN TEXT (not the reviews it cites):
 - "support": "yes" if the cited reviews say what the point says, "partly" if part of it is not in the cited reviews, "no" if they don't say it. Also "partly" when the text itself claims how many or how widespread (many, most, some, 多く, 一部…) or when a cited review doesn't say it.
 - "spoiler": true only if the point's text reveals a plot event, twist, character fate, relationship outcome or ending the publisher's description does not give, or settles something the description leaves open (whether a romance or a rivalry works out, whether someone wins or loses, whether a hope comes true), or hints at one by tying strong emotions to a named character or specific event. A reaction to the book as a whole ("the ending surprised readers", "readers cried") is not a spoiler. What the cited reviews reveal does not count, only the point's text.
+- "unbacked": the cited review ids that, read on their own, don't say what the point says (they would make the point's count too high), else []. A review that says it in other words backs it.
 - "same_as": when the message lists POINTS ALREADY ON THE CARD (S0, S1…), the id of one that states the same view as this point, else "".
 - "note": one short sentence with the reason when support is not "yes" or spoiler is true; else "".
 
@@ -289,11 +292,12 @@ export const CHECK_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['i', 'support', 'spoiler', 'same_as', 'note'],
+        required: ['i', 'support', 'spoiler', 'unbacked', 'same_as', 'note'],
         properties: {
           i: { type: 'integer' },
           support: { type: 'string', enum: ['yes', 'partly', 'no'] },
           spoiler: { type: 'boolean' },
+          unbacked: { type: 'array', items: { type: 'string' } },
           same_as: { type: 'string' },
           note: { type: 'string' },
         },
@@ -315,6 +319,7 @@ export function parseCheck(raw: unknown): Record<string, unknown> | null {
       support: support as PointVerdict['support'],
       spoiler: p.spoiler === true,
       sameAs: str(p.same_as).trim(),
+      unbacked: (strs(p.unbacked) ?? []).map((x) => x.trim()),
       note: str(p.note),
     });
   }
@@ -549,6 +554,17 @@ export function passes(v: PointVerdict | undefined): boolean {
   return !!v && v.support === 'yes' && !v.spoiler;
 }
 
+/**
+ * A passed point with only the reviews that back it (its shown count); null when none is left.
+ * The checker names the cited reviews that don't say the point (proof 2026-12-06: citrus 1's
+ * 「百合に馴染みがなくても楽しめる」 counted an Amazon review about crying).
+ */
+export function backedPoint(p: WrittenPoint, v: PointVerdict | undefined): WrittenPoint | null {
+  const out = new Set(v?.unbacked ?? []);
+  const cites = p.cites.filter((c) => !out.has(c));
+  return cites.length ? { ...p, cites } : null;
+}
+
 export function verdictOf(
   check: Record<string, unknown> | null,
   i: number,
@@ -633,15 +649,21 @@ export function shownPoints(
   fixed: WrittenPoint[],
   check2: Record<string, unknown> | null,
 ): WrittenPoint[] {
-  const kept = first.filter((_, i) => passes(verdictOf(check1, i)));
+  const kept: WrittenPoint[] = [];
+  first.forEach((p, i) => {
+    const v = verdictOf(check1, i);
+    const b = passes(v) ? backedPoint(p, v) : null;
+    if (b) kept.push(b);
+  });
   const firstKept = [...kept];
   fixed.forEach((p, i) => {
     const v = verdictOf(check2, i);
     if (!passes(v)) return;
     if (v?.sameAs && /^S\d+$/.test(v.sameAs) && Number(v.sameAs.slice(1)) < firstKept.length)
       return;
-    if (kept.some((k) => samePoint(k.text, p.text))) return;
-    kept.push(p);
+    const b = backedPoint(p, v);
+    if (!b || kept.some((k) => samePoint(k.text, b.text))) return;
+    kept.push(b);
   });
   return [
     ...kept.filter((p) => p.kind !== 'learners'),
