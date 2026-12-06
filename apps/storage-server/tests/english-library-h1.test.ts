@@ -32,6 +32,7 @@ import { AudioScanService } from '../src/audio/scan-service';
 import { updateLibrary } from '../src/calibre/libraries';
 import { DEFAULT_AUDIO } from '../src/config';
 import { migrate } from '../src/db/migrations';
+import { ffmpegArgs } from '../src/audio/merge-service';
 import { CalibreRoot } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
@@ -378,6 +379,23 @@ describe('an English library with an audiobook folder and no subtitle folder', (
       }),
     );
     write(root, 'english/Terry Pratchett/Discworld/Vol 9 - Eric/a.m4b', m4b(1000));
+    // `.mp4` files are audio too (the user's "Yes, all libraries"): Tufti the Priestess.
+    const tufti = 'english/Vadim Zeland/Tufti the Priestess';
+    write(
+      root,
+      `${tufti}/Tufti the Priestess by Vadim Zeland Audiobook 1 - Reality Transurfing.mp4`,
+      m4b(3687.42),
+    );
+    write(
+      root,
+      `${tufti}/Tufti the Priestess by Vadim Zeland Audiobook 2 - Reality Transurfing.mp4`,
+      m4b(3713.5),
+    );
+    write(
+      root,
+      `${tufti}/metadata.json`,
+      meta({ title: 'Tufti the Priestess', authors: ['Vadim Zeland'] }),
+    );
 
     const calibre = new CalibreRoot();
     const lib = calibre.library('english-library');
@@ -391,6 +409,10 @@ describe('an English library with an audiobook folder and no subtitle folder', (
       series: { name: 'The Mistborn Saga', index: 1 },
     });
     await lib.addBook({ title: 'Eric', authors: ['Eric Metaxas'] });
+    await lib.addBook({
+      title: 'Tufti the Priestess. Live Stroll Through A Movie',
+      authors: ['Vadim Zeland'],
+    });
     const audio: AudioOptions = { service: null };
     const e = makeIndexerEnv(calibre.dir, {}, {}, {}, { audio });
     envs.push(e);
@@ -411,7 +433,7 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     await service.idle();
 
     const stored = listAudioFolders(e.db, libId);
-    expect(stored).toHaveLength(4);
+    expect(stored).toHaveLength(5);
     const drama = stored.find((f) => f.relPath.includes('GraphicAudio'))!;
     expect(drama).toMatchObject({
       metaAuthors: ['Brandon Sanderson'],
@@ -457,9 +479,69 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     // Discworld's Eric (Terry Pratchett) is another book than Eric Metaxas' Eric.
     expect((await get('Eric')).body.audio).toEqual([]);
 
+    // The `.mp4` folder: indexed with its durations, suggested, and served as audio/mp4.
+    const tuftiFolder = stored.find((f) => f.relPath === tufti)!;
+    expect(tuftiFolder).toMatchObject({ fileCount: 2, durationSeconds: 7400.92 });
+    const tuftiBook = await get('Tufti the Priestess. Live Stroll Through A Movie');
+    expect(tuftiBook.body.audio.map((a: { relPath: string }) => a.relPath)).toEqual([tufti]);
+    const files = (await request(e.app).get(`/api/v1/audio/folders/${tuftiFolder.id}`).set(auth))
+      .body.files;
+    const served = await request(e.app).get(files[0].url);
+    expect(served.status).toBe(200);
+    expect(served.headers['content-type']).toBe('audio/mp4');
+
     // Nothing is linked by asking.
     expect((e.db.prepare('SELECT COUNT(*) AS n FROM audio_links').get() as { n: number }).n).toBe(
       0,
     );
+  });
+});
+
+describe('.mp4 files with a video track', () => {
+  it('a merge keeps only the audio (the video is not a cover)', () => {
+    const probe = {
+      duration: 3687.42,
+      streams: [
+        {
+          index: 0,
+          codecType: 'video',
+          codecName: 'h264',
+          sampleRate: null,
+          channels: null,
+          profile: null,
+          attachedPic: false,
+          duration: 3687.42,
+        },
+        {
+          index: 1,
+          codecType: 'audio',
+          codecName: 'aac',
+          sampleRate: 44100,
+          channels: 2,
+          profile: 'LC',
+          attachedPic: false,
+          duration: 3687.42,
+        },
+      ],
+      tags: {},
+      chapters: [],
+    };
+    for (const mode of ['copy', 'reencode'] as const) {
+      const args = ffmpegArgs({
+        mode,
+        inputs: ['a.mp4', 'b.mp4'],
+        listFile: 'l.txt',
+        metaFile: 'm.txt',
+        output: 'o.m4b',
+        probes: [probe, probe],
+        bitrate: '64k',
+      });
+      const maps = args.filter((_, i) => args[i - 1] === '-map');
+      expect(
+        maps.some((m) => /:0$/.test(m)),
+        mode,
+      ).toBe(false);
+      expect(args.join(' '), mode).not.toContain('-c:v');
+    }
   });
 });

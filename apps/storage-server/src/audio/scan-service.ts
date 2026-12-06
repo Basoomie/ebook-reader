@@ -3,7 +3,7 @@
  * subtitle folder set (`cli library set <id> --audio-dir japanese --subtitle-dir
  * japanese-srt`), it walks that folder under the audiobooks root and
  * records:
- * - each folder that directly holds audio files (`.m4b`, `.m4a`, `.mp3`): the unit a
+ * - each folder that directly holds audio files (`.m4b`, `.m4a`, `.mp3`, `.mp4`): the unit a
  *   book links to. Series are folders of volume folders, so the walk is recursive.
  *   `_Archives/` and dot folders are skipped. Audiobookshelf's metadata.json is read
  *   when present (series and sequence help the matcher).

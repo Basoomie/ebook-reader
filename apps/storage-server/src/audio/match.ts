@@ -10,7 +10,12 @@
  */
 import { looseTitleKey, titleKey } from '../migration/fingerprint';
 
-export const AUDIO_EXTENSIONS = ['.m4b', '.m4a', '.mp3'];
+/**
+ * Audio files the scanner indexes. `.mp4` since English part H1 (the user's "Yes, all libraries"):
+ * an MP4 with a video track beside its audio (english-library's Tufti the Priestess) plays as audio
+ * in the reader, and a merge keeps only its audio. No Japanese folder held one then (0 files).
+ */
+export const AUDIO_EXTENSIONS = ['.m4b', '.m4a', '.mp3', '.mp4'];
 export const SUBTITLE_EXTENSIONS = ['.srt', '.vtt', '.ass'];
 export const ARCHIVE_EXTENSIONS = ['.zip', '.rar', '.7z'];
 

@@ -86,6 +86,7 @@ export interface AudioOptions {
 const CONTENT_TYPES: Record<string, string> = {
   '.m4b': 'audio/mp4',
   '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
   '.mp3': 'audio/mpeg',
 };
 
