@@ -139,8 +139,8 @@ describe('the source rule', () => {
     expect(
       catalogTerms({ categories: [], description: null, wikiGenre: null, mal, ani: null }).size,
     ).toBe(0);
-    expect([...aniIds({ genres: [], tags: [{ name: 'School', rank: 59 }] })]).toEqual([]);
-    expect([...malIds(mal)].sort()).toEqual(['romance', 'school']);
+    expect([...aniIds({ genres: [], tags: [{ name: 'Isekai', rank: 59 }] })]).toEqual([]);
+    expect([...malIds(mal)].sort()).toEqual(['romance']);
   });
   it('the description names only what a blurb states outright', () => {
     const t = catalogTerms({

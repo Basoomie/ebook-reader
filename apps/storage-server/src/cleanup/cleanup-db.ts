@@ -4252,6 +4252,41 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ALTER TABLE shared_ids_state ADD COLUMN choice_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(choice_json));
     `,
   },
+  {
+    version: 67,
+    name: "English books part D: stage 4's English lookups",
+    // English books part D (english-library-plan.md part D): the English stage 4 keeps its books
+    // and requests apart from the Japanese stage 4's (stage4_books, fetch_waiters, whose lookups
+    // take every ready waiter): one row per book with its inputs, the answers' records and the
+    // decisions (`state`: read, waiting, decided, error), and one row per request a book asked
+    // (`step` names it: "gr-isbn:<isbn>", "amz-dp:<asin>", …). Preview only: the decisions'
+    // changes are kept here, not in proposed_changes (stage 4 On for English is part E).
+    sql: `
+      CREATE TABLE en4_books (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN ('read', 'waiting', 'decided', 'error')),
+        rounds        INTEGER NOT NULL DEFAULT 0,
+        inputs_json   TEXT CHECK (inputs_json IS NULL OR json_valid(inputs_json)),
+        heard_json    TEXT CHECK (heard_json IS NULL OR json_valid(heard_json)),
+        decision_json TEXT CHECK (decision_json IS NULL OR json_valid(decision_json)),
+        changes_json  TEXT CHECK (changes_json IS NULL OR json_valid(changes_json)),
+        error         TEXT,
+        updated_at    INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX en4_books_state ON en4_books (library_id, state);
+      CREATE TABLE en4_requests (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        step          TEXT NOT NULL,
+        request_id    INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, step)
+      ) WITHOUT ROWID;
+      CREATE INDEX en4_requests_request ON en4_requests (request_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

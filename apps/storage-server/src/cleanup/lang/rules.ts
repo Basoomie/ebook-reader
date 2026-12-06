@@ -18,7 +18,7 @@ import { STAGE5_SPEC, STAGE5_PROMPT_VERSION } from '../stage5/prompt';
 import { STAGE4_PROMPT_VERSION } from '../stage4/ai-prompt';
 import { GENRE_LABELS_FILENAME } from '../stage5/step';
 import { MANGA_LABELS_FILENAME } from '../format-gate';
-import { CALIBRE_FETCH_SITES } from '../settings';
+import { CALIBRE_FETCH_SITES, ENGLISH_BOOK_FETCH_SITES } from '../settings';
 import { JAPANESE_SCOPE } from './scope';
 
 /** The stages that need a language's rules (stage 1 and the safety checks never do). */
@@ -42,6 +42,15 @@ export interface LangRules {
   versions: { stage3: number; stage4: number; stage5: number } | null;
   labels: { books: string; manga: string; genres: string } | null;
   fetchSites: readonly string[];
+  /**
+   * English books part D: which stage 4 runs. 'ja' the Japanese analysis (stage4/analysis.ts),
+   * 'en' the English lookups (stage4/en/analysis.ts), null none.
+   */
+  stage4: 'ja' | 'en' | null;
+  /** Stages that run as Preview only under this rule set (On refused). */
+  previewOnly: readonly number[];
+  /** The stages the new arrivals run (a stage left out is passed by an arrivals run). */
+  arrivalStages: readonly number[];
 }
 
 /** Japanese: today's code, keys, prompts and versions. */
@@ -64,6 +73,9 @@ export const JA_RULES: LangRules = {
   },
   labels: { books: GOLD_FILENAME, manga: MANGA_LABELS_FILENAME, genres: GENRE_LABELS_FILENAME },
   fetchSites: CALIBRE_FETCH_SITES,
+  stage4: 'ja',
+  previewOnly: [],
+  arrivalStages: LANGUAGE_STAGES,
 };
 
 /**
@@ -73,14 +85,19 @@ export const JA_RULES: LangRules = {
  */
 export const EN_RULES: LangRules = {
   code: 'en',
-  stages: [2, 3],
+  stages: [2, 3, 4],
   passes: false,
   arrivals: true,
   pauseScope: 'lang:en',
   ai: null,
   versions: null,
   labels: null,
-  fetchSites: [],
+  fetchSites: [...ENGLISH_BOOK_FETCH_SITES, 'ranobedb'],
+  // Part D: stage 4's lookups and rules, Preview only (On and the AI check are part E); the new
+  // arrivals don't run it yet.
+  stage4: 'en',
+  previewOnly: [4],
+  arrivalStages: [2, 3],
 };
 
 /** A library without a language, or in a language without a rule set: stage 1 only. */
@@ -94,6 +111,9 @@ export const NO_RULES: LangRules = {
   versions: null,
   labels: null,
   fetchSites: [],
+  stage4: null,
+  previewOnly: [],
+  arrivalStages: [],
 };
 
 export const RULE_SETS: readonly LangRules[] = [JA_RULES, EN_RULES];
@@ -114,6 +134,11 @@ export function rulesForLanguage(tag: string | null | undefined): LangRules {
 /** Whether a stage runs under a rule set (stage 1 always). */
 export function hasStage(rules: LangRules, stage: number): boolean {
   return stage === 1 || rules.stages.includes(stage);
+}
+
+/** Whether the new arrivals run a stage under a rule set (stage 1 always). */
+export function hasArrivalStage(rules: LangRules, stage: number): boolean {
+  return stage === 1 || rules.arrivalStages.includes(stage);
 }
 
 /**
@@ -145,7 +170,10 @@ export function partialRulesNote(language: string | null, rules: LangRules): str
   const missing = [2, 3, 4, 5].filter((s) => !rules.stages.includes(s));
   if (missing.length === 0 || rules.stages.length === 0) return null;
   const name = language ? languageName(language) : 'these';
-  const runs = `stages ${listed([1, ...rules.stages])}${rules.arrivals ? ', new arrivals' : ''} and the safety checks`;
+  const preview = rules.previewOnly.length
+    ? ` (stage${rules.previewOnly.length > 1 ? 's' : ''} ${listed(rules.previewOnly)} as Preview only)`
+    : '';
+  const runs = `stages ${listed([1, ...rules.stages])}${preview}${rules.arrivals ? ', new arrivals' : ''} and the safety checks`;
   return `The cleanup has no rules for stage${missing.length > 1 ? 's' : ''} ${listed(missing)} of ${name} books yet: only ${runs} run in this library`;
 }
 

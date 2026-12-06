@@ -21,7 +21,7 @@ import fs from 'fs';
 import path from 'path';
 import { brotliCompressSync, brotliDecompress, brotliDecompressSync, constants as zc } from 'zlib';
 import { promisify } from 'util';
-import type { FetchSettings, FetchSite } from '../settings';
+import { ENGLISH_BOOK_FETCH_SITES, type FetchSettings, type FetchSite } from '../settings';
 import { classifyResponse, type ResponseClass } from './challenge';
 import { LEASE_SLOT_SQL, MAX_FETCHERS, slotKey, slotToken, tokenSlot } from './fetch-slots';
 
@@ -53,6 +53,13 @@ const OPENBD_SITES = new Set<string>(['openbd']);
 /** Manga genres from the catalogs: MyAnimeList and Japanese Wikipedia (their hosts) from 1.9.0. */
 export const CATALOG_SITES_VERSION = '1.9.0';
 const CATALOG_SITES = new Set<string>(['myanimelist', 'jawiki']);
+/**
+ * English books part D: Amazon US, Goodreads, Open Library, Google's English book pages and
+ * J-Novel Club (their hosts) from fetcher 1.10.0, and only on the main fetcher (slot 0): the
+ * temporary parallel fetchers never ask them (Q20).
+ */
+export const ENGLISH_BOOK_SITES_VERSION = '1.10.0';
+const ENGLISH_BOOK_SITES = new Set<string>(ENGLISH_BOOK_FETCH_SITES);
 
 /** True when version a.b.c is at least min (an unknown version counts as older). */
 export function versionAtLeast(v: string | null, min: string): boolean {
@@ -122,8 +129,11 @@ interface SiteRow {
 }
 
 const AMAZON = new Set(['amazon-dp', 'amazon-search', 'amazon-img']);
-/** The key a site backs off under (every Amazon queue together). */
-export const backoffKey = (site: string) => (AMAZON.has(site) ? 'amazon' : site);
+/** Amazon US's queues (English books part D): one pace and one back-off, never amazon.co.jp's. */
+const AMAZON_US = new Set(['amazon-us-search', 'amazon-us-dp']);
+/** The key a site backs off under (every Amazon queue together; Amazon US's apart). */
+export const backoffKey = (site: string) =>
+  AMAZON.has(site) ? 'amazon' : AMAZON_US.has(site) ? 'amazon-us' : site;
 
 /** Minutes of the day in Japan (UTC+9, no daylight saving). */
 function jstMinutes(now: number): number {
@@ -363,6 +373,8 @@ export class FetchQueue {
   paceKey(site: string, now = Date.now()): string {
     if ((site === 'amazon-dp' || site === 'amazon-search') && this.amazonPace(now) === 'shared')
       return 'amazon';
+    // Amazon US: its search and its pages take turns in one slot, as part B's measured mix.
+    if (AMAZON_US.has(site)) return 'amazon-us';
     return site;
   }
 
@@ -437,6 +449,7 @@ export class FetchQueue {
     const anilistSites = versionAtLeast(fetcherVersion, ANILIST_SITES_VERSION);
     const openbdSites = versionAtLeast(fetcherVersion, OPENBD_SITES_VERSION);
     const catalogSites = versionAtLeast(fetcherVersion, CATALOG_SITES_VERSION);
+    const englishSites = slot === 0 && versionAtLeast(fetcherVersion, ENGLISH_BOOK_SITES_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
     // (found live 2026-11-18: 50 searches answered in a day, 30,103 waiting).
@@ -457,6 +470,7 @@ export class FetchQueue {
       if (!anilistSites && ANILIST_SITES.has(site)) continue;
       if (!openbdSites && OPENBD_SITES.has(site)) continue;
       if (!catalogSites && CATALOG_SITES.has(site)) continue;
+      if (!englishSites && ENGLISH_BOOK_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {
         if (b.until) soonest = Math.min(soonest, b.until);

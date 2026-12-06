@@ -17,7 +17,9 @@ import { fnv1a64 } from '$lib/search-history/search-history';
  * - Finished: status Completed or any finished read-through (a reread keeps it finished).
  * - Furthest finished: the highest series number among them (books without one don't count).
  * - Next: the lowest number above it among the books the library shows; omnibus volumes
- *   (N.9) never, bonus books (N.1) only with the setting. Two books on one number: the one
+ *   (N.9) never, bonus books (N.1) only with the setting; in a library whose language isn't
+ *   Japanese every number is offered like a side book (N.5: those numbers are the Japanese
+ *   cleanup's; English books part D). Two books on one number: the one
  *   added first. The series is left out when a book on that number was started (Reading or
  *   Dropped), when there is none, and when you hid the series.
  * - Order: the series whose volume you finished last first, by the read-throughs' finish day
@@ -38,8 +40,13 @@ export function volumeKind(index: number): VolumeKind {
   return 'side';
 }
 
-/** Whether a volume of this number can be offered as the next one. */
-export function offerable(index: number, bonus: boolean): boolean {
+/**
+ * Whether a volume of this number can be offered as the next one. `coded`: the book's library
+ * numbers its series the Japanese cleanup's way (N.1 bonus, N.9 omnibus); elsewhere every
+ * number is offered.
+ */
+export function offerable(index: number, bonus: boolean, coded = true): boolean {
+  if (!coded) return true;
   const kind = volumeKind(index);
   return kind === 'omnibus' ? false : kind === 'bonus' ? bonus : true;
 }
@@ -51,6 +58,17 @@ export interface NextBook {
   addedAt: number;
   /** In an enabled library and not missing from Calibre: only these are offered. */
   visible: boolean;
+  /**
+   * English books part D: the library numbers series the Japanese cleanup's way (its language
+   * is Japanese, or not set); missing = true.
+   */
+  coded?: boolean;
+}
+
+/** Whether a library's language numbers series the Japanese cleanup's way (none set: yes). */
+export function codedNumbering(language: string | null | undefined): boolean {
+  const code = (language ?? '').trim().toLowerCase().slice(0, 2);
+  return code === '' || code === 'ja';
 }
 
 export interface NextState {
@@ -132,7 +150,10 @@ export function nextInSeries(
     if (top === -Infinity) continue;
 
     const candidates = group.books.filter(
-      (b) => b.visible && b.series!.index! > top && offerable(b.series!.index!, opts.bonus)
+      (b) =>
+        b.visible &&
+        b.series!.index! > top &&
+        offerable(b.series!.index!, opts.bonus, b.coded ?? true)
     );
     if (candidates.length === 0) continue;
     const first = Math.min(...candidates.map((b) => b.series!.index!));

@@ -1,32 +1,30 @@
 /**
  * Stage 5's planner hold (2026-12-06, manga books without a format tag): which stage-5 `tags`
- * changes a paused field holds back.
+ * changes the planner holds back.
  *
  * Stage 5's gate pauses two TERM SETS, genres (genres and subjects) and tags (story tags), for
- * each group (text books: the plain names; manga and image-only books: `manga:<set>`). Stage 5
- * itself leaves those terms out of a book's change; the format tag, adaptations and the approved
- * removals are not part of either set. The planner used to read the set's name `tags` as the
- * Calibre field `tags` and held every change of a paused group whole: no manga book got its
- * format tag (manga-library: every new arrivals run's stage 5 "written 0, held all").
+ * each group (text books: the plain names; manga and image-only books: `manga:<set>`). A change
+ * is held when it ADDS a term of a set paused for its book's group (also one whose label isn't
+ * stage 5's, to be safe). Any other pause on the field `tags` (failures, the review alarm) holds
+ * every change.
  *
- * Now a change is held only when it ADDS a term of a set paused for its book's group (also one
- * whose label isn't stage 5's, to be safe), so a change proposed before a pause still never writes
- * a paused term. Any other pause on the field `tags` (failures, the review alarm) holds every
- * change, as before.
- *
- * A manga or image-only book whose group has a paused set gets only what was checked for it
- * (2026-12-06, every change the fix frees read book by book): its マンガ tag added and the
- * approved removals. A change that takes another format tag off (manga-library: 42 comics such
- * as できるかなV3 and やめてみた would have become 画像のみ, art books マンガ), adds 画像のみ
- * (とらドラ！(8), さくら荘 3 and 7: manga that stage 4 called image-only), a text format, or an
- * adaptation (not measured for manga) is held for review. マンガ itself only in the manga library
- * (every book of it was moved or imported as manga or image-only), and not on a book whose title
- * names another kind (夏目友人帳公式ファンブック); in another library such a book is judged
- * manga by stage 4's format alone, which can be a novel's scan (STEINS;GATE 閉時曲線のエピグラフ
- * in japanese-library: both models said manga), so only the approved removals are written there.
+ * A manga or image-only book gets only what was checked for it, paused or not (2026-12-06, every
+ * change read book by book): マンガ added and the approved removals; a change that takes another
+ * format tag off (42 comics of manga-library would have become 画像のみ), adds 画像のみ (とらドラ！
+ * (8): manga that stage 4 called image-only), a text format or コミカライズ (a manga is the comic)
+ * is held for review. マンガ only in the manga library (every book of it was moved or imported as
+ * manga or image-only), never on a book whose title names another kind (夏目友人帳公式ファンブック).
+ * Genres, story tags and the anime adaptation (decided from the sources only, `mangaOwn`) only in
+ * the manga library too: in another library a book is judged manga by stage 4's format alone,
+ * which can be a novel's scan (STEINS;GATE 閉時曲線のエピグラフ in japanese-library: both models
+ * said manga), so only the approved removals are written there.
  */
-const NOT_MANGA_TITLE =
-  /ファンブック|ガイドブック|公式ガイド|スターティングガイド|画集|アートワーク|art ?works?|設定資料|表紙集|イラスト集|ビジュアルブック|visual ?book|写真集|ムック/i;
+import type Database from 'better-sqlite3';
+import { inManga, isMangaLibrary, mangaBooks, pausesByGroup } from '../format-gate';
+import type { FieldPause } from '../stage2-gate';
+import { effectiveVocab, type TagListSetting } from './tag-list';
+import { NOT_A_STORY_TITLE } from './decide';
+import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
 
 /** The title in a stage-5 change's evidence (null when absent or unreadable). */
 function titleOf(evidenceJson: string | null | undefined): string | null {
@@ -38,11 +36,6 @@ function titleOf(evidenceJson: string | null | undefined): string | null {
     return null;
   }
 }
-import type Database from 'better-sqlite3';
-import { inManga, isMangaLibrary, mangaBooks, pausesByGroup } from '../format-gate';
-import type { FieldPause } from '../stage2-gate';
-import { effectiveVocab, type TagListSetting } from './tag-list';
-import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
 
 const GATE_REASONS: ReadonlySet<FieldPause['reason']> = new Set(['gate', 'no_labels']);
 
@@ -80,22 +73,21 @@ export function stage5Holds(
 ): (uuid: string, newJson: string, evidenceJson?: string | null) => boolean {
   const gate = pauses.filter((p) => GATE_REASONS.has(p.reason));
   if (pauses.some((p) => !GATE_REASONS.has(p.reason) && p.field === 'tags')) return () => true;
-  if (gate.length === 0) return () => false;
   const groups = pausesByGroup(gate);
   const text = new Set(groups.text);
   const manga = new Set(groups.manga);
-  const differ = text.size !== manga.size || [...text].some((f) => !manga.has(f));
-  const books = differ || manga.size > 0 ? mangaBooks(db, libraryId) : null;
-  const mangaLibrary = manga.size > 0 && isMangaLibrary(db, libraryId);
+  const books = mangaBooks(db, libraryId);
+  const mangaLibrary = isMangaLibrary(db, libraryId);
   const kinds = stage5LabelKinds(tagList);
   const mangaLabel = FORMAT_TAGS.manga.ja.toLowerCase();
+  const comicLabel = (BY_ID.get('manga')?.ja ?? 'コミカライズ').toLowerCase();
   const formatLabels = new Set<string>();
   for (const [l, k] of kinds) if (k === 'format') formatLabels.add(l);
   for (const t of Object.values(FORMAT_TAGS)) formatLabels.add(t.ja.toLowerCase());
   return (uuid, newJson, evidenceJson) => {
-    const isManga = !!books && inManga(books, uuid);
+    const isManga = inManga(books, uuid);
     const sets = isManga ? manga : text;
-    if (sets.size === 0) return false;
+    if (!isManga && sets.size === 0) return false;
     let change: { add: string[]; remove: string[] };
     try {
       const v = JSON.parse(newJson) as { add?: string[]; remove?: string[] };
@@ -105,11 +97,17 @@ export function stage5Holds(
     }
     if (isManga) {
       if (change.remove.some((l) => formatLabels.has(l.toLowerCase()))) return true;
-      if (change.add.some((l) => l.toLowerCase() !== mangaLabel)) return true;
       if (change.add.length > 0) {
         if (!mangaLibrary) return true;
         const title = titleOf(evidenceJson);
-        if (title === null || NOT_MANGA_TITLE.test(title)) return true;
+        if (title === null || NOT_A_STORY_TITLE.test(title)) return true;
+        for (const l of change.add) {
+          const x = l.toLowerCase();
+          if (x === mangaLabel) continue;
+          if (x === comicLabel || formatLabels.has(x)) return true;
+          const k = kinds.get(x);
+          if (k !== 'genre' && k !== 'subject' && k !== 'tag' && k !== 'adaptation') return true;
+        }
       }
     }
     return addsPausedTerm(change.add, sets, kinds);

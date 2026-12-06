@@ -75,7 +75,7 @@ import {
 } from './prompt';
 import { BY_ID, FORMAT_TAGS, GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
 import { CATALOG_RULES_VERSION } from './catalogs/lookup';
-import { catalogTerms, MANGA_MODEL_TERMS } from './catalogs/rules';
+import { catalogTerms } from './catalogs/rules';
 import type { CatalogResult } from './catalogs/lookup';
 import { unitKeyOf, type MangaCatalogs } from './catalogs/store';
 
@@ -1072,7 +1072,12 @@ export class Stage5 {
               mal: c?.mal ?? null,
               ani: c?.ani ?? null,
             }),
-            MANGA_MODEL_TERMS,
+            {
+              title: ev.evidence.title,
+              adaptationText: adaptationText(ev.evidence),
+              categories: ev.evidence.amazon_categories,
+              format: ev.evidence.format,
+            },
           );
         }
         if (own.asked) p.asked += 1;
@@ -1244,7 +1249,7 @@ export class Stage5 {
     };
     const mangaView = viewOf('manga');
     const m = { models: mangaView(fromParts('models')), final: mangaView(fromParts('final')) };
-    const mBelow = belowBars(m.final, settings.gate.stage5);
+    const mBelow = belowBars(m.final, settings.gate.stage5Manga);
     const mHeld = {
       genres: mBelow.some((b) => b.startsWith('genres')),
       tags: mBelow.some((b) => b.startsWith('tags')),

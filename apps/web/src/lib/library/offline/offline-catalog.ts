@@ -32,7 +32,13 @@ import { unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
 import type { LocalRecord } from '$lib/sync/sync-db';
 import { summaryOf } from './copies';
 import { fieldNames, groupNameMatches, matchesQuery, type MatchContext } from './match';
-import { hideRecordId, nextInSeries, nextStateOf, type NextEntry } from '../next-in-series';
+import {
+  codedNumbering,
+  hideRecordId,
+  nextInSeries,
+  nextStateOf,
+  type NextEntry
+} from '../next-in-series';
 import { figureSortValue, figureTermValue, type SeriesFigure } from '../series-figures';
 import { keptRulesNow } from '../series-figures-settings';
 import { scoreParamsNow } from '../store-ratings';
@@ -135,6 +141,7 @@ const nextCache = new WeakMap<OfflineData, NextEntry[]>();
 export function offlineNext(data: OfflineData): NextEntry[] {
   let entries = nextCache.get(data);
   if (!entries) {
+    const coded = new Map(data.libraries.map((l) => [l.id, codedNumbering(l.language)]));
     entries =
       data.nextOn === false
         ? []
@@ -144,7 +151,8 @@ export function offlineNext(data: OfflineData): NextEntry[] {
               libraryId: b.libraryId,
               series: b.series,
               addedAt: b.addedAt,
-              visible: !b.missing
+              visible: !b.missing,
+              coded: coded.get(b.libraryId) ?? true
             })),
             (id) => nextStateOf(data.states.get(id)),
             {

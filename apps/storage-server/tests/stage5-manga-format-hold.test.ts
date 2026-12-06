@@ -47,13 +47,15 @@ describe('stage 5: the planner holds a change only for the paused terms it adds'
     expect(held('a', change(['マンガ'], ['needs-metadata']), BOOK)).toBe(false);
     expect(held('a', change([], ['needs-metadata']), BOOK)).toBe(false);
     // Only what was checked for manga: マンガ and the approved removals. A format swap, 画像のみ, a
-    // text format or an adaptation is held (2026-12-06: できるかなV3 マンガ → 画像のみ, とらドラ！(8)).
+    // text format or コミカライズ is held (2026-12-06: できるかなV3 マンガ → 画像のみ, とらドラ！(8));
+    // the anime adaptation, decided from the sources only (mangaOwn), is not a paused set.
     expect(held('a', change(['画像のみ'], ['マンガ']), BOOK)).toBe(true);
     expect(held('a', change(['マンガ'], ['画像のみ']), BOOK)).toBe(true);
     expect(held('a', change(['画像のみ']), BOOK)).toBe(true);
     expect(held('a', change(['ライトノベル']), BOOK)).toBe(true);
-    expect(held('a', change(['アニメ化']), BOOK)).toBe(true);
-    expect(held('a', change(['アニメ化', 'マンガ'], ['needs-metadata']), BOOK)).toBe(true);
+    expect(held('a', change(['コミカライズ']), BOOK)).toBe(true);
+    expect(held('a', change(['アニメ化']), BOOK)).toBe(false);
+    expect(held('a', change(['アニメ化', 'マンガ'], ['needs-metadata']), BOOK)).toBe(false);
     // A paused term is never written, also in a change proposed before the pause.
     expect(held('a', change(['マンガ', 'ファンタジー']), BOOK)).toBe(true);
     expect(held('a', change(['マンガ', '科学・技術']), BOOK)).toBe(true);
@@ -74,13 +76,32 @@ describe('stage 5: the planner holds a change only for the paused terms it adds'
     );
   });
 
-  it('a manga book with one set paused: still only マンガ and the removals', () => {
+  it('a manga book with one set paused: the other set is written', () => {
     const d = db();
     setMangaPause(d, 5, 'genres', 'below');
     const held = stage5Holds(d, ML, listFieldPauses(d, ML, 5), DEFAULT_TAG_LIST);
     expect(held('a', change(['マンガ'], ['needs-metadata']), BOOK)).toBe(false);
-    expect(held('a', change(['マンガ', '幼なじみ']), BOOK)).toBe(true);
+    expect(held('a', change(['マンガ', '幼なじみ']), BOOK)).toBe(false);
     expect(held('a', change(['マンガ', 'ファンタジー']), BOOK)).toBe(true);
+  });
+
+  it('a manga book with nothing paused (2026-12-06, the sources-only terms): genres and tags, never a format swap', () => {
+    const d = db();
+    const held = stage5Holds(d, ML, listFieldPauses(d, ML, 5), DEFAULT_TAG_LIST);
+    expect(held('a', change(['マンガ', 'ファンタジー', '幼なじみ', 'アニメ化']), BOOK)).toBe(false);
+    expect(held('a', change(['ファンタジー']), BOOK)).toBe(false);
+    // The format guard holds with no pause at all.
+    expect(held('a', change(['画像のみ'], ['マンガ']), BOOK)).toBe(true);
+    expect(held('a', change(['マンガ'], ['画像のみ']), BOOK)).toBe(true);
+    expect(held('a', change(['ライトノベル', 'ファンタジー']), BOOK)).toBe(true);
+    expect(held('a', change(['ファンタジー', 'コミカライズ']), BOOK)).toBe(true);
+    expect(held('a', change(['マンガ', 'なにか']), BOOK)).toBe(true);
+    // No story term on a book named as another kind, nor without its title.
+    expect(held('a', change(['異世界']), ev('公女殿下の家庭教師 cura画集'))).toBe(true);
+    expect(held('a', change(['ファンタジー']))).toBe(true);
+    expect(held('a', change([], ['needs-metadata']), ev('公女殿下の家庭教師 cura画集'))).toBe(
+      false,
+    );
   });
 
   it('each group by its own pauses in a library of both (japanese-library)', () => {
@@ -112,7 +133,10 @@ describe('stage 5: the planner holds a change only for the paused terms it adds'
     held = stage5Holds(d, JP, listFieldPauses(d, JP, 5), DEFAULT_TAG_LIST);
     expect(held('u-novel', change(['ライトノベル', '恋愛']))).toBe(true);
     expect(held('u-novel', change(['ライトノベル', '幼なじみ']))).toBe(false);
-    expect(held('u-manga', change(['マンガ', '恋愛']), ev('x'))).toBe(false);
+    // Outside the manga library a manga book gets the removals only, paused or not.
+    expect(held('u-manga', change(['マンガ', '恋愛']), ev('x'))).toBe(true);
+    expect(held('u-manga', change(['恋愛']), ev('x'))).toBe(true);
+    expect(held('u-manga', change([], ['needs-metadata']), ev('x'))).toBe(false);
   });
 
   it('a pause of the field itself (failures) still holds every change', () => {
@@ -125,7 +149,12 @@ describe('stage 5: the planner holds a change only for the paused terms it adds'
 
   it('no pause holds nothing; labels of "Tags you can pick" are known', () => {
     const d = db();
-    expect(stage5Holds(d, ML, [], DEFAULT_TAG_LIST)('a', change(['マンガ', '恋愛']))).toBe(false);
+    expect(stage5Holds(d, ML, [], DEFAULT_TAG_LIST)('a', change(['マンガ', '恋愛']), BOOK)).toBe(
+      false,
+    );
+    expect(stage5Holds(d, JP, [], DEFAULT_TAG_LIST)('t', change(['ライトノベル', '恋愛']))).toBe(
+      false,
+    );
     const kinds = stage5LabelKinds({ removed: [], added: [{ group: 'tag', label: '料理' }] });
     expect(kinds.get('料理')).toBe('tag');
     expect(addsPausedTerm(['料理'], new Set(['tags']), kinds)).toBe(true);

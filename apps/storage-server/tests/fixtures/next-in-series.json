@@ -1,5 +1,5 @@
 {
-  "about": "Next in your series (docs/design/next-in-series.md): the rule's cases, run by the server's SQL (tests/next-in-series.test.ts) and the web app's offline rule (apps/web/src/lib/library/next-in-series.test.ts). Libraries: L and M enabled, D disabled. A book: id, library, series (null = none), index (null = none), added (order), missing. status: a book's status record; finished: a finished read-through (its finishedOn). next: the expected books, any order.",
+  "about": "Next in your series (docs/design/next-in-series.md): the rule's cases, run by the server's SQL (tests/next-in-series.test.ts) and the web app's offline rule (apps/web/src/lib/library/next-in-series.test.ts). Libraries: L and M enabled, D disabled (all Japanese), E enabled and English (N.1 and N.9 are no bonus or omnibus there: every number is offered). A book: id, library, series (null = none), index (null = none), added (order), missing. status: a book's status record; finished: a finished read-through (its finishedOn). next: the expected books, any order.",
   "cases": [
     {
       "name": "the volume after the one you finished",
@@ -107,6 +107,26 @@
       ],
       "status": { "s39": "completed" },
       "next": ["s4"]
+    },
+    {
+      "name": "English library: an N.9 number is offered",
+      "books": [
+        { "id": "e3", "library": "E", "series": "S", "index": 3 },
+        { "id": "e39", "library": "E", "series": "S", "index": 3.9 },
+        { "id": "e4", "library": "E", "series": "S", "index": 4 }
+      ],
+      "status": { "e3": "completed" },
+      "next": ["e39"]
+    },
+    {
+      "name": "English library: an N.1 number is offered without the bonus setting",
+      "books": [
+        { "id": "e3", "library": "E", "series": "S", "index": 3 },
+        { "id": "e31", "library": "E", "series": "S", "index": 3.1 },
+        { "id": "e4", "library": "E", "series": "S", "index": 4 }
+      ],
+      "status": { "e3": "completed" },
+      "next": ["e31"]
     },
     {
       "name": "a bonus book is passed over by default",

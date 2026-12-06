@@ -4,7 +4,7 @@ import { brotliCompressSync, constants as zc } from 'zlib';
 import type { FetchConfig } from './config';
 import { allowedUrl } from './hosts';
 
-export const VERSION = '1.9.1';
+export const VERSION = '1.10.0';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const DEFAULT_ACCEPT = 'text/html,application/json,application/xml;q=0.9,*/*;q=0.8';

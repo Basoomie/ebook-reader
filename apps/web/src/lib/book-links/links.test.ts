@@ -191,3 +191,62 @@ describe('the stored list', () => {
     expect(resetLinks()).not.toBe(LINKS_DEFAULT);
   });
 });
+
+describe('English books part D: an English book’s own links', () => {
+  const en: BookForLinks = {
+    title: 'The Way of Kings',
+    authors: [{ name: 'Brandon Sanderson' }],
+    source: 'calibre',
+    identifiers: { amazon: 'B003P2WO5E', goodreads: '7235533', amazon_jp: 'B0CXYZ1234' },
+    languages: ['eng'],
+    countUnit: 'words'
+  };
+
+  it('gives Amazon US and Goodreads from their saved ids, as buttons', () => {
+    const placed = bookLinks(en, LINKS_DEFAULT, true);
+    expect(placed.menu).toEqual([]);
+    expect(placed.buttons).toEqual([
+      {
+        id: 'amazon-us',
+        name: 'Amazon',
+        href: 'https://www.amazon.com/dp/B003P2WO5E',
+        kind: 'direct'
+      },
+      {
+        id: 'goodreads',
+        name: 'Goodreads',
+        href: 'https://www.goodreads.com/book/show/7235533',
+        kind: 'direct'
+      }
+    ]);
+  });
+
+  it('searches without a saved id, and nothing with search links off', () => {
+    const bare = { ...en, identifiers: {} };
+    expect(bookLinks(bare, LINKS_DEFAULT, true).buttons.map((l) => [l.id, l.kind, l.href])).toEqual(
+      [
+        [
+          'amazon-us',
+          'search',
+          'https://www.amazon.com/s?k=The%20Way%20of%20Kings%20Brandon%20Sanderson&i=digital-text'
+        ],
+        [
+          'goodreads',
+          'search',
+          'https://www.goodreads.com/search?q=The%20Way%20of%20Kings%20Brandon%20Sanderson'
+        ]
+      ]
+    );
+    expect(bookLinks(bare, LINKS_DEFAULT, false).buttons).toEqual([]);
+  });
+
+  it('never changes a Japanese library’s book, whatever its language', () => {
+    const ja = { ...en, countUnit: 'chars' as const };
+    expect(bookLinks(ja, LINKS_DEFAULT, true)).toEqual(
+      bookLinks({ ...ja, languages: undefined, countUnit: undefined }, LINKS_DEFAULT, true)
+    );
+    expect(bookLinks(ja, LINKS_DEFAULT, true).buttons[0].href).toBe(
+      'https://www.amazon.co.jp/dp/B0CXYZ1234'
+    );
+  });
+});

@@ -41,7 +41,8 @@ const DESCRIPTION_WORDS: Rule[] = [
   [/百合/, ['yuri']],
   [/ボーイズラブ/, ['bl']],
   [/異世界/, ['isekai']],
-  [/転生/, ['reincarnation']],
+  // 転生 as what a character does, not inside a name (異種族レビュアーズ: 「魚介類転生専門店」).
+  [/[にへ]転生|転生(し|す|さ|者|先|後|前|二|回|ライフ|生活|物語|ファンタジー)/, ['reincarnation']],
   [/ハーレム/, ['harem']],
 ];
 /** The category every manga carries; it says nothing about the story. */
@@ -65,7 +66,8 @@ const MAL_IDS: Record<string, string> = {
   'Girls Love': 'yuri',
   'Boys Love': 'bl',
   Gourmet: 'cooking',
-  School: 'school',
+  // No School: both sites call a kindergarten one (クレヨンしんちゃん); 学園 only as the publisher or
+  // Wikipedia says it (2026-12-06).
   Harem: 'harem',
   'Reverse Harem': 'harem',
   Isekai: 'isekai',
@@ -90,7 +92,6 @@ const ANI_GENRES: Record<string, string> = {
 const ANI_TAGS: Record<string, string> = {
   Isekai: 'isekai',
   Reincarnation: 'reincarnation',
-  School: 'school',
   'Female Harem': 'harem',
   'Male Harem': 'harem',
   Yuri: 'yuri',
@@ -115,7 +116,10 @@ export function fromPublisher(
   description: string | null,
 ): Set<string> {
   const cats = categories.filter((c) => !GENERIC_CATEGORY.test(c)).join(' ');
-  const desc = (description ?? '').replace(/『[^』]*』/g, '').replace(/アンチハーレム/g, '');
+  // A blurb that calls the book anti-harem names a harem only to set it apart (霜月さんはモブが好き:
+  // 「アンチハーレム青春ラブコメ」, the harem is another character's): none of its ハーレム count.
+  const raw = (description ?? '').replace(/『[^』]*』/g, '');
+  const desc = /アンチハーレム/.test(raw) ? raw.replace(/ハーレム/g, '') : raw;
   return new Set([...fromWords(WORDS, cats), ...fromWords(DESCRIPTION_WORDS, desc)]);
 }
 
@@ -155,28 +159,22 @@ export function catalogTerms(i: CatalogInputs): Map<string, CatalogSource> {
     for (const id of ids) if (!out.has(id)) out.set(id, s);
   };
   put(fromPublisher(i.categories, i.description), 'publisher');
-  put(fromWords(WORDS, i.wikiGenre), 'wikipedia');
+  put(fromWords(WORDS, wikiGenreWords(i.wikiGenre)), 'wikipedia');
   const ani = aniIds(i.ani);
   put(
     [...malIds(i.mal)].filter((x) => ani.has(x)),
     'catalogs',
   );
-  if (out.has('romance') && out.has('comedy') && !out.has('romcom'))
-    out.set('romcom', out.get('romance')!);
+  // ラブコメ only where a source says ラブコメ (2026-12-06): romance and comedy listed side by side
+  // is no love comedy (アンテイアの心臓, a suspense action story MyAnimeList and AniList give both).
   return out;
 }
 
 /**
- * The story tags the models may still give a manga: the ones that held on both blind samples
- * (every other model-given term on a manga is dropped; the catalogs decide the rest).
+ * Wikipedia's ジャンル as the rules read it (2026-12-06): its 「異世界転生」 names the isekai
+ * subgenre, not that the hero was reborn (理想のヒモ生活: summoned, its infobox says 異世界転生),
+ * so it states isekai only; reincarnation comes from the publisher or both catalogs.
  */
-export const MANGA_MODEL_TERMS: ReadonlySet<string> = new Set([
-  'romance',
-  'school',
-  'modern',
-  'yuri',
-  'harem',
-  'cooking',
-  'sports',
-  'bl',
-]);
+function wikiGenreWords(genre: string | null): string | null {
+  return genre === null ? null : genre.replace(/異世界転生/g, '異世界');
+}

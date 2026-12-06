@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { En4Status } from './stage4-en-text';
 import type { OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
 import type {
   SeriesPair,
@@ -157,8 +158,11 @@ export interface CleanupStatus {
   stage2?: Stage2Status;
   /** Stage 3 (WP20c): content duplicates. Missing on an older server. */
   stage3?: Stage3Status;
-  /** Stage 4 (WP20d): online sources, Preview only. Missing on an older server. */
-  stage4?: Stage4Status;
+  /**
+   * Stage 4 (WP20d): online sources. Missing on an older server. An English library's (part D,
+   * Preview only) is En4Status (`english: true`).
+   */
+  stage4?: Stage4Status | En4Status;
   /** Stage 5 (WP20f): genres and tags. Missing on an older server. */
   stage5?: Stage5Status;
 }
