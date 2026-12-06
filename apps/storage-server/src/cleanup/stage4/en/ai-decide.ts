@@ -4,17 +4,19 @@
  * guard (analysis.ts changesOf), so no change is made automatic that part D's guard would not
  * make automatic (zero regressions).
  *
- * The rules' value of a field is part D's decision (automatic where part D has one); a field part
- * D left open is decided by the models only when both agree (and their value is in the evidence).
+ * The rules' value of a field is part D's decision (automatic where part D has one).
  *
- *   - Title, authors, series and number: part D's value stays where the models don't both read
- *     another; where both do, part D's change of that field (if any) goes to review with the
- *     models' reading as the reason (never their value proposed). A field part D left open takes
- *     the models' agreed value through the change guard (automatic, review or nothing as for
- *     part D's own values).
- *   - Illustrators: proposed only where Calibre has none (the user, 2026-12-06), when both models
- *     agree on a non-empty list; automatic only when a record judged to be the book credits the
- *     same people for the art, else review.
+ * Measured at stop 1 (2026-12-06, the 240 + 120 labeled books, both pairs), the AI check changes
+ * no proposal (version 2):
+ *   - Part D's changes stay exactly as part D made them. Where both models read another value
+ *     the reading is kept as a note (`disagree`), never a demotion: it moved 12 changes to review,
+ *     every one right or unlabeled, and caught no wrong one.
+ *   - A field part D left open is never filled from the models: their series fills were mostly
+ *     imprint lines (Dover Books on Mathematics, Wiley Trading) or another series.
+ *   - Part D's review items are never settled by the models agreeing: both pairs agreed with a
+ *     wrong author list (H045).
+ *   - Illustrators: decided and kept, never proposed (9 of 17 right: cover designers; one wrong
+ *     list was backed by a record's credit).
  *   - Format and edition kind: decided and kept (ai_values), never proposed (part F reads them).
  *   - Publisher: decided and scored, never proposed (the user, 2026-12-06).
  */
@@ -28,7 +30,7 @@ import { changesOf } from './analysis';
 import type { EnBookFacts, EnDecisions, EnHeard } from './rules';
 
 /** Raised when these rules change (the books are decided again from their stored answers). */
-export const EN4_AI_DECIDE_VERSION = 1;
+export const EN4_AI_DECIDE_VERSION = 2;
 
 /** Roles a record names for the art made for a book. */
 const ART_ROLE = /illustrat|artist|cover|pictures|drawings|art\b/i;
@@ -159,11 +161,11 @@ const agreed = <V>(x: FieldDecision<V>) =>
 export type En4Verdict = 'agree' | 'disagree' | 'open';
 
 export interface En4AiResult {
-  /** The decisions after the AI check (a field part D left open may be the models'). */
+  /** The decisions after the AI check: part D's, unchanged. */
   decisions: EnDecisions;
-  /** Part D's fields both models read otherwise (their changes go to review). */
+  /** Part D's fields both models read otherwise (a note; the changes are unchanged). */
   disagree: Partial<Record<En4ChangeField, string>>;
-  /** The changes against Calibre (part D's guard), with the illustrators' change. */
+  /** The changes against Calibre: exactly part D's. */
   changes: En4Change[];
   /** The values kept for later parts and the scores (never proposed). */
   kept: {
@@ -184,55 +186,23 @@ export function en4AiChanges(
   yours: ReadonlySet<string>,
   book: Pick<EnBookFacts, 'people' | 'pages'> | null,
 ): En4AiResult {
-  const out: EnDecisions = { ...d };
   const disagree: Partial<Record<En4ChangeField, string>> = {};
   // A field part D decided is automatic for the rules: setup E flags it only where both models
-  // read another value (an upgrade: where the stronger pair doesn't settle it either).
-  // Title.
-  if (d.title) {
-    if (o.t.flagged) disagree.title = `both models read another title: ${String(o.t.value)}`;
-  } else if (agreed(o.t) && o.t.value) out.title = { title: o.t.value, from: 'ai' };
-  // Authors.
-  if (d.authors) {
-    if (o.au.flagged)
-      disagree.authors = `both models read other authors: ${listText(o.au.value ?? [])}`;
-  } else if (agreed(o.au) && o.au.value?.length) out.authors = { authors: o.au.value, from: 'ai' };
-  // Series and number, decided together.
-  if (d.series) {
-    const se = o.se.flagged;
-    const ix = o.ix.flagged;
-    if (se || ix) {
-      const name = (o.se.value as EnSeriesAi | null)?.name ?? null;
-      const n = (o.ix.value as EnNumberAi | null)?.n ?? null;
-      disagree.series = name
-        ? `both models read another series: ${name}${n !== null ? ` [${n}]` : ''}`
-        : 'both models read no series';
-    }
-  } else if (agreed(o.se) && o.se.value?.name && agreed(o.ix))
-    out.series = { name: o.se.value.name, number: o.ix.value?.n ?? null, from: 'ai' };
-  const changes = changesOf(out, now, yours, book).map((c) =>
-    disagree[c.field] ? { ...c, review: true, why: disagree[c.field] ?? c.why } : c,
-  );
-  // Illustrators: only where Calibre has none.
-  const il = agreed(o.il) && o.il.value?.length ? o.il.value : null;
-  if (
-    il &&
-    now.illustrators !== null &&
-    now.illustrators.length === 0 &&
-    !yours.has('illustrators')
-  ) {
-    const credited = o.rules.il.value as string[] | null;
-    const key = (l: readonly string[]) => [...new Set(l.map((x) => nameKeyEn(x)))].sort().join('|');
-    const backed = !!credited && key(credited) === key(il);
-    changes.push({
-      field: 'illustrators',
-      old: null,
-      new: listText(il),
-      from: backed ? 'ai+credits' : 'ai',
-      review: !backed,
-      why: backed ? null : 'no record judged to be the book credits them for the art',
-    });
+  // read another value (an upgrade: where the stronger pair doesn't settle it either). Kept as a
+  // note only.
+  if (d.title && o.t.flagged)
+    disagree.title = `both models read another title: ${String(o.t.value)}`;
+  if (d.authors && o.au.flagged)
+    disagree.authors = `both models read other authors: ${listText(o.au.value ?? [])}`;
+  if (d.series && (o.se.flagged || o.ix.flagged)) {
+    const name = (o.se.value as EnSeriesAi | null)?.name ?? null;
+    const n = (o.ix.value as EnNumberAi | null)?.n ?? null;
+    disagree.series = name
+      ? `both models read another series: ${name}${n !== null ? ` [${n}]` : ''}`
+      : 'both models read no series';
   }
+  const out = d;
+  const changes = changesOf(d, now, yours, book);
   return {
     decisions: out,
     disagree,

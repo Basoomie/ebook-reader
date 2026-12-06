@@ -104,15 +104,11 @@ const keyOf = (l: readonly string[]) =>
 /** Part B's edition words ("special") as the models answer them ("special edition"). */
 const EDITION_OF: Record<string, string> = { special: 'special edition' };
 
-/** The decisions that would be applied after the AI check (review fields not applied). */
+/** The decisions applied after the AI check: part D's (version 2). */
 export function appliedAfterAi(a: En4AiResult): EnDecisions {
-  const d: EnDecisions = { ...a.decisions };
-  for (const f of Object.keys(a.disagree)) {
-    if (f === 'title') d.title = null;
-    if (f === 'authors') d.authors = null;
-    if (f === 'series') d.series = null;
-  }
-  return d;
+  // Version 2: the AI check changes no decision (ai-decide.ts); the disagreements are scored as
+  // "caught" only.
+  return a.decisions;
 }
 
 export function scoreEn4Ai(

@@ -27,6 +27,7 @@ import {
   type EnDecisions,
   type EnHeard,
 } from '../src/cleanup/stage4/en/rules';
+import { changesOf } from '../src/cleanup/stage4/en/analysis';
 import type { EnInputs } from '../src/cleanup/stage4/en/inputs';
 import type { EnRecord } from '../src/cleanup/stage4/en/parse';
 import type { EnLabel } from '../src/cleanup/en/stage2-gate';
@@ -183,9 +184,9 @@ describe('English books part E: the decisions', () => {
     const fields = r.changes.map((c) => c.field);
     expect(fields).toContain('series');
     expect(fields).not.toContain('publisher');
-    // Illustrators: Calibre has none, both models agree and the record credits the art.
-    const il = r.changes.find((c) => c.field === 'illustrators');
-    expect(il).toMatchObject({ new: 'Isaac Stewart', review: false });
+    // Exactly part D's changes; illustrators are kept, never proposed (stop 1).
+    expect(r.changes).toEqual(changesOf(d, calibre, new Set(), inputs().facts));
+    expect(fields).not.toContain('illustrators');
     expect(r.kept).toEqual({
       illustrators: ['Isaac Stewart'],
       format: 'novel',
@@ -194,35 +195,24 @@ describe('English books part E: the decisions', () => {
     });
   });
 
-  it('sends part D’s change to review where both models read otherwise, never proposing theirs', () => {
+  it('keeps a disagreement as a note only: part D’s change unchanged, theirs never proposed', () => {
     const other = answer({ title: 'Brandon Sanderson' });
     const now = { ...calibre, title: 'Way of Kings' };
     const o = decideEn4Ai(d, heard, { primary: other, secondary: other }, text);
     const r = en4AiChanges(d, o, now, new Set(), inputs().facts);
     expect(r.disagree.title).toMatch(/both models read another title/);
     const t = r.changes.find((c) => c.field === 'title');
-    if (t) {
-      expect(t.review).toBe(true);
-      expect(t.new).toBe('The Way of Kings');
-    }
+    expect(r.changes).toEqual(changesOf(d, now, new Set(), inputs().facts));
+    if (t) expect(t.new).toBe('The Way of Kings');
     expect(r.decisions.title?.title).toBe('The Way of Kings');
   });
 
-  it('fills a series part D left open only where both models agree, through the guard', () => {
-    const open: EnDecisions = { ...d, series: null };
+  it('never fills a field part D left open, even where both models agree', () => {
+    const open: EnDecisions = { ...d, series: null, title: null, authors: null };
     const agree = decideEn4Ai(open, heard, { primary: answer(), secondary: answer() }, text);
     const r = en4AiChanges(open, agree, calibre, new Set(), inputs().facts);
-    expect(r.decisions.series).toEqual({ name: 'The Stormlight Archive', number: 1, from: 'ai' });
-    expect(r.changes.some((c) => c.field === 'series')).toBe(true);
-    const split = decideEn4Ai(
-      open,
-      heard,
-      { primary: answer(), secondary: answer({ series_index: 2 }) },
-      text,
-    );
-    expect(
-      en4AiChanges(open, split, calibre, new Set(), inputs().facts).decisions.series,
-    ).toBeNull();
+    expect(r.decisions).toEqual(open);
+    expect(r.changes).toEqual(changesOf(open, calibre, new Set(), inputs().facts));
   });
 
   it('never takes a value that is not in the evidence', () => {
@@ -233,19 +223,15 @@ describe('English books part E: the decisions', () => {
     expect(en4AiChanges(open, o, calibre, new Set(), inputs().facts).decisions.series).toBeNull();
   });
 
-  it('proposes illustrators only where Calibre has none and they are not yours; review unless credited', () => {
+  it('never proposes illustrators; the record credits are the rules’ value only', () => {
     const noCredit: EnHeard[] = [{ record: record({}), via: 'isbn' }];
     expect(creditedIllustrators(noCredit)).toBeNull();
     expect(creditedIllustrators(heard)).toEqual(['Isaac Stewart']);
-    const o = decideEn4Ai(d, noCredit, { primary: answer(), secondary: answer() }, text);
-    const il = (now: typeof calibre, yours = new Set<string>()) =>
-      en4AiChanges(d, o, now, yours, inputs().facts).changes.find(
-        (c) => c.field === 'illustrators',
-      );
-    expect(il(calibre)).toMatchObject({ review: true });
-    expect(il({ ...calibre, illustrators: ['Someone'] })).toBeUndefined();
-    expect(il({ ...calibre, illustrators: null })).toBeUndefined();
-    expect(il(calibre, new Set(['illustrators']))).toBeUndefined();
+    for (const h of [heard, noCredit]) {
+      const o = decideEn4Ai(d, h, { primary: answer(), secondary: answer() }, text);
+      const r = en4AiChanges(d, o, calibre, new Set(), inputs().facts);
+      expect(r.changes.some((c) => c.field === 'illustrators')).toBe(false);
+    }
   });
 
   it('keeps one ai_values row per field', () => {
@@ -292,7 +278,8 @@ describe('English books part E: the gate', () => {
     const wrong = answer({ series: null, series_index: null });
     const o2 = decideEn4Ai(d, heard, { primary: wrong, secondary: wrong }, text);
     const ai2 = { ...en4AiChanges(d, o2, calibre, new Set(), inputs().facts), asked: true };
-    expect(appliedAfterAi(ai2).series).toBeNull();
+    // Applied values stay part D's; the disagreement is scored as caught only.
+    expect(appliedAfterAi(ai2).series).toEqual(d.series);
     const s2 = scoreEn4Ai([{ id: 'B999', set: 'held', label, rules: d, ai: ai2 }]);
     expect(s2.caught.series).toEqual({ right: 1, wrong: 0 });
   });
