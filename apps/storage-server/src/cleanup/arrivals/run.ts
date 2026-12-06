@@ -3937,7 +3937,11 @@ export class BookArrivals {
         : redecide
           ? 'stage2'
           : run.mode === 'on' &&
-              [2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length)
+              ([2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length) ||
+                // Earlier runs' stage-5 changes still to propose again (S5_REDO_VERSION): the old
+                // library step had deleted them, so nothing is open until the write step's redo
+                // (2026-12-06: run 50 found no new file and never reached it).
+                heldRuns5(this.db, libraryId, run.id).length > 0)
             ? 'write2'
             : 'check',
     );

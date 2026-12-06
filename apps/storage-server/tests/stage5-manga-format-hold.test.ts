@@ -9,6 +9,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
+import { heldRuns5 } from '../src/cleanup/arrivals/run';
 import { ArrivalStage5, emptyStage5Pass } from '../src/cleanup/arrivals/stage5-pass';
 import { initCleanupDatabase, migrateCleanup } from '../src/cleanup/cleanup-db';
 import { setMangaPause } from '../src/cleanup/format-gate';
@@ -240,5 +241,25 @@ describe('new arrivals: stage 5 leaves out the paused terms by the book’s grou
     expect((await run(JP, 'light novel'))!.add.sort()).toEqual(
       ['ライトノベル', '幼なじみ', '恋愛'].sort(),
     );
+  });
+});
+
+describe('the held runs whose stage-5 changes are proposed again once', () => {
+  it('lists an earlier On run that held stage 5 until its redo is done', () => {
+    const d = db();
+    const run = d.prepare(
+      `INSERT INTO calibre_arrival_runs (id, library_id, mode, trigger, state, phase, started_at, progress_json)
+       VALUES (?, ?, 'on', 'schedule', ?, 'done', 0, ?)`,
+    );
+    const prog = (held: number) =>
+      JSON.stringify({ stage4: { analysisId: 'a4', libraryId: ML }, writes: { s5: { held } } });
+    run.run(33, ML, 'done', prog(103));
+    run.run(34, ML, 'done', prog(0));
+    run.run(35, ML, 'failed', prog(5));
+    // A run with no new file looks at this to reach its stage-5 write (run 50, 2026-12-06).
+    const first = heldRuns5(d, ML, 50);
+    expect(first.map((r) => r.runId)).toEqual([33]);
+    first[0].done();
+    expect(heldRuns5(d, ML, 50)).toEqual([]);
   });
 });
