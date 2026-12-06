@@ -65,7 +65,8 @@ const MAL_IDS: Record<string, string> = {
   'Girls Love': 'yuri',
   'Boys Love': 'bl',
   Gourmet: 'cooking',
-  School: 'school',
+  // No School: both sites call a kindergarten one (クレヨンしんちゃん); 学園 only as the publisher or
+  // Wikipedia says it (2026-12-06).
   Harem: 'harem',
   'Reverse Harem': 'harem',
   Isekai: 'isekai',
@@ -90,7 +91,6 @@ const ANI_GENRES: Record<string, string> = {
 const ANI_TAGS: Record<string, string> = {
   Isekai: 'isekai',
   Reincarnation: 'reincarnation',
-  School: 'school',
   'Female Harem': 'harem',
   'Male Harem': 'harem',
   Yuri: 'yuri',
@@ -115,7 +115,10 @@ export function fromPublisher(
   description: string | null,
 ): Set<string> {
   const cats = categories.filter((c) => !GENERIC_CATEGORY.test(c)).join(' ');
-  const desc = (description ?? '').replace(/『[^』]*』/g, '').replace(/アンチハーレム/g, '');
+  // A blurb that calls the book anti-harem names a harem only to set it apart (霜月さんはモブが好き:
+  // 「アンチハーレム青春ラブコメ」, the harem is another character's): none of its ハーレム count.
+  const raw = (description ?? '').replace(/『[^』]*』/g, '');
+  const desc = /アンチハーレム/.test(raw) ? raw.replace(/ハーレム/g, '') : raw;
   return new Set([...fromWords(WORDS, cats), ...fromWords(DESCRIPTION_WORDS, desc)]);
 }
 

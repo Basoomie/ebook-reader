@@ -91,3 +91,32 @@ describe('catalogTerms: the sources as read', () => {
     ).toBe(true);
   });
 });
+
+describe('fromPublisher: an anti-harem blurb', () => {
+  it('names no harem anywhere in it (霜月さんはモブが好き)', () => {
+    const t = catalogTerms({
+      categories: [],
+      description:
+        'アンチハーレム青春ラブコメディ！クラスでハーレムを形成中のモテ男・竜崎龍馬の大本命',
+      wikiGenre: null,
+      mal: null,
+      ani: null,
+    });
+    expect(t.has('harem')).toBe(false);
+    expect(t.has('romcom')).toBe(true);
+  });
+});
+
+describe('catalogTerms: school', () => {
+  it("never from MyAnimeList and AniList (クレヨンしんちゃん's kindergarten)", () => {
+    const t = catalogTerms({
+      categories: [],
+      description: null,
+      wikiGenre: 'ギャグ漫画、青年漫画',
+      mal: { genres: ['Comedy', 'Slice of Life'], themes: ['School'] },
+      ani: { genres: ['Comedy'], tags: [{ name: 'School', rank: 79 }] },
+    });
+    expect(t.has('school')).toBe(false);
+    expect(t.has('comedy')).toBe(true);
+  });
+});
