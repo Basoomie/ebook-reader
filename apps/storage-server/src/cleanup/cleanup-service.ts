@@ -77,7 +77,12 @@ import {
 import { FetchQueue, LABELED_PRIORITY, backoffKey } from './stage4/queue';
 import { fetchRequestCounts, lastAttempts, recentAttempts } from './stage4/fetch-figures';
 import { stage2CountsOf } from './proposal-counts';
-import { FetcherSlots, slotStateRow, type FetcherSlot } from './stage4/fetch-slots';
+import {
+  FetcherSlots,
+  MAIN_FETCHER_ID,
+  slotStateRow,
+  type FetcherSlot,
+} from './stage4/fetch-slots';
 import { BookArrivals } from './arrivals/run';
 import {
   BookmeterMore,
@@ -1073,9 +1078,18 @@ export class CleanupService {
       r.fetcher_id !== hb.fetcherId &&
       r.last_seen_at !== null &&
       now - r.last_seen_at < s.offlineSeconds * 1000;
-    if (other) return this.fetcherSlots.heartbeat(hb, now, s.offlineSeconds * 1000) !== null;
+    // The usual fetcher takes slot 0 back from one that took it while it was away. Both are
+    // running, so nothing in flight is released: each still posts the answers it holds (a lease
+    // token stays valid until answered or expired), and the other joins a free slot on its next
+    // heartbeat (until then its claims wait).
+    const takeBack = other && hb.fetcherId === MAIN_FETCHER_ID;
+    if (other && !takeBack)
+      return this.fetcherSlots.heartbeat(hb, now, s.offlineSeconds * 1000) !== null;
     this.fetcherSlots.drop(hb.fetcherId);
-    if (hb.runId) {
+    if (takeBack) {
+      this.fetcherRun = hb.runId ? { fetcherId: hb.fetcherId, runId: hb.runId } : null;
+      this.log(`Cleanup: fetcher ${hb.fetcherId} took slot 0 back from ${r.fetcher_id}`);
+    } else if (hb.runId) {
       const prev = this.fetcherRun;
       const restarted =
         prev !== null && (prev.fetcherId !== hb.fetcherId || prev.runId !== hb.runId);

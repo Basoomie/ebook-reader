@@ -21,6 +21,15 @@ import type Database from 'better-sqlite3';
 /** Fetchers active at once: the usual one plus two on their own VPN addresses. */
 export const MAX_FETCHERS = 3;
 
+/**
+ * The usual fetcher's id (docker-compose.yml's FETCHER_ID for ttsu-cleanup-fetch; a test keeps them
+ * equal). Slot 0 is its place: when it comes back after another fetcher took slot 0 while it was
+ * away longer than `fetch.offlineSeconds` (a deploy's rebuild), it takes slot 0 back and the other
+ * joins a free slot on its next heartbeat. Found live 2026-12-06: ttsu-cleanup-fetch3 (1.4.0) kept
+ * slot 0 after a deploy, so nobody asked the sites only the usual fetcher may (English books, Q20).
+ */
+export const MAIN_FETCHER_ID = 'ttsu-cleanup-fetch';
+
 /** Slot 0 keeps the bare key; slot k its own `key-k`. */
 export const slotKey = (key: string, slot: number): string => (slot > 0 ? `${key}-${slot}` : key);
 
