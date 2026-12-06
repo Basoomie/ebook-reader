@@ -1072,7 +1072,12 @@ export class Stage5 {
               mal: c?.mal ?? null,
               ani: c?.ani ?? null,
             }),
-            { title: ev.evidence.title, adaptationText: adaptationText(ev.evidence) },
+            {
+              title: ev.evidence.title,
+              adaptationText: adaptationText(ev.evidence),
+              categories: ev.evidence.amazon_categories,
+              format: ev.evidence.format,
+            },
           );
         }
         if (own.asked) p.asked += 1;

@@ -41,7 +41,8 @@ const DESCRIPTION_WORDS: Rule[] = [
   [/百合/, ['yuri']],
   [/ボーイズラブ/, ['bl']],
   [/異世界/, ['isekai']],
-  [/転生/, ['reincarnation']],
+  // 転生 as what a character does, not inside a name (異種族レビュアーズ: 「魚介類転生専門店」).
+  [/[にへ]転生|転生(し|す|さ|者|先|後|前|二|回|ライフ|生活|物語|ファンタジー)/, ['reincarnation']],
   [/ハーレム/, ['harem']],
 ];
 /** The category every manga carries; it says nothing about the story. */

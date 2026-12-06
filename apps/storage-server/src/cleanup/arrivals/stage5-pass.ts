@@ -190,6 +190,8 @@ export class ArrivalStage5 {
           own = mangaOwn(own, new Map(), {
             title: ev.evidence.title,
             adaptationText: adaptationText(ev.evidence),
+            categories: ev.evidence.amazon_categories,
+            format: ev.evidence.format,
           });
         out.push({
           itemKey: k,

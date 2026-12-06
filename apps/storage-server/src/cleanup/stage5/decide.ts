@@ -104,6 +104,12 @@ export const NOT_A_STORY_TITLE =
   /ファンブック|ガイドブック|公式ガイド|スターティングガイド|画集|アートワーク|art ?works?|設定資料|表紙集|イラスト集|ビジュアルブック|visual ?book|写真集|ムック/i;
 
 /** The text says this book is the comic of an anime (超かぐや姫！: 「話題のアニメをコミカライズ」). */
+/** A manga magazine's issue holds many series: its blurb names theirs (月刊ビッグガンガン: 転生). */
+const MANGA_MAGAZINE = /マンガ雑誌|コミック・アニメ・BLの雑誌/;
+/** A magazine's issue by its title (月刊ビッグガンガン 2026 Vol.05 has no store categories). */
+const MAGAZINE_ISSUE = /(月刊|週刊|隔週刊|増刊).*(\d{4}|vol\.?\s*\d|号)|\d{4}年.*号/i;
+/** A store category naming a comic (the generic 「コミック・ラノベ・BL」 aside). */
+const A_COMIC = /マンガ(?!雑誌)|まんが|漫画|^コミック$|コミックス/;
 const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画化|マンガ化)/;
 
 /**
@@ -116,14 +122,27 @@ const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画
  * 94 % right: 学園 on a university dorm, モダン on SPY×FAMILY), the manga adaptation is never a
  * manga's (14 labeled comicalizations got コミカライズ for being one), the anime adaptation only
  * where the text doesn't call the book the comic of an anime, and a book whose title names
- * another kind (`NOT_A_STORY_TITLE`) gets no term at all.
+ * another kind (`NOT_A_STORY_TITLE`) or a manga magazine's issue gets no term at all.
  */
 export function mangaOwn(
   own: OwnTerms,
   stated: ReadonlyMap<string, string>,
-  book: { title: string; adaptationText: string },
+  book: {
+    title: string;
+    adaptationText: string;
+    categories?: readonly string[] | null;
+    /** Stage 4's decided format; undefined = a manga. */
+    format?: string | null;
+  },
 ): OwnTerms {
   if (NOT_A_STORY_TITLE.test(book.title)) return { ...own, terms: {} };
+  const cats = book.categories ?? [];
+  if (cats.some((c) => MANGA_MAGAZINE.test(c)) || MAGAZINE_ISSUE.test(book.title))
+    return { ...own, terms: {} };
+  // A picture book that isn't a comic (photo books, magazines, self-help scans: 屋久島's
+  // 「緑色の異世界」, a 恋愛心理 category) has no story: terms only for a comic.
+  if (book.format !== undefined && book.format !== 'manga' && !cats.some((c) => A_COMIC.test(c)))
+    return { ...own, terms: {} };
   const comicOfAnime = COMIC_OF_ANIME.test(book.adaptationText);
   const terms: Record<string, Source[]> = {};
   for (const [id, src] of Object.entries(own.terms)) {

@@ -120,3 +120,57 @@ describe('catalogTerms: school', () => {
     expect(t.has('comedy')).toBe(true);
   });
 });
+
+describe('more of the spot check (2026-12-06)', () => {
+  it("a manga magazine's issue gets no term (月刊ビッグガンガン: 転生 from a listed series)", () => {
+    const o = mangaOwn(own({ reincarnation: ['catalogs'] }), none, {
+      title: '月刊ビッグガンガン 2026 Vol.06',
+      adaptationText: '',
+      categories: ['Kindleストア', 'マンガ', 'マンガ雑誌'],
+    });
+    expect(o.terms).toEqual({});
+  });
+  it("a blurb's 転生 only as what a character does (異種族レビュアーズ: 魚介類転生専門店)", () => {
+    const base = { categories: [], wikiGenre: null, mal: null, ani: null };
+    expect(
+      catalogTerms({ ...base, description: '魚介類転生専門店まで！？' }).has('reincarnation'),
+    ).toBe(false);
+    for (const d of ['悪役令嬢に転生した', '転生したら最強', '転生二回目', '異世界へ転生'])
+      expect(catalogTerms({ ...base, description: d }).has('reincarnation')).toBe(true);
+  });
+});
+
+describe('a picture book that is not a comic', () => {
+  it('gets no story term (屋久島 photo book: 異世界; a self-help scan: 恋愛)', () => {
+    const o = mangaOwn(own({ isekai: ['catalogs'] }), none, {
+      title: '[世界遺産]夏の屋久島 縄文杉',
+      adaptationText: '',
+      categories: ['Kindleストア', '歴史・地理', '海外旅行ガイド (本)'],
+      format: 'image-only',
+    });
+    expect(o.terms).toEqual({});
+  });
+  it('a picture book a store files as a comic keeps them', () => {
+    const o = mangaOwn(own({ comedy: ['catalogs'] }), none, {
+      title: 'X',
+      adaptationText: '',
+      categories: ['Kindleストア', 'マンガ', '少年マンガ'],
+      format: 'image-only',
+    });
+    expect(o.terms).toEqual({ comedy: ['catalogs'] });
+  });
+});
+
+describe("a magazine's issue by its title", () => {
+  it('gets no term with no categories (月刊ビッグガンガン 2026 Vol.05: ラブコメ)', () => {
+    const b = (title: string) => ({ title, adaptationText: '', categories: [], format: 'manga' });
+    expect(
+      mangaOwn(own({ romance: ['catalogs'] }), none, b('月刊ビッグガンガン 2026 Vol.05')).terms,
+    ).toEqual({});
+    expect(
+      mangaOwn(own({ romance: ['catalogs'] }), none, b('月刊少女野崎くん (10)')).terms,
+    ).toEqual({
+      romance: ['catalogs'],
+    });
+  });
+});
