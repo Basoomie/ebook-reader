@@ -992,16 +992,23 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     const hasMiddle = parts.includes('middle');
     // The series is the work itself (「時の鳥籠」 上/下: 1, 2) or the work is one book of it
     // (「女子高生探偵シャーロット・ホームズの帰還」 上/下 in its series: their place stays, 2, 3).
-    const known = mains.map((w) => w.index).filter((x): x is number => x !== null);
+    const offset = (x: (typeof parts)[number]) =>
+      x === 'first' ? 0 : x === 'middle' ? 1 : hasMiddle ? 2 : 1;
+    // Counted from the lowest number when the first part has one (ホームズの帰還 上 2 / 下 2: 2, 3).
+    // With no number on the first part, from each known number less its part's place in the work:
+    // the lowest number is a later part's own (アリアレイン 上 with no number beside 中 2 / 下 3
+    // counted from 2: 上 2, 中 3, 下 4 over Calibre's 1, 2, 3, automatic; 2026-12-05).
+    const firstKnown = mains.some((w, i) => parts[i] === 'first' && w.index !== null);
+    const known = mains
+      .map((w, i) => (w.index === null ? null : firstKnown ? w.index : w.index - offset(parts[i])))
+      .filter((x): x is number => x !== null);
     const workBase = [...bases][0] ?? '';
     const isWholeSeries = !!workBase && workBase === squash(name);
     const base = isWholeSeries || !known.length ? 1 : Math.max(1, Math.min(...known));
     // A work that is the whole series is always 1, 2(, 3) (神なるオオカミ 上 1 / 下 3 had a gap).
     const keep = inOrder && !isWholeSeries;
     mains.forEach((w, i) => {
-      const n = keep
-        ? w.index!
-        : base + (parts[i] === 'first' ? 0 : parts[i] === 'middle' ? 1 : hasMiddle ? 2 : 1);
+      const n = keep ? w.index! : base + offset(parts[i]);
       w.printed = n;
       w.printedFrom = 'its own title (上/中/下)';
       set(w, n, w.printedFrom, w.guess && keep, w.guess && keep ? w.reason : null);

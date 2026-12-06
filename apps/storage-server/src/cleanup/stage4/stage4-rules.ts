@@ -116,7 +116,9 @@ import {
 // 29: store ids follow the volume two sources agree on whatever each calls the series (Amazon's
 // 「小市民シリーズ」 beside RanobeDB's 「〈小市民〉シリーズ」), and a title with a trailing 「。」 the stores
 // don't print is still the book when identifying it (このすば 3「…ダクネスさん。」).
-export const STAGE4_RULES_VERSION = 29;
+// 30: one work in parts whose first part has no number counts from the later parts' numbers less
+// their places (series-order.ts; アリアレイン 上 no number, 中 2, 下 3 had become 2, 3, 4).
+export const STAGE4_RULES_VERSION = 30;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

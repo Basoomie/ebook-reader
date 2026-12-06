@@ -402,6 +402,27 @@ describe('the order of a series', () => {
     expect(part.map((b) => cp.get(b.uuid))).toEqual([2, 3]);
   });
 
+  it('rules 30: a first part with no number counts from the later parts, less their places', () => {
+    // アリアレイン (2026-12-05): 上 had no decided number (the stronger models disagreed) beside
+    // 中 2 and 下 3; counted up from 中's 2, the parts became 2, 3, 4 over Calibre's 1, 2, 3.
+    const n = 'アリアレインシリーズ';
+    const t = '侯爵令嬢アリアレインの追放';
+    const s = [
+      book({ name: n, title: `${t} 上`, index: null, indexFrom: 'guess' }),
+      book({ name: n, title: `${t} 中`, index: 2, indexFrom: 'guess' }),
+      book({ name: n, title: `${t} 下`, index: 3, indexFrom: 'models' }),
+    ];
+    const c = new Map(orderSeries(s).map((x) => [x.uuid, x.index]));
+    expect(s.map((b) => c.get(b.uuid))).toEqual([1, 2, 3]);
+    // Two parts: 下 on 3 puts 上 on 2 (the work is the series' second book).
+    const two = [
+      book({ name: n, title: `${t} 上`, index: null, indexFrom: 'guess' }),
+      book({ name: n, title: `${t} 下`, index: 3, indexFrom: 'models' }),
+    ];
+    const c2 = new Map(orderSeries(two).map((x) => [x.uuid, x.index]));
+    expect(two.map((b) => c2.get(b.uuid))).toEqual([2, 3]);
+  });
+
   it('rules 27: a volume in parts printing no number never takes the number another title prints', () => {
     // ポポロクロニクル (2026-12-03): the models put 白き竜 下 on 2, the number 「2 星を抱く者」 prints,
     // so 2 上 was decided 2 (automatic) and 2 下 3. Reading order: 白き竜 上 1, 下 2, 2 上 3, 2 下 4;
