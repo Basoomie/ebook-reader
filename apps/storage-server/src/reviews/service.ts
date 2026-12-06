@@ -29,6 +29,7 @@ import { nextInSeriesIds } from '../catalog/next-in-series';
 import type { NativelyLevels } from '../natively/levels';
 import { stage4CacheFile, type StoreRatings } from '../ratings/service';
 import { setReviewsProgress } from '../progress/sources/reviews';
+import type { ReadersSay, ReadersSayProgress } from './readers-say';
 import {
   bookmeterReviewsUrl,
   parseAmazonReviews,
@@ -81,6 +82,8 @@ export interface ReviewsProgress {
   listedAt: number | null;
   sets: Record<string, number>;
   lastError: string | null;
+  /** "What readers say" (null: no AI layer on this server). */
+  readersSay: ReadersSayProgress | null;
 }
 
 interface Options {
@@ -99,7 +102,7 @@ interface Options {
 
 export class BookReviews {
   readonly db: Database.Database;
-  private readonly mainDb: Database.Database;
+  readonly mainDb: Database.Database;
   private readonly queue: () => FetchQueue | null;
   private readonly cacheDir: string | null;
   private readonly natively: NativelyLevels | null;
@@ -111,6 +114,14 @@ export class BookReviews {
   private collecting = false;
   private cacheReads = new Set<string>();
   private aheadList: string[] = [];
+  /** The read-ahead's books (the "What readers say" read-ahead uses them). */
+  private aheadBookIds: string[] = [];
+  /** "What readers say" (set by readers-say-start.ts when the AI layer is on). */
+  readersSay: ReadersSay | null = null;
+  /** Whether a model is one of Settings › AI's (set with readersSay). */
+  knownModel: (m: string) => boolean = () => true;
+  /** Settings › AI's models, for the model picker (set with readersSay). */
+  knownModels: () => string[] = () => [];
   private aheadAt: number | null = null;
   private lastAheadRound = 0;
   private lastError: string | null = null;
@@ -133,8 +144,11 @@ export class BookReviews {
 
   saveSettings(patch: unknown): ReviewSettings {
     const before = this.settings();
-    const after = saveReviewSettings(this.db, patch);
-    if (after.readAhead && !before.readAhead) {
+    const after = saveReviewSettings(this.db, patch, this.knownModel);
+    if (
+      (after.readAhead && !before.readAhead) ||
+      (after.readersSay && after.readersSayAhead && !(before.readersSay && before.readersSayAhead))
+    ) {
       this.aheadAt = null;
       void this.aheadRound();
     }
@@ -155,6 +169,7 @@ export class BookReviews {
   stop(): void {
     this.stopped = true;
     setReviewsProgress(null);
+    this.readersSay?.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
@@ -166,7 +181,8 @@ export class BookReviews {
 
   // ------------------------------------------------------------ the book page
 
-  private bookIds(bookId: string): Partial<Record<ReviewSite, string>> {
+  /** The book's review ids per site. */
+  bookIds(bookId: string): Partial<Record<ReviewSite, string>> {
     const rows = this.mainDb
       .prepare(
         `SELECT type, value FROM book_identifiers
@@ -234,7 +250,8 @@ export class BookReviews {
     return this.forBook(bookId, false);
   }
 
-  private isReading(site: ReviewSite, id: string): boolean {
+  /** A read of one site's reviews is under way. */
+  isReading(site: ReviewSite, id: string): boolean {
     if (site === 'bookmeter')
       return !!this.db.prepare('SELECT 1 FROM bookmeter_requests WHERE site_id = ?').get(id);
     if (site === 'amazon_jp') {
@@ -550,12 +567,17 @@ export class BookReviews {
     try {
       const s = this.settings();
       const q = this.queue();
-      if (!s.readAhead || !q) return;
+      const cards = !!this.readersSay && s.readersSay && s.readersSayAhead;
+      if ((!s.readAhead || !q) && !cards) return;
       if (this.aheadAt === null || this.now() - this.aheadAt >= DAY) {
-        this.aheadList = this.bookmeterIdsOf(this.aheadBooks());
+        this.aheadBookIds = this.aheadBooks();
+        this.aheadList = this.bookmeterIdsOf(this.aheadBookIds);
         this.aheadAt = this.now();
         await new Promise((r) => setImmediate(r));
       }
+      // The cards of books whose reviews are in (their reads are never waited for here).
+      if (cards) await this.readersSay!.aheadRound(this.aheadBookIds);
+      if (!s.readAhead || !q) return;
       const waiting = (
         this.db
           .prepare('SELECT COUNT(*) AS n FROM bookmeter_requests WHERE priority < ?')
@@ -611,6 +633,7 @@ export class BookReviews {
       listedAt: this.aheadAt,
       sets,
       lastError: this.lastError,
+      readersSay: this.readersSay?.progress() ?? null,
     };
   }
 }

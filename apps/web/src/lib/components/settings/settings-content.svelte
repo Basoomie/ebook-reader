@@ -46,7 +46,13 @@
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
   import ReviewSourcesSettings from '$lib/components/settings/review-sources-settings.svelte';
   import ReviewServerSettings from '$lib/components/settings/review-server-settings.svelte';
-  import { reviewAmazonSummary$, reviewSpoilers$, reviewStrip$ } from '$lib/reviews/settings';
+  import {
+    readersSayBookPage$,
+    readersSayPanel$,
+    reviewAmazonSummary$,
+    reviewSpoilers$,
+    reviewStrip$
+  } from '$lib/reviews/settings';
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import ThemePicker from '$lib/components/settings/theme-picker.svelte';
   import AnkiSettings from '$lib/components/anki/anki-settings.svelte';
@@ -1826,6 +1832,20 @@
           bind:value={$reviewSpoilers$}
           labelledby={labelId}
           testid="review-spoilers"
+        />
+      </SettingRow>
+      <SettingRow id="readers-say-panel" settingKey="readersSayPanel" let:labelId>
+        <SettingSwitch
+          bind:checked={$readersSayPanel$}
+          labelledby={labelId}
+          testid="readers-say-panel"
+        />
+      </SettingRow>
+      <SettingRow id="readers-say-book-page" settingKey="readersSayBookPage" let:labelId>
+        <SettingSwitch
+          bind:checked={$readersSayBookPage$}
+          labelledby={labelId}
+          testid="readers-say-book-page"
         />
       </SettingRow>
       <SettingRow id="reviews-server" shared layout="stack">

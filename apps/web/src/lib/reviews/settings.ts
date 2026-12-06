@@ -46,3 +46,13 @@ export const reviewSpoilers$ = writableStringLocalStorageSubject<ReviewSpoilers>
   'reviewSpoilers',
   'blur'
 );
+
+/**
+ * Per device: "What readers say" (2026-12-06), the AI card of the reviews: at the top of the
+ * reviews panel (on) and one line after the description on the book page (off).
+ */
+export const readersSayPanel$ = writableBooleanLocalStorageSubject()('readersSayPanel', true);
+export const readersSayBookPage$ = writableBooleanLocalStorageSubject()(
+  'readersSayBookPage',
+  false
+);

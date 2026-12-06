@@ -16,6 +16,24 @@ export interface ReviewSettings {
   refreshDays: number;
   /** Read-ahead requests waiting in the fetch queue at once. */
   aheadQueued: number;
+  /** "What readers say": write the AI card for books opened in the reviews panel. */
+  readersSay: boolean;
+  /** Also for the read-ahead list (by batch, half price). */
+  readersSayAhead: boolean;
+  /** Spoiler-free 読書メーター + Amazon reviews a card needs. */
+  readersSayMinReviews: number;
+  /** Or this many from 読書メーター alone. */
+  readersSayMinBookmeter: number;
+  /** Natively reviews for the learners' line. */
+  readersSayMinLearners: number;
+  /** A card is written again after this many new reviews… */
+  readersSayRewriteNew: number;
+  /** …or this many percent more. */
+  readersSayRewriteShare: number;
+  /** Read-ahead cards waiting at the provider at once. */
+  readersSayAheadQueued: number;
+  /** The model that writes and checks the cards (one of Settings › AI's models). */
+  readersSayModel: string;
 }
 
 export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
@@ -23,6 +41,27 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   readAhead: true,
   refreshDays: 30,
   aheadQueued: 20,
+  readersSay: true,
+  readersSayAhead: true,
+  readersSayMinReviews: 8,
+  readersSayMinBookmeter: 5,
+  readersSayMinLearners: 2,
+  readersSayRewriteNew: 5,
+  readersSayRewriteShare: 25,
+  readersSayAheadQueued: 20,
+  readersSayModel: 'claude-sonnet-5-5',
+};
+
+const BOOLS = ['readAhead', 'readersSay', 'readersSayAhead'] as const;
+const RANGES: Record<string, [number, number]> = {
+  refreshDays: [1, 365],
+  aheadQueued: [1, 500],
+  readersSayMinReviews: [1, 100],
+  readersSayMinBookmeter: [1, 100],
+  readersSayMinLearners: [1, 50],
+  readersSayRewriteNew: [1, 100],
+  readersSayRewriteShare: [1, 1000],
+  readersSayAheadQueued: [1, 500],
 };
 
 export class ReviewSettingsError extends Error {}
@@ -36,22 +75,22 @@ function clean(v: unknown, base: ReviewSettings): ReviewSettings {
       throw new ReviewSettingsError('bookmeterPages must be 1, 3, 5, 10 or 0 (all)');
     out.bookmeterPages = n;
   }
-  if (o.readAhead !== undefined) {
-    if (typeof o.readAhead !== 'boolean')
-      throw new ReviewSettingsError('readAhead must be true or false');
-    out.readAhead = o.readAhead;
+  for (const k of BOOLS) {
+    if (o[k] === undefined) continue;
+    if (typeof o[k] !== 'boolean') throw new ReviewSettingsError(`${k} must be true or false`);
+    (out as unknown as Record<string, unknown>)[k] = o[k];
   }
-  if (o.refreshDays !== undefined) {
-    const n = Math.round(Number(o.refreshDays));
-    if (!Number.isFinite(n) || n < 1 || n > 365)
-      throw new ReviewSettingsError('refreshDays must be 1-365');
-    out.refreshDays = n;
+  for (const [k, [lo, hi]] of Object.entries(RANGES)) {
+    if (o[k] === undefined) continue;
+    const n = Math.round(Number(o[k]));
+    if (!Number.isFinite(n) || n < lo || n > hi)
+      throw new ReviewSettingsError(`${k} must be ${lo}-${hi}`);
+    (out as unknown as Record<string, unknown>)[k] = n;
   }
-  if (o.aheadQueued !== undefined) {
-    const n = Math.round(Number(o.aheadQueued));
-    if (!Number.isFinite(n) || n < 1 || n > 500)
-      throw new ReviewSettingsError('aheadQueued must be 1-500');
-    out.aheadQueued = n;
+  if (o.readersSayModel !== undefined) {
+    if (typeof o.readersSayModel !== 'string' || !/^[\w.:-]{1,100}$/.test(o.readersSayModel))
+      throw new ReviewSettingsError('readersSayModel must be a model id');
+    out.readersSayModel = o.readersSayModel;
   }
   return out;
 }
@@ -69,8 +108,16 @@ export function readReviewSettings(db: Database.Database): ReviewSettings {
 }
 
 /** Saves the given fields over the current settings; throws ReviewSettingsError on a bad one. */
-export function saveReviewSettings(db: Database.Database, patch: unknown): ReviewSettings {
+export function saveReviewSettings(
+  db: Database.Database,
+  patch: unknown,
+  knownModel: (m: string) => boolean = () => true,
+): ReviewSettings {
   const next = clean(patch, readReviewSettings(db));
+  if (!knownModel(next.readersSayModel))
+    throw new ReviewSettingsError(
+      `${next.readersSayModel} is not one of the models in Settings › AI`,
+    );
   db.prepare(
     `INSERT INTO review_settings (id, value) VALUES (1, ?)
      ON CONFLICT(id) DO UPDATE SET value = excluded.value`,
