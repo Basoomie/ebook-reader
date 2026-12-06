@@ -147,11 +147,11 @@ describe('nothing Japanese changes', () => {
     );
   });
 
-  it('keeps the Japanese rule set; English gets stages 2 and 3 and the import', () => {
+  it('keeps the Japanese rule set; English gets stages 2 and 3 and the import (part D: 4)', () => {
     expect(JA_RULES.stages).toEqual([2, 3, 4, 5]);
     expect(JA_RULES.pauseScope).toBe('');
     expect(EN_RULES).toMatchObject({
-      stages: [2, 3],
+      stages: [2, 3, 4],
       arrivals: true,
       passes: false,
       pauseScope: 'lang:en',
@@ -159,14 +159,14 @@ describe('nothing Japanese changes', () => {
     });
     expect(partialRulesNote('ja', JA_RULES)).toBeNull();
     expect(partialRulesNote('en', EN_RULES)).toBe(
-      'The cleanup has no rules for stages 4 and 5 of English books yet: only stages 1, 2 and 3, new arrivals and the safety checks run in this library',
+      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4 (stage 4 as Preview only), new arrivals and the safety checks run in this library',
     );
     // Part A's words for a language without any rules are as they were.
     expect(noRulesMessage('fr', 'Stage 2')).toBe(
       'Stage 2 has no rules for French books yet: only stage 1 (identical files) and the safety checks run in this library',
     );
-    expect(noRulesMessage('en', 'Stage 4', EN_RULES.stages)).toBe(
-      'Stage 4 has no rules for English books yet: only stages 1, 2 and 3 and the safety checks run in this library',
+    expect(noRulesMessage('en', 'Stage 5', EN_RULES.stages)).toBe(
+      'Stage 5 has no rules for English books yet: only stages 1, 2, 3 and 4 and the safety checks run in this library',
     );
   });
 });

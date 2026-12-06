@@ -10,7 +10,9 @@
  * - Furthest finished: the highest series_index among them (books without one don't count).
  * - Next: the lowest series_index above it among the books the library shows (enabled
  *   library, not missing); omnibus volumes (N.9) never, bonus books (N.1) only with the
- *   setting `nextInSeriesBonus`. Two books on one number: the one added first. The series
+ *   setting `nextInSeriesBonus`; in a library whose language is set and isn't Japanese every
+ *   number is offered (English books part D: N.1/N.9 are the Japanese cleanup's numbers).
+ *   Two books on one number: the one added first. The series
  *   is left out when a book on that number was started (any status but Unread), and when
  *   you hid it (`series-next-hide` records, matched by library and series name).
  * - `nextInSeriesOn` off: nothing.
@@ -64,7 +66,8 @@ export function nextInSeriesSelect(userId: string): { sql: string; params: unkno
         JOIN books c ON c.series_id = fin.sid AND c.library_id = fin.lib AND c.series_index > fin.top
         JOIN book_sources s ON s.book_id = c.id AND ${SQL_CATALOG_SOURCE} AND s.missing_at IS NULL
         JOIN libraries l ON l.id = c.library_id AND l.enabled = 1
-       WHERE ${frac} <> 0.9 AND (${frac} <> 0.1 OR ${settingSql('nextInSeriesBonus', false)})
+       WHERE (IFNULL(NULLIF(lower(substr(trim(l.language), 1, 2)), ''), 'ja') <> 'ja'
+              OR (${frac} <> 0.9 AND (${frac} <> 0.1 OR ${settingSql('nextInSeriesBonus', false)})))
     ),
     firsts AS (
       SELECT cand.*,

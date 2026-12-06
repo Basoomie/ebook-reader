@@ -50,15 +50,16 @@ function setup() {
     for (const table of ['sync_records', 'book_sources', 'books', 'series', 'libraries']) {
       db.prepare(`DELETE FROM ${table}`).run();
     }
-    for (const [lib, enabled] of [
-      ['L', 1],
-      ['M', 1],
-      ['D', 0],
+    for (const [lib, enabled, language] of [
+      ['L', 1, 'ja'],
+      ['M', 1, 'ja'],
+      ['D', 0, 'ja'],
+      ['E', 1, 'en'],
     ] as const) {
       db.prepare(
         `INSERT INTO libraries (id, folder, name, language, enabled, discovered_at, updated_at)
-         VALUES (?, ?, ?, 'ja', ?, 0, 0)`,
-      ).run(lib, lib, lib, enabled);
+         VALUES (?, ?, ?, ?, ?, 0, 0)`,
+      ).run(lib, lib, lib, language, enabled);
     }
   }
 

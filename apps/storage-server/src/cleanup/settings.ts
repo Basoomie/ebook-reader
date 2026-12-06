@@ -46,6 +46,11 @@ export interface GateSettings {
   fieldPercent: Record<string, number>;
   /** Stage 4's fields with their own bar; a field not listed uses the shared bar (WP20d). */
   stage4Percent: Record<string, number>;
+  /**
+   * English books part D: an English library's stage-4 fields with their own bar (fields of
+   * EN_STAGE4_GATE_FIELDS); a field not listed uses the shared bar.
+   */
+  stage4EnPercent: Record<string, number>;
   /** Titles from the file must also be this many points better than Calibre's current ones. */
   marginPoints: number;
   /** A group with fewer labeled books than this is shown but not checked. */
@@ -473,7 +478,28 @@ export const AUDIO_FETCH_SITES = [
   ...JAPANESE_AUDIO_FETCH_SITES,
   ...ENGLISH_AUDIO_FETCH_SITES,
 ] as const;
-export const FETCH_SITES = [...CALIBRE_FETCH_SITES, ...AUDIO_FETCH_SITES] as const;
+/**
+ * English books part D (english-library-plan.md section 4, part B's report section 9): the
+ * English library's stage-4 sources. Amazon US (its Kindle search and its Kindle pages, one
+ * shared 8 s slot and its own back-off, never amazon.co.jp's), Goodreads' book pages (by ISBN or
+ * an id another source gave; never its search), Open Library, Google Books' book pages (keyless)
+ * and J-Novel Club's API (light novels only; RanobeDB is the Japanese site's own). Fetcher 1.10.0
+ * and later only, and only the main fetcher (Q20).
+ */
+export const ENGLISH_BOOK_FETCH_SITES = [
+  'amazon-us-search',
+  'amazon-us-dp',
+  'goodreads',
+  'openlibrary',
+  'googlebooks-en',
+  'jnovel',
+] as const;
+export const FETCH_SITES = [
+  ...CALIBRE_FETCH_SITES,
+  ...AUDIO_FETCH_SITES,
+  ...ENGLISH_BOOK_FETCH_SITES,
+] as const;
+export type EnglishBookFetchSite = (typeof ENGLISH_BOOK_FETCH_SITES)[number];
 export type FetchSite = (typeof FETCH_SITES)[number];
 export type CalibreFetchSite = (typeof CALIBRE_FETCH_SITES)[number];
 export type AudioFetchSite = (typeof AUDIO_FETCH_SITES)[number];
@@ -541,10 +567,33 @@ export interface CleanupSettings {
   disk: DiskSettings;
   /** Converted EPUBs follow Calibre (converted-epub-metadata.md, epub-follow/follow.ts). */
   epubFollow: EpubFollowSettings;
+  /** English books part D: an English library's stage-4 lookups (stage4/en/analysis.ts). */
+  en4: En4Settings;
   backup: BackupRecord;
 }
 
 /** Converted EPUBs follow Calibre: Calibre's values written into the EPUB again after a change. */
+/** English books part D: the English stage-4 lookups. */
+export interface En4Settings {
+  /** Rounds of follow-up requests a book may ask after its first (part B asked up to 3). */
+  rounds: number;
+  /** Books looked at in one step of the pass (a turn of the event loop between steps). */
+  sliceBooks: number;
+  /** The queue priority of its requests (the Japanese stage 4 asks at 0). */
+  priority: number;
+}
+
+/** The fields an English library's stage 4 decides (stage4/en/rules.ts EN_STAGE4_FIELDS). */
+export const EN_STAGE4_GATE_FIELDS = [
+  'title',
+  'authors',
+  'series',
+  'isbn',
+  'publisher',
+  'asin',
+  'goodreads',
+] as const;
+
 export interface EpubFollowSettings {
   /**
    * A book whose title, authors, series, language or cover changed in Calibre is written into its
@@ -747,6 +796,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     defaultPercent: 95,
     fieldPercent: { title: 85 },
     stage4Percent: {},
+    stage4EnPercent: {},
     marginPoints: 20,
     minBooks: 20,
     labeledBooksFile: '',
@@ -884,6 +934,11 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     quietMinutes: 30,
     leaseMinutes: 15,
   },
+  en4: {
+    rounds: 3,
+    sliceBooks: 25,
+    priority: -1,
+  },
   disk: {
     pool: 'disk1',
     deleteBatchGb: 2,
@@ -933,6 +988,15 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       'audible-uk': { enabled: true, intervalSeconds: 3, inFlight: 1 },
       'audible-us-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
       'audible-uk-sample': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      // English books part D: part B's measured paces (report section 4). Amazon US's search and
+      // pages share one slot at 8 s (as production asks amazon.co.jp); Goodreads 8 s (its 3-hour
+      // run); Open Library 1.5 s; Google's book pages 5 s; J-Novel Club 3 s.
+      'amazon-us-search': { enabled: true, intervalSeconds: 8, inFlight: 1 },
+      'amazon-us-dp': { enabled: true, intervalSeconds: 8, inFlight: 1 },
+      goodreads: { enabled: true, intervalSeconds: 8, inFlight: 1 },
+      openlibrary: { enabled: true, intervalSeconds: 1.5, inFlight: 1 },
+      'googlebooks-en': { enabled: true, intervalSeconds: 5, inFlight: 1 },
+      jnovel: { enabled: true, intervalSeconds: 3, inFlight: 1 },
     },
     amazonPace: 'trial',
     challengeBackoffSeconds: 60,
@@ -1633,6 +1697,14 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
       } satisfies EpubFollowSettings;
     }
+    case 'en4': {
+      const v = group('English stage 4', value, current.en4);
+      return {
+        rounds: num('Rounds of follow-up lookups per book', v.rounds, 0, 6, true),
+        sliceBooks: num('Books looked at per step', v.sliceBooks, 1, 500, true),
+        priority: num('Priority of its requests', v.priority, -10, 10, true),
+      } satisfies En4Settings;
+    }
     case 'move': {
       const v = group('Moving manga', value, current.move);
       if (
@@ -1866,10 +1938,18 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           throw new SettingsError(`No such field: ${f}`);
         stage4Percent[f] = num(`Stage 4 bar for ${f} (%)`, p, 50, 100);
       }
+      const en = isObj(v.stage4EnPercent) ? v.stage4EnPercent : {};
+      const stage4EnPercent: Record<string, number> = {};
+      for (const [f, p] of Object.entries(en)) {
+        if (!(EN_STAGE4_GATE_FIELDS as readonly string[]).includes(f))
+          throw new SettingsError(`No such English stage-4 field: ${f}`);
+        stage4EnPercent[f] = num(`English stage 4 bar for ${f} (%)`, p, 50, 100);
+      }
       return {
         defaultPercent: num('Bar for every field (%)', v.defaultPercent, 50, 100),
         fieldPercent,
         stage4Percent,
+        stage4EnPercent,
         marginPoints: num('Better than Calibre by (points)', v.marginPoints, 0, 100),
         minBooks: num('Smallest group checked (books)', v.minBooks, 1, 800, true),
         labeledBooksFile: text('Labeled books file', v.labeledBooksFile, 1000),
@@ -2004,6 +2084,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
 /** The bar a stage-2 field must reach on the labeled books (its own, else the shared one). */
 export function gateBar(s: CleanupSettings, field: string): number {
   return s.gate.fieldPercent[field] ?? s.gate.defaultPercent;
+}
+
+/** English books part D: the bar an English stage-4 field must reach (its own, else the shared one). */
+export function stage4EnBar(s: CleanupSettings, field: string): number {
+  return s.gate.stage4EnPercent[field] ?? s.gate.defaultPercent;
 }
 
 /** The bar a stage-4 field must reach on the labeled books (its own, else the shared one). */

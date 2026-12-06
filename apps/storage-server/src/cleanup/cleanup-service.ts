@@ -34,9 +34,12 @@ import { getSettings } from './settings';
 import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
 import { Stage2Analysis, type Stage2Progress } from './stage2';
-import { listFieldPauses, loadGold, resumeField } from './stage2-gate';
+import { defaultReferenceFile, listFieldPauses, loadGold, resumeField } from './stage2-gate';
+import { englishLabelsFile } from './en/stage2-gate';
+import { en4Status } from './stage4/en/status';
 import {
   hasStage,
+  hasArrivalStage,
   noRulesMessage,
   partialRulesNote,
   rulesForLanguage,
@@ -46,6 +49,7 @@ import { setRuleCodeResolver } from './lang/scope';
 import { STAGE3_WAITING_SQL, Stage3Analysis, type PairRow, type Stage3Progress } from './stage3';
 import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
 import { oneTimePassesDone, Stage4Analysis, type Stage4Progress } from './stage4/analysis';
+import { EnStage4, type En4Progress } from './stage4/en/analysis';
 import { listOtherGuesses, listSeriesGuesses } from './stage4/series-order-store';
 import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
@@ -479,7 +483,9 @@ export class CleanupService {
       counterBuild: opts.counterBuild ?? counterBuild(),
       counterBuildOf: (lib) => this.counterBuildOf(lib),
       stage3Lang: (lib) => this.stage3Lang(lib),
-      hasStage: (lib, stage) => hasStage(this.rulesOf(lib), stage),
+      // English books part D: an arrivals run passes a stage its library's arrivals don't run
+      // (English stage 4 is a library-wide Preview, not an arrivals step).
+      hasStage: (lib, stage) => hasArrivalStage(this.rulesOf(lib), stage),
       hasPasses: (lib) => this.rulesOf(lib).passes,
       targetLibrary: () => this.targetLibrary(),
       // English books part A: runs only in libraries whose language has the stages; a new copy
@@ -751,8 +757,10 @@ export class CleanupService {
             calibreWriting: () => !!this.batches?.open(),
           })
         : null;
+    // English books part D: the Japanese analysis only under the Japanese stage 4 (an English
+    // library's stage 4 is EnStage4, below).
     const analysis4 =
-      calibreDir && hasStage(rules, 4)
+      calibreDir && hasStage(rules, 4) && rules.stage4 === 'ja'
         ? new Stage4Analysis({
             cleanup: opts.cleanup,
             libraryId,
@@ -855,6 +863,20 @@ export class CleanupService {
       links,
       listings,
     );
+    if (calibreDir && hasStage(rules, 4) && rules.stage4 === 'en')
+      parts.en4 = new EnStage4({
+        db: opts.cleanup,
+        queue: this.fetchQueue,
+        libraryId,
+        snapshotFile: () => snapshotFile(opts.cacheDir, libraryId),
+        settings: () => getSettings(opts.cleanup).en4,
+        labelsFile: () => {
+          const s = getSettings(opts.cleanup).gate.labeledBooksFile;
+          const ja = s || (opts.dbDir ? defaultReferenceFile(opts.dbDir) : null);
+          return ja ? englishLabelsFile(ja) : null;
+        },
+        log: this.log,
+      });
     // Ids on several books: this library's pass (shared-ids/pass.ts).
     if (a4)
       parts.sharedIds = new SharedIdsPass({
@@ -1607,8 +1629,14 @@ export class CleanupService {
     if (!target) throw new Error('Choose the library first');
     const noRules = mode !== 'off' ? this.noRulesFor(target, stage) : null;
     if (noRules) throw new Error(noRules);
+    // English books part D: a stage its language runs as Preview only (On comes with part E).
+    if (mode === 'on' && this.rulesOf(target).previewOnly.includes(stage))
+      throw new Error(
+        `Stage ${stage} of this library is Preview only for now: its writes come with the AI check`,
+      );
     setStageMode(this.db, target, stage, mode);
     const P = this.lp(target);
+    if (stage === 4 && P.en4 && mode !== 'off' && !P.en4.progress()) P.en4.restart();
     const analysis =
       stage === 1
         ? P.analysis
@@ -1630,7 +1658,13 @@ export class CleanupService {
   reanalyse(
     libraryId: string | null,
     stage = 1,
-  ): Stage1Progress | Stage2Progress | Stage3Progress | Stage4Progress | Stage5Progress {
+  ):
+    | Stage1Progress
+    | Stage2Progress
+    | Stage3Progress
+    | Stage4Progress
+    | Stage5Progress
+    | En4Progress {
     const target = this.libraryOr(libraryId);
     // WP20g: a new-arrivals run and a stage's own analysis never overlap.
     const arrivalRun = this.arrivals.currentRun();
@@ -1645,6 +1679,13 @@ export class CleanupService {
     const noRules = this.noRulesFor(target, stage);
     if (noRules) throw new Error(noRules);
     const P = this.lp(target);
+    if (stage === 4 && P.en4) {
+      // English books part D: read again and decide every book again (stored answers kept).
+      P.en4.restart();
+      P.status4Cache = null;
+      void this.tick();
+      return P.en4.progress()!;
+    }
     if (stage === 5) {
       const p5 = P.stage5?.restart(target);
       if (!p5) throw new Error("Stage 5 starts after stage 4's analysis");
@@ -3139,6 +3180,7 @@ export class CleanupService {
   /** Stage 4 (WP20d): Preview only; the analysis (reading, lookups, proposals) runs while not Off. */
   private async round4(target: string): Promise<void> {
     const P = this.lp(target);
+    if (P.en4) return this.roundEn4(target, P.en4);
     const stage = getStage(this.db, target, 4);
     if (stage.mode === 'off' || !target || !P.analysis4) {
       P.waiting4 =
@@ -3172,6 +3214,47 @@ export class CleanupService {
       ? null
       : 'The fetch container is not running (or has no token yet)';
     this.runAnalysis4(target);
+  }
+
+  /**
+   * English books part D: an English library's stage 4, Preview only. Its lookups wait on the
+   * fetcher (a refused site waits with production's back-off: the pass waits, never fails); it
+   * reads no book file (stage 2's stored evidence and the reader's snapshot), so it holds no disk.
+   */
+  private async roundEn4(target: string, en4: EnStage4): Promise<void> {
+    const P = this.lp(target);
+    const stage = getStage(this.db, target, 4);
+    if (stage.mode === 'off') {
+      P.waiting4 = null;
+      return;
+    }
+    if (!en4.needsWork()) {
+      P.waiting4 = 'Preview: nothing is changed in Calibre';
+      return;
+    }
+    P.waiting4 = this.fetcher().online
+      ? null
+      : 'The fetch container is not running (or has no token yet)';
+    if (P.analysing4) return;
+    P.analysing4 = (async () => {
+      try {
+        for (;;) {
+          const stop = () => this.stopped || getStage(this.db, target, 4).mode === 'off';
+          if (stop()) break;
+          const before = JSON.stringify({ ...en4.progress(), times: undefined });
+          if (await en4.step(stop)) break;
+          const after = JSON.stringify({ ...en4.progress(), times: undefined });
+          // Waiting on the fetcher: the next answer (answerArrived) or round goes on.
+          if (after === before && en4.waitingOnFetcher()) break;
+          await new Promise<void>((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: English stage 4 failed:', err);
+      } finally {
+        P.analysing4 = null;
+        P.status4Cache = null;
+      }
+    })();
   }
 
   private runAnalysis4(target: string): void {
@@ -3522,10 +3605,36 @@ export class CleanupService {
     return { total, items };
   }
 
+  /** English books part D: an English library's stage-4 card (cached 10 s). */
+  private stage4EnStatus(target: string, en4: EnStage4, now: number): unknown {
+    const P = this.lp(target);
+    if (P.status4Cache && now - P.status4Cache.at < 10_000) return P.status4Cache.value;
+    const stage = getStage(this.db, target, 4);
+    const value = {
+      ...en4Status(
+        this.db,
+        target,
+        en4.progress(),
+        this.rulesOf(target).fetchSites,
+        getSettings(this.db),
+        now,
+      ),
+      mode: stage.mode,
+      waiting: P.waiting4,
+      running: !!P.analysing4,
+      gate: (stage.precision as { gate?: unknown }).gate ?? null,
+      pauses: listFieldPauses(this.db, target, 4),
+      fetcherOnline: this.fetcher().online,
+    };
+    P.status4Cache = { at: now, value };
+    return value;
+  }
+
   /** Stage 4's status for the page (cached 30 s: some counts read the whole queue). */
   stage4Status(target: string | null, now = Date.now()): unknown {
     target = target ?? this.targetLibrary();
     const P = this.lp(target);
+    if (P.en4 && target) return this.stage4EnStatus(target, P.en4, now);
     if (P.status4Cache && now - P.status4Cache.at < 30_000) return P.status4Cache.value;
     const p = P.analysis4?.progress() ?? null;
     const s = getSettings(this.db).fetch;
