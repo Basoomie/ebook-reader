@@ -359,6 +359,9 @@ export class Stage5 {
     p.cursor = 0;
     p.phaseStartedAt = Date.now();
     if (phase === 'decide') this.catalogResultsCache = null;
+    // Every re-decide walks the books again (rules 9): the walk was done once, so the books a
+    // later decide took in (rules 8: the new arrivals' books) never had their works looked up.
+    if (phase === 'catalogs') p.catalogsWalked = false;
     p.phaseStartDone =
       phase === 'decide'
         ? p.decided

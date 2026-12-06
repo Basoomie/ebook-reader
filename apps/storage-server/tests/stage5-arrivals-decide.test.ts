@@ -156,6 +156,23 @@ describe("stage 5 decides the new arrivals' books again", () => {
   });
 });
 
+describe('the catalogs walk on a re-decide (rules 9)', () => {
+  it("walks the books again, so a new arrival's work is looked up", () => {
+    const { s5 } = setup();
+    const priv = s5 as unknown as {
+      next: (p: Record<string, unknown>, phase: string) => void;
+      save: () => void;
+    };
+    priv.save = () => undefined;
+    // A run that walked before: before the fix the walk never ran again, and PandoraHearts (added
+    // by a new-arrivals run, decided only since rules 8) never had its work looked up.
+    const p: Record<string, unknown> = { phase: 'models', cursor: 5, catalogsWalked: true };
+    priv.next(p, 'catalogs');
+    expect(p.catalogsWalked).toBe(false);
+    expect(p.cursor).toBe(0);
+  });
+});
+
 describe('a fiction format against nonfiction-only terms', () => {
   it('is held (殊能将之 読書日記: エッセイ and 評論 only), never on a book with a genre', async () => {
     const { fictionFormatShown } = await import('../src/cleanup/stage5/decide');
