@@ -25,6 +25,7 @@ import {
   SIDE_COUNTED,
   SIDE_LIST_COUNTED,
   SIDE_LISTED_SURE,
+  SIDE_AFTER_SIDE,
   type SeriesBook,
 } from '../src/cleanup/stage4/series-order';
 import { firstColophonDate, storeListPlaces } from '../src/cleanup/stage4/analysis';
@@ -400,6 +401,90 @@ describe('the order of a series', () => {
     ];
     const cp = new Map(orderSeries(part).map((x) => [x.uuid, x.index]));
     expect(part.map((b) => cp.get(b.uuid))).toEqual([2, 3]);
+  });
+
+  it('rules 31: a side book right after a side book on its number in RanobeDB list order follows it', () => {
+    // このすば よりみち4回目！ (2026-12-06): RanobeDB lists it at 27 after よりみち3回目！ at 21 (places
+    // 22-26 empty, the list's whole answer has 22 books); the models read 「4回目」 as volume 4.
+    const n = 'この素晴らしい世界に祝福を!';
+    const t = 'この素晴らしい世界に祝福を！';
+    const make = (extra: { order: number; type: string; title: string }[] = []) => {
+      const entries = [
+        { order: 17, type: 'main', title: `${t}16 脱走女神、ゴーホーム！` },
+        { order: 18, type: 'sub', title: `${t} よりみち！` },
+        { order: 19, type: 'main', title: `${t}17 この冒険者たちに祝福を！` },
+        { order: 20, type: 'sub', title: `${t} よりみち2回目！` },
+        { order: 21, type: 'sub', title: `${t} よりみち3回目！` },
+        { order: 27, type: 'main', title: `${t} よりみち4回目！` },
+        ...extra,
+      ];
+      const pool = entries.map((e) => ({ ...e, from: 'ranobedb' as const }));
+      const on = (order: number, type: string) => ({
+        amazon: null,
+        amazonTotal: null,
+        ranobedb: order,
+        ranobedbType: type,
+        amazonList: null,
+        ranobedbList: n,
+      });
+      const b = (
+        title: string,
+        index: number,
+        from: SeriesBook['indexFrom'],
+        order: number,
+        type: string,
+        date: number,
+      ) =>
+        book({
+          name: n,
+          title,
+          index,
+          indexFrom: from,
+          calibreIndex: index,
+          pool,
+          date,
+          lists: on(order, type),
+        } as Partial<SeriesBook> & { title: string });
+      return [
+        b(`${t}16 脱走女神、ゴーホーム！`, 16, 'models', 17, 'main', 20190731),
+        b(`${t} よりみち！`, 16.5, 'guess', 18, 'sub', 20191227),
+        b(`${t}17 この冒険者たちに祝福を！`, 17, 'models', 19, 'main', 20200428),
+        b(`${t} よりみち2回目！`, 17.5, 'guess', 20, 'sub', 20201030),
+        b(`${t} よりみち3回目！`, 17.6, 'guess', 21, 'sub', 20230929),
+        b(`${t} よりみち4回目！`, 4, 'guess', 27, 'main', 20260228),
+      ];
+    };
+    const pick = (books: SeriesBook[]) => {
+      const c = orderSeries(books).find((x) => x.uuid === books[5].uuid);
+      return { index: c?.index ?? null, from: c?.from ?? null, guess: c?.guess ?? null };
+    };
+    expect(pick(make())).toMatchObject({
+      index: 17.7,
+      from: `a side book ${SIDE_AFTER_SIDE} after volume 17`,
+      guess: false,
+    });
+    // A main volume of the list between them: not sure (still placed after the side books).
+    const withMain = pick(make([{ order: 24, type: 'main', title: `${t}18 x` }]));
+    expect(withMain.from).not.toContain(SIDE_AFTER_SIDE);
+    // A volume of the library published between them: not this rule.
+    const later = make();
+    later.push(
+      book({
+        name: n,
+        title: `${t}18 x`,
+        index: 18,
+        indexFrom: 'models',
+        calibreIndex: 18,
+        date: 20250101,
+        pool: later[0].pool,
+        lists: { ...later[2].lists!, ranobedb: 25 },
+      }),
+    );
+    expect(pick(later).from).not.toContain(SIDE_AFTER_SIDE);
+    // The earlier side book not on Calibre's number: not this rule.
+    const moved = make();
+    moved[4] = { ...moved[4], calibreIndex: 3 };
+    expect(pick(moved).from).not.toContain(SIDE_AFTER_SIDE);
   });
 
   it('rules 30: a first part with no number counts from the later parts, less their places', () => {
