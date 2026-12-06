@@ -218,6 +218,12 @@ describe('English books part D: the changes and the gate', () => {
     expect(judgeField('goodreads', d, label)?.right).toBe(true);
     expect(judgeField('publisher', d, label)).toBeNull();
     expect(judgeField('series', d, { ...label, series: null, number: null })?.right).toBe(false);
+    // Another edition of the same work on Goodreads, another listing of the same Kindle edition.
+    const other = { ...label, goodreads: '1', kindle_asin: 'B000000000' };
+    expect(judgeField('goodreads', d, other)?.right).toBe(false);
+    expect(judgeField('goodreads', d, { ...other, goodreads_alt: ['7235533'] })?.right).toBe(true);
+    expect(judgeField('asin', d, other)?.right).toBe(false);
+    expect(judgeField('asin', d, { ...other, kindle_asin_alt: ['B003P2WO5E'] })?.right).toBe(true);
   });
 
   it('pauses the publisher always and a field below its bar or with too few books', () => {

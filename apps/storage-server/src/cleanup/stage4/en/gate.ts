@@ -148,17 +148,22 @@ export function judgeField(
       };
     }
     case 'asin': {
+      // kindle_asin_alt: another listing of the same Kindle edition (Amazon lists some twice).
       const want = typeof l.kindle_asin === 'string' ? l.kindle_asin : null;
+      const wants = [want, ...asList(l.kindle_asin_alt)].filter((x): x is string => !!x);
       const got = d.asin?.asin ?? null;
-      return { applied: got !== null, right: !!got && got === want, got, want };
+      return { applied: got !== null, right: !!got && wants.includes(got), got, want };
     }
     case 'goodreads': {
+      // Any edition of the same work counts (part B's decision): goodreads_alt lists the work's
+      // other edition pages.
       const want = l.goodreads === null || l.goodreads === undefined ? null : String(l.goodreads);
       const lead = (s: string) => (/^\d+/.exec(s) ?? [s])[0];
+      const wants = [...(want === null ? [] : [want]), ...asList(l.goodreads_alt)].map(lead);
       const got = d.goodreads?.id ?? null;
       return {
         applied: got !== null,
-        right: !!got && want !== null && lead(got) === lead(want),
+        right: !!got && wants.includes(lead(got)),
         got,
         want,
       };
