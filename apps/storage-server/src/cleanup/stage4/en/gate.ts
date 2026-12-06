@@ -10,6 +10,7 @@
  * A label's field is left out where the label says it is not settled (`todo` names it,
  * `isbn_unknown`).
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { getSettings, stage4EnBar, type CleanupSettings } from '../../settings';
@@ -26,6 +27,26 @@ import {
 } from './rules';
 
 export const EN_FRESH_LABELS_FILENAME = 'english/fresh.json';
+/**
+ * The Goodreads works of part B's labeled ids ({ label id: work id }), read from each label id's
+ * page (part B's grwork.txt, and two pages read once by hand). Part B's labels hold one edition's
+ * id; any edition of the same work counts (part B's decision), so the gate compares the works.
+ */
+export const EN_GOODREADS_WORKS_FILENAME = 'english/goodreads-works.json';
+
+/** The works file (missing or unreadable: none). */
+export function loadGoodreadsWorks(file: string): Record<string, string> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>))
+      if (typeof v === 'string' || typeof v === 'number') out[k] = String(v);
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 export interface En4FieldScore {
   /** Labeled books in the library with this field settled in the label. */
@@ -87,14 +108,21 @@ const numText = (n: unknown): string | null => {
 /**
  * One field of one book: null when the label leaves it out; else whether the pass gave a value
  * and whether it is right. A label without a value (no series, no Kindle edition) makes any value
- * wrong.
+ * wrong, except where `idsLabeledOnly`: part B's labels name a Kindle ASIN or a Goodreads id only
+ * where the file named one, so there an empty one leaves the field out (part B's own scoring:
+ * "only books with a labeled id count", english-library-b-stop2.md 4.2).
  */
 export function judgeField(
   field: EnStage4Field,
   d: EnDecisions,
   l: EnLabel,
+  idsLabeledOnly = false,
 ): { applied: boolean; right: boolean; got: unknown; want: unknown } | null {
   if (open(l, LABEL_KEYS[field])) return null;
+  if (idsLabeledOnly && field === 'asin' && !l.kindle_asin && !asList(l.kindle_asin_alt).length)
+    return null;
+  if (idsLabeledOnly && field === 'goodreads' && !l.goodreads && !asList(l.goodreads_alt).length)
+    return null;
   switch (field) {
     case 'title': {
       const got = d.title?.title ?? null;
@@ -156,14 +184,19 @@ export function judgeField(
     }
     case 'goodreads': {
       // Any edition of the same work counts (part B's decision): goodreads_alt lists the work's
-      // other edition pages.
+      // other edition pages; goodreads_work is the work itself (read from the label's page).
       const want = l.goodreads === null || l.goodreads === undefined ? null : String(l.goodreads);
       const lead = (s: string) => (/^\d+/.exec(s) ?? [s])[0];
       const wants = [...(want === null ? [] : [want]), ...asList(l.goodreads_alt)].map(lead);
       const got = d.goodreads?.id ?? null;
+      const work =
+        l.goodreads_work === null || l.goodreads_work === undefined
+          ? null
+          : String(l.goodreads_work);
       return {
         applied: got !== null,
-        right: !!got && wants.includes(lead(got)),
+        right:
+          !!got && (wants.includes(lead(got)) || (work !== null && d.goodreads?.work === work)),
         got,
         want,
       };
@@ -187,7 +220,7 @@ export function scoreEn4(
   };
   for (const b of books) {
     for (const f of EN_STAGE4_FIELDS) {
-      const j = judgeField(f, b.decisions, b.label);
+      const j = judgeField(f, b.decisions, b.label, b.set !== 'fresh');
       if (!j) continue;
       const into = [b.set, ...(b.set === 'fresh' ? [] : ['labels']), 'fresh+labels'];
       for (const set of into) add(set, f, j.applied, j.right);
@@ -274,13 +307,20 @@ export function evaluateEn4Gate(
     `SELECT decision_json FROM en4_books WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
   );
   const books: { id: string; set: string; label: EnLabel; decisions: EnDecisions }[] = [];
+  const works = loadGoodreadsWorks(
+    path.join(path.dirname(path.dirname(labelsFile)), EN_GOODREADS_WORKS_FILENAME),
+  );
   for (const src of sources) {
     const { labels, error } = loadEnLabels(src.file);
     if (!labels) {
       if (src.set === 'labels') result.error = error;
       continue;
     }
-    for (const [sha, label] of Object.entries(labels)) {
+    for (const [sha, raw] of Object.entries(labels)) {
+      const label =
+        works[raw.id] && raw.goodreads_work === undefined
+          ? { ...raw, goodreads_work: works[raw.id] }
+          : raw;
       for (const r of find.all(sha) as { calibre_uuid: string }[]) {
         const d = decided.get(libraryId, r.calibre_uuid) as { decision_json: string } | undefined;
         if (!d) continue;

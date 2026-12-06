@@ -55,6 +55,7 @@ import {
 import { englishInputs, JNOVEL_PUBLISHER, type EnInputs } from './inputs';
 import { AMAZON_US } from '../../en/stage2-rules';
 import { evaluateEn4Gate } from './gate';
+import { guardAuthors, guardSeries, guardTitle, type Guard } from './change-guard';
 
 export const EN4_STAGE = 4;
 
@@ -340,45 +341,69 @@ export function changesOf(
   d: EnDecisions,
   now: CalibreNow,
   yours: ReadonlySet<string>,
+  book: Pick<EnBookFacts, 'people' | 'pages'> | null = null,
 ): En4Change[] {
   const out: En4Change[] = [];
   const push = (c: En4Change) => {
     if (!yours.has(c.field) && !(c.field === 'series' && yours.has('series_index'))) out.push(c);
   };
+  // Title, authors and series: automatic only as change-guard.ts allows (zero regressions).
+  const guarded = (
+    field: EnStage4Field,
+    old: string | null,
+    neu: string,
+    from: string,
+    g: Guard,
+  ) => {
+    if (g.kind !== 'none')
+      push({ field, old, new: g.value ?? neu, from, review: g.kind === 'review', why: g.why });
+  };
   if (d.title && d.title.title !== now.title)
-    push({
-      field: 'title',
-      old: now.title,
-      new: d.title.title,
-      from: d.title.from,
-      review: false,
-      why: null,
-    });
+    guarded(
+      'title',
+      now.title,
+      d.title.title,
+      d.title.from,
+      guardTitle(now.title, d.title.title, book?.people ?? []),
+    );
   if (d.authors) {
     const a = d.authors.authors.join(' & ');
     const b = now.authors.join(' & ');
     if (a !== b)
-      push({ field: 'authors', old: b, new: a, from: d.authors.from, review: false, why: null });
+      guarded(
+        'authors',
+        b,
+        a,
+        d.authors.from,
+        guardAuthors(
+          now.authors,
+          d.authors.authors,
+          book ? { title: d.title?.title ?? now.title, pages: book.pages } : null,
+        ),
+      );
   }
   if (d.series) {
     const want = `${d.series.name} [${num(d.series.number)}]`;
     const has = now.series ? `${now.series} [${num(now.seriesIndex)}]` : null;
     if (want !== has)
-      push({ field: 'series', old: has, new: want, from: d.series.from, review: false, why: null });
+      guarded(
+        'series',
+        has,
+        want,
+        d.series.from,
+        guardSeries(now.series, now.series ? now.seriesIndex : null, d.series),
+      );
   }
-  if (d.publisher && d.publisher.publisher !== (now.publisher ?? ''))
-    push({
-      field: 'publisher',
-      old: now.publisher,
-      new: d.publisher.publisher,
-      from: d.publisher.from,
-      review: true,
-      why: 'the printed imprint can not reach its bar: every publisher goes to review (Q23)',
-    });
+  // The publisher is decided and scored by the gate, never proposed: on the labeled books more
+  // than half of the changes it would offer are wrong (the fix round, 2026-12-06), and a value
+  // known to be wrong is never offered, not even for review (zero regressions; Q23 had sent
+  // every publisher to review). It waits for rules of its own that reach the bar.
   const id = (field: EnStage4Field, key: string, value: string | null, from: string) => {
     if (!value) return;
     const has = now.identifiers[key] ?? null;
     if (has === value) return;
+    // The same ISBN written another way (ISBN-10, hyphens) is no change.
+    if (key === 'isbn' && has !== null && to13(has) !== '' && to13(has) === to13(value)) return;
     push({
       field,
       old: has,
@@ -760,7 +785,7 @@ export class EnStage4 {
     const yours = new Set(
       yoursOf(this.db, this.deps.libraryId, b.calibre_uuid).map((y) => y.field),
     );
-    const changes = changesOf(decisions, calibre, yours);
+    const changes = changesOf(decisions, calibre, yours, current.facts);
     this.db
       .prepare(
         `UPDATE en4_books SET state = 'decided', inputs_json = ?, heard_json = ?, decision_json = ?,

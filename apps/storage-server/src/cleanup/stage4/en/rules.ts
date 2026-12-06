@@ -6,21 +6,27 @@
  * (its titles, its people, the number it prints), as production must. Each field's rule is part
  * B's measured one:
  *  - series: numbered store lists only, Amazon > Goodreads > Google > the file, with R1-R5;
- *  - ISBN: Goodreads > the file > Google > Open Library (edition records only);
+ *  - ISBN: only the file's own (Q-D1 (a)): one a record asked with it confirmed first;
  *  - authors: a person stays when two sources credit them and one of them names roles;
  *  - title: the main title most sources share; a subtitle only when the book's pages print it;
  *  - publisher: the printed imprint (Q23); it is below its bar, so its values go to review;
- *  - the Kindle ASIN and the Goodreads id of the right-book records.
+ *  - the Kindle ASIN of the book's own edition, the Goodreads id of the right-book records.
  *
  * Pure functions. Nothing here is used for a Japanese library.
  */
 import { normEn, nameKeyEn, titleKeyEn, tidySpaces } from '../../en/text';
-import { personName, splitPeople, samePerson } from '../../en/names';
+import {
+  looksLikeCompanyEn,
+  notAPerson,
+  personName,
+  samePerson,
+  splitPeople,
+} from '../../en/names';
 import { omnibusWords, readNumber, seriesInTitle } from '../../en/title-rules';
 import type { EnRecord, EnSource } from './parse';
 
 /** EN_STAGE4_RULES_VERSION: a change that can change a decision (the pass decides again). */
-export const EN_STAGE4_RULES_VERSION = 1;
+export const EN_STAGE4_RULES_VERSION = 2;
 
 /** The fields the English stage 4 decides (its gate's fields). */
 export const EN_STAGE4_FIELDS = [
@@ -77,7 +83,7 @@ export interface EnHeard {
 const EDITION_WORDS = new RegExp(
   String.raw`[:;,]\s*(?:the\s+)?[\w'’ ]{0,30}?\bedition\b(?=\s*(?:[:;,]|$))` +
     String.raw`|\b(?:(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|revised|updated|expanded|new|deluxe|enhanced|illustrated|anniversary|complete|special|collector.?s|international|kindle|ebook)\s*)+(?:edition|ed\.)(?!\w)` +
-    String.raw`|\billustrated\b|\bwith study guide\b`,
+    String.raw`|\s*\billustrated\b(?=\s*(?:[:;,()\]]|$))|\bwith study guide\b`,
   'gi',
 );
 
@@ -159,10 +165,21 @@ export function peopleMeet(a: readonly string[], b: readonly string[]): boolean 
   return wa.some((x) => wb.some((y) => x.slice(0, 5) === y.slice(0, 5)));
 }
 
-function surnameKey(n: string): string {
+/** A name's words with a suffix after it ("Jr.") and a title before it ("Lord", "Don") aside. */
+export function nameWords(n: string): string[] {
   const t = normEn(n)
     .split(' ')
     .filter((w) => w !== '');
+  if (t.length > 2 && t[t.length - 2] === 'the' && /^(?:younger|elder)$/.test(t[t.length - 1]))
+    t.splice(-2);
+  while (t.length > 1 && /^(?:jr|sr|ii|iii|iv|phd|md)$/.test(t[t.length - 1])) t.pop();
+  while (t.length > 2 && /^(?:lord|lady|sir|dame|dr|prof|professor|rev|reverend|don)$/.test(t[0]))
+    t.shift();
+  return t;
+}
+
+function surnameKey(n: string): string {
+  const t = nameWords(n);
   return t.length ? `${t[t.length - 1]}|${t[0][0]}` : '';
 }
 
@@ -244,6 +261,28 @@ function publisherKeys(names: readonly string[]): string[] {
   return [...out];
 }
 
+/** A publisher's first word ("hay" for "Hay House, Inc."), '' when it names none. */
+function houseKey(p: string): string {
+  const w = normEn(p)
+    .split(' ')
+    .filter((x) => x !== '' && x !== 'the');
+  return w[0] ?? '';
+}
+
+/** The book's publishers and a record's name the same house (by their first word). */
+function publishersMeet(a: readonly string[], b: readonly string[]): boolean {
+  const ka = a.map(houseKey).filter((k) => k !== '');
+  return b.map(houseKey).some((k) => k !== '' && ka.includes(k));
+}
+
+/** A record of the book's own edition: reached by its own ISBN or ASIN, or giving one of its ISBNs. */
+export function ownEdition(h: EnHeard, book: EnBookFacts): boolean {
+  const mine = book.fileIsbns.filter((x) => x.from !== 'name').map((x) => x.isbn);
+  if (h.via === 'isbn' && h.key && mine.includes(h.key)) return true;
+  if (h.via === 'asin' && h.key && h.key === book.fileAsin) return true;
+  return h.record.isbns.some((i) => mine.includes(i));
+}
+
 const SOURCE_ORDER: Record<string, number> = {
   'amazon-dp': 0,
   'amazon-search': 1,
@@ -262,27 +301,65 @@ const SOURCE_ORDER: Record<string, number> = {
  * additions off the name.
  */
 export function decideSeries(heard: readonly EnHeard[], book: EnBookFacts): SeriesValue | null {
-  type Cand = { from: string; name: string; number: string };
+  type Cand = { from: string; name: string; number: string; lone?: 'edition' | 'tag' };
   const cands: Cand[] = [];
   const bySource = [...heard]
     .filter((h) =>
       ['amazon-dp', 'amazon-search', 'goodreads', 'google', 'jnovel'].includes(h.record.source),
     )
     .sort((a, b) => SOURCE_ORDER[a.record.source] - SOURCE_ORDER[b.record.source]);
+  // The book's own edition's records (asked with its printed ISBN or Kindle id): their publisher
+  // is the book's when the file names none, and their Kindle id is the edition's own.
+  const own = heard.filter((h) => !h.record.source.startsWith('amazon') && ownEdition(h, book));
+  const ownPubs = [
+    ...book.filePublishers,
+    ...(book.filePublishers.length ? [] : own.map((h) => h.record.publisher)),
+  ].filter((p) => houseKey(p) !== '' && !/^unknown$/i.test(p));
+  // (Not the file's own Kindle id: a publisher re-lists its Kindle book under a new id with the
+  // same list, Stoic Six Pack.)
+  const ownAsins = new Set(own.map((h) => h.record.asin).filter((a) => /^B0/.test(a)));
   for (const h of bySource) {
     const r = h.record;
     if (!r.series.trim() || !r.number.trim()) continue; // numbered lists only
-    cands.push({ from: r.source, name: r.series, number: r.number });
+    // R6: Amazon's page of another publisher's edition (a public-domain text's reseller): its
+    // list is that seller's own books, so it counts only beside another source naming it. (A
+    // search's hit is judged by its page; Goodreads' series belong to the work, not an edition.)
+    const dp =
+      r.source === 'amazon-search'
+        ? (heard.find((x) => x.record.source === 'amazon-dp' && x.record.asin === r.asin) ?? h)
+        : h;
+    const amazon = dp.record.source === 'amazon-dp' || dp.record.source === 'amazon-search';
+    const otherEdition =
+      amazon &&
+      !ownEdition(dp, book) &&
+      ((ownPubs.length > 0 &&
+        houseKey(dp.record.publisher) !== '' &&
+        !publishersMeet(ownPubs, [dp.record.publisher])) ||
+        // another Kindle book than the one the book's own edition names
+        (ownAsins.size > 0 && dp.record.asin !== '' && !ownAsins.has(dp.record.asin)));
+    cands.push({
+      from: r.source,
+      name: r.series,
+      number: r.number,
+      lone: otherEdition ? 'edition' : undefined,
+    });
   }
   const fs = book.fileSeries;
   if (fs) {
     // The file's own series field counts only with a number other than calibre's default 1.0;
-    // a series its title prints always (an omnibus' series has none).
+    // a series its title prints always (an omnibus' series has none). R7: a series only a store
+    // tag after the title names ("… (Law of Attraction Book 4)") is the listing when the file was
+    // made (stores rename their lists): it counts beside another source naming it, or when the
+    // book's main title is the series' name.
+    const tagOnly =
+      fs.from === 'title' &&
+      !book.titles.some((t) => mainTitleKey(t).includes(sq(cleanSeriesName(fs.name))));
     if (fs.from === 'title' || (fs.number !== null && fs.number !== 1))
       cands.push({
         from: 'file',
         name: fs.name,
         number: fs.number === null ? '' : String(fs.number),
+        lone: tagOnly ? 'tag' : undefined,
       });
   }
   // Light novels' sites after the file (they fill only what nothing else gives).
@@ -292,8 +369,9 @@ export function decideSeries(heard: readonly EnHeard[], book: EnBookFacts): Seri
     .filter((c) => c.name !== '');
   // R1: a range ("1-3") is the series' omnibus: the series with no number.
   list = list.map((c) => (/\d\s*[-–]\s*\d/.test(c.number) ? { ...c, number: '' } : c));
-  // R4: never a series name in another script.
-  list = list.filter((c) => !/[぀-鿿가-힯Ѐ-ӿ]/.test(c.name));
+  // R4: never a series name in another script or another language's letters (a translation's
+  // publisher series, "Hùng Biện Kiểu TED").
+  list = list.filter((c) => !/[぀-鿿가-힯Ѐ-ӿẠ-ỹđĐơƠưƯ]/.test(c.name));
   // R3: a series naming the book's publisher is the publisher's line.
   const pubs = publisherKeys([
     ...book.filePublishers,
@@ -305,6 +383,15 @@ export function decideSeries(heard: readonly EnHeard[], book: EnBookFacts): Seri
   for (const c of list)
     if (c.from !== 'google') named.set(sq(c.name), (named.get(sq(c.name)) ?? 0) + 1);
   list = list.filter((c) => c.from !== 'google' || (named.get(sq(c.name)) ?? 0) > 0);
+  // R6, R7: a list only another edition's page or the file's store tag names needs another
+  // source naming the same series.
+  const sources = new Map<string, Set<string>>();
+  for (const c of list) {
+    const k = sq(c.name);
+    if (!sources.has(k)) sources.set(k, new Set());
+    sources.get(k)!.add(c.from === 'amazon-search' ? 'amazon-dp' : c.from);
+  }
+  list = list.filter((c) => !c.lone || (sources.get(sq(c.name))?.size ?? 0) > 1);
   const c = list[0];
   if (!c) return null;
   const n = c.number.trim() === '' ? null : Number(c.number);
@@ -314,26 +401,23 @@ export function decideSeries(heard: readonly EnHeard[], book: EnBookFacts): Seri
 // ---------------------------------------------------------------------------------------- ISBN
 
 /**
- * The ISBN: Goodreads > the file > Google > Open Library, from edition records that are the book.
- * The file's ISBN only when no record asked with it came back as another book (part B: the file's
- * wrong ISBNs were nearly every wrong record by ISBN).
+ * The ISBN (Q-D1 (a), 2026-12-06): only an ISBN of the book's own edition, which is the one its
+ * file prints. A record found another way (Goodreads reached through Amazon, a search) is often
+ * another edition (the UK paperback, a later printing), so its ISBN never counts; a book that
+ * prints none gets none. Of the file's ISBNs (its OPF's and its pages', never the source file's
+ * name), one a record asked with it confirmed as the book first, then the OPF's, then the pages';
+ * never one a record asked with it showed to be another book.
  */
 export function decideIsbn(
   heard: readonly EnHeard[],
   book: EnBookFacts,
   refuted: ReadonlySet<string>,
 ): { isbn: string; from: string } | null {
-  const first = (src: EnSource) =>
-    heard.find((h) => h.record.source === src && h.record.edition && h.record.isbns.length > 0);
-  const gr = first('goodreads');
-  if (gr) return { isbn: gr.record.isbns[0], from: 'goodreads' };
-  const f = book.fileIsbns.find((x) => x.from !== 'name' && !refuted.has(x.isbn));
-  if (f) return { isbn: f.isbn, from: 'file' };
-  for (const src of ['google', 'openlibrary'] as const) {
-    const h = first(src);
-    if (h) return { isbn: h.record.isbns[0], from: src };
-  }
-  return null;
+  const own = book.fileIsbns.filter((x) => x.from !== 'name' && !refuted.has(x.isbn));
+  const confirmed = own.find((x) => heard.some((h) => h.via === 'isbn' && h.key === x.isbn));
+  if (confirmed) return { isbn: confirmed.isbn, from: 'file (confirmed)' };
+  const f = own.find((x) => x.from === 'opf') ?? own[0];
+  return f ? { isbn: f.isbn, from: 'file' } : null;
 }
 
 // ------------------------------------------------------------------------------------- authors
@@ -360,15 +444,29 @@ export function decideAuthors(
   book: EnBookFacts,
 ): { authors: string[]; from: string } | null {
   const srcs: { site: string; people: string[]; roles: boolean }[] = [];
+  // A publisher or brand credited as an author ("Designing the Mind") is no person.
+  const pubKeys = new Set(
+    [...book.filePublishers, ...heard.map((h) => h.record.publisher)]
+      .map((p) => normEn(p))
+      .filter((k) => k !== ''),
+  );
   const people = (vals: readonly string[]) => {
-    const out: string[] = [];
+    const all: string[] = [];
     for (const v of vals)
       for (const p of splitPeople(v)) {
         const n = personName(p);
-        if (n && !/\.(?:com|net|org)\b/i.test(p) && !out.some((x) => nameKeyEn(x) === nameKeyEn(n)))
-          out.push(n);
+        if (
+          n &&
+          !/\.(?:com|net|org)\b/i.test(p) &&
+          !notAPerson(n) &&
+          !all.some((x) => nameKeyEn(x) === nameKeyEn(n))
+        )
+          all.push(n);
       }
-    return out;
+    // Beside a person, a company or the publisher is no author; alone it is the credit (The
+    // Arbinger Institute, an author who publishes their own books).
+    const persons = all.filter((n) => !looksLikeCompanyEn(n) && !pubKeys.has(normEn(n)));
+    return persons.length ? persons : all;
   };
   if (book.fileAuthors.length)
     srcs.push({ site: 'file', people: people(book.fileAuthors), roles: book.fileRoles });
@@ -389,13 +487,134 @@ export function decideAuthors(
   const count = new Map<string, number>();
   for (const s of srcs)
     for (const k of new Set(s.people.map(personKey))) count.set(k, (count.get(k) ?? 0) + 1);
-  let keep = srcs.flatMap((s) => s.people).filter((p) => (count.get(personKey(p)) ?? 0) >= 2);
-  const roled = new Set(srcs.filter((s) => s.roles).flatMap((s) => s.people.map(personKey)));
-  if (roled.size) keep = keep.filter((p) => roled.has(personKey(p)));
+  const credits = (s: { people: readonly string[] }, p: string) =>
+    s.people.some((q) => personKey(q) === personKey(p) || samePerson(q, p));
+  const fileSrc = srcs.find((s) => s.site === 'file' && s.people.length > 0);
+  const naming = srcs.filter((s) => s.site !== 'file' && s.people.length > 0);
+  const roled = naming.filter((s) => s.roles);
+  const stays = (p: string) => {
+    // The book's own credit stays unless two other sites name people and none of them credits it.
+    if (fileSrc && credits(fileSrc, p))
+      return !(naming.length >= 2 && !naming.some((s) => credits(s, p)));
+    // Someone the book doesn't credit: two sources and every source that names roles (Goodreads,
+    // Amazon's page) credit them: one that leaves them out sees an editor or the book's subject.
+    if ((count.get(personKey(p)) ?? 0) < 2) return false;
+    return roled.every((s) => credits(s, p));
+  };
+  const keep = srcs.flatMap((s) => s.people).filter(stays);
   const out: string[] = [];
-  for (const p of keep) if (!out.some((x) => personKey(x) === personKey(p))) out.push(p);
+  for (const p of keep) if (!out.some((x) => oneCredit(x, p, srcs))) out.push(p);
   if (out.length) return { authors: out, from: 'agreed' };
   return { authors: srcs[0].people, from: srcs[0].site };
+}
+
+/** First names and their short forms ("Tony" for "Anthony"). */
+export const SHORT_FORMS: [string, string][] = [
+  ['anthony', 'tony'],
+  ['william', 'bill'],
+  ['robert', 'bob'],
+  ['james', 'jim'],
+  ['michael', 'mike'],
+  ['richard', 'dick'],
+  ['thomas', 'tom'],
+  ['daniel', 'dan'],
+  ['david', 'dave'],
+  ['joseph', 'joe'],
+  ['christopher', 'chris'],
+  ['edward', 'ed'],
+  ['kenneth', 'ken'],
+  ['stephen', 'steve'],
+  ['steven', 'steve'],
+  ['benjamin', 'ben'],
+  ['samuel', 'sam'],
+  ['alexander', 'alex'],
+  ['nicholas', 'nick'],
+  ['jonathan', 'jon'],
+  ['timothy', 'tim'],
+  ['matthew', 'matt'],
+  ['andrew', 'andy'],
+  ['charles', 'chuck'],
+  ['elizabeth', 'liz'],
+  ['katherine', 'kate'],
+  ['margaret', 'maggie'],
+];
+
+/**
+ * Two names the sources give for one person: the same name key, the same surname with a first
+ * name and its short form ("Anthony"/"Tony Robbins", even listed together: a store's alias); or,
+ * when no single source credits both, the same surname and initial ("Robert H. Waterman" /
+ * "… Jr.", "Lord William Rees-Mogg"), the same surname ("Don Miguel Ruiz"), one is the other's
+ * first name alone ("Neville" / "Neville Goddard"), or the same first name with a surname one or
+ * two letters apart (a store's misspelling, "Woolfolk"/"Woolfold").
+ */
+export function oneCredit(
+  a: string,
+  b: string,
+  srcs: readonly { people: readonly string[] }[],
+): boolean {
+  if (nameKeyEn(a) === nameKeyEn(b)) return true;
+  const x = nameWords(a);
+  const y = nameWords(b);
+  if (x.length === 0 || y.length === 0) return false;
+  // The same name but for a suffix or a title ("Thomas M. Campbell" / "… II"), even listed twice.
+  if (x.length > 1 && x.join(' ') === y.join(' ')) return true;
+  if (
+    x.length > 1 &&
+    y.length > 1 &&
+    x[x.length - 1] === y[y.length - 1] &&
+    SHORT_FORMS.some(([l, s]) => (x[0] === l && y[0] === s) || (x[0] === s && y[0] === l))
+  )
+    return true;
+  // Listed together: two different entries of one source, one for each.
+  const at = (ps: readonly string[], n: string) => {
+    const w = new Set(nameWords(n));
+    let best = -1;
+    let most = 0;
+    ps.forEach((p, i) => {
+      if (nameKeyEn(p) !== nameKeyEn(n) && !samePerson(p, n) && personKey(p) !== personKey(n))
+        return;
+      const shared =
+        nameKeyEn(p) === nameKeyEn(n) ? 99 : nameWords(p).filter((x) => w.has(x)).length;
+      if (shared > most) {
+        most = shared;
+        best = i;
+      }
+    });
+    return best;
+  };
+  if (
+    srcs.some((s) => {
+      const i = at(s.people, a);
+      const j = at(s.people, b);
+      return i >= 0 && j >= 0 && i !== j;
+    })
+  )
+    return false;
+  if (personKey(a) === personKey(b) || samePerson(a, b)) return true;
+  // The same names in the other order ("Zhuge Liang" / "Liang Zhuge").
+  if (x.length > 1 && [...x].sort().join(' ') === [...y].sort().join(' ')) return true;
+  if (x.length === 1 || y.length === 1) {
+    const [one, full] = x.length === 1 ? [x, y] : [y, x];
+    return full.length > 1 && full[0] === one[0];
+  }
+  const xs = x[x.length - 1];
+  const ys = y[y.length - 1];
+  if (xs === ys) return true;
+  return x[0] === y[0] && xs.length >= 5 && ys.length >= 5 && editDistance(xs, ys) <= 2;
+}
+
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const t = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = t;
+    }
+  }
+  return d[b.length];
 }
 
 // --------------------------------------------------------------------------------------- title
@@ -412,28 +631,73 @@ const TITLE_RANK: (EnSource | 'file')[] = [
 
 /** A store title cleaned of brackets, edition notes and "with a Foreword by …" (part B's _clean). */
 export function cleanStoreTitle(t: string): string {
-  let s = t ?? '';
+  let s = (t ?? '').replace(/[®™©]/g, '');
+  // A store's format note inside the title ("… Hero's (Light Novel) Vol. 1").
+  s = s.replace(/\s*[([](?:light novels?|manga|novel)[)\]]/gi, '');
   for (let k = 0; k < 3; k++) s = s.replace(/\s*[([][^)\]]*[)\]]\s*$/, '');
+  s = s.replace(/\s*\(\s*\)|\s*\[\s*\]/g, '');
+  // An imprint's line in the subtitle's place ("Ishmael: A Bantam/Turner Book").
+  s = s.replace(/:\s+An?\s+[A-Z][\w'’&.]*(?:\/[A-Z][\w'’&.]*)+\s+Book$/, '');
   s = s.replace(/[,:]?\s+with an? (?:new )?(?:foreword|introduction|preface) by .*$/i, '');
   s = s.replace(EDITION_WORDS, '');
+  // A revision note in a subtitle's place ("…: Fully Revised and Updated for 2018").
+  s = s.replace(
+    /[:;,]\s*(?:fully\s+)?(?:revised|updated|expanded)(?:,?\s+(?:and\s+)?(?:revised|updated|expanded))*(?:\s+for\s+\d{4})?$/i,
+    '',
+  );
+  // The volume's place in its series in a subtitle's place ("The City of Ember: Book 1").
+  s = s.replace(/:\s+(?:Book|Volume|Vol\.?)\s+\d+$/i, '');
+  // A genre word in a subtitle's place ("So Much for That: A Novel"; stop 1: never a subtitle).
+  s = s.replace(/:\s+An?\s+Novel(?:la)?$/i, '');
   s = s.replace(/\s+:/g, ':');
   return tidySpaces(s).replace(/^[\s,:;-]+|[\s,:;-]+$/g, '');
 }
 
+/** A subtitle in a catalogue's lower case ("…: restoring the character ethic"), not as printed. */
+export function lowerCaseSubtitle(t: string): boolean {
+  const m = /^.+?(?:\s*[:：]\s+|\s+[-–—]\s+)(.+)$/.exec(t);
+  if (!m) return false;
+  const words = m[1].split(/\s+/).filter((w) => /^[A-Za-z]{4,}/.test(w));
+  return words.length >= 2 && words.filter((w) => /^[a-z]/.test(w)).length > words.length / 2;
+}
+
+/** A subtitle that only names the author ("Success Through a Positive Mental Attitude: Napoleon Hill"). */
+export function noPersonSubtitle(t: string, people: readonly string[]): string {
+  const m = /^(.+?):\s+(.+)$/.exec(t);
+  if (!m) return t;
+  const sub = m[2].trim();
+  if (sub.split(/\s+/).length > 4) return t;
+  const ps = people.flatMap((x) => splitPeople(x).map((p) => personName(p)));
+  return ps.some((p) => samePerson(p, sub) || nameKeyEn(p) === nameKeyEn(sub)) ? m[1].trim() : t;
+}
+
 /** A file title that reads like a file name ("1954 Ray Bradbury - …", "(2019)", "…"). */
-function fileNameLike(t: string): boolean {
+export function fileNameLike(t: string): boolean {
   return /^\d{4}\s|\(\d{4}\)|;|\.\.\./.test(t);
 }
 
-/** Whether the book's own pages print a subtitle (the first 40 letters of it). */
+/**
+ * Whether the book's own pages print a subtitle (the first 40 letters of it) right after its main
+ * title, as a title page or a CIP record does: the same words elsewhere in the text are a sentence
+ * of the book ("Get out of your way." closing a chapter), not its subtitle.
+ */
 export function subtitlePrinted(title: string, pages: readonly string[]): boolean {
   const parts = title.split(/\s*[:：]\s+|\s+[-–—]\s+/);
   if (parts.length < 2) return false;
-  const sub = parts.slice(1).join(' ');
-  const text = normEn(pages.join(' ')).replace(/ /g, '');
-  const want = normEn(sub).replace(/ /g, '').slice(0, 40);
-  return want !== '' && text.includes(want);
+  const squash = (x: string) => normEn(x).replace(/ /g, '');
+  const main = squash(parts[0]);
+  const want = squash(parts.slice(1).join(' ')).slice(0, 40);
+  if (main === '' || want === '') return false;
+  const text = squash(pages.join(' '));
+  for (let i = text.indexOf(main); i >= 0; i = text.indexOf(main, i + 1)) {
+    const at = text.indexOf(want, i + main.length);
+    if (at >= 0 && at - (i + main.length) <= SUBTITLE_GAP) return true;
+  }
+  return false;
 }
+
+/** The letters a title page may print between a main title and its subtitle ("a novel"). */
+const SUBTITLE_GAP = 30;
 
 /**
  * The title: of the main titles the sources give, the one most sources share; of its forms, a
@@ -450,7 +714,10 @@ export function decideTitle(
     cands.push({ src: 'file', t: cleanStoreTitle(book.fileTitle) });
   for (const h of heard) {
     if (h.record.title && h.record.source !== 'jnovel' && h.record.source !== 'ranobedb')
-      cands.push({ src: h.record.source, t: cleanStoreTitle(h.record.title) });
+      cands.push({
+        src: h.record.source,
+        t: noPersonSubtitle(cleanStoreTitle(h.record.title), [...book.people, ...h.record.authors]),
+      });
   }
   const list = cands.filter((c) => c.t !== '' && !omnibusMismatch(c.t, book));
   if (!list.length) return null;
@@ -470,7 +737,10 @@ export function decideTitle(
   const best = [...mains.keys()].sort(
     (a, b) => mains.get(b)!.size - mains.get(a)!.size || minRank(a) - minRank(b),
   )[0];
-  const pool = list.filter((c) => mainTitleKey(c.t) === best);
+  // A record's subtitle in a catalogue's lower case votes for the main title, never as a form.
+  const inMain = list.filter((c) => mainTitleKey(c.t) === best);
+  const printedCase = inMain.filter((c) => c.src === 'file' || !lowerCaseSubtitle(c.t));
+  const pool = printedCase.length ? printedCase : inMain;
   const subs = pool.filter(
     (c) => sq(c.t) !== best && (c.src === 'file' || subtitlePrinted(c.t, book.pages)),
   );
@@ -538,20 +808,26 @@ export function decidePublisher(
 const KINDLE = /^B0[0-9A-Z]{8}$/;
 
 /**
- * The Kindle ASIN: Amazon's page that is the book and a Kindle edition, else the file's own
- * Kindle id, else the Kindle search's result that is the book, else Goodreads' (a Kindle
- * edition's page names it).
+ * The Kindle ASIN of the book's own edition (stop 1: the first Kindle book matching title and
+ * author was often another publisher's edition). The file's own Kindle id first; else a Kindle id
+ * a record of this very edition names: Amazon's Kindle page that gives one of the file's ISBNs,
+ * or Goodreads' page that gives one of them and names a Kindle id. Nothing else: a Kindle book
+ * found by the title (a search, a page of another edition) is never proof of the edition.
  */
 export function decideAsin(
   heard: readonly EnHeard[],
   book: EnBookFacts,
 ): { asin: string; from: string } | null {
-  const dp = heard.find((h) => h.record.source === 'amazon-dp' && KINDLE.test(h.record.asin));
-  if (dp) return { asin: dp.record.asin, from: 'amazon-dp' };
   if (book.fileAsin && KINDLE.test(book.fileAsin)) return { asin: book.fileAsin, from: 'file' };
-  const s = heard.find((h) => h.record.source === 'amazon-search' && KINDLE.test(h.record.asin));
-  if (s) return { asin: s.record.asin, from: 'amazon-search' };
-  const gr = heard.find((h) => h.record.source === 'goodreads' && KINDLE.test(h.record.asin));
+  const mine = new Set(book.fileIsbns.filter((x) => x.from !== 'name').map((x) => x.isbn));
+  const ofEdition = (h: EnHeard) => h.record.isbns.some((i) => mine.has(i));
+  const dp = heard.find(
+    (h) => h.record.source === 'amazon-dp' && KINDLE.test(h.record.asin) && ofEdition(h),
+  );
+  if (dp) return { asin: dp.record.asin, from: 'amazon-dp' };
+  const gr = heard.find(
+    (h) => h.record.source === 'goodreads' && KINDLE.test(h.record.asin) && ofEdition(h),
+  );
   if (gr) return { asin: gr.record.asin, from: 'goodreads' };
   return null;
 }

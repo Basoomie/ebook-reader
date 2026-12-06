@@ -180,21 +180,22 @@ describe('English books part D: the changes and the gate', () => {
     identifiers: { isbn: '9780765365279' },
   };
 
-  it('sends every publisher and a different id to review; a field that is yours never', () => {
+  it('sends a different id to review, never a publisher; a field that is yours never', () => {
     const c = changesOf(d, now, new Set());
     expect(c.map((x) => [x.field, x.review])).toEqual([
       ['series', false],
-      ['publisher', true],
       ['isbn', true],
       ['asin', false],
       ['goodreads', false],
     ]);
     expect(changesOf(d, now, new Set(['series', 'identifiers'])).map((x) => x.field)).toEqual([
-      'publisher',
       'isbn',
       'asin',
       'goodreads',
     ]);
+    // The same ISBN written as an ISBN-10 is no change.
+    const ten = { ...now, identifiers: { isbn: '0765326353' } };
+    expect(changesOf(d, ten, new Set()).map((x) => x.field)).not.toContain('isbn');
   });
 
   it('judges a field against its label, leaving out what the label leaves open', () => {
@@ -363,7 +364,8 @@ describe('English books part D: the pass', () => {
       number: 1,
       from: 'amazon-dp',
     });
-    expect(r.decisions?.asin?.asin).toBe('B003P2WO5E');
+    // Amazon's page names none of the file's ISBNs: its Kindle id is no proof of this edition.
+    expect(r.decisions?.asin ?? null).toBeNull();
     expect(r.changes.map((c) => c.field)).toContain('series');
     // Only the pass's own requests, asked once each, none with a waiter.
     const steps = db
