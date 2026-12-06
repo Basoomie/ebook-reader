@@ -226,6 +226,9 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   reviewAmazonSummary: d('Boolean'),
   reviewStrip: d('String'),
   reviewSpoilers: g('String'),
+  // "What readers say" (2026-12-06): the AI card in the panel and on the book page, per device.
+  readersSayPanel: d('Boolean'),
+  readersSayBookPage: d('Boolean'),
 
   // --- lib/summaries/settings.ts (book summaries: languages and spoiler blur the same on every
   // device; the Characters and Relationships layouts per device; the last language chosen

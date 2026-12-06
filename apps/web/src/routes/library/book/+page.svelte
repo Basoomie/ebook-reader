@@ -59,6 +59,8 @@
   import type { BookReviewsAnswer, ReviewSite } from '$lib/library/api';
   import ReviewStrip from '$lib/components/reviews/review-strip.svelte';
   import ReviewsPanel from '$lib/components/reviews/reviews-panel.svelte';
+  import ReadersSayLine from '$lib/components/reviews/readers-say-line.svelte';
+  import { readersSayBookPage$ } from '$lib/reviews/settings';
   import { reviewCount, stripCards } from '$lib/reviews/reviews';
   import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
   import { detailRows } from '$lib/library/book-details';
@@ -1014,6 +1016,14 @@
           <!-- Book reviews (2026-12-02): the strip right after the description (off by default). -->
           {#if !offline}
             <ReviewStrip answer={reviews} on:open={(e) => (reviewsPanel = e.detail)} />
+            <!-- What readers say (2026-12-06): one line, off by default. -->
+            {#if $readersSayBookPage$ && api && book.source !== 'upload'}
+              <ReadersSayLine
+                {api}
+                bookId={book.id}
+                on:open={() => (reviewsPanel = { site: null, id: null })}
+              />
+            {/if}
           {/if}
         </section>
       {/if}
@@ -1252,6 +1262,8 @@
     reviewId={reviewsPanel.id}
     busy={reviewsBusy}
     error={reviewsError}
+    api={offline ? null : (api ?? null)}
+    bookId={book.id}
     on:close={() => (reviewsPanel = null)}
     on:readAgain={() => void readReviewsAgain()}
   />

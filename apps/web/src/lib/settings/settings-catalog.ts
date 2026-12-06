@@ -1318,12 +1318,29 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'spoiler spoilers ネタバレ blur hide completed reviews'
   },
   {
+    id: 'readers-say-panel',
+    section: 'library-reviews',
+    title: 'What readers say, in the panel',
+    description:
+      'An AI summary of the reviews at the top of the reviews panel: short points, each with the reviews it comes from. Never a spoiler. This device only.',
+    keywords: 'what readers say ai summary reviews 読者の声 points'
+  },
+  {
+    id: 'readers-say-book-page',
+    section: 'library-reviews',
+    title: 'What readers say, on the book page',
+    description:
+      'One line after the description with the summary’s first point, when the book has one. This device only.',
+    keywords: 'what readers say ai summary reviews book page line description'
+  },
+  {
     id: 'reviews-server',
     section: 'library-reviews',
     title: 'Reading reviews',
     description:
-      'How many of 読書メーター’s newest reviews are read, and reading ahead for the books you’re reading, next in your series or in a collection. Kept on the library server.',
-    keywords: 'bookmeter 読書メーター pages newest read ahead prefetch refresh'
+      'How many of 読書メーター’s newest reviews are read, reading ahead for the books you’re reading, next in your series or in a collection, and the AI summaries of the reviews. Kept on the library server.',
+    keywords:
+      'bookmeter 読書メーター pages newest read ahead prefetch refresh what readers say ai summary model'
   },
   {
     id: 'summary-spoiler-blur',

@@ -11,6 +11,9 @@
    * to: a book with fewer reads them all; used the next time its reviews are read), reading ahead
    * for the books you're reading, next in your series or in a collection (with its bar), and how
    * many books have reviews kept.
+   *
+   * "What readers say" (2026-12-06): the AI summaries of the reviews: on for books opened in the
+   * panel, and for the read-ahead list (by batch) with its bar; the model and the thresholds.
    */
   import { onDestroy, onMount } from 'svelte';
   import { getLibraryStore } from '$lib/library/library-db';
@@ -35,6 +38,11 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   let pages = '1';
   let ahead = true;
+  let rsOn = true;
+  let rsAhead = true;
+  let rsModel = '';
+  let rsMin = 8;
+  let rsNew = 5;
 
   async function load(first = false) {
     if (!api) return;
@@ -43,6 +51,11 @@
       if (first) {
         pages = String(progress.settings.bookmeterPages);
         ahead = progress.settings.readAhead;
+        rsOn = progress.settings.readersSay;
+        rsAhead = progress.settings.readersSayAhead;
+        rsModel = progress.settings.readersSayModel;
+        rsMin = progress.settings.readersSayMinReviews;
+        rsNew = progress.settings.readersSayRewriteNew;
       }
       loadError = '';
     } catch (err) {
@@ -75,6 +88,13 @@
   }
 
   $: fraction = progress && progress.listed ? Math.min(1, progress.fresh / progress.listed) : 1;
+  $: rs = progress?.readersSay ?? null;
+  $: rsFraction = rs && rs.listed ? Math.min(1, rs.done / rs.listed) : 1;
+
+  function saveNumber(key: 'readersSayMinReviews' | 'readersSayRewriteNew', v: number) {
+    if (!Number.isFinite(v) || v < 1) return;
+    void save({ [key]: Math.round(v) });
+  }
   const fmt = (n: number) => n.toLocaleString('en-US');
   const siteName = (site: string) => (SITE_NAMES as Record<string, string>)[site] ?? site;
 </script>
@@ -141,6 +161,102 @@
         </div>
       {/if}
     </div>
+    {#if rs}
+      <div class="space-y-2" data-testid="readers-say-server">
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-sm" id="rs-on-label">What readers say (AI)</span>
+          <SettingSwitch
+            bind:checked={rsOn}
+            labelledby="rs-on-label"
+            testid="readers-say-on"
+            on:change={(e) => void save({ readersSay: e.detail })}
+          />
+        </div>
+        <p class="text-xs text-c-muted">
+          A short AI summary of a book’s spoiler-free reviews, written when you open its reviews
+          (about 20 seconds, about $0.06 a book), checked point by point. It counts toward the
+          monthly AI limit (Settings › AI).
+        </p>
+        {#if rsOn}
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm" id="rs-ahead-label">Also write them ahead</span>
+            <SettingSwitch
+              bind:checked={rsAhead}
+              labelledby="rs-ahead-label"
+              testid="readers-say-ahead"
+              on:change={(e) => void save({ readersSayAhead: e.detail })}
+            />
+          </div>
+          <p class="text-xs text-c-muted">
+            For the books read ahead above, by batch at half the price, once their reviews are read.
+          </p>
+          {#if rs.on && rs.listed}
+            <div
+              class="flex flex-wrap justify-between gap-2 text-sm"
+              data-testid="readers-say-progress"
+            >
+              <span>{fmt(rs.done)} of {fmt(rs.listed)} books written</span>
+              {#if rs.wait}<span class="text-c-muted">Waiting: {rs.wait}</span
+                >{:else if rs.open}<span class="text-c-muted">{fmt(rs.open)} being written</span
+                >{/if}
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label="Writing review summaries ahead"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(rsFraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {rsFraction * 100}%" />
+            </div>
+          {/if}
+          <label class="flex items-center justify-between gap-3 text-sm">
+            <span>Model</span>
+            <select
+              class="c-input max-w-[14rem]"
+              bind:value={rsModel}
+              data-testid="readers-say-model"
+              on:change={() => void save({ readersSayModel: rsModel })}
+            >
+              {#each progress.models.includes(rsModel) ? progress.models : [rsModel, ...progress.models] as m (m)}
+                <option value={m}>{m}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex items-center justify-between gap-3 text-sm">
+            <span>Reviews a book needs</span>
+            <input
+              class="c-input w-20"
+              type="number"
+              min="1"
+              max="100"
+              bind:value={rsMin}
+              data-testid="readers-say-min"
+              on:change={() => saveNumber('readersSayMinReviews', rsMin)}
+            />
+          </label>
+          <label class="flex items-center justify-between gap-3 text-sm">
+            <span>Written again after new reviews</span>
+            <input
+              class="c-input w-20"
+              type="number"
+              min="1"
+              max="100"
+              bind:value={rsNew}
+              data-testid="readers-say-new"
+              on:change={() => saveNumber('readersSayRewriteNew', rsNew)}
+            />
+          </label>
+          <p class="text-xs text-c-muted">
+            Spoiler-free reviews from 読書メーター and Amazon (or {progress.settings
+              .readersSayMinBookmeter} from 読書メーター alone); fewer, and no summary is shown. A summary
+            is written again after this many new reviews, or {progress.settings
+              .readersSayRewriteShare} % more.
+          </p>
+        {/if}
+      </div>
+    {/if}
     {#if saveError}<p class="text-sm text-c-seal">{saveError}</p>{/if}
     {#if progress.lastError}<p class="text-xs text-c-muted">
         Last problem: {progress.lastError}

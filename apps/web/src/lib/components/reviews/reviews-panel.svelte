@@ -11,11 +11,15 @@
    * with the site's count; Amazon's AI summary first on its tab (per device); 読書メーター's best
    * 10 by ナイス with "Show more"; spoilers as the shared setting says until the book is
    * Completed. The footer says when the reviews were read and offers "Read again".
+   *
+   * "What readers say" (2026-12-06): the AI card at the top (per device); a point's count opens
+   * its reviews in their tab, marked.
    */
   import { createEventDispatcher, tick } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
   import ReviewItem from './review-item.svelte';
-  import type { BookReviewsAnswer, ReviewSite } from '$lib/library/api';
+  import ReadersSayCard from './readers-say-card.svelte';
+  import type { BookReviewsAnswer, LibraryApi, ReviewSite } from '$lib/library/api';
   import {
     listedReviews,
     PAGE,
@@ -29,7 +33,12 @@
     visibleSources,
     wholeSpoiler
   } from '$lib/reviews/reviews';
-  import { reviewAmazonSummary$, reviewSources$, reviewSpoilers$ } from '$lib/reviews/settings';
+  import {
+    readersSayPanel$,
+    reviewAmazonSummary$,
+    reviewSources$,
+    reviewSpoilers$
+  } from '$lib/reviews/settings';
 
   export let answer: BookReviewsAnswer;
   export let bookTitle = '';
@@ -39,6 +48,12 @@
   export let reviewId: string | null = null;
   export let busy = false;
   export let error = '';
+  /** For "What readers say" (none offline: no card). */
+  export let api: LibraryApi | null = null;
+  export let bookId = '';
+
+  /** The reviews a point of "What readers say" opened (marked in their tab). */
+  let cited = new Set<string>();
 
   const dispatch = createEventDispatcher<{ close: void; readAgain: void }>();
 
@@ -72,6 +87,7 @@
     shown = PAGE;
     showHidden = false;
     reviewId = null;
+    cited = new Set();
     // Each tab starts at its top (the summary first on Amazon's).
     void tick().then(() => {
       const body = document.querySelector('[data-testid="reviews-panel"] .c-modal-body');
@@ -89,6 +105,20 @@
       document
         .querySelector(`[data-review-id="${CSS.escape(reviewId ?? '')}"]`)
         ?.scrollIntoView({ block: 'center' })
+    );
+  }
+
+  /** A point's count: its reviews' tab, each of them marked, the first scrolled to. */
+  function openCited(target: { site: ReviewSite; ids: string[] }) {
+    pick(target.site);
+    cited = new Set(target.ids);
+    const list = answer.sources[target.site]?.reviews ?? [];
+    const last = Math.max(...target.ids.map((id) => list.findIndex((r) => r.id === id)));
+    if (last >= shown) shown = last + 1;
+    void tick().then(() =>
+      document
+        .querySelector(`[data-review-id="${CSS.escape(target.ids[0] ?? '')}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     );
   }
 
@@ -133,6 +163,10 @@
       {/each}
     </div>
   </svelte:fragment>
+
+  {#if api && bookId && $readersSayPanel$}
+    <ReadersSayCard {api} {bookId} sites={tabs} on:cite={(e) => openCited(e.detail)} />
+  {/if}
 
   {#if set && site}
     <div role="tabpanel" data-testid="review-tabpanel">
@@ -194,7 +228,7 @@
             siteId={set.siteId}
             review={r}
             mode={showHidden ? 'blur' : mode}
-            highlight={r.id === reviewId}
+            highlight={r.id === reviewId || cited.has(r.id)}
           />
         {/each}
         {#if site === 'bookmeter' && (showHidden ? set.reviews : listed).length > shown}
