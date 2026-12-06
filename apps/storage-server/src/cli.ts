@@ -89,7 +89,8 @@ import {
   listSubtitleFiles,
   requestAudioScan,
 } from './audio/audio-index';
-import { rankEntries } from './audio/match';
+import { rankEntries, rankForLanguage } from './audio/match';
+import { parseAuthors } from './audio/routes';
 import { listLinks, resolveLink } from './audio/audio-links';
 import { createApplyToken, listApplyTokens, revokeApplyToken } from './cleanup/apply-tokens';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
@@ -955,7 +956,10 @@ function audioCommand(db: Database.Database, command: string, rest: string[], us
       if (!bookId) fail('Give a book id');
       const book = db
         .prepare(
-          `SELECT b.title, b.library_id, b.series_index, se.name AS series_name
+          `SELECT b.title, b.library_id, b.series_index, se.name AS series_name,
+                  (SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba
+                     JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id
+                     ORDER BY ba.position)) AS authors_json
            FROM books b LEFT JOIN series se ON se.id = b.series_id WHERE b.id = ?`,
         )
         .get(bookId) as
@@ -964,6 +968,7 @@ function audioCommand(db: Database.Database, command: string, rest: string[], us
             library_id: string;
             series_index: number | null;
             series_name: string | null;
+            authors_json: string | null;
           }
         | undefined;
       if (!book) fail(`No book with id ${bookId}`);
@@ -972,11 +977,18 @@ function audioCommand(db: Database.Database, command: string, rest: string[], us
         title: book.title,
         seriesName: book.series_name,
         seriesIndex: book.series_name ? book.series_index : null,
+        authors: parseAuthors(book.authors_json),
       };
+      const language = getLibrary(db, book.library_id)?.language ?? null;
       const series = book.series_name ? `  (series ${book.series_name} #${book.series_index})` : '';
       console.log(`${book.title}${series}`);
       console.log('Audiobook folders:');
-      for (const s of rankEntries(forMatch, listAudioFolders(db, book.library_id), limit)) {
+      for (const s of rankForLanguage(
+        language,
+        forMatch,
+        listAudioFolders(db, book.library_id),
+        limit,
+      )) {
         const f = s.entry;
         const files = `${f.fileCount} file${f.fileCount === 1 ? '' : 's'}`;
         console.log(

@@ -1,0 +1,5602 @@
+{
+  "note": "English part H1: every english-library book (2026-12-06) and every English audiobook folder with its metadata.json facts, from a copy of the live ttsu.db and the NAS folder listing.",
+  "folders": [
+    {
+      "relPath": "english/Adam Eason/Secrets of Self-Hypnosis Masterclass",
+      "name": "Secrets of Self-Hypnosis Masterclass",
+      "parentName": "Adam Eason",
+      "firstFile": "Secrets Of Self- Hypnosis Vol 01.mp3",
+      "fileCount": 25,
+      "meta": {
+        "title": "Secrets of Self-Hypnosis Masterclass",
+        "series": [],
+        "authors": ["Adam Eason"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrew D. Huberman Ph.D．/Protocols： An Operating Manual for the Human Body",
+      "name": "Protocols： An Operating Manual for the Human Body",
+      "parentName": "Andrew D. Huberman Ph.D．",
+      "firstFile": "Protocols An Operating Manual for the Human Body.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Protocols: An Operating Manual for the Human Body",
+        "series": [],
+        "authors": ["Andrew D. Huberman Ph.D."],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 0.1 - The Last Wish",
+      "name": "Vol 0.1 - The Last Wish",
+      "parentName": "The Witcher",
+      "firstFile": "The Last Wish (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Last Wish",
+        "series": ["The Witcher #0.1"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 0.2 - Sword of Destiny",
+      "name": "Vol 0.2 - Sword of Destiny",
+      "parentName": "The Witcher",
+      "firstFile": "Sword of Destiny (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Sword of Destiny",
+        "series": ["The Witcher #0.2"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 1 - Blood of Elves",
+      "name": "Vol 1 - Blood of Elves",
+      "parentName": "The Witcher",
+      "firstFile": "Blood of Elves The Witcher, Book 1 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Blood of Elves",
+        "series": ["The Witcher #1"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 2 - The Time of Contempt",
+      "name": "Vol 2 - The Time of Contempt",
+      "parentName": "The Witcher",
+      "firstFile": "Time of Contempt The Witcher, Book 2 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Time of Contempt",
+        "series": ["The Witcher #2"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 3 - Baptism of Fire",
+      "name": "Vol 3 - Baptism of Fire",
+      "parentName": "The Witcher",
+      "firstFile": "Baptism of Fire The Witcher, Book 3 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Baptism of Fire",
+        "series": ["The Witcher #3"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 4 - The Tower of Swallows",
+      "name": "Vol 4 - The Tower of Swallows",
+      "parentName": "The Witcher",
+      "firstFile": "The Tower of the Swallow The Witcher, Book 4 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Tower of Swallows",
+        "series": ["The Witcher #4"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 5 - The Lady of the Lake",
+      "name": "Vol 5 - The Lady of the Lake",
+      "parentName": "The Witcher",
+      "firstFile": "Lady of the Lake The Witcher, Book 5 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Lady of the Lake",
+        "series": ["The Witcher #5"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Andrzej Sapkowski/The Witcher/Vol 6 - Season of Storms",
+      "name": "Vol 6 - Season of Storms",
+      "parentName": "The Witcher",
+      "firstFile": "Season of Storms (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Season of Storms",
+        "series": ["The Witcher #6"],
+        "authors": ["Andrzej Sapkowski"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/Mistborn (GraphicAudio)/Mistborn： Secret History, The Eleventh Metal, and Allomancer Jak and the Pits of Eltania",
+      "name": "Mistborn： Secret History, The Eleventh Metal, and Allomancer Jak and the Pits of Eltania",
+      "parentName": "Mistborn (GraphicAudio)",
+      "firstFile": "Mistborn- Collected Tales.m4a",
+      "fileCount": 1,
+      "meta": {
+        "title": "Mistborn: Secret History, The Eleventh Metal, and Allomancer Jak and the Pits of Eltania",
+        "series": ["Mistborn (GraphicAudio)", "Mistborn"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 1 - The Final Empire",
+      "name": "Vol 1 - The Final Empire",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "01 MISTBORN0101P01.mp3",
+      "fileCount": 19,
+      "meta": {
+        "title": "The Final Empire",
+        "series": ["The Mistborn Saga (GraphicAudio) #1", "The Mistborn Saga"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 2 - The Well of Ascension",
+      "name": "Vol 2 - The Well of Ascension",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "Brandon Sanderson - Mistborn 02 - The Well of Ascension  pt 1.mp3",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Well of Ascension",
+        "series": ["The Mistborn Saga (GraphicAudio) #2", "The Mistborn Saga"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 3 - The Hero of Ages",
+      "name": "Vol 3 - The Hero of Ages",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "MISTBORN0301.mp3",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Hero of Ages",
+        "series": ["The Mistborn Saga (GraphicAudio) #3", "The Mistborn Saga"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 4 - The Alloy of Law",
+      "name": "Vol 4 - The Alloy of Law",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "MISTBORN04P01.mp3",
+      "fileCount": 7,
+      "meta": {
+        "title": "The Alloy of Law",
+        "series": ["The Mistborn Saga", "The Mistborn Saga (GraphicAudio) #4"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 5 - Shadows of Self",
+      "name": "Vol 5 - Shadows of Self",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "MISTBORN05P01.mp3",
+      "fileCount": 8,
+      "meta": {
+        "title": "Shadows of Self",
+        "series": ["The Mistborn Saga (GraphicAudio) #5", "The Mistborn Saga"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga (GraphicAudio)/Vol 6 - The Bands of Mourning",
+      "name": "Vol 6 - The Bands of Mourning",
+      "parentName": "The Mistborn Saga (GraphicAudio)",
+      "firstFile": "01 MISTBORN0601P01.mp3",
+      "fileCount": 10,
+      "meta": {
+        "title": "The Bands of Mourning",
+        "series": ["The Mistborn Saga (GraphicAudio) #6", "The Mistborn Saga"],
+        "authors": ["Brandon Sanderson"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga/Vol 1 - The Final Empire",
+      "name": "Vol 1 - The Final Empire",
+      "parentName": "The Mistborn Saga",
+      "firstFile": "The Final Empire Mistborn, Book 1 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Final Empire",
+        "series": ["The Mistborn Saga #1", "The Cosmere"],
+        "authors": ["Brandon Sanderson"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga/Vol 2 - The Well of Ascension",
+      "name": "Vol 2 - The Well of Ascension",
+      "parentName": "The Mistborn Saga",
+      "firstFile": "The Well of Ascension Mistborn, Book 2 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Well of Ascension",
+        "series": ["The Mistborn Saga #2", "The Cosmere"],
+        "authors": ["Brandon Sanderson"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga/Vol 3 - The Hero of Ages",
+      "name": "Vol 3 - The Hero of Ages",
+      "parentName": "The Mistborn Saga",
+      "firstFile": "The Hero of Ages Mistborn, Book 3 (Unabridged).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Hero of Ages",
+        "series": ["The Cosmere", "The Mistborn Saga #3"],
+        "authors": ["Brandon Sanderson"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Brandon Sanderson/The Mistborn Saga/Vol 7 - The Lost Metal",
+      "name": "Vol 7 - The Lost Metal",
+      "parentName": "The Mistborn Saga",
+      "firstFile": "Brandon Sanderson - The Lost Metal： A Mistborn Novel.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Lost Metal",
+        "series": ["The Cosmere", "Wax and Wayne #4", "The Mistborn Saga #7"],
+        "authors": ["Brandon Sanderson"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Cixin Liu/The Remembrance of Earth's Past/Vol 1 - The Three-Body Problem",
+      "name": "Vol 1 - The Three-Body Problem",
+      "parentName": "The Remembrance of Earth's Past",
+      "firstFile": "The Three-Body Problem (Unabridged) ReRip.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Three-Body Problem",
+        "series": ["The Remembrance of Earth's Past #1"],
+        "authors": ["Cixin Liu"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Daniel Z. Lieberman MD/The Molecule of More： How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race (2)",
+      "name": "The Molecule of More： How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race (2)",
+      "parentName": "Daniel Z. Lieberman MD",
+      "firstFile": "0. Introduction - Up Versus Down.mp3",
+      "fileCount": 9,
+      "meta": {
+        "title": "The Molecule of More: How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race",
+        "series": [],
+        "authors": ["Daniel Z. Lieberman MD", "Michael E. Long"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Daniel Z. Lieberman MD/The Molecule of More： How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race",
+      "name": "The Molecule of More： How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race",
+      "parentName": "Daniel Z. Lieberman MD",
+      "firstFile": "The Molecule of More.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Molecule of More: How a Single Chemical in Your Brain Drives Love, Sex, and Creativity - And Will Determine the Fate of the Human Race",
+        "series": [],
+        "authors": ["Michael E. Long", "Daniel Z. Lieberman MD"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Ian Stewart/Science of Discworld/Vol 1 - The Science Of Discworld Revised Edition",
+      "name": "Vol 1 - The Science Of Discworld Revised Edition",
+      "parentName": "Science of Discworld",
+      "firstFile": "Science of Discworld 00.mp3",
+      "fileCount": 50,
+      "meta": {
+        "title": "The Science Of Discworld Revised Edition",
+        "series": ["Science of Discworld #1"],
+        "authors": ["Ian Stewart", "Terry Pratchett", "Jack Cohen"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 1 - Harry Potter and the Philosopher's Stone",
+      "name": "Vol 1 - Harry Potter and the Philosopher's Stone",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Harry Potter and the Philosopher's Stone",
+        "series": ["Harry Potter #1"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 2 - Harry Potter and the Chamber of Secrets",
+      "name": "Vol 2 - Harry Potter and the Chamber of Secrets",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 18,
+      "meta": {
+        "title": "Harry Potter and the Chamber of Secrets",
+        "series": ["Harry Potter #2"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 3 - Harry Potter and the Prisoner of Azkaban",
+      "name": "Vol 3 - Harry Potter and the Prisoner of Azkaban",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 22,
+      "meta": {
+        "title": "Harry Potter and the Prisoner of Azkaban",
+        "series": ["Harry Potter #3"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 4 - Harry Potter and the Goblet of Fire",
+      "name": "Vol 4 - Harry Potter and the Goblet of Fire",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 37,
+      "meta": {
+        "title": "Harry Potter and the Goblet of Fire",
+        "series": ["Harry Potter #4"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 5 - Harry Potter and the Order of the Phoenix",
+      "name": "Vol 5 - Harry Potter and the Order of the Phoenix",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 38,
+      "meta": {
+        "title": "Harry Potter and the Order of the Phoenix",
+        "series": ["Harry Potter #5"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 6 - Harry Potter and the Half-Blood Prince",
+      "name": "Vol 6 - Harry Potter and the Half-Blood Prince",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 30,
+      "meta": {
+        "title": "Harry Potter and the Half-Blood Prince",
+        "series": ["Harry Potter #6"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/J.K. Rowling/Harry Potter/Vol 7 - Harry Potter and the Deathly Hallows",
+      "name": "Vol 7 - Harry Potter and the Deathly Hallows",
+      "parentName": "Harry Potter",
+      "firstFile": "Chapter 01.mp3",
+      "fileCount": 37,
+      "meta": {
+        "title": "Harry Potter and the Deathly Hallows",
+        "series": ["Harry Potter #7"],
+        "authors": ["J.K. Rowling"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/James Clear/Atomic Habits： An Easy & Proven Way to Build Good Habits & Break Bad Ones",
+      "name": "Atomic Habits： An Easy & Proven Way to Build Good Habits & Break Bad Ones",
+      "parentName": "James Clear",
+      "firstFile": "Atomic Habits - James Clear (2018).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Atomic Habits: An Easy & Proven Way to Build Good Habits & Break Bad Ones",
+        "series": [],
+        "authors": ["James Clear"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Joe Dispenza/Joe Dispenza Collection： 3 Books Set",
+      "name": "Joe Dispenza Collection： 3 Books Set",
+      "parentName": "Joe Dispenza",
+      "firstFile": "Joe Dispenza Collection 3 Books Set Becoming Supernatural.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Joe Dispenza Collection: 3 Books Set",
+        "series": [],
+        "authors": ["Joe Dispenza"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Joe Dispenza/Meditations for Breaking the Habit of Being Yourself： A 4-Week Guided Practice for Reprogramming Your Subconscious Mind and Creating a New Future",
+      "name": "Meditations for Breaking the Habit of Being Yourself： A 4-Week Guided Practice for Reprogramming Your Subconscious Mind and Creating a New Future",
+      "parentName": "Joe Dispenza",
+      "firstFile": "Meditations for Breaking the Habit of Being.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "Meditations for Breaking the Habit of Being Yourself: A 4-Week Guided Practice for Reprogramming Your Subconscious Mind and Creating a New Future",
+        "series": [],
+        "authors": ["Joe Dispenza"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Michael E. Long/Taming the Molecule of More： A Step-by-Step Guide to Make Dopamine Work for You",
+      "name": "Taming the Molecule of More： A Step-by-Step Guide to Make Dopamine Work for You",
+      "parentName": "Michael E. Long",
+      "firstFile": "Taming the Molecule of More.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Taming the Molecule of More: A Step-by-Step Guide to Make Dopamine Work for You",
+        "series": [],
+        "authors": ["Michael E. Long"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 1 - A Court of Thorns and Roses",
+      "name": "Vol 1 - A Court of Thorns and Roses",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Thorns and Roses_ Part 1 (A Court of Thorns and Roses #1) (Unabridged).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "A Court of Thorns and Roses",
+        "series": ["A Court of Thorns and Roses (GraphicAudio) #1", "A Court of Thorns and Roses"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 2 - A Court of Mist and Fury",
+      "name": "Vol 2 - A Court of Mist and Fury",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Mist and Fury_ Part 1 (A Court of Thorns and Roses #2) (Unabridged).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "A Court of Mist and Fury",
+        "series": ["A Court of Thorns and Roses", "A Court of Thorns and Roses (GraphicAudio) #2"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 3 - A Court of Wings and Ruin (2)",
+      "name": "Vol 3 - A Court of Wings and Ruin (2)",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Wings and Ruin_ Part 1 (A Court of Thorns and Roses #3) (Unabridged).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "A Court of Wings and Ruin",
+        "series": ["A Court of Thorns and Roses (GraphicAudio) #3", "A Court of Thorns and Roses"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 3 - A Court of Wings and Ruin",
+      "name": "Vol 3 - A Court of Wings and Ruin",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Wings and Ruin_ Part 3 (A Court of Thorns and Roses #3).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "A Court of Wings and Ruin",
+        "series": [
+          "Maasverse",
+          "Maasverse (GraphicAudio)",
+          "A Court of Thorns and Roses",
+          "A Court of Thorns and Roses (GraphicAudio) #3"
+        ],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 4 - A Court of Frost and Starlight (2)",
+      "name": "Vol 4 - A Court of Frost and Starlight (2)",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Frost and Starlight (Graphic Audio).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "A Court of Frost and Starlight",
+        "series": [
+          "A Court of Thorns and Roses (GraphicAudio) #4",
+          "Maasverse",
+          "A Court of Thorns and Roses",
+          "Maasverse (GraphicAudio)"
+        ],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 4 - A Court of Frost and Starlight",
+      "name": "Vol 4 - A Court of Frost and Starlight",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Frost and Starlight.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "A Court of Frost and Starlight",
+        "series": [
+          "Maasverse",
+          "A Court of Thorns and Roses",
+          "A Court of Thorns and Roses (GraphicAudio) #4",
+          "Maasverse (GraphicAudio)"
+        ],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 5 - A Court of Silver Flames (2)",
+      "name": "Vol 5 - A Court of Silver Flames (2)",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Silver Flames.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "A Court of Silver Flames",
+        "series": [
+          "Maasverse (GraphicAudio)",
+          "Maasverse",
+          "A Court of Thorns and Roses",
+          "A Court of Thorns and Roses (GraphicAudio) #5"
+        ],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses (GraphicAudio)/Vol 5 - A Court of Silver Flames",
+      "name": "Vol 5 - A Court of Silver Flames",
+      "parentName": "A Court of Thorns and Roses (GraphicAudio)",
+      "firstFile": "A Court of Silver Flames_ Part 1 (A Court of Thorns and Roses #4) (Unabridged).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "A Court of Silver Flames",
+        "series": ["A Court of Thorns and Roses", "A Court of Thorns and Roses (GraphicAudio) #5"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/A Court of Thorns and Roses/Vol 3 - A Court of Wings and Ruin",
+      "name": "Vol 3 - A Court of Wings and Ruin",
+      "parentName": "A Court of Thorns and Roses",
+      "firstFile": "A Court of Wings and Ruin_ Part 1 (A Court of Thorns and Roses #3) (Unabridged).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "A Court of Wings and Ruin",
+        "series": ["A Court of Thorns and Roses #3"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Crescent City (GraphicAudio)/Vol 1 - House of Earth and Blood",
+      "name": "Vol 1 - House of Earth and Blood",
+      "parentName": "Crescent City (GraphicAudio)",
+      "firstFile": "House of Earth and Blood (Graphic Audio).m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "House of Earth and Blood",
+        "series": [
+          "Maasverse",
+          "Crescent City",
+          "Crescent City (GraphicAudio) #1",
+          "Maasverse (GraphicAudio)"
+        ],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Crescent City (GraphicAudio)/Vol 2 - House of Sky and Breath",
+      "name": "Vol 2 - House of Sky and Breath",
+      "parentName": "Crescent City (GraphicAudio)",
+      "firstFile": "House of Sky and Breath (GraphicAudio) - Part 1 of 2.m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "House of Sky and Breath",
+        "series": ["Crescent City (GraphicAudio) #2", "Crescent City"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Crescent City (GraphicAudio)/Vol 3 - House of Flame and Shadow",
+      "name": "Vol 3 - House of Flame and Shadow",
+      "parentName": "Crescent City (GraphicAudio)",
+      "firstFile": "House of Flame and Shadow (GraphicAudio) Part 1 of 2.m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "House of Flame and Shadow",
+        "series": ["Crescent City", "Crescent City (GraphicAudio) #3"],
+        "authors": ["Sarah J. Maas"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Crescent City/Vol 2 - House of Sky and Breath",
+      "name": "Vol 2 - House of Sky and Breath",
+      "parentName": "Crescent City",
+      "firstFile": "02 House of Sky and Breath.m4a",
+      "fileCount": 1,
+      "meta": {
+        "title": "House of Sky and Breath",
+        "series": ["Maasverse", "Crescent City #2"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Crescent City/Vol 3 - House of Flame and Shadow",
+      "name": "Vol 3 - House of Flame and Shadow",
+      "parentName": "Crescent City",
+      "firstFile": "House of Flame and Shadow.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "House of Flame and Shadow",
+        "series": ["Crescent City #3", "Maasverse"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass Novella/The Assassin's Blade",
+      "name": "The Assassin's Blade",
+      "parentName": "Throne of Glass Novella",
+      "firstFile": "Sarah J. Maas - The Assassin's Blade.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Assassin's Blade",
+        "series": ["Throne of Glass", "Throne of Glass Novella"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 0.1 - The Assassin's Blade： The Throne of Glass Novellas",
+      "name": "Vol 0.1 - The Assassin's Blade： The Throne of Glass Novellas",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Intro.mp3",
+      "fileCount": 56,
+      "meta": {
+        "title": "The Assassin's Blade: The Throne of Glass Novellas",
+        "series": ["Throne of Glass #0.1"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 1 - Throne of Glass (2)",
+      "name": "Vol 1 - Throne of Glass (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "Throne of Glass Part 1.mp3",
+      "fileCount": 2,
+      "meta": {
+        "title": "Throne of Glass",
+        "series": ["Throne of Glass #1"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 1 - Throne of Glass",
+      "name": "Vol 1 - Throne of Glass",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Intro.mp3",
+      "fileCount": 56,
+      "meta": {
+        "title": "Throne of Glass",
+        "series": ["Throne of Glass #1"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 2 - Crown of Midnight (2)",
+      "name": "Vol 2 - Crown of Midnight (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Part One, The King's Champion - Chapter 01.mp3",
+      "fileCount": 56,
+      "meta": {
+        "title": "Crown of Midnight",
+        "series": ["Throne of Glass #2"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 2 - Crown of Midnight",
+      "name": "Vol 2 - Crown of Midnight",
+      "parentName": "Throne of Glass",
+      "firstFile": "Crown of Midnight.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Crown of Midnight",
+        "series": ["Throne of Glass #2"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 3 - Heir of Fire (2)",
+      "name": "Vol 3 - Heir of Fire (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Intro.mp3",
+      "fileCount": 69,
+      "meta": {
+        "title": "Heir of Fire",
+        "series": ["Throne of Glass #3"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 3 - Heir of Fire",
+      "name": "Vol 3 - Heir of Fire",
+      "parentName": "Throne of Glass",
+      "firstFile": "Heir of Fire.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "Heir of Fire",
+        "series": ["Throne of Glass #3"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 4 - Queen of Shadows (2)",
+      "name": "Vol 4 - Queen of Shadows (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "Queen of Shadows.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "Queen of Shadows",
+        "series": ["Throne of Glass #4"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 4 - Queen of Shadows",
+      "name": "Vol 4 - Queen of Shadows",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Part One, Lady of Shadows - Chapter 01.mp3",
+      "fileCount": 89,
+      "meta": {
+        "title": "Queen of Shadows",
+        "series": ["Throne of Glass #4"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 5 - Empire of Storms (2)",
+      "name": "Vol 5 - Empire of Storms (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "Sarah J. Maas [Throne of Glass 05] Empire of Storms.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "Empire of Storms",
+        "series": ["Throne of Glass #5"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 5 - Empire of Storms",
+      "name": "Vol 5 - Empire of Storms",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Nightfall.mp3",
+      "fileCount": 76,
+      "meta": {
+        "title": "Empire of Storms",
+        "series": ["Throne of Glass #5"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 6 - Tower of Dawn (2)",
+      "name": "Vol 6 - Tower of Dawn (2)",
+      "parentName": "Throne of Glass",
+      "firstFile": "01 - Part One, The God-City - Chapter 01.mp3",
+      "fileCount": 69,
+      "meta": {
+        "title": "Tower of Dawn",
+        "series": ["Throne of Glass #6"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 6 - Tower of Dawn",
+      "name": "Vol 6 - Tower of Dawn",
+      "parentName": "Throne of Glass",
+      "firstFile": "Tower of Dawn A Throne of Glass Novel (Unabridged) - 001.m4b",
+      "fileCount": 69,
+      "meta": {
+        "title": "Tower of Dawn",
+        "series": ["Throne of Glass #6"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Sarah J. Maas/Throne of Glass/Vol 7 - Kingdom of Ash",
+      "name": "Vol 7 - Kingdom of Ash",
+      "parentName": "Throne of Glass",
+      "firstFile": "Kingdom of Ash.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Kingdom of Ash",
+        "series": ["Throne of Glass #7"],
+        "authors": ["Sarah J. Maas"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/'Salem's Lot",
+      "name": "'Salem's Lot",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1975 - Salem's Lot (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "'Salem's Lot",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/11-22-63",
+      "name": "11-22-63",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2011 - 11.22.63 (1).m4b",
+      "fileCount": 4,
+      "meta": {
+        "title": "11-22-63",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Bag of Bones",
+      "name": "Bag of Bones",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1998 - Bag Of Bones (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Bag of Bones",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Black House",
+      "name": "Black House",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2001 - Black House (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "Black House",
+        "series": [],
+        "authors": ["Stephen King", "Peter Straub"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Carrie",
+      "name": "Carrie",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1974 - Carrie.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Carrie",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Cell",
+      "name": "Cell",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2006 - Cell.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Cell",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Christine",
+      "name": "Christine",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1983 - Christine (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Christine",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Cujo",
+      "name": "Cujo",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1981 - Cujo.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Cujo",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Cycle of the Werewolf",
+      "name": "Cycle of the Werewolf",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1984 - Cycle of the Werewolf.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Cycle of the Werewolf",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Danse Macabre",
+      "name": "Danse Macabre",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1980 - Danse Macabre (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Danse Macabre",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Desperation",
+      "name": "Desperation",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1996 - Desperation (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Desperation",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Different Seasons",
+      "name": "Different Seasons",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1982 - Different Seasons (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Different Seasons",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Dolores Claiborne",
+      "name": "Dolores Claiborne",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1992 - Dolores Claiborne.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Dolores Claiborne",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Dreamcatcher",
+      "name": "Dreamcatcher",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2001 - Dreamcatcher (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Dreamcatcher",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Duma Key",
+      "name": "Duma Key",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2008 - Duma Key (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Duma Key",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Everything's Eventual",
+      "name": "Everything's Eventual",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2002 - Everything's Eventual (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Everything's Eventual",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Eyes of the Dragon",
+      "name": "Eyes of the Dragon",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1986 - Eyes of the Dragon.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Eyes of the Dragon",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Firestarter",
+      "name": "Firestarter",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1980 - Firestarter (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Firestarter",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Four Past Midnight/Vol 1 - Four Past Midnight",
+      "name": "Vol 1 - Four Past Midnight",
+      "parentName": "Four Past Midnight",
+      "firstFile": "Stephen King - 1990 - Four Past Midnight (1 of 4).m4b",
+      "fileCount": 4,
+      "meta": {
+        "title": "Four Past Midnight",
+        "series": ["Four Past Midnight #1"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/From a Buick 8",
+      "name": "From a Buick 8",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2002 - From A Buick 8 (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "From a Buick 8",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Full Dark, No Stars",
+      "name": "Full Dark, No Stars",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2010 - Full Dark, No Stars (1).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Full Dark, No Stars",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Gerald's Game",
+      "name": "Gerald's Game",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1992 - Gerald's Game (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Gerald's Game",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Hearts in Atlantis",
+      "name": "Hearts in Atlantis",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1999 - Hearts in Atlantis (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Hearts in Atlantis",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Insomnia",
+      "name": "Insomnia",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1994 - Insomnia (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Insomnia",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/It",
+      "name": "It",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1986 - It (1 of 4).m4b",
+      "fileCount": 4,
+      "meta": {
+        "title": "It",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Just After Sunset",
+      "name": "Just After Sunset",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2008 - Just After Sunset (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Just After Sunset",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Lisey's Story",
+      "name": "Lisey's Story",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2006 - Lisey's Story (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Lisey's Story",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Misery",
+      "name": "Misery",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1987 - Misery.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Misery",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Needful Things",
+      "name": "Needful Things",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1991 - Needful Things (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Needful Things",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Night Shift",
+      "name": "Night Shift",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1978 - Night Shift (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Night Shift",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Nightmares and Dreamscapes",
+      "name": "Nightmares and Dreamscapes",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1993 - Nightmares and Dreamscapes (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "Nightmares and Dreamscapes",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/On Writing： A Memoir of the Craft",
+      "name": "On Writing： A Memoir of the Craft",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2000 - On Writing.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "On Writing: A Memoir of the Craft",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Pet Sematary",
+      "name": "Pet Sematary",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1982 - Pet Sematary (1).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Pet Sematary",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Rose Madder",
+      "name": "Rose Madder",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1995 - Rose Madder (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Rose Madder",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Skeleton Crew",
+      "name": "Skeleton Crew",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1985 - Skeleton Crew (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Skeleton Crew",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Colorado Kid",
+      "name": "The Colorado Kid",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2005 - The Colorado Kid.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Colorado Kid",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Half",
+      "name": "The Dark Half",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1989 - The Dark Half (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Dark Half",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 1 - The Gunslinger",
+      "name": "Vol 1 - The Gunslinger",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT1 - The Gunslinger.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Gunslinger",
+        "series": ["The Dark Tower #1"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 2 - The Drawing of the Three",
+      "name": "Vol 2 - The Drawing of the Three",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT2 - The Drawing Of The Three.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Drawing of the Three",
+        "series": ["The Dark Tower #2"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 3 - The Waste Lands",
+      "name": "Vol 3 - The Waste Lands",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT3 - The Waste Lands (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Waste Lands",
+        "series": ["The Dark Tower #3"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 4 - Wizard and Glass",
+      "name": "Vol 4 - Wizard and Glass",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT4 - Wizard & Glass (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "Wizard and Glass",
+        "series": ["The Dark Tower #4"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 5 - Wolves of the Calla",
+      "name": "Vol 5 - Wolves of the Calla",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT5 - Wolves Of The Calla (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "Wolves of the Calla",
+        "series": ["The Dark Tower #5"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 6 - Song of Susannah",
+      "name": "Vol 6 - Song of Susannah",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT6 - Song Of Susannah (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "Song of Susannah",
+        "series": ["The Dark Tower #6"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 7 - The Dark Tower",
+      "name": "Vol 7 - The Dark Tower",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT7 - The Dark Tower (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Dark Tower",
+        "series": ["The Dark Tower #7"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dark Tower/Vol 8 - The Wind Through the Keyhole",
+      "name": "Vol 8 - The Wind Through the Keyhole",
+      "parentName": "The Dark Tower",
+      "firstFile": "Stephen King - DT8 - The Wind Through The Keyhole.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Wind Through the Keyhole",
+        "series": ["The Dark Tower #8"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Dead Zone",
+      "name": "The Dead Zone",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1979 - The Dead Zone (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Dead Zone",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Eyes of the Dragon",
+      "name": "The Eyes of the Dragon",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1986 - The Eyes of the Dragon.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Eyes of the Dragon",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Girl Who Loved Tom Gordon",
+      "name": "The Girl Who Loved Tom Gordon",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1999 - The Girl Who Loved Tom Gordon.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "The Girl Who Loved Tom Gordon",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Green Mile",
+      "name": "The Green Mile",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1996 - The Green Mile (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Green Mile",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Shining/Vol 1 - The Shining",
+      "name": "Vol 1 - The Shining",
+      "parentName": "The Shining",
+      "firstFile": "Stephen King - 1977 - The Shining (1 of 2).m4b",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Shining",
+        "series": ["The Shining #1"],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Stand (2)",
+      "name": "The Stand (2)",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1990 - The Stand (Uncut) (1 of 5).m4b",
+      "fileCount": 5,
+      "meta": {
+        "title": "The Stand",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Stand",
+      "name": "The Stand",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1978 - The Stand (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Stand",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Talisman",
+      "name": "The Talisman",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1984 - The Talisman (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Talisman",
+        "series": [],
+        "authors": ["Peter Straub", "Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/The Tommyknockers",
+      "name": "The Tommyknockers",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 1987 - The Tommyknockers (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "The Tommyknockers",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Stephen King/Under the Dome",
+      "name": "Under the Dome",
+      "parentName": "Stephen King",
+      "firstFile": "Stephen King - 2009 - Under the Dome (1 of 3).m4b",
+      "fileCount": 3,
+      "meta": {
+        "title": "Under the Dome",
+        "series": [],
+        "authors": ["Stephen King"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld (BBC Radio)/Vol 13 - Small Gods",
+      "name": "Vol 13 - Small Gods",
+      "parentName": "Discworld (BBC Radio)",
+      "firstFile": "1 Small Gods.mp3",
+      "fileCount": 4,
+      "meta": {
+        "title": "Small Gods",
+        "series": ["Discworld (BBC Radio) #13", "Discworld"],
+        "authors": ["Terry Pratchett"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld (BBC Radio)/Vol 28 - The Amazing Maurice & His Educated Rodents",
+      "name": "Vol 28 - The Amazing Maurice & His Educated Rodents",
+      "parentName": "Discworld (BBC Radio)",
+      "firstFile": "1 The Amazing Maurice.mp3",
+      "fileCount": 2,
+      "meta": {
+        "title": "The Amazing Maurice & His Educated Rodents",
+        "series": ["Discworld", "Discworld (BBC Radio) #28"],
+        "authors": ["Terry Pratchett"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld (BBC Radio)/Vol 4 - Mort",
+      "name": "Vol 4 - Mort",
+      "parentName": "Discworld (BBC Radio)",
+      "firstFile": "1 Mort.mp3",
+      "fileCount": 4,
+      "meta": {
+        "title": "Mort",
+        "series": ["Discworld", "Discworld (BBC Radio) #4"],
+        "authors": ["Terry Pratchett"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld (BBC Radio)/Vol 6 - Wyrd Sisters",
+      "name": "Vol 6 - Wyrd Sisters",
+      "parentName": "Discworld (BBC Radio)",
+      "firstFile": "1 Wyrd Sisters.mp3",
+      "fileCount": 4,
+      "meta": {
+        "title": "Wyrd Sisters",
+        "series": ["Discworld (BBC Radio) #6", "Discworld"],
+        "authors": ["Terry Pratchett"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld (BBC Radio)/Vol 8 - Guards! Guards!",
+      "name": "Vol 8 - Guards! Guards!",
+      "parentName": "Discworld (BBC Radio)",
+      "firstFile": "1 Guards Guards.mp3",
+      "fileCount": 6,
+      "meta": {
+        "title": "Guards! Guards!",
+        "series": ["Discworld (BBC Radio) #8", "Discworld"],
+        "authors": ["Terry Pratchett"],
+        "tags": ["Dramatized", "Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/The Folklore of Discworld： Legends, Myths, and Customs from the Discworld with Helpful Hints from Planet Earth",
+      "name": "The Folklore of Discworld： Legends, Myths, and Customs from the Discworld with Helpful Hints from Planet Earth",
+      "parentName": "Discworld",
+      "firstFile": "Folklore of Discworld 00.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "The Folklore of Discworld: Legends, Myths, and Customs from the Discworld with Helpful Hints from Planet Earth",
+        "series": ["Discworld"],
+        "authors": ["Jacqueline Simpson", "Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 1 - The Colour of Magic",
+      "name": "Vol 1 - The Colour of Magic",
+      "parentName": "Discworld",
+      "firstFile": "DW01_01 Prologue.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "The Colour of Magic",
+        "series": ["Discworld #1", "Discworld: Rincewind #1"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 10 - Moving Pictures",
+      "name": "Vol 10 - Moving Pictures",
+      "parentName": "Discworld",
+      "firstFile": "dw10_01 - Watch, This Is Space.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Moving Pictures",
+        "series": ["Discworld #10", "Discworld: Industrial Revolution #1"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 11 - Reaper Man",
+      "name": "Vol 11 - Reaper Man",
+      "parentName": "Discworld",
+      "firstFile": "dw11_01 - The Morris Dance Is Common To All.mp3",
+      "fileCount": 18,
+      "meta": {
+        "title": "Reaper Man",
+        "series": ["Discworld: Death #2", "Discworld #11"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 12 - Witches Abroad",
+      "name": "Vol 12 - Witches Abroad",
+      "parentName": "Discworld",
+      "firstFile": "dw12_01 - This Is The Disc World.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Witches Abroad",
+        "series": ["Discworld: Witches #3", "Discworld #12"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 13 - Small Gods",
+      "name": "Vol 13 - Small Gods",
+      "parentName": "Discworld",
+      "firstFile": "dw13_01 - Now Consider The Tortoise And The Eagle.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Small Gods",
+        "series": ["Discworld #13"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 14 - Lords and Ladies",
+      "name": "Vol 14 - Lords and Ladies",
+      "parentName": "Discworld",
+      "firstFile": "dw14_01 - When Does It Start.mp3",
+      "fileCount": 18,
+      "meta": {
+        "title": "Lords and Ladies",
+        "series": ["Discworld: Witches #4", "Discworld #14"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 15 - Men at Arms",
+      "name": "Vol 15 - Men at Arms",
+      "parentName": "Discworld",
+      "firstFile": "dw15_01 - Cpl Carrot, Ankh Morpork's City Guard.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "Men at Arms",
+        "series": ["Discworld #15", "Discworld: Ankh-Morpork City Watch #2"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 16 - Soul Music",
+      "name": "Vol 16 - Soul Music",
+      "parentName": "Discworld",
+      "firstFile": "dw16_01 - The History, This Is A Story About Memory.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "Soul Music",
+        "series": ["Discworld #16", "Discworld: Death #3"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 17 - Interesting Times",
+      "name": "Vol 17 - Interesting Times",
+      "parentName": "Discworld",
+      "firstFile": "dw17_01 - This Is Where The Gods Play Games.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Interesting Times",
+        "series": ["Discworld: Rincewind #5", "Discworld #17"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 18 - Maskerade",
+      "name": "Vol 18 - Maskerade",
+      "parentName": "Discworld",
+      "firstFile": "dw18_01 - The Wind Howled, The Storm Crackled.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Maskerade",
+        "series": ["Discworld #18", "Discworld: Witches #5"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 19 - Feet of Clay",
+      "name": "Vol 19 - Feet of Clay",
+      "parentName": "Discworld",
+      "firstFile": "dw19_01 - It Was A Warm Spring Night When A Fist Knocked.mp3",
+      "fileCount": 19,
+      "meta": {
+        "title": "Feet of Clay",
+        "series": ["Discworld #19", "Discworld: Ankh-Morpork City Watch #3"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 2 - The Light Fantastic",
+      "name": "Vol 2 - The Light Fantastic",
+      "parentName": "Discworld",
+      "firstFile": "DW02_01 The Sun Rose Slowly.mp3",
+      "fileCount": 14,
+      "meta": {
+        "title": "The Light Fantastic",
+        "series": ["Discworld #2", "Discworld: Rincewind #2"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 20 - Hogfather",
+      "name": "Vol 20 - Hogfather",
+      "parentName": "Discworld",
+      "firstFile": "dw20_01 - Everything Starts Somewhere.mp3",
+      "fileCount": 19,
+      "meta": {
+        "title": "Hogfather",
+        "series": ["Discworld: Death #4", "Discworld #20"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 21 - Jingo",
+      "name": "Vol 21 - Jingo",
+      "parentName": "Discworld",
+      "firstFile": "dw21_01 - It Was A Moonless Night.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Jingo",
+        "series": ["Discworld: Ankh-Morpork City Watch #4", "Discworld #21"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 22 - The Last Continent",
+      "name": "Vol 22 - The Last Continent",
+      "parentName": "Discworld",
+      "firstFile": "dw22_01 - Discworld Is A Mirror Of Worlds.mp3",
+      "fileCount": 19,
+      "meta": {
+        "title": "The Last Continent",
+        "series": ["Discworld #22", "Discworld: Rincewind #6"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 23 - Carpe Jugulum",
+      "name": "Vol 23 - Carpe Jugulum",
+      "parentName": "Discworld",
+      "firstFile": "dw23_01 - Through The Shredded Black Clouds.mp3",
+      "fileCount": 18,
+      "meta": {
+        "title": "Carpe Jugulum",
+        "series": ["Discworld: Witches #6", "Discworld #23"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 24 - The Fifth Elephant",
+      "name": "Vol 24 - The Fifth Elephant",
+      "parentName": "Discworld",
+      "firstFile": "dw24_01 - They Say The World Is Flat.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "The Fifth Elephant",
+        "series": ["Discworld #24", "Discworld: Ankh-Morpork City Watch #5"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 25 - The Truth",
+      "name": "Vol 25 - The Truth",
+      "parentName": "Discworld",
+      "firstFile": "01 dw25_04 12 People Lived Under Misbegot Bridge, The Truth.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "The Truth",
+        "series": ["Discworld #25", "Discworld: Industrial Revolution #2"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 26 - Thief of Time",
+      "name": "Vol 26 - Thief of Time",
+      "parentName": "Discworld",
+      "firstFile": "dw26_01 - According To The First Scroll.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Thief of Time",
+        "series": ["Discworld: Death #5", "Discworld #26"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 27 - The Last Hero",
+      "name": "Vol 27 - The Last Hero",
+      "parentName": "Discworld",
+      "firstFile": "dw27_01 - The Place Where The Story Happened.mp3",
+      "fileCount": 8,
+      "meta": {
+        "title": "The Last Hero",
+        "series": ["Discworld #27"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 28 - The Amazing Maurice and His Educated Rodents",
+      "name": "Vol 28 - The Amazing Maurice and His Educated Rodents",
+      "parentName": "Discworld",
+      "firstFile": "dw28_ch01 One Day, Amazing Maurice.mp3",
+      "fileCount": 12,
+      "meta": {
+        "title": "The Amazing Maurice and His Educated Rodents",
+        "series": ["Discworld: For Kids #1", "Discworld #28"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 29 - Night Watch",
+      "name": "Vol 29 - Night Watch",
+      "parentName": "Discworld",
+      "firstFile": "dw29_01 - Sam Vines Sighed When He Heard The Scream.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Night Watch",
+        "series": ["Discworld #29", "Discworld: Ankh-Morpork City Watch #6"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 3 - Equal Rites",
+      "name": "Vol 3 - Equal Rites",
+      "parentName": "Discworld",
+      "firstFile": "DW03_01 This Is A Story About Magic.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Equal Rites",
+        "series": ["Discworld: Witches #1", "Discworld #3"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 30 - The Wee Free Men",
+      "name": "Vol 30 - The Wee Free Men",
+      "parentName": "Discworld",
+      "firstFile": "dw30_ch01 - A Clang Well Done, Wee Free Men.mp3",
+      "fileCount": 14,
+      "meta": {
+        "title": "The Wee Free Men",
+        "series": ["Discworld #30", "Discworld: Tiffany Aching #1", "Discworld: For Kids #2"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 31 - Monstrous Regiment",
+      "name": "Vol 31 - Monstrous Regiment",
+      "parentName": "Discworld",
+      "firstFile": "dw31_01 - Polly Cut Off Her Hair In Front Of A Mirror.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "Monstrous Regiment",
+        "series": ["Discworld: Industrial Revolution #3", "Discworld #31"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 32 - A Hat Full of Sky",
+      "name": "Vol 32 - A Hat Full of Sky",
+      "parentName": "Discworld",
+      "firstFile": "dw32_ch00 Introduction, Hat Full Of Sky.mp3",
+      "fileCount": 16,
+      "meta": {
+        "title": "A Hat Full of Sky",
+        "series": ["Discworld: Tiffany Aching #2", "Discworld: For Kids #3", "Discworld #32"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 33 - Going Postal",
+      "name": "Vol 33 - Going Postal",
+      "parentName": "Discworld",
+      "firstFile": "DW33_ch01 - The Angel (And Prologue).mp3",
+      "fileCount": 14,
+      "meta": {
+        "title": "Going Postal",
+        "series": [
+          "Discworld: Moist von Lipwig #1",
+          "Discworld: Industrial Revolution #4",
+          "Discworld #33"
+        ],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 34 - Thud!",
+      "name": "Vol 34 - Thud!",
+      "parentName": "Discworld",
+      "firstFile": "dw34_01 - The First thing Tak Did He Wrote Himself.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Thud!",
+        "series": ["Discworld #34", "Discworld: Ankh-Morpork City Watch #7"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 35 - Wintersmith",
+      "name": "Vol 35 - Wintersmith",
+      "parentName": "Discworld",
+      "firstFile": "dw35_ch01 Snowfall, Wintersmith.mp3",
+      "fileCount": 20,
+      "meta": {
+        "title": "Wintersmith",
+        "series": ["Discworld #35", "Discworld: For Kids #4", "Discworld: Tiffany Aching #3"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 36 - Making Money",
+      "name": "Vol 36 - Making Money",
+      "parentName": "Discworld",
+      "firstFile": "DW36_ch01 - Waiting In Darkness.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Making Money",
+        "series": [
+          "Discworld #36",
+          "Discworld: Moist von Lipwig #2",
+          "Discworld: Industrial Revolution #5"
+        ],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 37 - Unseen Academicals",
+      "name": "Vol 37 - Unseen Academicals",
+      "parentName": "Discworld",
+      "firstFile": "Terry Pratchett - Unseen Academicals 01-11.mp3",
+      "fileCount": 11,
+      "meta": {
+        "title": "Unseen Academicals",
+        "series": ["Discworld #37", "Discworld: Rincewind #8"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 38 - I Shall Wear Midnight",
+      "name": "Vol 38 - I Shall Wear Midnight",
+      "parentName": "Discworld",
+      "firstFile": "Discworld 38.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "I Shall Wear Midnight",
+        "series": ["Discworld: For Kids #5", "Discworld: Tiffany Aching #4", "Discworld #38"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 39 - Snuff",
+      "name": "Vol 39 - Snuff",
+      "parentName": "Discworld",
+      "firstFile": "Snuff 01.mp3",
+      "fileCount": 36,
+      "meta": {
+        "title": "Snuff",
+        "series": ["Discworld #39", "Discworld: Ankh-Morpork City Watch #8"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 4 - Mort",
+      "name": "Vol 4 - Mort",
+      "parentName": "Discworld",
+      "firstFile": "DW04_01 This Is The Bright Candle-lit Room.mp3",
+      "fileCount": 15,
+      "meta": {
+        "title": "Mort",
+        "series": ["Discworld: Death #1", "Discworld #4"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 40 - Raising Steam",
+      "name": "Vol 40 - Raising Steam",
+      "parentName": "Discworld",
+      "firstFile": "Raising Steam Part1.mp3",
+      "fileCount": 2,
+      "meta": {
+        "title": "Raising Steam",
+        "series": [
+          "Discworld: Moist von Lipwig #3",
+          "Discworld #40",
+          "Discworld: Industrial Revolution #6"
+        ],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 41 - The Shepherd's Crown",
+      "name": "Vol 41 - The Shepherd's Crown",
+      "parentName": "Discworld",
+      "firstFile": "The Shepherds Crown (Unabridged) - Chapter 001.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "The Shepherd's Crown",
+        "series": ["Discworld #41", "Discworld: Tiffany Aching #5"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 5 - Sourcery",
+      "name": "Vol 5 - Sourcery",
+      "parentName": "Discworld",
+      "firstFile": "dw05_01 - There Was A Man He Had Eight Sons.mp3",
+      "fileCount": 16,
+      "meta": {
+        "title": "Sourcery",
+        "series": ["Discworld: Rincewind #3", "Discworld #5"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 6 - Wyrd Sisters",
+      "name": "Vol 6 - Wyrd Sisters",
+      "parentName": "Discworld",
+      "firstFile": "dw06_01 - The Wind Howled.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Wyrd Sisters",
+        "series": ["Discworld: Witches #2", "Discworld #6"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 7 - Pyramids",
+      "name": "Vol 7 - Pyramids",
+      "parentName": "Discworld",
+      "firstFile": "dw07_01 - Book 1, The Book Of Going Forth.mp3",
+      "fileCount": 17,
+      "meta": {
+        "title": "Pyramids",
+        "series": ["Discworld #7"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 8 - Guards! Guards!",
+      "name": "Vol 8 - Guards! Guards!",
+      "parentName": "Discworld",
+      "firstFile": "dw08_01 - This Is Where The Dragons Went.mp3",
+      "fileCount": 21,
+      "meta": {
+        "title": "Guards! Guards!",
+        "series": ["Discworld #8", "Discworld: Ankh-Morpork City Watch #1"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Discworld/Vol 9 - Eric",
+      "name": "Vol 9 - Eric",
+      "parentName": "Discworld",
+      "firstFile": "dw09_01 - The Bees Of Death Are Big And Black.mp3",
+      "fileCount": 6,
+      "meta": {
+        "title": "Eric",
+        "series": ["Discworld #9", "Discworld: Rincewind #4"],
+        "authors": ["Terry Pratchett"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Science of Discworld/Vol 2 - The Globe",
+      "name": "Vol 2 - The Globe",
+      "parentName": "Science of Discworld",
+      "firstFile": "The Globe 01.mp3",
+      "fileCount": 32,
+      "meta": {
+        "title": "The Globe",
+        "series": ["Science of Discworld #2"],
+        "authors": ["Terry Pratchett", "Ian Stewart", "Jack Cohen"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Science of Discworld/Vol 3 - Darwin's Watch",
+      "name": "Vol 3 - Darwin's Watch",
+      "parentName": "Science of Discworld",
+      "firstFile": "Darwin's Watch 00.mp3",
+      "fileCount": 26,
+      "meta": {
+        "title": "Darwin's Watch",
+        "series": ["Science of Discworld #3"],
+        "authors": ["Terry Pratchett", "Ian Stewart", "Jack Cohen"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Terry Pratchett/Science of Discworld/Vol 4 - Judgment Day",
+      "name": "Vol 4 - Judgment Day",
+      "parentName": "Science of Discworld",
+      "firstFile": "Judgement Day 00.mp3",
+      "fileCount": 26,
+      "meta": {
+        "title": "Judgment Day",
+        "series": ["Science of Discworld #4"],
+        "authors": ["Terry Pratchett", "Ian Stewart", "Jack Cohen"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Vadim Zeland/78 Days Practical Transurfing",
+      "name": "78 Days Practical Transurfing",
+      "parentName": "Vadim Zeland",
+      "firstFile": "Vadim Zeland - 78 Days Practical Transurfing.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "78 Days Practical Transurfing",
+        "series": [],
+        "authors": ["Vadim Zeland"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Vadim Zeland/Reality Transurfing Steps I-V",
+      "name": "Reality Transurfing Steps I-V",
+      "parentName": "Vadim Zeland",
+      "firstFile": "Reality transurfing. Steps I-V 001.mp3",
+      "fileCount": 31,
+      "meta": {
+        "title": "Reality Transurfing Steps I-V",
+        "series": [],
+        "authors": ["Vadim Zeland"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Vadim Zeland/Reality Transurfing/Vol 1 - The Space of Variations",
+      "name": "Vol 1 - The Space of Variations",
+      "parentName": "Reality Transurfing",
+      "firstFile": "Reality Transurfing 1 - The Space of Variations-01.mp3",
+      "fileCount": 33,
+      "meta": {
+        "title": "The Space of Variations",
+        "series": ["Reality Transurfing #1"],
+        "authors": ["Vadim Zeland"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Vadim Zeland/Reality Transurfing/Vol 2 - A Rustle of Morning Stars",
+      "name": "Vol 2 - A Rustle of Morning Stars",
+      "parentName": "Reality Transurfing",
+      "firstFile": "Reality Transurfing 2 - A Rustle of Morning Stars-01.mp3",
+      "fileCount": 46,
+      "meta": {
+        "title": "A Rustle of Morning Stars",
+        "series": ["Reality Transurfing #2"],
+        "authors": ["Vadim Zeland"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/Vadim Zeland/Tufti the Priestess",
+      "name": "Tufti the Priestess",
+      "parentName": "Vadim Zeland",
+      "firstFile": "Tufti the Priestess by Vadim Zeland Audiobook 1 - Reality Transurfing.mp4",
+      "fileCount": 4,
+      "meta": {
+        "title": "Tufti the Priestess",
+        "series": [],
+        "authors": ["Vadim Zeland"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/William Cure/Dark Psychology and Manipulation",
+      "name": "Dark Psychology and Manipulation",
+      "parentName": "William Cure",
+      "firstFile": "Dark Psychology and Manipulation.m4b",
+      "fileCount": 1,
+      "meta": {
+        "title": "Dark Psychology and Manipulation",
+        "series": [],
+        "authors": ["William Cure"],
+        "tags": [],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/_Unknown/Harry Potter/Stephen Fry in Conversation with J.K. Rowling",
+      "name": "Stephen Fry in Conversation with J.K. Rowling",
+      "parentName": "Harry Potter",
+      "firstFile": "Stephen Fry in Conversation with J.K. Rowling.mp3",
+      "fileCount": 1,
+      "meta": {
+        "title": "Stephen Fry in Conversation with J.K. Rowling",
+        "series": ["Harry Potter"],
+        "authors": ["_Unknown"],
+        "tags": ["Multiple Narrators"],
+        "abridged": false
+      }
+    },
+    {
+      "relPath": "english/_Unknown/The Secrets of Hypnosis Revealed",
+      "name": "The Secrets of Hypnosis Revealed",
+      "parentName": "_Unknown",
+      "firstFile": "SoHR 01 - 01.mp3",
+      "fileCount": 90,
+      "meta": {
+        "title": "The Secrets of Hypnosis Revealed",
+        "series": [],
+        "authors": ["_Unknown"],
+        "tags": [],
+        "abridged": false
+      }
+    }
+  ],
+  "books": [
+    {
+      "id": "7a0047ae",
+      "title": "Frieren Beyond Journey’s End -Prelude-, Vol. 1",
+      "authors": ["Mei Hachimoku", "Kanehito Yamada"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "27516517",
+      "title": "Kunon the Sorcerer Can See, Vol. 3",
+      "authors": ["Umikaze Minamino"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7763c005",
+      "title": "My Status as an Assassin Obviously Exceeds the Hero’s Vol. 1",
+      "authors": ["Matsuri Akai"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "71627acd",
+      "title": "The Beginning After the End: Book 1: Early Years",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fac11ba6",
+      "title": "The Beginning After the End: Book 2: New Heights",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "25dfaf74",
+      "title": "The Beginning After the End: Book 3: Beckoning Fates",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "565ece1c",
+      "title": "The Beginning After the End",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "39f6c8d1",
+      "title": "The Beginning After the End: Book 5: Convergence",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e572c6b4",
+      "title": "The Beginning After the End: Book 6: Transcendence",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "886c9bfd",
+      "title": "The Beginning After the End: Book 7: Divergence",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cde53f3c",
+      "title": "The Beginning After The End 08",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f844272e",
+      "title": "The Beginning After the End: Book 8: Ascension",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0533adcc",
+      "title": "The Beginning After the End: Book 9: Reckoning",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "36e5af59",
+      "title": "The Beginning After the End: Book 10: Retribution",
+      "authors": ["TurtleMe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "62f13b54",
+      "title": "The Water Magician: Arc 1 Volume 1",
+      "authors": ["Tadashi Kubou"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d5b732a2",
+      "title": "The Water Magician: Arc 1 Volume 2",
+      "authors": ["Tadashi Kubou"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0e940a33",
+      "title": "The Water Magician: Arc 1 Volume 3",
+      "authors": ["Tadashi Kubou"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4b040b4a",
+      "title": "The Water Magician: Arc 1 Volume 4",
+      "authors": ["Tadashi Kubou"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ea6c951e",
+      "title": "Peterson, Jordan - 12 Rules for Life",
+      "authors": ["Peterson, Jordan"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b81702d4",
+      "title": "Fahrenheit 451",
+      "authors": ["Ray Bradbury"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1b5d283c",
+      "title": "1984",
+      "authors": ["George Orwell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "083be4a2",
+      "title": "21 Lessons for the 21st Century",
+      "authors": ["Yuval Noah Harari"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9cd8de98",
+      "title": "A Manual For Manifesting Your Dream Life: How To Use Your Superpower To Manifest Your Desires",
+      "authors": ["Eric John Campbell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "522e3d83",
+      "title": "A New Earth: Awakening to Your Life's Purpose",
+      "authors": ["Eckhart Tolle"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "326ad5ce",
+      "title": "A Random Walk Down Wall Street: The Time-Tested Strategy for Successful Investing",
+      "authors": ["Burton G. Malkiel"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bed7dd36",
+      "title": "AI Snake Oil: What Artificial Intelligence Can Do, What It Can’t, and How to Tell the Difference",
+      "authors": ["Arvind Narayanan"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0c4dcea1",
+      "title": "Accelerated Manifesting: 7 Hidden Secrets to Supercharge Your Reality, Rapidly Shift Your Identity, and Speed Up the Manifestation of Your Desires",
+      "authors": ["Ryuu Shinohara"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "71734a87",
+      "title": "Advanced Law of Attraction Techniques: Mastering Manifestation and Attracting What You Want Fast!",
+      "authors": ["Eddie Coronado"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "58cd27f5",
+      "title": "All Marketers are Liars",
+      "authors": ["Seth Godin"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "44bd0e60",
+      "title": "Animal Farm",
+      "authors": ["George Orwell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f73112b8",
+      "title": "Antifragile: Things That Gain From Disorder",
+      "authors": ["Nassim Nicholas Taleb"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f7a90712",
+      "title": "Anything You Want: 40 Lessons for a New Kind of Entrepreneur",
+      "authors": ["Derek Sivers"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "dee1ace2",
+      "title": "As a Man Thinketh",
+      "authors": ["James Allen"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "dac4f370",
+      "title": "Ask and It is Given",
+      "authors": ["Abraham Hicks"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "07873c38",
+      "title": "Astrophysics for People in a Hurry",
+      "authors": ["Neil Degrasse Tyson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ff30c0f1",
+      "title": "At Your Command",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e0c159e3",
+      "title": "Atomic Habits: An Easy & Proven Way to Build Good Habits & Break Bad Ones",
+      "authors": ["James Clear"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c30bce63",
+      "title": "Autobiography of a Yogi",
+      "authors": ["Paramahansa Yogananda"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c582aec0",
+      "title": "Awaken the Giant Within: How to Take Immediate Control of Your Mental, Emotional, Physical and Financial Destiny!",
+      "authors": ["Anthony Robbins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a95bacf4",
+      "title": "Bad Science",
+      "authors": ["Ben Goldacre"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6fcf43fe",
+      "title": "Be Here Now",
+      "authors": ["Ram Dass"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d863ee55",
+      "title": "Becoming Supernatural: How Common People Are Doing the Uncommon",
+      "authors": ["Joe Dispenza"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f9851858",
+      "title": "Behold a Pale Horse",
+      "authors": ["Milton William Cooper"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "307de851",
+      "title": "Being Aware of Being Aware",
+      "authors": ["Rupert Spira"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2ea0fe71",
+      "title": "Believe in Yourself",
+      "authors": ["Joseph Murphy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7d167a02",
+      "title": "Beneath the Mask of Sanity",
+      "authors": ["Mark Phillips"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7f28ae0c",
+      "title": "Beyond Good And Evil",
+      "authors": ["Friedrich Nietzsche"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5573dbcf",
+      "title": "Beyond Good and Evil: Prelude to a Philosophy of the Future",
+      "authors": ["Friedrich Nietzsche"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4b596faf",
+      "title": "Big Magic: Creative Living Beyond Fear",
+      "authors": ["Elizabeth Gilbert"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "67a8a5e6",
+      "title": "Blink The Power of Thinking Without Thinking",
+      "authors": ["Malcolm Gladwell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8e53baf9",
+      "title": "Botchan",
+      "authors": ["Natsume Soseki"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "daa9f5f4",
+      "title": "Brave New World",
+      "authors": ["Aldous Huxley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "931b57a3",
+      "title": "Breaking the Habit of Being Yourself: How to Lose Your Mind and Create a New One",
+      "authors": ["Joe Dispenza"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed1f811a",
+      "title": "Breath",
+      "authors": ["James Nestor"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6856d2d9",
+      "title": "Buddhism for Beginners: Plain and Simple Guide to Buddhist Philosophy Including Zen Teachings, Tibetan Buddhism, and Mindfulness Meditation",
+      "authors": ["Judith Yandell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a67a427d",
+      "title": "Change Your Life In Seven Days",
+      "authors": ["Paul McKenna"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "32ab1ca4",
+      "title": "Charting and Technical Analysis",
+      "authors": ["Fred McAllen"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2824a6b3",
+      "title": "Clean Architecture: A Craftsman's Guide to Software Structure and Design",
+      "authors": ["Robert C. Martin"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b8ff9f81",
+      "title": "Clean Code: A Handbook of Agile Software Craftsmanship",
+      "authors": ["Robert C. Martin"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a369c028",
+      "title": "Code Complete",
+      "authors": ["Steve McConnell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "dc5e38d6",
+      "title": "Come as You Are: The Surprising New Science That Will Transform Your Sex Life",
+      "authors": ["Emily Nagoski"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2a959129",
+      "title": "Come as You Are: The Surprising New Science That Will Transform Your Sex Life",
+      "authors": ["Emily Nagoski"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "06272082",
+      "title": "Confessions of a Public Speaker",
+      "authors": ["Scott Berkun"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "19512e92",
+      "title": "Craft Coffee",
+      "authors": ["Jessica Easto", "Andreas Willhoff"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2ba9aa5b",
+      "title": "Dark Psychology and Manipulation + How to Influence People + Gaslighting + Master Your Emotions + Enneagram: 5 in 1-Persuasion, Analyze Body Language, Hypnosis Techniques, NLP Secrets & Mind Control",
+      "authors": [
+        "Caroline Empathy",
+        "Power Laws",
+        "Jack Mind",
+        "Robert Dale Goleman",
+        "Daniel Brandon Bradberry",
+        "Travis Greene Carnegie"
+      ],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9ce16f88",
+      "title": "Daily Rituals: How Artists Work",
+      "authors": ["Mason Currey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "981fd025",
+      "title": "Daring Greatly: How the Courage to Be Vulnerable Transforms the Way We Live, Love, Parent, and Lead",
+      "authors": ["Brené Brown"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "edb49a6b",
+      "title": "Dark Psychology and Manipulation: Discover 40 Covert Emotional Manipulation Techniques, Mind Control, Brainwashing. Learn How to Analyze People, NLP Secret & Science of Persuasion to Influence Anyone",
+      "authors": ["William Cooper"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ee2d933c",
+      "title": "Dave Ramsey's Complete Guide to Money: The Handbook of Financial Peace University",
+      "authors": ["Dave Ramsey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1122e363",
+      "title": "Death's End",
+      "authors": ["Cixin Liu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f8573e11",
+      "title": "Deep Work",
+      "authors": ["Cal Newport"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3c7270ef",
+      "title": "Deep Work",
+      "authors": ["Cal Newport"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "40e96233",
+      "title": "Design Patterns: Elements of Reusable Object-Oriented Software",
+      "authors": ["Erich Gamma", "Richard Helm", "Ralph Johnson", "John Vlissides"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3c363123",
+      "title": "Designing Data-Intensive Applications: The Big Ideas Behind Reliable, Scalable, and Maintainable Systems",
+      "authors": ["Martin Kleppmann"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "249e405c",
+      "title": "Designing the Mind: The Principles of Psychitecture",
+      "authors": ["Ryan A. Bush"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "64209d5d",
+      "title": "Do It Today: Overcome Procrastination, Improve Productivity, and Achieve More Meaningful Things",
+      "authors": ["Darius Foroux"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "41c56485",
+      "title": "Do The Impossible: How to Become Extraordinary and Impact the World at Scale",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "08fc6cb2",
+      "title": "Don't Believe Everything You Think: Why Your Thinking Is the Beginning & End of Suffering",
+      "authors": ["Joseph Nguyen"],
+      "seriesName": "Beyond Suffering",
+      "seriesIndex": 1
+    },
+    {
+      "id": "73b80830",
+      "title": "Door-to-Door Millionaire: Secrets of Making the Sale",
+      "authors": ["Lenny Gray"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "de8956f0",
+      "title": "Dopamine Detox: A Short Guide to Eliminate Distractions and Train Your Brain to Do Hard Things",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "048c0559",
+      "title": "Dopamine Nation: Finding Balance in the Age of Indulgence",
+      "authors": ["Anna Lembke"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8efd2661",
+      "title": "DotCom Secrets: The Underground Playbook for Growing Your Company Online",
+      "authors": ["Russell Brunson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8861c66f",
+      "title": "Dream Psychology: Psychoanalysis for Beginners",
+      "authors": ["Sigmund Freud"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "593acc54",
+      "title": "Either/Or: A Fragment of Life",
+      "authors": ["Søren Kierkegaard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c590da58",
+      "title": "Encyclopedia of Chart Patterns",
+      "authors": ["Thomas N. Bulkowski"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9c0802e5",
+      "title": "Execution: The Discipline of Getting Things Done",
+      "authors": ["Larry Bossidy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "94d1d176",
+      "title": "Exercised: The Science of Physical Activity, Rest and Health",
+      "authors": ["Daniel Lieberman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "eeeda3b0",
+      "title": "Expert Secrets: The Underground Playbook for Finding Your Message, Building a Tribe, and Changing the World",
+      "authors": ["Russell Brunson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "13003d96",
+      "title": "Fear and Trembling and the Sickness Unto Death",
+      "authors": ["Søren Kierkegaard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f6defa90",
+      "title": "Fear and Trembling: Dialectical Lyric by Johannes De Silentio",
+      "authors": ["Soren Kierkegaard"],
+      "seriesName": "Penguin Classics",
+      "seriesIndex": 0
+    },
+    {
+      "id": "425788e4",
+      "title": "Feeling Is the Secret: The Art of Realizing Your Desires",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "233413ae",
+      "title": "Figure Drawing for All It's Worth",
+      "authors": ["Andrew Loomis"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "487b825d",
+      "title": "Finding My Virginity",
+      "authors": ["Richard Branson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9cd08d41",
+      "title": "Five Lessons: A Master Class",
+      "authors": ["Neville"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a2209783",
+      "title": "Fooled by Randomness: The Hidden Role of Chance in Life and in the Markets",
+      "authors": ["Nassim Nicholas Taleb"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "259565d7",
+      "title": "Fourth Wing",
+      "authors": ["Rebecca Yarros"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e6af9842",
+      "title": "Free to Focus: A Total Productivity System to Achieve More by Doing Less",
+      "authors": ["Michael Hyatt"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "98d27f81",
+      "title": "Goddard, Neville; (1942) Freedom for all",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cd0525ce",
+      "title": "Games People Play: The Basic Handbook of Transactional Analysis",
+      "authors": ["Eric Berne"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f5e25d9f",
+      "title": "Games People Play: The Psychology of Human Relationships",
+      "authors": ["Eric Berne"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "80c6125c",
+      "title": "Gem Water: How to Prepare and Use Over 130 Crystal Waters for Therapeutic Treatments",
+      "authors": ["Michael Gienger"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e6b8a56b",
+      "title": "Get a Financial Life: Personal Finance in Your Twenties and Thirties",
+      "authors": ["Beth Kobliner"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4dcf2cfe",
+      "title": "Getting Things Done: The Art of Stress-Free Productivity",
+      "authors": ["David Allen"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b5547734",
+      "title": "Getting the Love You Want: A Guide for Couples",
+      "authors": ["Harville Hendrix", "Helen Lakelly Hunt"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "46c27016",
+      "title": "Ghosts of the Tsunami: Death and Life in Japan’s Disaster Zone",
+      "authors": ["Richard Lloyd Parry"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "683a823c",
+      "title": "Grit: The Power of Passion and Perseverance",
+      "authors": ["Angela Duckworth"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed832a4b",
+      "title": "Group Psychology and The Analysis of The Ego",
+      "authors": ["Sigmund Freud"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "79ee7d14",
+      "title": "Habits That Stick: The Ultimate Guide To Building Powerful Habits That Stick Once and For All",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3700a1b4",
+      "title": "Holotropic Breathwork: A New Approach to Self-Exploration and Therapy",
+      "authors": ["Stanislav Grof", "Christina Grof"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "46f3ad45",
+      "title": "House of Leaves",
+      "authors": ["Mark Z. Danielewski"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f5730208",
+      "title": "How Brands Grow",
+      "authors": ["Byron Sharp"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d247275b",
+      "title": "How To Be Rich",
+      "authors": ["scott"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6cede6e8",
+      "title": "How To Win Friends and Influence People",
+      "authors": ["Dale Carnegie"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "932763bf",
+      "title": "How to Analyze People with Dark Psychology: 3 Books in 1: Dark Psychology and Manipulation, How to Read People Like a Book and Psychological Warfare. Understanding Human Behavior for a Better Life",
+      "authors": ["Christopher Kingler"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "391e09e5",
+      "title": "How to Day Trade",
+      "authors": ["Ross Cameron"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "81f4fb6f",
+      "title": "How to Lie With Statistics",
+      "authors": ["Darrell Huff"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b6a1649d",
+      "title": "How to Not Die Alone: The Surprising Science That Will Help You Find Love",
+      "authors": ["Logan Ury"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9a614777",
+      "title": "How to Read a Book: The Classic Guide to Intelligent Reading",
+      "authors": ["Mortimer J. Adler", "Charles van Doren"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "65ef238b",
+      "title": "How to Think Like a Roman Emperor: The Stoic Philosophy of Marcus Aurelius",
+      "authors": ["Donald J. Robertson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "21044d83",
+      "title": "How to Unleash the Power of Your Subconscious Mind",
+      "authors": ["Joseph Murphy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "524f8db0",
+      "title": "How to Write Copy That Sells: The Step-By-Step System for More Sales, to More Customers, More Often",
+      "authors": ["Ray Edwards"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0ac54571",
+      "title": "How to Read a Person Like a Book",
+      "authors": ["Gerard I Nierenberg", "Henry H Calero"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0f617df6",
+      "title": "How to Taste Coffee: Develop Your Sensory Skills and Get the Most Out of Every Cup",
+      "authors": ["Jessica Easto"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4173676c",
+      "title": "I Am a Cat",
+      "authors": ["Natsume Sōseki"],
+      "seriesName": "I am a Cat",
+      "seriesIndex": 1
+    },
+    {
+      "id": "c29c533b",
+      "title": "I Can Make You Rich",
+      "authors": ["Paul McKenna"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "05f26c10",
+      "title": "I Can't Make This Up",
+      "authors": ["Kevin Hart", "Neil Strauss"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "50d247f9",
+      "title": "I Will Teach You to Be Rich: No Guilt. No Excuses. No BS. Just a 6-Week Program That Works",
+      "authors": ["Ramit Sethi"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9679cc37",
+      "title": "I Am That: Talks With Sri Nisargadatta Maharaj",
+      "authors": ["Nisargadatta Maharaj", "Sudhaker S. Dikshit", "Maurice Frydman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9cc2df69",
+      "title": "Ikigai: The Japanese Secret to a Long and Happy Life",
+      "authors": ["Héctor García", "Francesc Miralles"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d277e409",
+      "title": "Immediate Action: A 7-Day Plan to Overcome Procrastination and Regain Your Motivation",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2a986ff4",
+      "title": "In Search of Excellence: Lessons From America's Best-Run Companies",
+      "authors": ["Thomas J. Peters", "Robert H. Waterman Jr."],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d53c08e3",
+      "title": "Instant Self-Hypnosis \\( PDFDrive.com \\).mobi",
+      "authors": ["Forbes Robbins Blair"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "da49aa1c",
+      "title": "Iron Flame",
+      "authors": ["Rebecca Yarros"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e5ad9f80",
+      "title": "Ishmael: A Novel",
+      "authors": ["Daniel Quinn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1404816d",
+      "title": "It's All In Your Head",
+      "authors": ["Russ"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0df7766f",
+      "title": "Jab, Jab, Jab, Right Hook",
+      "authors": ["Gary Vaynerchuk"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8cab0324",
+      "title": "Jane Eyre",
+      "authors": ["Charlotte Brontë"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9bf44601",
+      "title": "Just Breathe: Mastering Breathwork for Success in Life, Love, Business, and Beyond",
+      "authors": ["Dan Brule"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "70ffbf8f",
+      "title": "Kokoro",
+      "authors": ["Natsume Soseki"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3e241c24",
+      "title": "Kusamakura",
+      "authors": ["Natsume Soseki"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4cd60068",
+      "title": "Kybalion: A Study of the Hermetic Philosophy of Ancient Egypt and Greece",
+      "authors": ["Three Initiates", "William Walker Atkinson"],
+      "seriesName": "The Essential Wisdom Library",
+      "seriesIndex": 1
+    },
+    {
+      "id": "d5144840",
+      "title": "Money, and the Law of Attraction: Learning to Attract Wealth, Health, and Happiness",
+      "authors": ["Esther Hicks"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d00f8561",
+      "title": "Leaders Eat Last: Why Some Teams Pull Together and Others Don’t",
+      "authors": ["Simon Sinek"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f81bce96",
+      "title": "Leadership and Self-Deception: The Secret to Transforming Relationships & Unleashing Results",
+      "authors": ["The Arbinger Institute"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cd1b4a01",
+      "title": "Life to the Fullest: A Story About Finding Your Purpose and Following Your Heart",
+      "authors": ["Darrin Donnelly"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2fd9dc8c",
+      "title": "Lifespan: Why We Age—And Why We Don’t Have to",
+      "authors": ["David A. Sinclair", "Matthew D. LaPlante"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed0eb4d2",
+      "title": "Lord Of The Flies",
+      "authors": ["William Golding"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9b2269ca",
+      "title": "Lord of the Flies",
+      "authors": ["William Golding"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "99432f5a",
+      "title": "MONEY Master the Game: 7 Simple Steps to Financial Freedom",
+      "authors": ["Tony Robbins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e681723a",
+      "title": "Man's Search for Meaning",
+      "authors": ["Viktor E. Frankl"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "eada0109",
+      "title": "Manifesting with Alignment: 7 Hidden Principles to Master the Energy of Thoughts and Emotions - How to Raise Your Vibration Instantly and Shift to the FREQUENCY of Your Desires",
+      "authors": ["Ryuu Shinohara"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7ca6696d",
+      "title": "Maps of Meaning: The Architecture of Belief",
+      "authors": ["Jordan B. Peterson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2d211f21",
+      "title": "Market Wizards",
+      "authors": ["Jack D Schwager"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "959b1f1a",
+      "title": "Market Mind Games",
+      "authors": ["Denise Shull"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2a6fc3c3",
+      "title": "MasterShots Vol 3",
+      "authors": ["Christopher Kenworthy"],
+      "seriesName": "MasterShots",
+      "seriesIndex": 3
+    },
+    {
+      "id": "38c21b63",
+      "title": "Master Your Beliefs: A Practical Guide to Stop Doubting Yourself and Build Unshakeable Confidence",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "36387252",
+      "title": "Master Your Emotions: A Practical Guide to Overcome Negativity and Better Manage Your Feelings",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7d8bd027",
+      "title": "Master Your Emotions: A Practical Guide To Overcome Negativity And Better Manage Your Feelings",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": "Mastery Series",
+      "seriesIndex": 1
+    },
+    {
+      "id": "cd865f77",
+      "title": "Master Your Learning: A Practical Guide to Learn More Deeply, Retain Information Longer and Become a Lifelong Learner",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": "Mastery Series",
+      "seriesIndex": 9
+    },
+    {
+      "id": "657f36a3",
+      "title": "Master Your Motivation: A Practical Guide to Unstick Yourself, Build Momentum and Sustain Long-Term Motivation",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "45377923",
+      "title": "Master Your Thinking: A Practical Guide to Align Yourself with Reality and Achieve Tangible Results in the Real World",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4b26d9e3",
+      "title": "Mastering the Art of War",
+      "authors": ["Zhuge Liang"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0e224d82",
+      "title": "Mastery",
+      "authors": ["Robert Greene"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a22aa19b",
+      "title": "Mating in Captivity: Unlocking Erotic Intelligence",
+      "authors": ["Esther Perel"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c2bce4f5",
+      "title": "Meditations",
+      "authors": ["Marcus Aurelius"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c40205cf",
+      "title": "Meditations: With Selected Correspondence",
+      "authors": ["Marcus Aurelius"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "402df4ba",
+      "title": "Mind Power Into the 21st Century",
+      "authors": ["John Kehoe"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0723ce17",
+      "title": "Mind to Matter: The Astonishing Science of How Your Brain Creates Material Reality",
+      "authors": ["Dawson Church"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6760aebe",
+      "title": "Mindhunter: Inside the FBI's Elite Serial Crime Unit",
+      "authors": ["John E. Douglas"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f837548f",
+      "title": "Models: Attract Women Through Honesty",
+      "authors": ["Mark Manson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0a337042",
+      "title": "My Inventions",
+      "authors": ["Nikola Tesla"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7bca5cf0",
+      "title": "The Mythical Man-Month: Essays on Software Engineering",
+      "authors": ["Frederick P. Brooks Jr."],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "945add1b",
+      "title": "Never Split the Difference",
+      "authors": ["Chris Voss"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a04ee655",
+      "title": "No B.S. Time Management for Entrepreneurs: The Ultimate No Holds Barred Kick Butt Take No Prisoners Guide to Time Productivity and Sanity",
+      "authors": ["Dan S. Kennedy", "Ben Glass"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "87068502",
+      "title": "No Longer Human",
+      "authors": ["Osamu Dazai"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4babb50f",
+      "title": "Non Obvious Megatrends",
+      "authors": ["Rohit Bhargava"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "177be08a",
+      "title": "Of Wolves and Men",
+      "authors": ["Barry Lopez"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "898c8476",
+      "title": "On Death and Dying",
+      "authors": ["Elisabeth Kübler-Ross"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2ea94f3a",
+      "title": "On the Genealogy of Morals: A Polemic",
+      "authors": ["Friedrich Nietzsche"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "beb82bb2",
+      "title": "On the Shortness of Life",
+      "authors": ["Seneca"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f3d602ef",
+      "title": "One Up On Wall Street",
+      "authors": ["Peter Lynch"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1b45cc73",
+      "title": "Outlive: The Science and Art of Longevity",
+      "authors": ["Peter Attia"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2b560654",
+      "title": "Outsmarting reality",
+      "authors": ["Nero Knowledge"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8f6565d2",
+      "title": "Outwitting the Devil",
+      "authors": ["Napoleon Hill"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e4320a5c",
+      "title": "Pitch Anything: An Innovative Method for Presenting, Persuading, and Winning the Deal",
+      "authors": ["Oren Klaff"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6d684831",
+      "title": "Persona",
+      "authors": ["Jarrett Melendez"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4c92e2b4",
+      "title": "The Power of the Spoken Word",
+      "authors": ["Florence Scovel Shinn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "db1ca75b",
+      "title": "Power vs. Force",
+      "authors": ["David R. Hawkins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "814e117a",
+      "title": "Powerful Focus: A 7-Day Plan to Develop Mental Clarity and Build Strong Focus",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "84478817",
+      "title": "Prayer: The Art of Believing",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e95e1921",
+      "title": "Pride and Prejudice",
+      "authors": ["Jane Austen"],
+      "seriesName": "Barnes & Noble Classics",
+      "seriesIndex": 85
+    },
+    {
+      "id": "effa5779",
+      "title": "Primalbranding: Create Zealots for Your Brand, Your Company, and Your Future",
+      "authors": ["Patrick Hanlon"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9e936bd3",
+      "title": "Principles: Life and Work",
+      "authors": ["Ray Dalio"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "df19b43e",
+      "title": "Prometheus Rising",
+      "authors": ["Robert Anton Wilson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fb087d02",
+      "title": "Protocols: An Operating Manual for the Human Body",
+      "authors": ["Andrew D. Huberman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "86e2b193",
+      "title": "Psycho-Cybernetics",
+      "authors": ["Maxwell Maltz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "aa54ec2b",
+      "title": "Quit: The Power of Knowing When to Walk Away",
+      "authors": ["Annie Duke"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0317fe8d",
+      "title": "Reminiscences of a Stock Operator",
+      "authors": ["Edwin LeFevre"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9bf11dd9",
+      "title": "Range: Why Generalists Triumph in a Specialized World",
+      "authors": ["David Epstein"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5ee99adc",
+      "title": "Reality Transurfing 5: Apples Fall to the Sky",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0bc09f2f",
+      "title": "Reality Transurfing 1: The Space Of Variations",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cfb432af",
+      "title": "Reality Transurfing 2: A Rustle Of Morning Stars",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5129e627",
+      "title": "Reality Transurfing 3. Forward to the Past",
+      "authors": ["Vadim Zeland"],
+      "seriesName": "Reality Transurfing",
+      "seriesIndex": 3
+    },
+    {
+      "id": "2b4d9f72",
+      "title": "Reality Transurfing 4: Ruling Reality",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "312637a8",
+      "title": "Reality transurfing. Steps I-V",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4da2d2a6",
+      "title": "Rebecca",
+      "authors": ["Daphne du Maurier"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "42f2c85a",
+      "title": "Refactoring: Improving the Design of Existing Code",
+      "authors": ["Martin Fowler"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7c4b8eaf",
+      "title": "Relentless Optimism: How a Commitment to Positive Thinking Changes Everything",
+      "authors": ["Darrin Donnelly"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b437d3a9",
+      "title": "Reminiscences of a Stock Operator Illustrated",
+      "authors": ["Edwin Lefèvre", "William J. O'Neil"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bec8c312",
+      "title": "Rest",
+      "authors": ["Alex Soojung-Kim Pang"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "32fdccaa",
+      "title": "Rework",
+      "authors": ["Jason Fried", "David Heinemeier Hansson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "90b3a44b",
+      "title": "Rich Dad Poor Dad",
+      "authors": ["Robert T. Kiyosaki"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "90553d37",
+      "title": "Rule #1: The Simple Strategy for Successful Investing in Only 15 Minutes a Week!",
+      "authors": ["Phil Town"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "39e7cb8f",
+      "title": "Sacred Powers: The Five Secrets to Awakening Transformation",
+      "authors": ["davidji"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3a608b77",
+      "title": "Sapiens",
+      "authors": ["Yuval Noah Harari"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bccb74ed",
+      "title": "Sapiens: A Brief History of Humankind",
+      "authors": ["Yuval Noah Harari"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "93c49b08",
+      "title": "Secrets of the Millionaire Mind: Mastering the Inner Game of Wealth",
+      "authors": ["T. Harv Eker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c1b92898",
+      "title": "Seneca's Letters from a Stoic",
+      "authors": ["Lucius Annaeus Seneca"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bf35c25b",
+      "title": "She Comes First: The Thinking Man’s Guide to Pleasuring a Woman",
+      "authors": ["Ian Kerner"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "87ca36f0",
+      "title": "Siddhartha: An Indian Tale",
+      "authors": ["Hermann Hesse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f4cd6b79",
+      "title": "Six Easy Pieces",
+      "authors": ["Richard P. Feynman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0c0898e5",
+      "title": "Skin in the Game: Hidden Asymmetries in Daily Life",
+      "authors": ["Nassim Nicholas Taleb"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "42bfb9e2",
+      "title": "Sleep Smarter: 21 Essential Strategies to Sleep Your Way to a Better Body, Better Health, and Bigger Success",
+      "authors": ["Shawn Stevenson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9c4a900e",
+      "title": "Snow Country",
+      "authors": ["Yasunari Kawabata"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "11f80c9b",
+      "title": "So Much for That",
+      "authors": ["Lionel Shriver"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fd0471bb",
+      "title": "Social Engineering: The Science of Human Hacking",
+      "authors": ["Christopher Hadnagy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1f71964f",
+      "title": "Soft Skills: The Software Developer's Life Manual",
+      "authors": ["John Z. Sonmez"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a5a55091",
+      "title": "Songwriting Without Boundaries: Lyric Writing Exercises for Finding Your Voice",
+      "authors": ["Pat Pattison"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "51fe5f44",
+      "title": "Speak With No Fear: Go from a Nervous, Nauseated, and Sweaty Speaker to an Excited, Energized, and Passionate Presenter",
+      "authors": ["Mike Acker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed644de5",
+      "title": "Speed Reading: Learn to Read a 200+ Page Book in 1 Hour",
+      "authors": ["Kam Knight"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f47c240a",
+      "title": "Speed Reading with the Right Brain: Learn to Read Ideas Instead of Just Words",
+      "authors": ["David Butler"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c485a2da",
+      "title": "Spiritual Enlightenment: The Damnedest Thing",
+      "authors": ["Jed McKenna"],
+      "seriesName": "The Enlightenment Trilogy",
+      "seriesIndex": 1
+    },
+    {
+      "id": "ee127c0d",
+      "title": "Start with Why: How Great Leaders Inspire Everyone to Take Action",
+      "authors": ["Simon Sinek"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c514b7b7",
+      "title": "Stoic Six Pack : Meditations of Marcus Aurelius, Golden Sayings, Fragments and Discourses of Epictetus, Letters From a Stoic and the Enchiridion: ... Letters From a Stoic and the Enchiridion",
+      "authors": ["Marcus Aurelius"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3bcd43f2",
+      "title": "Stoicism for Inner Peace",
+      "authors": ["Einzelgänger"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9764c305",
+      "title": "Stories That Stick",
+      "authors": ["Kindra Hall"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7f6565f9",
+      "title": "Strategic Mindset: A 7-Day Plan to Identify What Matters and Create a Strategy that Works",
+      "authors": ["Thibaut Meurisse"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3cc1e597",
+      "title": "Strip Down and Get Cooking",
+      "authors": ["Will Tennyson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0d7198f9",
+      "title": "Stumbling on Happiness",
+      "authors": ["Daniel Gilbert"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "33106ff9",
+      "title": "Stylish Academic Writing",
+      "authors": ["Helen Sword"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0bf995ac",
+      "title": "Subliminal",
+      "authors": ["Leonard Mlodinow"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ce194167",
+      "title": "Success Through A Positive Mental Attitude",
+      "authors": ["Napoleon Hill", "W. Stone"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "97546bdd",
+      "title": "Super Agers: An Evidence-Based Approach to Longevity",
+      "authors": ["Eric Topol"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a6c22177",
+      "title": "Superforecasting",
+      "authors": ["Philip E. Tetlock"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3879f4d5",
+      "title": "The Breathing Cure: Develop New Habits for a Healthier, Happier, and Longer Life",
+      "authors": ["Patrick McKeown"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b1e2f453",
+      "title": "Talk Like TED",
+      "authors": ["Carmine Gallo"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "aaac3101",
+      "title": "Taming the Molecule of More: A Step-by-Step Guide to Make Dopamine Work for You",
+      "authors": ["Michael E. Long"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4c027cf0",
+      "title": "Tao: The Watercourse Way",
+      "authors": ["Alan Watts"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "33304a65",
+      "title": "Tell Yourself a Better Lie: Use the Power of Rapid Transformational Therapy to Edit Your Story and Rewrite Your Life.",
+      "authors": ["Marisa Peer"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "847e9964",
+      "title": "The Blank Slate",
+      "authors": ["Steven Pinker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7408e168",
+      "title": "The Red Queen: Sex and the Evolution of Human Nature",
+      "authors": ["Matt Ridley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c4e80fc6",
+      "title": "The Secret",
+      "authors": ["Rhonda Byrne"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "704a1bc9",
+      "title": "The 33 Strategies of War",
+      "authors": ["Robert Greene"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9569ee17",
+      "title": "The 4-Hour Body: An Uncommon Guide to Rapid Fat-Loss, Incredible Sex, and Becoming Superhuman",
+      "authors": ["Timothy Ferriss"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "30e9ff0e",
+      "title": "The 4-Hour Workweek: Escape 9-5, Live Anywhere, and Join the New Rich",
+      "authors": ["Timothy Ferriss"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "205a15f0",
+      "title": "The 48 Laws of Power",
+      "authors": ["Robert Greene", "Joost Elffers"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "13a56dbd",
+      "title": "The 5 Love Languages: The Secret to Love That Lasts",
+      "authors": ["Gary Chapman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cdd19c15",
+      "title": "The 7 Habits of Highly Effective People",
+      "authors": ["Stephen R. Covey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5226247d",
+      "title": "The 80/20 Principle: The Secret to Achieving More with Less",
+      "authors": ["Richard Koch"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "26833bf9",
+      "title": "The Alchemist",
+      "authors": ["Paulo Coelho"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bc5de02a",
+      "title": "The Almanack of Naval Ravikant: A Guide to Wealth and Happiness",
+      "authors": ["Eric Jorgenson"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ef90a49a",
+      "title": "The Amazing Power of Deliberate Intent: Living the Art of Allowing",
+      "authors": ["Esther Hicks"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e0079bd0",
+      "title": "The Art & Science of Technical Analysis: Market Structure, Price Action & Trading Strategies",
+      "authors": ["Adam Grimes"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "08951ba2",
+      "title": "The Art Of Seduction",
+      "authors": ["Robert Greene"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "469125c4",
+      "title": "The Art of Possibility: Transforming Professional and Personal Life",
+      "authors": ["Rosamund Stone Zander", "Benjamin Zander"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "31a4590a",
+      "title": "The Art of Public Speaking",
+      "authors": ["Dale Breckenridge Carnegie"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "29d5dd2b",
+      "title": "The Art of War",
+      "authors": ["Sun Tzu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "549d8379",
+      "title": "The Barefoot Investor: The Only Money Guide You'll Ever Need",
+      "authors": ["Scott Pape"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1d1aca58",
+      "title": "The Bhagavad Gita",
+      "authors": ["Anonymous"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ada87754",
+      "title": "The Big Leap: Conquer Your Hidden Fear and Take Life to the Next Level",
+      "authors": ["Gay Hendricks"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "be18dc0f",
+      "title": "The Biology of Belief: Unleashing the Power of Consciousness, Matter & Miracles",
+      "authors": ["Bruce H. Lipton"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7ce3465b",
+      "title": "The Bogleheads' Guide to Investing",
+      "authors": ["Taylor Larimore", "Mel Lindauer", "Michael LeBoeuf"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cc1f0f60",
+      "title": "The Books of Ember Omnibus",
+      "authors": ["Jeanne DuPrau"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "52e7e496",
+      "title": "The Breathing Cure for Yoga: Apply Science Behind Ancient Wisdom for Health and Well-Being",
+      "authors": ["Patrick McKeown", "Anastasis Tzanis"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2baf26e4",
+      "title": "The Calm Center: Reflections and Meditations for Spiritual Awakening",
+      "authors": ["Steve Taylor"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "82508bb4",
+      "title": "The Catcher in the Rye",
+      "authors": ["J.D. Salinger"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3f5269ab",
+      "title": "The China Study: The Most Comprehensive Study of Nutrition Ever Conducted and the Startling Implications for Diet, Weight Loss, and Long-Term Health",
+      "authors": ["T. Colin Campbell", "Thomas M. Campbell II"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8cf3da9d",
+      "title": "The City of Ember: Book 1",
+      "authors": ["Jeanne DuPrau"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c092184d",
+      "title": "The City of Ember",
+      "authors": ["Jeanne DuPrau"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7f4d823d",
+      "title": "The Compleat Strategyst",
+      "authors": ["J. D. Williams"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b775a6cc",
+      "title": "The Complete Software Developer's Career Guide",
+      "authors": ["John Z. Sonmez"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5bc4a54b",
+      "title": "The Compound Effect",
+      "authors": ["Darren Hardy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "02475908",
+      "title": "The Count of Monte Cristo",
+      "authors": ["Alexandre Dumas"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "168eaa80",
+      "title": "The Dark Forest",
+      "authors": ["Cixin Liu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a14c0c1b",
+      "title": "The Denial of Death",
+      "authors": ["Ernest Becker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "974465ff",
+      "title": "The Dhandho Investor The Low - Risk Value Method to High Returns by Mohnish Pabrai",
+      "authors": ["Risk Value Method to High Returns by Mohnish Pabrai"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bb325c6b",
+      "title": "The Diamond of Darkhold",
+      "authors": ["Jeanne DuPrau"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bdd13f81",
+      "title": "The Diary of a CEO: The 33 Laws of Business and Life",
+      "authors": ["Steven Bartlett"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "30540ae9",
+      "title": "The Effective Executive",
+      "authors": ["Peter F. Drucker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3270f0b4",
+      "title": "The Elements of Style",
+      "authors": ["William Strunk Jr."],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "47d97a89",
+      "title": "The Elements of Style Illustrated",
+      "authors": ["William Strunk Jr.", "E.B. White"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "37c54d0a",
+      "title": "The Energy Bus",
+      "authors": ["Jon Gordon"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "eba05335",
+      "title": "The Evolution of Cooperation",
+      "authors": ["Robert Axelrod"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "8cdd9cff",
+      "title": "The Feynman Lectures on Physics, Vol. II: Mainly Electromagnetism and Matter",
+      "authors": ["Richard P. Feynman", "Robert B. Leighton", "Matthew Sands"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "73094b1b",
+      "title": "The Feynman Lectures on Physics, Volume 1",
+      "authors": ["Richard P. Feynman", "Robert B. Leighton", "Matthew Sands"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "da1bab75",
+      "title": "The Feynman Lectures on Physics, Volume 3",
+      "authors": ["Richard P. Feynman", "Robert B. Leighton", "Matthew Sands"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1506e9ff",
+      "title": "The Five Dysfunctions of a Team: A Leadership Fable",
+      "authors": ["Patrick M. Lencioni"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7ec6181f",
+      "title": "The Game of Life and How to Play It",
+      "authors": ["Florence Scovel Shinn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "51945b21",
+      "title": "The Hero With a Thousand Faces",
+      "authors": ["Joseph Campbell"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "47a1cd62",
+      "title": "The Holographic Universe",
+      "authors": ["Michael Talbot"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "82090cc5",
+      "title": "The Iliad & The Odyssey",
+      "authors": ["Homer"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6ee13e58",
+      "title": "The Iliad of Homer",
+      "authors": ["Homer"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b157b63a",
+      "title": "The Illuminatus! Trilogy",
+      "authors": ["Robert Shea", "Robert Anton Wilson"],
+      "seriesName": "The Illuminatus! Trilogy",
+      "seriesIndex": 1
+    },
+    {
+      "id": "15f74e18",
+      "title": "The Innovator's Dilemma: When New Technologies Cause Great Firms to Fail",
+      "authors": ["Clayton M. Christensen"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "84e804a7",
+      "title": "The Intelligent Investor: A Book of Practical Counsel",
+      "authors": ["Benjamin Graham"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "78b3a5c3",
+      "title": "The Inventions, Researches, and Writings of Nikola Tesla",
+      "authors": ["Thomas Commerford Martin"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "586e88e6",
+      "title": "The Kybalion",
+      "authors": ["The Three Initiates"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cec9f0a2",
+      "title": "The Last Law of Attraction Book You'll Ever Need To Read: The Missing Key To Finally Tapping Into The Universe And Manifesting Your Desires",
+      "authors": ["Andrew Kap"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "21bd9280",
+      "title": "The Laws of Human Nature",
+      "authors": ["Robert Greene"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2c27dbd5",
+      "title": "The Lean Startup: How Today’s Entrepreneurs Use Continuous Innovation to Create Radically Successful Businesses",
+      "authors": ["Eric Ries"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "48438588",
+      "title": "The Lessons of History",
+      "authors": ["Will Durant", "Ariel Durant"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "875bd992",
+      "title": "The Little Book of Common Sense Investing: The Only Way to Guarantee Your Fair Share of Stock Market Returns",
+      "authors": ["John C. Bogle"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "42812cf4",
+      "title": "The Magic of Believing",
+      "authors": ["Claude Bristol"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c0c25b65",
+      "title": "The Magic of Manifesting Money: 15 Advanced Manifestation Techniques to Attract Wealth, Success, and Abundance Without Hard Work",
+      "authors": ["Ryuu Shinohara"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5300720f",
+      "title": "The Magic of Manifesting: 15 Advanced Techniques To Attract Your Best Life, Even If You Think It's Impossible Now",
+      "authors": ["Ryuu Shinohara"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "aec956e0",
+      "title": "The Mask of Sanity: An Attempt to Clarify Some Issues About the So-Called Psychopathic Personality",
+      "authors": ["Hervey Cleckley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "63566471",
+      "title": "The Master Key System",
+      "authors": ["Charles F. Haanel"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "35f31d9d",
+      "title": "The Master Key System: Open the Secret to Health, Wealth and Love, 24 Lesson Workbook",
+      "authors": ["Charles F. Haanel", "Donald Gordon Carty"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "03a9b5cd",
+      "title": "The Mastery Of Love: A Practical Guide to the Art of Relationship",
+      "authors": ["Miguel Ruiz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7cddf107",
+      "title": "The Meditation Manual: How to Master Meditation, Awaken Your Soul & Transcend the Ego in One Week or Less",
+      "authors": ["Koi Fresco"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2f1ca476",
+      "title": "The Millionaire Fastlane",
+      "authors": ["MJ DeMarco"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d77c364b",
+      "title": "The Millionaire Next Door: The Surprising Secrets of America's Wealthy",
+      "authors": ["Thomas J. Stanley", "William D. Danko"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2e779798",
+      "title": "The Miracle Equation: The Two Decisions That Move Your Biggest Goals from Possible, to Probable, to Inevitable",
+      "authors": ["Hal Elrod"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2673a5a6",
+      "title": "The Miracle Morning for Entrepreneurs",
+      "authors": ["Hal Elrod", "Cameron Herold", "Honoree Corder"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bf3356c5",
+      "title": "The Miracles of Your Mind",
+      "authors": ["Joseph Murphy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4dfc21d9",
+      "title": "The Molecule of More: How a Single Chemical in Your Brain Drives Love, Sex, and Creativity-and Will Determine the Fate of the Human Race",
+      "authors": ["Daniel Z. Lieberman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c6ad250c",
+      "title": "The Muscle Ladder: Get Jacked Using Science",
+      "authors": ["Jeff Nippard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fc85e73b",
+      "title": "The Naked Ape: A Zoologist's Study of the Human Animal",
+      "authors": ["Desmond Morris"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a087990e",
+      "title": "The Nature of Personal Reality: Specific, Practical Techniques for Solving Everyday Problems and Enriching the Life You Know",
+      "authors": ["Jane Roberts"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e4403ef4",
+      "title": "The New Trading for a Living · Psychology, Discipline, Trading Tools and Systems, Risk Control, Trade Management",
+      "authors": ["Alexander Elder"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "945802f8",
+      "title": "The Night Circus",
+      "authors": ["Erin Morgenstern"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6afbcd04",
+      "title": "The Odyssey",
+      "authors": ["Homer"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "16867a34",
+      "title": "The Paradox of Choice: Why More Is Less",
+      "authors": ["Barry Schwartz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "326f1d28",
+      "title": "The Paradox of Choice: Why More Is Less",
+      "authors": ["Barry Schwartz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9d72a4d4",
+      "title": "The People of Sparks",
+      "authors": ["Jeanne DuPrau"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1ea9243e",
+      "title": "The Perennial Philosophy",
+      "authors": ["Aldous Huxley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f64b1e96",
+      "title": "The Personal MBA",
+      "authors": ["Josh Kaufman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b99902d3",
+      "title": "The Personal MBA: Master the Art of Business",
+      "authors": ["Josh Kaufman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b7257107",
+      "title": "The Pillow Book",
+      "authors": ["Sei Shonagon"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed06e4de",
+      "title": "The Power Of Awareness",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "00d05ae6",
+      "title": "The Power of Habit: Why We Do What We Do in Life and Business",
+      "authors": ["Charles Duhigg"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e26b15e3",
+      "title": "The Power of Now: A Guide to Spiritual Enlightenment",
+      "authors": ["Eckhart Tolle"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c731de55",
+      "title": "The Power of Positive Thought",
+      "authors": ["Florence Scovel Shinn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9fe774fa",
+      "title": "The Power of Your Subconscious Mind",
+      "authors": ["Joseph Murphy"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0650c666",
+      "title": "The Pragmatic Programmer",
+      "authors": ["Dave Thomas", "Andy Hunt"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "788db208",
+      "title": "The Prince",
+      "authors": ["Niccolò Machiavelli"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "485171e4",
+      "title": "The Prophet",
+      "authors": ["Kahlil Gibran"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bed4262f",
+      "title": "The Rational Optimist",
+      "authors": ["Matt Ridley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "be31d9c9",
+      "title": "The Redemption of Time",
+      "authors": ["Baoshu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b2a6e16a",
+      "title": "The Richest Man in Babylon",
+      "authors": ["George S. Clason"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "71cedfe0",
+      "title": "The Road Less Traveled: A New Psychology of Love, Traditional Values and Spiritual Growth",
+      "authors": ["M. Scott Peck"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4c88fb96",
+      "title": "The Science Of Self-Hypnosis: The Evidence Based Way To Hypnotise Yourself",
+      "authors": ["Adam Eason"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9b0f5c0b",
+      "title": "The Science of Getting Rich",
+      "authors": ["Wallace Wattles"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2fb1d718",
+      "title": "The Science of Mind: A Complete Course of Lessons in the Science of Mind and Spirit",
+      "authors": ["Ernest Holmes"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1b5ac1ed",
+      "title": "The Science of Powerful Focus: 23 Methods for More Productivity, More Discipline, Less Procrastination, and Less Stress",
+      "authors": ["Peter Hollins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "565b724b",
+      "title": "The Science of Success",
+      "authors": ["Napoleon Hill"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c9f12d7d",
+      "title": "The Secret Door to Success",
+      "authors": ["Florence Scovel Shinn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2b4a15bf",
+      "title": "The Sense of Style: The Thinking Person's Guide to Writing in the 21st Century",
+      "authors": ["Steven Pinker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bf8d560b",
+      "title": "The Sermon on the Mount: The Key to Success in Life",
+      "authors": ["Emmet Fox"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bc02d886",
+      "title": "The Setting Sun",
+      "authors": ["Osamu Dazai"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "03c60477",
+      "title": "The Seven Principles for Making Marriage Work",
+      "authors": ["John Gottman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5de2dbb1",
+      "title": "The Seven Spiritual Laws of Success",
+      "authors": ["Deepak Chopra"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "28663392",
+      "title": "The Simple Path to Wealth: Your Road Map to Financial Independence and a Rich, Free Life",
+      "authors": ["JL Collins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3c54874e",
+      "title": "The Soulmate Experience: A Practical Guide to Creating Extraordinary Relationships",
+      "authors": ["Mali Apple", "Joe Dunn"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2f15a138",
+      "title": "The Sovereign Individual: Mastering the Transition to the Information Age",
+      "authors": ["James Dale Davidson", "Lord William Rees-Mogg"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4e84dc60",
+      "title": "The Sudden Wealth Solution",
+      "authors": ["Robert Pagliarini"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "32462a9c",
+      "title": "The Tale of Genji",
+      "authors": ["Murasaki Shikibu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2865bab3",
+      "title": "The Talent Code",
+      "authors": ["Daniel Coyle"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "4f940410",
+      "title": "The Tao of Pooh",
+      "authors": ["Benjamin Hoff"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "9b8e9594",
+      "title": "The Three Waves of Volunteers and the New Earth",
+      "authors": ["Dolores Cannon"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a143daf0",
+      "title": "The Three-Body Problem",
+      "authors": ["Cixin Liu"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "598544ac",
+      "title": "The Total Money Makeover: A Proven Plan for Financial Fitness",
+      "authors": ["Dave Ramsey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f64a6936",
+      "title": "The Ultimate Final Fantasy XIV Cookbook: The Essential Culinarian Guide to Hydaelyn",
+      "authors": ["Victoria Rosenthal"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "06f5ed0c",
+      "title": "The Unabridged Devil's Dictionary",
+      "authors": ["Ambrose Bierce", "Edited by David E. Schultz", "S. T. Joshi"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1b6d3f67",
+      "title": "The War of Art",
+      "authors": ["Steven Pressfield"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bb606c34",
+      "title": "The Way of the Superior Man",
+      "authors": ["David Deida"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "32fbe268",
+      "title": "The Weirdest People in the World",
+      "authors": ["Joseph Henrich"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "93fad942",
+      "title": "Wim Hof Method: Activate Your Full Human Potential",
+      "authors": ["Wim Hof"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "922ed59e",
+      "title": "The Astonishing Power of Emotions: Let Your Feelings Be Your Guide",
+      "authors": ["Esther Hicks", "Jerry Hicks"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fd91704b",
+      "title": "The Coaching Habit",
+      "authors": ["Michael Bungay Stanier"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f9e5c064",
+      "title": "The Four Agreements: A Practical Guide to Personal Freedom",
+      "authors": ["don Miguel Ruiz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "761182c0",
+      "title": "The Four Sacred Secrets",
+      "authors": ["Preethaji", "Krishnaji"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cbbb6743",
+      "title": "The Happiness Advantage: The Seven Principles of Positive Psychology That Fuel Success and Performance at Work",
+      "authors": ["Shawn Achor"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a22522ac",
+      "title": "The Language Instinct: How the Mind Creates Language",
+      "authors": ["Steven Pinker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "672b9aff",
+      "title": "The Latte Factor: Why You Don't Have to Be Rich to Live Rich",
+      "authors": ["David Bach", "John David Mann"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a08fbd5c",
+      "title": "The Maze Runner",
+      "authors": ["James Dashner"],
+      "seriesName": "The Maze Runner",
+      "seriesIndex": 1
+    },
+    {
+      "id": "6ae95de4",
+      "title": "The Millionaire Fastlane: Crack the Code to Wealth and Live Rich for a Lifetime",
+      "authors": ["MJ DeMarco"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2835002a",
+      "title": "The Only Astrology Book You'll Ever Need",
+      "authors": ["Joanna Martine Woolfolk"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b68f90b4",
+      "title": "The Oxygen Advantage: The Simple, Scientifically Proven Breathing Techniques for a Healthier, Slimmer, Faster, and Fitter You",
+      "authors": ["Patrick McKeown"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b1f33685",
+      "title": "The Practicing Stoic: A Philosophical User’s Manual",
+      "authors": ["Ward Farnsworth"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "7d2c7b82",
+      "title": "The Productivity Project",
+      "authors": ["Chris Bailey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "62885cad",
+      "title": "The Psychology of Money: Timeless Lessons on Wealth, Greed, and Happiness",
+      "authors": ["Morgan Housel"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fedea905",
+      "title": "The science of success : the secret to getting what you want : three prosperity classics",
+      "authors": ["Wattles, W. D., 1860-1911"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "20186bff",
+      "title": "The Strangest Secret",
+      "authors": ["Earl Nightingale"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2f5ff06e",
+      "title": "The Trick to Money is Having Some",
+      "authors": ["Stuart Wilde"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed0d9e40",
+      "title": "Think Again: The Power of Knowing What You Don't Know: The Power of Knowing What You Don't Know",
+      "authors": ["Adam Grant"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "044c3c59",
+      "title": "Think Like a Programmer",
+      "authors": ["V. Anton Spraul"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0bc774b0",
+      "title": "Think Like a Warrior: The Five Inner Beliefs That Make You Unstoppable",
+      "authors": ["Darrin Donnelly"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "3bbb2ad4",
+      "title": "Think and Grow Rich",
+      "authors": ["Napoleon Hill"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "48142a2b",
+      "title": "Think Straight: Change Your Thoughts, Change Your Life",
+      "authors": ["Darius Foroux"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "6d189c08",
+      "title": "Thinking, Fast and Slow",
+      "authors": ["Daniel Kahneman"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c59e5fe0",
+      "title": "This Is Your Brain on Music: The Science of a Human Obsession",
+      "authors": ["Daniel J. Levitin"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "f33a4563",
+      "title": "The Total Money Makeover Workbook",
+      "authors": ["Dave Ramsey"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "1cb1d239",
+      "title": "Trade Mindfully: Achieve Your Optimum Trading Performance with Mindfulness and Cutting-Edge Psychology",
+      "authors": ["Gary Dayton"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "47aae10b",
+      "title": "Trading in the Zone: Master the Market with Confidence, Discipline and a Winning Attitude",
+      "authors": ["Mark Douglas"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "0d75c13d",
+      "title": "Transurfing in 78 Days: A Practical Course in Creating Your Own Reality",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ed12f401",
+      "title": "Tribe of Mentors",
+      "authors": ["Timothy Ferriss"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "fe3f31b7",
+      "title": "Trump: The Art of the Deal",
+      "authors": ["Donald J. Trump", "Tony Schwartz"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c3253afb",
+      "title": "Tufti the Priestess. Live Stroll Through A Movie",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a9aa8136",
+      "title": "Tufti the Priestess. Live Stroll Through A Movie",
+      "authors": ["Vadim Zeland"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "cb0b67e5",
+      "title": "Turning Pro",
+      "authors": ["Steven Pressfield"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bbfa0cf1",
+      "title": "UNSCRIPTED: Life, Liberty, and the Pursuit of Entrepreneurship",
+      "authors": ["MJ DeMarco"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "753a82ce",
+      "title": "Ultralearning",
+      "authors": ["Scott Young"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "72bac28c",
+      "title": "Unlimited Memory: How to Use Advanced Learning Strategies to Learn Faster, Remember More and be More Productive",
+      "authors": ["Kevin Horsley"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "de13d860",
+      "title": "Unlimited Power: The New Science Of Personal Achievement",
+      "authors": ["Tony Robbins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "256fd694",
+      "title": "Unlocking Japanese: Making Japanese as simple as it really is",
+      "authors": ["Cure Dolly"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e89f668e",
+      "title": "Victory Favors the Fearless: How to Defeat the 7 Fears That Hold You Back",
+      "authors": ["Darrin Donnelly"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "e6720117",
+      "title": "Wake Up",
+      "authors": ["Bonnie Myotai Treace"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "98d32f47",
+      "title": "What Every BODY is Saying: An Ex-FBI Agent’s Guide to Speed-Reading People",
+      "authors": ["Joe Navarro", "Marvin Karlins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "c694842f",
+      "title": "What They Don't Teach You at Harvard Business School",
+      "authors": ["Mark H. McCormack"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2eb359d2",
+      "title": "What Women Want In A Man: How to Become the Alpha Male Women Respect, Desire, and Want to Submit To",
+      "authors": ["Bruce Bryans"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "812c4def",
+      "title": "Wheels of Life: A User's Guide to the Chakra System",
+      "authors": ["Anodea Judith"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "dcac2d23",
+      "title": "When Breath Becomes Air",
+      "authors": ["Paul Kalanithi"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "381c7d5e",
+      "title": "Who Built the Moon?",
+      "authors": ["Christopher Knight", "Alan Butler"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "a2c01aa3",
+      "title": "Why We Sleep: Unlocking the Power of Sleep and Dreams",
+      "authors": ["Matthew Walker"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "d3a993e9",
+      "title": "Wiccapedia: A Modern-Day White Witch’s Guide",
+      "authors": ["Shawn Robbins"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "bc793243",
+      "title": "Working Effectively with Legacy Code",
+      "authors": ["Michael C. Feathers"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "979f2576",
+      "title": "World Classics Library: Homer",
+      "authors": ["Homer"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "48faa286",
+      "title": "Writing Better Lyrics: The Essential Guide to Powerful Songwriting",
+      "authors": ["Pat Pattison"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b14701db",
+      "title": "You Are a Badass at Making Money: Master the Mindset of Wealth",
+      "authors": ["Jen Sincero"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "18c54f4e",
+      "title": "You Are a Badass: How to Stop Doubting Your Greatness and Start Living an Awesome Life",
+      "authors": ["Jen Sincero"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "5b7f69a2",
+      "title": "You Are the Placebo: Making Your Mind Matter",
+      "authors": ["Joe Dispenza"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "132fc039",
+      "title": "Your Faith is Your Fortune",
+      "authors": ["Neville Goddard"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "ceb9ae85",
+      "title": "Your Future Self",
+      "authors": ["Hal Hershfield"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "b9592284",
+      "title": "Your Money or Your Life: 9 Steps to Transforming Your Relationship with Money and Achieving Financial Independence: Fully Revised and Updated for 2018",
+      "authors": ["Vicki Robin", "Joe Dominguez"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "31460cdf",
+      "title": "Zen Mind, Beginner's Mind: 50th Anniversary Edition",
+      "authors": ["Shunryu Suzuki"],
+      "seriesName": null,
+      "seriesIndex": null
+    },
+    {
+      "id": "2e44418e",
+      "title": "Zero to One: Notes on Startups, or How to Build the Future",
+      "authors": ["Peter Thiel"],
+      "seriesName": null,
+      "seriesIndex": null
+    }
+  ]
+}

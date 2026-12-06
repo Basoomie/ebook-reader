@@ -1,7 +1,7 @@
 /**
  * Duration of an audio file from its headers (WP15a), read through a positioned
  * reader so only a few small reads are made (a 500 MB m4b costs a few KB).
- * - MP4 (.m4b, .m4a): the movie header (`moov` → `mvhd`) holds timescale and duration.
+ * - MP4 (.m4b, .m4a, .mp4): the movie header (`moov` → `mvhd`) holds timescale and duration.
  * - MP3: the Xing/Info or VBRI header holds the frame count; otherwise the
  *   first frame's bitrate gives an estimate (exact for constant bitrate).
  * Returns null when the file can't be understood; the picker then shows no duration.
@@ -25,7 +25,7 @@ export async function audioDuration(
   const seconds =
     ext === '.mp3'
       ? await mp3Duration(reader)
-      : ext === '.m4b' || ext === '.m4a'
+      : ext === '.m4b' || ext === '.m4a' || ext === '.mp4'
         ? await mp4Duration(reader)
         : null;
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_SECONDS) {

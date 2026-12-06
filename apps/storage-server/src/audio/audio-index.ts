@@ -28,6 +28,10 @@ export interface AudioFolder {
   metaSeries: string | null;
   metaSequence: string | null;
   asin: string | null;
+  /** English part H1 (migration 41): metadata.json's authors, tags and abridged flag. */
+  metaAuthors: string[] | null;
+  metaTags: string[] | null;
+  metaAbridged: boolean | null;
   files: AudioFileEntry[];
   fileCount: number;
   totalBytes: number;
@@ -83,6 +87,9 @@ interface FolderRow {
   meta_series: string | null;
   meta_sequence: string | null;
   asin: string | null;
+  meta_authors: string | null;
+  meta_tags: string | null;
+  meta_abridged: number | null;
   files: string;
   file_count: number;
   total_bytes: number;
@@ -108,6 +115,17 @@ interface SubtitleRow {
   generated: number;
 }
 
+/** A stored JSON array of strings, or null (also for a malformed value). */
+function jsonStrings(value: string | null | undefined): string[] | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
 function toFolder(r: FolderRow): AudioFolder {
   return {
     id: r.id,
@@ -122,6 +140,10 @@ function toFolder(r: FolderRow): AudioFolder {
     metaSeries: r.meta_series,
     metaSequence: r.meta_sequence,
     asin: r.asin,
+    metaAuthors: jsonStrings(r.meta_authors),
+    metaTags: jsonStrings(r.meta_tags),
+    metaAbridged:
+      r.meta_abridged === null || r.meta_abridged === undefined ? null : r.meta_abridged === 1,
     files: JSON.parse(r.files) as AudioFileEntry[],
     fileCount: r.file_count,
     totalBytes: r.total_bytes,
@@ -249,8 +271,21 @@ export function totalDuration(files: AudioFileEntry[]): number | null {
 
 export type FolderInput = Omit<
   AudioFolder,
-  'id' | 'missingAt' | 'durationSeconds' | 'fileCount' | 'totalBytes' | 'generated'
-> & { generated?: boolean };
+  | 'id'
+  | 'missingAt'
+  | 'durationSeconds'
+  | 'fileCount'
+  | 'totalBytes'
+  | 'generated'
+  | 'metaAuthors'
+  | 'metaTags'
+  | 'metaAbridged'
+> & {
+  generated?: boolean;
+  metaAuthors?: string[] | null;
+  metaTags?: string[] | null;
+  metaAbridged?: boolean | null;
+};
 
 /**
  * Inserts or updates a folder seen by a scan. Durations already measured for a
@@ -270,13 +305,15 @@ export function upsertAudioFolder(db: Database.Database, input: FolderInput): Au
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
   db.prepare(
     `INSERT INTO audio_folders (library_id, rel_path, name, parent_name, title_key, loose_key, volume,
-       meta_title, meta_series, meta_sequence, asin, files, file_count, total_bytes, duration_seconds,
-       seen_at, missing_at, generated)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+       meta_title, meta_series, meta_sequence, asin, meta_authors, meta_tags, meta_abridged,
+       files, file_count, total_bytes, duration_seconds, seen_at, missing_at, generated)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
      ON CONFLICT (library_id, rel_path) DO UPDATE SET generated = excluded.generated,
        name = excluded.name, parent_name = excluded.parent_name, title_key = excluded.title_key,
        loose_key = excluded.loose_key, volume = excluded.volume, meta_title = excluded.meta_title,
        meta_series = excluded.meta_series, meta_sequence = excluded.meta_sequence, asin = excluded.asin,
+       meta_authors = excluded.meta_authors, meta_tags = excluded.meta_tags,
+       meta_abridged = excluded.meta_abridged,
        files = excluded.files, file_count = excluded.file_count, total_bytes = excluded.total_bytes,
        duration_seconds = excluded.duration_seconds, seen_at = excluded.seen_at, missing_at = NULL`,
   ).run(
@@ -291,6 +328,13 @@ export function upsertAudioFolder(db: Database.Database, input: FolderInput): Au
     input.metaSeries,
     input.metaSequence,
     input.asin,
+    input.metaAuthors ? JSON.stringify(input.metaAuthors) : null,
+    input.metaTags ? JSON.stringify(input.metaTags) : null,
+    input.metaAbridged === undefined || input.metaAbridged === null
+      ? null
+      : input.metaAbridged
+        ? 1
+        : 0,
     JSON.stringify(files),
     files.length,
     totalBytes,
