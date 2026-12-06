@@ -5,7 +5,7 @@
  * when applied"), against the field's bar (settings gate.stage4EnPercent, else the shared bar).
  * A field below its bar, or with too few labeled books, is paused alone (reason 'gate', shared by
  * the English libraries); the publisher is always paused (Q23: the printed imprint can't reach
- * its bar, so every publisher goes to review).
+ * its bar, so no publisher is proposed).
  *
  * A label's field is left out where the label says it is not settled (`todo` names it,
  * `isbn_unknown`).
@@ -245,7 +245,7 @@ export function verdictsEn4(
         ok: false,
         percent: s?.percent ?? null,
         bar,
-        why: 'the printed imprint can not reach its bar (Q23): every publisher goes to review',
+        why: 'the printed imprint can not reach its bar: no publisher is proposed',
       };
       continue;
     }

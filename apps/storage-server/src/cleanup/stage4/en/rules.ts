@@ -875,12 +875,19 @@ export function rightRecords(
   book: EnBookFacts,
 ): { heard: EnHeard[]; refuted: Set<string> } {
   const heard: EnHeard[] = [];
-  const refuted = new Set<string>();
+  // An ISBN is shown to be another book only when sources answered it and none of them was the
+  // book: one catalogue's odd record (Open Library's Frieren) never outweighs the others'.
+  const answered = new Set<string>();
+  const confirmed = new Set<string>();
   for (const a of answers) {
     const pick = a.records.slice(0, 5).find((r) => judgeRecord(r, book, a.via).ok);
     if (pick) heard.push({ record: pick, via: a.via, key: a.key });
-    else if (a.via === 'isbn' && a.key && a.records.length > 0) refuted.add(a.key);
+    if (a.via === 'isbn' && a.key && a.records.length > 0) {
+      answered.add(a.key);
+      if (pick) confirmed.add(a.key);
+    }
   }
+  const refuted = new Set([...answered].filter((k) => !confirmed.has(k)));
   return { heard, refuted };
 }
 

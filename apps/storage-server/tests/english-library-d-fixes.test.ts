@@ -15,6 +15,7 @@ import {
   nameWords,
   noPersonSubtitle,
   oneCredit,
+  rightRecords,
   subtitlePrinted,
   type EnBookFacts,
   type EnHeard,
@@ -86,6 +87,33 @@ describe('part D fixes: the ISBN and the Kindle id of this edition (Q-D1 (a))', 
     const nameOnly = facts({ fileIsbns: [{ isbn: '9781111111111', from: 'name' }] });
     const other = [heard({ source: 'goodreads', isbns: ['9782222222222'] }, 'search')];
     expect(decideIsbn(other, nameOnly, new Set())).toBeNull();
+  });
+
+  it('refutes an ISBN only when no source asked with it found the book (H112 Frieren)', () => {
+    const b = facts({
+      titles: ["Frieren: Beyond Journey's End -Prelude-, Vol. 1"],
+      people: ['Kanehito Yamada'],
+      fileIsbns: [{ isbn: '9798855430509', from: 'opf' }],
+    });
+    const frieren = rec({
+      source: 'goodreads',
+      title: "Frieren: Beyond Journey's End -Prelude-, Vol. 1",
+      authors: ['Kanehito Yamada'],
+      isbns: ['9798855430509'],
+    });
+    const other = rec({ source: 'openlibrary', title: 'A Cookbook', authors: ['Ann Other'] });
+    const one = rightRecords(
+      [
+        { records: [other], via: 'isbn', key: '9798855430509' },
+        { records: [frieren], via: 'isbn', key: '9798855430509' },
+      ],
+      b,
+    );
+    expect([...one.refuted]).toEqual([]);
+    expect(decideIsbn(one.heard, b, one.refuted)?.isbn).toBe('9798855430509');
+    const none = rightRecords([{ records: [other], via: 'isbn', key: '9798855430509' }], b);
+    expect([...none.refuted]).toEqual(['9798855430509']);
+    expect(decideIsbn(none.heard, b, none.refuted)).toBeNull();
   });
 
   it('takes a Kindle id only from the file or a record giving one of its ISBNs', () => {
