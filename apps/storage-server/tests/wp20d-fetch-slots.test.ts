@@ -13,8 +13,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApplyToken } from '../src/cleanup/apply-tokens';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
-import { slotStateRow } from '../src/cleanup/stage4/fetch-slots';
-import { FetchQueue, type ClaimedRequest } from '../src/cleanup/stage4/queue';
+import { MAIN_FETCHER_ID, slotStateRow } from '../src/cleanup/stage4/fetch-slots';
+import {
+  ENGLISH_BOOK_SITES_VERSION,
+  FetchQueue,
+  type ClaimedRequest,
+} from '../src/cleanup/stage4/queue';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { AMAZON_404, AMAZON_CHALLENGE } from './helpers/stage4-fixture';
@@ -337,5 +341,83 @@ describe('parallel fetchers through the routes (temporary)', () => {
     expect(svc.fetchHeartbeat(hb('fetch4', 'd'), later)).toBe(true);
     expect(svc.fetcherSlot('fetch4', later)?.slot).toBe(1);
     expect(svc.fetcherSlot('fetch3', later)?.slot).toBe(2);
+  });
+  it('gives slot 0 back to the usual fetcher when it returns after another took it', () => {
+    const svc = env.service;
+    const db = env.cleanupDb;
+    const s = getSettings(db).fetch;
+    updateSettings(db, {
+      fetch: {
+        ...s,
+        sites: { ...s.sites, openlibrary: { enabled: true, intervalSeconds: 1, inFlight: 1 } },
+      },
+    });
+    const hb = (fetcherId: string, runId: string, version = '1.4.0') => ({
+      fetcherId,
+      runId,
+      version,
+      problem: null,
+      sudachi: null,
+    });
+    const claimAs = (fetcherId: string, t: number) => {
+      const slot = svc.fetcherSlot(fetcherId, t);
+      return slot ? svc.fetchQueue.claim(t, slot.slot, slot.version).requests : null;
+    };
+    const now = Date.now();
+    const offline = s.offlineSeconds * 1000;
+    expect(svc.fetchHeartbeat(hb(MAIN_FETCHER_ID, 'a', ENGLISH_BOOK_SITES_VERSION), now)).toBe(
+      true,
+    );
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch2', 'b'), now)).toBe(true);
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch3', 'c'), now)).toBe(true);
+    expect(svc.fetcherSlot(MAIN_FETCHER_ID, now)).toEqual({ slot: 0 });
+
+    // A deploy keeps the usual fetcher away longer than the offline time: fetch3 takes slot 0.
+    const away = now + offline + 1000;
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch2', 'b'), away - 2000)).toBe(true);
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch3', 'c'), away)).toBe(true);
+    expect(svc.fetcherSlot('ttsu-cleanup-fetch3', away)).toEqual({ slot: 0 });
+    svc.fetchQueue.enqueue(
+      { site: 'openlibrary', key: 'k', url: 'https://openlibrary.org/x.json' },
+      null,
+      away,
+    );
+    // fetch3 (1.4.0) in slot 0 takes a RanobeDB request, never the English site.
+    const held = claimAs('ttsu-cleanup-fetch3', away + 10)!;
+    expect(held.some((c) => c.site === 'ranobedb')).toBe(true);
+    expect(held.some((c) => c.site === 'openlibrary')).toBe(false);
+
+    // The usual fetcher comes back (a new run): it takes slot 0 back at once.
+    const back = away + 5000;
+    expect(svc.fetchHeartbeat(hb(MAIN_FETCHER_ID, 'a2', ENGLISH_BOOK_SITES_VERSION), back)).toBe(
+      true,
+    );
+    expect(env.logs.join('\n')).toMatch(
+      /ttsu-cleanup-fetch took slot 0 back from ttsu-cleanup-fetch3/,
+    );
+    expect(svc.fetcherSlot(MAIN_FETCHER_ID, back)).toEqual({ slot: 0 });
+    expect(claimAs(MAIN_FETCHER_ID, back + 10)!.some((c) => c.site === 'openlibrary')).toBe(true);
+    // fetch3's request in flight was not released: it can still post its answer.
+    const r = held.find((c) => c.site === 'ranobedb')!;
+    expect(
+      (db.prepare('SELECT state FROM fetch_requests WHERE id = ?').get(r.id) as { state: string })
+        .state,
+    ).toBe('leased');
+    expect(svc.fetchQueue.report(r.id, r.leaseToken, answer(r), back + 20)).toMatchObject({
+      accepted: true,
+    });
+    // fetch3 waits until its next heartbeat, then joins a free slot; fetch2 keeps its own.
+    expect(svc.fetcherSlot('ttsu-cleanup-fetch3', back + 30)).toBeNull();
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch3', 'c'), back + 40)).toBe(true);
+    expect(svc.fetcherSlot('ttsu-cleanup-fetch3', back + 40)?.slot).toBe(2);
+    expect(svc.fetcherSlot('ttsu-cleanup-fetch2', back + 40)?.slot).toBe(1);
+    // Another fetcher never takes slot 0 from the usual one while it is online.
+    expect(svc.fetchHeartbeat(hb('ttsu-cleanup-fetch2', 'b'), back + 50)).toBe(true);
+    expect(svc.fetcherSlot(MAIN_FETCHER_ID, back + 50)).toEqual({ slot: 0 });
+  });
+
+  it('names the usual fetcher as docker-compose does', () => {
+    const compose = fs.readFileSync(path.join(__dirname, '../../../docker-compose.yml'), 'utf8');
+    expect(compose).toContain(`FETCHER_ID=${MAIN_FETCHER_ID}`);
   });
 });
