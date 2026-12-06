@@ -149,6 +149,22 @@ async function main() {
       };
       const p4 = getStage(db, LIB, 4).progress as unknown as Stage4Progress;
       const p5 = getStage(db, LIB, 5).progress as unknown as Record<string, unknown>;
+      // The catalogs' walk (opens every work of the books decided, arrivals' too; nothing fetched
+      // here): the works not looked up yet are counted, their books decided without them.
+      const walk = s5 as unknown as {
+        catalogsStep: (a: Stage4Progress, b: unknown, c: () => boolean) => Promise<string>;
+      };
+      p5.cursor = 0;
+      p5.catalogsWalked = false;
+      while (!p5.catalogsWalked) await walk.catalogsStep(p4, p5, () => false);
+      const unitsOpen = (
+        db
+          .prepare(
+            `SELECT COUNT(*) n FROM manga_catalog_units WHERE library_id = ? AND state = 'open'`,
+          )
+          .get(LIB) as { n: number }
+      ).n;
+      log(`  catalog works not looked up yet: ${unitsOpen}`);
       p5.cursor = 0;
       p5.decided = 0;
       for (;;) if ((await priv.decideStep(p4, p5, () => false)).finished) break;
@@ -189,6 +205,7 @@ async function main() {
       }
       const gone = [...before.keys()].filter((id) => !rows.some((r) => r.calibre_id === id));
       report[LIB] = {
+        unitsOpen,
         pauses: pauses.map((p) => `${p.field}:${p.reason}`),
         gateBefore: { text: p5before.gate?.below ?? null, manga: p5before.gate?.manga ?? null },
         gate: { text: gate.below, manga: gate.manga, passed: gate.passed },

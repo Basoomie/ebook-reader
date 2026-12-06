@@ -21,7 +21,8 @@ import path from 'path';
 import type { AiRunner } from '../../ai/runner';
 import { waitIsNote, waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
-import { writeDecisions } from '../ai-decide/values';
+import { writeDecisions, type DecisionRow } from '../ai-decide/values';
+import { convertedKinds } from '../arrivals/converted-books';
 import { recordMarks } from '../marks';
 import { getSettings } from '../settings';
 import {
@@ -59,6 +60,7 @@ import {
   type UnionTerm,
 } from './decide';
 import { adaptationText, stage5Evidence, type Stage5Item } from './evidence';
+import { fictionFormatShown } from './decide';
 import {
   TEST_SCORES,
   belowBars,
@@ -295,12 +297,23 @@ function emptyCounts(): Stage5Counts {
 
 const FORMATS = new Set(Object.keys(FORMAT_TAGS));
 
+interface ArrivalBook {
+  calibre_uuid: string;
+  calibre_id: number;
+  labeled: number;
+  /** A picture book the run converted and identified (manga part C): the catalogs alone. */
+  converted: boolean;
+}
+type DecidedBook = ArrivalBook & { arrival: boolean };
+
 export class Stage5 {
   /** Stage 4's proposed books in calibre_id order (read once per stage-4 analysis). */
   private list: {
     key: string;
     rows: { calibre_uuid: string; calibre_id: number; labeled: number }[];
   } | null = null;
+  /** The books new-arrivals runs added (decided again here, never asked again). */
+  private arrivalsList: { key: string; rows: ArrivalBook[] } | null = null;
   /** Stage 4's decided format per book (its format proposals). */
   private formats: { key: string; map: Map<string, Format> } | null = null;
   /** Each book's terms (built in the gate phase, kept for proposing). */
@@ -346,6 +359,9 @@ export class Stage5 {
     p.cursor = 0;
     p.phaseStartedAt = Date.now();
     if (phase === 'decide') this.catalogResultsCache = null;
+    // Every re-decide walks the books again (rules 9): the walk was done once, so the books a
+    // later decide took in (rules 8: the new arrivals' books) never had their works looked up.
+    if (phase === 'catalogs') p.catalogsWalked = false;
     p.phaseStartDone =
       phase === 'decide'
         ? p.decided
@@ -697,6 +713,56 @@ export class Stage5 {
     return this.list.rows;
   }
 
+  /**
+   * Rules 8 (2026-12-06): the books a new-arrivals run added, decided again here from the answers
+   * that run got (never asked again: the evidence and models steps keep stage 4's own books), as
+   * stage 4's rules 29 does. Before, the library's stage 5 treated them as outside stage 4 (only
+   * removals) and a rules deploy never reached them: 415 manga-library books (FAIRY TAIL（36）,
+   * PandoraHearts 22巻, citrus: 3) kept the models' terms of 2026-11-30 and none of the catalogs'.
+   * A picture book a run converted and identified (manga part C, `converted`) is decided from the
+   * catalogs alone (its Calibre series and authors, identified by its pages): its stored stage-4
+   * records and answers came from calibre's placeholder title "in", as rules 29 found; the formats
+   * pass's placeholder conversions are left out.
+   */
+  private arrivalsBooks(p4: Stage4Progress): ArrivalBook[] {
+    const own = this.books(p4);
+    const key = `${p4.analysisId}|${p4.finishedAt}|${own.length}`;
+    if (this.arrivalsList?.key !== key) {
+      const inside = new Set(own.map((b) => b.calibre_uuid));
+      const converted = convertedKinds(this.db);
+      const seen = new Map<string, ArrivalBook>();
+      for (const r of this.db
+        .prepare(
+          `SELECT calibre_uuid, calibre_id, labeled FROM stage4_books
+           WHERE library_id = ? AND state = 'proposed' AND analysis_id LIKE 'arrivals:%'`,
+        )
+        .all(p4.libraryId) as { calibre_uuid: string; calibre_id: number; labeled: number }[]) {
+        const kind = converted.get(r.calibre_uuid);
+        if (inside.has(r.calibre_uuid) || kind === 'placeholder') continue;
+        seen.set(r.calibre_uuid, { ...r, converted: kind === 'import' });
+      }
+      const rows = [...seen.values()].sort((a, b) => a.calibre_id - b.calibre_id);
+      this.arrivalsList = { key, rows };
+    }
+    return this.arrivalsList.rows;
+  }
+
+  /** Stage 4's own books and the arrivals' books (arrivalsBooks), in calibre_id order. */
+  private decidedBooks(p4: Stage4Progress): DecidedBook[] {
+    const own = this.books(p4);
+    const arr = this.arrivalsBooks(p4);
+    const key = `${p4.analysisId}|${p4.finishedAt}|${own.length}|${arr.length}`;
+    if (this.decidedList?.key !== key) {
+      const rows = [
+        ...own.map((b) => ({ ...b, arrival: false, converted: false })),
+        ...arr.map((b) => ({ ...b, arrival: true })),
+      ].sort((a, b) => a.calibre_id - b.calibre_id);
+      this.decidedList = { key, rows };
+    }
+    return this.decidedList.rows;
+  }
+  private decidedList: { key: string; rows: DecidedBook[] } | null = null;
+
   private slice<T extends { calibre_id: number }>(rows: T[], after: number, limit: number): T[] {
     let lo = 0;
     let hi = rows.length;
@@ -996,7 +1062,7 @@ export class Stage5 {
     if (manga !== 'all' && manga.size === 0) return 'done';
     const runner = this.deps.runner;
     if (!p.catalogsWalked) {
-      const rows = this.slice(this.books(p4), p.cursor, SLICE);
+      const rows = this.slice(this.decidedBooks(p4), p.cursor, SLICE);
       if (!rows.length) {
         p.catalogsWalked = true;
         return 'more';
@@ -1034,23 +1100,66 @@ export class Stage5 {
     shouldStop: () => boolean,
   ): Promise<{ finished: boolean; items: number }> {
     const runner = this.deps.runner;
-    const rows = this.slice(this.books(p4), p.cursor, SLICE);
+    const rows = this.slice(this.decidedBooks(p4), p.cursor, SLICE);
     if (!rows.length) return { finished: true, items: 0 };
     const now = Date.now();
     // Manga genres from the catalogs: the finished lookups, once per run of the phase.
     const cats = this.deps.catalogs;
     const manga = cats ? this.mangaNow(p4) : null;
     const results = cats ? this.catalogResults(p4) : null;
-    const out = [];
+    const out: DecisionRow[] = [];
+    const outJ: DecisionRow[] = [];
     const y = new Yielder();
     for (const r of rows) {
       await y.maybe();
       if (shouldStop()) break;
       const key = this.itemKey(p4.libraryId, r.calibre_uuid);
       const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, key);
-      if (ev) {
-        const a = runner.answerOf(STAGE5_SPEC, 'primary', key);
-        const b = runner.answerOf(STAGE5_SPEC, 'secondary', key);
+      if (ev && r.converted) {
+        // A converted picture book: the catalogs found by its series and authors, nothing from its
+        // stage-4 records or the answers built on them (the store's categories, the description,
+        // RanobeDB, the models). Not a manga by the library's rule: left as it was.
+        if (manga && results && inManga(manga, r.calibre_uuid)) {
+          const work = this.workOf(p4, r.calibre_id, ev.evidence.title);
+          const c: CatalogResult | undefined = results.get(unitKeyOf(work, ev.evidence.authors));
+          const own = mangaOwn(
+            { terms: {}, asked: false, oneModel: 0 },
+            catalogTerms({
+              categories: [],
+              description: null,
+              wikiGenre: c?.wiki?.genre ?? null,
+              mal: c?.mal ?? null,
+              ani: c?.ani ?? null,
+            }),
+            { title: ev.evidence.title, adaptationText: '' },
+          );
+          out.push({
+            itemKey: key,
+            field: OWN_FIELD,
+            decision: {
+              value: own,
+              source: 'rules' as const,
+              flagged: false,
+              reason: 'A converted picture book: the catalogs alone',
+            },
+            rules: null,
+            primary: null,
+            secondary: null,
+            evidenceHash: ev.hash,
+          });
+        }
+      } else if (ev) {
+        // An arrivals' book: the answers its run got (setup J's stronger pair, arrivals/
+        // stage5-pass.ts), else the library's pair where the run asked none.
+        const up = r.arrival
+          ? [
+              runner.answerOf(STAGE5_SPEC, 'upgradePrimary', key),
+              runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', key),
+            ]
+          : null;
+        const useUp = !!up && up.some((x) => x?.state === 'answered');
+        const a = useUp ? up![0] : runner.answerOf(STAGE5_SPEC, 'primary', key);
+        const b = useUp ? up![1] : runner.answerOf(STAGE5_SPEC, 'secondary', key);
         const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
         const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
         let own = ownTerms({
@@ -1083,7 +1192,7 @@ export class Stage5 {
         if (own.asked) p.asked += 1;
         p.oneModel += own.oneModel;
         p.droppedTerms += (pa?.dropped ?? 0) + (pb?.dropped ?? 0);
-        out.push({
+        (useUp ? outJ : out).push({
           itemKey: key,
           field: OWN_FIELD,
           decision: {
@@ -1102,7 +1211,9 @@ export class Stage5 {
       p.decided += 1;
     }
     writeDecisions(this.db, 'calibre5', out, 'E', now);
-    return { finished: false, items: out.length };
+    // As its run wrote it (setup J), so the upgrade step never takes it for a weaker decision.
+    if (outJ.length) writeDecisions(this.db, 'calibre5', outJ, 'J', now);
+    return { finished: false, items: out.length + outJ.length };
   }
 
   /** Every stage-4 book's own terms (read once per gate; a user value wins as for any value). */
@@ -1122,7 +1233,7 @@ export class Stage5 {
     const key = `${p.analysisId}|${p.decided}|${p.stage4AiFinishedAt}`;
     if (this.union?.key === key) return this.union.map;
     const own = this.ownTermsAll(p4);
-    const books = this.books(p4).flatMap((b) => {
+    const books = this.decidedBooks(p4).flatMap((b) => {
       const o = own.get(b.calibre_uuid);
       return o
         ? [
@@ -1309,7 +1420,9 @@ export class Stage5 {
     const c = p.counts;
     const union = this.unionNow(p4, p);
     const formats = this.formatOf(p4);
-    const in4 = new Set(this.books(p4).map((b) => b.calibre_uuid));
+    const decided = this.decidedBooks(p4);
+    const in4 = new Set(decided.map((b) => b.calibre_uuid));
+
     const textHeld = p.gate?.held ?? { genres: false, tags: false };
     const mangaHeld = p.gate?.manga?.held ?? textHeld;
     const differ = textHeld.genres !== mangaHeld.genres || textHeld.tags !== mangaHeld.tags;
@@ -1388,7 +1501,11 @@ export class Stage5 {
               return true;
             })
           : null;
-        const format = inside ? (formats.get(b.uuid) ?? null) : null;
+        // Stage 4's own automatic format only (an arrivals' run's earlier one is not taken:
+        // 殊能将之 読書日記, a reading diary, would have had 小説).
+        const format = inside
+          ? fictionFormatShown(formats.get(b.uuid) ?? null, Object.keys(u ?? {}))
+          : null;
         const ch = tagChange(
           ids,
           format,

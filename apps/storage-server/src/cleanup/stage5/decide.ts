@@ -42,8 +42,12 @@ import type { Format } from '../stage4/rules-v3';
  *   own fact stays, the text format's tag is not added (`pictureOnly`).
  * 7 (2026-12-06): a manga's terms only from the sources (`mangaOwn`), no ラブコメ from romance and
  *   comedy side by side, Wikipedia's 異世界転生 is isekai only.
+ * 8 (2026-12-06): the books a new-arrivals run added are decided again too (step.ts
+ *   `arrivalsBooks`), from the answers that run got; before, a rules deploy never reached them.
+ * 9 (2026-12-06): every re-decide walks the books for the catalogs again (`catalogsWalked` was set
+ *   once), so the works of the books rules 8 took in are looked up (PandoraHearts had none).
  */
-export const STAGE5_RULES_VERSION = 7;
+export const STAGE5_RULES_VERSION = 9;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -201,6 +205,18 @@ export function seriesUnion(
 }
 
 /** The ids by kind (for the page, the gate and the evidence). */
+/**
+ * Rules 8 (2026-12-06): a fiction format (小説, ライトノベル) is not added to a book whose own terms
+ * are only nonfiction subjects (エッセイ, 評論・文学研究, 歴史…) with no genre: the two disagree and
+ * neither is sure (殊能将之 読書日記, a reading diary, would have had 小説; 草の花, a novel, has
+ * only エッセイ). Held, never removed: a format tag already there stays.
+ */
+export function fictionFormatShown(format: Format | null, ids: Iterable<string>): Format | null {
+  if (format !== 'novel' && format !== 'light novel') return format;
+  const k = byKind(ids);
+  return k.subjects.length > 0 && k.genres.length === 0 ? null : format;
+}
+
 export function byKind(ids: Iterable<string>): {
   genres: string[];
   subjects: string[];
