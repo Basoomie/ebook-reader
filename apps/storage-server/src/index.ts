@@ -67,6 +67,7 @@ import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
 import { StoreRatings } from './ratings/service';
 import { BookReviews } from './reviews/service';
+import { startReadersSay } from './reviews/readers-say-start';
 import { openReviewsDb, reviewsDbPath } from './reviews/reviews-db';
 import { BookmeterSync } from './bookmeter/service';
 import { SeriesArrivals } from './series-arrivals/service';
@@ -403,6 +404,8 @@ if (reviews) {
   if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
   if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());
 }
+// "What readers say" (2026-12-06): the AI card of a book's reviews, on the shared AI layer.
+if (reviews && aiCore) startReadersSay(reviews, aiCore);
 
 // Bookmeter sync (2026-11-25): the user's 読書メーター lists, read through the same fetch queue.
 // BOOKMETER_SYNC=0 turns it off.

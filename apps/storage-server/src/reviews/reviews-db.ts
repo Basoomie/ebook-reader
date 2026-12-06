@@ -85,6 +85,122 @@ export const REVIEWS_MIGRATIONS: { version: number; name: string; sql: string }[
       );
     `,
   },
+  {
+    version: 2,
+    name: 'what readers say: the AI queue and the cards',
+    sql: `
+      -- The shared AI layer's queue (src/ai/runner.ts), the same shape as summaries.db's.
+      CREATE TABLE ai_items (
+        stage             TEXT NOT NULL,
+        item_key          TEXT NOT NULL,
+        evidence          BLOB NOT NULL,
+        evidence_version  INTEGER NOT NULL,
+        evidence_hash     TEXT NOT NULL,
+        labeled           INTEGER NOT NULL DEFAULT 0,
+        updated_at        INTEGER NOT NULL,
+        PRIMARY KEY (stage, item_key)
+      );
+      CREATE TABLE ai_requests (
+        id                 INTEGER PRIMARY KEY,
+        stage              TEXT NOT NULL,
+        item_key           TEXT NOT NULL,
+        role               TEXT NOT NULL,
+        provider           TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai')),
+        model              TEXT NOT NULL,
+        prompt_version     TEXT NOT NULL,
+        evidence_hash      TEXT NOT NULL,
+        state              TEXT NOT NULL
+                           CHECK (state IN ('queued', 'sent', 'answered', 'blocked', 'invalid', 'failed')),
+        mode               TEXT CHECK (mode IS NULL OR mode IN ('direct', 'batch')),
+        batch_id           TEXT,
+        attempts           INTEGER NOT NULL DEFAULT 0,
+        answer_json        TEXT CHECK (answer_json IS NULL OR json_valid(answer_json)),
+        raw_text           TEXT,
+        input_tokens       INTEGER,
+        output_tokens      INTEGER,
+        cache_read_tokens  INTEGER,
+        cost_usd           REAL,
+        error              TEXT,
+        run_id             TEXT,
+        labeled            INTEGER NOT NULL DEFAULT 0,
+        created_at         INTEGER NOT NULL,
+        sent_at            INTEGER,
+        answered_at        INTEGER,
+        UNIQUE (stage, item_key, model, prompt_version, evidence_hash)
+      );
+      CREATE INDEX ai_requests_state ON ai_requests (stage, state, model, labeled);
+      CREATE INDEX ai_requests_batch ON ai_requests (batch_id) WHERE batch_id IS NOT NULL;
+      CREATE INDEX ai_requests_run ON ai_requests (run_id, stage, state, model, labeled);
+      CREATE INDEX ai_requests_model ON ai_requests (model, state);
+      CREATE INDEX ai_requests_item ON ai_requests (stage, item_key);
+      CREATE INDEX ai_requests_cost ON ai_requests (cost_usd) WHERE cost_usd IS NOT NULL;
+      CREATE INDEX ai_requests_run_cost ON ai_requests (stage, run_id, model, item_key, cost_usd)
+        WHERE cost_usd IS NOT NULL;
+      CREATE INDEX ai_requests_run_items ON ai_requests (stage, run_id, item_key)
+        WHERE cost_usd IS NOT NULL;
+      CREATE INDEX ai_requests_returned ON ai_requests (run_id, stage, model, labeled)
+        WHERE state = 'queued' AND mode = 'direct';
+      CREATE TABLE ai_batches (
+        id               TEXT PRIMARY KEY,
+        provider         TEXT NOT NULL,
+        model            TEXT NOT NULL,
+        stage            TEXT NOT NULL,
+        state            TEXT NOT NULL CHECK (state IN ('submitted', 'collected', 'failed')),
+        requests         INTEGER NOT NULL,
+        estimate_usd     REAL NOT NULL,
+        cost_usd         REAL,
+        provider_status  TEXT,
+        input_file_id    TEXT,
+        error            TEXT,
+        submitted_at     INTEGER NOT NULL,
+        checked_at       INTEGER,
+        ended_at         INTEGER,
+        files_deleted_at INTEGER
+      );
+      CREATE INDEX ai_batches_state ON ai_batches (state, provider);
+      CREATE INDEX ai_batches_files ON ai_batches (submitted_at)
+        WHERE state <> 'submitted' AND files_deleted_at IS NULL;
+
+      -- One "What readers say" card per set of review sources (card_key: the book's site ids,
+      -- so two books sharing their ids share one card, as they share their reviews).
+      -- state: queued/writing (being made), ok (shown), none (made, fewer than 2 points passed),
+      -- failed (error; asked again after a day). A card being written again keeps its points. round: Regenerate's count (part of the AI keys).
+      CREATE TABLE reader_cards (
+        card_key          TEXT PRIMARY KEY,
+        book_id           TEXT NOT NULL,
+        lang              TEXT NOT NULL,
+        state             TEXT NOT NULL CHECK (state IN ('queued', 'writing', 'ok', 'none', 'failed')),
+        direct            INTEGER NOT NULL DEFAULT 0,
+        round             INTEGER NOT NULL DEFAULT 0,
+        step              TEXT,
+        points_json       TEXT CHECK (points_json IS NULL OR json_valid(points_json)),
+        -- The reviews the card was made from: how many, their keys ("site:id") and their digest
+        -- (a card is written again after enough new ones: the settings).
+        from_reviews      INTEGER,
+        review_keys_json  TEXT CHECK (review_keys_json IS NULL OR json_valid(review_keys_json)),
+        reviews_hash      TEXT,
+        cost_usd          REAL,
+        error             TEXT,
+        asked_at          INTEGER NOT NULL,
+        made_at           INTEGER
+      );
+      CREATE INDEX reader_cards_open ON reader_cards (state) WHERE state IN ('queued', 'writing');
+
+      -- A card's translation (the language buttons); source_hash: the card's points it was made
+      -- from, so a rewritten card is translated again.
+      CREATE TABLE reader_card_translations (
+        card_key     TEXT NOT NULL REFERENCES reader_cards(card_key) ON DELETE CASCADE,
+        lang         TEXT NOT NULL,
+        source_hash  TEXT NOT NULL,
+        points_json  TEXT CHECK (points_json IS NULL OR json_valid(points_json)),
+        state        TEXT NOT NULL CHECK (state IN ('queued', 'done', 'failed')),
+        error        TEXT,
+        asked_at     INTEGER NOT NULL,
+        made_at      INTEGER,
+        PRIMARY KEY (card_key, lang)
+      );
+    `,
+  },
 ];
 
 export const REVIEWS_SCHEMA_VERSION = REVIEWS_MIGRATIONS[REVIEWS_MIGRATIONS.length - 1].version;

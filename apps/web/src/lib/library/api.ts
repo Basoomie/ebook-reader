@@ -291,6 +291,45 @@ export interface ReviewSettings {
   readAhead: boolean;
   refreshDays: number;
   aheadQueued: number;
+  /** "What readers say" (2026-12-06): the AI card for books opened in the reviews panel. */
+  readersSay: boolean;
+  /** …and for the read-ahead list (by batch). */
+  readersSayAhead: boolean;
+  readersSayMinReviews: number;
+  readersSayMinBookmeter: number;
+  readersSayMinLearners: number;
+  readersSayRewriteNew: number;
+  readersSayRewriteShare: number;
+  readersSayAheadQueued: number;
+  readersSayModel: string;
+}
+
+/** A point of a "What readers say" card and the reviews behind it. */
+export interface ReadersSayPoint {
+  kind: 'overall' | 'liked' | 'criticised' | 'suits' | 'series' | 'learners';
+  text: string;
+  cites: { site: ReviewSite; reviewId: string }[];
+}
+
+/** GET /reviews/book/:bookId/readers-say. */
+export interface ReadersSayView {
+  state: 'off' | 'below' | 'reviews' | 'queued' | 'writing' | 'ok' | 'none' | 'failed';
+  lang: string;
+  points: ReadersSayPoint[];
+  learners: ReadersSayPoint | null;
+  fromReviews: number;
+  fromLearners: number;
+  madeAt: number | null;
+  wait: string | null;
+  error: string | null;
+}
+
+export interface ReadersSayTranslation {
+  lang: string;
+  state: 'none' | 'queued' | 'done' | 'failed';
+  points: string[] | null;
+  learners: string | null;
+  error: string | null;
 }
 
 export interface ReviewsProgressAnswer {
@@ -302,6 +341,17 @@ export interface ReviewsProgressAnswer {
   sets: Record<string, number>;
   lastError: string | null;
   settings: ReviewSettings;
+  /** "What readers say" (null: no AI layer on the server). */
+  readersSay: {
+    on: boolean;
+    listed: number;
+    done: number;
+    open: number;
+    wait: string | null;
+    waitKind: string | null;
+  } | null;
+  /** Settings › AI's models (the model picker). */
+  models: string[];
 }
 
 export interface RatingSettings {
@@ -1099,6 +1149,35 @@ export class LibraryApi {
     return (
       await this.post(`/reviews/book/${encodeURIComponent(bookId)}/read`, {}, options)
     ).json();
+  }
+
+  /** "What readers say": the card or its state; `ask` (the panel is open) writes a due one. */
+  async readersSay(
+    bookId: string,
+    ask: boolean,
+    options?: RequestOptions
+  ): Promise<ReadersSayView> {
+    const qs = ask ? '?ask=1' : '';
+    return (
+      await this.get(`/reviews/book/${encodeURIComponent(bookId)}/readers-say${qs}`, options)
+    ).json();
+  }
+
+  async regenerateReadersSay(bookId: string, options?: RequestOptions): Promise<ReadersSayView> {
+    return (
+      await this.post(`/reviews/book/${encodeURIComponent(bookId)}/readers-say`, {}, options)
+    ).json();
+  }
+
+  async readersSayTranslation(
+    bookId: string,
+    lang: string,
+    translate: boolean,
+    options?: RequestOptions
+  ): Promise<ReadersSayTranslation> {
+    const path = `/reviews/book/${encodeURIComponent(bookId)}/readers-say/translation`;
+    if (translate) return (await this.post(path, { lang }, options)).json();
+    return (await this.get(`${path}?lang=${encodeURIComponent(lang)}`, options)).json();
   }
 
   async reviewsProgress(options?: RequestOptions): Promise<ReviewsProgressAnswer> {
