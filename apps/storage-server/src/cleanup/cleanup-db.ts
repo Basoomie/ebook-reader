@@ -4287,6 +4287,15 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX en4_requests_request ON en4_requests (request_id);
     `,
   },
+  {
+    version: 68,
+    name: 'Series under two names: the kept name of a merge',
+    // A merge keeps the long name where RanobeDB names the series by it (2026-12-06, the user's
+    // "Keep RanobeDB's name": 本好きの下剋上 〜…〜's 33 books were to be renamed to the short name
+    // of one 合本). The name a merge keeps is recorded with it, so stage 4 reads the same name;
+    // NULL is the short name as before (every merge recorded until now).
+    sql: `ALTER TABLE series_pair_decisions ADD COLUMN kept TEXT;`,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

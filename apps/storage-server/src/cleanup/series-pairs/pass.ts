@@ -8,7 +8,8 @@
  * written through stage 4's field batches (the sidecar's series write, Undo per batch), then the
  * open stage-4 series proposals of the merged books follow the merge.
  *
- * - A merge keeps the short name as written (commonName) and each book's number; it never puts
+ * - A merge keeps the short name as written (commonName), or the long name where RanobeDB names
+ *   the series by it (keptName; recorded with the merge), and each book's number; it never puts
  *   two books on one number (a pair that would goes to review, and Merge is refused for it).
  * - One choice per pair, shared with the series editor (series_pair_decisions): Merge, Keep
  *   separate, Forget my choice; an automatic merge is recorded there as the rules' once written.
@@ -23,6 +24,7 @@ import {
   PROPOSED_RULE_IDS,
   answerPair,
   commonName,
+  keptName,
   libraryPairs,
   pairGroup,
   pairSignals,
@@ -510,11 +512,17 @@ export class SeriesPairs {
     lib: string,
     a: string,
     b: string,
-  ): { decision: 'different' | 'merged'; by: string; note: string | null; at: number } | null {
+  ): {
+    decision: 'different' | 'merged';
+    by: string;
+    note: string | null;
+    at: number;
+    kept: string | null;
+  } | null {
     const [x, y] = pairKey(a, b);
     const r = this.db
       .prepare(
-        `SELECT decision, decided_by, note, decided_at FROM series_pair_decisions
+        `SELECT decision, decided_by, note, decided_at, kept FROM series_pair_decisions
          WHERE library_id = ? AND name_a = ? AND name_b = ?`,
       )
       .get(lib, x, y) as
@@ -523,9 +531,12 @@ export class SeriesPairs {
           decided_by: string;
           note: string | null;
           decided_at: number;
+          kept: string | null;
         }
       | undefined;
-    return r ? { decision: r.decision, by: r.decided_by, note: r.note, at: r.decided_at } : null;
+    return r
+      ? { decision: r.decision, by: r.decided_by, note: r.note, at: r.decided_at, kept: r.kept }
+      : null;
   }
 
   private yoursUuids(lib: string): Set<string> {
@@ -564,8 +575,8 @@ export class SeriesPairs {
     const yours = this.yoursUuids(lib);
     const t0 = performance.now();
     const upd = this.db.prepare(
-      `UPDATE series_pairs SET signals_json = ?, books_json = ?, answer = ?, rule = ?, held = ?, note = ?, updated_at = ?
-       WHERE id = ?`,
+      `UPDATE series_pairs SET signals_json = ?, books_json = ?, answer = ?, rule = ?, held = ?, note = ?,
+         kept_name = ?, updated_at = ? WHERE id = ?`,
     );
     for (const r of rows) {
       // The pair's books, one at a time (解註謡曲全集 has 199): a slice that runs out returns
@@ -593,6 +604,14 @@ export class SeriesPairs {
       const s = pairSignals(pair, shortBooks, longBooks);
       const mine = [...shortBooks, ...longBooks].some((b) => yours.has(b.uuid));
       const d = this.decide(lib, pair, s, mine);
+      // The name a merge keeps: the one a recorded merge kept, else for a merge the rules make
+      // from the books (keptName), else the short name as before (the list's "Kept name if merged":
+      // GOSICK beside GOSICK 新大陸編 must not read as the long name).
+      const kept =
+        this.decision(lib, pair.short, pair.long)?.kept ??
+        (d.answer === 'merge' && !d.held
+          ? keptName(pair, shortBooks, longBooks)
+          : commonName(pair.short, pair.long).name);
       const view = (b: PairBook): SpBookView => ({
         uuid: b.uuid,
         calibreId: b.calibreId,
@@ -610,6 +629,7 @@ export class SeriesPairs {
         d.rule,
         d.held,
         d.note,
+        kept,
         Date.now(),
         r.id,
       );
@@ -846,10 +866,10 @@ export class SeriesPairs {
         const [x, y] = pairKey(sp.short, sp.long);
         this.db
           .prepare(
-            `INSERT INTO series_pair_decisions (library_id, name_a, name_b, decision, decided_at, decided_by, note)
-             VALUES (?, ?, ?, 'merged', ?, 'rules', NULL) ON CONFLICT(library_id, name_a, name_b) DO NOTHING`,
+            `INSERT INTO series_pair_decisions (library_id, name_a, name_b, decision, decided_at, decided_by, note, kept)
+             VALUES (?, ?, ?, 'merged', ?, 'rules', NULL, ?) ON CONFLICT(library_id, name_a, name_b) DO NOTHING`,
           )
-          .run(lib, x, y, now);
+          .run(lib, x, y, now, sp.kept);
       }
     })();
   }
@@ -963,12 +983,19 @@ export class SeriesPairs {
       else
         this.db
           .prepare(
-            `INSERT INTO series_pair_decisions (library_id, name_a, name_b, decision, decided_at, decided_by, note)
-             VALUES (?, ?, ?, ?, ?, 'you', NULL)
+            `INSERT INTO series_pair_decisions (library_id, name_a, name_b, decision, decided_at, decided_by, note, kept)
+             VALUES (?, ?, ?, ?, ?, 'you', NULL, ?)
              ON CONFLICT(library_id, name_a, name_b) DO UPDATE SET decision = excluded.decision,
-               decided_at = excluded.decided_at, decided_by = 'you', note = NULL`,
+               decided_at = excluded.decided_at, decided_by = 'you', note = NULL, kept = excluded.kept`,
           )
-          .run(lib, x, y, choice === 'merge' ? 'merged' : 'different', now);
+          .run(
+            lib,
+            x,
+            y,
+            choice === 'merge' ? 'merged' : 'different',
+            now,
+            choice === 'merge' ? r.kept_name : null,
+          );
       // The pair's open merge proposals go; a written merge stays (Undo is per batch).
       this.db
         .prepare(
