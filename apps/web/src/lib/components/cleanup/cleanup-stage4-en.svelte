@@ -6,21 +6,28 @@
    */
 
   /**
-   * English books part D: an English library's stage 4 on /cleanup, Preview only (On comes with
-   * the AI check, part E). The lookups' bar and time left, each site's line (a refused site waits
-   * with its back-off), the changes per field and the check on the labeled books.
+   * English books parts D-E: an English library's stage 4 on /cleanup. The lookups' bar and time
+   * left, each site's line (a refused site waits with its back-off), the changes per field, the
+   * check on the labeled books, and (part E) what On would write with the spot check of its new
+   * store ids: On only once every id of the spot check is marked right.
    */
-  import type { CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
+  import { createEventDispatcher } from 'svelte';
+  import type { CleanupApi, CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
   import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
   import {
     en4Bar,
     en4ChangeRows,
     en4GateRows,
     en4SiteLine,
+    en4SpotLine,
+    en4WriteLines,
+    EN4_SPOT_KIND_NAMES,
+    type En4SpotItem,
     type En4Status
   } from '$lib/cleanup/stage4-en-text';
   import CleanupDetails from './cleanup-details.svelte';
 
+  export let api: CleanupApi;
   export let stage: CleanupStage;
   export let status: En4Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
@@ -30,6 +37,41 @@
   $: progress = status?.progress ?? null;
   $: changes = en4ChangeRows(progress);
   $: gate = en4GateRows(status?.gate ?? null);
+  $: write = status?.write ?? null;
+  $: writeLines = en4WriteLines(write);
+  $: spotLine = en4SpotLine(write);
+  $: canTurnOn = !!write?.spotPassed;
+
+  const dispatch = createEventDispatcher<{ changed: void }>();
+  let spot: En4SpotItem[] | null = null;
+  let error = '';
+
+  async function loadSpot() {
+    try {
+      spot = (await api.en4Spot()).items;
+    } catch (err) {
+      error = (err as Error).message;
+    }
+  }
+
+  function spotToggled(e: Event) {
+    if ((e.currentTarget as HTMLDetailsElement).open) void loadSpot();
+  }
+
+  async function mark(m: En4SpotItem, verdict: 'right' | 'wrong') {
+    const next = m.verdict === verdict ? null : verdict;
+    error = '';
+    try {
+      await api.setEn4Verdict(m.uuid, m.kind, next);
+      // A new list (the app compiles Svelte immutable: never change an item in place).
+      spot = (spot ?? []).map((x) =>
+        x.uuid === m.uuid && x.kind === m.kind ? { ...x, verdict: next } : x
+      );
+      dispatch('changed');
+    } catch (err) {
+      error = (err as Error).message;
+    }
+  }
 </script>
 
 <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-4">
@@ -41,8 +83,10 @@
           class="c-btn {stage.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
           role="radio"
           aria-checked={stage.mode === mode}
-          disabled={mode === 'on' && stage.mode !== 'on'}
-          title={mode === 'on' ? 'Preview only for now: On comes with the AI check' : undefined}
+          disabled={mode === 'on' && stage.mode !== 'on' && !canTurnOn}
+          title={mode === 'on' && stage.mode !== 'on' && !canTurnOn
+            ? 'On needs the spot check: every store id in it marked right'
+            : undefined}
           on:click={() => setMode(stage, mode === 'off' ? 'off' : mode === 'on' ? 'on' : 'analyse')}
           data-testid="cleanup-stage-4-{mode}"
         >
@@ -53,8 +97,10 @@
   </div>
   <p class="text-sm text-c-muted">
     The books are looked up on Amazon US, Goodreads, Open Library and Google Books (light novels
-    also on RanobeDB and J-Novel Club). Preview only: nothing is changed in Calibre.
+    also on RanobeDB and J-Novel Club). Preview changes nothing in Calibre; On writes the changes
+    the rules are sure of, once the spot check of the new store ids passed.
   </p>
+  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if stage.mode !== 'off' && status}
     {#if progress?.error}
       <p class="c-notice text-sm" role="alert">The analysis failed: {progress.error}</p>
@@ -146,6 +192,61 @@
           </tbody>
         </table>
       </CleanupDetails>
+    {/if}
+    {#each writeLines as line}
+      <p class="text-sm" data-testid="cleanup-en4-write-line">{line}</p>
+    {/each}
+    {#if spotLine}
+      <p class="text-sm" data-testid="cleanup-en4-spot-line">{spotLine}</p>
+    {/if}
+    {#if write && write.spot.size > 0}
+      <details on:toggle={spotToggled} data-testid="cleanup-en4-spot">
+        <summary class="cursor-pointer text-sm"
+          >The spot check ({n(write.spot.size)} store ids)</summary
+        >
+        {#if spot}
+          <div class="mt-1 flex flex-col">
+            {#each spot as m, i (m.uuid + m.kind)}
+              <div
+                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                data-testid="cleanup-en4-spot-item"
+              >
+                <span class="text-xs text-c-muted"
+                  >{i + 1} · {EN4_SPOT_KIND_NAMES[m.kind] ?? m.kind}{m.from
+                    ? ` · from ${m.from}`
+                    : ''}</span
+                >
+                <span class="text-sm"
+                  >{m.title ?? '(no title)'}{m.authors?.length
+                    ? ` · ${m.authors.join(' & ')}`
+                    : ''}{m.calibreId !== null ? ` · Calibre ${m.calibreId}` : ''}</span
+                >
+                {#if m.url}
+                  <a class="text-sm underline" href={m.url} target="_blank" rel="noreferrer"
+                    >{m.value}</a
+                  >
+                {:else}
+                  <span class="text-sm">{m.value}</span>
+                {/if}
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm"
+                    aria-pressed={m.verdict === 'right'}
+                    on:click={() => mark(m, 'right')}
+                    data-testid="cleanup-en4-right">Right</button
+                  >
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm"
+                    aria-pressed={m.verdict === 'wrong'}
+                    on:click={() => mark(m, 'wrong')}
+                    data-testid="cleanup-en4-wrong">Wrong</button
+                  >
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </details>
     {/if}
     {#if progress?.phase === 'done'}
       <button class="c-btn c-btn-secondary c-btn-sm self-start" on:click={() => analyseAgain(4)}>

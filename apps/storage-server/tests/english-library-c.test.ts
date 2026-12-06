@@ -159,7 +159,7 @@ describe('nothing Japanese changes', () => {
     });
     expect(partialRulesNote('ja', JA_RULES)).toBeNull();
     expect(partialRulesNote('en', EN_RULES)).toBe(
-      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4 (stage 4 as Preview only), new arrivals and the safety checks run in this library',
+      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4, new arrivals and the safety checks run in this library',
     );
     // Part A's words for a language without any rules are as they were.
     expect(noRulesMessage('fr', 'Stage 2')).toBe(

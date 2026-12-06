@@ -843,6 +843,28 @@ export class EnStage4 {
     };
   }
 
+  /**
+   * Part E: the books of the library that hold each store id now (`key
+value`, the ISBN as
+   * ISBN-13), from the snapshot read last. An id another book holds is never added (shared ids:
+   * the same id only on the same book).
+   */
+  identifierHolders(): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    for (const [uuid, b] of this.books ?? new Map()) {
+      for (const [k, raw] of Object.entries(b.book.identifiers as Record<string, string>)) {
+        const v = k === 'isbn' ? to13(raw) || raw : raw.trim().toLowerCase();
+        if (!v) continue;
+        const key = `${k}
+${v}`;
+        let set = out.get(key);
+        if (!set) out.set(key, (set = new Set()));
+        set.add(uuid);
+      }
+    }
+    return out;
+  }
+
   /** Part E: the English labeled books file (part B's), for the AI check's gate. */
   labelsFile(): string | null {
     return this.deps.labelsFile();

@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import type { En4Status } from './stage4-en-text';
+import type { En4SpotItem, En4SpotKind, En4Status, En4Write } from './stage4-en-text';
 import type { OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
 import type {
   SeriesPair,
@@ -2991,6 +2991,27 @@ export class CleanupApi {
       `/cleanup/links/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(site)}`,
       { verdict }
     ) as Promise<{ counts: LinksStatus['spot']; passed: boolean }>;
+  }
+
+  /** English books part E: the spot check of stage 4's new store ids. */
+  en4Spot(): Promise<{ items: En4SpotItem[]; counts: En4Write['spot']; passed: boolean }> {
+    return this.request('GET', '/cleanup/stage4/en/spot') as Promise<{
+      items: En4SpotItem[];
+      counts: En4Write['spot'];
+      passed: boolean;
+    }>;
+  }
+
+  setEn4Verdict(
+    uuid: string,
+    kind: En4SpotKind,
+    verdict: 'right' | 'wrong' | null
+  ): Promise<{ counts: En4Write['spot']; passed: boolean }> {
+    return this.request(
+      'PUT',
+      `/cleanup/stage4/en/spot/${encodeURIComponent(uuid)}/${encodeURIComponent(kind)}`,
+      { verdict }
+    ) as Promise<{ counts: En4Write['spot']; passed: boolean }>;
   }
 
   // ---------------------------------------------------------------- Ids on several books

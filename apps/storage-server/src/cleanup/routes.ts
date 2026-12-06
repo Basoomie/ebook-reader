@@ -2741,6 +2741,29 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     );
   });
 
+  // English books part E: an English library's stage-4 spot check (stage4/en/write.ts).
+  router.get('/cleanup/stage4/en/spot', (req, res) => {
+    const service = serviceOr503(options);
+    const r = service.en4Spot(libOf(service, req));
+    if (!r) throw new ApiError(404, 'not_english', 'This library has no English stage 4');
+    res.json(r);
+  });
+
+  router.put('/cleanup/stage4/en/spot/:uuid/:kind', (req, res) => {
+    const service = serviceOr503(options);
+    const v = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (v !== 'right' && v !== 'wrong' && v !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    const kind = String(req.params.kind);
+    if (!['amazon', 'goodreads', 'isbn'].includes(kind))
+      throw new ApiError(400, 'bad_kind', 'kind must be amazon, goodreads or isbn');
+    try {
+      res.json(service.en4SetVerdict(libOf(service, req), String(req.params.uuid), kind, v));
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+  });
+
   router.get('/cleanup/titles/shortened', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;

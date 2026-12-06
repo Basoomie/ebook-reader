@@ -219,7 +219,7 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
     expect(st.body.rules.passes).toBe(false);
     expect(st.body.rules.arrivals).toBe(true);
     expect(st.body.rules.note).toBe(
-      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4 (stage 4 as Preview only), new arrivals and the safety checks run in this library',
+      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4, new arrivals and the safety checks run in this library',
     );
     const ja = await request(env.app)
       .get(`/api/v1/cleanup/status?library=${M()}`)
@@ -256,14 +256,14 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
       'Stage 5 has no rules for English books yet: only stages 1, 2, 3 and 4 and the safety checks run in this library',
     );
     expect(getStage(env.cleanupDb, E(), 5).mode).toBe('off');
-    // Stage 4: Preview yes, On no (part E).
+    // Stage 4: Preview yes, On only once part E's spot check passed (none drawn yet).
     const r4 = await request(env.app)
       .put(`/api/v1/cleanup/stages/4?library=${E()}`)
       .set(auth(env.userToken()))
       .send({ mode: 'on' })
       .expect(409);
     expect(r4.body.error.message).toBe(
-      'Stage 4 of this library is Preview only for now: its writes come with the AI check',
+      'On needs the spot check first: every store id marked, none wrong',
     );
     expect(getStage(env.cleanupDb, E(), 4).mode).toBe('off');
     expect(env.service.noRulesFor(E(), 2)).toBeNull();

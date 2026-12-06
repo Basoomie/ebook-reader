@@ -4305,6 +4305,25 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     // kind, publisher, illustrators). NULL: not decided by the AI check yet.
     sql: `ALTER TABLE en4_books ADD COLUMN ai_json TEXT CHECK (ai_json IS NULL OR json_valid(ai_json));`,
   },
+  {
+    version: 70,
+    name: "English books part E: stage 4's spot check",
+    // English books part E: the store ids drawn for the spot check before an English library's
+    // stage 4 On (stage4/en/write.ts), one row per book and kind (amazon, goodreads, isbn) with the
+    // value proposed; the verdict is the user's. Kept while its value is still the one proposed.
+    sql: `
+      CREATE TABLE en4_spot (
+        library_id TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        verdict TEXT CHECK (verdict IS NULL OR verdict IN ('right', 'wrong')),
+        decided_at INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid, kind)
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

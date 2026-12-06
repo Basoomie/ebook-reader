@@ -98,6 +98,7 @@
     turnOnFileMetadataCopy,
     turnOnIdenticalFilesCopy,
     turnOnOnlineSourcesCopy,
+    turnOnEnglishSourcesCopy,
     turnOnGenresTagsCopy
   } from '$lib/confirm/confirm-copy';
   import { LibraryApiError } from '$lib/library/api';
@@ -275,7 +276,19 @@
       });
       if (!ok) return;
     }
-    if (stage.stage === 4 && mode === 'on') {
+    if (stage.stage === 4 && mode === 'on' && isEn4Status(status?.stage4)) {
+      const p = status.stage4.write?.progress ?? null;
+      const sum = (r: Record<string, number> | undefined) =>
+        Object.values(r ?? {}).reduce((a, b) => a + b, 0);
+      const ok = await confirmDestructive({
+        ...turnOnEnglishSourcesCopy({
+          changes: p ? sum(p.auto) || null : null,
+          review: p ? sum(p.review) || null : null
+        }),
+        testid: 'cleanup-turn-on-4-confirm'
+      });
+      if (!ok) return;
+    } else if (stage.stage === 4 && mode === 'on') {
       const s4 = stage4Japanese;
       const auto = (s4?.fields ?? [])
         .filter((f) => f.class === 'auto' && f.field !== 'format' && f.field !== 'kind')
@@ -703,8 +716,15 @@
       </div>
     {/if}
     {#if stage4 && api && isEn4Status(status.stage4)}
-      <!-- English books part D: an English library's stage 4 (Preview only). -->
-      <Stage4EnCard stage={stage4} status={status.stage4} {setMode} {analyseAgain} />
+      <!-- English books parts D-E: an English library's stage 4. -->
+      <Stage4EnCard
+        {api}
+        stage={stage4}
+        status={status.stage4}
+        {setMode}
+        {analyseAgain}
+        on:changed={refresh}
+      />
     {:else if stage4 && api}
       <Stage4Card
         {api}

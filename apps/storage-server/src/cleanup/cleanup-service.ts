@@ -51,6 +51,7 @@ import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
 import { oneTimePassesDone, Stage4Analysis, type Stage4Progress } from './stage4/analysis';
 import { EnStage4, type En4Progress } from './stage4/en/analysis';
 import { En4Ai } from './stage4/en/ai-step';
+import { En4Write } from './stage4/en/write';
 import { listOtherGuesses, listSeriesGuesses } from './stage4/series-order-store';
 import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
@@ -892,6 +893,21 @@ export class CleanupService {
         en4: parts.en4,
         log: this.log,
       });
+    // English books part E: stage 4's proposals, its spot check and On through stage 4's batches.
+    if (parts.en4) {
+      const en4ai = parts.en4Ai;
+      parts.en4Write = new En4Write({
+        db: opts.cleanup,
+        libraryId,
+        en4: parts.en4,
+        aiDone: () => {
+          const ai = en4ai?.progress();
+          return !!ai && ai.phase === 'done' && !en4ai?.needsWork();
+        },
+        plan: (lib, o) => this.batches.stage4.plan(lib, o),
+        log: this.log,
+      });
+    }
     // Ids on several books: this library's pass (shared-ids/pass.ts).
     if (a4)
       parts.sharedIds = new SharedIdsPass({
@@ -1653,13 +1669,14 @@ export class CleanupService {
     if (!target) throw new Error('Choose the library first');
     const noRules = mode !== 'off' ? this.noRulesFor(target, stage) : null;
     if (noRules) throw new Error(noRules);
-    // English books part D: a stage its language runs as Preview only (On comes with part E).
+    // English books part D: a stage its language runs as Preview only.
     if (mode === 'on' && this.rulesOf(target).previewOnly.includes(stage))
-      throw new Error(
-        `Stage ${stage} of this library is Preview only for now: its writes come with the AI check`,
-      );
-    setStageMode(this.db, target, stage, mode);
+      throw new Error(`Stage ${stage} of this library is Preview only for now`);
     const P = this.lp(target);
+    // English books part E: stage 4 On only after its spot check (every id marked, none wrong).
+    if (mode === 'on' && stage === 4 && P.en4 && !P.en4Write?.spotPassed())
+      throw new Error('On needs the spot check first: every store id marked, none wrong');
+    setStageMode(this.db, target, stage, mode);
     if (stage === 4 && P.en4 && mode !== 'off' && !P.en4.progress()) P.en4.restart();
     const analysis =
       stage === 1
@@ -3253,8 +3270,18 @@ export class CleanupService {
       return;
     }
     const ai = P.en4Ai;
+    const w = P.en4Write;
     if (!en4.needsWork() && !ai?.needsWork()) {
-      P.waiting4 = 'Preview: nothing is changed in Calibre';
+      // English books part E: the proposals (again after a new decision), then On's writes.
+      if (w && w.needsPropose()) {
+        if (this.batches.open()) {
+          P.waiting4 = 'A batch is being applied';
+          return;
+        }
+        await w.propose();
+        P.status4Cache = null;
+      }
+      await this.applyEn4(target, stage.mode);
       return;
     }
     P.waiting4 = this.fetcher().online
@@ -3289,6 +3316,80 @@ export class CleanupService {
         P.status4Cache = null;
       }
     })();
+  }
+
+  /** English books part E: an English library's stage-4 spot check (null: not an English stage 4). */
+  en4Spot(libraryId: string | null): {
+    items: ReturnType<En4Write['listSpot']>;
+    counts: ReturnType<En4Write['spotCounts']>;
+    passed: boolean;
+  } | null {
+    const target = this.libraryOr(libraryId);
+    const w = target ? this.lp(target).en4Write : null;
+    if (!w) return null;
+    return { items: w.listSpot(), counts: w.spotCounts(), passed: w.spotPassed() };
+  }
+
+  /** Marks one id of the spot check; a wrong mark while On sets stage 4 back to Preview. */
+  en4SetVerdict(
+    libraryId: string | null,
+    uuid: string,
+    kind: string,
+    verdict: 'right' | 'wrong' | null,
+  ): { counts: ReturnType<En4Write['spotCounts']>; passed: boolean } {
+    const target = this.libraryOr(libraryId);
+    const P = target ? this.lp(target) : null;
+    const w = P?.en4Write;
+    if (!target || !P || !w) throw new Error('This library has no English stage 4');
+    w.setVerdict(uuid, kind, verdict);
+    if (!w.spotPassed() && getStage(this.db, target, 4).mode === 'on')
+      setStageMode(this.db, target, 4, 'analyse');
+    P.status4Cache = null;
+    return { counts: w.spotCounts(), passed: w.spotPassed() };
+  }
+
+  /** English books part E: stage 4 On's next batch (as apply4 waits, then the run's planner). */
+  private async applyEn4(target: string, mode: StageMode): Promise<void> {
+    const P = this.lp(target);
+    const w = P.en4Write;
+    if (mode !== 'on' || !w) {
+      P.waiting4 = 'Preview: nothing is changed in Calibre';
+      return;
+    }
+    if (getStage(this.db, target, 4).pauseReason) {
+      P.waiting4 = null;
+      return;
+    }
+    if (!w.spotPassed()) {
+      // A mark set to wrong (or a draw that grew) after On: back to Preview.
+      setStageMode(this.db, target, 4, 'analyse');
+      P.waiting4 = 'The spot check is not passed: back to Preview';
+      return;
+    }
+    if (this.batches.open()) {
+      P.waiting4 = 'A batch is being applied';
+      return;
+    }
+    for (const [s, left] of [
+      [1, () => this.remaining(target)],
+      [2, () => this.remaining2(target)],
+      [3, () => this.remaining3(target)],
+    ] as [number, () => number][]) {
+      if (getStage(this.db, target, s).mode === 'on' && left() > 0) {
+        P.waiting4 = `Waiting for stage ${s} to finish writing`;
+        return;
+      }
+    }
+    const checks = this.checksPass(target);
+    if (!checks.ok) {
+      P.waiting4 = `Waiting for the safety checks: ${checks.failing.join('; ')}`;
+      return;
+    }
+    const { batch, reason } = await w.write();
+    P.waiting4 = batch
+      ? 'A batch is being applied'
+      : (reason ?? (w.remaining() === 0 ? 'Done: nothing left to write' : null));
+    P.status4Cache = null;
   }
 
   private runAnalysis4(target: string): void {
@@ -3659,6 +3760,7 @@ export class CleanupService {
       gate: (stage.precision as { gate?: unknown }).gate ?? null,
       pauses: listFieldPauses(this.db, target, 4),
       fetcherOnline: this.fetcher().online,
+      write: P.en4Write?.status() ?? null,
     };
     P.status4Cache = { at: now, value };
     return value;

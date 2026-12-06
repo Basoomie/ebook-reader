@@ -581,6 +581,12 @@ export interface En4Settings {
   sliceBooks: number;
   /** The queue priority of its requests (the Japanese stage 4 asks at 0). */
   priority: number;
+  /**
+   * English books part E: the store ids of the spot check before On (Amazon US, Goodreads and
+   * ISBN ids added to unlabeled books, drawn across the three); On needs every one marked and none
+   * wrong.
+   */
+  spotSize: number;
 }
 
 /** The fields an English library's stage 4 decides (stage4/en/rules.ts EN_STAGE4_FIELDS). */
@@ -947,6 +953,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     rounds: 3,
     sliceBooks: 25,
     priority: -1,
+    spotSize: 50,
   },
   disk: {
     pool: 'disk1',
@@ -1712,6 +1719,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         rounds: num('Rounds of follow-up lookups per book', v.rounds, 0, 6, true),
         sliceBooks: num('Books looked at per step', v.sliceBooks, 1, 500, true),
         priority: num('Priority of its requests', v.priority, -10, 10, true),
+        spotSize: num('Store ids in the spot check', v.spotSize ?? 50, 1, 500, true),
       } satisfies En4Settings;
     }
     case 'move': {

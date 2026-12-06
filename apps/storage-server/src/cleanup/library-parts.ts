@@ -27,6 +27,7 @@ import type { SeriesLinksPass } from './series-links/pass';
 import type { WrongVolumePass } from './wrong-volume/pass';
 import type { EnStage4 } from './stage4/en/analysis';
 import type { En4Ai } from './stage4/en/ai-step';
+import type { En4Write } from './stage4/en/write';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -80,6 +81,8 @@ export class LibraryParts {
   en4: EnStage4 | null = null;
   /** English books part E: its AI check (runs in analysing4 after the lookups). */
   en4Ai: En4Ai | null = null;
+  /** English books part E: stage 4's proposals, spot check and On (stage4/en/write.ts). */
+  en4Write: En4Write | null = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;

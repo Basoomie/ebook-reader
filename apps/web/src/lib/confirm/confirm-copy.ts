@@ -922,6 +922,31 @@ export function turnOnOnlineSourcesCopy(counts: {
   };
 }
 
+/**
+ * Stage 4 On of an English library (English books part E): the changes the rules are sure of,
+ * the spot check passed, written into Calibre in batches.
+ */
+export function turnOnEnglishSourcesCopy(counts: {
+  changes: number | null;
+  review: number | null;
+}): ConfirmCopy {
+  const what =
+    typeof counts.changes !== 'number' || counts.changes <= 0
+      ? 'the changes'
+      : `${counts.changes.toLocaleString('en-US')} ${counts.changes === 1 ? 'change' : 'changes'}`;
+  return {
+    title: `Write ${what} from the online sources into Calibre?`,
+    message: [
+      'From now on this runs on its own, in batches: titles, authors, series and numbers where the rules are sure, and the Amazon US, Goodreads and ISBN ids the books lack.',
+      typeof counts.review === 'number' && counts.review > 0
+        ? `${counts.review.toLocaleString('en-US')} changes the rules aren’t sure of are not written: they wait in Review.`
+        : 'A change the rules aren’t sure of is not written: it waits in Review.',
+      'A store id another book already holds is never added. The publisher, format and edition are not written. Calibre moves a book’s folder when its title or first author changes; the reader follows. A value you change in Calibre afterwards is left alone. Each batch can be undone on this page.'
+    ],
+    confirmLabel: 'Turn on and write'
+  };
+}
+
 /** Stage 5 On (WP20f): the genres, tags and format added to each book's tags, old tags taken off. */
 export function turnOnGenresTagsCopy(counts: {
   books: number | null;

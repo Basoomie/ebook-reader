@@ -93,10 +93,10 @@ export const EN_RULES: LangRules = {
   versions: null,
   labels: null,
   fetchSites: [...ENGLISH_BOOK_FETCH_SITES, 'ranobedb'],
-  // Part D: stage 4's lookups and rules, Preview only (On and the AI check are part E); the new
-  // arrivals don't run it yet.
+  // Part D: stage 4's lookups and rules; part E: its AI check, and On after its spot check
+  // (cleanup-service.ts setMode, stage4/en/write.ts). The new arrivals don't run it yet.
   stage4: 'en',
-  previewOnly: [4],
+  previewOnly: [],
   arrivalStages: [2, 3],
 };
 

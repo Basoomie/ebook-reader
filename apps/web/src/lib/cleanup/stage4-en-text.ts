@@ -97,6 +97,96 @@ export interface En4Status {
   gate: En4Gate | null;
   pauses: { field: string; reason: string; detail: string | null }[];
   fetcherOnline: boolean;
+  /** Part E: stage 4 On's proposals, the spot check and what was written (null before). */
+  write?: En4Write | null;
+}
+
+/** Part E: the proposals made from the decided changes and the spot check of their store ids. */
+export interface En4Write {
+  progress: {
+    analysisId: string;
+    proposedAt: number;
+    books: number;
+    auto: Record<string, number>;
+    review: Record<string, number>;
+    held: { elsewhere: number; twice: number; paused: number; undone: number };
+  } | null;
+  spot: { size: number; right: number; wrong: number; open: number };
+  spotPassed: boolean;
+  remaining: number;
+  written: number;
+}
+
+export type En4SpotKind = 'amazon' | 'goodreads' | 'isbn';
+
+export const EN4_SPOT_KIND_NAMES: Record<string, string> = {
+  amazon: 'Kindle id (Amazon US)',
+  goodreads: 'Goodreads id',
+  isbn: 'ISBN'
+};
+
+export interface En4SpotItem {
+  uuid: string;
+  calibreId: number | null;
+  kind: En4SpotKind;
+  value: string;
+  position: number;
+  verdict: 'right' | 'wrong' | null;
+  title: string | null;
+  authors: string[] | null;
+  url: string | null;
+  from: string | null;
+}
+
+const WRITE_FIELD_NAMES: Record<string, string> = {
+  title: 'titles',
+  authors: 'author lists',
+  series: 'series and numbers',
+  identifiers: 'store id changes'
+};
+
+function sum(r: Record<string, number>): number {
+  return Object.values(r).reduce((a, b) => a + b, 0);
+}
+
+/**
+ * The card's lines about stage 4 On: what would be written (automatic, per field), what waits in
+ * Review, the store ids held back and why, and what is written and left.
+ */
+export function en4WriteLines(w: En4Write | null | undefined): string[] {
+  if (!w?.progress) return [];
+  const p = w.progress;
+  const lines: string[] = [];
+  const auto = Object.entries(p.auto).filter(([, v]) => v > 0);
+  if (auto.length)
+    lines.push(
+      `Would write ${n(sum(p.auto))} changes on ${n(p.books)} books: ${auto
+        .map(([f, v]) => `${n(v)} ${WRITE_FIELD_NAMES[f] ?? f}`)
+        .join(', ')}.`
+    );
+  else lines.push('Nothing to write: no change is sure.');
+  if (sum(p.review) > 0) lines.push(`${n(sum(p.review))} changes wait in Review.`);
+  const h = p.held;
+  const held: string[] = [];
+  if (h.elsewhere) held.push(`${n(h.elsewhere)} another book holds (to Review)`);
+  if (h.twice) held.push(`${n(h.twice)} found for two books (to Review)`);
+  if (h.paused) held.push(`${n(h.paused)} of a paused kind (left out)`);
+  if (h.undone) held.push(`${n(h.undone)} an Undo took back (left out)`);
+  if (held.length) lines.push(`Store ids held back: ${held.join(', ')}.`);
+  if (w.written > 0 || w.remaining > 0)
+    lines.push(`Written: ${n(w.written)}${w.remaining > 0 ? `, ${n(w.remaining)} left` : ''}.`);
+  return lines;
+}
+
+/** The spot check's line: how many are marked, and what On waits for. */
+export function en4SpotLine(w: En4Write | null | undefined): string | null {
+  if (!w?.progress || w.spot.size === 0) return null;
+  const s = w.spot;
+  if (s.wrong > 0)
+    return `Spot check: ${n(s.wrong)} marked wrong. On stays off until the cause is fixed and the run proposed again.`;
+  if (s.open > 0)
+    return `Spot check: ${n(s.right)} of ${n(s.size)} store ids marked right. Open each link and mark it; On needs every one right.`;
+  return `Spot check passed: all ${n(s.size)} store ids right.`;
 }
 
 /** Whether a stage-4 status is an English library's. */
