@@ -412,3 +412,115 @@ describe('series under two names: a side holds every spelling of its key', () =>
     }
   });
 });
+
+describe('series under two names: the kept name (2026-12-06, the user: keep RanobeDB’s name)', () => {
+  const LONG = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜';
+  // RanobeDB spells the wave dash as a full-width tilde: the same key.
+  const RDB = { id: '4239', name: '本好きの下剋上 ～司書になるためには手段を選んでいられません～' };
+  let dir: string;
+  let db: Database.Database;
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const setup = (rdbLong: boolean) => {
+    dir = makeTempDir('series-pairs-kept-');
+    db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    const books: SpLibraryBook[] = [
+      {
+        uuid: 'u57900',
+        calibreId: 57900,
+        title: '【合本版 第一部】本好きの下剋上（全3巻）',
+        authors: ['香月美夜'],
+        identifiers: {},
+        series: '本好きの下剋上',
+        index: 3.9,
+      },
+      ...[1, 2, 3].map((n) => ({
+        uuid: `u${n}`,
+        calibreId: n,
+        title: `${LONG} 第一部 兵士の娘${n}`,
+        authors: ['香月美夜'],
+        identifiers: {},
+        series: LONG,
+        index: n,
+      })),
+    ];
+    const facts = new Map<string, SpFacts>();
+    facts.set('u57900', {
+      kind: 'omnibus',
+      own: [books[0].title],
+      amazonSeries: LONG,
+      ranobedbSeries: null,
+      bookwalkerUrl: null,
+      asin: null,
+    });
+    for (const b of books.slice(1))
+      facts.set(b.uuid, {
+        kind: 'full',
+        own: [b.title],
+        amazonSeries: null,
+        ranobedbSeries: rdbLong ? RDB : null,
+        bookwalkerUrl: null,
+        asin: null,
+      });
+    const planned: string[] = [];
+    const pass = new SeriesPairs({
+      db,
+      source: { books: () => books, facts: (_l, u) => facts.get(u) ?? null, stamp: () => 1 },
+      batches: {
+        plan: async (_lib: string, o: { analysisId?: string }) => {
+          const n = db
+            .prepare(
+              `UPDATE proposed_changes SET state = 'applied' WHERE analysis_id = ? AND state = 'proposed' AND class = 'auto'`,
+            )
+            .run(o.analysisId).changes;
+          if (!n) return { batch: null, reason: 'Nothing left to write' };
+          planned.push(String(o.analysisId));
+          return { batch: { id: `b${planned.length}` } as never, reason: null };
+        },
+      },
+      targetLibrary: () => LIB,
+      writeWait: () => null,
+    });
+    const run = async () => {
+      for (let i = 0; i < 200; i++) {
+        const r = await pass.step();
+        if (r === 'idle' || r === 'wait') return;
+      }
+    };
+    const proposals = () =>
+      db
+        .prepare(
+          `SELECT calibre_id, new_json, state FROM proposed_changes WHERE source = 'series-pairs' ORDER BY calibre_id`,
+        )
+        .all() as { calibre_id: number; new_json: string; state: string }[];
+    return { pass, run, proposals };
+  };
+
+  it('keeps the long name RanobeDB gives the series: only the 合本 moves, its number kept', async () => {
+    const { pass, run, proposals } = setup(true);
+    pass.setMode('on');
+    await run();
+    await run();
+    const row = db.prepare('SELECT answer, kept_name FROM series_pairs').get();
+    expect(row).toEqual({ answer: 'merge', kept_name: LONG });
+    expect(proposals()).toEqual([
+      { calibre_id: 57900, new_json: JSON.stringify({ name: LONG, index: 3.9 }), state: 'applied' },
+    ]);
+    // The merge is recorded with the name it kept, for stage 4 (mergedInto).
+    expect(
+      db.prepare('SELECT decision, decided_by, kept FROM series_pair_decisions').get(),
+    ).toEqual({ decision: 'merged', decided_by: 'rules', kept: LONG });
+  });
+
+  it('without RanobeDB naming the long name, the short name is kept as before', async () => {
+    const { pass, run, proposals } = setup(false);
+    pass.setMode('analyse');
+    await run();
+    expect(db.prepare('SELECT kept_name FROM series_pairs').get()).toEqual({
+      kept_name: '本好きの下剋上',
+    });
+    expect(proposals().map((p) => p.calibre_id)).toEqual([1, 2, 3]);
+  });
+});

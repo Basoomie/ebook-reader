@@ -10,6 +10,7 @@ import {
   PROPOSED_RULE_IDS,
   answerPair,
   commonName,
+  keptName,
   libraryPairs,
   pairGroup,
   pairSignals,
@@ -548,6 +549,37 @@ describe('an edition is never a spelling of its main series (rule B, 2026-12-02)
     expect(spinoffWord('新装版')).toBe('新装版');
     expect(pairGroup('お前は俺のモノだろ？', 'お前は俺のモノだろ?~俺様社長の独占溺愛~').group).toBe(
       'subtitle',
+    );
+  });
+});
+
+// The name a merge keeps (2026-12-06, the user's "Keep RanobeDB's name").
+describe('keptName', () => {
+  const HZ = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜';
+  const rdb = (id: string, name: string) => ({ ranobedbSeries: { id, name } });
+  it('keeps the long name RanobeDB names the series by', () => {
+    const long = [1, 2, 3].map((i) => book(i, `${HZ} 第一部 ${i}`, i, rdb('4239', HZ)));
+    expect(keptName({ short: '本好きの下剋上', long: HZ }, [book(9, '合本', 3.9)], long)).toBe(HZ);
+    expect(
+      keptName(
+        { short: '本好きの下剋上', long: HZ },
+        [book(9, '合本', 3.9, rdb('4239', HZ))],
+        long,
+      ),
+    ).toBe(HZ);
+  });
+  it('keeps the short name when its books carry a RanobeDB series of their own', () => {
+    const long = [book(1, 'GOSICK 新大陸編', 1, rdb('2', 'GOSICK 新大陸編'))];
+    const short = [book(5, 'GOSICK', 1, rdb('1', 'GOSICK -ゴシック-'))];
+    expect(keptName({ short: 'GOSICK', long: 'GOSICK 新大陸編' }, short, long)).toBe('GOSICK');
+  });
+  it('keeps the short name without RanobeDB, or when RanobeDB names the short one', () => {
+    expect(
+      keptName({ short: '無責任', long: '無責任シリーズ' }, [book(1, 'a', 1)], [book(2, 'b', 1)]),
+    ).toBe('無責任');
+    const long = [book(1, 'x', 1, rdb('7', '忘却探偵'))];
+    expect(keptName({ short: '忘却探偵', long: '忘却探偵シリーズ' }, [book(2, 'y', 2)], long)).toBe(
+      '忘却探偵',
     );
   });
 });
