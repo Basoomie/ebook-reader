@@ -2755,9 +2755,14 @@ export class Stage4Analysis {
     const into = new Map<string, string>();
     for (const r of this.db
       .prepare(
-        `SELECT name_a, name_b, decided_by FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
+        `SELECT name_a, name_b, decided_by, kept FROM series_pair_decisions WHERE library_id = ? AND decision = 'merged'`,
       )
-      .all(libraryId) as { name_a: string; name_b: string; decided_by: string }[]) {
+      .all(libraryId) as {
+      name_a: string;
+      name_b: string;
+      decided_by: string;
+      kept: string | null;
+    }[]) {
       const [short, long] =
         seriesKey(r.name_a).length <= seriesKey(r.name_b).length
           ? [r.name_a, r.name_b]
@@ -2765,7 +2770,8 @@ export class Stage4Analysis {
       // A merge the rules recorded of an edition into its main series does not stand (series
       // pairs keep an edition apart since 2026-12-02); one you chose does.
       if (r.decided_by === 'rules' && pairGroup(short, long).group === 'spinoff') continue;
-      const keptName = commonName(short, long).name;
+      // The name the merge kept (recorded since cleanup.db 68), else the short name as before.
+      const keptName = r.kept ?? commonName(short, long).name;
       const kept = seriesKey(keptName);
       const other = kept === seriesKey(short) ? seriesKey(long) : seriesKey(short);
       map.set(kept, (map.get(kept) ?? new Set()).add(other));

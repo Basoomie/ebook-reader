@@ -79,6 +79,21 @@ describe('mergedInto', () => {
     expect(into.get(seriesKey('忘却探偵シリーズ'))).toBe('忘却探偵');
     expect(analysis.mergedSeries(LIB)!.get(seriesKey('ヘルモード'))?.size).toBe(1);
   });
+
+  it('a merge that kept the long name (recorded since cleanup.db 68) maps the short name to it', () => {
+    const { db, decide, analysis } = make();
+    const long = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜';
+    decide('本好きの下剋上', long);
+    db.prepare(`UPDATE series_pair_decisions SET kept = ? WHERE name_a = '本好きの下剋上'`).run(
+      long,
+    );
+    const into = analysis.mergedInto(LIB)!;
+    expect(into.get(seriesKey('本好きの下剋上'))).toBe(long);
+    expect(into.has(seriesKey(long))).toBe(false);
+    expect([...analysis.mergedSeries(LIB)!.get(seriesKey(long))!]).toEqual([
+      seriesKey('本好きの下剋上'),
+    ]);
+  });
 });
 
 // The series step orders a book whose decided name was merged into its current one (2026-11-29:

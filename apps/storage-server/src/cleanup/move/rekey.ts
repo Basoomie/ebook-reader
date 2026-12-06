@@ -126,8 +126,8 @@ export function rekeyCleanupState(
         db
           .prepare(
             `INSERT OR IGNORE INTO series_pair_decisions
-               (library_id, name_a, name_b, decision, decided_at, decided_by, note)
-             SELECT ?, name_a, name_b, decision, decided_at, decided_by, note
+               (library_id, name_a, name_b, decision, decided_at, decided_by, note, kept)
+             SELECT ?, name_a, name_b, decision, decided_at, decided_by, note, kept
              FROM series_pair_decisions
              WHERE library_id = ? AND (name_a IN (${inList}) OR name_b IN (${inList}))`,
           )

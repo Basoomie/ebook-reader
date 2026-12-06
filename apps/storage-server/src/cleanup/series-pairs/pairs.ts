@@ -151,6 +151,33 @@ export function commonName(short: string, long: string): { name: string; cut: bo
   return { name: unwrapSeries(n || short.trim()), cut: false };
 }
 
+/**
+ * The name a merge keeps, from the pair's books: the long name where RanobeDB names the series by
+ * it (at least half of the long name's main books carry it as their RanobeDB series, no book of
+ * either name carries the short one, and no book under the short name carries a RanobeDB series of
+ * its own: GOSICK beside GOSICK 新大陸編 are two series), else the short name (commonName). 2026-12-06, the
+ * user's "Keep RanobeDB's name": 本好きの下剋上 〜司書になるためには手段を選んでいられません〜's 33
+ * books, RanobeDB's series 4239, were to be renamed to 本好きの下剋上, the name of one 合本.
+ */
+export function keptName(
+  pair: { short: string; long: string },
+  short: PairBook[],
+  long: PairBook[],
+): string {
+  const base = commonName(pair.short, pair.long).name;
+  const shortKey = seriesKey(pair.short);
+  const longKey = seriesKey(pair.long);
+  const rdbKey = (b: PairBook) => (b.ranobedbSeries?.name ? seriesKey(b.ranobedbSeries.name) : '');
+  if ([...short, ...long].some((b) => rdbKey(b) === shortKey)) return base;
+  const main = long.filter((b) => b.kind === 'full' || b.kind === 'special edition');
+  if (!main.length) return base;
+  const carriers = main.filter((b) => rdbKey(b) === longKey);
+  const ids = new Set(carriers.map((b) => b.ranobedbSeries!.id));
+  if (short.some((b) => b.ranobedbSeries && !ids.has(b.ranobedbSeries.id))) return base;
+  const carry = carriers.length;
+  return carry * 2 >= main.length ? unwrapSeries(pair.long.trim()) : base;
+}
+
 /** One Calibre book under one of the two names, with what stage 4 stored about its series. */
 export interface PairBook {
   uuid: string;
