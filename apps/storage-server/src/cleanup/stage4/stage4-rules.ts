@@ -118,7 +118,12 @@ import {
 // don't print is still the book when identifying it (このすば 3「…ダクネスさん。」).
 // 30: one work in parts whose first part has no number counts from the later parts' numbers less
 // their places (series-order.ts; アリアレイン 上 no number, 中 2, 下 3 had become 2, 3, 4).
-export const STAGE4_RULES_VERSION = 30;
+// 31: a side book listed in RanobeDB's list right after a side book on its number, only side
+// entries or none between them and the dates agreeing, follows it automatically (series-order.ts
+// SIDE_AFTER_SIDE; このすば よりみち4回目！ 17.7 had been held at 4).
+// 32: rules 31's neighbours are kept when sure on the number Calibre holds, not the step's
+// start (a rules deploy clears the series order first: よりみち3回目！ started from the models' 17.5).
+export const STAGE4_RULES_VERSION = 32;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

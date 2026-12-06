@@ -46,6 +46,8 @@ export const PART_PLACE = 'its place in the series list (a later part, counted s
 export const SIDE_LIST_COUNTED = 'its place in the series list, between volumes on their places';
 /** A side book after a volume in the list, none missing between them, its date agreeing. */
 export const SIDE_LISTED_SURE = 'listed and published';
+/** A side book right after a side book on its number in RanobeDB's list, its date agreeing. */
+export const SIDE_AFTER_SIDE = 'listed next after a side book';
 
 export type ValueFrom = 'store' | 'models' | 'guess' | 'calibre' | 'user';
 
@@ -1680,6 +1682,49 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
           if (listedSure) how = SIDE_LISTED_SURE;
         }
       }
+      // A side book listed in RanobeDB's list right after a side book that is on its number: in
+      // the book's own answer of that list (the whole list in one answer) every entry between the
+      // two is a side entry or no entry at all, both follow the same volume, Calibre holds the
+      // earlier one's number, and the dates agree (no volume of the library published between
+      // them): it follows that side book (rules 31: このすば よりみち4回目！, listed 27 after
+      // よりみち3回目！ 21 on 17.6, RanobeDB's places 22-26 empty, had been held at 4, 2026-12-06).
+      let afterSide: Work | null = null;
+      if (before && !listedSure && listPick === 'ranobedb' && w.b.date !== null) {
+        const prev = works
+          .filter((o) => o !== w && o.listOrder !== null && o.listOrder < w.listOrder!)
+          .sort((a, c) => c.listOrder! - a.listOrder!)[0];
+        const entries = new Map<number, string | null>();
+        for (const e of w.b.pool)
+          if (e.from === 'ranobedb' && e.order != null) entries.set(e.order, e.type ?? null);
+        // Kept: sure, on the number Calibre holds. Not the step's start (m.b.index): on a rules
+        // deploy the series order is cleared before deciding, so a book whose stored answer differs
+        // (よりみち3回目！ the models' 17.5) starts from that pending number, and the live run held
+        // よりみち4回目！ although Calibre and the step both had 3回目 on 17.6 (2026-12-06).
+        const kept = (m: Work) => !m.guess && m.index !== null && m.index === m.b.calibreIndex;
+        if (
+          prev &&
+          sides.includes(prev) &&
+          placed.includes(prev) &&
+          kept(prev) &&
+          kept(before) &&
+          Math.floor(prev.index!) === Math.floor(before.index!) &&
+          prev.index! > before.index! &&
+          entries.has(prev.listOrder!) &&
+          [...entries].every(
+            ([o, t]) => o <= prev.listOrder! || o >= w.listOrder! || (t !== null && t !== 'main'),
+          ) &&
+          prev.b.date !== null &&
+          prev.b.date <= w.b.date &&
+          !numbered.some(
+            (m) =>
+              Math.floor(m.index!) > Math.floor(prev.index!) &&
+              (m.b.date === null || m.b.date <= w.b.date!),
+          )
+        ) {
+          afterSide = prev;
+          how = SIDE_AFTER_SIDE;
+        }
+      }
       if (!before && w.b.date !== null) {
         for (const m of numbered)
           if (m.b.date !== null && m.b.date <= w.b.date && (!before || m.index! > before.index!))
@@ -1743,6 +1788,8 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
         : Math.max(0, ...numbered.map((m) => Math.floor(m.index!)));
       const n = nextSide(base, used);
       used.add(n);
+      // (Only after that side book: a free number below it is the list's plain placement.)
+      if (afterSide && n <= afterSide.index!) how = 'listed';
       set(
         w,
         n,

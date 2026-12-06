@@ -32,6 +32,7 @@ import { presentBookCount } from './handoff';
 import { getSettings } from './settings';
 import { listFieldPauses } from './stage2-gate';
 import { heldByGroup } from './format-gate';
+import { stage5Holds } from './stage5/hold';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
 import { readStage4ExtrasAsync, type Stage4Extras } from './stage4/snapshot4';
@@ -627,8 +628,13 @@ export class Stage2Batches {
     // Manga D2: stages 4 and 5 hold a field by its group's gate (format-gate.ts): the text
     // group's pause holds text books, the manga group's manga and image-only books.
     const plain = new Set(pauses.map((p) => p.field).flatMap(expand));
+    // Stage 5's gate pauses term sets (genres, story tags), not the field: a change is held only
+    // when it adds a paused term for its book's group (stage5/hold.ts; it had held every manga
+    // book's format tag, 2026-12-06).
+    const holds5 =
+      this.stage === 5 ? stage5Holds(this.db, libraryId, pauses, settings.tagList) : null;
     const isHeld =
-      this.stage === 4 || this.stage === 5
+      this.stage === 4
         ? heldByGroup(this.db, libraryId, pauses, expand)
         : (_uuid: string, field: string) => plain.has(field);
     const written: ReadonlySet<string> | null =
@@ -681,7 +687,12 @@ export class Stage2Batches {
     const twice: { id: number; reason: string }[] = [];
     const twoValues = new Set<string>();
     for (const r of rows) {
-      if (isHeld(r.calibre_uuid, r.field)) continue;
+      if (
+        holds5
+          ? holds5(r.calibre_uuid, r.new_json, r.evidence_json)
+          : isHeld(r.calibre_uuid, r.field)
+      )
+        continue;
       if (written && !written.has(r.field)) continue;
       const key = `${r.calibre_uuid}|${r.field}`;
       if (twoValues.has(key)) {

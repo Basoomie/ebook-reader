@@ -471,6 +471,11 @@ export interface RunProgress {
   >;
   check: { fields: number; same: number; differ: { calibreId: number; field: string }[] } | null;
   /**
+   * S5_REDO_VERSION this run's held stage-5 changes were proposed again at (2026-12-06: the
+   * library's stage 5 had deleted them; arrivals runs 23-46 of manga-library had written none).
+   */
+  s5Redo?: number;
+  /**
    * Manga part A: the run's books tagged マンガ or 画像のみ after stage 5's tags were written,
    * moved to the manga library in the same run (its card's mode: Preview lists, On moves).
    */
@@ -680,6 +685,61 @@ const EARLY_MAX_BOOKS = 7;
  * an older version is compared again once.
  */
 export const ARRIVAL_PICTURES_VERSION = 2;
+/**
+ * Earlier On runs whose stage 5 held changes (a paused field) are proposed again once from their
+ * stored decisions, before a later On run writes what earlier runs held (heldAnalyses): the
+ * library's stage 5 had deleted them (2026-12-06, manga books without a format tag).
+ */
+export const S5_REDO_VERSION = 1;
+
+/**
+ * The earlier On runs of a library whose held stage-5 changes are proposed again (S5_REDO_VERSION):
+ * each run's stage-4 view and the books with no change of the run written, queued or undone;
+ * `done()` records the run as done. Shared with the rehearsal (scripts/s5-hold-rehearse.ts).
+ */
+export function heldRuns5(
+  db: Database.Database,
+  libraryId: string,
+  runId: number,
+): { runId: number; view: Stage4Progress; uuids: string[]; done: () => void }[] {
+  const runs = db
+    .prepare(
+      `SELECT id, progress_json FROM calibre_arrival_runs
+       WHERE library_id = ? AND mode = 'on' AND state = 'done' AND id <> ? ORDER BY id`,
+    )
+    .all(libraryId, runId) as { id: number; progress_json: string }[];
+  const settled = db.prepare(
+    `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+     WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5
+       AND analysis_id = ? AND state NOT IN ('proposed', 'skipped') LIMIT 1`,
+  );
+  const books = db.prepare(
+    `SELECT calibre_uuid FROM stage4_books WHERE analysis_id = ? AND state = 'proposed' ORDER BY calibre_id`,
+  );
+  const out = [];
+  for (const r of runs) {
+    const p = JSON.parse(r.progress_json) as RunProgress;
+    if ((p.s5Redo ?? 0) >= S5_REDO_VERSION) continue;
+    if (!p.stage4 || !((p.writes?.s5?.held ?? 0) > 0)) continue;
+    const aid = arrivalAnalysisId(r.id);
+    const uuids = (books.all(p.stage4.analysisId) as { calibre_uuid: string }[])
+      .map((x) => x.calibre_uuid)
+      .filter((u) => !settled.get(libraryId, u, aid));
+    out.push({
+      runId: r.id,
+      view: p.stage4,
+      uuids,
+      done: () => {
+        p.s5Redo = S5_REDO_VERSION;
+        db.prepare('UPDATE calibre_arrival_runs SET progress_json = ? WHERE id = ?').run(
+          JSON.stringify(p),
+          r.id,
+        );
+      },
+    });
+  }
+  return out;
+}
 
 /**
  * The compare's reading and measuring keep every reader process busy for up to this long under
@@ -3877,7 +3937,11 @@ export class BookArrivals {
         : redecide
           ? 'stage2'
           : run.mode === 'on' &&
-              [2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length)
+              ([2, 4, 5].some((st) => this.heldAnalyses(st, libraryId, run.id).length) ||
+                // Earlier runs' stage-5 changes still to propose again (S5_REDO_VERSION): the old
+                // library step had deleted them, so nothing is open until the write step's redo
+                // (2026-12-06: run 50 found no new file and never reached it).
+                heldRuns5(this.db, libraryId, run.id).length > 0)
             ? 'write2'
             : 'check',
     );
@@ -4368,6 +4432,7 @@ export class BookArrivals {
       waitFor(p, 'batch', `Writing stage ${stage}'s changes to Calibre`);
       return 'wait';
     }
+    if (stage === 5) this.reproposeHeld5(libraryId, run.id);
     // Changes an earlier run held (a field its gate paused, resumed since): written now, through
     // the same planner and its checks (a book changed in Calibre since is skipped).
     for (const older of this.heldAnalyses(stage, libraryId, run.id)) {
@@ -4434,6 +4499,26 @@ export class BookArrivals {
 
   private emptyScope(p: RunProgress): boolean {
     return p.scope.import.length + p.scope.hand.length === 0;
+  }
+
+  /**
+   * Earlier On runs whose stage 5 held changes are proposed again once (S5_REDO_VERSION) from
+   * their stored decisions and the library as it is now: only books with no change of the run
+   * written, queued or undone (one the run's own write skipped is decided again as well).
+   */
+  reproposeHeld5(libraryId: string, runId: number): number {
+    const s5 = this.s5Of(libraryId);
+    if (!s5) return 0;
+    let n = 0;
+    for (const r of heldRuns5(this.db, libraryId, runId)) {
+      const k = r.uuids.length ? s5.repropose(r.view, r.uuids) : 0;
+      n += k;
+      r.done();
+      this.deps.log?.(
+        `New arrivals: run ${r.runId}: its held stage-5 changes proposed again (${k} books)`,
+      );
+    }
+    return n;
   }
 
   /**

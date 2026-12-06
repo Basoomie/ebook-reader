@@ -93,6 +93,7 @@ import {
   RDB_PLACE_SURE,
   SIDE_COUNTED,
   SIDE_LISTED_SURE,
+  SIDE_AFTER_SIDE,
   plainVolume,
   type SeriesChoice,
 } from './series-order';
@@ -1057,6 +1058,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // And a side book listed after the volume just before it, none missing between them, its
     // date agreeing and both neighbours on their numbers (rules 12: the 20 books of the library
     // it moves, 19 right by the labels or before and after, 1 by its publisher's date).
+    // And a side book right after a side book on its number in RanobeDB's list, only side
+    // entries (or none) between them and the dates agreeing (rules 31: このすば よりみち4回目！).
     const convention =
       !!so &&
       ((/^the reading order/u.test(so.from) && decidedN !== null && decidedN === oldSeries.index) ||
@@ -1065,6 +1068,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         so.from === PART_PLACE ||
         so.from.startsWith(`a side book ${SIDE_LISTED_SURE} after volume `) ||
         so.from.startsWith(`a side book ${SIDE_COUNTED} after volume `) ||
+        so.from.startsWith(`a side book ${SIDE_AFTER_SIDE} after volume `) ||
         /^the reading order \(the series list/u.test(so.from));
     // A number written as a best guess is not kept against a confirmed one ((仮)花嫁 3 and 8).
     const writtenIndex =

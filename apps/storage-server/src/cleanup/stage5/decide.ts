@@ -40,8 +40,10 @@ import type { Format } from '../stage4/rules-v3';
  *   IMAGE_ONLY_MAX_CHARS) for a text format decided from a store record (manga-library: 46 books,
  *   e.g. 学戦都市アスタリスク, 907 characters, would have lost 画像のみ for ライトノベル): the file's
  *   own fact stays, the text format's tag is not added (`pictureOnly`).
+ * 7 (2026-12-06): a manga's terms only from the sources (`mangaOwn`), no ラブコメ from romance and
+ *   comedy side by side, Wikipedia's 異世界転生 is isekai only.
  */
-export const STAGE5_RULES_VERSION = 6;
+export const STAGE5_RULES_VERSION = 7;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -94,21 +96,59 @@ export function ownTerms(i: OwnInputs): OwnTerms {
 }
 
 /**
+ * Titles that name another kind of book than a story (fanbooks, guides, art books, mooks): a
+ * manga's story genres say nothing about them (公女殿下の家庭教師 cura画集 took 異世界 from the
+ * work's Wikipedia page), and マンガ is not their format (夏目友人帳公式ファンブック).
+ */
+export const NOT_A_STORY_TITLE =
+  /ファンブック|ガイドブック|公式ガイド|スターティングガイド|画集|アートワーク|art ?works?|設定資料|表紙集|イラスト集|ビジュアルブック|visual ?book|写真集|ムック/i;
+
+/** The text says this book is the comic of an anime (超かぐや姫！: 「話題のアニメをコミカライズ」). */
+/** A manga magazine's issue holds many series: its blurb names theirs (月刊ビッグガンガン: 転生). */
+const MANGA_MAGAZINE = /マンガ雑誌|コミック・アニメ・BLの雑誌/;
+/** A magazine's issue by its title (月刊ビッグガンガン 2026 Vol.05 has no store categories). */
+const MAGAZINE_ISSUE = /(月刊|週刊|隔週刊|増刊).*(\d{4}|vol\.?\s*\d|号)|\d{4}年.*号/i;
+/** A store category naming a comic (the generic 「コミック・ラノベ・BL」 aside). */
+const A_COMIC = /マンガ(?!雑誌)|まんが|漫画|^コミック$|コミックス/;
+const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画化|マンガ化)/;
+
+/**
  * A manga's own terms from the sources (manga genres from the catalogs, 2026-12-05; "genres are
- * facts": a term is written only when a source states it): the models' terms are dropped except
- * the ones that held on both blind samples (`modelTerms`) and the adaptation tags, and every
- * term a source states (`stated`: the publisher, Wikipedia, MyAnimeList AND AniList) is added.
+ * facts": a term is written only when a source states it): every term a source states (`stated`:
+ * the publisher, Wikipedia, MyAnimeList AND AniList) with RanobeDB's and the store rules' terms.
+ *
+ * 2026-12-06 (the user: "correct tags, even if they're sparse, is better than nothing"; measured on
+ * the 333 labeled manga): the models' genres and story tags are dropped (their own terms were
+ * 94 % right: 学園 on a university dorm, モダン on SPY×FAMILY), the manga adaptation is never a
+ * manga's (14 labeled comicalizations got コミカライズ for being one), the anime adaptation only
+ * where the text doesn't call the book the comic of an anime, and a book whose title names
+ * another kind (`NOT_A_STORY_TITLE`) or a manga magazine's issue gets no term at all.
  */
 export function mangaOwn(
   own: OwnTerms,
   stated: ReadonlyMap<string, string>,
-  modelTerms: ReadonlySet<string>,
+  book: {
+    title: string;
+    adaptationText: string;
+    categories?: readonly string[] | null;
+    /** Stage 4's decided format; undefined = a manga. */
+    format?: string | null;
+  },
 ): OwnTerms {
+  if (NOT_A_STORY_TITLE.test(book.title)) return { ...own, terms: {} };
+  const cats = book.categories ?? [];
+  if (cats.some((c) => MANGA_MAGAZINE.test(c)) || MAGAZINE_ISSUE.test(book.title))
+    return { ...own, terms: {} };
+  // A picture book that isn't a comic (photo books, magazines, self-help scans: 屋久島's
+  // 「緑色の異世界」, a 恋愛心理 category) has no story: terms only for a comic.
+  if (book.format !== undefined && book.format !== 'manga' && !cats.some((c) => A_COMIC.test(c)))
+    return { ...own, terms: {} };
+  const comicOfAnime = COMIC_OF_ANIME.test(book.adaptationText);
   const terms: Record<string, Source[]> = {};
   for (const [id, src] of Object.entries(own.terms)) {
-    const keep = src.filter(
-      (x) => x !== 'models' || modelTerms.has(id) || BY_ID.get(id)?.kind === 'adaptation',
-    );
+    if (id === 'manga') continue;
+    if (id === 'anime' && comicOfAnime) continue;
+    const keep = src.filter((x) => x !== 'models' || id === 'anime');
     if (keep.length) terms[id] = keep;
   }
   for (const id of stated.keys()) {

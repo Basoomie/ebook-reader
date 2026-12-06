@@ -75,7 +75,7 @@ import {
 } from './prompt';
 import { BY_ID, FORMAT_TAGS, GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
 import { CATALOG_RULES_VERSION } from './catalogs/lookup';
-import { catalogTerms, MANGA_MODEL_TERMS } from './catalogs/rules';
+import { catalogTerms } from './catalogs/rules';
 import type { CatalogResult } from './catalogs/lookup';
 import { unitKeyOf, type MangaCatalogs } from './catalogs/store';
 
@@ -167,6 +167,12 @@ export interface Stage5Counts {
   outsideChanged: number;
   /** Books left alone because a stage-5 change of theirs is in a batch now. */
   inBatch: number;
+  /**
+   * Books an On new-arrivals run's stage-5 change still waits for (held by a paused field): left
+   * as they are, that run's change is written by the next On run (2026-12-06: deleting them left
+   * manga-library's new books without a format tag).
+   */
+  arrivals?: number;
 }
 
 export interface Stage5Progress {
@@ -1066,7 +1072,12 @@ export class Stage5 {
               mal: c?.mal ?? null,
               ani: c?.ani ?? null,
             }),
-            MANGA_MODEL_TERMS,
+            {
+              title: ev.evidence.title,
+              adaptationText: adaptationText(ev.evidence),
+              categories: ev.evidence.amazon_categories,
+              format: ev.evidence.format,
+            },
           );
         }
         if (own.asked) p.asked += 1;
@@ -1238,7 +1249,7 @@ export class Stage5 {
     };
     const mangaView = viewOf('manga');
     const m = { models: mangaView(fromParts('models')), final: mangaView(fromParts('final')) };
-    const mBelow = belowBars(m.final, settings.gate.stage5);
+    const mBelow = belowBars(m.final, settings.gate.stage5Manga);
     const mHeld = {
       genres: mBelow.some((b) => b.startsWith('genres')),
       tags: mBelow.some((b) => b.startsWith('tags')),
@@ -1329,6 +1340,21 @@ export class Stage5 {
     );
     // Never one a batch item still points at (skipped in a batch that failed): deleting it broke
     // the item's reference and failed stage 5 (FOREIGN KEY, 2026-11-28; stage 2 already spares them).
+    // An On new-arrivals run's change still open for the book (held by a paused field) is that
+    // run's to write (the next On run writes it, arrivals/run.ts heldAnalyses): never deleted or
+    // replaced here (2026-12-06: this step deleted them and proposed only removals in their place).
+    const arrivalOpen = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT calibre_uuid FROM proposed_changes INDEXED BY proposed_changes_book
+             WHERE library_id = ? AND calibre_uuid IN (${ph}) AND field = 'tags' AND stage = 5
+               AND state = 'proposed' AND analysis_id IN (
+                 SELECT 'arrivals:' || id FROM calibre_arrival_runs WHERE mode = 'on' AND state <> 'failed')`,
+          )
+          .all(p4.libraryId, ...uuids) as { calibre_uuid: string }[]
+      ).map((r) => r.calibre_uuid),
+    );
     const del = this.db.prepare(
       `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state IN ('proposed', 'skipped')
@@ -1345,6 +1371,10 @@ export class Stage5 {
         n += 1;
         if (busy.has(b.uuid)) {
           c.inBatch += 1;
+          continue;
+        }
+        if (arrivalOpen.has(b.uuid)) {
+          c.arrivals = (c.arrivals ?? 0) + 1;
           continue;
         }
         const inside = in4.has(b.uuid);

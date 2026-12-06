@@ -130,6 +130,10 @@ export function stage5CountsLine(c: Stage5Counts): string {
       `${n(c.outside)} books stage 4 never read (old tags taken off only: ${n(c.outsideChanged)})`
     );
   if (c.inBatch > 0) parts.push(`${n(c.inBatch)} books in a batch now (left as they are)`);
+  if ((c.arrivals ?? 0) > 0)
+    parts.push(
+      `${n(c.arrivals ?? 0)} books whose new-arrivals change is still waiting (left for it)`
+    );
   return parts.join(' · ');
 }
 
