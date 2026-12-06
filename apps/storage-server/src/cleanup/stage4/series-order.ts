@@ -150,7 +150,7 @@ const ROMAN: Record<string, number> = (() => {
   return r;
 })();
 
-function kanjiNumber(s: string): number | null {
+export function kanjiNumber(s: string): number | null {
   let total = 0;
   let cur = 0;
   for (const ch of s) {

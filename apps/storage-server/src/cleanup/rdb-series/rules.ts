@@ -20,7 +20,7 @@
  * name, else the entry's place in RanobeDB's list; kept as it is for "one name". A number another
  * book of the series holds under another title is review, never written.
  */
-import { isSideTitle, printedNumber } from '../stage4/series-order';
+import { isSideTitle, kanjiNumber, printedNumber } from '../stage4/series-order';
 import { seriesKey } from '../stage4/series-spelling';
 import { unwrapSeries } from '../stage4/series-wrap';
 import { bookKey } from '../shared-ids/rules';
@@ -498,6 +498,13 @@ export interface EditionDecision {
 
 const squashed = (s: string) => seriesKey(s || '');
 
+/** The part a title names (「第一部 兵士の娘 短編集」 is 1), or null. */
+export function partNumberOf(title: string): number | null {
+  const m = /第(\d+|[〇零一二三四五六七八九十百壱弐参]+)部/u.exec(title.normalize('NFKC'));
+  if (!m) return null;
+  return /^\d/u.test(m[1]) ? parseInt(m[1], 10) : kanjiNumber(m[1]);
+}
+
 /** A side book's words anywhere in the title (after a part mark 「第一部 兵士の娘 短編集」 too). */
 const SIDE_BOOK = /短編集|外伝|番外編|SS集|アンソロジー|ふぁんぶっく|ファンブック|画集|設定資料/u;
 
@@ -553,19 +560,55 @@ export class EditionTally {
       const editionThere = moving.some((j) => this.bySeries.has(`${series}(${imprintOf(j)})`));
       if ((!others.length || !(otherImprint || sameNumber)) && !editionThere) continue;
       const placed = new Map<string, EditionBook[]>();
-      for (const j of moving) {
+      // A side book (短編集, 外伝…) of the edition has no volume number of its own: the 一 of
+      // 「第一部 兵士の娘 短編集」 is the part's. Side books are decided after the volumes, which
+      // number them.
+      const isSide = (j: EditionBook) =>
+        isSideTitle(j.title, series) || SIDE_BOOK.test(j.title.normalize('NFKC'));
+      const volumes = new Map<string, { title: string; index: number }[]>();
+      const volumeUuids = new Map<string, string[]>();
+      const sideAfter: { uuid: string; name: string }[] = [];
+      for (const j of [...moving.filter((j) => !isSide(j)), ...moving.filter(isSide)]) {
         const imprint = imprintOf(j)!;
         const name = `${series}(${imprint})`;
-        // A side book (短編集, 外伝…) of the edition has no volume number of its own: the 一 of
-        // 「第一部 兵士の娘 短編集」 is the part's.
-        const side = isSideTitle(j.title, series) || SIDE_BOOK.test(j.title.normalize('NFKC'));
+        const side = isSide(j);
         // A volume number is whole (王様ゲーム's 「起源8.08」 is a date, not volume 8.08).
         const printed = side ? null : printedNumber(j.title, series);
         // R2: the place on Amazon's list of the edition by the book's own record (a later part's
         // volume prints only the part's count: 「第二部 神殿の巫女見習い1」 is 7 of the list).
         const place = side ? null : (j.own?.place ?? null);
-        const index =
+        let index =
           place !== null ? place : printed !== null && Number.isInteger(printed) ? printed : null;
+        // A side book naming its part follows that part's last volume of the edition, N.5, when the
+        // next part's first volume is the next number (no volume of the part missing) and nothing
+        // holds N.5 (series audit row 13: 「【TOジュニア文庫】本好きの下剋上 第一部 兵士の娘 短編集」, 「第一部」と
+        // 「第二部」の間の物語, after 兵士の娘6 and before 第二部 1 on 7: 6.5).
+        let afterPart: number | null = null;
+        const part = side ? partNumberOf(j.title) : null;
+        if (part !== null) {
+          const vols = [
+            ...(this.bySeries.get(name) ?? [])
+              .filter((b) => b.index !== null && !isSide(b))
+              .map((b) => ({ title: b.title, index: b.index! })),
+            ...(volumes.get(name) ?? []),
+          ];
+          const of = (n: number) =>
+            vols.filter((v) => partNumberOf(v.title) === n && Number.isInteger(v.index));
+          const last = Math.max(...of(part).map((v) => v.index));
+          const next = Math.min(...of(part + 1).map((v) => v.index));
+          if (
+            Number.isFinite(last) &&
+            next === last + 1 &&
+            !(this.bySeries.get(name) ?? []).some((b) => b.index === last + 0.5)
+          ) {
+            index = last + 0.5;
+            afterPart = part;
+          }
+        }
+        if (!side && index !== null)
+          volumes.set(name, [...(volumes.get(name) ?? []), { title: j.title, index }]);
+        if (!side) volumeUuids.set(name, [...(volumeUuids.get(name) ?? []), j.uuid]);
+        if (afterPart !== null) sideAfter.push({ uuid: j.uuid, name });
         const d: EditionDecision =
           index === null
             ? {
@@ -574,7 +617,15 @@ export class EditionTally {
                 index: null,
                 why: side ? 'A side book of the edition' : 'Its own title prints no number',
               }
-            : { outcome: 'edition', name, index, why: `Another edition: ${imprint}` };
+            : {
+                outcome: 'edition',
+                name,
+                index,
+                why:
+                  afterPart !== null
+                    ? `Another edition: ${imprint}, a side book after the last volume of 第${afterPart}部`
+                    : `Another edition: ${imprint}`,
+              };
         out.set(j.uuid, d);
         if (index !== null) {
           const k = `${name}\n${index}`;
@@ -589,6 +640,15 @@ export class EditionTally {
               outcome: 'review',
               why: `Another book of ${k.split('\n')[0]} prints the same number`,
             });
+      // A side book counted from volumes one of which went to review is not sure either.
+      for (const a of sideAfter)
+        if ((volumeUuids.get(a.name) ?? []).some((u) => out.get(u)?.outcome === 'review'))
+          out.set(a.uuid, {
+            outcome: 'review',
+            name: a.name,
+            index: null,
+            why: 'A side book of the edition',
+          });
     }
     return out;
   }
