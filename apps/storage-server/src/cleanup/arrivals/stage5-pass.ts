@@ -170,7 +170,8 @@ export class ArrivalStage5 {
       const out = [];
       // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06): the run
       // has no catalog lookups, so a new manga gets RanobeDB's, the store's and the stated anime
-      // adaptation here; the library's stage 5 adds the catalogs' genres when it decides again.
+      // adaptation here; the library's stage 5 adds the catalogs' genres when it decides again
+      // (step.ts arrivalsBooks, rules 8).
       const manga = mangaBooks(this.db, view.libraryId);
       for (const k of prog.keys) {
         const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
