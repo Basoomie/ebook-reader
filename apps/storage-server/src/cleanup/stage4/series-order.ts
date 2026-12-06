@@ -42,6 +42,15 @@ export const SIDE_COUNTED = "counted among the volumes of RanobeDB's list";
 export const RDB_PLACE_SURE = "its place in RanobeDB's series list, beside volumes on their places";
 /** A later part's volume placed by the series list, two volumes on their places beside it. */
 export const PART_PLACE = 'its place in the series list (a later part, counted straight through)';
+/**
+ * A volume of a work of its own inside the series, counted on its own after that work's name
+ * (「NEXT BOX GTAきみとあさまでI」-「IV」), placed by the series list beside volumes on their places.
+ */
+export const SUBWORK_PLACE =
+  'its place in the series list (a work in the series, counted straight through)';
+/** Amazon's list place where Amazon's list orders the series, two volumes on theirs beside it. */
+export const AMAZON_PLACE_SURE =
+  "its place in Amazon's series list, beside volumes on their places";
 /** A side book the series counts as a volume: on its list place between volumes on theirs. */
 export const SIDE_LIST_COUNTED = 'its place in the series list, between volumes on their places';
 /** A side book after a volume in the list, none missing between them, its date agreeing. */
@@ -397,6 +406,23 @@ export function laterPart(title: string, name: string): boolean {
   if (rest === null) return false;
   const p = partThenVolume(rest);
   return p !== null && p >= 2;
+}
+
+/**
+ * The words before the one number a title prints after the series name, when there are words
+ * before it (「GTAきみとあさまでIII」 → 「gtaきみとあさまで」), or null: a number right after the name
+ * is the series' own (plainVolume), and a title printing no number or several has none.
+ */
+export function subWorkPrefix(title: string, name: string): string | null {
+  const rest = afterName(title, name);
+  if (rest === null || plainVolume(title, name) !== null) return null;
+  const n = printedNumber(title, name);
+  if (n === null) return null;
+  const r = nfkc(rest);
+  const m = /(?<![d.A-Za-z])d+(?:.d+)?(?!d)|(?<![A-Za-z])[IVX]{1,5}(?![A-Za-z])/u.exec(r);
+  if (!m) return null;
+  const p = squash(r.slice(0, m.index));
+  return p.length >= 2 ? p : null;
 }
 
 /** 上/中/下 (前編/後編) of one work: its part, as a word of its own after the name. */
@@ -949,6 +975,57 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     if (onPlace.length >= 2) for (const w of later) set(w, w.listOrder, PART_PLACE, false, null);
   }
 
+  // A work of its own inside the series, its volumes counted on their own after its name
+  // (「GENESISシリーズ 境界線上のホライゾン NEXT BOX GTAきみとあさまでI」-「IV」, RanobeDB's series
+  // 「きみとあさまで」): the number is that work's count, as a later part's is (above). Where the
+  // series list holds it elsewhere and two other volumes sit on their places (by their numbers, or
+  // RanobeDB's and Amazon's lists agreeing on them), its place in the list is its number (rules 33:
+  // I-IV had taken 1-4 from their titles, the places of 序章編 and HDDD英国編 上/中/下).
+  {
+    const prefix = new Map<Work, string>();
+    for (const w of mains) {
+      const p = (w.b.own.length ? w.b.own : [w.b.title])
+        .map((t) => subWorkPrefix(t, name))
+        .find((x) => x !== null);
+      if (p) prefix.set(w, p);
+    }
+    const counted = mains.filter(
+      (w) =>
+        w.ours &&
+        w.b.indexFrom !== 'store' &&
+        w.printed !== null &&
+        w.listOrder !== null &&
+        w.listOrder !== w.printed &&
+        prefix.has(w) &&
+        mains.some(
+          (o) =>
+            o !== w &&
+            prefix.get(o) === prefix.get(w) &&
+            o.printed !== null &&
+            o.printed !== w.printed,
+        ),
+    );
+    const rdbLists = new Map<string, number>();
+    for (const o of mains)
+      if (o.b.lists?.ranobedbList)
+        rdbLists.set(o.b.lists.ranobedbList, (rdbLists.get(o.b.lists.ranobedbList) ?? 0) + 1);
+    const onPlace = mains.filter(
+      (o) =>
+        !counted.includes(o) &&
+        o.listOrder !== null &&
+        ((o.index !== null &&
+          o.index === o.listOrder &&
+          (!o.ours || !o.guess || o.b.indexFrom === 'models')) ||
+          (listPick === 'amazon' &&
+            !!o.b.lists?.ranobedbList &&
+            (rdbLists.get(o.b.lists.ranobedbList) ?? 0) >= 2 &&
+            o.b.lists.ranobedb === o.listOrder)),
+    );
+    const places = counted.map((w) => w.listOrder);
+    if (onPlace.length >= 2 && new Set(places).size === places.length)
+      for (const w of counted) set(w, w.listOrder, SUBWORK_PLACE, false, null);
+  }
+
   // 上/中/下 of one work, when every main book is a part (神獣聖戦 Perfect Edition 上 / 下).
   // Also with a subtitle after the part (「徳川幕閣盛衰記（中）―吉宗の陰謀」), when no book prints a
   // volume number.
@@ -1104,7 +1181,9 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
           w,
           place(w),
           amazonOverRdb
-            ? "its place in Amazon's series list"
+            ? onPlace.filter((o) => o !== w).length >= 2
+              ? AMAZON_PLACE_SURE
+              : "its place in Amazon's series list"
             : w.b.lists?.ranobedbList &&
                 onPlace.filter((o) => o !== w && sameList(o, w)).length >= 2
               ? RDB_PLACE_SURE
@@ -2239,8 +2318,15 @@ function titleChoice(
     }
     return null;
   }
-  // A reading-order number differs from the printed volume by design (IV is 7).
-  if (now !== null && idx !== null && now !== idx && !w.from.startsWith('the reading order')) {
+  // A reading-order number differs from the printed volume by design (IV is 7), and so does a
+  // work's own count inside the series (rules 33: 「NEXT BOX GTAきみとあさまでIII」 is 11).
+  if (
+    now !== null &&
+    idx !== null &&
+    now !== idx &&
+    !w.from.startsWith('the reading order') &&
+    w.from !== SUBWORK_PLACE
+  ) {
     const printedByFile = b.own.some((t) => printedNumber(t, name) === now);
     const printedByStore = b.records.some((t) => printedNumber(t, name) === now);
     if (

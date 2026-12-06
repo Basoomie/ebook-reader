@@ -90,6 +90,8 @@ import type { StoreIds } from './store-links';
 import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,
+  SUBWORK_PLACE,
+  AMAZON_PLACE_SURE,
   RDB_PLACE_SURE,
   SIDE_COUNTED,
   SIDE_LISTED_SURE,
@@ -1060,12 +1062,18 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // it moves, 19 right by the labels or before and after, 1 by its publisher's date).
     // And a side book right after a side book on its number in RanobeDB's list, only side
     // entries (or none) between them and the dates agreeing (rules 31: このすば よりみち4回目！).
+    // And, rules 33, a work's own count inside the series on its list place beside volumes on
+    // theirs (NEXT BOX GTAきみとあさまで I-IV), and Amazon's list place where Amazon's list orders
+    // the series against RanobeDB's, two volumes on theirs beside it (無責任シリーズ 外伝, キッズ:
+    // counted straight through as Amazon numbers them, the user's rule).
     const convention =
       !!so &&
       ((/^the reading order/u.test(so.from) && decidedN !== null && decidedN === oldSeries.index) ||
         so.from === 'its own title (上/中/下)' ||
         so.from === RDB_PLACE_SURE ||
         so.from === PART_PLACE ||
+        so.from === SUBWORK_PLACE ||
+        so.from === AMAZON_PLACE_SURE ||
         so.from.startsWith(`a side book ${SIDE_LISTED_SURE} after volume `) ||
         so.from.startsWith(`a side book ${SIDE_COUNTED} after volume `) ||
         so.from.startsWith(`a side book ${SIDE_AFTER_SIDE} after volume `) ||
