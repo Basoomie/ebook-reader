@@ -47,6 +47,7 @@ import {
 import { isHeld } from './audio-hold';
 import { audioDuration } from './media-duration';
 import {
+  absMatchFacts,
   ARCHIVE_EXTENSIONS,
   AUDIO_EXTENSIONS,
   baseName,
@@ -472,6 +473,9 @@ export class AudioScanService {
       metaSeries: meta?.series?.name ?? null,
       metaSequence: sequence,
       asin: meta?.asin ?? null,
+      metaAuthors: meta?.authors ?? null,
+      metaTags: meta?.tags ?? null,
+      metaAbridged: meta?.abridged ?? null,
       files,
       seenAt,
       generated,
@@ -610,6 +614,10 @@ export class AudioScanService {
     title: string | null;
     series: { name: string; sequence: string | null } | null;
     asin: string | null;
+    /** English part H1: only the English matcher reads these. */
+    authors: string[] | null;
+    tags: string[] | null;
+    abridged: boolean | null;
   } | null> {
     try {
       const buf = await readSmallFile(file, METADATA_MAX_BYTES);
@@ -618,10 +626,14 @@ export class AudioScanService {
         string,
         unknown
       >;
+      const facts = absMatchFacts(json);
       return {
         title: typeof json.title === 'string' && json.title.trim() ? json.title.trim() : null,
         series: parseAbsSeries(json.series),
         asin: typeof json.asin === 'string' && json.asin.trim() ? json.asin.trim() : null,
+        authors: facts.metaAuthors,
+        tags: facts.metaTags,
+        abridged: facts.metaAbridged,
       };
     } catch {
       return null; // A broken metadata.json only means fewer hints for the matcher.
