@@ -144,7 +144,7 @@ export function linkDef(id: LinkId): LinkDef {
 }
 
 export interface BookLink {
-  id: LinkId;
+  id: LinkId | EnLinkId;
   name: string;
   href: string;
   /** 'direct': the book's own page (a saved id); 'search': a search for the title and author. */
@@ -156,6 +156,49 @@ export interface BookForLinks {
   authors: { name: string }[];
   source?: 'calibre' | 'upload';
   identifiers?: Record<string, string>;
+  /** Calibre's language codes ("jpn", "eng"); missing from older servers. */
+  languages?: string[];
+  /** 'words' for a book of a library counted in words (English books part G). */
+  countUnit?: 'chars' | 'words';
+}
+
+/**
+ * English books part D (Q16 (a)): an English book's own store links, Amazon US from its saved
+ * Kindle id (Calibre identifier `amazon`, the cleanup's US ASIN) and Goodreads from its id; both
+ * shown as buttons. The Japanese list above and its settings are unchanged.
+ */
+export type EnLinkId = 'amazon-us' | 'goodreads';
+
+export const ENGLISH_BOOK_LINKS: readonly (Omit<LinkDef, 'id' | 'defaultPlace'> & {
+  id: EnLinkId;
+})[] = Object.freeze([
+  {
+    id: 'amazon-us',
+    name: 'Amazon',
+    key: 'amazon',
+    idPattern: /^B0[0-9A-Z]{8}$/,
+    direct: (id: string) => `https://www.amazon.com/dp/${id}`,
+    search: (q: string) => `https://www.amazon.com/s?k=${q}&i=digital-text`
+  },
+  {
+    id: 'goodreads',
+    name: 'Goodreads',
+    key: 'goodreads',
+    idPattern: /^\d+$/,
+    direct: (id: string) => `https://www.goodreads.com/book/show/${id}`,
+    search: (q: string) => `https://www.goodreads.com/search?q=${q}`
+  }
+] as const);
+
+/**
+ * Whether a book gets the English links: a book of a library counted in words (an English
+ * library, part G) whose first language, if any, is English. A book of a Japanese library never
+ * does, whatever its language (its links stay as they were).
+ */
+export function isEnglishBook(book: Pick<BookForLinks, 'languages' | 'countUnit'>): boolean {
+  if (book.countUnit !== 'words') return false;
+  const first = (book.languages ?? [])[0]?.toLowerCase() ?? '';
+  return first === '' || first === 'eng' || first === 'en' || first.startsWith('en-');
 }
 
 /** The search words: the title and the first author. */
@@ -194,6 +237,13 @@ export function bookLinks(
 ): PlacedLinks {
   const out: PlacedLinks = { buttons: [], menu: [] };
   if (book.source === 'upload') return out;
+  if (isEnglishBook(book)) {
+    for (const def of ENGLISH_BOOK_LINKS) {
+      const link = bookLink(def as unknown as LinkDef, book, searchLinks);
+      if (link) out.buttons.push({ ...link, id: def.id });
+    }
+    return out;
+  }
   for (const entry of list) {
     if (entry.place === 'hidden') continue;
     const link = bookLink(linkDef(entry.id), book, searchLinks);

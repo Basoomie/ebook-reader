@@ -24,6 +24,8 @@
   import FieldRow from '$lib/components/cleanup/cleanup-field-row.svelte';
   import Stage3Lists from '$lib/components/cleanup/cleanup-stage3-lists.svelte';
   import Stage4Card from '$lib/components/cleanup/cleanup-stage4.svelte';
+  import Stage4EnCard from '$lib/components/cleanup/cleanup-stage4-en.svelte';
+  import { isEn4Status } from '$lib/cleanup/stage4-en-text';
   import Stage5Card from '$lib/components/cleanup/cleanup-stage5.svelte';
   import ArrivalsCard from '$lib/components/cleanup/cleanup-arrivals.svelte';
   import BookmeterCard from '$lib/components/cleanup/cleanup-bookmeter.svelte';
@@ -141,6 +143,7 @@
   $: stage3 = stages.find((s) => s.stage === 3 && s.built && ruled(3));
   $: stage4 = stages.find((s) => s.stage === 4 && s.built && ruled(4));
   $: stage5 = stages.find((s) => s.stage === 5 && s.built && ruled(5));
+  $: stage4Japanese = isEn4Status(status?.stage4) ? null : (status?.stage4 ?? null);
   $: passes = !rules || rules.passes;
   $: arrivals = !rules || rules.arrivals;
   $: bars3 = [
@@ -273,7 +276,7 @@
       if (!ok) return;
     }
     if (stage.stage === 4 && mode === 'on') {
-      const s4 = status?.stage4;
+      const s4 = stage4Japanese;
       const auto = (s4?.fields ?? [])
         .filter((f) => f.class === 'auto' && f.field !== 'format' && f.field !== 'kind')
         .reduce((a, f) => a + f.n, 0);
@@ -699,24 +702,27 @@
         </CleanupDetails>
       </div>
     {/if}
-    {#if stage4 && api}
+    {#if stage4 && api && isEn4Status(status.stage4)}
+      <!-- English books part D: an English library's stage 4 (Preview only). -->
+      <Stage4EnCard stage={stage4} status={status.stage4} {setMode} {analyseAgain} />
+    {:else if stage4 && api}
       <Stage4Card
         {api}
         stage={stage4}
-        status={status.stage4 ?? null}
+        status={stage4Japanese}
         {setMode}
         {analyseAgain}
         on:changed={refresh}
       />
     {/if}
-    {#if stage4 && api}
+    {#if stage4 && api && passes}
       <BookmeterCard {api} />
     {/if}
-    {#if stage4 && api}
+    {#if stage4 && api && passes}
       <LinksCard {api} />
       <ListingsCard {api} />
     {/if}
-    {#if stage4 && api}
+    {#if stage4 && api && passes}
       <SeriesPairsCard {api} />
       <RdbSeriesCard {api} />
       <SharedIdsCard {api} />

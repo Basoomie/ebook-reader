@@ -25,6 +25,7 @@ import type { SharedIdsPass } from './shared-ids/pass';
 import type { RdbSeriesPass } from './rdb-series/pass';
 import type { SeriesLinksPass } from './series-links/pass';
 import type { WrongVolumePass } from './wrong-volume/pass';
+import type { EnStage4 } from './stage4/en/analysis';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -71,6 +72,11 @@ export class LibraryParts {
   wrongVolume: WrongVolumePass | null = null;
   wrongVolumeRunning: Promise<void> | null = null;
   wrongVolumeCache: Cache = null;
+  /**
+   * English books part D: an English library's stage 4 (Preview only); its loop is analysing4.
+   * Null in a Japanese library (analysis4 is the Japanese one).
+   */
+  en4: EnStage4 | null = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;

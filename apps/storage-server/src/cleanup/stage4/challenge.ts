@@ -16,6 +16,21 @@
  */
 export type ResponseClass = 'ok' | 'gone' | 'challenge' | 'busy' | 'error';
 
+/**
+ * English books part D (part B's report 4.3): amazon.com's "continue shopping" check posts to
+ * /errors_page/validateCaptcha, which amazon.co.jp's pattern above misses (an amazon.com fetcher
+ * would have stored that page as an answer). Matched for Amazon US's queues only, so amazon.co.jp
+ * is classified exactly as before.
+ */
+const AMAZON_US_CHALLENGE = /\/errors_page\/validateCaptcha/;
+const isAmazonUs = (site: string) => site.startsWith('amazon-us');
+/**
+ * Goodreads (part B's 3-hour run): refusals are AWS WAF's JavaScript challenge (HTTP 202, never
+ * answered) and 503s, in stretches of minutes. Each is a refusal: waited out with the challenge
+ * back-off (60 s doubling), never counted toward giving up a request.
+ */
+const isGoodreads = (site: string) => site === 'goodreads';
+
 const AMAZON_CHALLENGE =
   /bm-verify=|\/_sec\/verify|triggerInterstitialChallenge|\/errors\/validateCaptcha|opfcaptcha|name="amzn-captcha/;
 /** Largest Amazon answer that can be a challenge page (real product pages are > 300 KB). */
@@ -28,15 +43,20 @@ export function classifyResponse(
 ): ResponseClass {
   if (status === null) return 'error';
   if (status === 404 || status === 410) return 'gone';
+  if (isGoodreads(site) && (status === 202 || status === 403 || status === 429 || status === 503))
+    return 'challenge';
   if (status === 429 || status === 503) return site.startsWith('amazon') ? 'challenge' : 'busy';
   if (status === 403)
-    return site.startsWith('amazon') && looksLikeAmazonCheck(body) ? 'challenge' : 'busy';
+    return site.startsWith('amazon') && looksLikeAmazonCheck(body, isAmazonUs(site))
+      ? 'challenge'
+      : 'busy';
   if (status < 200 || status >= 300) return 'error';
-  if (site.startsWith('amazon') && looksLikeAmazonCheck(body)) return 'challenge';
+  if (site.startsWith('amazon') && looksLikeAmazonCheck(body, isAmazonUs(site))) return 'challenge';
   return 'ok';
 }
 
-function looksLikeAmazonCheck(body: Buffer | null): boolean {
+function looksLikeAmazonCheck(body: Buffer | null, us = false): boolean {
   if (!body || body.length > CHALLENGE_MAX_BYTES) return false;
-  return AMAZON_CHALLENGE.test(body.toString('latin1'));
+  const text = body.toString('latin1');
+  return AMAZON_CHALLENGE.test(text) || (us && AMAZON_US_CHALLENGE.test(text));
 }

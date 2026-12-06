@@ -34,7 +34,14 @@ export const ALLOWED_HOSTS: readonly string[] = [
   // Manga genres from the catalogs (1.9.0, 2026-12-05): MyAnimeList's manga pages and search
   // (its API refuses clients without a key) and Japanese Wikipedia's API (a page's infobox).
   'myanimelist.net',
-  'ja.wikipedia.org'
+  'ja.wikipedia.org',
+  // English books part D (1.10.0, 2026-12-05): Amazon US's Kindle search and pages, Goodreads'
+  // book pages (never its search: the server asks only /book/ paths), Open Library's API and
+  // J-Novel Club's API. Only the main fetcher is given these (the server's queue).
+  'www.amazon.com',
+  'www.goodreads.com',
+  'openlibrary.org',
+  'labs.j-novel.club'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */
@@ -42,7 +49,9 @@ export const ALLOWED_PREFIXES: readonly { host: string; path: string }[] = [
   { host: 'storage.googleapis.com', path: '/otobank-abjp-core-prod.appspot.com/audios/sample/' },
   // Google Books' book pages (1.5.0, 2026-11-28: a google id's volume; its API refuses requests
   // without a key).
-  { host: 'books.google.co.jp', path: '/books' }
+  { host: 'books.google.co.jp', path: '/books' },
+  // English books part D (1.10.0): Google Books' English book pages by ISBN (keyless).
+  { host: 'books.google.com', path: '/books' }
 ];
 
 /** The request goes to an allowed host over https (no login part, default port). */

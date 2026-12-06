@@ -50,7 +50,9 @@ function run(c: FixtureCase): string[] {
     series: b.series === null ? null : { name: b.series, index: b.index },
     addedAt: b.added ?? i,
     // Library D is disabled.
-    visible: !b.missing && b.library !== 'D'
+    visible: !b.missing && b.library !== 'D',
+    // Library E is English: every number is offered.
+    coded: b.library !== 'E'
   }));
   const hidden = new Set((c.hidden ?? []).map(([lib, name]) => hideRecordId(lib, name)));
   const stateOf = (id: string): NextState => {
