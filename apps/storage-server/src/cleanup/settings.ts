@@ -96,6 +96,12 @@ export interface GateSettings {
   mangaLabelsFile: string;
   /** Stage 5's bars on those labels (%): right share and found share, genres and tags apart. */
   stage5: { genresRight: number; tagsRight: number; genresFound: number; tagsFound: number };
+  /**
+   * The manga group's bars (2026-12-06, the user: "correct tags, even if they're sparse, is better
+   * than nothing"): a manga's terms come only from sources that state them, so they are judged on
+   * how many are right; the found bars stay 0 until a better source can raise them.
+   */
+  stage5Manga: { genresRight: number; tagsRight: number; genresFound: number; tagsFound: number };
 }
 
 export interface CoverSettings {
@@ -753,6 +759,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     genreLabelsFile: '',
     mangaLabelsFile: '',
     stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+    stage5Manga: { genresRight: 95, tagsRight: 95, genresFound: 0, tagsFound: 0 },
   },
   reviewAlarmPercent: 5,
   libraryChangedPausePercent: 5,
@@ -1888,6 +1895,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         genreLabelsFile: text('Genre labels file', v.genreLabelsFile ?? '', 1000),
         mangaLabelsFile: text('Manga labels file', v.mangaLabelsFile ?? '', 1000),
         stage5: stage5Bars(v.stage5 ?? current.gate.stage5),
+        stage5Manga: stage5Bars(v.stage5Manga ?? current.gate.stage5Manga),
       };
     }
     case 'reviewAlarmPercent':

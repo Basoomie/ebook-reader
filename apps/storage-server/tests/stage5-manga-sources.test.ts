@@ -1,0 +1,93 @@
+/**
+ * A manga's genres and tags only from the sources (2026-12-06, the user: "correct tags, even if
+ * they're sparse, is better than nothing"). Each case is a wrong term found on the 333 labeled
+ * manga books, and failed before the fix.
+ */
+import { describe, expect, it } from 'vitest';
+import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
+import { mangaOwn, type OwnTerms } from '../src/cleanup/stage5/decide';
+
+const own = (terms: OwnTerms['terms']): OwnTerms => ({ terms, asked: true, oneModel: 0 });
+const none = new Map<string, string>();
+const book = (title: string, adaptationText = '') => ({ title, adaptationText });
+
+describe('mangaOwn: a manga keeps only what a source states', () => {
+  it("drops the models' own genres and story tags (梅之助: 学園 for a university dorm)", () => {
+    const o = mangaOwn(
+      own({ school: ['models'], romance: ['models', 'catalogs'], tl: ['store'] }),
+      new Map([['comedy', 'publisher']]),
+      book('梅之助くんは男子寮の女の子 （1）'),
+    );
+    expect(Object.keys(o.terms).sort()).toEqual(['comedy', 'romance', 'tl']);
+    expect(o.terms.romance).toEqual(['catalogs']);
+  });
+
+  it('never gives a manga the manga adaptation (14 labeled comicalizations got コミカライズ)', () => {
+    const o = mangaOwn(
+      own({ manga: ['models'], fantasy: ['catalogs'] }),
+      none,
+      book('十歳の最強魔導師 第2話 後編', '待望のコミカライズ！'),
+    );
+    expect(o.terms.manga).toBeUndefined();
+    expect(o.terms.fantasy).toEqual(['catalogs']);
+  });
+
+  it('keeps the anime adaptation the text states, not on the comic of an anime (超かぐや姫！)', () => {
+    expect(
+      mangaOwn(own({ anime: ['models'] }), none, book('てーきゅう 1', '【TVアニメ2期放送】')).terms
+        .anime,
+    ).toEqual(['models']);
+    expect(
+      mangaOwn(
+        own({ anime: ['models'] }),
+        none,
+        book('超かぐや姫！（1）', '話題のアニメをコミカライズ！'),
+      ).terms.anime,
+    ).toBeUndefined();
+    expect(
+      mangaOwn(own({ anime: ['ranobedb'] }), none, book('Fate/strange Fake (1)')).terms.anime,
+    ).toEqual(['ranobedb']);
+  });
+
+  it('gives a book named as another kind no term (公女殿下の家庭教師 cura画集: 異世界)', () => {
+    const o = mangaOwn(
+      own({ harem: ['models'] }),
+      new Map([['isekai', 'wikipedia']]),
+      book('公女殿下の家庭教師 cura画集'),
+    );
+    expect(o.terms).toEqual({});
+  });
+});
+
+describe('catalogTerms: the sources as read', () => {
+  const base = { categories: [], description: null, wikiGenre: null, mal: null, ani: null };
+
+  it('no ラブコメ from romance and comedy side by side (アンテイアの心臓)', () => {
+    const t = catalogTerms({
+      ...base,
+      mal: { genres: ['Action', 'Comedy', 'Romance', 'Supernatural'], themes: ['School'] },
+      ani: { genres: ['Comedy', 'Romance', 'Supernatural'], tags: [] },
+    });
+    expect(t.has('romance')).toBe(true);
+    expect(t.has('comedy')).toBe(true);
+    expect(t.has('romcom')).toBe(false);
+  });
+
+  it('ラブコメ where a source says it', () => {
+    const t = catalogTerms({ ...base, description: '新世代イチャデレ同棲ラブコメ、第４巻!!' });
+    expect([...t.keys()].sort()).toEqual(['comedy', 'romance', 'romcom']);
+    expect(catalogTerms({ ...base, wikiGenre: 'ラブコメ・学園コメディ・SF' }).has('romcom')).toBe(
+      true,
+    );
+  });
+
+  it("Wikipedia's 異世界転生 is isekai, not reincarnation (理想のヒモ生活: summoned)", () => {
+    const t = catalogTerms({ ...base, wikiGenre: '異世界転生、ファンタジー、なろう系' });
+    expect(t.has('isekai')).toBe(true);
+    expect(t.has('fantasy')).toBe(true);
+    expect(t.has('reincarnation')).toBe(false);
+    expect(
+      catalogTerms({ ...base, description: '異世界に転生した少女の物語' }).has('reincarnation'),
+    ).toBe(true);
+  });
+});

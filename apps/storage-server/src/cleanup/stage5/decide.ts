@@ -40,8 +40,10 @@ import type { Format } from '../stage4/rules-v3';
  *   IMAGE_ONLY_MAX_CHARS) for a text format decided from a store record (manga-library: 46 books,
  *   e.g. 学戦都市アスタリスク, 907 characters, would have lost 画像のみ for ライトノベル): the file's
  *   own fact stays, the text format's tag is not added (`pictureOnly`).
+ * 7 (2026-12-06): a manga's terms only from the sources (`mangaOwn`), no ラブコメ from romance and
+ *   comedy side by side, Wikipedia's 異世界転生 is isekai only.
  */
-export const STAGE5_RULES_VERSION = 6;
+export const STAGE5_RULES_VERSION = 7;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -94,21 +96,40 @@ export function ownTerms(i: OwnInputs): OwnTerms {
 }
 
 /**
+ * Titles that name another kind of book than a story (fanbooks, guides, art books, mooks): a
+ * manga's story genres say nothing about them (公女殿下の家庭教師 cura画集 took 異世界 from the
+ * work's Wikipedia page), and マンガ is not their format (夏目友人帳公式ファンブック).
+ */
+export const NOT_A_STORY_TITLE =
+  /ファンブック|ガイドブック|公式ガイド|スターティングガイド|画集|アートワーク|art ?works?|設定資料|表紙集|イラスト集|ビジュアルブック|visual ?book|写真集|ムック/i;
+
+/** The text says this book is the comic of an anime (超かぐや姫！: 「話題のアニメをコミカライズ」). */
+const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画化|マンガ化)/;
+
+/**
  * A manga's own terms from the sources (manga genres from the catalogs, 2026-12-05; "genres are
- * facts": a term is written only when a source states it): the models' terms are dropped except
- * the ones that held on both blind samples (`modelTerms`) and the adaptation tags, and every
- * term a source states (`stated`: the publisher, Wikipedia, MyAnimeList AND AniList) is added.
+ * facts": a term is written only when a source states it): every term a source states (`stated`:
+ * the publisher, Wikipedia, MyAnimeList AND AniList) with RanobeDB's and the store rules' terms.
+ *
+ * 2026-12-06 (the user: "correct tags, even if they're sparse, is better than nothing"; measured on
+ * the 333 labeled manga): the models' genres and story tags are dropped (their own terms were
+ * 94 % right: 学園 on a university dorm, モダン on SPY×FAMILY), the manga adaptation is never a
+ * manga's (14 labeled comicalizations got コミカライズ for being one), the anime adaptation only
+ * where the text doesn't call the book the comic of an anime, and a book whose title names
+ * another kind (`NOT_A_STORY_TITLE`) gets no term at all.
  */
 export function mangaOwn(
   own: OwnTerms,
   stated: ReadonlyMap<string, string>,
-  modelTerms: ReadonlySet<string>,
+  book: { title: string; adaptationText: string },
 ): OwnTerms {
+  if (NOT_A_STORY_TITLE.test(book.title)) return { ...own, terms: {} };
+  const comicOfAnime = COMIC_OF_ANIME.test(book.adaptationText);
   const terms: Record<string, Source[]> = {};
   for (const [id, src] of Object.entries(own.terms)) {
-    const keep = src.filter(
-      (x) => x !== 'models' || modelTerms.has(id) || BY_ID.get(id)?.kind === 'adaptation',
-    );
+    if (id === 'manga') continue;
+    if (id === 'anime' && comicOfAnime) continue;
+    const keep = src.filter((x) => x !== 'models' || id === 'anime');
     if (keep.length) terms[id] = keep;
   }
   for (const id of stated.keys()) {

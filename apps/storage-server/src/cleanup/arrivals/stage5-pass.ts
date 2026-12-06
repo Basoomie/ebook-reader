@@ -20,7 +20,14 @@ import { inManga, mangaBooks } from '../format-gate';
 import { storedAiValues } from '../stage4/ai-decide';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
-import { STAGE5_RULES_VERSION, byKind, ownTerms, tagChange, type OwnTerms } from '../stage5/decide';
+import {
+  STAGE5_RULES_VERSION,
+  byKind,
+  mangaOwn,
+  ownTerms,
+  tagChange,
+  type OwnTerms,
+} from '../stage5/decide';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
 import { effectiveVocab } from '../stage5/tag-list';
@@ -161,6 +168,10 @@ export class ArrivalStage5 {
     }
     if (prog.phase === 'decide') {
       const out = [];
+      // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06): the run
+      // has no catalog lookups, so a new manga gets RanobeDB's, the store's and the stated anime
+      // adaptation here; the library's stage 5 adds the catalogs' genres when it decides again.
+      const manga = mangaBooks(this.db, view.libraryId);
       for (const k of prog.keys) {
         const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
         if (!ev) continue;
@@ -168,13 +179,18 @@ export class ArrivalStage5 {
         const b = runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', k);
         const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
         const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
-        const own = ownTerms({
+        let own = ownTerms({
           primary: pa,
           secondary: pb,
           ranobedbTags: ev.evidence.ranobedb_tags,
           storeCategories: ev.evidence.amazon_categories,
           adaptationText: adaptationText(ev.evidence),
         });
+        if (inManga(manga, k.slice(view.libraryId.length + 1)))
+          own = mangaOwn(own, new Map(), {
+            title: ev.evidence.title,
+            adaptationText: adaptationText(ev.evidence),
+          });
         out.push({
           itemKey: k,
           field: OWN_FIELD,

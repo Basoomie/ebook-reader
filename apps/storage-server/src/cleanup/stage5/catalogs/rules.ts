@@ -155,28 +155,22 @@ export function catalogTerms(i: CatalogInputs): Map<string, CatalogSource> {
     for (const id of ids) if (!out.has(id)) out.set(id, s);
   };
   put(fromPublisher(i.categories, i.description), 'publisher');
-  put(fromWords(WORDS, i.wikiGenre), 'wikipedia');
+  put(fromWords(WORDS, wikiGenreWords(i.wikiGenre)), 'wikipedia');
   const ani = aniIds(i.ani);
   put(
     [...malIds(i.mal)].filter((x) => ani.has(x)),
     'catalogs',
   );
-  if (out.has('romance') && out.has('comedy') && !out.has('romcom'))
-    out.set('romcom', out.get('romance')!);
+  // ラブコメ only where a source says ラブコメ (2026-12-06): romance and comedy listed side by side
+  // is no love comedy (アンテイアの心臓, a suspense action story MyAnimeList and AniList give both).
   return out;
 }
 
 /**
- * The story tags the models may still give a manga: the ones that held on both blind samples
- * (every other model-given term on a manga is dropped; the catalogs decide the rest).
+ * Wikipedia's ジャンル as the rules read it (2026-12-06): its 「異世界転生」 names the isekai
+ * subgenre, not that the hero was reborn (理想のヒモ生活: summoned, its infobox says 異世界転生),
+ * so it states isekai only; reincarnation comes from the publisher or both catalogs.
  */
-export const MANGA_MODEL_TERMS: ReadonlySet<string> = new Set([
-  'romance',
-  'school',
-  'modern',
-  'yuri',
-  'harem',
-  'cooking',
-  'sports',
-  'bl',
-]);
+function wikiGenreWords(genre: string | null): string | null {
+  return genre === null ? null : genre.replace(/異世界転生/g, '異世界');
+}
