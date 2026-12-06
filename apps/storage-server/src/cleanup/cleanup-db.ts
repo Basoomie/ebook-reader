@@ -4296,6 +4296,15 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     // NULL is the short name as before (every merge recorded until now).
     sql: `ALTER TABLE series_pair_decisions ADD COLUMN kept TEXT;`,
   },
+  {
+    version: 69,
+    name: "English books part E: stage 4's AI check",
+    // English books part E: the AI check's result per book (stage4/en/ai-step.ts): the decisions
+    // after the models, the fields both models read otherwise, the changes against Calibre (part
+    // D's changes_json stays the rules' own) and the values kept for later parts (format, edition
+    // kind, publisher, illustrators). NULL: not decided by the AI check yet.
+    sql: `ALTER TABLE en4_books ADD COLUMN ai_json TEXT CHECK (ai_json IS NULL OR json_valid(ai_json));`,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

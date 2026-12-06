@@ -756,6 +756,11 @@ export const MODEL_TASKS = [
   'audio5en.secondary',
   'audio5en.upgradePrimary',
   'audio5en.upgradeSecondary',
+  // English books part E: an English Calibre library's stage-4 AI check (setup E).
+  'stage4en.primary',
+  'stage4en.secondary',
+  'stage4en.upgradePrimary',
+  'stage4en.upgradeSecondary',
 ] as const;
 
 export const DEFAULT_SETTINGS: CleanupSettings = {
@@ -781,6 +786,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     'audio5en.secondary': 'gpt-6-luna',
     'audio5en.upgradePrimary': 'claude-sonnet-5-5',
     'audio5en.upgradeSecondary': 'gpt-6.1-sol',
+    'stage4en.primary': 'claude-haiku-5-5',
+    'stage4en.secondary': 'gpt-6-luna',
+    'stage4en.upgradePrimary': 'claude-sonnet-5-5',
+    'stage4en.upgradeSecondary': 'gpt-6.1-sol',
   },
   pacing: {
     readMbPerSecond: 40,

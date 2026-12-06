@@ -50,6 +50,7 @@ import { STAGE3_WAITING_SQL, Stage3Analysis, type PairRow, type Stage3Progress }
 import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
 import { oneTimePassesDone, Stage4Analysis, type Stage4Progress } from './stage4/analysis';
 import { EnStage4, type En4Progress } from './stage4/en/analysis';
+import { En4Ai } from './stage4/en/ai-step';
 import { listOtherGuesses, listSeriesGuesses } from './stage4/series-order-store';
 import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
@@ -880,6 +881,15 @@ export class CleanupService {
           const ja = s || (opts.dbDir ? defaultReferenceFile(opts.dbDir) : null);
           return ja ? englishLabelsFile(ja) : null;
         },
+        log: this.log,
+      });
+    // English books part E: its AI check (setup E, stage calibre4en), after the lookups.
+    if (parts.en4)
+      parts.en4Ai = new En4Ai({
+        db: opts.cleanup,
+        libraryId,
+        runner: this.aiRunner,
+        en4: parts.en4,
         log: this.log,
       });
     // Ids on several books: this library's pass (shared-ids/pass.ts).
@@ -3242,7 +3252,8 @@ export class CleanupService {
       P.waiting4 = null;
       return;
     }
-    if (!en4.needsWork()) {
+    const ai = P.en4Ai;
+    if (!en4.needsWork() && !ai?.needsWork()) {
       P.waiting4 = 'Preview: nothing is changed in Calibre';
       return;
     }
@@ -3256,7 +3267,16 @@ export class CleanupService {
           const stop = () => this.stopped || getStage(this.db, target, 4).mode === 'off';
           if (stop()) break;
           const before = JSON.stringify({ ...en4.progress(), times: undefined });
-          if (await en4.step(stop)) break;
+          if (await en4.step(stop)) {
+            // English books part E: the AI check after the lookups (it reads cleanup.db only).
+            if (!ai || !ai.needsWork()) break;
+            const r = await ai.step(stop);
+            if (r === 'wait') {
+              for (let i = 0; i < 10 && !stop(); i++)
+                await new Promise((res) => setTimeout(res, 500));
+            } else await new Promise<void>((res) => setImmediate(res));
+            continue;
+          }
           const after = JSON.stringify({ ...en4.progress(), times: undefined });
           // Waiting on the fetcher: the next answer (answerArrived) or round goes on.
           if (after === before && en4.waitingOnFetcher()) break;

@@ -26,7 +26,10 @@ import { omnibusWords, readNumber, seriesInTitle } from '../../en/title-rules';
 import type { EnRecord, EnSource } from './parse';
 
 /** EN_STAGE4_RULES_VERSION: a change that can change a decision (the pass decides again). */
-export const EN_STAGE4_RULES_VERSION = 2;
+// 3 (part E): the records keep the people each credits with their roles and the store's
+// categories (parse.ts), for the AI check's evidence; the rules never read them, so every decision
+// comes out as before (decided again from the stored answers, nothing asked again).
+export const EN_STAGE4_RULES_VERSION = 3;
 
 /** The fields the English stage 4 decides (its gate's fields). */
 export const EN_STAGE4_FIELDS = [

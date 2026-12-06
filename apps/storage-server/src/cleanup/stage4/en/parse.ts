@@ -46,6 +46,13 @@ export interface EnRecord {
   authorKeys?: string[];
   /** Open Library's work key. */
   workKey?: string;
+  /**
+   * Part E (the AI check's evidence): every person the record credits with the role it names
+   * (Amazon's byline, Goodreads' contributors). The rules never read it.
+   */
+  credits?: { name: string; role: string }[];
+  /** Part E: the store's own categories (Amazon's breadcrumbs, Goodreads' top genres). */
+  categories?: string[];
 }
 
 // ------------------------------------------------------------------------------------ helpers
@@ -343,9 +350,20 @@ export function parseGoodreads(body: string): EnRecord[] {
     if (!k.startsWith('Book:') || !v || !obj(v.details) || !str(v.title)) continue;
     const name = (edge: unknown) => str(ref(obj(edge)?.node)?.name);
     const authors = [name(v.primaryContributorEdge)];
+    const credits: { name: string; role: string }[] = [];
+    if (name(v.primaryContributorEdge))
+      credits.push({
+        name: name(v.primaryContributorEdge),
+        role: str(obj(v.primaryContributorEdge)?.role) || 'Author',
+      });
     for (const e of Array.isArray(v.secondaryContributorEdges) ? v.secondaryContributorEdges : []) {
       if (str(obj(e)?.role).toLowerCase() === 'author') authors.push(name(e));
+      if (name(e)) credits.push({ name: name(e), role: str(obj(e)?.role) });
     }
+    const categories = (Array.isArray(v.bookGenres) ? v.bookGenres : [])
+      .map((g) => str(obj(obj(g)?.genre)?.name))
+      .filter((g) => g !== '')
+      .slice(0, 8);
     let series = '';
     let number = '';
     for (const s of Array.isArray(v.bookSeries) ? v.bookSeries : []) {
@@ -368,6 +386,8 @@ export function parseGoodreads(body: string): EnRecord[] {
         goodreads: str(v.legacyId),
         format: str(d.format),
         work: work || undefined,
+        credits: credits.length ? credits : undefined,
+        categories: categories.length ? categories : undefined,
       }),
     ];
   }
@@ -403,10 +423,12 @@ export function parseAmazonDp(body: string): EnRecord[] {
   const b = /id="bylineInfo"[\s\S]*?<\/div>/.exec(body);
   const by = b ? b[0] : '';
   const authors: string[] = [];
+  const credits: { name: string; role: string }[] = [];
   const re = /<a[^>]*>([^<]+)<\/a>\s*(?:<[^>]+>\s*)*\(?\s*<span[^>]*>\s*\(([^)]*)\)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(by))) {
     if (m[2].toLowerCase().includes('author')) authors.push(cleanHtml(m[1]));
+    credits.push({ name: cleanHtml(m[1]), role: cleanHtml(m[2]) });
   }
   if (authors.length === 0) {
     const re2 = /<a[^>]*class="a-link-normal"[^>]*>([^<]+)<\/a>/g;
@@ -423,6 +445,12 @@ export function parseAmazonDp(body: string): EnRecord[] {
     );
   const po = s ? null : /Part of:?\s*(?:<[^>]+>\s*)*([^<(]{2,200}?)\s*\(\d+ books?\)/.exec(body);
   const asin = f.ASIN || /name="ASIN" value="([A-Z0-9]{10})"/.exec(body)?.[1] || '';
+  const crumbs = /id="wayfinding-breadcrumbs_feature_div"[\s\S]*?<\/ul>/.exec(body);
+  const categories = crumbs
+    ? [...crumbs[0].matchAll(/<a[^>]*>([\s\S]*?)<\/a>/g)]
+        .map((x) => cleanHtml(x[1]))
+        .filter((x) => x)
+    : [];
   const pub = (f.Publisher ?? '').replace(/;.*$/, '').replace(/\s*\([^)]*\)\s*$/, '');
   return [
     rec({
@@ -436,6 +464,8 @@ export function parseAmazonDp(body: string): EnRecord[] {
       number: s ? s[1] : '',
       asin,
       format: fmt ? cleanHtml(fmt[1]) : '',
+      credits: credits.length ? credits : undefined,
+      categories: categories.length ? categories : undefined,
     }),
   ];
 }

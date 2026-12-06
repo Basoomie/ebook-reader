@@ -49,6 +49,7 @@ import {
   rightRecords,
   type EnBookFacts,
   type EnDecisions,
+  type EnHeard,
   type EnStage4Field,
   type EnVia,
 } from './rules';
@@ -85,16 +86,19 @@ export interface En4Progress {
   decided: number;
   errors: number;
   /** Changes per field against Calibre (automatic and review together) and the review part. */
-  changes: Partial<Record<EnStage4Field, number>>;
-  review: Partial<Record<EnStage4Field, number>>;
+  changes: Partial<Record<En4ChangeField, number>>;
+  review: Partial<Record<En4ChangeField, number>>;
   startedAt: number;
   finishedAt: number | null;
   error: string | null;
 }
 
 /** One change the pass would make (Preview), against Calibre's current value. */
+/** Part E adds the illustrators (proposed only where Calibre has none). */
+export type En4ChangeField = EnStage4Field | 'illustrators';
+
 export interface En4Change {
-  field: EnStage4Field;
+  field: En4ChangeField;
   old: string | null;
   new: string;
   from: string;
@@ -417,6 +421,18 @@ export function changesOf(
   if (d.asin) id('asin', AMAZON_US, d.asin.asin, d.asin.from);
   if (d.goodreads) id('goodreads', 'goodreads', d.goodreads.id, 'goodreads');
   return out;
+}
+
+/** Part E: one decided book as the AI check reads it. */
+export interface En4AiContext {
+  calibreId: number;
+  inputs: EnInputs;
+  heard: EnHeard[];
+  decisions: EnDecisions;
+  calibre: CalibreNow & { illustrators: string[] | null };
+  creators: { name: string; role: string | null }[];
+  text: { chars: number | null; images: number | null } | null;
+  yours: Set<string>;
 }
 
 interface BookRow {
@@ -773,15 +789,7 @@ export class EnStage4 {
     }
     const { heard, refuted } = rightRecords(parsed, current.facts);
     const decisions = decideAll(heard, current.facts, refuted);
-    const book = this.books?.get(b.calibre_uuid);
-    const calibre: CalibreNow = {
-      title: book?.book.title ?? '',
-      authors: book?.book.authors ?? [],
-      series: book?.extras?.series ?? null,
-      seriesIndex: book?.extras?.seriesIndex ?? null,
-      publisher: book?.book.publisher ?? null,
-      identifiers: book?.book.identifiers ?? {},
-    };
+    const calibre = this.calibreNow(b.calibre_uuid);
     const yours = new Set(
       yoursOf(this.db, this.deps.libraryId, b.calibre_uuid).map((y) => y.field),
     );
@@ -804,8 +812,8 @@ export class EnStage4 {
 
   /** The changes per field (automatic and review). */
   private tally(p: En4Progress): void {
-    const changes: Partial<Record<EnStage4Field, number>> = {};
-    const review: Partial<Record<EnStage4Field, number>> = {};
+    const changes: Partial<Record<En4ChangeField, number>> = {};
+    const review: Partial<Record<En4ChangeField, number>> = {};
     const rows = this.db
       .prepare(
         `SELECT changes_json FROM en4_books WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL`,
@@ -819,6 +827,70 @@ export class EnStage4 {
     }
     p.changes = changes;
     p.review = review;
+  }
+
+  /** Calibre's current values of a book (the snapshot read last; illustrators null: no column). */
+  calibreNow(uuid: string): CalibreNow & { illustrators: string[] | null } {
+    const book = this.books?.get(uuid);
+    return {
+      title: book?.book.title ?? '',
+      authors: book?.book.authors ?? [],
+      series: book?.extras?.series ?? null,
+      seriesIndex: book?.extras?.seriesIndex ?? null,
+      publisher: book?.book.publisher ?? null,
+      identifiers: book?.book.identifiers ?? {},
+      illustrators: book ? book.book.illustrators : null,
+    };
+  }
+
+  /** Part E: the English labeled books file (part B's), for the AI check's gate. */
+  labelsFile(): string | null {
+    return this.deps.labelsFile();
+  }
+
+  /** Part E: reads the snapshot's books when they are not read yet or a newer snapshot is there. */
+  async readBooks(): Promise<void> {
+    await this.loadBooks();
+  }
+
+  /**
+   * Part E: what the AI check reads of a decided book (null when it is not decided, or no longer
+   * in the snapshot). `readBooks` first.
+   */
+  aiContext(uuid: string): En4AiContext | null {
+    const r = this.db
+      .prepare(
+        `SELECT calibre_id, inputs_json, heard_json, decision_json FROM en4_books
+         WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
+      )
+      .get(this.deps.libraryId, uuid) as
+      | {
+          calibre_id: number;
+          inputs_json: string | null;
+          heard_json: string | null;
+          decision_json: string | null;
+        }
+      | undefined;
+    if (!r || !r.inputs_json || !r.decision_json || !this.books?.has(uuid)) return null;
+    const ev = loadEvidence(this.db, this.deps.libraryId, uuid);
+    const text = this.db
+      .prepare(
+        `SELECT chars, image_entries FROM text_facts WHERE library_id = ? AND calibre_uuid = ?
+         ORDER BY calibre_id DESC LIMIT 1`,
+      )
+      .get(this.deps.libraryId, uuid) as
+      | { chars: number | null; image_entries: number | null }
+      | undefined;
+    return {
+      calibreId: r.calibre_id,
+      inputs: JSON.parse(r.inputs_json) as EnInputs,
+      heard: r.heard_json ? (JSON.parse(r.heard_json) as EnHeard[]) : [],
+      decisions: JSON.parse(r.decision_json) as EnDecisions,
+      calibre: this.calibreNow(uuid),
+      creators: (ev?.file?.en?.creators ?? []).map((c) => ({ name: c.name, role: c.role ?? null })),
+      text: text ? { chars: text.chars, images: text.image_entries } : null,
+      yours: new Set(yoursOf(this.db, this.deps.libraryId, uuid).map((y) => y.field)),
+    };
   }
 
   /** A book's decided values and changes (for the card and the gate). */

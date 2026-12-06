@@ -26,6 +26,7 @@ import type { RdbSeriesPass } from './rdb-series/pass';
 import type { SeriesLinksPass } from './series-links/pass';
 import type { WrongVolumePass } from './wrong-volume/pass';
 import type { EnStage4 } from './stage4/en/analysis';
+import type { En4Ai } from './stage4/en/ai-step';
 
 type Cache = { at: number; value: unknown } | null;
 
@@ -77,6 +78,8 @@ export class LibraryParts {
    * Null in a Japanese library (analysis4 is the Japanese one).
    */
   en4: EnStage4 | null = null;
+  /** English books part E: its AI check (runs in analysing4 after the lookups). */
+  en4Ai: En4Ai | null = null;
   status4Cache: Cache = null;
   status5Cache: Cache = null;
   bookmeterCache: Cache = null;
