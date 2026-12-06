@@ -591,3 +591,78 @@ describe('a series under its plain and its 「」-wrapped spelling (2026-12-04 P
     expect(d.map((x) => x.outcome)).toEqual(['same', 'same']);
   });
 });
+
+describe('a title that is only the series’ name (run 7’s spot check, 2026-12-06)', () => {
+  // 今日から俺はロリのヒモ!: volume 1 is titled as the series; five unnumbered scans carry that
+  // title too (5991's text is volume 5's). Volume 1 (22794) is in the series on #1.
+  const S = '今日から俺はロリのヒモ!';
+  const loli: RdbList = {
+    sid: '5909',
+    title: S,
+    books: [
+      { id: '18214', title: S, sort: 1 },
+      { id: '18215', title: `${S}2`, sort: 2 },
+      { id: '18216', title: `${S}3`, sort: 3 },
+    ],
+  };
+  const idx = buildIndex([loli]);
+  const mk = (u: string, t: string, s: string | null, i: number | null, rdbId?: string) =>
+    ({ uuid: u, title: t, series: s, index: i, hit: matchTitle(idx, t), rdbId }) as RdbBook;
+  const lib = (...extra: RdbBook[]) => {
+    const t = new RdbTally();
+    for (const b of [
+      mk('v1', '今日から俺はロリのヒモ！', S, 1),
+      mk('v2', '今日から俺はロリのヒモ！ 2', S, 2),
+      mk('v3', '今日から俺はロリのヒモ！ 3', S, 3),
+      ...extra,
+    ])
+      t.add(b);
+    return t.library();
+  };
+  it('a copy printing no number is review, not volume 1', () => {
+    const scan = mk('scan', S, null, null);
+    expect(decide(scan, lib(scan), loli)).toMatchObject({
+      outcome: 'review',
+      why: 'Its title is only the series’ name and prints no number: nothing says which volume it is',
+    });
+  });
+  it('its own RanobeDB id being volume 1’s, it joins on 1', () => {
+    const own = mk('own', S, null, null, '18214');
+    expect(decide(own, lib(own), loli)).toMatchObject({ outcome: 'join', name: S, index: 1 });
+  });
+  it('a title printing its number joins as before', () => {
+    const two = mk('two', `${S}2`, null, null);
+    expect(decide(two, lib(two), loli)).toMatchObject({ outcome: 'join', name: S, index: 2 });
+  });
+});
+
+describe('a title alone is no work: authors (2026-12-06 audit)', () => {
+  const S = 'リア王!';
+  const lear: RdbList = {
+    sid: '9000',
+    title: S,
+    books: [
+      { id: '9505', title: 'リア王!', sort: 1 },
+      { id: '9506', title: 'リア王!2', sort: 2 },
+    ],
+  };
+  const idx = buildIndex([lear]);
+  const mk = (u: string, t: string, s: string | null, i: number | null, authors: string[]) =>
+    ({ uuid: u, title: t, series: s, index: i, hit: matchTitle(idx, t), authors }) as RdbBook;
+  const ln = mk('ln', 'リア王!2', S, 2, ['若桜拓海']);
+  it('Shakespeare’s 「リア王」 does not join the light novel 「リア王!」', () => {
+    const play = mk('play', 'リア王', null, null, ['シェイクスピア']);
+    const t = new RdbTally();
+    for (const b of [ln, play]) t.add(b);
+    expect(decide(play, t.library(), lear)).toMatchObject({
+      outcome: 'review',
+      why: 'None of its authors is an author of the series’ books',
+    });
+  });
+  it('the first volume by the same author joins; a spelling of the name with a space and a reading is the same', () => {
+    const one = mk('one', 'リア王!', null, null, ['若桜 拓海(わかさたくみ)']);
+    const t = new RdbTally();
+    for (const b of [ln, one]) t.add(b);
+    expect(decide(one, t.library(), lear)).toMatchObject({ outcome: 'join', name: S, index: 1 });
+  });
+});
