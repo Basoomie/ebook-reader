@@ -174,6 +174,23 @@ export interface RdbBook {
   series: string | null;
   index: number | null;
   hit: EntryHit | null;
+  /** The book's own saved RanobeDB id (Calibre's identifier `ranobedb`), if any. */
+  rdbId?: string | null;
+  /** The book's authors as Calibre holds them. */
+  authors?: string[];
+}
+
+/** An author's name as two spellings of it are compared (spaces, ・, role marks and readings aside). */
+export function authorKey(name: string): string {
+  return (
+    (name || '')
+      .normalize('NFKC')
+      .replace(/^(?:著|作|文|原作|編|編集|イラスト|絵|訳)\s*[:：]\s*/u, '')
+      // A reading in brackets after the name: 「小狐丸(こぎつねまる)」 is 小狐丸.
+      .replace(/[(（][^)）]*[)）]/gu, '')
+      .replace(/[\s・･.]/gu, '')
+      .toLowerCase()
+  );
 }
 
 export type RdbOutcome =
@@ -208,6 +225,10 @@ export interface RdbLibrary {
   groupCounts?: Map<string, { hold: number; incoming: number }>;
   /** Group -> its numbered books in their own series (entry and number), to test list places. */
   groupNumbers?: Map<string, { bid: string; index: number }[]>;
+  /** `<group>\n<title key>` -> how many of the library's books of the group read so. */
+  keyCount?: Map<string, number>;
+  /** Group -> the authors (keys) of its books in the group's own series. */
+  groupAuthors?: Map<string, Set<string>>;
 }
 
 /** Counts the library's books into the facts `decide` reads (pure; the pass feeds it in slices). */
@@ -218,14 +239,23 @@ export class RdbTally {
   private readonly everyName = new Map<string, Map<string, number>>();
   private readonly numbered: { series: string; group: string; bid: string; index: number }[] = [];
   readonly holds = new Map<string, { key: string; index: number | null; uuid: string }[]>();
+  private readonly keyCount = new Map<string, number>();
+  private readonly seriesAuthors = new Map<string, Set<string>>();
 
   add(b: RdbBook): void {
+    if (b.series && b.hit) {
+      const a = this.seriesAuthors.get(b.series) ?? new Set<string>();
+      for (const x of b.authors ?? []) if (authorKey(x)) a.add(authorKey(x));
+      this.seriesAuthors.set(b.series, a);
+    }
     if (b.series) {
       const l = this.holds.get(b.series) ?? [];
       l.push({ key: entryKey(b.title), index: b.index, uuid: b.uuid });
       this.holds.set(b.series, l);
     }
     if (!b.hit) return;
+    const kk = `${b.hit.group}\n${entryKey(b.title)}`;
+    this.keyCount.set(kk, (this.keyCount.get(kk) ?? 0) + 1);
     const all = this.everyName.get(b.hit.group) ?? new Map<string, number>();
     all.set(b.series ?? '', (all.get(b.series ?? '') ?? 0) + 1);
     this.everyName.set(b.hit.group, all);
@@ -279,7 +309,23 @@ export class RdbTally {
         l.push({ bid: x.bid, index: x.index });
         groupNumbers.set(x.group, l);
       }
-    return { seriesGroup, groupName, holds: this.holds, groupCounts, groupNumbers };
+    const groupAuthors = new Map<string, Set<string>>();
+    for (const [series, authors] of this.seriesAuthors) {
+      const g = seriesGroup.get(series);
+      if (g === undefined) continue;
+      const set = groupAuthors.get(g) ?? new Set<string>();
+      for (const a of authors) set.add(a);
+      groupAuthors.set(g, set);
+    }
+    return {
+      seriesGroup,
+      groupName,
+      holds: this.holds,
+      groupCounts,
+      groupNumbers,
+      keyCount: this.keyCount,
+      groupAuthors,
+    };
   }
 }
 
@@ -358,6 +404,23 @@ function decideBook(
   };
   const placeWhy =
     'Its number is only its place in RanobeDB’s list, and the series’ numbers don’t follow the list';
+  // A title that is only the series' name, printing no number, carried by more than one book of the
+  // work: any volume may carry it (five scans 「今日から俺はロリのヒモ!」, one with volume 5's text,
+  // beside volume 1 of that title), so the place of the entry that reads so is no number for them
+  // unless the book's own RanobeDB id is that entry (2026-12-06, run 7's spot check). A lone book
+  // of that title (りすか's first volume) is the entry as before.
+  const bareName = (n: number | null): RdbDecision | null =>
+    fromPlace &&
+    entryKey(b.title) === entryKey(list.title) &&
+    (lib.keyCount?.get(`${g}\n${entryKey(b.title)}`) ?? 0) > 1 &&
+    b.rdbId !== b.hit!.bid
+      ? {
+          outcome: 'review',
+          name: target,
+          index: n,
+          why: 'Its title is only the series’ name and prints no number: nothing says which volume it is',
+        }
+      : null;
   const clash = (name: string, n: number | null): string | null => {
     if (n === null) return null;
     const key = entryKey(b.title);
@@ -370,6 +433,21 @@ function decideBook(
       return `Number ${n} of ${name} goes to another book too`;
     return null;
   };
+  // A book joins or moves into a series only when it shares an author with the series' books in
+  // the library: a title alone is no work (2026-12-06 audit: Shakespeare's 「リア王」 in the light
+  // novel 「リア王!」, 鈴木涼美's 「ギフテッド」 in 二丸修一's). No author known on either side
+  // decides nothing.
+  const otherAuthors = (n: number | null): RdbDecision | null => {
+    const theirs = lib.groupAuthors?.get(g);
+    const mine = (b.authors ?? []).map(authorKey).filter(Boolean);
+    if (!theirs?.size || !mine.length || mine.some((a) => theirs.has(a))) return null;
+    return {
+      outcome: 'review',
+      name: target,
+      index: n,
+      why: 'None of its authors is an author of the series’ books',
+    };
+  };
   if (!b.series) {
     // A series of one book is a series only as part of a work (本好き's 貴族院外伝 一年生, related
     // to the main series); a standalone novel RanobeDB lists alone gets none.
@@ -377,6 +455,8 @@ function decideBook(
     const n = numberIn(target);
     if (fromPlace && !placesHold)
       return { outcome: 'review', name: target, index: n, why: placeWhy };
+    const bare = bareName(n) ?? otherAuthors(n);
+    if (bare) return bare;
     const c = clash(target, n);
     if (c) return { outcome: 'review', name: target, index: n, why: c };
     return { outcome: 'join', name: target, index: n, why: null };
@@ -395,6 +475,8 @@ function decideBook(
     return none('leave', `${b.series} and ${target} are not one work's names`);
   const n = numberIn(target);
   if (fromPlace && !placesHold) return { outcome: 'review', name: target, index: n, why: placeWhy };
+  const bare = bareName(n) ?? otherAuthors(n);
+  if (bare) return bare;
   const c = clash(target, n);
   if (c) return { outcome: 'review', name: target, index: n, why: c };
   return { outcome: 'move', name: target, index: n, why: null };

@@ -650,6 +650,10 @@ export class RdbSeriesPass {
       series: r.cal_series,
       index: r.cal_index,
       hit: r.sid && r.bid && r.grp ? { sid: r.sid, bid: r.bid, group: r.grp } : null,
+      ...((snap) => ({
+        rdbId: snap?.identifiers.ranobedb ?? null,
+        authors: snap?.authors ?? [],
+      }))(this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)),
     };
   }
 
