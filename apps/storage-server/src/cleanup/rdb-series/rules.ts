@@ -256,8 +256,11 @@ export interface RdbLibrary {
   holds: Map<string, { key: string; index: number | null; uuid: string }[]>;
   /** Group -> how many of its books carry the library name, and how many come in. */
   groupCounts?: Map<string, { hold: number; incoming: number }>;
-  /** Group -> its numbered books in their own series (entry and number), to test list places. */
-  groupNumbers?: Map<string, { bid: string; index: number }[]>;
+  /**
+   * Group -> its numbered books in their own series (entry, number and title), to test list places
+   * and printed numbers.
+   */
+  groupNumbers?: Map<string, { bid: string; index: number; title?: string }[]>;
   /** `<group>\n<title key>` -> how many of the library's books of the group read so. */
   keyCount?: Map<string, number>;
   /** Group -> the authors (keys) of its books in the group's own series. */
@@ -270,7 +273,13 @@ export class RdbTally {
   private readonly perGroup = new Map<string, Map<string, number>>();
   /** Group -> every name its books carry now ('' for none). */
   private readonly everyName = new Map<string, Map<string, number>>();
-  private readonly numbered: { series: string; group: string; bid: string; index: number }[] = [];
+  private readonly numbered: {
+    series: string;
+    group: string;
+    bid: string;
+    index: number;
+    title: string;
+  }[] = [];
   readonly holds = new Map<string, { key: string; index: number | null; uuid: string }[]>();
   private readonly keyCount = new Map<string, number>();
   private readonly seriesAuthors = new Map<string, Set<string>>();
@@ -294,7 +303,13 @@ export class RdbTally {
     this.everyName.set(b.hit.group, all);
     if (!b.series) return;
     if (b.index !== null)
-      this.numbered.push({ series: b.series, group: b.hit.group, bid: b.hit.bid, index: b.index });
+      this.numbered.push({
+        series: b.series,
+        group: b.hit.group,
+        bid: b.hit.bid,
+        index: b.index,
+        title: b.title,
+      });
     const s = this.perSeries.get(b.series) ?? new Map<string, number>();
     s.set(b.hit.group, (s.get(b.hit.group) ?? 0) + 1);
     this.perSeries.set(b.series, s);
@@ -335,11 +350,11 @@ export class RdbTally {
       const n = groupName.get(g);
       groupCounts.set(g, { hold: n ? (names.get(n) ?? 0) : 0, incoming });
     }
-    const groupNumbers = new Map<string, { bid: string; index: number }[]>();
+    const groupNumbers = new Map<string, { bid: string; index: number; title: string }[]>();
     for (const x of this.numbered)
       if (seriesGroup.get(x.series) === x.group) {
         const l = groupNumbers.get(x.group) ?? [];
-        l.push({ bid: x.bid, index: x.index });
+        l.push({ bid: x.bid, index: x.index, title: x.title });
         groupNumbers.set(x.group, l);
       }
     const groupAuthors = new Map<string, Set<string>>();
@@ -378,6 +393,25 @@ const nfkcName = (s: string) => (s || '').normalize('NFKC');
  */
 export function fullWidthName(name: string): string {
   return name.replace(/[｡-ﾟ]+/gu, (m) => m.normalize('NFKC'));
+}
+
+/**
+ * RanobeDB's name of a series, without the volume number it carries when RanobeDB names the series
+ * after its first volume (「クラスメイトをプロデュースして、世界一かわいい人気VTuberに育て上げるまで 1」, whose
+ * entries are 「…まで 1」 and 「…まで 2」: rule A proposed volume 2 into a series named 「…まで 1」,
+ * 2026-12-07, run 9). Only when the name is one of its own entries' titles ending in a number and
+ * every entry starts with the rest; else the name as RanobeDB writes it.
+ */
+export function listSeriesName(list: RdbList): string {
+  const t = list.title || '';
+  if (!list.books.some((e) => entryKey(e.title) === entryKey(t))) return t;
+  // \s takes the full-width space too.
+  const m = /^(.*[^\d０-９\s])\s*(?:\d+|[０-９]+)$/u.exec(t);
+  if (!m) return t;
+  const base = nfkcName(m[1]);
+  if (entryKey(base).length < 2) return t;
+  if (!list.books.every((e) => nfkcName(e.title).startsWith(base))) return t;
+  return m[1];
 }
 
 /**
@@ -446,9 +480,10 @@ function decideBook(
   // 「りすかシリーズ」).
   const libName = lib.groupName.get(g) ?? null;
   const counts = lib.groupCounts?.get(g);
+  const listName = listSeriesName(list);
   const forming =
-    !!libName && !!counts && counts.incoming > counts.hold && shareStart(libName, list.title);
-  const target = fullWidthName(libName && !forming ? libName : list.title);
+    !!libName && !!counts && counts.incoming > counts.hold && shareStart(libName, listName);
+  const target = fullWidthName(libName && !forming ? libName : listName);
   // A number from RanobeDB's list place only where the series' numbered books in the library
   // sit at their places (a place is no volume number: ブギーポップ's side books, 美少年's order).
   const placesHold = (() => {
@@ -457,15 +492,41 @@ function decideBook(
     );
     return own.every((x) => entryPlace(list, x.bid) === x.index);
   })();
+  const printedIn = (title: string, name: string): number | null =>
+    printedNumber(title, name) ?? printedNumber(title, listName);
+  // A number printed in the title only where the series' numbered books in the library up to it
+  // sit at the numbers their titles print: 男女の友情は成立する？ counts 「Flag 4.〈上〉」 and 「〈下〉」
+  // as two books, so Flag 10 is 11 and Flag 12 is 13, not 12 (2026-12-07, run 9); a split after
+  // the book's own number moves nothing before it (最果てのパラディンⅡ with Ⅲ〈上〉〈下〉). A book
+  // printing none decides nothing.
+  const printedHold = (name: string, n: number): boolean =>
+    (lib.groupNumbers?.get(g) ?? []).every((x) => {
+      if (x.title === undefined || !list.books.some((e) => e.id === x.bid)) return true;
+      const p = printedIn(x.title, name);
+      return p === null || p > n || p === x.index;
+    });
   let fromPlace = false;
+  let fromPrinted = false;
   const numberIn = (name: string): number | null => {
-    const printed = printedNumber(b.title, name) ?? printedNumber(b.title, list.title);
-    if (printed !== null) return printed;
+    const printed = printedIn(b.title, name);
+    if (printed !== null) {
+      fromPrinted = true;
+      return printed;
+    }
     fromPlace = true;
     return entryPlace(list, b.hit!.bid);
   };
   const placeWhy =
     'Its number is only its place in RanobeDB’s list, and the series’ numbers don’t follow the list';
+  const printedWhy =
+    'Its number is the one its title prints, and the series’ books don’t sit at the numbers their titles print';
+  /** The review a number from the list place or the title gets where the series' numbers differ. */
+  const numberDoubt = (name: string, n: number | null): RdbDecision | null =>
+    fromPlace && !placesHold
+      ? { outcome: 'review', name, index: n, why: placeWhy }
+      : fromPrinted && n !== null && !printedHold(name, n)
+        ? { outcome: 'review', name, index: n, why: printedWhy }
+        : null;
   // A title that is only the series' name, printing no number, carried by more than one book of the
   // work: any volume may carry it (five scans 「今日から俺はロリのヒモ!」, one with volume 5's text,
   // beside volume 1 of that title), so the place of the entry that reads so is no number for them
@@ -515,8 +576,8 @@ function decideBook(
     // to the main series); a standalone novel RanobeDB lists alone gets none.
     if (list.books.length < 2 && !list.related) return none('none');
     const n = numberIn(target);
-    if (fromPlace && !placesHold)
-      return { outcome: 'review', name: target, index: n, why: placeWhy };
+    const doubt = numberDoubt(target, n);
+    if (doubt) return doubt;
     const bare = bareName(n) ?? otherAuthors(n);
     if (bare) return bare;
     const c = clash(target, n);
@@ -536,7 +597,8 @@ function decideBook(
   if (!shareStart(b.series, target))
     return none('leave', `${b.series} and ${target} are not one work's names`);
   const n = numberIn(target);
-  if (fromPlace && !placesHold) return { outcome: 'review', name: target, index: n, why: placeWhy };
+  const doubt = numberDoubt(target, n);
+  if (doubt) return doubt;
   const bare = bareName(n) ?? otherAuthors(n);
   if (bare) return bare;
   const c = clash(target, n);
