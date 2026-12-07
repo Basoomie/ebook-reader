@@ -31,6 +31,7 @@ import { labeledEnBooks } from './ai-gate';
 import type { EnStage4, En4Change } from './analysis';
 import type { EnDecisions } from './rules';
 import { to13 } from './parse';
+import { ON_RUN_ANALYSIS } from '../../arrivals/held-books';
 
 const STAGE = 4;
 const progressKey = 'en4write';
@@ -374,82 +375,7 @@ export class En4Write {
     const prev = this.progress();
     const n = prev ? Number(prev.analysisId.split(':').pop()) + 1 : 1;
     const analysisId = `en4:${this.lib}:${Number.isFinite(n) ? n : 1}`;
-    const paused = new Set(listFieldPauses(this.db, this.lib, STAGE).map((x) => x.field));
-    const holders = this.deps.en4.identifierHolders();
-    const undone = this.undoneIds();
-    const books = this.db
-      .prepare(
-        `SELECT calibre_uuid, calibre_id, decision_json, changes_json, heard_json FROM en4_books
-         WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL ORDER BY calibre_id`,
-      )
-      .all(this.lib) as {
-      calibre_uuid: string;
-      calibre_id: number;
-      decision_json: string | null;
-      changes_json: string;
-      heard_json: string | null;
-    }[];
-    // The ids the run would add automatically, by value: one given to two books goes to neither.
-    const runIds = new Map<string, Set<string>>();
-    const parsed = books.map((b) => ({
-      b,
-      changes: JSON.parse(b.changes_json) as En4Change[],
-      decisions: b.decision_json ? (JSON.parse(b.decision_json) as EnDecisions) : null,
-      heard: b.heard_json ? (JSON.parse(b.heard_json) as En4HeardRecord[]) : [],
-    }));
-    for (const { b, changes } of parsed)
-      for (const c of changes)
-        if (isIdField(c.field) && !c.review) {
-          const k = idKey(EN4_ID_KINDS[c.field], c.new);
-          let s = runIds.get(k);
-          if (!s) runIds.set(k, (s = new Set()));
-          s.add(b.calibre_uuid);
-        }
-    const pauseOf: Record<string, string> = {
-      [AMAZON_US]: 'asin',
-      goodreads: 'goodreads',
-      isbn: 'isbn',
-    };
-    const held = { elsewhere: 0, twice: 0, paused: 0, undone: 0, series: 0 };
-    const auto: Record<string, number> = {};
-    const review: Record<string, number> = {};
-    const out: En4ProposalRow[] = [];
-    for (const { b, changes, decisions, heard } of parsed) {
-      const now = this.deps.en4.calibreNow(b.calibre_uuid);
-      const r = en4Proposals(
-        {
-          uuid: b.calibre_uuid,
-          calibreId: b.calibre_id,
-          identifiers: now.identifiers,
-          authorsNow: now.authors,
-        },
-        changes,
-        decisions,
-        (kind, value) => {
-          const k = idKey(kind, value);
-          if (paused.has(pauseOf[kind])) {
-            held.paused++;
-            return { why: 'paused', leaveOut: true };
-          }
-          if (undone.has(`${b.calibre_uuid}\n${k}`)) {
-            held.undone++;
-            return { why: 'undone', leaveOut: true };
-          }
-          if ([...(holders.get(k) ?? [])].some((u) => u !== b.calibre_uuid)) {
-            held.elsewhere++;
-            return { why: 'Another book of the library holds this id', leaveOut: false };
-          }
-          if ((runIds.get(k)?.size ?? 0) > 1) {
-            held.twice++;
-            return { why: 'The same id would go to several books', leaveOut: false };
-          }
-          return null;
-        },
-        heard,
-      );
-      if (r.seriesHeld) held.series++;
-      out.push(...r.rows);
-    }
+    const { held, out } = this.proposalsOf(null);
     const now = Date.now();
     const insert = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
@@ -461,8 +387,8 @@ export class En4Write {
       source,
       proposedAt: now,
       books: new Set(out.map((r) => r.uuid)).size,
-      auto,
-      review,
+      auto: {},
+      review: {},
       held,
     };
     this.db.transaction(() => {
@@ -523,6 +449,195 @@ export class En4Write {
     return w;
   }
 
+  /**
+   * The proposals of the decided books (pure over the stored decisions): the library's (`only`
+   * null: every decided book but those an arrivals run hasn't finished with, and no field an
+   * arrivals run's change of the book still holds open) or an arrivals run's own books (part I).
+   * The guards are the same for both: an id another book holds, one the decisions would give to
+   * two books (every decided book of the library counted, the run's and the library's), a kind
+   * the gate paused, one an Undo took back.
+   */
+  private proposalsOf(only: ReadonlySet<string> | null): {
+    held: En4WriteProgress['held'];
+    out: En4ProposalRow[];
+  } {
+    const paused = new Set(listFieldPauses(this.db, this.lib, STAGE).map((x) => x.field));
+    const holders = this.deps.en4.identifierHolders();
+    const undone = this.undoneIds();
+    const heldBooks = only ? new Set<string>() : (this.deps.en4.heldBooks?.() ?? new Set<string>());
+    const books = this.db
+      .prepare(
+        `SELECT calibre_uuid, calibre_id, decision_json, changes_json, heard_json FROM en4_books
+         WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL ORDER BY calibre_id`,
+      )
+      .all(this.lib) as {
+      calibre_uuid: string;
+      calibre_id: number;
+      decision_json: string | null;
+      changes_json: string;
+      heard_json: string | null;
+    }[];
+    // The ids the decisions would add automatically, by value: one given to two books goes to
+    // neither.
+    const runIds = new Map<string, Set<string>>();
+    const parsed = books.map((b) => ({
+      b,
+      changes: JSON.parse(b.changes_json) as En4Change[],
+      decisions: b.decision_json ? (JSON.parse(b.decision_json) as EnDecisions) : null,
+      heard: b.heard_json ? (JSON.parse(b.heard_json) as En4HeardRecord[]) : [],
+    }));
+    for (const { b, changes } of parsed)
+      for (const c of changes)
+        if (isIdField(c.field) && !c.review) {
+          const k = idKey(EN4_ID_KINDS[c.field], c.new);
+          let s = runIds.get(k);
+          if (!s) runIds.set(k, (s = new Set()));
+          s.add(b.calibre_uuid);
+        }
+    const pauseOf: Record<string, string> = {
+      [AMAZON_US]: 'asin',
+      goodreads: 'goodreads',
+      isbn: 'isbn',
+    };
+    // The fields an arrivals run's change still holds open (proposed or queued): never proposed
+    // by the library beside it (its run writes it, or a later On run once its field resumes).
+    const openArrivals = new Set(
+      only
+        ? []
+        : (
+            this.db
+              .prepare(
+                `SELECT calibre_uuid, field FROM proposed_changes INDEXED BY proposed_changes_counts
+                 WHERE stage = 4 AND library_id = ? AND state IN ('proposed', 'queued')
+                   AND analysis_id LIKE 'arrivals:%' AND ${ON_RUN_ANALYSIS}`,
+              )
+              .all(this.lib) as { calibre_uuid: string; field: string }[]
+          ).map((r) => `${r.calibre_uuid}\n${r.field}`),
+    );
+    const held = { elsewhere: 0, twice: 0, paused: 0, undone: 0, series: 0 };
+    const out: En4ProposalRow[] = [];
+    for (const { b, changes, decisions, heard } of parsed) {
+      if (only ? !only.has(b.calibre_uuid) : heldBooks.has(b.calibre_uuid)) continue;
+      const now = this.deps.en4.calibreNow(b.calibre_uuid);
+      const r = en4Proposals(
+        {
+          uuid: b.calibre_uuid,
+          calibreId: b.calibre_id,
+          identifiers: now.identifiers,
+          authorsNow: now.authors,
+        },
+        changes,
+        decisions,
+        (kind, value) => {
+          const k = idKey(kind, value);
+          if (paused.has(pauseOf[kind])) {
+            held.paused++;
+            return { why: 'paused', leaveOut: true };
+          }
+          if (undone.has(`${b.calibre_uuid}\n${k}`)) {
+            held.undone++;
+            return { why: 'undone', leaveOut: true };
+          }
+          if ([...(holders.get(k) ?? [])].some((u) => u !== b.calibre_uuid)) {
+            held.elsewhere++;
+            return { why: 'Another book of the library holds this id', leaveOut: false };
+          }
+          if ((runIds.get(k)?.size ?? 0) > 1) {
+            held.twice++;
+            return { why: 'The same id would go to several books', leaveOut: false };
+          }
+          return null;
+        },
+        heard,
+      );
+      if (r.seriesHeld) held.series++;
+      out.push(...r.rows.filter((x) => !openArrivals.has(`${x.uuid}\n${x.field}`)));
+    }
+    return { held, out };
+  }
+
+  /**
+   * English books part I: an arrivals run's stage-4 proposals of its own books, under the run's
+   * analysis (`arrivals:<run>`), with the library's guards (proposalsOf); no spot check (the
+   * user's answer "As Japanese", 2026-12-07: the run's On writes them like the Japanese
+   * arrivals' ids). Proposed again on each call: the run's own open proposals of these books and
+   * the library's (`en4:…`) not in a batch are replaced. Returns the counts as the rows stand.
+   */
+  async proposeArrivals(
+    uuids: readonly string[],
+    analysisId: string,
+  ): Promise<{
+    books: number;
+    auto: Record<string, number>;
+    review: Record<string, number>;
+    held: En4WriteProgress['held'];
+  }> {
+    await this.deps.en4.readBooks();
+    const { held, out } = this.proposalsOf(new Set(uuids));
+    const now = Date.now();
+    const insert = this.db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+         evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+       VALUES (4, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?)`,
+    );
+    const del = this.db.prepare(
+      `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND state = 'proposed' AND decided_by IS NULL
+         AND (analysis_id = ? OR analysis_id LIKE 'en4:%')
+         AND id NOT IN (SELECT change_id FROM batch_items)`,
+    );
+    const res = {
+      books: 0,
+      auto: {} as Record<string, number>,
+      review: {} as Record<string, number>,
+      held: { ...held, yours: 0 },
+    };
+    this.db.transaction(() => {
+      for (const u of uuids) del.run(this.lib, u, analysisId);
+      for (const r of out)
+        insert.run(
+          this.lib,
+          r.calibreId,
+          r.uuid,
+          r.field,
+          JSON.stringify(r.old ?? null),
+          JSON.stringify(r.new),
+          r.source,
+          JSON.stringify(r.evidence),
+          r.auto ? 'auto' : 'review',
+          r.why,
+          analysisId,
+          now,
+          now,
+        );
+      const books = new Set<string>();
+      for (const r of this.db
+        .prepare(
+          `SELECT calibre_uuid, field, class, state FROM proposed_changes INDEXED BY proposed_changes_counts
+             WHERE stage = 4 AND library_id = ? AND analysis_id = ? AND state IN ('proposed', 'skipped')`,
+        )
+        .all(this.lib, analysisId) as {
+        calibre_uuid: string;
+        field: string;
+        class: string;
+        state: string;
+      }[]) {
+        if (r.state === 'skipped') {
+          res.held.yours++;
+          continue;
+        }
+        const t = r.class === 'auto' ? res.auto : res.review;
+        t[r.field] = (t[r.field] ?? 0) + 1;
+        books.add(r.calibre_uuid);
+      }
+      res.books = books.size;
+    })();
+    this.deps.log?.(
+      `English stage 4: ${out.length} changes proposed on ${res.books} new books under ${analysisId}`,
+    );
+    return res;
+  }
+
   /** The ids an Undo took back from a book (`uuid\nkind\nvalue`): never added again. */
   private undoneIds(): Set<string> {
     const out = new Set<string>();
@@ -530,7 +645,7 @@ export class En4Write {
       .prepare(
         `SELECT calibre_uuid, evidence_json FROM proposed_changes
          WHERE stage = 4 AND library_id = ? AND field = 'identifiers' AND state = 'undone'
-           AND analysis_id LIKE 'en4:%'`,
+           AND (analysis_id LIKE 'en4:%' OR analysis_id LIKE 'arrivals:%')`,
       )
       .iterate(this.lib) as Iterable<{ calibre_uuid: string; evidence_json: string | null }>) {
       const ev = r.evidence_json

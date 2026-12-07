@@ -95,10 +95,12 @@ export const EN_RULES: LangRules = {
   labels: null,
   fetchSites: [...ENGLISH_BOOK_FETCH_SITES, 'ranobedb'],
   // Part D: stage 4's lookups and rules; part E: its AI check, and On after its spot check
-  // (cleanup-service.ts setMode, stage4/en/write.ts). The new arrivals don't run it yet.
+  // (cleanup-service.ts setMode, stage4/en/write.ts).
   stage4: 'en',
   previewOnly: [],
-  arrivalStages: [2, 3],
+  // Part I: the new arrivals run every stage for their own books, stages 4 and 5 through the
+  // English stages (arrivals/run.ts enStage4Step, enAiStep, enStage5Step).
+  arrivalStages: [2, 3, 4, 5],
 };
 
 /** A library without a language, or in a language without a rule set: stage 1 only. */

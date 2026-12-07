@@ -69,6 +69,11 @@ export interface En4Deps {
   settings: () => En4Settings;
   /** The English labeled books (english/books.json), for the gate; null when none is set. */
   labelsFile: () => string | null;
+  /**
+   * English books part I: the books an arrivals run hasn't finished with (arrivals/held-books.ts),
+   * of the snapshot's; the library-wide pass leaves them to their run. None when not given.
+   */
+  held?: (uuids: Iterable<string>) => Set<string>;
   log?: (msg: string) => void;
 }
 
@@ -91,6 +96,12 @@ export interface En4Progress {
   startedAt: number;
   finishedAt: number | null;
   error: string | null;
+  /**
+   * English books part I: the books an arrivals run held when the pass read the snapshot. Once
+   * a run lets one go, the pass decides it again from its stored answers before its proposals
+   * are due (its row holds the run's decision, made before the run's own writes).
+   */
+  held?: string[];
 }
 
 /** One change the pass would make (Preview), against Calibre's current value. */
@@ -462,6 +473,19 @@ export class EnStage4 {
     return this.deps.libraryId;
   }
 
+  /**
+   * English books part I: the snapshot's books an arrivals run hasn't finished with (read after
+   * loadBooks/readBooks). The library-wide pass, its AI check and stage 5 leave them alone.
+   */
+  heldBooks(): Set<string> {
+    return this.deps.held && this.books ? this.deps.held(this.books.keys()) : new Set();
+  }
+
+  /** The held books as a JSON list for `NOT IN (SELECT value FROM json_each(?))`. */
+  heldJson(): string {
+    return JSON.stringify([...this.heldBooks()]);
+  }
+
   progress(): En4Progress | null {
     const p = getStage(this.db, this.deps.libraryId, EN4_STAGE).progress as Partial<En4Progress>;
     return p && p.libraryId === this.deps.libraryId && p.phase ? (p as En4Progress) : null;
@@ -511,7 +535,15 @@ export class EnStage4 {
     if (p.phase !== 'done') return true;
     if (p.rulesVersion !== EN_STAGE4_RULES_VERSION) return true;
     const m = this.snapshotMtime();
-    return m !== null && m !== p.snapshotMtime;
+    if (m !== null && m !== p.snapshotMtime) return true;
+    return this.released(p).length > 0;
+  }
+
+  /** The books the pass left to an arrivals run that the run has let go since (part I). */
+  private released(p: En4Progress): string[] {
+    if (!p.held?.length) return [];
+    const still = this.deps.held ? this.deps.held(p.held) : new Set<string>();
+    return p.held.filter((u) => !still.has(u));
   }
 
   private async loadBooks(): Promise<void> {
@@ -566,6 +598,10 @@ export class EnStage4 {
    */
   async step(stop: () => boolean): Promise<boolean> {
     let p = this.progress();
+    if (p && p.phase === 'done' && this.onlyReleased(p)) {
+      await this.readReleased(p);
+      return false;
+    }
     if (!p || (p.phase === 'done' && this.needsWork())) {
       this.restart();
       p = this.progress()!;
@@ -581,6 +617,7 @@ export class EnStage4 {
     if (stop()) return false;
     const books = this.books!;
     const lib = this.deps.libraryId;
+    const held = this.heldBooks();
     const have = new Map(
       (
         this.db
@@ -599,7 +636,7 @@ export class EnStage4 {
     const t = nowMs();
     this.db.transaction(() => {
       for (const [uuid, b] of books)
-        if (!have.has(uuid)) insert.run(lib, uuid, b.book.calibreId, t);
+        if (!have.has(uuid) && !held.has(uuid)) insert.run(lib, uuid, b.book.calibreId, t);
       for (const uuid of have.keys())
         if (!books.has(uuid)) {
           gone.run(lib, uuid);
@@ -607,25 +644,71 @@ export class EnStage4 {
         }
       // Decided books are decided again from their stored answers (new rules, a new snapshot:
       // Calibre's values, the file's evidence); nothing is asked again.
+      // A book an arrivals run hasn't finished with is its run's (part I).
       this.db
         .prepare(
-          `UPDATE en4_books SET state = 'waiting', updated_at = ? WHERE library_id = ? AND state IN ('decided', 'error')`,
+          `UPDATE en4_books SET state = 'waiting', updated_at = ? WHERE library_id = ? AND state IN ('decided', 'error')
+             AND calibre_uuid NOT IN (SELECT value FROM json_each(?))`,
         )
-        .run(t, lib);
+        .run(t, lib, JSON.stringify([...held]));
     })();
     p.phase = 'lookups';
     p.rulesVersion = EN_STAGE4_RULES_VERSION;
     p.snapshotMtime = this.booksMtime;
-    p.books = books.size;
+    p.books = books.size - [...held].filter((u) => books.has(u)).length;
+    p.held = [...held];
     this.counts(p);
     this.save(p, 'running');
     return false;
   }
 
+  /** Whether the only work is books an arrivals run let go (same snapshot, same rules). */
+  private onlyReleased(p: En4Progress): boolean {
+    if (p.rulesVersion !== EN_STAGE4_RULES_VERSION) return false;
+    const m = this.snapshotMtime();
+    if (m !== null && m !== p.snapshotMtime) return false;
+    return this.released(p).length > 0;
+  }
+
+  /**
+   * The books a run let go are decided again from their stored answers against the current
+   * snapshot (as the read phase does for every decided book): nothing is asked again.
+   */
+  private async readReleased(p: En4Progress): Promise<void> {
+    await this.loadBooks();
+    const books = this.books!;
+    const released = this.released(p);
+    const held = this.heldBooks();
+    const t = nowMs();
+    this.db
+      .prepare(
+        `UPDATE en4_books SET state = 'waiting', updated_at = ? WHERE library_id = ? AND state IN ('decided', 'error')
+           AND calibre_uuid IN (SELECT value FROM json_each(?))`,
+      )
+      .run(t, this.deps.libraryId, JSON.stringify(released));
+    const ins = this.db.prepare(
+      `INSERT OR IGNORE INTO en4_books (library_id, calibre_uuid, calibre_id, state, updated_at)
+       VALUES (?, ?, ?, 'read', ?)`,
+    );
+    for (const u of released) {
+      const b = books.get(u);
+      if (b) ins.run(this.deps.libraryId, u, b.book.calibreId, t);
+    }
+    p.phase = 'lookups';
+    p.finishedAt = null;
+    p.held = [...held];
+    p.books = books.size - [...held].filter((u) => books.has(u)).length;
+    this.counts(p);
+    this.save(p, 'running');
+  }
+
   private counts(p: En4Progress): void {
     const rows = this.db
-      .prepare('SELECT state, COUNT(*) AS n FROM en4_books WHERE library_id = ? GROUP BY state')
-      .all(this.deps.libraryId) as { state: string; n: number }[];
+      .prepare(
+        `SELECT state, COUNT(*) AS n FROM en4_books WHERE library_id = ?
+           AND calibre_uuid NOT IN (SELECT value FROM json_each(?)) GROUP BY state`,
+      )
+      .all(this.deps.libraryId, this.heldJson()) as { state: string; n: number }[];
     const n = (s: string) => rows.find((r) => r.state === s)?.n ?? 0;
     p.read = n('waiting') + n('decided') + n('error');
     p.waiting = n('waiting') + n('read');
@@ -668,14 +751,48 @@ export class EnStage4 {
    */
   private async lookupStep(p: En4Progress, stop: () => boolean): Promise<boolean> {
     await this.loadBooks();
+    if (!(await this.lookupSlice({ notIn: this.heldJson() }, stop))) return false;
+    this.counts(p);
+    if (p.waiting === 0) {
+      p.phase = 'done';
+      p.finishedAt = nowMs();
+      this.tally(p);
+      this.save(p, 'done');
+      // The gate on the labeled books: its verdicts pause the fields below their bars.
+      const gate = evaluateEn4Gate(this.db, this.deps.libraryId, this.deps.labelsFile());
+      updateStage(this.db, this.deps.libraryId, EN4_STAGE, {
+        precision: { gate } as unknown as Record<string, unknown>,
+      });
+      return true;
+    }
+    this.save(p, 'running');
+    // Nothing moved: the rest wait on the fetcher.
+    return false;
+  }
+
+  /**
+   * One slice of lookups: books read get their first requests, books whose requests are all
+   * answered get their follow-ups or their decisions. `scope` limits the books: `notIn` the
+   * library-wide pass (the held books left out), `in` an arrivals run's own books (part I).
+   * False when stopped.
+   */
+  private async lookupSlice(
+    scope: { notIn: string } | { in: string },
+    stop: () => boolean,
+  ): Promise<boolean> {
     const s = this.deps.settings();
     const lib = this.deps.libraryId;
+    const only =
+      'in' in scope
+        ? 'AND calibre_uuid IN (SELECT value FROM json_each(?))'
+        : 'AND calibre_uuid NOT IN (SELECT value FROM json_each(?))';
+    const list = 'in' in scope ? scope.in : scope.notIn;
     const fresh = this.db
       .prepare(
         `SELECT calibre_uuid, calibre_id, state, rounds, inputs_json FROM en4_books
-         WHERE library_id = ? AND state = 'read' LIMIT ?`,
+         WHERE library_id = ? AND state = 'read' ${only} LIMIT ?`,
       )
-      .all(lib, s.sliceBooks) as BookRow[];
+      .all(lib, list, s.sliceBooks) as BookRow[];
     for (const b of fresh) {
       if (stop()) return false;
       const inputs = this.inputsOf(b.calibre_uuid);
@@ -697,14 +814,14 @@ export class EnStage4 {
     const ready = this.db
       .prepare(
         `SELECT b.calibre_uuid, b.calibre_id, b.state, b.rounds, b.inputs_json FROM en4_books b
-         WHERE b.library_id = ? AND b.state = 'waiting'
+         WHERE b.library_id = ? AND b.state = 'waiting' ${only.replace('calibre_uuid', 'b.calibre_uuid')}
            AND NOT EXISTS (
              SELECT 1 FROM en4_requests r JOIN fetch_requests f ON f.id = r.request_id
              WHERE r.library_id = b.library_id AND r.calibre_uuid = b.calibre_uuid
                AND f.state IN ('queued', 'leased'))
          LIMIT ?`,
       )
-      .all(lib, s.sliceBooks) as BookRow[];
+      .all(lib, list, s.sliceBooks) as BookRow[];
     for (const b of ready) {
       if (stop()) return false;
       try {
@@ -714,22 +831,7 @@ export class EnStage4 {
       }
       await new Promise<void>((res) => setImmediate(res));
     }
-    this.counts(p);
-    if (p.waiting === 0) {
-      p.phase = 'done';
-      p.finishedAt = nowMs();
-      this.tally(p);
-      this.save(p, 'done');
-      // The gate on the labeled books: its verdicts pause the fields below their bars.
-      const gate = evaluateEn4Gate(this.db, this.deps.libraryId, this.deps.labelsFile());
-      updateStage(this.db, this.deps.libraryId, EN4_STAGE, {
-        precision: { gate } as unknown as Record<string, unknown>,
-      });
-      return true;
-    }
-    this.save(p, 'running');
-    // Nothing moved: the rest wait on the fetcher.
-    return false;
+    return true;
   }
 
   /** Whether the pass did nothing in its last step because its books wait on the fetcher. */
@@ -737,10 +839,79 @@ export class EnStage4 {
     const r = this.db
       .prepare(
         `SELECT 1 FROM en4_requests r JOIN fetch_requests f ON f.id = r.request_id
-         WHERE r.library_id = ? AND f.state IN ('queued', 'leased') LIMIT 1`,
+         WHERE r.library_id = ? AND f.state IN ('queued', 'leased')
+           AND r.calibre_uuid NOT IN (SELECT value FROM json_each(?)) LIMIT 1`,
       )
-      .get(this.deps.libraryId);
+      .get(this.deps.libraryId, this.heldJson());
     return !!r;
+  }
+
+  /** Whether the library-wide pass is done with the current snapshot and rules. */
+  settled(): boolean {
+    return this.progress()?.phase === 'done' && !this.needsWork();
+  }
+
+  /**
+   * English books part I: an arrivals run's books read again (after its stage-2 write is in the
+   * reader's snapshot): each one's row back to the read state, its stored answers kept (nothing
+   * is asked twice). A book not in the snapshot is an error. Returns the books read.
+   */
+  async arrivalRead(uuids: readonly string[]): Promise<number> {
+    await this.loadBooks();
+    const lib = this.deps.libraryId;
+    const books = this.books!;
+    const t = nowMs();
+    const up = this.db.prepare(
+      `INSERT INTO en4_books (library_id, calibre_uuid, calibre_id, state, updated_at)
+       VALUES (?, ?, ?, 'read', ?)
+       ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET calibre_id = excluded.calibre_id,
+         state = 'read', rounds = 0, error = NULL, updated_at = excluded.updated_at`,
+    );
+    let n = 0;
+    this.db.transaction(() => {
+      for (const u of uuids) {
+        const b = books.get(u);
+        if (!b) continue;
+        up.run(lib, u, b.book.calibreId, t);
+        n++;
+      }
+    })();
+    return n;
+  }
+
+  /**
+   * English books part I: one step of an arrivals run's lookups over its own books (the same
+   * requests, follow-ups and decisions as the library-wide pass). Returns their states; done
+   * when none is still read or waiting.
+   */
+  async arrivalStep(
+    uuids: readonly string[],
+    stop: () => boolean,
+  ): Promise<{ done: boolean; decided: number; errors: number; waiting: number; fetch: boolean }> {
+    await this.loadBooks();
+    const list = JSON.stringify(uuids);
+    await this.lookupSlice({ in: list }, stop);
+    const rows = this.db
+      .prepare(
+        `SELECT state, COUNT(*) AS n FROM en4_books WHERE library_id = ?
+           AND calibre_uuid IN (SELECT value FROM json_each(?)) GROUP BY state`,
+      )
+      .all(this.deps.libraryId, list) as { state: string; n: number }[];
+    const n = (st: string) => rows.find((r) => r.state === st)?.n ?? 0;
+    const known = rows.reduce((a, r) => a + r.n, 0);
+    // A run book without a row (gone from the snapshot since the read): counted as an error.
+    const errors = n('error') + Math.max(0, uuids.length - known);
+    const waiting = n('read') + n('waiting');
+    const fetch =
+      waiting > 0 &&
+      !!this.db
+        .prepare(
+          `SELECT 1 FROM en4_requests r JOIN fetch_requests f ON f.id = r.request_id
+           WHERE r.library_id = ? AND r.calibre_uuid IN (SELECT value FROM json_each(?))
+             AND f.state IN ('queued', 'leased') LIMIT 1`,
+        )
+        .get(this.deps.libraryId, list);
+    return { done: waiting === 0, decided: n('decided'), errors, waiting, fetch };
   }
 
   private setError(uuid: string, error: string): void {
@@ -816,9 +987,10 @@ export class EnStage4 {
     const review: Partial<Record<En4ChangeField, number>> = {};
     const rows = this.db
       .prepare(
-        `SELECT changes_json FROM en4_books WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL`,
+        `SELECT changes_json FROM en4_books WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL
+           AND calibre_uuid NOT IN (SELECT value FROM json_each(?))`,
       )
-      .all(this.deps.libraryId) as { changes_json: string }[];
+      .all(this.deps.libraryId, this.heldJson()) as { changes_json: string }[];
     for (const r of rows) {
       for (const c of JSON.parse(r.changes_json) as En4Change[]) {
         changes[c.field] = (changes[c.field] ?? 0) + 1;
