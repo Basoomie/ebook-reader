@@ -44,6 +44,7 @@ import { oneTimePassesDone, type Stage4Analysis, type Stage4Progress } from './a
 import { SCORED_FIELDS, FIELD_NAMES } from './score';
 import { STAGE4_RULES_VERSION } from './stage4-rules';
 import { chooseSpellings, heldRespellings, seriesKey, type RespellBook } from './series-spelling';
+import { heldNumberCollisions, type CollideBook } from './series-collisions';
 import { crossBookHolds, type OpenProposal } from './rules28';
 import {
   addSeriesChecks,
@@ -1085,6 +1086,8 @@ export class Stage4Ai {
     if (so.cursor >= run.changed.length) {
       this.holdSplitRespellings(p, run);
       this.holdCrossBook(p);
+      // Rules 34: a held change keeps its book on its number; no automatic change lands beside it.
+      if (this.holdNumberCollisions(p, ai.analysisId)) this.holdSplitRespellings(p, run);
     }
     return { finished: so.cursor >= run.changed.length, items: n };
   }
@@ -1134,6 +1137,62 @@ export class Stage4Ai {
       for (const [id, why] of holds) held += hold.run(why, now, id).changes;
     })();
     if (held) this.deps.log?.(`Stage 4: ${held} changes held (one store record, several books)`);
+  }
+
+  /**
+   * Rules 34 (series-collisions.ts): after the series step's proposals and the other holds, an
+   * automatic series change that would leave two books of a series on one number (Calibre's
+   * value for every book, stage 4's automatic changes in their place) is held for review.
+   * Returns how many were held.
+   */
+  private holdNumberCollisions(p: Stage4Progress, analysisId: string): number {
+    const open = new Map<
+      string,
+      { id: number; auto: boolean; name: string | null; index: number | null }
+    >();
+    for (const r of this.db
+      .prepare(
+        `SELECT id, calibre_uuid, class, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series' AND analysis_id = ?`,
+      )
+      .all(p.libraryId, analysisId) as {
+      id: number;
+      calibre_uuid: string;
+      class: string;
+      new_json: string | null;
+    }[]) {
+      const v = r.new_json
+        ? (JSON.parse(r.new_json) as { name?: string | null; index?: number | null } | null)
+        : null;
+      open.set(r.calibre_uuid, {
+        id: r.id,
+        auto: r.class === 'auto',
+        name: v?.name ?? null,
+        index: v?.index ?? null,
+      });
+    }
+    if (![...open.values()].some((o) => o.auto)) return 0;
+    const books: CollideBook[] = [];
+    for (const [uuid, c] of this.deps.analysis.calibreSeriesAll(p))
+      books.push({
+        uuid,
+        title: c.title,
+        now: { name: c.name, index: c.index },
+        proposal: open.get(uuid) ?? null,
+      });
+    const holds = heldNumberCollisions(books);
+    if (!holds.size) return 0;
+    const hold = this.db.prepare(
+      `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ? WHERE id = ? AND class = 'auto'`,
+    );
+    const now = Date.now();
+    let held = 0;
+    this.db.transaction(() => {
+      for (const [id, why] of holds) held += hold.run(why, now, id).changes;
+    })();
+    if (held)
+      this.deps.log?.(`Stage 4: ${held} series changes held (two books would share a number)`);
+    return held;
   }
 
   /**
