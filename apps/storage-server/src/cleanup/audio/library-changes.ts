@@ -419,9 +419,69 @@ export class LibraryChanges {
           now,
         ).changes;
       }
+      this.fillSwitchedFiles(now);
       this.backfillWritten();
     })();
     return n;
+  }
+
+  /**
+   * A pending book of stage 6 (library-only files, WP21e-2) has no build links: the switch's
+   * from_library step linked its files (`audio_switch_ops` kind 'link', no book id, the book's
+   * folder in `dst`). Its ledger row was written with no files, so no plan ever found it (plans
+   * are found by the files' inodes). Its files come from those links: each file the live torrent
+   * file the link was made from (`src_rel` under the torrents folder, the same inode), its name
+   * the link's within the book's folder. Never by the device number: the share's device number
+   * changes between mounts (51 at the switch, 53 in today's scans). Only rows with no files; one
+   * with a link no live torrent file has stays as it is.
+   */
+  private fillSwitchedFiles(now: number): void {
+    const db = this.db;
+    const rows = db
+      .prepare(
+        `SELECT l.id, l.folder, b.folder AS build_folder
+           FROM audio_library_books l JOIN audio_build_books b ON b.id = CAST(substr(l.origin_ref, 3) AS INTEGER)
+          WHERE l.library = ? AND l.files_json = '[]' AND l.origin_ref LIKE 'b:%' AND b.state = 'pending'`,
+      )
+      .all(this.lib.key) as { id: number; folder: string; build_folder: string }[];
+    if (!rows.length) return;
+    const links = db.prepare(
+      `SELECT dst, src_rel, ino FROM audio_switch_ops
+        WHERE kind = 'link' AND phase = 'from_library' AND state = 'done' AND ino IS NOT NULL
+          AND substr(dst, 1, ?) = ? ORDER BY id`,
+    );
+    const fileOf = db.prepare(
+      `SELECT id FROM audio_files
+        WHERE library = ? AND root = 'torrents' AND rel_path = ? AND ino = ? AND gone_at IS NULL
+        ORDER BY id DESC LIMIT 1`,
+    );
+    const put = db.prepare(
+      'UPDATE audio_library_books SET files_json = ?, updated_at = ? WHERE id = ?',
+    );
+    for (const r of rows) {
+      if (libraryFolder(r.build_folder) !== r.folder) continue;
+      const prefix = `${r.build_folder}/`;
+      const byName = new Map<string, number | null>();
+      for (const o of links.all(prefix.length, prefix) as {
+        dst: string;
+        src_rel: string;
+        ino: number;
+      }[]) {
+        const name = o.dst.slice(prefix.length);
+        if (name.includes('/')) continue;
+        byName.set(
+          name,
+          (fileOf.get(this.lib.key, o.src_rel, o.ino) as { id: number } | undefined)?.id ?? null,
+        );
+      }
+      if (!byName.size || [...byName.values()].some((id) => id === null)) {
+        this.log(`Audiobooks: ${r.folder} has library-only files no live torrent file holds`);
+        continue;
+      }
+      const files = [...byName].map(([name, fileId]) => ({ fileId, name }));
+      put.run(JSON.stringify(files), now, r.id);
+      this.log(`Audiobooks: ${r.folder}: its ${files.length} switched file(s) in the ledger`);
+    }
   }
 
   /**
