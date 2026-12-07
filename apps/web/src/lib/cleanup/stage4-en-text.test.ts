@@ -31,6 +31,10 @@ describe('English stage 4 On: the card’s lines', () => {
       'Store ids held back: 2 another book holds (to Review), 1 an Undo took back (left out).'
     ]);
     expect(en4WriteLines(w({ written: 12, remaining: 21 })).at(-1)).toBe('Written: 12, 21 left.');
+    const p = w().progress!;
+    expect(en4WriteLines(w({ progress: { ...p, held: { ...p.held, series: 8 } } }))).toContain(
+      '8 series go to Review: Amazon names or numbers them otherwise.'
+    );
     expect(en4WriteLines(null)).toEqual([]);
   });
 

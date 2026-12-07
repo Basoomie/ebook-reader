@@ -9,6 +9,7 @@ import { pauseField } from '../src/cleanup/stage2-gate';
 import { updateStage } from '../src/cleanup/stages';
 import type { En4Change, EnStage4 } from '../src/cleanup/stage4/en/analysis';
 import {
+  amazonSeriesDoubt,
   drawEn4Spot,
   en4IdUrl,
   en4Proposals,
@@ -101,6 +102,80 @@ describe('English books part E: proposals from part D’s changes (pure)', () =>
       new: { isbn: '9780000000001', amazon: 'B1' },
     });
     expect(r.held.map((h) => h.why)).toEqual(['held', 'paused']);
+  });
+
+  it('holds a series Amazon names or numbers otherwise (the rehearsal’s cases)', () => {
+    // Beneath the Mask of Sanity: Goodreads' "The Bentley Books Book", Amazon's title says otherwise.
+    const bentley = [
+      {
+        record: {
+          source: 'amazon-dp',
+          title: 'Beneath the Mask of Sanity (The Bentley Books Book 1)',
+          series: '',
+        },
+      },
+      { record: { source: 'goodreads', series: 'The Bentley Books Book', number: '1' } },
+    ];
+    expect(amazonSeriesDoubt('The Bentley Books Book', 1, bentley)).toBe(
+      'Amazon names the series The Bentley Books',
+    );
+    expect(amazonSeriesDoubt('The Bentley Books', 1, bentley)).toBeNull();
+    // Master Your Beliefs: Amazon's series field 7, its own title Book 8.
+    const mastery = [
+      {
+        record: {
+          source: 'amazon-dp',
+          series: 'Mastery Series',
+          number: '7',
+          title: 'Master Your Beliefs (Mastery Series Book 8)',
+        },
+      },
+    ];
+    expect(amazonSeriesDoubt('Mastery', 7, mastery)).toBe('Amazon numbers it 8');
+    // Spelling forms only, and Goodreads alone, never hold it.
+    expect(
+      amazonSeriesDoubt('Kunon the Sorcerer Can See', 3, [
+        {
+          record: {
+            source: 'amazon-dp',
+            series: 'Kunon the Sorcerer Can See (Light Novels)',
+            number: '3',
+          },
+        },
+      ]),
+    ).toBeNull();
+    expect(
+      amazonSeriesDoubt('The Three-Body Problem', 1, [
+        {
+          record: {
+            source: 'amazon-dp',
+            series: 'The Three-Body Problem',
+            number: '1',
+            title: 'The Three-Body Problem (The Three-Body Problem Series Book 1)',
+          },
+        },
+        { record: { source: 'goodreads', series: "Remembrance of Earth's Past", number: '1' } },
+      ]),
+    ).toBeNull();
+    // A held series goes to review with Amazon's word.
+    const r = en4Proposals(
+      book,
+      [
+        {
+          field: 'series',
+          old: null,
+          new: 'Mastery [7]',
+          from: 'amazon-dp',
+          review: false,
+          why: null,
+        },
+      ],
+      null,
+      () => null,
+      mastery,
+    );
+    expect(r.rows[0]).toMatchObject({ auto: false, why: 'Amazon numbers it 8' });
+    expect(r.seriesHeld).toBe(true);
   });
 
   it('reads part D’s series form and the spot pages', () => {

@@ -109,7 +109,7 @@ export interface En4Write {
     books: number;
     auto: Record<string, number>;
     review: Record<string, number>;
-    held: { elsewhere: number; twice: number; paused: number; undone: number };
+    held: { elsewhere: number; twice: number; paused: number; undone: number; series?: number };
   } | null;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
@@ -173,6 +173,10 @@ export function en4WriteLines(w: En4Write | null | undefined): string[] {
   if (h.paused) held.push(`${n(h.paused)} of a paused kind (left out)`);
   if (h.undone) held.push(`${n(h.undone)} an Undo took back (left out)`);
   if (held.length) lines.push(`Store ids held back: ${held.join(', ')}.`);
+  if (h.series)
+    lines.push(
+      `${n(h.series)} series ${h.series === 1 ? 'goes' : 'go'} to Review: Amazon names or numbers ${h.series === 1 ? 'it' : 'them'} otherwise.`
+    );
   if (w.written > 0 || w.remaining > 0)
     lines.push(`Written: ${n(w.written)}${w.remaining > 0 ? `, ${n(w.remaining)} left` : ''}.`);
   return lines;

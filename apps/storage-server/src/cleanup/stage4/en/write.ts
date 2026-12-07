@@ -51,7 +51,7 @@ export interface En4WriteProgress {
   auto: Record<string, number>;
   review: Record<string, number>;
   /** Store ids left out or sent to review, by why. */
-  held: { elsewhere: number; twice: number; paused: number; undone: number };
+  held: { elsewhere: number; twice: number; paused: number; undone: number; series?: number };
 }
 
 export interface En4SpotItem {
@@ -116,6 +116,55 @@ export interface En4ProposalRow {
  * says why an id is not added automatically (another book holds it, the run gives it to two
  * books, its kind is paused, an Undo took it back), or null.
  */
+/** A stored record of part D (en4_books.heard_json), as far as the series guard reads it. */
+export interface En4HeardRecord {
+  record?: { source?: string; series?: string; number?: string | number; title?: string };
+}
+
+/** A series name with its spelling forms folded (case, "Series", "Light Novel", a leading "The"). */
+function foldSeries(s: string): string {
+  return s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/\((light novels?|manga)\)/g, ' ')
+    .replace(/\blight novels?\b/g, ' ')
+    .replace(/\bseries\b/g, ' ')
+    .replace(/^\s*the\s+/, '')
+    .replace(/[^a-z0-9']+/g, ' ')
+    .trim();
+}
+
+const AMAZON_TITLE_SERIES = /\(([^()]+?),? (?:Book|Volume|Vol\.?|Part) ([0-9.]+)\)\s*$/i;
+
+/**
+ * The series guard of stage 4 On (the user's choice at the rehearsal, "Amazon disagrees"): a
+ * series is held to review when Amazon's page or Amazon's own title ("(X Book N)") names another
+ * series or another number than the decided one. Goodreads alone never holds it (numbers follow
+ * Amazon). Returns why, or null.
+ */
+export function amazonSeriesDoubt(
+  name: string,
+  index: number | null,
+  heard: readonly En4HeardRecord[],
+): string | null {
+  const key = foldSeries(name);
+  for (const h of heard) {
+    const r = h.record;
+    if (!r || (r.source !== 'amazon-dp' && r.source !== 'amazon-search')) continue;
+    const said: [string, string | number | undefined][] = [];
+    if (r.series) said.push([r.series, r.number]);
+    const m = AMAZON_TITLE_SERIES.exec(r.title ?? '');
+    if (m) said.push([m[1], m[2]]);
+    for (const [n, num] of said) {
+      if (foldSeries(n) !== key) return `Amazon names the series ${n}`;
+      if (num !== undefined && num !== '' && index !== null && Number(num) !== index)
+        return `Amazon numbers it ${num}`;
+    }
+  }
+  return null;
+}
+
 export function en4Proposals(
   book: {
     uuid: string;
@@ -126,9 +175,15 @@ export function en4Proposals(
   changes: readonly En4Change[],
   decisions: EnDecisions | null,
   held: (kind: string, value: string) => { why: string; leaveOut: boolean } | null,
-): { rows: En4ProposalRow[]; held: { kind: string; value: string; why: string }[] } {
+  heard: readonly En4HeardRecord[] = [],
+): {
+  rows: En4ProposalRow[];
+  held: { kind: string; value: string; why: string }[];
+  seriesHeld: boolean;
+} {
   const rows: En4ProposalRow[] = [];
   const heldIds: { kind: string; value: string; why: string }[] = [];
+  let seriesHeld = false;
   const added: Record<string, string> = {};
   const from: Record<string, string> = {};
   for (const c of changes) {
@@ -164,6 +219,8 @@ export function en4Proposals(
     } else if (c.field === 'series') {
       const v = seriesValue(c.new);
       if (!v) continue;
+      const doubt = c.review ? null : amazonSeriesDoubt(v.name, v.index, heard);
+      if (doubt) seriesHeld = true;
       rows.push({
         uuid: book.uuid,
         calibreId: book.calibreId,
@@ -172,8 +229,8 @@ export function en4Proposals(
         new: v,
         source: `en4:${c.from}`,
         evidence: { from: c.from },
-        auto: !c.review,
-        why: c.review ? c.why : null,
+        auto: !c.review && !doubt,
+        why: c.review ? c.why : doubt,
       });
     } else if (isIdField(c.field)) {
       const kind = EN4_ID_KINDS[c.field];
@@ -225,7 +282,7 @@ export function en4Proposals(
       auto: true,
       why: null,
     });
-  return { rows, held: heldIds };
+  return { rows, held: heldIds, seriesHeld };
 }
 
 /** The spot check's draw (pure): in turn across the kinds, each kind in a fixed hashed order. */
@@ -314,7 +371,7 @@ export class En4Write {
     const undone = this.undoneIds();
     const books = this.db
       .prepare(
-        `SELECT calibre_uuid, calibre_id, decision_json, changes_json FROM en4_books
+        `SELECT calibre_uuid, calibre_id, decision_json, changes_json, heard_json FROM en4_books
          WHERE library_id = ? AND state = 'decided' AND changes_json IS NOT NULL ORDER BY calibre_id`,
       )
       .all(this.lib) as {
@@ -322,6 +379,7 @@ export class En4Write {
       calibre_id: number;
       decision_json: string | null;
       changes_json: string;
+      heard_json: string | null;
     }[];
     // The ids the run would add automatically, by value: one given to two books goes to neither.
     const runIds = new Map<string, Set<string>>();
@@ -329,6 +387,7 @@ export class En4Write {
       b,
       changes: JSON.parse(b.changes_json) as En4Change[],
       decisions: b.decision_json ? (JSON.parse(b.decision_json) as EnDecisions) : null,
+      heard: b.heard_json ? (JSON.parse(b.heard_json) as En4HeardRecord[]) : [],
     }));
     for (const { b, changes } of parsed)
       for (const c of changes)
@@ -343,11 +402,11 @@ export class En4Write {
       goodreads: 'goodreads',
       isbn: 'isbn',
     };
-    const held = { elsewhere: 0, twice: 0, paused: 0, undone: 0 };
+    const held = { elsewhere: 0, twice: 0, paused: 0, undone: 0, series: 0 };
     const auto: Record<string, number> = {};
     const review: Record<string, number> = {};
     const out: En4ProposalRow[] = [];
-    for (const { b, changes, decisions } of parsed) {
+    for (const { b, changes, decisions, heard } of parsed) {
       const now = this.deps.en4.calibreNow(b.calibre_uuid);
       const r = en4Proposals(
         {
@@ -378,7 +437,9 @@ export class En4Write {
           }
           return null;
         },
+        heard,
       );
+      if (r.seriesHeld) held.series++;
       out.push(...r.rows);
     }
     for (const r of out) {
