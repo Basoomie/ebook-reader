@@ -890,16 +890,19 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
     // 男子 and NARUTO 秘伝 each on 1, and interleaves トリニティ・ブラッド's two arcs, which Amazon
     // counts straight through). Only where nothing prints a number (step 6): the other steps keep
     // the series list as before (applied to every step, 7 more series' reviews moved, some wrong).
+    // Rules 34: also a book on its own place in Amazon's list that RanobeDB lists as another series
+    // (左遷先は女性都市！TB, Amazon's 4 of 6, a RanobeDB series of its own: RanobeDB's main list
+    // skips it and puts MI, Amazon's 5, on 4).
     amazonOverRdb =
       rdbMain !== null &&
       amzMain !== null &&
       full.some(
         (w) =>
-          listOf(w, 'ranobedb') === rdbMain &&
           listOf(w, 'amazon') === amzMain &&
           w.index !== null &&
           w.index === w.b.lists!.amazon &&
-          w.b.lists!.ranobedb !== w.index,
+          ((listOf(w, 'ranobedb') === rdbMain && w.b.lists!.ranobedb !== w.index) ||
+            (listOf(w, 'ranobedb') !== null && listOf(w, 'ranobedb') !== rdbMain)),
       );
     if (amazonOverRdb)
       for (const w of works)

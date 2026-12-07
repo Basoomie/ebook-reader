@@ -178,6 +178,39 @@ export interface RdbBook {
   rdbId?: string | null;
   /** The book's authors as Calibre holds them. */
   authors?: string[];
+  /** The series the book's own Amazon record (by its saved ASIN) lists it in, if any. */
+  amazonSeries?: string | null;
+  /** Rule A's own series write Calibre still holds, with the value it replaced. */
+  wrote?: {
+    name: string;
+    index: number | null;
+    fromName: string | null;
+    fromIndex: number | null;
+  } | null;
+}
+
+/** The series name of an Amazon record's series line (「全6冊中4番目の本 左遷先は女性都市!」). */
+export function amazonSeriesName(line: string | null | undefined): string | null {
+  const m = /全\s*\d+\s*(?:冊|巻)中\s*(?:第\s*)?\d+\s*(?:番目|巻)(?:の本)?\s*(.+)$/u.exec(
+    (line ?? '').normalize('NFKC'),
+  );
+  return m ? m[1].trim() || null : null;
+}
+
+/**
+ * A book RanobeDB lists as a series of one book while its own Amazon record lists it in the series
+ * it is in (2026-12-06, the no-regression check: rule A had taken 左遷先は女性都市！TB, Amazon's 4 of
+ * 6, ダイブ！～潜水系～, Amazon's 1 of 2, and クールな公爵様のゆゆしき恋情 外伝 out of their series into
+ * one-book series of RanobeDB's). A store's series is the series (the user: numbers follow the stores).
+ */
+function amazonKeeps(series: string | null, b: RdbBook, list: RdbList | null): boolean {
+  return (
+    !!series &&
+    !!list &&
+    list.books.length === 1 &&
+    !!b.amazonSeries &&
+    nameKey(b.amazonSeries) === nameKey(series)
+  );
 }
 
 /** An author's name as two spellings of it are compared (spaces, ・, role marks and readings aside). */
@@ -337,6 +370,17 @@ const EDITION_NAME =
 const nfkcName = (s: string) => (s || '').normalize('NFKC');
 
 /**
+ * A series name with its half-width katakana-range characters (U+FF61-FF9F: ｡｢｣､･ and ｱ-ﾝ) in
+ * their full-width form. RanobeDB's titles carry some (「記憶喪失の君と､君だけを忘れてしまった僕。」),
+ * and rule A wrote one over the book's 「、」 (2026-12-06, the no-regression check). Only those
+ * characters change; a name the library already carries in the half-width form is written again in
+ * the full-width one (another spelling of its own series: `onename`, the numbers kept).
+ */
+export function fullWidthName(name: string): string {
+  return name.replace(/[｡-ﾟ]+/gu, (m) => m.normalize('NFKC'));
+}
+
+/**
  * A book in an edition's own series (rule B's 「最弱テイマー…(TOジュニア文庫)」, a 新装版 series)
  * stays there when the change would take it out (2026-12-02: run 3 would have moved the TOジュニア
  * 2 back into the main series as "one name": its title reads the same as the main entry).
@@ -347,7 +391,25 @@ export function decide(
   list: RdbList | null,
   pending: Map<string, Map<number, string>> = new Map(),
 ): RdbDecision {
+  // Rule A's own move out of the series Amazon lists the book in goes back, as it was before.
+  const w = b.wrote;
+  if (
+    w &&
+    w.fromName &&
+    b.series === w.name &&
+    b.index === w.index &&
+    nameKey(w.fromName) !== nameKey(w.name) &&
+    amazonKeeps(w.fromName, b, list)
+  )
+    return { outcome: 'move', name: w.fromName, index: w.fromIndex, why: null };
   const d = decideBook(b, lib, list, pending);
+  if (d.outcome === 'move' && amazonKeeps(b.series, b, list))
+    return {
+      outcome: 'leave',
+      name: null,
+      index: null,
+      why: 'Amazon lists it in its series; RanobeDB lists it as a series of its own',
+    };
   const ed = b.series ? (EDITION_NAME.exec(nfkcName(b.series))?.[0] ?? null) : null;
   if (
     ed &&
@@ -386,7 +448,7 @@ function decideBook(
   const counts = lib.groupCounts?.get(g);
   const forming =
     !!libName && !!counts && counts.incoming > counts.hold && shareStart(libName, list.title);
-  const target = libName && !forming ? libName : list.title;
+  const target = fullWidthName(libName && !forming ? libName : list.title);
   // A number from RanobeDB's list place only where the series' numbered books in the library
   // sit at their places (a place is no volume number: ブギーポップ's side books, 美少年's order).
   const placesHold = (() => {
