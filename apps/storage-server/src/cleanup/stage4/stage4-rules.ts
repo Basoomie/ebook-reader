@@ -123,7 +123,10 @@ import {
 // SIDE_AFTER_SIDE; このすば よりみち4回目！ 17.7 had been held at 4).
 // 32: rules 31's neighbours are kept when sure on the number Calibre holds, not the step's
 // start (a rules deploy clears the series order first: よりみち3回目！ started from the models' 17.5).
-export const STAGE4_RULES_VERSION = 32;
+// 33: Amazon's list place where Amazon's list orders the series, two volumes on theirs beside it,
+// and a work's own count inside the series (NEXT BOX GTAきみとあさまで I-IV) on its list place, are
+// automatic (series-order.ts AMAZON_PLACE_SURE, SUBWORK_PLACE; 無責任シリーズ 4-9 back on their numbers).
+export const STAGE4_RULES_VERSION = 33;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

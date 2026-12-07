@@ -29,7 +29,7 @@ import {
   listSubtitleFiles,
   requestAudioScan,
 } from './audio-index';
-import { looksLikeCopies, rankEntries, searchMatches } from './match';
+import { looksLikeCopies, rankEntries, rankForLanguage, searchMatches } from './match';
 import type { ClipService } from './clip-service';
 import type { MergeService } from './merge-service';
 import type { SubtitleJobService } from './subtitle-jobs';
@@ -86,6 +86,7 @@ export interface AudioOptions {
 const CONTENT_TYPES: Record<string, string> = {
   '.m4b': 'audio/mp4',
   '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
   '.mp3': 'audio/mpeg',
 };
 
@@ -123,6 +124,17 @@ function verifyAudioUrl(
 }
 
 const queryString = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+
+/** A book's authors in order, from SQLite's json_group_array (English part H1). */
+export function parseAuthors(json: string | null | undefined): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * A single `bytes=` range (RFC 9110). Returns null to send the whole file (no
@@ -421,7 +433,9 @@ export function createAudioRouter(db: Database.Database, options: AudioOptions):
         throw new ApiError(404, 'not_found', 'No such book');
       const book = db
         .prepare(
-          `SELECT b.id, b.title, b.library_id, b.series_index, se.name AS series_name
+          `SELECT b.id, b.title, b.library_id, b.series_index, se.name AS series_name,
+                  (SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+                   WHERE ba.book_id = b.id ORDER BY ba.position)) AS authors_json
            FROM books b LEFT JOIN series se ON se.id = b.series_id WHERE b.id = ?`,
         )
         .get(req.params.id) as {
@@ -430,16 +444,20 @@ export function createAudioRouter(db: Database.Database, options: AudioOptions):
         library_id: string;
         series_index: number | null;
         series_name: string | null;
+        authors_json: string | null;
       };
       const lib = getLibrary(db, book.library_id);
       const forMatch = {
         title: book.title,
         seriesName: book.series_name,
         seriesIndex: book.series_name ? book.series_index : null,
+        authors: parseAuthors(book.authors_json),
       };
       const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
+      // English part H1: the library's language picks the rules (English: title and author,
+      // never a dramatized or abridged recording); every other language rankEntries, unchanged.
       const audio = lib?.audioDir
-        ? rankEntries(forMatch, listAudioFolders(db, lib.id), limit).map((s) => ({
+        ? rankForLanguage(lib.language, forMatch, listAudioFolders(db, lib.id), limit).map((s) => ({
             ...folderSummary(s.entry),
             score: s.score,
             tier: s.tier,

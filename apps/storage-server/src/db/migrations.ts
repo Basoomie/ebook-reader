@@ -1884,6 +1884,20 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX books_word_count ON books (library_id) WHERE word_count IS NOT NULL;
     `,
   },
+  {
+    version: 41,
+    name: 'audiobook authors, tags and abridged flag (English library, part H)',
+    // What the scanner reads from a folder's Audiobookshelf metadata.json beside its title and
+    // series: the authors (JSON array), the tags (JSON array) and the abridged flag (0/1). Only
+    // the English matcher reads them (audio/match.ts rankEnglish: the author decides with the
+    // title, a dramatized or abridged recording is never suggested); the Japanese matcher never
+    // does. NULL until the folder's next scan.
+    sql: `
+      ALTER TABLE audio_folders ADD COLUMN meta_authors TEXT;
+      ALTER TABLE audio_folders ADD COLUMN meta_tags TEXT;
+      ALTER TABLE audio_folders ADD COLUMN meta_abridged INTEGER;
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
