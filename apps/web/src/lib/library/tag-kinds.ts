@@ -159,7 +159,7 @@ export const SUBJECT_LABELS_EN: readonly string[] = [
   'Society',
   'Criticism & literary studies',
   'Essays',
-  'Living, health & cooking',
+  'Health & lifestyle',
   'Hobbies & how-to',
   'Study & qualifications'
 ];

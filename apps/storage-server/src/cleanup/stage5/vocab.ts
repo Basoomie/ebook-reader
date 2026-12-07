@@ -60,7 +60,7 @@ export const SUBJECTS: readonly Term[] = [
   { id: 'nf_society', ja: '社会', en: 'Society' },
   { id: 'nf_criticism', ja: '評論・文学研究', en: 'Criticism & literary studies' },
   { id: 'nf_essay', ja: 'エッセイ', en: 'Essays' },
-  { id: 'nf_living', ja: '暮らし・健康・料理', en: 'Living, health & cooking' },
+  { id: 'nf_living', ja: '暮らし・健康・料理', en: 'Health & lifestyle' },
   { id: 'nf_hobby', ja: '趣味・実用', en: 'Hobbies & how-to' },
   { id: 'nf_study', ja: '学習・資格', en: 'Study & qualifications' },
 ];
