@@ -109,7 +109,14 @@ export interface En4Write {
     books: number;
     auto: Record<string, number>;
     review: Record<string, number>;
-    held: { elsewhere: number; twice: number; paused: number; undone: number; series?: number };
+    held: {
+      elsewhere: number;
+      twice: number;
+      paused: number;
+      undone: number;
+      series?: number;
+      yours?: number;
+    };
   } | null;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
@@ -176,6 +183,10 @@ export function en4WriteLines(w: En4Write | null | undefined): string[] {
   if (h.series)
     lines.push(
       `${n(h.series)} series ${h.series === 1 ? 'goes' : 'go'} to Review: Amazon names or numbers ${h.series === 1 ? 'it' : 'them'} otherwise.`
+    );
+  if (h.yours)
+    lines.push(
+      `${n(h.yours)} ${h.yours === 1 ? 'change is' : 'changes are'} left alone: the field is yours.`
     );
   if (w.written > 0 || w.remaining > 0)
     lines.push(`Written: ${n(w.written)}${w.remaining > 0 ? `, ${n(w.remaining)} left` : ''}.`);

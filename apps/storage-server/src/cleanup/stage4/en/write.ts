@@ -51,7 +51,15 @@ export interface En4WriteProgress {
   auto: Record<string, number>;
   review: Record<string, number>;
   /** Store ids left out or sent to review, by why. */
-  held: { elsewhere: number; twice: number; paused: number; undone: number; series?: number };
+  held: {
+    elsewhere: number;
+    twice: number;
+    paused: number;
+    undone: number;
+    series?: number;
+    /** Changes of a field that is yours: skipped at once, never written. */
+    yours?: number;
+  };
 }
 
 export interface En4SpotItem {
@@ -442,10 +450,6 @@ export class En4Write {
       if (r.seriesHeld) held.series++;
       out.push(...r.rows);
     }
-    for (const r of out) {
-      const t = r.auto ? auto : review;
-      t[r.field] = (t[r.field] ?? 0) + 1;
-    }
     const now = Date.now();
     const insert = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
@@ -484,11 +488,37 @@ export class En4Write {
           now,
           now,
         );
+      // The counts as the rows stand: a field that is yours turns its rows to skipped at the insert
+      // (cleanup.db's user-field triggers), never written, so they are counted apart.
+      w.auto = {};
+      w.review = {};
+      w.held.yours = 0;
+      const books = new Set<string>();
+      for (const r of this.db
+        .prepare(
+          `SELECT calibre_uuid, field, class, state FROM proposed_changes
+             WHERE stage = 4 AND library_id = ? AND analysis_id = ?`,
+        )
+        .all(this.lib, analysisId) as {
+        calibre_uuid: string;
+        field: string;
+        class: string;
+        state: string;
+      }[]) {
+        if (r.state === 'skipped') {
+          w.held.yours++;
+          continue;
+        }
+        const t = r.class === 'auto' ? w.auto : w.review;
+        t[r.field] = (t[r.field] ?? 0) + 1;
+        books.add(r.calibre_uuid);
+      }
+      w.books = books.size;
       this.save(w);
       this.drawSpot(analysisId);
     })();
     this.deps.log?.(
-      `English stage 4: ${out.length} changes proposed on ${w.books} books (${Object.values(auto).reduce((a, x) => a + x, 0)} automatic)`,
+      `English stage 4: ${out.length} changes proposed on ${w.books} books (${Object.values(w.auto).reduce((a, x) => a + x, 0)} automatic)`,
     );
     return w;
   }

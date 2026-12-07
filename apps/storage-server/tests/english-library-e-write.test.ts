@@ -344,6 +344,35 @@ describe('English books part E: the On path on a cleanup database', () => {
     expect(n.n).toBe(3);
   });
 
+  it('counts a change of a field that is yours apart, never as one it would write', async () => {
+    // Live 2026-12-07: book 203's identifiers were the user's; the trigger skipped its automatic
+    // row, but the card said "Would write 433" with 432 left.
+    const { db, w } = setup();
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since)
+       VALUES (?, 'u1', 'identifiers', '{}', 'edit', 1)`,
+    ).run(LIB);
+    const p = await w.propose();
+    const states = db
+      .prepare(
+        `SELECT calibre_uuid, field, state FROM proposed_changes WHERE stage = 4 ORDER BY id`,
+      )
+      .all() as { calibre_uuid: string; field: string; state: string }[];
+    expect(states.map((r) => `${r.calibre_uuid} ${r.field} ${r.state}`)).toEqual([
+      'u1 title proposed',
+      'u1 identifiers skipped',
+      'u2 identifiers proposed',
+      'u2 identifiers proposed',
+    ]);
+    expect(p?.auto).toEqual({ title: 1, identifiers: 1 });
+    expect(p?.review).toEqual({ identifiers: 1 });
+    expect(p?.held.yours).toBe(1);
+    expect(p?.books).toBe(2);
+    expect(w.progress()?.auto).toEqual({ title: 1, identifiers: 1 });
+    // What On would write equals what is left to write.
+    expect(Object.values(p!.auto).reduce((a, x) => a + x, 0)).toBe(w.status().remaining);
+  });
+
   it('never adds an id again after an Undo took it back', async () => {
     const { db, w } = setup();
     await w.propose();

@@ -35,6 +35,12 @@ describe('English stage 4 On: the card’s lines', () => {
     expect(en4WriteLines(w({ progress: { ...p, held: { ...p.held, series: 8 } } }))).toContain(
       '8 series go to Review: Amazon names or numbers them otherwise.'
     );
+    expect(en4WriteLines(w({ progress: { ...p, held: { ...p.held, yours: 5 } } }))).toContain(
+      '5 changes are left alone: the field is yours.'
+    );
+    expect(en4WriteLines(w({ progress: { ...p, held: { ...p.held, yours: 1 } } }))).toContain(
+      '1 change is left alone: the field is yours.'
+    );
     expect(en4WriteLines(null)).toEqual([]);
   });
 
