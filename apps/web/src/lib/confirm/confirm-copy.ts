@@ -970,6 +970,35 @@ export function turnOnGenresTagsCopy(counts: {
   };
 }
 
+/**
+ * English stage 5 On (part F): the English genre, subject, story-tag and format labels added to
+ * each book's tags; only the import's junk tags and other spellings of a label taken off.
+ */
+export function turnOnGenresTagsEnCopy(counts: {
+  books: number | null;
+  review: number | null;
+  pausedTags: boolean;
+}): ConfirmCopy {
+  const books =
+    typeof counts.books !== 'number' || counts.books <= 0
+      ? 'the books'
+      : `${counts.books.toLocaleString('en-US')} ${counts.books === 1 ? 'book' : 'books'}`;
+  return {
+    title: `Write genres and tags into ${books} in Calibre?`,
+    message: [
+      'From now on this runs on its own, in batches: each book’s genres, subjects, story tags and format (Novel, Light novel, Nonfiction…) are added to its tags in English. A tag that came with the import is taken off only when it is junk (General, ebook, format notes, ISBNs) or another spelling of a label the book gets (Self Help beside Self-help).',
+      counts.pausedTags
+        ? 'Story tags are paused by the check on the labeled books: a change that adds one waits and is not written.'
+        : 'Every change the rules are sure of is written.',
+      typeof counts.review === 'number' && counts.review > 0
+        ? `${counts.review.toLocaleString('en-US')} labeled books with a term their label doesn’t allow wait in Review: they are not written.`
+        : 'A change in Review is not written.',
+      'Your own tags and any tag you add in Calibre stay. A tag you take off a book later is never added again. Each batch can be undone on this page.'
+    ],
+    confirmLabel: 'Turn on and write'
+  };
+}
+
 /** Undo of one stage-2 batch: the old values go back into Calibre. */
 export function undoFileMetadataBatchCopy(count: number): ConfirmCopy {
   return {

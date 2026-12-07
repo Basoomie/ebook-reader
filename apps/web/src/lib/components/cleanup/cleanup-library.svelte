@@ -27,6 +27,8 @@
   import Stage4EnCard from '$lib/components/cleanup/cleanup-stage4-en.svelte';
   import { isEn4Status } from '$lib/cleanup/stage4-en-text';
   import Stage5Card from '$lib/components/cleanup/cleanup-stage5.svelte';
+  import Stage5EnCard from '$lib/components/cleanup/cleanup-stage5-en.svelte';
+  import { isEn5Status } from '$lib/cleanup/stage5-en-text';
   import ArrivalsCard from '$lib/components/cleanup/cleanup-arrivals.svelte';
   import BookmeterCard from '$lib/components/cleanup/cleanup-bookmeter.svelte';
   import LinksCard from '$lib/components/cleanup/cleanup-links.svelte';
@@ -99,7 +101,8 @@
     turnOnIdenticalFilesCopy,
     turnOnOnlineSourcesCopy,
     turnOnEnglishSourcesCopy,
-    turnOnGenresTagsCopy
+    turnOnGenresTagsCopy,
+    turnOnGenresTagsEnCopy
   } from '$lib/confirm/confirm-copy';
   import { LibraryApiError } from '$lib/library/api';
   import { formatWhen } from '$lib/notes/notes-format';
@@ -302,7 +305,21 @@
       });
       if (!ok) return;
     }
-    if (stage.stage === 5 && mode === 'on') {
+    const s5: unknown = status?.stage5;
+    if (stage.stage === 5 && mode === 'on' && isEn5Status(s5)) {
+      // English books part F: an English library's stage 5 has its own counts and words.
+      const c = s5.progress?.counts ?? null;
+      const review = c?.labeledWrong ?? 0;
+      const ok = await confirmDestructive({
+        ...turnOnGenresTagsEnCopy({
+          books: c ? c.books - review : null,
+          review: c ? review : null,
+          pausedTags: s5.fieldPauses.some((p) => p.field === 'tags')
+        }),
+        testid: 'cleanup-turn-on-5-confirm'
+      });
+      if (!ok) return;
+    } else if (stage.stage === 5 && mode === 'on') {
       const c = status?.stage5?.progress?.counts ?? null;
       const ok = await confirmDestructive({
         ...turnOnGenresTagsCopy({
@@ -749,7 +766,10 @@
       <SeriesLinksCard {api} />
       <WrongVolumeCard {api} />
     {/if}
-    {#if stage5 && api}
+    {#if stage5 && api && isEn5Status(status.stage5)}
+      <!-- English books part F: an English library's stage 5. -->
+      <Stage5EnCard stage={stage5} status={status.stage5} {setMode} {analyseAgain} />
+    {:else if stage5 && api}
       <Stage5Card
         {api}
         stage={stage5}
