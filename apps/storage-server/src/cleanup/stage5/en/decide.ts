@@ -166,3 +166,18 @@ export function enTagChange(
   }
   return { add, remove, imported: importedOut };
 }
+
+/**
+ * The change of one decided book. A book both models haven't answered is never changed: no format
+ * tag added, no import tag taken off with nothing in its place.
+ */
+export function en5BookChange(
+  result: { ids: readonly string[] | null; format: Format | null; asked: boolean },
+  current: readonly string[],
+  customTags: readonly string[],
+  addedBefore: readonly string[],
+  imported: readonly string[],
+): EnTagChange {
+  if (!result.asked) return { add: [], remove: [], imported: [] };
+  return enTagChange(result.ids, result.format, current, customTags, addedBefore, imported);
+}

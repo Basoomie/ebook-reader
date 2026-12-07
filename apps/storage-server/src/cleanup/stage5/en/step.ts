@@ -38,7 +38,13 @@ import type { Format } from '../../stage4/rules-v3';
 import { readStage4ExtrasAsync } from '../../stage4/snapshot4';
 import type { Stage5Answer } from '../prompt';
 import { BY_ID } from '../vocab';
-import { EN5_RULES_VERSION, enOwnTerms, enTagChange, importTags, type EnTagChange } from './decide';
+import {
+  EN5_RULES_VERSION,
+  en5BookChange,
+  enOwnTerms,
+  importTags,
+  type EnTagChange,
+} from './decide';
 import { en5Evidence, enAdaptationText, keptFormat } from './evidence';
 import { readFileSubjects } from './file-subjects';
 import { enGenreLabelsFile, labeledEn5Books, scoreEn5, type En5GateResult } from './gate';
@@ -637,9 +643,8 @@ export class En5 {
     const addedBefore = added.flatMap(
       (r) => (JSON.parse(r.value_json) as { added?: string[] }).added ?? [],
     );
-    const change = enTagChange(
-      result.ids,
-      result.format,
+    const change = en5BookChange(
+      result,
       s.book.tags,
       getSettings(this.db).customTags,
       addedBefore,

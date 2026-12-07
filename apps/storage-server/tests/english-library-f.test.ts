@@ -18,7 +18,13 @@ describe('English books part F: the English labels', () => {
   });
 });
 
-import { enOwnTerms, enTagChange, importTags, kindsOf } from '../src/cleanup/stage5/en/decide';
+import {
+  en5BookChange,
+  enOwnTerms,
+  enTagChange,
+  importTags,
+  kindsOf,
+} from '../src/cleanup/stage5/en/decide';
 import {
   amazonDescription,
   goodreadsDescription,
@@ -206,12 +212,38 @@ describe('English books part F: the decisions', () => {
     expect(enTagChange([SUBJECT], 'nonfiction', [], [], ['Psychology'], []).add).toEqual([
       'Nonfiction',
     ]);
-    // No decided terms: nothing added, the import's tags stay.
+    // No decided terms: nothing added; the import's tags still come off (import tags (b)).
     expect(enTagChange(null, 'nonfiction', ['Old import'], [], [], ['Old import'])).toEqual({
       add: [],
       remove: ['Old import'],
       imported: ['Old import'],
     });
+  });
+
+  it('never changes a book both models have not answered', () => {
+    const none = { add: [], remove: [], imported: [] };
+    // Not asked (or one model's answer missing): no format tag, no import tag off.
+    expect(
+      en5BookChange(
+        { ids: [], format: 'nonfiction', asked: false },
+        ['Novel', 'Old import'],
+        [],
+        [],
+        ['Old import'],
+      ),
+    ).toEqual(none);
+    // Answered by both: the change as enTagChange makes it.
+    expect(
+      en5BookChange(
+        { ids: [SUBJECT], format: 'nonfiction', asked: true },
+        ['Novel', 'Old import'],
+        [],
+        [],
+        ['Old import'],
+      ),
+    ).toEqual(
+      enTagChange([SUBJECT], 'nonfiction', ['Novel', 'Old import'], [], [], ['Old import']),
+    );
   });
 
   it('reads an answer given as English labels', () => {
