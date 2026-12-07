@@ -2333,16 +2333,8 @@ export class CleanupService {
    */
   private formatsWriteWait(lib: string): string | null {
     if (this.batches.open()) return 'A batch is being applied';
-    for (const [s, left] of [
-      [1, () => this.remaining(lib)],
-      [2, () => this.remaining2(lib)],
-      [3, () => this.remaining3(lib)],
-      [4, () => this.remaining4(lib)],
-      [5, () => this.remaining5(lib)],
-    ] as [number, () => number][]) {
-      if (getStage(this.db, lib, s).mode === 'on' && left() > 0)
-        return `Waiting for stage ${s} to finish writing`;
-    }
+    const writing = this.stageStillWriting(lib);
+    if (writing) return `Waiting for stage ${writing} to finish writing`;
     const checks = this.checksPass(lib);
     if (!checks.ok) return `Waiting for the safety checks: ${checks.failing.join('; ')}`;
     if (!this.batches.sidecarAtLeast(FORMATS_SIDECAR_VERSION))
@@ -2423,13 +2415,22 @@ export class CleanupService {
   }
 
   /**
-   * Why the move's write must wait now: a batch open, an earlier stage still writing, the
-   * safety checks, and the move's own: the target library on the content server with the same
-   * columns (the sidecar's check), on in the reader with a language and indexed, and a sidecar
-   * that moves books (1.6.0).
+   * The first of stages 1-5 of the library that is On and still has changes it will write, else
+   * null (the passes that write after the stages: the move, Books without an EPUB). A stage whose
+   * every change left is held by a paused field (its planner's last answer) writes nothing until
+   * the field resumes, so it doesn't hold them: japanese-library's stage 5 held 160 changes on
+   * paused fields and the new-arrivals run sat at "Moving manga" with 0 moved (2026-12-07), as it
+   * had held the audiobook disk lock (calibreApplying). A moved book's open changes follow it
+   * (rekey.ts) and are replaced when the target library's stage decides the book.
    */
-  private moveWriteWait(lib: string, target: string): string | null {
-    if (this.batches.open()) return 'A batch is being applied';
+  private stageStillWriting(lib: string): number | null {
+    const P = this.lp(lib);
+    const waiting: Record<number, string | null> = {
+      2: P.waiting2,
+      3: P.waiting3,
+      4: P.waiting4,
+      5: P.waiting5,
+    };
     for (const [s, left] of [
       [1, () => this.remaining(lib)],
       [2, () => this.remaining2(lib)],
@@ -2437,9 +2438,22 @@ export class CleanupService {
       [4, () => this.remaining4(lib)],
       [5, () => this.remaining5(lib)],
     ] as [number, () => number][]) {
-      if (getStage(this.db, lib, s).mode === 'on' && left() > 0)
-        return `Waiting for stage ${s} to finish writing`;
+      if (waiting[s] === EVERY_FIELD_PAUSED) continue;
+      if (getStage(this.db, lib, s).mode === 'on' && left() > 0) return s;
     }
+    return null;
+  }
+
+  /**
+   * Why the move's write must wait now: a batch open, an earlier stage still writing, the
+   * safety checks, and the move's own: the target library on the content server with the same
+   * columns (the sidecar's check), on in the reader with a language and indexed, and a sidecar
+   * that moves books (1.6.0).
+   */
+  private moveWriteWait(lib: string, target: string): string | null {
+    if (this.batches.open()) return 'A batch is being applied';
+    const writing = this.stageStillWriting(lib);
+    if (writing) return `Waiting for stage ${writing} to finish writing`;
     const checks = this.checksPass(lib);
     if (!checks.ok) return `Waiting for the safety checks: ${checks.failing.join('; ')}`;
     if (!this.batches.sidecarAtLeast(MOVE_LEFTOVER_SIDECAR_VERSION))
