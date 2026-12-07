@@ -86,6 +86,22 @@ export interface En5Bars {
   tagsFound: number;
 }
 
+/**
+ * The ids stage 5 decided for a labeled book that its label doesn't allow, as the gate counts them
+ * wrong (genres and subjects against the label's genres, story tags against its tags). Such a
+ * book's change goes to Review: a value known to be wrong is never written.
+ */
+export function labeledWrongIds(label: EnGenreLabel, ids: readonly string[]): string[] {
+  const [gc, go] = label.genres;
+  const genres = new Set([...gc, ...go]);
+  const tags = label.tags ? new Set([...label.tags[0], ...label.tags[1]]) : null;
+  return ids.filter((x) => {
+    if (GENRE_IDS.has(x) || SUBJECT_IDS.has(x)) return !genres.has(x);
+    if (tags && TAG_IDS.has(x)) return !tags.has(x);
+    return false;
+  });
+}
+
 /** Scores the labeled books; `applied(uuid)` gives the ids stage 5 decided for a book. */
 export function scoreEn5(
   labeled: ReadonlyMap<string, EnGenreLabel>,

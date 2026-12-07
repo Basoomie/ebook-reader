@@ -47,7 +47,14 @@ import {
 } from './decide';
 import { en5Evidence, enAdaptationText, keptFormat } from './evidence';
 import { readFileSubjects } from './file-subjects';
-import { enGenreLabelsFile, labeledEn5Books, scoreEn5, type En5GateResult } from './gate';
+import {
+  enGenreLabelsFile,
+  labeledEn5Books,
+  labeledWrongIds,
+  scoreEn5,
+  type En5GateResult,
+  type EnGenreLabel,
+} from './gate';
 import {
   STAGE5_EN_AI_STAGE,
   STAGE5_EN_EVIDENCE_VERSION,
@@ -73,6 +80,8 @@ export interface En5Counts {
   noFormat: number;
   noTerms: number;
   formatDropped: number;
+  /** Labeled books whose change went to Review: a term their label doesn't allow. */
+  labeledWrong?: number;
 }
 
 export interface En5Progress {
@@ -158,6 +167,8 @@ function emptyCounts(): En5Counts {
 
 export class En5 {
   private labeled: Set<string> | null = null;
+  /** The labeled books and their labels, read once per propose pass. */
+  private labels: Map<string, EnGenreLabel> | null = null;
   private snap: {
     file: string;
     mtime: number;
@@ -654,9 +665,15 @@ export class En5 {
   }
 
   private async proposeStep(p: En5Progress, shouldStop: () => boolean): Promise<boolean> {
+    if (p.cursor === 0) this.labels = null;
     const rows = this.books(p.cursor, SLICE * 4);
     const c = (p.counts ??= emptyCounts());
     if (!rows.length) return true;
+    const labels = (this.labels ??= labeledEn5Books(
+      this.db,
+      this.deps.libraryId,
+      this.genreLabelsFile(),
+    ));
     const lib = this.deps.libraryId;
     const busy = this.db.prepare(
       `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
@@ -674,7 +691,7 @@ export class En5 {
     const ins = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
          source, evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
-       VALUES (5, ?, ?, ?, 'tags', ?, ?, 'stage5', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+       VALUES (5, ?, ?, ?, 'tags', ?, ?, 'stage5', ?, ?, ?, 'proposed', ?, ?, ?)`,
     );
     const subjectsOf = this.db.prepare(
       `SELECT file_subjects_json FROM en5_books WHERE library_id = ? AND calibre_uuid = ?`,
@@ -710,6 +727,10 @@ export class En5 {
           const k = BY_ID.get(id)?.kind ?? 'other';
           (kinds[k] ??= []).push(id);
         }
+        // A labeled book with a term its label doesn't allow: a known-wrong value, to Review.
+        const label = labels.get(uuid);
+        const wrong = label ? labeledWrongIds(label, result.ids) : [];
+        if (wrong.length) c.labeledWrong = (c.labeledWrong ?? 0) + 1;
         ins.run(
           lib,
           book.calibreId,
@@ -723,7 +744,12 @@ export class En5 {
             format: result.format,
             imported: change.imported,
             rules: EN5_RULES_VERSION,
+            ...(wrong.length ? { labeledWrong: wrong } : {}),
           }),
+          wrong.length ? 'review' : 'auto',
+          wrong.length
+            ? `A labeled book: ${wrong.map((x) => BY_ID.get(x)?.en ?? x).join(', ')} not in its label`
+            : null,
           p.analysisId,
           now,
           now,

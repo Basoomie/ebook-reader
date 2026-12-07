@@ -22,6 +22,8 @@ import {
   en5BookChange,
   enOwnTerms,
   enTagChange,
+  importTagGoes,
+  importTagIsJunk,
   importTags,
   kindFromAnswers,
   kindsOf,
@@ -36,7 +38,7 @@ import {
   readSourceText,
 } from '../src/cleanup/stage5/en/sources';
 import { chooseEnDescription, enCategories, keptFormat } from '../src/cleanup/stage5/en/evidence';
-import { scoreEn5, type EnGenreLabel } from '../src/cleanup/stage5/en/gate';
+import { labeledWrongIds, scoreEn5, type EnGenreLabel } from '../src/cleanup/stage5/en/gate';
 import { parseStage5EnAnswer } from '../src/cleanup/stage5/en/prompt';
 import type { Stage5Answer } from '../src/cleanup/stage5/prompt';
 import type { EnHeard } from '../src/cleanup/stage4/en/rules';
@@ -221,24 +223,58 @@ describe('English books part F: the decisions', () => {
     const ch = enTagChange(
       [SUBJECT],
       'nonfiction',
-      ['Novel', 'Old import'],
+      ['Novel', 'Old import', 'General'],
       [],
       [],
-      ['Old import'],
+      ['Old import', 'General'],
     );
     expect(ch.add).toEqual(['Nonfiction', 'Psychology']);
-    expect(ch.remove).toEqual(['Novel', 'Old import']);
-    expect(ch.imported).toEqual(['Old import']);
+    // Rules 3: "Old import" says something nothing of ours says: it stays; junk goes.
+    expect(ch.remove).toEqual(['Novel', 'General']);
+    expect(ch.imported).toEqual(['General']);
     // A label the user removed after the cleanup added it is never added again.
     expect(enTagChange([SUBJECT], 'nonfiction', [], [], ['Psychology'], []).add).toEqual([
       'Nonfiction',
     ]);
-    // No decided terms: nothing added; the import's tags still come off (import tags (b)).
-    expect(enTagChange(null, 'nonfiction', ['Old import'], [], [], ['Old import'])).toEqual({
-      add: [],
-      remove: ['Old import'],
-      imported: ['Old import'],
-    });
+    // No decided terms: nothing added; only the import's junk comes off.
+    expect(
+      enTagChange(null, 'nonfiction', ['Old import', 'Misc'], [], [], ['Old import', 'Misc']),
+    ).toEqual({ add: [], remove: ['Misc'], imported: ['Misc'] });
+  });
+
+  it('takes off an import tag only when it is junk or another spelling of our label (rules 3)', () => {
+    for (const t of ['General', 'ebook', 'format:ok', 'srcfmt:mobi', 'ISBN 9780316', 'abc12345'])
+      expect(importTagIsJunk(t)).toBe(true);
+    for (const t of ['Biography', 'Yoga', 'Leadership', 'Spirituality', 'Reference'])
+      expect(importTagIsJunk(t)).toBe(false);
+    const labels = ['Nonfiction', 'Self-help', 'Psychology'];
+    expect(importTagGoes('Self Help', labels, 'nonfiction')).toBe(true);
+    expect(importTagGoes('Non-Fiction', labels, 'nonfiction')).toBe(true);
+    expect(importTagGoes('psychology', labels, 'nonfiction')).toBe(false);
+    expect(importTagGoes('Biography', labels, 'nonfiction')).toBe(false);
+    expect(importTagGoes('Fiction', ['Novel', 'Fantasy'], 'novel')).toBe(true);
+    // "Fiction" beside no format label: nothing of ours says it.
+    expect(importTagGoes('Fiction', ['Fantasy'], null)).toBe(false);
+    // The memoir of the spot check: Biography stays, the duplicate spelling goes.
+    const ch = enTagChange(
+      [SUBJECT],
+      'nonfiction',
+      ['Biography', 'Self Help', 'Psychology'],
+      [],
+      [],
+      ['Biography', 'Self Help'],
+    );
+    expect(ch.remove).toEqual([]);
+    expect(
+      enTagChange(
+        ['nf_selfhelp'],
+        'nonfiction',
+        ['Biography', 'Self Help'],
+        [],
+        [],
+        ['Biography', 'Self Help'],
+      ).imported,
+    ).toEqual(['Self Help']);
   });
 
   it('never changes a book both models have not answered', () => {
@@ -280,6 +316,20 @@ describe('English books part F: the decisions', () => {
 });
 
 describe('English books part F: the gate', () => {
+  it('names the terms a labeled book has that its label does not allow', () => {
+    const label: EnGenreLabel = {
+      id: 'H9',
+      half: 'held',
+      kind: 'nonfiction',
+      genres: [[SUBJECT], ['nf_history']],
+      tags: [[TAG], []],
+    };
+    expect(labeledWrongIds(label, [SUBJECT, 'nf_history', TAG])).toEqual([]);
+    expect(labeledWrongIds(label, [SUBJECT, 'nf_essay'])).toEqual(['nf_essay']);
+    // A label without tags judges no story tag.
+    expect(labeledWrongIds({ ...label, tags: undefined }, [SUBJECT, firstOf('tag')])).toEqual([]);
+  });
+
   it('scores each half on its own; the bars apply to the held-out half', () => {
     const label = (id: string, h: 'build' | 'held', core: string[]): EnGenreLabel => ({
       id,

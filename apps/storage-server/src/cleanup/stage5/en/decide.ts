@@ -8,11 +8,14 @@
  *               subjects, never genres or story tags; no kept format: no genre, subject or tag
  *               (a book whose kind nobody settled gets nothing rather than a guess)
  *   change      English labels added (EN_LABEL_LIST) with the format's label; the other English
- *               format labels come off; the import's tags come off (the user's answer (b),
- *               2026-12-07: only a tag that is one of the file's own subjects, on a book whose
- *               tags nobody changed since the import, never one of stage 5's labels, a custom
- *               tag or a workflow tag; recorded first, exact Undo). Nothing else is ever removed
- *               from an English book (Japanese stage 5's removals list is not used here).
+ *               format labels come off; of the import's tags (the user's answer (b), 2026-12-07:
+ *               only a tag that is one of the file's own subjects, on a book whose tags nobody
+ *               changed since the import, never one of stage 5's labels, a custom tag or a
+ *               workflow tag; recorded first, exact Undo) only junk and another spelling of a
+ *               label the book carries come off (rules 3, the user's "Junk and duplicates only"
+ *               after the live Preview's spot check: Biography, Yoga, Leadership… stay, nothing of
+ *               ours says them). Nothing else is ever removed from an English book (Japanese
+ *               stage 5's removals list is not used here).
  */
 import { isCustomTag } from '../../settings';
 import type { Format } from '../../stage4/rules-v3';
@@ -29,7 +32,84 @@ import { subjectTagForms } from './file-subjects';
  * 2: with no decided format, the answers' own kind decides which kinds count
  * (`kindFromAnswers`; measured on the genre test's build half).
  */
-export const EN5_RULES_VERSION = 2;
+/**
+ * 3: an import tag comes off only when it is junk or another spelling of a label the book carries
+ * (`importTagGoes`; the live Preview's spot check: "Biography" taken off a memoir with nothing in
+ * its place).
+ */
+export const EN5_RULES_VERSION = 3;
+
+/** Import tags that say nothing about the book: catalog filler, file notes, list names. */
+const IMPORT_JUNK: ReadonlySet<string> = new Set([
+  'general',
+  'misc',
+  'miscellaneous',
+  'other',
+  'others',
+  '-',
+  '--',
+  'null',
+  'none',
+  'unknown',
+  'book',
+  'books',
+  'ebook',
+  'ebooks',
+  'e-book',
+  'e-books',
+  'epub',
+  'kindle',
+  'wishlist',
+  'to-read',
+  'scanned',
+  'amazon',
+  'a new york times bestseller',
+]);
+/** File and tool notes ("format:ok", "srcfmt:mobi"), ISBNs, uploaders' marks and handles. */
+const IMPORT_JUNK_FORMS: readonly RegExp[] = [
+  /^(format|srcfmt|source|calibre):/i,
+  /^isbn(-1[03])?[\s:]*[0-9x-]*$/i,
+  /^[0-9][0-9 -]{8,}[0-9x]$/i,
+  /公众号|书屋|\.com\b|\.net\b|www\./i,
+  /^[a-z]+[0-9]{3,}$/i,
+];
+/** Generic fiction/nonfiction words: another spelling of the format label that replaces them. */
+const FORMAT_WORDS: Readonly<Record<string, readonly string[]>> = {
+  nonfiction: ['nonfiction'],
+  novel: ['fiction', 'generalfiction'],
+  'light novel': ['fiction', 'generalfiction'],
+};
+
+const spelling = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** An import tag that is junk (IMPORT_JUNK, IMPORT_JUNK_FORMS). */
+export function importTagIsJunk(tag: string): boolean {
+  const t = tag.trim();
+  return IMPORT_JUNK.has(t.toLowerCase()) || IMPORT_JUNK_FORMS.some((r) => r.test(t));
+}
+
+/**
+ * Whether an import tag comes off a book whose labels (stage 5's English labels it will carry,
+ * with its format label) are `labels`: junk, or the same words as one of them spelled otherwise
+ * ("Self Help" beside "Self-help", "Non-Fiction" beside "Nonfiction", "Fiction" beside "Novel").
+ * A tag equal to a label but for case is that label in Calibre: it stays.
+ */
+export function importTagGoes(
+  tag: string,
+  labels: readonly string[],
+  format: Format | null,
+): boolean {
+  if (importTagIsJunk(tag)) return true;
+  const low = tag.trim().toLowerCase();
+  if (labels.some((l) => l.toLowerCase() === low)) return false;
+  const key = spelling(tag);
+  if (!key) return true;
+  if (labels.some((l) => spelling(l) === key)) return true;
+  const formatLabel = format ? enFormatLabel(format) : null;
+  if (format && formatLabel && labels.includes(formatLabel))
+    return (FORMAT_WORDS[format] ?? []).includes(key);
+  return false;
+}
 
 const ANIME_WORDS = /\banime\b/i;
 const MANGA_WORDS = /\bmanga\b/i;
@@ -181,12 +261,14 @@ export function enTagChange(
     formatLabels.has(t.toLowerCase()) &&
     t.toLowerCase() !== formatLabel.toLowerCase();
   const imp = new Set(imported.map((t) => t.toLowerCase()));
+  // The labels the book carries after the change: stage 5's own (added or already there).
+  const carried = [...labels].filter((l) => have.has(l.toLowerCase()) || add.includes(l));
   const remove: string[] = [];
   const importedOut: string[] = [];
   for (const t of current) {
     if (keep(t)) continue;
     if (otherFormat(t)) remove.push(t);
-    else if (imp.has(t.toLowerCase()) && !labels.has(t)) {
+    else if (imp.has(t.toLowerCase()) && importTagGoes(t, carried, formatLabel ? format : null)) {
       remove.push(t);
       importedOut.push(t);
     }
