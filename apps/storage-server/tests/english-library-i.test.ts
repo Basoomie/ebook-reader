@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import BetterSqlite from 'better-sqlite3';
 import type Database from 'better-sqlite3';
 import { initCleanupDatabase, openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { arrivalsHeldBooks, ON_RUN_ANALYSIS } from '../src/cleanup/arrivals/held-books';
@@ -282,10 +283,60 @@ describe('English books part I: the run’s own stage-4 lookups', () => {
     // A run book missing from the snapshot counts as an error, never as done quietly.
     const g = await p.arrivalStep(['u2', 'gone'], () => false);
     expect(g).toMatchObject({ done: true, errors: 1 });
-    // Once its run is done with it, the library pass takes it like any book (no new requests).
+    // Once its run is done with it, the library pass decides it again from its stored answers
+    // (its row holds the run's decision) before it is settled: no new requests.
     held = new Set();
+    expect(p.settled()).toBe(false);
+    for (let i = 0; i < 30; i++) if (await p.step(() => false)) break;
     expect(p.settled()).toBe(true);
+    expect(p.progress()!).toMatchObject({ phase: 'done', books: 2, decided: 2, held: [] });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM fetch_requests').get() as { n: number }).n).toBe(
+      asked,
+    );
     expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
+  });
+
+  it('decides a book its run let go against what the run wrote, not the run’s own decision', async () => {
+    held = new Set(['u2']);
+    const p = pass();
+    for (let i = 0; i < 30; i++) {
+      if (await p.step(() => false)) break;
+      fetchAll();
+    }
+    // The run decides its book: the file's ISBN is a change against Calibre's empty identifiers.
+    await p.arrivalRead(['u2']);
+    let r = await p.arrivalStep(['u2'], () => false);
+    for (let i = 0; i < 30 && !r.done; i++) {
+      fetchAll();
+      r = await p.arrivalStep(['u2'], () => false);
+    }
+    const fields = (u: string) => (p.bookResult(u)!.changes as En4Change[]).map((c) => c.field);
+    const stale = fields('u2');
+    expect(stale).toContain('isbn');
+    const asked = (db.prepare('SELECT COUNT(*) AS n FROM fetch_requests').get() as { n: number }).n;
+    // The run writes it; the reader's snapshot changes while the run still holds the book, so
+    // the library pass reads again and leaves the book's row (the run's decision) as it was.
+    const ro = new BetterSqlite(lib.dbFile, { readonly: true });
+    const id = (ro.prepare('SELECT id FROM books WHERE uuid = ?').get('u2') as { id: number }).id;
+    ro.close();
+    setStage2Fields(lib, id, { identifiers: { isbn: '9780765326355' } });
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(lib.dbFile, later, later);
+    for (let i = 0; i < 30; i++) if (await p.step(() => false)) break;
+    expect(p.progress()!.held).toEqual(['u2']);
+    expect(fields('u2')).toEqual(stale);
+    // The run is done with it: the pass is not settled until the book is decided against the
+    // snapshot it wrote (so the library's proposals never offer the run's write again).
+    held = new Set();
+    expect(p.settled()).toBe(false);
+    expect(p.needsWork()).toBe(true);
+    for (let i = 0; i < 30; i++) if (await p.step(() => false)) break;
+    expect(p.settled()).toBe(true);
+    expect(fields('u2')).not.toContain('isbn');
+    expect(fields('u2')).toEqual(fields('u1').filter((f) => f !== 'isbn'));
+    expect((db.prepare('SELECT COUNT(*) AS n FROM fetch_requests').get() as { n: number }).n).toBe(
+      asked,
+    );
   });
 
   it('reads a decided book again for a run, keeping its stored answers', async () => {

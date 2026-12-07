@@ -96,6 +96,12 @@ export interface En4Progress {
   startedAt: number;
   finishedAt: number | null;
   error: string | null;
+  /**
+   * English books part I: the books an arrivals run held when the pass read the snapshot. Once
+   * a run lets one go, the pass decides it again from its stored answers before its proposals
+   * are due (its row holds the run's decision, made before the run's own writes).
+   */
+  held?: string[];
 }
 
 /** One change the pass would make (Preview), against Calibre's current value. */
@@ -529,7 +535,15 @@ export class EnStage4 {
     if (p.phase !== 'done') return true;
     if (p.rulesVersion !== EN_STAGE4_RULES_VERSION) return true;
     const m = this.snapshotMtime();
-    return m !== null && m !== p.snapshotMtime;
+    if (m !== null && m !== p.snapshotMtime) return true;
+    return this.released(p).length > 0;
+  }
+
+  /** The books the pass left to an arrivals run that the run has let go since (part I). */
+  private released(p: En4Progress): string[] {
+    if (!p.held?.length) return [];
+    const still = this.deps.held ? this.deps.held(p.held) : new Set<string>();
+    return p.held.filter((u) => !still.has(u));
   }
 
   private async loadBooks(): Promise<void> {
@@ -584,6 +598,10 @@ export class EnStage4 {
    */
   async step(stop: () => boolean): Promise<boolean> {
     let p = this.progress();
+    if (p && p.phase === 'done' && this.onlyReleased(p)) {
+      await this.readReleased(p);
+      return false;
+    }
     if (!p || (p.phase === 'done' && this.needsWork())) {
       this.restart();
       p = this.progress()!;
@@ -638,9 +656,50 @@ export class EnStage4 {
     p.rulesVersion = EN_STAGE4_RULES_VERSION;
     p.snapshotMtime = this.booksMtime;
     p.books = books.size - [...held].filter((u) => books.has(u)).length;
+    p.held = [...held];
     this.counts(p);
     this.save(p, 'running');
     return false;
+  }
+
+  /** Whether the only work is books an arrivals run let go (same snapshot, same rules). */
+  private onlyReleased(p: En4Progress): boolean {
+    if (p.rulesVersion !== EN_STAGE4_RULES_VERSION) return false;
+    const m = this.snapshotMtime();
+    if (m !== null && m !== p.snapshotMtime) return false;
+    return this.released(p).length > 0;
+  }
+
+  /**
+   * The books a run let go are decided again from their stored answers against the current
+   * snapshot (as the read phase does for every decided book): nothing is asked again.
+   */
+  private async readReleased(p: En4Progress): Promise<void> {
+    await this.loadBooks();
+    const books = this.books!;
+    const released = this.released(p);
+    const held = this.heldBooks();
+    const t = nowMs();
+    this.db
+      .prepare(
+        `UPDATE en4_books SET state = 'waiting', updated_at = ? WHERE library_id = ? AND state IN ('decided', 'error')
+           AND calibre_uuid IN (SELECT value FROM json_each(?))`,
+      )
+      .run(t, this.deps.libraryId, JSON.stringify(released));
+    const ins = this.db.prepare(
+      `INSERT OR IGNORE INTO en4_books (library_id, calibre_uuid, calibre_id, state, updated_at)
+       VALUES (?, ?, ?, 'read', ?)`,
+    );
+    for (const u of released) {
+      const b = books.get(u);
+      if (b) ins.run(this.deps.libraryId, u, b.book.calibreId, t);
+    }
+    p.phase = 'lookups';
+    p.finishedAt = null;
+    p.held = [...held];
+    p.books = books.size - [...held].filter((u) => books.has(u)).length;
+    this.counts(p);
+    this.save(p, 'running');
   }
 
   private counts(p: En4Progress): void {
