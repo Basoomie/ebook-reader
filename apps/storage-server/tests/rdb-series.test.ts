@@ -10,6 +10,8 @@ import {
   buildIndex,
   decide,
   entryPlace,
+  fullWidthName,
+  amazonSeriesName,
   matchTitle,
   parseSeriesAnswer,
   shareStart,
@@ -664,5 +666,108 @@ describe('a title alone is no work: authors (2026-12-06 audit)', () => {
     const t = new RdbTally();
     for (const b of [ln, one]) t.add(b);
     expect(decide(one, t.library(), lear)).toMatchObject({ outcome: 'join', name: S, index: 1 });
+  });
+});
+
+describe('full-width names (2026-12-06, the no-regression check)', () => {
+  const K = '記憶喪失の君と、君だけを忘れてしまった僕';
+  const KH = '記憶喪失の君と､君だけを忘れてしまった僕';
+  const kl: RdbList = {
+    sid: '9100',
+    title: `${KH}。`,
+    books: [
+      { id: '91', title: `${KH}。`, sort: 1 },
+      { id: '92', title: `${KH}。2～夢を編む世界～`, sort: 2 },
+    ],
+  };
+  const ki = buildIndex([kl]);
+  const kb = (uuid: string, title: string, series: string | null, n: number | null): RdbBook => ({
+    uuid,
+    title,
+    series,
+    index: n,
+    hit: matchTitle(ki, title),
+  });
+  it('fullWidthName folds only the half-width katakana range', () => {
+    expect(fullWidthName(KH)).toBe(K);
+    expect(fullWidthName('ｿｰﾄﾞｱｰﾄ･ｵﾝﾗｲﾝ｡')).toBe('ソードアート・オンライン。');
+    expect(fullWidthName('Re:ゼロ ABC 123!')).toBe('Re:ゼロ ABC 123!');
+  });
+  it('a series RanobeDB names with 「､」 is written with 「、」; one written with 「､」 is written again', () => {
+    const books = [kb('a', `${K}。`, null, null), kb('b', `${K}。2～夢を編む世界～`, null, null)];
+    const t = new RdbTally();
+    for (const b of books) t.add(b);
+    expect(decide(books[0], t.library(), kl)).toMatchObject({ outcome: 'join', name: `${K}。` });
+    const held = [kb('c', `${K}。`, KH, 1), kb('d', `${K}。2～夢を編む世界～`, KH, 2)];
+    const t2 = new RdbTally();
+    for (const b of held) t2.add(b);
+    expect(decide(held[1], t2.library(), kl)).toMatchObject({
+      outcome: 'onename',
+      name: K,
+      index: 2,
+    });
+  });
+});
+
+describe('a store’s series stays the series (2026-12-06, the no-regression check)', () => {
+  const S = '左遷先は女性都市!';
+  const TB = '左遷先は女性都市!TB ~バニーの街でいちゃラブハーレム~';
+  const tbl: RdbList = { sid: '15947', title: TB, books: [{ id: '40714', title: TB, sort: 1 }] };
+  const R = '左遷先は女性都市!R ~今度は聖女達といちゃラブハーレム~';
+  const main: RdbList = { sid: '9000', title: S, books: [{ id: '9002', title: R, sort: 2 }] };
+  const ti = buildIndex([tbl, main]);
+  const mate: RdbBook = {
+    uuid: 'r',
+    title: '左遷先は女性都市！R ～今度は聖女達といちゃラブハーレム～',
+    series: S,
+    index: 2,
+    hit: matchTitle(ti, '左遷先は女性都市！R ～今度は聖女達といちゃラブハーレム～'),
+  };
+  const tb = (series: string, n: number, extra: Partial<RdbBook>): RdbBook => ({
+    uuid: 'tb',
+    title: '左遷先は女性都市！TB ～バニーの街でいちゃラブハーレム～',
+    series,
+    index: n,
+    hit: matchTitle(ti, '左遷先は女性都市！TB ～バニーの街でいちゃラブハーレム～'),
+    ...extra,
+  });
+  const libOf = (b: RdbBook) => {
+    const t = new RdbTally();
+    t.add(mate);
+    t.add(b);
+    return t.library();
+  };
+  it('reads the series name of an Amazon series line', () => {
+    expect(amazonSeriesName('全6冊中4番目の本   左遷先は女性都市!')).toBe(S);
+    expect(amazonSeriesName('全24冊中3番目の本   【TOジュニア文庫】本好きの下剋上')).toBe(
+      '【TOジュニア文庫】本好きの下剋上',
+    );
+    expect(amazonSeriesName(null)).toBeNull();
+  });
+  it('never moves a book out of the series its own Amazon record lists it in, into a one-book series', () => {
+    const b = tb(S, 4, { amazonSeries: S });
+    expect(decide(b, libOf(b), tbl)).toMatchObject({ outcome: 'leave' });
+    // Without the store's word the move stands as before.
+    const c = tb(S, 4, { amazonSeries: null });
+    expect(decide(c, libOf(c), tbl)).toMatchObject({ outcome: 'move', name: TB, index: 1 });
+  });
+  it('puts its own move of such a book back, as it was before the write', () => {
+    const b = tb(TB, 1, {
+      amazonSeries: S,
+      wrote: { name: TB, index: 1, fromName: S, fromIndex: 4 },
+    });
+    expect(decide(b, libOf(b), tbl)).toMatchObject({ outcome: 'move', name: S, index: 4 });
+    // Changed in Calibre since the write (the user's or another pass's value): left.
+    const moved = tb(TB, 2, {
+      amazonSeries: S,
+      wrote: { name: TB, index: 1, fromName: S, fromIndex: 4 },
+    });
+    expect(decide(moved, libOf(moved), tbl).outcome).not.toBe('move');
+    // The put-back written: the next run leaves it (no move back and forth).
+    const back = tb(S, 4, {
+      amazonSeries: S,
+      wrote: { name: S, index: 4, fromName: TB, fromIndex: 1 },
+    });
+    expect(decide(back, libOf(back), tbl)).toMatchObject({ outcome: 'leave' });
   });
 });

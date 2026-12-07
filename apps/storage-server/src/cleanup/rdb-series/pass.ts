@@ -35,6 +35,8 @@ import { inManga, mangaBooks } from '../format-gate';
 import {
   EditionTally,
   ownEditionOf,
+  amazonSeriesName,
+  type RdbBook,
   RdbTally,
   buildIndex,
   decide,
@@ -215,6 +217,8 @@ export class RdbSeriesPass {
   } | null = null;
   /** The library's manga (format-gate.ts), read once per run. */
   private manga: { run: number; books: 'all' | Set<string> } | null = null;
+  /** Each series book's own Amazon series (the tally's, memory only). */
+  private amazonSeries = new Map<string, string>();
 
   constructor(private readonly deps: RdbSeriesDeps) {
     this.db = deps.db;
@@ -654,12 +658,37 @@ export class RdbSeriesPass {
         rdbId: snap?.identifiers.ranobedb ?? null,
         authors: snap?.authors ?? [],
       }))(this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)),
+      amazonSeries: this.amazonSeries.get(r.calibre_uuid) ?? null,
+      wrote: this.wroteOf(r.calibre_uuid),
+    };
+  }
+
+  /** The pass's own last series write of the book, with the value it replaced. */
+  private wroteOf(uuid: string): RdbBook['wrote'] {
+    const r = this.db
+      .prepare(
+        `SELECT old_json, new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series'
+           AND state = 'applied' AND analysis_id LIKE '${ANALYSIS_PREFIX}%'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(this.lib, uuid) as { old_json: string | null; new_json: string | null } | undefined;
+    if (!r?.new_json) return null;
+    const o = JSON.parse(r.old_json ?? '{}') as { name?: string | null; index?: number | null };
+    const n = JSON.parse(r.new_json) as { name?: string | null; index?: number | null };
+    if (!n.name) return null;
+    return {
+      name: n.name,
+      index: n.index ?? null,
+      fromName: o.name ?? null,
+      fromIndex: o.index ?? null,
     };
   }
 
   private decideStep(p: RdbProgress): RdbStep {
     // 1. The library's facts, counted a page at a time (again after a restart: memory only).
-    if (!this.tally || this.tally.run !== p.run)
+    if (!this.tally || this.tally.run !== p.run) {
+      this.amazonSeries.clear();
       this.tally = {
         run: p.run,
         cursor: '',
@@ -667,6 +696,7 @@ export class RdbSeriesPass {
         editions: new EditionTally(),
         done: false,
       };
+    }
     if (!this.tally.done) {
       // 250 a turn: each series book's stage-4 evidence is unzipped for its own Amazon record (R2).
       const rows = this.rowsAfter(this.tally.cursor, 250);
@@ -686,14 +716,14 @@ export class RdbSeriesPass {
       const evidence = this.db.prepare(
         `SELECT evidence FROM ai_items WHERE stage = 'calibre4' AND item_key = ?`,
       );
-      const ownOf = (uuid: string) => {
+      const amazonOf = (uuid: string) => {
         const r = evidence.get(`${this.lib}:${uuid}`) as { evidence: Buffer | null } | undefined;
         if (!r?.evidence) return null;
         try {
           const ev = JSON.parse(gunzipSync(r.evidence).toString('utf8')) as {
             amazon?: { title?: string | null; searched?: boolean; series?: string | null } | null;
           };
-          return ownEditionOf(ev.amazon);
+          return ev.amazon ?? null;
         } catch {
           return null;
         }
@@ -701,6 +731,10 @@ export class RdbSeriesPass {
       for (const r of rows) {
         this.tally.t.add(this.asBook(r));
         if (!r.cal_series) continue;
+        const amazon = amazonOf(r.calibre_uuid);
+        // The series the book's own Amazon record (by its saved ASIN, never a search) lists it in.
+        const own = amazon?.searched === false ? amazonSeriesName(amazon.series) : null;
+        if (own) this.amazonSeries.set(r.calibre_uuid, own);
         const isbn = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers.isbn;
         this.tally.editions.add({
           uuid: r.calibre_uuid,
@@ -710,7 +744,7 @@ export class RdbSeriesPass {
           label: isbn
             ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
             : null,
-          own: ownOf(r.calibre_uuid),
+          own: ownEditionOf(amazon),
         });
       }
       this.tally.cursor = rows[rows.length - 1].calibre_uuid;
