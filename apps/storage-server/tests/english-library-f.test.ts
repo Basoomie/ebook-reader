@@ -23,6 +23,7 @@ import {
   enOwnTerms,
   enTagChange,
   importTags,
+  kindFromAnswers,
   kindsOf,
 } from '../src/cleanup/stage5/en/decide';
 import {
@@ -173,6 +174,26 @@ describe('English books part F: the decisions', () => {
     expect(enOwnTerms(a, b, null, '').ids).toEqual([]);
     expect(enOwnTerms(a, null, 'novel', '').asked).toBe(false);
     expect(kindsOf('manga').has('tag')).toBe(true);
+  });
+
+  it('with no decided format, takes the kind both answers agree on (rules 2)', () => {
+    const fiction = ans({ genres: [GENRE], tags: [TAG] });
+    const fiction2 = ans({ genres: [GENRE], tags: [TAG] });
+    expect(kindFromAnswers(fiction, fiction2)).toBe('fiction');
+    expect(enOwnTerms(fiction, fiction2, null, '').ids).toEqual([GENRE, TAG].sort());
+    const nf = ans({ subjects: [SUBJECT] });
+    expect(kindFromAnswers(nf, ans({ subjects: [SUBJECT] }))).toBe('nonfiction');
+    expect(enOwnTerms(nf, ans({ subjects: [SUBJECT] }), null, '').ids).toEqual([SUBJECT]);
+    // One answer gives a subject beside the genres, or one gives none: nothing counts.
+    expect(kindFromAnswers(fiction, ans({ genres: [GENRE], subjects: [SUBJECT] }))).toBeNull();
+    expect(kindFromAnswers(fiction, ans({}))).toBeNull();
+    expect(
+      enOwnTerms(fiction, ans({ genres: [GENRE], subjects: [SUBJECT] }), null, '').ids,
+    ).toEqual([]);
+    // A decided format still decides.
+    expect(enOwnTerms(nf, ans({ subjects: [SUBJECT] }), 'novel', '').ids).toEqual([]);
+    // No format: the change adds no format tag.
+    expect(enTagChange([GENRE], null, [], [], [], []).add).toEqual([enLabel(GENRE)]);
   });
 
   it('never guesses an adaptation', () => {

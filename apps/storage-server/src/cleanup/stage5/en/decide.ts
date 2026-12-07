@@ -25,7 +25,11 @@ import { subjectTagForms } from './file-subjects';
  * 1 (2026-12-07): the first rules (stop 1). Raised whenever a rule changes (decided again from
  * the stored answers; nobody is asked again).
  */
-export const EN5_RULES_VERSION = 1;
+/**
+ * 2: with no decided format, the answers' own kind decides which kinds count
+ * (`kindFromAnswers`; measured on the genre test's build half).
+ */
+export const EN5_RULES_VERSION = 2;
 
 const ANIME_WORDS = /\banime\b/i;
 const MANGA_WORDS = /\bmanga\b/i;
@@ -50,6 +54,25 @@ export function kindsOf(format: Format | null): ReadonlySet<string> {
   return new Set(['subject', 'adaptation']);
 }
 
+/**
+ * The kind of a book part E left without a format, from both models' own answers: fiction when both
+ * gave genres and neither a subject, nonfiction when both gave subjects and neither a genre; else
+ * none (nothing counts).
+ */
+export function kindFromAnswers(
+  primary: Stage5Answer | null,
+  secondary: Stage5Answer | null,
+): 'fiction' | 'nonfiction' | null {
+  if (!primary || !secondary) return null;
+  const genres = primary.genres.length > 0 && secondary.genres.length > 0;
+  const anyGenre = primary.genres.length > 0 || secondary.genres.length > 0;
+  const subjects = primary.subjects.length > 0 && secondary.subjects.length > 0;
+  const anySubject = primary.subjects.length > 0 || secondary.subjects.length > 0;
+  if (genres && !anySubject) return 'fiction';
+  if (subjects && !anyGenre) return 'nonfiction';
+  return null;
+}
+
 export function enOwnTerms(
   primary: Stage5Answer | null,
   secondary: Stage5Answer | null,
@@ -69,7 +92,11 @@ export function enOwnTerms(
     if (primary.anime && secondary.anime && ANIME_WORDS.test(adaptationText)) both.push('anime');
     if (primary.manga && secondary.manga && MANGA_WORDS.test(adaptationText)) both.push('manga');
   }
-  const allowed = kindsOf(format);
+  // No decided format: the answers' own kind (the format tag itself is still never added).
+  const kind = format ? null : kindFromAnswers(primary, secondary);
+  const allowed = kindsOf(
+    format ?? (kind === 'fiction' ? 'novel' : kind === 'nonfiction' ? 'nonfiction' : null),
+  );
   const ids: string[] = [];
   const formatDropped: string[] = [];
   for (const id of [...new Set(both)].sort()) {
