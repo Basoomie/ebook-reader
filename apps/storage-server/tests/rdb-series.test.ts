@@ -11,6 +11,7 @@ import {
   decide,
   entryPlace,
   fullWidthName,
+  listSeriesName,
   amazonSeriesName,
   matchTitle,
   parseSeriesAnswer,
@@ -769,5 +770,102 @@ describe('a store’s series stays the series (2026-12-06, the no-regression che
       wrote: { name: S, index: 4, fromName: TB, fromIndex: 1 },
     });
     expect(decide(back, libOf(back), tbl)).toMatchObject({ outcome: 'leave' });
+  });
+});
+
+describe('run 9’s two proposals (2026-12-07)', () => {
+  it('a series RanobeDB names after its first volume loses that volume’s number', () => {
+    const V = 'クラスメイトをプロデュースして、世界一かわいい人気VTuberに育て上げるまで';
+    const vt: RdbList = {
+      sid: '22045',
+      title: `${V} 1`,
+      books: [
+        { id: '55000', title: `${V} 1`, sort: 1 },
+        { id: '55807', title: `${V} 2`, sort: 2 },
+      ],
+    };
+    expect(listSeriesName(vt)).toBe(V);
+    const two: RdbBook = {
+      uuid: 'v2',
+      title: `${V} 2`,
+      series: null,
+      index: null,
+      authors: ['井坂つくる'],
+      hit: matchTitle(buildIndex([vt]), `${V} 2`),
+    };
+    const t = new RdbTally();
+    t.add(two);
+    expect(decide(two, t.library(), vt)).toMatchObject({ outcome: 'join', name: V, index: 2 });
+    // A name that is no entry's title, or whose entries don't all start with the rest, stays.
+    expect(listSeriesName({ ...vt, title: '86―エイティシックス― 2' })).toBe(
+      '86―エイティシックス― 2',
+    );
+    expect(
+      listSeriesName({
+        sid: '1',
+        title: '探偵はもう、死んでいる。 12',
+        books: [
+          { id: 'a', title: '探偵はもう、死んでいる。 12', sort: 1 },
+          { id: 'b', title: '別の本 13', sort: 2 },
+        ],
+      }),
+    ).toBe('探偵はもう、死んでいる。 12');
+    // The whole number goes, never only its last digit.
+    expect(
+      listSeriesName({
+        sid: '2',
+        title: 'あの本 12',
+        books: [
+          { id: 'a', title: 'あの本 12', sort: 1 },
+          { id: 'b', title: 'あの本 13', sort: 2 },
+        ],
+      }),
+    ).toBe('あの本');
+  });
+  it('a printed number is no number where the series’ books don’t sit at their printed ones', () => {
+    const S = '男女の友情は成立する?(いや、しないっ!!)';
+    const T = '男女の友情は成立する？（いや、しないっ!!）';
+    const titles = [
+      'Flag 1. じゃあ、30になっても独身だったらアタシにしときなよ？',
+      'Flag 2. じゃあ、ほんとにアタシと付き合っちゃう？',
+      'Flag 3. じゃあ、ずっとアタシだけ見てくれる？',
+      'Flag 4. でも、わたしたち親友だよね？〈上〉',
+      'Flag 4. でも、わたしたち親友だよね？〈下〉',
+      'Flag 5. じゃあ、まだ30になってないけどアタシにしとこ？',
+      'Flag 12. それでも、ずっとずぅ～っと一緒にいようねっ！',
+    ].map((x) => `${T} ${x}`);
+    const dl: RdbList = {
+      sid: '11760',
+      title: S,
+      books: titles.map((x, k) => ({ id: `d${k}`, title: x, sort: k + 1 })),
+    };
+    const ix = buildIndex([dl]);
+    const book = (k: number, index: number | null): RdbBook => ({
+      uuid: `u${k}`,
+      title: titles[k],
+      series: index === null ? null : S,
+      index,
+      authors: ['七菜なな'],
+      hit: matchTitle(ix, titles[k]),
+    });
+    const flag12 = book(6, null);
+    const lib = (fifth: number) => {
+      const t = new RdbTally();
+      [book(0, 1), book(1, 2), book(2, 3), book(3, 4), book(4, 5), book(5, fifth), flag12].forEach(
+        (b) => t.add(b),
+      );
+      return t.library();
+    };
+    // Flag 5 on 6 (counted straight through): 12 is not its number.
+    expect(decide(flag12, lib(6), dl)).toMatchObject({ outcome: 'review', index: 12 });
+    // Every book on the number it prints (the 〈下〉 prints 4 too, so none such): the number stands.
+    const plain = new RdbTally();
+    [book(0, 1), book(1, 2), book(2, 3), book(5, 5), flag12].forEach((b) => plain.add(b));
+    expect(decide(flag12, plain.library(), dl)).toMatchObject({ outcome: 'join', index: 12 });
+    // A split after the book's own number moves nothing before it: Flag 3 joins on 3.
+    const flag3 = book(2, null);
+    const t3 = new RdbTally();
+    [book(0, 1), book(1, 2), book(3, 4), book(4, 5), book(5, 6), flag3].forEach((b) => t3.add(b));
+    expect(decide(flag3, t3.library(), dl)).toMatchObject({ outcome: 'join', index: 3 });
   });
 });
