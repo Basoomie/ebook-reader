@@ -235,6 +235,8 @@ export interface ItemReport {
   /** A move's added copy: the fields the sidecar compared, and those it had to write again. */
   fields?: Record<string, unknown>;
   fixed?: string[];
+  /** A move's added copy: the formats calibre stored under their comic names (same bytes). */
+  renamed?: { from: string; to: string; sha256: string }[];
 }
 
 interface Evidence {

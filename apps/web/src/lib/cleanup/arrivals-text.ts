@@ -34,6 +34,8 @@ export interface ArrivalsReport {
   written: Record<string, number>;
   /** Proposed but not written: a field paused by its gate. */
   held?: Record<string, number>;
+  /** English books part I: an English run's changes still proposed per stage. */
+  proposed?: Record<string, { auto: number; review: number }>;
   reviews: number;
   newReview: number;
   bestGuesses: number;
@@ -288,6 +290,17 @@ export function arrivalsReportLines(s: ArrivalsStatus | null): string[] {
   if (h.length)
     lines.push(
       `Held (a field is paused by its check): ${h.map(([k, v]) => `stage ${k.replace('s', '')} ${n(v)} changes`).join(', ')}; a later run writes them once the field is resumed.`
+    );
+  const pr = Object.entries(r.proposed ?? {}).filter(([, v]) => v.auto + v.review > 0);
+  if (pr.length)
+    lines.push(
+      `${r.mode === 'on' ? 'Still proposed' : 'Proposed (Preview: nothing is written)'}: ${pr
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(
+          ([k, v]) =>
+            `stage ${k.replace('s', '')} ${n(v.auto + v.review)} changes (${n(v.auto)} automatic, ${n(v.review)} to review)`
+        )
+        .join(', ')}.`
     );
   if (r.check && r.check.fields > 0)
     lines.push(

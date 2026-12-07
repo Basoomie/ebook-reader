@@ -28,7 +28,7 @@
  */
 import fsp from 'fs/promises';
 import path from 'path';
-import type { Batch, BatchItem, ServerApi, StepReport } from './api';
+import type { Batch, BatchItem, FormatRename, ServerApi, StepReport } from './api';
 import { Calibredb, calibreTime, shorten, type Login } from './calibredb';
 import { exists, Quarantine, sha256File } from './quarantine';
 
@@ -129,6 +129,46 @@ export function normalizedField(field: Compared, b: Listed): string {
     default:
       return str(v);
   }
+}
+
+/**
+ * calibre's comic names: its content server runs the "Archive Extract" import plugin on every
+ * remote add, which stores an archive of only jpg/jpeg/png pages under these names, byte for byte
+ * the same file (calibre 9.18 customize/builtins.py; proven 2026-12-07 with Jumidoro V07's ZIP).
+ */
+export const COMIC_RENAMES: Readonly<Record<string, string>> = {
+  ZIP: 'CBZ',
+  RAR: 'CBR',
+  '7Z': 'CB7'
+};
+
+/**
+ * The formats calibre renamed as the copy was added, when that is the only difference between the
+ * two lists of formats: each ZIP/RAR/7Z missing from the copy has its comic name there, which the
+ * book didn't have. [] when the formats are the same; null for any other difference (a format
+ * missing, extracted from its archive, or two files under one name): the copy goes out again.
+ */
+export function comicRenames(before: Listed, after: Listed): { from: string; to: string }[] | null {
+  // calibredb lists formats as file paths; the format is the extension (a bare name as it is).
+  const names = (b: Listed) =>
+    new Set(
+      list(b.formats).map((f) => {
+        const base = path.basename(f);
+        const dot = base.lastIndexOf('.');
+        return (dot >= 0 ? base.slice(dot + 1) : base).toUpperCase();
+      })
+    );
+  const was = names(before);
+  const now = names(after);
+  const out: { from: string; to: string }[] = [];
+  for (const f of was) {
+    if (now.has(f)) continue;
+    const to = COMIC_RENAMES[f];
+    if (!to || was.has(to) || !now.has(to)) return null;
+    out.push({ from: f, to });
+  }
+  for (const f of now) if (!was.has(f) && !out.some((r) => r.to === f)) return null;
+  return out;
 }
 
 /** The fields whose values differ between two listed books. */
@@ -321,10 +361,27 @@ export class MoveWorker {
     const { ctx } = this;
     let after = await this.listedPatiently(target, copy.id);
     if (!after) throw new Error('The added copy is not listed');
-    let diff = differingFields(before, after);
+    // A ZIP/RAR/7Z of pictures arrives under its comic name: the same file (the server checks the
+    // bytes below); any other difference of the formats takes the copy out again.
+    const renamed: FormatRename[] = [];
+    if (differingFields(before, after).includes('formats')) {
+      const r = comicRenames(before, after);
+      if (!r || r.length === 0) return `Not every format arrived (${str(before.formats)})`;
+      for (const { from, to } of r) {
+        const file = path.join(dir, `book.${from.toLowerCase()}`);
+        if (!(await exists(file))) return `Not every format arrived (${str(before.formats)})`;
+        const sha256 = await ctx.step('hash export', () => sha256File(file));
+        renamed.push({ from, to, sha256 });
+      }
+      ctx.log.info(
+        `Item ${item.calibreId}: calibre stored ${renamed.map((x) => `${x.from} as ${x.to}`).join(', ')}; checking the bytes`
+      );
+    }
+    const differing = (a: Listed, b: Listed) =>
+      differingFields(a, b).filter((f) => f !== 'formats' || renamed.length === 0);
+    let diff = differing(before, after);
     const fixed = [...diff];
     if (diff.length > 0) {
-      if (diff.includes('formats')) return `Not every format arrived (${str(before.formats)})`;
       const cover = path.join(dir, 'book.jpg');
       const args = fieldArgsFrom(
         diff,
@@ -340,28 +397,45 @@ export class MoveWorker {
         }
         after = await this.listedPatiently(target, copy.id);
         if (!after) throw new Error('The added copy is not listed');
-        diff = differingFields(before, after);
+        diff = differing(before, after);
+        // The renames must still be exactly what was checked (set_fields never touches formats).
+        if (renamed.length > 0) {
+          const again = comicRenames(before, after);
+          if (!again || again.map((x) => x.from).join() !== renamed.map((x) => x.from).join())
+            return `Not every format arrived (${str(before.formats)})`;
+        }
       }
       if (diff.length > 0) return `These fields did not arrive: ${diff.join(', ')}`;
     }
     // The server's half: the stored EPUB, the cover and the title sort (read from the mounts).
-    let check: { ok: boolean; problems: string[] } = { ok: false, problems: [] };
+    let check: { ok: boolean; problems: string[]; renamedChecked?: number } = {
+      ok: false,
+      problems: []
+    };
     const until = Date.now() + 60_000;
     for (;;) {
       check = await ctx.retry(() =>
-        ctx.api.moveCheck(batch.id, item.itemId, { calibreId: copy.id, uuid: copy.uuid })
+        ctx.api.moveCheck(batch.id, item.itemId, {
+          calibreId: copy.id,
+          uuid: copy.uuid,
+          ...(renamed.length > 0 ? { renamed } : {})
+        })
       );
       if (check.ok || !check.problems.every((p) => /does not show/.test(p)) || Date.now() > until)
         break;
       await new Promise((r) => setTimeout(r, 3000));
     }
     if (!check.ok) return check.problems.join('; ');
+    // A server that doesn't know the renames never compared their bytes: never taken as checked.
+    if (renamed.length > 0 && check.renamedChecked !== renamed.length)
+      return `Not every format arrived (${str(before.formats)}): the server did not check ${renamed.map((x) => x.to).join(', ')}`;
     await ctx.report(batch, item, {
       step: 'tagged',
       calibreId: copy.id,
       uuid: copy.uuid,
       fields: after,
-      fixed
+      fixed,
+      ...(renamed.length > 0 ? { renamed } : {})
     });
     item.move = {
       ...(item.move ?? { added: null }),

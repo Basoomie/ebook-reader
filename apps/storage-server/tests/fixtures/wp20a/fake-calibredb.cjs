@@ -33,6 +33,12 @@
  * book, value), listed as *characters; the date added (timestamp) is listed and can be set.
  * FAKE_COLUMNS_FROM_DB=1: custom_columns prints calibre 9.18's dicts from the library's own
  * custom_columns table.
+ *
+ * FAKE_ARCHIVE_EXTRACT (comic|changed|extract): the content server's "Archive Extract" import
+ * plugin on an add (calibre 9.18, proven 2026-12-07): `comic` stores a ZIP/RAR/7Z under its comic
+ * name (CBZ/CBR/CB7) with the same bytes, as calibre does for an archive of only pictures;
+ * `changed` does the same but the stored bytes differ (a stand-in for anything the server must
+ * catch); `extract` leaves the archive out (calibre stores the one e-book inside instead).
  */
 const fs = require('fs');
 const path = require('path');
@@ -815,10 +821,16 @@ switch (sub) {
         continue;
       }
       const name = `Book ${id} - Author ${id}`;
-      fs.copyFileSync(path.join(dir, n), path.join(folder, `${name}.${ext}`));
+      const archive = process.env.FAKE_ARCHIVE_EXTRACT || '';
+      const comic = { zip: 'cbz', rar: 'cbr', '7z': 'cb7' }[ext];
+      if (comic && archive === 'extract') continue;
+      const stored = comic && archive ? comic : ext;
+      const target = path.join(folder, `${name}.${stored}`);
+      fs.copyFileSync(path.join(dir, n), target);
+      if (comic && archive === 'changed') fs.appendFileSync(target, 'x');
       db.prepare(
         'INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)',
-      ).run(id, ext.toUpperCase(), fs.statSync(path.join(dir, n)).size, name);
+      ).run(id, stored.toUpperCase(), fs.statSync(target).size, name);
     }
     const fullFile = path.join(dir, 'book.fake.json');
     const full =
