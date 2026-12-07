@@ -41,3 +41,21 @@ describe('sortTags', () => {
     ]);
   });
 });
+
+describe('sortTags with English labels (English books part F)', () => {
+  it('takes an English format out and orders English kinds like the Japanese ones', () => {
+    expect(
+      sortTags(['Friendship', 'my shelf', 'Nonfiction', 'Self-help', 'Fantasy', 'Magic'])
+    ).toEqual({
+      formats: ['Nonfiction'],
+      others: ['Fantasy', 'Self-help', 'Magic', 'Friendship', 'my shelf']
+    });
+  });
+
+  it('leaves Japanese books as they were', () => {
+    expect(sortTags(['友情', '恋愛', 'ライトノベル'])).toEqual({
+      formats: ['ライトノベル'],
+      others: ['恋愛', '友情']
+    });
+  });
+});

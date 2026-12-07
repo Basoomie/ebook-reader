@@ -25,6 +25,8 @@ import type { FieldPause } from '../stage2-gate';
 import { effectiveVocab, type TagListSetting } from './tag-list';
 import { NOT_A_STORY_TITLE } from './decide';
 import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
+import { ruleCodeOf } from '../lang/scope';
+import { EN_FORMAT_LABELS, EN_LABEL_KINDS } from './en/labels';
 
 /** The title in a stage-5 change's evidence (null when absent or unreadable). */
 function titleOf(evidenceJson: string | null | undefined): string | null {
@@ -79,11 +81,16 @@ export function stage5Holds(
   const books = mangaBooks(db, libraryId);
   const mangaLibrary = isMangaLibrary(db, libraryId);
   const kinds = stage5LabelKinds(tagList);
+  // English books part F: an English library's changes add the English labels; their kinds are
+  // known (else every one would count as unknown and be held whenever any set is paused).
+  if (ruleCodeOf(libraryId) === 'en')
+    for (const [l, k] of EN_LABEL_KINDS) if (!kinds.has(l)) kinds.set(l, k);
   const mangaLabel = FORMAT_TAGS.manga.ja.toLowerCase();
   const comicLabel = (BY_ID.get('manga')?.ja ?? 'コミカライズ').toLowerCase();
   const formatLabels = new Set<string>();
   for (const [l, k] of kinds) if (k === 'format') formatLabels.add(l);
   for (const t of Object.values(FORMAT_TAGS)) formatLabels.add(t.ja.toLowerCase());
+  if (ruleCodeOf(libraryId) === 'en') for (const l of EN_FORMAT_LABELS) formatLabels.add(l);
   return (uuid, newJson, evidenceJson) => {
     const isManga = inManga(books, uuid);
     const sets = isManga ? manga : text;

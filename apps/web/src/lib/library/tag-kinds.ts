@@ -9,9 +9,10 @@
  * title, the other tags in a fixed order (genres, subjects, story tags, adaptations, then any tag
  * of your own as Calibre has it).
  *
- * The labels are the Japanese labels the cleanup's stage 5 writes to Calibre
- * (apps/storage-server/src/cleanup/stage5/vocab.ts). A storage-server test keeps these lists
- * equal to it (tests/tag-kinds-parity.test.ts): change both together.
+ * The labels are the labels the cleanup's stage 5 writes to Calibre
+ * (apps/storage-server/src/cleanup/stage5/vocab.ts): Japanese for Japanese books, English for
+ * English books (English books part F; the same terms underneath). A storage-server test keeps
+ * these lists equal to it (tests/tag-kinds-parity.test.ts): change both together.
  */
 
 export const FORMAT_LABELS: readonly string[] = [
@@ -112,14 +113,122 @@ export const STORY_TAG_LABELS: readonly string[] = [
 
 export const ADAPTATION_LABELS: readonly string[] = ['アニメ化', 'コミカライズ'];
 
-/** Each known label's place: kind first, then its place in the vocabulary. */
+/** English books part F: the same terms' English labels (written to English books). */
+export const FORMAT_LABELS_EN: readonly string[] = [
+  'Light novel',
+  'Novel',
+  'Nonfiction',
+  'Manga',
+  'Image-only'
+];
+
+export const GENRE_LABELS_EN: readonly string[] = [
+  'Fantasy',
+  'Isekai',
+  'Romance',
+  'Romantic comedy',
+  'Comedy',
+  'Action',
+  'Adventure',
+  'School',
+  'Slice of life',
+  'Drama',
+  'Coming of age',
+  'Mystery & suspense',
+  'Horror & supernatural',
+  'Sci-fi',
+  'Historical',
+  'War & military',
+  "Girls' love",
+  "Boys' love",
+  "Teens' love",
+  'Ecchi',
+  'Adult',
+  'Sports'
+];
+
+export const SUBJECT_LABELS_EN: readonly string[] = [
+  'Business & economics',
+  'Self-help',
+  'Psychology',
+  'Love & relationships',
+  'History',
+  'Philosophy',
+  'Religion',
+  'Science & technology',
+  'Society',
+  'Criticism & literary studies',
+  'Essays',
+  'Living, health & cooking',
+  'Hobbies & how-to',
+  'Study & qualifications'
+];
+
+export const STORY_TAG_LABELS_EN: readonly string[] = [
+  'Male protagonist',
+  'Female protagonist',
+  'Reincarnation',
+  'Harem',
+  'Magic',
+  'Overpowered protagonist',
+  'Villainess',
+  'Otome game',
+  'Game elements',
+  'Dungeon',
+  'Sword and sorcery',
+  'Dark',
+  'Modern day',
+  'Nobility',
+  'Heartwarming',
+  'Family',
+  'Strong female lead',
+  'Monsters',
+  'Revenge',
+  'Time travel',
+  'Survival',
+  'Magic academy',
+  'Gender bender',
+  'Superpowers',
+  'Animals',
+  'Childhood friend',
+  'Dragons',
+  'Knights',
+  'Demons and demon lords',
+  'Business',
+  'Food and cooking',
+  'Elves',
+  'Mecha',
+  'Witches',
+  'Maids',
+  'Princesses',
+  'Marriage',
+  'Vampires',
+  'Monster girls',
+  'Slow life',
+  'Crime',
+  'Personal growth',
+  'Friendship'
+];
+
+export const ADAPTATION_LABELS_EN: readonly string[] = ['Anime adaptation', 'Manga adaptation'];
+
+/**
+ * Each known label's place: kind first, then its place in the vocabulary (a Japanese label and
+ * its English label have the same place).
+ */
 const RANK: ReadonlyMap<string, number> = new Map(
-  [GENRE_LABELS, SUBJECT_LABELS, STORY_TAG_LABELS, ADAPTATION_LABELS].flatMap((list, kind) =>
-    list.map((label, i) => [label, kind * 1000 + i] as const)
+  [
+    [GENRE_LABELS, GENRE_LABELS_EN],
+    [SUBJECT_LABELS, SUBJECT_LABELS_EN],
+    [STORY_TAG_LABELS, STORY_TAG_LABELS_EN],
+    [ADAPTATION_LABELS, ADAPTATION_LABELS_EN]
+  ].flatMap((lists, kind) =>
+    lists.flatMap((list) => list.map((label, i) => [label, kind * 1000 + i] as const))
   )
 );
 
-const FORMATS = new Set(FORMAT_LABELS);
+const ALL_FORMATS: readonly string[] = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
+const FORMATS = new Set(ALL_FORMATS);
 
 export interface SortedTags {
   /** The book's format tags, in the vocabulary's order (one for every book stage 5 processed). */
@@ -129,7 +238,7 @@ export interface SortedTags {
 }
 
 export function sortTags(tags: readonly string[]): SortedTags {
-  const formats = FORMAT_LABELS.filter((label) => tags.includes(label));
+  const formats = ALL_FORMATS.filter((label) => tags.includes(label));
   const known: string[] = [];
   const rest: string[] = [];
   for (const tag of tags) {

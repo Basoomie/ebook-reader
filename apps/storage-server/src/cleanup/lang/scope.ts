@@ -27,13 +27,17 @@ export function setRuleCodeResolver(fn: Resolver | null): void {
 /** The Japanese group's key (today's '' : "every library"). */
 export const JAPANESE_SCOPE = '';
 
+/** The language code of a library's rule set ('ja', 'en'), or null when it has none. */
+export function ruleCodeOf(libraryId: string): string | null {
+  try {
+    return resolver ? resolver(libraryId) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The gate and pause group of a library: '' for Japanese (and libraries without rules). */
 export function pauseScopeOf(libraryId: string): string {
-  let code: string | null = null;
-  try {
-    code = resolver ? resolver(libraryId) : null;
-  } catch {
-    code = null;
-  }
+  const code = ruleCodeOf(libraryId);
   return code === null || code === 'ja' ? JAPANESE_SCOPE : `lang:${code}`;
 }
