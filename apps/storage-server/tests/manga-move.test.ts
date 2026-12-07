@@ -451,7 +451,7 @@ describe('moving books to the manga library', () => {
       .set('Authorization', apply)
       .send({ calibreId: copy.id, uuid: copy.uuid })
       .expect(200);
-    expect(good.body).toEqual({ ok: true, problems: [] });
+    expect(good.body).toEqual({ ok: true, problems: [], renamedChecked: 0 });
     await report(batch.id, item.itemId, {
       step: 'tagged',
       calibreId: copy.id,

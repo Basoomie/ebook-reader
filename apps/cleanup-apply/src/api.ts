@@ -173,6 +173,19 @@ export interface StepReport {
   /** 1.6.0, a move's added copy: the fields compared (kept for Undo) and those written again. */
   fields?: Record<string, unknown>;
   fixed?: string[];
+  /** 1.9.2, a move's added copy: the formats calibre stored under its comic name (same bytes). */
+  renamed?: FormatRename[];
+}
+
+/**
+ * 1.9.2: a format calibre's content server stored under another name as the move added it: its
+ * "Archive Extract" import plugin stores a ZIP/RAR/7Z of only jpg/jpeg/png pages as CBZ/CBR/CB7,
+ * the same bytes (proven with calibre 9.18, 2026-12-07). `sha256`: the exported file's.
+ */
+export interface FormatRename {
+  from: string;
+  to: string;
+  sha256: string;
 }
 
 export class ServerError extends Error {
@@ -387,8 +400,8 @@ export class ServerApi {
   moveCheck(
     batchId: string,
     itemId: number,
-    copy: { calibreId: number; uuid: string }
-  ): Promise<{ ok: boolean; problems: string[] }> {
+    copy: { calibreId: number; uuid: string; renamed?: FormatRename[] }
+  ): Promise<{ ok: boolean; problems: string[]; renamedChecked?: number }> {
     return this.call('POST', `/batches/${batchId}/items/${itemId}/move-check`, copy);
   }
 

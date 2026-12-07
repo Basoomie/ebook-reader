@@ -38,6 +38,7 @@ import { embedClaim, embedDone, type EmbedResult } from './arrivals/embed';
 import { FOLLOW_BASE, followClaim, followDone } from './epub-follow/follow';
 import { ImportError, importQuarantineCover, quarantineCovers } from './edits/cover-import';
 import { MAX_COVER_BYTES } from './edits/edits';
+import { formatRenames } from './move/move-batches';
 import { getSettings, SettingsError, updateSettings } from './settings';
 import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
 
@@ -143,6 +144,10 @@ function parseReport(body: unknown): ItemReport {
   }
   if (Array.isArray(b.fixed) && b.fixed.every((f) => typeof f === 'string'))
     report.fixed = (b.fixed as string[]).slice(0, 50).map((f) => f.slice(0, 50));
+  if (b.renamed !== undefined) {
+    const renamed = formatRenames(b.renamed);
+    if (renamed && renamed.length > 0) report.renamed = renamed;
+  }
   return report;
 }
 
@@ -260,19 +265,23 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
     asyncHandler(async (req, res) => {
       const service = serviceOr503(options);
       const itemId = Number(req.params.item);
-      const b = (req.body ?? {}) as { calibreId?: unknown; uuid?: unknown };
+      const b = (req.body ?? {}) as { calibreId?: unknown; uuid?: unknown; renamed?: unknown };
       if (
         !Number.isInteger(itemId) ||
         typeof b.calibreId !== 'number' ||
         typeof b.uuid !== 'string'
       )
         throw new ApiError(400, 'bad_request', 'calibreId and uuid are required');
+      const renamed = b.renamed === undefined ? [] : formatRenames(b.renamed);
+      if (!renamed) throw new ApiError(400, 'bad_request', 'renamed is not a list of renames');
       try {
         res.json(
-          await service.batches.moves.checkArrived(req.params.id, itemId, {
-            calibreId: b.calibreId,
-            uuid: b.uuid.slice(0, 100),
-          }),
+          await service.batches.moves.checkArrived(
+            req.params.id,
+            itemId,
+            { calibreId: b.calibreId, uuid: b.uuid.slice(0, 100) },
+            renamed,
+          ),
         );
       } catch (err) {
         rethrow(err);

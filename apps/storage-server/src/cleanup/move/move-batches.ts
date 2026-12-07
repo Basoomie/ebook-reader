@@ -75,6 +75,43 @@ export interface MoveEvidence {
 }
 
 /** What the sidecar keeps on an item (batch_items.move_json). */
+/**
+ * calibre's comic names. Its content server runs the "Archive Extract" import plugin on every
+ * remote add: an archive of only jpg/jpeg/png pages is stored under its comic name, byte for byte
+ * the same file (calibre 9.18; proven 2026-12-07 with Jumidoro V07's ZIP, which made the move
+ * fail with "Not every format arrived").
+ */
+export const COMIC_RENAMES: Readonly<Record<string, string>> = {
+  ZIP: 'CBZ',
+  RAR: 'CBR',
+  '7Z': 'CB7',
+};
+
+/** A format the move's add stored under its comic name; `sha256` the exported file's. */
+export interface FormatRename {
+  from: string;
+  to: string;
+  sha256: string;
+}
+
+/** The renames a sidecar reported, checked; null when they aren't calibre's comic renames. */
+export function formatRenames(v: unknown): FormatRename[] | null {
+  if (!Array.isArray(v) || v.length > Object.keys(COMIC_RENAMES).length) return null;
+  const out: FormatRename[] = [];
+  for (const x of v) {
+    if (!x || typeof x !== 'object') return null;
+    const r = x as Record<string, unknown>;
+    if (typeof r.from !== 'string' || typeof r.to !== 'string' || typeof r.sha256 !== 'string')
+      return null;
+    const from = r.from.toUpperCase();
+    const to = COMIC_RENAMES[from];
+    if (!to || to !== r.to.toUpperCase() || !/^[0-9a-f]{64}$/.test(r.sha256)) return null;
+    if (out.some((o) => o.from === from)) return null;
+    out.push({ from, to, sha256: r.sha256 });
+  }
+  return out;
+}
+
 export interface MoveItemNote {
   added?: { calibreId: number; uuid: string };
   /** apply: the copy an earlier batch left in the new library for this book (noteLeftovers). */
@@ -82,6 +119,8 @@ export interface MoveItemNote {
   /** The fields the sidecar listed on the old copy (written back on Undo when changed). */
   fields?: Record<string, unknown>;
   fixed?: string[];
+  /** The formats calibre stored under their comic names (the server compared the bytes). */
+  renamed?: FormatRename[];
 }
 
 /** A move item as the sidecar gets it. */
@@ -117,6 +156,8 @@ async function liveBook(
   epub: string | null;
   hasCover: boolean;
   sort: string;
+  /** Each format's file, relative to the library folder. */
+  formats: Map<string, string>;
 } | null> {
   try {
     const b = await lookupLiveBook(path.join(libraryDir, METADATA_DB), { uuid, calibreId });
@@ -127,6 +168,7 @@ async function liveBook(
       epub: b.formats.get('EPUB') ?? null,
       hasCover: b.hasCover,
       sort: b.sort,
+      formats: b.formats,
     };
   } catch {
     return null;
@@ -413,12 +455,20 @@ export class MoveBatches {
    * The server's half of the check after the add: the copy in the new library holds the same
    * EPUB (byte for byte), the same cover (byte for byte, or none on both) and the same title
    * sort (calibredb can't list the sort through the content server). Read-only.
+   *
+   * `renamed`: formats calibre stored under their comic names as it added the copy (its "Archive
+   * Extract" import plugin, run by the content server itself); each counts as arrived only when
+   * the copy holds the comic name and not the old one, the book held the old one and not the comic
+   * name, and the stored file is byte for byte the book's own file and the export the sidecar
+   * hashed. `renamedChecked` says how many were compared (a sidecar never takes one as checked
+   * without it).
    */
   async checkArrived(
     batchId: string,
     itemId: number,
     copy: { calibreId: number; uuid: string },
-  ): Promise<{ ok: boolean; problems: string[] }> {
+    renamed: FormatRename[] = [],
+  ): Promise<{ ok: boolean; problems: string[]; renamedChecked: number }> {
     const batch = this.batches.requireClaimed(batchId);
     if (batch.stage !== MOVE_STAGE || batch.kind !== 'apply' || !batch.targetLibraryId)
       throw new BatchError(409, 'bad_batch', 'Not a move batch');
@@ -438,7 +488,7 @@ export class MoveBatches {
     const from = await liveBook(fromDir, item.calibre_uuid, item.calibre_id);
     if (!to || to.id !== copy.calibreId) {
       problems.push('The new library does not show the added copy yet');
-      return { ok: false, problems };
+      return { ok: false, problems, renamedChecked: 0 };
     }
     if (!to.epub) problems.push('The added copy has no EPUB');
     else if (item.export_sha256) {
@@ -504,7 +554,31 @@ export class MoveBatches {
       if (from.sort !== to.sort)
         problems.push(`The title sort differs ("${to.sort}" for "${from.sort}")`);
     } else problems.push('The book is no longer in the old library');
-    return { ok: problems.length === 0, problems };
+    let renamedChecked = 0;
+    for (const r of renamed) {
+      const stored = to.formats.get(r.to);
+      const own = from?.formats.get(r.from);
+      if (to.formats.has(r.from)) problems.push(`The added copy has both ${r.from} and ${r.to}`);
+      else if (!stored) problems.push(`The added copy has no ${r.to} for the book's ${r.from}`);
+      else if (!from)
+        continue; // said above
+      else if (from.formats.has(r.to)) problems.push(`The book already has a ${r.to}`);
+      else if (!own) problems.push(`The book's own ${r.from} is gone`);
+      else
+        try {
+          // One after the other: both are on the library disk.
+          const storedSha = await sha256File(resolveInside(toDir, stored));
+          const ownSha = await sha256File(resolveInside(fromDir, own));
+          if (ownSha !== r.sha256)
+            problems.push(`The book's ${r.from} changed in the old library since it was exported`);
+          else if (storedSha !== r.sha256)
+            problems.push(`The ${r.to} stored in the new library is not the book's ${r.from}`);
+          else renamedChecked++;
+        } catch (err) {
+          problems.push(`The ${r.to} can't be compared: ${(err as Error).message}`);
+        }
+    }
+    return { ok: problems.length === 0, problems, renamedChecked };
   }
 
   /** One step of one item (BatchService.report hands move batches here). */
@@ -554,6 +628,7 @@ export class MoveBatches {
       note.added = { calibreId: report.calibreId, uuid: report.uuid };
       if (report.fields) note.fields = report.fields;
       if (report.fixed) note.fixed = report.fixed;
+      if (report.renamed) note.renamed = report.renamed;
     }
     this.db.transaction(() => {
       this.db

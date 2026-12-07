@@ -85,8 +85,12 @@ import { ConvertWorker } from './convert';
  * formats (its original kept beside the EPUB with `add_format --dont-replace`; arrivals.ts).
  * 1.9.1: a converted book's EPUB gets Calibre's metadata (`embed_metadata --only-formats EPUB`,
  * one book at a time, after its add): calibre's converter had left its title "in".
+ * 1.9.2: a move whose ZIP/RAR/7Z of pictures calibre's content server stored as CBZ/CBR/CB7 (its
+ * "Archive Extract" import plugin, the same file) goes on once the server has compared the stored
+ * file's bytes with the book's own (move.ts comicRenames); any other change of formats still
+ * takes the copy out again.
  */
-export const SIDECAR_VERSION = '1.9.1';
+export const SIDECAR_VERSION = '1.9.2';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;

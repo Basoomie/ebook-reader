@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Calibredb } from '../../cleanup-apply/src/calibredb';
 import { CalibredbHelper } from '../../cleanup-apply/src/calibredb-helper';
 import type { SidecarConfig } from '../../cleanup-apply/src/config';
-import { differingFields, fieldArgsFrom } from '../../cleanup-apply/src/move';
+import { comicRenames, differingFields, fieldArgsFrom } from '../../cleanup-apply/src/move';
 import { Worker } from '../../cleanup-apply/src/worker';
 import { listLibraries, updateLibrary } from '../src/calibre/libraries';
 import { BatchError } from '../src/cleanup/batches';
@@ -102,6 +102,31 @@ describe('pure parts of the sidecar move', () => {
       '#illustrator:甲 & 乙',
       '#characters:0',
     ]);
+  });
+});
+
+describe("calibre's comic renames (1.9.2)", () => {
+  const f = (...formats: string[]) => ({ formats });
+  it('takes only a ZIP/RAR/7Z stored under its comic name, nothing else', () => {
+    expect(comicRenames(f('EPUB', 'ZIP'), f('EPUB', 'ZIP'))).toEqual([]);
+    expect(comicRenames(f('EPUB', 'ZIP'), f('CBZ', 'EPUB'))).toEqual([{ from: 'ZIP', to: 'CBZ' }]);
+    expect(comicRenames(f('EPUB', 'RAR', '7Z'), f('EPUB', 'CBR', 'CB7'))).toEqual([
+      { from: 'RAR', to: 'CBR' },
+      { from: '7Z', to: 'CB7' },
+    ]);
+    // Extracted (calibre stored the book inside), lost, or two files under one name: not a rename.
+    expect(comicRenames(f('EPUB', 'ZIP'), f('EPUB'))).toBeNull();
+    expect(comicRenames(f('EPUB', 'ZIP', 'CBZ'), f('EPUB', 'CBZ'))).toBeNull();
+    expect(comicRenames(f('EPUB', 'HTML'), f('EPUB', 'ZIP'))).toBeNull();
+    expect(comicRenames(f('EPUB', 'ZIP'), f('EPUB', 'CBZ', 'TXT'))).toBeNull();
+    expect(comicRenames(f('EPUB', 'TXT'), f('EPUB', 'TXTZ'))).toBeNull();
+    // Formats as calibredb lists them: file paths.
+    expect(
+      comicRenames(
+        { formats: ['/l/a/b.epub', '/l/a/b.zip'] },
+        { formats: ['/m/a/b.epub', '/m/a/b.cbz'] },
+      ),
+    ).toEqual([{ from: 'ZIP', to: 'CBZ' }]);
   });
 });
 
@@ -242,6 +267,7 @@ describe('the sidecar moves books', () => {
       helper?: boolean;
       logs?: string[];
       fail?: string;
+      archive?: 'comic' | 'changed' | 'extract';
     } = {},
   ) {
     const config: SidecarConfig = {
@@ -269,6 +295,7 @@ describe('the sidecar moves books', () => {
       FAKE_ADD_DROP: extra.drop ?? '',
       FAKE_ADD_TIMEOUT: extra.addTimeout ?? '',
       FAKE_FAIL: extra.fail ?? '',
+      FAKE_ARCHIVE_EXTRACT: extra.archive ?? '',
     };
     let helper: CalibredbHelper | null = null;
     if (extra.helper !== false) {
@@ -423,6 +450,96 @@ describe('the sidecar moves books', () => {
           .get(ids.A) as { state: string }
       ).state,
     ).toBe('undone');
+  });
+
+  /** Book B gets a ZIP of pictures beside its EPUB (as Jumidoro V07, #69555 on the NAS). */
+  async function zipBesideEpub(): Promise<Buffer> {
+    const zip = bytes('z', 8192);
+    env.lib.exec((db) => {
+      db.prepare(
+        `INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'ZIP', ?, ?)`,
+      ).run(ids.B, zip.length, `Book ${ids.B} - Author ${ids.B}`);
+    });
+    fs.writeFileSync(path.join(env.lib.bookDir(ids.B), `Book ${ids.B} - Author ${ids.B}.zip`), zip);
+    await indexAll();
+    return zip;
+  }
+  const itemOf = (calibreId: number) =>
+    env.cleanupDb
+      .prepare(
+        `SELECT i.state, i.detail, i.move_json FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
+          WHERE c.calibre_id = ? AND c.stage = 11 ORDER BY i.id DESC`,
+      )
+      .get(calibreId) as { state: string; detail: string | null; move_json: string | null };
+
+  it('a ZIP of pictures calibre stores as CBZ moves when the stored file is the same (1.9.2)', async () => {
+    const zip = await zipBesideEpub();
+    await preview();
+    const logs: string[] = [];
+    await runAll(worker({ archive: 'comic', logs }));
+    const m = env.cleanupDb
+      .prepare(`SELECT to_calibre_id, to_uuid, state FROM calibre_moves WHERE from_calibre_id = ?`)
+      .get(ids.B) as { to_calibre_id: number; to_uuid: string; state: string };
+    expect(m.state).toBe('moved');
+    const formats = (
+      new Database(path.join(manga.dir, 'metadata.db'), { readonly: true })
+        .prepare('SELECT format FROM data WHERE book = ? ORDER BY format')
+        .all(m.to_calibre_id) as { format: string }[]
+    ).map((x) => x.format);
+    expect(formats).toEqual(['CBZ', 'EPUB']);
+    const cbz = fs.readFileSync(
+      path.join(
+        manga.bookDir(m.to_calibre_id),
+        `Book ${m.to_calibre_id} - Author ${m.to_calibre_id}.cbz`,
+      ),
+    );
+    expect(sha(cbz)).toBe(sha(zip));
+    expect(row(env.lib, 'SELECT id FROM books WHERE id = ?', ids.B)).toBeUndefined();
+    expect(findCalibreSource(env.db, mangaId(), m.to_uuid)?.bookId).toBe(books.B);
+    const note = JSON.parse(itemOf(ids.B).move_json!);
+    expect(note.renamed).toEqual([{ from: 'ZIP', to: 'CBZ', sha256: sha(zip) }]);
+    expect(logs.some((l) => /calibre stored ZIP as CBZ; checking the bytes/.test(l))).toBe(true);
+  });
+
+  it('a renamed ZIP whose stored bytes differ, or an extracted one, takes the copy out again', async () => {
+    await zipBesideEpub();
+    await preview();
+    await runAll(worker({ archive: 'changed' }), 6);
+    const changed = itemOf(ids.B);
+    expect(changed.state).toBe('failed');
+    expect(changed.detail).toMatch(/The CBZ stored in the new library is not the book's ZIP/);
+    expect(changed.detail).toMatch(/was taken out again/);
+    expect(row(env.lib, 'SELECT id FROM books WHERE id = ?', ids.B)).toBeDefined();
+    expect(row(manga, `SELECT COUNT(*) AS n FROM books WHERE title = '画集'`)!.n).toBe(0);
+
+    // Resumed on a new round: calibre extracts the archive this time (the ZIP held one e-book).
+    env.service.move.resume();
+    const p = getMoveState(env.cleanupDb).progress;
+    saveMoveProgress(env.cleanupDb, { ...p, phase: 'done', snapshotMtimeMs: 1 });
+    await runAll(worker({ archive: 'extract' }), 6);
+    const extracted = itemOf(ids.B);
+    expect(extracted.state).toBe('failed');
+    expect(extracted.detail).toMatch(/^Not every format arrived \(EPUB,ZIP\)/);
+    expect(row(env.lib, 'SELECT id FROM books WHERE id = ?', ids.B)).toBeDefined();
+    expect(row(manga, `SELECT COUNT(*) AS n FROM books WHERE title = '画集'`)!.n).toBe(0);
+  });
+
+  it('a server that did not compare the renamed file never counts it as checked', async () => {
+    await zipBesideEpub();
+    await preview();
+    const moves = env.service.batches.moves;
+    const real = moves.checkArrived.bind(moves);
+    // An older server: it reads only calibreId and uuid, and says nothing of the renames.
+    moves.checkArrived = async (b, i, copy) => {
+      const r = await real(b, i, copy);
+      return { ok: r.ok, problems: r.problems } as typeof r;
+    };
+    await runAll(worker({ archive: 'comic' }), 6);
+    const item = itemOf(ids.B);
+    expect(item.state).toBe('failed');
+    expect(item.detail).toMatch(/the server did not check CBZ/);
+    expect(row(env.lib, 'SELECT id FROM books WHERE id = ?', ids.B)).toBeDefined();
+    expect(row(manga, `SELECT COUNT(*) AS n FROM books WHERE title = '画集'`)!.n).toBe(0);
   });
 
   it('writes again the fields the add did not carry, and records them', async () => {
