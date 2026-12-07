@@ -217,6 +217,8 @@ export class RdbSeriesPass {
   } | null = null;
   /** The library's manga (format-gate.ts), read once per run. */
   private manga: { run: number; books: 'all' | Set<string> } | null = null;
+  /** The books new arrivals haven't finished with (`arrivalsPending`), read once per run. */
+  private pending: { run: number; books: (uuid: string) => boolean } | null = null;
   /** Each series book's own Amazon series (the tally's, memory only). */
   private amazonSeries = new Map<string, string>();
 
@@ -574,6 +576,8 @@ export class RdbSeriesPass {
     // 「勇者パーティーにかわいい子がいたので、告白してみた。（コミック）」 matched the novel's entries).
     if (!this.manga || this.manga.run !== p.run)
       this.manga = { run: p.run, books: mangaBooks(this.db, this.lib) };
+    if (!this.pending || this.pending.run !== p.run)
+      this.pending = { run: p.run, books: arrivalsPending(this.db, this.lib) };
     if (start >= all.length) {
       p.decide.total = all.length;
       this.tally = null;
@@ -589,6 +593,7 @@ export class RdbSeriesPass {
     const t0 = performance.now();
     let i = start;
     const manga = this.manga.books;
+    const pending = this.pending.books;
     this.db.transaction(() => {
       for (; i < all.length; i++) {
         if (i > start && performance.now() - t0 > SLICE_MS) break;
@@ -596,7 +601,7 @@ export class RdbSeriesPass {
         const tags = this.deps.analysis.snapshotBook(this.lib, b.uuid)?.tags ?? [];
         const comic =
           inManga(manga, b.uuid) || tags.some((t) => t === 'マンガ' || t === '画像のみ');
-        const hit = comic ? null : matchTitle(this.titleIndex!, b.title);
+        const hit = comic || pending(b.uuid) ? null : matchTitle(this.titleIndex!, b.title);
         if (hit) p.match.matched++;
         put.run(
           this.lib,
@@ -1291,4 +1296,32 @@ export function rdbBar(
     default:
       return { phase: p.phase, done: 0, total: null, leftMs: null };
   }
+}
+
+/**
+ * The books new arrivals haven't finished with: a book the cleanup doesn't know yet (an arrivals
+ * run is adding it, or it was added by hand and no run has taken it in), or one whose run hasn't
+ * finished. Their format is decided and their manga moved to manga-library only later in that
+ * run, so rule A leaves them to the next look (2026-12-07, run 10: run 58 was adding 526 books,
+ * and the manga 「追放されるたびに…【電子単行本】 1-4 (ヤングチャンピオン・コミックス)」 and 「仕事帰り、独身の
+ * 美人上司に頼まれて 2/3」 joined the novels' series on the novels' numbers). A library the
+ * arrivals never recorded (no row) holds none.
+ */
+export function arrivalsPending(
+  db: Database.Database,
+  libraryId: string,
+): (uuid: string) => boolean {
+  const known = new Map<string, boolean>();
+  for (const r of db
+    .prepare(
+      `SELECT k.calibre_uuid AS u,
+              (k.origin IN ('baseline', 'move', 'undo')
+                OR (k.run_id IS NOT NULL AND r.finished_at IS NOT NULL)) AS done
+         FROM calibre_known_books k LEFT JOIN calibre_arrival_runs r ON r.id = k.run_id
+        WHERE k.library_id = ? AND k.gone_at IS NULL`,
+    )
+    .all(libraryId) as { u: string; done: number }[])
+    known.set(r.u, r.done === 1);
+  if (!known.size) return () => false;
+  return (uuid) => known.get(uuid) !== true;
 }

@@ -869,3 +869,41 @@ describe('run 9’s two proposals (2026-12-07)', () => {
     expect(decide(flag3, t3.library(), dl)).toMatchObject({ outcome: 'join', index: 3 });
   });
 });
+
+describe('books new arrivals have not finished with (2026-12-07, run 10)', () => {
+  it('are pending until their run finishes; a book the cleanup does not know is pending', async () => {
+    const { default: Database } = await import('better-sqlite3');
+    const { migrateCleanup } = await import('../src/cleanup/cleanup-db');
+    const { arrivalsPending } = await import('../src/cleanup/rdb-series/pass');
+    const d = new Database(':memory:');
+    migrateCleanup(d);
+    // A library the arrivals never recorded holds none.
+    expect(arrivalsPending(d, 'J')('x')).toBe(false);
+    const run = (id: number, finished: number | null) =>
+      d
+        .prepare(
+          `INSERT INTO calibre_arrival_runs (id, trigger, mode, state, phase, started_at, finished_at, progress_json, library_id)
+           VALUES (?, 'now', 'on', ?, ?, 1, ?, '{}', 'J')`,
+        )
+        .run(id, finished ? 'done' : 'running', finished ? 'done' : 'add', finished);
+    run(54, 5);
+    run(58, null);
+    const known = (id: number, uuid: string, origin: string, runId: number | null) =>
+      d
+        .prepare(
+          `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at, run_id)
+           VALUES ('J', ?, ?, ?, 1, ?)`,
+        )
+        .run(id, uuid, origin, runId);
+    known(1, 'base', 'baseline', null);
+    known(2, 'done', 'import', 54);
+    known(3, 'running', 'import', 58);
+    known(4, 'hand', 'hand', null);
+    const pending = arrivalsPending(d, 'J');
+    expect(pending('base')).toBe(false);
+    expect(pending('done')).toBe(false);
+    expect(pending('running')).toBe(true);
+    expect(pending('hand')).toBe(true);
+    expect(pending('not-yet-recorded')).toBe(true);
+  });
+});
