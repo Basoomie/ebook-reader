@@ -4324,6 +4324,34 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 71,
+    name: 'English books part F: stage 5',
+    // English books part F (stage5/en/step.ts): per English book, the file's own subjects (read
+    // once per file: size and mtime) and stage 5's decision (the ids, the format, the tag change);
+    // and the import's tags each recorded before a change that takes one off is proposed (the
+    // user's answer (b), 2026-12-07: "Off, recorded"). A recorded tag is never deleted.
+    sql: `
+      CREATE TABLE en5_books (
+        library_id TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        calibre_id INTEGER NOT NULL,
+        file_sig TEXT,
+        file_subjects_json TEXT CHECK (file_subjects_json IS NULL OR json_valid(file_subjects_json)),
+        result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE TABLE en5_import_tags (
+        library_id TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        subjects_json TEXT NOT NULL CHECK (json_valid(subjects_json)),
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, tag)
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

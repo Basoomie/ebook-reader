@@ -51,6 +51,7 @@ import { Stage3Worker, type Stage3Reader } from '../counts/book-text-worker';
 import { oneTimePassesDone, Stage4Analysis, type Stage4Progress } from './stage4/analysis';
 import { EnStage4, type En4Progress } from './stage4/en/analysis';
 import { En4Ai } from './stage4/en/ai-step';
+import { En5, type En5Progress } from './stage5/en/step';
 import { En4Write } from './stage4/en/write';
 import { listOtherGuesses, listSeriesGuesses } from './stage4/series-order-store';
 import { listTitleFits } from './title-fits';
@@ -893,6 +894,31 @@ export class CleanupService {
         en4: parts.en4,
         log: this.log,
       });
+    // English books part F: stage 5 (genres and tags) after English stage 4's AI check.
+    if (parts.en4 && hasStage(rules, 5)) {
+      const en4 = parts.en4;
+      const en4ai = parts.en4Ai;
+      parts.en5 = new En5({
+        db: opts.cleanup,
+        libraryId,
+        runner: this.aiRunner,
+        en4,
+        en4AiDone: () => {
+          const ai = en4ai?.progress();
+          return ai && ai.phase === 'done' && !en4ai?.needsWork() && !en4.needsWork()
+            ? ai.finishedAt
+            : null;
+        },
+        queue: this.fetchQueue,
+        libraryDir: () => {
+          const lib = calibreDir ? getLibrary(opts.main, libraryId) : null;
+          return calibreDir && lib ? path.join(calibreDir, lib.folder) : null;
+        },
+        snapshotFile: () => snapshotFile(opts.cacheDir, libraryId),
+        labelsFile: () => en4.labelsFile(),
+        log: this.log,
+      });
+    }
     // English books part E: stage 4's proposals, its spot check and On through stage 4's batches.
     if (parts.en4) {
       const en4ai = parts.en4Ai;
@@ -1705,7 +1731,8 @@ export class CleanupService {
     | Stage3Progress
     | Stage4Progress
     | Stage5Progress
-    | En4Progress {
+    | En4Progress
+    | En5Progress {
     const target = this.libraryOr(libraryId);
     // WP20g: a new-arrivals run and a stage's own analysis never overlap.
     const arrivalRun = this.arrivals.currentRun();
@@ -1726,6 +1753,13 @@ export class CleanupService {
       P.status4Cache = null;
       void this.tick();
       return P.en4.progress()!;
+    }
+    if (stage === 5 && P.en5) {
+      // English books part F: decided again from the start (stored answers kept).
+      P.en5.restart();
+      P.status5Cache = null;
+      void this.tick();
+      return P.en5.progress()!;
     }
     if (stage === 5) {
       const p5 = P.stage5?.restart(target);
@@ -2905,6 +2939,7 @@ export class CleanupService {
    */
   private async round5(target: string): Promise<void> {
     const P = this.lp(target);
+    if (P.en5) return this.roundEn5(target, P.en5);
     const stage = getStage(this.db, target, 5);
     if (stage.mode === 'off' || !target || !P.stage5) {
       P.waiting5 =
@@ -2930,6 +2965,90 @@ export class CleanupService {
       return;
     }
     await this.apply5(target, stage.mode);
+  }
+
+  /**
+   * English books part F: an English library's stage 5, after English stage 4's AI check. Reads
+   * cleanup.db, the stored answers, the reader's snapshot and each book's OPF (its subjects, as
+   * stage 2 reads its files); On writes its proposals through stage 2's field-write path after
+   * stages 1-4 have nothing left to write.
+   */
+  private async roundEn5(target: string, en5: En5): Promise<void> {
+    const P = this.lp(target);
+    const stage = getStage(this.db, target, 5);
+    if (stage.mode === 'off') {
+      P.waiting5 = null;
+      return;
+    }
+    if (!en5.stage4Ready()) {
+      P.waiting5 = WAITING_FOR_STAGE4;
+      return;
+    }
+    if (en5.needsWork()) {
+      P.waiting5 = null;
+      if (P.analysing5) return;
+      P.analysing5 = (async () => {
+        try {
+          for (;;) {
+            const stop = () => this.stopped || getStage(this.db, target, 5).mode === 'off';
+            if (stop() || !en5.needsWork()) break;
+            const r = await en5.step(stop);
+            P.status5Cache = null;
+            if (r === 'wait') {
+              for (let i = 0; i < 10 && !stop(); i++)
+                await new Promise((res) => setTimeout(res, 500));
+            } else await new Promise<void>((res) => setImmediate(res));
+          }
+        } catch (err) {
+          this.logError('Cleanup: English stage 5 failed:', err);
+        } finally {
+          P.analysing5 = null;
+          P.status5Cache = null;
+        }
+      })();
+      return;
+    }
+    const p = en5.progress();
+    if (p?.error) {
+      P.waiting5 = `Stage 5 failed: ${p.error}`;
+      return;
+    }
+    if (stage.mode !== 'on') {
+      P.waiting5 = 'Preview: nothing is changed in Calibre';
+      return;
+    }
+    if (stage.pauseReason) {
+      P.waiting5 = null;
+      return;
+    }
+    if (!p?.gate || (p.gate.held.genres.books === 0 && p.gate.held.tags.books === 0)) {
+      P.waiting5 = 'No labeled books for the gate: nothing is written';
+      return;
+    }
+    if (this.batches.open()) {
+      P.waiting5 = 'A batch is being applied';
+      return;
+    }
+    for (const [s, left] of [
+      [1, () => this.remaining(target)],
+      [2, () => this.remaining2(target)],
+      [3, () => this.remaining3(target)],
+      [4, () => P.en4Write?.remaining() ?? 0],
+    ] as [number, () => number][]) {
+      if (getStage(this.db, target, s).mode === 'on' && left() > 0) {
+        P.waiting5 = `Waiting for stage ${s} to finish writing`;
+        return;
+      }
+    }
+    const checks = this.checksPass(target);
+    if (!checks.ok) {
+      P.waiting5 = `Waiting for the safety checks: ${checks.failing.join('; ')}`;
+      return;
+    }
+    const { batch, reason } = await this.batches.stage5.plan(target);
+    P.waiting5 = batch
+      ? 'A batch is being applied'
+      : (reason ?? (this.remaining5(target) === 0 ? 'Done: nothing left to write' : null));
   }
 
   private runAnalysis5(target: string): void {
@@ -3091,6 +3210,7 @@ export class CleanupService {
   stage5Status(target: string | null, now = Date.now()): unknown {
     target = target ?? this.targetLibrary();
     const P = this.lp(target);
+    if (P.en5 && target) return this.stage5EnStatus(target, P.en5, now);
     if (P.status5Cache && now - P.status5Cache.at < 10_000) return P.status5Cache.value;
     const p = P.stage5?.progress() ?? null;
     const value = {
@@ -3122,6 +3242,46 @@ export class CleanupService {
       fieldPauses: target ? listFieldPauses(this.db, target, 5) : [],
       write: target && p ? this.write5(target, p.analysisId, now) : null,
       // The vocabulary's labels (the page shows counts by id with these).
+      terms: [...STAGE5_TERMS.entries()].map(([id, t]) => ({
+        id,
+        ja: t.ja,
+        en: t.en,
+        kind: t.kind,
+      })),
+      cachedAt: now,
+    };
+    P.status5Cache = { at: now, value };
+    return value;
+  }
+
+  /** English books part F: an English library's stage-5 card (cached 10 s). */
+  private stage5EnStatus(target: string, en5: En5, now: number): unknown {
+    const P = this.lp(target);
+    if (P.status5Cache && now - P.status5Cache.at < 10_000) return P.status5Cache.value;
+    const p = en5.progress();
+    const value = {
+      english: true,
+      waiting: P.waiting5,
+      ready: en5.stage4Ready(),
+      running: !!P.analysing5,
+      progress: p
+        ? {
+            phase: p.phase,
+            startedAt: p.startedAt,
+            finishedAt: p.finishedAt,
+            items: p.items,
+            labeledItems: p.labeledItems,
+            decided: p.decided,
+            answers: p.ai,
+            wait: p.wait,
+            costUsd: (p.cost as { costUsd?: number } | null)?.costUsd ?? null,
+            gate: p.gate,
+            counts: p.counts,
+            error: p.error,
+          }
+        : null,
+      fieldPauses: listFieldPauses(this.db, target, 5),
+      write: p ? this.write5(target, p.analysisId, now) : null,
       terms: [...STAGE5_TERMS.entries()].map(([id, t]) => ({
         id,
         ja: t.ja,

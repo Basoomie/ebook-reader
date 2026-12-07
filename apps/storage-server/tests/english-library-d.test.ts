@@ -52,16 +52,15 @@ describe('English books part D: the rule set', () => {
     expect(JA_RULES.stage4).toBe('ja');
     expect(JA_RULES.previewOnly).toEqual([]);
     expect(JA_RULES.arrivalStages).toEqual(LANGUAGE_STAGES);
-    expect(EN_RULES.stages).toEqual([2, 3, 4]);
+    expect(EN_RULES.stages).toEqual([2, 3, 4, 5]);
     expect(EN_RULES.stage4).toBe('en');
     expect(EN_RULES.previewOnly).toEqual([]);
     expect(hasStage(EN_RULES, 4)).toBe(true);
     expect(hasArrivalStage(EN_RULES, 4)).toBe(false);
     expect(hasArrivalStage(EN_RULES, 3)).toBe(true);
     for (const s of LANGUAGE_STAGES) expect(hasArrivalStage(JA_RULES, s)).toBe(true);
-    expect(partialRulesNote('en', EN_RULES)).toBe(
-      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4, new arrivals and the safety checks run in this library',
-    );
+    // Part F: stage 5 has English rules, so no note.
+    expect(partialRulesNote('en', EN_RULES)).toBeNull();
   });
 
   it('keeps the gate fields of the settings and the rules equal', () => {

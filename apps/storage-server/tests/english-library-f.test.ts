@@ -17,3 +17,236 @@ describe('English books part F: the English labels', () => {
     expect(enLabel('no_such_term')).toBeNull();
   });
 });
+
+import { enOwnTerms, enTagChange, importTags, kindsOf } from '../src/cleanup/stage5/en/decide';
+import {
+  amazonDescription,
+  goodreadsDescription,
+  googleDescription,
+  googleSubjects,
+  openLibrarySearchSubjects,
+  pageStep,
+  readSourceText,
+} from '../src/cleanup/stage5/en/sources';
+import { chooseEnDescription, enCategories, keptFormat } from '../src/cleanup/stage5/en/evidence';
+import { scoreEn5, type EnGenreLabel } from '../src/cleanup/stage5/en/gate';
+import { parseStage5EnAnswer } from '../src/cleanup/stage5/en/prompt';
+import type { Stage5Answer } from '../src/cleanup/stage5/prompt';
+import type { EnHeard } from '../src/cleanup/stage4/en/rules';
+
+const ans = (a: Partial<Stage5Answer>): Stage5Answer => ({
+  genres: [],
+  subjects: [],
+  tags: [],
+  anime: false,
+  manga: false,
+  dropped: 0,
+  ...a,
+});
+const firstOf = (kind: string) => [...BY_ID.values()].find((t) => t.kind === kind)!.id;
+const GENRE = firstOf('genre');
+const SUBJECT = 'nf_psych';
+const TAG = firstOf('tag');
+
+describe('English books part F: the source readers', () => {
+  it('reads Amazon, Goodreads and Google descriptions and Google subjects', () => {
+    expect(
+      amazonDescription(
+        '<div id="bookDescription_feature_div" class="x"><div class="a-expander-content a-expander-partial-collapse-content"><span>Why some <b>leaders</b> inspire.<br>Second line &amp; more</span></div></div>',
+      ),
+    ).toBe('Why some leaders inspire.\nSecond line & more');
+    const nd = {
+      props: {
+        pageProps: {
+          apolloState: {
+            'Contributor:1': { description: 'An author bio' },
+            'Book:9': { details: {}, description: 'The <i>book</i> itself.' },
+          },
+        },
+      },
+    };
+    expect(
+      goodreadsDescription(`<script id="__NEXT_DATA__" type="x">${JSON.stringify(nd)}</script>`),
+    ).toBe('The book itself.');
+    expect(
+      googleDescription('<div id=synopsistext dir=ltr class="sa"><p>Synopsis.</p></div>'),
+    ).toBe('Synopsis.');
+    expect(
+      googleSubjects(
+        '<span>Subjects</span></td><td>x<span class="metadata_label">Subjects</span><a class="primary" href="/a?gbs_metadata_r=1"><span dir=ltr>Philosophy / Buddhist</span></a></td></tr>',
+      ),
+    ).toEqual(['Philosophy / Buddhist']);
+    expect(
+      openLibrarySearchSubjects(
+        JSON.stringify({
+          docs: [
+            { key: '/works/OL1W', subject: ['Zen'] },
+            { key: '/works/OL2W', subject: ['Other'] },
+          ],
+        }),
+        new Set(['/works/OL1W']),
+      ),
+    ).toEqual(['Zen']);
+  });
+
+  it('reads only the pages of records part D kept, each once', async () => {
+    const rec = (source: string, extra: Record<string, unknown> = {}) =>
+      ({
+        record: {
+          source,
+          title: 't',
+          authors: [],
+          publisher: '',
+          isbns: [],
+          series: '',
+          number: '',
+          asin: '',
+          goodreads: '',
+          format: '',
+          edition: true,
+          ...extra,
+        },
+      }) as unknown as EnHeard;
+    const heard = [
+      { ...rec('amazon-dp'), via: 'asin', key: 'B0X' },
+      { ...rec('google'), via: 'isbn', key: '978' },
+      { ...rec('google'), via: 'isbn', key: '978' },
+      { ...rec('amazon-search'), via: 'search' },
+    ] as EnHeard[];
+    expect(heard.map(pageStep)).toEqual(['amz-dp:B0X', 'gb-isbn:978', 'gb-isbn:978', null]);
+    const asked: string[] = [];
+    const out = await readSourceText(heard, async (s) => {
+      asked.push(s);
+      return s === 'gb-isbn:978'
+        ? '<div id=synopsistext>A long enough synopsis.</div>>Subjects</span><a class="primary" x gbs_metadata_r=1><span dir=ltr>Psychology / General</span></a></td></tr>'
+        : null;
+    });
+    expect(asked).toEqual(['amz-dp:B0X', 'gb-isbn:978']);
+    expect(out.google).toEqual(['Psychology / General']);
+    expect(out.descriptions.google).toBe('A long enough synopsis.');
+  });
+
+  it("takes Calibre's description first, then the stores'", () => {
+    const base = {
+      title: 'T',
+      authors: [],
+      format: null,
+      heard: [],
+      fileSubjects: ['Self-help'],
+      pages: [],
+      sources: {
+        descriptions: { amazon: 'An Amazon description that is long enough here.' },
+        google: ['Self-Help / General'],
+        openlibrary: [],
+      },
+    };
+    expect(chooseEnDescription({ ...base, comments: null }).from).toBe('amazon');
+    expect(
+      chooseEnDescription({
+        ...base,
+        comments: '<p>The publisher description, long enough to use.</p>',
+      }).from,
+    ).toBe('calibre');
+    expect(enCategories({ ...base, comments: null })).toEqual([
+      'Google Books: Self-Help / General',
+      "The book's own subjects: Self-help",
+    ]);
+    expect(keptFormat(JSON.stringify({ kept: { format: 'nonfiction' } }))).toBe('nonfiction');
+    expect(keptFormat(JSON.stringify({ kept: { format: 'poem' } }))).toBeNull();
+    expect(keptFormat(null)).toBeNull();
+  });
+});
+
+describe('English books part F: the decisions', () => {
+  it('takes a term only when both models give it, within the format', () => {
+    const a = ans({ genres: [GENRE], subjects: [SUBJECT], tags: [TAG] });
+    const b = ans({ genres: [GENRE], subjects: [SUBJECT], tags: [] });
+    expect(enOwnTerms(a, b, 'novel', '').ids).toEqual([GENRE]);
+    expect(enOwnTerms(a, b, 'novel', '').formatDropped).toEqual([SUBJECT]);
+    expect(enOwnTerms(a, b, 'nonfiction', '').ids).toEqual([SUBJECT]);
+    expect(enOwnTerms(a, b, null, '').ids).toEqual([]);
+    expect(enOwnTerms(a, null, 'novel', '').asked).toBe(false);
+    expect(kindsOf('manga').has('tag')).toBe(true);
+  });
+
+  it('never guesses an adaptation', () => {
+    const a = ans({ anime: true });
+    expect(enOwnTerms(a, a, 'light novel', 'A fantasy story.').ids).toEqual([]);
+    expect(enOwnTerms(a, a, 'light novel', 'Now an anime series!').ids).toEqual(['anime']);
+  });
+
+  it("takes off only the import's own tags, never a label, custom or workflow tag", () => {
+    // "Personal growth" is a story tag's label: kept like the subjects' labels.
+    const current = [
+      'Psychology',
+      'Self-help',
+      'curated',
+      'mine-x',
+      'Personal Growth',
+      'Zen',
+      'Other',
+    ];
+    const subjects = ['Psychology, Personal Growth, Zen', 'Self-help', 'curated', 'mine-x'];
+    expect(importTags(current, subjects, ['mine-*'])).toEqual(['Zen']);
+  });
+
+  it('adds English labels and the format, takes off the other format label', () => {
+    const ch = enTagChange(
+      [SUBJECT],
+      'nonfiction',
+      ['Novel', 'Old import'],
+      [],
+      [],
+      ['Old import'],
+    );
+    expect(ch.add).toEqual(['Nonfiction', 'Psychology']);
+    expect(ch.remove).toEqual(['Novel', 'Old import']);
+    expect(ch.imported).toEqual(['Old import']);
+    // A label the user removed after the cleanup added it is never added again.
+    expect(enTagChange([SUBJECT], 'nonfiction', [], [], ['Psychology'], []).add).toEqual([
+      'Nonfiction',
+    ]);
+    // No decided terms: nothing added, the import's tags stay.
+    expect(enTagChange(null, 'nonfiction', ['Old import'], [], [], ['Old import'])).toEqual({
+      add: [],
+      remove: ['Old import'],
+      imported: ['Old import'],
+    });
+  });
+
+  it('reads an answer given as English labels', () => {
+    const a = parseStage5EnAnswer({
+      genres: ['Fantasy'],
+      nonfiction_subjects: ['Health & lifestyle', 'nf_psych'],
+      tags: [],
+      anime_adaptation: false,
+      manga_adaptation: false,
+    })!;
+    expect(a.subjects).toEqual(['nf_living', 'nf_psych']);
+  });
+});
+
+describe('English books part F: the gate', () => {
+  it('scores each half on its own; the bars apply to the held-out half', () => {
+    const label = (id: string, h: 'build' | 'held', core: string[]): EnGenreLabel => ({
+      id,
+      half: h,
+      kind: 'nonfiction',
+      genres: [core, []],
+    });
+    const labeled = new Map([
+      ['u1', label('B1', 'build', [SUBJECT])],
+      ['u2', label('H1', 'held', [SUBJECT])],
+    ]);
+    const r = scoreEn5(labeled, (u) => new Set(u === 'u1' ? [SUBJECT] : ['nf_history']), {
+      genresRight: 95,
+      genresFound: 85,
+      tagsRight: 95,
+      tagsFound: 70,
+    });
+    expect(r.build.genres.rightPercent).toBe(100);
+    expect(r.held.genres.rightPercent).toBe(0);
+    expect(r.held_fields.genres).toBe(true);
+    expect(r.held_fields.tags).toBe(false);
+  });
+});

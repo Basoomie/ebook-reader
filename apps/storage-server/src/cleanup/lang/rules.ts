@@ -85,7 +85,8 @@ export const JA_RULES: LangRules = {
  */
 export const EN_RULES: LangRules = {
   code: 'en',
-  stages: [2, 3, 4],
+  // Part F: stage 5 (genres and tags, stage5/en/), after stage 4's AI check.
+  stages: [2, 3, 4, 5],
   passes: false,
   arrivals: true,
   pauseScope: 'lang:en',

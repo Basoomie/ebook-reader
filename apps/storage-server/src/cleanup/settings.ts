@@ -107,6 +107,12 @@ export interface GateSettings {
    * how many are right; the found bars stay 0 until a better source can raise them.
    */
   stage5Manga: { genresRight: number; tagsRight: number; genresFound: number; tagsFound: number };
+  /**
+   * English books part F: the bars of an English library's stage 5 on the English genre labels
+   * (english/genre-labels.json; scored on the held-out half). The user's 2026-12-07: right 95 %
+   * for genres with subjects and for tags; found 85 % and 70 % (provisional).
+   */
+  stage5En: { genresRight: number; tagsRight: number; genresFound: number; tagsFound: number };
 }
 
 export interface CoverSettings {
@@ -834,6 +840,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     mangaLabelsFile: '',
     stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
     stage5Manga: { genresRight: 95, tagsRight: 95, genresFound: 0, tagsFound: 0 },
+    stage5En: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
   },
   reviewAlarmPercent: 5,
   libraryChangedPausePercent: 5,
@@ -2002,6 +2009,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         mangaLabelsFile: text('Manga labels file', v.mangaLabelsFile ?? '', 1000),
         stage5: stage5Bars(v.stage5 ?? current.gate.stage5),
         stage5Manga: stage5Bars(v.stage5Manga ?? current.gate.stage5Manga),
+        stage5En: stage5Bars(v.stage5En ?? current.gate.stage5En),
       };
     }
     case 'reviewAlarmPercent':

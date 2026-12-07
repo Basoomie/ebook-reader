@@ -151,22 +151,21 @@ describe('nothing Japanese changes', () => {
     expect(JA_RULES.stages).toEqual([2, 3, 4, 5]);
     expect(JA_RULES.pauseScope).toBe('');
     expect(EN_RULES).toMatchObject({
-      stages: [2, 3, 4],
+      stages: [2, 3, 4, 5],
       arrivals: true,
       passes: false,
       pauseScope: 'lang:en',
       ai: null,
     });
     expect(partialRulesNote('ja', JA_RULES)).toBeNull();
-    expect(partialRulesNote('en', EN_RULES)).toBe(
-      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4, new arrivals and the safety checks run in this library',
-    );
+    // Part F: stage 5 has English rules, so no note.
+    expect(partialRulesNote('en', EN_RULES)).toBeNull();
     // Part A's words for a language without any rules are as they were.
     expect(noRulesMessage('fr', 'Stage 2')).toBe(
       'Stage 2 has no rules for French books yet: only stage 1 (identical files) and the safety checks run in this library',
     );
-    expect(noRulesMessage('en', 'Stage 5', EN_RULES.stages)).toBe(
-      'Stage 5 has no rules for English books yet: only stages 1, 2, 3 and 4 and the safety checks run in this library',
+    expect(noRulesMessage('en', 'Calibre’s trash', EN_RULES.stages)).toBe(
+      'Calibre’s trash has no rules for English books yet: only stages 1, 2, 3, 4 and 5 and the safety checks run in this library',
     );
   });
 });

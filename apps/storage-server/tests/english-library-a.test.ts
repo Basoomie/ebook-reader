@@ -112,10 +112,9 @@ describe('the rule sets', () => {
     expect(hasStage(NO_RULES, 1)).toBe(true);
     for (const st of [2, 3, 4, 5]) expect(hasStage(NO_RULES, st)).toBe(false);
     expect(NO_RULES.passes || NO_RULES.arrivals).toBe(false);
-    // Part C: English has stages 2 and 3 and the import; part D stage 4 (Preview only); stage 5
-    // and the passes not yet.
-    for (const st of [1, 2, 3, 4]) expect(hasStage(EN_RULES, st)).toBe(true);
-    for (const st of [5]) expect(hasStage(EN_RULES, st)).toBe(false);
+    // Part C: English has stages 2 and 3 and the import; part D stage 4; part F stage 5; the
+    // passes not yet.
+    for (const st of [1, 2, 3, 4, 5]) expect(hasStage(EN_RULES, st)).toBe(true);
     expect(EN_RULES.arrivals).toBe(true);
     expect(EN_RULES.passes).toBe(false);
     expect(EN_RULES.ai).toBeNull();
@@ -215,12 +214,11 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
       .get(`/api/v1/cleanup/status?library=${E()}`)
       .set(auth(env.userToken()))
       .expect(200);
-    expect(st.body.rules.stages).toEqual([1, 2, 3, 4]);
+    expect(st.body.rules.stages).toEqual([1, 2, 3, 4, 5]);
     expect(st.body.rules.passes).toBe(false);
     expect(st.body.rules.arrivals).toBe(true);
-    expect(st.body.rules.note).toBe(
-      'The cleanup has no rules for stage 5 of English books yet: only stages 1, 2, 3 and 4, new arrivals and the safety checks run in this library',
-    );
+    // Part F: every stage has English rules, so no note (the passes' cards stay hidden).
+    expect(st.body.rules.note).toBeNull();
     const ja = await request(env.app)
       .get(`/api/v1/cleanup/status?library=${M()}`)
       .set(auth(env.userToken()))
@@ -233,7 +231,7 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
     });
   });
 
-  it('runs stages 1-3 there and stage 4 as Preview (part D): stage 5 and the passes are refused', async () => {
+  it('runs stages 1-3 there, stage 4 (part D) and the English stage 5 (part F): the passes are refused', async () => {
     const parts = env.service.lp(E());
     expect(parts.analysis).not.toBeNull();
     expect(parts.analysis2).not.toBeNull();
@@ -241,20 +239,15 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
     // Part D: the English stage 4, never the Japanese analysis.
     expect(parts.en4).not.toBeNull();
     expect([parts.analysis4, parts.stage5, parts.inherit]).toEqual([null, null, null]);
+    // Part F: the English stage 5, never the Japanese one.
+    expect(parts.en5).not.toBeNull();
     await request(env.app)
       .put(`/api/v1/cleanup/stages/1?library=${E()}`)
       .set(auth(env.userToken()))
       .send({ mode: 'analyse' })
       .expect(200);
     expect(getStage(env.cleanupDb, E(), 1).mode).toBe('analyse');
-    const r5 = await request(env.app)
-      .put(`/api/v1/cleanup/stages/5?library=${E()}`)
-      .set(auth(env.userToken()))
-      .send({ mode: 'analyse' })
-      .expect(409);
-    expect(r5.body.error.message).toBe(
-      'Stage 5 has no rules for English books yet: only stages 1, 2, 3 and 4 and the safety checks run in this library',
-    );
+    expect(env.service.noRulesFor(E(), 5)).toBeNull();
     expect(getStage(env.cleanupDb, E(), 5).mode).toBe('off');
     // Stage 4: Preview yes, On only once part E's spot check passed (none drawn yet).
     const r4 = await request(env.app)
