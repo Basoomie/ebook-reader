@@ -35,4 +35,8 @@ export const CLEANUP_AI_TASK_NAMES: Record<string, string> = {
   'stage4en.secondary': 'English Calibre books: online sources (stage 4), second model',
   'stage4en.upgradePrimary': 'English Calibre books: the second look, first stronger model',
   'stage4en.upgradeSecondary': 'English Calibre books: the second look, second stronger model',
+  'stage5en.primary': 'English Calibre books: genres and tags (stage 5), first model',
+  'stage5en.secondary': 'English Calibre books: genres and tags (stage 5), second model',
+  'stage5en.upgradePrimary': 'New English Calibre books: genres and tags, first model',
+  'stage5en.upgradeSecondary': 'New English Calibre books: genres and tags, second model',
 };

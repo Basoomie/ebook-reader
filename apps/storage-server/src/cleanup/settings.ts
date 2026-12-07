@@ -767,6 +767,11 @@ export const MODEL_TASKS = [
   'stage4en.secondary',
   'stage4en.upgradePrimary',
   'stage4en.upgradeSecondary',
+  // English books part F: an English Calibre library's genres and tags (stage 5).
+  'stage5en.primary',
+  'stage5en.secondary',
+  'stage5en.upgradePrimary',
+  'stage5en.upgradeSecondary',
 ] as const;
 
 export const DEFAULT_SETTINGS: CleanupSettings = {
@@ -796,6 +801,10 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     'stage4en.secondary': 'gpt-6-luna',
     'stage4en.upgradePrimary': 'claude-sonnet-5-5',
     'stage4en.upgradeSecondary': 'gpt-6.1-sol',
+    'stage5en.primary': 'claude-haiku-5-5',
+    'stage5en.secondary': 'gpt-6-luna',
+    'stage5en.upgradePrimary': 'claude-sonnet-5-5',
+    'stage5en.upgradeSecondary': 'gpt-6.1-sol',
   },
   pacing: {
     readMbPerSecond: 40,
