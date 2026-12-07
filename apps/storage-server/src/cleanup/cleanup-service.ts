@@ -87,6 +87,7 @@ import {
   type FetcherSlot,
 } from './stage4/fetch-slots';
 import { BookArrivals } from './arrivals/run';
+import { arrivalsHeldBooks } from './arrivals/held-books';
 import {
   BookmeterMore,
   bookmeterAnalysisId,
@@ -491,10 +492,14 @@ export class CleanupService {
       counterBuild: opts.counterBuild ?? counterBuild(),
       counterBuildOf: (lib) => this.counterBuildOf(lib),
       stage3Lang: (lib) => this.stage3Lang(lib),
-      // English books part D: an arrivals run passes a stage its library's arrivals don't run
-      // (English stage 4 is a library-wide Preview, not an arrivals step).
+      // English books part D: an arrivals run passes a stage its library's arrivals don't run.
       hasStage: (lib, stage) => hasArrivalStage(this.rulesOf(lib), stage),
       hasPasses: (lib) => this.rulesOf(lib).passes,
+      // English books part I: an English run's stages 4 and 5 of its own books.
+      english: (lib) => {
+        const P = this.lp(lib);
+        return P.en4 ? { en4: P.en4, en4Ai: P.en4Ai, en4Write: P.en4Write, en5: P.en5 } : null;
+      },
       targetLibrary: () => this.targetLibrary(),
       // English books part A: runs only in libraries whose language has the stages; a new copy
       // is checked against every library for identical files, for the same text only within its
@@ -878,6 +883,8 @@ export class CleanupService {
         libraryId,
         snapshotFile: () => snapshotFile(opts.cacheDir, libraryId),
         settings: () => getSettings(opts.cleanup).en4,
+        // English books part I: the books an arrivals run hasn't finished with are its run's.
+        held: (uuids) => arrivalsHeldBooks(opts.cleanup, libraryId, uuids),
         labelsFile: () => {
           const s = getSettings(opts.cleanup).gate.labeledBooksFile;
           const ja = s || (opts.dbDir ? defaultReferenceFile(opts.dbDir) : null);

@@ -143,6 +143,37 @@ import { INHERIT_WRITING, type InheritPass } from '../inherit/pass';
 import type { WaitReason } from '../../progress/types';
 import { clearStep, restoreStep, saveStep, showStep, waitFor } from './step-line';
 import { getMoveState, moveArrivalsAnalysisId } from '../move/state';
+import type { EnStage4 } from '../stage4/en/analysis';
+import { emptyEn4ArrivalAi, type En4Ai, type En4ArrivalAi } from '../stage4/en/ai-step';
+import type { En4Write, En4WriteProgress } from '../stage4/en/write';
+import { emptyEn5ArrivalView, type En5, type En5ArrivalView } from '../stage5/en/step';
+
+/** English books part I: an English library's stages, as the run uses them. */
+export interface EnglishStages {
+  en4: EnStage4;
+  en4Ai: En4Ai | null;
+  en4Write: En4Write | null;
+  en5: En5 | null;
+}
+
+/** English books part I: an English run's stages 4 and 5 of its own books. */
+export interface EnRunProgress {
+  /** Stage 4 read the run's books again after its stage-2 write was in the reader's snapshot. */
+  read4?: boolean;
+  /** The lookups' states of the run's books when they were done. */
+  lookups?: { decided: number; errors: number };
+  ai4?: En4ArrivalAi;
+  /** The stage-4 proposals of the run's books (under the run's analysis). */
+  proposed4?: {
+    books: number;
+    auto: Record<string, number>;
+    review: Record<string, number>;
+    held: En4WriteProgress['held'];
+  };
+  s5?: En5ArrivalView;
+  /** Why the run proposed no stage-5 change (null: it did). */
+  s5Note?: string | null;
+}
 
 /** The names shown on /cleanup's disk line (a run is one library's at a time). */
 export const DISK_OWNER: string = DISK_OWNERS.calibreArrivals;
@@ -454,6 +485,8 @@ export interface RunProgress {
   stage4: Stage4Progress | null;
   ai: ArrivalAiProgress | null;
   s5: Stage5PassProgress | null;
+  /** English books part I: an English run's stages 4 and 5 (absent for every other run). */
+  en?: EnRunProgress;
   jGate: JGate | null;
   /** Batches the run planned per stage (ids), and what they wrote. */
   /** Why a run started besides its trigger: 'settle' (files waiting to settle have settled). */
@@ -517,6 +550,11 @@ export interface RunReport {
   existingSeriesChanges: number;
   aiCost: number;
   check: RunProgress['check'];
+  /**
+   * English books part I: the run's changes still proposed per stage (automatic and review), so
+   * a Preview shows what On would write. Only in an English run's report.
+   */
+  proposed?: Record<string, { auto: number; review: number }>;
   /** Estimates for On (Preview): books to add, the AI's cost and the time. */
   estimate: { books: number; aiUsd: number; seconds: number } | null;
 }
@@ -557,6 +595,11 @@ export interface ArrivalsDeps {
    * them). Without this every library has them, as before.
    */
   hasPasses?: (libraryId: string) => boolean;
+  /**
+   * English books part I: an English library's stages 4 and 5 (stage4/en, stage5/en), which the
+   * run uses for its own books in place of the Japanese ones; null for every other library.
+   */
+  english?: (libraryId: string) => EnglishStages | null;
   targetLibrary: () => string | null;
   /**
    * Manga part B: the Calibre libraries the cleanup works on, the primary one first (each has its
@@ -1788,13 +1831,21 @@ export class BookArrivals {
       }
       case 'write2':
         return this.writeStep(run, p, libraryId, 2, this.emptyScope(p) ? 'write4' : 'stage4');
-      case 'stage4':
+      case 'stage4': {
+        const en = this.deps.english?.(libraryId) ?? null;
+        if (en) return this.enStage4Step(run, p, libraryId, en, shouldStop);
         return this.stage4Step(run, p, libraryId, shouldStop);
-      case 'ai':
+      }
+      case 'ai': {
+        const en = this.deps.english?.(libraryId) ?? null;
+        if (en) return this.enAiStep(run, p, libraryId, en, shouldStop);
         return this.aiStep(run, p, libraryId, shouldStop);
+      }
       case 'write4':
         return this.writeStep(run, p, libraryId, 4, this.emptyScope(p) ? 'write5' : 'stage5');
       case 'stage5': {
+        const en = this.deps.english?.(libraryId) ?? null;
+        if (en) return this.enStage5Step(run, p, libraryId, en, shouldStop);
         const uuids = this.stage4Uuids(p);
         const s5 = this.s5Of(libraryId);
         if (!s5 || !p.stage4 || !uuids.length) {
@@ -4400,6 +4451,153 @@ export class BookArrivals {
     return r === 'done' ? 'more' : r;
   }
 
+  // ------------------------------------------------- English stages 4 and 5 (part I)
+
+  /**
+   * English books part I: stage 4's lookups of the run's own books (stage4/en/analysis.ts, the
+   * same requests, follow-ups and rules as the library's pass), once the run's stage-2 write is
+   * in the reader's snapshot (stage 4 reads Calibre's values and stage 2's stored evidence).
+   */
+  private async enStage4Step(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    en: EnglishStages,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const uuids = this.scopeUuids(p, libraryId);
+    if (!uuids.length) {
+      this.next(run.id, p, 'stage5');
+      return 'more';
+    }
+    const e = (p.en ??= {});
+    if (!e.read4 && this.deps.batches.awaitingIngest(2, libraryId)) {
+      // As the Japanese run (2026-12-03): a stage-2 write the reader hasn't taken in renamed the
+      // book's folder and changed its values; stage 4 compares with Calibre's values.
+      waitFor(p, 'index', "Waiting for the reader's index to take in stage 2's changes");
+      return 'wait';
+    }
+    const c = this.count(p, 'stage4');
+    c.total = uuids.length;
+    if (!e.read4) {
+      await en.en4.arrivalRead(uuids);
+      e.read4 = true;
+      this.save(run.id, p);
+    }
+    const before = c.done;
+    const r = await en.en4.arrivalStep(uuids, shouldStop);
+    c.done = r.decided + r.errors;
+    if (!r.done) {
+      const line = `Looking the new books up online (${c.done} of ${c.total})`;
+      if (c.done === before && r.fetch)
+        waitFor(p, 'fetch', `${line}: waiting for the online sources`);
+      else showStep(p, line);
+      return 'wait';
+    }
+    e.lookups = { decided: r.decided, errors: r.errors };
+    clearStep(p);
+    this.next(run.id, p, 'ai');
+    return 'more';
+  }
+
+  /**
+   * English books part I: stage 4's AI check of the run's books (setup E, the library's models
+   * and prompt), then their stage-4 proposals under the run's analysis with the library's guards
+   * (an id another book holds or the decisions give to two books goes to review). The proposals
+   * wait while the library's own pass is part way (the guards read its decisions).
+   */
+  private async enAiStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    en: EnglishStages,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const e = (p.en ??= {});
+    const uuids = this.scopeUuids(p, libraryId);
+    if (!uuids.length || !en.en4Write) {
+      this.next(run.id, p, 'write4');
+      return 'more';
+    }
+    const c = this.count(p, 'ai');
+    if (en.en4Ai) {
+      const view = (e.ai4 ??= emptyEn4ArrivalAi(`calibre4en:${arrivalAnalysisId(run.id)}`));
+      if (view.phase !== 'done') {
+        const r = await en.en4Ai.arrivalStep(view, uuids, shouldStop);
+        p.cost = view.cost + (e.s5?.cost ?? 0);
+        if (view.phase === 'models') {
+          c.total = view.keys.length * 2;
+          c.done = view.pending === undefined ? 0 : Math.max(0, c.total - view.pending);
+        } else {
+          c.total = uuids.length;
+          c.done = view.phase === 'evidence' ? Math.min(view.at, uuids.length) : view.at;
+        }
+        if (view.wait) waitFor(p, view.needsUser ? 'ai_limit' : 'recorded', view.wait);
+        else if (c.total > 0) showStep(p, "Asking the models about the new books' details");
+        else clearStep(p);
+        this.save(run.id, p);
+        if (r !== 'done') return r === 'wait' ? 'wait' : 'more';
+      }
+    }
+    // As the Japanese run: while the library's own pass is part way (the guards read its
+    // decisions), the proposals wait; a pass that is Off or done never holds them.
+    const lib4 = en.en4.progress();
+    if (lib4 && lib4.phase !== 'done' && getStage(this.db, libraryId, 4).mode !== 'off') {
+      waitFor(p, 'other_run', "Waiting for stage 4's own analysis of the library to finish");
+      return 'wait';
+    }
+    e.proposed4 = await en.en4Write.proposeArrivals(uuids, arrivalAnalysisId(run.id));
+    clearStep(p);
+    this.next(run.id, p, 'write4');
+    return 'more';
+  }
+
+  /**
+   * English books part I: stage 5 (genres and tags) of the run's books, after its stage-4 AI
+   * check: the library's setup E, prompt, rules and labels, one `tags` change per book under the
+   * run's analysis. Its gate is the library's: the run proposes once that gate has decided the
+   * term sets' pauses, and the write holds what a paused set adds.
+   */
+  private async enStage5Step(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    en: EnglishStages,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const e = (p.en ??= {});
+    const uuids = this.scopeUuids(p, libraryId);
+    if (!uuids.length || !en.en5) {
+      this.next(run.id, p, 'write5');
+      return 'more';
+    }
+    if (!en.en5.gateKnown()) {
+      waitFor(p, 'gate', "Waiting for stage 5's gate on the labeled books");
+      return 'wait';
+    }
+    const view = (e.s5 ??= emptyEn5ArrivalView(`calibre5en:${arrivalAnalysisId(run.id)}`));
+    const r = await en.en5.arrivalStep(view, uuids, arrivalAnalysisId(run.id), shouldStop);
+    p.cost = (e.ai4?.cost ?? 0) + view.cost;
+    const c = this.count(p, 'stage5');
+    if (view.phase === 'models') {
+      c.total = view.keys.length * 2;
+      c.done = view.pending === undefined ? 0 : Math.max(0, c.total - view.pending);
+    } else {
+      c.total = uuids.length;
+      c.done = view.phase === 'done' ? uuids.length : Math.min(view.at, uuids.length);
+    }
+    if (view.wait) waitFor(p, view.needsUser ? 'ai_limit' : 'recorded', view.wait);
+    else if (c.total > 0) showStep(p, 'Deciding the new books’ genres and tags');
+    else clearStep(p);
+    this.save(run.id, p);
+    if (r === 'done') {
+      clearStep(p);
+      this.next(run.id, p, 'write5');
+      return 'more';
+    }
+    return r === 'wait' ? 'wait' : 'more';
+  }
+
   // ---------------------------------------------------------------- writes
 
   private async writeStep(
@@ -5091,8 +5289,29 @@ export class BookArrivals {
       existingSeriesChanges: p.ai?.series?.existingChanged ?? 0,
       aiCost: p.cost,
       check: p.check,
+      ...(p.en && lib ? { proposed: this.proposedCounts(runId, lib) } : {}),
       estimate: est,
     };
+  }
+
+  /** English books part I: the run's open proposals per stage (`s2`, `s4`, `s5`). */
+  private proposedCounts(
+    runId: number,
+    libraryId: string,
+  ): Record<string, { auto: number; review: number }> {
+    const out: Record<string, { auto: number; review: number }> = {};
+    for (const r of this.db
+      .prepare(
+        `SELECT stage, class, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage IN (2, 4, 5) AND library_id = ? AND state = 'proposed' AND analysis_id = ?
+         GROUP BY stage, class`,
+      )
+      .all(libraryId, arrivalAnalysisId(runId)) as { stage: number; class: string; n: number }[]) {
+      const k = (out[`s${r.stage}`] ??= { auto: 0, review: 0 });
+      if (r.class === 'auto') k.auto += r.n;
+      else k.review += r.n;
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- the linking sidecar

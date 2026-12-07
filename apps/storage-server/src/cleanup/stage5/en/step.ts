@@ -63,6 +63,7 @@ import {
   type Stage5EnEvidence,
 } from './prompt';
 import { readSourceText } from './sources';
+import { ON_RUN_ANALYSIS } from '../../arrivals/held-books';
 
 export const EN5_STAGE = 5;
 const SLICE = 25;
@@ -103,6 +104,12 @@ export interface En5Progress {
   cost: Record<string, unknown> | null;
   wait: string | null;
   gate: (En5GateResult & { at: number }) | null;
+  /**
+   * Part I: the gate of an earlier pass, kept when the stage starts over (its verdicts are the
+   * field pauses, which stand until the next gate): an arrivals run proposes only once a gate
+   * has decided them.
+   */
+  lastGate?: { at: number } | null;
   counts: En5Counts | null;
   error: string | null;
 }
@@ -115,6 +122,37 @@ export interface En5Result {
   oneModel: number;
   formatDropped: string[];
   rules: number;
+}
+
+/** English books part I: an arrivals run's stage 5 of its own books (in the run's progress). */
+export interface En5ArrivalView {
+  runId: string;
+  phase: 'evidence' | 'models' | 'decide' | 'propose' | 'done';
+  at: number;
+  items: number;
+  keys: string[];
+  asked: boolean;
+  pending?: number;
+  decided: number;
+  cost: number;
+  wait: string | null;
+  needsUser?: boolean;
+  counts: En5Counts | null;
+}
+
+export function emptyEn5ArrivalView(runId: string): En5ArrivalView {
+  return {
+    runId,
+    phase: 'evidence',
+    at: 0,
+    items: 0,
+    keys: [],
+    asked: false,
+    decided: 0,
+    cost: 0,
+    wait: null,
+    counts: null,
+  };
 }
 
 export interface En5Deps {
@@ -221,7 +259,10 @@ export class En5 {
   }
 
   private fresh(done4: number | null): En5Progress {
+    const prev = this.progress();
+    const last = prev?.gate ?? prev?.lastGate ?? null;
     return {
+      lastGate: last ? { at: last.at } : null,
       analysisId: `en5:${this.deps.libraryId}:${randomUUID()}`,
       libraryId: this.deps.libraryId,
       phase: 'evidence',
@@ -243,19 +284,37 @@ export class En5 {
     };
   }
 
+  /**
+   * Part I: whether the stage's gate has decided the term sets' pauses at least once (this pass
+   * or an earlier one): before that an arrivals run's tags are not proposed.
+   */
+  gateKnown(): boolean {
+    const p = this.progress();
+    return !!(p?.gate ?? p?.lastGate);
+  }
+
   /** The genre labels' file. */
   genreLabelsFile(): string | null {
     return enGenreLabelsFile(this.deps.labelsFile());
   }
 
+  /**
+   * The books decided by English stage 4 after `after` (calibre_id order), those an arrivals run
+   * hasn't finished with left out (part I: their run decides and proposes them).
+   */
   private books(after: number, limit: number): { uuid: string; id: number; ai: string | null }[] {
     return this.db
       .prepare(
         `SELECT calibre_uuid AS uuid, calibre_id AS id, ai_json AS ai FROM en4_books
          WHERE library_id = ? AND state = 'decided' AND calibre_id > ?
+           AND calibre_uuid NOT IN (SELECT value FROM json_each(?))
          ORDER BY calibre_id LIMIT ?`,
       )
-      .all(this.deps.libraryId, after, limit) as { uuid: string; id: number; ai: string | null }[];
+      .all(this.deps.libraryId, after, this.deps.en4.heldJson?.() ?? '[]', limit) as {
+      uuid: string;
+      id: number;
+      ai: string | null;
+    }[];
   }
 
   async loadSnapshot(): Promise<void> {
@@ -482,6 +541,8 @@ export class En5 {
     const s = getSettings(this.db);
     const key = en5AskKey(this.db);
     if (p.askKey !== key) {
+      // Part I: an arrivals run asks about its own books.
+      const held = this.deps.en4.heldBooks?.() ?? new Set<string>();
       const keys = (
         this.db
           .prepare(
@@ -491,7 +552,9 @@ export class En5 {
           .all(STAGE5_EN_AI_STAGE, `${this.deps.libraryId}:`, `${this.deps.libraryId}:￿`) as {
           item_key: string;
         }[]
-      ).map((r) => r.item_key);
+      )
+        .map((r) => r.item_key)
+        .filter((k) => !held.has(k.slice(this.deps.libraryId.length + 1)));
       for (let at = 0; at < keys.length; at += 500) {
         const chunk = keys.slice(at, at + 500);
         runner.enqueue(STAGE5_EN_SPEC, 'primary', chunk, p.analysisId);
@@ -682,7 +745,15 @@ export class En5 {
     const del = this.db.prepare(
       `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state IN ('proposed', 'skipped')
+         AND analysis_id NOT LIKE 'arrivals:%'
          AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
+    );
+    // Part I: a book whose tags an arrivals run's change still holds open (a paused term set) is
+    // its run's: written by a later On run once the terms resume, never proposed twice.
+    const openArrival = this.db.prepare(
+      `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state = 'proposed'
+         AND analysis_id LIKE 'arrivals:%' AND ${ON_RUN_ANALYSIS} LIMIT 1`,
     );
     const record = this.db.prepare(
       `INSERT OR IGNORE INTO en5_import_tags (library_id, calibre_uuid, tag, subjects_json, recorded_at)
@@ -704,7 +775,7 @@ export class En5 {
     }
     this.db.transaction(() => {
       for (const { uuid, ch } of work) {
-        if (busy.get(lib, uuid)) continue;
+        if (busy.get(lib, uuid) || openArrival.get(lib, uuid)) continue;
         del.run(lib, uuid);
         const { change, book, result } = ch;
         for (const id of result.ids) c.terms[id] = (c.terms[id] ?? 0) + 1;
@@ -760,6 +831,227 @@ export class En5 {
     if (shouldStop()) return false;
     await new Promise((r) => setImmediate(r));
     return false;
+  }
+
+  // ------------------------------------------------------------ an arrivals run's books
+
+  /**
+   * English books part I: stage 5 of an arrivals run's own books, after the run's stage-4 AI
+   * check: evidence → models → decide → propose, the library's setup E, prompt, rules and
+   * labels (no gate here: the library's gate pauses term sets under lang:en, and the run's
+   * write holds what they add, as the planner does for every stage-5 change). One `tags` change
+   * per book under the run's analysis; the import's tags it takes off recorded first. Proposed
+   * again on each call: the run's own open change of a book and the library's (en5:…) not in a
+   * batch are replaced.
+   */
+  async arrivalStep(
+    view: En5ArrivalView,
+    uuids: readonly string[],
+    analysisId: string,
+    shouldStop: () => boolean,
+  ): Promise<En5Step> {
+    await this.deps.en4.readBooks();
+    await this.loadSnapshot();
+    const lib = this.deps.libraryId;
+    const rowOf = this.db.prepare(
+      `SELECT calibre_id AS id, ai_json AS ai FROM en4_books
+       WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
+    );
+    const slice = uuids.slice(view.at, view.at + SLICE);
+    if (view.phase === 'evidence') {
+      const labeled = this.labeledSet();
+      const labeledOnly = getSettings(this.db).ai.labeledOnly;
+      const items = [];
+      for (const uuid of slice) {
+        const r = rowOf.get(lib, uuid) as { id: number; ai: string | null } | undefined;
+        const e = r ? await this.evidenceOf(uuid, r.id, r.ai) : null;
+        if (!e) continue;
+        items.push({ key: this.itemKey(uuid), evidence: e.evidence, labeled: labeled.has(uuid) });
+      }
+      if (items.length)
+        this.deps.runner.putItems(STAGE5_EN_SPEC, items, STAGE5_EN_EVIDENCE_VERSION);
+      view.items += items.length;
+      view.keys.push(...items.filter((i) => !labeledOnly || i.labeled).map((i) => i.key));
+      view.at += SLICE;
+      if (view.at >= uuids.length) {
+        view.phase = 'models';
+        view.at = 0;
+      }
+      return 'more';
+    }
+    if (view.phase === 'models') {
+      const runner = this.deps.runner;
+      if (!view.asked) {
+        for (let at = 0; at < view.keys.length; at += 500) {
+          const chunk = view.keys.slice(at, at + 500);
+          runner.enqueue(STAGE5_EN_SPEC, 'primary', chunk, view.runId);
+          runner.enqueue(STAGE5_EN_SPEC, 'secondary', chunk, view.runId);
+        }
+        view.asked = true;
+      }
+      if (!view.keys.length) {
+        view.phase = 'decide';
+        return 'more';
+      }
+      const r = await runner.step(STAGE5_EN_SPEC, view.runId, shouldStop);
+      view.pending = runner.pending(STAGE5_EN_AI_STAGE, view.runId);
+      view.cost =
+        (runSpend(this.db, STAGE5_EN_AI_STAGE, view.runId) as { costUsd?: number }).costUsd ?? 0;
+      if (r.wait) {
+        view.wait = waitText(r.wait);
+        view.needsUser = waitNeedsUser(r.wait);
+        if (r.pending === 0 && !view.needsUser) {
+          view.phase = 'decide';
+          return 'more';
+        }
+        return waitIsNote(r.wait) && (r.sent > 0 || r.answered > 0) ? 'more' : 'wait';
+      }
+      view.wait = null;
+      view.needsUser = false;
+      if (r.pending === 0) {
+        view.phase = 'decide';
+        return 'more';
+      }
+      return r.sent > 0 || r.answered > 0 ? 'more' : 'wait';
+    }
+    if (view.phase === 'decide') {
+      const runner = this.deps.runner;
+      const save = this.db.prepare(
+        `INSERT INTO en5_books (library_id, calibre_uuid, calibre_id, result_json, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET calibre_id = excluded.calibre_id,
+           result_json = excluded.result_json, updated_at = excluded.updated_at`,
+      );
+      const now = Date.now();
+      for (const uuid of slice) {
+        if (shouldStop()) return 'more';
+        const row = rowOf.get(lib, uuid) as { id: number; ai: string | null } | undefined;
+        const ev = runner.evidenceOf(STAGE5_EN_SPEC, this.itemKey(uuid));
+        if (row && ev) {
+          const { primary, secondary } = this.answersOf(uuid);
+          const format = keptFormat(row.ai);
+          const o = enOwnTerms(primary, secondary, format, enAdaptationText(ev.evidence));
+          const res: En5Result = {
+            ids: o.ids,
+            format,
+            asked: o.asked,
+            oneModel: o.oneModel,
+            formatDropped: o.formatDropped,
+            rules: EN5_RULES_VERSION,
+          };
+          save.run(lib, uuid, row.id, JSON.stringify(res), now);
+          view.decided++;
+        }
+        view.at++;
+      }
+      if (view.at >= uuids.length) {
+        view.phase = 'propose';
+        view.at = 0;
+        view.counts = emptyCounts();
+      }
+      return 'more';
+    }
+    if (view.phase === 'propose') {
+      if (view.at === 0) {
+        this.labels = null;
+        this.db
+          .prepare(
+            `DELETE FROM proposed_changes WHERE stage = 5 AND library_id = ? AND analysis_id = ?
+               AND state IN ('proposed', 'skipped') AND decided_by IS NULL
+               AND id NOT IN (SELECT change_id FROM batch_items)`,
+          )
+          .run(lib, analysisId);
+      }
+      const labels = (this.labels ??= labeledEn5Books(this.db, lib, this.genreLabelsFile()));
+      const c = (view.counts ??= emptyCounts());
+      const busy = this.db.prepare(
+        `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state = 'queued' LIMIT 1`,
+      );
+      const del = this.db.prepare(
+        `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state IN ('proposed', 'skipped')
+           AND decided_by IS NULL AND (analysis_id = ? OR analysis_id LIKE 'en5:%')
+           AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
+      );
+      const record = this.db.prepare(
+        `INSERT OR IGNORE INTO en5_import_tags (library_id, calibre_uuid, tag, subjects_json, recorded_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
+      const ins = this.db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+           source, evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (5, ?, ?, ?, 'tags', ?, ?, 'stage5', ?, ?, ?, 'proposed', ?, ?, ?)`,
+      );
+      const subjectsOf = this.db.prepare(
+        `SELECT file_subjects_json FROM en5_books WHERE library_id = ? AND calibre_uuid = ?`,
+      );
+      const now = Date.now();
+      const work: { uuid: string; ch: NonNullable<ReturnType<En5['changeOf']>> }[] = [];
+      for (const uuid of slice) {
+        const ch = this.changeOf(uuid);
+        if (ch) work.push({ uuid, ch });
+      }
+      this.db.transaction(() => {
+        for (const { uuid, ch } of work) {
+          if (busy.get(lib, uuid)) continue;
+          del.run(lib, uuid, analysisId);
+          const { change, book, result } = ch;
+          for (const id of result.ids) c.terms[id] = (c.terms[id] ?? 0) + 1;
+          if (result.format) c.formats[result.format] = (c.formats[result.format] ?? 0) + 1;
+          else c.noFormat += 1;
+          if (result.ids.length === 0) c.noTerms += 1;
+          c.formatDropped += result.formatDropped.length;
+          if (!change.add.length && !change.remove.length) continue;
+          const subjects =
+            (subjectsOf.get(lib, uuid) as { file_subjects_json: string | null } | undefined)
+              ?.file_subjects_json ?? '[]';
+          for (const t of change.imported) record.run(lib, uuid, t, subjects, now);
+          c.books += 1;
+          c.added += change.add.length;
+          c.removed += change.remove.length;
+          c.imported += change.imported.length;
+          const kinds: Record<string, string[]> = {};
+          for (const id of result.ids) {
+            const k = BY_ID.get(id)?.kind ?? 'other';
+            (kinds[k] ??= []).push(id);
+          }
+          const label = labels.get(uuid);
+          const wrong = label ? labeledWrongIds(label, result.ids) : [];
+          if (wrong.length) c.labeledWrong = (c.labeledWrong ?? 0) + 1;
+          ins.run(
+            lib,
+            book.calibreId,
+            uuid,
+            JSON.stringify(book.tags),
+            JSON.stringify(change),
+            JSON.stringify({
+              title: book.title,
+              lastModified: book.lastModified,
+              ids: kinds,
+              format: result.format,
+              imported: change.imported,
+              rules: EN5_RULES_VERSION,
+              ...(wrong.length ? { labeledWrong: wrong } : {}),
+            }),
+            wrong.length ? 'review' : 'auto',
+            wrong.length
+              ? `A labeled book: ${wrong.map((x) => BY_ID.get(x)?.en ?? x).join(', ')} not in its label`
+              : null,
+            analysisId,
+            now,
+            now,
+          );
+        }
+      })();
+      view.at += SLICE;
+      if (view.at >= uuids.length) {
+        view.phase = 'done';
+        return 'done';
+      }
+      return 'more';
+    }
+    return 'done';
   }
 }
 
