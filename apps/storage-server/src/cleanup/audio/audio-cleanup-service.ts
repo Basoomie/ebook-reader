@@ -381,15 +381,18 @@ export class AudioCleanupService {
       library,
       log: this.log,
     });
-    // The ebook pass is the Japanese library's; the build, the switch and the daily run are every
-    // library's that has stages 6 and 7 (WP22b: the English library too).
+    // The ebook pass (English part H2: every library with stage 8, each with the Calibre library
+    // whose audio folder is its own); the build, the switch and the daily run are every library's
+    // that has stages 6 and 7 (WP22b: the English library too). The Japanese pass keeps the shared
+    // lock itself, as before; another library's gives way to the Japanese library.
     this.stage8 =
-      primary && opts.calibre
+      library.stages.includes(8) && opts.calibre
         ? new AudioStage8({
             db: opts.db,
-            lock: opts.lock,
+            lock: primary ? opts.lock : lock,
             calibre: opts.calibre,
             readLabels: opts.readEbookLabels,
+            library: primary ? undefined : library,
             log: this.log,
           })
         : null;

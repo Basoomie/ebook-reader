@@ -1148,11 +1148,11 @@ export class NotificationWatcher {
   private arrivalRuns(): void {
     const db = this.s.cleanupDb;
     if (!db) return;
-    let rows: { id: number; mode: string; report_json: string | null }[];
+    let rows: { id: number; mode: string; report_json: string | null; library?: string }[];
     try {
       rows = db
         .prepare(
-          `SELECT id, mode, report_json FROM audio_arrival_runs WHERE state = 'done' AND id > ? ORDER BY id`,
+          `SELECT id, mode, report_json, library FROM audio_arrival_runs WHERE state = 'done' AND id > ? ORDER BY id`,
         )
         .all(this.service.store.getState<number>('arrival_runs') ?? 0) as typeof rows;
     } catch {
@@ -1190,6 +1190,11 @@ export class NotificationWatcher {
           link: LINKS.audioCleanup,
         });
       const eb = rep.ebooks;
+      // H2: the English library's stage 8 names its library; the Japanese lines read as before.
+      const ebWho =
+        r.library && r.library !== 'japanese'
+          ? `${r.library[0].toUpperCase()}${r.library.slice(1)} audiobooks`
+          : 'Audiobooks';
       if (eb && !eb.error) {
         // A pass that found nothing changed says nothing in the digest.
         const looked = !/^Nothing changed/.test(eb.reason ?? '');
@@ -1206,7 +1211,7 @@ export class NotificationWatcher {
           ].filter((x): x is string => x !== null);
           this.service.addDigestLine(
             'audio_ebooks_summary',
-            `Audiobooks and their Calibre ebooks: ${ebParts.join(', ')}`,
+            `${ebWho} and their Calibre ebooks: ${ebParts.join(', ')}`,
             LINKS.audioCleanup,
           );
         }
@@ -1214,7 +1219,7 @@ export class NotificationWatcher {
           this.messages.push({
             event: 'audio_ebooks_review',
             lines: [
-              `Audiobooks and their Calibre ebooks: ${eb.newReview} ${plural(eb.newReview, 'recording', 'recordings')} to look at (which ebook is the volume)`,
+              `${ebWho} and their Calibre ebooks: ${eb.newReview} ${plural(eb.newReview, 'recording', 'recordings')} to look at (which ebook is the volume)`,
               eb.mode === 'on'
                 ? 'Their genres and tags wait for your choice'
                 : 'Preview run: nothing was written',

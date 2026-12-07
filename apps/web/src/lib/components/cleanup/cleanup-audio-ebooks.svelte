@@ -112,8 +112,8 @@
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if s8 && !s8.calibre}
     <p class="c-notice text-sm" role="alert">
-      The Calibre library isn’t set up for this stage (the cleanup’s target library and its
-      snapshot).
+      The Calibre library isn’t set up for this stage (the reader library whose audiobook folder is
+      this one, and its snapshot).
     </p>
   {/if}
   {#if stage.pauseReason}

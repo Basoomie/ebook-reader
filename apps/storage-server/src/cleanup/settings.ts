@@ -83,6 +83,12 @@ export interface GateSettings {
    */
   audiobookEnLabelsFile: string;
   /**
+   * English part H2: the English recordings labeled against english-library's ebooks (stage 8's
+   * gate for the English library, ebook-pairs.json's form); empty =
+   * <DB_DIR>/cleanup/reference-sample/audio-en/ebook-pairs.json.
+   */
+  audiobookEnEbookPairsFile: string;
+  /**
    * Audiobooks stage 5 (WP21d): a field's automatic values (the rules', or both models agreeing)
    * must be right on the labeled books at least this often (%).
    */
@@ -301,6 +307,11 @@ export interface AudiobookSettings {
   ebookTitleMinChars: number;
   /** ...and this share of the longer title's characters (0-1). */
   ebookTitleMinShare: number;
+  /**
+   * English part H2: stage 8 for the English library takes one title inside another (whole
+   * words) only with at least this many content words (small words like "the" left out).
+   */
+  ebookEnMinWords: number;
 }
 
 /** One source folder whose EPUBs the import adds to a Calibre library (WP20g, plan section 11). */
@@ -835,6 +846,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     audiobookPairsFile: '',
     audiobookEbookPairsFile: '',
     audiobookEnLabelsFile: '',
+    audiobookEnEbookPairsFile: '',
     audiobookMetaPercent: 95,
     genreLabelsFile: '',
     mangaLabelsFile: '',
@@ -916,6 +928,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     ebookTitleScore: 0.9,
     ebookTitleMinChars: 3,
     ebookTitleMinShare: 0.25,
+    // English part H2: part H1's measured minimum (two content words).
+    ebookEnMinWords: 2,
   },
   ai: {
     labeledOnly: false,
@@ -1547,6 +1561,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           0,
           1,
         ),
+        ebookEnMinWords: num(
+          'English ebook pairs: a title inside another counts from (content words)',
+          v.ebookEnMinWords ?? 2,
+          1,
+          10,
+          true,
+        ),
       };
     }
     case 'ai': {
@@ -1997,6 +2018,11 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         audiobookEnLabelsFile: text(
           'Labeled English audiobooks file',
           v.audiobookEnLabelsFile ?? '',
+          1000,
+        ),
+        audiobookEnEbookPairsFile: text(
+          'Labeled English audiobook-ebook pairs file',
+          v.audiobookEnEbookPairsFile ?? '',
           1000,
         ),
         audiobookMetaPercent: num(

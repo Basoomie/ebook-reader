@@ -32,6 +32,8 @@ export const AUDIO_STAGE_NAMES: Record<number, string> = {
   // WP22b: the English build and daily run (rows 16-17).
   16: 'Build the new library (english-new)',
   17: 'New arrivals (daily)',
+  // English part H2: the English ebook pass (row 18).
+  18: 'Calibre ebooks: genres, tags and series (second pass)',
 };
 
 /** Stages with a mode in this build (stage 0 is taken on request). */
@@ -124,7 +126,7 @@ export function setAudioStageMode(
   const { library, stage: n } = stageOfRow(stage);
   if (!AUDIO_ANALYSIS_STAGES.includes(n) || !library.stages.includes(n))
     throw new Error('This stage has no mode');
-  // WP22b: every library's stages 6 and 7 (the English library has no stage 8).
+  // WP22b: every library's stages 6 and 7; English part H2: and stage 8.
   if (mode === 'on' && !AUDIO_ON_STAGES.includes(n))
     throw new Error('Only stages 6 (the build) and 7 (new arrivals) can be switched on');
   const l = loc(stage);

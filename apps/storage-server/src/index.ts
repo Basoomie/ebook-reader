@@ -4,7 +4,6 @@ import { startSummaryTest } from './summaries/test-start';
 import { startSummaries } from './summaries/start';
 import { createApp } from './app';
 import { CalibreIndexer, snapshotFile } from './calibre/indexer';
-import { getLibrary } from './calibre/libraries';
 import { configureSnapshotCopy, configureSnapshotLockWarning } from './calibre/snapshot';
 import path from 'path';
 import { SearchRunner } from './catalog/search-runner';
@@ -47,7 +46,8 @@ import { VoiceStore } from './voices/voice-store';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
 import { CleanupService } from './cleanup/cleanup-service';
 import { AudioCleanupService } from './cleanup/audio/audio-cleanup-service';
-import { ENGLISH_AUDIO } from './cleanup/audio/library';
+import { ENGLISH_AUDIO, JAPANESE_AUDIO } from './cleanup/audio/library';
+import { calibreLibraryForAudio } from './cleanup/audio/ebook-target';
 import { switchReader } from './cleanup/audio/switch-reader';
 import {
   audioLabelsReader,
@@ -197,6 +197,18 @@ if (database.ok && cleanupDb?.ok) {
     // WP22b: the English library's service (made below): the Japanese daily run and switch wait
     // while the English one runs (one at a time: they share the sidecar and the reader's hold).
     let englishRef: AudioCleanupService | null = null;
+    // Stage 8 (WP21g; English part H2): the Calibre library whose audio folder is the audio
+    // library's (the reader's own setting), read only: the indexer's snapshot copy, and its
+    // folder under CALIBRE_DIR for the covers.
+    const ebookTarget = (folder: string) => () => {
+      const lib = calibreLibraryForAudio(database.db, folder);
+      if (!lib) return null;
+      return {
+        libraryId: lib.id,
+        snapshotFile: snapshotFile(config.calibre.cacheDir!, lib.id),
+        libraryDir: path.join(config.calibre.dir!, lib.folder),
+      };
+    };
     // The audiobook cleanup (WP21a): analysis only, shares the disk lock and the settings.
     cleanupOptions.audio = new AudioCleanupService({
       otherStage7: () => englishRef?.stage7Brief() ?? null,
@@ -219,20 +231,11 @@ if (database.ok && cleanupDb?.ok) {
         faadPath: (process.env.FAAD_PATH ?? '').trim() || 'faad',
       },
       readLabels: audioLabelsReader(cleanupDb.db, config.dbDir),
-      // Stage 8 (WP21g): the Calibre cleanup's target library, read only (the indexer's snapshot
-      // copy; its folder under CALIBRE_DIR for the covers).
+      // Stage 8 (WP21g): the Calibre library whose audio folder is `japanese` (japanese-library,
+      // the Calibre cleanup's target library before part H2 took it from the reader's setting).
       calibre:
         config.calibre.dir && config.calibre.cacheDir
-          ? () => {
-              const id = cleanup?.targetLibrary() ?? null;
-              const lib = id ? getLibrary(database.db, id) : null;
-              if (!id || !lib) return null;
-              return {
-                libraryId: id,
-                snapshotFile: snapshotFile(config.calibre.cacheDir!, id),
-                libraryDir: path.join(config.calibre.dir!, lib.folder),
-              };
-            }
+          ? ebookTarget(JAPANESE_AUDIO.folder)
           : undefined,
       readEbookLabels: ebookLabelsReader(cleanupDb.db, config.dbDir),
       // One AI runner for every cleanup stage that asks the models (WP20e).
@@ -280,6 +283,12 @@ if (database.ok && cleanupDb?.ok) {
             faadPath: (process.env.FAAD_PATH ?? '').trim() || 'faad',
           },
           readLabels: englishLabelsReader(cleanupDb.db, config.dbDir),
+          // English part H2: stage 8 with the Calibre library whose audio folder is `english`.
+          calibre:
+            config.calibre.dir && config.calibre.cacheDir
+              ? ebookTarget(ENGLISH_AUDIO.folder)
+              : undefined,
+          readEbookLabels: ebookLabelsReader(cleanupDb.db, config.dbDir, 'english'),
           aiRunner: cleanup.aiRunner,
           fetchQueue: cleanup.fetchQueue,
           fetcherStatus: () => cleanup?.fetcher() ?? null,

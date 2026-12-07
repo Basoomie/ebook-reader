@@ -544,6 +544,8 @@ describe('cleanup.db 46', () => {
       // WP22b (cleanup.db 54): the English build and daily run.
       [16, 'off'],
       [17, 'off'],
+      // English part H2 (cleanup.db 72): the English stage 8, Off.
+      [18, 'off'],
     ]);
     // The same path in both libraries is two rows.
     db.prepare(
@@ -565,12 +567,14 @@ describe('two libraries in one cleanup.db', () => {
     expect(getAudioStage(db, 1).mode).toBe('off');
     expect(getAudioStage(db, 1).progress).toEqual({});
     expect(() => setAudioStageMode(db, 11, 'on')).toThrow(/switched on/);
-    // WP22b: the English library has stages 6 and 7 (On allowed), never 8.
+    // WP22b: the English library has stages 6 and 7 (On allowed); English part H2: and 8.
     expect(getAudioStage(db, 16)).toMatchObject({ stage: 16, mode: 'off' });
     setAudioStageMode(db, 16, 'on');
     expect(getAudioStage(db, 16).mode).toBe('on');
     expect(getAudioStage(db, 6).mode).toBe('off');
-    expect(() => getAudioStage(db, 18)).toThrow(/No audiobook stage/);
+    expect(getAudioStage(db, 18)).toMatchObject({ stage: 18, mode: 'off' });
+    expect(getAudioStage(db, 8).mode).toBe('off');
+    expect(() => getAudioStage(db, 19)).toThrow(/No audiobook stage/);
     expect(listAudioStages(db).map((s) => s.stage)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
   });
 

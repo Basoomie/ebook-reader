@@ -1,9 +1,9 @@
 /**
  * The audiobook libraries the cleanup knows (WP22a): one pipeline, two libraries. Japanese is the
- * primary library (every stage 0-8, as since WP21a); English has stages 1-7 (WP22a analysed it,
- * WP22b builds it, switches it and runs its daily new arrivals and library changes; stage 8, the
- * ebook pass, stays Japanese). Each library's stages are their own rows: Japanese 0-8 in
- * audio_stages as before, English 11-17 in audio_library_stages. Every book and copy key the
+ * primary library (every stage 0-8, as since WP21a); English has stages 1-8 (WP22a analysed it,
+ * WP22b builds it, switches it and runs its daily new arrivals and library changes; English part
+ * H2 adds stage 8, the ebook pass, with english-library's ebooks). Each library's stages are their
+ * own rows: Japanese 0-8 in audio_stages as before, English 11-18 in audio_library_stages. Every book and copy key the
  * English library makes starts with `en:`; the Japanese keys are unchanged byte for byte (they
  * key the AI answers, the review choices and the gates).
  *
@@ -69,7 +69,9 @@ export const ENGLISH_AUDIO: AudioLibrary = {
   language: 'en',
   stageBase: 10,
   keyPrefix: 'en:',
-  stages: [1, 2, 3, 4, 5, 6, 7],
+  // English part H2: stage 8 (row 18), paired with the Calibre library whose audio folder is
+  // `english` (english-library since part H1).
+  stages: [1, 2, 3, 4, 5, 6, 7, 8],
   aiStage: 'audio5en',
   folder: 'english',
   // No AI books in the English library (WP22b): one area.

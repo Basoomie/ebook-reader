@@ -304,7 +304,7 @@ export function englishWords(s: string): string[] {
 }
 
 /** The title before its subtitle (the first `:`), as words. */
-function mainWords(title: string): string[] {
+export function mainWords(title: string): string[] {
   const s = title.split(MODIFIER_COLON).join(':').normalize('NFKC');
   const colon = s.indexOf(':');
   return englishWords(colon > 0 ? s.slice(0, colon) : s);
@@ -343,7 +343,7 @@ const sameWords = (a: string[], b: string[]) =>
  * least two of them: `78 Days Practical Transurfing` in `Transurfing in 78 Days: A Practical
  * Course…`. Never letters inside a word (`Eric` is not in `America`).
  */
-function wordsWithin(part: string[], whole: string[]): boolean {
+export function wordsWithin(part: string[], whole: string[]): boolean {
   const content = part.filter((w) => !ENGLISH_STOPWORDS.has(w));
   if (content.length < 2) return false;
   const set = new Set(whole);

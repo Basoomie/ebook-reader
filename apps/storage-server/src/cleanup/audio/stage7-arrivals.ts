@@ -978,7 +978,7 @@ export class AudioStage7 {
    */
   private async ebooksStep(p: Stage7Progress, stop: () => boolean): Promise<'wait' | 'more'> {
     const s8 = this.deps.stage8;
-    const st = getAudioStage(this.db, STAGE8);
+    const st = getAudioStage(this.db, this.r(STAGE8));
     if (!s8 || st.mode === 'off' || st.pauseReason) {
       this.setPhase(p, 'classify');
       return 'more';
@@ -992,7 +992,7 @@ export class AudioStage7 {
     }
     if (typeof r === 'object') {
       if (s8.mode() === 'on') throw new Stage7Stop('ebook_gate', r.stop);
-      pauseAudioStage(this.db, STAGE8, 'failed', r.stop);
+      pauseAudioStage(this.db, this.r(STAGE8), 'failed', r.stop);
       this.setPhase(p, 'classify');
       return 'more';
     }
@@ -1013,17 +1013,19 @@ export class AudioStage7 {
         prog.done = done;
         prog.total = total;
         prog.waiting = waiting;
-        updateAudioStage(this.db, STAGE8, { progress: prog as unknown as Record<string, unknown> });
+        updateAudioStage(this.db, this.r(STAGE8), {
+          progress: prog as unknown as Record<string, unknown>,
+        });
       }
       p.waiting = waiting;
     });
     const unitOf = this.db.prepare('SELECT unit_key FROM audio_library_books WHERE id = ?');
     const counts = { changes: 0, metadata: 0, moves: 0, held: 0, reviews: 0, at: this.now() };
     this.db.transaction(() => {
-      this.db.prepare('DELETE FROM audio_ebook_preview').run();
+      this.db.prepare('DELETE FROM audio_ebook_preview WHERE library = ?').run(this.lib.key);
       const put = this.db.prepare(
-        `INSERT INTO audio_ebook_preview (book_id, unit_key, folder_from, folder_to, fields_json, reviews_json, run_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audio_ebook_preview (book_id, unit_key, folder_from, folder_to, fields_json, reviews_json, run_id, created_at, library)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const ch of r.changes) {
         if (ch.skipped) continue;
@@ -1041,6 +1043,7 @@ export class AudioStage7 {
           JSON.stringify(ch.reviews),
           p.runId,
           counts.at,
+          this.lib.key,
         );
       }
     })();

@@ -82,14 +82,17 @@ export const EBOOK_LABELS_FILENAME = 'ebook-pairs.json';
 export function ebookLabelsReader(
   cleanupDb: Database.Database,
   dbDir: string | null,
+  /** English part H2: the English library's own labels (audio-en/ebook-pairs.json). */
+  library: 'japanese' | 'english' = 'japanese',
 ): () => { text: string | null; error: string | null } {
   return () => {
-    const configured = getSettings(cleanupDb).gate.audiobookEbookPairsFile;
+    const gate = getSettings(cleanupDb).gate;
+    const configured =
+      library === 'english' ? gate.audiobookEnEbookPairsFile : gate.audiobookEbookPairsFile;
+    const folder = library === 'english' ? 'audio-en' : 'audio';
     const file =
       configured ||
-      (dbDir
-        ? path.join(dbDir, 'cleanup', 'reference-sample', 'audio', EBOOK_LABELS_FILENAME)
-        : '');
+      (dbDir ? path.join(dbDir, 'cleanup', 'reference-sample', folder, EBOOK_LABELS_FILENAME) : '');
     if (!file)
       return { text: null, error: 'No database folder: the labeled ebook pairs can’t be found' };
     try {

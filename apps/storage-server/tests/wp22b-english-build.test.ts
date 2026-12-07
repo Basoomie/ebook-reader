@@ -592,7 +592,8 @@ describe('cleanup.db 54', () => {
           )
           .all()
           .map((r) => (r as { stage: number }).stage),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+        // English part H2 (cleanup.db 72) adds stage 8.
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
       // The same archive path in both libraries is two rows now.
       after
         .prepare(

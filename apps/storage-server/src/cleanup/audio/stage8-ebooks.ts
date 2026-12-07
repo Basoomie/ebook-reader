@@ -36,6 +36,7 @@ import {
   pairRecording,
   titleForm,
   type AudioFacts,
+  type EbookFacts,
   type EbookIndex,
   type PairResult,
 } from './ebook-pair';
@@ -43,9 +44,102 @@ import { readEbookPage, snapshotIdentity, type EbookBook } from './ebook-snapsho
 import { ebookAddedLater, ebookSuccessors, type FollowedLabel } from './ebook-successors';
 import type { SeriesEntry } from './meta-rules';
 import type { UnitInputs } from './stage4-online';
+import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
+import {
+  EN_EBOOK_RULES_VERSION,
+  enAddToIndex,
+  enCandidatesOf,
+  enEbookTerms,
+  enPairRecording,
+  enTitleForm,
+  enTitleNamesSeries,
+  type EnAudioFacts,
+} from './en/ebook-pair';
+import type { AudiobookSettings } from '../settings';
 
 export const STAGE8 = 8;
 const OWNER = DISK_OWNERS.audio8;
+
+/**
+ * English part H2: what differs between the libraries' pairings. The Japanese rules are exactly
+ * WP21g's (every value as before: the same fields, hash, settings key and version); the English
+ * library has its own (en/ebook-pair.ts) under its own version.
+ */
+export interface EbookRules {
+  version: number;
+  /** Stage 5's fields the pairing and its hash read. */
+  fields: readonly string[];
+  /** The store a decided record or store id names (null: no_record). */
+  sourceOf(store: string): string | null;
+  /** What a recording's hash covers (a change pairs it again). */
+  hashOf(f: EnAudioFacts): unknown[];
+  /** The pairing's settings (also in the pass's key, in this order). */
+  settings(st: AudiobookSettings): Record<string, number>;
+  addToIndex(idx: EbookIndex, books: Iterable<EbookFacts>): EbookIndex;
+  candidatesOf(a: AudioFacts, idx: EbookIndex): EbookFacts[];
+  pair(a: EnAudioFacts, c: EbookFacts[], s: Record<string, number>): PairResult;
+  terms(tags: string[]): { genres: string[]; tags: string[]; ids: string[] };
+  titleForm(s: string): string;
+  titleNamesSeries(title: string, series: string): boolean;
+  /** A series name quoted in a reason. */
+  quote(s: string): string;
+}
+
+export const JAPANESE_EBOOK_RULES: EbookRules = {
+  version: EBOOK_RULES_VERSION,
+  fields: ['title', 'authors', 'series', 'drama', 'record', 'store_id'],
+  sourceOf: (store) => /^(audible|audiobookjp|kikubon):/.exec(store)?.[1] ?? null,
+  hashOf: (f) => [
+    EBOOK_RULES_VERSION,
+    f.kind,
+    f.title,
+    f.otherTitles,
+    f.authors,
+    f.series,
+    f.drama,
+  ],
+  settings: (st) => ({
+    titleScore: st.ebookTitleScore,
+    titleMinChars: st.ebookTitleMinChars,
+    titleMinShare: st.ebookTitleMinShare,
+  }),
+  addToIndex,
+  candidatesOf,
+  pair: (a, c, s) => pairRecording(a, c, s as unknown as Parameters<typeof pairRecording>[2]),
+  terms: ebookTerms,
+  titleForm,
+  titleNamesSeries: (t, s) => titleNamesSeries(t, s),
+  quote: (x) => `「${x}」`,
+};
+
+export const ENGLISH_EBOOK_RULES: EbookRules = {
+  version: EN_EBOOK_RULES_VERSION,
+  fields: ['title', 'authors', 'series', 'drama', 'abridged', 'record', 'store_id'],
+  sourceOf: (store) => /^(audible-us|audible-uk|audible):/.exec(store)?.[1] ?? null,
+  hashOf: (f) => [
+    EN_EBOOK_RULES_VERSION,
+    f.kind,
+    f.title,
+    f.otherTitles,
+    f.authors,
+    f.series,
+    f.drama,
+    f.abridged ?? null,
+  ],
+  settings: (st) => ({ minWords: st.ebookEnMinWords }),
+  addToIndex: enAddToIndex,
+  candidatesOf: enCandidatesOf,
+  pair: (a, c, s) => enPairRecording(a, c, { minWords: s.minWords }),
+  terms: enEbookTerms,
+  titleForm: enTitleForm,
+  titleNamesSeries: enTitleNamesSeries,
+  quote: (x) => `“${x}”`,
+};
+
+/** The rules of an audio library. */
+export function ebookRulesOf(lib: AudioLibrary): EbookRules {
+  return lib.primary ? JAPANESE_EBOOK_RULES : ENGLISH_EBOOK_RULES;
+}
 const PAGE = 2000;
 /** Recordings whose facts one turn reads (about 0.3 ms each: one evidence record unpacked). */
 const FACTS_PER_TURN = 250;
@@ -62,7 +156,14 @@ export const LOST =
 // The recordings
 
 /** Stage 5's current analysis id (null: none). */
-export function stage5Analysis(db: Database.Database): string | null {
+export function stage5Analysis(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): string | null {
+  if (!lib.primary) {
+    const e = getAudioStage(db, stageRow(lib, 5)).progress as { analysisId?: string };
+    return e.analysisId ?? null;
+  }
   const r = db
     .prepare(
       `SELECT json_extract(progress_json, '$.analysisId') AS a FROM audio_stages WHERE stage = 5`,
@@ -74,7 +175,7 @@ export function stage5Analysis(db: Database.Database): string | null {
 const strs = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 
-export interface UnitFacts extends AudioFacts {
+export interface UnitFacts extends EnAudioFacts {
   /** audible | audiobookjp | kikubon | no_record | ai | radio (the gate's and report's kind). */
   source: string;
   /** sha1 of the facts the pairing reads (a change pairs the recording again). */
@@ -88,7 +189,10 @@ export interface MetaUnitRow {
 }
 
 /** Stage 5's recordings of its current analysis. */
-export function metaUnits(db: Database.Database, analysisId = stage5Analysis(db)): MetaUnitRow[] {
+export function metaUnits(
+  db: Database.Database,
+  analysisId: string | null = stage5Analysis(db),
+): MetaUnitRow[] {
   if (!analysisId) return [];
   return db
     .prepare(
@@ -98,14 +202,18 @@ export function metaUnits(db: Database.Database, analysisId = stage5Analysis(db)
 }
 
 /** Stage 5's decided values the pairing reads, per recording (one indexed query). */
-export function metaValues(db: Database.Database): Map<string, Record<string, unknown>> {
+export function metaValues(
+  db: Database.Database,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+  rules: EbookRules = ebookRulesOf(lib),
+): Map<string, Record<string, unknown>> {
   const values = new Map<string, Record<string, unknown>>();
   for (const r of db
     .prepare(
-      `SELECT item_key, field, value_json FROM ai_values WHERE stage = 'audio5'
-         AND field IN ('title', 'authors', 'series', 'drama', 'record', 'store_id')`,
+      `SELECT item_key, field, value_json FROM ai_values WHERE stage = ?
+         AND field IN (${rules.fields.map((f) => `'${f}'`).join(', ')})`,
     )
-    .iterate() as Iterable<{ item_key: string; field: string; value_json: string }>) {
+    .iterate(lib.aiStage) as Iterable<{ item_key: string; field: string; value_json: string }>) {
     const v = values.get(r.item_key) ?? {};
     v[r.field] = JSON.parse(r.value_json) as unknown;
     values.set(r.item_key, v);
@@ -114,8 +222,12 @@ export function metaValues(db: Database.Database): Map<string, Record<string, un
 }
 
 /** Each recording's facts from stage 5 (its decided values and the store record's own title). */
-export function audioFactsAll(db: Database.Database, analysisId = stage5Analysis(db)): UnitFacts[] {
-  return unitFacts(db, metaUnits(db, analysisId), metaValues(db));
+export function audioFactsAll(
+  db: Database.Database,
+  analysisId: string | null = stage5Analysis(db),
+  lib: AudioLibrary = JAPANESE_AUDIO,
+): UnitFacts[] {
+  return unitFacts(db, metaUnits(db, analysisId), metaValues(db, lib), lib);
 }
 
 /**
@@ -126,12 +238,14 @@ export function unitFacts(
   db: Database.Database,
   units: MetaUnitRow[],
   values: Map<string, Record<string, unknown>>,
+  lib: AudioLibrary = JAPANESE_AUDIO,
+  rules: EbookRules = ebookRulesOf(lib),
 ): UnitFacts[] {
-  const ev = db.prepare(`SELECT evidence FROM ai_items WHERE stage = 'audio5' AND item_key = ?`);
+  const ev = db.prepare(`SELECT evidence FROM ai_items WHERE stage = ? AND item_key = ?`);
   return units.map((u) => {
     const v = values.get(u.unit_key) ?? {};
     const other: string[] = [];
-    const row = ev.get(u.unit_key) as { evidence: Buffer } | undefined;
+    const row = ev.get(lib.aiStage, u.unit_key) as { evidence: Buffer } | undefined;
     if (row) {
       try {
         const e = JSON.parse(gunzipSync(row.evidence).toString('utf8')) as {
@@ -148,10 +262,8 @@ export function unitFacts(
       (typeof v.record === 'string' && v.record) ||
       '';
     const source =
-      u.kind === 'ai' || u.kind === 'radio'
-        ? u.kind
-        : (/^(audible|audiobookjp|kikubon):/.exec(store)?.[1] ?? 'no_record');
-    const f: AudioFacts = {
+      u.kind === 'ai' || u.kind === 'radio' ? u.kind : (rules.sourceOf(store) ?? 'no_record');
+    const f: EnAudioFacts = {
       unitKey: u.unit_key,
       kind: u.kind,
       title,
@@ -160,18 +272,10 @@ export function unitFacts(
       series: Array.isArray(v.series) ? (v.series as SeriesEntry[]) : null,
       drama: v.drama === true,
     };
+    if (rules.fields.includes('abridged'))
+      f.abridged = typeof v.abridged === 'boolean' ? v.abridged : null;
     const hash = createHash('sha1')
-      .update(
-        JSON.stringify([
-          EBOOK_RULES_VERSION,
-          f.kind,
-          f.title,
-          f.otherTitles,
-          f.authors,
-          f.series,
-          f.drama,
-        ]),
-      )
+      .update(JSON.stringify(rules.hashOf(f)))
       .digest('hex')
       .slice(0, 16);
     return { ...f, source, hash };
@@ -408,6 +512,8 @@ export interface Stage8Deps {
   readLabels?: () => { text: string | null; error: string | null };
   now?: () => number;
   log?: (m: string) => void;
+  /** English part H2: the audio library this stage is (default the Japanese one, as before). */
+  library?: AudioLibrary;
 }
 
 function emptyProgress(runId: number | null, now: number): Stage8Progress {
@@ -440,6 +546,11 @@ export type Stage8Step = 'more' | 'wait' | 'done' | { stop: string };
 
 export class AudioStage8 {
   private readonly db: Database.Database;
+  readonly lib: AudioLibrary;
+  /** This library's stage-8 row (8 for Japanese, 18 for English). */
+  private readonly row: number;
+  private readonly rules: EbookRules;
+  private readonly owner: string;
   private readonly now: () => number;
   private readonly log: (m: string) => void;
   /** The pass's in-memory work (rebuilt after a restart by reading again). */
@@ -467,20 +578,25 @@ export class AudioStage8 {
   constructor(private readonly deps: Stage8Deps) {
     this.db = deps.db;
     this.now = deps.now ?? Date.now;
-    this.log = deps.log ?? (() => undefined);
+    this.lib = deps.library ?? JAPANESE_AUDIO;
+    this.row = stageRow(this.lib, STAGE8);
+    this.rules = ebookRulesOf(this.lib);
+    this.owner = ownerOf(this.lib, OWNER);
+    const log = deps.log ?? (() => undefined);
+    this.log = this.lib.primary ? log : (m: string) => log(`${m} (${this.lib.label} library)`);
   }
 
   mode(): 'off' | 'analyse' | 'on' {
-    return getAudioStage(this.db, STAGE8).mode;
+    return getAudioStage(this.db, this.row).mode;
   }
 
   progress(): Stage8Progress | null {
-    const p = getAudioStage(this.db, STAGE8).progress as Partial<Stage8Progress>;
+    const p = getAudioStage(this.db, this.row).progress as Partial<Stage8Progress>;
     return p.phase ? (p as Stage8Progress) : null;
   }
 
   private save(p: Stage8Progress): void {
-    updateAudioStage(this.db, STAGE8, {
+    updateAudioStage(this.db, this.row, {
       state: p.phase === 'done' ? 'ready' : p.phase,
       progress: p as unknown as Record<string, unknown>,
     });
@@ -513,8 +629,8 @@ export class AudioStage8 {
   values(): Map<string, Record<string, unknown>> {
     const out = new Map<string, Record<string, unknown>>();
     for (const r of this.db
-      .prepare('SELECT unit_key, field, value_json FROM audio_ebook_values')
-      .all() as {
+      .prepare('SELECT unit_key, field, value_json FROM audio_ebook_values WHERE library = ?')
+      .all(this.lib.key) as {
       unit_key: string;
       field: string;
       value_json: string;
@@ -541,14 +657,7 @@ export class AudioStage8 {
   private audioKey(): string {
     const h = createHash('sha1');
     const st = getSettings(this.db).audiobooks;
-    h.update(
-      JSON.stringify([
-        EBOOK_RULES_VERSION,
-        st.ebookTitleScore,
-        st.ebookTitleMinChars,
-        st.ebookTitleMinShare,
-      ]),
-    );
+    h.update(JSON.stringify([this.rules.version, ...Object.values(this.rules.settings(st))]));
     const rows = (sql: string, ...args: unknown[]) => {
       h.update('');
       for (const r of this.db
@@ -559,15 +668,22 @@ export class AudioStage8 {
     };
     rows(
       'SELECT unit_key, kind, name FROM audio_meta_units WHERE analysis_id = ? ORDER BY unit_key',
-      stage5Analysis(this.db) ?? '',
+      stage5Analysis(this.db, this.lib) ?? '',
     );
     rows(
-      `SELECT item_key, field, value_json, source, rules_json FROM ai_values WHERE stage = 'audio5'
-         AND field IN ('title', 'authors', 'series', 'drama', 'record', 'store_id')
+      `SELECT item_key, field, value_json, source, rules_json FROM ai_values WHERE stage = ?
+         AND field IN (${this.rules.fields.map((f) => `'${f}'`).join(', ')})
        ORDER BY item_key, field`,
+      this.lib.aiStage,
     );
-    rows(`SELECT item_key, evidence_hash FROM ai_items WHERE stage = 'audio5' ORDER BY item_key`);
-    rows('SELECT unit_key, field, value_json FROM audio_ebook_choices ORDER BY unit_key, field');
+    rows(
+      `SELECT item_key, evidence_hash FROM ai_items WHERE stage = ? ORDER BY item_key`,
+      this.lib.aiStage,
+    );
+    rows(
+      'SELECT unit_key, field, value_json FROM audio_ebook_choices WHERE library = ? ORDER BY unit_key, field',
+      this.lib.key,
+    );
     return h.digest('hex').slice(0, 16);
   }
 
@@ -626,7 +742,7 @@ export class AudioStage8 {
     } catch (err) {
       p.error = (err as Error).message.slice(0, 500);
       this.save(p);
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
       return { stop: `Stage 8 failed: ${p.error}` };
     }
   }
@@ -651,7 +767,9 @@ export class AudioStage8 {
       | undefined;
     const key = this.audioKey();
     const pairs = (
-      this.db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_pairs').get() as { n: number }
+      this.db
+        .prepare('SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ?')
+        .get(this.lib.key) as { n: number }
     ).n;
     const sameSnapshot = st?.snapshot_mtime === id.mtimeMs && st?.snapshot_size === id.size;
     if (
@@ -659,7 +777,7 @@ export class AudioStage8 {
       pairs > 0 &&
       sameSnapshot &&
       st.audio_key === key &&
-      st.rules_version === EBOOK_RULES_VERSION
+      st.rules_version === this.rules.version
     ) {
       p.reason = 'Nothing changed in Calibre or in the recordings since the last pass';
       this.setPhase(p, 'gate');
@@ -668,7 +786,7 @@ export class AudioStage8 {
     p.reason =
       !st || pairs === 0
         ? 'The first pass'
-        : st.rules_version !== EBOOK_RULES_VERSION
+        : st.rules_version !== this.rules.version
           ? 'The pairing rules changed'
           : !sameSnapshot
             ? 'Calibre changed'
@@ -720,7 +838,7 @@ export class AudioStage8 {
     if (!w.paged) {
       const page = readEbookPage(cal.snapshotFile, w.after, PAGE);
       for (const b of page) w.books.set(b.id, b);
-      addToIndex((w.building ??= { byAuthor: new Map(), byTitle: new Map() }), page);
+      this.rules.addToIndex((w.building ??= { byAuthor: new Map(), byTitle: new Map() }), page);
       p.done++;
       this.save(p);
       await new Promise((r) => setImmediate(r));
@@ -791,7 +909,11 @@ export class AudioStage8 {
       return 'more';
     }
     if (!w.loading) {
-      w.loading = { units: metaUnits(this.db), values: metaValues(this.db), facts: new Map() };
+      w.loading = {
+        units: metaUnits(this.db, stage5Analysis(this.db, this.lib)),
+        values: metaValues(this.db, this.lib, this.rules),
+        facts: new Map(),
+      };
       p.total = w.loading.units.length;
       p.done = 0;
       this.save(p);
@@ -800,7 +922,8 @@ export class AudioStage8 {
     }
     const l = w.loading;
     const slice = l.units.slice(p.done, p.done + FACTS_PER_TURN);
-    for (const f of unitFacts(this.db, slice, l.values)) l.facts.set(f.unitKey, f);
+    for (const f of unitFacts(this.db, slice, l.values, this.lib, this.rules))
+      l.facts.set(f.unitKey, f);
     p.done += slice.length;
     this.save(p);
     await new Promise((r) => setImmediate(r));
@@ -832,9 +955,9 @@ export class AudioStage8 {
       >();
       for (const r of this.db
         .prepare(
-          'SELECT unit_key, audio_hash, class, calibre_id, candidates_json, rules_version FROM audio_ebook_pairs',
+          'SELECT unit_key, audio_hash, class, calibre_id, candidates_json, rules_version FROM audio_ebook_pairs WHERE library = ?',
         )
-        .all() as {
+        .all(this.lib.key) as {
         unit_key: string;
         audio_hash: string;
         class: string;
@@ -846,8 +969,10 @@ export class AudioStage8 {
       const chosen = new Set(
         (
           this.db
-            .prepare("SELECT unit_key FROM audio_ebook_choices WHERE field = 'pair'")
-            .all() as { unit_key: string }[]
+            .prepare(
+              "SELECT unit_key FROM audio_ebook_choices WHERE library = ? AND field = 'pair'",
+            )
+            .all(this.lib.key) as { unit_key: string }[]
         ).map((r) => r.unit_key),
       );
       const queue: string[] = [];
@@ -855,7 +980,7 @@ export class AudioStage8 {
         const s = stored.get(f.unitKey);
         if (
           !s ||
-          s.rules_version !== EBOOK_RULES_VERSION ||
+          s.rules_version !== this.rules.version ||
           s.audio_hash !== f.hash ||
           chosen.has(f.unitKey)
         ) {
@@ -872,20 +997,29 @@ export class AudioStage8 {
           queue.push(f.unitKey);
           continue;
         }
-        if (s.class !== 'auto' && candidatesOf(f, w.idx).some((e) => w.touched.has(e.id)))
+        if (
+          s.class !== 'auto' &&
+          this.rules.candidatesOf(f, w.idx).some((e) => w.touched.has(e.id))
+        )
           queue.push(f.unitKey);
       }
       // Recordings no longer in stage 5's analysis.
       const gone = [...stored.keys()].filter((k) => !w.facts!.has(k));
       if (gone.length)
         this.db.transaction(() => {
-          const d1 = this.db.prepare('DELETE FROM audio_ebook_pairs WHERE unit_key = ?');
-          const d2 = this.db.prepare('DELETE FROM audio_ebook_values WHERE unit_key = ?');
-          const d3 = this.db.prepare('DELETE FROM audio_ebook_series WHERE unit_key = ?');
+          const d1 = this.db.prepare(
+            'DELETE FROM audio_ebook_pairs WHERE unit_key = ? AND library = ?',
+          );
+          const d2 = this.db.prepare(
+            'DELETE FROM audio_ebook_values WHERE unit_key = ? AND library = ?',
+          );
+          const d3 = this.db.prepare(
+            'DELETE FROM audio_ebook_series WHERE unit_key = ? AND library = ?',
+          );
           for (const k of gone) {
-            d1.run(k);
-            d2.run(k);
-            d3.run(k);
+            d1.run(k, this.lib.key);
+            d2.run(k, this.lib.key);
+            d3.run(k, this.lib.key);
           }
         })();
       w.queue = queue;
@@ -893,12 +1027,7 @@ export class AudioStage8 {
       p.done = 0;
       this.save(p);
     }
-    const settings = getSettings(this.db).audiobooks;
-    const s = {
-      titleScore: settings.ebookTitleScore,
-      titleMinChars: settings.ebookTitleMinChars,
-      titleMinShare: settings.ebookTitleMinShare,
-    };
+    const s = this.rules.settings(getSettings(this.db).audiobooks);
     const choice = this.db.prepare(
       "SELECT value_json FROM audio_ebook_choices WHERE unit_key = ? AND field = 'pair'",
     );
@@ -907,8 +1036,8 @@ export class AudioStage8 {
     );
     const put = this.db.prepare(
       `INSERT INTO audio_ebook_pairs (unit_key, library_id, calibre_id, class, kind, audio_title, audio_authors, reason,
-         checks_json, candidates_json, audio_hash, ebook_fp, rules_version, first_review_run, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?)
+         checks_json, candidates_json, audio_hash, ebook_fp, rules_version, first_review_run, decided_at, library)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (unit_key) DO UPDATE SET library_id = excluded.library_id, calibre_id = excluded.calibre_id,
          class = excluded.class, kind = excluded.kind, audio_title = excluded.audio_title,
          audio_authors = excluded.audio_authors, reason = excluded.reason,
@@ -921,7 +1050,7 @@ export class AudioStage8 {
     this.db.transaction(() => {
       for (const key of slice) {
         const f = w.facts!.get(key)!;
-        let r: PairResult = pairRecording(f, candidatesOf(f, w.idx!), s);
+        let r: PairResult = this.rules.pair(f, this.rules.candidatesOf(f, w.idx!), s);
         const c = choice.get(key) as { value_json: string } | undefined;
         if (c && r.class !== 'excluded') {
           const id = JSON.parse(c.value_json) as number | null;
@@ -976,9 +1105,10 @@ export class AudioStage8 {
           ),
           f.hash,
           e?.fp ?? null,
-          EBOOK_RULES_VERSION,
+          this.rules.version,
           firstReview,
           now,
+          this.lib.key,
         );
       }
     })();
@@ -996,8 +1126,10 @@ export class AudioStage8 {
     p.counts = { auto: 0, review: 0, none: 0, excluded: 0 };
     p.bySource = {};
     for (const r of this.db
-      .prepare('SELECT class, kind, COUNT(*) AS n FROM audio_ebook_pairs GROUP BY class, kind')
-      .all() as {
+      .prepare(
+        'SELECT class, kind, COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ? GROUP BY class, kind',
+      )
+      .all(this.lib.key) as {
       class: keyof Stage8Progress['counts'];
       kind: string;
       n: number;
@@ -1019,17 +1151,18 @@ export class AudioStage8 {
     }
     const cal = this.deps.calibre()!;
     const now = this.now();
+    const q = (x: string) => this.rules.quote(x);
     const pairs = this.db
       .prepare(
-        "SELECT unit_key, calibre_id FROM audio_ebook_pairs WHERE class = 'auto' AND calibre_id IS NOT NULL",
+        "SELECT unit_key, calibre_id FROM audio_ebook_pairs WHERE library = ? AND class = 'auto' AND calibre_id IS NOT NULL",
       )
-      .all() as { unit_key: string; calibre_id: number }[];
+      .all(this.lib.key) as { unit_key: string; calibre_id: number }[];
     const seriesRows = new Map<string, SeriesRow>();
     for (const r of this.db
       .prepare(
-        `SELECT item_key, value_json, source, rules_json FROM ai_values WHERE stage = 'audio5' AND field = 'series'`,
+        `SELECT item_key, value_json, source, rules_json FROM ai_values WHERE stage = ? AND field = 'series'`,
       )
-      .iterate() as Iterable<{
+      .iterate(this.lib.aiStage) as Iterable<{
       item_key: string;
       value_json: string;
       source: string;
@@ -1042,8 +1175,10 @@ export class AudioStage8 {
       });
     const seriesChoice = new Map<string, string>();
     for (const r of this.db
-      .prepare("SELECT unit_key, value_json FROM audio_ebook_choices WHERE field = 'series'")
-      .all() as {
+      .prepare(
+        "SELECT unit_key, value_json FROM audio_ebook_choices WHERE library = ? AND field = 'series'",
+      )
+      .all(this.lib.key) as {
       unit_key: string;
       value_json: string;
     }[])
@@ -1054,7 +1189,7 @@ export class AudioStage8 {
       const e = w.books.get(pr.calibre_id);
       const sr = seriesRows.get(pr.unit_key);
       if (!e?.series || !sr || seriesOpen(sr)) continue;
-      const k = titleForm(e.series);
+      const k = this.rules.titleForm(e.series);
       const names = spelling.get(k) ?? new Map<string, number>();
       for (const s of sr.value ?? [])
         if (s.position !== null) names.set(s.name, (names.get(s.name) ?? 0) + 1);
@@ -1067,15 +1202,15 @@ export class AudioStage8 {
       if (!w.facts.has(unit)) continue;
       for (const s of sr.value ?? [])
         if (s.position !== null) {
-          const m = taken.get(titleForm(s.name)) ?? new Map<number, Set<string>>();
+          const m = taken.get(this.rules.titleForm(s.name)) ?? new Map<number, Set<string>>();
           const who = m.get(s.position) ?? new Set<string>();
           who.add(unit);
           m.set(s.position, who);
-          taken.set(titleForm(s.name), m);
+          taken.set(this.rules.titleForm(s.name), m);
         }
     }
     const takenByOther = (name: string, pos: number, unit: string) =>
-      [...(taken.get(titleForm(name))?.get(pos) ?? [])].some((u) => u !== unit);
+      [...(taken.get(this.rules.titleForm(name))?.get(pos) ?? [])].some((u) => u !== unit);
     const values = {
       genres: 0,
       tags: 0,
@@ -1085,11 +1220,11 @@ export class AudioStage8 {
       noTerms: 0,
     };
     const putValue = this.db.prepare(
-      'INSERT INTO audio_ebook_values (unit_key, field, value_json, calibre_id, decided_at) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO audio_ebook_values (unit_key, field, value_json, calibre_id, decided_at, library) VALUES (?, ?, ?, ?, ?, ?)',
     );
     const putSeries = this.db.prepare(
-      `INSERT INTO audio_ebook_series (unit_key, kind, calibre_id, calibre_series, calibre_index, written_name, reason, current_json, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO audio_ebook_series (unit_key, kind, calibre_id, calibre_series, calibre_index, written_name, reason, current_json, decided_at, library)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const putBook = this.db.prepare(
       `INSERT INTO audio_ebook_books (library_id, calibre_id, uuid, fp, last_modified, title, authors_json, author_sort,
@@ -1107,9 +1242,10 @@ export class AudioStage8 {
     const lostValues = this.db
       .prepare(
         `SELECT v.unit_key, v.field, v.value_json, v.calibre_id, v.decided_at FROM audio_ebook_values v
-         JOIN audio_ebook_pairs p ON p.unit_key = v.unit_key WHERE p.class = 'review' AND p.reason = ?`,
+         JOIN audio_ebook_pairs p ON p.unit_key = v.unit_key
+         WHERE v.library = ? AND p.library = ? AND p.class = 'review' AND p.reason = ?`,
       )
-      .all(LOST) as {
+      .all(this.lib.key, this.lib.key, LOST) as {
       unit_key: string;
       field: string;
       value_json: string;
@@ -1117,16 +1253,16 @@ export class AudioStage8 {
       decided_at: number;
     }[];
     this.db.transaction(() => {
-      this.db.prepare('DELETE FROM audio_ebook_values').run();
+      this.db.prepare('DELETE FROM audio_ebook_values WHERE library = ?').run(this.lib.key);
       for (const r of lostValues)
-        putValue.run(r.unit_key, r.field, r.value_json, r.calibre_id, r.decided_at);
-      this.db.prepare('DELETE FROM audio_ebook_series').run();
+        putValue.run(r.unit_key, r.field, r.value_json, r.calibre_id, r.decided_at, this.lib.key);
+      this.db.prepare('DELETE FROM audio_ebook_series WHERE library = ?').run(this.lib.key);
       const keep = new Set<number>();
       for (const pr of pairs) {
         const e = w.books.get(pr.calibre_id);
         if (!e) continue;
         keep.add(e.id);
-        const terms = ebookTerms(e.tags);
+        const terms = this.rules.terms(e.tags);
         putBook.run(
           cal.libraryId,
           e.id,
@@ -1144,11 +1280,18 @@ export class AudioStage8 {
           now,
         );
         if (terms.genres.length) {
-          putValue.run(pr.unit_key, 'genres', JSON.stringify(terms.genres), e.id, now);
+          putValue.run(
+            pr.unit_key,
+            'genres',
+            JSON.stringify(terms.genres),
+            e.id,
+            now,
+            this.lib.key,
+          );
           values.genres++;
         }
         if (terms.tags.length) {
-          putValue.run(pr.unit_key, 'tags', JSON.stringify(terms.tags), e.id, now);
+          putValue.run(pr.unit_key, 'tags', JSON.stringify(terms.tags), e.id, now, this.lib.key);
           values.tags++;
         }
         if (!terms.genres.length && !terms.tags.length) values.noTerms++;
@@ -1160,8 +1303,8 @@ export class AudioStage8 {
           const cur = (sr?.value ?? []).filter((s) => s.position !== null);
           const agrees = cur.some(
             (s) =>
-              (titleForm(s.name) === titleForm(e.series!) ||
-                (spelling.get(titleForm(e.series!))?.has(s.name) ?? false)) &&
+              (this.rules.titleForm(s.name) === this.rules.titleForm(e.series!) ||
+                (spelling.get(this.rules.titleForm(e.series!))?.has(s.name) ?? false)) &&
               s.position === e.index,
           );
           if (!agrees && cur.length) {
@@ -1175,38 +1318,43 @@ export class AudioStage8 {
               "The store's series differs from Calibre's (shown only; nothing changes)",
               JSON.stringify(sr?.value ?? null),
               now,
+              this.lib.key,
             );
             values.seriesDisagree++;
           }
           continue;
         }
-        const names = spelling.get(titleForm(e.series));
+        const names = spelling.get(this.rules.titleForm(e.series));
         // The spelling the recording's own (guessed) series already has when it names the same series
         // (RDGレッドデータガール for Calibre's レッドデータガール): its folder stays.
-        const ek = titleForm(e.series);
+        const ek = this.rules.titleForm(e.series);
         const own = (sr?.value ?? []).find((x) => {
-          const k = titleForm(x.name);
+          const k = this.rules.titleForm(x.name);
           return k.length >= 2 && (k.includes(ek) || ek.includes(k));
         });
         // The other recordings' spelling only when this title names it too: theirs can be a
         // sub-series (とある飛空士への恋歌 under Calibre's 飛空士シリーズ), never this book's.
         const top = names && names.size ? [...names].sort((a, b) => b[1] - a[1])[0][0] : null;
-        const sibling = top !== null && titleNamesSeries(f.title, top) ? top : null;
+        const sibling = top !== null && this.rules.titleNamesSeries(f.title, top) ? top : null;
         const name = own ? own.name : (sibling ?? e.series);
         const choice = seriesChoice.get(pr.unit_key);
         if (choice === 'none') continue;
         const pos = e.index;
         let why: string | null = null;
         if (choice !== 'calibre') {
-          if (!own && top !== null && sibling === null && titleForm(top) !== ek)
-            why = `Other recordings of Calibre's series 「${e.series}」 carry 「${top}」, which this title doesn't name`;
-          else if (!titleNamesSeries(f.title, e.series) && !titleNamesSeries(f.title, name))
-            why = `Calibre's series 「${e.series}」 is not named in the recording's title`;
+          if (!own && top !== null && sibling === null && this.rules.titleForm(top) !== ek)
+            why = `Other recordings of Calibre's series ${q(e.series)} carry ${q(top)}, which this title doesn't name`;
+          else if (
+            !this.rules.titleNamesSeries(f.title, e.series) &&
+            !this.rules.titleNamesSeries(f.title, name)
+          )
+            why = `Calibre's series ${q(e.series)} is not named in the recording's title`;
           else if (
             pos !== null &&
-            (takenByOther(name, pos, pr.unit_key) || filled.get(titleForm(name))?.has(pos))
+            (takenByOther(name, pos, pr.unit_key) ||
+              filled.get(this.rules.titleForm(name))?.has(pos))
           )
-            why = `Another recording is already #${pos} of 「${name}」`;
+            why = `Another recording is already #${pos} of ${q(name)}`;
         }
         if (why) {
           putSeries.run(
@@ -1219,6 +1367,7 @@ export class AudioStage8 {
             why,
             JSON.stringify(sr?.value ?? null),
             now,
+            this.lib.key,
           );
           values.seriesReview++;
           continue;
@@ -1229,6 +1378,7 @@ export class AudioStage8 {
           JSON.stringify([{ name, position: pos, label: null }]),
           e.id,
           now,
+          this.lib.key,
         );
         putSeries.run(
           pr.unit_key,
@@ -1240,11 +1390,12 @@ export class AudioStage8 {
           choice === 'calibre' ? 'You chose its series' : null,
           JSON.stringify(sr?.value ?? null),
           now,
+          this.lib.key,
         );
         if (pos !== null) {
-          const set = filled.get(titleForm(name)) ?? new Set<number>();
+          const set = filled.get(this.rules.titleForm(name)) ?? new Set<number>();
           set.add(pos);
-          filled.set(titleForm(name), set);
+          filled.set(this.rules.titleForm(name), set);
         }
         values.series++;
       }
@@ -1270,7 +1421,7 @@ export class AudioStage8 {
           p.snapshot?.mtimeMs ?? null,
           p.snapshot?.size ?? null,
           this.audioKey(),
-          EBOOK_RULES_VERSION,
+          this.rules.version,
           now,
         );
     })();
@@ -1288,7 +1439,7 @@ export class AudioStage8 {
       .all(cal.libraryId) as { calibre_id: number }[];
     if (p.total === 0) p.total = todo.length;
     if (todo.length === 0) {
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
       this.setPhase(p, 'gate');
       return 'more';
     }
@@ -1297,7 +1448,7 @@ export class AudioStage8 {
       this.setPhase(p, 'check');
       return 'more';
     }
-    if (this.deps.lock.calibreBusy() || !this.deps.lock.tryAcquire(OWNER, 'audio')) {
+    if (this.deps.lock.calibreBusy() || !this.deps.lock.tryAcquire(this.owner, 'audio')) {
       p.waiting = 'Waiting while the Calibre cleanup uses the disk (Calibre goes first)';
       p.covers.waitMs += 2000;
       this.save(p);
@@ -1309,7 +1460,7 @@ export class AudioStage8 {
     );
     try {
       for (const r of todo.slice(0, COVERS_PER_TURN)) {
-        if (stopped() || this.deps.lock.shouldYield(OWNER)) break;
+        if (stopped() || this.deps.lock.shouldYield(this.owner)) break;
         const e = w.books.get(r.calibre_id);
         let cover: Record<string, unknown> = { path: null, missing: true };
         if (e?.hasCover) {
@@ -1333,7 +1484,7 @@ export class AudioStage8 {
         p.done++;
       }
     } finally {
-      this.deps.lock.release(OWNER);
+      this.deps.lock.release(this.owner);
     }
     this.save(p);
     return 'more';
@@ -1359,7 +1510,10 @@ export class AudioStage8 {
 
   /** The unit a labeled torrent file belongs to (as stage 5's gate finds it). */
   unitFinder(): (torrent: string) => string | null {
-    const s5 = getAudioStage(this.db, 5).progress as { analysisId?: string; stage4Id?: string };
+    const s5 = getAudioStage(this.db, stageRow(this.lib, 5)).progress as {
+      analysisId?: string;
+      stage4Id?: string;
+    };
     const rows = this.db
       .prepare(
         `SELECT m.unit_key, o.inputs_json FROM audio_meta_units m
@@ -1439,15 +1593,15 @@ export class AudioStage8 {
       (field === 'series' && (value === 'calibre' || value === 'none'));
     if (!ok) throw new Error('Not a choice');
     const exists = this.db
-      .prepare('SELECT 1 FROM audio_ebook_pairs WHERE unit_key = ?')
-      .get(unitKey);
+      .prepare('SELECT 1 FROM audio_ebook_pairs WHERE unit_key = ? AND library = ?')
+      .get(unitKey, this.lib.key);
     if (!exists) throw new Error('Not a recording');
     this.db
       .prepare(
-        `INSERT INTO audio_ebook_choices (unit_key, field, value_json, chosen_at) VALUES (?, ?, ?, ?)
+        `INSERT INTO audio_ebook_choices (unit_key, field, value_json, chosen_at, library) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (unit_key, field) DO UPDATE SET value_json = excluded.value_json, chosen_at = excluded.chosen_at`,
       )
-      .run(unitKey, field, JSON.stringify(value), this.now());
+      .run(unitKey, field, JSON.stringify(value), this.now(), this.lib.key);
   }
 
   list(
@@ -1457,9 +1611,12 @@ export class AudioStage8 {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 500);
     const offset = Math.max(opts.offset ?? 0, 0);
     const db = this.db;
+    const lib = this.lib.key;
     if (['auto', 'review', 'none', 'excluded'].includes(kind)) {
       const total = (
-        db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE class = ?').get(kind) as {
+        db
+          .prepare('SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ? AND class = ?')
+          .get(lib, kind) as {
           n: number;
         }
       ).n;
@@ -1470,9 +1627,9 @@ export class AudioStage8 {
                     b.title AS ebook_title, b.series, b.series_index, b.terms_json,
                     (SELECT value_json FROM audio_ebook_choices c WHERE c.unit_key = p.unit_key AND c.field = 'pair') AS choice
              FROM audio_ebook_pairs p LEFT JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
-             WHERE p.class = ? ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
+             WHERE p.library = ? AND p.class = ? ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
           )
-          .all(kind, limit, offset) as Record<string, unknown>[]
+          .all(lib, kind, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
         unitKey: r.unit_key,
         source: r.kind,
@@ -1496,7 +1653,9 @@ export class AudioStage8 {
     if (kind === 'series-fill' || kind === 'series-review' || kind === 'series-disagree') {
       const k = kind.slice('series-'.length);
       const total = (
-        db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_series WHERE kind = ?').get(k) as {
+        db
+          .prepare('SELECT COUNT(*) AS n FROM audio_ebook_series WHERE library = ? AND kind = ?')
+          .get(lib, k) as {
           n: number;
         }
       ).n;
@@ -1505,9 +1664,9 @@ export class AudioStage8 {
           .prepare(
             `SELECT s.*, p.audio_title, (SELECT value_json FROM audio_ebook_choices c WHERE c.unit_key = s.unit_key AND c.field = 'series') AS choice
              FROM audio_ebook_series s JOIN audio_ebook_pairs p ON p.unit_key = s.unit_key
-             WHERE s.kind = ? ORDER BY p.audio_title, s.unit_key LIMIT ? OFFSET ?`,
+             WHERE s.library = ? AND s.kind = ? ORDER BY p.audio_title, s.unit_key LIMIT ? OFFSET ?`,
           )
-          .all(k, limit, offset) as Record<string, unknown>[]
+          .all(lib, k, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
         unitKey: r.unit_key,
         title: r.audio_title,
@@ -1525,9 +1684,9 @@ export class AudioStage8 {
       const total = (
         db
           .prepare(
-            "SELECT COUNT(DISTINCT unit_key) AS n FROM audio_ebook_values WHERE field IN ('genres', 'tags')",
+            "SELECT COUNT(DISTINCT unit_key) AS n FROM audio_ebook_values WHERE library = ? AND field IN ('genres', 'tags')",
           )
-          .get() as { n: number }
+          .get(lib) as { n: number }
       ).n;
       const items = (
         db
@@ -1536,10 +1695,10 @@ export class AudioStage8 {
                     (SELECT value_json FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field = 'genres') AS genres,
                     (SELECT value_json FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field = 'tags') AS tags
              FROM audio_ebook_pairs p JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
-             WHERE p.class = 'auto' AND EXISTS (SELECT 1 FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field IN ('genres', 'tags'))
+             WHERE p.library = ? AND p.class = 'auto' AND EXISTS (SELECT 1 FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field IN ('genres', 'tags'))
              ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
           )
-          .all(limit, offset) as Record<string, unknown>[]
+          .all(lib, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
         unitKey: r.unit_key,
         title: r.audio_title,
@@ -1552,12 +1711,16 @@ export class AudioStage8 {
     }
     if (kind === 'preview') {
       const total = (
-        db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_preview').get() as { n: number }
+        db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_preview WHERE library = ?').get(lib) as {
+          n: number;
+        }
       ).n;
       const items = (
         db
-          .prepare('SELECT * FROM audio_ebook_preview ORDER BY folder_from LIMIT ? OFFSET ?')
-          .all(limit, offset) as Record<string, unknown>[]
+          .prepare(
+            'SELECT * FROM audio_ebook_preview WHERE library = ? ORDER BY folder_from LIMIT ? OFFSET ?',
+          )
+          .all(lib, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
         bookId: r.book_id,
         folderFrom: r.folder_from,
@@ -1584,9 +1747,10 @@ export class AudioStage8 {
         `SELECT p.class, p.kind, p.audio_title, p.audio_authors, p.calibre_id, b.title, b.series, b.series_index,
                 b.terms_json, p.reason
          FROM audio_ebook_pairs p LEFT JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
+         WHERE p.library = ?
          ORDER BY p.class, p.audio_title`,
       )
-      .iterate() as Iterable<Record<string, unknown>>) {
+      .iterate(this.lib.key) as Iterable<Record<string, unknown>>) {
       const t = r.terms_json
         ? (JSON.parse(String(r.terms_json)) as { genres: string[]; tags: string[] })
         : null;
@@ -1621,9 +1785,9 @@ export class AudioStage8 {
     const newReview = (
       this.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE class = 'review' AND first_review_run = ?",
+          "SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ? AND class = 'review' AND first_review_run = ?",
         )
-        .get(runId) as { n: number }
+        .get(this.lib.key, runId) as { n: number }
     ).n;
     return {
       mode: this.mode(),

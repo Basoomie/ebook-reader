@@ -815,10 +815,6 @@ function proposalView(r: Record<string, unknown>) {
   };
 }
 
-/** WP22a: the routes only the Japanese library has (its build, switch, daily run, ebook pass). */
-// WP22b: only the ebook pass (stage 8) is the Japanese library's alone.
-const PRIMARY_ONLY = /^\/cleanup\/audio\/ebooks(?:\/|$)/;
-
 function audioOr503(
   options: CleanupOptions,
   req?: { query: Record<string, unknown>; body?: unknown; path: string },
@@ -838,12 +834,6 @@ function audioOr503(
       : undefined);
   if (!raw || raw === 'japanese') return options.audio;
   if (!audioLibrary(raw)) throw new ApiError(400, 'bad_library', `No audiobook library ${raw}`);
-  if (req && PRIMARY_ONLY.test(req.path))
-    throw new ApiError(
-      400,
-      'not_for_library',
-      `The ${raw} library has no ebook pass (stage 8 is the Japanese library's)`,
-    );
   const svc = options.audioLibraries?.[raw];
   if (!svc)
     throw new ApiError(

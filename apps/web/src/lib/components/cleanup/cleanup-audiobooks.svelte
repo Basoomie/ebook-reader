@@ -108,7 +108,8 @@
   export let api: CleanupApi;
   /**
    * WP22a: the audiobook library shown ('japanese' or 'english'). WP22b: the English library has
-   * stages 1-7 (its own build, switch, daily run and library changes; no ebook pass).
+   * stages 1-7 (its own build, switch, daily run and library changes); English part H2 adds stage 8
+   * (its ebook pass against english-library).
    */
   export let library = 'japanese';
   $: english = library === 'english';

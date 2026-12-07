@@ -4352,6 +4352,33 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 72,
+    name: "English books part H2: the English audiobooks' stage 8",
+    // english-library-plan.md section 6 and part H: stage 8 for the English audio library (its
+    // row 18, audio_library_stages ('english', 8), Off). The pair tables keyed by a recording get
+    // the audio library (default 'japanese': every row there now is the Japanese library's), so
+    // each library's pass reads, replaces and counts only its own rows; the indexes the lists and
+    // counts use lead with it. The tables keyed by the Calibre library (books, known, state) are
+    // apart already (english-library and japanese-library have their own ids).
+    sql: `
+      INSERT OR IGNORE INTO audio_library_stages (library, stage, updated_at)
+        VALUES ('english', 8, 0);
+      ALTER TABLE audio_ebook_pairs ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      ALTER TABLE audio_ebook_choices ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      ALTER TABLE audio_ebook_values ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      ALTER TABLE audio_ebook_series ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      ALTER TABLE audio_ebook_preview ADD COLUMN library TEXT NOT NULL DEFAULT 'japanese';
+      DROP INDEX audio_ebook_pairs_class;
+      CREATE INDEX audio_ebook_pairs_class ON audio_ebook_pairs (library, class, unit_key);
+      CREATE INDEX audio_ebook_pairs_review_run ON audio_ebook_pairs (library, first_review_run);
+      DROP INDEX audio_ebook_series_kind;
+      CREATE INDEX audio_ebook_series_kind ON audio_ebook_series (library, kind, unit_key);
+      CREATE INDEX audio_ebook_values_library ON audio_ebook_values (library, unit_key);
+      CREATE INDEX audio_ebook_choices_library ON audio_ebook_choices (library, field, unit_key);
+      CREATE INDEX audio_ebook_preview_library ON audio_ebook_preview (library, folder_from);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
