@@ -135,11 +135,14 @@ export function putEditionsBack(title: string, file: string): string | null {
     const last = CLOSE.indexOf(text[text.length - 1]);
     if (pair >= 0 && last >= 0 && pair !== last) text = `${OPEN[last]}${text.slice(1)}`;
     const bare = !OPEN.includes(text[0]);
-    // A space beside a bare word only where the file has one (「6巻通常版」 stays as written).
+    // A space beside a bare word only where the file has one (「6巻通常版」 stays as written),
+    // and always after a word that opens the title (「新装版 バイク小説短編集…」).
     const left =
       bare && i > 0 && !/\s/u.test(out[i - 1]) && /\s/u.test(file[m.start - 1] ?? '') ? ' ' : '';
     const right =
-      bare && i < out.length && !/\s/u.test(out[i]) && /\s/u.test(file[m.end] ?? '') ? ' ' : '';
+      bare && i < out.length && !/\s/u.test(out[i]) && (i === 0 || /\s/u.test(file[m.end] ?? ''))
+        ? ' '
+        : '';
     out = `${out.slice(0, i)}${left}${text}${right}${out.slice(i)}`;
   }
   return out.replace(/\s{2,}/gu, ' ').trim();

@@ -94,6 +94,9 @@ describe('item 2: edition words the file prints', () => {
     expect(
       putEditionsBack('年下わんこは噛みつかない', '年下わんこは噛みつかない【デジタル特装版】'),
     ).toBeNull();
+    expect(putEditionsBack('バイク小説短編集 僕は', '新装版バイク小説短編集 僕は')).toBe(
+      '新装版 バイク小説短編集 僕は',
+    );
     // Another title is never touched.
     expect(putEditionsBack('別の本', '裏モノJAPAN 一般版')).toBeNull();
   });

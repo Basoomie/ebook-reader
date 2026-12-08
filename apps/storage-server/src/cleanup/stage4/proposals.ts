@@ -852,6 +852,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     }
     if (prop.class === 'auto') authorsAfter = authors;
     if (prop.class === 'auto' && ndlCredits) ndlAuthorsAuto = true;
+    // An anthology's contributors written automatically: the sort follows them (VS.こち亀).
+    if (prop.class === 'auto' && prop.source === 'anthology') creditsMoved = true;
     authorsProp = out.includes(prop) ? prop : null;
   }
 
