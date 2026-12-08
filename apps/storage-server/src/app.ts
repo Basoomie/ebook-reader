@@ -15,6 +15,7 @@ import type { NativelyLevels } from './natively/levels';
 import type { StoreRatings } from './ratings/service';
 import type { BookReviews } from './reviews/service';
 import type { BookmeterSync } from './bookmeter/service';
+import type { HardcoverSync } from './hardcover/service';
 
 export interface AppOptions {
   config: ServerConfig;
@@ -44,6 +45,8 @@ export interface AppOptions {
   ratings?: StoreRatings | null;
   /** Bookmeter sync (2026-11-25). */
   bookmeter?: BookmeterSync | null;
+  /** Hardcover shelf sync (2026-12-08). */
+  hardcover?: HardcoverSync | null;
   /** Book reviews on the book page (2026-12-02). */
   reviews?: BookReviews | null;
 }
@@ -65,6 +68,7 @@ export function createApp({
   natively,
   ratings,
   bookmeter,
+  hardcover,
   reviews,
 }: AppOptions): Express {
   const app = express();
@@ -121,6 +125,7 @@ export function createApp({
       natively,
       ratings,
       bookmeter,
+      hardcover,
       reviews,
     }),
   );

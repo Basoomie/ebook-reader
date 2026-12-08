@@ -15,8 +15,15 @@ import type { ReviewSpoilers, ReviewStripMode } from './settings';
 export const SITE_NAMES: Record<ReviewSite, string> = {
   bookmeter: '読書メーター',
   amazon_jp: 'Amazon',
-  natively: 'Natively'
+  natively: 'Natively',
+  goodreads: 'Goodreads',
+  amazon: 'Amazon US'
 };
+
+/** English books' sources speak of spoilers in English (Japanese ones: ネタバレ). */
+export function spoilerWord(site: ReviewSite): string {
+  return site === 'goodreads' || site === 'amazon' ? 'spoilers' : 'ネタバレ';
+}
 
 /** Reviews shown at once in the 読書メーター tab; "Show more" adds as many. */
 export const PAGE = 10;
@@ -34,9 +41,22 @@ export function visibleSources(
   return order.filter((s) => (answer.sources[s]?.reviews.length ?? 0) > 0);
 }
 
-/** Every review the book has, all sources together (the ratings menu's entry). */
+/** Amazon US's "Customers say" of an English book (shown beside the card, never a tab). */
+export function amazonUsSummary(answer: BookReviewsAnswer | null): ReviewSet | null {
+  const set = answer?.sources.amazon;
+  return set && set.state === 'ok' && set.summary ? set : null;
+}
+
+/** The sources the panel has something of (the ratings menu's entry): tabs and Amazon US. */
 export function reviewCount(answer: BookReviewsAnswer | null, order: readonly ReviewSite[]) {
-  return visibleSources(answer, order).length;
+  return visibleSources(answer, order).length + (amazonUsSummary(answer) ? 1 : 0);
+}
+
+/** "Paper quality · 36 mention it" (Amazon's topic lines, Japanese or English). */
+export function aspectText(a: string): string {
+  return a
+    .replace(/^([\d,]+)人のお客様が「(.+)」に言及しています$/, '$2 · $1 mention it')
+    .replace(/^([\d,]+) customers? mentions? "(.+)"$/, '$2 · $1 mention it');
 }
 
 /** How spoilers show for this book now: Completed books show everything. */
@@ -113,6 +133,8 @@ export function tabLine(set: ReviewSet): string {
   }
   if (set.site === 'amazon_jp')
     return `The ${set.reviews.length} reviews on Amazon’s page, in Amazon’s order`;
+  if (set.site === 'goodreads')
+    return `The ${set.reviews.length} English reviews on Goodreads’ page, in Goodreads’ order`;
   return 'Learners’ reviews';
 }
 
@@ -142,6 +164,10 @@ export function reviewUrl(site: ReviewSite, siteId: string, r: BookReview): stri
   if (site === 'bookmeter') return `https://bookmeter.com/reviews/${encodeURIComponent(r.id)}`;
   if (site === 'amazon_jp')
     return `https://www.amazon.co.jp/gp/customer-reviews/${encodeURIComponent(r.id)}`;
+  // Goodreads' page data names no link of a review: its book's page (the reviews are there).
+  if (site === 'goodreads')
+    return `https://www.goodreads.com/book/show/${encodeURIComponent(siteId)}`;
+  if (site === 'amazon') return `https://www.amazon.com/dp/${encodeURIComponent(siteId)}`;
   return `https://learnnatively.com/book/${encodeURIComponent(siteId)}/`;
 }
 

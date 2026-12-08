@@ -45,6 +45,8 @@ export interface MatchContext {
   isNext?(bookId: string): boolean;
   /** bookmeter: the 読書メーター lists the book is on (Bookmeter sync's records). */
   bookmeterLists?(bookId: string): ReadonlySet<string>;
+  /** hardcover: the Hardcover shelves the book is on (Hardcover shelf sync's records). */
+  hardcoverLists?(bookId: string): ReadonlySet<string>;
   /**
    * Series figures (series-figures.ts): kept: reads the book's series in its library; with
    * `seriesTab`, rating:/ratings:/readers: read the book's series group. Null: no figure.
@@ -188,6 +190,10 @@ function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boo
       return ctx.audioOnDevice(book.id);
     case 'bookmeter': {
       const lists = ctx.bookmeterLists?.(book.id);
+      return !!lists && term.values.some((v) => lists.has(v));
+    }
+    case 'hardcover': {
+      const lists = ctx.hardcoverLists?.(book.id);
       return !!lists && term.values.some((v) => lists.has(v));
     }
     case 'lang':

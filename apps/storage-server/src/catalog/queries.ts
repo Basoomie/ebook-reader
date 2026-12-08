@@ -24,7 +24,11 @@ import {
   sortCursorSql,
   sortOrderSql,
   sortSelectSql,
+  RATING_SORT_KEY,
+  parseRatingSortMode,
+  ratingSortFor,
 } from './sort';
+import { globalSetting } from '../sync/global-setting';
 
 export interface CatalogUser {
   id: string;
@@ -66,7 +70,7 @@ export interface BookSummary {
    * Store ratings (migration 33): the stores' pooled stars (Amazon and BOOK☆WALKER; `avg` to one
    * decimal), how many rated it, and the Rating sort's score (x1000). Null without one.
    */
-  storeRating: { avg: number; count: number; score: number } | null;
+  storeRating: { avg: number; count: number; score: number; rank: number | null } | null;
   /** 読書メーター's 登録数 (people who logged it); null without one. */
   readers: number | null;
   /**
@@ -163,6 +167,7 @@ interface BookRow {
   rating_x10: number | null;
   rating_count: number | null;
   rating_score: number | null;
+  rating_rank: number | null;
   readers: number | null;
   rating: number | null;
   languages: string | null;
@@ -193,7 +198,7 @@ const BOOK_SELECT = `
   SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, se.name AS series_name,
          b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.word_count, b.description,
          b.natively_level, b.natively_temporary, b.rating_x10, b.rating_count, b.rating_score,
-         b.readers, b.rating, b.languages,
+         b.rating_rank, b.readers, b.rating, b.languages,
          (s.missing_at IS NOT NULL) AS missing, s.has_cover, s.kind AS source_kind,
          s.calibre_path, s.content_hash, s.calibre_last_modified, c.status AS count_status, c.spec AS count_spec,
          (c.source_key = ${SQL_COUNT_SOURCE_KEY}) AS count_key_current
@@ -304,7 +309,12 @@ function attachLists(
     storeRating:
       r.rating_x10 === null || r.rating_x10 === undefined || !r.rating_count
         ? null
-        : { avg: r.rating_x10 / 10, count: r.rating_count, score: r.rating_score ?? 0 },
+        : {
+            avg: r.rating_x10 / 10,
+            count: r.rating_count,
+            score: r.rating_score ?? 0,
+            rank: r.rating_rank ?? null,
+          },
     readers: r.readers ?? null,
     rating: r.rating && r.rating > 0 ? r.rating : null,
     languages: parseLanguages(r.languages),
@@ -495,7 +505,10 @@ export function planBooks(
   const limit = Math.min(Math.max(1, opts.limit ?? DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE);
   const { conds, regex } = listConditions(db, user, opts);
   const bySeriesIndex = !opts.sort && opts.group?.by === 'series' && opts.group.name !== null;
-  const sort = opts.sort ?? DEFAULT_BOOK_SORT;
+  const sort = ratingSortFor(
+    opts.sort ?? DEFAULT_BOOK_SORT,
+    parseRatingSortMode(globalSetting(db, user.id, RATING_SORT_KEY)),
+  );
   const order = bySeriesIndex
     ? 'ORDER BY IFNULL(b.series_index, -1), b.added_at, b.id'
     : sortOrderSql(sort);

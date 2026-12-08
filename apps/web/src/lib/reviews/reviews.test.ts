@@ -6,12 +6,17 @@
 
 import { describe, expect, it } from 'vitest';
 import type { BookReview, BookReviewsAnswer, ReviewSet } from '$lib/library/api';
+import { reviewOrder } from './settings';
 import {
+  amazonUsSummary,
+  aspectText,
   listedReviews,
   readingMoreText,
+  reviewCount,
   reviewUrl,
   settingText,
   spoilerMode,
+  spoilerWord,
   stripCards,
   tabLine,
   visibleSources
@@ -133,6 +138,57 @@ describe('book reviews on the book page', () => {
     );
     expect(reviewUrl('natively', 'b4ca9f0024', review('x'))).toBe(
       'https://learnnatively.com/book/b4ca9f0024/'
+    );
+  });
+});
+
+describe('English books (Goodreads part B)', () => {
+  const english: BookReviewsAnswer = {
+    sources: {
+      goodreads: set('goodreads', [review('g1'), review('g2')]),
+      amazon: set('amazon', [], { summary: 'Customers praise the prose.', aspects: [] })
+    },
+    readersSay: null
+  } as unknown as BookReviewsAnswer;
+
+  it('orders Japanese sources first, then the English, each only from its own list', () => {
+    expect(reviewOrder(['natively', 'bookmeter', 'goodreads'], ['goodreads', 'amazon_jp'])).toEqual(
+      ['natively', 'bookmeter', 'goodreads']
+    );
+    expect(reviewOrder(['bookmeter'], [])).toEqual(['bookmeter']);
+  });
+
+  it("counts Amazon US's summary as something to show, never as a tab", () => {
+    const order = reviewOrder(['bookmeter', 'amazon_jp', 'natively'], ['goodreads']);
+    expect(visibleSources(english, order)).toEqual(['goodreads']);
+    expect(amazonUsSummary(english)?.summary).toBe('Customers praise the prose.');
+    expect(reviewCount(english, order)).toBe(2);
+    expect(reviewCount(answer, order)).toBe(visibleSources(answer, order).length);
+    expect(amazonUsSummary(null)).toBeNull();
+  });
+
+  it("reads Amazon's topic lines in either language", () => {
+    expect(aspectText('36 customers mention "Paper quality"')).toBe(
+      'Paper quality · 36 mention it'
+    );
+    expect(aspectText('1 customer mentions "Value"')).toBe('Value · 1 mention it');
+    expect(aspectText('12人のお客様が「読みやすさ」に言及しています')).toBe(
+      '読みやすさ · 12 mention it'
+    );
+    expect(aspectText('plain')).toBe('plain');
+  });
+
+  it("words Goodreads' tab, spoilers and links in English", () => {
+    expect(tabLine(english.sources.goodreads!)).toBe(
+      'The 2 English reviews on Goodreads’ page, in Goodreads’ order'
+    );
+    expect(spoilerWord('goodreads')).toBe('spoilers');
+    expect(spoilerWord('bookmeter')).toBe('ネタバレ');
+    expect(reviewUrl('goodreads', '27221494', review('kca://review:x'))).toBe(
+      'https://www.goodreads.com/book/show/27221494'
+    );
+    expect(reviewUrl('amazon', 'B000000E01', review('r'))).toBe(
+      'https://www.amazon.com/dp/B000000E01'
     );
   });
 });

@@ -15,7 +15,7 @@ import { waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
 import { writeDecisions } from '../ai-decide/values';
 import { getSettings } from '../settings';
-import { getStage } from '../stages';
+import { currentAnalysisId, getStage } from '../stages';
 import { inManga, mangaBooks } from '../format-gate';
 import { storedAiValues } from '../stage4/ai-decide';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
@@ -70,17 +70,42 @@ export class ArrivalStage5 {
    * best guess (2026-12-06: さくら荘 2, 4-6 would have been tagged ライトノベル, 涼宮ハルヒの憂鬱(3)
    * 画像のみ).
    */
-  private formats(view: Stage4Progress): Map<string, Format> {
+  private formats(view: Stage4Progress, uuids: readonly string[]): Map<string, Format> {
     const map = new Map<string, Format>();
+    const ownRun = new Set<string>();
     for (const r of this.db
       .prepare(
-        `SELECT calibre_uuid, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
-         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?
-           AND class = 'auto'`,
+        `SELECT calibre_uuid, new_json, class FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'format' AND analysis_id = ?`,
       )
-      .all(view.libraryId, view.analysisId) as { calibre_uuid: string; new_json: string }[]) {
+      .all(view.libraryId, view.analysisId) as {
+      calibre_uuid: string;
+      new_json: string;
+      class: string;
+    }[]) {
+      ownRun.add(r.calibre_uuid);
+      if (r.class !== 'auto') continue;
       const v = JSON.parse(r.new_json) as unknown;
       if (typeof v === 'string' && FORMATS.has(v)) map.set(r.calibre_uuid, v as Format);
+    }
+    // The library's own stage 4 decides the run's books again (rules 29, ai-step.ts withArrivals)
+    // and its proposals take the place of the run's (analysis.ts writeProposals deletes them). A
+    // book with no format proposal of the run left takes the library's automatic one: run 58's
+    // held changes were proposed again with no format at all (2026-12-08, 801 manga lost マンガ).
+    const lib = currentAnalysisId(this.db, view.libraryId, 4);
+    if (lib && lib !== view.analysisId) {
+      const q = this.db.prepare(
+        `SELECT new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'format'
+           AND state = 'proposed' AND class = 'auto' AND analysis_id = ? LIMIT 1`,
+      );
+      for (const uuid of uuids) {
+        if (ownRun.has(uuid)) continue;
+        const r = q.get(view.libraryId, uuid, lib) as { new_json: string } | undefined;
+        if (!r) continue;
+        const v = JSON.parse(r.new_json) as unknown;
+        if (typeof v === 'string' && FORMATS.has(v)) map.set(uuid, v as Format);
+      }
     }
     return map;
   }
@@ -125,7 +150,7 @@ export class ArrivalStage5 {
     prog.listHash = vocab.hash;
     const key = (u: string) => `${view.libraryId}:${u}`;
     if (prog.phase === 'evidence') {
-      const formats = this.formats(view);
+      const formats = this.formats(view, uuids);
       const items: { key: string; evidence: Stage5Item; labeled: boolean }[] = [];
       for (const uuid of uuids) {
         const inp = this.deps.analysis.aiInputs(view, uuid);
@@ -237,7 +262,7 @@ export class ArrivalStage5 {
     const vocab = effectiveVocab(settings.tagList);
     const snap = this.deps.analysis.loadSnapshot(view.libraryId);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
-    const formats = this.formats(view);
+    const formats = this.formats(view, uuids);
     const heldOf = this.held(view.libraryId);
     const ownOf = this.db.prepare(
       `SELECT value_json FROM ai_values WHERE stage = 'calibre5' AND item_key = ? AND field = ?`,

@@ -17,7 +17,9 @@
  * Genres, story tags and the anime adaptation (decided from the sources only, `mangaOwn`) only in
  * the manga library too: in another library a book is judged manga by stage 4's format alone,
  * which can be a novel's scan (STEINS;GATE 閉時曲線のエピグラフ in japanese-library: both models
- * said manga), so only the approved removals are written there.
+ * said manga), so only the approved removals are written there. Except a new arrival the three
+ * facts of arrival-manga.ts call manga (stage 4's format, a manga folder, almost no text): it is
+ * held as a book of the manga library (2026-12-08, the user's A1), so the move takes it tagged.
  */
 import type Database from 'better-sqlite3';
 import { inManga, isMangaLibrary, mangaBooks, pausesByGroup } from '../format-gate';
@@ -72,6 +74,11 @@ export function stage5Holds(
   libraryId: string,
   pauses: FieldPause[],
   tagList: TagListSetting,
+  /**
+   * New arrivals' manga outside the manga library (arrival-manga.ts): a book this says yes to is
+   * held as a book of the manga library when its change adds マンガ.
+   */
+  arrivalManga: (uuid: string) => boolean = () => false,
 ): (uuid: string, newJson: string, evidenceJson?: string | null) => boolean {
   const gate = pauses.filter((p) => GATE_REASONS.has(p.reason));
   if (pauses.some((p) => !GATE_REASONS.has(p.reason) && p.field === 'tags')) return () => true;
@@ -105,7 +112,14 @@ export function stage5Holds(
     if (isManga) {
       if (change.remove.some((l) => formatLabels.has(l.toLowerCase()))) return true;
       if (change.add.length > 0) {
-        if (!mangaLibrary) return true;
+        // A new arrival the three facts call manga (arrival-manga.ts) is held as a book of the
+        // manga library: マンガ with the terms decided for it from the sources, the checks below
+        // as there (the user's A1, 2026-12-08: the move then takes it with its tags).
+        if (
+          !mangaLibrary &&
+          !(change.add.some((l) => l.toLowerCase() === mangaLabel) && arrivalManga(uuid))
+        )
+          return true;
         const title = titleOf(evidenceJson);
         if (title === null || NOT_A_STORY_TITLE.test(title)) return true;
         for (const l of change.add) {

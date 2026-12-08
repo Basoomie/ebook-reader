@@ -59,7 +59,9 @@ const SETTINGS_FILES = [
   // English library part G: the languages counted in words (2026-12-03)
   'lib/library/count-unit.ts',
   // Hide the Audiobook section for chosen libraries or tags (2026-12-04)
-  'lib/audio/audiobook-hide.ts'
+  'lib/audio/audiobook-hide.ts',
+  // The Rating sort across languages (English books' ratings, 2026-12-08)
+  'lib/library/rating-sort-settings.ts'
 ];
 
 /** Keys and value types declared with writable*LocalStorageSubject()('key', ...). */
@@ -138,9 +140,9 @@ describe('settings registry', () => {
     ]) {
       expect(settingScope(key), key).toBe('local');
     }
-    expect(keysWithScope('global')).toHaveLength(53); // + tagLabelsMixed (one tag across languages, 2026-12-07) + audiobookHideFor (hide the Audiobook section, 2026-12-04) + wordCountLanguages (English library part G, 2026-12-03) + reviewSpoilers (book reviews, 2026-12-02) + 4 recently viewed kinds (recentlyViewedBooks, recentlyViewedSeries, recentlyViewedAuthors, recentlyViewedTags; 2026-11-30) + 3 Overview (overviewOnCollections, overviewLevelBooks, overviewPaceDays; 2026-11-28) + 4 series figures (seriesKeptMinReaders, seriesKeptNeighbourPercent, seriesKeptMaxPercent, seriesKeptMinMonths; 2026-11-26) + 2 next in your series (nextInSeriesOn, nextInSeriesBonus; 2026-11-25) + searchHeaderButton (search palette step 2) + 2 search help (searchSuggestionsOn, searchReadsAsOn; 2026-11-24) + 5 recently viewed (recentlyViewedOn, recentlyViewedDwellSeconds, recentlyViewedKeep, recentlyViewedKeepBooks, recentlyViewedKeepDays; 2026-11-24) + libraryThemes (library themes, 2026-11-24) + 4 search history (searchHistoryOn, searchHistoryLimit, bookSearchHistoryOn, bookSearchHistoryLimit; 2026-11-24) + 15 + ankiAutoEnrich (Phase 8) + ankiAutoEnrichSeconds + ttsDialoguePauseMs (Phase 12 session 4) + speakerUnsureBelow (session 5) + summaryLanguages (book summaries session 3) + summarySpoilerBlur (session 4) + summaryAutoOnFirstCompletion (session 4b) + summaryRecapAuto (book summaries session 5)
+    expect(keysWithScope('global')).toHaveLength(54); // + ratingSortAcrossLanguages (English books' ratings, 2026-12-08) + tagLabelsMixed (one tag across languages, 2026-12-07) + audiobookHideFor (hide the Audiobook section, 2026-12-04) + wordCountLanguages (English library part G, 2026-12-03) + reviewSpoilers (book reviews, 2026-12-02) + 4 recently viewed kinds (recentlyViewedBooks, recentlyViewedSeries, recentlyViewedAuthors, recentlyViewedTags; 2026-11-30) + 3 Overview (overviewOnCollections, overviewLevelBooks, overviewPaceDays; 2026-11-28) + 4 series figures (seriesKeptMinReaders, seriesKeptNeighbourPercent, seriesKeptMaxPercent, seriesKeptMinMonths; 2026-11-26) + 2 next in your series (nextInSeriesOn, nextInSeriesBonus; 2026-11-25) + searchHeaderButton (search palette step 2) + 2 search help (searchSuggestionsOn, searchReadsAsOn; 2026-11-24) + 5 recently viewed (recentlyViewedOn, recentlyViewedDwellSeconds, recentlyViewedKeep, recentlyViewedKeepBooks, recentlyViewedKeepDays; 2026-11-24) + libraryThemes (library themes, 2026-11-24) + 4 search history (searchHistoryOn, searchHistoryLimit, bookSearchHistoryOn, bookSearchHistoryLimit; 2026-11-24) + 15 + ankiAutoEnrich (Phase 8) + ankiAutoEnrichSeconds + ttsDialoguePauseMs (Phase 12 session 4) + speakerUnsureBelow (session 5) + summaryLanguages (book summaries session 3) + summarySpoilerBlur (session 4) + summaryAutoOnFirstCompletion (session 4b) + summaryRecapAuto (book summaries session 5)
     expect(keysWithScope('device')).toHaveLength(
-      95 +
+      96 +
         2 +
         77 +
         1 +
@@ -164,8 +166,9 @@ describe('settings registry', () => {
         3 +
         3 +
         1 +
-        2
-    ); // + 2 What readers say (readersSayPanel, readersSayBookPage; 2026-12-06), + pacerWordsPerMinute (English library part G, 2026-12-03), + 3 book reviews (reviewSources, reviewAmazonSummary, reviewStrip; 2026-12-02), + 3 Overview (libraryOverviewSections, libraryOverviewGenreSort, libraryOverviewAuthorSort; 2026-11-28), + bookRatingParts (store ratings, 2026-11-25), + cleanupLibrariesAs (manga part B), + searchPaletteCtrlK (search palette step 2), + 2 library theme picks (libraryLightTheme, libraryDarkTheme; 2026-11-24), + 2 collection views (collectionGroupsAs, collectionSectionsBy), + 2 summary layouts (summaryCharacterLayout, summaryRelationshipLayout; book summaries session 4), + 3 Calibre editing (bookEditAs, seriesEditAs, bookRatingEmpty), + 4 book links (bookLinks, bookLinksPlacement, bookLinksMoreAs, bookLinksSearch), + libraryServerCheckSeconds, + 8 pacer (Phase 10), + bookIllustrationsPosition (Season 2 §6), + 2 on-track dot (Season 2 §9), + 4 read-aloud (Phase 12), + 2 Notes sorts (notesBookSort, notesHighlightSort), + 2 select-mode downloads (libraryBulkDownloadMode, libraryDownloadConfirmGb), + libraryCoverBlur (Hidden covers), + readerToolbar and readerBottomBar - the 3 bottom-bar switches they replace (reader toolbars session 1)
+        2 +
+        1
+    ); // + reviewSourcesEnglish (English books' reviews, 2026-12-08), + bookRatingPartsHiddenEn (English books' ratings, 2026-12-08), + 2 What readers say (readersSayPanel, readersSayBookPage; 2026-12-06), + pacerWordsPerMinute (English library part G, 2026-12-03), + 3 book reviews (reviewSources, reviewAmazonSummary, reviewStrip; 2026-12-02), + 3 Overview (libraryOverviewSections, libraryOverviewGenreSort, libraryOverviewAuthorSort; 2026-11-28), + bookRatingParts (store ratings, 2026-11-25), + cleanupLibrariesAs (manga part B), + searchPaletteCtrlK (search palette step 2), + 2 library theme picks (libraryLightTheme, libraryDarkTheme; 2026-11-24), + 2 collection views (collectionGroupsAs, collectionSectionsBy), + 2 summary layouts (summaryCharacterLayout, summaryRelationshipLayout; book summaries session 4), + 3 Calibre editing (bookEditAs, seriesEditAs, bookRatingEmpty), + 4 book links (bookLinks, bookLinksPlacement, bookLinksMoreAs, bookLinksSearch), + libraryServerCheckSeconds, + 8 pacer (Phase 10), + bookIllustrationsPosition (Season 2 §6), + 2 on-track dot (Season 2 §9), + 4 read-aloud (Phase 12), + 2 Notes sorts (notesBookSort, notesHighlightSort), + 2 select-mode downloads (libraryBulkDownloadMode, libraryDownloadConfirmGb), + libraryCoverBlur (Hidden covers), + readerToolbar and readerBottomBar - the 3 bottom-bar switches they replace (reader toolbars session 1)
     expect(keysWithScope('local')).toHaveLength(7); // + summaryViewLang (book summaries session 4) + descriptionViewLang (session 4b)
   });
 

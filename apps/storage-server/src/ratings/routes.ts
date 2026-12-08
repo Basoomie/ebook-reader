@@ -11,7 +11,7 @@ import express, { Router } from 'express';
 import { ApiError } from '../api/errors';
 import type { StoreRatings } from './service';
 import { RatingSettingsError, saveRatingSettings } from './settings';
-import { readScoreParams, type RatingRow } from './store';
+import { bookGroup, readScoreParams, type RatingExtra, type RatingRow } from './store';
 
 export interface SiteFigure {
   /** Stars out of 5 (null on 読書メーター). */
@@ -22,10 +22,20 @@ export interface SiteFigure {
   reviews: number | null;
   state: RatingRow['state'];
   checkedAt: number;
+  /** Goodreads: ratings per star 1-5, currently reading, want to read (absent elsewhere). */
+  extra?: RatingExtra;
 }
 
 function figure(r: RatingRow): SiteFigure {
-  return { avg: r.avg, count: r.count, reviews: r.reviews, state: r.state, checkedAt: r.checkedAt };
+  const f: SiteFigure = {
+    avg: r.avg,
+    count: r.count,
+    reviews: r.reviews,
+    state: r.state,
+    checkedAt: r.checkedAt,
+  };
+  if (r.extra) f.extra = r.extra;
+  return f;
 }
 
 export function createRatingsRouter(ratings: StoreRatings | null): Router {
@@ -48,6 +58,8 @@ export function createRatingsRouter(ratings: StoreRatings | null): Router {
     const { rows, refreshing } = service.forBook(bookId, req.query.fresh === '1');
     const sites: Record<string, SiteFigure> = {};
     for (const r of rows) sites[r.site] = figure(r);
+    // `group` (migration 43): 'en' = the pooled figure is Goodreads + Amazon US and `readers`
+    // Goodreads' ratings; 'ja' = Amazon + BOOK☆WALKER and 読書メーター's 登録数, as before.
     res.json({
       pooled:
         book.rating_x10 !== null && book.rating_count !== null
@@ -56,6 +68,7 @@ export function createRatingsRouter(ratings: StoreRatings | null): Router {
       readers: book.readers,
       sites,
       refreshing,
+      group: bookGroup(service.db, bookId),
     });
   });
 
@@ -75,6 +88,7 @@ export function createRatingsRouter(ratings: StoreRatings | null): Router {
       ...service.progress(),
       settings: service.settings(),
       score: readScoreParams(service.db),
+      scoreEn: readScoreParams(service.db, 'en'),
     });
   });
 

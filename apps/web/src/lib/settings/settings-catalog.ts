@@ -211,6 +211,17 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     keywords:
       'bookmeter 読書メーター sync read reading want wish 読みたい本 読んだ本 completed account manga'
   },
+  // Hardcover shelf sync (2026-12-08): after 読書メーター.
+  {
+    id: 'library-hardcover',
+    tab: 'Library',
+    jp: '本棚',
+    title: 'Hardcover',
+    description:
+      'Your Hardcover shelves in the reader: books you read there marked Completed (each read), Want to Read as a collection. English libraries. Kept on the library server, the same on every device. Nothing is written to Hardcover.',
+    keywords:
+      'hardcover goodreads sync shelves read reading want to read did not finish paused dnf completed token api english'
+  },
   // Book summaries session 4: after Book page.
   {
     id: 'library-summaries',
@@ -1268,6 +1279,14 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'bookmeter 読書メーター account user profile check now not matched link log'
   },
   {
+    id: 'hardcover-sync',
+    section: 'library-hardcover',
+    title: 'Token and shelves',
+    description:
+      'Your Hardcover API token (kept encrypted on the library server, never shown again), the libraries matched, how often, and the books that need you: changes waiting and Not matched.',
+    keywords: 'hardcover token api key check now not matched link shelves'
+  },
+  {
     id: 'summary-auto',
     section: 'library-summaries',
     title: 'Make a summary when a book is first completed',
@@ -1298,16 +1317,16 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-reviews',
     title: 'Sources and their order',
     description:
-      'The tabs of the reviews panel, in this order. A source with no reviews for a book is left out. This device only.',
-    keywords: 'reviews sources tabs order bookmeter 読書メーター amazon natively'
+      'The tabs of the reviews panel, in this order: Japanese books’ sources, and Goodreads for English books. A source with no reviews for a book is left out. This device only.',
+    keywords: 'reviews sources tabs order bookmeter 読書メーター amazon natively goodreads english'
   },
   {
     id: 'review-amazon-summary',
     section: 'library-reviews',
     title: 'Amazon’s AI summary',
     description:
-      'Shown above Amazon’s reviews when Amazon has one (written by Amazon’s AI from its reviews). This device only.',
-    keywords: 'amazon ai summary お客様のご意見 aspects'
+      'Shown above Amazon’s reviews when Amazon has one (written by Amazon’s AI from its reviews); for an English book, Amazon US’s “Customers say” beside What readers say. This device only.',
+    keywords: 'amazon ai summary お客様のご意見 aspects customers say amazon us english'
   },
   {
     id: 'review-strip',
@@ -1432,9 +1451,18 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-book-page',
     title: 'Store ratings',
     description:
-      'Other readers’ ratings from Amazon and BOOK☆WALKER (and 読書メーター’s readers and Natively’s learners) on the book page, for the Rating, Most rated and Most read sorts and the rating:, ratings: and readers: searches. Which ones this device shows; the rest is kept on the library server.',
+      'Other readers’ ratings from Amazon and BOOK☆WALKER (and 読書メーター’s readers and Natively’s learners; for English books Goodreads and Amazon US) on the book page, for the Rating, Most rated and Most read sorts and the rating:, ratings: and readers: searches. Which ones this device shows; the rest is kept on the library server.',
     keywords:
-      'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively sort rating: ratings: readers: myrating:'
+      'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively goodreads sort rating: ratings: readers: myrating:'
+  },
+  // English books' ratings (2026-12-08): how the Rating sort compares the languages.
+  {
+    id: 'rating-sort-languages',
+    section: 'library-book-page',
+    title: 'Rating sort across languages',
+    description:
+      'Goodreads readers rate lower than Japanese store readers. Within each language: every book is placed against its own language’s books, so a good English book sits beside a good Japanese one. By stars: the rating itself. Within one language both give the same order.',
+    keywords: 'rating sort language english japanese goodreads amazon stars rank'
   },
   // Hide the Audiobook section for chosen libraries or tags (2026-12-04, manga-library.md
   // "After E"): one synced setting.

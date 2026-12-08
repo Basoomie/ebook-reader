@@ -773,7 +773,11 @@ export const ARRIVAL_PICTURES_VERSION = 2;
  * stored decisions, before a later On run writes what earlier runs held (heldAnalyses): the
  * library's stage 5 had deleted them (2026-12-06, manga books without a format tag).
  */
-export const S5_REDO_VERSION = 1;
+export const S5_REDO_VERSION = 2;
+// 2 (2026-12-08): proposed again with the library's automatic format where stage 4's own decide
+// had taken the run's format proposals over (version 1 proposed run 58's 805 held changes with
+// no format: 801 manga lost マンガ), and the held changes of a manga outside the manga library
+// written with their terms (stage5/hold.ts, the user's A1).
 
 /**
  * The earlier On runs of a library whose held stage-5 changes are proposed again (S5_REDO_VERSION):

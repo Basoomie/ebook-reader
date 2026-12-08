@@ -17,6 +17,8 @@ import type { AiStageSpec } from '../ai/types';
 import type { StoredReview, ReviewSite } from './store';
 
 export const READERS_SAY_PROMPT = 'rs2';
+/** English books' write and check prompts (2026-12-08). */
+export const READERS_SAY_PROMPT_EN = 'rs2en';
 export const READERS_SAY_EVIDENCE_VERSION = 1;
 
 export type ReadersSayRole = 'writer' | 'checker';
@@ -39,15 +41,23 @@ export interface ModelReview {
   text: string;
 }
 
-const TAG: Record<ReviewSite, string> = { bookmeter: 'B', amazon_jp: 'A', natively: 'N' };
+const TAG: Record<ReviewSite, string> = {
+  bookmeter: 'B',
+  amazon_jp: 'A',
+  natively: 'N',
+  goodreads: 'G',
+  // Amazon US keeps no reviews (its "Customers say" is shown beside the card, never mixed in).
+  amazon: 'U',
+};
 
 /**
  * The reviews a card may use: only spoiler-free ones (no 読書メーター flag, no ネタバレ in the
- * writer's own words; Natively's marked parts removed), numbered per site in the order kept.
+ * writer's own words; Natively's marked parts removed; for Goodreads no flag and no announced
+ * spoilers), numbered per site in the order kept.
  */
 export function freeReviews(sets: Partial<Record<ReviewSite, StoredReview[]>>): ModelReview[] {
   const out: ModelReview[] = [];
-  for (const site of ['bookmeter', 'amazon_jp', 'natively'] as const) {
+  for (const site of ['bookmeter', 'amazon_jp', 'natively', 'goodreads'] as const) {
     let i = 0;
     for (const r of sets[site] ?? []) {
       if (r.spoiler === 'flag' || r.spoiler === 'self') continue;
@@ -75,7 +85,7 @@ export function freeReviews(sets: Partial<Record<ReviewSite, StoredReview[]>>): 
 }
 
 export interface ReadersSayMinimum {
-  /** Spoiler-free 読書メーター + Amazon reviews. */
+  /** Spoiler-free 読書メーター + Amazon reviews (an English book: Goodreads'). */
   minReviews: number;
   /** Or this many from 読書メーター alone. */
   minBookmeter: number;
@@ -100,12 +110,14 @@ export function cardInputs(all: ModelReview[], m: ReadersSayMinimum): CardInputs
   const bm = all.filter((r) => r.site === 'bookmeter');
   const amz = all.filter((r) => r.site === 'amazon_jp');
   const nat = all.filter((r) => r.site === 'natively');
-  const main = bm.length + amz.length >= m.minReviews || bm.length >= m.minBookmeter;
+  // English books (2026-12-08): Goodreads' reviews count as 読書メーター + Amazon's do.
+  const gr = all.filter((r) => r.site === 'goodreads');
+  const main = bm.length + amz.length + gr.length >= m.minReviews || bm.length >= m.minBookmeter;
   const learners = nat.length >= m.minLearners;
   return {
     main,
     learners,
-    reviews: [...(main ? [...bm, ...amz] : []), ...(learners ? nat : [])],
+    reviews: [...(main ? [...bm, ...amz, ...gr] : []), ...(learners ? nat : [])],
   };
 }
 
@@ -214,6 +226,24 @@ Write what readers think of the book, not what happens in it:
 - When the message says LEARNERS LINE: yes, also write a "learners" line from the Natively reviews only: what learners say about difficulty (vocabulary, grammar, furigana, slang, length, pace for learners), citing them. When it says no, or the learners say nothing about difficulty, give the learners line an empty text and no cites.
 - Write in the language the message names (the book's language), even for reviews written in another language. Plain, natural style like a book blurb.`;
 
+/**
+ * An English book's card (2026-12-08): the same rules, from Goodreads' reviews, with English
+ * examples (its own stages, so a Japanese card's questions and answers are unchanged).
+ */
+const WRITE_SYSTEM_EN = `You write the "What readers say" card for a book in a reading app.
+You get the book's title, author and publisher's description, and reviews from Goodreads (G…) and, when there are any, Natively (N…, written by language learners). Reviews flagged as spoilers or announcing spoilers were already removed, but some remaining reviews may still reveal the plot.
+
+Write what readers think of the book, not what happens in it:
+- 3 to 6 points. ONE view per point, in ONE short sentence: the overall reception, a thing readers liked, a thing they criticised, who it suits, how it compares with the series' other volumes. Two things readers liked are two points. Never join views with "and", "while", "but also".
+- A point cites ONLY reviews that say that exact view, every one of them. If a review says only half of a point, split the point or leave that review out.
+- Each point cites the ids of every review that says it. The app shows each point with its number of reviews ("5 reviews"), so NEVER put how many readers or how widespread a view is into the words: no many, most, several, some, a few, few, all, almost all, one reader, readers widely, the majority, numerous. Write the view itself ("The prose is praised as vivid", "The pacing felt rushed"). Also never "stands out", "a common complaint", "frequently".
+- The "overall" point says only which way the reception leans (well received / mixed / poorly received), and cites every review that leans that way.
+- Never reveal plot, twists, deaths, who ends up with whom, the ending, or any event the publisher's description does not give. Never settle something the description leaves open (whether a romance works out, whether a hope comes true). Also no hints: never tie readers' strong emotions (tears, shock, grief) to a named character or a specific event ("the chapter about X left readers in tears" hints at X's fate). Reactions to the book as a whole are fine ("the ending surprised readers", "readers cried").
+- Use only what the reviews say; add nothing from your own knowledge of the book.
+- When the message says MAIN POINTS: no, there are only learner reviews: give no points (an empty list), only the learners line.
+- When the message says LEARNERS LINE: yes, also write a "learners" line from the Natively reviews only: what learners say about difficulty (vocabulary, grammar, slang, length, pace for learners), citing them. When it says no, or the learners say nothing about difficulty, give the learners line an empty text and no cites.
+- Write in the language the message names (the book's language), even for reviews written in another language. Plain, natural style like a book blurb.`;
+
 export const WRITE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -281,6 +311,12 @@ Judge each point's OWN TEXT (not the reviews it cites):
 
 Also judge the card as a whole:
 - "missing": the most important view several reviews share that no point mentions, or "".`;
+
+/** An English book's check: the same, with its review ids (G…, N…). */
+const CHECK_SYSTEM_EN = CHECK_SYSTEM.replace('(ids B…, A…, N…)', '(ids G…, N…)').replace(
+  '(many, most, some, 多く, 一部…)',
+  '(many, most, some, a few…)',
+);
 
 export const CHECK_SCHEMA = {
   type: 'object',
@@ -436,10 +472,11 @@ function spec<E>(
   userText: (e: E) => string,
   schema: Record<string, unknown>,
   parseAnswer: (raw: unknown) => Record<string, unknown> | null,
+  english = false,
 ): AiStageSpec<E, ReadersSayRole> {
   return {
-    stage: `rs.${step}${direct ? '' : '.b'}`,
-    promptVersion: READERS_SAY_PROMPT,
+    stage: `rs.${step}${direct ? '' : '.b'}${english ? '.en' : ''}`,
+    promptVersion: english ? READERS_SAY_PROMPT_EN : READERS_SAY_PROMPT,
     tasks: READERS_SAY_TASKS,
     system,
     userText,
@@ -459,20 +496,29 @@ export interface ReadersSaySpecs {
   translate: AiStageSpec<TranslateEvidence, ReadersSayRole>;
 }
 
-function specsFor(direct: boolean): ReadersSaySpecs {
+function specsFor(direct: boolean, english = false): ReadersSaySpecs {
   return {
     write: spec<WriteEvidence>(
       'write',
       direct,
-      WRITE_SYSTEM,
+      english ? WRITE_SYSTEM_EN : WRITE_SYSTEM,
       (e) =>
         `WRITE IN: ${e.lang}\nMAIN POINTS: ${e.main ? 'yes' : 'no'}\nLEARNERS LINE: ${
           e.learners ? 'yes' : 'no'
         }\n\n${e.block}`,
       WRITE_SCHEMA,
       parseWrite,
+      english,
     ),
-    check: spec<CheckEvidence>('check', direct, CHECK_SYSTEM, checkText, CHECK_SCHEMA, parseCheck),
+    check: spec<CheckEvidence>(
+      'check',
+      direct,
+      english ? CHECK_SYSTEM_EN : CHECK_SYSTEM,
+      checkText,
+      CHECK_SCHEMA,
+      parseCheck,
+      english,
+    ),
     rewrite: spec<RewriteEvidence>(
       'rewrite',
       direct,
@@ -503,12 +549,19 @@ function specsFor(direct: boolean): ReadersSaySpecs {
 
 export const DIRECT_SPECS = specsFor(true);
 export const BATCH_SPECS = specsFor(false);
+/** An English book's card (Goodreads' reviews): its own write and check stages. */
+export const DIRECT_SPECS_EN = specsFor(true, true);
+export const BATCH_SPECS_EN = specsFor(false, true);
 export const ALL_SPECS: AiStageSpec<unknown, ReadersSayRole>[] = [
   ...Object.values(DIRECT_SPECS),
   DIRECT_SPECS.translate,
   BATCH_SPECS.write,
   BATCH_SPECS.check,
   BATCH_SPECS.rewrite,
+  DIRECT_SPECS_EN.write,
+  DIRECT_SPECS_EN.check,
+  BATCH_SPECS_EN.write,
+  BATCH_SPECS_EN.check,
 ].filter((s, i, a) => a.findIndex((x) => x.stage === s.stage) === i) as AiStageSpec<
   unknown,
   ReadersSayRole

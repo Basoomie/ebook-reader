@@ -24,7 +24,12 @@
   import { createEventDispatcher } from 'svelte';
   import type { BookReviewsAnswer, ReviewSite } from '$lib/library/api';
   import { SITE_NAMES, stripCards } from '$lib/reviews/reviews';
-  import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
+  import {
+    reviewOrder,
+    reviewSources$,
+    reviewSourcesEnglish$,
+    reviewStrip$
+  } from '$lib/reviews/settings';
 
   export let answer: BookReviewsAnswer | null;
 
@@ -32,7 +37,11 @@
     open: { site: ReviewSite | null; id: string | null };
   }>();
 
-  $: cards = stripCards(answer, $reviewSources$, $reviewStrip$);
+  $: cards = stripCards(
+    answer,
+    reviewOrder($reviewSources$, $reviewSourcesEnglish$),
+    $reviewStrip$
+  );
   $: every = $reviewStrip$ === 'every';
   $: firstSite = cards[0]?.site ?? null;
 

@@ -71,6 +71,8 @@ import { BookReviews } from './reviews/service';
 import { startReadersSay } from './reviews/readers-say-start';
 import { openReviewsDb, reviewsDbPath } from './reviews/reviews-db';
 import { BookmeterSync } from './bookmeter/service';
+import { HardcoverSync } from './hardcover/service';
+import { HardcoverTokenStore } from './hardcover/secrets';
 import { SeriesArrivals } from './series-arrivals/service';
 
 // Every console line is also kept (secrets removed) for the bug report (WP18).
@@ -410,6 +412,8 @@ if (reviews) {
   if (ratings)
     ratings.onPage = (site, id, html, at) => {
       if (site === 'amazon_jp') r.amazonPage(id, html, at);
+      else if (site === 'goodreads') r.goodreadsPage(id, html, at);
+      else if (site === 'amazon') r.amazonUsPage(id, html, at);
     };
   if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
   if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());
@@ -428,6 +432,17 @@ const bookmeter =
       })
     : null;
 if (cleanup && bookmeter) cleanup.onAnswerArrived(() => bookmeter.answerArrived());
+
+// Hardcover shelf sync (2026-12-08): the user's Hardcover shelves with their own token, straight
+// from Hardcover's API. Off until switched on in Settings. HARDCOVER_SYNC=0 turns it off.
+const hardcover =
+  database.ok && process.env.HARDCOVER_SYNC !== '0'
+    ? new HardcoverSync({
+        db: database.db,
+        tokens: new HardcoverTokenStore(database.db, config.dbDir),
+        notifications,
+      })
+    : null;
 
 // New volumes of series you're reading (2026-11-25, docs/design/series-arrivals.md): told once,
 // switched on in Settings › Notifications. SERIES_ARRIVALS=0 turns it off.
@@ -868,6 +883,7 @@ const app = createApp({
   natively,
   ratings,
   bookmeter,
+  hardcover,
   reviews,
 });
 cleanup?.start();
@@ -875,6 +891,7 @@ natively?.start();
 ratings?.start();
 reviews?.start();
 bookmeter?.start();
+hardcover?.start();
 seriesArrivals?.start();
 cleanupOptions.audio?.start();
 for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) a.start();
@@ -907,6 +924,7 @@ function shutdown(signal: string): void {
   ratings?.stop();
   reviews?.stop();
   bookmeter?.stop();
+  hardcover?.stop();
   seriesArrivals?.stop();
   aiCore?.stop();
   void notifications?.stop();

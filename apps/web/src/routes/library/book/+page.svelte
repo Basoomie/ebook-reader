@@ -36,6 +36,7 @@
   import BookOcrSection from '$lib/components/ocr/book-ocr-section.svelte';
   import SummarySection from '$lib/components/summaries/summary-section.svelte';
   import BookBookmeterLine from '$lib/components/bookmeter/book-bookmeter-line.svelte';
+  import BookHardcoverLine from '$lib/components/hardcover/book-hardcover-line.svelte';
   import BookDescription from '$lib/components/summaries/book-description.svelte';
   import BookDownloadMenu from '$lib/components/library/book-download-menu.svelte';
   import BookLinks from '$lib/components/library/book-links.svelte';
@@ -64,7 +65,12 @@
   import ReadersSayLine from '$lib/components/reviews/readers-say-line.svelte';
   import { readersSayBookPage$ } from '$lib/reviews/settings';
   import { reviewCount, stripCards } from '$lib/reviews/reviews';
-  import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
+  import {
+    reviewOrder,
+    reviewSources$,
+    reviewSourcesEnglish$,
+    reviewStrip$
+  } from '$lib/reviews/settings';
   import { detailRows } from '$lib/library/book-details';
   import {
     collectionMembership,
@@ -206,8 +212,9 @@
   let reviewsBusy = false;
   let reviewsError = '';
   let reviewsTimer: ReturnType<typeof setTimeout> | undefined;
-  $: reviewSourceCount = reviewCount(reviews, $reviewSources$);
-  $: stripShown = stripCards(reviews, $reviewSources$, $reviewStrip$).length > 0;
+  $: reviewTabs = reviewOrder($reviewSources$, $reviewSourcesEnglish$);
+  $: reviewSourceCount = reviewCount(reviews, reviewTabs);
+  $: stripShown = stripCards(reviews, reviewTabs, $reviewStrip$).length > 0;
   let seriesEditing: string | null = null;
   /** The values just saved, shown at once until the library has them. */
   let saved: Partial<EditValues> | null = null;
@@ -891,6 +898,13 @@
             bookId={book.id}
             title={book.title}
             identifiers={shown?.identifiers}
+            status={state?.status}
+          />
+          <!-- Hardcover shelf sync (2026-12-08): the book on your Hardcover shelves. -->
+          <BookHardcoverLine
+            bookId={book.id}
+            title={book.title}
+            author={(shown ?? book).authors[0]?.name}
             status={state?.status}
           />
         {/if}

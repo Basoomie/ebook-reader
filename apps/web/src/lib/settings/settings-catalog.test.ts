@@ -111,6 +111,7 @@ describe('Settings › Library (calibre-metadata-display.md)', () => {
       'Reviews',
       // Bookmeter sync (2026-11-25): after Book page.
       '読書メーター',
+      'Hardcover', // Hardcover shelf sync (2026-12-08)
       // Book summaries session 4: after Book page.
       'Summaries',
       'Links',

@@ -1515,6 +1515,72 @@ const bookmeterAppliedKind: KindSpec = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Hardcover shelf sync (2026-12-08, design goodreads-hardcover.md part C)
+// ---------------------------------------------------------------------------
+
+/**
+ * kind "hardcover-entry": one book on the user's Hardcover shelves, id the Hardcover book id,
+ * lww, deletable (gone from Hardcover). data { list, date, reads, title, authors, cover, url,
+ * rank, books, target, how, statuses, wish }. Written only by the server's Hardcover device
+ * (user_seeds "hardcover-device"); devices read it to apply statuses and for hardcover: searches.
+ */
+const hardcoverEntryKind: KindSpec = {
+  policy: () => 'lww',
+  deletable: true,
+  validate(id, data, deleted, ctx) {
+    if (!/^\d{1,12}$/.test(id)) throw new RecordError('invalid_id', 'ids are Hardcover book ids');
+    const own = ctx.db
+      .prepare(
+        `SELECT 1 FROM user_seeds WHERE user_id = ? AND name = 'hardcover-device' AND device_id = ?`,
+      )
+      .get(ctx.userId, ctx.deviceId);
+    if (!own) throw new RecordError('read_only', 'Hardcover entries are written by the server');
+    if (deleted) return { bookId: null, data: {} };
+    return { bookId: null, data: requireObject(data) };
+  },
+};
+
+const MAX_HARDCOVER_DATES = 50;
+
+/**
+ * kind "hardcover-applied": a Hardcover change a device applied to a book (or the user skipped),
+ * so it happens once on any device. id = the book id, lww. data { hcBook, list: read|reading|dnf,
+ * dates (the finish dates applied, YYYY-MM-DD, oldest first; [] for reading/dnf),
+ * outcome: applied|skipped|held, at }.
+ */
+const hardcoverAppliedKind: KindSpec = {
+  policy: () => 'lww',
+  deletable: false,
+  validate(id, data, _deleted, ctx) {
+    if (!UUID_RE.test(id)) throw new RecordError('invalid_id', 'ids are the book id');
+    const obj = requireObject(data);
+    const keys = new Set(['hcBook', 'list', 'dates', 'outcome', 'at']);
+    if (Object.keys(obj).some((k) => !keys.has(k)))
+      throw new RecordError('invalid_data', 'only hcBook, list, dates, outcome and at');
+    if (typeof obj.hcBook !== 'string' || !/^\d{1,12}$/.test(obj.hcBook))
+      throw new RecordError('invalid_data', 'hcBook must be a Hardcover book id');
+    const list = oneOf(obj.list, ['read', 'reading', 'dnf'] as const, 'list');
+    if (!Array.isArray(obj.dates) || obj.dates.length > MAX_HARDCOVER_DATES)
+      throw new RecordError(
+        'invalid_data',
+        `dates must be a list of at most ${MAX_HARDCOVER_DATES}`,
+      );
+    const dates = obj.dates.map((d) => {
+      const v = dateOrNull(d, 'dates');
+      if (v === null) throw new RecordError('invalid_data', 'dates must be days');
+      return v;
+    });
+    const outcome = oneOf(obj.outcome, BOOKMETER_APPLIED_OUTCOMES, 'outcome');
+    if (typeof obj.at !== 'number' || !Number.isFinite(obj.at) || obj.at < 0)
+      throw new RecordError('invalid_data', 'at must be a time');
+    return {
+      bookId: bookExists(ctx, id) ? id : null,
+      data: { hcBook: obj.hcBook, list, dates, outcome, at: obj.at },
+    };
+  },
+};
+
 export const DEVICE_BOOKS_KIND = 'device-books';
 
 /**
@@ -1667,4 +1733,6 @@ export const DEFAULT_KINDS: KindRegistry = {
   [TIER_LIST_KIND]: tierListKind,
   'bookmeter-entry': bookmeterEntryKind,
   'bookmeter-applied': bookmeterAppliedKind,
+  'hardcover-entry': hardcoverEntryKind,
+  'hardcover-applied': hardcoverAppliedKind,
 };

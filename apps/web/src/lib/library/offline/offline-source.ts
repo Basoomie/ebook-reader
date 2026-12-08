@@ -29,7 +29,8 @@ import {
   getSyncEngine,
   libraryViewApi,
   nextInSeriesApi,
-  bookmeterApi
+  bookmeterApi,
+  hardcoverApi
 } from '$lib/sync/sync-service';
 import { copyFromDetail, refreshCopies, type RefreshResult } from './copies';
 import { updateChangedFiles, type FileUpdateDeps } from './file-updates';
@@ -42,6 +43,7 @@ import { serverCheckSeconds } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
 import { normalizeWordLanguages, wordCountLanguages$ } from '$lib/library/count-unit';
 import { listsByBook, wishRankByBook } from '$lib/bookmeter/plan';
+import { listsByBook as hardcoverListsByBook } from '$lib/hardcover/plan';
 
 /**
  * The offline Library in the browser: keeping the copies current (copies.ts) and the
@@ -354,7 +356,7 @@ export function bookFromLink(link: CalibreLink, thumbnail: string | null): Catal
 
 export async function loadOfflineData(): Promise<OfflineData> {
   const started = Date.now();
-  const [{ links, ids }, copies, saved, states, positions, view, audio, hidden, bm] =
+  const [{ links, ids }, copies, saved, states, positions, view, audio, hidden, bm, hc] =
     await Promise.all([
       deviceLinks(),
       getOfflineStore().getAll(),
@@ -364,7 +366,8 @@ export async function loadOfflineData(): Promise<OfflineData> {
       collectionsApi().view(),
       audioBookIdsOnDevice().catch(() => [] as string[]),
       nextInSeriesApi().loadHidden(),
-      bookmeterApi().reload()
+      bookmeterApi().reload(),
+      hardcoverApi().reload()
     ]);
   const byId = new Map(copies.map((c) => [c.bookId, c]));
   const linkById = new Map(links.map((l) => [l.bookId, l]));
@@ -399,6 +402,7 @@ export async function loadOfflineData(): Promise<OfflineData> {
     nextBonus: nextInSeriesBonus$.getValue(),
     bookmeterLists: listsByBook(bm.entries),
     bookmeterWishRank: wishRankByBook(bm.entries),
+    hardcoverLists: hardcoverListsByBook(hc.entries),
     wordLanguages: normalizeWordLanguages(wordCountLanguages$.getValue())
   };
 }
@@ -423,6 +427,8 @@ export function offlineCatalog(): OfflineCatalog {
     wordCountLanguages$.subscribe(invalidate);
     // Bookmeter sync: the lists changed (a pull, or a change applied here).
     bookmeterApi().view.subscribe(invalidate);
+    // Hardcover shelf sync: the shelves changed.
+    hardcoverApi().view.subscribe(invalidate);
   }
   return catalog;
 }

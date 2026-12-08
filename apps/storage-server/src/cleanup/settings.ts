@@ -715,6 +715,16 @@ export interface MoveSettings {
   batchSize: number;
   /** A move batch stops after this many books failed in a row (sidecar 1.6.1; 0 = never). */
   stopAfterFailures: number;
+  /**
+   * New arrivals into a library that isn't the manga library (2026-12-08, run 58: 805 manga of
+   * japanese-library kept no format tag, so the move never took them): stage 5 adds マンガ to a
+   * book there only when stage 4 decided manga, its source file sat under one of these folders
+   * (one path segment, case-insensitive) and the reader counted fewer than
+   * arrivalMangaMaxChars characters in it (stage5/arrival-manga.ts).
+   */
+  arrivalMangaFolders: string[];
+  /** See arrivalMangaFolders: fewer counted characters than this (a picture book). */
+  arrivalMangaMaxChars: number;
 }
 
 /**
@@ -1033,6 +1043,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     arrivalsCountWaitMinutes: 360,
     batchSize: 2000,
     stopAfterFailures: 5,
+    arrivalMangaFolders: ['Manga', 'マンガ', '漫画', 'Comic', 'Comics', 'コミック'],
+    arrivalMangaMaxChars: 2000,
   },
   langMove: {
     minLetters: 5000,
@@ -1818,6 +1830,14 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         !v.tags.every((t) => typeof t === 'string' && t.trim() !== '' && t.length <= 100)
       )
         throw new SettingsError('Moving manga: give one to 20 tags');
+      if (
+        !Array.isArray(v.arrivalMangaFolders) ||
+        v.arrivalMangaFolders.length > 20 ||
+        !v.arrivalMangaFolders.every(
+          (t) => typeof t === 'string' && /^[^/\\]{1,100}$/.test(t.trim()),
+        )
+      )
+        throw new SettingsError('Moving manga: give at most 20 manga folder names');
       return {
         targetFolder: v.targetFolder.trim(),
         tags: [...new Set((v.tags as string[]).map((t) => t.trim()))],
@@ -1841,6 +1861,14 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           v.stopAfterFailures,
           0,
           1000,
+          true,
+        ),
+        arrivalMangaFolders: [...new Set((v.arrivalMangaFolders as string[]).map((t) => t.trim()))],
+        arrivalMangaMaxChars: num(
+          'New arrivals: a manga outside the manga library has fewer characters than this',
+          v.arrivalMangaMaxChars,
+          1,
+          1_000_000,
           true,
         ),
       } satisfies MoveSettings;

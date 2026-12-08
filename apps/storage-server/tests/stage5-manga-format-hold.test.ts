@@ -163,7 +163,13 @@ describe('stage 5: the planner holds a change only for the paused terms it adds'
 });
 
 describe('new arrivals: stage 5 leaves out the paused terms by the book’s group', () => {
-  const run = async (library: string, format: string, formatClass = 'auto') => {
+  const run = async (
+    library: string,
+    format: string,
+    formatClass = 'auto',
+    /** Whose format proposal: the run's, the library's own stage 4 (rules 29), or both. */
+    under: { run?: string | null; library?: string | null } = {},
+  ) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-s5hold-'));
     const state = initCleanupDatabase(dir);
     if (!state.ok) throw new Error(state.error);
@@ -185,11 +191,19 @@ describe('new arrivals: stage 5 leaves out the paused terms by the book’s grou
       }),
       library,
     );
-    d.prepare(
+    const fmt = d.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
          source, evidence_json, class, state, analysis_id, created_at, updated_at)
-       VALUES (4, ?, 7, 'u7', 'format', 'null', ?, 'rules', '{}', ?, 'proposed', 'arrivals:1', 0, 0)`,
-    ).run(library, JSON.stringify(format), formatClass);
+       VALUES (4, ?, 7, 'u7', 'format', 'null', ?, 'rules', '{}', ?, 'proposed', ?, 0, 0)`,
+    );
+    const runClass = under.run === undefined ? formatClass : under.run;
+    if (runClass !== null) fmt.run(library, JSON.stringify(format), runClass, 'arrivals:1');
+    getStage(d, library, 4);
+    d.prepare(`UPDATE stages SET progress_json = ? WHERE stage = 4 AND library_id = ?`).run(
+      JSON.stringify({ analysisId: 'lib4' }),
+      library,
+    );
+    if (under.library) fmt.run(library, JSON.stringify(format), under.library, 'lib4');
     const items = new Map<string, { evidence: unknown; hash: string }>();
     const answer = {
       state: 'answered',
@@ -266,6 +280,23 @@ describe('new arrivals: stage 5 leaves out the paused terms by the book’s grou
     );
   });
 
+  it("the library's own stage 4 took the run's format over: its automatic format is taken (run 58, 2026-12-08)", async () => {
+    // Before the fix: no format at all, so run 58's manga lost マンガ.
+    expect((await run(JP, 'manga', 'auto', { run: null, library: 'auto' }))!.add).toEqual([
+      'マンガ',
+    ]);
+    expect(
+      (await run(JP, 'light novel', 'auto', { run: null, library: 'auto' }))!.add.sort(),
+    ).toEqual(['ライトノベル', '幼なじみ', '恋愛'].sort());
+    // Only an automatic one, and never over the run's own (even one held for review).
+    expect(
+      (await run(JP, 'light novel', 'auto', { run: null, library: 'review' }))!.add.sort(),
+    ).toEqual(['幼なじみ', '恋愛'].sort());
+    expect(
+      (await run(JP, 'light novel', 'auto', { run: 'review', library: 'auto' }))!.add.sort(),
+    ).toEqual(['幼なじみ', '恋愛'].sort());
+  });
+
   it('a text book in japanese-library: its genre and tag as before', async () => {
     expect((await run(JP, 'light novel'))!.add.sort()).toEqual(
       ['ライトノベル', '幼なじみ', '恋愛'].sort(),
@@ -285,10 +316,21 @@ describe('the held runs whose stage-5 changes are proposed again once', () => {
     run.run(33, ML, 'done', prog(103));
     run.run(34, ML, 'done', prog(0));
     run.run(35, ML, 'failed', prog(5));
+    // Version 2 (2026-12-08) proposes again a run that version 1 had done (run 58).
+    run.run(
+      36,
+      ML,
+      'done',
+      JSON.stringify({
+        stage4: { analysisId: 'a4', libraryId: ML },
+        writes: { s5: { held: 805 } },
+        s5Redo: 1,
+      }),
+    );
     // A run with no new file looks at this to reach its stage-5 write (run 50, 2026-12-06).
     const first = heldRuns5(d, ML, 50);
-    expect(first.map((r) => r.runId)).toEqual([33]);
-    first[0].done();
+    expect(first.map((r) => r.runId)).toEqual([33, 36]);
+    first.forEach((r) => r.done());
     expect(heldRuns5(d, ML, 50)).toEqual([]);
   });
 });
