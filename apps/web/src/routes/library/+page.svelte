@@ -50,6 +50,7 @@
   import MessageDialog from '$lib/components/message-dialog.svelte';
   import { browser } from '$app/environment';
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
+  import { termNameParts } from '$lib/library/tag-terms';
   import BookmeterWantedMissing from '$lib/components/bookmeter/bookmeter-wanted-missing.svelte';
   import { pxScreen } from '$lib/css-classes';
   import { dialogManager, type Dialog } from '$lib/data/dialog-manager';
@@ -484,8 +485,9 @@
     : collectionId !== null
       ? '書架'
       : '蔵書一覧';
+  $: headerTermParts = group?.by === 'tag' ? termNameParts(group.name) : null;
   $: headerTitle = group
-    ? (group.name ?? 'No series')
+    ? (headerTermParts?.[0] ?? group.name ?? 'No series')
     : collectionId !== null
       ? collectionGone
         ? 'Collection'
@@ -2486,6 +2488,7 @@
     <CataloguePageHeader
       jp={headerJp}
       title={headerTitle}
+      titleAlt={headerTermParts?.[1] ?? ''}
       titleTestid={collectionId !== null && !collectionGone && !group ? 'collection-title' : ''}
     >
       <span slot="meta" class="flex items-baseline gap-2" aria-live="polite">
@@ -3061,7 +3064,11 @@
                 >
                   <h2 class="min-w-0 break-words text-lg font-bold">
                     <a class="hover:underline" href={groupHref(g)} data-testid="group-section-title"
-                      >{groupTitle(g)}</a
+                      >{#if g.by === 'tag' && termNameParts(g.name)}{termNameParts(
+                          g.name
+                        )?.[0]}<span class="ml-1 font-normal text-c-muted text-sm"
+                          >· {termNameParts(g.name)?.[1]}</span
+                        >{:else}{groupTitle(g)}{/if}</a
                     >
                     <span class="ml-2 text-sm font-normal text-c-muted"
                       >{sectionInfo(g, states)}</span

@@ -18,6 +18,8 @@
   export let jp: string;
   export let title: string;
   export let titleTestid = '';
+  /** A muted second name after the title (a tag's other-language label: "· Fantasy"). */
+  export let titleAlt = '';
 
   /** Long titles (series, collections) a step smaller, so they fit beside the search box. */
   $: long = [...title].length > 12;
@@ -36,7 +38,10 @@
           : 'sm:text-[2.75rem]'}"
         data-testid={titleTestid || undefined}
       >
-        {title}
+        {title}{#if titleAlt}<span
+            class="ml-1 font-normal text-c-muted text-[0.6em]"
+            data-testid="header-title-alt">· {titleAlt}</span
+          >{/if}
       </h1>
       <slot name="meta" />
     </div>
