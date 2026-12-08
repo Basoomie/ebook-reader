@@ -733,19 +733,39 @@ export class RdbSeriesPass {
           return null;
         }
       };
+      // Rule B (2026-12-08, 鹿の王): a book with no series in Calibre counts in the series stage 4
+      // decided for it (its open series proposal, automatic or in review): 鹿の王's つばさ文庫 1 and
+      // 2 had none, so they never joined 「鹿の王(角川つばさ文庫)」 beside its 4.
+      const decided = this.db.prepare(
+        `SELECT new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series'
+           AND state = 'proposed' ORDER BY id DESC LIMIT 1`,
+      );
+      const decidedOf = (uuid: string): { name: string; index: number | null } | null => {
+        const d = decided.get(this.lib, uuid) as { new_json: string | null } | undefined;
+        try {
+          const v = d?.new_json
+            ? (JSON.parse(d.new_json) as { name?: string | null; index?: number | null })
+            : null;
+          return v?.name ? { name: v.name, index: v.index ?? null } : null;
+        } catch {
+          return null;
+        }
+      };
       for (const r of rows) {
         this.tally.t.add(this.asBook(r));
-        if (!r.cal_series) continue;
+        const pending = r.cal_series ? null : decidedOf(r.calibre_uuid);
+        if (!r.cal_series && !pending) continue;
         const amazon = amazonOf(r.calibre_uuid);
         // The series the book's own Amazon record (by its saved ASIN, never a search) lists it in.
         const own = amazon?.searched === false ? amazonSeriesName(amazon.series) : null;
-        if (own) this.amazonSeries.set(r.calibre_uuid, own);
+        if (own && r.cal_series) this.amazonSeries.set(r.calibre_uuid, own);
         const isbn = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers.isbn;
         this.tally.editions.add({
           uuid: r.calibre_uuid,
           title: r.title,
-          series: r.cal_series,
-          index: r.cal_index,
+          series: r.cal_series ?? pending!.name,
+          index: r.cal_series ? r.cal_index : pending!.index,
           label: isbn
             ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
             : null,
