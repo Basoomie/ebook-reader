@@ -23,6 +23,13 @@ export interface LangMoveProgress {
    * books to a new-arrivals run (`counts.forArrivals`): a change looks again.
    */
   arrivalStamps?: Record<string, string>;
+  /**
+   * Books the rule would move or review that wait for an answer in the manga move's review (an
+   * open review item of "Move manga to the manga library"): "Keep it here" there lets the rule
+   * take them. An answer to any of them looks again. At most 100 kept (`counts.forManga` counts
+   * them all).
+   */
+  mangaWaits?: { lib: string; uuid: string; title: string }[];
   /** The read: books whose language is known now, and the books to read in all. */
   read: { done: number; total: number; failed: number; startedAt: number | null };
   /** The selection's bar: books decided, of every book of the sources. */
@@ -38,6 +45,8 @@ export interface LangMoveProgress {
     alreadyMoved: number;
     /** New books left to a new-arrivals run that hasn't finished with them (it moves its own). */
     forArrivals?: number;
+    /** Books waiting for an answer in the manga move's review (`mangaWaits`). */
+    forManga?: number;
   };
   write: {
     batches: string[];
@@ -70,6 +79,7 @@ export function emptyLangMoveProgress(run = 1): LangMoveProgress {
       withData: 0,
       alreadyMoved: 0,
       forArrivals: 0,
+      forManga: 0,
     },
     write: { batches: [], waiting: null, startedAt: null, movedAtStart: null },
     waiting: null,

@@ -849,6 +849,71 @@ describe('moving books in English to the English library', () => {
     expect(p.counts.move).toBe(1);
   });
 
+  it('a book held in the manga move’s review waits for your answer there; "Keep it here" lets it move', async () => {
+    // Found in the NAS rehearsal (2026-12-08): 74180, an English novel, had an open review item of
+    // the manga move (held when it carried 画像のみ, which stage 5 took off later), so the rule
+    // proposed nothing and said nothing; a "Keep it here" there would have blocked it for good.
+    // The user: "Keep it here" means "not to manga-library" only.
+    const { E } = await addBooks();
+    const now = Date.now();
+    const mangaItem = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
+             new_json, source, evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'book', '"japanese-library"', '"manga-library"', 'move', ?, 'review',
+             'Its character count shows real text', 'proposed', 'move:2', ?, ?)`,
+        )
+        .run(
+          MOVE_STAGE,
+          lib(),
+          E.id,
+          E.uuid,
+          JSON.stringify({ title: 'A Tale of Two Cities', epubPath: 'x.epub', hold: 'real_text' }),
+          now,
+          now,
+        ).lastInsertRowid,
+    );
+    const language = () =>
+      env.cleanupDb
+        .prepare(
+          `SELECT class, state FROM proposed_changes WHERE stage = ? AND calibre_uuid = ? AND source = 'language'`,
+        )
+        .all(MOVE_STAGE, E.uuid) as { class: string; state: string }[];
+
+    setLangMoveMode(env.cleanupDb, 'analyse');
+    await runPass();
+    let p = getLangMoveState(env.cleanupDb).progress;
+    expect(language()).toEqual([]);
+    expect(p.counts.forManga).toBe(1);
+    expect(p.mangaWaits).toEqual([{ lib: lib(), uuid: E.uuid, title: 'A Tale of Two Cities' }]);
+    const status = (
+      await request(env.app).get('/api/v1/cleanup/lang-move').set('Authorization', userAuth)
+    ).body;
+    expect(status.counts.forManga).toBe(1);
+    expect(status.mangaWaits[0].title).toBe('A Tale of Two Cities');
+
+    // Done, no answer yet: nothing new.
+    p.phase = 'done';
+    saveLangMoveProgress(env.cleanupDb, p);
+    await runPass();
+    expect(getLangMoveState(env.cleanupDb).progress.phase).toBe('done');
+    expect(language()).toEqual([]);
+
+    // "Keep it here" on the manga card: the rule looks again and proposes the move.
+    env.service.move.choose(mangaItem, 'keep');
+    await runPass();
+    p = getLangMoveState(env.cleanupDb).progress;
+    expect(language()).toEqual([{ class: 'auto', state: 'proposed' }]);
+    expect(p.counts.forManga).toBe(0);
+    expect(p.mangaWaits).toEqual([]);
+
+    // Never two open moves of one book: the manga card's "Move it anyway" is refused now.
+    expect(() => env.service.move.choose(mangaItem, 'move')).toThrow(
+      /moving to the English library by its language/,
+    );
+  });
+
   it('a new-arrivals run: the Japanese stages leave an English book, the run moves it', async () => {
     const { E, J, B } = await addBooks();
     env.service.arrivals.setMode('on');

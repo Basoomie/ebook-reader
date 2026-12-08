@@ -101,6 +101,25 @@ describe('the language move card', () => {
     expect(langMoveLines(status({ mode: 'on', sidecarReady: false })).join(' ')).toMatch(/1\.9\.3/);
   });
 
+  it('names the books waiting on the manga move’s review', () => {
+    const base = status();
+    expect(langMoveLines(base).join(' ')).not.toMatch(/Move manga/);
+    const one = status({
+      counts: { ...base.counts, forManga: 1 },
+      mangaWaits: [{ title: 'The Last Children of Tokyo', library: 'japanese-library' }]
+    });
+    expect(langMoveLines(one)).toContain(
+      '1 book waits for your answer in “Move manga to the manga library” (held for review there): “The Last Children of Tokyo”. “Keep it here” there lets it move to english-library.'
+    );
+    const many = status({
+      counts: { ...base.counts, forManga: 7 },
+      mangaWaits: Array.from({ length: 7 }, (_, i) => ({ title: `B${i}`, library: 'j' }))
+    });
+    expect(langMoveLines(many).join(' ')).toMatch(
+      /7 books wait .*“B0”, “B1”, “B2”, “B3”, “B4” and 2 more\. “Keep it here” there lets them move/
+    );
+  });
+
   it('the spot check line', () => {
     expect(
       langSpotLine(status({ spotPassed: true, spot: { total: 95, right: 95, wrong: 0, open: 0 } }))

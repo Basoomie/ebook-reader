@@ -24,7 +24,8 @@
  * Sources: every cleanup library whose language has rules and isn't English. The target: the one
  * cleanup library whose language in the reader is English (none or two: the books stay, listed
  * as "no library for this language"). Never a book the manga move took or will take (its tags),
- * never one with an open move, never one moved back by Undo.
+ * never one with an open move, never one moved back by Undo. A book held in the manga move's
+ * review waits for your answer there (listed on the card); "Keep it here" lets this rule take it.
  */
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
@@ -75,6 +76,32 @@ import {
   readReaderFacts,
   type HoldReason as MoveHold,
 } from './select';
+
+/**
+ * The move rows that keep the rule from proposing a book: either rule's proposal (proposed,
+ * queued, moved, kept, undone) or a book moved back by Undo; but never a manga move's review item
+ * you kept: "Keep it here" on the manga card says "not to manga-library" only (the user,
+ * 2026-12-08), so the language rule takes such a book. An open manga review item is waited for
+ * (`MANGA_REVIEW_OPEN_SQL`).
+ */
+const BLOCKING_MOVE_SQL = `SELECT 1 FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid
+     AND stage = ${MOVE_STAGE} AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')
+     AND NOT (source = 'move' AND class = 'review' AND state = 'kept')
+   UNION ALL
+   SELECT 1 FROM calibre_moves WHERE from_library_id = @lib AND back_uuid = @uuid AND state = 'undone'
+   LIMIT 1`;
+
+/**
+ * An open review item of the manga move (held, no answer yet): the book waits for your answer on
+ * the manga card, listed on this card (a stale one: 74180, held when it carried 画像のみ, which
+ * stage 5 took off later).
+ */
+const MANGA_REVIEW_OPEN_SQL = `SELECT 1 FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid
+     AND stage = ${MOVE_STAGE} AND source = 'move' AND class = 'review' AND state = 'proposed'
+   LIMIT 1`;
+
+/** How many books waiting on the manga move's review the card names. */
+const MANGA_WAITS_KEPT = 100;
 
 /**
  * Why a book the rule moves is held for review instead: the manga move's holds, and a value in a
@@ -338,7 +365,9 @@ export class LangMovePass {
         // Books left to a new-arrivals run: looked at again once a run finishes or the
         // arrivals' mode changes (a finished On run is done with its books).
         ((p.counts.forArrivals ?? 0) > 0 &&
-          sources.some((lib) => arrivalsHoldStamp(this.db, lib) !== p.arrivalStamps?.[lib]));
+          sources.some((lib) => arrivalsHoldStamp(this.db, lib) !== p.arrivalStamps?.[lib])) ||
+        // Books waiting on the manga move's review: looked at again once one has an answer.
+        this.mangaAnswered(p);
       if (!changed) return 'idle';
       p = {
         ...p,
@@ -384,6 +413,16 @@ export class LangMovePass {
   private libraryDir(lib: string): string | null {
     const l = getLibrary(this.deps.main, lib);
     return l && this.deps.calibreDir ? path.join(this.deps.calibreDir, l.folder) : null;
+  }
+
+  /**
+   * Whether a book left waiting on the manga move's review has an answer now ("Keep it here",
+   * "Move it anyway", or the item gone): the rule then looks again. One indexed read per book.
+   */
+  private mangaAnswered(p: LangMoveProgress): boolean {
+    if (!p.mangaWaits?.length) return false;
+    const open = this.db.prepare(MANGA_REVIEW_OPEN_SQL);
+    return p.mangaWaits.some((w) => !open.get({ lib: w.lib, uuid: w.uuid }));
   }
 
   /** Whether a book is the manga move's (its tags): a picture book, never moved by language. */
@@ -617,6 +656,8 @@ export class LangMovePass {
       p.select.done = 0;
       p.counts.forArrivals = 0;
       p.arrivalStamps = {};
+      p.counts.forManga = 0;
+      p.mangaWaits = [];
     }
     const s = this.selecting;
     const target = this.target();
@@ -702,13 +743,8 @@ export class LangMovePass {
     const targetFolder = getLibrary(this.deps.main, target)?.folder ?? target;
     const targetColumns = this.targetColumns(target);
     const sourceFolder = getLibrary(this.deps.main, lib)?.folder ?? lib;
-    const has = this.db.prepare(
-      `SELECT 1 FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
-         AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')
-       UNION ALL
-       SELECT 1 FROM calibre_moves WHERE from_library_id = @lib AND back_uuid = @uuid AND state = 'undone'
-       LIMIT 1`,
-    );
+    const has = this.db.prepare(BLOCKING_MOVE_SQL);
+    const mangaOpen = this.db.prepare(MANGA_REVIEW_OPEN_SQL);
     const insert = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
          new_json, source, evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
@@ -717,6 +753,14 @@ export class LangMovePass {
     const out = { auto: 0, review: 0 };
     this.db.transaction(() => {
       for (const { book: b, d } of decided) {
+        if (mangaOpen.get({ lib, uuid: b.uuid })) {
+          if (p) {
+            p.counts.forManga = (p.counts.forManga ?? 0) + 1;
+            const waits = (p.mangaWaits ??= []);
+            if (waits.length < MANGA_WAITS_KEPT) waits.push({ lib, uuid: b.uuid, title: b.title });
+          }
+          continue;
+        }
         if (has.get({ lib, uuid: b.uuid })) {
           if (p) p.counts.alreadyMoved++;
           continue;
@@ -861,19 +905,14 @@ export class LangMovePass {
       moving.map((x) => ({ uuid: x.book.uuid, epubSize: x.book.epubSize })),
       this.deps.withData,
     );
-    const has = this.db.prepare(
-      `SELECT 1 FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
-         AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')
-       UNION ALL
-       SELECT 1 FROM calibre_moves WHERE from_library_id = @lib AND back_uuid = @uuid AND state = 'undone'
-       LIMIT 1`,
-    );
+    const has = this.db.prepare(BLOCKING_MOVE_SQL);
+    const mangaOpen = this.db.prepare(MANGA_REVIEW_OPEN_SQL);
     for (const { book: b, d } of decided) {
       if (d.outcome !== 'move' && d.outcome !== 'review') {
         out.other[d.reason] = (out.other[d.reason] ?? 0) + 1;
         continue;
       }
-      if (has.get({ lib, uuid: b.uuid })) {
+      if (mangaOpen.get({ lib, uuid: b.uuid }) || has.get({ lib, uuid: b.uuid })) {
         out.already++;
         continue;
       }

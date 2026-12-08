@@ -41,7 +41,11 @@ export interface LangMoveStatus {
     withData: number;
     alreadyMoved: number;
     forArrivals?: number;
+    /** Books waiting for your answer in the manga move's review (`mangaWaits` names them). */
+    forManga?: number;
   };
+  /** The books waiting on the manga move's review (at most 100). */
+  mangaWaits?: { title: string; library: string }[];
   moved: number;
   write: { done: number; total: number; startedAt: number | null } | null;
   spot: { total: number; right: number; wrong: number; open: number };
@@ -178,11 +182,27 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
       out.push(
         `${n(s.counts.forArrivals)} new books are left to New arrivals, which moves its own books in its run; looked at again once that run is done.`
       );
+    if (s.counts.forManga) out.push(mangaWaitsLine(s));
   }
   if (s.read.failed > 0) out.push(`${n(s.read.failed)} books couldn’t be read (listed only).`);
   if (s.moved > 0) out.push(`Moved so far: ${n(s.moved)}.`);
   if (s.spot.total > 0 && s.phase !== 'write' && s.phase !== 'done') out.push(langSpotLine(s));
   return out;
+}
+
+/**
+ * The books held in the manga move's review that this rule would take: named (up to 5), with what
+ * to do on the manga card.
+ */
+export function mangaWaitsLine(s: LangMoveStatus): string {
+  const count = s.counts.forManga ?? 0;
+  const names = (s.mangaWaits ?? []).slice(0, 5).map((w) => `“${w.title}”`);
+  const more = count - names.length;
+  const listed = names.length
+    ? `: ${names.join(', ')}${more > 0 ? ` and ${n(more)} more` : ''}`
+    : '';
+  const target = s.target?.name ?? 'the English library';
+  return `${n(count)} ${count === 1 ? 'book waits' : 'books wait'} for your answer in “Move manga to the manga library” (held for review there)${listed}. “Keep it here” there lets ${count === 1 ? 'it' : 'them'} move to ${target}.`;
 }
 
 /** The spot check's line (On waits for it). */

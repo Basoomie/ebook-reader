@@ -2627,6 +2627,10 @@ export class CleanupService {
       target: target ? { id: target, name: t?.folder ?? target } : null,
       read: { ...p.read, leftMs: readLeft },
       counts: p.counts,
+      mangaWaits: (p.mangaWaits ?? []).map((w) => ({
+        title: w.title,
+        library: this.libraryName(w.lib),
+      })),
       moved,
       write:
         p.phase === 'write' || (p.write.startedAt && p.phase !== 'done')
