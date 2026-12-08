@@ -18,9 +18,11 @@
   import { LibraryApi, type RatingSettings, type RatingsProgressAnswer } from '$lib/library/api';
   import { timeLeftText } from '$lib/library/natively-level';
   import {
+    ENGLISH_RATING_PARTS,
     PART_LABELS,
     RATING_PARTS,
     bookRatingParts$,
+    bookRatingPartsHiddenEn$,
     formatCount,
     refreshLeftText,
     type RatingPart
@@ -40,7 +42,9 @@
     amazon_jp: 'Amazon',
     bookwalker: 'BOOK☆WALKER',
     bookmeter: '読書メーター',
-    natively: 'Natively'
+    natively: 'Natively',
+    goodreads: 'Goodreads',
+    amazon: 'Amazon US'
   };
 
   async function load() {
@@ -88,6 +92,14 @@
     bookRatingParts$.next(next);
   }
 
+  // English books' stores: kept as the ones hidden (store-ratings.ts bookRatingPartsHiddenEn$).
+  $: hiddenEn = new Set($bookRatingPartsHiddenEn$);
+  function toggleEnglish(part: RatingPart, on: boolean) {
+    bookRatingPartsHiddenEn$.next(
+      ENGLISH_RATING_PARTS.filter((p) => (p === part ? !on : hiddenEn.has(p)))
+    );
+  }
+
   function num(e: Event, min: number, max: number, fallback: number): number {
     const v = Math.round(Number((e.target as HTMLInputElement).value));
     return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -130,6 +142,18 @@
           data-testid="ratings-part-{part}"
         />
         <span>{PART_LABELS[part]}</span>
+      </label>
+    {/each}
+    {#each ENGLISH_RATING_PARTS as part (part)}
+      <label class="flex min-h-[2.75rem] items-center gap-3 text-sm">
+        <input
+          type="checkbox"
+          class="h-5 w-5"
+          checked={!hiddenEn.has(part)}
+          on:change={(e) => toggleEnglish(part, e.currentTarget.checked)}
+          data-testid="ratings-part-{part}"
+        />
+        <span>{PART_LABELS[part]} <span class="text-c-muted">(English books)</span></span>
       </label>
     {/each}
   </fieldset>
@@ -210,6 +234,18 @@
       />
       <span>Fetch ratings (through the library cleanup's fetch container, behind its own work)</span
       >
+    </label>
+
+    <label class="flex min-h-[2.75rem] items-center gap-3 text-sm">
+      <input
+        type="checkbox"
+        class="h-5 w-5"
+        checked={draft.refreshEnglish}
+        disabled={!draft.refresh}
+        on:change={(e) => change({ refreshEnglish: e.currentTarget.checked })}
+        data-testid="ratings-refresh-english"
+      />
+      <span>Also fetch Goodreads and Amazon US (English books)</span>
     </label>
 
     <div class="fields">

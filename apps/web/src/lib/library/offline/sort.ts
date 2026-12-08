@@ -6,6 +6,7 @@
 
 import type { BookSortKey, GroupSortKey, ServerSort, SortDir } from '$lib/library/sort';
 import type { CatalogBook } from '$lib/library/types';
+import { ratingSortAcrossLanguages$, ratingSortMode } from '$lib/library/rating-sort-settings';
 
 /**
  * The server's list orders (apps/storage-server/src/catalog/sort.ts and groups.ts), for the
@@ -79,8 +80,18 @@ function sortValue(
       return book.publishedAt ?? (asc ? HIGH_NUMBER : -HIGH_NUMBER);
     case 'level':
       return book.nativelyLevel?.level ?? (asc ? HIGH_NUMBER : -1);
-    case 'rating':
-      return book.storeRating?.score ?? (asc ? HIGH_NUMBER : -1);
+    case 'rating': {
+      // The server's planBooks (2026-12-08): within each language by the rank, unless the
+      // setting says by the stars; a catalog saved before ranks has none (the score then).
+      const r = book.storeRating;
+      if (
+        r &&
+        r.rank !== undefined &&
+        ratingSortMode(ratingSortAcrossLanguages$.getValue()) === 'rank'
+      )
+        return r.rank ?? (asc ? HIGH_NUMBER : -HIGH_NUMBER);
+      return r?.score ?? (asc ? HIGH_NUMBER : -1);
+    }
     case 'ratings':
       return book.storeRating?.count ?? (asc ? HIGH_NUMBER : -1);
     case 'readers':

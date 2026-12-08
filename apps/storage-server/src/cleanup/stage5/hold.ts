@@ -72,6 +72,11 @@ export function stage5Holds(
   libraryId: string,
   pauses: FieldPause[],
   tagList: TagListSetting,
+  /**
+   * New arrivals' manga outside the manga library (arrival-manga.ts): a book this says yes to may
+   * get マンガ, and only マンガ, in a library that isn't the manga library.
+   */
+  arrivalManga: (uuid: string) => boolean = () => false,
 ): (uuid: string, newJson: string, evidenceJson?: string | null) => boolean {
   const gate = pauses.filter((p) => GATE_REASONS.has(p.reason));
   if (pauses.some((p) => !GATE_REASONS.has(p.reason) && p.field === 'tags')) return () => true;
@@ -105,7 +110,11 @@ export function stage5Holds(
     if (isManga) {
       if (change.remove.some((l) => formatLabels.has(l.toLowerCase()))) return true;
       if (change.add.length > 0) {
-        if (!mangaLibrary) return true;
+        if (
+          !mangaLibrary &&
+          !(change.add.every((l) => l.toLowerCase() === mangaLabel) && arrivalManga(uuid))
+        )
+          return true;
         const title = titleOf(evidenceJson);
         if (title === null || NOT_A_STORY_TITLE.test(title)) return true;
         for (const l of change.add) {

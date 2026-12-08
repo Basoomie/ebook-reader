@@ -131,14 +131,25 @@ function ratingsStamp(db: Database.Database): string {
     .prepare(
       `SELECT (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'amazon_jp') AS a,
               (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'bookwalker') AS w,
-              (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'bookmeter') AS m`,
+              (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'bookmeter') AS m,
+              (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'goodreads') AS g,
+              (SELECT MAX(checked_at) FROM store_ratings WHERE site = 'amazon') AS u,
+              (SELECT m FROM store_rating_groups WHERE grp = 'en') AS em`,
     )
-    .get() as { a: number | null; w: number | null; m: number | null };
+    .get() as {
+    a: number | null;
+    w: number | null;
+    m: number | null;
+    g: number | null;
+    u: number | null;
+    em: number | null;
+  };
   const p = scoreParams(db);
   // The refresher reads a store page every few seconds while it runs: a page read moves the
   // figures at most once per window (book list changes still count at once).
   const w = (t: number | null) => Math.floor((t ?? 0) / RATINGS_WINDOW_MS);
-  return `${w(row.a)}:${w(row.w)}:${w(row.m)}:${p.m}:${p.c}`;
+  // English books (migration 43): Goodreads and Amazon US reads and the English middle too.
+  return `${w(row.a)}:${w(row.w)}:${w(row.m)}:${p.m}:${p.c}:${w(row.g)}:${w(row.u)}:${row.em}`;
 }
 
 export interface FigureIndex {

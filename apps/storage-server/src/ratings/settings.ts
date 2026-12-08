@@ -10,6 +10,12 @@ export interface RatingSettings {
    * the cleanup's cached pages; requests start on the user's word.
    */
   refresh: boolean;
+  /**
+   * Goodreads and Amazon US (English books, 2026-12-08) are fetched too, with `refresh` on.
+   * Off after deploy: their first figures come from the English cleanup's cached pages, and
+   * requests start on the user's word (the Japanese stores' refresher is not changed by it).
+   */
+  refreshEnglish: boolean;
   /** Read again after this many days: books published in the last 6 months. */
   newDays: number;
   /** … published in the last 2 years. */
@@ -32,6 +38,7 @@ export interface RatingSettings {
 
 export const DEFAULT_RATING_SETTINGS: RatingSettings = {
   refresh: false,
+  refreshEnglish: false,
   newDays: 7,
   recentDays: 30,
   oldDays: 90,
@@ -52,7 +59,7 @@ const NUMBERS: Partial<Record<keyof RatingSettings, [number, number]>> = {
   queuedPerSite: [1, 500],
   newBookWaitHours: [0, 720],
 };
-const FLAGS: (keyof RatingSettings)[] = ['refresh'];
+const FLAGS: (keyof RatingSettings)[] = ['refresh', 'refreshEnglish'];
 /**
  * Settings that no longer exist, accepted and dropped: `bookmeter` (読書メーター had its own switch
  * until its link fix was deployed; since 2026-11-25 it is fetched with the other stores).

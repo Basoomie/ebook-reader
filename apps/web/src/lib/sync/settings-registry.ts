@@ -220,6 +220,11 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   bookLinksSearch: d('Boolean'),
   // lib/library/store-ratings.ts (per device: the store ratings' parts on the book page)
   bookRatingParts: d('Array'),
+  // The English stores (Goodreads, Amazon US) this device hides (2026-12-08).
+  bookRatingPartsHiddenEn: d('Array'),
+  // lib/library/rating-sort-settings.ts: the Rating sort within each language or by the stars
+  // (every device; the server reads it).
+  ratingSortAcrossLanguages: g('String'),
   // lib/reviews/settings.ts (book reviews, 2026-12-02): the sources, Amazon's AI summary and the
   // strip per device; spoilers the same on every device (as the summaries' blur).
   reviewSources: d('Array'),
