@@ -4,6 +4,7 @@
    * group's own page; when a cover in it is hidden, the first tap shows it instead.
    */
   import { formatGroupLength, groupCount, groupTitle } from '$lib/library/format';
+  import { termNameParts } from '$lib/library/tag-terms';
   import type { CatalogGroup } from '$lib/library/types';
   import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
@@ -37,6 +38,8 @@
   const dispatch = createEventDispatcher<{ reveal: CatalogGroup; toggle: CatalogGroup }>();
 
   $: hidden = tiles.some((t) => t.blurred);
+  /** A tag named by both labels: the second one as a muted subtitle (as in the mock). */
+  $: termParts = group.by === 'tag' ? termNameParts(group.name) : null;
   $: isSeries = group.by === 'series' && group.name !== null;
   $: details = [
     kindLabel ?? '',
@@ -88,8 +91,13 @@
         {/if}
       </div>
       <div class="mt-2 line-clamp-2 font-mincho text-[15px] font-bold leading-snug">
-        {groupTitle(group)}
+        {termParts ? termParts[0] : groupTitle(group)}
       </div>
+      {#if termParts}
+        <div class="truncate text-xs leading-snug text-c-muted" data-testid="group-title-alt">
+          {termParts[1]}
+        </div>
+      {/if}
     </a>
     <div class="flex items-start">
       {#if infoLine}
@@ -121,7 +129,12 @@
         <CoverCollage {tiles} compact />
       </div>
       <div class="min-w-0 grow">
-        <div class="line-clamp-2 font-mincho font-bold">{groupTitle(group)}</div>
+        <div class="line-clamp-2 font-mincho font-bold">
+          {termParts ? termParts[0] : groupTitle(group)}{#if termParts}<span
+              class="ml-2 font-sans text-sm font-normal text-c-muted"
+              data-testid="group-title-alt">{termParts[1]}</span
+            >{/if}
+        </div>
         {#if infoLine}
           <div class="truncate text-sm text-c-muted" data-testid="group-info">
             {#if figureText}<span data-testid="group-figure">{figureText}</span> ·

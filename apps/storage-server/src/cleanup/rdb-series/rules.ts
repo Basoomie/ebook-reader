@@ -733,7 +733,7 @@ export function ownEditionOf(
 }
 
 export interface EditionDecision {
-  outcome: 'edition' | 'review';
+  outcome: 'edition' | 'review' | 'join';
   name: string;
   index: number | null;
   why: string;
@@ -742,6 +742,17 @@ export interface EditionDecision {
 const squashed = (s: string) => seriesKey(s || '');
 
 /** The part a title names (「第一部 兵士の娘 短編集」 is 1), or null. */
+/** An omnibus of one part: 合本 in the title, its part (第N部) and its count (全M巻). */
+export function partOmnibusOf(title: string): { part: number; count: number } | null {
+  const t = title.normalize('NFKC');
+  if (!/合本|合冊/u.test(t)) return null;
+  const part = partNumberOf(t);
+  const m = /全\s*(\d+)\s*巻/u.exec(t);
+  if (part === null || !m) return null;
+  const count = parseInt(m[1], 10);
+  return count >= 2 && count < 100 ? { part, count } : null;
+}
+
 export function partNumberOf(title: string): number | null {
   const m = /第(\d+|[〇零一二三四五六七八九十百壱弐参]+)部/u.exec(title.normalize('NFKC'));
   if (!m) return null;
@@ -764,6 +775,13 @@ const SIDE_BOOK = /短編集|外伝|番外編|SS集|アンソロジー|ふぁん
  */
 export class EditionTally {
   private readonly bySeries = new Map<string, EditionBook[]>();
+
+  private readonly omnibuses: { uuid: string; title: string }[] = [];
+
+  /** A book with no series whose title is an omnibus of one part (「【合本版 第三部】…（全5巻）」). */
+  addOmnibus(b: { uuid: string; title: string }): void {
+    if (partOmnibusOf(b.title)) this.omnibuses.push(b);
+  }
 
   add(b: EditionBook): void {
     if (!b.series) return;
@@ -896,7 +914,51 @@ export class EditionTally {
           });
     }
     this.unlistedEditions(out, holds);
+    this.partOmnibuses(out);
     return out;
+  }
+
+  /**
+   * A part's omnibus (2026-12-08, the user's "Yes, build it"; 本好き's 「【合本版 第三部】本好きの下剋上
+   * （全5巻）」 had no series): it goes after the part's last volume (+ .9, as 合本 第一部 sits on 3.9)
+   * in the one series whose name its title starts with and that holds exactly the part's M volumes
+   * (their titles print the part, 第N部), on M consecutive whole numbers, nothing on that place.
+   */
+  private partOmnibuses(out: Map<string, EditionDecision>): void {
+    for (const o of this.omnibuses) {
+      if (out.has(o.uuid)) continue;
+      const om = partOmnibusOf(o.title)!;
+      const title = o.title
+        .normalize('NFKC')
+        .replace(/【[^】]*】|\[[^\]]*\]/gu, '')
+        .trim();
+      const hits: { series: string; place: number }[] = [];
+      for (const [series, books] of this.bySeries) {
+        const base = series.normalize('NFKC').split(/[\s〜～~(（]/u)[0];
+        if ([...base].length < 2 || !title.startsWith(base)) continue;
+        const vols = books.filter(
+          (b) =>
+            partNumberOf(b.title) === om.part &&
+            b.index !== null &&
+            Number.isInteger(b.index) &&
+            !isSideTitle(b.title, series) &&
+            !SIDE_BOOK.test(b.title.normalize('NFKC')),
+        );
+        if (vols.length !== om.count) continue;
+        const nums = vols.map((v) => v.index!).sort((a, b) => a - b);
+        if (nums.some((n, i) => i > 0 && n !== nums[i - 1] + 1)) continue;
+        const place = nums[nums.length - 1] + 0.9;
+        if (books.some((b) => b.index !== null && Math.abs(b.index - place) < 1e-9)) continue;
+        hits.push({ series, place: Math.round(place * 10) / 10 });
+      }
+      if (hits.length !== 1) continue;
+      out.set(o.uuid, {
+        outcome: 'join',
+        name: hits[0].series,
+        index: hits[0].place,
+        why: `The omnibus of 第${om.part}部: after its last volume`,
+      });
+    }
   }
 
   /**
