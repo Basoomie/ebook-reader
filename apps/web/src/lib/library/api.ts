@@ -368,6 +368,8 @@ export interface ReviewsProgressAnswer {
 
 export interface RatingSettings {
   refresh: boolean;
+  /** Goodreads and Amazon US too (English books); Off after deploy. */
+  refreshEnglish: boolean;
   newDays: number;
   recentDays: number;
   oldDays: number;

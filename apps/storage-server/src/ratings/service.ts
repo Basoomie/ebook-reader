@@ -79,6 +79,14 @@ const DAY = 86_400_000;
 /** Where Bookmeter's searches start (stage4/store-links.ts `bookmeterSearchUrl`). */
 const BOOKMETER_SEARCH_PREFIX = 'https://bookmeter.com/search?';
 
+/**
+ * Whether a site is fetched under these settings: every site needs `refresh`; Goodreads and
+ * Amazon US also `refreshEnglish` (Off after deploy, 2026-12-08).
+ */
+export function siteFetched(s: RatingSettings, site: FetchedSite): boolean {
+  return s.refresh && (!ENGLISH_SITES.includes(site) || s.refreshEnglish);
+}
+
 export const QUEUE_SITE: Record<FetchedSite, FetchSite> = {
   amazon_jp: 'amazon-dp',
   bookwalker: 'bookwalker',
@@ -670,7 +678,7 @@ export class StoreRatings {
       this.collectWith(q);
       if (!s.refresh) return;
       for (const site of FETCHED_SITES) {
-        this.enqueueDue(q, s, site);
+        if (siteFetched(s, site)) this.enqueueDue(q, s, site);
       }
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -692,7 +700,8 @@ export class StoreRatings {
       if (!s.refresh) return;
       if (this.dueLists.size < FETCHED_SITES.length) void this.refreshDue();
       for (const site of FETCHED_SITES) {
-        if (this.waitingFor(site) <= s.queuedPerSite / 2) this.enqueueDue(q, s, site);
+        if (siteFetched(s, site) && this.waitingFor(site) <= s.queuedPerSite / 2)
+          this.enqueueDue(q, s, site);
       }
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -907,6 +916,8 @@ export class StoreRatings {
   askNow(site: FetchedSite, id: string, priority = OPEN_PRIORITY): boolean {
     const q = this.queue();
     if (!q) return false;
+    // Goodreads and Amazon US only once their own switch is on (Off after deploy).
+    if (ENGLISH_SITES.includes(site) && !this.settings().refreshEnglish) return false;
     const pending = this.db
       .prepare('SELECT request_id FROM store_rating_requests WHERE site = ? AND site_id = ?')
       .get(site, id) as { request_id: number } | undefined;
@@ -961,10 +972,10 @@ export class StoreRatings {
         .get(site, id);
       if (pending) {
         refreshing = true;
-        if (fresh && q) this.raise(q, site, id);
+        if (fresh && q && siteFetched(s, site)) this.raise(q, site, id);
         continue;
       }
-      if (!fresh || !q) continue;
+      if (!fresh || !q || !siteFetched(s, site)) continue;
       const row = saved.get(site);
       if (row && this.now() - row.checkedAt < s.openMaxAgeDays * DAY) continue;
       this.ask(q, site, id, OPEN_PRIORITY);
@@ -998,7 +1009,7 @@ export class StoreRatings {
       this.readTimes = [];
     }
     const score = before.scoreRatings !== after.scoreRatings ? this.updateParams() : null;
-    if (after.refresh && !before.refresh) {
+    if (after.refresh && (!before.refresh || (after.refreshEnglish && !before.refreshEnglish))) {
       void this.tick();
     }
     return score ?? Promise.resolve();

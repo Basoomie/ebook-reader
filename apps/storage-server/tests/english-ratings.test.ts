@@ -28,7 +28,7 @@ import {
   fetchCacheFile,
   isbn13,
 } from '../src/ratings/service';
-import { saveRatingSettings } from '../src/ratings/settings';
+import { readRatingSettings, saveRatingSettings } from '../src/ratings/settings';
 import {
   bookGroup,
   readScoreParams,
@@ -389,6 +389,22 @@ describe('the refresher: English sites for English books only', () => {
     saveRatingSettings(e.db, { refresh: true, newBookWaitHours: 0 });
     const s = ratingsService(e.db, null, q);
     s.start();
+    await s.tick();
+    // The Japanese stores' refresher on, the English switch off (as after deploy): nothing asked
+    // of Goodreads or Amazon US, not even for a book page opened.
+    const english = () =>
+      cdb
+        .prepare(
+          `SELECT COUNT(*) n FROM fetch_requests WHERE site IN ('goodreads', 'amazon-us-dp')`,
+        )
+        .get() as { n: number };
+    expect(english().n).toBe(0);
+    s.forBook(id('Echo'), true);
+    expect(s.askNow('goodreads', GR_RATED)).toBe(false);
+    expect(english().n).toBe(0);
+    const before = readRatingSettings(e.db);
+    saveRatingSettings(e.db, { refreshEnglish: true });
+    await s.settingsChanged(before, readRatingSettings(e.db));
     await s.tick();
     const reqs = cdb
       .prepare('SELECT site, key, url, priority FROM fetch_requests ORDER BY site')

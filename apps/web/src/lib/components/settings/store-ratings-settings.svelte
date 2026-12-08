@@ -236,6 +236,18 @@
       >
     </label>
 
+    <label class="flex min-h-[2.75rem] items-center gap-3 text-sm">
+      <input
+        type="checkbox"
+        class="h-5 w-5"
+        checked={draft.refreshEnglish}
+        disabled={!draft.refresh}
+        on:change={(e) => change({ refreshEnglish: e.currentTarget.checked })}
+        data-testid="ratings-refresh-english"
+      />
+      <span>Also fetch Goodreads and Amazon US (English books)</span>
+    </label>
+
     <div class="fields">
       <label>
         <span>Read again after (days): published in the last 6 months</span>
