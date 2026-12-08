@@ -138,6 +138,109 @@ export function rekeyCleanupState(
   return counts;
 }
 
+/**
+ * Move books by language (move-by-language.md, B5): what follows a book moved to the library of
+ * its language. Only the state that is the book's own whatever the language's rules: the values
+ * the cleanup wrote (applied_values: the English stages read them as written in another library,
+ * stage2.ts hereOnly; English stage 5 respells the Japanese labels it added), your fields
+ * (user_fields: still yours there) and the cover archive. The Japanese stages' own state
+ * (stage 4's books and series order, their AI answers, the passes' rows) stays under the old
+ * identity as history: the English stages decide the book afresh, as one added by hand. The
+ * Japanese stages' open proposals of the book (nobody decided them, in no batch) are withdrawn:
+ * the book is gone from that library. Returns the rows changed per table.
+ */
+const LANG_WITH_ID = ['cover_archive', 'cover_archive_wanted'];
+const LANG_WITHOUT_ID = ['applied_values', 'user_fields'];
+
+export function rekeyLanguageMove(
+  db: Database.Database,
+  from: BookIdentity,
+  to: BookIdentity,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const add = (name: string, n: number) => {
+    if (n > 0) counts[name] = (counts[name] ?? 0) + n;
+  };
+  db.transaction(() => {
+    add(
+      'withdrawn',
+      db
+        .prepare(
+          `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
+           WHERE library_id = ? AND calibre_uuid = ? AND field <> 'book' AND state = 'proposed'
+             AND decided_by IS NULL
+             AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
+        )
+        .run(from.libraryId, from.uuid).changes,
+    );
+    for (const table of LANG_WITH_ID)
+      add(
+        table,
+        db
+          .prepare(
+            `UPDATE ${table} SET library_id = ?, calibre_uuid = ?, calibre_id = ?
+             WHERE library_id = ? AND calibre_uuid = ?`,
+          )
+          .run(to.libraryId, to.uuid, to.calibreId, from.libraryId, from.uuid).changes,
+      );
+    for (const table of LANG_WITHOUT_ID)
+      add(
+        table,
+        db
+          .prepare(
+            `UPDATE ${table} SET library_id = ?, calibre_uuid = ?
+             WHERE library_id = ? AND calibre_uuid = ?`,
+          )
+          .run(to.libraryId, to.uuid, from.libraryId, from.uuid).changes,
+      );
+  })();
+  return counts;
+}
+
+/**
+ * Undo of a language move: the book's own state goes back with it, and what the target's stages
+ * proposed for it there and nobody decided is withdrawn (the proposals withdrawn at the move are
+ * not made again: the source's stages decide the book again as they find it).
+ */
+export function rekeyLanguageMoveBack(
+  db: Database.Database,
+  movedTo: BookIdentity,
+  back: BookIdentity,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  db.transaction(() => {
+    // What the other library's stages proposed for the book there and nobody decided goes.
+    const withdrawn = db
+      .prepare(
+        `DELETE FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND field <> 'book' AND state = 'proposed'
+           AND decided_by IS NULL
+           AND NOT EXISTS (SELECT 1 FROM batch_items b WHERE b.change_id = proposed_changes.id)`,
+      )
+      .run(movedTo.libraryId, movedTo.uuid).changes;
+    if (withdrawn) counts.withdrawn = withdrawn;
+    for (const table of LANG_WITH_ID) {
+      const n = db
+        .prepare(
+          `UPDATE ${table} SET library_id = ?, calibre_uuid = ?, calibre_id = ?
+           WHERE library_id = ? AND calibre_uuid = ?`,
+        )
+        .run(back.libraryId, back.uuid, back.calibreId, movedTo.libraryId, movedTo.uuid).changes;
+      if (n) counts[table] = n;
+    }
+    for (const table of LANG_WITHOUT_ID) {
+      const n = db
+        .prepare(
+          `UPDATE ${table} SET library_id = ?, calibre_uuid = ?
+           WHERE library_id = ? AND calibre_uuid = ?`,
+        )
+        .run(back.libraryId, back.uuid, movedTo.libraryId, movedTo.uuid).changes;
+      if (n) counts[table] = n;
+    }
+  })();
+  return counts;
+}
+
 /** The newest move of a book by its identity before the move (null when it never moved). */
 export function movedFrom(
   db: Database.Database,

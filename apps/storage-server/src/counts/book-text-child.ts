@@ -15,6 +15,7 @@ import {
   type LibIndexResult,
   type PictureMatchResult,
   type PicturesResult,
+  type ScriptResult,
   type Stage3Request,
   type TextMeasureResult,
   type TextResult,
@@ -33,6 +34,8 @@ export type {
   PictureMatchResult,
   PicturesRequest,
   PicturesResult,
+  ScriptRequest,
+  ScriptResult,
   Stage3Request,
   TextMeasureRequest,
   TextMeasureResult,
@@ -54,7 +57,8 @@ export type Stage3ChildMessage =
         | LibIndexResult
         | TextMeasureResult
         | PicturesResult
-        | PictureMatchResult;
+        | PictureMatchResult
+        | ScriptResult;
     }
   | { type: 'result'; id: number; ok: false; code: string; message: string };
 

@@ -30,6 +30,13 @@ export const MOVE_SIDECAR_VERSION = '1.6.0';
 export const MOVE_LEFTOVER_SIDECAR_VERSION = '1.8.2';
 
 /**
+ * Move books by language (move-by-language.md, Q8 (a)): the sidecar version that requires a
+ * custom column in the target library only where the moved book has a value in it, and checks
+ * every target's #illustrator (1.9.3). Language move batches go only to it.
+ */
+export const LANG_MOVE_SIDECAR_VERSION = '1.9.3';
+
+/**
  * Books without an EPUB (non-epub-books.md): the batches that add an EPUB made for a book to its
  * own record (add_format), or fold a proven copy into its EPUB twin (its file added there, the
  * copy removed the stage-1 way). Their items have their own steps (formats/format-batches.ts).

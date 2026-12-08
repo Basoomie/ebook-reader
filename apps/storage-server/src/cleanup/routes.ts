@@ -166,6 +166,8 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
       pollSeconds: 15,
       // 1.6.0: the library the move puts books in (the sidecar checks its columns), or null.
       moveTarget: service.moveTargetForSidecar(),
+      // 1.9.3 (move books by language): the libraries books are moved to by language.
+      langMoveTargets: service.langMoveTargetsForSidecar(),
       // 1.7.0 (manga part B): every library the cleanup works on (their #illustrator is checked).
       cleanupLibraries: service
         .cleanupLibraries()
@@ -2422,6 +2424,98 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       throw new ApiError(409, 'not_now', (err as Error).message);
     }
     res.json(service.moveStatus());
+  });
+
+  // ---- Move books by language (move-by-language.md): its own card, beside the manga move ----
+
+  router.get('/cleanup/lang-move', (req, res) => {
+    res.json(serviceOr503(options).langMoveStatus());
+  });
+
+  router.put('/cleanup/lang-move/mode', (req, res) => {
+    const service = serviceOr503(options);
+    const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+    if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+      throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+    try {
+      if (mode !== 'off' && service.langMove.targets().length !== 1)
+        throw new Error(
+          'Books are moved to the one cleanup library whose language is English: add exactly one (Settings tab)',
+        );
+      service.langMove.setMode(mode);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.langMoveChanged();
+    res.json(service.langMoveStatus());
+  });
+
+  router.post('/cleanup/lang-move/again', (req, res) => {
+    const service = serviceOr503(options);
+    if (service.batches.open() && service.batches.open()!.stage === MOVE_STAGE)
+      throw new ApiError(409, 'not_now', 'A move batch is being applied; try again after it');
+    service.langMove.again();
+    service.langMoveChanged();
+    res.json(service.langMoveStatus());
+  });
+
+  router.post('/cleanup/lang-move/resume', (req, res) => {
+    const service = serviceOr503(options);
+    service.langMove.resume();
+    service.langMoveChanged();
+    res.json(service.langMoveStatus());
+  });
+
+  const pageOf = (q: Record<string, string | undefined>) => ({
+    offset: Math.max(0, Number(q.offset ?? 0) || 0),
+    limit: Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20)),
+  });
+
+  router.get('/cleanup/lang-move/review', (req, res) => {
+    const service = serviceOr503(options);
+    const q = req.query as Record<string, string | undefined>;
+    const { offset, limit } = pageOf(q);
+    const reason = q.reason && /^[a-z_]{1,30}$/.test(q.reason) ? q.reason : undefined;
+    res.json(
+      service.langMove.reviewList(service.langMove.state().progress.run, offset, limit, reason),
+    );
+  });
+
+  router.get('/cleanup/lang-move/other', (req, res) => {
+    const service = serviceOr503(options);
+    const { offset, limit } = pageOf(req.query as Record<string, string | undefined>);
+    res.json(service.langMove.otherList(offset, limit));
+  });
+
+  router.post('/cleanup/lang-move/review/:id', (req, res) => {
+    const service = serviceOr503(options);
+    const choice = (req.body as { choice?: unknown } | undefined)?.choice;
+    if (choice !== 'move' && choice !== 'keep')
+      throw new ApiError(400, 'bad_choice', 'choice must be move or keep');
+    try {
+      service.langMove.choose(Number(req.params.id), choice);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.langMoveChanged();
+    res.json(service.langMoveStatus());
+  });
+
+  router.get('/cleanup/lang-move/spot', (req, res) => {
+    res.json({ books: serviceOr503(options).langMove.spotList() });
+  });
+
+  router.put('/cleanup/lang-move/spot/:uuid', (req, res) => {
+    const service = serviceOr503(options);
+    const verdict = (req.body as { verdict?: unknown } | undefined)?.verdict;
+    if (verdict !== 'right' && verdict !== 'wrong' && verdict !== null)
+      throw new ApiError(400, 'bad_verdict', 'verdict must be right, wrong or null');
+    try {
+      service.langMove.setVerdict(req.params.uuid, verdict);
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    res.json(service.langMoveStatus());
   });
 
   // ---- Calibre's trash, emptied at disk1's pace (disk1-paced-deletes.md) ----

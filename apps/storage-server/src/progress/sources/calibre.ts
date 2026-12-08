@@ -320,6 +320,43 @@ registerProgressSource({
   },
 });
 
+// Move books by language: one row; the library shown is the target (the books come from every
+// source library).
+registerProgressSource({
+  id: 'calibre-lang-move',
+  tables: ['calibre_lang_move_state'],
+  list(env) {
+    const db = env.cleanupDb;
+    if (!db) return [];
+    const r = db
+      .prepare(
+        `SELECT mode, progress_json, paused_reason, paused_detail FROM calibre_lang_move_state
+         WHERE id = 1 AND mode != 'off'`,
+      )
+      .get() as
+      | {
+          mode: string;
+          progress_json: string;
+          paused_reason: string | null;
+          paused_detail: string | null;
+        }
+      | undefined;
+    const p = r ? parse(r.progress_json) : null;
+    if (!r || !p) return [];
+    const e = passEntry(
+      env,
+      { table: 'calibre_lang_move_state', title: 'Move books by language' },
+      '',
+      r.mode,
+      pauseWait(r.paused_reason, r.paused_detail),
+      p,
+    );
+    if (e && !e.wait && typeof p.waiting === 'string' && p.waiting)
+      e.wait = { reason: 'recorded', text: p.waiting };
+    return e ? [e] : [];
+  },
+});
+
 // ---- batches (the apply helper's writes; Replaced books and the converted books'
 // placeholders write only through them) ----
 

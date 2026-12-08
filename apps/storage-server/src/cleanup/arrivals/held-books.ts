@@ -5,7 +5,8 @@
  * indexed; Preview shows them, On writes them; the library-wide stages leave a book alone until
  * an On run is done with it).
  *
- * A book is the run's while it is a new book (added by a run, added by hand, or converted) and:
+ * A book is the run's while it is a new book (added by a run, added by hand, converted, or moved
+ * here by language) and:
  *   - no run has taken it in yet (a book added by hand waits for its settle time), or
  *   - its run hasn't finished, or
  *   - its run was a Preview (its proposals are only shown; the first On run takes it in again).

@@ -34,3 +34,18 @@ export const EN_LABEL_IDS: ReadonlyMap<string, string> = new Map(
 export const EN_FORMAT_LABELS: ReadonlySet<string> = new Set(
   Object.values(FORMAT_TAGS).map((t) => t.en.toLowerCase()),
 );
+
+/**
+ * Move books by language (move-by-language.md, Q5 (a)): the English label of a term whose
+ * Japanese label this is (a book moved from a Japanese library carries the labels the Japanese
+ * stage 5 wrote), or null when it is no Japanese label or its English label is the same.
+ */
+export const JA_LABEL_TO_EN: ReadonlyMap<string, string> = new Map(
+  [...BY_ID.values()]
+    .filter((t) => t.ja !== t.en)
+    .map((t) => [t.ja.normalize('NFKC').toLowerCase(), t.en] as const),
+);
+
+export function enLabelOfJa(tag: string): string | null {
+  return JA_LABEL_TO_EN.get(tag.normalize('NFKC').toLowerCase()) ?? null;
+}

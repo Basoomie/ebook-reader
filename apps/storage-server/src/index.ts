@@ -59,6 +59,7 @@ import {
 import type { CleanupOptions } from './cleanup/routes';
 import { onStagePaused } from './cleanup/stages';
 import { setOnMovePaused } from './cleanup/move/state';
+import { setOnLangMovePaused } from './cleanup/move/lang-state';
 import { setOnFormatsPaused } from './cleanup/formats/state';
 import { onAudioStagePaused } from './cleanup/audio/audio-stages';
 import { parseNotificationsConfig } from './notifications/config';
@@ -773,6 +774,7 @@ if (notifications && database.ok) {
   onStagePaused(() => notifier.poke());
   onAudioStagePaused(() => notifier.poke());
   setOnMovePaused(() => notifier.poke());
+  setOnLangMovePaused(() => notifier.poke());
   setOnFormatsPaused(() => notifier.poke());
 }
 

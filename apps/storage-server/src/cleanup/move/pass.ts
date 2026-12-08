@@ -471,12 +471,13 @@ export class MovePass {
     return out;
   }
 
-  /** Books of this library moved and not brought back. */
+  /** Books of this library the manga move moved and that weren't brought back. */
   movedCount(lib: string): number {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_moves WHERE from_library_id = ? AND state = 'moved'`,
+          `SELECT COUNT(*) AS n FROM calibre_moves INDEXED BY calibre_moves_kind_state
+           WHERE from_library_id = ? AND kind = 'manga' AND state = 'moved'`,
         )
         .get(lib) as { n: number }
     ).n;
@@ -614,7 +615,8 @@ export class MovePass {
     return (
       this.db
         .prepare(
-          `SELECT id FROM batches WHERE stage = ${MOVE_STAGE} ORDER BY created_at DESC LIMIT ?`,
+          `SELECT id FROM batches WHERE stage = ${MOVE_STAGE} AND move_kind = 'manga'
+           ORDER BY created_at DESC LIMIT ?`,
         )
         .all(limit) as { id: string }[]
     ).map((r) => this.deps.batches.get(r.id)!);

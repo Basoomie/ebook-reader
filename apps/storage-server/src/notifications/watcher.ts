@@ -648,6 +648,23 @@ export class NotificationWatcher {
     } catch {
       // cleanup.db before manga part A
     }
+    // Move books by language (its own row), one alert per pause.
+    try {
+      const m = db
+        .prepare('SELECT paused_reason, paused_detail FROM calibre_lang_move_state WHERE id = 1')
+        .get() as { paused_reason: string | null; paused_detail: string | null } | undefined;
+      if (m?.paused_reason) {
+        const key = 'stage_paused:lang-move';
+        active.add(key);
+        const summary = `Moving books by language paused: ${m.paused_detail ?? stagePauseText(m.paused_reason)}`;
+        if (
+          this.service.observe(key, 'stage_paused', { waitMs: 0, summary, detail: m.paused_detail })
+        )
+          this.messages.push({ event: 'stage_paused', lines: [summary], link: LINKS.cleanup });
+      }
+    } catch {
+      // cleanup.db before moving books by language
+    }
     // Books without an EPUB (a row per library), one alert per pause.
     try {
       for (const f of db

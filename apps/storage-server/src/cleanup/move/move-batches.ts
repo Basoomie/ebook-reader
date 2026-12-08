@@ -50,8 +50,13 @@ import { findCalibreSource, presentBookCount } from '../handoff';
 import { getSettings } from '../settings';
 import { moveReaderSource, moveReaderSourceBack, type MoveHandoff } from './move-handoff';
 import { memoryOpener, readWhole, sameEpubContents, sha256Of } from './epub-same';
-import { rekeyCleanupState, type BookIdentity } from './rekey';
-import { pauseMove } from './state';
+import {
+  rekeyCleanupState,
+  rekeyLanguageMove,
+  rekeyLanguageMoveBack,
+  type BookIdentity,
+} from './rekey';
+import { moveKindOf, pauseMoveOf, type MoveKind } from './lang-state';
 
 /** What a move proposal (stage 11, field 'book') keeps as its evidence. */
 export interface MoveEvidence {
@@ -206,6 +211,7 @@ export class MoveBatches {
     targetId: string,
     analysisId: string,
     shouldStop: () => boolean = () => false,
+    kind: MoveKind = 'manga',
   ): Promise<{ batch: BatchRow | null; reason: string | null }> {
     if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
     if (this.awaitingIngest())
@@ -292,8 +298,9 @@ export class MoveBatches {
     }
     const share = (100 * skipped.length) / Math.max(cap, candidates.length);
     if (skipped.length > 0 && share > settings.libraryChangedPausePercent) {
-      pauseMove(
+      pauseMoveOf(
         this.db,
+        kind,
         'library_changed',
         `${skipped.length} of the next ${candidates.length} books to move changed in Calibre since the selection (${summarizeReasons(skipped)}). ` +
           'Nothing was moved or skipped. Select again: the books are read again and a new spot check is drawn.',
@@ -314,8 +321,8 @@ export class MoveBatches {
     if (!made.batch) return made;
     const batch = made.batch;
     this.db
-      .prepare('UPDATE batches SET target_library_id = ? WHERE id = ?')
-      .run(targetId, batch.id);
+      .prepare('UPDATE batches SET target_library_id = ?, move_kind = ? WHERE id = ?')
+      .run(targetId, kind, batch.id);
     this.noteLeftovers(batch.id, libraryId, targetId);
     return { batch: this.batches.get(batch.id), reason: null };
   }
@@ -684,6 +691,7 @@ export class MoveBatches {
     if (!note.added || !batch.targetLibraryId)
       throw new BatchError(409, 'bad_step', 'The added copy is not known');
     const c = this.change(changeId);
+    const kind = moveKindOf(this.db, batch.id);
     const from: BookIdentity = { libraryId: c.libraryId, calibreId: c.calibreId, uuid: c.uuid };
     const to: BookIdentity = {
       libraryId: batch.targetLibraryId,
@@ -693,8 +701,8 @@ export class MoveBatches {
     this.db
       .prepare(
         `INSERT OR IGNORE INTO calibre_moves (change_id, batch_id, from_library_id, from_calibre_id,
-           from_uuid, to_library_id, to_calibre_id, to_uuid, fields_json, state, moved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'moved', ?)`,
+           from_uuid, to_library_id, to_calibre_id, to_uuid, fields_json, state, moved_at, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'moved', ?, ?)`,
       )
       .run(
         changeId,
@@ -707,15 +715,25 @@ export class MoveBatches {
         to.uuid,
         note.fields ? JSON.stringify(note.fields) : null,
         now,
+        kind,
       );
     // Manga part B: the moved copy is known to the new arrivals of the library it moved to (its
     // own baseline may come later): never taken for a book added there by hand.
     this.db
       .prepare(
         `INSERT OR IGNORE INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at, settled_at)
-         VALUES (?, ?, ?, 'move', ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(to.libraryId, to.calibreId, to.uuid, now, now);
+      // A language move's copy is taken in by the target's new arrivals as a book added by hand
+      // (its stages decide it afresh: arrivals/run.ts handSettled).
+      .run(
+        to.libraryId,
+        to.calibreId,
+        to.uuid,
+        kind === 'language' ? 'lang-move' : 'move',
+        now,
+        now,
+      );
     const rec = this.db
       .prepare('SELECT handoff_json FROM calibre_moves WHERE batch_id = ? AND change_id = ?')
       .get(batch.id, changeId) as { handoff_json: string };
@@ -727,12 +745,16 @@ export class MoveBatches {
       'kind' in previous ? (previous as MoveHandoff) : null,
       now,
     );
-    const series = [c.evidence.series].filter((s): s is string => !!s);
-    const order = this.db
-      .prepare('SELECT series FROM stage4_series_order WHERE library_id = ? AND calibre_uuid = ?')
-      .get(from.libraryId, from.uuid) as { series: string } | undefined;
-    if (order) series.push(order.series);
-    const counts = rekeyCleanupState(this.db, from, to, series);
+    let counts: Record<string, number>;
+    if (kind === 'language') counts = rekeyLanguageMove(this.db, from, to);
+    else {
+      const series = [c.evidence.series].filter((s): s is string => !!s);
+      const order = this.db
+        .prepare('SELECT series FROM stage4_series_order WHERE library_id = ? AND calibre_uuid = ?')
+        .get(from.libraryId, from.uuid) as { series: string } | undefined;
+      if (order) series.push(order.series);
+      counts = rekeyCleanupState(this.db, from, to, series);
+    }
     this.db
       .prepare(
         `UPDATE calibre_moves SET handoff_json = ?, rekey_json = ?, source_row_id = ?
@@ -789,11 +811,15 @@ export class MoveBatches {
       now,
     );
     const c = this.change(changeId);
-    const order = this.db
-      .prepare('SELECT series FROM stage4_series_order WHERE library_id = ? AND calibre_uuid = ?')
-      .get(movedTo.libraryId, movedTo.uuid) as { series: string } | undefined;
-    const series = [c.evidence.series, order?.series].filter((s): s is string => !!s);
-    rekeyCleanupState(this.db, movedTo, back, series);
+    if (moveKindOf(this.db, batch.undoOf) === 'language')
+      rekeyLanguageMoveBack(this.db, movedTo, back);
+    else {
+      const order = this.db
+        .prepare('SELECT series FROM stage4_series_order WHERE library_id = ? AND calibre_uuid = ?')
+        .get(movedTo.libraryId, movedTo.uuid) as { series: string } | undefined;
+      const series = [c.evidence.series, order?.series].filter((s): s is string => !!s);
+      rekeyCleanupState(this.db, movedTo, back, series);
+    }
     this.db
       .prepare(
         `UPDATE calibre_moves SET state = 'undone', undo_batch_id = ?, undone_at = ?, back_calibre_id = ?,
@@ -839,8 +865,8 @@ export class MoveBatches {
       now,
     );
     this.db
-      .prepare('UPDATE batches SET target_library_id = ? WHERE id = ?')
-      .run(batch.targetLibraryId, undo.id);
+      .prepare('UPDATE batches SET target_library_id = ?, move_kind = ? WHERE id = ?')
+      .run(batch.targetLibraryId, moveKindOf(this.db, batch.id), undo.id);
     return this.batches.get(undo.id)!;
   }
 
@@ -896,8 +922,9 @@ export class MoveBatches {
         return !src || src.missingAt !== null;
       });
       if (missing.length > 0)
-        pauseMove(
+        pauseMoveOf(
           this.db,
+          moveKindOf(this.db, batch.id),
           'ingest_mismatch',
           `The reader's index doesn't show ${missing.length} of the last batch's ${batch.kind === 'apply' ? 'moved books in the new library' : 'books moved back'}. Check the batch, then resume.`,
         );

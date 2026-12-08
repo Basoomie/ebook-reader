@@ -233,6 +233,11 @@ export interface MoveContext {
   retry<T>(fn: () => Promise<T>): Promise<T>;
   /** Whether the libraries' #illustrator is a names column (" & " separates its values). */
   illustratorNames(): boolean;
+  /**
+   * 1.9.3 (move books by language): the custom columns a library has, as its check found them
+   * (labels without #), or null when not checked (then every column is listed, as before).
+   */
+  libraryColumns?(libraryId: string): ReadonlySet<string> | null;
   waits: { removeWaitSeconds: number; trashRestoreWaitSeconds: number; writeWaitSeconds: number };
 }
 
@@ -243,11 +248,30 @@ export interface MovePlan {
   requestedAt: number;
 }
 
+/** The custom columns the move carries (listed as *label). */
+const MOVE_COLUMNS = ['illustrator', 'characters'] as const;
+
+/**
+ * The move's columns a library lacks (1.9.3, the user's answer to Q8: the English library has no
+ * #characters; a book is moved there only when it has no value in it). Unknown columns: none.
+ */
+export function missingColumns(columns: ReadonlySet<string> | null): Compared[] {
+  return columns ? MOVE_COLUMNS.filter((l) => !columns.has(l)).map((l) => `*${l}` as Compared) : [];
+}
+
 export class MoveWorker {
   constructor(private readonly ctx: MoveContext) {}
 
+  private missing(login: Login): Compared[] {
+    return missingColumns(this.ctx.libraryColumns?.(login.libraryId) ?? null);
+  }
+
   private async listed(login: Login, id: number): Promise<Listed | null> {
-    const m = await this.ctx.calibredb.listBooks(login, [id], MOVE_LIST_FIELDS);
+    const missing = this.missing(login) as string[];
+    const fields = MOVE_LIST_FIELDS.split(',')
+      .filter((f) => !missing.includes(f))
+      .join(',');
+    const m = await this.ctx.calibredb.listBooks(login, [id], fields);
     return m.get(id) ?? null;
   }
 
@@ -377,8 +401,15 @@ export class MoveWorker {
         `Item ${item.calibreId}: calibre stored ${renamed.map((x) => `${x.from} as ${x.to}`).join(', ')}; checking the bytes`
       );
     }
+    // A column the target lacks is never compared; a book with a value in it doesn't move.
+    const missing = this.missing(target);
+    for (const f of missing)
+      if (normalizedField(f, before) !== '')
+        return `${f.replace('*', '#')} did not arrive: ${target.libraryId} has no such column`;
     const differing = (a: Listed, b: Listed) =>
-      differingFields(a, b).filter((f) => f !== 'formats' || renamed.length === 0);
+      differingFields(a, b).filter(
+        (f) => (f !== 'formats' || renamed.length === 0) && !missing.includes(f)
+      );
     let diff = differing(before, after);
     const fixed = [...diff];
     if (diff.length > 0) {

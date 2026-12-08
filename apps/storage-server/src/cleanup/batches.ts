@@ -31,6 +31,7 @@ import {
   FORMATS_SIDECAR_VERSION,
   FORMATS_STAGE,
   isFieldStage,
+  LANG_MOVE_SIDECAR_VERSION,
   MOVE_SIDECAR_VERSION,
   MOVE_LEFTOVER_SIDECAR_VERSION,
   MOVE_STAGE,
@@ -38,7 +39,7 @@ import {
 import { FormatBatches } from './formats/format-batches';
 import { pauseFormats } from './formats/state';
 import { MoveBatches } from './move/move-batches';
-import { pauseMove } from './move/state';
+import { moveKindOf, pauseMoveOf } from './move/lang-state';
 import { movedFrom } from './move/rekey';
 import { releaseUnwritten } from './edits/yours';
 import { randomUUID } from 'crypto';
@@ -1074,6 +1075,15 @@ export class BatchService {
         batch: null,
         wait: `The cleanup sidecar is older than ${MOVE_LEFTOVER_SIDECAR_VERSION}: rebuild ttsu-cleanup-apply before batches of the move are written`,
       };
+    if (
+      batch.stage === MOVE_STAGE &&
+      moveKindOf(this.db, batch.id) === 'language' &&
+      !this.sidecarAtLeast(LANG_MOVE_SIDECAR_VERSION)
+    )
+      return {
+        batch: null,
+        wait: `The cleanup sidecar is older than ${LANG_MOVE_SIDECAR_VERSION}: rebuild ttsu-cleanup-apply before books are moved by language`,
+      };
     if (this.deps.calibreLibraryOf && calibreLibrary === null)
       return {
         batch: null,
@@ -1751,8 +1761,9 @@ export class BatchService {
           'Check the batch, then resume.',
       );
     } else if (failed > 0 && batch.kind === 'apply' && batch.stage === MOVE_STAGE) {
-      pauseMove(
+      pauseMoveOf(
         this.db,
+        moveKindOf(this.db, batch.id),
         'batch_failed',
         `${failed} of ${states.length} books failed in the last move batch${error ? `: ${error}` : ''}. ` +
           'Check the batch, then resume.',

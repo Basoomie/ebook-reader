@@ -35,6 +35,7 @@ import {
   type LibraryLookup,
 } from './stage3-index';
 import { WORD_SAMPLE_MOD, wordUnits } from './en/shingles';
+import { countScript, type ScriptRead } from './move/language';
 import {
   SAMPLE_MOD,
   containment,
@@ -143,7 +144,25 @@ export interface TextMeasureRequest {
   minContext: number;
 }
 
+/**
+ * Move books by language: one book's words (the words bundle: the whole book as the reader
+ * imports it, Japanese runs as words) counted by script (move/language.ts). Only the counts and
+ * two short samples come back; the text is not kept.
+ */
+export interface ScriptRequest {
+  id: number;
+  type: 'script';
+  file: string;
+  options: unknown;
+}
+
+export interface ScriptResult extends ScriptRead {
+  bytesRead: number;
+  durationMs: number;
+}
+
 export type Stage3Request =
+  | ScriptRequest
   | TextRequest
   | CompareRequest
   | IndexRequest
@@ -219,7 +238,8 @@ export type WorkResult =
         | LibIndexResult
         | TextMeasureResult
         | PicturesResult
-        | PictureMatchResult;
+        | PictureMatchResult
+        | ScriptResult;
     }
   | { ok: false; code: string; message: string };
 
@@ -448,6 +468,31 @@ export async function doWork(reader: ReaderModule, req: Stage3Request): Promise<
       return { ok: true, data };
     } catch (err) {
       return { ok: false, code: 'measure_failed', message: describe(err) };
+    }
+  }
+
+  if (req.type === 'script') {
+    if (!isWordsModule(reader))
+      return {
+        ok: false,
+        code: 'bad_bundle',
+        message: 'A language read needs the words bundle (vendor/epub-words.cjs)',
+      };
+    try {
+      const source = await openSourceBlob(req.file);
+      try {
+        const w = await reader.bookWordsForServer(source.blob, req.options);
+        const data: ScriptResult = {
+          ...countScript(w.words),
+          bytesRead: source.bytesRead(),
+          durationMs: Date.now() - started,
+        };
+        return { ok: true, data };
+      } finally {
+        await source.close().catch(() => {});
+      }
+    } catch (err) {
+      return { ok: false, code: errorCode(err), message: describe(err) };
     }
   }
 

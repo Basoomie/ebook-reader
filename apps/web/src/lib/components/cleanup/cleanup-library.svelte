@@ -35,6 +35,7 @@
   import ListingsCard from '$lib/components/cleanup/cleanup-listings.svelte';
   import SeriesPairsCard from '$lib/components/cleanup/cleanup-series-pairs.svelte';
   import MoveCard from '$lib/components/cleanup/cleanup-move.svelte';
+  import LangMoveCard from '$lib/components/cleanup/cleanup-lang-move.svelte';
   import FormatsCard from '$lib/components/cleanup/cleanup-formats.svelte';
   import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
   import OcrCard from '$lib/components/cleanup/cleanup-ocr.svelte';
@@ -783,6 +784,11 @@
          is the primary library's. -->
     {#if api && primary && passes}
       <MoveCard {api} />
+    {/if}
+    <!-- Move books by language: from every library with the Japanese passes to the one English
+         library; one card, in the primary library's view. -->
+    {#if api && primary && passes}
+      <LangMoveCard {api} />
     {/if}
     <!-- Books without an EPUB: each library's own pass. -->
     {#if api && passes}

@@ -30,6 +30,12 @@ export interface HeartbeatAnswer {
    * #illustrator is checked and reported with its library.
    */
   cleanupLibraries?: string[];
+  /**
+   * 1.9.3 (move books by language): the libraries books are moved to by language (content-server
+   * ids); each must have #illustrator as the cleanup's libraries have it, and #characters, if it
+   * has one, of the same kind.
+   */
+  langMoveTargets?: string[];
 }
 
 export type ItemState =
