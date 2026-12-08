@@ -22,7 +22,9 @@
  *   every read-through it has (more than `SAME_READ_DAYS` apart: a day's difference is the same
  *   read in another time zone). The first finishes an open read-through. Read with no dates
  *   completes a book that isn't Completed, with no date. Not when the user set its status by
- *   hand on or after the newest read's day, nor without a date when they set one at all.
+ *   hand on or after the newest read's day, nor without a date when they set one at all;
+ *   a Completed book's status (set by hand or by an earlier Hardcover change) holds back no
+ *   read: adding one keeps it Completed (2026-12-08: rereads added to Hardcover afterwards).
  * - Currently Reading → Reading: only an Unread book with no status of the user's own.
  * - Did Not Finish → Dropped: only a book with no status of the user's own (none, or set
  *   automatically) that isn't Completed.
@@ -357,7 +359,8 @@ export function planChanges(input: PlanInput): PlannedChange[] {
       const dates = datesOf(reads);
       const held = seen(dates);
       if (held && done!.outcome !== 'held') continue;
-      if (own) {
+      // A Completed book stays Completed: its own status doesn't hold back an older read.
+      if (own && status !== 'completed') {
         const newest = dates[dates.length - 1];
         if (!newest) continue;
         if (input.dayOf(info.updatedAt as number) >= newest) continue;

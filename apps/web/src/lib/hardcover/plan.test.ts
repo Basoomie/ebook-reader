@@ -242,6 +242,33 @@ describe('planned changes', () => {
     expect(plan([entry({ list: 'reading', reads: [] })], state({ status: 'reading' }))).toEqual([]);
   });
 
+  it('adds an older reread to a book Completed since (live, 2026-12-08)', () => {
+    // Review applied Completed today; a reread finished in September is added on Hardcover later.
+    const own = { updatedAt: at('2026-12-08'), auto: false };
+    const s = state({ status: 'completed', readThroughs: [rt(1, { finishedOn: '2023-01-01' })] });
+    const e = entry({
+      reads: [
+        { started: null, finished: '2023-01-01' },
+        { started: '2026-09-12', finished: '2026-09-15' }
+      ]
+    });
+    const c = plan([e], s, own);
+    expect(c.map((x) => [x.kind, x.reads])).toEqual([
+      ['complete', [{ started: '2026-09-12', finished: '2026-09-15' }]]
+    ]);
+    const out = after(s, c[0].reads);
+    expect(out.status).toBe('completed');
+    expect(out.readThroughs.map((r) => [r.number, r.startedOn, r.finishedOn])).toEqual([
+      [1, null, '2023-01-01'],
+      [2, '2026-09-12', '2026-09-15']
+    ]);
+    // Undated reads still add nothing to it, and the same read is never added twice.
+    expect(plan([entry({ reads: [{ started: null, finished: null }] })], s, own)).toEqual([]);
+    expect(plan([entry({ reads: [{ started: null, finished: '2023-01-01' }] })], s, own)).toEqual(
+      []
+    );
+  });
+
   it('plans a reread once and a later read again', () => {
     const s = state({ status: 'completed', readThroughs: [rt(1, { finishedOn: '2025-01-01' })] });
     const e = entry({
