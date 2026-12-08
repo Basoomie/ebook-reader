@@ -157,9 +157,13 @@ describe('new arrivals: マンガ for a manga outside the manga library', () => 
     // Before the fix this was held (マンガ only in the manga library).
     expect(held('ok', change(['マンガ']), BOOK)).toBe(false);
     expect(held('ok', change(['マンガ'], ['needs-metadata']), BOOK)).toBe(false);
-    // Only マンガ: never a genre, story tag, 画像のみ or a format swap outside the manga library.
-    expect(held('ok', change(['マンガ', '恋愛']), BOOK)).toBe(true);
+    // As a book of the manga library (the user's A1): マンガ with its terms; never without マンガ,
+    // never 画像のみ, another format tag, コミカライズ or a format swap.
+    expect(held('ok', change(['マンガ', '恋愛', '幼なじみ']), BOOK)).toBe(false);
+    expect(held('ok', change(['恋愛']), BOOK)).toBe(true);
     expect(held('ok', change(['画像のみ']), BOOK)).toBe(true);
+    expect(held('ok', change(['マンガ', '画像のみ']), BOOK)).toBe(true);
+    expect(held('ok', change(['マンガ', 'コミカライズ']), BOOK)).toBe(true);
     expect(held('ok', change(['マンガ'], ['小説']), BOOK)).toBe(true);
     // Never on a book named as another kind, nor without its title.
     expect(held('ok', change(['マンガ']), ev('夏目友人帳公式ファンブック'))).toBe(true);
@@ -168,6 +172,16 @@ describe('new arrivals: マンガ for a manga outside the manga library', () => 
     expect(held('novel-scan', change(['マンガ']), ev('STEINS;GATE 閉時曲線のエピグラフ'))).toBe(
       true,
     );
+    // The manga group's pauses hold its terms here as in the manga library.
+    const paused = stage5Holds(
+      c,
+      JP,
+      [{ field: 'manga:genres', reason: 'gate' } as never],
+      DEFAULT_TAG_LIST,
+      (u) => yes.has(u),
+    );
+    expect(paused('ok', change(['マンガ', '恋愛']), BOOK)).toBe(true);
+    expect(paused('ok', change(['マンガ']), BOOK)).toBe(false);
     // Without the arrivals' facts (the default) nothing changes.
     const before = stage5Holds(c, JP, listFieldPauses(c, JP, 5), DEFAULT_TAG_LIST);
     expect(before('ok', change(['マンガ']), BOOK)).toBe(true);
