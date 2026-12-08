@@ -295,6 +295,32 @@ export function nativelyParts(html: string): TextPart[] {
   return parts;
 }
 
+/**
+ * A Goodreads review's HTML in parts: the writer's marked spoiler passages (Goodreads' checkbox
+ * and `<label class="spoiler">…</label>`, 0.8 % of the cached reviews, never with the whole-review
+ * flag) are spoiler parts, blurred as Natively's are.
+ */
+export function goodreadsParts(html: string): TextPart[] {
+  const marked = html
+    .replace(/<input[^>]*class="spoiler__control"[^>]*>/g, '')
+    .replace(
+      /<label[^>]*class="spoiler"[^>]*>([\s\S]*?)<\/label>/g,
+      (_m, inner: string) => `${OPEN}${inner}${CLOSE}`,
+    );
+  const text = htmlText(marked);
+  const parts: TextPart[] = [];
+  for (const piece of text.split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
+    if (!piece) continue;
+    const spoiler = piece.startsWith(OPEN);
+    const t = (spoiler ? piece.slice(1, -1) : piece).replace(
+      new RegExp(`[${OPEN}${CLOSE}]`, 'g'),
+      '',
+    );
+    if (t.trim()) parts.push({ text: t, spoiler });
+  }
+  return parts;
+}
+
 // ------------------------------------------------------------------ Amazon US
 
 /**
@@ -380,10 +406,17 @@ export function parseGoodreadsReviews(html: string, savedId: string): GoodreadsR
   for (const edge of conn.edges as unknown[]) {
     const r = isGrObj(edge) ? ref(edge.node) : undefined;
     if (!r || typeof r.text !== 'string' || typeof r.id !== 'string') continue;
-    const text = htmlText(r.text);
-    if (!text) continue;
+    const parts = goodreadsParts(r.text);
+    const text = parts.map((p) => p.text).join('');
+    if (!text.trim()) continue;
     onPage += 1;
     if (!isEnglish(text)) continue;
+    const marked = parts.some((p) => p.spoiler);
+    // A warning in the words left unmarked blurs the whole review (it may warn of more).
+    const plain = parts
+      .filter((p) => !p.spoiler)
+      .map((p) => p.text)
+      .join(' ');
     const user = ref(r.creator);
     const created = Number(r.createdAt);
     const rating = Number(r.rating);
@@ -398,10 +431,17 @@ export function parseGoodreadsReviews(html: string, savedId: string): GoodreadsR
       stars: Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null,
       nice: null,
       favorites: Number.isSafeInteger(likes) && likes >= 0 ? likes : 0,
-      spoiler: r.spoilerStatus === true ? 'flag' : announcesSpoilers(text) ? 'self' : 'none',
+      spoiler:
+        r.spoilerStatus === true
+          ? 'flag'
+          : announcesSpoilers(plain)
+            ? 'self'
+            : marked
+              ? 'parts'
+              : 'none',
       title: null,
-      text,
-      parts: null,
+      text: text.trim(),
+      parts: marked ? parts : null,
       verified: false,
     });
   }

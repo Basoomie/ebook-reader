@@ -21,7 +21,7 @@ import {
 } from '../src/ratings/service';
 import { saveRatingSettings } from '../src/ratings/settings';
 import { announcesSpoilers, isEnglish } from '../src/reviews/lang';
-import { parseAmazonUsSummary, parseGoodreadsReviews } from '../src/reviews/parse';
+import { goodreadsParts, parseAmazonUsSummary, parseGoodreadsReviews } from '../src/reviews/parse';
 import { cardKeyOf } from '../src/reviews/readers-say';
 import {
   ALL_SPECS,
@@ -117,6 +117,45 @@ describe('the parsers (cut from cached pages)', () => {
     const other = parseGoodreadsReviews(fixture('goodreads-reviews.html'), '555');
     expect(other.set).toEqual({ kind: 'unreadable', why: 'another book' });
     expect(parseGoodreadsReviews('<html>nothing</html>', GR).set.kind).toBe('unreadable');
+  });
+
+  it("blurs the passages the writer marked as spoilers, as Natively's parts", () => {
+    const mark = (inner: string) =>
+      `<input type="checkbox" class="spoiler__control" aria-label="The following text has been marked spoiler." id="x" /><label aria-hidden="true" class="spoiler" for="x">${inner}</label>`;
+    expect(goodreadsParts(`It is great. ${mark('He <i>dies</i> at the end.')} Read it.`)).toEqual([
+      { text: 'It is great. ', spoiler: false },
+      { text: 'He dies at the end.', spoiler: true },
+      { text: ' Read it.', spoiler: false },
+    ]);
+    // A marked picture only: nothing to blur.
+    expect(goodreadsParts(`Lovely book.${mark('<img src="a.jpg">')}`)).toEqual([
+      { text: 'Lovely book.', spoiler: false },
+    ]);
+    const html = fixture('goodreads-reviews.html').replace(
+      '"text":"',
+      String.raw`"text":"I liked the way the story was told. <input type=\"checkbox\" class=\"spoiler__control\" id=\"y\" /><label aria-hidden=\"true\" class=\"spoiler\" for=\"y\">The butler did it.</label> And then: `,
+    );
+    const r = parseGoodreadsReviews(html, GR);
+    if (r.set.kind !== 'ok') throw new Error('unreadable');
+    const first = r.set.reviews[0];
+    expect(first.spoiler).toBe('parts');
+    expect(first.parts!.filter((p) => p.spoiler).map((p) => p.text)).toEqual([
+      'The butler did it.',
+    ]);
+    expect(first.text).toBe(
+      first
+        .parts!.map((p) => p.text)
+        .join('')
+        .trim(),
+    );
+    // Unmarked reviews keep no parts.
+    expect(r.set.reviews.slice(1).every((x) => x.parts === null)).toBe(true);
+    // A warning in the unmarked words still blurs the whole review.
+    const warned = parseGoodreadsReviews(
+      html.replace('I liked the way the story was told.', 'Spoilers ahead!'),
+      GR,
+    );
+    expect(warned.set.kind === 'ok' && warned.set.reviews[0].spoiler).toBe('self');
   });
 
   it('reads Amazon US’s "Customers say" and its topics, never reviews', () => {
