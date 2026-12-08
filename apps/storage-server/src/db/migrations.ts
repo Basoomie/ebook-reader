@@ -26,6 +26,70 @@ export const BOOK_RATING_SET = `
     JOIN store_ratings r ON r.site = 'bookmeter' AND r.site_id = bi.value
     WHERE bi.book_id = books.id AND bi.type = 'bookmeter' AND r.count IS NOT NULL)`;
 
+/** Migration 43: a book counts as English when its library's language is English. */
+/** SQL: is the language tag `lang` English ('en', 'en-GB'…). */
+export const IS_EN_LANG = (lang: string): string => `(${lang} = 'en' OR ${lang} LIKE 'en-%')`;
+const EN_BOOK = `EXISTS (SELECT 1 FROM libraries l WHERE l.id = books.library_id AND ${IS_EN_LANG('l.language')})`;
+
+/** Migration 43: an English book's pooled Goodreads + Amazon US ratings (`what` over `r`). */
+const enPooled = (what: string, extraJoin = '') => `(SELECT ${what} FROM book_identifiers bi
+    JOIN store_ratings r ON r.site = bi.type AND r.site_id = bi.value${extraJoin}
+    WHERE bi.book_id = books.id AND bi.type IN ('goodreads', 'amazon')
+      AND r.avg IS NOT NULL AND r.count > 0)`;
+
+/** Migration 33's expressions, one per column (the Japanese side of migration 43's SET). */
+const JA_COLUMN = (column: string): string => {
+  for (const part of BOOK_RATING_SET.replace(/\r\n/g, '\n').split(/,\n {2}(?=[a-z0-9_]+ = \()/)) {
+    const m = /^\s*([a-z0-9_]+) = (\([\s\S]*\))\s*$/.exec(part);
+    if (m && m[1] === column) return m[2];
+  }
+  throw new Error(`migration 33's SET has no ${column}`);
+};
+
+const EN_SCORE = enPooled(
+  'CAST(ROUND(1000.0 * (g.c * g.m + SUM(r.avg * r.count)) / (g.c + SUM(r.count))) AS INTEGER)',
+  "\n    JOIN store_rating_groups g ON g.grp = 'en'",
+);
+
+/**
+ * Migration 43: a score's rank against its group's spread (`g`). Before a group's spread is
+ * first worked out (a new database, a library's first ratings) a fixed middle (4.0 stars) and
+ * spread (0.25) stand in: the order within the group is the score's either way.
+ */
+const rankOf = (score: string): string =>
+  `CAST(ROUND(1000000.0 * (${score} - IFNULL(g.mu, 4000)) / IFNULL(NULLIF(g.mad, 0), 250)) AS INTEGER)`;
+
+/**
+ * Migration 43's SET clause (English books, 2026-12-08, design goodreads-hardcover.md part A): a
+ * book of an English library pools Goodreads + Amazon US (identifier types `goodreads`,
+ * `amazon`) and its score pulls toward the English group's own middle (store_rating_groups
+ * 'en'); `readers` is Goodreads' ratings count. Every other book keeps migration 33's
+ * expressions exactly (BOOK_RATING_SET, the same text). rating_rank: the score measured against
+ * its own language's books (how far above that group's mean score, in its mean absolute
+ * deviations, x1e6), the "compare within each language" Rating sort; within one language it orders
+ * exactly as the score. Shipped with migration 43: never change it; a new rule needs a new
+ * migration.
+ */
+export const BOOK_RATING_SET_43 = `
+  rating_count = CASE WHEN ${EN_BOOK} THEN ${enPooled('SUM(r.count)')}
+    ELSE ${JA_COLUMN('rating_count')} END,
+  rating_x10 = CASE WHEN ${EN_BOOK}
+    THEN ${enPooled('CAST(ROUND(SUM(r.avg * r.count) * 10.0 / SUM(r.count)) AS INTEGER)')}
+    ELSE ${JA_COLUMN('rating_x10')} END,
+  rating_score = CASE WHEN ${EN_BOOK} THEN ${EN_SCORE}
+    ELSE ${JA_COLUMN('rating_score')} END,
+  readers = CASE WHEN ${EN_BOOK} THEN (SELECT MAX(r.count) FROM book_identifiers bi
+      JOIN store_ratings r ON r.site = 'goodreads' AND r.site_id = bi.value
+      WHERE bi.book_id = books.id AND bi.type = 'goodreads' AND r.count IS NOT NULL)
+    ELSE ${JA_COLUMN('readers')} END,
+  rating_rank = CASE WHEN ${EN_BOOK}
+    THEN (SELECT ${rankOf(EN_SCORE)} FROM store_rating_groups g WHERE g.grp = 'en')
+    ELSE (SELECT ${rankOf(JA_COLUMN('rating_score'))} FROM store_rating_groups g
+          WHERE g.grp = 'ja') END`;
+
+/** Migration 43's trigger conditions: the identifier types a book's figures read. */
+const RATED_TYPES_43 = `('amazon_jp', 'bookwalker', 'bookmeter', 'goodreads', 'amazon')`;
+
 /**
  * Schema migrations, applied in order and tracked with PRAGMA user_version.
  * Never edit a migration that has shipped; add a new one instead.
@@ -1917,6 +1981,105 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         raises TEXT
       );
       CREATE INDEX term_labels_term ON term_labels (term);
+    `,
+  },
+  {
+    version: 43,
+    name: 'English store ratings: Goodreads and Amazon US, a rank per language',
+    // English books' store ratings (2026-12-08, design goodreads-hardcover.md part A). store_ratings
+    // takes two more sites, named as the identifier types the English cleanup writes: goodreads
+    // (the Work's average and ratings count; reviews = its text reviews; extra_json its 1-5 counts,
+    // currently reading and want to read) and amazon (amazon.com's average and count). A book of an
+    // English library pools those two; every other book keeps migration 33's figures exactly
+    // (BOOK_RATING_SET_43). store_rating_groups: per language group ('ja', 'en') the mean score and
+    // mean absolute deviation the rank measures against, and the English score's own middle m and
+    // c (the Japanese m and c stay in store_rating_params). books.rating_rank: the score against its
+    // own language's books, for the Rating sort's "compare within each language" (the setting
+    // ratingSortAcrossLanguages); within one language the same order as the score. The table is
+    // rebuilt for its CHECK (SQLite can't change one): its triggers and book_identifiers' rating
+    // triggers are made again with the new set and types.
+    sql: `
+      DROP TRIGGER store_ratings_ins;
+      DROP TRIGGER store_ratings_upd;
+      DROP TRIGGER store_ratings_del;
+      DROP TRIGGER book_identifiers_rating_ins;
+      DROP TRIGGER book_identifiers_rating_upd;
+      DROP TRIGGER book_identifiers_rating_del;
+
+      CREATE TABLE store_ratings_43 (
+        site        TEXT NOT NULL CHECK (site IN ('amazon_jp', 'bookwalker', 'bookmeter', 'natively',
+                                                  'goodreads', 'amazon')),
+        site_id     TEXT NOT NULL,
+        avg         REAL,
+        count       INTEGER,
+        reviews     INTEGER,
+        state       TEXT NOT NULL CHECK (state IN ('ok', 'none', 'gone', 'error')),
+        checked_at  INTEGER NOT NULL,
+        error       TEXT,
+        fails       INTEGER NOT NULL DEFAULT 0,
+        extra_json  TEXT,
+        PRIMARY KEY (site, site_id)
+      );
+      INSERT INTO store_ratings_43 (site, site_id, avg, count, reviews, state, checked_at, error, fails)
+        SELECT site, site_id, avg, count, reviews, state, checked_at, error, fails FROM store_ratings;
+      DROP TABLE store_ratings;
+      ALTER TABLE store_ratings_43 RENAME TO store_ratings;
+      CREATE INDEX store_ratings_due ON store_ratings (site, checked_at);
+
+      CREATE TABLE store_rating_groups (
+        grp  TEXT PRIMARY KEY CHECK (grp IN ('ja', 'en')),
+        m    REAL,
+        c    REAL,
+        mu   REAL,
+        mad  REAL
+      );
+      INSERT INTO store_rating_groups (grp, m, c) VALUES ('ja', NULL, NULL);
+      INSERT INTO store_rating_groups (grp, m, c)
+        SELECT 'en', 4.1, c FROM store_rating_params WHERE id = 1;
+      UPDATE store_rating_groups SET mu = (
+        SELECT AVG(b.rating_score) FROM books b LEFT JOIN libraries l ON l.id = b.library_id
+        WHERE b.rating_score IS NOT NULL AND NOT ${IS_EN_LANG("IFNULL(l.language, '')")}) WHERE grp = 'ja';
+      UPDATE store_rating_groups SET mad = (
+        SELECT AVG(ABS(b.rating_score - store_rating_groups.mu)) FROM books b
+        LEFT JOIN libraries l ON l.id = b.library_id
+        WHERE b.rating_score IS NOT NULL AND NOT ${IS_EN_LANG("IFNULL(l.language, '')")}) WHERE grp = 'ja';
+
+      ALTER TABLE books ADD COLUMN rating_rank INTEGER;
+      CREATE INDEX books_sort_rank_asc ON books (IFNULL(rating_rank, 9000000000000000), id);
+      CREATE INDEX books_sort_rank_desc ON books (IFNULL(rating_rank, -9000000000000000), id);
+      UPDATE books SET ${BOOK_RATING_SET_43}
+        WHERE rating_count IS NOT NULL OR readers IS NOT NULL;
+
+      CREATE TRIGGER store_ratings_ins AFTER INSERT ON store_ratings
+        WHEN NEW.site IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43}
+          WHERE id IN (SELECT book_id FROM book_identifiers
+                       WHERE type = NEW.site AND value = NEW.site_id);
+      END;
+      CREATE TRIGGER store_ratings_upd AFTER UPDATE OF avg, count, state ON store_ratings
+        WHEN NEW.site IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43}
+          WHERE id IN (SELECT book_id FROM book_identifiers
+                       WHERE type = NEW.site AND value = NEW.site_id);
+      END;
+      CREATE TRIGGER store_ratings_del AFTER DELETE ON store_ratings
+        WHEN OLD.site IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43}
+          WHERE id IN (SELECT book_id FROM book_identifiers
+                       WHERE type = OLD.site AND value = OLD.site_id);
+      END;
+      CREATE TRIGGER book_identifiers_rating_ins AFTER INSERT ON book_identifiers
+        WHEN NEW.type IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43} WHERE id = NEW.book_id;
+      END;
+      CREATE TRIGGER book_identifiers_rating_upd AFTER UPDATE ON book_identifiers
+        WHEN NEW.type IN ${RATED_TYPES_43} OR OLD.type IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43} WHERE id = NEW.book_id;
+      END;
+      CREATE TRIGGER book_identifiers_rating_del AFTER DELETE ON book_identifiers
+        WHEN OLD.type IN ${RATED_TYPES_43} BEGIN
+        UPDATE books SET ${BOOK_RATING_SET_43} WHERE id = OLD.book_id;
+      END;
     `,
   },
 ];

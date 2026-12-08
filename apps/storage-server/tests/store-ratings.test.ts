@@ -265,7 +265,8 @@ describe('the catalog: searches and sorts', () => {
     expect((await titles({ sort: 'readers', dir: 'desc' }))[0]).toBe('Gamma');
     const alpha = (await list({ q: 'ratings:>=100' }))[0];
     // (20 × 4.1 + 4.6 × 300) / 320 = 4.569.
-    expect(alpha.storeRating).toEqual({ avg: 4.6, count: 300, score: 4569 });
+    // rank (migration 43): (4569 - 4000) / 250 x 1e6 until the Japanese spread is worked out.
+    expect(alpha.storeRating).toEqual({ avg: 4.6, count: 300, score: 4569, rank: 2276000 });
     expect((await list({ q: 'myrating:4' }))[0].rating).toBe(8);
 
     const user = listUsers(e.db)[0];
@@ -275,7 +276,9 @@ describe('the catalog: searches and sorts', () => {
         const detail = (
           e.db.prepare(`EXPLAIN QUERY PLAN ${plan.sql}`).all(...plan.params) as { detail: string }[]
         ).map((r) => r.detail);
-        expect(detail[0]).toBe(`SCAN b USING INDEX books_sort_${key}_${dir}`);
+        // The Rating sort compares within each language by default (migration 43's rank).
+        const index = key === 'rating' ? 'rank' : key;
+        expect(detail[0]).toBe(`SCAN b USING INDEX books_sort_${index}_${dir}`);
       }
     }
   });
@@ -648,7 +651,7 @@ describe('the refresher (the cleanup fetch queue)', () => {
     expect(p.read).toBe(2);
     // The other 2 were asked as the first answers came back (the queue topped up).
     expect(p.waiting).toBe(2);
-    expect(p.due).toEqual({ amazon_jp: 0, bookwalker: 0, bookmeter: 0 });
+    expect(p.due).toEqual({ amazon_jp: 0, bookwalker: 0, bookmeter: 0, goodreads: 0, amazon: 0 });
     expect(p.secondsLeft).toBe(1200);
 
     // A quick later check of stage 4's saved pages runs without a bar.

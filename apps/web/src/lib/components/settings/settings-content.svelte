@@ -91,6 +91,7 @@
     cleanupLibrariesAs$
   } from '$lib/library/settings';
   import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
+  import { ratingSortAcrossLanguages$ } from '$lib/library/rating-sort-settings';
   import { readAloudAheadSeconds$, readAloudLookupResume$ } from '$lib/read-aloud/settings';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { BlurMode } from '$lib/data/blur-mode';
@@ -556,6 +557,12 @@
     { id: 'both', text: 'Both' },
     { id: 'used', text: 'Where used' },
     { id: 'most', text: 'Most books’' }
+  ];
+
+  // English books' ratings (2026-12-08): the Rating sort across languages (synced).
+  const optionsForRatingSort: ToggleOption<string>[] = [
+    { id: 'rank', text: 'Within each language' },
+    { id: 'stars', text: 'By stars' }
   ];
 
   // Manga part B: how /cleanup shows the Calibre libraries (per device).
@@ -1807,6 +1814,14 @@
       </SettingRow>
       <SettingRow id="store-ratings" shared layout="stack">
         {#if browser}<StoreRatingsSettings />{/if}
+      </SettingRow>
+      <SettingRow id="rating-sort-languages" settingKey="ratingSortAcrossLanguages" let:labelId>
+        <SettingChoice
+          options={optionsForRatingSort}
+          bind:value={$ratingSortAcrossLanguages$}
+          labelledby={labelId}
+          testid="rating-sort-languages"
+        />
       </SettingRow>
       <!-- Hide the Audiobook section for chosen libraries or tags (2026-12-04). -->
       <SettingRow id="audiobook-hide" settingKey="audiobookHideFor" layout="stack" let:labelId>

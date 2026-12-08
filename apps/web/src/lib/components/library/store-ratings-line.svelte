@@ -28,15 +28,18 @@
   import {
     asOfText,
     bookRatingParts$,
+    bookRatingPartsHiddenEn$,
     breakdownLabel,
     formatCompact,
     formatCount,
     formatStars,
     loadRatingFeatures,
     ratingFeatures$,
+    pooledNoteText,
     ratingPieces,
     ratingSummary,
-    ratingsCountText
+    ratingsCountText,
+    shownRatingParts
   } from '$lib/library/store-ratings';
   import type { CatalogBookDetail } from '$lib/library/types';
 
@@ -73,7 +76,11 @@
   $: pieces =
     book.source === 'upload'
       ? []
-      : ratingPieces(answer ?? fallback ?? EMPTY, $bookRatingParts$, $ratingFeatures$);
+      : ratingPieces(
+          answer ?? fallback ?? EMPTY,
+          shownRatingParts($bookRatingParts$, $bookRatingPartsHiddenEn$),
+          $ratingFeatures$
+        );
   $: summary = ratingSummary(pieces);
   $: headline = summary.headline;
   $: readers = summary.readers;
@@ -238,11 +245,13 @@
                   <span>readers</span>
                 {/if}
               </dd>
+              {#if row.note}
+                <dd class="c-rsum-note" data-testid="store-rating-{row.part}-note">{row.note}</dd>
+              {/if}
             {/each}
           </dl>
           <p class="mt-3 text-xs text-c-muted">
-            {#if pooledNote}The top figure is Amazon and BOOK☆WALKER together, weighted by how many
-              rated each.
+            {#if pooledNote}{pooledNoteText(answer?.group)}
             {/if}{#if checkedText}Checked {checkedText}.{/if}
           </p>
           {#if reviewSources > 0}
@@ -419,6 +428,13 @@
     gap: 0.375rem;
     margin: 0;
     color: var(--c-muted);
+  }
+
+  .c-rsum-rows .c-rsum-note {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    margin-top: -0.375rem;
+    font-size: 0.75rem;
   }
 
   .c-rsum-count {
