@@ -14,7 +14,7 @@ import path from 'path';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import './helpers/step-counts';
-import { missingColumns } from '../../cleanup-apply/src/move';
+import { type MoveContext, MoveWorker, missingColumns } from '../../cleanup-apply/src/move';
 import { listLibraries, updateLibrary } from '../src/calibre/libraries';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { MOVE_STAGE } from '../src/cleanup/field-stages';
@@ -201,6 +201,67 @@ describe('the sidecar’s columns of a language move', () => {
     expect(missingColumns(null)).toEqual([]);
     expect(missingColumns(new Set(['illustrator', 'characters']))).toEqual([]);
     expect(missingColumns(new Set(['illustrator']))).toEqual(['*characters']);
+  });
+
+  it('refuses a book with a value in a column the target lacks before anything is written', async () => {
+    const steps: { step: string; detail?: string }[] = [];
+    const calls: string[] = [];
+    const book = {
+      id: 5,
+      uuid: 'u-5',
+      title: 'English Book',
+      formats: ['EPUB'],
+      last_modified: '2026-12-08T10:00:00+00:00',
+    };
+    const listing = (chars: number | null) =>
+      new Map([[5, { uuid: 'u-5', title: 'English Book', '*characters': chars }]]);
+    let chars: number | null = 12;
+    const calibredb = {
+      book: async () => book,
+      listBooks: async (_l: unknown, _ids: number[], fields: string) => {
+        calls.push(`list ${fields}`);
+        return listing(chars);
+      },
+      ok: async (cmd: string) => {
+        calls.push(cmd);
+        throw new Error(`not expected: ${cmd}`);
+      },
+    };
+    const ctx = {
+      calibredb,
+      libraryColumns: (lib: string) =>
+        lib === 'english-library'
+          ? new Set(['illustrator'])
+          : new Set(['illustrator', 'characters']),
+      report: async (
+        _b: unknown,
+        item: { state: string },
+        r: { step: string; detail?: string },
+      ) => {
+        steps.push(r);
+        item.state = r.step;
+      },
+    } as unknown as MoveContext;
+    const w = new MoveWorker(ctx);
+    const source = { libraryId: 'japanese-library' } as never;
+    const target = { libraryId: 'english-library' } as never;
+    const item = () =>
+      ({ state: 'pending', calibreId: 5, uuid: 'u-5', lastModified: book.last_modified }) as never;
+    await w.applyItem({ id: 'b' } as never, item(), source, target);
+    expect(steps).toEqual([
+      {
+        step: 'skipped',
+        detail: 'It has a value in #characters, which english-library has no column for: not moved',
+      },
+    ]);
+    // Read with the source's columns, nothing exported or added.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/\*characters/);
+    // No value: verified as before (the export comes next).
+    steps.length = 0;
+    chars = null;
+    await expect(w.applyItem({ id: 'b' } as never, item(), source, target)).rejects.toThrow();
+    expect(steps.map((s) => s.step)).toEqual(['verified']);
   });
 });
 

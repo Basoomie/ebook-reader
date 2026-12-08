@@ -489,6 +489,17 @@ export class MoveWorker {
       const now = calibreTime(book.last_modified);
       if (then !== null && now !== null && Math.abs(now - then) > 1000)
         return skip('The book was changed in Calibre since the selection');
+      // A value in a column the target lacks is refused before anything is written (the server
+      // holds such books; this catches one that gained a value after the selection).
+      const lacking = this.missing(target);
+      if (lacking.length > 0) {
+        const listed = await this.listed(source, item.calibreId);
+        const held = lacking.filter((f) => listed && normalizedField(f, listed) !== '');
+        if (held.length > 0)
+          return skip(
+            `It has a value in ${held.map((f) => f.replace('*', '#')).join(', ')}, which ${target.libraryId} has no column for: not moved`
+          );
+      }
       await ctx.report(batch, item, { step: 'verified' });
     }
     if (item.state === 'verified') {
