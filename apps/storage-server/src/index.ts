@@ -397,7 +397,9 @@ const editions =
   database.ok && process.env.EDITIONS !== '0'
     ? new EditionLinks({
         db: database.db,
-        cacheDir: config.calibre.cacheDir ?? null,
+        // EDITIONS_CACHE_DIR: another cache folder to read the saved answers from (a rehearsal on
+        // a copy reads the NAS's cache in place; the editions only ever read it).
+        cacheDir: process.env.EDITIONS_CACHE_DIR || (config.calibre.cacheDir ?? null),
         queue: () => cleanup?.fetchQueue ?? null,
       })
     : null;

@@ -41,6 +41,7 @@ import {
   summarySpoilerBlur$
 } from '$lib/summaries/settings';
 import { reviewSpoilers$ } from '$lib/reviews/settings';
+import { editionMissingLine$ } from '$lib/editions/settings';
 import {
   bookSearchHistoryLimit$,
   bookSearchHistoryOn$,
@@ -107,6 +108,7 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   summarySpoilerBlur: summarySpoilerBlur$,
   // Book reviews (2026-12-02): spoilers the same on every device, as the summaries' blur.
   reviewSpoilers: reviewSpoilers$,
+  editionMissingLine: editionMissingLine$,
   summaryAutoOnFirstCompletion: summaryAutoOnFirstCompletion$,
   summaryRecapAuto: summaryRecapAuto$,
   searchHistoryOn: searchHistoryOn$,

@@ -5,6 +5,7 @@
  */
 
 import type { BookOcr, OcrKind } from '$lib/ocr/ocr-text';
+import type { EditionsAnswer } from '$lib/editions/editions';
 import type { OverviewData } from './overview';
 import type {
   CatalogBookDetail,
@@ -1100,6 +1101,11 @@ export class LibraryApi {
   ): Promise<NativelyLevelAnswer> {
     const qs = fresh ? '?fresh=1' : '';
     return (await this.get(`/natively/level/${encodeURIComponent(bookId)}${qs}`, options)).json();
+  }
+
+  /** A book's editions in other languages and its manga adaptations (2026-12-08). */
+  async bookEditions(bookId: string, options?: RequestOptions): Promise<EditionsAnswer> {
+    return (await this.get(`/editions/book/${encodeURIComponent(bookId)}`, options)).json();
   }
 
   /** Store ratings of a book (2026-11-25); `fresh` asks old figures again (answered later). */

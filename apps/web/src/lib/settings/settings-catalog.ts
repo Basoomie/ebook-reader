@@ -1455,6 +1455,24 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords:
       'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively goodreads sort rating: ratings: readers: myrating:'
   },
+  // Editions in other languages and manga (2026-12-08, ln-original-links.md).
+  {
+    id: 'edition-switch-place',
+    section: 'library-book-page',
+    title: 'Other editions',
+    description:
+      'This device only: where a book’s page shows 日本語 | English | Manga when the library holds the book in another language or as a manga.',
+    keywords:
+      'edition editions translation original japanese english manga adaptation 日本語 switch'
+  },
+  {
+    id: 'edition-missing-line',
+    section: 'library-book-page',
+    title: 'Editions not in the library',
+    description:
+      'A line under the editions naming a translation RanobeDB knows that no library holds. The same on every device.',
+    keywords: 'edition translation missing not in library ranobedb english japanese'
+  },
   // English books' ratings (2026-12-08): how the Rating sort compares the languages.
   {
     id: 'rating-sort-languages',

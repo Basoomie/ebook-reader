@@ -178,6 +178,10 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   libraryDarkTheme: d('String'),
   libraryCoverBlur: d('String'),
   bookIllustrationsPosition: d('String'),
+  // lib/editions/settings.ts (2026-12-08): the editions switch's place per device, the line
+  // naming editions no library holds on every device.
+  editionSwitchPlace: d('String'),
+  editionMissingLine: g('Boolean'),
 
   // --- lib/sync/settings.ts (per device) ---
   recordSyncEnabled: d('Boolean'),

@@ -44,6 +44,7 @@
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
+  import { editionMissingLine$, editionSwitchPlace$ } from '$lib/editions/settings';
   import ReviewSourcesSettings from '$lib/components/settings/review-sources-settings.svelte';
   import ReviewServerSettings from '$lib/components/settings/review-server-settings.svelte';
   import {
@@ -573,6 +574,11 @@
   ];
 
   // Season 2 §6: where the book page shows the book's illustrations.
+  const optionsForEditionSwitchPlace: ToggleOption<string>[] = [
+    { id: 'back', text: 'Beside ← Back' },
+    { id: 'cover', text: 'Under the cover' }
+  ];
+
   const optionsForIllustrationsPosition: ToggleOption<string>[] = [
     { id: 'description', text: 'Under the description' },
     { id: 'cover', text: 'Under the cover' }
@@ -1769,6 +1775,21 @@
           options={optionsForIllustrationsPosition}
           bind:value={$bookIllustrationsPosition$}
           labelledby={labelId}
+        />
+      </SettingRow>
+      <SettingRow id="edition-switch-place" let:labelId>
+        <SettingChoice
+          options={optionsForEditionSwitchPlace}
+          bind:value={$editionSwitchPlace$}
+          labelledby={labelId}
+          testid="edition-switch-place"
+        />
+      </SettingRow>
+      <SettingRow id="edition-missing-line" settingKey="editionMissingLine" let:labelId>
+        <SettingSwitch
+          bind:checked={$editionMissingLine$}
+          labelledby={labelId}
+          testid="edition-missing-line"
         />
       </SettingRow>
       <SettingRow id="links-placement" let:labelId>
