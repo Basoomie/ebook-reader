@@ -910,8 +910,13 @@ export class MoveBatches {
       for (const lib of libs) {
         try {
           const st = getIndexState(this.deps.main, lib);
-          if (st.indexedAt === null || st.indexedAt <= finishedAt || st.status !== 'idle')
-            ran = false;
+          // An index after the finish, or a check begun after it that found metadata.db as last
+          // indexed (checked_at; its size and mtime are taken before the copy): every write of
+          // the batch was made before the finish, so that index holds them. The index can take
+          // them in before the batch is reported finished, and Calibre may not change again
+          // (live in the language move's e2e, 2026-12-08: the move waited for good).
+          const seen = Math.max(st.indexedAt ?? 0, st.checkedAt ?? 0);
+          if (st.indexedAt === null || seen <= finishedAt || st.status !== 'idle') ran = false;
         } catch {
           ran = false;
         }
