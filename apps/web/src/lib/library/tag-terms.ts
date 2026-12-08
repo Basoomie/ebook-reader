@@ -159,6 +159,17 @@ export function termOfGroupName(name: string): TagTerm | undefined {
 }
 
 /**
+ * A term name with both labels, split for display ("ファンタジー · Fantasy" -> the first label and
+ * the second, shown as a muted subtitle). Null for any other name (one label, a plain tag).
+ */
+export function termNameParts(name: string | null): [string, string] | null {
+  if (!name) return null;
+  const parts = name.split(TERM_SEPARATOR);
+  if (parts.length !== 2 || BY_LABEL.has(name)) return null;
+  return termOfGroupName(name) ? [parts[0], parts[1]] : null;
+}
+
+/**
  * Does a book carry the tag a name names (Q7)? Its own tag of exactly that name (as before), or,
  * for a name of a term, a tag that counts as that term on it.
  */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { termNameParts } from '$lib/library/tag-terms';
   import { onDestroy } from 'svelte';
   import { startDayHoursForTracker$ } from '$lib/data/store';
   import { getDateKey } from '$lib/functions/statistic-util';
@@ -320,8 +321,12 @@
     return `${fmt(n)} ${n === 1 ? 'book' : 'books'}`;
   }
 
-  function formatLine(list: OverviewCounts['textFormats']) {
-    return list.map((f) => `${f.label || 'no format'} ${fmt(f.books)}`).join(' · ');
+  /** A format's name; a term named by both labels shows the second one muted after it. */
+  function formatName(label: string) {
+    return termNameParts(label)?.[0] ?? (label || 'no format');
+  }
+  function formatAlt(label: string) {
+    return termNameParts(label)?.[1] ?? '';
   }
 
   function formatsTotal(list: OverviewCounts['textFormats']) {
@@ -453,7 +458,17 @@
               >
                 <span class="ov-tile-k">Books</span>
                 <span class="ov-tile-v">{fmt(textBooks)}</span>
-                <span class="ov-tile-s">{formatLine(data.textFormats)}</span>
+                <span class="ov-formats" data-testid="overview-formats">
+                  {#each data.textFormats as f}
+                    <span class="ov-format"
+                      ><span class="ov-format-n"
+                        >{formatName(f.label)}{#if formatAlt(f.label)}<span
+                            class="ov-format-alt ml-1.5">{formatAlt(f.label)}</span
+                          >{/if}</span
+                      ><span class="ov-format-c">{fmt(f.books)}</span></span
+                    >
+                  {/each}
+                </span>
               </a>
             {/if}
             {#if pictureBooks > 0}
@@ -464,7 +479,17 @@
               >
                 <span class="ov-tile-k">Manga and picture books</span>
                 <span class="ov-tile-v">{fmt(pictureBooks)}</span>
-                <span class="ov-tile-s">{formatLine(data.pictureFormats)}</span>
+                <span class="ov-formats" data-testid="overview-formats">
+                  {#each data.pictureFormats as f}
+                    <span class="ov-format"
+                      ><span class="ov-format-n"
+                        >{formatName(f.label)}{#if formatAlt(f.label)}<span
+                            class="ov-format-alt ml-1.5">{formatAlt(f.label)}</span
+                          >{/if}</span
+                      ><span class="ov-format-c">{fmt(f.books)}</span></span
+                    >
+                  {/each}
+                </span>
               </a>
             {/if}
             <a class="ov-tile c-focus" href={seriesHref} data-testid="overview-tile-series">
@@ -956,6 +981,41 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* One line per format: the name (the other label muted), the count at the right. */
+  .ov-formats {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--c-muted);
+  }
+  .ov-format {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  /* The name never shrinks; only the muted other label is cut when the tile is narrow. */
+  .ov-format-n {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+    flex: 1;
+    white-space: nowrap;
+  }
+  .ov-format-alt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    opacity: 0.75;
+  }
+  .ov-format-c {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
   .ov-tile-s {
     color: var(--c-muted);
     font-size: 0.78125rem;

@@ -31,8 +31,10 @@ import { coverForCalibre, readCoverBytes } from './file-metadata';
 import { presentBookCount } from './handoff';
 import { getSettings } from './settings';
 import { listFieldPauses } from './stage2-gate';
-import { heldByGroup } from './format-gate';
+import { heldByGroup, isMangaLibrary } from './format-gate';
 import { stage5Holds } from './stage5/hold';
+import { ArrivalMangaCache } from './stage5/arrival-manga';
+import { FORMAT_TAGS } from './stage5/vocab';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
 import { readStage4ExtrasAsync, type Stage4Extras } from './stage4/snapshot4';
@@ -494,6 +496,9 @@ export class Stage2Batches {
   /** Book covers: where Calibre's picture is kept before a cover write (edits/cover-archive.ts). */
   private archive: CoverArchive | null = null;
 
+  /** New arrivals' manga outside the manga library (stage5/arrival-manga.ts), read in slices. */
+  private readonly arrivalMangaCache = new ArrivalMangaCache();
+
   constructor(
     private readonly batches: BatchService,
     private readonly deps: {
@@ -631,8 +636,16 @@ export class Stage2Batches {
     // Stage 5's gate pauses term sets (genres, story tags), not the field: a change is held only
     // when it adds a paused term for its book's group (stage5/hold.ts; it had held every manga
     // book's format tag, 2026-12-06).
+    // New arrivals' manga outside the manga library (stage5/arrival-manga.ts): read once the rows
+    // are known, for their books only.
+    let arrivalManga: ReadonlySet<string> = new Set();
+    const MANGA_TAG = FORMAT_TAGS.manga.ja;
     const holds5 =
-      this.stage === 5 ? stage5Holds(this.db, libraryId, pauses, settings.tagList) : null;
+      this.stage === 5
+        ? stage5Holds(this.db, libraryId, pauses, settings.tagList, (uuid) =>
+            arrivalManga.has(uuid),
+          )
+        : null;
     const isHeld =
       this.stage === 4
         ? heldByGroup(this.db, libraryId, pauses, expand)
@@ -671,6 +684,17 @@ export class Stage2Batches {
     // Rules 28: one store record never goes to two books, also when a book was proposed again
     // after the series step's own hold (new arrivals, "Write them too").
     if (this.stage === 4) rows = this.holdCrossBook(rows);
+    if (this.stage === 5 && rows.length > 0 && !isMangaLibrary(this.db, libraryId))
+      arrivalManga = await this.arrivalMangaCache.books(
+        this.db,
+        this.deps.main,
+        libraryId,
+        rows.filter((r) => r.new_json.includes(MANGA_TAG)).map((r) => r.calibre_uuid),
+        {
+          folders: settings.move.arrivalMangaFolders,
+          maxChars: settings.move.arrivalMangaMaxChars,
+        },
+      );
     // Counted only when something is left: this plan runs every round while other stages
     // apply, and the count reads 60,000+ rows (it blocked the server between stage 3's batches).
     const present = rows.length > 0 ? presentBookCount(this.deps.main, libraryId) : 0;
