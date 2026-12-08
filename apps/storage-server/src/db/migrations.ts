@@ -1898,6 +1898,27 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE audio_folders ADD COLUMN meta_abridged INTEGER;
     `,
   },
+  {
+    version: 42,
+    name: 'stage 5 labels of one term (one tag across languages, lang:)',
+    // Stage 5's vocabulary with both labels of each term (catalog/tag-terms.ts), so the catalog's
+    // SQL finds a tag's term by name: a Japanese and an English label of one term are one tag in
+    // the reader (Calibre keeps both). Filled from the query bundle when the database opens
+    // (syncTermLabels), never by hand. guard: what keeps the label from its term on a book;
+    // raises: the guard a format's label raises.
+    sql: `
+      CREATE TABLE term_labels (
+        label TEXT PRIMARY KEY,
+        label_fold TEXT NOT NULL,
+        term TEXT NOT NULL,
+        lang TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        guard TEXT,
+        raises TEXT
+      );
+      CREATE INDEX term_labels_term ON term_labels (term);
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

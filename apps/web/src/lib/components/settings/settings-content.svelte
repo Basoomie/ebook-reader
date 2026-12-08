@@ -90,6 +90,7 @@
     collectionGroupsAs$,
     cleanupLibrariesAs$
   } from '$lib/library/settings';
+  import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
   import { readAloudAheadSeconds$, readAloudLookupResume$ } from '$lib/read-aloud/settings';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { BlurMode } from '$lib/data/blur-mode';
@@ -548,6 +549,13 @@
   const optionsForCollectionGroupsAs: ToggleOption<string>[] = [
     { id: 'tabs', text: 'Tabs' },
     { id: 'sections', text: 'Sections' }
+  ];
+
+  // One tag across languages (2026-12-07): the names of shared tags in a mixed view (synced).
+  const optionsForTagLabelsMixed: ToggleOption<string>[] = [
+    { id: 'both', text: 'Both' },
+    { id: 'used', text: 'Where used' },
+    { id: 'most', text: 'Most books’' }
   ];
 
   // Manga part B: how /cleanup shows the Calibre libraries (per device).
@@ -1303,6 +1311,14 @@
           bind:value={$collectionGroupsAs$}
           labelledby={labelId}
           testid="collection-groups-as"
+        />
+      </SettingRow>
+      <SettingRow id="tag-labels-mixed" settingKey="tagLabelsMixed" let:labelId>
+        <SettingChoice
+          options={optionsForTagLabelsMixed}
+          bind:value={$tagLabelsMixed$}
+          labelledby={labelId}
+          testid="tag-labels-mixed"
         />
       </SettingRow>
     </SettingsGroup>

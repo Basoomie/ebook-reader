@@ -18,6 +18,7 @@
  *   whose link couldn't be read (unknown never hides).
  */
 
+import { bookHasTag } from '$lib/library/tag-terms';
 import { writableObjectLocalStorageSubject } from '$lib/data/internal/writable-object-local-storage-subject';
 
 export interface AudiobookHideFor {
@@ -67,7 +68,9 @@ export function matchesHideFor(book: HideBook | null | undefined, hideFor: unkno
   if (!book || book.source === 'upload') return false;
   const { libraries, tags } = normalizeHideFor(hideFor);
   if (book.libraryId && libraries.includes(book.libraryId)) return true;
-  return (book.tags ?? []).some((t) => tags.includes(t));
+  // One tag across languages (Q7): a tag listed by either label is the whole term.
+  const own = book.tags ?? [];
+  return tags.some((name) => bookHasTag(own, name));
 }
 
 export interface HideState {

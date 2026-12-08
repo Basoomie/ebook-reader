@@ -37,7 +37,9 @@ export type QueryTerm =
   | (TermBase & { type: 'device' })
   | (TermBase & { type: 'deviceAudio' })
   /** bookmeter: the books on these 読書メーター lists (Bookmeter sync, 2026-11-25). */
-  | (TermBase & { type: 'bookmeter'; values: ('read' | 'reading' | 'stacked' | 'wish')[] });
+  | (TermBase & { type: 'bookmeter'; values: ('read' | 'reading' | 'stacked' | 'wish')[] })
+  /** lang: the book's languages, three-letter codes; `none`: no language; `only`: no other. */
+  | (TermBase & { type: 'lang'; codes: string[]; none: boolean; only: boolean });
 
 export interface ParsedQuery {
   terms: QueryTerm[];

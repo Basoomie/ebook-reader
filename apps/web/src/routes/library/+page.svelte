@@ -382,7 +382,7 @@
   let appliedQuery = '';
   let appliedLibrary = '';
   let tab: Tab = 'all';
-  let group: { by: GroupBy; name: string | null } | null = null;
+  let group: { by: GroupBy; name: string | null; plain?: boolean } | null = null;
   /** The open group's card (totals, read count), when the server has one. */
   let groupInfo: CatalogGroup | null = null;
   /** WP8b: the open collection (?collection=). */
@@ -832,7 +832,9 @@
   }
 
   function groupKey(g: CatalogGroup) {
-    return `${g.by}:${g.name ?? ''}`;
+    // A guarded label's own group can share its name with its term's (english-library: both
+    // "Business"): the plain flag keeps them apart.
+    return `${g.by}:${g.plain ? 'plain:' : ''}${g.name ?? ''}`;
   }
 
   function groupTiles(
@@ -1481,7 +1483,8 @@
 
   function startGroupView() {
     const g =
-      group && tab !== 'overview'
+      // A guarded label's own group (plain) isn't remembered: its name names the whole term.
+      group && tab !== 'overview' && !group.plain
         ? viewedGroup(group.by, group.name, collectionId ? '' : appliedLibrary)
         : null;
     viewingGroup = g;
@@ -1519,7 +1522,11 @@
       if (requested.by === 'series' && params.get('none') === '1')
         group = { by: 'series', name: null };
       else if (params.get('group'))
-        group = { by: requested.by, name: params.get('group') as string };
+        group = {
+          by: requested.by,
+          name: params.get('group') as string,
+          ...(requested.by === 'tag' && params.get('plain') === '1' ? { plain: true } : {})
+        };
     }
     startGroupView();
     sortContext = contextNow();
@@ -2044,7 +2051,7 @@
         {
           q: appliedQuery || undefined,
           ...filter,
-          group: { by: g.by, name: g.name },
+          group: { by: g.by, name: g.name, ...(g.plain ? { plain: true } : {}) },
           limit: SECTION_BOOKS
         },
         { signal: controller.signal }
@@ -2152,7 +2159,7 @@
 
   function urlFor(target: {
     tab: Tab;
-    group?: { by: GroupBy; name: string | null } | null;
+    group?: { by: GroupBy; name: string | null; plain?: boolean } | null;
     q: string;
     lib: string;
     collection?: string | null;
@@ -2168,13 +2175,15 @@
         : !!target.group &&
           !!group &&
           target.group.by === group.by &&
-          target.group.name === group.name);
+          target.group.name === group.name &&
+          !!target.group.plain === !!group.plain);
     if (target.collection) {
       params.set('collection', target.collection);
       if (target.tab !== 'all') params.set('tab', target.tab);
       if (target.group) {
         if (target.group.name === null) params.set('none', '1');
         else params.set('group', target.group.name);
+        if (target.group.plain) params.set('plain', '1');
       }
       if (target.q) params.set('q', target.q);
       if (target.sort) params.set('sort', target.sort);
@@ -2185,6 +2194,7 @@
     if (target.group) {
       if (target.group.name === null) params.set('none', '1');
       else params.set('group', target.group.name);
+      if (target.group.plain) params.set('plain', '1');
     }
     if (target.q) params.set('q', target.q);
     if (target.lib) params.set('lib', target.lib);
@@ -2267,7 +2277,7 @@
   function groupHref(g: CatalogGroup) {
     return urlFor({
       tab,
-      group: { by: g.by, name: g.name },
+      group: { by: g.by, name: g.name, ...(g.plain ? { plain: true } : {}) },
       q: appliedQuery,
       lib: appliedLibrary,
       collection: collectionId

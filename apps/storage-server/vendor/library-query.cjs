@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 1e5c2b2b89bfb892
+ * build: b55105ea96de981b
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -27,23 +27,304 @@ var server_entry_exports = {};
 __export(server_entry_exports, {
   DEFAULT_KEPT_RULES: () => DEFAULT_KEPT_RULES,
   DEFAULT_SCORE_PARAMS: () => DEFAULT_SCORE_PARAMS,
+  DEFAULT_TAG_LABEL_MODE: () => DEFAULT_TAG_LABEL_MODE,
   QUERY_FIELDS: () => FIELDS,
   QUERY_LIMITS: () => QUERY_LIMITS,
   QUERY_STATUSES: () => QUERY_STATUSES,
+  TAG_TERMS: () => TAG_TERMS,
+  TERM_SEPARATOR: () => TERM_SEPARATOR,
+  bookHasTag: () => bookHasTag,
+  bookLanguages: () => bookLanguages,
+  bookTags: () => bookTags,
   figureKey: () => figureKey,
   figureMatches: () => figureMatches,
   figureSortValue: () => figureSortValue,
   figureTermValue: () => figureTermValue,
+  isTagLabelMode: () => isTagLabelMode,
+  labelGuard: () => labelGuard,
+  labelView: () => labelView,
+  languageName: () => languageName,
+  languagesMatch: () => languagesMatch,
   lastMonths: () => lastMonths,
   libraryOverview: () => libraryOverview,
+  normalizeLangCode: () => normalizeLangCode,
   parseQuery: () => parseQuery,
   pickFigure: () => pickFigure,
+  queryLabelLang: () => queryLabelLang,
   seriesFigures: () => seriesFigures,
+  shortLangCode: () => shortLangCode,
+  termGroupName: () => termGroupName,
+  termOfGroupName: () => termOfGroupName,
+  termOfLabel: () => termOfLabel,
+  termRaises: () => termRaises,
   usesBookState: () => usesBookState,
   usesRegex: () => usesRegex,
   worksFigure: () => worksFigure
 });
 module.exports = __toCommonJS(server_entry_exports);
+
+// src/lib/library/languages.ts
+var TWO_TO_THREE = {
+  aa: "aar",
+  ab: "abk",
+  ae: "ave",
+  af: "afr",
+  ak: "aka",
+  am: "amh",
+  an: "arg",
+  ar: "ara",
+  as: "asm",
+  av: "ava",
+  ay: "aym",
+  az: "aze",
+  ba: "bak",
+  be: "bel",
+  bg: "bul",
+  bi: "bis",
+  bm: "bam",
+  bn: "ben",
+  bo: "bod",
+  br: "bre",
+  bs: "bos",
+  ca: "cat",
+  ce: "che",
+  ch: "cha",
+  co: "cos",
+  cr: "cre",
+  cs: "ces",
+  cu: "chu",
+  cv: "chv",
+  cy: "cym",
+  da: "dan",
+  de: "deu",
+  dv: "div",
+  dz: "dzo",
+  ee: "ewe",
+  el: "ell",
+  en: "eng",
+  eo: "epo",
+  es: "spa",
+  et: "est",
+  eu: "eus",
+  fa: "fas",
+  ff: "ful",
+  fi: "fin",
+  fj: "fij",
+  fo: "fao",
+  fr: "fra",
+  fy: "fry",
+  ga: "gle",
+  gd: "gla",
+  gl: "glg",
+  gn: "grn",
+  gu: "guj",
+  gv: "glv",
+  ha: "hau",
+  he: "heb",
+  hi: "hin",
+  ho: "hmo",
+  hr: "hrv",
+  ht: "hat",
+  hu: "hun",
+  hy: "hye",
+  hz: "her",
+  ia: "ina",
+  id: "ind",
+  ie: "ile",
+  ig: "ibo",
+  ii: "iii",
+  ik: "ipk",
+  io: "ido",
+  is: "isl",
+  it: "ita",
+  iu: "iku",
+  ja: "jpn",
+  jv: "jav",
+  ka: "kat",
+  kg: "kon",
+  ki: "kik",
+  kj: "kua",
+  kk: "kaz",
+  kl: "kal",
+  km: "khm",
+  kn: "kan",
+  ko: "kor",
+  kr: "kau",
+  ks: "kas",
+  ku: "kur",
+  kv: "kom",
+  kw: "cor",
+  ky: "kir",
+  la: "lat",
+  lb: "ltz",
+  lg: "lug",
+  li: "lim",
+  ln: "lin",
+  lo: "lao",
+  lt: "lit",
+  lu: "lub",
+  lv: "lav",
+  mg: "mlg",
+  mh: "mah",
+  mi: "mri",
+  mk: "mkd",
+  ml: "mal",
+  mn: "mon",
+  mr: "mar",
+  ms: "msa",
+  mt: "mlt",
+  my: "mya",
+  na: "nau",
+  nb: "nob",
+  nd: "nde",
+  ne: "nep",
+  ng: "ndo",
+  nl: "nld",
+  nn: "nno",
+  no: "nor",
+  nr: "nbl",
+  nv: "nav",
+  ny: "nya",
+  oc: "oci",
+  oj: "oji",
+  om: "orm",
+  or: "ori",
+  os: "oss",
+  pa: "pan",
+  pi: "pli",
+  pl: "pol",
+  ps: "pus",
+  pt: "por",
+  qu: "que",
+  rm: "roh",
+  rn: "run",
+  ro: "ron",
+  ru: "rus",
+  rw: "kin",
+  sa: "san",
+  sc: "srd",
+  sd: "snd",
+  se: "sme",
+  sg: "sag",
+  si: "sin",
+  sk: "slk",
+  sl: "slv",
+  sm: "smo",
+  sn: "sna",
+  so: "som",
+  sq: "sqi",
+  sr: "srp",
+  ss: "ssw",
+  st: "sot",
+  su: "sun",
+  sv: "swe",
+  sw: "swa",
+  ta: "tam",
+  te: "tel",
+  tg: "tgk",
+  th: "tha",
+  ti: "tir",
+  tk: "tuk",
+  tl: "tgl",
+  tn: "tsn",
+  to: "ton",
+  tr: "tur",
+  ts: "tso",
+  tt: "tat",
+  tw: "twi",
+  ty: "tah",
+  ug: "uig",
+  uk: "ukr",
+  ur: "urd",
+  uz: "uzb",
+  ve: "ven",
+  vi: "vie",
+  vo: "vol",
+  wa: "wln",
+  wo: "wol",
+  xh: "xho",
+  yi: "yid",
+  yo: "yor",
+  za: "zha",
+  zh: "zho",
+  zu: "zul"
+};
+var B_TO_T = {
+  alb: "sqi",
+  arm: "hye",
+  baq: "eus",
+  bur: "mya",
+  chi: "zho",
+  cze: "ces",
+  dut: "nld",
+  fre: "fra",
+  geo: "kat",
+  ger: "deu",
+  gre: "ell",
+  ice: "isl",
+  mac: "mkd",
+  mao: "mri",
+  may: "msa",
+  per: "fas",
+  rum: "ron",
+  slo: "slk",
+  tib: "bod",
+  wel: "cym"
+};
+var THREE_TO_TWO = new Map(
+  Object.entries(TWO_TO_THREE).map(([two, three]) => [three, two])
+);
+function normalizeLangCode(code) {
+  const primary = code.trim().toLowerCase().split(/[-_]/)[0];
+  if (/^[a-z]{2}$/.test(primary)) return TWO_TO_THREE[primary] ?? null;
+  if (/^[a-z]{3}$/.test(primary)) return B_TO_T[primary] ?? primary;
+  return null;
+}
+function shortLangCode(code) {
+  return THREE_TO_TWO.get(code) ?? code;
+}
+var NAMES = {
+  jpn: "Japanese",
+  eng: "English",
+  zho: "Chinese",
+  kor: "Korean",
+  fra: "French",
+  deu: "German",
+  spa: "Spanish",
+  ita: "Italian",
+  rus: "Russian",
+  nld: "Dutch",
+  por: "Portuguese"
+};
+var displayNames;
+function languageName(code) {
+  if (displayNames === void 0) {
+    try {
+      displayNames = typeof Intl !== "undefined" && "DisplayNames" in Intl ? new Intl.DisplayNames(["en"], { type: "language", fallback: "none" }) : null;
+    } catch {
+      displayNames = null;
+    }
+  }
+  try {
+    const name = displayNames?.of(shortLangCode(code));
+    if (name) return name;
+  } catch {
+  }
+  return NAMES[code] ?? code;
+}
+function bookLanguages(codes) {
+  const out = [];
+  for (const c of codes ?? []) {
+    const n = normalizeLangCode(c);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+function languagesMatch(languages, q) {
+  const own = bookLanguages(languages);
+  if (own.length === 0) return q.none;
+  return q.only ? own.every((c) => q.codes.includes(c)) : own.some((c) => q.codes.includes(c));
+}
 
 // src/lib/library/query/parse.ts
 var QUERY_LIMITS = {
@@ -82,9 +363,10 @@ var FIELDS = [
   "favorite",
   "on",
   "bookmeter",
-  "added"
+  "added",
+  "lang"
 ];
-var FIELD_RE = /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+var FIELD_RE = /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
 var FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 function isSpace(ch) {
   return ch !== void 0 && /\s/.test(ch);
@@ -390,14 +672,36 @@ function parseAddedRange(raw, start, end) {
       return { min: bounds[0], max: bounds[1] };
   }
 }
+var LANG_HELP = "Use a language code such as ja, en or jpn, or none.";
+function parseLangs(raw, start, end) {
+  const only = raw.startsWith("=");
+  const words = parseWordList(only ? raw.slice(1) : raw);
+  if (words.length === 0) throw new QueryError(`lang: needs a language. ${LANG_HELP}`, start, end);
+  const codes = [];
+  let none = false;
+  for (const w of words) {
+    if (w === "none") {
+      none = true;
+      continue;
+    }
+    const code = normalizeLangCode(w);
+    if (!code || w.includes("-")) {
+      throw new QueryError(`"${w}" isn't a language code. ${LANG_HELP}`, start, end);
+    }
+    if (!codes.includes(code)) codes.push(code);
+  }
+  return { codes, none, only };
+}
 function parseWordList(raw) {
   return raw.split(",").map((w) => w.trim().toLowerCase()).filter((w) => w !== "");
 }
 function parseField(s, field, negated, start) {
   const valueStart = s.pos;
-  if (field === "chars" || field === "words" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added") {
+  if (field === "chars" || field === "words" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added" || field === "lang") {
     const raw = s.readBare(false);
     const end = s.pos;
+    if (field === "lang")
+      return { type: "lang", negated, start, end, ...parseLangs(raw, start, end) };
     if (field === "chars")
       return { type: "chars", negated, start, end, ...parseRange(raw, start, end) };
     if (field === "words")
@@ -792,12 +1096,311 @@ var STORY_TAG_LABELS = [
   "友情"
 ];
 var ADAPTATION_LABELS = ["アニメ化", "コミカライズ"];
+var FORMAT_LABELS_EN = [
+  "Light novel",
+  "Novel",
+  "Nonfiction",
+  "Manga",
+  "Image-only"
+];
+var GENRE_LABELS_EN = [
+  "Fantasy",
+  "Isekai",
+  "Romance",
+  "Romantic comedy",
+  "Comedy",
+  "Action",
+  "Adventure",
+  "School",
+  "Slice of life",
+  "Drama",
+  "Coming of age",
+  "Mystery & suspense",
+  "Horror & supernatural",
+  "Sci-fi",
+  "Historical",
+  "War & military",
+  "Girls' love",
+  "Boys' love",
+  "Teens' love",
+  "Ecchi",
+  "Adult",
+  "Sports"
+];
+var SUBJECT_LABELS_EN = [
+  "Business & economics",
+  "Self-help",
+  "Psychology",
+  "Love & relationships",
+  "History",
+  "Philosophy",
+  "Religion",
+  "Science & technology",
+  "Society",
+  "Criticism & literary studies",
+  "Essays",
+  "Health & lifestyle",
+  "Hobbies & how-to",
+  "Study & qualifications"
+];
+var STORY_TAG_LABELS_EN = [
+  "Male protagonist",
+  "Female protagonist",
+  "Reincarnation",
+  "Harem",
+  "Magic",
+  "Overpowered protagonist",
+  "Villainess",
+  "Otome game",
+  "Game elements",
+  "Dungeon",
+  "Sword and sorcery",
+  "Dark",
+  "Modern day",
+  "Nobility",
+  "Heartwarming",
+  "Family",
+  "Strong female lead",
+  "Monsters",
+  "Revenge",
+  "Time travel",
+  "Survival",
+  "Magic academy",
+  "Gender bender",
+  "Superpowers",
+  "Animals",
+  "Childhood friend",
+  "Dragons",
+  "Knights",
+  "Demons and demon lords",
+  "Business",
+  "Food and cooking",
+  "Elves",
+  "Mecha",
+  "Witches",
+  "Maids",
+  "Princesses",
+  "Marriage",
+  "Vampires",
+  "Monster girls",
+  "Slow life",
+  "Crime",
+  "Personal growth",
+  "Friendship"
+];
+var ADAPTATION_LABELS_EN = ["Anime adaptation", "Manga adaptation"];
 var RANK = new Map(
-  [GENRE_LABELS, SUBJECT_LABELS, STORY_TAG_LABELS, ADAPTATION_LABELS].flatMap(
-    (list, kind) => list.map((label, i) => [label, kind * 1e3 + i])
+  [
+    [GENRE_LABELS, GENRE_LABELS_EN],
+    [SUBJECT_LABELS, SUBJECT_LABELS_EN],
+    [STORY_TAG_LABELS, STORY_TAG_LABELS_EN],
+    [ADAPTATION_LABELS, ADAPTATION_LABELS_EN]
+  ].flatMap(
+    (lists, kind) => lists.flatMap((list) => list.map((label, i) => [label, kind * 1e3 + i]))
   )
 );
-var FORMATS = new Set(FORMAT_LABELS);
+var ALL_FORMATS = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
+var FORMATS = new Set(ALL_FORMATS);
+var FORMAT_IDS = [
+  "fmt_light_novel",
+  "fmt_novel",
+  "fmt_nonfiction",
+  "fmt_manga",
+  "fmt_image_only"
+];
+var GENRE_IDS = [
+  "fantasy",
+  "isekai",
+  "romance",
+  "romcom",
+  "comedy",
+  "action",
+  "adventure",
+  "school",
+  "slice",
+  "drama",
+  "youth",
+  "mystery",
+  "horror",
+  "scifi",
+  "historical",
+  "war",
+  "yuri",
+  "bl",
+  "tl",
+  "ecchi",
+  "adult",
+  "sports"
+];
+var SUBJECT_IDS = [
+  "nf_business",
+  "nf_selfhelp",
+  "nf_psych",
+  "nf_relationships",
+  "nf_history",
+  "nf_philosophy",
+  "nf_religion",
+  "nf_science",
+  "nf_society",
+  "nf_criticism",
+  "nf_essay",
+  "nf_living",
+  "nf_hobby",
+  "nf_study"
+];
+var STORY_TAG_IDS = [
+  "male_lead",
+  "female_lead",
+  "reincarnation",
+  "harem",
+  "magic",
+  "op_lead",
+  "villainess",
+  "otome_game",
+  "game_world",
+  "dungeon",
+  "sword_sorcery",
+  "dark",
+  "modern",
+  "nobility",
+  "heartwarming",
+  "family",
+  "strong_heroine",
+  "monsters",
+  "revenge",
+  "time_travel",
+  "survival",
+  "magic_academy",
+  "gender_bender",
+  "superpowers",
+  "animals",
+  "childhood_friend",
+  "dragons",
+  "knights",
+  "demons",
+  "business",
+  "cooking",
+  "elf",
+  "mecha",
+  "witch",
+  "maid",
+  "princess",
+  "marriage",
+  "vampire",
+  "monster_girls",
+  "slow_life",
+  "crime",
+  "personal_growth",
+  "friendship"
+];
+var ADAPTATION_IDS = ["anime", "manga"];
+
+// src/lib/library/tag-terms.ts
+var KINDS = [
+  ["genre", GENRE_IDS, GENRE_LABELS, GENRE_LABELS_EN],
+  ["subject", SUBJECT_IDS, SUBJECT_LABELS, SUBJECT_LABELS_EN],
+  ["story", STORY_TAG_IDS, STORY_TAG_LABELS, STORY_TAG_LABELS_EN],
+  ["adaptation", ADAPTATION_IDS, ADAPTATION_LABELS, ADAPTATION_LABELS_EN],
+  ["format", FORMAT_IDS, FORMAT_LABELS, FORMAT_LABELS_EN]
+];
+var TAG_TERMS = KINDS.flatMap(
+  ([kind, ids, ja, en]) => ids.map((id, i) => ({ id, kind, ja: ja[i], en: en[i] }))
+);
+var BY_LABEL = new Map(
+  TAG_TERMS.flatMap((term) => [
+    [term.ja, { term, lang: "ja" }],
+    [term.en, { term, lang: "en" }]
+  ])
+);
+var BY_ID = new Map(TAG_TERMS.map((t) => [t.id, t]));
+function termOfLabel(name) {
+  return BY_LABEL.get(name);
+}
+var NONFICTION = "fmt_nonfiction";
+var FICTION_FORMATS = /* @__PURE__ */ new Set(["fmt_light_novel", "fmt_novel", "fmt_manga"]);
+function labelGuard(term, lang) {
+  if (lang !== "en") return null;
+  if (term.kind === "genre" || term.kind === "story" || term.kind === "adaptation") return "nf";
+  if (term.kind === "subject") return "fic";
+  return null;
+}
+function termRaises(term) {
+  if (term.id === NONFICTION) return "nf";
+  return FICTION_FORMATS.has(term.id) ? "fic" : null;
+}
+function bookGuards(tags) {
+  const out = /* @__PURE__ */ new Set();
+  for (const tag of tags) {
+    const label = BY_LABEL.get(tag);
+    const raised = label ? termRaises(label.term) : null;
+    if (raised) out.add(raised);
+  }
+  return out;
+}
+function bookTags(tags) {
+  let guards = null;
+  return tags.map((tag) => {
+    const label = BY_LABEL.get(tag);
+    if (!label) return { tag, term: null, lang: null, plain: false };
+    const guard = labelGuard(label.term, label.lang);
+    if (guard && (guards ??= bookGuards(tags)).has(guard)) {
+      return { tag, term: null, lang: null, plain: true };
+    }
+    return { tag, term: label.term, lang: label.lang, plain: false };
+  });
+}
+var TERM_SEPARATOR = " · ";
+function termOfGroupName(name) {
+  const label = BY_LABEL.get(name);
+  if (label) return label.term;
+  const parts = name.split(TERM_SEPARATOR);
+  if (parts.length !== 2) return void 0;
+  const a = BY_LABEL.get(parts[0]);
+  const b = BY_LABEL.get(parts[1]);
+  return a && b && a.term === b.term && a.lang !== b.lang ? a.term : void 0;
+}
+function bookHasTag(tags, name) {
+  if (tags.includes(name)) return true;
+  const term = termOfGroupName(name);
+  if (!term) return false;
+  return bookTags(tags).some((t) => t.term === term);
+}
+var TAG_LABEL_MODES = ["both", "used", "most"];
+var DEFAULT_TAG_LABEL_MODE = "both";
+function isTagLabelMode(value) {
+  return typeof value === "string" && TAG_LABEL_MODES.includes(value);
+}
+function labelView(counts, mode, only = null) {
+  return {
+    mode,
+    mixed: counts.ja > 0 && counts.en > 0,
+    majority: counts.en > counts.ja ? "en" : "ja",
+    only
+  };
+}
+function termGroupName(term, counts, view) {
+  if (view.only) return term[view.only];
+  const first = counts.ja === counts.en ? view.majority : counts.ja > counts.en ? "ja" : "en";
+  const second = first === "ja" ? "en" : "ja";
+  if (!view.mixed) return term[counts[first] > 0 ? first : second];
+  switch (view.mode) {
+    case "most":
+      return term[first];
+    case "used":
+      return counts.ja > 0 && counts.en > 0 ? `${term[first]}${TERM_SEPARATOR}${term[second]}` : term[counts[first] > 0 ? first : second];
+    default:
+      return `${term[first]}${TERM_SEPARATOR}${term[second]}`;
+  }
+}
+function queryLabelLang(query) {
+  const langs = /* @__PURE__ */ new Set();
+  for (const t of query.terms) {
+    if (t.type !== "lang" || t.negated || t.none || t.codes.length !== 1) continue;
+    if (t.codes[0] === "jpn") langs.add("ja");
+    else if (t.codes[0] === "eng") langs.add("en");
+  }
+  return langs.size === 1 ? [...langs][0] : null;
+}
 
 // src/lib/library/overview.ts
 var OVERVIEW_LEVEL_BANDS = [
@@ -818,6 +1421,10 @@ var OVERVIEW_LENGTH_BANDS = [
   { from: 3e5, to: null, label: "30万 and up" }
 ];
 var PICTURE_FORMATS = ["マンガ", "画像のみ"];
+var FORMAT_TERMS = FORMAT_LABELS.map(
+  (ja) => TAG_TERMS.find((t) => t.ja === ja)
+);
+var GENRE_TERMS = TAG_TERMS.filter((t) => t.kind === "genre");
 var UNKNOWN_AUTHOR = "Unknown";
 var TOP = 10;
 var PARTWAY = 5;
@@ -886,7 +1493,6 @@ function lastMonths(now, dayKey) {
 }
 var byRow = (a, b) => b.books - a.books || b.finished - a.finished || (a.label < b.label ? -1 : 1);
 function libraryOverview(books, states, opts) {
-  const formatCount = /* @__PURE__ */ new Map();
   let noFormat = 0;
   const seriesSet = /* @__PURE__ */ new Set();
   const authorSet = /* @__PURE__ */ new Set();
@@ -917,8 +1523,8 @@ function libraryOverview(books, states, opts) {
   const finishedLevels = [];
   const series = /* @__PURE__ */ new Map();
   const unfinished = [];
-  const formatSet = new Set(FORMAT_LABELS);
-  const genreSet = new Set(GENRE_LABELS);
+  const labelCounts = /* @__PURE__ */ new Map();
+  const formatCountOf = /* @__PURE__ */ new Map();
   for (const book of books) {
     const state = states.get(book.id);
     const facts = readingFacts(state);
@@ -932,8 +1538,20 @@ function libraryOverview(books, states, opts) {
       finishedDays[book.id] = facts.finishedOn;
     } else unfinished.push(book);
     if (facts.reading) reading += 1;
-    const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
-    if (format) formatCount.set(format, (formatCount.get(format) ?? 0) + 1);
+    const terms = /* @__PURE__ */ new Map();
+    for (const t of bookTags(book.tags)) {
+      if (!t.term || !t.lang) continue;
+      const langs = terms.get(t.term) ?? /* @__PURE__ */ new Set();
+      langs.add(t.lang);
+      terms.set(t.term, langs);
+    }
+    for (const [term, langs] of terms) {
+      const c = labelCounts.get(term) ?? { ja: 0, en: 0 };
+      for (const lang of langs) c[lang] += 1;
+      labelCounts.set(term, c);
+    }
+    const format = FORMAT_TERMS.find((f) => terms.has(f));
+    if (format) formatCountOf.set(format, (formatCountOf.get(format) ?? 0) + 1);
     else noFormat += 1;
     if (book.chars !== null && book.chars > 0) {
       counted += 1;
@@ -947,11 +1565,11 @@ function libraryOverview(books, states, opts) {
       if (band >= 0) count(levels[band], book.id, facts.finished);
       if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
     }
-    for (const tag of new Set(book.tags)) {
-      if (!genreSet.has(tag) || formatSet.has(tag)) continue;
-      const g = genres.get(tag) ?? tally();
+    for (const term of terms.keys()) {
+      if (term.kind !== "genre") continue;
+      const g = genres.get(term.id) ?? tally();
       count(g, book.id, facts.finished);
-      genres.set(tag, g);
+      genres.set(term.id, g);
     }
     for (const name of new Set(book.authors)) {
       authorSet.add(name);
@@ -1043,11 +1661,27 @@ function libraryOverview(books, states, opts) {
   startedList.sort(
     (a, b) => a.lastDay === b.lastDay ? a.name < b.name ? -1 : 1 : a.lastDay > b.lastDay ? -1 : 1
   );
-  const textFormats = FORMAT_LABELS.filter((f) => !PICTURE_FORMATS.includes(f)).filter((f) => (formatCount.get(f) ?? 0) > 0).map((f) => ({ label: f, books: formatCount.get(f), query: exactQuery("tag", f) }));
+  const total = { ja: 0, en: 0 };
+  for (const c of labelCounts.values()) {
+    total.ja += c.ja;
+    total.en += c.en;
+  }
+  const view = labelView(total, opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE);
+  const nameOf = (term) => termGroupName(term, labelCounts.get(term) ?? { ja: 0, en: 0 }, view);
+  const queryOf = (term) => {
+    const c = labelCounts.get(term) ?? { ja: 0, en: 0 };
+    return exactQuery("tag", c.en > c.ja ? term.en : term.ja);
+  };
+  const formatRow = (term) => ({
+    label: nameOf(term),
+    books: formatCountOf.get(term),
+    query: queryOf(term)
+  });
+  const textFormats = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(f.ja)).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
   if (noFormat > 0) textFormats.push({ label: "", books: noFormat, query: "" });
-  const pictureFormats = PICTURE_FORMATS.filter(
-    (f) => (formatCount.get(f) ?? 0) > 0
-  ).map((f) => ({ label: f, books: formatCount.get(f), query: exactQuery("tag", f) }));
+  const pictureFormats = FORMAT_TERMS.filter(
+    (f) => PICTURE_FORMATS.includes(f.ja)
+  ).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
   const authorRows = [...authors].map(([name, a]) => ({
     label: name,
     books: a.books,
@@ -1078,10 +1712,10 @@ function libraryOverview(books, states, opts) {
       ...lengths[i],
       query: rangeQuery("chars", b.from, b.to)
     })),
-    genres: GENRE_LABELS.filter((g) => genres.has(g)).map((g) => ({
-      label: g,
-      ...genres.get(g),
-      query: exactQuery("tag", g)
+    genres: GENRE_TERMS.filter((g) => genres.has(g.id)).map((g) => ({
+      label: nameOf(g),
+      ...genres.get(g.id),
+      query: queryOf(g)
     })),
     seriesStarted,
     seriesPartway: seriesStarted - seriesCaughtUp,
@@ -1101,18 +1735,36 @@ function libraryOverview(books, states, opts) {
 0 && (module.exports = {
   DEFAULT_KEPT_RULES,
   DEFAULT_SCORE_PARAMS,
+  DEFAULT_TAG_LABEL_MODE,
   QUERY_FIELDS,
   QUERY_LIMITS,
   QUERY_STATUSES,
+  TAG_TERMS,
+  TERM_SEPARATOR,
+  bookHasTag,
+  bookLanguages,
+  bookTags,
   figureKey,
   figureMatches,
   figureSortValue,
   figureTermValue,
+  isTagLabelMode,
+  labelGuard,
+  labelView,
+  languageName,
+  languagesMatch,
   lastMonths,
   libraryOverview,
+  normalizeLangCode,
   parseQuery,
   pickFigure,
+  queryLabelLang,
   seriesFigures,
+  shortLangCode,
+  termGroupName,
+  termOfGroupName,
+  termOfLabel,
+  termRaises,
   usesBookState,
   usesRegex,
   worksFigure

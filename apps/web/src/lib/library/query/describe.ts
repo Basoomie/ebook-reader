@@ -14,6 +14,7 @@
  */
 
 import { parseQuery, type Matcher, type QueryErrorInfo, type QueryTerm } from './parse';
+import { languageName } from '../languages';
 
 const BOOKMETER_LIST_NAMES = {
   read: '読んだ本',
@@ -257,6 +258,16 @@ function describeTerm(term: QueryTerm, text: string): string {
     case 'bookmeter': {
       const d = `on your 読書メーター ${orList(term.values.map((v) => BOOKMETER_LIST_NAMES[v]))}`;
       return term.negated ? `not ${d}` : d;
+    }
+    case 'lang': {
+      const names = term.codes.map(languageName);
+      if (term.none) names.push('no language');
+      const d = term.only
+        ? `only in ${orList(names)}`
+        : names.length === 1 && term.none
+          ? 'without a language'
+          : `language ${orList(names)}`;
+      return term.negated ? `not: ${d}` : d;
     }
   }
 }

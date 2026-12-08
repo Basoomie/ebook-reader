@@ -66,6 +66,7 @@ import {
 import { libraryThemes$ } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
 import { wordCountLanguages$ } from '$lib/library/count-unit';
+import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
 import { audiobookHideFor$ } from '$lib/audio/audiobook-hide';
 import {
   seriesKeptMaxPercent$,
@@ -126,6 +127,7 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   nextInSeriesOn: nextInSeriesOn$,
   nextInSeriesBonus: nextInSeriesBonus$,
   wordCountLanguages: wordCountLanguages$,
+  tagLabelsMixed: tagLabelsMixed$,
   audiobookHideFor: audiobookHideFor$,
   seriesKeptMinReaders: seriesKeptMinReaders$,
   seriesKeptNeighbourPercent: seriesKeptNeighbourPercent$,

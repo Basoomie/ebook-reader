@@ -248,3 +248,101 @@ export function sortTags(tags: readonly string[]): SortedTags {
   known.sort((a, b) => RANK.get(a)! - RANK.get(b)!);
   return { formats, others: [...known, ...rest] };
 }
+
+/**
+ * Each term's id, in the same order as its labels (stage 5's ids, vocab.ts; the parity test keeps
+ * them equal): one tag across languages (tag-terms.ts).
+ */
+export const FORMAT_IDS: readonly string[] = [
+  'fmt_light_novel',
+  'fmt_novel',
+  'fmt_nonfiction',
+  'fmt_manga',
+  'fmt_image_only'
+];
+export const GENRE_IDS: readonly string[] = [
+  'fantasy',
+  'isekai',
+  'romance',
+  'romcom',
+  'comedy',
+  'action',
+  'adventure',
+  'school',
+  'slice',
+  'drama',
+  'youth',
+  'mystery',
+  'horror',
+  'scifi',
+  'historical',
+  'war',
+  'yuri',
+  'bl',
+  'tl',
+  'ecchi',
+  'adult',
+  'sports'
+];
+export const SUBJECT_IDS: readonly string[] = [
+  'nf_business',
+  'nf_selfhelp',
+  'nf_psych',
+  'nf_relationships',
+  'nf_history',
+  'nf_philosophy',
+  'nf_religion',
+  'nf_science',
+  'nf_society',
+  'nf_criticism',
+  'nf_essay',
+  'nf_living',
+  'nf_hobby',
+  'nf_study'
+];
+export const STORY_TAG_IDS: readonly string[] = [
+  'male_lead',
+  'female_lead',
+  'reincarnation',
+  'harem',
+  'magic',
+  'op_lead',
+  'villainess',
+  'otome_game',
+  'game_world',
+  'dungeon',
+  'sword_sorcery',
+  'dark',
+  'modern',
+  'nobility',
+  'heartwarming',
+  'family',
+  'strong_heroine',
+  'monsters',
+  'revenge',
+  'time_travel',
+  'survival',
+  'magic_academy',
+  'gender_bender',
+  'superpowers',
+  'animals',
+  'childhood_friend',
+  'dragons',
+  'knights',
+  'demons',
+  'business',
+  'cooking',
+  'elf',
+  'mecha',
+  'witch',
+  'maid',
+  'princess',
+  'marriage',
+  'vampire',
+  'monster_girls',
+  'slow_life',
+  'crime',
+  'personal_growth',
+  'friendship'
+];
+export const ADAPTATION_IDS: readonly string[] = ['anime', 'manga'];

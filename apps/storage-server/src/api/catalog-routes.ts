@@ -198,6 +198,8 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
     if (by === 'series' && queryBool(req.query.none)) return { by, name: null };
     const name = typeof req.query.group === 'string' ? req.query.group : '';
     if (name === '') throw new ApiError(400, 'invalid_group', 'group (a name) is required');
+    // A guarded label's own tag group (one tag across languages), not the term.
+    if (by === 'tag' && queryBool(req.query.plain)) return { by, name, plain: true };
     return { by, name };
   }
 

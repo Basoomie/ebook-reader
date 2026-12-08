@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { bookHasTag } from './tag-terms';
 import { builtinCollection } from '$lib/collections/builtins';
 import type { Collection, CollectionItem } from '$lib/collections/collections';
 import { matchesQuery } from '$lib/library/offline/match';
@@ -120,7 +121,9 @@ export function isCoverBlurred(
 
 function ruleMatches(book: BlurBook, ctx: CoverBlurContext): boolean {
   const { rules } = ctx;
+  // One tag across languages (Q7): a rule naming either label (or both) is the whole term.
   if (book.tags.some((tag) => rules.tags.has(tag))) return true;
+  for (const name of rules.tags) if (bookHasTag(book.tags, name)) return true;
   if (book.authors?.some((a) => rules.authors.has(a.name))) return true;
   if (book.series && rules.series.has(book.series.name)) return true;
   if (rules.collections.size && ctx.inCollection) {

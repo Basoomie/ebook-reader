@@ -274,6 +274,9 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   nextInSeriesBonus: g('Boolean'),
   // English library part G: the languages whose books count in words (the server reads it).
   wordCountLanguages: g('Array'),
+  // One tag across languages (2026-12-07): the names of stage-5 tags where a view mixes
+  // languages (lib/library/tag-terms-settings.ts; the server reads it).
+  tagLabelsMixed: g('String'),
   // --- lib/audio/audiobook-hide.ts: the libraries and tags whose books hide the Audiobook
   // section and the reader's Audiobook menu (every device; 2026-12-04) ---
   audiobookHideFor: g('Object'),

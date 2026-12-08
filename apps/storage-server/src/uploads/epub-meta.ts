@@ -1,7 +1,8 @@
 /**
  * Metadata of an uploaded EPUB (WP7b), read from META-INF/container.xml and the OPF
- * only: dc:title, every dc:creator, Calibre's series metadata when present, and the
- * cover image. No tags (dc:subject is ignored); editing metadata is future work.
+ * only: dc:title, every dc:creator, Calibre's series metadata when present, the languages
+ * (dc:language, as Calibre's three-letter codes: lang: in the Library search) and the cover
+ * image. No tags (dc:subject is ignored); editing metadata is future work.
  *
  * ZIPs are read with the migration's zip-read.ts (imported, unchanged); binary
  * entries (the cover) with readEntryBytes below, the same format rules.
@@ -11,11 +12,14 @@ import type { FileHandle } from 'fs/promises';
 import path from 'path';
 import { inflateRawSync } from 'zlib';
 import { type ReadOnlyOpener, ZipError, ZipFile, type ZipEntryInfo } from '../migration/zip-read';
+import { normalizeLangCode } from '../catalog/tag-terms';
 
 export interface EpubMeta {
   title: string;
   authors: string[];
   series: { name: string; index: number | null } | null;
+  /** dc:language as three-letter codes ("ja", "en-US" → "jpn", "eng"); [] when none is readable. */
+  languages: string[];
   /** ZIP entry name of the cover image, or null. */
   coverEntry: string | null;
 }
@@ -79,6 +83,11 @@ export async function readEpubMeta(
     const authors = asArray(metadata['dc:creator'])
       .map((c) => text(c).trim())
       .filter((a) => a !== '');
+    const languages: string[] = [];
+    for (const raw of asArray(metadata['dc:language'])) {
+      const code = normalizeLangCode(text(raw));
+      if (code && !languages.includes(code)) languages.push(code);
+    }
     const metas = [
       ...asArray(metadata.meta as unknown),
       ...asArray(metadata['opf:meta'] as unknown),
@@ -104,6 +113,7 @@ export async function readEpubMeta(
       series: seriesName
         ? { name: seriesName, index: Number.isFinite(seriesIndexRaw) ? seriesIndexRaw : null }
         : null,
+      languages,
       coverEntry,
     };
   } finally {

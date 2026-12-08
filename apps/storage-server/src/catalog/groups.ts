@@ -37,6 +37,26 @@ import {
   visibilitySql,
 } from './queries';
 import { groupNameSql, querySql, type SqlCondition } from './search-sql';
+import {
+  labelTags,
+  nameKey,
+  nameTermRows,
+  rowKey,
+  tagLabelModeOf,
+  tagMemberExistsSql,
+  tagMemberSql,
+  termGid,
+  termOfGid,
+  walkTagLinks,
+} from './tag-groups';
+import {
+  DEFAULT_TAG_LABEL_MODE,
+  guardedSql,
+  queryLabelLang,
+  type LabelCounts,
+  type TagLabelMode,
+  type TermLang,
+} from './tag-terms';
 import { DEFAULT_GROUP_SORT, GROUP_FIGURE_KEYS, type GroupSort } from './sort';
 import {
   authorFigures,
@@ -97,6 +117,11 @@ export interface GroupCard {
   by: GroupBy;
   /** null only for "No series". */
   name: string | null;
+  /**
+   * Tags (one tag across languages, tag-groups.ts): a tag of its own named like a stage-5 label,
+   * which the guard kept from the term on its books. Its links carry plain=1. Absent otherwise.
+   */
+  plain?: true;
   bookCount: number;
   newestAddedAt: number;
   /** The character books' counts (English library part G: word books are in `words`). */
@@ -145,11 +170,21 @@ export interface ListGroupsOptions {
    * series, author and tag cards). Not with scope or collection.
    */
   names?: readonly string[];
+  /**
+   * Tags: "Tag names when the view mixes languages" (the user's synced setting; planGroups reads
+   * it) and the one label language a search asks for (lang:ja / lang:en).
+   */
+  tagLabels?: TagLabelMode;
+  labelLang?: TermLang | null;
 }
 
 export interface GroupRow {
   gid: number | null;
   name: string | null;
+  /** Tags: a guarded label's own group (tag-groups.ts). */
+  plain?: boolean;
+  /** Tags: a term group's books carrying each label (a book with both counts in each). */
+  labels?: LabelCounts;
   n: number;
   newest: number;
   total: number | null;
@@ -161,6 +196,15 @@ export interface GroupRow {
    * from the character books above; absent while the group has none.
    */
   words?: { total: number; counted: number; pending: number; failed: number };
+}
+
+/** Counts a tag link's label on its group (term groups) or marks a guarded label's own group. */
+function noteLabel(row: GroupRow, link: { lang: TermLang | null; plain: boolean }): void {
+  if (link.plain) row.plain = true;
+  if (link.lang) {
+    row.labels ??= { ja: 0, en: 0 };
+    row.labels[link.lang] += 1;
+  }
 }
 
 /** A new group row (no books yet). */
@@ -284,7 +328,10 @@ export function groupComparator(
 
 export function aggregateGroups(
   db: Database.Database,
-  opts: Pick<ListGroupsOptions, 'by' | 'libraryId' | 'includeMissing' | 'countSpec'>,
+  opts: Pick<
+    ListGroupsOptions,
+    'by' | 'libraryId' | 'includeMissing' | 'countSpec' | 'tagLabels' | 'labelLang'
+  >,
 ): GroupRow[] {
   const spec = opts.countSpec ?? null;
   const wordLibs = new Set(countingWordLibraryIds(db));
@@ -294,6 +341,8 @@ export function aggregateGroups(
     !!opts.includeMissing,
     spec,
     [...wordLibs],
+    opts.by === 'tag' ? (opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE) : '',
+    opts.by === 'tag' ? (opts.labelLang ?? '') : '',
   ]);
   const changes = catalogVersion(db);
   let cache = aggregateCache.get(db);
@@ -336,14 +385,19 @@ export function aggregateGroups(
   };
   if (opts.by === 'series') {
     for (const book of books.values()) addTo(book[0], book);
+  } else if (opts.by === 'tag') {
+    // One tag across languages (tag-groups.ts): a term's labels together, guarded labels apart.
+    walkTagLinks(db, (gid, bookId, link) => {
+      const book = books.get(bookId);
+      if (!book) return;
+      if (!link.again) addTo(gid, book);
+      noteLabel(byGroup.get(gid) as GroupRow, link);
+    });
   } else {
-    const link =
-      opts.by === 'author'
-        ? 'SELECT book_id, author_id FROM book_authors'
-        : 'SELECT book_id, tag_id FROM book_tags';
-    for (const [bookId, gid] of db.prepare(link).raw().iterate() as IterableIterator<
-      [string, number]
-    >) {
+    for (const [bookId, gid] of db
+      .prepare('SELECT book_id, author_id FROM book_authors')
+      .raw()
+      .iterate() as IterableIterator<[string, number]>) {
       const book = books.get(bookId);
       if (book) addTo(gid, book);
     }
@@ -353,6 +407,9 @@ export function aggregateGroups(
   );
   const rows = [...byGroup.values()];
   for (const row of rows) row.name = row.gid === null ? null : (names.get(row.gid) ?? null);
+  if (opts.by === 'tag') {
+    nameTermRows(rows, opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE, opts.labelLang ?? null);
+  }
   rows.sort(compareGroups);
   cache.set(key, { changes, rows });
   return rows;
@@ -365,6 +422,14 @@ export function planGroups(
 ): PlannedQuery<GroupPage> {
   const parsed = parseOrThrow(opts.query);
   const scope = opts.scope ? parseOrThrow(opts.scope) : null;
+  if (opts.by === 'tag') {
+    // One tag across languages: the user's choice of names, and a one-language search's labels.
+    opts = {
+      ...opts,
+      tagLabels: opts.tagLabels ?? tagLabelModeOf(db, user.id),
+      labelLang: queryLabelLang({ terms: [...parsed.terms, ...(scope?.terms ?? [])] }),
+    };
+  }
   if (opts.collection || (scope && scope.terms.length > 0)) {
     return planScopedGroups(db, user, opts, parsed, scope);
   }
@@ -387,14 +452,26 @@ export function planGroups(
         figureTerms(db, user.id, { seriesTab: opts.by === 'series', libraryId: opts.libraryId }),
       ),
     ];
-    if (names.sql) {
+    if (names.sql && opts.by === 'tag') {
+      // A term's group is named by either label (never a label the guard keeps from it).
+      const viaTerm = joinConds(groupNameSql(parsed, opts.by, 'o.label'));
+      conds.push({
+        sql: `(ga.tag_id IN (SELECT gn.id FROM tags gn ${names.sql})
+               OR (ga.tag_id IN (SELECT t.id FROM term_labels l JOIN term_labels o ON o.term = l.term
+                                   JOIN tags t ON t.name = l.label ${viaTerm.sql})
+                   AND NOT ${GUARDED_LINK}))`,
+        params: [...names.params, ...viaTerm.params],
+      });
+    } else if (names.sql) {
       conds.push({
         sql: `(${g.gid} IS NULL OR ${g.gid} IN (SELECT gn.id FROM ${g.table} gn ${names.sql}))`,
         params: names.params,
       });
     }
     const where = joinConds(conds);
-    sql = `SELECT DISTINCT ${g.gid} AS gid ${SQL_BOOK_FROM} ${g.join} ${where.sql}`;
+    // Tags: whether the matching book's label is kept from its term (tag-groups.ts).
+    const blocked = opts.by === 'tag' ? `, ${GUARDED_LINK} AS blocked` : '';
+    sql = `SELECT DISTINCT ${g.gid} AS gid${blocked} ${SQL_BOOK_FROM} ${g.join} ${where.sql}`;
     params = where.params;
   }
   return {
@@ -402,13 +479,18 @@ export function planGroups(
     params,
     regex: usesRegex(parsed),
     finish(raw) {
-      const hits = new Set((raw as { gid: number | null }[]).map((r) => r.gid));
-      const named = opts.names ? new Set(opts.names) : null;
+      const hits =
+        opts.by === 'tag'
+          ? tagHits(db, raw as { gid: number; blocked: number }[])
+          : new Set((raw as { gid: number | null }[]).map((r) => r.gid));
+      const named = opts.names
+        ? new Set(opts.names.map((n) => (opts.by === 'tag' ? nameKey(n) : n)))
+        : null;
       const all = aggregateGroups(db, opts).filter(
         (r) =>
           (opts.by === 'series' || r.gid !== null) &&
           (!filtered || hits.has(r.gid)) &&
-          (!named || (r.name !== null && named.has(r.name))),
+          (!named || (r.name !== null && named.has(opts.by === 'tag' ? rowKey(r) : r.name))),
       );
       return pageGroups(
         opts,
@@ -418,6 +500,21 @@ export function planGroups(
       );
     },
   };
+}
+
+/** SQL: the link `ga` (book b, tag ga.tag_id) is a label the guard keeps from its term. */
+const GUARDED_LINK = `EXISTS (SELECT 1 FROM tags tx JOIN term_labels lx ON lx.label = tx.name
+                               WHERE tx.id = ga.tag_id AND ${guardedSql('lx', 'b.id')})`;
+
+/** The tag groups a filtered list's matching links belong to. */
+function tagHits(db: Database.Database, raw: { gid: number; blocked: number }[]): Set<number> {
+  const labels = labelTags(db);
+  const out = new Set<number>();
+  for (const r of raw) {
+    const label = labels.get(r.gid);
+    out.add(label && !r.blocked ? termGid(label.index) : r.gid);
+  }
+  return out;
 }
 
 /** One page of groups in the asked sort (`rows` is in the default order). */
@@ -522,6 +619,8 @@ function planScopedGroups(
     opts.scope ?? '',
     opts.collection ?? '',
     opts.query ?? '',
+    opts.tagLabels ?? '',
+    opts.labelLang ?? '',
   ]);
   const changes = userVersion(db, user.id);
   let cache = scopedCache.get(db);
@@ -554,6 +653,7 @@ function planScopedGroups(
   let hitParams: unknown[] = [];
   // In a grouped tab, terms on the grouping field also pick the groups by name.
   let names = { sql: '', params: [] as unknown[] };
+  let viaTerm = { sql: '', params: [] as unknown[] };
   if (filtered) {
     const conds = querySql(
       parsed,
@@ -567,6 +667,7 @@ function planScopedGroups(
       hitParams = conds.flatMap((c) => c.params);
     }
     names = joinConds(groupNameSql(parsed, opts.by, 'gn.name'));
+    if (opts.by === 'tag') viaTerm = joinConds(groupNameSql(parsed, opts.by, 'o.label'));
   }
   const inScope: SqlCondition[] = [...visibilitySql(opts)];
   if (opts.collection) inScope.push(collectionMemberSql(user.id, opts.collection));
@@ -585,8 +686,15 @@ function planScopedGroups(
   // One row per book of the collection (kind 0), then the groups whose name matches
   // (kind 1). The book-to-author/tag links are walked here in finish(): joining them in
   // SQL (320k rows for tags on a 66k-book collection) took 1.3 s on the live library.
+  // Tags (kind 2): the labels whose term has a label matching the search (one tag across
+  // languages; a guarded label's own group is named only by its own name).
   const nameRows = names.sql
-    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}`
+    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}` +
+      (viaTerm.sql
+        ? ` UNION ALL SELECT 2, NULL, t.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+              FROM term_labels l JOIN term_labels o ON o.term = l.term
+              JOIN tags t ON t.name = l.label ${viaTerm.sql}`
+        : '')
     : '';
   return {
     sql: `SELECT 0 AS kind, b.id AS id, b.series_id AS sid, b.series_index AS sidx,
@@ -596,7 +704,7 @@ function planScopedGroups(
             LEFT JOIN char_counts c ON c.book_id = b.id
             ${where.sql}
           ${nameRows}`,
-    params: [spec, spec, ...hitParams, ...where.params, ...names.params],
+    params: [spec, spec, ...hitParams, ...where.params, ...names.params, ...viaTerm.params],
     regex: usesRegex(parsed) || (scope !== null && usesRegex(scope)),
     finish(raw) {
       const data = scopedData(db, opts, raw as ScopedRaw[], filtered, !!names.sql);
@@ -609,7 +717,8 @@ function planScopedGroups(
 }
 
 interface ScopedRaw {
-  kind: 0 | 1;
+  /** 0 a book, 1 a group whose name matches, 2 a tag label whose term's name matches. */
+  kind: 0 | 1 | 2;
   id: string | null;
   /** kind 1: the id of a group whose name matches the search. */
   sid: number | null;
@@ -632,9 +741,16 @@ function scopedData(
   const books = new Map<string, ScopedRaw>();
   const namedHits = new Set<number | null>();
   const wordLibs = new Set(countingWordLibraryIds(db));
+  const labels = opts.by === 'tag' ? labelTags(db) : null;
   for (const r of raw) {
+    if (r.kind === 0) {
+      books.set(r.id as string, r);
+      continue;
+    }
+    // Tags: a label's name names its term's group (kind 1 also its own guarded group).
+    const label = r.sid !== null ? labels?.get(r.sid) : undefined;
+    if (label) namedHits.add(termGid(label.index));
     if (r.kind === 1) namedHits.add(r.sid);
-    else books.set(r.id as string, r);
   }
   const byGroup = new Map<number | null, GroupRow>();
   const members = new Map<number | null, Member[]>();
@@ -657,19 +773,23 @@ function scopedData(
   };
   if (opts.by === 'series') {
     for (const r of books.values()) addTo(r.sid, r);
+  } else if (opts.by === 'tag') {
+    walkTagLinks(db, (gid, bookId, link) => {
+      const r = books.get(bookId);
+      if (!r) return;
+      if (!link.again) addTo(gid, r);
+      noteLabel(byGroup.get(gid) as GroupRow, link);
+    });
   } else {
-    const link =
-      opts.by === 'author'
-        ? 'SELECT book_id, author_id FROM book_authors'
-        : 'SELECT book_id, tag_id FROM book_tags';
-    for (const [bookId, gid] of db.prepare(link).raw().iterate() as IterableIterator<
-      [string, number]
-    >) {
+    for (const [bookId, gid] of db
+      .prepare('SELECT book_id, author_id FROM book_authors')
+      .raw()
+      .iterate() as IterableIterator<[string, number]>) {
       const r = books.get(bookId);
       if (r) addTo(gid, r);
     }
   }
-  const ids = [...byGroup.keys()].filter((gid): gid is number => gid !== null);
+  const ids = [...byGroup.keys()].filter((gid): gid is number => gid !== null && gid >= 0);
   const names = new Map<number, string>();
   const table = GROUPING[opts.by].table;
   for (let i = 0; i < ids.length; i += 500) {
@@ -681,10 +801,15 @@ function scopedData(
       names.set(id, name);
     }
   }
-  const rows = [...byGroup.values()].filter(
+  const all = [...byGroup.values()];
+  for (const row of all) row.name = row.gid === null ? null : (names.get(row.gid) ?? null);
+  // Term names from the whole collection's labels (not only the listed groups').
+  if (opts.by === 'tag') {
+    nameTermRows(all, opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE, opts.labelLang ?? null);
+  }
+  const rows = all.filter(
     (r) => (opts.by === 'series' || r.gid !== null) && (!filtered || hits.has(r.gid)),
   );
-  for (const row of rows) row.name = row.gid === null ? null : (names.get(row.gid) ?? null);
   rows.sort(compareGroups);
   return { rows, members };
 }
@@ -693,6 +818,7 @@ function baseCard(by: GroupBy, r: GroupRow): GroupCard {
   return {
     by,
     name: r.name,
+    ...(r.plain ? { plain: true as const } : {}),
     bookCount: r.n,
     newestAddedAt: r.newest,
     chars: { total: r.total ?? 0, counted: r.counted, pending: r.pending, failed: r.failed },
@@ -980,6 +1106,16 @@ function pickCollage(
   opts: ListGroupsOptions,
   row: GroupRow,
 ): Tile[] {
+  // Tags: a term's group by its labels, a guarded label's own group by its tag (tag-groups.ts).
+  const term = opts.by === 'tag' ? termOfGid(row.gid) : undefined;
+  const tagMember =
+    opts.by !== 'tag'
+      ? null
+      : term
+        ? tagMemberSql({ term })
+        : row.plain
+          ? tagMemberSql({ name: row.name ?? '', plain: true })
+          : null;
   const member =
     opts.by === 'series'
       ? groupMemberSql({ by: 'series', name: null })
@@ -988,10 +1124,10 @@ function pickCollage(
             sql: 'EXISTS (SELECT 1 FROM book_authors x WHERE x.book_id = b.id AND x.author_id = ?)',
             params: [row.gid],
           }
-        : {
+        : (tagMember ?? {
             sql: 'EXISTS (SELECT 1 FROM book_tags x WHERE x.book_id = b.id AND x.tag_id = ?)',
             params: [row.gid],
-          };
+          });
   const visible = visibilitySql(opts);
   const picked: Tile[] = [];
   const seriesShown = new Set<number>();
@@ -1005,11 +1141,11 @@ function pickCollage(
   const memberDriven =
     opts.by === 'author'
       ? 'FROM book_authors gm CROSS JOIN books b ON b.id = gm.book_id'
-      : opts.by === 'tag'
+      : opts.by === 'tag' && !tagMember
         ? 'FROM book_tags gm CROSS JOIN books b ON b.id = gm.book_id'
         : 'FROM books b';
   const newestCond = joinConds([
-    opts.by === 'series'
+    opts.by === 'series' || tagMember
       ? member
       : { sql: `gm.${opts.by === 'author' ? 'author_id' : 'tag_id'} = ?`, params: [row.gid] },
     ...visible,
@@ -1024,8 +1160,13 @@ function pickCollage(
     )
     .all(...newestCond.params) as { id: string; series_id: number | null }[];
 
-  // 1. One lowest-index volume per series (among the group's books), newest series first.
-  const firstCond = joinConds([{ sql: 'b.series_id = ?', params: [] }, member, ...visible]);
+  // 1. One lowest-index volume per series (among the group's books), newest series first. Run once
+  // per series: a tag group's membership is checked per book here (tagMemberExistsSql).
+  const firstMember =
+    opts.by === 'tag' && tagMember
+      ? tagMemberExistsSql(term ? { term } : { name: row.name ?? '', plain: true })
+      : member;
+  const firstCond = joinConds([{ sql: 'b.series_id = ?', params: [] }, firstMember, ...visible]);
   const firstVolume = db.prepare(
     `SELECT b.id ${SQL_BOOK_FROM} ${firstCond.sql}
       ORDER BY IFNULL(b.series_index, 1e18), b.added_at, b.id LIMIT 1`,

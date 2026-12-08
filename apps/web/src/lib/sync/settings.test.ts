@@ -53,6 +53,7 @@ const SETTINGS_FILES = [
   'lib/library/store-ratings.ts',
   // Series figures: "Went on to vol 2"'s thresholds (2026-11-26)
   'lib/library/series-figures-settings.ts',
+  'lib/library/tag-terms-settings.ts',
   // The Library's Overview tab (2026-11-28)
   'lib/library/overview-settings.ts',
   // English library part G: the languages counted in words (2026-12-03)
@@ -137,7 +138,7 @@ describe('settings registry', () => {
     ]) {
       expect(settingScope(key), key).toBe('local');
     }
-    expect(keysWithScope('global')).toHaveLength(52); // + audiobookHideFor (hide the Audiobook section, 2026-12-04) + wordCountLanguages (English library part G, 2026-12-03) + reviewSpoilers (book reviews, 2026-12-02) + 4 recently viewed kinds (recentlyViewedBooks, recentlyViewedSeries, recentlyViewedAuthors, recentlyViewedTags; 2026-11-30) + 3 Overview (overviewOnCollections, overviewLevelBooks, overviewPaceDays; 2026-11-28) + 4 series figures (seriesKeptMinReaders, seriesKeptNeighbourPercent, seriesKeptMaxPercent, seriesKeptMinMonths; 2026-11-26) + 2 next in your series (nextInSeriesOn, nextInSeriesBonus; 2026-11-25) + searchHeaderButton (search palette step 2) + 2 search help (searchSuggestionsOn, searchReadsAsOn; 2026-11-24) + 5 recently viewed (recentlyViewedOn, recentlyViewedDwellSeconds, recentlyViewedKeep, recentlyViewedKeepBooks, recentlyViewedKeepDays; 2026-11-24) + libraryThemes (library themes, 2026-11-24) + 4 search history (searchHistoryOn, searchHistoryLimit, bookSearchHistoryOn, bookSearchHistoryLimit; 2026-11-24) + 15 + ankiAutoEnrich (Phase 8) + ankiAutoEnrichSeconds + ttsDialoguePauseMs (Phase 12 session 4) + speakerUnsureBelow (session 5) + summaryLanguages (book summaries session 3) + summarySpoilerBlur (session 4) + summaryAutoOnFirstCompletion (session 4b) + summaryRecapAuto (book summaries session 5)
+    expect(keysWithScope('global')).toHaveLength(53); // + tagLabelsMixed (one tag across languages, 2026-12-07) + audiobookHideFor (hide the Audiobook section, 2026-12-04) + wordCountLanguages (English library part G, 2026-12-03) + reviewSpoilers (book reviews, 2026-12-02) + 4 recently viewed kinds (recentlyViewedBooks, recentlyViewedSeries, recentlyViewedAuthors, recentlyViewedTags; 2026-11-30) + 3 Overview (overviewOnCollections, overviewLevelBooks, overviewPaceDays; 2026-11-28) + 4 series figures (seriesKeptMinReaders, seriesKeptNeighbourPercent, seriesKeptMaxPercent, seriesKeptMinMonths; 2026-11-26) + 2 next in your series (nextInSeriesOn, nextInSeriesBonus; 2026-11-25) + searchHeaderButton (search palette step 2) + 2 search help (searchSuggestionsOn, searchReadsAsOn; 2026-11-24) + 5 recently viewed (recentlyViewedOn, recentlyViewedDwellSeconds, recentlyViewedKeep, recentlyViewedKeepBooks, recentlyViewedKeepDays; 2026-11-24) + libraryThemes (library themes, 2026-11-24) + 4 search history (searchHistoryOn, searchHistoryLimit, bookSearchHistoryOn, bookSearchHistoryLimit; 2026-11-24) + 15 + ankiAutoEnrich (Phase 8) + ankiAutoEnrichSeconds + ttsDialoguePauseMs (Phase 12 session 4) + speakerUnsureBelow (session 5) + summaryLanguages (book summaries session 3) + summarySpoilerBlur (session 4) + summaryAutoOnFirstCompletion (session 4b) + summaryRecapAuto (book summaries session 5)
     expect(keysWithScope('device')).toHaveLength(
       95 +
         2 +

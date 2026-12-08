@@ -42,6 +42,8 @@
   import NativelyLevelTag from '$lib/components/library/natively-level.svelte';
   import { hasDirectNatively, withNativelyLevel } from '$lib/library/natively-level';
   import { sortTags } from '$lib/library/tag-kinds';
+  import { bookTags } from '$lib/library/tag-terms';
+  import { libraryFilter$ } from '$lib/library/settings';
   import BookIllustrations from '$lib/components/library/book-illustrations.svelte';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
   import CoverImage from '$lib/components/library/cover-image.svelte';
@@ -710,6 +712,18 @@
   function libraryHref(tab: string, name: string) {
     return `${pagePath}/library?${new URLSearchParams({ tab, group: name }).toString()}`;
   }
+
+  /**
+   * A tag's link (one tag across languages, Q6, 2026-12-07): the Library's tag in the device's
+   * library filter, or in the book's own library when the filter is another one; a label the
+   * guard keeps from its term on this book opens its own group (`plain`).
+   */
+  function tagHref(name: string, of: { tags: string[]; libraryId: string } | null | undefined) {
+    const params = new URLSearchParams({ tab: 'tags', group: name });
+    if (of && bookTags(of.tags).some((t) => t.tag === name && t.plain)) params.set('plain', '1');
+    if (of && $libraryFilter$ && $libraryFilter$ !== of.libraryId) params.set('lib', of.libraryId);
+    return `${pagePath}/library?${params.toString()}`;
+  }
 </script>
 
 <svelte:head>
@@ -788,7 +802,7 @@
             {#each sortedTags.formats as format (format)}
               <a
                 class="c-jp-label c-link inline-flex min-h-[2.75rem] items-center tracking-[0.2em] !text-c-seal"
-                href={libraryHref('tags', format)}
+                href={tagHref(format, book)}
                 data-testid="details-format">{format}</a
               >
             {/each}
@@ -1071,10 +1085,8 @@
               </span>
               <div class="flex flex-wrap gap-2">
                 {#each sortedTags.others as tag (tag)}
-                  <a
-                    class="c-chip c-chip-sm"
-                    href={libraryHref('tags', tag)}
-                    data-testid="details-tag">{tag}</a
+                  <a class="c-chip c-chip-sm" href={tagHref(tag, book)} data-testid="details-tag"
+                    >{tag}</a
                   >
                 {/each}
               </div>

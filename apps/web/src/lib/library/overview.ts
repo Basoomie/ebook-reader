@@ -4,7 +4,17 @@
  * All rights reserved.
  */
 
-import { FORMAT_LABELS, GENRE_LABELS } from './tag-kinds';
+import { FORMAT_LABELS } from './tag-kinds';
+import {
+  DEFAULT_TAG_LABEL_MODE,
+  TAG_TERMS,
+  bookTags,
+  labelView,
+  termGroupName,
+  type LabelCounts,
+  type TagLabelMode,
+  type TagTerm
+} from './tag-terms';
 
 /**
  * The Library's Overview tab (docs/design/library-overview.md): what the library holds next to
@@ -17,6 +27,10 @@ import { FORMAT_LABELS, GENRE_LABELS } from './tag-kinds';
  * - Finished: status Completed or any finished read-through (Next in your series' rule).
  * - Started: a status other than Unread, or a finished read-through (an Unread book's open
  *   read-through is the empty one "Start over" makes, not a read). Reading now: status Reading.
+ * - Formats and genres are stage 5's terms, either label (one tag across languages, tag-terms.ts:
+ *   an English genre label on a Nonfiction book is no genre); a mixed view names them by the
+ *   setting "Tag names when the view mixes languages" (`tagLabels`), a one-language view by its
+ *   own label, exactly as before.
  * - A book with two format tags counts once, under the first of FORMAT_LABELS.
  * - Your level: the median Natively level of your last `levelBooks` finished books that have
  *   one (newest finished day first), at least 5 of them, rounded.
@@ -59,6 +73,8 @@ export interface OverviewOptions {
   now: number;
   /** YYYY-MM-DD of a moment, in the time zone months are counted in. */
   dayKey: (ms: number) => string;
+  /** "Tag names when the view mixes languages" (default: both labels). */
+  tagLabels?: TagLabelMode;
 }
 
 export interface OverviewRow {
@@ -173,6 +189,12 @@ export const OVERVIEW_LENGTH_BANDS: readonly {
 ];
 
 export const PICTURE_FORMATS: readonly string[] = ['マンガ', '画像のみ'];
+
+/** The format terms in FORMAT_LABELS' order, and the genre terms in theirs (tag-terms.ts). */
+const FORMAT_TERMS: readonly TagTerm[] = FORMAT_LABELS.map(
+  (ja) => TAG_TERMS.find((t) => t.ja === ja)!
+);
+const GENRE_TERMS: readonly TagTerm[] = TAG_TERMS.filter((t) => t.kind === 'genre');
 export const UNKNOWN_AUTHOR = 'Unknown';
 const TOP = 10;
 const PARTWAY = 5;
@@ -268,7 +290,6 @@ export function libraryOverview(
   states: ReadonlyMap<string, OverviewState>,
   opts: OverviewOptions
 ): OverviewData {
-  const formatCount = new Map<string, number>();
   let noFormat = 0;
   const seriesSet = new Set<string>();
   const authorSet = new Set<string>();
@@ -312,8 +333,9 @@ export function libraryOverview(
     }
   >();
   const unfinished: OverviewBook[] = [];
-  const formatSet = new Set(FORMAT_LABELS);
-  const genreSet = new Set(GENRE_LABELS);
+  /** Each term's books carrying each label (the names of a mixed view). */
+  const labelCounts = new Map<TagTerm, LabelCounts>();
+  const formatCountOf = new Map<TagTerm, number>();
 
   for (const book of books) {
     const state = states.get(book.id);
@@ -333,8 +355,20 @@ export function libraryOverview(
     } else unfinished.push(book);
     if (facts.reading) reading += 1;
 
-    const format = FORMAT_LABELS.find((f) => book.tags.includes(f));
-    if (format) formatCount.set(format, (formatCount.get(format) ?? 0) + 1);
+    const terms = new Map<TagTerm, Set<'ja' | 'en'>>();
+    for (const t of bookTags(book.tags)) {
+      if (!t.term || !t.lang) continue;
+      const langs = terms.get(t.term) ?? new Set();
+      langs.add(t.lang);
+      terms.set(t.term, langs);
+    }
+    for (const [term, langs] of terms) {
+      const c = labelCounts.get(term) ?? { ja: 0, en: 0 };
+      for (const lang of langs) c[lang] += 1;
+      labelCounts.set(term, c);
+    }
+    const format = FORMAT_TERMS.find((f) => terms.has(f));
+    if (format) formatCountOf.set(format, (formatCountOf.get(format) ?? 0) + 1);
     else noFormat += 1;
 
     if (book.chars !== null && book.chars > 0) {
@@ -349,11 +383,11 @@ export function libraryOverview(
       if (band >= 0) count(levels[band], book.id, facts.finished);
       if (facts.finished) finishedLevels.push({ level: book.level, on: facts.finishedOn });
     }
-    for (const tag of new Set(book.tags)) {
-      if (!genreSet.has(tag) || formatSet.has(tag)) continue;
-      const g = genres.get(tag) ?? tally();
+    for (const term of terms.keys()) {
+      if (term.kind !== 'genre') continue;
+      const g = genres.get(term.id) ?? tally();
       count(g, book.id, facts.finished);
-      genres.set(tag, g);
+      genres.set(term.id, g);
     }
     for (const name of new Set(book.authors)) {
       authorSet.add(name);
@@ -464,13 +498,34 @@ export function libraryOverview(
     a.lastDay === b.lastDay ? (a.name < b.name ? -1 : 1) : a.lastDay > b.lastDay ? -1 : 1
   );
 
-  const textFormats: OverviewFormat[] = FORMAT_LABELS.filter((f) => !PICTURE_FORMATS.includes(f))
-    .filter((f) => (formatCount.get(f) ?? 0) > 0)
-    .map((f) => ({ label: f, books: formatCount.get(f)!, query: exactQuery('tag', f) }));
+  // Names of the terms (formats and genres): the view's own label, or by the setting.
+  const total: LabelCounts = { ja: 0, en: 0 };
+  for (const c of labelCounts.values()) {
+    total.ja += c.ja;
+    total.en += c.en;
+  }
+  const view = labelView(total, opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE);
+  const nameOf = (term: TagTerm) =>
+    termGroupName(term, labelCounts.get(term) ?? { ja: 0, en: 0 }, view);
+  // A row's search names the term by one label (tag: finds the term through either).
+  const queryOf = (term: TagTerm) => {
+    const c = labelCounts.get(term) ?? { ja: 0, en: 0 };
+    return exactQuery('tag', c.en > c.ja ? term.en : term.ja);
+  };
+  const formatRow = (term: TagTerm): OverviewFormat => ({
+    label: nameOf(term),
+    books: formatCountOf.get(term)!,
+    query: queryOf(term)
+  });
+  const textFormats: OverviewFormat[] = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(f.ja))
+    .filter((f) => (formatCountOf.get(f) ?? 0) > 0)
+    .map(formatRow);
   if (noFormat > 0) textFormats.push({ label: '', books: noFormat, query: '' });
-  const pictureFormats: OverviewFormat[] = PICTURE_FORMATS.filter(
-    (f) => (formatCount.get(f) ?? 0) > 0
-  ).map((f) => ({ label: f, books: formatCount.get(f)!, query: exactQuery('tag', f) }));
+  const pictureFormats: OverviewFormat[] = FORMAT_TERMS.filter((f) =>
+    PICTURE_FORMATS.includes(f.ja)
+  )
+    .filter((f) => (formatCountOf.get(f) ?? 0) > 0)
+    .map(formatRow);
 
   const authorRows = [...authors].map(([name, a]) => ({
     label: name,
@@ -503,10 +558,10 @@ export function libraryOverview(
       ...lengths[i],
       query: rangeQuery('chars', b.from, b.to)
     })),
-    genres: GENRE_LABELS.filter((g) => genres.has(g)).map((g) => ({
-      label: g,
-      ...genres.get(g)!,
-      query: exactQuery('tag', g)
+    genres: GENRE_TERMS.filter((g) => genres.has(g.id)).map((g) => ({
+      label: nameOf(g),
+      ...genres.get(g.id)!,
+      query: queryOf(g)
     })),
     seriesStarted,
     seriesPartway: seriesStarted - seriesCaughtUp,

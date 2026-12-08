@@ -18,6 +18,8 @@ export interface UploadedBookInput {
   title: string;
   authors: string[];
   series: { name: string; index: number | null } | null;
+  /** The EPUB's own languages (three-letter codes); [] or absent: none. */
+  languages?: string[];
   /** Stored path relative to DATA_DIR/.uploads. */
   filePath: string;
   fileSize: number;
@@ -37,9 +39,10 @@ export function addUploadedBook(db: Database.Database, input: UploadedBookInput)
     const seriesId = input.series ? nameId('series', input.series.name) : null;
     db.prepare(
       `INSERT INTO books (id, library_id, title, title_fold, title_sort, author_sort, series_id,
-         series_index, description, publisher, published_at, added_at, created_at, updated_at)
+         series_index, description, publisher, published_at, languages, added_at, created_at,
+         updated_at)
        VALUES (@id, @libraryId, @title, @titleFold, @title, @authorSort, @seriesId,
-         @seriesIndex, NULL, NULL, NULL, @now, @now, @now)`,
+         @seriesIndex, NULL, NULL, NULL, @languages, @now, @now, @now)`,
     ).run({
       id: input.bookId,
       libraryId: input.libraryId,
@@ -48,6 +51,7 @@ export function addUploadedBook(db: Database.Database, input: UploadedBookInput)
       authorSort: input.authors.length ? input.authors.join(' & ') : null,
       seriesId,
       seriesIndex: input.series?.index ?? null,
+      languages: JSON.stringify(input.languages ?? []),
       now: input.now,
     });
     const link = db.prepare(
