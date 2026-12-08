@@ -36,6 +36,7 @@
   import BookOcrSection from '$lib/components/ocr/book-ocr-section.svelte';
   import SummarySection from '$lib/components/summaries/summary-section.svelte';
   import BookBookmeterLine from '$lib/components/bookmeter/book-bookmeter-line.svelte';
+  import BookHardcoverLine from '$lib/components/hardcover/book-hardcover-line.svelte';
   import BookDescription from '$lib/components/summaries/book-description.svelte';
   import BookDownloadMenu from '$lib/components/library/book-download-menu.svelte';
   import BookLinks from '$lib/components/library/book-links.svelte';
@@ -897,6 +898,13 @@
             bookId={book.id}
             title={book.title}
             identifiers={shown?.identifiers}
+            status={state?.status}
+          />
+          <!-- Hardcover shelf sync (2026-12-08): the book on your Hardcover shelves. -->
+          <BookHardcoverLine
+            bookId={book.id}
+            title={book.title}
+            author={(shown ?? book).authors[0]?.name}
             status={state?.status}
           />
         {/if}

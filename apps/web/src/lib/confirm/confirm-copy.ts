@@ -185,6 +185,17 @@ export function removeBookmeterAccountCopy(name: string): ConfirmCopy {
   };
 }
 
+export function removeHardcoverTokenCopy(): ConfirmCopy {
+  return {
+    title: 'Remove the Hardcover token?',
+    message: [
+      'Your Hardcover shelves are no longer read until you paste a token again.',
+      'Statuses already changed, your shelves as last read and your Link choices stay. Nothing changes on Hardcover.'
+    ],
+    confirmLabel: 'Remove'
+  };
+}
+
 export function deleteThemeCopy(name: string): ConfirmCopy {
   return {
     title: `Delete the theme ${quoted(name)}?`,

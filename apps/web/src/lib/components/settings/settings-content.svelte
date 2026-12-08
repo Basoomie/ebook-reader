@@ -70,6 +70,7 @@
   import StoreRatingsSettings from '$lib/components/settings/store-ratings-settings.svelte';
   import AudiobookHideSettings from '$lib/components/settings/audiobook-hide-settings.svelte';
   import BookmeterSettings from '$lib/components/settings/bookmeter-settings.svelte';
+  import HardcoverSettings from '$lib/components/settings/hardcover-settings.svelte';
   import {
     bookLinksMoreAs$,
     bookLinksPlacement$,
@@ -1886,6 +1887,12 @@
     <SettingsGroup id="library-bookmeter">
       <SettingRow id="bookmeter-sync" shared layout="stack">
         {#if browser}<BookmeterSettings />{/if}
+      </SettingRow>
+    </SettingsGroup>
+    <!-- Hardcover shelf sync (2026-12-08): after 読書メーター. -->
+    <SettingsGroup id="library-hardcover">
+      <SettingRow id="hardcover-sync" shared layout="stack">
+        {#if browser}<HardcoverSettings />{/if}
       </SettingRow>
     </SettingsGroup>
     <!-- Book summaries session 4: after Book page. -->

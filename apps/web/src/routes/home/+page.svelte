@@ -19,6 +19,7 @@
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
   import BookmeterNotice from '$lib/components/bookmeter/bookmeter-notice.svelte';
+  import HardcoverNotice from '$lib/components/hardcover/hardcover-notice.svelte';
   import {
     faArrowDown,
     faArrowUp,
@@ -912,6 +913,7 @@
     </p>
   {:else}
     <BookmeterNotice />
+    <HardcoverNotice />
   {/if}
 
   {#if editing}
