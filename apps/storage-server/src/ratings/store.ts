@@ -365,6 +365,49 @@ async function recomputeGroupAsync(db: Database.Database, g: RatingGroup): Promi
   }
 }
 
+/** Books with both Goodreads and Amazon US needed before their own shift replaces the default. */
+export const SHIFT_MIN_BOOKS = 20;
+/** The shift is saved again (and the English books worked out again) when it moves more than this. */
+export const SHIFT_TOLERANCE = 0.01;
+
+/** The English group's stored shift (null: not worked out yet, the default stands in). */
+export function readAmazonShift(db: Database.Database): number | null {
+  const r = db.prepare("SELECT shift FROM store_rating_groups WHERE grp = 'en'").get() as
+    | { shift: number | null }
+    | undefined;
+  return r?.shift ?? null;
+}
+
+/**
+ * How many stars Amazon US rates above Goodreads: the median of (Amazon US − Goodreads) over the
+ * English books rated on both, or null below SHIFT_MIN_BOOKS. Read from the Goodreads ratings
+ * (a few hundred rows) through the identifiers' (type, value) index.
+ */
+export function measureAmazonShift(
+  db: Database.Database,
+  minBooks = SHIFT_MIN_BOOKS,
+): number | null {
+  const diffs = db
+    .prepare(
+      `SELECT MIN(a.avg) - MIN(gr.avg) AS d
+       FROM store_ratings gr
+       JOIN book_identifiers bg ON bg.type = 'goodreads' AND bg.value = gr.site_id
+       JOIN books b ON b.id = bg.book_id AND ${groupWhere('en', 'b.library_id')}
+       JOIN book_identifiers ba ON ba.book_id = b.id AND ba.type = 'amazon'
+       JOIN store_ratings a ON a.site = 'amazon' AND a.site_id = ba.value
+       WHERE gr.site = 'goodreads' AND gr.avg IS NOT NULL AND gr.count > 0
+         AND a.avg IS NOT NULL AND a.count > 0
+       GROUP BY b.id`,
+    )
+    .pluck()
+    .all() as number[];
+  if (diffs.length < minBooks) return null;
+  const sorted = Float64Array.from(diffs).sort();
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.round(median * 1000) / 1000;
+}
+
 /**
  * Each language group's score parameters (m the median of its own books' pooled averages, c the
  * setting) and spread, worked out again in slices; a group whose parameters or spread changed has
@@ -375,10 +418,21 @@ async function recomputeGroupAsync(db: Database.Database, g: RatingGroup): Promi
 export async function updateScoreParamsAsync(db: Database.Database, c: number): Promise<boolean> {
   let any = false;
   for (const g of RATING_GROUPS) {
+    let shifted = false;
+    if (g === 'en') {
+      // First: the shift changes the English averages, so the median and spread follow it.
+      const shift = measureAmazonShift(db);
+      const stored = readAmazonShift(db);
+      if (shift !== null && (stored === null || Math.abs(shift - stored) > SHIFT_TOLERANCE)) {
+        db.prepare("UPDATE store_rating_groups SET shift = ? WHERE grp = 'en'").run(shift);
+        await recomputeGroupAsync(db, g);
+        shifted = true;
+      }
+    }
     const m = await medianPooledAverageAsync(db, g);
     const now = readScoreParams(db, g);
     const next = { m: m ?? now.m, c };
-    let changed = false;
+    let changed = shifted;
     if (next.m !== now.m || next.c !== now.c) {
       writeScoreParams(db, g, next);
       await recomputeGroupAsync(db, g);

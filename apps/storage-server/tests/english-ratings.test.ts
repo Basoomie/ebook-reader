@@ -31,6 +31,9 @@ import {
 import { readRatingSettings, saveRatingSettings } from '../src/ratings/settings';
 import {
   bookGroup,
+  measureAmazonShift,
+  readAmazonShift,
+  recomputeBooks,
   readScoreParams,
   readSpread,
   saveRating,
@@ -199,8 +202,10 @@ describe('pooling by the book language (migration 43)', () => {
     saveRating(e.db, 'goodreads', '200', rated(1, 9999), 1);
     saveRating(e.db, 'amazon', 'B000000E02', rated(1, 9999), 1);
     saveRating(e.db, 'bookmeter', '300', { kind: 'rating', avg: null, count: 77, reviews: 1 }, 1);
-    // (20 × 4.1 + 4 × 300 + 5 × 100) / 420 = 4.2429; readers = Goodreads' ratings.
-    expect(mirror('Echo')).toMatchObject({ x10: 43, count: 400, score: 4243, readers: 300 });
+    // Amazon US's 5 on Goodreads' scale: 5 − 0.48 (the default shift) = 4.52.
+    // (20 × 4.1 + 4 × 300 + 4.52 × 100) / 420 = 4.1286; (4 × 300 + 4.52 × 100) / 400 = 4.13;
+    // readers = Goodreads' ratings.
+    expect(mirror('Echo')).toMatchObject({ x10: 41, count: 400, score: 4129, readers: 300 });
     const m33 = migration33Figures(e.db, id('Alpha')) as Record<string, number | null>;
     expect(mirror('Alpha')).toMatchObject({
       x10: m33.rating_x10,
@@ -212,6 +217,42 @@ describe('pooling by the book language (migration 43)', () => {
     expect(savedRating(e.db, 'goodreads', '100')?.extra).toEqual({ currentlyReading: 5 });
     expect(bookGroup(e.db, id('Echo'))).toBe('en');
     expect(bookGroup(e.db, id('Alpha'))).toBe('ja');
+  });
+
+  it("puts Amazon US on Goodreads' scale: the measured shift, the default below enough books", async () => {
+    const { e, link, mirror } = await env();
+    // Amazon US − Goodreads: Echo 1.0, Fox 0.5, Golf 0.4 (median 0.5); Hotel has Amazon US only.
+    for (const [book, gr, am, g, a] of [
+      ['Echo', '1', 'B000000E01', 4, 5],
+      ['Fox', '2', 'B000000E02', 4, 4.5],
+      ['Golf', '3', 'B000000E03', 3, 3.4],
+    ] as const) {
+      link(book, 'goodreads', gr);
+      link(book, 'amazon', am);
+      saveRating(e.db, 'goodreads', gr, rated(g, 100), 1);
+      saveRating(e.db, 'amazon', am, rated(a, 100), 1);
+    }
+    link('Hotel', 'amazon', 'B000000E04');
+    saveRating(e.db, 'amazon', 'B000000E04', rated(4.6, 100), 1);
+    // A Japanese book's English ids never count toward the shift.
+    link('Alpha', 'goodreads', '9');
+    link('Alpha', 'amazon', 'B000000E09');
+    saveRating(e.db, 'goodreads', '9', rated(1, 100), 1);
+    saveRating(e.db, 'amazon', 'B000000E09', rated(5, 100), 1);
+
+    expect(measureAmazonShift(e.db)).toBeNull(); // 3 books, below SHIFT_MIN_BOOKS
+    expect(measureAmazonShift(e.db, 1)).toBe(0.5);
+    // Until measured, 0.48 stands in: Hotel's 4.6 is 4.12 on Goodreads' scale.
+    expect(readAmazonShift(e.db)).toBeNull();
+    expect(mirror('Hotel')).toMatchObject({ x10: 41, count: 100 });
+    await updateScoreParamsAsync(e.db, 20);
+    expect(readAmazonShift(e.db)).toBeNull();
+
+    // A measured shift is saved and every English book worked out again with it.
+    e.db.prepare("UPDATE store_rating_groups SET shift = 0.5 WHERE grp = 'en'").run();
+    recomputeBooks(e.db, '1 = 1');
+    expect(mirror('Hotel')).toMatchObject({ x10: 41 }); // 4.1
+    expect(mirror('Echo')).toMatchObject({ x10: 43 }); // (4 + 4.5) / 2 = 4.25
   });
 
   it("works each language's middle and spread out on its own books; the rank orders as the score", async () => {

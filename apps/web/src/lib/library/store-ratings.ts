@@ -167,7 +167,7 @@ export function pooledSites(group: 'ja' | 'en' | undefined): readonly RatingPart
 /** The breakdown's note on the pooled figure. */
 export function pooledNoteText(group: 'ja' | 'en' | undefined): string {
   return group === 'en'
-    ? 'The top figure is Goodreads and Amazon US together, weighted by how many rated each.'
+    ? "The top figure is Goodreads and Amazon US together, weighted by how many rated each, with Amazon US's stars put on Goodreads' scale (Amazon US rates the same books about half a star higher)."
     : 'The top figure is Amazon and BOOK☆WALKER together, weighted by how many rated each.';
 }
 

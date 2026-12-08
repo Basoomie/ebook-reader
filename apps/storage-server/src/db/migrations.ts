@@ -46,9 +46,22 @@ const JA_COLUMN = (column: string): string => {
   throw new Error(`migration 33's SET has no ${column}`);
 };
 
+/**
+ * Migration 43: how many stars Amazon US rates above Goodreads, until the English group's own
+ * shift is worked out (store_rating_groups.shift): measured 2026-12-08 on the 104 English books
+ * with both, the median difference 0.48 (103 of 104 higher on Amazon US), after it the two agree
+ * within 0.09 stars on a typical book.
+ */
+export const AMAZON_US_SHIFT_DEFAULT = 0.48;
+
+/** An English rating's average on Goodreads' scale: Amazon US's less the group's shift (`g`). */
+const EN_AVG = `(r.avg - CASE WHEN r.site = 'amazon'
+      THEN IFNULL(g.shift, ${AMAZON_US_SHIFT_DEFAULT}) ELSE 0 END)`;
+const EN_GROUP = "\n    JOIN store_rating_groups g ON g.grp = 'en'";
+
 const EN_SCORE = enPooled(
-  'CAST(ROUND(1000.0 * (g.c * g.m + SUM(r.avg * r.count)) / (g.c + SUM(r.count))) AS INTEGER)',
-  "\n    JOIN store_rating_groups g ON g.grp = 'en'",
+  `CAST(ROUND(1000.0 * (g.c * g.m + SUM(${EN_AVG} * r.count)) / (g.c + SUM(r.count))) AS INTEGER)`,
+  EN_GROUP,
 );
 
 /**
@@ -62,8 +75,9 @@ const rankOf = (score: string): string =>
 /**
  * Migration 43's SET clause (English books, 2026-12-08, design goodreads-hardcover.md part A): a
  * book of an English library pools Goodreads + Amazon US (identifier types `goodreads`,
- * `amazon`) and its score pulls toward the English group's own middle (store_rating_groups
- * 'en'); `readers` is Goodreads' ratings count. Every other book keeps migration 33's
+ * `amazon`), Amazon US's average first put on Goodreads' scale (less the group's shift: Amazon
+ * US rates about half a star higher on the same book), and its score pulls toward the English
+ * group's own middle (store_rating_groups 'en'); `readers` is Goodreads' ratings count. Every other book keeps migration 33's
  * expressions exactly (BOOK_RATING_SET, the same text). rating_rank: the score measured against
  * its own language's books (how far above that group's mean score, in its mean absolute
  * deviations, x1e6), the "compare within each language" Rating sort; within one language it orders
@@ -74,7 +88,7 @@ export const BOOK_RATING_SET_43 = `
   rating_count = CASE WHEN ${EN_BOOK} THEN ${enPooled('SUM(r.count)')}
     ELSE ${JA_COLUMN('rating_count')} END,
   rating_x10 = CASE WHEN ${EN_BOOK}
-    THEN ${enPooled('CAST(ROUND(SUM(r.avg * r.count) * 10.0 / SUM(r.count)) AS INTEGER)')}
+    THEN ${enPooled(`CAST(ROUND(SUM(${EN_AVG} * r.count) * 10.0 / SUM(r.count)) AS INTEGER)`, EN_GROUP)}
     ELSE ${JA_COLUMN('rating_x10')} END,
   rating_score = CASE WHEN ${EN_BOOK} THEN ${EN_SCORE}
     ELSE ${JA_COLUMN('rating_score')} END,
@@ -1993,7 +2007,8 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     // English library pools those two; every other book keeps migration 33's figures exactly
     // (BOOK_RATING_SET_43). store_rating_groups: per language group ('ja', 'en') the mean score and
     // mean absolute deviation the rank measures against, and the English score's own middle m and
-    // c (the Japanese m and c stay in store_rating_params). books.rating_rank: the score against its
+    // c (the Japanese m and c stay in store_rating_params), and for 'en' the shift: how many stars
+    // Amazon US rates above Goodreads on the same book (NULL until worked out: 0.48 stands in). books.rating_rank: the score against its
     // own language's books, for the Rating sort's "compare within each language" (the setting
     // ratingSortAcrossLanguages); within one language the same order as the score. The table is
     // rebuilt for its CHECK (SQLite can't change one): its triggers and book_identifiers' rating
@@ -2031,7 +2046,8 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         m    REAL,
         c    REAL,
         mu   REAL,
-        mad  REAL
+        mad  REAL,
+        shift REAL
       );
       INSERT INTO store_rating_groups (grp, m, c) VALUES ('ja', NULL, NULL);
       INSERT INTO store_rating_groups (grp, m, c)
