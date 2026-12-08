@@ -63,3 +63,41 @@ describe('rule B: an edition RanobeDB does not list', () => {
     expect(d.get('u11')?.outcome).toBe('review');
   });
 });
+
+describe('rule B: a part’s omnibus goes after the part’s last volume', () => {
+  const H = '本好きの下剋上 〜司書になるためには手段を選んでいられません〜';
+  const v = (id: number, part: string, n: number, idx: number): EditionBook => ({
+    uuid: `v${id}`,
+    title: `${H} 第${part}部 領主の養女${n}`,
+    series: H,
+    index: idx,
+    label: null,
+    id,
+    listed: true,
+  });
+  const third = [1, 2, 3, 4, 5].map((n) => v(n, '三', n, 7 + n));
+  const om = {
+    uuid: 'om',
+    title: '【合本版 第三部】本好きの下剋上（全5巻） 本好きの下剋上（合本版）',
+  };
+  const run = (books: EditionBook[], o = om) => {
+    const t = new EditionTally();
+    for (const b of books) t.add(b);
+    t.addOmnibus(o);
+    return t.decide();
+  };
+  it('第三部 (全5巻) beside 8-12 goes on 12.9', () => {
+    expect(run(third).get('om')).toMatchObject({ outcome: 'join', name: H, index: 12.9 });
+  });
+  it('stays when the series holds another count of the part', () => {
+    expect(run(third.slice(0, 4)).has('om')).toBe(false);
+  });
+  it('stays when the part’s volumes are not on consecutive numbers', () => {
+    expect(run([...third.slice(0, 4), v(5, '三', 5, 14)]).has('om')).toBe(false);
+  });
+  it('stays when its title names another work', () => {
+    expect(run(third, { uuid: 'om', title: '【合本版 第三部】別の作品（全5巻）' }).has('om')).toBe(
+      false,
+    );
+  });
+});

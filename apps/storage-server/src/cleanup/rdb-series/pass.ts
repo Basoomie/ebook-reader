@@ -755,7 +755,10 @@ export class RdbSeriesPass {
       for (const r of rows) {
         this.tally.t.add(this.asBook(r));
         const pending = r.cal_series ? null : decidedOf(r.calibre_uuid);
-        if (!r.cal_series && !pending) continue;
+        if (!r.cal_series && !pending) {
+          this.tally.editions.addOmnibus({ uuid: r.calibre_uuid, title: r.title });
+          continue;
+        }
         const amazon = amazonOf(r.calibre_uuid);
         // The series the book's own Amazon record (by its saved ASIN, never a search) lists it in.
         const own = amazon?.searched === false ? amazonSeriesName(amazon.series) : null;
