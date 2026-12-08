@@ -49,6 +49,8 @@ export interface Suggestion {
 export interface NameCount {
   name: string;
   count: number;
+  /** Tags: the other label of a stage-5 term (one tag across languages, tag-terms.ts). */
+  detail?: string;
 }
 
 /** At most this many suggestions are shown. */
@@ -71,11 +73,12 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
   favorite: 'Your favorites: yes or no',
   on: 'On this device: device or audio',
   bookmeter: 'On your 読書メーター lists: read, reading, stacked or wish',
-  added: 'When it came into the library: 2026-11, 2026, >=2026-09'
+  added: 'When it came into the library: 2026-11, 2026, >=2026-09',
+  lang: 'Book language: ja, en, none (no language); =ja only that language'
 };
 
 const FIELD_AT =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -118,7 +121,7 @@ export function contextAt(text: string, cursor: number): SuggestContext {
   let valueStart = bodyStart + field[0].length;
   if (cursor < valueStart) return { kind: 'none' };
   const isName = (NAME_FIELDS as readonly string[]).includes(name);
-  if (isName && text[valueStart] === '=') valueStart += 1;
+  if ((isName || name === 'lang') && text[valueStart] === '=') valueStart += 1;
   if (cursor < valueStart) return { kind: 'none' };
   // The comma-separated item under the caret.
   let from = valueStart;
@@ -183,7 +186,16 @@ const STATIC_VALUES: Record<string, { value: string; detail?: string }[]> = {
     { value: 'device', detail: 'Books stored on this device' },
     { value: 'audio', detail: 'Their audio is on this device' }
   ],
-  bookmeter: QUERY_BOOKMETER_LISTS.map((value) => ({ value, detail: BOOKMETER_LIST_DETAIL[value] }))
+  bookmeter: QUERY_BOOKMETER_LISTS.map((value) => ({
+    value,
+    detail: BOOKMETER_LIST_DETAIL[value]
+  })),
+  // lang: (2026-12-07) the two the libraries hold, and none; any other code can be typed.
+  lang: [
+    { value: 'ja', detail: 'Japanese' },
+    { value: 'en', detail: 'English' },
+    { value: 'none', detail: 'Books without a language' }
+  ]
 };
 
 const EXAMPLES: Record<string, { value: string; detail: string }[]> = {
@@ -249,8 +261,9 @@ export function fixedValueSuggestions(
   }
   const values = STATIC_VALUES[field];
   if (!values) return null;
-  // favorite: and on: take one value; status: and bookmeter: are comma lists.
-  if (field !== 'status' && field !== 'bookmeter' && context.afterComma) return [];
+  // favorite: and on: take one value; status:, bookmeter: and lang: are comma lists.
+  if (field !== 'status' && field !== 'bookmeter' && field !== 'lang' && context.afterComma)
+    return [];
   return values
     .filter((v) => v.value.startsWith(lower) && !taken.includes(v.value))
     .map((v) => ({ label: v.value, insert: v.value, detail: v.detail }));
@@ -277,9 +290,12 @@ export function rankNames(
   for (const n of names) {
     const f = foldName(n.name);
     if (taken.includes(f)) continue;
+    // A term's other label matches too (tag:fan finds 「ファンタジー」).
+    const other = n.detail ? foldName(n.detail) : null;
     const at = want === '' ? 0 : f.indexOf(want);
-    if (at < 0) continue;
-    scored.push({ n, prefix: at === 0 });
+    const atOther = other === null || want === '' ? -1 : other.indexOf(want);
+    if (at < 0 && atOther < 0) continue;
+    scored.push({ n, prefix: at === 0 || atOther === 0 });
   }
   scored.sort(
     (a, b) =>
@@ -295,7 +311,13 @@ export function nameSuggestions(names: readonly NameCount[]): Suggestion[] {
   const out: Suggestion[] = [];
   for (const n of names) {
     const insert = nameForQuery(n.name);
-    if (insert !== null) out.push({ label: n.name, insert, count: n.count });
+    if (insert !== null)
+      out.push({
+        label: n.name,
+        insert,
+        count: n.count,
+        ...(n.detail ? { detail: n.detail } : {})
+      });
   }
   return out;
 }

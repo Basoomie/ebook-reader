@@ -39,6 +39,16 @@ import {
   nextStateOf,
   type NextEntry
 } from '../next-in-series';
+import {
+  bookTags,
+  labelView,
+  queryLabelLang,
+  termById,
+  termGroupName,
+  termOfGroupName,
+  type LabelCounts
+} from '../tag-terms';
+import { tagLabelsMixed$ } from '../tag-terms-settings';
 import { figureSortValue, figureTermValue, type SeriesFigure } from '../series-figures';
 import { keptRulesNow } from '../series-figures-settings';
 import { scoreParamsNow } from '../store-ratings';
@@ -335,7 +345,61 @@ export function collage(
 
 function groupKeys(book: CatalogBook, by: GroupBy): (string | null)[] {
   if (by === 'series') return [book.series?.name ?? null];
+  if (by === 'tag') return [...new Set(bookTags(book.tags).map(tagKeyOf))];
   return fieldNames(book, FIELD[by]);
+}
+
+/**
+ * One tag across languages (tag-terms.ts; the server's catalog/tag-groups.ts): a tag's group key,
+ * `t:<term id>` for a stage-5 term (either label), `p:<label>` for a guarded label's own group,
+ * `n:<name>` for any other tag.
+ */
+function tagKeyOf(t: { tag: string; term: { id: string } | null; plain: boolean }): string {
+  return t.term ? `t:${t.term.id}` : `${t.plain ? 'p' : 'n'}:${t.tag}`;
+}
+
+/** The key of the tag group a link names (`plain`: a guarded label's own group). */
+function tagKeyOfGroup(name: string, plain: boolean | undefined): string {
+  if (!plain) {
+    const term = termOfGroupName(name);
+    if (term) return `t:${term.id}`;
+    return `n:${name}`;
+  }
+  return `p:${name}`;
+}
+
+/**
+ * Does a group (by its key) match the search's own field terms (groupNameMatches)? A term's group
+ * by either label (as the server's Tags tab).
+ */
+function tagKeyMatches(key: string, query: ParsedQuery, field: TextField): boolean {
+  if (field !== 'tag') return groupNameMatches(key, query, field);
+  const name = key.slice(2);
+  const term = key.startsWith('t:') ? termById(name) : undefined;
+  if (!term) return groupNameMatches(name, query, field);
+  return query.terms.every((t) => {
+    if (t.type !== 'field' || t.field !== field) return true;
+    const one: ParsedQuery = { terms: [{ ...t, negated: false }] };
+    const hit = groupNameMatches(term.ja, one, field) || groupNameMatches(term.en, one, field);
+    return t.negated ? !hit : hit;
+  });
+}
+
+/** The book's tags' labels of each term, by key (for a term group's name). */
+function termLabelCounts(books: readonly CatalogBook[]): Map<string, LabelCounts> {
+  const out = new Map<string, LabelCounts>();
+  for (const b of books) {
+    const seen = new Set<string>();
+    for (const t of bookTags(b.tags)) {
+      if (!t.term || !t.lang || seen.has(`${t.term.id} ${t.lang}`)) continue;
+      seen.add(`${t.term.id} ${t.lang}`);
+      const key = `t:${t.term.id}`;
+      const c = out.get(key) ?? { ja: 0, en: 0 };
+      c[t.lang] += 1;
+      out.set(key, c);
+    }
+  }
+  return out;
 }
 
 export class OfflineCatalog {
@@ -453,7 +517,9 @@ export class OfflineCatalog {
         (!g ||
           (g.by === 'series'
             ? (b.series?.name ?? null) === g.name
-            : g.name !== null && fieldNames(b, FIELD[g.by]).includes(g.name))) &&
+            : g.by === 'tag'
+              ? g.name !== null && groupKeys(b, 'tag').includes(tagKeyOfGroup(g.name, g.plain))
+              : g.name !== null && fieldNames(b, FIELD[g.by]).includes(g.name))) &&
         (!members || members.has(b.id)) &&
         (!scoped || matchesQuery(b, scoped, ctx)) &&
         matchesQuery(b, parsed, ctx)
@@ -556,8 +622,26 @@ export class OfflineCatalog {
   /** Search suggestions (search palette step 1): the same as the server's GET /names. */
   async names(query: NameListQuery): Promise<NameCount[]> {
     const data = await this.data();
+    const visible = this.visible(data, { library: query.library });
+    if (query.field === 'tag') {
+      // One tag across languages (the server's names.ts): a term once, by the label most of its
+      // books carry here, the other label as its detail.
+      const counts = new Map<string, number>();
+      for (const b of visible) {
+        for (const key of groupKeys(b, 'tag')) counts.set(key!, (counts.get(key!) ?? 0) + 1);
+      }
+      const labels = termLabelCounts(visible);
+      const all = [...counts].map(([key, count]) => {
+        const term = key.startsWith('t:') ? termById(key.slice(2)) : undefined;
+        if (!term) return { name: key.slice(2), count };
+        const c = labels.get(key) ?? { ja: 0, en: 0 };
+        const en = c.en > c.ja;
+        return { name: en ? term.en : term.ja, count, detail: en ? term.ja : term.en };
+      });
+      return rankNames(all, query.text, [], query.limit ?? MAX_SUGGESTIONS);
+    }
     const counts = new Map<string, number>();
-    for (const b of this.visible(data, { library: query.library })) {
+    for (const b of visible) {
       for (const name of fieldNames(b, query.field)) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     const all = [...counts].map(([name, count]) => ({ name, count }));
@@ -597,21 +681,44 @@ export class OfflineCatalog {
       for (const b of visible) {
         if (!matchesQuery(b, parsed, tabCtx)) continue;
         for (const key of groupKeys(b, query.by)) {
-          if (key === null || groupNameMatches(key, parsed, field)) hits.add(key);
+          if (key === null || tagKeyMatches(key, parsed, field)) hits.add(key);
         }
       }
     }
     // Recently viewed part 2: only the groups asked for by exact name.
-    const named = query.names ? new Set(query.names) : null;
+    const named = query.names
+      ? new Set(query.by === 'tag' ? query.names.map((n) => tagKeyOfGroup(n, false)) : query.names)
+      : null;
+    // Tags: a term group's name in this view (tag-terms.ts termGroupName).
+    const labelCounts = query.by === 'tag' ? termLabelCounts(visible) : null;
+    const view = labelCounts
+      ? labelView(
+          [...labelCounts.values()].reduce((sum, c) => ({ ja: sum.ja + c.ja, en: sum.en + c.en }), {
+            ja: 0,
+            en: 0
+          }),
+          tagLabelsMixed$.getValue(),
+          queryLabelLang(parsed)
+        )
+      : null;
+    const shownName = (key: string | null): string | null => {
+      if (key === null || query.by !== 'tag') return key;
+      const id = key.slice(2);
+      const term = key.startsWith('t:') ? termById(id) : undefined;
+      if (term && view) return termGroupName(term, labelCounts?.get(key) ?? { ja: 0, en: 0 }, view);
+      return id;
+    };
     const rows = [...members.entries()]
       .filter(
-        ([name]) =>
-          (query.by === 'series' || name !== null) &&
-          (!filtered || hits.has(name)) &&
-          (!named || (name !== null && named.has(name)))
+        ([key]) =>
+          (query.by === 'series' || key !== null) &&
+          (!filtered || hits.has(key)) &&
+          (!named || (key !== null && named.has(key)))
       )
-      .map(([name, books]) => ({
-        name,
+      .map(([key, books]) => ({
+        key,
+        name: shownName(key),
+        plain: query.by === 'tag' && key !== null && key.startsWith('p:'),
         books,
         bookCount: books.length,
         newestAddedAt: books.reduce((n, b) => Math.max(n, b.addedAt), 0)
@@ -649,6 +756,7 @@ export class OfflineCatalog {
         newestAddedAt: r.newestAddedAt,
         ...groupLengths(r.books, unitOf)
       };
+      if (r.plain) card.plain = true;
       if (query.by === 'series' && r.name !== null) {
         const ordered = [...r.books].sort(seriesOrder);
         card.bookIds = ordered.map((b) => b.id);

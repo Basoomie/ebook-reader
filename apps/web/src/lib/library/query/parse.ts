@@ -9,7 +9,7 @@
  * filters and /regex/. Parsed here, in one place, for both sides: the web app uses it for
  * instant error messages and the status chips; the storage server runs the same code
  * from a generated bundle (apps/storage-server/vendor/library-query.cjs) and turns the
- * result into SQL. Pure code: no DOM, no Svelte, no imports.
+ * result into SQL. Pure code: no DOM, no Svelte; imports only pure code (languages.ts).
  *
  *   query   := term (whitespace term)*        whitespace includes U+3000
  *   term    := ["-"] (filter | regex | text)  terms combine with AND; "-" negates
@@ -38,11 +38,17 @@
  *                                            YYYY-MM-DD (a year or month is all its days)
  *   bookmeter:= read|reading|stacked|wish    the books on your 読書メーター lists ("," = any
  *                                            of; Bookmeter sync)
+ *   lang    := ["="] code ("," code)*        the book's languages (Calibre's Languages): any
+ *                                            ISO 639 code, two or three letters (ja = jpn), or
+ *                                            "none" for a book without one; "," = any of; "="
+ *                                            only these (lang:=ja: Japanese and nothing else)
  *   regex   := /body/ or /body/i             JavaScript syntax, Unicode mode; the body may
  *                                            contain spaces ("/" is a literal slash)
  *
  * Unknown field names and slashes inside a word are plain text ("Re:ゼロ", "1/2").
  */
+
+import { normalizeLangCode } from '../languages';
 
 export const QUERY_LIMITS = {
   /** Characters in the whole query. */
@@ -114,7 +120,12 @@ export type QueryTerm =
    */
   | (TermBase & { type: 'added'; min: string | null; max: string | null })
   /** bookmeter: the books on these 読書メーター lists (any of them). */
-  | (TermBase & { type: 'bookmeter'; values: QueryBookmeterList[] });
+  | (TermBase & { type: 'bookmeter'; values: QueryBookmeterList[] })
+  /**
+   * lang: the book's languages, three-letter codes (languages.ts); `none`: a book without one.
+   * Any of them; `only`: the book has no language outside them (and, unless `none`, has one).
+   */
+  | (TermBase & { type: 'lang'; codes: string[]; none: boolean; only: boolean });
 
 export interface ParsedQuery {
   terms: QueryTerm[];
@@ -155,12 +166,13 @@ const FIELDS = [
   'favorite',
   'on',
   'bookmeter',
-  'added'
+  'added',
+  'lang'
 ] as const;
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 
@@ -532,6 +544,32 @@ function parseAddedRange(
   }
 }
 
+const LANG_HELP = 'Use a language code such as ja, en or jpn, or none.';
+
+function parseLangs(
+  raw: string,
+  start: number,
+  end: number
+): { codes: string[]; none: boolean; only: boolean } {
+  const only = raw.startsWith('=');
+  const words = parseWordList(only ? raw.slice(1) : raw);
+  if (words.length === 0) throw new QueryError(`lang: needs a language. ${LANG_HELP}`, start, end);
+  const codes: string[] = [];
+  let none = false;
+  for (const w of words) {
+    if (w === 'none') {
+      none = true;
+      continue;
+    }
+    const code = normalizeLangCode(w);
+    if (!code || w.includes('-')) {
+      throw new QueryError(`"${w}" isn't a language code. ${LANG_HELP}`, start, end);
+    }
+    if (!codes.includes(code)) codes.push(code);
+  }
+  return { codes, none, only };
+}
+
 function parseWordList(raw: string): string[] {
   return raw
     .split(',')
@@ -554,10 +592,13 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
     field === 'favorite' ||
     field === 'on' ||
     field === 'bookmeter' ||
-    field === 'added'
+    field === 'added' ||
+    field === 'lang'
   ) {
     const raw = s.readBare(false);
     const end = s.pos;
+    if (field === 'lang')
+      return { type: 'lang', negated, start, end, ...parseLangs(raw, start, end) };
     if (field === 'chars')
       return { type: 'chars', negated, start, end, ...parseRange(raw, start, end) };
     if (field === 'words')

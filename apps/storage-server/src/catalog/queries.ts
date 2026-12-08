@@ -6,6 +6,7 @@
  * visibility (a user_libraries table, planned with multi-user support) can be
  * added here, in one place.
  */
+import { tagGroupKey, tagLinkCount, tagMemberSql } from './tag-groups';
 import { wordLanguagesOf, wordLibraryIds } from '../counts/word-units';
 import type Database from 'better-sqlite3';
 import { getIndexState, Library, LibraryIndexState, listLibraries } from '../calibre/libraries';
@@ -73,6 +74,11 @@ export interface BookSummary {
    * since store ratings (myrating: works offline).
    */
   rating: number | null;
+  /**
+   * Calibre's language codes ("jpn"; an upload's EPUB's own, the same codes); [] when unknown.
+   * In lists since 2026-12-07 (lang: works offline).
+   */
+  languages: string[];
   publisher: string | null;
   publishedAt: number | null;
   addedAt: number;
@@ -119,8 +125,6 @@ export interface BookDetail extends BookSummary {
   sources: BookSourceView[];
   /** Calibre's identifiers, type (lower case) -> value; {} for uploads. The book page's links. */
   identifiers: Record<string, string>;
-  /** Calibre's language codes ("jpn"); [] when unknown. */
-  languages: string[];
 }
 
 export const DEFAULT_PAGE_SIZE = 50;
@@ -161,6 +165,7 @@ interface BookRow {
   rating_score: number | null;
   readers: number | null;
   rating: number | null;
+  languages: string | null;
   description: string | null;
   missing: number;
   has_cover: number;
@@ -188,7 +193,7 @@ const BOOK_SELECT = `
   SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, se.name AS series_name,
          b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.word_count, b.description,
          b.natively_level, b.natively_temporary, b.rating_x10, b.rating_count, b.rating_score,
-         b.readers, b.rating,
+         b.readers, b.rating, b.languages,
          (s.missing_at IS NOT NULL) AS missing, s.has_cover, s.kind AS source_kind,
          s.calibre_path, s.content_hash, s.calibre_last_modified, c.status AS count_status, c.spec AS count_spec,
          (c.source_key = ${SQL_COUNT_SOURCE_KEY}) AS count_key_current
@@ -197,6 +202,17 @@ const BOOK_SELECT = `
   JOIN libraries l ON l.id = b.library_id AND l.enabled = 1
   LEFT JOIN series se ON se.id = b.series_id
   LEFT JOIN char_counts c ON c.book_id = b.id`;
+
+/** books.languages (a JSON list, migration 31) as a list; [] when absent or unreadable. */
+function parseLanguages(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw) as unknown;
+    return Array.isArray(list) ? list.filter((c): c is string => typeof c === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function charCountStatus(r: BookRow, countSpec: string | null): CharCountStatus {
   if (!r.count_status || r.count_key_current !== 1) return 'pending';
@@ -291,6 +307,7 @@ function attachLists(
         : { avg: r.rating_x10 / 10, count: r.rating_count, score: r.rating_score ?? 0 },
     readers: r.readers ?? null,
     rating: r.rating && r.rating > 0 ? r.rating : null,
+    languages: parseLanguages(r.languages),
     publisher: r.publisher,
     publishedAt: r.published_at,
     addedAt: r.added_at,
@@ -325,6 +342,11 @@ export type GroupBy = 'series' | 'author' | 'tag';
 export interface GroupRef {
   by: GroupBy;
   name: string | null;
+  /**
+   * Tags: a guarded label's own group (tag-groups.ts), not the term its name is a label of.
+   * Otherwise a tag name that is a stage-5 label (or both labels joined) names the whole term.
+   */
+  plain?: boolean;
 }
 
 export interface ListBooksOptions {
@@ -406,11 +428,14 @@ export function groupMemberSql(group: GroupRef, db?: Database.Database): SqlCond
                        WHERE author_id = (SELECT id FROM authors WHERE name = ?))`,
         params: [group.name],
       };
-    case 'tag':
+    case 'tag': {
+      const key = tagGroupKey(group.name ?? '', !!group.plain);
+      const member = tagMemberSql(key);
       return {
-        sql: `${setPrefix(size('SELECT COUNT(*) AS n FROM book_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?)'))}b.id IN (SELECT book_id FROM book_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?))`,
-        params: [group.name],
+        sql: `${setPrefix(db ? tagLinkCount(db, key) : Infinity)}${member.sql}`,
+        params: member.params,
       };
+    }
   }
 }
 
@@ -670,8 +695,8 @@ export function getBookFor(
     .all(bookId) as { type: string; value: string }[]) {
     identifiers[i.type] = i.value;
   }
-  const extra = db.prepare('SELECT rating, languages FROM books WHERE id = ?').get(bookId) as
-    | { rating: number | null; languages: string | null }
+  const extra = db.prepare('SELECT rating FROM books WHERE id = ?').get(bookId) as
+    | { rating: number | null }
     | undefined;
   return {
     ...summary,
@@ -679,7 +704,6 @@ export function getBookFor(
     sources,
     identifiers,
     rating: extra?.rating && extra.rating > 0 ? extra.rating : null,
-    languages: extra?.languages ? (JSON.parse(extra.languages) as string[]) : [],
   };
 }
 

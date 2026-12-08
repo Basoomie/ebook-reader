@@ -26,6 +26,7 @@ import type Database from 'better-sqlite3';
 import { foldForSearch } from './fold';
 import type { Matcher, ParsedQuery, QueryStatus, QueryTerm, TextField } from './query-parser';
 import { nextInSeriesSelect } from './next-in-series';
+import { guardedSql } from './tag-terms';
 
 /**
  * Up to this many books, an author:, illustrator: or tag: filter lets SQLite start from those books
@@ -54,7 +55,22 @@ function linkCount(
       : field === 'illustrator'
         ? `SELECT COUNT(*) AS n FROM book_illustrators WHERE illustrator_id IN (SELECT id FROM illustrators WHERE ${name.sql})`
         : `SELECT COUNT(*) AS n FROM book_tags WHERE tag_id IN (SELECT id FROM tags WHERE ${name.sql})`;
-  return (db.prepare(sql).get(...name.params) as { n: number }).n;
+  let n = (db.prepare(sql).get(...name.params) as { n: number }).n;
+  if (field === 'tag') {
+    // The books found through a term's other label (an upper bound: the guard isn't counted).
+    const other = anyMatcherSql('o.label', matchers);
+    n += (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM term_labels o
+             CROSS JOIN term_labels l ON l.term = o.term AND l.lang <> o.lang
+             CROSS JOIN tags t ON t.name = l.label CROSS JOIN book_tags bt ON bt.tag_id = t.id
+            WHERE ${other.sql}`,
+        )
+        .get(...other.params) as { n: number }
+    ).n;
+  }
+  return n;
 }
 
 /** "" to let SQLite start from a small set of books, "+" to keep the date-order walk. */
@@ -123,13 +139,49 @@ function fieldSql(field: TextField, matchers: Matcher[], db?: Database.Database)
         sql: `IFNULL(b.series_id IN (SELECT id FROM series WHERE ${name.sql}), 0)`,
         params: name.params,
       };
-    case 'tag':
+    case 'tag': {
+      // One tag across languages (Q8): a book also matches through the other label of a term
+      // one of its tags counts as (tag:fantasy finds 「ファンタジー」), never through a label the
+      // guard keeps from its term (tag-terms.ts). Matching by the book's own tag names is as before.
+      // CROSS JOIN keeps the order labels -> tags -> links: left to itself SQLite scanned every
+      // book_tags row (230-300 ms a search on the live copy, PC).
+      const other = anyMatcherSql('o.label', matchers);
       return {
         sql: `${setPrefix(linkCount(db, 'tag', matchers))}b.id IN (SELECT bt.book_id FROM book_tags bt
-                        WHERE bt.tag_id IN (SELECT id FROM tags WHERE ${name.sql}))`,
-        params: name.params,
+                        WHERE bt.tag_id IN (SELECT id FROM tags WHERE ${name.sql})
+                      UNION ALL
+                      SELECT bt.book_id FROM term_labels o
+                        CROSS JOIN term_labels l ON l.term = o.term AND l.lang <> o.lang
+                        CROSS JOIN tags t ON t.name = l.label
+                        CROSS JOIN book_tags bt ON bt.tag_id = t.id
+                       WHERE ${other.sql} AND NOT ${guardedSql('l', 'bt.book_id')})`,
+        params: [...name.params, ...other.params],
       };
+    }
   }
+}
+
+/**
+ * lang: (2026-12-07): the book's languages (books.languages, Calibre's codes; an upload's own).
+ * A book without one matches only `none`; `only` (lang:=ja): none of its languages is another.
+ * Mirrors languages.ts languagesMatch (the offline Library).
+ */
+function langSql(codes: readonly string[], none: boolean, only: boolean): SqlCondition {
+  const list = codes.map(() => '?').join(',');
+  const empty = "IFNULL(json_array_length(NULLIF(b.languages, '')), 0) = 0";
+  const parts: string[] = [];
+  if (none) parts.push(empty);
+  if (codes.length > 0) {
+    parts.push(
+      only
+        ? `(NOT ${empty} AND NOT EXISTS (SELECT 1 FROM json_each(b.languages) j WHERE j.value NOT IN (${list})))`
+        : `EXISTS (SELECT 1 FROM json_each(b.languages) j WHERE j.value IN (${list}))`,
+    );
+  }
+  return {
+    sql: parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`,
+    params: [...codes],
+  };
 }
 
 /** Plain text and bare patterns: the title, any author or illustrator name, or the series name. */
@@ -334,6 +386,9 @@ export function termSql(
       break;
     case 'bookmeter':
       cond = bookmeterSql(term.values);
+      break;
+    case 'lang':
+      cond = langSql(term.codes, term.none, term.only);
       break;
   }
   return term.negated ? { sql: `NOT IFNULL(${cond.sql}, 0)`, params: cond.params } : cond;

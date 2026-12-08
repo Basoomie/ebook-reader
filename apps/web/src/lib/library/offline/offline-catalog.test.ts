@@ -635,11 +635,12 @@ describe('OfflineCatalog.names (search suggestions)', () => {
       })
     );
     expect(await catalog.names({ field: 'tag', text: 'sf' })).toEqual([
-      { name: 'SF', count: 3 },
+      // A stage-5 term names its other label (one tag across languages).
+      { name: 'SF', count: 3, detail: 'Sci-fi' },
       { name: 'ハードSF', count: 1 }
     ]);
     expect(await catalog.names({ field: 'tag', text: '', library: 'lib2' })).toEqual([
-      { name: 'SF', count: 1 }
+      { name: 'SF', count: 1, detail: 'Sci-fi' }
     ]);
     expect(await catalog.names({ field: 'illustrator', text: '' })).toEqual([
       { name: 'しの', count: 1 }

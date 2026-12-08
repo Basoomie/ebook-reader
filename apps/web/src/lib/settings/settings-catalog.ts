@@ -801,6 +801,14 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'collection group by series authors tags tabs sections headings'
   },
   {
+    id: 'tag-labels-mixed',
+    section: 'library-appearance',
+    title: 'Tag names when the view mixes languages',
+    description:
+      'Japanese and English books share genres and tags (ファンタジー and Fantasy are one tag). Where a view holds both, show both names, both only where both are used, or the name most books there have. One library or one language always shows its own name.',
+    keywords: 'tag tags genre language english japanese label name both mixed lang'
+  },
+  {
     id: 'wake-lock',
     section: 'reader-theme',
     title: 'Keep the screen on while reading',

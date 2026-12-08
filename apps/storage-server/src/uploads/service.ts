@@ -198,6 +198,7 @@ export class UploadService {
         title: p.meta.title,
         authors: p.meta.authors,
         series: p.meta.series,
+        languages: p.meta.languages,
         filePath,
         fileSize: p.staged.size,
         sha256: p.staged.sha256,

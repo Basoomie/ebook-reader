@@ -46,6 +46,11 @@ export interface CatalogBook {
   authors: { name: string; sort: string | null }[];
   series: { name: string; index: number | null } | null;
   tags: string[];
+  /**
+   * Calibre's language codes ("jpn"; an upload's own, the same codes). In lists since
+   * 2026-12-07 (lang:); missing from older servers and older offline copies.
+   */
+  languages?: string[];
   addedAt: number;
   charCount: number | null;
   /** Missing from servers before WP3b. */
@@ -146,8 +151,6 @@ export interface CatalogBookDetail extends CatalogBook {
    * uploads). Missing from older servers and older offline copies.
    */
   identifiers?: Record<string, string>;
-  /** Calibre's language codes ("jpn"). Missing from older servers. */
-  languages?: string[];
 }
 
 export interface CatalogPage {
@@ -188,6 +191,12 @@ export interface GroupChars {
 export interface CatalogGroup {
   by: GroupBy;
   name: string | null;
+  /**
+   * One tag across languages (tag-terms.ts): a tag of its own named like a stage-5 label, which
+   * the guard kept from the term on its books ("Business" on business books). Its links carry
+   * `plain=1`. Absent on every other group.
+   */
+  plain?: boolean;
   bookCount: number;
   newestAddedAt: number;
   chars: GroupChars;

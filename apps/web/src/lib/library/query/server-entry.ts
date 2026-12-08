@@ -34,3 +34,27 @@ export {
 
 // The Library's Overview tab (docs/design/library-overview.md): the same counting on both sides.
 export { libraryOverview, lastMonths } from '../overview';
+
+// One tag across languages and lang: (2026-12-07): the same terms, guard and names on both sides.
+export {
+  TAG_TERMS,
+  TERM_SEPARATOR,
+  labelGuard,
+  termRaises,
+  termOfLabel,
+  termOfGroupName,
+  termGroupName,
+  labelView,
+  queryLabelLang,
+  bookTags,
+  bookHasTag,
+  isTagLabelMode,
+  DEFAULT_TAG_LABEL_MODE
+} from '../tag-terms';
+export {
+  normalizeLangCode,
+  shortLangCode,
+  languageName,
+  bookLanguages,
+  languagesMatch
+} from '../languages';

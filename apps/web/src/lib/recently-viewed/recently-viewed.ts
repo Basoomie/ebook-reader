@@ -16,6 +16,7 @@
  * { viewedAt, by, name, library } (a name can't be drawn from an id). One limit over all.
  */
 
+import { termOfGroupName } from '$lib/library/tag-terms';
 import { fnv1a64 } from '$lib/search-history/search-history';
 
 export const RECENTLY_VIEWED_KIND = 'recently-viewed';
@@ -75,7 +76,10 @@ export function viewedGroup(
 ): ViewedGroup | null {
   if (!GROUP_BYS.includes(by as ViewedGroupBy)) return null;
   if (typeof name !== 'string' || name === '' || name.length > MAX_GROUP_NAME) return null;
-  return { by: by as ViewedGroupBy, name, library: library ?? '' };
+  // One tag across languages (Q7): a stage-5 term is one record whichever name its page shows
+  // ("Fantasy", 「ファンタジー」 or both), kept under its Japanese label.
+  const term = by === 'tag' ? termOfGroupName(name) : undefined;
+  return { by: by as ViewedGroupBy, name: term ? term.ja : name, library: library ?? '' };
 }
 
 /** What is kept: the last N items (books, series, authors and tags together), the last N days, or everything. */

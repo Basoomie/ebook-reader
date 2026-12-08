@@ -532,7 +532,12 @@ export interface BookListQuery {
   /** A second search that must also match (a saved search or built-in collection). */
   scope?: string;
   library?: string;
-  group?: { by: GroupBy; name: string | null };
+  /**
+   * `plain`: a guarded stage-5 label's own group (one tag across languages, 2026-12-07): an
+   * English label kept from its term on the books it is on (an import's "Business" on a
+   * Nonfiction book).
+   */
+  group?: { by: GroupBy; name: string | null; plain?: boolean };
   /** WP19a: one of your manual collections (for sorts other than its own order). */
   collection?: string;
 }
@@ -577,6 +582,7 @@ function listParams(query: BookListQuery): URLSearchParams {
     params.set('by', query.group.by);
     if (query.group.name === null) params.set('none', '1');
     else params.set('group', query.group.name);
+    if (query.group.plain) params.set('plain', '1');
   }
   return params;
 }

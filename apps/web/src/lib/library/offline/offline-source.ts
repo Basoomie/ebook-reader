@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { normalizeLangCode } from '$lib/library/languages';
 import { browser } from '$app/environment';
 import { localStores } from '$lib/audio/whispersync-reader';
 import { audioBookIdsOnDevice } from '$lib/audio/offline/audio-offline';
@@ -307,12 +308,16 @@ function thumbnailUrl(copy: OfflineCopy): string | null {
   return url;
 }
 
+/** The EPUB's own language of a book stored here (dc:language), for lang: (2026-12-07). */
+const localLanguages = new Map<number, string | null>();
+
 async function localCover(localId: number): Promise<string | null> {
   if (localCovers.has(localId)) return localCovers.get(localId) ?? null;
   let url: string | null = null;
   try {
     const row = await (await database.db).get('data', localId);
     if (row?.coverImage instanceof Blob) url = URL.createObjectURL(row.coverImage);
+    localLanguages.set(localId, typeof row?.language === 'string' ? row.language : null);
   } catch {
     // No cover.
   }
@@ -370,7 +375,11 @@ export async function loadOfflineData(): Promise<OfflineData> {
         const copy = byId.get(id);
         if (copy) return copy.hidden ? null : { ...copy.book, thumbnail: thumbnailUrl(copy) };
         const link = linkById.get(id);
-        return link ? bookFromLink(link, await localCover(link.localId)) : null;
+        if (!link) return null;
+        const book = bookFromLink(link, await localCover(link.localId));
+        // lang: on a book only on this device: its EPUB's own language.
+        const own = normalizeLangCode(localLanguages.get(link.localId) ?? '');
+        return own ? { ...book, languages: [own] } : book;
       })
     )
   ).filter((b): b is CatalogBookDetail => b !== null);

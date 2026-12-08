@@ -13,6 +13,8 @@ import type Database from 'better-sqlite3';
 import { bookListVersion, catalogVersion } from './catalog-version';
 import { QUERY_BUNDLE } from './query-parser';
 import { globalSetting } from '../sync/global-setting';
+import { tagLabelModeOf } from './tag-groups';
+import type { TagLabelMode } from './tag-terms';
 
 /** The bundle's types (apps/web/src/lib/library/overview.ts). */
 export interface OverviewRow {
@@ -85,7 +87,12 @@ interface OverviewBundle {
   libraryOverview(
     books: readonly OverviewBook[],
     states: ReadonlyMap<string, OverviewState>,
-    opts: { levelBooks: number; now: number; dayKey: (ms: number) => string },
+    opts: {
+      levelBooks: number;
+      now: number;
+      dayKey: (ms: number) => string;
+      tagLabels?: TagLabelMode;
+    },
   ): OverviewData;
 }
 
@@ -110,6 +117,8 @@ export interface OverviewJob {
   timeZone: string;
   /** Only these books (a collection), else the whole library. */
   bookIds: string[] | null;
+  /** "Tag names when the view mixes languages" (one tag across languages). */
+  tagLabels?: TagLabelMode;
 }
 
 export interface OverviewAnswer {
@@ -216,7 +225,12 @@ function readStates(db: Database.Database, userId: string): Map<string, Overview
 export function computeOverview(db: Database.Database, job: OverviewJob): OverviewAnswer {
   const books = readBooks(db, job.bookIds);
   const states = readStates(db, job.userId);
-  const opts = { levelBooks: job.levelBooks, now: job.now, dayKey: zonedDayKey(job.timeZone) };
+  const opts = {
+    levelBooks: job.levelBooks,
+    now: job.now,
+    dayKey: zonedDayKey(job.timeZone),
+    tagLabels: job.tagLabels,
+  };
   const byLib = new Map<string, OverviewBook[]>();
   for (const b of books) {
     const list = byLib.get(b.library) ?? [];
@@ -288,7 +302,14 @@ export async function overviewFor(
   if (hit && hit.key === key && (hit.figures === figures || now - hit.at < FIGURES_STALE_MS)) {
     return { answer: hit.answer, countedAt: hit.at };
   }
-  const job: OverviewJob = { userId, levelBooks, now, timeZone, bookIds: scope.bookIds };
+  const job: OverviewJob = {
+    userId,
+    levelBooks,
+    now,
+    timeZone,
+    bookIds: scope.bookIds,
+    tagLabels: tagLabelModeOf(db, userId),
+  };
   const answer = worker ? await worker.overview(job) : computeOverview(db, job);
   cache.delete(cacheKey);
   cache.set(cacheKey, { key, figures, at: now, answer });

@@ -9,6 +9,8 @@ import type { CatalogBook } from '$lib/library/types';
 import type { CountUnit } from '$lib/library/count-unit';
 import type { BookState } from '$lib/sync/book-state';
 import { figureMatches, type FigureKey } from '$lib/library/series-figures';
+import { languagesMatch } from '$lib/library/languages';
+import { bookTags, termOfLabel, type TagTerm } from '$lib/library/tag-terms';
 
 /**
  * The library search evaluated on the device (offline Library), term by term the same as
@@ -110,7 +112,23 @@ export function fieldNames(book: CatalogBook, field: TextField): string[] {
 }
 
 function fieldMatches(book: CatalogBook, field: TextField, matchers: readonly Matcher[]): boolean {
-  return fieldNames(book, field).some((name) => anyMatcher(name, matchers));
+  if (fieldNames(book, field).some((name) => anyMatcher(name, matchers))) return true;
+  // One tag across languages (Q8): a tag that counts as a term also matches through the term's
+  // other label (tag:fantasy finds 「ファンタジー」), never a guarded label (tag-terms.ts).
+  return field === 'tag' && termLabelsOf(book).some((name) => anyMatcher(name, matchers));
+}
+
+/** The other labels of the terms a book's tags count as (the label it carries matches above). */
+function termLabelsOf(book: CatalogBook): string[] {
+  const out: string[] = [];
+  for (const t of bookTags(book.tags)) {
+    if (t.term) out.push(otherLabel(t.term, t.tag));
+  }
+  return out;
+}
+
+function otherLabel(term: TagTerm, label: string): string {
+  return termOfLabel(label)?.lang === 'ja' ? term.en : term.ja;
 }
 
 /** YYYY-MM-DD of a moment in this device's time zone. */
@@ -172,6 +190,9 @@ function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boo
       const lists = ctx.bookmeterLists?.(book.id);
       return !!lists && term.values.some((v) => lists.has(v));
     }
+    case 'lang':
+      // A copy made before the list carried languages has none: only lang:none matches it.
+      return languagesMatch(book.languages, term);
   }
 }
 
