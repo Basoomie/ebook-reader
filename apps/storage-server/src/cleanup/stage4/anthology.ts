@@ -46,6 +46,21 @@ export function anthologyAuthors(
       .map((c) => NA(normalizeName(c.name)))
       .filter((k) => !asAuthor.has(k)),
   );
+  // Everyone a store record of this book credits as an author (Amazon's 「著」, BOOK☆WALKER's
+  // author roles): a list that leaves one out is a shortened list (live copy, 2026-12-08:
+  // お兄ちゃんはおしまい！ 公式アンソロジーコミック 5, BOOK☆WALKER's first 6 of Amazon's 17).
+  const recordAuthors = [
+    ...(r.amazon?.product?.authors ?? [])
+      .filter((a) => /著/u.test(nfkc(a.role ?? '')))
+      .map((a) => a.name),
+    ...(
+      (r.bookwalker?.detail as { credits?: { role: string; name: string }[] } | null)?.credits ?? []
+    )
+      .filter((c) => mangaCreditRole(c.role) === 'author')
+      .map((c) => c.name),
+  ]
+    .map((n) => normalizeName(n))
+    .filter((n) => n !== '' && !PLACEHOLDER.test(nfkc(n)) && !otherRole.has(NA(n)));
   const pick = (all: string[]): string[] | null => {
     const names = all.filter((n) => !otherRole.has(NA(n)));
     const list = [...new Map(names.map((n) => [NA(n), n])).values()].filter((n) => n !== '');
@@ -64,6 +79,7 @@ export function anthologyAuthors(
       .map((a) => normalizeName(a.trim()))
       .filter((a) => a !== '' && !PLACEHOLDER.test(a));
     if (held.some((a) => !keys.has(NA(a)))) return null;
+    if (recordAuthors.some((a) => !keys.has(NA(a)))) return null;
     // The same people already: nothing to change.
     const same = book.authors.length === list.length && book.authors.every((a) => keys.has(NA(a)));
     return same ? null : list;

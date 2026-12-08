@@ -140,6 +140,39 @@ describe('item 4d: anthology contributors', () => {
       ),
     ).toEqual(['ねことうふ', '甲', '乙']);
   });
+  it("never takes a store's shortened list over another record's fuller one", () => {
+    const r = {
+      amazon: {
+        product: {
+          title: 'お兄ちゃんはおしまい！ 公式アンソロジーコミック: 5',
+          authors: ['今村 亮', '土居 真紀子', '北屋 けけ', 'なもり'].map((name) => ({
+            name,
+            role: '著',
+          })),
+        },
+      },
+      bookwalker: {
+        detail: {
+          title: 'お兄ちゃんはおしまい！ 公式アンソロジーコミック: 5',
+          credits: [
+            { role: '著者', name: '今村 亮' },
+            { role: '著者', name: '土居 真紀子' },
+          ],
+        },
+      },
+      file: { creators: [] },
+    } as never;
+    const notIdentified = {
+      trace: { amazonIdentified: false, cleaned: { bookwalker: true } },
+    } as never;
+    expect(
+      anthologyAuthors(
+        book('お兄ちゃんはおしまい！ 公式アンソロジーコミック: 5', ['アンソロジー']),
+        r,
+        notIdentified,
+      ),
+    ).toBeNull();
+  });
   it('never drops a contributor Calibre holds, a joined name read as its people', () => {
     const bwOnly = (credits: { role: string; name: string }[]) =>
       ({
