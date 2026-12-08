@@ -8,7 +8,9 @@
  *   2. the ids, the first kind that finds a book: the shelf edition's ASIN or ISBN, then any
  *      other edition's ASIN or ISBN, then the book's Goodreads id, against the library's
  *      `amazon`, `isbn` and `goodreads` identifiers;
- *   3. the title: the same title (or one the start of the other, a word boundary apart), the
+ *   3. the title: the same title (or one the start of the other, a word boundary apart, when the
+ *      longer one only adds a year or edition words: `extraIsEdition`; "The Magic of Manifesting
+ *      Love" is not "The Magic of Manifesting", found live 2026-12-08), the
  *      whole title preferred over its main part, with an author surname in common; or, when
  *      one side names no author, the title alone. Titles whose authors are named on both sides
  *      and share none never match.
@@ -140,6 +142,20 @@ const shareAuthor = (a: string[], b: string[]): boolean => {
   return b.flatMap(nameWords).some((w) => set.has(w));
 };
 
+/** Words a longer title may add and still be the same book: a year or an edition word. */
+const EDITION_WORD =
+  /^(?:1[5-9]\d\d|20\d\d|illustrated|edition|revised|annotated|unabridged|complete|expanded|updated)$/;
+
+/** The longer main title is the shorter one plus only a year or edition words. */
+export function extraIsEdition(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (!long.startsWith(short + ' ')) return false;
+  return long
+    .slice(short.length + 1)
+    .split(' ')
+    .every((w) => EDITION_WORD.test(w));
+}
+
 export type HcHow = 'id' | 'rules' | 'user';
 
 export interface HcMatch {
@@ -160,7 +176,7 @@ export function titleMatches(
   if (!ut) return { books: [], via: null };
   const cands = [...books].filter((b) => {
     const bt = mainTitle(b.title);
-    return bt && (bt === ut || bt.startsWith(ut + ' ') || ut.startsWith(bt + ' '));
+    return bt && (bt === ut || extraIsEdition(bt, ut));
   });
   if (!cands.length) return { books: [], via: null };
   const full = titleWords(e.title).join(' ');

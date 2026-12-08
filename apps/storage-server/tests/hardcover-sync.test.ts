@@ -18,6 +18,7 @@ import { noteCatalogWrite } from '../src/catalog/catalog-version';
 import { HardcoverClient, parseRateLimit, TokenRefused } from '../src/hardcover/client';
 import { entryOf, isbn13, type RawUserBook } from '../src/hardcover/parse';
 import { HardcoverTokenStore, bareToken } from '../src/hardcover/secrets';
+import { titleMatches, type HcBook } from '../src/hardcover/match';
 import { HARDCOVER_ENTRY_KIND, HardcoverSync } from '../src/hardcover/service';
 import { createHardcoverRouter } from '../src/hardcover/routes';
 import { calibreDate, CalibreRoot, type FixtureBook } from './helpers/calibre-fixture';
@@ -333,6 +334,54 @@ const entryRecord = (db: Database.Database, id: string) => {
     | undefined;
   return r && r.deleted_at === null ? (JSON.parse(r.data!) as Record<string, unknown>) : null;
 };
+
+describe('the title rules (live cases, 2026-12-08)', () => {
+  const book = (id: string, title: string, authors: string[]): HcBook => ({
+    id,
+    libraryId: 'en',
+    title,
+    authors,
+    createdAt: 0,
+    asin: [],
+    isbn: [],
+    goodreads: [],
+  });
+  const lib = [
+    book('magic', 'The Magic of Manifesting: 15 Advanced Techniques To Attract Your Best Life', [
+      'Ryuu Shinohara',
+    ]),
+    book('entre', 'The Miracle Morning for Entrepreneurs', ['Hal Elrod', 'Cameron Herold']),
+    book('f1', 'The Feynman Lectures on Physics, Volume 1', ['Richard P. Feynman']),
+    book('f2', 'The Feynman Lectures on Physics, Vol. II: Mainly Electromagnetism and Matter', [
+      'Richard P. Feynman',
+    ]),
+    book('feel', 'Feeling Is the Secret: The Art of Realizing Your Desires', ['Neville Goddard']),
+    book('eos', 'The Elements of Style', ['William Strunk Jr.']),
+    book('eosi', 'The Elements of Style Illustrated', ['William Strunk Jr.', 'E.B. White']),
+    book('five', 'Five Lessons: A Master Class', ['Neville']),
+  ];
+  const ids = (title: string, authors: string[]) =>
+    titleMatches(lib, { title, authors }).books.map((b) => b.id);
+
+  it('never takes a title that only starts another book’s title', () => {
+    expect(
+      ids('The Magic of Manifesting Love: 15 Advanced Manifestation Techniques', [
+        'Ryuu Shinohara',
+      ]),
+    ).toEqual([]);
+    expect(ids('The Miracle Morning', ['Hal Elrod'])).toEqual([]);
+    expect(ids('The Feynman Lectures on Physics', ['Richard P. Feynman'])).toEqual([]);
+  });
+
+  it('still takes a year or edition words added to the title', () => {
+    expect(ids('Feeling Is the Secret 1944', ['Neville Goddard'])).toEqual(['feel']);
+    expect(ids('The Elements of Style: With Revisions', ['William Strunk Jr.']).sort()).toEqual([
+      'eos',
+      'eosi',
+    ]);
+    expect(ids('Five Lessons', ['Neville Goddard'])).toEqual(['five']);
+  });
+});
 
 describe('the checks, matching and records', () => {
   it('reads every shelf, matches by ids and titles in English libraries, and tells every device', async () => {
