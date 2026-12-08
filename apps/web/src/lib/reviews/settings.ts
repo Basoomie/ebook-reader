@@ -21,6 +21,28 @@ export const reviewSources$ = writableArrayLocalStorageSubject<ReviewSite>()('re
   ...REVIEW_SITES
 ]);
 
+/**
+ * English books' sources (2026-12-08): Goodreads' reviews as a tab. Amazon US has only its
+ * summary, shown beside "What readers say" (the Amazon summary setting), never a tab. Its own
+ * list, so a device's saved Japanese list never hides it.
+ */
+export const ENGLISH_REVIEW_SITES: readonly ReviewSite[] = ['goodreads'];
+export const reviewSourcesEnglish$ = writableArrayLocalStorageSubject<ReviewSite>()(
+  'reviewSourcesEnglish',
+  [...ENGLISH_REVIEW_SITES]
+);
+
+/** The tabs' order on this device: the Japanese books' sources, then the English books'. */
+export function reviewOrder(
+  japanese: readonly ReviewSite[],
+  english: readonly ReviewSite[]
+): ReviewSite[] {
+  return [
+    ...japanese.filter((s) => REVIEW_SITES.includes(s)),
+    ...english.filter((s) => ENGLISH_REVIEW_SITES.includes(s))
+  ];
+}
+
 /** Per device: Amazon's AI summary above Amazon's reviews (the user's choice 4: on). */
 export const reviewAmazonSummary$ = writableBooleanLocalStorageSubject()(
   'reviewAmazonSummary',

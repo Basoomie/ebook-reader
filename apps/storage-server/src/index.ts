@@ -409,6 +409,8 @@ if (reviews) {
   if (ratings)
     ratings.onPage = (site, id, html, at) => {
       if (site === 'amazon_jp') r.amazonPage(id, html, at);
+      else if (site === 'goodreads') r.goodreadsPage(id, html, at);
+      else if (site === 'amazon') r.amazonUsPage(id, html, at);
     };
   if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
   if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());

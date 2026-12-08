@@ -64,7 +64,12 @@
   import ReadersSayLine from '$lib/components/reviews/readers-say-line.svelte';
   import { readersSayBookPage$ } from '$lib/reviews/settings';
   import { reviewCount, stripCards } from '$lib/reviews/reviews';
-  import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
+  import {
+    reviewOrder,
+    reviewSources$,
+    reviewSourcesEnglish$,
+    reviewStrip$
+  } from '$lib/reviews/settings';
   import { detailRows } from '$lib/library/book-details';
   import {
     collectionMembership,
@@ -206,8 +211,9 @@
   let reviewsBusy = false;
   let reviewsError = '';
   let reviewsTimer: ReturnType<typeof setTimeout> | undefined;
-  $: reviewSourceCount = reviewCount(reviews, $reviewSources$);
-  $: stripShown = stripCards(reviews, $reviewSources$, $reviewStrip$).length > 0;
+  $: reviewTabs = reviewOrder($reviewSources$, $reviewSourcesEnglish$);
+  $: reviewSourceCount = reviewCount(reviews, reviewTabs);
+  $: stripShown = stripCards(reviews, reviewTabs, $reviewStrip$).length > 0;
   let seriesEditing: string | null = null;
   /** The values just saved, shown at once until the library has them. */
   let saved: Partial<EditValues> | null = null;

@@ -27,7 +27,9 @@ import { RunHandle } from '../summaries/run-handle';
 import {
   ALL_SPECS,
   BATCH_SPECS,
+  BATCH_SPECS_EN,
   DIRECT_SPECS,
+  DIRECT_SPECS_EN,
   MIN_SHOWN,
   READERS_SAY_EVIDENCE_VERSION,
   anythingToWrite,
@@ -51,7 +53,8 @@ import type { ReviewSettings } from './settings';
 import { readReviews, type ReviewSite } from './store';
 
 const DAY = 86_400_000;
-const SITES = ['bookmeter', 'amazon_jp', 'natively'] as const;
+// Goodreads last, so a Japanese book's card key is as before (it never has one).
+const SITES = ['bookmeter', 'amazon_jp', 'natively', 'goodreads'] as const;
 const LANG_RE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 const ISO_LANG: Record<string, string> = { jpn: 'ja', eng: 'en', ja: 'ja', en: 'en' };
 const baseLang = (l: string) => l.toLowerCase().split('-')[0];
@@ -568,7 +571,15 @@ export class ReadersSay {
         .run(this.now(), r.card_key);
       return;
     }
-    const specs: ReadersSaySpecs = r.direct ? DIRECT_SPECS : BATCH_SPECS;
+    // An English book's card (from Goodreads' reviews) is asked with its own prompts.
+    const english = !!ids.goodreads;
+    const specs: ReadersSaySpecs = english
+      ? r.direct
+        ? DIRECT_SPECS_EN
+        : BATCH_SPECS_EN
+      : r.direct
+        ? DIRECT_SPECS
+        : BATCH_SPECS;
     const lang = languageName(r.lang);
     const block = bookBlock(facts, inp.reviews);
     const k = `${r.card_key}|r${r.round}|${inp.hash}`;

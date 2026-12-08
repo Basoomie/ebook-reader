@@ -1,6 +1,7 @@
 /**
  * reviews.db (book reviews on the book page, 2026-12-02, docs/design/book-reviews.md): the
- * reviews read from 読書メーター, Amazon and Natively, beside ttsu.db in DB_DIR so ttsu.db and its
+ * reviews read from 読書メーター, Amazon and Natively (and, for English books since migration 3,
+ * Goodreads and Amazon US's summary), beside ttsu.db in DB_DIR so ttsu.db and its
  * snapshots stay small (a few hundred MB of review text in all).
  *
  * Kept per site id (two books sharing an id share their reviews); only the best are kept
@@ -199,6 +200,63 @@ export const REVIEWS_MIGRATIONS: { version: number; name: string; sql: string }[
         made_at      INTEGER,
         PRIMARY KEY (card_key, lang)
       );
+    `,
+  },
+  {
+    version: 3,
+    name: 'Goodreads and Amazon US (English books)',
+    // The site CHECK gains goodreads and amazon. review_sets is the parent of reviews (ON DELETE
+    // CASCADE, foreign keys on during migrations): both are built anew beside the old ones and
+    // copied row for row, the old child dropped before its parent, then the new ones renamed (the
+    // rename carries reviews' reference to its parent's new name).
+    sql: `
+      CREATE TABLE review_sets_new (
+        site          TEXT NOT NULL
+                      CHECK (site IN ('bookmeter', 'amazon_jp', 'natively', 'goodreads', 'amazon')),
+        site_id       TEXT NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN ('ok', 'none', 'gone', 'error')),
+        total         INTEGER,
+        read_count    INTEGER NOT NULL DEFAULT 0,
+        pages_read    INTEGER NOT NULL DEFAULT 0,
+        pages_wanted  INTEGER NOT NULL DEFAULT 0,
+        setting       INTEGER,
+        summary       TEXT,
+        aspects_json  TEXT CHECK (aspects_json IS NULL OR json_valid(aspects_json)),
+        checked_at    INTEGER NOT NULL,
+        fails         INTEGER NOT NULL DEFAULT 0,
+        error         TEXT,
+        PRIMARY KEY (site, site_id)
+      );
+      INSERT INTO review_sets_new SELECT site, site_id, state, total, read_count, pages_read,
+        pages_wanted, setting, summary, aspects_json, checked_at, fails, error FROM review_sets;
+
+      CREATE TABLE reviews_new (
+        site        TEXT NOT NULL,
+        site_id     TEXT NOT NULL,
+        review_id   TEXT NOT NULL,
+        rank        INTEGER NOT NULL,
+        author      TEXT,
+        date        TEXT,
+        stars       INTEGER,
+        nice        INTEGER,
+        favorites   INTEGER,
+        spoiler     TEXT NOT NULL CHECK (spoiler IN ('none', 'flag', 'self', 'parts')),
+        title       TEXT,
+        text        TEXT NOT NULL,
+        parts_json  TEXT CHECK (parts_json IS NULL OR json_valid(parts_json)),
+        verified    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (site, site_id, review_id),
+        FOREIGN KEY (site, site_id) REFERENCES review_sets_new (site, site_id) ON DELETE CASCADE
+      );
+      INSERT INTO reviews_new SELECT site, site_id, review_id, rank, author, date, stars, nice,
+        favorites, spoiler, title, text, parts_json, verified FROM reviews;
+
+      DROP TABLE reviews;
+      DROP TABLE review_sets;
+      ALTER TABLE review_sets_new RENAME TO review_sets;
+      ALTER TABLE reviews_new RENAME TO reviews;
+      CREATE INDEX review_sets_checked ON review_sets (site, checked_at);
+      CREATE INDEX reviews_rank ON reviews (site, site_id, rank);
     `,
   },
 ];

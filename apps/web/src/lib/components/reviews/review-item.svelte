@@ -13,7 +13,7 @@
    * The text is plain page text, so Yomitan works on it.
    */
   import type { BookReview, ReviewSite } from '$lib/library/api';
-  import { reviewUrl, SITE_NAMES, wholeSpoiler } from '$lib/reviews/reviews';
+  import { reviewUrl, SITE_NAMES, spoilerWord, wholeSpoiler } from '$lib/reviews/reviews';
   import type { ReviewSpoilers } from '$lib/reviews/settings';
 
   export let site: ReviewSite;
@@ -52,7 +52,13 @@
       <b class="truncate text-sm font-semibold text-c-ink">{review.author ?? ''}</b>
     {/if}
     <span class="shrink-0"
-      >{review.date ?? ''}{#if review.verified}{review.date ? ' · ' : ''}Amazonで購入{/if}</span
+      >{#if site === 'goodreads' && review.stars}<span
+          class="c-rv-stars"
+          aria-label="{stars} out of 5 stars"
+          >{'★'.repeat(stars)}<span class="c-rv-off">{'★'.repeat(5 - stars)}</span></span
+        >{review.date ? ' · ' : ''}{/if}{review.date ?? ''}{#if review.verified}{review.date
+          ? ' · '
+          : ''}Amazonで購入{/if}</span
     >
   </div>
   {#if review.title}<h4 class="mt-1.5 text-sm font-semibold">{review.title}</h4>{/if}
@@ -67,7 +73,8 @@
           on:click={() => (revealed = true)}
           data-testid="review-reveal"
         >
-          {review.spoiler === 'self' ? 'Says ネタバレ' : 'ネタバレ'} · Tap to show
+          {#if site === 'goodreads'}{review.spoiler === 'self' ? 'Says it has spoilers' : 'Spoiler'}
+            · Tap to show{:else}{review.spoiler === 'self' ? 'Says ネタバレ' : 'ネタバレ'} · Tap to show{/if}
         </button>
       </div>
     {:else if review.parts && review.parts.length}
@@ -95,7 +102,10 @@
 
   <div class="mt-2 flex items-center justify-between gap-3 text-xs text-c-muted">
     <span>
-      {#if review.nice !== null}<span class="c-rv-nice">★{review.nice} ナイス</span>
+      {#if site === 'goodreads'}<span class="c-rv-nice"
+          >{review.favorites ?? 0} like{review.favorites === 1 ? '' : 's'}</span
+        >
+      {:else if review.nice !== null}<span class="c-rv-nice">★{review.nice} ナイス</span>
       {:else if review.favorites !== null}<span class="c-rv-nice">♥ {review.favorites}</span>
       {:else if site === 'amazon_jp' && review.author}{review.author}{/if}
     </span>
