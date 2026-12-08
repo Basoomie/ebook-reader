@@ -733,23 +733,45 @@ export class RdbSeriesPass {
           return null;
         }
       };
+      // Rule B (2026-12-08, 鹿の王): a book with no series in Calibre counts in the series stage 4
+      // decided for it (its open series proposal, automatic or in review): 鹿の王's つばさ文庫 1 and
+      // 2 had none, so they never joined 「鹿の王(角川つばさ文庫)」 beside its 4.
+      const decided = this.db.prepare(
+        `SELECT new_json FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'series'
+           AND state = 'proposed' ORDER BY id DESC LIMIT 1`,
+      );
+      const decidedOf = (uuid: string): { name: string; index: number | null } | null => {
+        const d = decided.get(this.lib, uuid) as { new_json: string | null } | undefined;
+        try {
+          const v = d?.new_json
+            ? (JSON.parse(d.new_json) as { name?: string | null; index?: number | null })
+            : null;
+          return v?.name ? { name: v.name, index: v.index ?? null } : null;
+        } catch {
+          return null;
+        }
+      };
       for (const r of rows) {
         this.tally.t.add(this.asBook(r));
-        if (!r.cal_series) continue;
+        const pending = r.cal_series ? null : decidedOf(r.calibre_uuid);
+        if (!r.cal_series && !pending) continue;
         const amazon = amazonOf(r.calibre_uuid);
         // The series the book's own Amazon record (by its saved ASIN, never a search) lists it in.
         const own = amazon?.searched === false ? amazonSeriesName(amazon.series) : null;
-        if (own) this.amazonSeries.set(r.calibre_uuid, own);
+        if (own && r.cal_series) this.amazonSeries.set(r.calibre_uuid, own);
         const isbn = this.deps.analysis.snapshotBook(this.lib, r.calibre_uuid)?.identifiers.isbn;
         this.tally.editions.add({
           uuid: r.calibre_uuid,
           title: r.title,
-          series: r.cal_series,
-          index: r.cal_index,
+          series: r.cal_series ?? pending!.name,
+          index: r.cal_series ? r.cal_index : pending!.index,
           label: isbn
             ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
             : null,
           own: ownEditionOf(amazon),
+          id: r.calibre_id,
+          listed: !!r.bid,
         });
       }
       this.tally.cursor = rows[rows.length - 1].calibre_uuid;
@@ -810,9 +832,28 @@ export class RdbSeriesPass {
     );
     const now = Date.now();
     this.db.transaction(() => {
-      for (const [uuid, d] of t.decide())
+      for (const [uuid, d] of t.decide((h, b) => this.textHolds(h, b)))
         set.run(d.outcome, d.name, d.index, d.why, now, this.lib, uuid);
     })();
+  }
+
+  /** Stage 3's last measure: holder's text holds held's whole (>= 0.9), not the other way (<= 0.75). */
+  private textHolds(holderId: number, heldId: number): boolean {
+    const r = this.db
+      .prepare(
+        `SELECT a_id, a_in_b, b_in_a FROM content_pairs INDEXED BY content_pairs_books
+         WHERE analysis_id = (SELECT analysis_id FROM content_pairs WHERE library_id = ? ORDER BY id DESC LIMIT 1)
+           AND ((a_id = ? AND b_id = ?) OR (a_id = ? AND b_id = ?)) AND a_in_b IS NOT NULL`,
+      )
+      .get(this.lib, holderId, heldId, heldId, holderId) as
+      | { a_id: number; a_in_b: number; b_in_a: number }
+      | undefined;
+    if (!r) return false;
+    const heldIn = r.a_id === heldId ? r.a_in_b : r.b_in_a;
+    const holderIn = r.a_id === heldId ? r.b_in_a : r.a_in_b;
+    // The held book is a volume of the other edition, not a short, sample or part (at least 35 %
+    // of the holder: 鹿の王 文庫 3, 4 are 44-57 % of 下; 魔弾 7, 8 are 28-30 % of a 第3章 set).
+    return heldIn >= 0.9 && holderIn <= 0.75 && holderIn >= 0.35;
   }
 
   /** Two books given one number of one series under different titles: both go to review. */
