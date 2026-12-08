@@ -18,6 +18,11 @@ export interface LangMoveProgress {
   finishedAt: number | null;
   /** Each source library's snapshot (mtime) the last selection read: a newer one reads again. */
   snapshots: Record<string, number>;
+  /**
+   * Each source library's arrivals stamp (mode and last finished run) when the selection left
+   * books to a new-arrivals run (`counts.forArrivals`): a change looks again.
+   */
+  arrivalStamps?: Record<string, string>;
   /** The read: books whose language is known now, and the books to read in all. */
   read: { done: number; total: number; failed: number; startedAt: number | null };
   /** The selection's bar: books decided, of every book of the sources. */
@@ -31,6 +36,8 @@ export interface LangMoveProgress {
     held: Record<string, number>;
     withData: number;
     alreadyMoved: number;
+    /** New books left to a new-arrivals run that hasn't finished with them (it moves its own). */
+    forArrivals?: number;
   };
   write: {
     batches: string[];
@@ -62,6 +69,7 @@ export function emptyLangMoveProgress(run = 1): LangMoveProgress {
       held: {},
       withData: 0,
       alreadyMoved: 0,
+      forArrivals: 0,
     },
     write: { batches: [], waiting: null, startedAt: null, movedAtStart: null },
     waiting: null,

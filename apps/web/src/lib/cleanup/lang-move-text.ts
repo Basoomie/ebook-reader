@@ -40,6 +40,7 @@ export interface LangMoveStatus {
     held: Record<string, number>;
     withData: number;
     alreadyMoved: number;
+    forArrivals?: number;
   };
   moved: number;
   write: { done: number; total: number; startedAt: number | null } | null;
@@ -172,6 +173,10 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
     if (s.counts.withData > 0)
       out.push(
         `${n(s.counts.withData)} of them have your reading data; it stays with each book (the same book in the reader).`
+      );
+    if (s.counts.forArrivals)
+      out.push(
+        `${n(s.counts.forArrivals)} new books are left to New arrivals, which moves its own books in its run; looked at again once that run is done.`
       );
   }
   if (s.read.failed > 0) out.push(`${n(s.read.failed)} books couldn’t be read (listed only).`);

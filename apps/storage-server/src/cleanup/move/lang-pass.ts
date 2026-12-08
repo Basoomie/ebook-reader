@@ -34,6 +34,7 @@ import { snapshotFile } from '../../calibre/indexer';
 import { getLibrary, listLibraries } from '../../calibre/libraries';
 import { openSourceDatabase, resolveInside } from '../../calibre/source-fs';
 import type { Stage3Reader } from '../../counts/book-text-worker';
+import { arrivalsDoneBooks, arrivalsHoldStamp } from '../arrivals/held-books';
 import type { BatchRow, BatchService } from '../batches';
 import { calibreNameBytes, NAME_MAX_BYTES } from '../calibre-names';
 import { MOVE_STAGE } from '../field-stages';
@@ -235,6 +236,8 @@ export class LangMovePass {
     lib: number;
     afterId: number;
     titles: Map<string, Set<string>>;
+    /** The source's books the new arrivals are done with (null: nothing held; unset: not read). */
+    arrivals?: Map<string, boolean> | null;
   } | null = null;
 
   constructor(private readonly deps: LangMoveDeps) {
@@ -327,10 +330,15 @@ export class LangMovePass {
       return 'idle';
     }
     if (p.phase === 'done') {
-      const changed = sources.some((lib) => {
-        const m = this.snapshotMtime(lib);
-        return m !== null && m !== p.snapshots[lib];
-      });
+      const changed =
+        sources.some((lib) => {
+          const m = this.snapshotMtime(lib);
+          return m !== null && m !== p.snapshots[lib];
+        }) ||
+        // Books left to a new-arrivals run: looked at again once a run finishes or the
+        // arrivals' mode changes (a finished On run is done with its books).
+        ((p.counts.forArrivals ?? 0) > 0 &&
+          sources.some((lib) => arrivalsHoldStamp(this.db, lib) !== p.arrivalStamps?.[lib]));
       if (!changed) return 'idle';
       p = {
         ...p,
@@ -607,6 +615,8 @@ export class LangMovePass {
     if (!this.selecting || this.selecting.run !== p.run) {
       this.selecting = { run: p.run, lib: 0, afterId: 0, titles: new Map() };
       p.select.done = 0;
+      p.counts.forArrivals = 0;
+      p.arrivalStamps = {};
     }
     const s = this.selecting;
     const target = this.target();
@@ -620,10 +630,17 @@ export class LangMovePass {
       this.next(p, 'spot');
       return 'more';
     }
+    if (s.arrivals === undefined) {
+      // A book a new-arrivals run hasn't finished with is the run's: the run reads and moves it
+      // and the English library's run takes it in (Q6). Left here; looked at again after the run.
+      (p.arrivalStamps ??= {})[lib] = arrivalsHoldStamp(this.db, lib);
+      s.arrivals = arrivalsDoneBooks(this.db, lib);
+    }
     const books = readLangBooks(snapshotFile(this.deps.cacheDir, lib), s.afterId, PAGE);
     if (books.length === 0) {
       s.lib++;
       s.afterId = 0;
+      s.arrivals = undefined;
       return 'more';
     }
     s.afterId = books[books.length - 1].calibreId;
@@ -641,6 +658,10 @@ export class LangMovePass {
     );
     this.db.transaction(() => {
       for (const b of books) {
+        if (s.arrivals && s.arrivals.get(b.uuid) !== true) {
+          p.counts.forArrivals = (p.counts.forArrivals ?? 0) + 1;
+          continue;
+        }
         const d = this.decideBook(lib, b, target, facts.get(b.uuid), titles);
         if (!d) continue;
         p.counts.books++;

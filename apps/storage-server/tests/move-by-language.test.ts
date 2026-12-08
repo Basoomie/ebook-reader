@@ -20,7 +20,11 @@ import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { MOVE_STAGE } from '../src/cleanup/field-stages';
 import { isMangaLibrary } from '../src/cleanup/format-gate';
 import { findCalibreSource } from '../src/cleanup/handoff';
-import { getLangMoveState, setLangMoveMode } from '../src/cleanup/move/lang-state';
+import {
+  getLangMoveState,
+  saveLangMoveProgress,
+  setLangMoveMode,
+} from '../src/cleanup/move/lang-state';
 import {
   countScript,
   decideLanguage,
@@ -728,6 +732,109 @@ describe('moving books in English to the English library', () => {
     expect(one(`SELECT COUNT(*) AS n FROM proposed_changes WHERE stage = ?`, MOVE_STAGE)).toEqual({
       n: 0,
     });
+  });
+
+  it('leaves a book to the new-arrivals run that hasn’t finished with it, and takes it after that run', async () => {
+    // Found in the e2e (2026-12-08): with the rule On, the library-wide pass moved a book added by
+    // hand while japanese-library's arrivals run was taking it in, so the run found it "already"
+    // moved and its own move step had nothing to do.
+    const { E, J, B, M, T, L, K } = await addBooks();
+    env.service.arrivals.setMode('on');
+    const now = Date.now();
+    const known = env.cleanupDb.prepare(
+      `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at, run_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    known.run(lib(), J.id, J.uuid, 'baseline', now, null);
+    for (const x of [B, M, T, L, K]) known.run(lib(), x.id, x.uuid, 'baseline', now, null);
+    // E was added by hand; a run has taken it in and is still going.
+    const runId = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO calibre_arrival_runs (trigger, mode, state, phase, started_at, progress_json, library_id)
+           VALUES ('hand', 'on', 'running', 'stage2', ?, '{}', ?)`,
+        )
+        .run(now, lib()).lastInsertRowid,
+    );
+    known.run(lib(), E.id, E.uuid, 'hand', now, runId);
+
+    setLangMoveMode(env.cleanupDb, 'analyse');
+    await runPass();
+    let p = getLangMoveState(env.cleanupDb).progress;
+    expect(p.phase).not.toBe('read');
+    expect(p.counts.forArrivals).toBe(1);
+    expect(p.counts.move).toBe(0);
+    const proposedFor = () =>
+      (
+        env.cleanupDb
+          .prepare(
+            `SELECT calibre_uuid FROM proposed_changes WHERE stage = ? ORDER BY calibre_uuid`,
+          )
+          .all(MOVE_STAGE) as { calibre_uuid: string }[]
+      ).map((r) => r.calibre_uuid);
+    expect(proposedFor()).not.toContain(E.uuid);
+    expect(
+      (await request(env.app).get('/api/v1/cleanup/lang-move').set('Authorization', userAuth)).body
+        .counts.forArrivals,
+    ).toBe(1);
+
+    // The pass as it is after an On round (done; Preview stays at the spot check and looks at no
+    // new book until it is set On or looked at again): nothing new while the run goes on.
+    const atDone = () => {
+      const q = getLangMoveState(env.cleanupDb).progress;
+      q.phase = 'done';
+      saveLangMoveProgress(env.cleanupDb, q);
+    };
+    atDone();
+    await runPass();
+    expect(getLangMoveState(env.cleanupDb).progress.phase).toBe('done');
+    expect(proposedFor()).not.toContain(E.uuid);
+
+    // A Preview run finishing: looked at again, still held (the first On run takes it in again).
+    env.cleanupDb
+      .prepare(
+        `UPDATE calibre_arrival_runs SET mode = 'analyse', state = 'done', finished_at = ? WHERE id = ?`,
+      )
+      .run(now + 1, runId);
+    await runPass();
+    expect(proposedFor()).not.toContain(E.uuid);
+    expect(getLangMoveState(env.cleanupDb).progress.counts.forArrivals).toBe(1);
+    atDone();
+
+    // An On run done with it: the pass looks again and decides it like every other book.
+    const run2 = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO calibre_arrival_runs (trigger, mode, state, phase, started_at, finished_at, progress_json, library_id)
+           VALUES ('now', 'on', 'done', 'report', ?, ?, '{}', ?)`,
+        )
+        .run(now + 2, now + 3, lib()).lastInsertRowid,
+    );
+    env.cleanupDb
+      .prepare(
+        'UPDATE calibre_known_books SET run_id = ? WHERE library_id = ? AND calibre_uuid = ?',
+      )
+      .run(run2, lib(), E.uuid);
+    await runPass();
+    p = getLangMoveState(env.cleanupDb).progress;
+    expect(p.counts.forArrivals).toBe(0);
+    expect(proposedFor()).toContain(E.uuid);
+    expect(reads.length).toBeGreaterThan(0);
+  });
+
+  it('holds nothing for the new arrivals while they are Off', async () => {
+    const { E } = await addBooks();
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at)
+         VALUES (?, ?, ?, 'hand', ?)`,
+      )
+      .run(lib(), E.id, E.uuid, Date.now());
+    setLangMoveMode(env.cleanupDb, 'analyse');
+    await runPass();
+    const p = getLangMoveState(env.cleanupDb).progress;
+    expect(p.counts.forArrivals).toBe(0);
+    expect(p.counts.move).toBe(1);
   });
 
   it('a new-arrivals run: the Japanese stages leave an English book, the run moves it', async () => {
