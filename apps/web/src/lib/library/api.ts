@@ -188,6 +188,59 @@ export interface BookmeterFinishedBook {
   listingId: string | null;
 }
 
+// ---- Hardcover shelf sync (2026-12-08): the server's answers (hardcover/routes.ts) ----
+
+export type HardcoverListName = 'read' | 'reading' | 'wish' | 'paused' | 'dnf';
+
+export interface HardcoverServerSettings {
+  enabled: boolean;
+  /** Empty = every English library. */
+  libraries: string[];
+  statuses: boolean;
+  wish: boolean;
+  quickMinutes: number;
+  fullHours: number;
+  askAbove: number;
+  reviewedAt: number | null;
+  collectionId: string | null;
+}
+
+export interface HardcoverStatusAnswer {
+  settings: HardcoverServerSettings;
+  /** The token is never sent back: whether one is set, and its last four characters. */
+  token: { set: boolean; hint: string | null; updatedAt: number | null; unreadable?: boolean };
+  libraries: { id: string; name: string }[];
+  username: string | null;
+  entries: Record<HardcoverListName, number>;
+  matched: number;
+  unmatched: number;
+  notInLibrary: number;
+  quickAt: number | null;
+  fullAt: number | null;
+  checking: boolean;
+  result: { at: number; kind: 'quick' | 'full'; changed: number; removed: number } | null;
+  error: string | null;
+  errorAt: number | null;
+  refused: boolean;
+  requests: number;
+}
+
+export interface HardcoverUnmatchedEntry {
+  hcBookId: number;
+  list: HardcoverListName;
+  date: string | null;
+  title: string;
+  authors: string[];
+  cover: string | null;
+  url: string;
+  near: BookmeterNearBook[];
+}
+
+export interface HardcoverUnmatchedAnswer {
+  unmatched: HardcoverUnmatchedEntry[];
+  notInLibrary: HardcoverUnmatchedEntry[];
+}
+
 /** GET /natively/level/:bookId (the Natively level, 2026-11-24). */
 export interface NativelyLevelAnswer {
   /** Null when the book has no direct Natively link. */
@@ -1158,6 +1211,63 @@ export class LibraryApi {
     options?: RequestOptions
   ): Promise<{ books: BookmeterFinishedBook[] }> {
     return (await this.get('/bookmeter/finished-here', options)).json();
+  }
+
+  // ---- Hardcover shelf sync (2026-12-08) ----
+
+  async hardcoverStatus(options?: RequestOptions): Promise<HardcoverStatusAnswer> {
+    return (await this.get('/hardcover/status', options)).json();
+  }
+
+  async saveHardcoverSettings(
+    patch: Partial<
+      Pick<
+        HardcoverServerSettings,
+        'enabled' | 'libraries' | 'statuses' | 'wish' | 'quickMinutes' | 'fullHours' | 'askAbove'
+      >
+    >,
+    options?: RequestOptions
+  ): Promise<HardcoverStatusAnswer> {
+    return (await this.sendJson('PUT', '/hardcover/settings', patch, options)).json();
+  }
+
+  async setHardcoverToken(token: string, options?: RequestOptions): Promise<HardcoverStatusAnswer> {
+    return (await this.sendJson('PUT', '/hardcover/token', { token }, options)).json();
+  }
+
+  async removeHardcoverToken(options?: RequestOptions): Promise<HardcoverStatusAnswer> {
+    return (await this.sendJson('DELETE', '/hardcover/token', undefined, options)).json();
+  }
+
+  async hardcoverReviewed(options?: RequestOptions): Promise<void> {
+    await this.post('/hardcover/reviewed', {}, options);
+  }
+
+  async hardcoverCheckNow(options?: RequestOptions): Promise<HardcoverStatusAnswer> {
+    return (await this.post('/hardcover/check-now', {}, options)).json();
+  }
+
+  async hardcoverUnmatched(options?: RequestOptions): Promise<HardcoverUnmatchedAnswer> {
+    return (await this.get('/hardcover/unmatched', options)).json();
+  }
+
+  async hardcoverSearchBooks(
+    q: string,
+    options?: RequestOptions
+  ): Promise<{ books: BookmeterNearBook[] }> {
+    const qs = new URLSearchParams({ q });
+    return (await this.get(`/hardcover/books?${qs}`, options)).json();
+  }
+
+  /** Link (a book id), Not in my library (null), or Forget my choice (undefined). */
+  async hardcoverChoose(
+    hcBookId: number,
+    bookId: string | null | undefined,
+    options?: RequestOptions
+  ): Promise<void> {
+    const path = `/hardcover/choices/${hcBookId}`;
+    if (bookId === undefined) await this.sendJson('DELETE', path, undefined, options);
+    else await this.sendJson('PUT', path, { bookId }, options);
   }
 
   /** A book's reviews (2026-12-02); `fresh` reads missing or old ones (answered later). */

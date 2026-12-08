@@ -240,6 +240,16 @@ function favoriteSql(userId: string, value: boolean): SqlCondition {
   };
 }
 
+/** hardcover: (Hardcover shelf sync, 2026-12-08): the books matched to entries of these shelves. */
+function hardcoverSql(values: string[]): SqlCondition {
+  return {
+    sql: `b.id IN (SELECT l.book_id FROM hardcover_links l JOIN hardcover_entries e
+           ON e.hc_book_id = l.hc_book_id
+           WHERE e.list IN (${values.map(() => '?').join(',')}))`,
+    params: values,
+  };
+}
+
 /**
  * bookmeter: (Bookmeter sync, 2026-11-25): the books matched to entries of these 読書メーター
  * lists (bookmeter_links / bookmeter_entries, every account).
@@ -386,6 +396,9 @@ export function termSql(
       break;
     case 'bookmeter':
       cond = bookmeterSql(term.values);
+      break;
+    case 'hardcover':
+      cond = hardcoverSql(term.values);
       break;
     case 'lang':
       cond = langSql(term.codes, term.none, term.only);

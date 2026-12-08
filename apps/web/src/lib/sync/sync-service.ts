@@ -27,6 +27,17 @@ import {
   type BookmeterDeps
 } from '$lib/bookmeter/bookmeter-service';
 import type { PlannedChange as BookmeterChange } from '$lib/bookmeter/plan';
+import {
+  applyChanges as applyHardcoverChanges,
+  hardcoverView,
+  holdChanges as holdHardcoverChanges,
+  loadHardcover,
+  onHardcoverRecords,
+  skipChanges as skipHardcoverChanges,
+  syncHardcover,
+  type HardcoverDeps
+} from '$lib/hardcover/hardcover-service';
+import type { PlannedChange as HardcoverChange } from '$lib/hardcover/plan';
 import type { Readable } from 'svelte/store';
 import type { HistoryBook, HistoryEntry, HistoryScope } from '$lib/search-history/search-history';
 import {
@@ -352,6 +363,8 @@ export function startSync(): void {
         startSummarySync(engine);
         // Bookmeter sync (2026-11-25): statuses from the 読書メーター lists.
         startBookmeterSync(engine);
+        // Hardcover shelf sync (2026-12-08): statuses from the Hardcover shelves.
+        startHardcoverSync(engine);
       })
       .catch((error) => warn(`Sync: not started: ${(error as Error)?.message ?? error}`));
   } catch (error) {
@@ -422,6 +435,57 @@ export function bookmeterApi() {
 }
 
 export type BookmeterApi = ReturnType<typeof bookmeterApi>;
+
+// ---------------------------------------------------------------------------
+// Hardcover shelf sync (2026-12-08, design goodreads-hardcover.md part C)
+// ---------------------------------------------------------------------------
+
+const hardcoverDeps: HardcoverDeps = {
+  getEngine: getSyncEngine,
+  async serverState() {
+    try {
+      const api = await connectedLibraryApi();
+      if (!api) return null;
+      const s = await api.hardcoverStatus();
+      return { reviewed: s.settings.reviewedAt !== null, askAbove: s.settings.askAbove };
+    } catch {
+      return null;
+    }
+  },
+  async markReviewed() {
+    const api = await connectedLibraryApi();
+    await api?.hardcoverReviewed();
+  },
+  dayOf: (ms: number) => getDateKey(startDayHoursForTracker$.getValue(), new Date(ms)),
+  warn
+};
+
+let hardcoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Plans (and quietly applies, when allowed) after a pull of Hardcover records. */
+function startHardcoverSync(engine: SyncEngine): void {
+  const soon = () => {
+    clearTimeout(hardcoverTimer);
+    hardcoverTimer = setTimeout(() => void syncHardcover(hardcoverDeps), 2000);
+  };
+  onHardcoverRecords(engine, soon);
+  soon();
+}
+
+/** Hardcover shelf sync's changes waiting for Review, and the actions on them. Never rejects. */
+export function hardcoverApi() {
+  return {
+    view: hardcoverView,
+    reload: () => loadHardcover(hardcoverDeps),
+    apply: (changes: readonly HardcoverChange[]) => applyHardcoverChanges(changes, hardcoverDeps),
+    skip: (changes: readonly HardcoverChange[]) => skipHardcoverChanges(changes, hardcoverDeps),
+    hold: (changes: readonly HardcoverChange[]) => holdHardcoverChanges(changes, hardcoverDeps),
+    syncNow: () => syncHardcover(hardcoverDeps),
+    server: connectedLibraryApi
+  };
+}
+
+export type HardcoverApi = ReturnType<typeof hardcoverApi>;
 
 /**
  * WP15e: publishes the library books this device stores (record "device-books", id = this

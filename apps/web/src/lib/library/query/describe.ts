@@ -23,6 +23,14 @@ const BOOKMETER_LIST_NAMES = {
   wish: '読みたい本'
 } as const;
 
+const HARDCOVER_LIST_NAMES = {
+  read: 'Read',
+  reading: 'Currently Reading',
+  wish: 'Want to Read',
+  paused: 'Paused',
+  dnf: 'Did Not Finish'
+} as const;
+
 export type QueryReading =
   /** Nothing to say: empty, or only plain words (they need no explanation). */
   { kind: 'none' } | { kind: 'reads'; text: string } | { kind: 'error'; error: QueryErrorInfo };
@@ -257,6 +265,10 @@ function describeTerm(term: QueryTerm, text: string): string {
       return term.negated ? 'audio not on this device' : 'audio on this device';
     case 'bookmeter': {
       const d = `on your 読書メーター ${orList(term.values.map((v) => BOOKMETER_LIST_NAMES[v]))}`;
+      return term.negated ? `not ${d}` : d;
+    }
+    case 'hardcover': {
+      const d = `on your Hardcover ${orList(term.values.map((v) => HARDCOVER_LIST_NAMES[v]))}`;
       return term.negated ? `not ${d}` : d;
     }
     case 'lang': {

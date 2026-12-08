@@ -38,6 +38,8 @@
  *                                            YYYY-MM-DD (a year or month is all its days)
  *   bookmeter:= read|reading|stacked|wish    the books on your 読書メーター lists ("," = any
  *                                            of; Bookmeter sync)
+ *   hardcover:= read|reading|wish|paused|dnf the books on your Hardcover shelves ("," = any
+ *                                            of; Hardcover shelf sync)
  *   lang    := ["="] code ("," code)*        the book's languages (Calibre's Languages): any
  *                                            ISO 639 code, two or three letters (ja = jpn), or
  *                                            "none" for a book without one; "," = any of; "="
@@ -71,6 +73,9 @@ export type QueryStatus = (typeof QUERY_STATUSES)[number];
 /** The 読書メーター lists of the `bookmeter:` term (Bookmeter sync, 2026-11-25). */
 export const QUERY_BOOKMETER_LISTS = ['read', 'reading', 'stacked', 'wish'] as const;
 export type QueryBookmeterList = (typeof QUERY_BOOKMETER_LISTS)[number];
+/** The Hardcover shelves of the `hardcover:` term (Hardcover shelf sync, 2026-12-08). */
+export const QUERY_HARDCOVER_LISTS = ['read', 'reading', 'wish', 'paused', 'dnf'] as const;
+export type QueryHardcoverList = (typeof QUERY_HARDCOVER_LISTS)[number];
 
 export type TextField = 'author' | 'illustrator' | 'series' | 'tag';
 
@@ -121,6 +126,8 @@ export type QueryTerm =
   | (TermBase & { type: 'added'; min: string | null; max: string | null })
   /** bookmeter: the books on these 読書メーター lists (any of them). */
   | (TermBase & { type: 'bookmeter'; values: QueryBookmeterList[] })
+  /** hardcover: the books on these Hardcover shelves (any of them). */
+  | (TermBase & { type: 'hardcover'; values: QueryHardcoverList[] })
   /**
    * lang: the book's languages, three-letter codes (languages.ts); `none`: a book without one.
    * Any of them; `only`: the book has no language outside them (and, unless `none`, has one).
@@ -166,13 +173,14 @@ const FIELDS = [
   'favorite',
   'on',
   'bookmeter',
+  'hardcover',
   'added',
   'lang'
 ] as const;
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 
@@ -592,6 +600,7 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
     field === 'favorite' ||
     field === 'on' ||
     field === 'bookmeter' ||
+    field === 'hardcover' ||
     field === 'added' ||
     field === 'lang'
   ) {
@@ -639,6 +648,19 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
         if (!values.includes(w as QueryBookmeterList)) values.push(w as QueryBookmeterList);
       }
       return { type: 'bookmeter', negated, start, end, values };
+    }
+    if (field === 'hardcover') {
+      const lists = QUERY_HARDCOVER_LISTS.join(', ');
+      if (words.length === 0)
+        throw new QueryError(`hardcover: needs a shelf: ${lists}.`, start, end);
+      const values: QueryHardcoverList[] = [];
+      for (const w of words) {
+        if (!(QUERY_HARDCOVER_LISTS as readonly string[]).includes(w)) {
+          throw new QueryError(`"${w}" isn't a Hardcover shelf. Use ${lists}.`, start, end);
+        }
+        if (!values.includes(w as QueryHardcoverList)) values.push(w as QueryHardcoverList);
+      }
+      return { type: 'hardcover', negated, start, end, values };
     }
     if (field === 'status') {
       if (words.length === 0) {
@@ -797,6 +819,11 @@ export function usesBookState(query: ParsedQuery): boolean {
 /** True when the query uses bookmeter: (answered from the server's Bookmeter lists). */
 export function usesBookmeter(query: ParsedQuery): boolean {
   return query.terms.some((t) => t.type === 'bookmeter');
+}
+
+/** True when the query uses hardcover: (answered from the server's Hardcover shelves). */
+export function usesHardcover(query: ParsedQuery): boolean {
+  return query.terms.some((t) => t.type === 'hardcover');
 }
 
 /** True when the query contains a /regex/ (the server runs those in a worker). */

@@ -107,6 +107,8 @@ export interface OfflineData {
   bookmeterLists?: ReadonlyMap<string, ReadonlySet<string>>;
   /** The best (newest) place of each book on a 読みたい本 list: 読書メーター order. */
   bookmeterWishRank?: ReadonlyMap<string, number>;
+  /** Hardcover shelf sync: the Hardcover shelves each book is on (hardcover:). */
+  hardcoverLists?: ReadonlyMap<string, ReadonlySet<string>>;
   /** English library part G: the wordCountLanguages setting (absent = the default, English). */
   wordLanguages?: readonly string[];
 }
@@ -482,6 +484,7 @@ export class OfflineCatalog {
         return next.has(id);
       },
       bookmeterLists: (id) => data.bookmeterLists?.get(id) ?? NO_LISTS,
+      hardcoverLists: (id) => data.hardcoverLists?.get(id) ?? NO_LISTS,
       seriesTab: tab.seriesTab ?? false,
       unitOf: offlineUnitOf(data),
       figure: (book, key) => {

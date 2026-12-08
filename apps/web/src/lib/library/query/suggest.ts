@@ -11,7 +11,12 @@
  * illustrators) come from the caller (`rankNames` orders them); everything else is here.
  */
 
-import { QUERY_BOOKMETER_LISTS, QUERY_FIELDS, QUERY_STATUSES } from './parse';
+import {
+  QUERY_BOOKMETER_LISTS,
+  QUERY_FIELDS,
+  QUERY_HARDCOVER_LISTS,
+  QUERY_STATUSES
+} from './parse';
 
 export type NameField = 'author' | 'illustrator' | 'series' | 'tag';
 export const NAME_FIELDS: readonly NameField[] = ['author', 'illustrator', 'series', 'tag'];
@@ -73,12 +78,13 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
   favorite: 'Your favorites: yes or no',
   on: 'On this device: device or audio',
   bookmeter: 'On your 読書メーター lists: read, reading, stacked or wish',
+  hardcover: 'On your Hardcover shelves: read, reading, wish, paused or dnf',
   added: 'When it came into the library: 2026-11, 2026, >=2026-09',
   lang: 'Book language: ja, en, none (no language); =ja only that language'
 };
 
 const FIELD_AT =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
+  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -172,6 +178,14 @@ const BOOKMETER_LIST_DETAIL: Record<(typeof QUERY_BOOKMETER_LISTS)[number], stri
   wish: '読みたい本: books you want to read'
 };
 
+const HARDCOVER_LIST_DETAIL: Record<(typeof QUERY_HARDCOVER_LISTS)[number], string> = {
+  read: 'Read',
+  reading: 'Currently Reading',
+  wish: 'Want to Read',
+  paused: 'Paused',
+  dnf: 'Did Not Finish'
+};
+
 const STATIC_VALUES: Record<string, { value: string; detail?: string }[]> = {
   status: QUERY_STATUSES.map((value) =>
     value === 'next'
@@ -189,6 +203,10 @@ const STATIC_VALUES: Record<string, { value: string; detail?: string }[]> = {
   bookmeter: QUERY_BOOKMETER_LISTS.map((value) => ({
     value,
     detail: BOOKMETER_LIST_DETAIL[value]
+  })),
+  hardcover: QUERY_HARDCOVER_LISTS.map((value) => ({
+    value,
+    detail: HARDCOVER_LIST_DETAIL[value]
   })),
   // lang: (2026-12-07) the two the libraries hold, and none; any other code can be typed.
   lang: [
@@ -261,8 +279,14 @@ export function fixedValueSuggestions(
   }
   const values = STATIC_VALUES[field];
   if (!values) return null;
-  // favorite: and on: take one value; status:, bookmeter: and lang: are comma lists.
-  if (field !== 'status' && field !== 'bookmeter' && field !== 'lang' && context.afterComma)
+  // favorite: and on: take one value; status:, bookmeter:, hardcover: and lang: are comma lists.
+  if (
+    field !== 'status' &&
+    field !== 'bookmeter' &&
+    field !== 'hardcover' &&
+    field !== 'lang' &&
+    context.afterComma
+  )
     return [];
   return values
     .filter((v) => v.value.startsWith(lower) && !taken.includes(v.value))

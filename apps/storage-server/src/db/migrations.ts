@@ -2098,6 +2098,80 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       END;
     `,
   },
+  {
+    version: 44,
+    name: 'Hardcover shelf sync',
+    // The Hardcover shelf sync (2026-12-08, design goodreads-hardcover.md part C): the user's
+    // Hardcover shelves read with their own read-only token (nothing is written to Hardcover).
+    // hardcover_settings: one JSON value (on/off, libraries, switches, how often). hardcover_secrets:
+    // the token, AES-256-GCM, its key in DB_DIR/hardcover-secrets.key (as the AI keys).
+    // hardcover_state: the account's name and the last checks. hardcover_entries: one row per
+    // Hardcover book on a shelf (list read/reading/wish/paused/dnf; reads_json each read-through
+    // with its dates; ids_json the ASINs, ISBN-13s and Goodreads ids of every edition); `rank`
+    // the user_books id (grows with when it was shelved). hardcover_links: the reader books an
+    // entry matched (how: id, rules, user). hardcover_choices: the user's own Link / Not in my
+    // library. hardcover_arrivals: wanted books whose arrival was told once.
+    sql: `
+      CREATE TABLE hardcover_settings (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        json  TEXT NOT NULL
+      );
+      CREATE TABLE hardcover_secrets (
+        name        TEXT PRIMARY KEY,
+        ciphertext  BLOB NOT NULL,
+        nonce       BLOB NOT NULL,
+        tag         BLOB NOT NULL,
+        hint        TEXT,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE TABLE hardcover_state (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        user_id      INTEGER,
+        username     TEXT,
+        quick_at     INTEGER,
+        full_at      INTEGER,
+        since        TEXT,
+        result       TEXT,
+        error        TEXT,
+        error_at     INTEGER,
+        refused_at   INTEGER
+      );
+      CREATE TABLE hardcover_entries (
+        hc_book_id     INTEGER PRIMARY KEY,
+        user_book_id   INTEGER NOT NULL,
+        list           TEXT NOT NULL CHECK (list IN ('read', 'reading', 'wish', 'paused', 'dnf')),
+        date           TEXT,
+        reads_json     TEXT NOT NULL CHECK (json_valid(reads_json)),
+        title          TEXT NOT NULL,
+        authors        TEXT NOT NULL CHECK (json_valid(authors)),
+        ids_json       TEXT NOT NULL CHECK (json_valid(ids_json)),
+        slug           TEXT,
+        updated_at     TEXT,
+        rank           INTEGER NOT NULL,
+        first_seen_at  INTEGER NOT NULL,
+        seen_at        INTEGER NOT NULL
+      );
+      CREATE INDEX hardcover_entries_list ON hardcover_entries (list, rank);
+      CREATE TABLE hardcover_links (
+        hc_book_id  INTEGER NOT NULL,
+        book_id     TEXT NOT NULL,
+        how         TEXT NOT NULL CHECK (how IN ('id', 'rules', 'user')),
+        PRIMARY KEY (hc_book_id, book_id)
+      );
+      CREATE INDEX hardcover_links_book ON hardcover_links (book_id);
+      CREATE TABLE hardcover_choices (
+        hc_book_id  INTEGER PRIMARY KEY,
+        book_id     TEXT,
+        decided_at  INTEGER NOT NULL
+      );
+      CREATE TABLE hardcover_arrivals (
+        hc_book_id  INTEGER NOT NULL,
+        book_id     TEXT NOT NULL,
+        told_at     INTEGER NOT NULL,
+        PRIMARY KEY (hc_book_id, book_id)
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
