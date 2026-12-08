@@ -14,6 +14,12 @@ export const HARDCOVER_SHELF_NAMES = {
   dnf: 'Did Not Finish'
 } as const;
 
+/** A Hardcover day (YYYY-MM-DD) as month/day/year, the user's choice (2026-12-08). */
+export function hardcoverDate(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : day;
+}
+
 /** Hardcover's search for a book (its title and first author). */
 export function hardcoverSearchUrl(title: string, author?: string | null): string {
   const q = [title.split(':')[0], author ?? ''].join(' ').trim();

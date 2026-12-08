@@ -15,6 +15,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
   import ModalSection from '$lib/components/modal/modal-section.svelte';
+  import { hardcoverDate } from '$lib/hardcover/hardcover-words';
   import type {
     BookmeterNearBook,
     HardcoverUnmatchedAnswer,
@@ -101,7 +102,7 @@
 
   function when(e: HardcoverUnmatchedEntry): string {
     return e.date && e.list === 'read'
-      ? `${LIST[e.list]} · finished ${e.date.replaceAll('-', '/')}`
+      ? `${LIST[e.list]} · finished ${hardcoverDate(e.date)}`
       : LIST[e.list];
   }
 </script>

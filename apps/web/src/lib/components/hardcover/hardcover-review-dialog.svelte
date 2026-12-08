@@ -16,6 +16,7 @@
   import Modal from '$lib/components/modal/modal.svelte';
   import ModalSection from '$lib/components/modal/modal-section.svelte';
   import { datesOf, type PlannedChange } from '$lib/hardcover/plan';
+  import { hardcoverDate } from '$lib/hardcover/hardcover-words';
   import { hardcoverApi } from '$lib/sync/sync-service';
 
   export let changes: PlannedChange[];
@@ -78,7 +79,7 @@
     close(true);
   }
 
-  const slash = (d: string) => d.replaceAll('-', '/');
+  const slash = hardcoverDate;
 
   function line(c: PlannedChange): string {
     if (c.kind === 'complete') {

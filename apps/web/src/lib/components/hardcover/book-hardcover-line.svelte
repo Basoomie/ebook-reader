@@ -14,7 +14,11 @@
   import { onMount } from 'svelte';
   import { hardcoverApi } from '$lib/sync/sync-service';
   import { entriesOfBook } from '$lib/hardcover/plan';
-  import { HARDCOVER_SHELF_NAMES, hardcoverSearchUrl } from '$lib/hardcover/hardcover-words';
+  import {
+    HARDCOVER_SHELF_NAMES,
+    hardcoverDate,
+    hardcoverSearchUrl
+  } from '$lib/hardcover/hardcover-words';
   import type { BookStatus } from '$lib/sync/book-state';
 
   export let bookId: string;
@@ -46,9 +50,8 @@
       >
         Hardcover · {HARDCOVER_SHELF_NAMES[
           e.list
-        ]}{#if e.date && (e.list === 'read' || e.list === 'reading')}&nbsp;{e.date.replaceAll(
-            '-',
-            '/'
+        ]}{#if e.date && (e.list === 'read' || e.list === 'reading')}&nbsp;{hardcoverDate(
+            e.date
           )}{/if}{#if e.list === 'read' && e.reads.filter((r) => r.finished).length > 1}&nbsp;({e.reads.filter(
             (r) => r.finished
           ).length} reads){/if}
