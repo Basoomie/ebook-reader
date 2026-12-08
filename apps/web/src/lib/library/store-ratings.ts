@@ -16,6 +16,9 @@
  *   読書メーター on: its links are being fixed) and Natively's learners.
  * - A Library card shows the figure only while the list is sorted by Rating, Most rated or Most
  *   read.
+ * - English books (2026-12-08, goodreads-hardcover.md part A): the pooled figure is Goodreads and
+ *   Amazon US together (the answer's `group` 'en'); the breakdown names each, Goodreads with how
+ *   many are reading it now and want to read it.
  *
  * Pure apart from the features store, so it is tested on its own.
  */
@@ -25,7 +28,14 @@ import type { BookRatingsAnswer, RatingFigure } from './api';
 import type { CatalogBook, CatalogGroup } from './types';
 import { DEFAULT_SCORE_PARAMS, type ScoreParams } from './series-figures';
 
-export type RatingPart = 'pooled' | 'amazon_jp' | 'bookwalker' | 'bookmeter' | 'natively';
+export type RatingPart =
+  | 'pooled'
+  | 'amazon_jp'
+  | 'bookwalker'
+  | 'bookmeter'
+  | 'natively'
+  | 'goodreads'
+  | 'amazon';
 export const RATING_PARTS: readonly RatingPart[] = [
   'pooled',
   'amazon_jp',
@@ -39,12 +49,34 @@ export const bookRatingParts$ = writableArrayLocalStorageSubject<RatingPart>()('
   ...RATING_PARTS
 ]);
 
+/** English books' stores (2026-12-08), shown unless this device hides them. */
+export const ENGLISH_RATING_PARTS: readonly RatingPart[] = ['goodreads', 'amazon'];
+
+/**
+ * Per device: the English stores the book page hides (a list of hidden ones, so a device that
+ * saved its shown parts before English books came shows them).
+ */
+export const bookRatingPartsHiddenEn$ = writableArrayLocalStorageSubject<RatingPart>()(
+  'bookRatingPartsHiddenEn',
+  []
+);
+
+/** The parts the book page shows: the saved ones and the English stores not hidden. */
+export function shownRatingParts(
+  saved: readonly RatingPart[],
+  hiddenEn: readonly RatingPart[]
+): RatingPart[] {
+  return [...saved, ...ENGLISH_RATING_PARTS.filter((p) => !hiddenEn.includes(p))];
+}
+
 export const PART_LABELS: Record<RatingPart, string> = {
   pooled: 'Readers’ rating (the stores together)',
   amazon_jp: 'Amazon',
   bookwalker: 'BOOK☆WALKER',
   bookmeter: '読書メーター readers',
-  natively: 'Natively'
+  natively: 'Natively',
+  goodreads: 'Goodreads',
+  amazon: 'Amazon US'
 };
 
 /**
@@ -113,6 +145,30 @@ export interface RatingPiece {
   avg: number | null;
   /** How many rated it, or 読書メーター's readers. */
   count: number;
+  /** A line under the figure in the breakdown (Goodreads: "6,148 reading · 37,249 want to"). */
+  note?: string;
+}
+
+/** Goodreads' shelves under its figure: "6,148 reading now · 37,249 want to read". */
+export function goodreadsNote(f: RatingFigure): string | undefined {
+  const parts: string[] = [];
+  const x = f.extra;
+  if (x?.currentlyReading !== undefined)
+    parts.push(`${formatCount(x.currentlyReading)} reading now`);
+  if (x?.wantToRead !== undefined) parts.push(`${formatCount(x.wantToRead)} want to read`);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
+/** What the pooled figure is made of, by the book's language group. */
+export function pooledSites(group: 'ja' | 'en' | undefined): readonly RatingPart[] {
+  return group === 'en' ? ENGLISH_RATING_PARTS : ['amazon_jp', 'bookwalker'];
+}
+
+/** The breakdown's note on the pooled figure. */
+export function pooledNoteText(group: 'ja' | 'en' | undefined): string {
+  return group === 'en'
+    ? "The top figure is Goodreads and Amazon US together, weighted by how many rated each, with Amazon US's stars put on Goodreads' scale (Amazon US rates the same books about half a star higher)."
+    : 'The top figure is Amazon and BOOK☆WALKER together, weighted by how many rated each.';
 }
 
 function siteText(part: RatingPart, f: RatingFigure): string | null {
@@ -133,14 +189,16 @@ export function ratingPieces(
 ): RatingPiece[] {
   const out: RatingPiece[] = [];
   const show = new Set(shown);
-  const sites = (['amazon_jp', 'bookwalker'] as const).filter((s) => {
-    const f = answer.sites[s];
+  const sites = pooledSites(answer.group).filter((s) => {
+    const f = answer.sites[s as keyof BookRatingsAnswer['sites']];
     return f && siteText(s, f) !== null;
   });
   // The pooled figure leads only when it says more than the one store it is made of.
   if (show.has('pooled') && answer.pooled && sites.length !== 1) {
     const { avg, count } = answer.pooled;
-    const latest = Math.max(...sites.map((s) => answer.sites[s]?.checkedAt ?? 0));
+    const latest = Math.max(
+      ...sites.map((s) => answer.sites[s as keyof BookRatingsAnswer['sites']]?.checkedAt ?? 0)
+    );
     out.push({
       part: 'pooled',
       label: '',
@@ -150,7 +208,14 @@ export function ratingPieces(
       count
     });
   }
-  for (const part of ['amazon_jp', 'bookwalker', 'bookmeter', 'natively'] as const) {
+  for (const part of [
+    'goodreads',
+    'amazon',
+    'amazon_jp',
+    'bookwalker',
+    'bookmeter',
+    'natively'
+  ] as const) {
     if (!show.has(part)) continue;
     if (part === 'bookmeter' && !features.bookmeter) continue;
     const f = answer.sites[part];
@@ -163,7 +228,8 @@ export function ratingPieces(
       text,
       checkedAt: f.checkedAt > 0 ? f.checkedAt : null,
       avg: part === 'bookmeter' ? null : f.avg,
-      count: f.count ?? 0
+      count: f.count ?? 0,
+      ...(part === 'goodreads' && goodreadsNote(f) ? { note: goodreadsNote(f) } : {})
     });
   }
   return out;

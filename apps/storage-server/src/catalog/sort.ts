@@ -28,7 +28,13 @@ export type BookSortKey =
   | 'readers'
   | 'completed'
   | 'finished'
-  | 'wish';
+  | 'wish'
+  /**
+   * The Rating sort compared within each language (migration 43's rating_rank): never asked for
+   * by name; planBooks gives the Rating sort this column unless the user's
+   * `ratingSortAcrossLanguages` is 'stars' (ratingSortFor).
+   */
+  | 'rank';
 export type SortDir = 'asc' | 'desc';
 
 export interface BookSort {
@@ -83,6 +89,8 @@ export interface SortRow {
   rating_score: number | null;
   rating_count: number | null;
   readers: number | null;
+  /** Migration 43: the score against its own language's books (the Rating sort by language). */
+  rating_rank?: number | null;
   /** The Date completed sort's value (planBooks selects it as `sort_completed`). */
   sort_completed?: number | null;
   /** The Series last finished sort's value (planBooks selects it as `sort_finished`). */
@@ -155,6 +163,15 @@ const COLUMNS: Record<BookSortKey, SortColumn> = {
     },
     value: (r, dir) => r.rating_score ?? (dir === 'asc' ? HIGH_NUMBER : -1),
   },
+  // The Rating sort within each language (migration 43's indexes): books without one last.
+  rank: {
+    type: 'number',
+    sql: {
+      asc: `IFNULL(b.rating_rank, ${HIGH_NUMBER})`,
+      desc: `IFNULL(b.rating_rank, -${HIGH_NUMBER})`,
+    },
+    value: (r, dir) => r.rating_rank ?? (dir === 'asc' ? HIGH_NUMBER : -HIGH_NUMBER),
+  },
   ratings: {
     type: 'number',
     sql: {
@@ -226,6 +243,31 @@ export function sortSelectSql(sort: BookSort): string | null {
                   WHERE r.book_id = b.id AND r.user_id = ? AND r.kind = 'read-through'
                     AND r.deleted_at IS NULL AND json_extract(r.data, '$.finished') = 1),
                  ${none}) AS sort_completed,`;
+}
+
+/** The synced setting (`global:ratingSortAcrossLanguages`), kept equal to the web app's. */
+export const RATING_SORT_KEY = 'ratingSortAcrossLanguages';
+/**
+ * How the Rating sort compares books of different languages: 'rank' (default) each against its
+ * own language's books (an English 4.1 on Goodreads sits where a Japanese 4.3 does), 'stars' by
+ * the score itself. Within one language both give the same order.
+ */
+export type RatingSortMode = 'rank' | 'stars';
+
+export function parseRatingSortMode(raw: string | null): RatingSortMode {
+  if (raw === null) return 'rank';
+  let v: unknown = raw;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    // stored as plain text
+  }
+  return v === 'stars' ? 'stars' : 'rank';
+}
+
+/** The sort a list runs: the Rating sort follows the user's setting. */
+export function ratingSortFor(sort: BookSort, mode: RatingSortMode): BookSort {
+  return sort.key === 'rating' && mode === 'rank' ? { key: 'rank', dir: sort.dir } : sort;
 }
 
 export function isDefaultSort(sort: BookSort): boolean {

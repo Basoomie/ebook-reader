@@ -222,6 +222,8 @@ export interface RatingFigure {
   reviews: number | null;
   state: 'ok' | 'none' | 'gone' | 'error';
   checkedAt: number;
+  /** Goodreads: ratings per star 1-5, how many are reading it now and want to read it. */
+  extra?: { stars?: number[]; currentlyReading?: number; wantToRead?: number };
 }
 
 /** GET /ratings/book/:bookId. */
@@ -229,9 +231,19 @@ export interface BookRatingsAnswer {
   pooled: { avg: number; count: number } | null;
   readers: number | null;
   /** By identifier type: amazon_jp, bookwalker, bookmeter (when on), natively. */
-  sites: Partial<Record<'amazon_jp' | 'bookwalker' | 'bookmeter' | 'natively', RatingFigure>>;
+  sites: Partial<
+    Record<
+      'amazon_jp' | 'bookwalker' | 'bookmeter' | 'natively' | 'goodreads' | 'amazon',
+      RatingFigure
+    >
+  >;
   /** Old figures were asked for again; read again later for the answer. */
   refreshing: boolean;
+  /**
+   * The book's language group (2026-12-08): 'en' = the pooled figure is Goodreads + Amazon US;
+   * 'ja' (or absent: an older server) = Amazon + BOOK☆WALKER.
+   */
+  group?: 'ja' | 'en';
 }
 
 /** Book reviews (2026-12-02, docs/design/book-reviews.md): one review as the server keeps it. */
@@ -356,6 +368,8 @@ export interface ReviewsProgressAnswer {
 
 export interface RatingSettings {
   refresh: boolean;
+  /** Goodreads and Amazon US too (English books); Off after deploy. */
+  refreshEnglish: boolean;
   newDays: number;
   recentDays: number;
   oldDays: number;

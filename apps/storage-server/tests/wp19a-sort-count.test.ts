@@ -203,7 +203,8 @@ describe('book sorts (GET /books?sort=&dir=)', () => {
       chars: { asc: 'books_sort_length_asc', desc: 'books_sort_length_desc' },
       published: { asc: 'books_sort_published_asc', desc: 'books_sort_published_desc' },
       level: { asc: 'books_sort_level_asc', desc: 'books_sort_level_desc' },
-      rating: { asc: 'books_sort_rating_asc', desc: 'books_sort_rating_desc' },
+      // The Rating sort compares within each language by default (migration 43's rank).
+      rating: { asc: 'books_sort_rank_asc', desc: 'books_sort_rank_desc' },
       ratings: { asc: 'books_sort_ratings_asc', desc: 'books_sort_ratings_desc' },
       readers: { asc: 'books_sort_readers_asc', desc: 'books_sort_readers_desc' },
     };

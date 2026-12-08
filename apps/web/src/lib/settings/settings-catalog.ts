@@ -1432,9 +1432,18 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-book-page',
     title: 'Store ratings',
     description:
-      'Other readers’ ratings from Amazon and BOOK☆WALKER (and 読書メーター’s readers and Natively’s learners) on the book page, for the Rating, Most rated and Most read sorts and the rating:, ratings: and readers: searches. Which ones this device shows; the rest is kept on the library server.',
+      'Other readers’ ratings from Amazon and BOOK☆WALKER (and 読書メーター’s readers and Natively’s learners; for English books Goodreads and Amazon US) on the book page, for the Rating, Most rated and Most read sorts and the rating:, ratings: and readers: searches. Which ones this device shows; the rest is kept on the library server.',
     keywords:
-      'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively sort rating: ratings: readers: myrating:'
+      'rating ratings reviews readers stars amazon bookwalker bookmeter 読書メーター natively goodreads sort rating: ratings: readers: myrating:'
+  },
+  // English books' ratings (2026-12-08): how the Rating sort compares the languages.
+  {
+    id: 'rating-sort-languages',
+    section: 'library-book-page',
+    title: 'Rating sort across languages',
+    description:
+      'Goodreads readers rate lower than Japanese store readers. Within each language: every book is placed against its own language’s books, so a good English book sits beside a good Japanese one. By stars: the rating itself. Within one language both give the same order.',
+    keywords: 'rating sort language english japanese goodreads amazon stars rank'
   },
   // Hide the Audiobook section for chosen libraries or tags (2026-12-04, manga-library.md
   // "After E"): one synced setting.

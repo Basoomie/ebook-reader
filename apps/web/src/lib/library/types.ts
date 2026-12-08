@@ -105,6 +105,11 @@ export interface StoreRating {
   avg: number;
   count: number;
   score: number;
+  /**
+   * The score against its own language's books (2026-12-08; the Rating sort compared within each
+   * language, the default). Absent from an older server.
+   */
+  rank?: number | null;
 }
 
 export interface NativelyLevel {

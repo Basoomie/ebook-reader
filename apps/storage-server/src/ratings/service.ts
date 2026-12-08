@@ -2,6 +2,12 @@
  * Store ratings (2026-11-25, docs/design/store-ratings.md): what other readers thought of a book,
  * read from its store pages by the ids its links use.
  *
+ * English books (2026-12-08, design goodreads-hardcover.md part A): a book of an English library
+ * is read on Goodreads (`goodreads` ids) and Amazon US (`amazon` ids), through the same queue and
+ * rules; its first fill reads the English cleanup's cached pages (Goodreads by the saved id or the
+ * book's ISBN, only a page of the saved id's own book; Amazon US by `dp:<ASIN>`). Other books
+ * never read those two sites (Calibre's own metadata download gives some Japanese books both).
+ *
  * - **First fill** (at start, then after each index at most every 10 minutes): every Amazon and
  *   BOOK☆WALKER id without a saved figure is read from the page the cleanup's stage 4 cached
  *   (CACHE_DIR/cleanup/fetch, read only), dated by the file. No requests.
@@ -33,14 +39,18 @@ import type { FetchSite } from '../cleanup/settings';
 import { parseBookmeterSearch } from '../cleanup/stage4/store-links';
 import {
   parseAmazonRating,
+  parseAmazonUsRating,
   parseBookmeterCounts,
   parseBookwalkerRating,
+  parseGoodreadsRating,
   type ParsedRating,
 } from './parse';
 import { readRatingSettings, type RatingSettings } from './settings';
 import {
+  ENGLISH_SITES,
   SITE_ID_RE,
   bookSiteIds,
+  groupWhere,
   bookRatings,
   saveRating,
   updateScoreParamsAsync,
@@ -50,7 +60,16 @@ import {
 
 /** The sites read through the fetch queue (Natively has its own reader). */
 export type FetchedSite = Exclude<RatingSite, 'natively'>;
-export const FETCHED_SITES: FetchedSite[] = ['amazon_jp', 'bookwalker', 'bookmeter'];
+export const FETCHED_SITES: FetchedSite[] = [
+  'amazon_jp',
+  'bookwalker',
+  'bookmeter',
+  'goodreads',
+  'amazon',
+];
+
+/** The sites the first fill reads from cached pages. */
+type FillSite = 'amazon_jp' | 'bookwalker' | 'goodreads' | 'amazon';
 
 /** Below every cleanup request (the lowest the cleanup uses is -1). */
 export const ROUTINE_PRIORITY = -5;
@@ -60,10 +79,20 @@ const DAY = 86_400_000;
 /** Where Bookmeter's searches start (stage4/store-links.ts `bookmeterSearchUrl`). */
 const BOOKMETER_SEARCH_PREFIX = 'https://bookmeter.com/search?';
 
+/**
+ * Whether a site is fetched under these settings: every site needs `refresh`; Goodreads and
+ * Amazon US also `refreshEnglish` (Off after deploy, 2026-12-08).
+ */
+export function siteFetched(s: RatingSettings, site: FetchedSite): boolean {
+  return s.refresh && (!ENGLISH_SITES.includes(site) || s.refreshEnglish);
+}
+
 export const QUEUE_SITE: Record<FetchedSite, FetchSite> = {
   amazon_jp: 'amazon-dp',
   bookwalker: 'bookwalker',
   bookmeter: 'bookmeter',
+  goodreads: 'goodreads',
+  amazon: 'amazon-us-dp',
 };
 
 export function pageUrl(site: FetchedSite, id: string): string {
@@ -74,6 +103,10 @@ export function pageUrl(site: FetchedSite, id: string): string {
       return `https://bookwalker.jp/de${id}/`;
     case 'bookmeter':
       return `https://bookmeter.com/books/${id}`;
+    case 'goodreads':
+      return `https://www.goodreads.com/book/show/${id}`;
+    case 'amazon':
+      return `https://www.amazon.com/dp/${id}`;
   }
 }
 
@@ -85,15 +118,75 @@ export function parsePage(site: FetchedSite, id: string, html: string): ParsedRa
       return parseBookwalkerRating(html, id);
     case 'bookmeter':
       return parseBookmeterCounts(html);
+    case 'goodreads':
+      return parseGoodreadsRating(html, id);
+    case 'amazon':
+      return parseAmazonUsRating(html);
   }
+}
+
+/**
+ * The request key the cleanup's stage 4 asks an id's page with (Japanese stage 4; the English
+ * stage 4's stage4/en/analysis.ts for Goodreads and Amazon US).
+ */
+export function stage4Key(site: Exclude<FetchedSite, 'bookmeter'>, id: string): string {
+  switch (site) {
+    case 'amazon_jp':
+      return id;
+    case 'bookwalker':
+      return pageUrl(site, id);
+    case 'goodreads':
+      return `show:${id}`;
+    case 'amazon':
+      return `dp:${id}`;
+  }
+}
+
+/** A cached answer of the fetch queue (its site and request key), relative to CACHE_DIR/cleanup. */
+export function fetchCacheFile(queueSite: string, key: string): string {
+  const h = createHash('sha256').update(`${queueSite}\n${key}`).digest('hex');
+  return path.join('fetch', queueSite, h.slice(0, 2), `${h}.br`);
+}
+
+/** An ISBN's ISBN-13 form (digits only), or null when it isn't one. */
+export function isbn13(raw: string): string | null {
+  const v = raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+  if (/^97[89]\d{10}$/.test(v)) return v;
+  if (!/^\d{9}[\dX]$/.test(v)) return null;
+  const core = `978${v.slice(0, 9)}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(core[i]) * (i % 2 ? 3 : 1);
+  return core + String((10 - (sum % 10)) % 10);
+}
+
+/**
+ * The English cleanup's cached pages that may hold an English id's figures (stage4/en/analysis.ts
+ * request keys): Goodreads by the saved id (`show:`) and by each of the book's ISBNs as saved and
+ * as ISBN-13 (`isbn:`; parseGoodreadsRating takes only a page of the saved id's own book), Amazon
+ * US by `dp:<ASIN>`.
+ */
+export function englishCacheFiles(
+  site: 'goodreads' | 'amazon',
+  id: string,
+  isbns: string[],
+): string[] {
+  if (site === 'amazon') return [fetchCacheFile('amazon-us-dp', `dp:${id}`)];
+  const keys = new Set([`show:${id}`]);
+  for (const raw of isbns) {
+    const plain = raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+    if (plain) keys.add(`isbn:${plain}`);
+    const long = isbn13(raw);
+    if (long) keys.add(`isbn:${long}`);
+  }
+  return [...keys].map((k) => fetchCacheFile('goodreads', k));
 }
 
 /** Stage 4's cached page of an id (its request key), relative to CACHE_DIR/cleanup. */
 export function stage4CacheFile(site: 'amazon_jp' | 'bookwalker', id: string): string {
-  const qsite = QUEUE_SITE[site];
-  const key = site === 'amazon_jp' ? id : `https://bookwalker.jp/de${id}/`;
-  const h = createHash('sha256').update(`${qsite}\n${key}`).digest('hex');
-  return path.join('fetch', qsite, h.slice(0, 2), `${h}.br`);
+  return fetchCacheFile(
+    QUEUE_SITE[site],
+    site === 'amazon_jp' ? id : `https://bookwalker.jp/de${id}/`,
+  );
 }
 
 /** How long an id's figures stay fresh, by its earliest book's publication date. */
@@ -295,8 +388,11 @@ export class StoreRatings {
 
   // ------------------------------------------------------------ first fill
 
-  /** The Amazon and BOOK☆WALKER ids of books in the library with no saved figure. */
-  private async unfilledIds(): Promise<{ site: 'amazon_jp' | 'bookwalker'; id: string }[]> {
+  /**
+   * The Amazon and BOOK☆WALKER ids of books in the library with no saved figure, then the
+   * Goodreads and Amazon US ids of English books, each with the cached pages it may be read from.
+   */
+  private async unfilledIds(): Promise<{ site: FillSite; id: string; files: string[] }[]> {
     const rows: { site: 'amazon_jp' | 'bookwalker'; id: string }[] = [];
     for (const site of ['amazon_jp', 'bookwalker'] as const) {
       for (const r of await sliced<{ site: 'amazon_jp' | 'bookwalker'; id: string }>(
@@ -309,9 +405,37 @@ export class StoreRatings {
       ))
         rows.push(r);
     }
-    return rows
+    const out: { site: FillSite; id: string; files: string[] }[] = rows
       .map((r) => ({ site: r.site, id: r.id.trim() }))
-      .filter((r) => SITE_ID_RE[r.site].test(r.id));
+      .filter((r) => SITE_ID_RE[r.site].test(r.id))
+      .map((r) => ({ ...r, files: [stage4CacheFile(r.site, r.id)] }));
+    const isbnsOf = this.db
+      .prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND type = 'isbn'")
+      .pluck();
+    for (const site of ['goodreads', 'amazon'] as const) {
+      const english = await sliced<{ id: string; books: string }>(
+        this.db,
+        site,
+        `SELECT bi.value AS id, GROUP_CONCAT(bi.book_id, char(31)) AS books
+         FROM book_identifiers bi
+         JOIN books b ON b.id = bi.book_id AND ${groupWhere('en', 'b.library_id')}
+         JOIN book_sources s ON s.book_id = bi.book_id AND s.missing_at IS NULL
+         LEFT JOIN store_ratings r ON r.site = bi.type AND r.site_id = bi.value
+         WHERE bi.type = @type AND {range} AND r.site IS NULL
+         GROUP BY bi.value`,
+      );
+      for (const r of english) {
+        const id = r.id.trim();
+        if (!SITE_ID_RE[site].test(id)) continue;
+        const isbns =
+          site === 'goodreads'
+            ? [...new Set(r.books.split('\u001f'))].flatMap((b) => isbnsOf.all(b) as string[])
+            : [];
+        out.push({ site, id, files: englishCacheFiles(site, id, isbns) });
+      }
+      await nextTurn();
+    }
+    return out;
   }
 
   /** Reads every unfilled id's cached page; resolves when done (in short turns). */
@@ -356,24 +480,39 @@ export class StoreRatings {
         const started = performance.now();
         this.db.transaction(() => {
           for (; i < ids.length && performance.now() - started < FILL_SLICE_MS; i++) {
-            const { site, id } = ids[i];
-            const file = path.join(root, stage4CacheFile(site, id));
-            let html: string;
-            let mtime: number;
-            try {
-              const st = fs.statSync(file);
-              mtime = Math.round(st.mtimeMs);
-              // The same file that didn't read before: nothing to save, as then.
-              if (this.unreadable.get(`${site}:${id}`) === mtime) {
-                this.fill.done += 1;
-                continue;
+            const { site, id, files } = ids[i];
+            // The candidate pages that exist (one for Japanese ids; for Goodreads the saved id's
+            // and the book's ISBNs': the first that is the saved id's book is read).
+            const found: { file: string; mtime: number }[] = [];
+            for (const f of files) {
+              try {
+                const file = path.join(root, f);
+                found.push({ file, mtime: Math.round(fs.statSync(file).mtimeMs) });
+              } catch {
+                // not cached
               }
-              html = brotliDecompressSync(fs.readFileSync(file)).toString('utf8');
-            } catch {
+            }
+            if (found.length === 0) {
               this.fill.done += 1;
               continue;
             }
-            const parsed = parsePage(site, id, html);
+            const mtime = Math.max(...found.map((f) => f.mtime));
+            // The same files that didn't read before: nothing to save, as then.
+            if (this.unreadable.get(`${site}:${id}`) === mtime) {
+              this.fill.done += 1;
+              continue;
+            }
+            let html = '';
+            let parsed: ParsedRating = { kind: 'unreadable' };
+            for (const f of found) {
+              try {
+                html = brotliDecompressSync(fs.readFileSync(f.file)).toString('utf8');
+              } catch {
+                continue;
+              }
+              parsed = parsePage(site, id, html);
+              if (parsed.kind !== 'unreadable') break;
+            }
             // A cached page that can't be read is left to the refresher (no row).
             if (parsed.kind === 'blocked') {
               // Never readable through the VPN: recorded, so the refresher waits the long pace.
@@ -384,7 +523,7 @@ export class StoreRatings {
               this.markSaved(site, id);
               this.fill.found += 1;
             } else if (
-              site === 'amazon_jp' &&
+              (site === 'amazon_jp' || site === 'amazon') &&
               /ページが見つかりません|Page Not Found/i.test(html)
             ) {
               saveRating(this.db, site, id, { kind: 'gone' }, mtime);
@@ -539,7 +678,7 @@ export class StoreRatings {
       this.collectWith(q);
       if (!s.refresh) return;
       for (const site of FETCHED_SITES) {
-        this.enqueueDue(q, s, site);
+        if (siteFetched(s, site)) this.enqueueDue(q, s, site);
       }
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -561,7 +700,8 @@ export class StoreRatings {
       if (!s.refresh) return;
       if (this.dueLists.size < FETCHED_SITES.length) void this.refreshDue();
       for (const site of FETCHED_SITES) {
-        if (this.waitingFor(site) <= s.queuedPerSite / 2) this.enqueueDue(q, s, site);
+        if (siteFetched(s, site) && this.waitingFor(site) <= s.queuedPerSite / 2)
+          this.enqueueDue(q, s, site);
       }
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -652,7 +792,9 @@ export class StoreRatings {
        JOIN book_sources src ON src.book_id = bi.book_id AND src.missing_at IS NULL
        LEFT JOIN store_ratings r ON r.site = bi.type AND r.site_id = bi.value
        WHERE bi.type = @type AND {range}
-         AND (r.checked_at IS NULL OR r.checked_at < @cutoff)
+         AND (r.checked_at IS NULL OR r.checked_at < @cutoff)${
+           ENGLISH_SITES.includes(site) ? `\n         AND ${groupWhere('en', 'b.library_id')}` : ''
+         }
        GROUP BY bi.value
        ORDER BY bi.value`,
       { cutoff: this.now() - s.newDays * DAY },
@@ -686,10 +828,7 @@ export class StoreRatings {
       // fetched by the cleanup's stage 4 (new arrivals) and read from that saved answer by the
       // first fill and the search fill, so it isn't asked twice.
       if (now - r.created < s.newBookWaitHours * 3_600_000) return false;
-      return !(
-        site !== 'bookmeter' &&
-        q?.isOpen(QUEUE_SITE[site], site === 'amazon_jp' ? id : pageUrl(site, id))
-      );
+      return !(site !== 'bookmeter' && q?.isOpen(QUEUE_SITE[site], stage4Key(site, id)));
     }
     // A failed read is tried again after a day (three times), then at the old-book pace.
     const wait = r.state === 'error' && (r.fails ?? 0) < 3 ? DAY : refreshAfterMs(s, r.pub, now);
@@ -777,6 +916,8 @@ export class StoreRatings {
   askNow(site: FetchedSite, id: string, priority = OPEN_PRIORITY): boolean {
     const q = this.queue();
     if (!q) return false;
+    // Goodreads and Amazon US only once their own switch is on (Off after deploy).
+    if (ENGLISH_SITES.includes(site) && !this.settings().refreshEnglish) return false;
     const pending = this.db
       .prepare('SELECT request_id FROM store_rating_requests WHERE site = ? AND site_id = ?')
       .get(site, id) as { request_id: number } | undefined;
@@ -831,16 +972,20 @@ export class StoreRatings {
         .get(site, id);
       if (pending) {
         refreshing = true;
-        if (fresh && q) this.raise(q, site, id);
+        if (fresh && q && siteFetched(s, site)) this.raise(q, site, id);
         continue;
       }
-      if (!fresh || !q) continue;
+      if (!fresh || !q || !siteFetched(s, site)) continue;
       const row = saved.get(site);
       if (row && this.now() - row.checkedAt < s.openMaxAgeDays * DAY) continue;
       this.ask(q, site, id, OPEN_PRIORITY);
       refreshing = true;
     }
-    const rows = [...saved.values()];
+    // A Japanese book never shows a Goodreads or Amazon US figure (an id it shares with an
+    // English book), as it never pools one.
+    const rows = [...saved.values()].filter(
+      (r) => !ENGLISH_SITES.includes(r.site) || ids.has(r.site),
+    );
     return { rows, refreshing };
   }
 
@@ -864,7 +1009,7 @@ export class StoreRatings {
       this.readTimes = [];
     }
     const score = before.scoreRatings !== after.scoreRatings ? this.updateParams() : null;
-    if (after.refresh && !before.refresh) {
+    if (after.refresh && (!before.refresh || (after.refreshEnglish && !before.refreshEnglish))) {
       void this.tick();
     }
     return score ?? Promise.resolve();
