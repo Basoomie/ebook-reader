@@ -832,6 +832,8 @@ export interface CleanupSettings {
   /** Deleting on disk1 (disk1-paced-deletes.md); missing on an older server. */
   disk?: DiskSettings;
   epubFollow?: EpubFollowSettings;
+  /** Stage 4's checks on records and credits (cleanup leftovers); missing on an older server. */
+  checks?: { textPageMinShared: number; seriesCreditShare: number; seriesCreditMinBooks: number };
   backup: { path: string; verifiedOn: string; confirmedAt: number | null };
 }
 

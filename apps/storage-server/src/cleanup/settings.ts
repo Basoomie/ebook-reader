@@ -586,7 +586,25 @@ export interface CleanupSettings {
   epubFollow: EpubFollowSettings;
   /** English books part D: an English library's stage-4 lookups (stage4/en/analysis.ts). */
   en4: En4Settings;
+  /** Cleanup leftovers (2026-12-08): stage 4's checks on records and credits (record-judge.ts). */
+  checks: ChecksSettings;
   backup: BackupRecord;
+}
+
+/** Cleanup leftovers: stage 4's checks on a book's records and its credits. */
+export interface ChecksSettings {
+  /**
+   * A text book's BOOK☆WALKER page is set aside as another book only when its title and the
+   * book's share no run of this many letters or digits (and neither title holds the other).
+   */
+  textPageMinShared: number;
+  /**
+   * A manga gets back a co-author its own store record credits when at least this share of the
+   * other books of its Calibre series carry that person.
+   */
+  seriesCreditShare: number;
+  /** ...and at least this many of them. */
+  seriesCreditMinBooks: number;
 }
 
 /** Converted EPUBs follow Calibre: Calibre's values written into the EPUB again after a change. */
@@ -988,6 +1006,11 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   epubFollow: {
     quietMinutes: 30,
     leaseMinutes: 15,
+  },
+  checks: {
+    textPageMinShared: 4,
+    seriesCreditShare: 0.75,
+    seriesCreditMinBooks: 3,
   },
   en4: {
     rounds: 3,
@@ -1761,6 +1784,31 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           true,
         ),
       } satisfies EpubFollowSettings;
+    }
+    case 'checks': {
+      const v = group("Stage 4's checks", value, current.checks);
+      return {
+        textPageMinShared: num(
+          "Letters a text book's title must share with a store page to keep it",
+          v.textPageMinShared,
+          2,
+          20,
+          true,
+        ),
+        seriesCreditShare: num(
+          "Share of a series' books that must carry a co-author",
+          v.seriesCreditShare,
+          0.5,
+          1,
+        ),
+        seriesCreditMinBooks: num(
+          'Books of a series that must carry a co-author',
+          v.seriesCreditMinBooks,
+          2,
+          50,
+          true,
+        ),
+      } satisfies ChecksSettings;
     }
     case 'en4': {
       const v = group('English stage 4', value, current.en4);

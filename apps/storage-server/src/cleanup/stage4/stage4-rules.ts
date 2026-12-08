@@ -126,7 +126,13 @@ import {
 // 33: Amazon's list place where Amazon's list orders the series, two volumes on theirs beside it,
 // and a work's own count inside the series (NEXT BOX GTAきみとあさまで I-IV) on its list place, are
 // automatic (series-order.ts AMAZON_PLACE_SURE, SUBWORK_PLACE; 無責任シリーズ 4-9 back on their numbers).
-export const STAGE4_RULES_VERSION = 34;
+// 35 (cleanup leftovers): a text book's BOOK☆WALKER page that isn't the book set aside (its
+// one-time pass), an edition word the book's own file prints never dropped from the title (一般版),
+// episode books' authors gain the artist the series credits, D2's held manga credits written where
+// the book's own BOOK☆WALKER roles confirm them, a company credited 原作 an author, anthology
+// contributors as Amazon lists them, 分冊版/単話 on V.0N, magazine issues by their issue, and a
+// 特装版小冊子 the cleanup filed as a series of its own on its volume's N.1.
+export const STAGE4_RULES_VERSION = 35;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

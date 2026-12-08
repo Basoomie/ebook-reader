@@ -34,6 +34,8 @@ import {
   type SpellingLookup,
 } from '../stage2-rules';
 import { fitTitle, type TitleFit } from '../title-fit';
+import { editionWordsLost, putEditionsBack, sameButEditions } from './edition-words';
+import { anthologyAuthors, bookletOf } from './anthology';
 import type { Stage2Book } from '../stage2-snapshot';
 import { sameTime } from '../stage2-batches';
 import {
@@ -43,11 +45,12 @@ import {
   type RemovedLine,
 } from './desc';
 import { IMAGE_ONLY_MAX_CHARS, type RefRecord } from './rules-v3';
-import type { Stage4Decision } from './stage4-rules';
+import { mangaCreditRole, type Stage4Decision } from './stage4-rules';
 import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
 import { MANGA_FORMATS } from '../format-gate';
 import {
   authorCredited,
+  authorCreditedOwn,
   creditedAsNone,
   designOnly,
   illustratorBacked,
@@ -92,6 +95,8 @@ import {
   PART_PLACE,
   SUBWORK_PLACE,
   AMAZON_PLACE_SURE,
+  EPISODE_PLACE,
+  ISSUE_PLACE,
   RDB_PLACE_SURE,
   SIDE_COUNTED,
   SIDE_LISTED_SURE,
@@ -199,6 +204,13 @@ export interface ProposalInput {
    * a title with its number, a best guess with its reason, or a problem for review.
    */
   seriesOrder?: SeriesChoice | null;
+  /**
+   * Cleanup leftovers, item 3: the people most of the book's series-mates in its library hold as
+   * authors (Calibre's spelling; settings.checks.seriesCreditShare and seriesCreditMinBooks).
+   */
+  seriesCredits?: readonly string[] | null;
+  /** Cleanup leftovers, item 4e: a series of this library by name (Calibre's spelling, numbers). */
+  seriesHeld?: ((name: string) => { name: string; numbers: ReadonlySet<number> } | null) | null;
   sameDistance: number;
   smallCoverPx: number;
 }
@@ -346,7 +358,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // Rules 27: an illustrator the book's own credits prove wrong, taken off a value the cleanup
     // wrote (illustrator-credits.ts): proof, not absence.
     // The sort follows authors such a move changed automatically.
-    const byCredits = p.source === 'manga-credits' || (p.field === 'author_sort' && creditsMoved);
+    const byCredits =
+      p.source === 'manga-credits' ||
+      p.source === 'credits-added' ||
+      p.source === 'anthology' ||
+      (p.field === 'author_sort' && creditsMoved);
     const byNdl =
       ndlCredits &&
       (p.field === 'authors' ||
@@ -386,6 +402,15 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       p.class = 'auto';
       p.reason = null;
     }
+    // Cleanup leftovers, item 2: only the edition marks the book's own file prints, put back into
+    // Calibre's title (also over a title the cleanup wrote without them).
+    const editionOnly =
+      p.field === 'title' &&
+      p.class === 'auto' &&
+      typeof current === 'string' &&
+      typeof p.new === 'string' &&
+      !!(p.evidence as { editionBack?: unknown } | undefined)?.editionBack &&
+      sameButEditions(p.new, current);
     // Garbled text (a file read in the wrong encoding) never goes into Calibre (lessons 2),
     // whichever source gave it: the AI's fallback to the rules' guess found one (WP20e stop 1).
     if (p.class === 'auto' && GARBLE_FIELDS.has(p.field) && garbled(p.new)) {
@@ -404,6 +429,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !byNdl &&
       !byCredits &&
       !tagOnly &&
+      !editionOnly &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
       !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut
@@ -433,6 +459,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     if (
       p.class === 'auto' &&
       !tagOnly &&
+      !editionOnly &&
       (p.evidence as { unconfirmed?: unknown } | undefined)?.unconfirmed
     ) {
       p.class = 'review';
@@ -566,7 +593,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     d.auto.au,
     'The online sources do not confirm the authors',
   );
-  const authors = (fau.value ?? [])
+  let authors = (fau.value ?? [])
     .map((a) => spell('author', normalizeName(a)))
     .filter((a) => a !== '');
   const firstAuthor = authors[0] ?? book.authors[0] ?? 'Unknown';
@@ -583,7 +610,26 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           authors: [...new Set([...authors, ...book.authors])],
         });
   const titleFit = title ? fitOf(title) : null;
-  const fitted = titleFit && titleFit.step !== 'none' ? titleFit.title : title;
+  let fitted = titleFit && titleFit.step !== 'none' ? titleFit.title : title;
+  // Cleanup leftovers, item 2 (edition-words.ts): an edition word the book's own file prints in
+  // its title (新装版, 特装版, 一般版…) stays. Put back where the decided title is the file's but for
+  // its edition marks and punctuation (and still fits a folder); a decision that only drops such a
+  // word from Calibre's title is no change; one that drops it and changes more goes to review.
+  const fileTitle = record.file.opf_title ? cleanTitle(record.file.opf_title, book.authors) : null;
+  let editionBack: string[] | null = null;
+  let editionLost = false;
+  if (fileTitle && fitted && (!titleFit || titleFit.step === 'none')) {
+    const back = putEditionsBack(fitted, fileTitle);
+    const backFit = back ? fitOf(back) : null;
+    if (back && (!backFit || backFit.step === 'none')) {
+      editionBack = editionWordsLost(fitted, fileTitle);
+      fitted = back;
+    } else {
+      const lost = editionWordsLost(fitted, fileTitle).filter((w) => nfkc(book.title).includes(w));
+      if (lost.length && sameButEditions(fitted, book.title)) fitted = book.title;
+      else if (lost.length) editionLost = true;
+    }
+  }
   const fitNote = (f: TitleFit | null, from: string) =>
     f && f.step !== 'none' && f.step !== 'author_too_long'
       ? { fit: { from, step: f.step, rules: f.rules } }
@@ -614,6 +660,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       cls = 'review';
       reason = LONG_AUTHOR_REASON;
     }
+    if (editionLost && cls === 'auto') {
+      cls = 'review';
+      reason = EDITION_LOST_REASON;
+    }
     if (soTitle && !tooLong) {
       // Only the number added: other words a store's title brings are no part of the decision.
       if (onlyNumberAdded(book.title, soTitle)) {
@@ -632,6 +682,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       source: soTitle ? 'series-order' : srcOf(ft, ft.auto && !ft.unconfirmed ? src : 'file'),
       reason,
     };
+    // Only the file's edition marks added to Calibre's title: the file's own words, automatic.
+    if (editionBack && sameButEditions(fitted, book.title) && !tooLong) {
+      titleProposal.class = 'auto';
+      titleProposal.reason = null;
+      titleProposal.source = 'file';
+    }
+    if (editionBack) titleProposal.evidence = { ...(titleProposal.evidence ?? {}), editionBack };
     const withFit = (x: Stage4Proposal): Stage4Proposal =>
       titleFit && titleFit.step !== 'none'
         ? { ...x, evidence: { ...(x.evidence ?? {}), ...fitNote(titleFit, title) } }
@@ -667,8 +724,21 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     }
   }
 
+  // Cleanup leftovers, item 4d: an anthology's authors are every contributor as Amazon lists them
+  // (anthology.ts): メイドインアビス公式アンソロジー's 「窓口基、他、つくしあきひと」, お兄ちゃんはおしまい！
+  // 公式アンソロジーコミック 5's 「アンソロジー」.
+  const anth = anthologyAuthors(book, record, d);
+  if (anth) authors = anth.map((a) => spell('author', a));
+  // Cleanup leftovers, item 4c: a company the book's own BOOK☆WALKER page credits as 原作 is one
+  // of its authors (the user: アトラス for 真・女神転生if…, カバー株式会社 for 魔法少女ホロウィッチ！).
+  // One name only: a credit joining several (「虚淵玄（ニトロプラス）／TYPE-MOON」) is left as it is.
+  const originals = (bwCredits ?? [])
+    .filter((c) => /原作/u.test(nfkc(c.role)) && !/[/／]/u.test(nfkc(c.name)) && c.name.trim())
+    .map((c) => normalizeName(c.name));
+  const originalCredit = (a: string) => originals.some((o) => NA(o) === NA(a));
   // The authors Calibre holds after the write: the decided ones only when written automatically.
   let authorsAfter = book.authors;
+  let authorsProp: Stage4Proposal | null = null;
   if (authors.length && !sameNames(authors, book.authors)) {
     let cls: 'auto' | 'review' = fau.auto ? 'auto' : 'review';
     let reason = fau.reason;
@@ -678,7 +748,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     } else if (tooLong) {
       cls = 'review';
       reason = LONG_AUTHOR_REASON;
-    } else if (authors.some((a) => COMPANY.test(a))) {
+    } else if (authors.some((a) => COMPANY.test(a) && !originalCredit(a))) {
       cls = 'review';
       reason = "A company's name, not a person's";
     }
@@ -708,17 +778,27 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         reason = `Would drop ${dropped.join(', ')}, whom a record of this book credits as an author`;
       }
     }
-    const prop = withAi(
-      {
-        field: 'authors',
-        old: book.authors,
-        new: authors,
-        class: cls,
-        source: srcOf(fau, fau.auto && !fau.unconfirmed ? src : 'file'),
-        reason,
-      },
-      fau,
-    );
+    const prop = anth
+      ? ({
+          field: 'authors',
+          old: book.authors,
+          new: authors,
+          class: cls === 'review' && reason === LONG_AUTHOR_REASON ? 'review' : 'auto',
+          source: 'anthology',
+          reason: reason === LONG_AUTHOR_REASON ? reason : null,
+          evidence: { anthology: 'amazon' },
+        } as Stage4Proposal)
+      : withAi(
+          {
+            field: 'authors',
+            old: book.authors,
+            new: authors,
+            class: cls,
+            source: srcOf(fau, fau.auto && !fau.unconfirmed ? src : 'file'),
+            reason,
+          },
+          fau,
+        );
     push(prop, book.authors);
     // Rules 27: on a manga, confirmed authors that only add people Calibre holds as illustrators
     // (the manga's artist, written as its illustrator before manga D2's credits) move them to the
@@ -743,8 +823,80 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     // After push's guards (a value the cleanup wrote kept, a best guess listed): a reading for
     // authors held for review would not match the names Calibre shows (manga D2 rehearsal: 自省録
     // would have had the translator's reading beside マルクス・アウレーリウス).
+    // Cleanup leftovers, Q2: a manga's confirmed authors that keep everyone Calibre has and only
+    // add people the book's own BOOK☆WALKER page credits as authors (manga D2's credits, held by
+    // the rules-7 guard on a value the cleanup wrote: 163 manga-library books, mostly 原作 writers).
+    if (
+      prop.class === 'review' &&
+      prop.reason === 'Would replace a value the cleanup wrote' &&
+      mangaSure &&
+      fau.auto &&
+      !fau.unconfirmed &&
+      d.trace.mangaCredits === 'bookwalker' &&
+      book.authors.length > 0 &&
+      book.authors.every((b) => authors.some((a) => NA(a) === NA(b))) &&
+      added.length > 0 &&
+      added.every((a) =>
+        (bwCredits ?? []).some((c) => NA(c.name) === NA(a) && mangaCreditRole(c.role) === 'author'),
+      )
+    ) {
+      prop.class = 'auto';
+      prop.reason = null;
+      prop.evidence = { ...(prop.evidence ?? {}), credits: { added, by: 'bookwalker' } };
+      creditsMoved = true;
+    }
     if (prop.class === 'auto') authorsAfter = authors;
     if (prop.class === 'auto' && ndlCredits) ndlAuthorsAuto = true;
+    authorsProp = out.includes(prop) ? prop : null;
+  }
+
+  // Cleanup leftovers, item 3: a manga missing someone its series-mates hold as an author and its
+  // own record credits as one (not for the source: 原案/監修) gets that person, added after the
+  // names it has (ポーション頼みで生き延びます！ 第6話: 戸部淑). Never a name inside a joined name.
+  const originalAdd =
+    mangaSure &&
+    d.trace.mangaCredits === 'bookwalker' &&
+    !(authorsProp && authorsProp.class !== 'auto')
+      ? originals.filter(
+          (x) => !authorsAfter.some((a) => NA(a).includes(NA(x)) || NA(x).includes(NA(a))),
+        )
+      : [];
+  const seriesAdd = mangaSure
+    ? (input.seriesCredits ?? []).filter(
+        (x) =>
+          !authorsAfter.some((a) => NA(a).includes(NA(x)) || NA(x).includes(NA(a))) &&
+          !(authorsProp && authorsProp.class !== 'auto') &&
+          authorCreditedOwn(x, record, d),
+      )
+    : [];
+  const creditAdd = [
+    ...originalAdd,
+    ...seriesAdd.filter((x) => !originalAdd.some((o) => NA(o) === NA(x))),
+  ];
+  if (creditAdd.length) {
+    const next = [...authorsAfter, ...creditAdd];
+    if (authorsProp) {
+      authorsProp.new = next;
+      authorsProp.evidence = {
+        ...(authorsProp.evidence ?? {}),
+        creditsAdded: { series: seriesAdd, original: originalAdd },
+      };
+    } else {
+      push(
+        {
+          field: 'authors',
+          old: book.authors,
+          new: next,
+          class: 'auto',
+          source: 'credits-added',
+          reason: null,
+          evidence: { creditsAdded: { series: seriesAdd, original: originalAdd } },
+        },
+        book.authors,
+      );
+    }
+    authorsAfter = next;
+    creditsMoved = true;
   }
 
   // Illustrators (#illustrator)
@@ -1025,7 +1177,47 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     newSeries.name === chosenNow &&
     seriesKey(newSeries.name) === seriesKey(oldSeries.name) &&
     newSeries.index === oldSeries.index;
+  // Cleanup leftovers, item 4e (decision Q6 A): a booklet the cleanup wrote into a series of its
+  // own (「お兄ちゃんはおしまい! 小冊子」) goes to its main series on N.1 when its title prints the
+  // volume it came with (「…」お兄ちゃんはおしまい！7巻 特装版小冊子電子版 → 7.1) and that volume is in
+  // the library; else (no volume printed: ゆるゆり, 大室家) to review with the main series.
+  const booklet = bookletOf(book.title);
+  const bookletWritten =
+    !!booklet &&
+    fse.ai?.source !== 'user' &&
+    input.applied.has('series') &&
+    stillAsWritten('series', input.applied.get('series'), oldSeries) &&
+    oldSeries.name !== null &&
+    /小冊子/u.test(nfkc(oldSeries.name));
+  if (booklet && bookletWritten) {
+    const held = input.seriesHeld?.(booklet.series) ?? null;
+    const name = held?.name ?? booklet.series;
+    const at = booklet.volume !== null ? Math.round((booklet.volume + 0.1) * 100) / 100 : null;
+    const sure = at !== null && !!held?.numbers.has(booklet.volume!) && !held.numbers.has(at);
+    if (name !== oldSeries.name || at !== oldSeries.index) {
+      seriesProposed = true;
+      push(
+        {
+          field: 'series',
+          old: oldSeries,
+          new: { name, index: at },
+          class: sure ? 'auto' : 'review',
+          source: 'booklet',
+          reason: sure
+            ? null
+            : at === null
+              ? 'A booklet: its title prints no volume of the series'
+              : held?.numbers.has(at)
+                ? `Another book of the series is on ${at}`
+                : `Volume ${booklet.volume} of the series is not in the library`,
+          evidence: { booklet: { volume: booklet.volume } },
+        },
+        oldSeries,
+      );
+    }
+  }
   if (
+    !bookletWritten &&
     !rdbKept &&
     !onlyUnwrapped &&
     !onlyRespelled &&
@@ -1074,6 +1266,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         so.from === PART_PLACE ||
         so.from === SUBWORK_PLACE ||
         so.from === AMAZON_PLACE_SURE ||
+        so.from === EPISODE_PLACE ||
+        so.from === ISSUE_PLACE ||
         so.from.startsWith(`a side book ${SIDE_LISTED_SURE} after volume `) ||
         so.from.startsWith(`a side book ${SIDE_COUNTED} after volume `) ||
         so.from.startsWith(`a side book ${SIDE_AFTER_SIDE} after volume `) ||
@@ -1110,6 +1304,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !!so &&
       (so.from === 'its own title' ||
         so.from === 'its own title (上/中/下)' ||
+        so.from === EPISODE_PLACE ||
+        so.from === ISSUE_PLACE ||
         so.from.startsWith('an omnibus of volumes up to ') ||
         !!so.storeAgrees);
     const nameKept =
@@ -1551,6 +1747,8 @@ export function emptyValue(v: unknown): boolean {
 }
 
 /** Fields a value the cleanup wrote is kept in when deciding again (to review instead). */
+export const EDITION_LOST_REASON = "Would drop an edition word the book's own file prints";
+
 const WRITTEN_KEPT = new Set(['description', 'authors', 'illustrator', 'title', 'author_sort']);
 
 /** A company, not a person (「フランク出版」 as the author of a book Calibre had as Unknown). */

@@ -651,7 +651,12 @@ function languageProposal(cal: CalibreFacts, file: FileFacts): FieldProposal | n
       corrects: true,
     };
   if (cal.languages.length > 0) return null;
-  const langs = [...new Set(file.languages.map(calibreLanguage).filter((l): l is string => !!l))];
+  let langs = [...new Set(file.languages.map(calibreLanguage).filter((l): l is string => !!l))];
+  // Cleanup leftovers, item 5: an empty language is filled from the file's declared one, but a
+  // Japanese text the file declares another language is Japanese, as R5 decides by the text's own
+  // characters (the declared language kept after it when much of the text is Latin letters).
+  if (langs.length > 0 && japaneseText(file) && !langs.includes('jpn'))
+    langs = muchLatin(file) ? ['jpn', ...langs] : ['jpn'];
   if (langs.length === 0) return null;
   return {
     field: 'languages',

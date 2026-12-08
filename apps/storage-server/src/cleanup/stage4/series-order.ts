@@ -736,6 +736,54 @@ export function nextSide(base: number, used: ReadonlySet<number | null>): number
 }
 
 /** The choices for one series (its books share a seriesKey). */
+export const EPISODE_PLACE = 'an episode of its volume (V.0N)';
+export const ISSUE_PLACE = 'its issue (the year, then the issue)';
+
+const round4 = (x: number) => Math.round(x * 10000) / 10000;
+
+/**
+ * A magazine issue's number from its title: 2026年32号 → 2026.32, 2024年1月号 / 1月号（2024年）→
+ * 2024.01, 2024年1・2月合併号 → 2024.01, 2022年 10/17号 / 2022年4月14日号 → 2022.1017 / 2022.0414.
+ * Null for a title printing a running number (No.830, vol.52, 第3号, 電子版42号) or no issue.
+ */
+export function issueNumber(title: string): number | null {
+  const t = nfkc(title);
+  if (/(?:\bNo\.?|\bvol\.?|第)\s*\d+/iu.test(t) || /(?<![年月/\d\s])\s?\d{2,4}号/u.test(t))
+    return null;
+  let m = /((?:19|20)\d\d)\s*年\s*(\d{1,2})\s*(?:\/|月)\s*(\d{1,2})\s*日?\s*号/u.exec(t);
+  if (m) {
+    const [mo, d] = [Number(m[2]), Number(m[3])];
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31)
+      return round4(Number(m[1]) + (mo * 100 + d) / 10000);
+  }
+  m = /((?:19|20)\d\d)\s*年\s*(\d{1,2})\s*(?:[・･\-~〜～]\s*\d{1,2}\s*)?月\s*(?:合併)?\s*号/u.exec(
+    t,
+  );
+  if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12)
+    return round4(Number(m[1]) + Number(m[2]) / 100);
+  m = /(\d{1,2})\s*月\s*号\s*[（(]\s*((?:19|20)\d\d)\s*年?\s*[）)]/u.exec(t);
+  if (m && Number(m[1]) >= 1 && Number(m[1]) <= 12)
+    return round4(Number(m[2]) + Number(m[1]) / 100);
+  m = /((?:19|20)\d\d)\s*年\s*(\d{1,2})\s*(?:[・･-]\s*\d{1,2}\s*)?(?:合併)?\s*号/u.exec(t);
+  if (m && Number(m[2]) >= 1) return round4(Number(m[1]) + Number(m[2]) / 100);
+  return null;
+}
+
+/**
+ * A volume's episode in a title (分冊版/単話 after the volume, then 第N話): 「…探訪1（分冊版）【第5話】」
+ * → volume 1, episode 5. Null for anything else (an episode with no volume, a 分冊 numbered alone).
+ */
+export function episodeOf(title: string): { volume: number; episode: number } | null {
+  const m =
+    /(\d+)\s*[（(【〈<＜［[]?\s*(?:分冊版|単話版?)\s*[）)】〉>＞］\]]?\s*[【［[]?\s*第\s*(\d+)\s*話/u.exec(
+      nfkc(title),
+    );
+  if (!m) return null;
+  const volume = Number(m[1]);
+  const episode = Number(m[2]);
+  return episode >= 1 && episode <= 99 ? { volume, episode } : null;
+}
+
 export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
   if (!books.length) return [];
   const name = books[0].name;
@@ -2253,6 +2301,55 @@ export function orderSeries(books: SeriesBook[]): SeriesChoice[] {
       : !shown && books.some((b) => b.nameFrom === 'models' || b.nameFrom === 'guess')
         ? 'No book and no store shows this series name'
         : null;
+
+  // Cleanup leftovers, item 4a (the user's convention): an episode of a printed volume (分冊版 or
+  // 単話: 「デッキひとつで異世界探訪1（分冊版）【第5話】」) goes on V.0N beside the collected volume V
+  // that a book of the series holds (five episodes sat on 1 with volume 1). Taken in two places
+  // after the volume (≤ 99 episodes); a number another book holds goes to review. An episode with
+  // no collected volume beside it keeps the store's place (the other rules above).
+  const episodes = new Map<Work, number>();
+  for (const w of works) {
+    const ep = episodeOf(w.b.own[0] ?? w.b.title);
+    if (ep && w.b.indexFrom !== 'user') episodes.set(w, ep.volume + ep.episode / 100);
+  }
+  for (const [w, at] of episodes) {
+    const volume = Math.floor(at);
+    const collected = works.some(
+      (x) => !episodes.has(x) && x.index === volume && ownNumbers.get(x.b.uuid) === volume,
+    );
+    if (!collected || w.index === at) continue;
+    if (works.some((x) => x !== w && x.index === at)) {
+      w.review = `Two books on ${at}: an episode of volume ${volume}`;
+      continue;
+    }
+    w.index = at;
+    w.from = EPISODE_PLACE;
+    w.guess = false;
+    w.reason = null;
+    w.ours = true;
+  }
+  // Cleanup leftovers, item 4b (the user's convention): a magazine issue goes on its issue, the
+  // year then the issue in two places (サンデー 2026年32号 → 2026.32, 2024年1月号 → 2024.01, a
+  // combined 1・2月号 its first, a date-only issue year.MMDD), never a store's running place
+  // (ドラゴンマガジン 2021年11月号 was proposed 4); a title printing a running number (No.830,
+  // vol.52, 電子版42号) keeps the rules above. A number another book holds goes to review.
+  const issues = new Map<Work, number>();
+  for (const w of works) {
+    const at = w.b.indexFrom === 'user' ? null : issueNumber(w.b.own[0] ?? w.b.title);
+    if (at !== null) issues.set(w, at);
+  }
+  for (const [w, at] of issues) {
+    if (w.index === at) continue;
+    if (works.some((x) => x !== w && (issues.get(x) ?? x.index) === at)) {
+      w.review = `Two issues on ${at}`;
+      continue;
+    }
+    w.index = at;
+    w.from = ISSUE_PLACE;
+    w.guess = false;
+    w.reason = null;
+    w.ours = true;
+  }
 
   // A book whose series is not the cleanup's (Calibre's own or the user's) and has no number:
   // never changed, but listed (stop 1: 「地にはマのつく星が降る！」, 「倫敦スコーンの謎」).

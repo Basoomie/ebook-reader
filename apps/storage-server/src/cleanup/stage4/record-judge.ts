@@ -132,6 +132,81 @@ export function clearlyNotTheBook(book: BookFacts, query: string, rec: RecordFac
   return qn.size > 0 && tn.size > 0 && ![...qn].some((x) => tn.has(x));
 }
 
+/**
+ * The letters and digits of a title, for comparing two forms of it: width folded, punctuation,
+ * dashes, spaces and brackets dropped, lower case (「８６―エイティシックス―」 =
+ * 「86─エイティシックス─」, 「SHI－NO -シノ-」 = 「SHI-NO ─シノ─」).
+ */
+export function titleCore(t: string): string {
+  return nfkc(unescapeHtml(t))
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/** The length of the longest run of characters two strings share. */
+export function sharedRun(a: string, b: string): number {
+  if (!a || !b) return 0;
+  let best = 0;
+  let prev = new Array<number>(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = new Array<number>(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j++)
+      if (a[i - 1] === b[j - 1]) {
+        cur[j] = prev[j - 1] + 1;
+        if (cur[j] > best) best = cur[j];
+      }
+    prev = cur;
+  }
+  return best;
+}
+
+/** A text book and the store page it holds (cleanup leftovers, item 1). */
+export interface TextPageFacts {
+  /** The book's titles: the file's and the one stage 4 looked it up by. */
+  titles: string[];
+  /** The book's authors (Calibre's, as stage 4 looked it up). */
+  authors: string[];
+}
+
+/**
+ * A text book's BookWalker page that is clearly another book (cleanup leftovers, item 1,
+ * 2026-12-08): the judge refuses it (clearlyNotTheBook) AND the two share nothing that could
+ * make it the same work written another way: no run of `minShared` characters of their titles
+ * (letters and digits only) nor one title inside the other, and the page credits none of the
+ * book's authors. Measured on japanese-library's 6,804 text books whose page the judge refused:
+ * the 67 whose Calibre id or description came from that page were each the book, under a label
+ * or series name (「戦国ぼっち３（桜ノ杜ぶんこ）」, 「アフナスの貴石」 for 「クレギオン アフナスの
+ * 貴石」), another width or dash form, a ruby dropped (「学園忍法帖」), or a title that is the
+ * author's name (「難波利三」, by 「てんのじ村」: the two swapped in Calibre); none of them passes this.
+ */
+export function textPageNotTheBook(
+  book: BookFacts,
+  query: string,
+  rec: RecordFacts & { credits?: { role: string; name: string }[] | null },
+  facts: TextPageFacts,
+  minShared = 4,
+): boolean {
+  if (!clearlyNotTheBook(book, query, rec)) return false;
+  const page = titleCore(rec.title ?? '');
+  if (!page) return false;
+  const authors = facts.authors.map(titleCore).filter((a) => a.length >= 2);
+  // Calibre's title and author swapped (「難波利三」 by 「てんのじ村」): the page named after the author.
+  if (authors.some((a) => a === page)) return false;
+  // The page's title printed on the book's own pages (its title page, its colophon).
+  if (page.length >= minShared && titleCore(book.text).includes(page)) return false;
+  for (const t of facts.titles) {
+    const core = titleCore(t);
+    // A title that is only the author's name (or nothing) says nothing about the book.
+    if (!core || authors.some((a) => core === a || a.includes(core))) return false;
+    if (core.includes(page) || page.includes(core)) return false;
+    if (sharedRun(core, page) >= Math.min(minShared, core.length, page.length)) return false;
+  }
+  const credited = (rec.credits ?? []).map((c) => titleCore(c.name)).filter(Boolean);
+  if (authors.some((a) => credited.some((c) => c === a || c.includes(a) || a.includes(c))))
+    return false;
+  return true;
+}
+
 /** Whether a new record should replace the one a book has: only one that fits it better. */
 export function replaces(book: BookFacts, current: RecordFacts | null, next: RecordFacts): boolean {
   const n = recordFit(book, next);

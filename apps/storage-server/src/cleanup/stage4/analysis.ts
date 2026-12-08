@@ -90,6 +90,7 @@ import {
   isMangaRecord,
   clearlyNotTheBook,
   replaces,
+  textPageNotTheBook,
   type BookFacts,
 } from './record-judge';
 import {
@@ -129,7 +130,7 @@ import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
 import type { KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
-import { N } from '../title-rules';
+import { N, NA } from '../title-rules';
 import { seriesGroupKey, type LinkFacts } from './link-rules';
 import {
   MEASURED_V3,
@@ -304,6 +305,11 @@ export interface Stage4Progress {
    * looked up like any book of the analysis.
    */
   errorRead?: ErrorReadState;
+  /**
+   * Text books' BOOK☆WALKER pages that are clearly another book (TEXT_PAGES_VERSION,
+   * textPagesStep): set aside, the book proposed again without them.
+   */
+  textPages?: TextPagesState;
   /** Books listed to look up again (stage4/relook.ts) read so far, before their lookups start. */
   relookOpened?: number;
   /** Books the final pass has proposed again (for its time left). */
@@ -530,6 +536,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
     ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
     errorRead: doneErrorRead(),
+    textPages: doneTextPages(),
   };
 }
 
@@ -640,9 +647,50 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     (p.reread.version ?? 0) >= REREAD_VERSION &&
     (p.ndlRoles?.version ?? 0) >= NDL_ROLES_VERSION &&
     p.errorRead?.phase === 'done' &&
-    (p.errorRead.version ?? 0) >= ERROR_READ_VERSION
+    (p.errorRead.version ?? 0) >= ERROR_READ_VERSION &&
+    p.textPages?.phase === 'done' &&
+    (p.textPages.version ?? 0) >= TEXT_PAGES_VERSION
   );
 }
+
+/**
+ * Text books' BOOK☆WALKER pages that are another book (textPagesStep). 1 (cleanup leftovers,
+ * 2026-12-08): manga D2 set such pages aside for manga only; 6,804 of japanese-library's text
+ * books held one the judge refuses (mostly magazines: 「週刊東洋経済」, 「DiamondWEEKLY」), and the
+ * models read its credits and description. Only the pages record-judge.ts textPageNotTheBook
+ * calls clearly another book are set aside: the judge alone refused 67 books' own pages.
+ */
+export const TEXT_PAGES_VERSION = 1;
+
+export interface TextPagesState {
+  phase: 'running' | 'done';
+  version: number;
+  /** The last book passed (calibre_uuid order). */
+  cursor: string;
+  /** Books passed, of the proposed books when the pass began. */
+  done: number;
+  total: number;
+  /** Pages set aside (the book proposed again without them). */
+  setAside: number;
+  /** Pages the judge refuses that the pass keeps (they share a title or an author). */
+  kept: number;
+  startedAt?: number;
+}
+
+function doneTextPages(): TextPagesState {
+  return {
+    phase: 'done',
+    version: TEXT_PAGES_VERSION,
+    cursor: '',
+    done: 0,
+    total: 0,
+    setAside: 0,
+    kept: 0,
+  };
+}
+
+/** Books the text pages' pass looks at a step. */
+const TEXT_PAGES_CHUNK = 200;
 
 /**
  * The failed file reads' one-time pass (errorReadStep). 1 (2026-12-03): new arrivals read their
@@ -966,6 +1014,7 @@ export class Stage4Analysis {
       ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
       reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
       errorRead: doneErrorRead(),
+      textPages: doneTextPages(),
     } as Stage4Progress;
   }
 
@@ -1203,7 +1252,9 @@ export class Stage4Analysis {
       else if (p.reread?.phase !== 'done' || (p.reread.version ?? 0) < REREAD_VERSION)
         await this.rereadStep(p);
       else if ((p.ndlRoles?.version ?? 0) < NDL_ROLES_VERSION) await this.ndlRolesStep(p);
-      else await this.errorReadStep(p);
+      else if (p.errorRead?.phase !== 'done' || (p.errorRead.version ?? 0) < ERROR_READ_VERSION)
+        await this.errorReadStep(p);
+      else await this.textPagesStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
@@ -2741,10 +2792,80 @@ export class Stage4Analysis {
       takenOff: this.takenOff(p.libraryId, uuid),
       otherVolume,
       seriesOrder: seriesChoiceOf(this.db, p.libraryId, uuid),
+      seriesCredits: this.seriesCredits(book, settings),
+      seriesHeld: (name: string) => this.seriesHeld(name),
       sameDistance: settings.covers.sameDistance,
       smallCoverPx: settings.fetch.smallCoverPx,
     });
     return { proposals, decision };
+  }
+
+  private creditsCache: {
+    snapshot: unknown;
+    extras: unknown;
+    bySeries: Map<string, { books: number; names: Map<string, { name: string; n: number }> }>;
+    byKey: Map<string, { name: string; numbers: Set<number> }>;
+  } | null = null;
+  /** Cleanup leftovers, item 4e: a series of this library by name (Calibre's spelling, numbers). */
+  private seriesHeld(name: string): { name: string; numbers: ReadonlySet<number> } | null {
+    this.seriesTables();
+    return this.creditsCache?.byKey.get(seriesKey(name)) ?? null;
+  }
+  private seriesTables(): void {
+    if (!this.snapshot || !this.extras) return;
+    if (this.creditsCache?.snapshot === this.snapshot && this.creditsCache.extras === this.extras)
+      return;
+
+    const bySeries = new Map<
+      string,
+      { books: number; names: Map<string, { name: string; n: number }> }
+    >();
+    for (const b of this.snapshot.books.values()) {
+      const s = this.extras.get(b.calibreId)?.series;
+      if (!s) continue;
+      let e = bySeries.get(s);
+      if (!e) bySeries.set(s, (e = { books: 0, names: new Map() }));
+      e.books++;
+      for (const a of new Set(b.authors.map((x) => NA(x)))) {
+        const name = b.authors.find((x) => NA(x) === a) ?? a;
+        const c = e.names.get(a);
+        if (c) c.n++;
+        else e.names.set(a, { name, n: 1 });
+      }
+    }
+    const byKey = new Map<string, { name: string; numbers: Set<number> }>();
+    for (const b of this.snapshot.books.values()) {
+      const x = this.extras.get(b.calibreId);
+      if (!x?.series) continue;
+      const k = seriesKey(x.series);
+      let e = byKey.get(k);
+      if (!e) byKey.set(k, (e = { name: x.series, numbers: new Set() }));
+      e.numbers.add(x.seriesIndex ?? 1);
+    }
+    this.creditsCache = { snapshot: this.snapshot, extras: this.extras, bySeries, byKey };
+  }
+
+  /**
+   * Cleanup leftovers, item 3: the people most of the book's series-mates (Calibre's series, this
+   * library) hold as authors, the book itself not counted: at least
+   * settings.checks.seriesCreditShare of them and seriesCreditMinBooks books. Built once per
+   * snapshot.
+   */
+  private seriesCredits(book: Stage2Book, settings: CleanupSettings): string[] {
+    const series = this.extras?.get(book.calibreId)?.series ?? null;
+    if (!series || !this.snapshot || !this.extras) return [];
+    this.seriesTables();
+    const e = this.creditsCache!.bySeries.get(series);
+    if (!e) return [];
+    const own = new Set(book.authors.map((x) => NA(x)));
+    const mates = e.books - 1;
+    const { seriesCreditShare: share, seriesCreditMinBooks: min } = settings.checks;
+    const out: string[] = [];
+    for (const [key, c] of e.names) {
+      if (own.has(key)) continue;
+      if (c.n >= min && c.n >= share * mates) out.push(c.name);
+    }
+    return out;
   }
 
   private mergedCache: {
@@ -4378,6 +4499,76 @@ export class Stage4Analysis {
    * AI step and proposed like any book; stage 4's own On writes it. A book no longer in Calibre
    * with an EPUB, or a file still unreadable, stays 'error' (counted on the card).
    */
+  private async textPagesStep(p: Stage4Progress): Promise<void> {
+    const db = this.db;
+    const t = performance.now();
+    let st =
+      p.textPages?.phase === 'running' && p.textPages.version === TEXT_PAGES_VERSION
+        ? p.textPages
+        : null;
+    if (!st) {
+      const total = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM stage4_books WHERE library_id = ? AND state = 'proposed'`,
+          )
+          .get(p.libraryId) as { n: number }
+      ).n;
+      st = { ...doneTextPages(), phase: 'running', total, startedAt: Date.now() };
+    }
+    p.textPages = st;
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid FROM stage4_books
+         WHERE library_id = ? AND state = 'proposed' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT ?`,
+      )
+      .all(p.libraryId, st.cursor, TEXT_PAGES_CHUNK) as { calibre_uuid: string }[];
+    if (!rows.length) {
+      p.textPages = { ...st, phase: 'done', version: TEXT_PAGES_VERSION };
+      this.log(
+        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (kept as possibly the book: ${st.kept})`,
+      );
+      addTime(p, 'text pages', performance.now() - t);
+      return;
+    }
+    this.loadSnapshot(p.libraryId);
+    const mangaLibrary = isMangaLibrary(db, p.libraryId);
+    const minShared = getSettings(db).checks.textPageMinShared;
+    const slicer = new Slicer(p);
+    for (const r of rows) {
+      await slicer.maybeYield();
+      st.cursor = r.calibre_uuid;
+      st.done++;
+      const book = this.book(r.calibre_uuid);
+      if (!book) continue;
+      const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
+      const cur = ev?.bookwalker.detail;
+      if (!ev || !cur?.url || !cur.title || !ev.query.text_book) continue;
+      if (isMangaBook(db, p.libraryId, r.calibre_uuid, mangaLibrary)) continue;
+      const facts = this.bookFacts(p, { uuid: r.calibre_uuid }, ev);
+      const rec = { ...bwFacts(cur), credits: cur.credits ?? null };
+      if (!clearlyNotTheBook(facts, ev.query.title, rec)) continue;
+      const titles = [facts.title, ev.query.title, book.title];
+      if (
+        !textPageNotTheBook(
+          facts,
+          ev.query.title,
+          rec,
+          { titles, authors: book.authors },
+          minShared,
+        )
+      ) {
+        st.kept++;
+        continue;
+      }
+      setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+      this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
+      await this.proposeBook(p, r.calibre_uuid);
+      st.setAside++;
+    }
+    addTime(p, 'text pages', performance.now() - t);
+  }
+
   private async errorReadStep(p: Stage4Progress): Promise<void> {
     const db = this.db;
     const t = performance.now();

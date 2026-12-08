@@ -130,6 +130,22 @@ export function authorCredited(name: string, r: RefRecord, d: Stage4Decision): b
   );
 }
 
+/**
+ * Cleanup leftovers, item 3: a record of this book credits the person as one of its authors, and
+ * never for the source alone (原案, キャラクター原案, 監修: ゼロマキナ's Deino stays out).
+ */
+export function authorCreditedOwn(name: string, r: RefRecord, d: Stage4Decision): boolean {
+  if (!authorCredited(name, r, d)) return false;
+  const bw = ownBookwalkerCredits(r, d);
+  const roles = [
+    ...(bw ? rolesOf(name, bw) : []),
+    ...amazonCredits(r, d)
+      .filter((a) => NA(a.name) === NA(name))
+      .map((a) => a.role),
+  ];
+  return !roles.some((x) => /原案|監修/u.test(nfkc(x)));
+}
+
 /** Credited on the book's own page only with a design role (メカデザイン), never with pictures. */
 export function designOnly(name: string, credits: readonly Credit[] | null): boolean {
   if (!credits) return false;

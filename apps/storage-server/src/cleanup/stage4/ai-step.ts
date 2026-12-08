@@ -191,8 +191,11 @@ export function stage4AskKey(db: Database.Database): string {
  * the series-order follow-up: 11,991 books were asked again for nothing).
  * 3: the same evidence, built again so the questions build 2 never queued are asked (its
  * restart kept the ask key: 503 books' new evidence went unasked).
+ * 4 (cleanup leftovers, 2026-12-08): after the text pages' pass (analysis.ts TEXT_PAGES_VERSION)
+ * set aside text books' BOOK☆WALKER pages that are another book: only those books' evidence
+ * changes, so only they are asked again.
  */
-export const STAGE4_EVIDENCE_BUILD = 3;
+export const STAGE4_EVIDENCE_BUILD = 4;
 const evidenceBuildOf = (ai: Stage4AiProgress) => ai.evidenceBuild ?? 1;
 
 /** What the decisions depend on besides the answers: decided again when it changes. */
