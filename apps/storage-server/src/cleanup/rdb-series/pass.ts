@@ -770,6 +770,8 @@ export class RdbSeriesPass {
             ? ((label.get(isbn) as { label: string | null } | undefined)?.label ?? null)
             : null,
           own: ownEditionOf(amazon),
+          id: r.calibre_id,
+          listed: !!r.bid,
         });
       }
       this.tally.cursor = rows[rows.length - 1].calibre_uuid;
@@ -830,9 +832,28 @@ export class RdbSeriesPass {
     );
     const now = Date.now();
     this.db.transaction(() => {
-      for (const [uuid, d] of t.decide())
+      for (const [uuid, d] of t.decide((h, b) => this.textHolds(h, b)))
         set.run(d.outcome, d.name, d.index, d.why, now, this.lib, uuid);
     })();
+  }
+
+  /** Stage 3's last measure: holder's text holds held's whole (>= 0.9), not the other way (<= 0.75). */
+  private textHolds(holderId: number, heldId: number): boolean {
+    const r = this.db
+      .prepare(
+        `SELECT a_id, a_in_b, b_in_a FROM content_pairs INDEXED BY content_pairs_books
+         WHERE analysis_id = (SELECT analysis_id FROM content_pairs WHERE library_id = ? ORDER BY id DESC LIMIT 1)
+           AND ((a_id = ? AND b_id = ?) OR (a_id = ? AND b_id = ?)) AND a_in_b IS NOT NULL`,
+      )
+      .get(this.lib, holderId, heldId, heldId, holderId) as
+      | { a_id: number; a_in_b: number; b_in_a: number }
+      | undefined;
+    if (!r) return false;
+    const heldIn = r.a_id === heldId ? r.a_in_b : r.b_in_a;
+    const holderIn = r.a_id === heldId ? r.b_in_a : r.a_in_b;
+    // The held book is a volume of the other edition, not a short, sample or part (at least 35 %
+    // of the holder: 鹿の王 文庫 3, 4 are 44-57 % of 下; 魔弾 7, 8 are 28-30 % of a 第3章 set).
+    return heldIn >= 0.9 && holderIn <= 0.75 && holderIn >= 0.35;
   }
 
   /** Two books given one number of one series under different titles: both go to review. */

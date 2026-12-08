@@ -665,6 +665,10 @@ export interface EditionBook {
    * edition's own.
    */
   own?: OwnEdition | null;
+  /** The book's Calibre id (stage 3's text measures are by id). */
+  id?: number;
+  /** Rule A matched the book to a RanobeDB entry of its own. */
+  listed?: boolean;
 }
 
 export interface OwnEdition {
@@ -735,7 +739,9 @@ export class EditionTally {
     this.bySeries.set(b.series, l);
   }
 
-  decide(): Map<string, EditionDecision> {
+  decide(
+    holds: (holderId: number, heldId: number) => boolean = () => false,
+  ): Map<string, EditionDecision> {
     const out = new Map<string, EditionDecision>();
     for (const [series, books] of this.bySeries) {
       const key = squashed(series);
@@ -856,6 +862,72 @@ export class EditionTally {
             why: 'A side book of the edition',
           });
     }
+    this.unlistedEditions(out, holds);
     return out;
+  }
+
+  /**
+   * Rule B, the edition RanobeDB doesn't list (2026-12-08, the user: "follow RanobeDB as with
+   * 本好き"): RanobeDB lists 鹿の王 as the hardcover 上, 下, 水底の橋; 角川文庫 splits the same text
+   * into 1-4. A book of a series that RanobeDB doesn't list (no entry of its own), whose whole text
+   * a listed book of the series holds (stage 3: held >= 0.9 one way, <= 0.75 the other: another
+   * edition's volume, never a copy, and at least 35 % of the holder: never a short, sample or part), goes to 「<series>(<its imprint>)」 by openBD's label of its own
+   * ISBN, on the number its title prints. Every such book of the series must name one imprint and
+   * print its own whole number, none two on one number, else review. Series with no RanobeDB entry
+   * (鳴門秘帖) and books another rule decided stay as they are.
+   */
+  private unlistedEditions(
+    out: Map<string, EditionDecision>,
+    holds: (holderId: number, heldId: number) => boolean,
+  ): void {
+    for (const [series, books] of this.bySeries) {
+      const listed = books.filter((b) => b.listed && b.id !== undefined);
+      if (!listed.length) continue;
+      const side = (b: EditionBook) =>
+        isSideTitle(b.title, series) || SIDE_BOOK.test(b.title.normalize('NFKC'));
+      const moving = books.filter(
+        (b) =>
+          !b.listed &&
+          b.id !== undefined &&
+          !out.has(b.uuid) &&
+          !side(b) &&
+          listed.some(
+            (l) =>
+              // the holder is a volume of its own edition (never an omnibus N.9 of the same
+              // imprint: 幼女無双 2.9 holds 1 and 2) under another imprint
+              l.index !== null &&
+              Number.isInteger(l.index) &&
+              imprintName(l.label) !== imprintName(b.label) &&
+              holds(l.id!, b.id!),
+          ),
+      );
+      if (!moving.length) continue;
+      const imprints = new Set(moving.map((b) => imprintName(b.label)));
+      const imprint = imprints.size === 1 ? [...imprints][0] : null;
+      const nums = moving.map((b) => printedNumber(b.title, series));
+      const whole = nums.every((n) => n !== null && Number.isInteger(n));
+      const unique = new Set(nums).size === nums.length;
+      moving.forEach((b, i) => {
+        const name = imprint ? `${series}(${imprint})` : series;
+        out.set(
+          b.uuid,
+          imprint && whole && unique
+            ? {
+                outcome: 'edition',
+                name,
+                index: nums[i],
+                why: `Another edition, not on RanobeDB: ${imprint}`,
+              }
+            : {
+                outcome: 'review',
+                name,
+                index: null,
+                why: !imprint
+                  ? 'Another edition, not on RanobeDB: its imprint is not known'
+                  : 'Another edition, not on RanobeDB: its volumes print no number of their own',
+              },
+        );
+      });
+    }
   }
 }
