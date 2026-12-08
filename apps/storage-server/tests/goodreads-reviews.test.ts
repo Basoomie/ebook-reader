@@ -58,6 +58,20 @@ describe('the language check (lang.ts)', () => {
     expect(isEnglish('とても面白かった')).toBe(false);
     expect(isEnglish('★★★★★')).toBe(false);
     expect(isEnglish('')).toBe(false);
+    // Measured on every cached review: short English kept, other languages' words dropped.
+    expect(isEnglish("Five stars only because six weren't available.")).toBe(true);
+    expect(isEnglish('Starts well, becomes trite, ends delusional.')).toBe(true);
+    expect(isEnglish('Bardzo mądre to było')).toBe(false);
+    expect(
+      isEnglish(
+        'Enkelt budskap, relativt god historie for å fortelle budskapet. Ingenting nytt her, men underholdende lesing.',
+      ),
+    ).toBe(false);
+    expect(
+      isEnglish(
+        'Conclusie: je moet verhalen vertellen om je product of dienst te verkopen. Zover was ik al.',
+      ),
+    ).toBe(false);
   });
 
   it('blurs announced spoilers, never the verb, and a denial cancels only its own words', () => {
@@ -69,6 +83,10 @@ describe('the language check (lang.ts)', () => {
       'Great book. *spoiler* she lives',
       'Spoilers ahead!',
       'Contains spoilers for book one.',
+      'Beware, spoilers and CAPS LOCK OF FURY AHEAD',
+      'Slight spoilers in the second half.',
+      'There is gonna be spoilery stuff here.',
+      "If you don't want to be spoiled for the ending, stop here.",
     ])
       expect(announcesSpoilers(t), t).toBe(true);
     for (const t of [
@@ -78,6 +96,7 @@ describe('the language check (lang.ts)', () => {
       'I will try not to spoil anything.',
       'A spoiler-free review: read it.',
       'Without spoilers: it is wonderful.',
+      "My notes below aren't spoilery at all.",
     ])
       expect(announcesSpoilers(t), t).toBe(false);
     // A denial in one place, a warning in another: still blurred.
