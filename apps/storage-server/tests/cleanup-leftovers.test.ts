@@ -11,7 +11,14 @@ import {
   sameButEditions,
   withoutEditions,
 } from '../src/cleanup/stage4/edition-words';
-import { episodeOf, issueNumber } from '../src/cleanup/stage4/series-order';
+import {
+  EPISODE_PLACE,
+  ISSUE_PLACE,
+  episodeOf,
+  issueNumber,
+  orderSeries,
+  type SeriesBook,
+} from '../src/cleanup/stage4/series-order';
 import { anthologyAuthors, bookletOf } from '../src/cleanup/stage4/anthology';
 import { textPageNotTheBook } from '../src/cleanup/stage4/record-judge';
 
@@ -62,6 +69,31 @@ describe('item 2: edition words the file prints', () => {
     expect(putEditionsBack('穏やかな終末:1', '穏やかな終末【通常版】:1')).toBe(
       '穏やかな終末【通常版】:1',
     );
+    // After the whole title: past its closing wave dash (live copy, 2026-12-08: 22022, 28117).
+    expect(
+      putEditionsBack(
+        'またね。～もう会えなくても、君との恋を忘れない～',
+        'またね。～もう会えなくても、君との恋を忘れない～【スターツ出版文庫版】',
+      ),
+    ).toBe('またね。～もう会えなくても、君との恋を忘れない～【スターツ出版文庫版】');
+    expect(
+      putEditionsBack(
+        '世界で唯一の加護が開花するなんて聞いてません！～',
+        '世界で唯一の加護が開花するなんて聞いてません！～【特別版】',
+      ),
+    ).toBe('世界で唯一の加護が開花するなんて聞いてません！～【特別版】');
+    expect(putEditionsBack('大逆転 ～2', '大逆転 ～2【通常版】')).toBe('大逆転 ～2【通常版】');
+    expect(putEditionsBack('賢者の書', '賢者の書（新装版）')).toBe('賢者の書（新装版）');
+    // A space only where the file has one; a digital edition is a store note (manga-library).
+    expect(
+      putEditionsBack('スーパーの裏でヤニ吸うふたり 6巻', 'スーパーの裏でヤニ吸うふたり 6巻通常版'),
+    ).toBe('スーパーの裏でヤニ吸うふたり 6巻通常版');
+    expect(putEditionsBack('裏モノJAPAN1112', '裏モノJAPAN1112 一般版')).toBe(
+      '裏モノJAPAN1112 一般版',
+    );
+    expect(
+      putEditionsBack('年下わんこは噛みつかない', '年下わんこは噛みつかない【デジタル特装版】'),
+    ).toBeNull();
     // Another title is never touched.
     expect(putEditionsBack('別の本', '裏モノJAPAN 一般版')).toBeNull();
   });
@@ -104,6 +136,65 @@ describe('item 4d: anthology contributors', () => {
         dec,
       ),
     ).toEqual(['ねことうふ', '甲', '乙']);
+  });
+  it('never drops a contributor Calibre holds, a joined name read as its people', () => {
+    const bwOnly = (credits: { role: string; name: string }[]) =>
+      ({
+        amazon: null,
+        bookwalker: { detail: { title: 'リコリス・リコイル 公式コミックアンソロジー', credits } },
+        file: { creators: [] },
+      }) as never;
+    const bwDec = {
+      ...dec,
+      trace: { ...dec.trace, cleaned: { ...dec.trace.cleaned, bookwalker: true } },
+    } as never;
+    expect(
+      anthologyAuthors(
+        book('リコリス・リコイル 公式コミックアンソロジー', ['いみぎむる', 'ikra', 'たもりただぢ']),
+        bwOnly([
+          { role: '著者', name: 'いみぎむる' },
+          { role: '原作', name: 'Spider Lily' },
+        ]),
+        bwDec,
+      ),
+    ).toBeNull();
+    expect(
+      anthologyAuthors(
+        book('リコリス・リコイル 公式コミックアンソロジー', ['クロ/ホタテユウキ/いけ']),
+        bwOnly([
+          { role: '著', name: 'クロ' },
+          { role: '著', name: 'ホタテユウキ' },
+        ]),
+        bwDec,
+      ),
+    ).toBeNull();
+  });
+  it("never takes as an author someone the book's own file credits as its illustrator", () => {
+    const r = {
+      amazon: {
+        product: {
+          title: 'VS.こち亀 ノベライズアンソロジー',
+          authors: [
+            { name: '秋本治', role: '著' },
+            { name: '赤塚不二夫', role: '著' },
+            { name: '浅野直之', role: '著' },
+            { name: '朝井リョウ', role: '著' },
+          ],
+        },
+      },
+      bookwalker: null,
+      file: {
+        creators: [
+          { name: '浅野直之', role: 'ill' },
+          { name: '秋本治', role: 'aut' },
+          { name: '赤塚不二夫', role: 'aut' },
+          { name: '朝井リョウ', role: 'aut' },
+        ],
+      },
+    } as never;
+    expect(
+      anthologyAuthors(book('VS.こち亀 ノベライズアンソロジー', ['秋本治', '朝井リョウ']), r, dec),
+    ).toEqual(['秋本治', '赤塚不二夫', '朝井リョウ']);
   });
   it('never drops someone a record credits, nor takes a placeholder', () => {
     expect(
@@ -203,5 +294,66 @@ describe('item 5: an empty language on a Japanese text', () => {
   });
   it('leaves a language Calibre has', () => {
     expect(lang(cal({ languages: ['jpn'] }), file())).toBeUndefined();
+  });
+});
+
+describe('items 4a and 4b through the series step', () => {
+  let n = 0;
+  const DECK = 'デッキひとつで異世界探訪';
+  const sb = (p: Partial<SeriesBook> & { title: string }): SeriesBook => {
+    n++;
+    return {
+      uuid: `b${n}`,
+      calibreId: n,
+      name: DECK,
+      index: 1,
+      indexFrom: 'store',
+      nameFrom: 'store',
+      kind: 'full',
+      own: [p.title],
+      titleFrom: 'file',
+      authors: ['著者'],
+      records: [],
+      storeSeries: [DECK],
+      pool: [],
+      date: null,
+      ...p,
+    };
+  };
+  it('episodes of volume 1 go on 1.0N beside volume 1, automatically', () => {
+    const books = [
+      sb({ title: `${DECK} 1` }),
+      sb({ title: `${DECK}1（分冊版）【第1話】` }),
+      sb({ title: `${DECK}1（分冊版）【第2話】` }),
+    ];
+    const c = new Map(orderSeries(books).map((x) => [x.uuid, x]));
+    expect(c.get(books[1].uuid)).toMatchObject({ index: 1.01, from: EPISODE_PLACE });
+    expect(c.get(books[1].uuid)?.review).toBeUndefined();
+    expect(c.get(books[2].uuid)).toMatchObject({ index: 1.02, from: EPISODE_PLACE });
+    expect(c.get(books[2].uuid)?.review).toBeUndefined();
+  });
+  // As live (ドラゴンマガジン 2022年9月号: the models' running numbers 7 and 9, in review).
+  it('magazine issues by the issue', () => {
+    const MAG = 'ドラゴンマガジン';
+    const books = [
+      sb({
+        name: MAG,
+        storeSeries: [MAG],
+        index: 7,
+        indexFrom: 'models',
+        title: `${MAG} 2022年9月号`,
+      }),
+      sb({
+        name: MAG,
+        storeSeries: [MAG],
+        index: 9,
+        indexFrom: 'models',
+        title: `${MAG} 2023年5月号`,
+      }),
+    ];
+    const c = new Map(orderSeries(books).map((x) => [x.uuid, x]));
+    expect(c.get(books[0].uuid)).toMatchObject({ index: 2022.09, from: ISSUE_PLACE });
+    expect(c.get(books[1].uuid)).toMatchObject({ index: 2023.05, from: ISSUE_PLACE });
+    expect(c.get(books[0].uuid)?.review).toBeUndefined();
   });
 });

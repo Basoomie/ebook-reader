@@ -38,8 +38,8 @@ const WORDS = [
 const WORD = new RegExp(WORDS.join('|'), 'gu');
 const OPEN = '(（[［【〔〈<＜';
 const CLOSE = ')）]］】〕〉>＞';
-/** A store note of the e-book before the word: 電子特別版, 電子限定！…特装版. */
-const EBOOK_NOTE = /電子/u;
+/** A store note of the e-book before the word: 電子特別版, 電子限定！…特装版, 【デジタル特装版】. */
+const EBOOK_NOTE = /電子|デジタル/u;
 
 export interface EditionMark {
   word: string;
@@ -120,7 +120,12 @@ export function putEditionsBack(title: string, file: string): string | null {
     // closes them (「！」, 「）」), never past a space or an opening bracket.
     let i = 0;
     let n = 0;
-    if (before > 0) {
+    if (before > 0 && before === titleCore(withoutEditions(file)).length) {
+      // After every word of the title: at its end, past closing marks the core doesn't count
+      // (「…忘れない～【スターツ出版文庫版】」), before what the file still has after the mark.
+      const after = withoutEditions(file.slice(m.end)).trim();
+      i = after && out.endsWith(after) ? out.length - after.length : out.length;
+    } else if (before > 0) {
       for (; i < out.length && n < before; i++) n += titleCore(out[i]).length;
       while (i < out.length && CLOSING.includes(out[i])) i++;
     }
@@ -130,8 +135,11 @@ export function putEditionsBack(title: string, file: string): string | null {
     const last = CLOSE.indexOf(text[text.length - 1]);
     if (pair >= 0 && last >= 0 && pair !== last) text = `${OPEN[last]}${text.slice(1)}`;
     const bare = !OPEN.includes(text[0]);
-    const left = bare && i > 0 && !/\s/u.test(out[i - 1]) ? ' ' : '';
-    const right = bare && i < out.length && !/\s/u.test(out[i]) ? ' ' : '';
+    // A space beside a bare word only where the file has one (「6巻通常版」 stays as written).
+    const left =
+      bare && i > 0 && !/\s/u.test(out[i - 1]) && /\s/u.test(file[m.start - 1] ?? '') ? ' ' : '';
+    const right =
+      bare && i < out.length && !/\s/u.test(out[i]) && /\s/u.test(file[m.end] ?? '') ? ' ' : '';
     out = `${out.slice(0, i)}${left}${text}${right}${out.slice(i)}`;
   }
   return out.replace(/\s{2,}/gu, ' ').trim();

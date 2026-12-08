@@ -33,7 +33,21 @@ export function anthologyAuthors(
       ),
     ].map((n) => NA(normalizeName(n))),
   );
-  const pick = (names: string[]): string[] | null => {
+  // People the book's own file credits only in another role (its illustrators, 'ill'): never
+  // its authors, whatever the store lists (VS.こち亀: Amazon lists its 12 illustrators 「著」
+  // beside the 8 writers; live copy, 2026-12-08).
+  const creators = r.file?.creators ?? [];
+  const asAuthor = new Set(
+    creators.filter((c) => !c.role || c.role === 'aut').map((c) => NA(normalizeName(c.name))),
+  );
+  const otherRole = new Set(
+    creators
+      .filter((c) => c.role && c.role !== 'aut')
+      .map((c) => NA(normalizeName(c.name)))
+      .filter((k) => !asAuthor.has(k)),
+  );
+  const pick = (all: string[]): string[] | null => {
+    const names = all.filter((n) => !otherRole.has(NA(n)));
     const list = [...new Map(names.map((n) => [NA(n), n])).values()].filter((n) => n !== '');
     if (list.length < 2 || list.some((n) => PLACEHOLDER.test(nfkc(n)))) return null;
     const keys = new Set(list.map((n) => NA(n)));
@@ -42,6 +56,14 @@ export function anthologyAuthors(
       (a) => !keys.has(NA(a)) && !PLACEHOLDER.test(nfkc(a)) && credited.has(NA(a)),
     );
     if (dropped.length) return null;
+    // Nor anyone Calibre holds, a joined name read as the people it joins (live copy, 2026-12-08:
+    // リコリス・リコイル アンソロジー's 10 contributors against BOOK☆WALKER's 2 credits, メイドイン
+    // アビス's 17 in one 「/」 name against 6): the user's convention adds contributors, never drops.
+    const held = book.authors
+      .flatMap((a) => nfkc(a).split(/[/／、,，&┴]/u))
+      .map((a) => normalizeName(a.trim()))
+      .filter((a) => a !== '' && !PLACEHOLDER.test(a));
+    if (held.some((a) => !keys.has(NA(a)))) return null;
     // The same people already: nothing to change.
     const same = book.authors.length === list.length && book.authors.every((a) => keys.has(NA(a)));
     return same ? null : list;

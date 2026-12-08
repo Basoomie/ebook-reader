@@ -836,8 +836,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       book.authors.length > 0 &&
       book.authors.every((b) => authors.some((a) => NA(a) === NA(b))) &&
       added.length > 0 &&
-      added.every((a) =>
-        (bwCredits ?? []).some((c) => NA(c.name) === NA(a) && mangaCreditRole(c.role) === 'author'),
+      added.every(
+        (a) =>
+          // One person's name only: a credit joining several (「経験値/TYPE-MOON」) stays held.
+          !/[/／×&＆、,，]/u.test(nfkc(a)) &&
+          (bwCredits ?? []).some(
+            (c) => NA(c.name) === NA(a) && mangaCreditRole(c.role) === 'author',
+          ),
       )
     ) {
       prop.class = 'auto';
@@ -864,6 +869,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   const seriesAdd = mangaSure
     ? (input.seriesCredits ?? []).filter(
         (x) =>
+          !/[/／×&＆、,，]/u.test(nfkc(x)) &&
           !authorsAfter.some((a) => NA(a).includes(NA(x)) || NA(x).includes(NA(a))) &&
           !(authorsProp && authorsProp.class !== 'auto') &&
           authorCreditedOwn(x, record, d),

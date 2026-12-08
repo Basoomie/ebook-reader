@@ -2425,7 +2425,11 @@ function titleChoice(
     idx !== null &&
     now !== idx &&
     !w.from.startsWith('the reading order') &&
-    w.from !== SUBWORK_PLACE
+    w.from !== SUBWORK_PLACE &&
+    // Cleanup leftovers: an episode on V.0N and an issue on year.MM differ from the printed
+    // number by design (「…探訪1（分冊版）【第2話】」 is 1.02).
+    w.from !== EPISODE_PLACE &&
+    w.from !== ISSUE_PLACE
   ) {
     const printedByFile = b.own.some((t) => printedNumber(t, name) === now);
     const printedByStore = b.records.some((t) => printedNumber(t, name) === now);
