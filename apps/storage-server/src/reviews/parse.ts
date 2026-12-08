@@ -9,10 +9,16 @@
  *   every sort or size parameter: measured).
  * - Natively: the written learners' reviews on `/book/<id>/` (the page the level reads), with
  *   the parts the writer marked as spoilers.
+ * - Goodreads (English books, 2026-12-08): the 30 reviews on `/book/show/<id>` (the page the
+ *   store ratings read), English ones only (lang.ts), in Goodreads' order.
+ * - Amazon US (English books): only "Customers say" (Amazon's AI summary) and its topics on the
+ *   `/dp/<ASIN>` page; amazon.com shows a signed-out visitor no reviews.
  *
  * Each parser fails closed: what it can't read is `unreadable`, and the caller keeps the last
  * good reviews.
  */
+
+import { announcesSpoilers, isEnglish } from './lang';
 
 export type SpoilerKind = 'none' | 'flag' | 'self' | 'parts';
 
@@ -153,9 +159,9 @@ function amazonTotal(html: string): number | null {
   return m ? Number(m[1].replace(/,/g, '')) : null;
 }
 
-/** Amazon's AI summary: base64 JSON (k-data.fragments) in a comment after お客様のご意見. */
-function amazonSummary(html: string): string | null {
-  const i = html.indexOf('お客様のご意見');
+/** Amazon's AI summary: base64 JSON (k-data.fragments) in a comment after its heading. */
+function amazonSummary(html: string, heading = 'お客様のご意見'): string | null {
+  const i = html.indexOf(heading);
   if (i < 0) return null;
   for (const m of html.slice(i, i + 80_000).matchAll(/k-injected k\+b64 ([A-Za-z0-9+/=]+)/g)) {
     try {
@@ -287,4 +293,157 @@ export function nativelyParts(html: string): TextPart[] {
     if (t) parts.push({ text: t, spoiler });
   }
   return parts;
+}
+
+/**
+ * A Goodreads review's HTML in parts: the writer's marked spoiler passages (Goodreads' checkbox
+ * and `<label class="spoiler">…</label>`, 0.8 % of the cached reviews, never with the whole-review
+ * flag) are spoiler parts, blurred as Natively's are.
+ */
+export function goodreadsParts(html: string): TextPart[] {
+  const marked = html
+    .replace(/<input[^>]*class="spoiler__control"[^>]*>/g, '')
+    .replace(
+      /<label[^>]*class="spoiler"[^>]*>([\s\S]*?)<\/label>/g,
+      (_m, inner: string) => `${OPEN}${inner}${CLOSE}`,
+    );
+  const text = htmlText(marked);
+  const parts: TextPart[] = [];
+  for (const piece of text.split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
+    if (!piece) continue;
+    const spoiler = piece.startsWith(OPEN);
+    const t = (spoiler ? piece.slice(1, -1) : piece).replace(
+      new RegExp(`[${OPEN}${CLOSE}]`, 'g'),
+      '',
+    );
+    if (t.trim()) parts.push({ text: t, spoiler });
+  }
+  return parts;
+}
+
+// ------------------------------------------------------------------ Amazon US
+
+/**
+ * "Customers say" on an amazon.com `/dp/<ASIN>` page: the summary and its topics as
+ * "36 customers mention "Paper quality"". No reviews (a signed-out page shows none). A page
+ * that is no product page is unreadable.
+ */
+export function parseAmazonUsSummary(asin: string, html: string): ParsedSet {
+  if (!AMAZON_ASIN_RE.test(asin)) return { kind: 'unreadable', why: 'not an ASIN' };
+  const product =
+    html.includes('acrCustomerReviewText') ||
+    html.includes('reviews-medley-widget') ||
+    /id="(?:ebooksP|p)roductTitle"/.test(html);
+  if (!product) return { kind: 'unreadable', why: 'no product page' };
+  const totalM = html.match(/id="acrCustomerReviewText"[^>]*aria-label="([\d,]+)/);
+  const summary = amazonSummary(html, 'Customers say');
+  const aspects = [
+    ...new Set(
+      (html.match(/[\d,]+ customers? mentions? &quot;[^&<"]+&quot;/g) ?? []).map((a) =>
+        decodeEntities(a),
+      ),
+    ),
+  ];
+  return {
+    kind: 'ok',
+    total: totalM ? Number(totalM[1].replace(/,/g, '')) : null,
+    reviews: [],
+    summary,
+    aspects: summary ? aspects : [],
+  };
+}
+
+// ------------------------------------------------------------------ Goodreads
+
+type GrObj = Record<string, unknown>;
+const isGrObj = (v: unknown): v is GrObj => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** What a Goodreads page's reviews were before the English check (the rehearsal's counts). */
+export interface GoodreadsRead {
+  set: ParsedSet;
+  /** Reviews on the page with text, of every language. */
+  onPage: number;
+}
+
+/**
+ * The reviews on a Goodreads `/book/show/<id>` page (`__NEXT_DATA__`'s Apollo state,
+ * `getReviews`: 30 of the work's reviews in Goodreads' own order). `savedId` is the book's saved
+ * Goodreads id: a page of another edition (a redirect) is unreadable, as for the rating. Only
+ * English reviews are kept (lang.ts); a review the writer marks as a spoiler is `flag`, one whose
+ * words announce spoilers `self`. `total`: Goodreads' count of the work's text reviews.
+ */
+export function parseGoodreadsReviews(html: string, savedId: string): GoodreadsRead {
+  const bad = (why: string): GoodreadsRead => ({ set: { kind: 'unreadable', why }, onPage: 0 });
+  const data = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+  if (!data) return bad('no page data');
+  let state: unknown;
+  try {
+    state = (JSON.parse(data[1]) as { props?: { pageProps?: { apolloState?: unknown } } }).props
+      ?.pageProps?.apolloState;
+  } catch {
+    return bad('page data not JSON');
+  }
+  if (!isGrObj(state) || !isGrObj(state.ROOT_QUERY)) return bad('no page data');
+  const root = state.ROOT_QUERY;
+  const ref = (v: unknown): GrObj | undefined => {
+    const r = isGrObj(v) ? v.__ref : undefined;
+    const o = typeof r === 'string' ? state[r] : undefined;
+    return isGrObj(o) ? o : undefined;
+  };
+  const bookKey = Object.keys(root).find((k) => k.startsWith('getBookByLegacyId'));
+  const book = bookKey ? ref(root[bookKey]) : undefined;
+  if (!book || String(book.legacyId) !== savedId) return bad('another book');
+  const stats = ref(book.work)?.stats;
+  const textReviews = isGrObj(stats) ? Number(stats.textReviewsCount) : NaN;
+  const total = Number.isSafeInteger(textReviews) && textReviews >= 0 ? textReviews : null;
+  const connKey = Object.keys(root).find((k) => k.startsWith('getReviews'));
+  const conn = connKey ? root[connKey] : undefined;
+  // A book nobody has reviewed has no list (or an empty one).
+  if (!isGrObj(conn) || !Array.isArray(conn.edges))
+    return { set: { kind: 'ok', total, reviews: [] }, onPage: 0 };
+  const reviews: ParsedReview[] = [];
+  let onPage = 0;
+  for (const edge of conn.edges as unknown[]) {
+    const r = isGrObj(edge) ? ref(edge.node) : undefined;
+    if (!r || typeof r.text !== 'string' || typeof r.id !== 'string') continue;
+    const parts = goodreadsParts(r.text);
+    const text = parts.map((p) => p.text).join('');
+    if (!text.trim()) continue;
+    onPage += 1;
+    if (!isEnglish(text)) continue;
+    const marked = parts.some((p) => p.spoiler);
+    // A warning in the words left unmarked blurs the whole review (it may warn of more).
+    const plain = parts
+      .filter((p) => !p.spoiler)
+      .map((p) => p.text)
+      .join(' ');
+    const user = ref(r.creator);
+    const created = Number(r.createdAt);
+    const rating = Number(r.rating);
+    const likes = Number(r.likeCount);
+    reviews.push({
+      id: r.id,
+      author: typeof user?.name === 'string' && user.name.trim() ? user.name.trim() : null,
+      date:
+        Number.isFinite(created) && created > 0
+          ? new Date(created).toISOString().slice(0, 10)
+          : null,
+      stars: Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null,
+      nice: null,
+      favorites: Number.isSafeInteger(likes) && likes >= 0 ? likes : 0,
+      spoiler:
+        r.spoilerStatus === true
+          ? 'flag'
+          : announcesSpoilers(plain)
+            ? 'self'
+            : marked
+              ? 'parts'
+              : 'none',
+      title: null,
+      text: text.trim(),
+      parts: marked ? parts : null,
+      verified: false,
+    });
+  }
+  return { set: { kind: 'ok', total, reviews }, onPage };
 }

@@ -1298,16 +1298,16 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-reviews',
     title: 'Sources and their order',
     description:
-      'The tabs of the reviews panel, in this order. A source with no reviews for a book is left out. This device only.',
-    keywords: 'reviews sources tabs order bookmeter 読書メーター amazon natively'
+      'The tabs of the reviews panel, in this order: Japanese books’ sources, and Goodreads for English books. A source with no reviews for a book is left out. This device only.',
+    keywords: 'reviews sources tabs order bookmeter 読書メーター amazon natively goodreads english'
   },
   {
     id: 'review-amazon-summary',
     section: 'library-reviews',
     title: 'Amazon’s AI summary',
     description:
-      'Shown above Amazon’s reviews when Amazon has one (written by Amazon’s AI from its reviews). This device only.',
-    keywords: 'amazon ai summary お客様のご意見 aspects'
+      'Shown above Amazon’s reviews when Amazon has one (written by Amazon’s AI from its reviews); for an English book, Amazon US’s “Customers say” beside What readers say. This device only.',
+    keywords: 'amazon ai summary お客様のご意見 aspects customers say amazon us english'
   },
   {
     id: 'review-strip',

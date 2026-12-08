@@ -12,6 +12,11 @@ export interface ReviewSettings {
   bookmeterPages: number;
   /** Read 読書メーター's reviews of books Reading, next in a series or in a collection ahead. */
   readAhead: boolean;
+  /**
+   * The same for English books' Goodreads pages (2026-12-08; Off after deploy). Asked through
+   * the store ratings, so only while Settings › Store ratings fetches Goodreads too.
+   */
+  readAheadEnglish: boolean;
   /** How old a book's reviews may be before they are read again (days). */
   refreshDays: number;
   /** Read-ahead requests waiting in the fetch queue at once. */
@@ -39,6 +44,7 @@ export interface ReviewSettings {
 export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   bookmeterPages: 1,
   readAhead: true,
+  readAheadEnglish: false,
   refreshDays: 30,
   aheadQueued: 20,
   readersSay: true,
@@ -52,7 +58,7 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   readersSayModel: 'claude-sonnet-5-5',
 };
 
-const BOOLS = ['readAhead', 'readersSay', 'readersSayAhead'] as const;
+const BOOLS = ['readAhead', 'readAheadEnglish', 'readersSay', 'readersSayAhead'] as const;
 const RANGES: Record<string, [number, number]> = {
   refreshDays: [1, 365],
   aheadQueued: [1, 500],

@@ -265,7 +265,8 @@ export interface BookReview {
   verified: boolean;
 }
 
-export type ReviewSite = 'bookmeter' | 'amazon_jp' | 'natively';
+/** goodreads and amazon (Amazon US: its summary only): English books (2026-12-08). */
+export type ReviewSite = 'bookmeter' | 'amazon_jp' | 'natively' | 'goodreads' | 'amazon';
 
 /** One source's kept reviews. */
 export interface ReviewSet {
@@ -301,6 +302,8 @@ export interface ReviewSettings {
   /** 読書メーター pages a round reads: 1, 3, 5, 10, or 0 = all. */
   bookmeterPages: number;
   readAhead: boolean;
+  /** English books' Goodreads pages read ahead (through the store ratings; Off after deploy). */
+  readAheadEnglish: boolean;
   refreshDays: number;
   aheadQueued: number;
   /** "What readers say" (2026-12-06): the AI card for books opened in the reviews panel. */
@@ -348,6 +351,9 @@ export interface ReviewsProgressAnswer {
   aheadOn: boolean;
   listed: number;
   fresh: number;
+  aheadEnglishOn: boolean;
+  listedEnglish: number;
+  freshEnglish: number;
   waiting: number;
   listedAt: number | null;
   sets: Record<string, number>;

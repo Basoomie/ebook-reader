@@ -911,9 +911,10 @@ export class StoreRatings {
   /**
    * Book reviews: one id's page now, whatever the refresh setting (one request feeds the rating
    * and the reviews). `priority` defaults to the book page's (behind the cleanup). False without
-   * a fetch queue.
+   * a fetch queue. `urgent` (default) marks it as the book page's (the reviews' read-ahead
+   * doesn't).
    */
-  askNow(site: FetchedSite, id: string, priority = OPEN_PRIORITY): boolean {
+  askNow(site: FetchedSite, id: string, priority = OPEN_PRIORITY, urgent = true): boolean {
     const q = this.queue();
     if (!q) return false;
     // Goodreads and Amazon US only once their own switch is on (Off after deploy).
@@ -927,6 +928,7 @@ export class StoreRatings {
       if (state === 'queued' || state === 'leased')
         q.requeue(pending.request_id, priority, this.now());
     } else this.ask(q, site, id, priority);
+    if (!urgent) return true;
     // Marked urgent, so the book page knows a read is under way.
     this.db
       .prepare('UPDATE store_rating_requests SET urgent = 1 WHERE site = ? AND site_id = ?')

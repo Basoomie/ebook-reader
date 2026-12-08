@@ -228,6 +228,7 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   // lib/reviews/settings.ts (book reviews, 2026-12-02): the sources, Amazon's AI summary and the
   // strip per device; spoilers the same on every device (as the summaries' blur).
   reviewSources: d('Array'),
+  reviewSourcesEnglish: d('Array'),
   reviewAmazonSummary: d('Boolean'),
   reviewStrip: d('String'),
   reviewSpoilers: g('String'),
