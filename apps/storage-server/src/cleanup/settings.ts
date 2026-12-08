@@ -725,6 +725,12 @@ export interface MoveSettings {
 export interface LangMoveSettings {
   /** Fewer letters than this: too little text to decide (review when the rest says move). */
   minLetters: number;
+  /**
+   * Fewer Latin words than this: too little English to decide (review when the rest says move).
+   * Letters in tokens with digits ("Page-1073", a picture book's page labels) count as letters
+   * but make no word (stop 1, 2026-12-08: 筆順カード had 8,615 letters and 3 words).
+   */
+  minWords: number;
   /** A Latin-script book with at most this share of Japanese letters moves. */
   moveBelowJa: number;
   /** Up to this share of Japanese letters: review (bilingual), above: the book stays. */
@@ -1030,6 +1036,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   },
   langMove: {
     minLetters: 5000,
+    minWords: 1000,
     moveBelowJa: 0.005,
     reviewBelowJa: 0.2,
     reviewMarkedBelowJa: 0.5,
@@ -1843,6 +1850,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       const shareOf = (name: string, x: unknown) => num(name, x, 0, 1);
       const out = {
         minLetters: num('Fewest letters to decide a language', v.minLetters, 0, 10_000_000, true),
+        minWords: num('Fewest English words to move a book', v.minWords, 0, 10_000_000, true),
         moveBelowJa: shareOf('Japanese share a moved book may have', v.moveBelowJa),
         reviewBelowJa: shareOf('Japanese share up to which a book is reviewed', v.reviewBelowJa),
         reviewMarkedBelowJa: shareOf(

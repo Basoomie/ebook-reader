@@ -91,6 +91,18 @@ describe('the language rule', () => {
     expect(d(english(100_000, 30_000), { marked: ['eng'] }).reason).toBe('bilingual');
     expect(d(english(100_000, 60_000), { marked: ['eng'] }).reason).toBe('japanese');
     expect(d(english(4_000))).toMatchObject({ outcome: 'review', reason: 'little_text' });
+    // Letters without words (a picture book's page labels "Page-1073 …", stop 1: 筆順カード, 8,615
+    // letters, 3 words): too little English to decide.
+    const labels = countScript(
+      Array.from({ length: 2000 }, (_, i) => `Page-${i + 1}`).concat(['the', 'Page', 'end']),
+    );
+    expect(labels.latin).toBeGreaterThan(5000);
+    expect(labels.latinWords).toBe(3);
+    expect(d(labels)).toMatchObject({ outcome: 'review', reason: 'little_text' });
+    expect(d(counts({ latin: 6000, latinWords: 999, commonWords: 500 })).reason).toBe(
+      'little_text',
+    );
+    expect(d(counts({ latin: 6000, latinWords: 1000, commonWords: 500 })).outcome).toBe('move');
     expect(d(english(), { sameTitleInTarget: true }).reason).toBe('same_title');
     expect(d(english(), { pictureBook: true })).toMatchObject({
       outcome: 'stays',

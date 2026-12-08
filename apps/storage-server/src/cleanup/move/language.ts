@@ -201,7 +201,7 @@ export function shares(c: ScriptCounts): {
  * - with no library for English, the book stays;
  * - more Japanese than `moveBelowJa`: review (bilingual: learner editions, English-original
  *   editions for Japanese readers, front matter);
- * - fewer than `minLetters` letters: review (little text);
+ * - fewer than `minLetters` letters or `minWords` Latin words: review (little text);
  * - the target has a book of the same title: review;
  * - else it moves.
  */
@@ -221,7 +221,8 @@ export function decideLanguage(input: LangInput, s: LangMoveSettings): LangDecis
   if (sh.englishShare < s.englishWordShare) return out('other', 'other_latin');
   if (!input.hasTarget) return out('stays', 'no_library');
   if (sh.jaShare > s.moveBelowJa) return out('review', 'bilingual');
-  if (sh.letters < s.minLetters) return out('review', 'little_text');
+  if (sh.letters < s.minLetters || input.counts.latinWords < s.minWords)
+    return out('review', 'little_text');
   if (input.sameTitleInTarget) return out('review', 'same_title');
   return out('move', 'english');
 }
