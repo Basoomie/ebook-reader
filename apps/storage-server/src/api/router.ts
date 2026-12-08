@@ -64,6 +64,8 @@ import type { SummaryTestService } from '../summaries/test-service';
 import type { SummaryService } from '../summaries/service';
 import { createSummaryRouter } from '../summaries/routes';
 import { createNativelyRouter } from '../natively/routes';
+import { createEditionsRouter } from '../editions/routes';
+import type { EditionLinks } from '../editions/service';
 import type { NativelyLevels } from '../natively/levels';
 import { createRatingsRouter } from '../ratings/routes';
 import { createReviewsRouter } from '../reviews/routes';
@@ -144,6 +146,8 @@ export interface ApiOptions {
   summaries?: SummaryService | null;
   /** The Natively level (2026-11-24). Without it its routes answer 503. */
   natively?: NativelyLevels | null;
+  /** Editions in other languages and manga adaptations (2026-12-08). */
+  editions?: EditionLinks | null;
   /** Store ratings (2026-11-25). Without it their routes answer 503. */
   ratings?: StoreRatings | null;
   /** Bookmeter sync (2026-11-25). Without it its routes answer 503. */
@@ -191,6 +195,7 @@ export function createApiRouter({
   summariesTest = null,
   summaries = null,
   natively = null,
+  editions = null,
   ratings = null,
   bookmeter = null,
   hardcover = null,
@@ -319,6 +324,8 @@ export function createApiRouter({
     router.use(createSummaryRouter(summaries));
     // The Natively level on the book page (2026-11-24).
     router.use(createNativelyRouter(natively));
+    // A book's editions in other languages and its manga adaptations (2026-12-08).
+    router.use(createEditionsRouter(editions));
     // Store ratings on the book page (2026-11-25).
     router.use(createRatingsRouter(ratings));
     // Book reviews on the book page (2026-12-02).

@@ -66,6 +66,7 @@ import { parseNotificationsConfig } from './notifications/config';
 import { NotificationService } from './notifications/service';
 import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
+import { EditionLinks } from './editions/service';
 import { StoreRatings } from './ratings/service';
 import { BookReviews } from './reviews/service';
 import { startReadersSay } from './reviews/readers-say-start';
@@ -389,6 +390,19 @@ const ratings = database.ok
   : null;
 if (cleanup && ratings) cleanup.onAnswerArrived(() => ratings.answerArrived());
 
+// A book's editions in other languages and its manga adaptations (2026-12-08): rebuilt from the
+// keys after every index; RanobeDB answers asked through the cleanup's fetch queue.
+// EDITIONS=0 turns it off.
+const editions =
+  database.ok && process.env.EDITIONS !== '0'
+    ? new EditionLinks({
+        db: database.db,
+        cacheDir: config.calibre.cacheDir ?? null,
+        queue: () => cleanup?.fetchQueue ?? null,
+      })
+    : null;
+if (cleanup && editions) cleanup.onAnswerArrived(() => editions.answerArrived());
+
 // Book reviews on the book page (2026-12-02): reviews.db beside ttsu.db; Amazon from the store
 // ratings' pages, Natively from the level's, 読書メーター through the same fetch queue.
 // BOOK_REVIEWS=0 turns it off.
@@ -414,9 +428,14 @@ if (reviews) {
       if (site === 'amazon_jp') r.amazonPage(id, html, at);
       else if (site === 'goodreads') r.goodreadsPage(id, html, at);
       else if (site === 'amazon') r.amazonUsPage(id, html, at);
+      if (site === 'goodreads') editions?.goodreadsPage(id, html, at);
     };
   if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
   if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());
+} else if (ratings && editions) {
+  ratings.onPage = (site, id, html, at) => {
+    if (site === 'goodreads') editions.goodreadsPage(id, html, at);
+  };
 }
 // "What readers say" (2026-12-06): the AI card of a book's reviews, on the shared AI layer.
 if (reviews && aiCore) startReadersSay(reviews, aiCore);
@@ -493,6 +512,7 @@ if (database.ok && config.calibre.dir) {
       thumbnails,
       counts,
       natively,
+      editions,
       ratings,
       holdIngest: (libraryId) => cleanup?.holdsIngest(libraryId) ?? false,
       wantsIngest: (libraryId) => cleanup?.wantsIngest(libraryId) ?? false,
@@ -881,6 +901,7 @@ const app = createApp({
   summariesTest,
   summaries,
   natively,
+  editions,
   ratings,
   bookmeter,
   hardcover,
@@ -888,6 +909,7 @@ const app = createApp({
 });
 cleanup?.start();
 natively?.start();
+editions?.start();
 ratings?.start();
 reviews?.start();
 bookmeter?.start();
@@ -921,6 +943,7 @@ function shutdown(signal: string): void {
   reviewsSnapshots?.stop();
   void summaries?.stop();
   void natively?.stop();
+  editions?.stop();
   ratings?.stop();
   reviews?.stop();
   bookmeter?.stop();

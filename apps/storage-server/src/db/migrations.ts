@@ -2172,6 +2172,59 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 45,
+    name: 'editions in other languages and manga adaptations',
+    // A book's editions in other languages and its manga adaptations (2026-12-08, design
+    // ln-original-links.md): rebuilt from the keys after every index (src/editions/), so a book
+    // that moves keeps its links, a replaced book's links go to its new copy and a removed book's
+    // disappear. edition_members: the books of one volume across languages (grp = one member's
+    // id), how each joined. edition_keys: an English book's RanobeDB book and Goodreads original
+    // title. edition_manga: a novel series and a manga series adapting it. edition_requests:
+    // RanobeDB answers asked through the cleanup's fetch queue. edition_goodreads: the original
+    // title of each Goodreads page the store ratings read (they delete the page once read).
+    // edition_state: the last build.
+    sql: `
+      CREATE TABLE edition_members (
+        book_id  TEXT PRIMARY KEY,
+        grp      TEXT NOT NULL,
+        how      TEXT NOT NULL
+      );
+      CREATE INDEX edition_members_grp ON edition_members (grp);
+      CREATE TABLE edition_keys (
+        book_id         TEXT PRIMARY KEY,
+        rdb_id          INTEGER,
+        original_title  TEXT
+      );
+      CREATE TABLE edition_manga (
+        novel_library_id  TEXT NOT NULL,
+        novel_series_id   INTEGER NOT NULL,
+        manga_library_id  TEXT NOT NULL,
+        manga_series_id   INTEGER NOT NULL,
+        how               TEXT NOT NULL,
+        PRIMARY KEY (novel_library_id, novel_series_id, manga_library_id, manga_series_id)
+      );
+      CREATE INDEX edition_manga_manga ON edition_manga (manga_library_id, manga_series_id);
+      CREATE TABLE edition_requests (
+        site        TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        request_id  INTEGER NOT NULL,
+        asked_at    INTEGER NOT NULL,
+        PRIMARY KEY (site, key)
+      );
+      CREATE TABLE edition_goodreads (
+        goodreads_id    TEXT PRIMARY KEY,
+        original_title  TEXT,
+        read_at         INTEGER NOT NULL
+      );
+      CREATE TABLE edition_state (
+        id        INTEGER PRIMARY KEY CHECK (id = 1),
+        built_at  INTEGER,
+        members   INTEGER,
+        manga     INTEGER
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
