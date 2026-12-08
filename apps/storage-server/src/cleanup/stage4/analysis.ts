@@ -1451,6 +1451,24 @@ export class Stage4Analysis {
     return this.book(uuid)?.title ?? null;
   }
 
+  /**
+   * Calibre's series now for every book of the library, from the snapshot (rules 34's number
+   * collisions, series-collisions.ts).
+   */
+  calibreSeriesAll(
+    p: Stage4Progress,
+  ): Map<string, { title: string; name: string | null; index: number | null }> {
+    const snap = this.loadSnapshot(p.libraryId);
+    const extras = this.extras;
+    const out = new Map<string, { title: string; name: string | null; index: number | null }>();
+    for (const b of snap.books.values()) {
+      const ex = extras?.get(b.calibreId);
+      const name = ex?.series ?? null;
+      out.set(b.uuid, { title: b.title, name, index: name ? (ex?.seriesIndex ?? null) : null });
+    }
+    return out;
+  }
+
   private record(book: Stage2Book, ref: RefFile, ev: OnlineEvidence): RefRecord {
     const r = this.baseRecord(book, ref, ev);
     // BookWalker settles the book: the rules read its page in Amazon's place.
