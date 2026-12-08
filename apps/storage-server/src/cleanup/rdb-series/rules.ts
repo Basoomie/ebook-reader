@@ -571,6 +571,39 @@ function decideBook(
       why: 'None of its authors is an author of the series’ books',
     };
   };
+  // A book in its own series on a number that only an earlier state of the series gave it
+  // (鹿の王 水底の橋 on 5 from when 角川文庫 3, 4 were in the series; rule B moved them to their own
+  // edition's series): its RanobeDB list place, where its title prints no number, every other
+  // numbered book of the series sits on its own list place (two at least), no book of the series
+  // holds a number between the place and its number, and no other book holds the place.
+  const renumber = (): RdbDecision | null => {
+    // A side book's N.5 is its place by the stores' convention, never a number left over.
+    if (
+      b.index === null ||
+      !Number.isInteger(b.index) ||
+      printedIn(b.title, target) !== null ||
+      isSideTitle(b.title, target) ||
+      SIDE_BOOK.test(b.title.normalize('NFKC'))
+    )
+      return null;
+    const place = entryPlace(list, b.hit!.bid);
+    if (place === null || place === b.index || !Number.isInteger(place)) return null;
+    const others = (lib.groupNumbers?.get(g) ?? []).filter(
+      (x) => x.bid !== b.hit!.bid && list.books.some((e) => e.id === x.bid),
+    );
+    if (others.length < 2 || !others.every((x) => entryPlace(list, x.bid) === x.index)) return null;
+    const lo = Math.min(place, b.index);
+    const hi = Math.max(place, b.index);
+    const held = (lib.holds.get(target) ?? []).filter((h) => h.uuid !== b.uuid);
+    if (held.some((h) => h.index !== null && h.index >= lo && h.index <= hi)) return null;
+    if (clash(target, place)) return null;
+    return {
+      outcome: 'onename',
+      name: target,
+      index: place,
+      why: `Its place in RanobeDB’s list; ${b.index} was left from books no longer in the series`,
+    };
+  };
   if (!b.series) {
     // A series of one book is a series only as part of a work (本好き's 貴族院外伝 一年生, related
     // to the main series); a standalone novel RanobeDB lists alone gets none.
@@ -586,7 +619,7 @@ function decideBook(
   }
   const sg = lib.seriesGroup.get(b.series);
   if (sg === g) {
-    if (b.series === target) return none('same');
+    if (b.series === target) return renumber() ?? none('same');
     if (!shareStart(b.series, target))
       return none('leave', `${b.series} and ${target} are not one name`);
     // Another spelling of its own series: the number stays.
