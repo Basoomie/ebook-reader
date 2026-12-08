@@ -997,14 +997,18 @@
     gap: 8px;
     min-width: 0;
   }
+  /* The name never shrinks; only the muted other label is cut when the tile is narrow. */
   .ov-format-n {
+    display: flex;
+    align-items: baseline;
     min-width: 0;
     flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .ov-format-alt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 11px;
     opacity: 0.75;
   }
