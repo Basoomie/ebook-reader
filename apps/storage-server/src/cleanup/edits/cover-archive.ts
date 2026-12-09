@@ -57,6 +57,30 @@ export class CoverArchive {
   }
 
   /**
+   * keptBefore for many changes at once: the archive's folder is listed once, in place of up to
+   * four file checks per change (4,276 changes took 621 ms of the main thread on the NAS).
+   */
+  keptBeforeLookup(): (changeId: number) => string | null {
+    let names: Set<string>;
+    try {
+      names = new Set(fs.readdirSync(this.dir));
+    } catch {
+      names = new Set();
+    }
+    const q = this.db.prepare(
+      `SELECT sha256 FROM cover_archive WHERE change_id = ? AND source IN ('before', 'quarantine')
+       ORDER BY kept_at LIMIT 1`,
+    );
+    return (changeId) => {
+      const r = q.get(changeId) as { sha256: string } | undefined;
+      if (!r || !/^[0-9a-f]{64}$/.test(r.sha256)) return null;
+      return ['jpg', 'png', 'webp', 'gif'].some((ext) => names.has(`${r.sha256}.${ext}`))
+        ? r.sha256
+        : null;
+    };
+  }
+
+  /**
    * Keeps a picture for a book (written once per distinct picture, checked by SHA-256 after the
    * write). The same picture kept again for the same book and reason only updates nothing.
    * Throws when the picture can't be written: the caller then doesn't replace the cover.

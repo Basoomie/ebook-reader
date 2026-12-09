@@ -4531,6 +4531,18 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_moves_undone ON calibre_moves (undone_at);
     `,
   },
+  {
+    version: 76,
+    name: "The server's stalls, part 11: the quarantine card's covers by index",
+    // A CPU profile of the live server (2026-12-09) found the quarantine card's verdicts holding
+    // the main thread 0.7-5.6 s once a minute while /cleanup was open: their list of earlier
+    // covers read all of field_undo (620,219 rows, 266 MB) for its 4,276 rows with a cover. The
+    // partial index holds only those rows; building it reads the table once.
+    sql: `
+      CREATE INDEX field_undo_cover ON field_undo (old_cover_path, change_id)
+        WHERE old_cover_path IS NOT NULL;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

@@ -103,6 +103,14 @@ export function quarantineFolderOf(p: string): string | null {
 }
 
 /**
+ * The earlier covers an Undo reads from the quarantine. Read from the partial index
+ * field_undo_cover (cleanup.db 76): field_undo itself holds every field's Undo (620,000 rows on
+ * the NAS), and reading it whole held the main thread up to 5.6 s once a minute.
+ */
+export const QUARANTINE_COVERS_SQL = `SELECT change_id, old_cover_path FROM field_undo
+  WHERE old_cover_path IS NOT NULL`;
+
+/**
  * Each listed folder's verdict (pure apart from reading cleanup.db and the archive's files).
  * `folders`: name and the batch.json id the sidecar read.
  */
@@ -149,9 +157,10 @@ export function quarantineVerdicts(
   );
   // The earlier covers an Undo reads from the quarantine, by folder.
   const covers = new Map<string, number[]>();
-  for (const r of i.db
-    .prepare(`SELECT change_id, old_cover_path FROM field_undo WHERE old_cover_path IS NOT NULL`)
-    .iterate() as Iterable<{ change_id: number; old_cover_path: string }>) {
+  for (const r of i.db.prepare(QUARANTINE_COVERS_SQL).iterate() as Iterable<{
+    change_id: number;
+    old_cover_path: string;
+  }>) {
     const f = quarantineFolderOf(r.old_cover_path);
     if (!f) continue;
     const list = covers.get(f) ?? [];
@@ -413,9 +422,15 @@ export class QuarantineTrim {
       )
       .all() as { name: string; batchJson: string | null; mtimeMs: number }[];
     const archive = this.deps.archive();
+    // Listed only when a folder holds a cover (quarantineVerdicts asks only then).
+    let lookup: ((c: number) => string | null) | null = null;
     const map = quarantineVerdicts(folders, {
       db: this.db,
-      keptBefore: (c) => archive?.keptBefore(c) ?? null,
+      keptBefore: (c) => {
+        if (!archive) return null;
+        lookup ??= archive.keptBeforeLookup();
+        return lookup(c);
+      },
       now,
       keepDays: this.deps.settings().quarantineKeepDays,
       applyVersion: this.applyVersion(),

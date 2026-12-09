@@ -12,8 +12,10 @@ import { WriteRefused } from '../../cleanup-link/src/writer';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { DiskLock } from '../src/cleanup/disk-lock';
 import { DiskPace } from '../src/cleanup/disk-pace';
+import { CoverArchive } from '../src/cleanup/edits/cover-archive';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import {
+  QUARANTINE_COVERS_SQL,
   QuarantineTrim,
   quarantineFolderOf,
   quarantineVerdicts,
@@ -156,6 +158,42 @@ describe('the quarantine trim: what may go', () => {
       'batch_json',
       'unknown',
     ]);
+  });
+
+  it('reads the earlier covers from their partial index, never all of field_undo', () => {
+    const { db } = db0();
+    const plan = (
+      db.prepare(`EXPLAIN QUERY PLAN ${QUARANTINE_COVERS_SQL}`).all() as { detail: string }[]
+    )
+      .map((r) => r.detail)
+      .join(' | ');
+    expect(plan).toContain('USING COVERING INDEX field_undo_cover');
+    expect(plan).not.toMatch(/SCAN field_undo(?! USING)/);
+  });
+
+  it('the archive listed once answers as keptBefore does, change by change', () => {
+    const { dir, db } = db0();
+    const covers = path.join(dir, 'covers');
+    fs.mkdirSync(covers);
+    const sha = (c: string) => c.repeat(64);
+    const row = db.prepare(
+      `INSERT INTO cover_archive (library_id, calibre_uuid, calibre_id, sha256, ext, bytes, source,
+         change_id, kept_at) VALUES ('lib1', ?, 1, ?, ?, 1, ?, ?, ?)`,
+    );
+    row.run('u1', sha('a'), 'jpg', 'before', 1, 1); // file there
+    row.run('u2', sha('b'), 'png', 'quarantine', 2, 1); // file there (png)
+    row.run('u3', sha('c'), 'jpg', 'before', 3, 1); // file missing
+    row.run('u4', sha('d'), 'jpg', 'seen', 4, 1); // not a 'before' picture
+    row.run('u5', sha('e'), 'jpg', 'before', 5, 2); // two kept: the first one counts
+    row.run('u5', sha('f'), 'jpg', 'before', 5, 1);
+    for (const f of [`${sha('a')}.jpg`, `${sha('b')}.png`, `${sha('d')}.jpg`, `${sha('e')}.jpg`])
+      fs.writeFileSync(path.join(covers, f), 'x');
+    const archive = new CoverArchive(db, covers);
+    const lookup = archive.keptBeforeLookup();
+    for (const c of [1, 2, 3, 4, 5, 6]) expect(lookup(c)).toBe(archive.keptBefore(c));
+    expect([1, 2, 3, 4, 5, 6].map(lookup)).toEqual([sha('a'), sha('b'), null, null, null, null]);
+    // No archive folder at all: nothing is kept.
+    expect(new CoverArchive(db, path.join(dir, 'none')).keptBeforeLookup()(1)).toBeNull();
   });
 
   it('a quarantine path names its batch folder', () => {
@@ -304,9 +342,8 @@ describe('the quarantine trim: a whole round (server and sidecar)', () => {
     const archiveDir = path.join(dir, 'covers');
     fs.mkdirSync(archiveDir);
     fs.writeFileSync(path.join(archiveDir, `${'b'.repeat(64)}.jpg`), 'pic');
-    const archive = {
-      keptBefore: (c: number) => (c === 902 ? 'b'.repeat(64) : null),
-    } as never;
+    const keptBefore = (c: number) => (c === 902 ? 'b'.repeat(64) : null);
+    const archive = { keptBefore, keptBeforeLookup: () => keptBefore } as never;
     db.prepare(`UPDATE sidecar_status SET version = '1.9.4' WHERE id = 1`).run();
     db.prepare(
       `INSERT INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 'x', '1.8.0', ?)`,
