@@ -21,6 +21,10 @@ import {
 } from '../src/cleanup/stage4/series-order';
 import { anthologyAuthors, bookletOf } from '../src/cleanup/stage4/anthology';
 import { textPageNotTheBook } from '../src/cleanup/stage4/record-judge';
+import { proposeStage4, TEXT_ASIDE_HELD, TEXT_ASIDE_REASON } from '../src/cleanup/stage4/proposals';
+import type { RefRecord } from '../src/cleanup/stage4/rules-v3';
+import type { Stage4Decision } from '../src/cleanup/stage4/stage4-rules';
+import type { Stage2Book } from '../src/cleanup/stage2-snapshot';
 
 describe('item 1: a text book’s BOOK☆WALKER page that is another book', () => {
   const book = (title: string, text = '') => ({ title, text, textBook: true });
@@ -391,5 +395,119 @@ describe('items 4a and 4b through the series step', () => {
     expect(c.get(books[0].uuid)).toMatchObject({ index: 2022.09, from: ISSUE_PLACE });
     expect(c.get(books[1].uuid)).toMatchObject({ index: 2023.05, from: ISSUE_PLACE });
     expect(c.get(books[0].uuid)?.review).toBeUndefined();
+  });
+});
+
+describe('item 1, the live Preview: a book whose BOOK☆WALKER page was set aside', () => {
+  const book: Stage2Book = {
+    calibreId: 1,
+    uuid: 'u1',
+    title: '日記 15',
+    titleSort: null,
+    authors: ['作者'],
+    authorSort: null,
+    tags: [],
+    hasCover: false,
+    path: 'a/b (1)',
+    filePath: 'a/b (1)/b.epub',
+    lastModified: null,
+    identifiers: {},
+    publisher: null,
+    languages: [],
+    illustrators: [],
+  };
+  const record = (bookwalker: Record<string, unknown>) =>
+    ({
+      calibre: { cal_title: book.title },
+      file: { opf_title: book.title },
+      amazon: { product: { title: '日記 15 一九二九年' }, picked_from_search: false },
+      ranobedb: {},
+      bookwalker,
+    }) as unknown as RefRecord;
+  const decision = {
+    values: {
+      t: '日記 15 一九二九年',
+      au: ['作者'],
+      il: [],
+      se: null,
+      ix: null,
+      fmt: 'novel',
+      kind: 'full',
+    },
+    auto: { t: true, au: true, il: true, se: true, ix: true, fmt: true, kind: true },
+    numberGuess: null,
+    amazonRejected: null,
+    kindMarker: null,
+    trace: {
+      amazonIdentified: true,
+      amazonByAsin: true,
+      ranobedbIdentified: false,
+      amazon: {},
+      cleaned: { file: '', amazon: null, ranobedb: null, bookwalker: null },
+      colophonIllustrators: [],
+      imprints: [],
+    },
+  } as unknown as Stage4Decision;
+  const propose = (bookwalker: Record<string, unknown>) =>
+    proposeStage4({
+      book,
+      extras: { comments: null, series: null, seriesIndex: null } as never,
+      record: record(bookwalker),
+      decision,
+      bookmeter: null,
+      natively: null,
+      readings: new Map(),
+      cover: null,
+      applied: new Map(),
+      sameDistance: 5,
+      smallCoverPx: 800,
+      ai: null,
+      seriesSpelling: new Map(),
+    } as Parameters<typeof proposeStage4>[0]);
+  const classOf = (ps: ReturnType<typeof proposeStage4>, field: string) =>
+    ps.find((p) => p.field === field)?.class;
+
+  it('holds the format and the title in review', () => {
+    const ps = propose({
+      rejected: ['https://bookwalker.jp/x/'],
+      text_aside: 'https://bookwalker.jp/x/',
+    });
+    expect(classOf(ps, 'format')).toBe('review');
+    expect(classOf(ps, 'title')).toBe('review');
+    expect(ps.find((p) => p.field === 'format')?.reason).toBe(TEXT_ASIDE_REASON);
+    expect([...TEXT_ASIDE_HELD].sort()).toEqual([
+      'description',
+      'format',
+      'illustrator',
+      'series',
+      'title',
+    ]);
+  });
+
+  it('keeps a format whose tag Calibre already holds (never takes a written tag off)', () => {
+    const tagged = { ...book, tags: ['小説'] };
+    const ps = proposeStage4({
+      book: tagged,
+      extras: { comments: null, series: null, seriesIndex: null } as never,
+      record: record({ text_aside: 'https://bookwalker.jp/x/' }),
+      decision,
+      bookmeter: null,
+      natively: null,
+      readings: new Map(),
+      cover: null,
+      applied: new Map(),
+      sameDistance: 5,
+      smallCoverPx: 800,
+      ai: null,
+      seriesSpelling: new Map(),
+    } as Parameters<typeof proposeStage4>[0]);
+    expect(classOf(ps, 'format')).toBe('auto');
+    expect(classOf(ps, 'title')).toBe('review');
+  });
+
+  it('leaves other books as they were', () => {
+    const ps = propose({ rejected: ['https://bookwalker.jp/x/'] });
+    expect(classOf(ps, 'format')).toBe('auto');
+    expect(classOf(ps, 'title')).toBe('auto');
   });
 });

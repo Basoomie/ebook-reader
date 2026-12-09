@@ -132,7 +132,11 @@ import {
 // the book's own BOOK☆WALKER roles confirm them, a company credited 原作 an author, anthology
 // contributors as Amazon lists them, 分冊版/単話 on V.0N, magazine issues by their issue, and a
 // 特装版小冊子 the cleanup filed as a series of its own on its volume's N.1.
-export const STAGE4_RULES_VERSION = 35;
+// 36 (cleanup leftovers' live Preview, 2026-12-08): a book whose BOOK☆WALKER page the text pages'
+// pass set aside keeps its format, title, series, illustrator and description in review
+// (proposals.ts TEXT_ASIDE_HELD); decided again after that pass's version 2 marks them, so the
+// holds after the series step (one store record on several books, two books on one number) apply.
+export const STAGE4_RULES_VERSION = 36;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

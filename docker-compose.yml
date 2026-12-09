@@ -41,8 +41,17 @@ services:
         target: /audiobooks
         bind:
           create_host_path: false
+      # The Calibre libraries on the data disk's own path (read only): new arrivals read the
+      # library's picture books there, not through Unraid's share layer (run 66, 2026-12-09).
+      - type: bind
+        source: ${TTSU_DISK1_DATA_PATH:-/mnt/disk1/data}/media/books
+        target: /calibre-disk
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - DATA_DIR=/data
+      - CALIBRE_DISK_DIR=/calibre-disk
       - DB_DIR=/db
       - PORT=3001
       # Comma-separated origins you open the reader from, e.g.
@@ -145,6 +154,9 @@ services:
   # WP20g: ttsu-storage also reads the Calibre new arrivals' source folders read-only from disk1
   # (CLEANUP_BOOK_SOURCES_DIR=/cleanup-sources, from /mnt/disk1/data/torrents); this sidecar
   # (1.4.0) unpacks their book archives only under <source folder>/_extracted/.
+  # 1.8.0 (quarantine-trim.md): it also deletes old batch folders of the cleanup's quarantine
+  # (data/backups/calibre-quarantine, the apply sidecar's /quarantine; QUARANTINE_SUBDIR) at
+  # disk1's pace, when the "Cleanup quarantine" card is On.
   ttsu-cleanup-link:
     build:
       context: ./apps/cleanup-link

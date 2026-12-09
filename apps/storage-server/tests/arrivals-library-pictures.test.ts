@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { ensureLibraryPictures } from '../src/cleanup/arrivals/pictures';
+import { openStage3Cache } from '../src/cleanup/stage3';
 import { SourcePacer } from '../src/cleanup/arrivals/sources-fs';
 import type { SnapshotBook } from '../src/cleanup/stage1';
 import type { Stage3Reader } from '../src/counts/book-text-worker';
@@ -95,11 +96,11 @@ describe("the arrivals' read of the library's picture books always ends", () => 
       ensureLibraryPictures(t.db, t.cacheDir, reader, lib, new SourcePacer(0), () => false, {
         limit: 200,
       });
-    expect(await call()).toEqual({ left: 0, pending: 3 });
+    expect(await call()).toEqual({ left: 0, pending: 3, stopped: false });
     expect(reads.sort()).toEqual(['Book 2 (2)', 'Book 3 (3)', 'Book 4 (4)']);
     // Again: nothing is read twice, nothing is left.
     reads.length = 0;
-    expect(await call()).toEqual({ left: 0, pending: 0 });
+    expect(await call()).toEqual({ left: 0, pending: 0, stopped: false });
     expect(reads).toEqual([]);
     const row = (id: number) =>
       t.db
@@ -125,10 +126,10 @@ describe("the arrivals' read of the library's picture books always ends", () => 
         () => false,
         { limit: 2 },
       );
-    expect(await call()).toEqual({ left: 3, pending: 5 });
-    expect(await call()).toEqual({ left: 1, pending: 3 });
-    expect(await call()).toEqual({ left: 0, pending: 1 });
-    expect(await call()).toEqual({ left: 0, pending: 0 });
+    expect(await call()).toEqual({ left: 3, pending: 5, stopped: false });
+    expect(await call()).toEqual({ left: 1, pending: 3, stopped: false });
+    expect(await call()).toEqual({ left: 0, pending: 1, stopped: false });
+    expect(await call()).toEqual({ left: 0, pending: 0, stopped: false });
   });
 
   it('a reader process that stopped or crashed is not the book’s fault: tried again next call', async () => {
@@ -148,6 +149,134 @@ describe("the arrivals' read of the library's picture books always ends", () => 
       });
     expect(await call()).toBeNull();
     crash = false;
-    expect(await call()).toEqual({ left: 0, pending: 1 });
+    expect(await call()).toEqual({ left: 0, pending: 1, stopped: false });
+  });
+
+  it("copies a current book's stored pages to the index cache (read by id, not with every row)", async () => {
+    const t = setup();
+    t.add(1, { pages: true });
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    const r = await ensureLibraryPictures(
+      t.db,
+      t.cacheDir,
+      fakeReader(new Set(), []),
+      lib,
+      new SourcePacer(0),
+      () => false,
+      { limit: 200 },
+    );
+    expect(r).toEqual({ left: 0, pending: 0, stopped: false });
+    const cache = openStage3Cache(t.cacheDir);
+    try {
+      expect(
+        cache
+          .prepare('SELECT facts FROM pictures WHERE library_id = ? AND calibre_id = 1')
+          .get(LIB),
+      ).toEqual({ facts: '[{"h":"0"}]' });
+    } finally {
+      cache.close();
+    }
+  });
+});
+
+describe("run 66: the library's picture books are read a little at every call", () => {
+  it('a stream that ends part way keeps its reads and counts the books not checked yet', async () => {
+    const t = setup();
+    for (let id = 1; id <= 6; id++) t.add(id);
+    t.add(7, { pages: true });
+    const reads: string[] = [];
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    let budget = 0;
+    const call = (n: number) => {
+      budget = n;
+      // The stream ends after `n` reads (the check comes before each book).
+      return ensureLibraryPictures(
+        t.db,
+        t.cacheDir,
+        fakeReader(new Set(), reads),
+        lib,
+        new SourcePacer(0),
+        () => reads.length >= budget,
+        { limit: 200 },
+      );
+    };
+    // Two reads, then the stream ends: 4 books to read are left, unchecked ones counted (book 7
+    // is current: never counted).
+    expect(await call(2)).toEqual({ left: 4, pending: 6, stopped: true });
+    expect(reads).toEqual(['Book 1 (1)', 'Book 2 (2)']);
+    // The next call goes on from the third book: nothing is read twice.
+    expect(await call(5)).toEqual({ left: 1, pending: 4, stopped: true });
+    expect(await call(100)).toEqual({ left: 0, pending: 1, stopped: false });
+    expect(reads).toEqual([1, 2, 3, 4, 5, 6].map((i) => `Book ${i} (${i})`));
+  });
+
+  it("reads from disk1's own path when the file is there, else from the library folder", async () => {
+    const t = setup();
+    t.add(1);
+    t.add(2);
+    // The disk path holds book 1 only (same bytes, size and mtime).
+    const readDir = path.join(path.dirname(t.libDir), 'disk1-books');
+    const rel = t.books.get(1)!.filePath;
+    fs.mkdirSync(path.dirname(path.join(readDir, rel)), { recursive: true });
+    fs.copyFileSync(path.join(t.libDir, rel), path.join(readDir, rel));
+    const st = fs.statSync(path.join(t.libDir, rel));
+    fs.utimesSync(path.join(readDir, rel), st.atime, st.mtime);
+    const files: string[] = [];
+    const reader = {
+      pictures: async (file: string) => {
+        files.push(file);
+        return { ok: true, data: { images: [], vertical: null, coverSide: null, bytesRead: 1 } };
+      },
+    } as unknown as Stage3Reader;
+    const lib = { libraryId: LIB, libDir: t.libDir, readDir, books: t.books };
+    expect(
+      await ensureLibraryPictures(t.db, t.cacheDir, reader, lib, new SourcePacer(0), () => false, {
+        limit: 200,
+      }),
+    ).toEqual({ left: 0, pending: 2, stopped: false });
+    expect(files).toEqual([path.join(readDir, rel), path.join(t.libDir, t.books.get(2)!.filePath)]);
+  });
+
+  it('waits before a read while the server lags, then reads', async () => {
+    const t = setup();
+    t.add(1);
+    const reads: string[] = [];
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    let lagging = 2;
+    const pause = () => lagging-- > 0;
+    const started = Date.now();
+    expect(
+      await ensureLibraryPictures(
+        t.db,
+        t.cacheDir,
+        fakeReader(new Set(), reads),
+        lib,
+        new SourcePacer(0),
+        () => false,
+        { limit: 200, pause },
+      ),
+    ).toEqual({ left: 0, pending: 1, stopped: false });
+    expect(reads).toEqual(['Book 1 (1)']);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+  });
+
+  it('a stream that ends while it waits for the server reads nothing and keeps the book left', async () => {
+    const t = setup();
+    t.add(1);
+    const reads: string[] = [];
+    const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
+    let looks = 0;
+    expect(
+      await ensureLibraryPictures(
+        t.db,
+        t.cacheDir,
+        fakeReader(new Set(), reads),
+        lib,
+        new SourcePacer(0),
+        () => looks > 0,
+        { limit: 200, pause: () => (looks++, true) },
+      ),
+    ).toEqual({ left: 1, pending: 1, stopped: true });
+    expect(reads).toEqual([]);
   });
 });

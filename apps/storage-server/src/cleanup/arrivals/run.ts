@@ -46,6 +46,7 @@ import type { AiRunner } from '../../ai/runner';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { readFileMetadata } from '../file-metadata';
 import { getSettings, type ArrivalPair } from '../settings';
+import { loopLagMs } from '../loop-lag';
 import {
   hashSourceFile,
   Pacer,
@@ -458,6 +459,8 @@ export interface RunProgress {
      * and the new picture books' count it puts back afterwards.
      */
     picLibTotal?: number;
+    /** Each library's books still to read after its last call (a call cut short counts them). */
+    picLibLeft?: number[];
     picNewTotal?: number;
   };
   /**
@@ -598,6 +601,8 @@ export interface ArrivalsDeps {
   cacheDir: string;
   /** CLEANUP_BOOK_SOURCES_DIR: /mnt/disk1/data/torrents, read only (null = the import is off). */
   sourcesDir: string | null;
+  /** CALIBRE_DISK_DIR: the libraries' root on disk1's own path, read only (null = calibreDir). */
+  calibreDiskDir?: string | null;
   diskLock: DiskLock;
   batches: BatchService;
   /** Manga part B: each library's own stage 2 and stage 4 (CleanupService.lp()). */
@@ -3013,12 +3018,30 @@ export class BookArrivals {
         books: this.snapshotBooks(other),
       });
     }
-    // 1. The libraries' picture books (stage 3 read most of them; the rest now, 200 at a time).
+    // 1. The libraries' picture books (stage 3 read most of them; the rest now, 200 at a time),
+    // from disk1's own path where it is mounted (CALIBRE_DISK_DIR), waiting while the server is
+    // slow to answer (pacing.pauseAtLagMs).
     if (!cmp.picLibraries) {
+      const diskDir = this.deps.calibreDiskDir ?? null;
+      const calibreDir = this.deps.calibreDir;
+      for (const l of libs)
+        if (diskDir && calibreDir) {
+          const rel = path.relative(calibreDir, l.libDir);
+          if (rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+            l.readDir = path.join(diskDir, rel);
+        }
+      const lagMs = getSettings(this.db).pacing.pauseAtLagMs;
+      const pause = () => lagMs > 0 && loopLagMs() > lagMs;
+      let cut = false;
       const left = await h.slice(async () => {
         let n = 0;
         let pending = 0;
-        for (const l of libs) {
+        for (const [i, l] of libs.entries()) {
+          if (cut) {
+            // The stream ended in an earlier library: this one's books are counted next turn.
+            n += cmp.picLibLeft?.[i] ?? 0;
+            continue;
+          }
           const r = await ensureLibraryPictures(
             this.db,
             this.deps.cacheDir,
@@ -3026,9 +3049,11 @@ export class BookArrivals {
             l,
             srcPacer,
             h.endStream,
-            { limit: 200 },
+            { limit: 200, pause },
           );
           if (r === null) return null;
+          if (r.stopped) cut = true;
+          (cmp.picLibLeft ??= [])[i] = r.left;
           n += r.left;
           pending += r.pending;
         }
@@ -3049,7 +3074,8 @@ export class BookArrivals {
           p,
           `Reading the library's picture books stage 3 has not read yet (${h.count.done.toLocaleString('en-US')} of ${h.count.total.toLocaleString('en-US')})`,
         );
-      if (left === null || this.stopRequested) return 'wait';
+      // A call the stream's end cut short waits its turn as before (its reads are kept).
+      if (left === null || cut || this.stopRequested) return 'wait';
       if (left > 0) return 'more';
       cmp.picLibraries = true;
       if (cmp.picLibTotal !== undefined) {

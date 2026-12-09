@@ -32,6 +32,10 @@ export interface LinkConfig {
   booksSubdir: string;
   /** An entry of a Calibre trash's b or f younger than this is never deleted (days). */
   trashMinAgeDays: number;
+  /** 1.8.0: the cleanup's quarantine under dataDir (only its batch folders are ever touched). */
+  quarantineSubdir?: string;
+  /** 1.8.0: a quarantine folder younger than this is never deleted (days). */
+  quarantineMinAgeDays?: number;
 }
 
 export class ConfigError extends Error {}
@@ -75,6 +79,10 @@ export function loadConfig(env: Record<string, string | undefined>): LinkConfig 
     slowSyncSeconds: positive(env.SLOW_SYNC_SECONDS, 5),
     deleteMaxBatchBytes: positive(env.DELETE_MAX_BATCH_GB, 20) * 1024 ** 3,
     booksSubdir: (env.CALIBRE_BOOKS_SUBDIR ?? 'media/books').trim() || 'media/books',
-    trashMinAgeDays: positive(env.TRASH_MIN_AGE_DAYS, 7)
+    trashMinAgeDays: positive(env.TRASH_MIN_AGE_DAYS, 7),
+    quarantineSubdir:
+      (env.QUARANTINE_SUBDIR ?? 'backups/calibre-quarantine').trim() ||
+      'backups/calibre-quarantine',
+    quarantineMinAgeDays: positive(env.QUARANTINE_MIN_AGE_DAYS, 7)
   };
 }

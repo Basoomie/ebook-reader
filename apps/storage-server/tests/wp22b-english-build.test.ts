@@ -376,7 +376,8 @@ describe('the plan and metadata.json for the English library', () => {
 // ---------------------------------------------------------------------------------------------
 describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
   it('the Japanese folder set is exactly the constants; the English one its own', () => {
-    expect(SIDECAR_VERSION).toBe('1.7.0');
+    // 1.8.0: the cleanup quarantine's trim (quarantine-trim.md).
+    expect(SIDECAR_VERSION).toBe('1.8.0');
     expect(LIBRARY_FOLDERS.japanese).toEqual({
       torrents: 'japanese',
       build: BUILD_ROOTS,

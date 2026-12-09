@@ -17,6 +17,7 @@ import type { AudioCleanupService } from './audio-cleanup-service';
 import type { LinkOpResult } from './stage6-build';
 import { BOOK_ARCHIVE_BATCH_BASE } from '../arrivals/archives';
 import { TRASH_BATCH_BASE, type TrashResult } from '../trash/calibre-trash';
+import { QTRIM_BATCH_BASE, type QuarantineResult } from '../trash/quarantine-trim';
 
 export interface LinkRouteOptions {
   service: CleanupService | null;
@@ -119,6 +120,30 @@ function trashResult(r: Record<string, unknown>): Partial<TrashResult> {
   return out;
 }
 
+/** 1.8.0: a page of the quarantine's batch folders, checked. */
+function quarantineResult(r: Record<string, unknown>): Partial<QuarantineResult> {
+  if (!Array.isArray(r.quarantineFolders) || r.quarantineFolders.length > 1000) return {};
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const out: NonNullable<QuarantineResult['quarantineFolders']> = [];
+  for (const f of r.quarantineFolders as Record<string, unknown>[]) {
+    if (typeof f !== 'object' || f === null || typeof f.name !== 'string') continue;
+    if (!QUARANTINE_NAME.test(f.name)) continue;
+    const ino = n(f.ino);
+    const dev = n(f.dev);
+    const mtimeMs = n(f.mtimeMs);
+    const bytes = n(f.bytes);
+    const files = n(f.files);
+    if (ino === null || dev === null || mtimeMs === null || bytes === null || files === null)
+      continue;
+    const batchId = typeof f.batchId === 'string' && f.batchId.length <= 100 ? f.batchId : null;
+    out.push({ name: f.name, ino, dev, mtimeMs, bytes, files, batchId });
+  }
+  return { quarantineFolders: out };
+}
+
+const QUARANTINE_NAME =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|arrivals-[1-9][0-9]{0,15})$/;
+
 export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
   const router = express.Router();
   router.use('/cleanup-link', requireLinkToken(options));
@@ -155,6 +180,7 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
       res.json(
         options.service?.arrivals.archivesActive() ||
           options.service?.trash.active() ||
+          options.service?.quarantine.active() ||
           audioServices(options).some((s) => s !== options.audio && s.linkActive())
           ? { ...answer, active: true, pollSeconds: 1 }
           : answer,
@@ -174,6 +200,8 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
     }
     // Calibre's trash at disk1's pace (disk1-paced-deletes.md), then the Calibre import's archives.
     batch ??= options.service?.trash.claim() ?? null;
+    // The cleanup's quarantine at the same pace (quarantine-trim.md).
+    batch ??= options.service?.quarantine.claim() ?? null;
     res.json({ batch: batch ?? options.service?.arrivals.archiveClaim() ?? null });
   });
 
@@ -214,9 +242,15 @@ export function createCleanupLinkRouter(options: LinkRouteOptions): Router {
         absRewrote: r.absRewrote === true,
         // 1.7.0: Calibre's trash (its folders, a page of entries, the files an entry held).
         ...trashResult(r),
+        // 1.8.0: a page of the quarantine's batch folders.
+        ...quarantineResult(r),
       });
     }
     try {
+      if (id >= QTRIM_BATCH_BASE && options.service) {
+        res.json(options.service.quarantine.report(id, clean as unknown as QuarantineResult[]));
+        return;
+      }
       if (id >= TRASH_BATCH_BASE && options.service) {
         res.json(options.service.trash.report(id, clean as unknown as TrashResult[]));
         return;

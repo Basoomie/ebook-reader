@@ -258,7 +258,8 @@
           batchSize: Number(settings.pacing.batchSize),
           maxBatchPercent: Number(settings.pacing.maxBatchPercent),
           lookupChunk: Number(settings.pacing.lookupChunk),
-          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce)
+          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce),
+          pauseAtLagMs: Number(settings.pacing.pauseAtLagMs)
         },
         customTags: customTagsText
           .split(/\r?\n/)
@@ -436,7 +437,11 @@
                 slowSyncSeconds: Number(settings.disk.slowSyncSeconds),
                 commitGroups: Number(settings.disk.commitGroups),
                 trashKeepDays: Number(settings.disk.trashKeepDays),
-                trashListHours: Number(settings.disk.trashListHours)
+                trashListHours: Number(settings.disk.trashListHours),
+                // Only when the server knows it (quarantine-trim.md).
+                ...(settings.disk.quarantineKeepDays !== undefined
+                  ? { quarantineKeepDays: Number(settings.disk.quarantineKeepDays) }
+                  : {})
               }
             }
           : {}),
@@ -1479,6 +1484,19 @@
             bind:value={settings.disk.trashListHours}
           />
         </label>
+        {#if settings.disk.quarantineKeepDays !== undefined}
+          <label class={field}>
+            <span class={label}>Cleanup quarantine: delete a batch’s folder after (days)</span>
+            <input
+              class="c-input"
+              type="number"
+              min="7"
+              max="3650"
+              step="1"
+              bind:value={settings.disk.quarantineKeepDays}
+            />
+          </label>
+        {/if}
       </fieldset>
     {/if}
 
@@ -1658,6 +1676,19 @@
           max="64"
           step="1"
           bind:value={settings.pacing.checkFilesAtOnce}
+        />
+      </label>
+      <label class={field}>
+        <span class={label}
+          >New arrivals wait while the server is slow to answer by more than (ms, 0 = never)</span
+        >
+        <input
+          class="c-input"
+          type="number"
+          min="0"
+          max="60000"
+          step="50"
+          bind:value={settings.pacing.pauseAtLagMs}
         />
       </label>
     </fieldset>

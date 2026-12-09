@@ -4465,6 +4465,84 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_known_books_waiting ON calibre_known_books (library_id, origin, run_id);
     `,
   },
+  {
+    version: 74,
+    name: "The quarantine's automatic trim",
+    // quarantine-trim.md (approved by the user 2026-12-09, "Keep it, auto-trim", 30 days by
+    // default): the apply sidecar's quarantine (data/backups/calibre-quarantine) keeps a folder
+    // per batch and never deletes one; the linking sidecar (1.8.0) deletes the folders of batches
+    // finished longer ago than disk.quarantineKeepDays, at disk1's pace. Its Off/Preview/On and
+    // listing (quarantine_trim_state, one row), every batch folder listed with its bytes
+    // (quarantine_folders) and the sidecar batches (quarantine_trim_batches).
+    sql: `
+      CREATE TABLE quarantine_trim_state (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        on_at         INTEGER,
+        listed_at     INTEGER,
+        listing_json  TEXT CHECK (listing_json IS NULL OR json_valid(listing_json)),
+        pause_reason  TEXT,
+        pause_detail  TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      INSERT INTO quarantine_trim_state (id, updated_at) VALUES (1, 0);
+      CREATE TABLE quarantine_folders (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL UNIQUE,
+        ino        INTEGER NOT NULL,
+        dev        INTEGER NOT NULL,
+        mtime_ms   INTEGER NOT NULL,
+        bytes      INTEGER NOT NULL,
+        files      INTEGER NOT NULL,
+        batch_json TEXT,
+        seen_run   TEXT NOT NULL,
+        state      TEXT NOT NULL DEFAULT 'listed'
+                   CHECK (state IN ('listed', 'claimed', 'deleted', 'gone', 'failed')),
+        batch_id   INTEGER,
+        freed      INTEGER,
+        error      TEXT,
+        done_at    INTEGER
+      );
+      CREATE INDEX quarantine_folders_state ON quarantine_folders (state, name);
+      CREATE INDEX quarantine_folders_batch ON quarantine_folders (batch_id) WHERE batch_id IS NOT NULL;
+      CREATE TABLE quarantine_trim_batches (
+        id           INTEGER PRIMARY KEY,
+        kind         TEXT NOT NULL CHECK (kind IN ('list', 'delete')),
+        state        TEXT NOT NULL CHECK (state IN ('claimed', 'reported', 'expired')),
+        ops          INTEGER NOT NULL,
+        bytes        INTEGER NOT NULL DEFAULT 0,
+        freed        INTEGER NOT NULL DEFAULT 0,
+        claimed_at   INTEGER NOT NULL,
+        lease_until  INTEGER NOT NULL,
+        reported_at  INTEGER
+      );
+      CREATE INDEX quarantine_trim_batches_open ON quarantine_trim_batches (state, lease_until);
+    `,
+  },
+  {
+    version: 75,
+    name: "The server's stalls, part 10: the converted books' stamp by index",
+    // A CPU profile of the live server (2026-12-09, run 66 in its pictures step) found the main
+    // thread busy 21 s of 30, much of it in convertedKinds: its stamp, every 5 s, read every add
+    // item and every move for a MAX beside a COUNT (0.3 s and 1.0 s on the NAS). Each MAX now
+    // reads the end of its own index. Small tables (14,471 and 7,749 rows then): built in seconds.
+    sql: `
+      CREATE INDEX calibre_arrival_batch_items_updated ON calibre_arrival_batch_items (updated_at);
+      CREATE INDEX calibre_moves_undone ON calibre_moves (undone_at);
+    `,
+  },
+  {
+    version: 76,
+    name: "The server's stalls, part 11: the quarantine card's covers by index",
+    // A CPU profile of the live server (2026-12-09) found the quarantine card's verdicts holding
+    // the main thread 0.7-5.6 s once a minute while /cleanup was open: their list of earlier
+    // covers read all of field_undo (620,219 rows, 266 MB) for its 4,276 rows with a cover. The
+    // partial index holds only those rows; building it reads the table once.
+    sql: `
+      CREATE INDEX field_undo_cover ON field_undo (old_cover_path, change_id)
+        WHERE old_cover_path IS NOT NULL;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

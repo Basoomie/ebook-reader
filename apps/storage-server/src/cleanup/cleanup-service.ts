@@ -7,6 +7,7 @@
  */
 import { DiskPace } from './disk-pace';
 import { CalibreTrash } from './trash/calibre-trash';
+import { QuarantineTrim } from './trash/quarantine-trim';
 import { procDir } from '../disk/zfs-state';
 import { stage4Write, type Stage4Write, type WriteBatchRow } from './stage4/write-progress';
 import type Database from 'better-sqlite3';
@@ -276,6 +277,13 @@ export interface CleanupServiceOptions {
    * only); null = the import is off (books added by hand still go through stages 1-5).
    */
   bookSourcesDir?: string | null;
+  /**
+   * CALIBRE_DISK_DIR: the Calibre libraries' root on disk1's own path (/mnt/disk1/data/media/books,
+   * read only), for new arrivals' reading of the library's picture books: not through Unraid's
+   * share layer, which every container and the server's own databases go through (run 66,
+   * 2026-12-09). null = read under calibreDir as before.
+   */
+  calibreDiskDir?: string | null;
   /** Tests: the source folders are a writable temp folder. */
   bookSourcesReadOnly?: boolean;
   log?: (m: string) => void;
@@ -324,6 +332,8 @@ export class CleanupService {
   readonly diskPace: DiskPace;
   /** Calibre's trash, emptied at disk1's pace (disk1-paced-deletes.md). */
   readonly trash: CalibreTrash;
+  /** The apply sidecar's quarantine, trimmed at disk1's pace (quarantine-trim.md). */
+  readonly quarantine: QuarantineTrim;
   readonly batches: BatchService;
   /** Stage 4 (WP20d): the fetch queue and the online-sources analysis (Preview only). */
   readonly fetchQueue: FetchQueue;
@@ -446,6 +456,14 @@ export class CleanupService {
       this.batches.edits,
     ])
       w.setCoverArchive(this.coverArchive);
+    this.quarantine = new QuarantineTrim({
+      db: opts.cleanup,
+      lock: this.diskLock,
+      pace: this.diskPace,
+      settings: () => getSettings(this.db).disk,
+      archive: () => this.coverArchive,
+      log: (m) => this.log(m),
+    });
     this.edits = new EditService({
       cleanup: opts.cleanup,
       main: opts.main,
@@ -490,6 +508,7 @@ export class CleanupService {
       calibreDir: opts.calibreDir,
       cacheDir: opts.cacheDir,
       sourcesDir: opts.bookSourcesDir ?? null,
+      calibreDiskDir: opts.calibreDiskDir ?? null,
       diskLock: this.diskLock,
       batches: this.batches,
       stage2: (lib) => this.lp(lib).analysis2,
@@ -1327,6 +1346,7 @@ export class CleanupService {
       this.timer = setInterval(() => void this.tick(), TICK_MS);
       this.timer.unref();
       this.trash.start();
+      this.quarantine.start();
     }
     void this.tick();
   }
@@ -1336,6 +1356,7 @@ export class CleanupService {
     if (this.timer) clearInterval(this.timer);
     await this.ticking;
     await this.trash.stop();
+    await this.quarantine.stop();
     for (const P of this.allParts()) {
       await P.analysing;
       await P.analysing2;

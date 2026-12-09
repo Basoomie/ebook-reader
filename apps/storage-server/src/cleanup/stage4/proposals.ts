@@ -44,7 +44,7 @@ import {
   googleDescriptionWrong,
   type RemovedLine,
 } from './desc';
-import { IMAGE_ONLY_MAX_CHARS, type RefRecord } from './rules-v3';
+import { IMAGE_ONLY_MAX_CHARS, type Format, type RefRecord } from './rules-v3';
 import { mangaCreditRole, type Stage4Decision } from './stage4-rules';
 import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
 import { MANGA_FORMATS } from '../format-gate';
@@ -68,6 +68,7 @@ import {
   titleCredits,
   tooShortForNovel,
 } from './rules28';
+import { FORMAT_TAGS } from '../stage5/vocab';
 
 const AI_SOURCE_TEXT: Record<string, string> = {
   secondary_guess: "the second model's answer",
@@ -1668,8 +1669,35 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           ? 'The title is only a number: no record can be proven this book'
           : `A file of ${record.file.images ?? 0} pictures is not the novel its record is`;
       }
+  // Cleanup leftovers' live Preview (2026-12-08): a book whose BOOK☆WALKER page the text pages'
+  // pass set aside as another book (analysis.ts TEXT_PAGES_VERSION) had that page holding these
+  // fields in review; without it, the values the stores and the models give became automatic
+  // and were measured wrong (オールタイムベスト小説100 a novel, 平家物語 巻第十 at 65, 出逢い respelled
+  // 出会い, a free sample's 【無料お試し版】 dropped). They stay in review on such books.
+  // A format whose tag Calibre already holds stays: the hold must not take a written tag off
+  // (stage 5 keeps the format tag of an automatic format; 4,495 such books kept theirs).
+  if (record.bookwalker?.text_aside)
+    for (const p of out)
+      if (
+        p.class === 'auto' &&
+        TEXT_ASIDE_HELD.has(p.field) &&
+        !(p.field === 'format' && book.tags.includes(FORMAT_TAGS[p.new as Format]?.ja ?? ' '))
+      ) {
+        p.class = 'review';
+        p.reason = TEXT_ASIDE_REASON;
+      }
   return holdOtherColourEdition(out, [book.title, record.file.opf_title ?? null]);
 }
+
+/**
+ * The fields held in review on a book whose BOOK☆WALKER page the text pages' pass set aside,
+ * measured on the live Preview's new automatic changes on those books (blind labels): formats,
+ * titles, series and illustrators each had wrong or unproven values, and 2 of 12 descriptions
+ * were another edition's blurb (徳間's reissue of a サンガ file; a 新潮文庫 解説 the file lacks).
+ */
+export const TEXT_ASIDE_HELD = new Set(['format', 'title', 'series', 'illustrator', 'description']);
+export const TEXT_ASIDE_REASON =
+  "The book's BOOK☆WALKER page was another book: this field is held for review without it";
 
 /** Rules 28: proposals that come from the book's own file (or no record), kept by its guards. */
 const FILE_SOURCES = new Set(['file', 'colophon', 'title-fit', 'rules', 'ndl', 'generated']);

@@ -503,8 +503,11 @@ describe('the linking sidecar’s switch abilities (writer.ts)', () => {
       /\b(writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|rename|renameSync|unlink|unlinkSync|rmdir|rmSync|rm|link|linkSync|symlink|copyFile|cp|cpSync|utimes|chmod|chown|truncate|createWriteStream|futimes|lchown)\(|\b(O_CREAT|O_WRONLY|O_RDWR)\b/;
     for (const f of fs
       .readdirSync(LINK_SRC)
-      // trash.ts (1.7.0): Calibre's trash only, checked in tests/disk1-paced-deletes.test.ts.
-      .filter((x) => x.endsWith('.ts') && x !== 'writer.ts' && x !== 'trash.ts')) {
+      // trash.ts (1.7.0): Calibre's trash only, checked in tests/disk1-paced-deletes.test.ts;
+      // quarantine.ts (1.8.0): the cleanup quarantine only, checked in tests/quarantine-trim.test.ts.
+      .filter(
+        (x) => x.endsWith('.ts') && x !== 'writer.ts' && x !== 'trash.ts' && x !== 'quarantine.ts',
+      )) {
       const src = strip(fs.readFileSync(path.join(LINK_SRC, f), 'utf8'));
       expect(src, f).not.toMatch(WRITES);
       expect(src, f).not.toMatch(/fs\.open\(/);

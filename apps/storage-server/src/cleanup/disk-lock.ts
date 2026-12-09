@@ -18,8 +18,13 @@ export interface DiskLockState {
   calibreApplying: string | null;
 }
 
-/** How long the answer of the "Calibre is applying" check is reused (it reads cleanup.db). */
-const BUSY_CACHE_MS = 1000;
+/**
+ * How long the answer of the "Calibre is applying" check is reused (it reads cleanup.db: every
+ * library's remaining changes of every stage). At 1 s, the audiobook walk's pause loop spent
+ * 3.1 s of every 30 on the main thread in it (CPU profile of the live server, 2026-12-09); an
+ * audiobook job now notices a Calibre batch at most 5 s later.
+ */
+const BUSY_CACHE_MS = 5000;
 
 const POLL_MS = 250;
 

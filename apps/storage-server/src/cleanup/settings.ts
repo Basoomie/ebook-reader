@@ -36,6 +36,13 @@ export interface PacingSettings {
    * one at a time at the reading speed.
    */
   checkFilesAtOnce: number;
+  /**
+   * New arrivals' reading of the library's picture books waits while the server's main thread
+   * lags more than this (ms, its longest delay in the last 10 s; loop-lag.ts); 0 = never waits. Run 66
+   * (2026-12-09): with the server already busy, its reads helped push the health checks past
+   * their 5 s and the NAS restarted the server in a loop.
+   */
+  pauseAtLagMs: number;
 }
 
 /** The check on the labeled books, for every stage and field. */
@@ -665,6 +672,11 @@ export interface DiskSettings {
   trashKeepDays: number;
   /** Calibre's trash is listed again after this many hours (new removals). */
   trashListHours: number;
+  /**
+   * The cleanup's quarantine (quarantine-trim.md): a batch's folder is deleted this many days
+   * after the batch finished (its Undo then works only while Calibre's trash has the book).
+   */
+  quarantineKeepDays: number;
 }
 
 /**
@@ -891,6 +903,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     maxBatchPercent: 2,
     lookupChunk: 25,
     checkFilesAtOnce: 16,
+    pauseAtLagMs: 500,
   },
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
@@ -1058,6 +1071,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     commitGroups: 2,
     trashKeepDays: 13,
     trashListHours: 24,
+    quarantineKeepDays: 30,
   },
   move: {
     targetFolder: 'manga-library',
@@ -1807,6 +1821,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           1,
           168,
         ),
+        quarantineKeepDays: num(
+          'The quarantine: delete a batch’s folder after (days)',
+          v.quarantineKeepDays,
+          7,
+          3650,
+          true,
+        ),
       } satisfies DiskSettings;
     }
     case 'epubFollow': {
@@ -2100,6 +2121,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
         lookupChunk: num('Books per Calibre look-up', v.lookupChunk, 1, 100, true),
         checkFilesAtOnce: num('Files checked at once', v.checkFilesAtOnce, 1, 64, true),
+        pauseAtLagMs: num(
+          'Wait while the server lags (ms)',
+          v.pauseAtLagMs ?? current.pacing.pauseAtLagMs,
+          0,
+          60_000,
+          true,
+        ),
       };
     }
     case 'tagList': {

@@ -49,6 +49,7 @@ export function testCalibreConfig(overrides: Partial<CalibreConfig> = {}): Calib
   return {
     ...DEFAULT_CALIBRE,
     dir: null,
+    diskDir: null,
     cacheDir: makeTempDir('cache'),
     settleSeconds: 0,
     requireReadonly: false,

@@ -7,6 +7,7 @@
 import { getSettings } from '../../cleanup/settings';
 import { STAGE_NAMES } from '../../cleanup/stages';
 import { TRASH_DUE_WHERE } from '../../cleanup/trash/calibre-trash';
+import { quarantineDueCount } from '../../cleanup/trash/quarantine-trim';
 import { genericCount, genericMarks, isObj } from '../generic';
 import { registerProgressSource } from '../registry';
 import type { Need, ProgressEntry, ProgressEnv, ProgressWait } from '../types';
@@ -446,6 +447,45 @@ registerProgressSource({
       });
     }
     return out;
+  },
+});
+
+// ---- The cleanup's quarantine (paced deletes, quarantine-trim.md) ----
+
+registerProgressSource({
+  id: 'quarantine-trim',
+  tables: [],
+  list(env) {
+    const db = env.cleanupDb;
+    if (!db) return [];
+    const s = db
+      .prepare(
+        `SELECT pause_reason, pause_detail FROM quarantine_trim_state WHERE id = 1 AND mode = 'on'`,
+      )
+      .get() as { pause_reason: string | null; pause_detail: string | null } | undefined;
+    if (!s) return [];
+    // The trim's own last verdicts (they read the cover archive's files).
+    const due = quarantineDueCount();
+    const claimed = (
+      db.prepare(`SELECT COUNT(*) AS n FROM quarantine_folders WHERE state = 'claimed'`).get() as {
+        n: number;
+      }
+    ).n;
+    if (due + claimed === 0) return [];
+    return [
+      {
+        key: 'quarantine-trim',
+        title: 'The cleanup quarantine',
+        link: cleanupLink(null),
+        step: 'deleting',
+        part: null,
+        done: null,
+        total: due + claimed,
+        marks: [due, claimed],
+        wait: pauseWait(s.pause_reason, s.pause_detail),
+        needs: ['batch', 'disk'],
+      },
+    ];
   },
 });
 

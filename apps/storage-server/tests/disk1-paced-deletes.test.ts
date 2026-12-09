@@ -231,7 +231,10 @@ describe('the pace shared by every deletion', () => {
       commitGroups: 2,
       trashKeepDays: 13,
       trashListHours: 24,
+      // quarantine-trim.md: the user's default, 30 days.
+      quarantineKeepDays: 30,
     });
+    expect(() => updateSettings(c.db, { disk: { quarantineKeepDays: 3 } })).toThrow(/7 to 3650/);
     expect(() => updateSettings(c.db, { disk: { deleteBatchGb: 50 } })).toThrow(/0\.1 to 20/);
     expect(() => updateSettings(c.db, { disk: { trashKeepDays: 3 } })).toThrow(/7 to 365/);
     expect(() => updateSettings(c.db, { disk: { pool: '../x' } })).toThrow(/pool name/);

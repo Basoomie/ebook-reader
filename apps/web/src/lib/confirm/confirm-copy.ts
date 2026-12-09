@@ -1498,8 +1498,22 @@ export function trashOnCopy(entries: number, size: string, keepDays: number): Co
     title: `Delete ${books(entries)} from Calibre’s trash for good?`,
     message: [
       `${books(entries)} (${size}) have been in Calibre’s trash longer than ${keepDays} days. They are deleted for good a few GB at a time, each batch waiting until disk1 has written the last one; nothing is deleted while a parity check runs.`,
-      'Once they are gone, Calibre’s trash can’t restore them; the cleanup’s quarantine copies stay.',
+      'Once they are gone, Calibre’s trash can’t restore them; Undo then uses the cleanup quarantine’s copy while the quarantine still keeps it.',
       'Books removed later are deleted the same way once they pass these days, while this stays On.'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: true
+  };
+}
+
+/** Switching the cleanup quarantine's trim On (quarantine-trim.md). */
+export function quarantineOnCopy(folders: number, size: string, keepDays: number): ConfirmCopy {
+  return {
+    title: `Delete ${folders === 1 ? '1 batch folder' : `${folders.toLocaleString()} batch folders`} from the cleanup quarantine for good?`,
+    message: [
+      `${size} from cleanup batches that finished more than ${keepDays} days ago. They are deleted for good a few GB at a time, each batch waiting until disk1 has written the last one; nothing is deleted while a parity check runs.`,
+      'Undo of those batches’ removals and moves then works only while Calibre’s trash still holds the book. Undo of field changes and covers keeps working (the cover archive has the pictures).',
+      'Later batches’ folders are deleted the same way once they pass these days, while this stays On.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: true

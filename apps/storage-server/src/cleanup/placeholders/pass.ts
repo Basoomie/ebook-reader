@@ -643,12 +643,15 @@ export class PlaceholderPass {
           .all(this.libraryId) as { state: string; n: number }[]
       ).map((r) => [r.state, r.n]),
     );
+    // From the proposals' count table (kept by triggers): the same counts as grouping the
+    // proposals, which read every stage-2 change of the library on each look (0.56 s on the NAS,
+    // 2026-12-09, at each poll of the page).
     const changes = Object.fromEntries(
       (
         this.db
           .prepare(
-            `SELECT field || ':' || state AS k, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_stage
-             WHERE stage = 2 AND library_id = ? AND analysis_id = '${PLACEHOLDER_ANALYSIS}'
+            `SELECT field || ':' || state AS k, SUM(n) AS n FROM proposal_counts
+             WHERE library_id = ? AND stage = 2 AND analysis_id = '${PLACEHOLDER_ANALYSIS}' AND n > 0
              GROUP BY field, state`,
           )
           .all(this.libraryId) as { k: string; n: number }[]
@@ -666,9 +669,13 @@ export class PlaceholderPass {
           `SELECT c.calibre_id AS id, c.field, c.old_json, c.new_json, c.state, c.review_reason,
              json_extract(c.evidence_json, '$.title') AS title,
              json_extract(c.evidence_json, '$.firstPage') AS first_page
-           FROM proposed_changes AS c INDEXED BY proposed_changes_stage
-           WHERE c.stage = 2 AND c.library_id = ? AND c.analysis_id = '${PLACEHOLDER_ANALYSIS}'
-           ORDER BY c.calibre_id, c.field LIMIT ? OFFSET ?`,
+           -- Every book the pass proposed for is one it looked at (propose() records it; a move
+           -- re-keys both): its few books first, then each one's changes by the book index.
+           FROM calibre_placeholder_books AS b
+             CROSS JOIN proposed_changes AS c INDEXED BY proposed_changes_book
+               ON c.library_id = b.library_id AND c.calibre_uuid = b.calibre_uuid
+           WHERE b.library_id = ? AND c.stage = 2 AND c.analysis_id = '${PLACEHOLDER_ANALYSIS}'
+           ORDER BY c.calibre_id, c.field, c.id LIMIT ? OFFSET ?`,
         )
         .all(this.libraryId, limit, offset) as {
         id: number;
