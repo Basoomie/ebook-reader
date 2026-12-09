@@ -3026,7 +3026,7 @@ export class BookArrivals {
             l,
             srcPacer,
             h.endStream,
-            { limit: 200 },
+            { limit: 200, atOnce: getSettings(this.db).pacing.checkFilesAtOnce },
           );
           if (r === null) return null;
           n += r.left;

@@ -1667,7 +1667,7 @@
         />
       </label>
       <label class={field}>
-        <span class={label}>Book files checked at once (stage 2)</span>
+        <span class={label}>Book files checked at once (stage 2, new arrivals' picture books)</span>
         <input
           class="c-input"
           type="number"
