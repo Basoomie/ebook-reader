@@ -37,6 +37,10 @@ import {
 import { settings$ } from '$lib/whispersync/lib/stores';
 // Calibre metadata editing's per-device settings, loaded as the book page and Settings load them.
 import '$lib/calibre-edit/settings';
+// Store ratings, reviews and the search palette's per-device settings, loaded as their pages load them.
+import '$lib/library/store-ratings';
+import '$lib/reviews/settings';
+import '$lib/library/search-settings';
 import { applyDeviceSettings } from './apply-device-settings';
 import { keysWithScope } from './settings-registry';
 

@@ -103,6 +103,8 @@ import { RdbSeriesPass } from './rdb-series/pass';
 import { SeriesLinksPass } from './series-links/pass';
 import { WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
+import { LangMovePass } from './move/lang-pass';
+import { LANG_MOVE_SIDECAR_VERSION } from './field-stages';
 import { recentPaceLeftMs } from './move/pace';
 import { moveAnalysisId } from './move/state';
 import {
@@ -188,6 +190,12 @@ export const CHECK_LABELS: Record<string, { label: string; required: boolean }> 
   // Manga part A: checked by the sidecar (1.6.0) while the move is not Off; the move waits for it.
   move_target: {
     label: 'The manga library is on the content server with the same #illustrator and #characters',
+    required: false,
+  },
+  // Move books by language: checked by the sidecar (1.9.3) while that move is not Off.
+  lang_move_target: {
+    label:
+      'The library books are moved to by language is on the content server with the same #illustrator',
     required: false,
   },
 };
@@ -332,6 +340,9 @@ export class CleanupService {
   /** Manga part A: moving the manga and image-only books to the manga library. */
   readonly move: MovePass;
   private moveRunning: Promise<void> | null = null;
+  /** Move books by language (move-by-language.md): its own pass beside the manga move. */
+  readonly langMove: LangMovePass;
+  private langMoveRunning: Promise<void> | null = null;
   /** Calibre metadata editing from the reader: the user's edits, their history and Undo. */
   readonly edits: EditService;
   /** What the reader's index saw change in Calibre, sorted out (whose change it was). */
@@ -523,6 +534,13 @@ export class CleanupService {
         this.move
           ? { pass: this.move, writeWait: (lib, target) => this.moveWriteWait(lib, target) }
           : null,
+      langMove: () =>
+        this.langMove
+          ? {
+              pass: this.langMove,
+              writeWait: (lib, target) => this.langMoveWriteWait(lib, target),
+            }
+          : null,
       queue: this.fetchQueue,
       log: this.log,
     });
@@ -533,6 +551,25 @@ export class CleanupService {
       batches: this.batches,
       sourceLibrary: () => this.targetLibrary(),
       writeWait: (lib, target) => this.moveWriteWait(lib, target),
+      withData: (ids) => booksWithReaderData(opts.main, ids),
+      arrivalsRunning: (lib) => {
+        const run = this.arrivals.currentRun();
+        return !!run && this.arrivals.runLibrary(run) === lib;
+      },
+      log: this.log,
+    });
+    this.langMove = new LangMovePass({
+      db: opts.cleanup,
+      main: opts.main,
+      cacheDir: opts.cacheDir,
+      calibreDir: opts.calibreDir ?? null,
+      batches: this.batches,
+      libraries: () =>
+        this.cleanupLibraries().map((id) => ({ id, hasRules: this.rulesOf(id).code !== '' })),
+      reader: () => this.stage3WordsReader(),
+      build: () => this.opts.wordsBuild ?? wordsBuild(),
+      calibreWriting: () => !!this.batches?.open(),
+      writeWait: (lib, target) => this.langMoveWriteWait(lib, target),
       withData: (ids) => booksWithReaderData(opts.main, ids),
       arrivalsRunning: (lib) => {
         const run = this.arrivals.currentRun();
@@ -1383,6 +1420,10 @@ export class CleanupService {
         return `A batch of ${name} is being applied: take it out of the cleanup after it`;
       if (this.move.targetLibrary() === id && this.move.state().mode !== 'off')
         return `${name} is the move's target: switch the move Off first`;
+      if (this.langMove.state().mode !== 'off' && this.langMove.targets().includes(id))
+        return `${name} is where books are moved by language: switch that move Off first`;
+      if (open?.stage === MOVE_STAGE && open.targetLibraryId === id)
+        return `A move into ${name} is being applied: take it out of the cleanup after it`;
     }
     return null;
   }
@@ -1869,6 +1910,7 @@ export class CleanupService {
     this.runBookmeter();
     this.runSeriesPairs();
     this.runMove();
+    this.runLangMove();
     this.runFormats();
     this.runInherit();
     this.runPlaceholders();
@@ -1907,6 +1949,30 @@ export class CleanupService {
   /** After the user's change on the card: work at once. */
   moveChanged(): void {
     this.runMove();
+  }
+
+  /** Move books by language in its own loop (each step short), woken like the manga move. */
+  runLangMove(): void {
+    if (this.langMoveRunning || this.stopped) return;
+    const pass = this.langMove;
+    this.langMoveRunning = (async () => {
+      try {
+        for (let i = 0; i < 1000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step(() => this.stopped);
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: moving books by language failed:', err);
+      } finally {
+        this.langMoveRunning = null;
+      }
+    })();
+  }
+
+  langMoveChanged(): void {
+    this.runLangMove();
   }
 
   /**
@@ -2484,6 +2550,108 @@ export class CleanupService {
     return null;
   }
 
+  /**
+   * Why a language move's write must wait now: as the manga move's, with the sidecar that moves
+   * books by language (1.9.3) and its check of the target (lang_move_target: #illustrator as the
+   * source has it; #characters only where a book has a value), not the manga target's.
+   */
+  private langMoveWriteWait(lib: string, target: string): string | null {
+    if (this.batches.open()) return 'A batch is being applied';
+    const writing = this.stageStillWriting(lib);
+    if (writing) return `Waiting for stage ${writing} to finish writing`;
+    const checks = this.checksPass(lib);
+    if (!checks.ok) return `Waiting for the safety checks: ${checks.failing.join('; ')}`;
+    if (!this.batches.sidecarAtLeast(LANG_MOVE_SIDECAR_VERSION))
+      return `The cleanup sidecar is older than ${LANG_MOVE_SIDECAR_VERSION}: rebuild ttsu-cleanup-apply`;
+    const t = getLibrary(this.opts.main, target);
+    if (!t || !t.enabled || !t.language)
+      return `Switch the library "${t?.folder ?? target}" on in the reader, with its language, first`;
+    if (!this.cleanupLibraries().includes(target))
+      return `Add the library "${t.folder}" to the cleanup's libraries first (Settings tab)`;
+    if (!this.calibreLibraryOf(target))
+      return `The content server doesn't list the library "${t.folder}"`;
+    const check = this.checks().find((c) => c.name === 'lang_move_target');
+    if (!check?.ok)
+      return `The library "${t.folder}" on the content server: ${check?.detail ?? 'not checked yet'}`;
+    try {
+      if (getIndexState(this.opts.main, target).indexedAt === null)
+        return `The reader hasn't indexed "${t.folder}" yet`;
+    } catch {
+      return `The reader hasn't indexed "${t.folder}" yet`;
+    }
+    return null;
+  }
+
+  /**
+   * The libraries the sidecar (1.9.3) checks for moves by language, by their content-server ids,
+   * while that move is not Off.
+   */
+  langMoveTargetsForSidecar(): string[] {
+    try {
+      if (this.langMove.state().mode === 'off') return [];
+      return this.langMove
+        .targets()
+        .map((t) => this.calibreLibraryOf(t))
+        .filter((x): x is string => !!x);
+    } catch {
+      return [];
+    }
+  }
+
+  /** The move-by-language card: mode, phase, counts, the bars with the time left. */
+  langMoveStatus(now = Date.now()): unknown {
+    const pass = this.langMove;
+    const st = pass.state();
+    const p = st.progress;
+    const target = pass.target();
+    const t = target ? getLibrary(this.opts.main, target) : null;
+    const readLeft =
+      p.phase === 'read' && p.read.startedAt && p.read.done > 0 && p.read.total > p.read.done
+        ? Math.round(((now - p.read.startedAt) / p.read.done) * (p.read.total - p.read.done))
+        : null;
+    const moved = pass.movedCount();
+    // What is still to be written, not the Preview's count (which stays as decided).
+    const toMove = pass.leftToMove(p.run);
+    const base = p.write.movedAtStart ?? moved;
+    return {
+      mode: st.mode,
+      pausedReason: st.pausedReason,
+      pausedDetail: st.pausedDetail,
+      run: p.run,
+      phase: p.phase,
+      // While paused the notice says why; the last wait (often "a batch is being applied") is old.
+      waiting: st.pausedReason ? null : (p.waiting ?? p.write.waiting),
+      error: p.error,
+      sources: pass.sources().map((id) => ({ id, name: this.libraryName(id) })),
+      targets: pass.targets().map((id) => ({ id, name: this.libraryName(id) })),
+      target: target ? { id: target, name: t?.folder ?? target } : null,
+      read: { ...p.read, leftMs: readLeft },
+      counts: p.counts,
+      mangaWaits: (p.mangaWaits ?? []).map((w) => ({
+        title: w.title,
+        library: this.libraryName(w.lib),
+      })),
+      moved,
+      write:
+        p.phase === 'write' || (p.write.startedAt && p.phase !== 'done')
+          ? { done: moved - base, total: moved - base + toMove, startedAt: p.write.startedAt }
+          : null,
+      spot: pass.spotCounts(),
+      spotPassed: pass.spotPassed(),
+      batches: pass.batchesOf(20).map((b) => ({
+        id: b.id,
+        kind: b.kind,
+        state: b.state,
+        itemCount: b.itemCount,
+        createdAt: b.createdAt,
+        finishedAt: b.finishedAt,
+        libraryId: b.libraryId,
+        targetLibraryId: b.targetLibraryId,
+      })),
+      sidecarReady: this.batches.sidecarAtLeast(LANG_MOVE_SIDECAR_VERSION),
+    };
+  }
+
   /** The move card: mode, phase, counts, the spot check, the bar with the time left. */
   moveStatus(now = Date.now()): unknown {
     const pass = this.move;
@@ -2513,8 +2681,8 @@ export class CleanupService {
                 .prepare(
                   // cleanup.db 56's index (the moves were sorted, each read past its JSON
                   // columns: 0.3-0.64 s on the NAS; the server's stalls, part 8).
-                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_moved
-                   WHERE from_library_id = ? ORDER BY moved_at DESC LIMIT 200`,
+                  `SELECT moved_at FROM calibre_moves INDEXED BY calibre_moves_kind_moved
+                   WHERE from_library_id = ? AND kind = 'manga' ORDER BY moved_at DESC LIMIT 200`,
                 )
                 .all(lib) as { moved_at: number }[]
             ).map((r) => r.moved_at),

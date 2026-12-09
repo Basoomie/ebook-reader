@@ -255,6 +255,17 @@ export class Stage2Analysis {
     return this.deps.lang ?? JA_STAGE2;
   }
 
+  /**
+   * Move books by language (move-by-language.md, B6): in a library whose rules read the import's
+   * facts (English), a value written in another library (by the Japanese stages, before the book
+   * moved here) is neither stage 2's own write nor a later stage's: the English rules decide the
+   * book as one added by hand. Japanese libraries read as before (a manga move's values stay
+   * a later stage's there).
+   */
+  private get hereOnly(): string {
+    return this.lang.importFacts ? ' AND b.library_id = a.library_id' : '';
+  }
+
   progress(): Stage2Progress | null {
     const p = getStage(this.deps.cleanup, this.deps.libraryId, 2)
       .progress as unknown as Stage2Progress;
@@ -296,7 +307,7 @@ export class Stage2Analysis {
         .prepare(
           `SELECT a.calibre_uuid, a.field, a.value_json FROM applied_values a
            JOIN batches b ON b.id = a.batch_id
-           WHERE a.library_id = ? AND a.field IN ('title', 'authors', 'cover') AND b.stage <> 2`,
+           WHERE a.library_id = ? AND a.field IN ('title', 'authors', 'cover') AND b.stage <> 2${this.hereOnly}`,
         )
         .iterate(libraryId) as Iterable<{
         calibre_uuid: string;
@@ -374,7 +385,7 @@ export class Stage2Analysis {
         .prepare(
           `SELECT a.calibre_uuid, a.field, a.value_json FROM applied_values a
            JOIN batches b ON b.id = a.batch_id
-           WHERE a.library_id = ? AND a.field IN ('title', 'authors') AND b.stage = 2`,
+           WHERE a.library_id = ? AND a.field IN ('title', 'authors') AND b.stage = 2${this.hereOnly}`,
         )
         .iterate(libraryId) as Iterable<{
         calibre_uuid: string;

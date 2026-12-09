@@ -44,6 +44,7 @@
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
+  import { editionMissingLine$, editionSwitchPlace$ } from '$lib/editions/settings';
   import ReviewSourcesSettings from '$lib/components/settings/review-sources-settings.svelte';
   import ReviewServerSettings from '$lib/components/settings/review-server-settings.svelte';
   import {
@@ -70,6 +71,7 @@
   import StoreRatingsSettings from '$lib/components/settings/store-ratings-settings.svelte';
   import AudiobookHideSettings from '$lib/components/settings/audiobook-hide-settings.svelte';
   import BookmeterSettings from '$lib/components/settings/bookmeter-settings.svelte';
+  import HardcoverSettings from '$lib/components/settings/hardcover-settings.svelte';
   import {
     bookLinksMoreAs$,
     bookLinksPlacement$,
@@ -572,6 +574,11 @@
   ];
 
   // Season 2 §6: where the book page shows the book's illustrations.
+  const optionsForEditionSwitchPlace: ToggleOption<string>[] = [
+    { id: 'back', text: 'Beside ← Back' },
+    { id: 'cover', text: 'Under the cover' }
+  ];
+
   const optionsForIllustrationsPosition: ToggleOption<string>[] = [
     { id: 'description', text: 'Under the description' },
     { id: 'cover', text: 'Under the cover' }
@@ -1770,6 +1777,21 @@
           labelledby={labelId}
         />
       </SettingRow>
+      <SettingRow id="edition-switch-place" let:labelId>
+        <SettingChoice
+          options={optionsForEditionSwitchPlace}
+          bind:value={$editionSwitchPlace$}
+          labelledby={labelId}
+          testid="edition-switch-place"
+        />
+      </SettingRow>
+      <SettingRow id="edition-missing-line" settingKey="editionMissingLine" let:labelId>
+        <SettingSwitch
+          bind:checked={$editionMissingLine$}
+          labelledby={labelId}
+          testid="edition-missing-line"
+        />
+      </SettingRow>
       <SettingRow id="links-placement" let:labelId>
         <SettingChoice
           options={optionsForLinksPlacement}
@@ -1886,6 +1908,12 @@
     <SettingsGroup id="library-bookmeter">
       <SettingRow id="bookmeter-sync" shared layout="stack">
         {#if browser}<BookmeterSettings />{/if}
+      </SettingRow>
+    </SettingsGroup>
+    <!-- Hardcover shelf sync (2026-12-08): after 読書メーター. -->
+    <SettingsGroup id="library-hardcover">
+      <SettingRow id="hardcover-sync" shared layout="stack">
+        {#if browser}<HardcoverSettings />{/if}
       </SettingRow>
     </SettingsGroup>
     <!-- Book summaries session 4: after Book page. -->

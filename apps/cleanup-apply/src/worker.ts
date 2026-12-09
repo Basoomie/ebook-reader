@@ -89,8 +89,12 @@ import { ConvertWorker } from './convert';
  * "Archive Extract" import plugin, the same file) goes on once the server has compared the stored
  * file's bytes with the book's own (move.ts comicRenames); any other change of formats still
  * takes the copy out again.
+ * 1.9.3: move books by language: the target's columns checked (lang_move_target: #illustrator as
+ * here; #characters, if it has one, of the same kind), and a move lists, compares and writes only
+ * the columns its target has; a book with a #characters value doesn't move to a library without
+ * it (move.ts missingColumns).
  */
-export const SIDECAR_VERSION = '1.9.2';
+export const SIDECAR_VERSION = '1.9.3';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;
@@ -223,6 +227,10 @@ export class Worker {
   private illustratorIsNames = true;
   /** 1.7.0: the libraries the cleanup works on (their #illustrator is checked too). */
   private cleanupLibraries: string[] = [];
+  /** 1.9.3: the libraries books are moved to by language. */
+  private langMoveTargets: string[] = [];
+  /** 1.9.3: each checked target's custom columns (labels without #), from its last check. */
+  private columnsOf = new Map<string, Set<string>>();
   private readonly log: Logger;
   private stopped = false;
   private checks: CheckResult[] = [];
@@ -292,6 +300,7 @@ export class Worker {
       step: (name, fn) => this.step(name, fn),
       retry: (fn) => this.retry(fn),
       illustratorNames: () => this.illustratorIsNames,
+      libraryColumns: (id) => this.columnsOf.get(id) ?? null,
       waits: {
         removeWaitSeconds: c.removeWaitSeconds,
         trashRestoreWaitSeconds: c.trashRestoreWaitSeconds,
@@ -448,6 +457,7 @@ export class Worker {
     this.login = answer.calibre;
     this.moveTarget = answer.moveTarget ?? null;
     this.cleanupLibraries = answer.cleanupLibraries ?? [];
+    this.langMoveTargets = answer.langMoveTargets ?? [];
     this.itemDelayMs = Math.max(0, answer.itemDelaySeconds * 1000);
     this.pollMs = Math.max(1000, answer.pollSeconds * 1000);
     if (changed) this.checkedAt = 0;
@@ -601,6 +611,41 @@ export class Worker {
         add('move_target', false, `${this.moveTarget}: ${(err as Error).message}`);
       }
     }
+    // 1.9.3: the libraries books are moved to by language: #illustrator as here (required);
+    // #characters of the same kind if there is one (a book with a value then doesn't move to a
+    // library without it: move.ts).
+    const langProblems: string[] = [];
+    for (const lib of this.langMoveTargets) {
+      try {
+        const there = await this.calibredb.ok('custom_columns', { ...login, libraryId: lib });
+        const problems: string[] = [];
+        const have = new Set<string>();
+        for (const label of ['illustrator', 'characters']) {
+          const a = columnShape(ownColumns ? firstBlock(ownColumns, label) : null);
+          const b = columnShape(firstBlock(there.stdout, label));
+          if (!b) {
+            if (label === 'illustrator') problems.push(`#${label} is missing`);
+            continue;
+          }
+          have.add(label);
+          if (a && JSON.stringify(a) !== JSON.stringify(b))
+            problems.push(
+              `#${label} differs (${JSON.stringify(b)} there, ${JSON.stringify(a)} here)`
+            );
+        }
+        this.columnsOf.set(lib, have);
+        if (problems.length) langProblems.push(`${lib}: ${problems.join('; ')}`);
+      } catch (err) {
+        this.columnsOf.delete(lib);
+        langProblems.push(`${lib}: ${(err as Error).message}`);
+      }
+    }
+    if (this.langMoveTargets.length)
+      add(
+        'lang_move_target',
+        langProblems.length === 0,
+        langProblems.length ? langProblems.join(' | ') : this.langMoveTargets.join(', ')
+      );
     // `calibredb trash restore` exists from 9.18 on. The trash isn't listed here: with
     // thousands of entries that takes minutes (it did on the NAS, 2026-11-13); Undo simply
     // tries the restore and falls back to the quarantine copy.

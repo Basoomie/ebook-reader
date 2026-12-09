@@ -4,8 +4,16 @@
 import type Database from 'better-sqlite3';
 import type { ParsedReview, SpoilerKind, TextPart } from './parse';
 
-export type ReviewSite = 'bookmeter' | 'amazon_jp' | 'natively';
-export const REVIEW_SITES: readonly ReviewSite[] = ['bookmeter', 'amazon_jp', 'natively'];
+export type ReviewSite = 'bookmeter' | 'amazon_jp' | 'natively' | 'goodreads' | 'amazon';
+export const REVIEW_SITES: readonly ReviewSite[] = [
+  'bookmeter',
+  'amazon_jp',
+  'natively',
+  'goodreads',
+  'amazon',
+];
+/** English books' sources (a book of an English library; never a Japanese book's). */
+export const ENGLISH_REVIEW_SITES: readonly ReviewSite[] = ['goodreads', 'amazon'];
 
 /** 読書メーター reviews kept per id: the best 30 by ナイス (10 shown, "Show more" twice). */
 export const BOOKMETER_KEEP = 30;

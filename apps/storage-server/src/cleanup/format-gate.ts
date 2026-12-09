@@ -102,10 +102,7 @@ export const isMangaGid = (gid: string): boolean => gid.startsWith(MANGA_GID_PRE
  * stage 4 decided as manga or image-only (any class: a held best guess is held with them).
  */
 export function mangaBooks(db: Database.Database, libraryId: string): 'all' | Set<string> {
-  const target = db
-    .prepare(`SELECT 1 FROM calibre_moves WHERE to_library_id = ? LIMIT 1`)
-    .get(libraryId);
-  if (target) return 'all';
+  if (isMangaLibrary(db, libraryId)) return 'all';
   const out = new Set<string>();
   // Through cleanup.db 49's index of exactly these rows (by the page-status index it read every
   // proposed format change's row on each batch plan: up to 1.6 s on the loaded NAS, 2026-11-30).
@@ -120,9 +117,17 @@ export function mangaBooks(db: Database.Database, libraryId: string): 'all' | Se
   return out;
 }
 
-/** Whether books were moved into this library (every book of it is then judged manga). */
+/**
+ * Whether manga moves brought books into this library (every book of it is then judged manga).
+ * A language move (move-by-language.md) brings text books: it never makes a library a manga one.
+ */
 export function isMangaLibrary(db: Database.Database, libraryId: string): boolean {
-  return !!db.prepare(`SELECT 1 FROM calibre_moves WHERE to_library_id = ? LIMIT 1`).get(libraryId);
+  return !!db
+    .prepare(
+      `SELECT 1 FROM calibre_moves INDEXED BY calibre_moves_kind_to
+       WHERE to_library_id = ? AND kind = 'manga' LIMIT 1`,
+    )
+    .get(libraryId);
 }
 
 /** One book's group by mangaBooks' rule (its own format proposal; one indexed lookup). */

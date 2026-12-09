@@ -576,6 +576,8 @@ export interface CleanupSettings {
   arrivals: BookArrivalSettings;
   /** Manga part A: moving books to another Calibre library (manga-library.md). */
   move: MoveSettings;
+  /** Moving books to the cleanup library of their text's language (move-by-language.md). */
+  langMove: LangMoveSettings;
   /** Books without an EPUB (non-epub-books.md): their conversion and the copies folded in. */
   formats: FormatSettings;
   /** Manga part C: picture books converted on import (manga-library.md "C"). */
@@ -741,6 +743,37 @@ export interface MoveSettings {
   arrivalMangaFolders: string[];
   /** See arrivalMangaFolders: fewer counted characters than this (a picture book). */
   arrivalMangaMaxChars: number;
+}
+
+/**
+ * Move books by language (move-by-language.md, the user's answers 2026-12-08): the letters of a
+ * book's own text (as the reader imports it) decide its language; the shares are of every
+ * letter of Japanese, Latin and Hangul script.
+ */
+export interface LangMoveSettings {
+  /** Fewer letters than this: too little text to decide (review when the rest says move). */
+  minLetters: number;
+  /**
+   * Fewer Latin words than this: too little English to decide (review when the rest says move).
+   * Letters in tokens with digits ("Page-1073", a picture book's page labels) count as letters
+   * but make no word (stop 1, 2026-12-08: 筆順カード had 8,615 letters and 3 words).
+   */
+  minWords: number;
+  /** A Latin-script book with at most this share of Japanese letters moves. */
+  moveBelowJa: number;
+  /** Up to this share of Japanese letters: review (bilingual), above: the book stays. */
+  reviewBelowJa: number;
+  /** For a book whose Calibre Languages is the target's: review up to this share. */
+  reviewMarkedBelowJa: number;
+  /**
+   * The share of its Latin words that are among English's most common words from which a
+   * Latin text is English (below: another Latin-script language, listed only).
+   */
+  englishWordShare: number;
+  /** Every automatic move goes in the spot check while there are at most this many; else 30. */
+  spotAll: number;
+  /** Books read at once for their language (the reader processes). */
+  readAtOnce: number;
 }
 
 /** Books without an EPUB (non-epub-books.md, decided with the user 2026-11-26). */
@@ -1035,6 +1068,16 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     stopAfterFailures: 5,
     arrivalMangaFolders: ['Manga', 'マンガ', '漫画', 'Comic', 'Comics', 'コミック'],
     arrivalMangaMaxChars: 2000,
+  },
+  langMove: {
+    minLetters: 5000,
+    minWords: 1000,
+    moveBelowJa: 0.005,
+    reviewBelowJa: 0.2,
+    reviewMarkedBelowJa: 0.5,
+    englishWordShare: 0.2,
+    spotAll: 100,
+    readAtOnce: 2,
   },
   fetch: {
     // Paces of plan section 6 (Bookmeter and Natively as BookWalker; the cover images as decided
@@ -1877,6 +1920,28 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           true,
         ),
       } satisfies MoveSettings;
+    }
+    case 'langMove': {
+      const v = group('Moving books by language', value, current.langMove);
+      const shareOf = (name: string, x: unknown) => num(name, x, 0, 1);
+      const out = {
+        minLetters: num('Fewest letters to decide a language', v.minLetters, 0, 10_000_000, true),
+        minWords: num('Fewest English words to move a book', v.minWords, 0, 10_000_000, true),
+        moveBelowJa: shareOf('Japanese share a moved book may have', v.moveBelowJa),
+        reviewBelowJa: shareOf('Japanese share up to which a book is reviewed', v.reviewBelowJa),
+        reviewMarkedBelowJa: shareOf(
+          'Japanese share up to which a book marked in the language is reviewed',
+          v.reviewMarkedBelowJa,
+        ),
+        englishWordShare: shareOf('Share of common English words', v.englishWordShare),
+        spotAll: num('Spot-check every move up to', v.spotAll, 0, 10_000, true),
+        readAtOnce: num('Books read at once', v.readAtOnce, 1, 16, true),
+      } satisfies LangMoveSettings;
+      if (out.moveBelowJa > out.reviewBelowJa || out.reviewBelowJa > out.reviewMarkedBelowJa)
+        throw new SettingsError(
+          'Moving books by language: the move share must be below the review shares',
+        );
+      return out;
     }
     case 'fetch': {
       const v = group('Online sources', value, current.fetch);

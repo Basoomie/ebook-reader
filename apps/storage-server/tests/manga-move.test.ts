@@ -951,6 +951,20 @@ describe('moving books to the manga library', () => {
       .run(mc, lib, mangaId(), now);
     env.service.batches.checkIngested(now + 3);
     expect(ingested('one')).toBeNull();
+    // The index took the batch's writes in before the batch was reported finished (live in the
+    // language move's e2e, 2026-12-08: indexed 13 s before the finish, across a server restart):
+    // Calibre never changes again, so no later index comes. A check that found metadata.db as
+    // last indexed, begun after the finish, shows the batch too.
+    const checked = (at: number | null) =>
+      env.db
+        .prepare('UPDATE library_index_state SET checked_at = ? WHERE library_id IN (?, ?)')
+        .run(at, lib, mangaId());
+    checked(now + 1);
+    env.service.batches.checkIngested(now + 4);
+    expect(ingested('one')).toBeNull();
+    checked(now + 5);
+    env.service.batches.checkIngested(now + 6);
+    expect(ingested('one')).not.toBeNull();
   });
 
   it('re-keys every table it names, and back again', async () => {

@@ -15,6 +15,7 @@ import type {
 } from './series-pairs-text';
 import type { ArrivalsStatus } from './arrivals-text';
 import type { MoveBook, MoveHold, MoveMode, MoveStatus } from './move-text';
+import type { LangMoveBook, LangMoveStatus, LangOtherBook } from './lang-move-text';
 import type { InheritMode, InheritStatus } from './inherit-text';
 import type { PlaceholderMode, PlaceholderStatus } from './placeholders-text';
 import type { FormatsBook, FormatsList, FormatsMode, FormatsStatus } from './formats-text';
@@ -3398,6 +3399,61 @@ export class CleanupApi {
     return this.request('PUT', `/cleanup/move/spot/${encodeURIComponent(uuid)}`, {
       verdict
     }) as Promise<MoveStatus>;
+  }
+
+  // ---- Move books by language (books in English to the English library) ----
+
+  langMove(): Promise<LangMoveStatus> {
+    return this.request('GET', '/cleanup/lang-move') as Promise<LangMoveStatus>;
+  }
+
+  setLangMoveMode(mode: MoveMode): Promise<LangMoveStatus> {
+    return this.request('PUT', '/cleanup/lang-move/mode', { mode }) as Promise<LangMoveStatus>;
+  }
+
+  langMoveAgain(): Promise<LangMoveStatus> {
+    return this.request('POST', '/cleanup/lang-move/again') as Promise<LangMoveStatus>;
+  }
+
+  langMoveResume(): Promise<LangMoveStatus> {
+    return this.request('POST', '/cleanup/lang-move/resume') as Promise<LangMoveStatus>;
+  }
+
+  langMoveReview(
+    reason: string | null,
+    offset = 0,
+    limit = 20
+  ): Promise<{ total: number; books: LangMoveBook[] }> {
+    const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (reason) q.set('reason', reason);
+    return this.request('GET', `/cleanup/lang-move/review?${q}`) as Promise<{
+      total: number;
+      books: LangMoveBook[];
+    }>;
+  }
+
+  langMoveOther(offset = 0, limit = 20): Promise<{ total: number; books: LangOtherBook[] }> {
+    const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    return this.request('GET', `/cleanup/lang-move/other?${q}`) as Promise<{
+      total: number;
+      books: LangOtherBook[];
+    }>;
+  }
+
+  chooseLangMove(changeId: number, choice: 'move' | 'keep'): Promise<LangMoveStatus> {
+    return this.request('POST', `/cleanup/lang-move/review/${changeId}`, {
+      choice
+    }) as Promise<LangMoveStatus>;
+  }
+
+  langMoveSpot(): Promise<{ books: LangMoveBook[] }> {
+    return this.request('GET', '/cleanup/lang-move/spot') as Promise<{ books: LangMoveBook[] }>;
+  }
+
+  setLangMoveVerdict(uuid: string, verdict: 'right' | 'wrong' | null): Promise<LangMoveStatus> {
+    return this.request('PUT', `/cleanup/lang-move/spot/${encodeURIComponent(uuid)}`, {
+      verdict
+    }) as Promise<LangMoveStatus>;
   }
 
   // ---- Books without an EPUB (non-epub-books.md) ----

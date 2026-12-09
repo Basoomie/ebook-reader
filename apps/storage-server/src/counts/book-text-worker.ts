@@ -17,6 +17,7 @@ import type {
   PictureMatchRequest,
   PictureMatchResult,
   PicturesResult,
+  ScriptResult,
   Stage3ChildMessage,
   Stage3Request,
   TextMeasureRequest,
@@ -50,6 +51,11 @@ export interface Stage3Reader {
   pictureMatch?(
     req: Omit<PictureMatchRequest, 'id' | 'type'>,
   ): Promise<Outcome<PictureMatchResult>>;
+  /**
+   * Move books by language: one book's letters by script (only a pool started with the words
+   * bundle answers it; a stand-in may not have it).
+   */
+  script?(file: string): Promise<Outcome<ScriptResult>>;
   close(): void;
 }
 
@@ -355,6 +361,18 @@ export class Stage3Worker implements Stage3Reader {
     }
   }
 
+  async script(file: string): Promise<Outcome<ScriptResult>> {
+    const r = await this.acquire();
+    try {
+      return await r.request<ScriptResult>(
+        (id) => ({ id, type: 'script', file, options: this.opts.importOptions }),
+        this.opts.timeoutMs(),
+      );
+    } finally {
+      this.release(r);
+    }
+  }
+
   async pictureMatch(
     req: Omit<PictureMatchRequest, 'id' | 'type'>,
   ): Promise<Outcome<PictureMatchResult>> {
@@ -427,6 +445,10 @@ export class InProcessReader implements Stage3Reader {
 
   pictures(file: string): Promise<Outcome<PicturesResult>> {
     return this.run({ id: 0, type: 'pictures', file });
+  }
+
+  script(file: string): Promise<Outcome<ScriptResult>> {
+    return this.run({ id: 0, type: 'script', file, options: this.importOptions });
   }
 
   pictureMatch(

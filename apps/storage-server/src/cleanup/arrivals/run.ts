@@ -138,6 +138,8 @@ import { ArrivalStage4Ai, emptyArrivalAi, type ArrivalAiProgress, type JGate } f
 import { ArrivalStage5, emptyStage5Pass, type Stage5PassProgress } from './stage5-pass';
 import { MOVE_STAGE } from '../field-stages';
 import type { MovePass } from '../move/pass';
+import type { LangMovePass } from '../move/lang-pass';
+import { getLangMoveState, langMoveArrivalsAnalysisId } from '../move/lang-state';
 import { waitsForCount } from '../move/select';
 import { INHERIT_WRITING, type InheritPass } from '../inherit/pass';
 import type { WaitReason } from '../../progress/types';
@@ -194,6 +196,7 @@ export type RunPhase =
   | 'stage3'
   | 'removals'
   | 'inherit'
+  | 'language'
   | 'stage2'
   | 'write2'
   | 'stage4'
@@ -203,6 +206,7 @@ export type RunPhase =
   | 'write5'
   | 'check'
   | 'move'
+  | 'langmove'
   | 'report'
   | 'done';
 
@@ -322,6 +326,7 @@ export const RUN_PHASES: readonly RunPhase[] = [
   'stage3',
   'removals',
   'inherit',
+  'language',
   'stage2',
   'write2',
   'stage4',
@@ -331,6 +336,7 @@ export const RUN_PHASES: readonly RunPhase[] = [
   'write5',
   'check',
   'move',
+  'langmove',
   'report',
   'done',
 ];
@@ -523,6 +529,24 @@ export interface RunProgress {
   /** When the move step began waiting for the reader to count the run's tagged books. */
   moveCountWaitSince?: number | null;
   /**
+   * Move books by language: the run's books read and decided before stage 2 (the user's answer
+   * to Q6). With the move On, the books it moves are left out of this library's stages 2-5
+   * (`skip`) and moved in the same run (phase langmove); in Preview they are only counted and go
+   * through the stages here. Null: the move is Off, or the library takes no part.
+   */
+  lang?: {
+    checked: number;
+    auto: string[];
+    skip: boolean;
+    review: number;
+    already: number;
+    other: Record<string, number>;
+    proposed: boolean;
+    batches: string[];
+    moved: number;
+    note: string | null;
+  } | null;
+  /**
    * Stage 4 has read every book of the run (WP20g run 7, 2026-11-26: the read was one pass with
    * no record of its end, and a restart in it left ~10,000 books unread and never looked up).
    */
@@ -557,6 +581,14 @@ export interface RunReport {
   proposed?: Record<string, { auto: number; review: number }>;
   /** Estimates for On (Preview): books to add, the AI's cost and the time. */
   estimate: { books: number; aiUsd: number; seconds: number } | null;
+  /** Move books by language: the run's books checked, to move (moved in an On run), for review. */
+  language?: {
+    checked: number;
+    toMove: number;
+    moved: number;
+    review: number;
+    note: string | null;
+  };
 }
 
 export interface ArrivalsDeps {
@@ -634,6 +666,14 @@ export interface ArrivalsDeps {
    */
   move?: () => {
     pass: MovePass;
+    writeWait: (lib: string, target: string) => string | null;
+  } | null;
+  /**
+   * Move books by language: its pass and why its write must wait now. Without it the run has no
+   * language check (stage 2 follows the inherit step, the report the manga move).
+   */
+  langMove?: () => {
+    pass: LangMovePass;
     writeWait: (lib: string, target: string) => string | null;
   } | null;
   /** Manga part C: the cleanup's fetch queue (a converted book's identification asks the stores). */
@@ -733,7 +773,11 @@ export const ARRIVAL_PICTURES_VERSION = 2;
  * stored decisions, before a later On run writes what earlier runs held (heldAnalyses): the
  * library's stage 5 had deleted them (2026-12-06, manga books without a format tag).
  */
-export const S5_REDO_VERSION = 1;
+export const S5_REDO_VERSION = 2;
+// 2 (2026-12-08): proposed again with the library's automatic format where stage 4's own decide
+// had taken the run's format proposals over (version 1 proposed run 58's 805 held changes with
+// no format: 801 manga lost マンガ), and the held changes of a manga outside the manga library
+// written with their terms (stage5/hold.ts, the user's A1).
 
 /**
  * The earlier On runs of a library whose held stage-5 changes are proposed again (S5_REDO_VERSION):
@@ -1458,14 +1502,18 @@ export class BookArrivals {
     })();
   }
 
-  /** Books added by hand, unchanged in Calibre for the settle time, not in a run yet. */
+  /**
+   * Books added by hand, unchanged in Calibre for the settle time, not in a run yet. A book an
+   * EPUB was converted for (format) and a book moved here by language (lang-move) are taken in the
+   * same way: the library's own stages decide them afresh.
+   */
   handSettled(libraryId: string, now = Date.now()): SnapshotBook[] {
     this.recordNewBooks(libraryId, now);
     const minutes = getSettings(this.db).arrivals.handCheckMinutes;
     const rows = this.db
       .prepare(
         `SELECT calibre_id, added_at FROM calibre_known_books INDEXED BY calibre_known_books_waiting
-         WHERE library_id = ? AND origin IN ('hand', 'format') AND run_id IS NULL`,
+         WHERE library_id = ? AND origin IN ('hand', 'format', 'lang-move') AND run_id IS NULL`,
       )
       .all(libraryId) as { calibre_id: number; added_at: number }[];
     // Books a Preview run took in were only shown: the first On run takes them in again and
@@ -1476,7 +1524,7 @@ export class BookArrivals {
           .prepare(
             `SELECT k.calibre_id, k.added_at FROM calibre_known_books k INDEXED BY calibre_known_books_waiting
              JOIN calibre_arrival_runs r ON r.id = k.run_id
-             WHERE k.library_id = ? AND k.origin IN ('hand', 'format') AND k.run_id IS NOT NULL AND r.mode = 'analyse'`,
+             WHERE k.library_id = ? AND k.origin IN ('hand', 'format', 'lang-move') AND k.run_id IS NOT NULL AND r.mode = 'analyse'`,
           )
           .all(libraryId) as { calibre_id: number; added_at: number }[]),
       );
@@ -1783,11 +1831,13 @@ export class BookArrivals {
           waitFor(p, why === INHERIT_WRITING ? 'batch' : 'recorded', why);
           return 'wait';
         }
-        this.next(run.id, p, 'stage2');
+        this.next(run.id, p, 'language');
         return 'more';
       }
+      case 'language':
+        return this.languageStep(run, p, libraryId, shouldStop);
       case 'stage2': {
-        const uuids = this.scopeUuids(p, libraryId);
+        const uuids = this.stageUuids(p, libraryId);
         const stage2 = this.deps.stage2(libraryId);
         if (stage2 && uuids.length) {
           const n = await this.withDisk(
@@ -1875,6 +1925,8 @@ export class BookArrivals {
         return this.checkStep(run, p, libraryId);
       case 'move':
         return this.moveStep(run, p, libraryId, shouldStop);
+      case 'langmove':
+        return this.langMoveStep(run, p, libraryId, shouldStop);
       case 'report': {
         this.finish(run.id, p, 'done', null);
         return 'idle';
@@ -4010,6 +4062,17 @@ export class BookArrivals {
     return this.scopeBooks(p, libraryId).map((b) => b.uuid);
   }
 
+  /**
+   * The run's books this library's stages 2-5 decide: every book but those the move by language
+   * moves in this run (with that move On; they are decided by the English library's stages).
+   */
+  private stageUuids(p: RunProgress, libraryId: string): string[] {
+    const all = this.scopeUuids(p, libraryId);
+    if (!p.lang?.skip || !p.lang.auto.length) return all;
+    const out = new Set(p.lang.auto);
+    return all.filter((u) => !out.has(u));
+  }
+
   // ---------------------------------------------------------------- stage 3
 
   private async stage3Step(
@@ -4336,7 +4399,7 @@ export class BookArrivals {
       this.next(run.id, p, 'stage5');
       return 'more';
     }
-    const uuids = this.scopeUuids(p, libraryId);
+    const uuids = this.stageUuids(p, libraryId);
     if (!uuids.length) {
       this.next(run.id, p, 'stage5');
       return 'more';
@@ -4875,7 +4938,7 @@ export class BookArrivals {
                     : null,
             }
           : (p.move ?? null);
-      this.next(run.id, p, 'report');
+      this.next(run.id, p, 'langmove');
       return 'more';
     }
     if (run.mode === 'on' && p.writes.s5?.batches.length) {
@@ -4935,7 +4998,7 @@ export class BookArrivals {
     if (run.mode !== 'on' || mode !== 'on' || p.move.auto === 0) {
       if (run.mode === 'on' && mode !== 'on' && p.move.tagged > 0)
         p.move.note = 'The move is in Preview: these books stay until it is On';
-      this.next(run.id, p, 'report');
+      this.next(run.id, p, 'langmove');
       return 'more';
     }
     const left = (
@@ -4970,7 +5033,7 @@ export class BookArrivals {
         waitFor(p, 'index', "Waiting for the reader's index to take in the move");
         return 'wait';
       }
-      this.next(run.id, p, 'report');
+      this.next(run.id, p, 'langmove');
       return 'more';
     }
     const { batch, reason } = await this.deps.batches.moves.plan(
@@ -4982,6 +5045,165 @@ export class BookArrivals {
     if (batch) {
       p.move.batches.push(batch.id);
       waitFor(p, 'batch', 'Moving manga to the manga library');
+    } else if (reason) waitFor(p, 'recorded', reason);
+    else clearStep(p);
+    return 'wait';
+  }
+
+  /**
+   * Move books by language, before stage 2 (the user's answer to Q6): the run's books are read
+   * and decided by the language rule (move/language.ts, the library's own read and thresholds).
+   * With the move On, the books it moves are left out of this library's stages 2-5 and moved in
+   * phase langmove; in Preview they are only counted. A library the move doesn't take books from
+   * (English, the target, a library without the Japanese passes) passes the step.
+   */
+  private async languageStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const lm = (this.deps.hasPasses?.(libraryId) ?? true) ? (this.deps.langMove?.() ?? null) : null;
+    const mode = lm ? getLangMoveState(this.db).mode : 'off';
+    const target = lm?.pass.target() ?? null;
+    const ids = [...p.scope.import, ...p.scope.hand];
+    if (
+      !lm ||
+      mode === 'off' ||
+      !target ||
+      target === libraryId ||
+      !lm.pass.sources().includes(libraryId) ||
+      ids.length === 0
+    ) {
+      p.lang = null;
+      this.next(run.id, p, 'stage2');
+      return 'more';
+    }
+    const c = this.count(p, 'language');
+    c.total ||= ids.length;
+    showStep(p, "Reading the new books' language");
+    const r = await this.withDisk(
+      p,
+      () => lm.pass.arrivalBooks(libraryId, ids, shouldStop),
+      shouldStop,
+    );
+    if (!r) return 'wait';
+    c.total = r.total;
+    c.done = r.total - r.left;
+    if (r.left > 0) return 'more';
+    clearStep(p);
+    const plan = lm.pass.arrivalPlan(libraryId, r.decided);
+    p.lang = {
+      ...plan,
+      skip: mode === 'on',
+      proposed: false,
+      batches: [],
+      moved: 0,
+      note:
+        mode !== 'on' && plan.auto.length
+          ? 'Moving books by language is in Preview: these books stay and go through the stages here'
+          : null,
+    };
+    if (plan.auto.length || plan.review)
+      this.deps.log?.(
+        `New arrivals: run ${run.id}: ${plan.auto.length} books in English to move, ${plan.review} for review on the language card`,
+      );
+    this.next(run.id, p, 'stage2');
+    return 'more';
+  }
+
+  /**
+   * Move books by language, after the manga move: the books the language step found are moved to
+   * the English library through the move's batches (`lang-move:arrivals:<run>`), only in an On
+   * run with the move On; the review items go to the language card.
+   */
+  private async langMoveStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+    shouldStop: () => boolean,
+  ): Promise<'more' | 'wait'> {
+    const lm = this.deps.langMove?.() ?? null;
+    const mode = lm ? getLangMoveState(this.db).mode : 'off';
+    const target = lm?.pass.target() ?? null;
+    const lang = p.lang;
+    if (!lm || !lang || !target || run.mode !== 'on' || mode !== 'on') {
+      if (lang && run.mode === 'on' && mode !== 'on' && lang.auto.length && !lang.note)
+        lang.note = 'Moving books by language is not On: these books stay';
+      this.next(run.id, p, 'report');
+      return 'more';
+    }
+    const analysisId = langMoveArrivalsAnalysisId(run.id);
+    if (!lang.proposed) {
+      const ids = [...p.scope.import, ...p.scope.hand];
+      // The facts are kept from the language step: nothing is read again unless a file changed.
+      const r = await this.withDisk(
+        p,
+        () => lm.pass.arrivalBooks(libraryId, ids, shouldStop),
+        shouldStop,
+      );
+      if (!r) return 'wait';
+      if (r.left > 0) return 'more';
+      lm.pass.propose(
+        libraryId,
+        target,
+        analysisId,
+        r.decided.filter((x) => x.d.outcome === 'move' || x.d.outcome === 'review'),
+        null,
+      );
+      lang.proposed = true;
+    }
+    const auto = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_move
+           WHERE stage = ${MOVE_STAGE} AND library_id = ? AND analysis_id = ? AND class = 'auto'`,
+        )
+        .get(libraryId, analysisId) as { n: number }
+    ).n;
+    const left = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_move
+           WHERE stage = ${MOVE_STAGE} AND library_id = ? AND analysis_id = ? AND state IN ('proposed', 'queued')
+             AND class = 'auto'`,
+        )
+        .get(libraryId, analysisId) as { n: number }
+    ).n;
+    const cm = this.count(p, 'langmove');
+    cm.total = auto;
+    cm.done = Math.max(0, auto - left);
+    if (left === 0) {
+      lang.moved = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_move
+             WHERE stage = ${MOVE_STAGE} AND library_id = ? AND analysis_id = ? AND state = 'applied'`,
+          )
+          .get(libraryId, analysisId) as { n: number }
+      ).n;
+      if (this.deps.batches.moves.awaitingIngest()) {
+        waitFor(p, 'index', "Waiting for the reader's index to take in the move");
+        return 'wait';
+      }
+      this.next(run.id, p, 'report');
+      return 'more';
+    }
+    const wait = lm.writeWait(libraryId, target);
+    if (wait) {
+      waitFor(p, 'recorded', wait);
+      return 'wait';
+    }
+    const { batch, reason } = await this.deps.batches.moves.plan(
+      libraryId,
+      target,
+      analysisId,
+      shouldStop,
+      'language',
+    );
+    if (batch) {
+      lang.batches.push(batch.id);
+      waitFor(p, 'batch', 'Moving books in English to the English library');
     } else if (reason) waitFor(p, 'recorded', reason);
     else clearStep(p);
     return 'wait';
@@ -5290,6 +5512,17 @@ export class BookArrivals {
       aiCost: p.cost,
       check: p.check,
       ...(p.en && lib ? { proposed: this.proposedCounts(runId, lib) } : {}),
+      ...(p.lang
+        ? {
+            language: {
+              checked: p.lang.checked,
+              toMove: p.lang.auto.length,
+              moved: p.lang.moved,
+              review: p.lang.review,
+              note: p.lang.note,
+            },
+          }
+        : {}),
       estimate: est,
     };
   }

@@ -63,6 +63,7 @@ const NEEDS: Record<string, Need[]> = {
   write4: ['batch'],
   write5: ['batch'],
   move: ['batch'],
+  langmove: ['batch'],
 };
 
 registerProgressSource({

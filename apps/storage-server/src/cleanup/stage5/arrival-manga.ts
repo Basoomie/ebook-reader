@@ -6,7 +6,9 @@
  * into japanese-library adds its manga there first, and the move takes only books tagged マンガ, so
  * run 58's 805 manga (the TMW collection's `Manga` folder) kept no format tag and never moved.
  *
- * A book of a library that isn't the manga library may get マンガ (and only マンガ) when three
+ * A book of a library that isn't the manga library is held as a book of the manga library (マンガ
+ * with the terms decided for it from the sources; the user's A1, 2026-12-08, after the first
+ * version allowed マンガ alone and run 58's changes came back with genres) when three
  * independent facts agree:
  * - stage 4 decided its format manga (its own format proposal, as format-gate.ts reads it; not
  *   image-only);

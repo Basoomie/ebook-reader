@@ -21,7 +21,7 @@ import { isCustomTag } from '../../settings';
 import type { Format } from '../../stage4/rules-v3';
 import type { Stage5Answer } from '../prompt';
 import { BY_ID, FORMAT_TAGS, WORKFLOW_TAGS } from '../vocab';
-import { EN_LABEL_IDS, EN_LABEL_LIST, enFormatLabel } from './labels';
+import { EN_LABEL_IDS, EN_LABEL_LIST, enFormatLabel, enLabelOfJa } from './labels';
 import { subjectTagForms } from './file-subjects';
 
 /**
@@ -261,13 +261,31 @@ export function enTagChange(
     formatLabels.has(t.toLowerCase()) &&
     t.toLowerCase() !== formatLabel.toLowerCase();
   const imp = new Set(imported.map((t) => t.toLowerCase()));
+  // Move books by language (Q5 (a)): a Japanese label the cleanup added (a book moved from a
+  // Japanese library) is written in English: the same term, so it is a respelling. A Japanese
+  // label the cleanup didn't add (yours, or the import's) stays.
+  const before = new Set(addedBefore.map((t) => t.toLowerCase()));
+  // A Japanese format label of another format than the one decided only comes off (as an English
+  // one of another format does).
+  const respelled = new Set<string>();
+  for (const t of current) {
+    if (keep(t) || !before.has(t.toLowerCase())) continue;
+    const en = enLabelOfJa(t);
+    if (!en) continue;
+    respelled.add(t);
+    if (otherFormat(en) || have.has(en.toLowerCase()) || add.includes(en)) continue;
+    if (removedByUser.has(en.toLowerCase())) continue;
+    add.push(en);
+  }
+  if (respelled.size) add.sort();
   // The labels the book carries after the change: stage 5's own (added or already there).
   const carried = [...labels].filter((l) => have.has(l.toLowerCase()) || add.includes(l));
   const remove: string[] = [];
   const importedOut: string[] = [];
   for (const t of current) {
     if (keep(t)) continue;
-    if (otherFormat(t)) remove.push(t);
+    if (respelled.has(t)) remove.push(t);
+    else if (otherFormat(t)) remove.push(t);
     else if (imp.has(t.toLowerCase()) && importTagGoes(t, carried, formatLabel ? format : null)) {
       remove.push(t);
       importedOut.push(t);

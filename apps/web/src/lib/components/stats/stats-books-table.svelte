@@ -17,7 +17,7 @@
   import { compareText, pageOf, rangeText, type ListSort } from '$lib/settings/paged-list';
   import { formatDuration, formatNumber } from '$lib/stats/stats-format';
   import type { StatsBookInfo, StatsBookRow } from '$lib/stats/stats-view';
-  import { bookmeterApi } from '$lib/sync/sync-service';
+  import { bookmeterApi, hardcoverApi } from '$lib/sync/sync-service';
 
   export let rows: StatsBookRow[];
   export let books: Map<string, StatsBookInfo>;
@@ -27,6 +27,13 @@
   const bookmeterView = bookmeterApi().view;
   $: fromBookmeter = new Set(
     [...$bookmeterView.applied.values()]
+      .filter((a) => a.outcome === 'applied' && a.list === 'read')
+      .map((a) => a.bookId)
+  );
+  // Hardcover shelf sync (2026-12-08): books completed from a Hardcover Read entry.
+  const hardcoverView = hardcoverApi().view;
+  $: fromHardcover = new Set(
+    [...$hardcoverView.applied.values()]
       .filter((a) => a.outcome === 'applied' && a.list === 'read')
       .map((a) => a.bookId)
   );
@@ -173,6 +180,11 @@
                         {#if fromBookmeter.has(row.bookId)}
                           <span class="c-tag" data-testid="stats-book-bookmeter"
                             >from 読書メーター</span
+                          >
+                        {/if}
+                        {#if fromHardcover.has(row.bookId)}
+                          <span class="c-tag" data-testid="stats-book-hardcover"
+                            >from Hardcover</span
                           >
                         {/if}
                       {/if}

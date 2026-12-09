@@ -140,6 +140,7 @@ export const PHASE_LABELS: Record<string, string> = {
   stage1: 'Stage 1: identical files',
   stage3: 'Stage 3: the same text',
   removals: 'Removing copies',
+  language: 'Reading the new books’ language',
   stage2: 'Stage 2: metadata from the files',
   write2: 'Writing stage 2’s changes',
   stage4: 'Stage 4: looking the books up online',
@@ -149,6 +150,7 @@ export const PHASE_LABELS: Record<string, string> = {
   write5: 'Writing stage 5’s tags',
   check: 'Checking what was written against Calibre',
   move: 'Moving manga to the manga library',
+  langmove: 'Moving books in English to the English library',
   report: 'Writing the report',
   done: 'Done'
 };

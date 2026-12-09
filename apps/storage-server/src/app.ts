@@ -12,9 +12,11 @@ import type { NotificationService } from './notifications/service';
 import type { SummaryService } from './summaries/service';
 import type { SummaryTestService } from './summaries/test-service';
 import type { NativelyLevels } from './natively/levels';
+import type { EditionLinks } from './editions/service';
 import type { StoreRatings } from './ratings/service';
 import type { BookReviews } from './reviews/service';
 import type { BookmeterSync } from './bookmeter/service';
+import type { HardcoverSync } from './hardcover/service';
 
 export interface AppOptions {
   config: ServerConfig;
@@ -41,9 +43,12 @@ export interface AppOptions {
   summaries?: SummaryService | null;
   /** The Natively level (2026-11-24). */
   natively?: NativelyLevels | null;
+  editions?: EditionLinks | null;
   ratings?: StoreRatings | null;
   /** Bookmeter sync (2026-11-25). */
   bookmeter?: BookmeterSync | null;
+  /** Hardcover shelf sync (2026-12-08). */
+  hardcover?: HardcoverSync | null;
   /** Book reviews on the book page (2026-12-02). */
   reviews?: BookReviews | null;
 }
@@ -63,8 +68,10 @@ export function createApp({
   summariesTest,
   summaries,
   natively,
+  editions,
   ratings,
   bookmeter,
+  hardcover,
   reviews,
 }: AppOptions): Express {
   const app = express();
@@ -119,8 +126,10 @@ export function createApp({
       summariesTest,
       summaries,
       natively,
+      editions,
       ratings,
       bookmeter,
+      hardcover,
       reviews,
     }),
   );

@@ -7,13 +7,19 @@
 
   /**
    * Settings › Library › Reviews › Sources and their order (2026-12-02): the reviews panel's tabs
-   * on this device, each shown or not, moved up or down.
+   * on this device, each shown or not, moved up or down. English books' Goodreads tab (2026-12-08)
+   * below them, shown or not.
    */
   import { faArrowDown, faArrowUp } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import type { ReviewSite } from '$lib/library/api';
   import { SITE_NAMES } from '$lib/reviews/reviews';
-  import { REVIEW_SITES, reviewSources$ } from '$lib/reviews/settings';
+  import {
+    ENGLISH_REVIEW_SITES,
+    REVIEW_SITES,
+    reviewSources$,
+    reviewSourcesEnglish$
+  } from '$lib/reviews/settings';
 
   // Shown ones in their order, then the hidden ones.
   $: shown = $reviewSources$.filter((s) => REVIEW_SITES.includes(s));
@@ -21,6 +27,14 @@
 
   function toggle(site: ReviewSite, on: boolean) {
     reviewSources$.next(on ? [...shown, site] : shown.filter((s) => s !== site));
+  }
+
+  $: shownEnglish = $reviewSourcesEnglish$.filter((s) => ENGLISH_REVIEW_SITES.includes(s));
+
+  function toggleEnglish(site: ReviewSite, on: boolean) {
+    reviewSourcesEnglish$.next(
+      on ? [...shownEnglish, site] : shownEnglish.filter((s) => s !== site)
+    );
   }
 
   function move(site: ReviewSite, by: -1 | 1) {
@@ -60,6 +74,23 @@
         disabled={i >= shown.length - 1 || !shown.includes(site)}
         on:click={() => move(site, 1)}><Fa icon={faArrowDown} /></button
       >
+    </li>
+  {/each}
+</ul>
+<p class="mt-3 text-xs text-c-muted">English books</p>
+<ul class="space-y-2" data-testid="review-sources-english">
+  {#each ENGLISH_REVIEW_SITES as site (site)}
+    <li class="flex min-h-[2.75rem] items-center gap-3 text-sm">
+      <label class="flex flex-1 items-center gap-3">
+        <input
+          type="checkbox"
+          class="h-5 w-5"
+          checked={shownEnglish.includes(site)}
+          on:change={(e) => toggleEnglish(site, e.currentTarget.checked)}
+          data-testid="review-source-{site}"
+        />
+        <span>{SITE_NAMES[site]} (English reviews only)</span>
+      </label>
     </li>
   {/each}
 </ul>

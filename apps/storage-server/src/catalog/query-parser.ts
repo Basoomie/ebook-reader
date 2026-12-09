@@ -38,6 +38,8 @@ export type QueryTerm =
   | (TermBase & { type: 'deviceAudio' })
   /** bookmeter: the books on these 読書メーター lists (Bookmeter sync, 2026-11-25). */
   | (TermBase & { type: 'bookmeter'; values: ('read' | 'reading' | 'stacked' | 'wish')[] })
+  /** hardcover: the books on these Hardcover shelves (Hardcover shelf sync, 2026-12-08). */
+  | (TermBase & { type: 'hardcover'; values: ('read' | 'reading' | 'wish' | 'paused' | 'dnf')[] })
   /** lang: the book's languages, three-letter codes; `none`: no language; `only`: no other. */
   | (TermBase & { type: 'lang'; codes: string[]; none: boolean; only: boolean });
 

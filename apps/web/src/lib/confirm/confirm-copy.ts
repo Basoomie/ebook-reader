@@ -185,6 +185,17 @@ export function removeBookmeterAccountCopy(name: string): ConfirmCopy {
   };
 }
 
+export function removeHardcoverTokenCopy(): ConfirmCopy {
+  return {
+    title: 'Remove the Hardcover token?',
+    message: [
+      'Your Hardcover shelves are no longer read until you paste a token again.',
+      'Statuses already changed, your shelves as last read and your Link choices stay. Nothing changes on Hardcover.'
+    ],
+    confirmLabel: 'Remove'
+  };
+}
+
 export function deleteThemeCopy(name: string): ConfirmCopy {
   return {
     title: `Delete the theme ${quoted(name)}?`,
@@ -1429,6 +1440,22 @@ export function moveOnCopy(books: number, withData: number, target: string): Con
         ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
         : 'The reader keeps the very same books.',
       'Books held for review are not moved. Each batch can be undone from the batches list (the books come back here).'
+    ],
+    confirmLabel: 'Switch it On',
+    irreversible: false
+  };
+}
+
+/** Move books by language: switching it On (books leave this library for the English one). */
+export function langMoveOnCopy(books: number, withData: number, target: string): ConfirmCopy {
+  return {
+    title: `Move ${books.toLocaleString()} ${books === 1 ? 'book' : 'books'} in English to ${target}?`,
+    message: [
+      `Each book is added to ${target} with every field (title, authors, series, store links, tags, cover, illustrator and the rest), checked there, then removed from its library the usual way: kept in the quarantine and in Calibre's trash.`,
+      withData > 0
+        ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
+        : 'The reader keeps the very same books.',
+      `The English library's own stages then decide their metadata. Books listed for you to look at are not moved. Each batch can be undone from the batches list (the books come back).`
     ],
     confirmLabel: 'Switch it On',
     irreversible: false

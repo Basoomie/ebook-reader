@@ -471,12 +471,13 @@ export class MovePass {
     return out;
   }
 
-  /** Books of this library moved and not brought back. */
+  /** Books of this library the manga move moved and that weren't brought back. */
   movedCount(lib: string): number {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_moves WHERE from_library_id = ? AND state = 'moved'`,
+          `SELECT COUNT(*) AS n FROM calibre_moves INDEXED BY calibre_moves_kind_state
+           WHERE from_library_id = ? AND kind = 'manga' AND state = 'moved'`,
         )
         .get(lib) as { n: number }
     ).n;
@@ -555,12 +556,34 @@ export class MovePass {
   choose(changeId: number, choice: 'move' | 'keep', now = Date.now()): void {
     const r = this.db
       .prepare(
-        `SELECT state, class, evidence_json FROM proposed_changes WHERE id = ? AND stage = ${MOVE_STAGE}`,
+        `SELECT state, class, evidence_json, library_id, calibre_uuid FROM proposed_changes
+           WHERE id = ? AND stage = ${MOVE_STAGE}`,
       )
-      .get(changeId) as { state: string; class: string; evidence_json: string } | undefined;
+      .get(changeId) as
+      | {
+          state: string;
+          class: string;
+          evidence_json: string;
+          library_id: string;
+          calibre_uuid: string;
+        }
+      | undefined;
     if (!r) throw new Error('No such book');
     if (!['proposed', 'kept'].includes(r.state))
       throw new Error('This book is being moved or was moved');
+    // A book you kept here may move to the English library by its language (move by language
+    // treats "Keep it here" as "not to manga-library"): never two open moves of one book.
+    if (
+      choice === 'move' &&
+      this.db
+        .prepare(
+          `SELECT 1 FROM proposed_changes WHERE library_id = ? AND calibre_uuid = ?
+             AND stage = ${MOVE_STAGE} AND source = 'language' AND state IN ('proposed', 'queued', 'applied')
+           LIMIT 1`,
+        )
+        .get(r.library_id, r.calibre_uuid)
+    )
+      throw new Error('This book is moving to the English library by its language');
     const ev = { ...(JSON.parse(r.evidence_json) as MoveEvidence), choice };
     if (choice === 'move' && !ev.epubPath)
       throw new Error('A book without an EPUB is not moved (the reader shows EPUB only)');
@@ -614,7 +637,8 @@ export class MovePass {
     return (
       this.db
         .prepare(
-          `SELECT id FROM batches WHERE stage = ${MOVE_STAGE} ORDER BY created_at DESC LIMIT ?`,
+          `SELECT id FROM batches WHERE stage = ${MOVE_STAGE} AND move_kind = 'manga'
+           ORDER BY created_at DESC LIMIT ?`,
         )
         .all(limit) as { id: string }[]
     ).map((r) => this.deps.batches.get(r.id)!);

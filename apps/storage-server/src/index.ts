@@ -59,17 +59,21 @@ import {
 import type { CleanupOptions } from './cleanup/routes';
 import { onStagePaused } from './cleanup/stages';
 import { setOnMovePaused } from './cleanup/move/state';
+import { setOnLangMovePaused } from './cleanup/move/lang-state';
 import { setOnFormatsPaused } from './cleanup/formats/state';
 import { onAudioStagePaused } from './cleanup/audio/audio-stages';
 import { parseNotificationsConfig } from './notifications/config';
 import { NotificationService } from './notifications/service';
 import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
+import { EditionLinks } from './editions/service';
 import { StoreRatings } from './ratings/service';
 import { BookReviews } from './reviews/service';
 import { startReadersSay } from './reviews/readers-say-start';
 import { openReviewsDb, reviewsDbPath } from './reviews/reviews-db';
 import { BookmeterSync } from './bookmeter/service';
+import { HardcoverSync } from './hardcover/service';
+import { HardcoverTokenStore } from './hardcover/secrets';
 import { SeriesArrivals } from './series-arrivals/service';
 
 // Every console line is also kept (secrets removed) for the bug report (WP18).
@@ -386,6 +390,21 @@ const ratings = database.ok
   : null;
 if (cleanup && ratings) cleanup.onAnswerArrived(() => ratings.answerArrived());
 
+// A book's editions in other languages and its manga adaptations (2026-12-08): rebuilt from the
+// keys after every index; RanobeDB answers asked through the cleanup's fetch queue.
+// EDITIONS=0 turns it off.
+const editions =
+  database.ok && process.env.EDITIONS !== '0'
+    ? new EditionLinks({
+        db: database.db,
+        // EDITIONS_CACHE_DIR: another cache folder to read the saved answers from (a rehearsal on
+        // a copy reads the NAS's cache in place; the editions only ever read it).
+        cacheDir: process.env.EDITIONS_CACHE_DIR || (config.calibre.cacheDir ?? null),
+        queue: () => cleanup?.fetchQueue ?? null,
+      })
+    : null;
+if (cleanup && editions) cleanup.onAnswerArrived(() => editions.answerArrived());
+
 // Book reviews on the book page (2026-12-02): reviews.db beside ttsu.db; Amazon from the store
 // ratings' pages, Natively from the level's, 読書メーター through the same fetch queue.
 // BOOK_REVIEWS=0 turns it off.
@@ -409,9 +428,16 @@ if (reviews) {
   if (ratings)
     ratings.onPage = (site, id, html, at) => {
       if (site === 'amazon_jp') r.amazonPage(id, html, at);
+      else if (site === 'goodreads') r.goodreadsPage(id, html, at);
+      else if (site === 'amazon') r.amazonUsPage(id, html, at);
+      if (site === 'goodreads') editions?.goodreadsPage(id, html, at);
     };
   if (natively) natively.onPage = (id, html, at) => r.nativelyPage(id, html, at);
   if (cleanup) cleanup.onAnswerArrived(() => r.answerArrived());
+} else if (ratings && editions) {
+  ratings.onPage = (site, id, html, at) => {
+    if (site === 'goodreads') editions.goodreadsPage(id, html, at);
+  };
 }
 // "What readers say" (2026-12-06): the AI card of a book's reviews, on the shared AI layer.
 if (reviews && aiCore) startReadersSay(reviews, aiCore);
@@ -427,6 +453,17 @@ const bookmeter =
       })
     : null;
 if (cleanup && bookmeter) cleanup.onAnswerArrived(() => bookmeter.answerArrived());
+
+// Hardcover shelf sync (2026-12-08): the user's Hardcover shelves with their own token, straight
+// from Hardcover's API. Off until switched on in Settings. HARDCOVER_SYNC=0 turns it off.
+const hardcover =
+  database.ok && process.env.HARDCOVER_SYNC !== '0'
+    ? new HardcoverSync({
+        db: database.db,
+        tokens: new HardcoverTokenStore(database.db, config.dbDir),
+        notifications,
+      })
+    : null;
 
 // New volumes of series you're reading (2026-11-25, docs/design/series-arrivals.md): told once,
 // switched on in Settings › Notifications. SERIES_ARRIVALS=0 turns it off.
@@ -477,6 +514,7 @@ if (database.ok && config.calibre.dir) {
       thumbnails,
       counts,
       natively,
+      editions,
       ratings,
       holdIngest: (libraryId) => cleanup?.holdsIngest(libraryId) ?? false,
       wantsIngest: (libraryId) => cleanup?.wantsIngest(libraryId) ?? false,
@@ -773,6 +811,7 @@ if (notifications && database.ok) {
   onStagePaused(() => notifier.poke());
   onAudioStagePaused(() => notifier.poke());
   setOnMovePaused(() => notifier.poke());
+  setOnLangMovePaused(() => notifier.poke());
   setOnFormatsPaused(() => notifier.poke());
 }
 
@@ -864,15 +903,19 @@ const app = createApp({
   summariesTest,
   summaries,
   natively,
+  editions,
   ratings,
   bookmeter,
+  hardcover,
   reviews,
 });
 cleanup?.start();
 natively?.start();
+editions?.start();
 ratings?.start();
 reviews?.start();
 bookmeter?.start();
+hardcover?.start();
 seriesArrivals?.start();
 cleanupOptions.audio?.start();
 for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) a.start();
@@ -902,9 +945,11 @@ function shutdown(signal: string): void {
   reviewsSnapshots?.stop();
   void summaries?.stop();
   void natively?.stop();
+  editions?.stop();
   ratings?.stop();
   reviews?.stop();
   bookmeter?.stop();
+  hardcover?.stop();
   seriesArrivals?.stop();
   aiCore?.stop();
   void notifications?.stop();

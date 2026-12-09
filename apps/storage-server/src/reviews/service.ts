@@ -16,6 +16,15 @@
  *   read-ahead wait behind the cleanup (-5), so the cleanup's 読書メーター work is never held.
  * - **Read ahead** (setting, on): books Reading, next in your series or in a collection, listed
  *   daily, have their 読書メーター reviews read before they are opened.
+ * - **Goodreads** (English books, 2026-12-08): the English reviews on the `/book/show/` page the
+ *   store ratings read (`goodreadsPage`, no request of its own). A book opened with nothing kept
+ *   reads the English cleanup's cached page first, else asks the store ratings for the page
+ *   (only while they fetch Goodreads: Settings › Store ratings). Its read-ahead
+ *   (`readAheadEnglish`, Off after deploy) asks the same way, behind the cleanup.
+ * - **Amazon US** (English books): only "Customers say" from the `/dp/` page the rating reads.
+ *
+ * Goodreads and Amazon US belong to a book of an English library only (`bookIds`); a Japanese
+ * book's sources, cards and reads are as before.
  *
  * Never blocks the book page: everything answers from what is kept; reads happen later.
  */
@@ -27,13 +36,21 @@ import type Database from 'better-sqlite3';
 import type { FetchQueue } from '../cleanup/stage4/queue';
 import { nextInSeriesIds } from '../catalog/next-in-series';
 import type { NativelyLevels } from '../natively/levels';
-import { stage4CacheFile, type StoreRatings } from '../ratings/service';
+import {
+  englishCacheFiles,
+  ROUTINE_PRIORITY,
+  stage4CacheFile,
+  type StoreRatings,
+} from '../ratings/service';
+import { bookGroup } from '../ratings/store';
 import { setReviewsProgress } from '../progress/sources/reviews';
 import type { ReadersSay, ReadersSayProgress } from './readers-say';
 import {
   bookmeterReviewsUrl,
   parseAmazonReviews,
+  parseAmazonUsSummary,
   parseBookmeterReviews,
+  parseGoodreadsReviews,
   parseNativelyWrittenReviews,
   type ParsedSet,
 } from './parse';
@@ -44,6 +61,8 @@ import {
   readReviews,
   readSet,
   writeSet,
+  ENGLISH_REVIEW_SITES,
+  REVIEW_SITES,
   type ReviewSite,
   type StoredReview,
   type StoredSet,
@@ -58,6 +77,10 @@ export const BACKGROUND_PRIORITY = -5;
 
 const DAY = 86_400_000;
 const ID_CHUNK = 500;
+
+/** Sources read from a store page the store ratings read (or its cached copy). */
+type PageSite = 'amazon_jp' | 'goodreads' | 'amazon';
+const PAGE_SITES: readonly ReviewSite[] = ['amazon_jp', 'goodreads', 'amazon'];
 
 export interface ReviewSetView extends StoredSet {
   /** A read is waiting in the fetch queue (or the Natively reader). */
@@ -77,6 +100,10 @@ export interface ReviewsProgress {
   /** Books on the read-ahead list (with a 読書メーター id), and of them read and fresh. */
   listed: number;
   fresh: number;
+  /** English books' Goodreads read-ahead: on, ids listed, of them read and fresh. */
+  aheadEnglishOn: boolean;
+  listedEnglish: number;
+  freshEnglish: number;
   /** 読書メーター pages waiting in the fetch queue. */
   waiting: number;
   listedAt: number | null;
@@ -112,8 +139,11 @@ export class BookReviews {
 
   private timer: NodeJS.Timeout | null = null;
   private collecting = false;
+  /** Cached store pages being read ("<site>:<id>"). */
   private cacheReads = new Set<string>();
   private aheadList: string[] = [];
+  /** The read-ahead's English books' Goodreads ids. */
+  private aheadGoodreads: string[] = [];
   /** The read-ahead's books (the "What readers say" read-ahead uses them). */
   private aheadBookIds: string[] = [];
   /** "What readers say" (set by readers-say-start.ts when the AI layer is on). */
@@ -147,6 +177,7 @@ export class BookReviews {
     const after = saveReviewSettings(this.db, patch, this.knownModel);
     if (
       (after.readAhead && !before.readAhead) ||
+      (after.readAheadEnglish && !before.readAheadEnglish) ||
       (after.readersSay && after.readersSayAhead && !(before.readersSay && before.readersSayAhead))
     ) {
       this.aheadAt = null;
@@ -181,16 +212,20 @@ export class BookReviews {
 
   // ------------------------------------------------------------ the book page
 
-  /** The book's review ids per site. */
+  /** The book's review ids per site (Goodreads and Amazon US: a book of an English library). */
   bookIds(bookId: string): Partial<Record<ReviewSite, string>> {
     const rows = this.mainDb
       .prepare(
         `SELECT type, value FROM book_identifiers
-          WHERE book_id = ? AND type IN ('bookmeter', 'amazon_jp', 'natively')`,
+          WHERE book_id = ? AND type IN ('bookmeter', 'amazon_jp', 'natively', 'goodreads', 'amazon')`,
       )
       .all(bookId) as { type: ReviewSite; value: string }[];
+    const english = rows.some((r) => ENGLISH_REVIEW_SITES.includes(r.type))
+      ? bookGroup(this.mainDb, bookId) === 'en'
+      : false;
     const ids: Partial<Record<ReviewSite, string>> = {};
     for (const r of rows) {
+      if (ENGLISH_REVIEW_SITES.includes(r.type) && !english) continue;
       const v = r.value.trim();
       if (v) ids[r.type] = v;
     }
@@ -225,7 +260,7 @@ export class BookReviews {
     const ids = this.bookIds(bookId);
     const sources: Partial<Record<ReviewSite, ReviewSetView>> = {};
     let refreshing = false;
-    for (const site of ['bookmeter', 'amazon_jp', 'natively'] as const) {
+    for (const site of REVIEW_SITES) {
       const id = ids[site];
       if (!id) continue;
       const set = readSet(this.db, site, id);
@@ -241,7 +276,7 @@ export class BookReviews {
   readAgain(bookId: string): BookReviewsAnswer | null {
     const s = this.settings();
     const ids = this.bookIds(bookId);
-    for (const site of ['bookmeter', 'amazon_jp', 'natively'] as const) {
+    for (const site of REVIEW_SITES) {
       const id = ids[site];
       // A 読書メーター read waiting behind the cleanup is raised ahead of it (askBookmeter).
       if (id && (site === 'bookmeter' || !this.isReading(site, id)))
@@ -254,14 +289,14 @@ export class BookReviews {
   isReading(site: ReviewSite, id: string): boolean {
     if (site === 'bookmeter')
       return !!this.db.prepare('SELECT 1 FROM bookmeter_requests WHERE site_id = ?').get(id);
-    if (site === 'amazon_jp') {
-      if (this.cacheReads.has(id)) return true;
+    if (PAGE_SITES.includes(site)) {
+      if (this.cacheReads.has(`${site}:${id}`)) return true;
       try {
         return !!this.mainDb
           .prepare(
-            "SELECT 1 FROM store_rating_requests WHERE site = 'amazon_jp' AND site_id = ? AND urgent = 1",
+            'SELECT 1 FROM store_rating_requests WHERE site = ? AND site_id = ? AND urgent = 1',
           )
-          .get(id);
+          .get(site, id);
       } catch {
         return false;
       }
@@ -290,30 +325,70 @@ export class BookReviews {
       this.natively.readNow(id);
       return true;
     }
-    // Amazon: stage 4's cached page first when nothing is kept, else the store ratings' read.
+    const page = site as PageSite;
+    // Amazon (Japan): stage 4's cached page first when nothing is kept, else the store ratings'
+    // read. Goodreads and Amazon US: the English cleanup's cached pages the same way.
     if (!set && !now && this.cacheDir) {
-      const file = path.join(this.cacheDir, 'cleanup', stage4CacheFile('amazon_jp', id));
-      if (fs.existsSync(file)) {
-        this.cacheReads.add(id);
-        void this.readCachedAmazon(id, file);
+      const files = this.cachedFiles(page, id).filter((f) => fs.existsSync(f));
+      if (files.length) {
+        this.cacheReads.add(`${page}:${id}`);
+        void this.readCached(page, id, files);
         return true;
       }
     }
-    return this.ratings?.askNow('amazon_jp', id, urgent ? OPEN_PRIORITY : undefined) ?? false;
+    // An English book's page is asked at the store ratings' own open priority (-2), behind the
+    // English cleanup's requests; Amazon (Japan) as before.
+    return (
+      this.ratings?.askNow(page, id, urgent && page === 'amazon_jp' ? OPEN_PRIORITY : undefined) ??
+      false
+    );
   }
 
-  private async readCachedAmazon(id: string, file: string): Promise<void> {
+  /** The cleanup's cached pages that may hold a site id's reviews (absolute paths). */
+  private cachedFiles(site: PageSite, id: string): string[] {
+    if (!this.cacheDir) return [];
+    const root = path.join(this.cacheDir, 'cleanup');
+    if (site === 'amazon_jp') return [path.join(root, stage4CacheFile('amazon_jp', id))];
+    const isbns =
+      site === 'goodreads'
+        ? (this.mainDb
+            .prepare(
+              `SELECT DISTINCT i.value FROM book_identifiers g
+                 JOIN book_identifiers i ON i.book_id = g.book_id AND i.type = 'isbn'
+                WHERE g.type = 'goodreads' AND g.value = ?`,
+            )
+            .pluck()
+            .all(id) as string[])
+        : [];
+    return englishCacheFiles(site, id, isbns).map((f) => path.join(root, f));
+  }
+
+  /** A site's reviews from one of its page's cached copies. */
+  private parsePageOf(site: PageSite, id: string, html: string): ParsedSet {
+    if (site === 'amazon_jp') return parseAmazonReviews(id, html);
+    if (site === 'amazon') return parseAmazonUsSummary(id, html);
+    return parseGoodreadsReviews(html, id).set;
+  }
+
+  /** A site's reviews from its cached pages (the first that reads), else the store ratings'. */
+  private async readCached(site: PageSite, id: string, files: string[]): Promise<void> {
+    const name = site === 'goodreads' ? 'Goodreads' : site === 'amazon' ? 'Amazon US' : 'Amazon';
     try {
-      const [buf, st] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
-      const html = (await unbrotli(buf)).toString('utf8');
-      const parsed = parseAmazonReviews(id, html);
-      if (parsed.kind === 'ok') this.saveWhole('amazon_jp', id, parsed, Math.round(st.mtimeMs));
-      else this.ratings?.askNow('amazon_jp', id, OPEN_PRIORITY);
+      for (const file of files) {
+        const [buf, st] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
+        const html = (await unbrotli(buf)).toString('utf8');
+        const parsed = this.parsePageOf(site, id, html);
+        if (parsed.kind === 'ok') {
+          this.saveWhole(site, id, parsed, Math.round(st.mtimeMs));
+          return;
+        }
+      }
+      this.ratings?.askNow(site, id, OPEN_PRIORITY);
     } catch (err) {
-      this.lastError = `Amazon cached page ${id}: ${(err as Error).message}`;
-      this.ratings?.askNow('amazon_jp', id, OPEN_PRIORITY);
+      this.lastError = `${name} cached page ${id}: ${(err as Error).message}`;
+      this.ratings?.askNow(site, id, OPEN_PRIORITY);
     } finally {
-      this.cacheReads.delete(id);
+      this.cacheReads.delete(`${site}:${id}`);
     }
   }
 
@@ -330,6 +405,37 @@ export class BookReviews {
       if (parsed.kind === 'ok') this.saveWhole('amazon_jp', asin, parsed, at);
     } catch (err) {
       this.lastError = `Amazon ${asin}: ${(err as Error).message}`;
+    }
+  }
+
+  /**
+   * A Goodreads `/book/show/` page the store ratings read (null: gone). A page of another
+   * edition (a redirect) is left alone, as the rating leaves it. Never breaks their read.
+   */
+  goodreadsPage(id: string, html: string | null, at: number): void {
+    try {
+      if (html === null) {
+        writeSet(this.db, 'goodreads', id, { state: 'gone' }, at, []);
+        return;
+      }
+      const parsed = parseGoodreadsReviews(html, id).set;
+      if (parsed.kind === 'ok') this.saveWhole('goodreads', id, parsed, at);
+    } catch (err) {
+      this.lastError = `Goodreads ${id}: ${(err as Error).message}`;
+    }
+  }
+
+  /** An amazon.com `/dp/` page the store ratings read: its "Customers say" (null: gone). */
+  amazonUsPage(asin: string, html: string | null, at: number): void {
+    try {
+      if (html === null) {
+        writeSet(this.db, 'amazon', asin, { state: 'gone' }, at, []);
+        return;
+      }
+      const parsed = parseAmazonUsSummary(asin, html);
+      if (parsed.kind === 'ok') this.saveWhole('amazon', asin, parsed, at);
+    } catch (err) {
+      this.lastError = `Amazon US ${asin}: ${(err as Error).message}`;
     }
   }
 
@@ -358,7 +464,8 @@ export class BookReviews {
       site,
       id,
       {
-        state: parsed.reviews.length ? 'ok' : 'none',
+        // Amazon US keeps no reviews: its summary is what it has.
+        state: parsed.reviews.length || (site === 'amazon' && parsed.summary) ? 'ok' : 'none',
         total: parsed.total,
         readCount: parsed.reviews.length,
         pagesRead: 1,
@@ -560,6 +667,52 @@ export class BookReviews {
     return [...ids];
   }
 
+  /** The English books' Goodreads ids among `books`. */
+  private goodreadsIdsOf(books: string[]): string[] {
+    const ids = new Set<string>();
+    for (let i = 0; i < books.length; i += ID_CHUNK) {
+      const chunk = books.slice(i, i + ID_CHUNK);
+      const rows = this.mainDb
+        .prepare(
+          `SELECT book_id, value FROM book_identifiers WHERE type = 'goodreads'
+             AND book_id IN (${chunk.map(() => '?').join(',')})`,
+        )
+        .all(...chunk) as { book_id: string; value: string }[];
+      for (const r of rows)
+        if (r.value.trim() && bookGroup(this.mainDb, r.book_id) === 'en') ids.add(r.value.trim());
+    }
+    return [...ids];
+  }
+
+  /**
+   * The English read-ahead: due Goodreads ids asked of the store ratings behind the cleanup (not
+   * marked as the book page's), up to the setting's room; nothing while they don't fetch
+   * Goodreads (askNow says no).
+   */
+  private aheadEnglish(s: ReviewSettings): void {
+    if (!this.ratings) return;
+    let waiting = 0;
+    try {
+      waiting = (
+        this.mainDb
+          .prepare(
+            "SELECT COUNT(*) AS n FROM store_rating_requests WHERE site = 'goodreads' AND urgent = 0",
+          )
+          .get() as { n: number }
+      ).n;
+    } catch {
+      return;
+    }
+    let room = s.aheadQueued - waiting;
+    for (const id of this.aheadGoodreads) {
+      if (room <= 0) break;
+      if (this.isReading('goodreads', id)) continue;
+      if (!this.isOld(readSet(this.db, 'goodreads', id), s)) continue;
+      if (!this.ratings.askNow('goodreads', id, ROUTINE_PRIORITY, false)) return;
+      room -= 1;
+    }
+  }
+
   /** One read-ahead round: the list once a day, then the due ids up to the queue's room. */
   async aheadRound(): Promise<void> {
     if (this.stopped) return;
@@ -568,15 +721,18 @@ export class BookReviews {
       const s = this.settings();
       const q = this.queue();
       const cards = !!this.readersSay && s.readersSay && s.readersSayAhead;
-      if ((!s.readAhead || !q) && !cards) return;
+      const english = s.readAheadEnglish && !!this.ratings;
+      if ((!s.readAhead || !q) && !cards && !english) return;
       if (this.aheadAt === null || this.now() - this.aheadAt >= DAY) {
         this.aheadBookIds = this.aheadBooks();
         this.aheadList = this.bookmeterIdsOf(this.aheadBookIds);
+        this.aheadGoodreads = this.goodreadsIdsOf(this.aheadBookIds);
         this.aheadAt = this.now();
         await new Promise((r) => setImmediate(r));
       }
       // The cards of books whose reviews are in (their reads are never waited for here).
       if (cards) await this.readersSay!.aheadRound(this.aheadBookIds);
+      if (english) this.aheadEnglish(s);
       if (!s.readAhead || !q) return;
       const waiting = (
         this.db
@@ -618,6 +774,11 @@ export class BookReviews {
         if (set && set.state !== 'error' && !this.isOld(set, s)) fresh += 1;
       }
     }
+    let freshEnglish = 0;
+    for (const id of this.aheadGoodreads) {
+      const set = readSet(this.db, 'goodreads', id);
+      if (set && set.state !== 'error' && !this.isOld(set, s)) freshEnglish += 1;
+    }
     const sets: Record<string, number> = {};
     for (const r of this.db
       .prepare("SELECT site, COUNT(*) AS n FROM review_sets WHERE state = 'ok' GROUP BY site")
@@ -627,6 +788,9 @@ export class BookReviews {
       aheadOn: s.readAhead,
       listed: this.aheadList.length,
       fresh,
+      aheadEnglishOn: s.readAheadEnglish,
+      listedEnglish: this.aheadGoodreads.length,
+      freshEnglish,
       waiting: (
         this.db.prepare('SELECT COUNT(*) AS n FROM bookmeter_requests').get() as { n: number }
       ).n,

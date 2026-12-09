@@ -38,6 +38,7 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   let pages = '1';
   let ahead = true;
+  let aheadEnglish = false;
   let rsOn = true;
   let rsAhead = true;
   let rsModel = '';
@@ -51,6 +52,7 @@
       if (first) {
         pages = String(progress.settings.bookmeterPages);
         ahead = progress.settings.readAhead;
+        aheadEnglish = progress.settings.readAheadEnglish;
         rsOn = progress.settings.readersSay;
         rsAhead = progress.settings.readersSayAhead;
         rsModel = progress.settings.readersSayModel;
@@ -88,6 +90,10 @@
   }
 
   $: fraction = progress && progress.listed ? Math.min(1, progress.fresh / progress.listed) : 1;
+  $: fractionEnglish =
+    progress && progress.listedEnglish
+      ? Math.min(1, progress.freshEnglish / progress.listedEnglish)
+      : 1;
   $: rs = progress?.readersSay ?? null;
   $: rsFraction = rs && rs.listed ? Math.min(1, rs.done / rs.listed) : 1;
 
@@ -158,6 +164,40 @@
           aria-valuenow={Math.floor(fraction * 100)}
         >
           <div class="h-full bg-c-fill" style="width: {fraction * 100}%" />
+        </div>
+      {/if}
+    </div>
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm" id="reviews-ahead-en-label">Read ahead: English books</span>
+        <SettingSwitch
+          bind:checked={aheadEnglish}
+          labelledby="reviews-ahead-en-label"
+          testid="reviews-ahead-english"
+          on:change={(e) => void save({ readAheadEnglish: e.detail })}
+        />
+      </div>
+      <p class="text-xs text-c-muted">
+        Goodreads reviews of the same English books, read ahead behind the cleanup. Goodreads pages
+        are asked only while Store ratings also fetch Goodreads and Amazon US (Book page › Store
+        ratings); until then English books show the reviews already on the library server.
+      </p>
+      {#if progress.aheadEnglishOn && progress.listedEnglish}
+        <div
+          class="flex flex-wrap justify-between gap-2 text-sm"
+          data-testid="reviews-ahead-english-progress"
+        >
+          <span>{fmt(progress.freshEnglish)} of {fmt(progress.listedEnglish)} books read</span>
+        </div>
+        <div
+          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+          role="progressbar"
+          aria-label="Reading English reviews ahead"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.floor(fractionEnglish * 100)}
+        >
+          <div class="h-full bg-c-fill" style="width: {fractionEnglish * 100}%" />
         </div>
       {/if}
     </div>

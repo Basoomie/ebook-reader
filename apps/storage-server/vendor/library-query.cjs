@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: b55105ea96de981b
+ * build: 3095e7cb9bac6c7a
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -339,6 +339,7 @@ var QUERY_LIMITS = {
 };
 var QUERY_STATUSES = ["unread", "reading", "completed", "dropped", "next"];
 var QUERY_BOOKMETER_LISTS = ["read", "reading", "stacked", "wish"];
+var QUERY_HARDCOVER_LISTS = ["read", "reading", "wish", "paused", "dnf"];
 var QueryError = class extends Error {
   constructor(message, start, end) {
     super(message);
@@ -363,10 +364,11 @@ var FIELDS = [
   "favorite",
   "on",
   "bookmeter",
+  "hardcover",
   "added",
   "lang"
 ];
-var FIELD_RE = /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|added|lang)[:：]/i;
+var FIELD_RE = /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
 var FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 function isSpace(ch) {
   return ch !== void 0 && /\s/.test(ch);
@@ -697,7 +699,7 @@ function parseWordList(raw) {
 }
 function parseField(s, field, negated, start) {
   const valueStart = s.pos;
-  if (field === "chars" || field === "words" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "added" || field === "lang") {
+  if (field === "chars" || field === "words" || field === "level" || field === "rating" || field === "ratings" || field === "readers" || field === "kept" || field === "myrating" || field === "status" || field === "favorite" || field === "on" || field === "bookmeter" || field === "hardcover" || field === "added" || field === "lang") {
     const raw = s.readBare(false);
     const end = s.pos;
     if (field === "lang")
@@ -742,6 +744,19 @@ function parseField(s, field, negated, start) {
         if (!values.includes(w)) values.push(w);
       }
       return { type: "bookmeter", negated, start, end, values };
+    }
+    if (field === "hardcover") {
+      const lists = QUERY_HARDCOVER_LISTS.join(", ");
+      if (words.length === 0)
+        throw new QueryError(`hardcover: needs a shelf: ${lists}.`, start, end);
+      const values = [];
+      for (const w of words) {
+        if (!QUERY_HARDCOVER_LISTS.includes(w)) {
+          throw new QueryError(`"${w}" isn't a Hardcover shelf. Use ${lists}.`, start, end);
+        }
+        if (!values.includes(w)) values.push(w);
+      }
+      return { type: "hardcover", negated, start, end, values };
     }
     if (field === "status") {
       if (words.length === 0) {

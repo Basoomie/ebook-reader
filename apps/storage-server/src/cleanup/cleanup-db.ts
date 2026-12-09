@@ -4379,6 +4379,92 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX audio_ebook_preview_library ON audio_ebook_preview (library, folder_from);
     `,
   },
+  {
+    version: 73,
+    name: 'Move books by language',
+    // move-by-language.md (2026-12-08): books whose text is another language's move to the
+    // cleanup library of that language, through the manga move's batches (stage 11). Its own
+    // Off/Preview/On, progress and pause (calibre_lang_move_state, one row: calibre_move_state's
+    // CHECK (id = 1) can't take a second), its spot check (calibre_lang_move_spot), the letters
+    // of each book's own text as the reader imports it (lang_facts: read again only when the
+    // file's size, last_modified or the bundle changes; no text kept). calibre_moves.kind tells a
+    // language move from a manga move: a library that received language moves is no manga
+    // library (format-gate.ts). calibre_known_books is rebuilt (a CHECK list can't be altered)
+    // with the origin 'lang-move', every row and both indexes kept.
+    sql: `
+      CREATE TABLE calibre_lang_move_state (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        progress_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(progress_json)),
+        paused_reason TEXT,
+        paused_detail TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      INSERT INTO calibre_lang_move_state (id, updated_at) VALUES (1, 0);
+      CREATE TABLE calibre_lang_move_spot (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        change_id     INTEGER NOT NULL,
+        position      INTEGER NOT NULL,
+        verdict       TEXT CHECK (verdict IN ('right', 'wrong')),
+        decided_at    INTEGER,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE TABLE lang_facts (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        last_modified TEXT,
+        epub_size     INTEGER,
+        build         TEXT NOT NULL,
+        kana          INTEGER NOT NULL DEFAULT 0,
+        kanji         INTEGER NOT NULL DEFAULT 0,
+        latin         INTEGER NOT NULL DEFAULT 0,
+        hangul        INTEGER NOT NULL DEFAULT 0,
+        latin_words   INTEGER NOT NULL DEFAULT 0,
+        common_words  INTEGER NOT NULL DEFAULT 0,
+        sample_en     TEXT,
+        sample_ja     TEXT,
+        read_ms       INTEGER,
+        error         TEXT,
+        read_at       INTEGER NOT NULL,
+        -- The last selection's outcome (move/language.ts): move, review, stays, other.
+        outcome       TEXT,
+        reason        TEXT,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX lang_facts_outcome ON lang_facts (outcome, reason, library_id);
+      ALTER TABLE calibre_moves ADD COLUMN kind TEXT NOT NULL DEFAULT 'manga'
+        CHECK (kind IN ('manga', 'language'));
+      -- Each rule's counts and pace (the cards) by its own moves; a manga library by its manga moves.
+      CREATE INDEX calibre_moves_kind_state ON calibre_moves (from_library_id, kind, state);
+      CREATE INDEX calibre_moves_kind_moved ON calibre_moves (from_library_id, kind, moved_at);
+      CREATE INDEX calibre_moves_kind_to ON calibre_moves (to_library_id, kind);
+      -- A move batch's rule (stage 11): every batch so far is the manga move's.
+      ALTER TABLE batches ADD COLUMN move_kind TEXT CHECK (move_kind IS NULL OR move_kind IN ('manga', 'language'));
+      UPDATE batches SET move_kind = 'manga' WHERE stage = 11;
+
+      CREATE TABLE calibre_known_books_v73 (
+        library_id   TEXT NOT NULL,
+        calibre_id   INTEGER NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        origin       TEXT NOT NULL CHECK (origin IN ('baseline', 'import', 'hand', 'undo', 'move', 'format', 'lang-move')),
+        file_id      INTEGER,
+        added_at     INTEGER NOT NULL,
+        settled_at   INTEGER,
+        run_id       INTEGER,
+        gone_at      INTEGER,
+        PRIMARY KEY (library_id, calibre_id)
+      );
+      INSERT INTO calibre_known_books_v73
+        SELECT library_id, calibre_id, calibre_uuid, origin, file_id, added_at, settled_at, run_id,
+          gone_at FROM calibre_known_books;
+      DROP TABLE calibre_known_books;
+      ALTER TABLE calibre_known_books_v73 RENAME TO calibre_known_books;
+      CREATE INDEX calibre_known_books_uuid ON calibre_known_books (calibre_uuid);
+      CREATE INDEX calibre_known_books_waiting ON calibre_known_books (library_id, origin, run_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

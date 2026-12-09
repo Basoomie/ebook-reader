@@ -2098,6 +2098,133 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       END;
     `,
   },
+  {
+    version: 44,
+    name: 'Hardcover shelf sync',
+    // The Hardcover shelf sync (2026-12-08, design goodreads-hardcover.md part C): the user's
+    // Hardcover shelves read with their own read-only token (nothing is written to Hardcover).
+    // hardcover_settings: one JSON value (on/off, libraries, switches, how often). hardcover_secrets:
+    // the token, AES-256-GCM, its key in DB_DIR/hardcover-secrets.key (as the AI keys).
+    // hardcover_state: the account's name and the last checks. hardcover_entries: one row per
+    // Hardcover book on a shelf (list read/reading/wish/paused/dnf; reads_json each read-through
+    // with its dates; ids_json the ASINs, ISBN-13s and Goodreads ids of every edition); `rank`
+    // the user_books id (grows with when it was shelved). hardcover_links: the reader books an
+    // entry matched (how: id, rules, user). hardcover_choices: the user's own Link / Not in my
+    // library. hardcover_arrivals: wanted books whose arrival was told once.
+    sql: `
+      CREATE TABLE hardcover_settings (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        json  TEXT NOT NULL
+      );
+      CREATE TABLE hardcover_secrets (
+        name        TEXT PRIMARY KEY,
+        ciphertext  BLOB NOT NULL,
+        nonce       BLOB NOT NULL,
+        tag         BLOB NOT NULL,
+        hint        TEXT,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE TABLE hardcover_state (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        user_id      INTEGER,
+        username     TEXT,
+        quick_at     INTEGER,
+        full_at      INTEGER,
+        since        TEXT,
+        result       TEXT,
+        error        TEXT,
+        error_at     INTEGER,
+        refused_at   INTEGER
+      );
+      CREATE TABLE hardcover_entries (
+        hc_book_id     INTEGER PRIMARY KEY,
+        user_book_id   INTEGER NOT NULL,
+        list           TEXT NOT NULL CHECK (list IN ('read', 'reading', 'wish', 'paused', 'dnf')),
+        date           TEXT,
+        reads_json     TEXT NOT NULL CHECK (json_valid(reads_json)),
+        title          TEXT NOT NULL,
+        authors        TEXT NOT NULL CHECK (json_valid(authors)),
+        ids_json       TEXT NOT NULL CHECK (json_valid(ids_json)),
+        slug           TEXT,
+        updated_at     TEXT,
+        rank           INTEGER NOT NULL,
+        first_seen_at  INTEGER NOT NULL,
+        seen_at        INTEGER NOT NULL
+      );
+      CREATE INDEX hardcover_entries_list ON hardcover_entries (list, rank);
+      CREATE TABLE hardcover_links (
+        hc_book_id  INTEGER NOT NULL,
+        book_id     TEXT NOT NULL,
+        how         TEXT NOT NULL CHECK (how IN ('id', 'rules', 'user')),
+        PRIMARY KEY (hc_book_id, book_id)
+      );
+      CREATE INDEX hardcover_links_book ON hardcover_links (book_id);
+      CREATE TABLE hardcover_choices (
+        hc_book_id  INTEGER PRIMARY KEY,
+        book_id     TEXT,
+        decided_at  INTEGER NOT NULL
+      );
+      CREATE TABLE hardcover_arrivals (
+        hc_book_id  INTEGER NOT NULL,
+        book_id     TEXT NOT NULL,
+        told_at     INTEGER NOT NULL,
+        PRIMARY KEY (hc_book_id, book_id)
+      );
+    `,
+  },
+  {
+    version: 45,
+    name: 'editions in other languages and manga adaptations',
+    // A book's editions in other languages and its manga adaptations (2026-12-08, design
+    // ln-original-links.md): rebuilt from the keys after every index (src/editions/), so a book
+    // that moves keeps its links, a replaced book's links go to its new copy and a removed book's
+    // disappear. edition_members: the books of one volume across languages (grp = one member's
+    // id), how each joined. edition_keys: an English book's RanobeDB book and Goodreads original
+    // title. edition_manga: a novel series and a manga series adapting it. edition_requests:
+    // RanobeDB answers asked through the cleanup's fetch queue. edition_goodreads: the original
+    // title of each Goodreads page the store ratings read (they delete the page once read).
+    // edition_state: the last build.
+    sql: `
+      CREATE TABLE edition_members (
+        book_id  TEXT PRIMARY KEY,
+        grp      TEXT NOT NULL,
+        how      TEXT NOT NULL
+      );
+      CREATE INDEX edition_members_grp ON edition_members (grp);
+      CREATE TABLE edition_keys (
+        book_id         TEXT PRIMARY KEY,
+        rdb_id          INTEGER,
+        original_title  TEXT
+      );
+      CREATE TABLE edition_manga (
+        novel_library_id  TEXT NOT NULL,
+        novel_series_id   INTEGER NOT NULL,
+        manga_library_id  TEXT NOT NULL,
+        manga_series_id   INTEGER NOT NULL,
+        how               TEXT NOT NULL,
+        PRIMARY KEY (novel_library_id, novel_series_id, manga_library_id, manga_series_id)
+      );
+      CREATE INDEX edition_manga_manga ON edition_manga (manga_library_id, manga_series_id);
+      CREATE TABLE edition_requests (
+        site        TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        request_id  INTEGER NOT NULL,
+        asked_at    INTEGER NOT NULL,
+        PRIMARY KEY (site, key)
+      );
+      CREATE TABLE edition_goodreads (
+        goodreads_id    TEXT PRIMARY KEY,
+        original_title  TEXT,
+        read_at         INTEGER NOT NULL
+      );
+      CREATE TABLE edition_state (
+        id        INTEGER PRIMARY KEY CHECK (id = 1),
+        built_at  INTEGER,
+        members   INTEGER,
+        manga     INTEGER
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

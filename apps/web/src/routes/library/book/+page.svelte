@@ -36,6 +36,7 @@
   import BookOcrSection from '$lib/components/ocr/book-ocr-section.svelte';
   import SummarySection from '$lib/components/summaries/summary-section.svelte';
   import BookBookmeterLine from '$lib/components/bookmeter/book-bookmeter-line.svelte';
+  import BookHardcoverLine from '$lib/components/hardcover/book-hardcover-line.svelte';
   import BookDescription from '$lib/components/summaries/book-description.svelte';
   import BookDownloadMenu from '$lib/components/library/book-download-menu.svelte';
   import BookLinks from '$lib/components/library/book-links.svelte';
@@ -64,7 +65,12 @@
   import ReadersSayLine from '$lib/components/reviews/readers-say-line.svelte';
   import { readersSayBookPage$ } from '$lib/reviews/settings';
   import { reviewCount, stripCards } from '$lib/reviews/reviews';
-  import { reviewSources$, reviewStrip$ } from '$lib/reviews/settings';
+  import {
+    reviewOrder,
+    reviewSources$,
+    reviewSourcesEnglish$,
+    reviewStrip$
+  } from '$lib/reviews/settings';
   import { detailRows } from '$lib/library/book-details';
   import {
     collectionMembership,
@@ -79,6 +85,7 @@
   import { descriptionParagraphs } from '$lib/library/description';
   import {
     authorHref,
+    bookDetailsHref,
     formatSeriesIndex,
     illustratorQuery,
     libraryQueryHref
@@ -134,6 +141,9 @@
   import type { EditValues, FieldStatus } from '$lib/calibre-edit/types';
   import { serverReachability } from '$lib/library/offline/reachability';
   import { faClockRotateLeft, faPen } from '@fortawesome/free-solid-svg-icons';
+  import EditionSwitch from '$lib/components/editions/edition-switch.svelte';
+  import { editionParts, missingEditions, type EditionsAnswer } from '$lib/editions/editions';
+  import { editionMissingLine$, editionSwitchPlace$ } from '$lib/editions/settings';
 
   /** Books per "Series" / "Also by" row. */
   const ROW_BOOKS = 12;
@@ -206,8 +216,9 @@
   let reviewsBusy = false;
   let reviewsError = '';
   let reviewsTimer: ReturnType<typeof setTimeout> | undefined;
-  $: reviewSourceCount = reviewCount(reviews, $reviewSources$);
-  $: stripShown = stripCards(reviews, $reviewSources$, $reviewStrip$).length > 0;
+  $: reviewTabs = reviewOrder($reviewSources$, $reviewSourcesEnglish$);
+  $: reviewSourceCount = reviewCount(reviews, reviewTabs);
+  $: stripShown = stripCards(reviews, reviewTabs, $reviewStrip$).length > 0;
   let seriesEditing: string | null = null;
   /** The values just saved, shown at once until the library has them. */
   let saved: Partial<EditValues> | null = null;
@@ -473,7 +484,38 @@
     void loadRelated(book, controller.signal);
     void refreshNativelyLevel(book, controller.signal);
     void loadReviews(book, controller.signal);
+    void loadEditions(book, controller.signal);
   }
+
+  /**
+   * Editions in other languages and manga adaptations (2026-12-08): asked once per book; an
+   * older server, offline or an upload shows no switch.
+   */
+  let editions: EditionsAnswer | null = null;
+  async function loadEditions(target: CatalogBookDetail, signal: AbortSignal) {
+    if (editions && book?.id !== target.id) editions = null;
+    if (offline || !api || target.source === 'upload') return;
+    try {
+      const answer = await api.bookEditions(target.id, { signal, timeoutSeconds: 20 });
+      if (signal.aborted || !book || book.id !== target.id) return;
+      editions = answer;
+    } catch {
+      // No switch.
+    }
+  }
+
+  $: editionLinks = {
+    book: (id: string) => bookDetailsHref(pagePath, id),
+    series: (name: string, libraryId: string) => {
+      const params = new URLSearchParams({ tab: 'series', group: name });
+      if ($libraryFilter$ && $libraryFilter$ !== libraryId) params.set('lib', libraryId);
+      return `${pagePath}/library?${params.toString()}`;
+    }
+  };
+  $: shownEditions = book && editions ? editionParts(editions, editionLinks) : [];
+  $: shownMissing =
+    $editionMissingLine$ && book && editions ? missingEditions(editions, shownEditions) : [];
+  $: editionsAt = $editionSwitchPlace$ === 'cover' ? 'cover' : 'back';
 
   /**
    * The Natively level (2026-11-24): the saved one shows at once; when it is older than the
@@ -733,13 +775,18 @@
 <AppHeader title="Book" />
 
 <div class="{pxScreen} pb-24 pt-16 xl:pt-14" data-testid="book-details-page">
-  <button
-    class="c-link mt-4 inline-flex min-h-[3rem] items-center gap-2 text-sm"
-    data-testid="details-back"
-    on:click={back}
-  >
-    ← Back
-  </button>
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-x-4">
+    <button
+      class="c-link inline-flex min-h-[3rem] items-center gap-2 text-sm"
+      data-testid="details-back"
+      on:click={back}
+    >
+      ← Back
+    </button>
+    {#if editionsAt === 'back'}
+      <EditionSwitch parts={shownEditions} missing={shownMissing} place="back" />
+    {/if}
+  </div>
 
   {#if connection === null}
     <p class="c-notice" data-testid="not-connected">
@@ -781,6 +828,9 @@
             <span class="c-dribbon">{formatSeriesIndex(book.series.index)}</span>
           {/if}
         </button>
+        {#if editionsAt === 'cover'}
+          <EditionSwitch parts={shownEditions} missing={shownMissing} place="cover" />
+        {/if}
         {#if illustrationsAt === 'cover'}
           <BookIllustrations
             bind:this={illustrations}
@@ -891,6 +941,13 @@
             bookId={book.id}
             title={book.title}
             identifiers={shown?.identifiers}
+            status={state?.status}
+          />
+          <!-- Hardcover shelf sync (2026-12-08): the book on your Hardcover shelves. -->
+          <BookHardcoverLine
+            bookId={book.id}
+            title={book.title}
+            author={(shown ?? book).authors[0]?.name}
             status={state?.status}
           />
         {/if}
