@@ -407,6 +407,12 @@ export interface OnlineEvidence {
      * search result is read instead (MANGA_TRIES at most).
      */
     rejected?: string[];
+    /**
+     * The page the text pages' pass set aside as another book (textPagesStep): the book's values
+     * without it are held from automatic in the fields where that was measured wrong
+     * (proposals.ts TEXT_ASIDE_HELD).
+     */
+    text_aside?: string;
   };
   bookmeter: {
     hits?: BookmeterHit[];
@@ -659,8 +665,11 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
  * books held one the judge refuses (mostly magazines: 「週刊東洋経済」, 「DiamondWEEKLY」), and the
  * models read its credits and description. Only the pages record-judge.ts textPageNotTheBook
  * calls clearly another book are set aside: the judge alone refused 67 books' own pages.
+ * 2 (cleanup leftovers' live Preview, 2026-12-08): each set-aside page is marked on the book
+ * (`bookwalker.text_aside`); the books version 1 set aside before the mark existed are marked
+ * from their set-aside page, read again from the fetch cache and judged as version 1 judged it.
  */
-export const TEXT_PAGES_VERSION = 1;
+export const TEXT_PAGES_VERSION = 2;
 
 export interface TextPagesState {
   phase: 'running' | 'done';
@@ -674,6 +683,8 @@ export interface TextPagesState {
   setAside: number;
   /** Pages the judge refuses that the pass keeps (they share a title or an author). */
   kept: number;
+  /** Books version 1 set aside, marked from their set-aside page (version 2). */
+  marked?: number;
   startedAt?: number;
 }
 
@@ -686,6 +697,7 @@ function doneTextPages(): TextPagesState {
     total: 0,
     setAside: 0,
     kept: 0,
+    marked: 0,
   };
 }
 
@@ -4526,7 +4538,7 @@ export class Stage4Analysis {
     if (!rows.length) {
       p.textPages = { ...st, phase: 'done', version: TEXT_PAGES_VERSION };
       this.log(
-        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (kept as possibly the book: ${st.kept})`,
+        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (kept as possibly the book: ${st.kept}; set aside before and marked now: ${st.marked ?? 0})`,
       );
       addTime(p, 'text pages', performance.now() - t);
       return;
@@ -4542,11 +4554,18 @@ export class Stage4Analysis {
       const book = this.book(r.calibre_uuid);
       if (!book) continue;
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
-      const cur = ev?.bookwalker.detail;
-      if (!ev || !cur?.url || !cur.title || !ev.query.text_book) continue;
+      if (!ev || !ev.query.text_book || ev.bookwalker.text_aside) continue;
+      // Version 2: a page version 1 set aside before the mark existed, read again.
+      const back = ev.bookwalker.detail ? null : this.setAsideTextPage(ev);
+      const cur = ev.bookwalker.detail ?? back;
+      if (!cur?.url || !cur.title) continue;
       if (isMangaBook(db, p.libraryId, r.calibre_uuid, mangaLibrary)) continue;
       const facts = this.bookFacts(p, { uuid: r.calibre_uuid }, ev);
-      const rec = { ...bwFacts(cur), credits: cur.credits ?? null };
+      // A page read again is judged as version 1 read it: a text book's stored page carried no
+      // credits (38,517 of 38,641 on japanese-library), and 146 pages version 1 set aside credit
+      // the book's own author on another of its books (骨音's page 「池袋ウエストゲートパーク ザ
+      // レジェンド」). Without them the judge only sets aside more, never keeps a page it set aside.
+      const rec = { ...bwFacts(cur), credits: back ? null : (cur.credits ?? null) };
       if (!clearlyNotTheBook(facts, ev.query.title, rec)) continue;
       const titles = [facts.title, ev.query.title, book.title];
       if (
@@ -4558,15 +4577,39 @@ export class Stage4Analysis {
           minShared,
         )
       ) {
-        st.kept++;
+        if (!back) st.kept++;
         continue;
       }
-      setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+      ev.bookwalker.text_aside = cur.url;
+      if (back) st.marked = (st.marked ?? 0) + 1;
+      else {
+        setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+        st.setAside++;
+      }
       this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
       await this.proposeBook(p, r.calibre_uuid);
-      st.setAside++;
     }
     addTime(p, 'text pages', performance.now() - t);
+  }
+
+  /**
+   * The page version 1 of the text pages' pass set aside (TEXT_PAGES_VERSION 2): the book's last
+   * BookWalker page request, when that page is among its set-aside pages and the older passes
+   * wouldn't have set it aside (they set aside only empty pages and manga editions of a text
+   * book; manga books are passed over by the caller). Null when there is none.
+   */
+  private setAsideTextPage(ev: OnlineEvidence): OnlineEvidence['bookwalker']['detail'] | null {
+    const id = ev.requests['bookwalker-detail'];
+    if (id === undefined || id === null) return null;
+    const row = this.db.prepare('SELECT url FROM fetch_requests WHERE id = ?').get(id) as
+      | { url: string }
+      | undefined;
+    if (!row || !(ev.bookwalker.rejected ?? []).includes(row.url)) return null;
+    const body = this.deps.queue.readAnswer(id);
+    if (!body) return null;
+    const d = { ...parseBwDetail(body), url: row.url };
+    if (!d.title || isMangaRecord(bwFacts(d))) return null;
+    return d;
   }
 
   private async errorReadStep(p: Stage4Progress): Promise<void> {
