@@ -330,6 +330,11 @@ export const DEFAULT_PAIRING_CONFIG: PairingConfig = { codeMinutes: 10, maxFailu
 export interface CalibreConfig {
   /** Root holding the Calibre libraries (mounted read-only). null = indexer off. */
   dir: string | null;
+  /**
+   * CALIBRE_DISK_DIR: the same root on the data disk's own path (read only; Unraid /mnt/disk1),
+   * read by new arrivals' picture step instead of `dir` where the file is there. null = unused.
+   */
+  diskDir: string | null;
   /** Regenerable cache: metadata.db snapshots and cover thumbnails. */
   cacheDir: string;
   pollSeconds: number;
@@ -385,7 +390,7 @@ export interface CalibreConfig {
   illustrationsTimeoutSeconds: number;
 }
 
-export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir'> = {
+export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'> = {
   pollSeconds: 60,
   settleSeconds: 30,
   maxSettleWaitSeconds: 600,
@@ -539,6 +544,9 @@ export function parseCalibreConfig(env: Env, warnings: string[]): CalibreConfig 
     parseBoolean(name, env[name], fallback, warnings);
   return {
     dir: dirRaw ? path.resolve(dirRaw) : null,
+    diskDir: (env.CALIBRE_DISK_DIR ?? '').trim()
+      ? path.resolve((env.CALIBRE_DISK_DIR ?? '').trim())
+      : null,
     cacheDir: path.resolve((env.CACHE_DIR ?? '').trim() || '/cache'),
     pollSeconds: num('CALIBRE_POLL_SECONDS', d.pollSeconds, 5, 86_400),
     settleSeconds: num('CALIBRE_SETTLE_SECONDS', d.settleSeconds, 0, 86_400),

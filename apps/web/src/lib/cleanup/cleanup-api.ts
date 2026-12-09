@@ -805,6 +805,7 @@ export interface CleanupSettings {
     maxBatchPercent: number;
     lookupChunk: number;
     checkFilesAtOnce: number;
+    pauseAtLagMs: number;
   };
   customTags: string[];
   gate: GateSettings;

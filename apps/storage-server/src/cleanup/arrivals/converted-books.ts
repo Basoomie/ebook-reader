@@ -54,11 +54,19 @@ interface Cached {
 
 const cache = new WeakMap<Database.Database, Cached>();
 
+/**
+ * A few numbers that change whenever the set can. Each MAX is its own statement, on its own index
+ * (cleanup.db 75): SQLite answers a lone MAX from the index's end, but a MAX beside a COUNT reads
+ * every row. On the NAS (2026-12-09, live cleanup.db) the two-aggregate forms took 0.3 s and 1.0 s
+ * on the main thread every 5 seconds.
+ */
 function stamp(db: Database.Database): string | null {
   try {
-    const a = db
-      .prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM calibre_arrival_batch_items')
-      .get() as { n: number; u: number | null };
+    const one = <T>(sql: string) => db.prepare(sql).pluck().get() as T;
+    const a = {
+      n: one<number>('SELECT COUNT(*) FROM calibre_arrival_batch_items'),
+      u: one<number | null>('SELECT MAX(updated_at) FROM calibre_arrival_batch_items'),
+    };
     // The formats pass's conversions (their proposals follow a moved book: rekey.ts). Written ones,
     // and those recorded skipped: a content-server timeout hides a finished add_format
     // (japanese-library 2590, 2026-12-04: Calibre holds the EPUB, its change says skipped). Never
@@ -69,9 +77,9 @@ function stamp(db: Database.Database): string | null {
          WHERE stage = 12 AND state IN ('applied', 'skipped')`,
       )
       .get() as { n: number; u: number | null };
-    const m = db.prepare('SELECT MAX(id) AS n, MAX(undone_at) AS u FROM calibre_moves').get() as {
-      n: number | null;
-      u: number | null;
+    const m = {
+      n: one<number | null>('SELECT MAX(id) FROM calibre_moves'),
+      u: one<number | null>('SELECT MAX(undone_at) FROM calibre_moves'),
     };
     return `${a.n}|${a.u ?? 0}|${f.n}|${f.u ?? 0}|${m.n ?? 0}|${m.u ?? 0}`;
   } catch {
@@ -108,11 +116,16 @@ export function convertedKinds(
     )
     .all() as { u: string; sf: string | null; m: string | null }[])
     if (formatPlaceholder(r.m, r.sf)) kinds.set(r.u, 'placeholder');
+  // From the converted files (their own small index) to their add items: the other way round read
+  // every add item and then each one's whole file row (3.5 s on the NAS, 2026-12-09), again
+  // whenever a running add batch moved the stamp.
   for (const r of db
     .prepare(
-      `SELECT i.calibre_uuid AS u FROM calibre_arrival_batch_items i
-         JOIN calibre_arrival_files f ON f.id = i.file_id
-       WHERE f.unit_id IS NOT NULL AND i.calibre_uuid IS NOT NULL AND i.state = 'added'`,
+      `SELECT i.calibre_uuid AS u FROM calibre_arrival_files f INDEXED BY calibre_arrival_files_unit
+         CROSS JOIN calibre_arrival_batch_items i INDEXED BY calibre_arrival_batch_items_file
+           ON i.file_id = f.id
+       WHERE f.unit_id IS NOT NULL AND i.calibre_uuid IS NOT NULL AND i.state = 'added'
+       ORDER BY i.id`,
     )
     .all() as { u: string }[])
     kinds.set(r.u, 'import');

@@ -258,7 +258,8 @@
           batchSize: Number(settings.pacing.batchSize),
           maxBatchPercent: Number(settings.pacing.maxBatchPercent),
           lookupChunk: Number(settings.pacing.lookupChunk),
-          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce)
+          checkFilesAtOnce: Number(settings.pacing.checkFilesAtOnce),
+          pauseAtLagMs: Number(settings.pacing.pauseAtLagMs)
         },
         customTags: customTagsText
           .split(/\r?\n/)
@@ -1675,6 +1676,19 @@
           max="64"
           step="1"
           bind:value={settings.pacing.checkFilesAtOnce}
+        />
+      </label>
+      <label class={field}>
+        <span class={label}
+          >New arrivals wait while the server is slow to answer by more than (ms, 0 = never)</span
+        >
+        <input
+          class="c-input"
+          type="number"
+          min="0"
+          max="60000"
+          step="50"
+          bind:value={settings.pacing.pauseAtLagMs}
         />
       </label>
     </fieldset>

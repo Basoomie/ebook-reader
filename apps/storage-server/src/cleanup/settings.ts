@@ -36,6 +36,13 @@ export interface PacingSettings {
    * one at a time at the reading speed.
    */
   checkFilesAtOnce: number;
+  /**
+   * New arrivals' reading of the library's picture books waits while the server's main thread
+   * lags more than this (ms, its longest delay in the last 10 s; loop-lag.ts); 0 = never waits. Run 66
+   * (2026-12-09): with the server already busy, its reads helped push the health checks past
+   * their 5 s and the NAS restarted the server in a loop.
+   */
+  pauseAtLagMs: number;
 }
 
 /** The check on the labeled books, for every stage and field. */
@@ -896,6 +903,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     maxBatchPercent: 2,
     lookupChunk: 25,
     checkFilesAtOnce: 16,
+    pauseAtLagMs: 500,
   },
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
@@ -2113,6 +2121,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
         lookupChunk: num('Books per Calibre look-up', v.lookupChunk, 1, 100, true),
         checkFilesAtOnce: num('Files checked at once', v.checkFilesAtOnce, 1, 64, true),
+        pauseAtLagMs: num(
+          'Wait while the server lags (ms)',
+          v.pauseAtLagMs ?? current.pacing.pauseAtLagMs,
+          0,
+          60_000,
+          true,
+        ),
       };
     }
     case 'tagList': {

@@ -41,8 +41,17 @@ services:
         target: /audiobooks
         bind:
           create_host_path: false
+      # The Calibre libraries on the data disk's own path (read only): new arrivals read the
+      # library's picture books there, not through Unraid's share layer (run 66, 2026-12-09).
+      - type: bind
+        source: ${TTSU_DISK1_DATA_PATH:-/mnt/disk1/data}/media/books
+        target: /calibre-disk
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - DATA_DIR=/data
+      - CALIBRE_DISK_DIR=/calibre-disk
       - DB_DIR=/db
       - PORT=3001
       # Comma-separated origins you open the reader from, e.g.

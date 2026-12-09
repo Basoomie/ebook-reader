@@ -277,6 +277,13 @@ export interface CleanupServiceOptions {
    * only); null = the import is off (books added by hand still go through stages 1-5).
    */
   bookSourcesDir?: string | null;
+  /**
+   * CALIBRE_DISK_DIR: the Calibre libraries' root on disk1's own path (/mnt/disk1/data/media/books,
+   * read only), for new arrivals' reading of the library's picture books: not through Unraid's
+   * share layer, which every container and the server's own databases go through (run 66,
+   * 2026-12-09). null = read under calibreDir as before.
+   */
+  calibreDiskDir?: string | null;
   /** Tests: the source folders are a writable temp folder. */
   bookSourcesReadOnly?: boolean;
   log?: (m: string) => void;
@@ -501,6 +508,7 @@ export class CleanupService {
       calibreDir: opts.calibreDir,
       cacheDir: opts.cacheDir,
       sourcesDir: opts.bookSourcesDir ?? null,
+      calibreDiskDir: opts.calibreDiskDir ?? null,
       diskLock: this.diskLock,
       batches: this.batches,
       stage2: (lib) => this.lp(lib).analysis2,

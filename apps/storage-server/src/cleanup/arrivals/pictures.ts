@@ -32,6 +32,11 @@ import type { SourcePacer } from './sources-fs';
 export interface PictureLibrary {
   libraryId: string;
   libDir: string;
+  /**
+   * The same library folder on disk1's own path (CALIBRE_DISK_DIR, read only): its picture books
+   * are read there, not through Unraid's share layer. Undefined = libDir.
+   */
+  readDir?: string;
   books: Map<number, SnapshotBook>;
 }
 
@@ -43,21 +48,37 @@ interface FactRow {
   file_title: string | null;
   quality_size: number | null;
   quality_mtime_ms: number | null;
-  images_json: string | null;
+  /** 1 when stage 3 has page facts for the book (text_facts.images_json is not null). */
+  has_images: number;
   quality_error: string | null;
 }
 
-/** A library's picture books now: image-only, read by stage 3, in Calibre. */
+/**
+ * A library's picture books now: image-only, read by stage 3, in Calibre. Without their page
+ * facts: read on the main thread, manga-library's 8,828 books' 83 MB of images_json took 3.7 s a
+ * call on the NAS (0.25 s without them; 2026-12-09, run 66), and the pictures step called it on
+ * every turn. `pageFacts` reads one book's when they are needed.
+ */
 function pictureRows(db: Database.Database, lib: PictureLibrary): FactRow[] {
   return (
     db
       .prepare(
         `SELECT calibre_id, calibre_uuid, size, mtime_ms, file_title, quality_size,
-                quality_mtime_ms, images_json, quality_error
+                quality_mtime_ms, images_json IS NOT NULL AS has_images, quality_error
            FROM text_facts WHERE library_id = ? AND image_only = 1 AND error IS NULL`,
       )
       .all(lib.libraryId) as FactRow[]
   ).filter((f) => lib.books.get(f.calibre_id)?.uuid === f.calibre_uuid);
+}
+
+/** One book's stored page facts (text_facts.images_json). */
+function pageFacts(db: Database.Database, libraryId: string, id: number): string | null {
+  return (
+    (db
+      .prepare('SELECT images_json FROM text_facts WHERE library_id = ? AND calibre_id = ?')
+      .pluck()
+      .get(libraryId, id) as string | null | undefined) ?? null
+  );
 }
 
 /** Saves a library book's page facts where stage 3 keeps them (text_facts and the cache). */
@@ -111,8 +132,10 @@ function saveLibraryPictures(
  * (`quality_error` at the file's size and mtime) and not read again until its file changes; a
  * book whose file is not there is left for the next snapshot. Neither holds the step.
  *
- * Returns the books still to read (`left`, after this call) and the books this call found to
- * read (`pending`, before its reads), or null when stopped.
+ * Returns the books still to read (`left`, after this call; a book not checked yet counts) and
+ * the books this call found to read (`pending`, before its reads), with `stopped` when the stream
+ * ended first (what it read is kept and counted); null when the reader process failed. `pause`:
+ * before each read, while it says so, the read waits (the server lags: loop-lag.ts).
  */
 export async function ensureLibraryPictures(
   db: Database.Database,
@@ -121,8 +144,8 @@ export async function ensureLibraryPictures(
   lib: PictureLibrary,
   pacer: SourcePacer,
   shouldStop: () => boolean,
-  opts: { limit: number; refresh?: Set<number> },
-): Promise<{ left: number; pending: number } | null> {
+  opts: { limit: number; refresh?: Set<number>; pause?: () => boolean },
+): Promise<{ left: number; pending: number; stopped: boolean } | null> {
   const cache = openStage3Cache(cacheDir);
   try {
     const stored = new Map(
@@ -139,12 +162,18 @@ export async function ensureLibraryPictures(
     const copyIfOld = (f: FactRow) => {
       const c = stored.get(f.calibre_id);
       if (!c || c.size !== f.quality_size || c.mtime_ms !== f.quality_mtime_ms)
-        copy.run(lib.libraryId, f.calibre_id, f.quality_size, f.quality_mtime_ms, f.images_json);
+        copy.run(
+          lib.libraryId,
+          f.calibre_id,
+          f.quality_size,
+          f.quality_mtime_ms,
+          pageFacts(db, lib.libraryId, f.calibre_id),
+        );
     };
     cache.transaction(() => {
       for (const f of pictureRows(db, lib)) {
         const current =
-          f.images_json !== null && f.quality_size === f.size && f.quality_mtime_ms === f.mtime_ms;
+          f.has_images === 1 && f.quality_size === f.size && f.quality_mtime_ms === f.mtime_ms;
         if (!current || opts.refresh?.has(f.calibre_id)) {
           maybe.push(f);
           continue;
@@ -152,34 +181,55 @@ export async function ensureLibraryPictures(
         copyIfOld(f);
       }
     })();
-    // The file as it is now decides what is left to read.
-    const toRead: { f: FactRow; file: string; st: { size: number; mtimeMs: number } }[] = [];
+    // The file as it is now decides what is left to read. Each book is checked and, when it must
+    // be, read before the next is checked (the same books in the same order as checking all
+    // first): run 66 (2026-12-09) checked manga-library's 601 books one at a time at 0.46 s each
+    // through the share layer, longer than the run's 5-minute stream, so a call that checked
+    // first often never reached a read, and what it had checked was lost.
     const nowCurrent: FactRow[] = [];
+    let checked = 0;
+    let toRead = 0;
+    let read = 0;
+    let stopped = false;
+    const saveCurrent = () => {
+      if (nowCurrent.length) cache.transaction(() => nowCurrent.splice(0).forEach(copyIfOld))();
+    };
     for (const f of maybe) {
-      if (shouldStop()) return null;
-      const book = lib.books.get(f.calibre_id)!;
-      const file = resolveInside(lib.libDir, book.filePath);
-      const st = file ? await statFile(file).catch(() => null) : null;
-      if (!file || !st) continue;
+      if (shouldStop()) {
+        stopped = true;
+        break;
+      }
+      const found = await libraryFile(lib, lib.books.get(f.calibre_id)!.filePath);
+      checked++;
+      if (!found) continue;
+      const { file, st } = found;
       const atFile = f.quality_size === st.size && f.quality_mtime_ms === Math.round(st.mtimeMs);
       if (atFile && !opts.refresh?.has(f.calibre_id)) {
-        if (f.images_json !== null) nowCurrent.push(f);
-        if (f.images_json !== null || f.quality_error !== null) continue;
+        if (f.has_images === 1) nowCurrent.push(f);
+        if (f.has_images === 1 || f.quality_error !== null) continue;
       }
-      toRead.push({ f, file, st });
-    }
-    if (nowCurrent.length) cache.transaction(() => nowCurrent.forEach(copyIfOld))();
-    const pending = toRead.length;
-    let read = 0;
-    for (const { f, file, st } of toRead.slice(0, opts.limit)) {
-      if (shouldStop()) return null;
+      toRead++;
+      if (read >= opts.limit) continue;
+      // Wait while the server is slow to answer (its health check gives up at 5 s).
+      while (opts.pause?.()) {
+        if (shouldStop()) break;
+        await new Promise((r) => setTimeout(r, PAUSE_POLL_MS));
+      }
+      if (shouldStop()) {
+        stopped = true;
+        toRead--;
+        checked--;
+        break;
+      }
       const out = await readerPictures(reader, file);
       // The reader process stopped, crashed or could not start: not the book's fault; next turn.
       if (
         !out.ok &&
         (out.code === 'stopped' || out.code === 'start_failed' || out.code === 'crashed')
-      )
+      ) {
+        saveCurrent();
         return null;
+      }
       read++;
       if (!out.ok) {
         unreadableLibraryPictures(db, cache, lib.libraryId, f.calibre_id, st, out);
@@ -197,10 +247,32 @@ export async function ensureLibraryPictures(
         out.data.coverSide,
       );
     }
-    return { left: pending - read, pending };
+    saveCurrent();
+    // Books not checked yet count as left to read until a call has checked them.
+    const unchecked = maybe.length - checked;
+    return { left: toRead - read + unchecked, pending: toRead + unchecked, stopped };
   } finally {
     cache.close();
   }
+}
+
+/** How often a read waiting for the server to answer quickly again looks (ms). */
+const PAUSE_POLL_MS = 1000;
+
+/**
+ * A library book's file: on disk1's own path when it is given and the file is there, else under
+ * the library folder as the reader sees it. Null when it is in neither.
+ */
+async function libraryFile(
+  lib: PictureLibrary,
+  rel: string,
+): Promise<{ file: string; st: { size: number; mtimeMs: number } } | null> {
+  for (const dir of lib.readDir ? [lib.readDir, lib.libDir] : [lib.libDir]) {
+    const file = resolveInside(dir, rel);
+    const st = await statFile(file).catch(() => null);
+    if (st) return { file, st };
+  }
+  return null;
 }
 
 /** A library book whose pages can't be read: recorded at the file's size and mtime (no pages). */

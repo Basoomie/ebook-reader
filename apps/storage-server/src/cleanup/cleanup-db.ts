@@ -4519,6 +4519,18 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX quarantine_trim_batches_open ON quarantine_trim_batches (state, lease_until);
     `,
   },
+  {
+    version: 75,
+    name: "The server's stalls, part 10: the converted books' stamp by index",
+    // A CPU profile of the live server (2026-12-09, run 66 in its pictures step) found the main
+    // thread busy 21 s of 30, much of it in convertedKinds: its stamp, every 5 s, read every add
+    // item and every move for a MAX beside a COUNT (0.3 s and 1.0 s on the NAS). Each MAX now
+    // reads the end of its own index. Small tables (14,471 and 7,749 rows then): built in seconds.
+    sql: `
+      CREATE INDEX calibre_arrival_batch_items_updated ON calibre_arrival_batch_items (updated_at);
+      CREATE INDEX calibre_moves_undone ON calibre_moves (undone_at);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

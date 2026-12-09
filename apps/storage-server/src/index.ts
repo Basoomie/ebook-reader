@@ -196,6 +196,7 @@ if (database.ok && cleanupDb?.ok) {
       aiCore: aiCore ?? undefined,
       // WP20g: the Calibre import's source folders (read only); null = the import is off.
       bookSourcesDir: config.cleanupBookSources ?? null,
+      calibreDiskDir: config.calibre.diskDir,
     });
     cleanupOptions.service = cleanup;
     // WP22b: the English library's service (made below): the Japanese daily run and switch wait
