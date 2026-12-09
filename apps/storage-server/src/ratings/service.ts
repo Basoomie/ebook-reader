@@ -45,6 +45,7 @@ import {
   parseGoodreadsRating,
   type ParsedRating,
 } from './parse';
+import { GoodreadsPages } from './goodreads-pages';
 import { readRatingSettings, type RatingSettings } from './settings';
 import {
   ENGLISH_SITES,
@@ -331,6 +332,8 @@ export class StoreRatings {
   private searched: { from: number; through: number; ids: Set<string> } | null = null;
   /** Cached pages that didn't read, by site and id: their file's mtime (read again when changed). */
   private unreadable = new Map<string, number>();
+  /** The cached Goodreads pages by the book each is about (goodreads-pages.ts). */
+  private readonly goodreadsPages = new GoodreadsPages();
   /** When fetching was switched on (or the server started), the answers read since, and the
    * times of those read in the last hour (the measured pace). */
   private onAt = 0;
@@ -412,6 +415,11 @@ export class StoreRatings {
     const isbnsOf = this.db
       .prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND type = 'isbn'")
       .pluck();
+    // A saved id's page asked by an ISBN Calibre doesn't carry (part D asks by every ISBN it
+    // heard of the book): found by the book each cached page is about.
+    const root = this.cacheDir ? path.join(this.cacheDir, 'cleanup') : null;
+    if (root) await this.goodreadsPages.refresh(root);
+    const pagesByBook = this.goodreadsPages.byBook();
     for (const site of ['goodreads', 'amazon'] as const) {
       const english = await sliced<{ id: string; books: string }>(
         this.db,
@@ -431,7 +439,10 @@ export class StoreRatings {
           site === 'goodreads'
             ? [...new Set(r.books.split('\u001f'))].flatMap((b) => isbnsOf.all(b) as string[])
             : [];
-        out.push({ site, id, files: englishCacheFiles(site, id, isbns) });
+        const files = englishCacheFiles(site, id, isbns);
+        if (site === 'goodreads')
+          for (const f of pagesByBook.get(id) ?? []) if (!files.includes(f)) files.push(f);
+        out.push({ site, id, files });
       }
       await nextTurn();
     }

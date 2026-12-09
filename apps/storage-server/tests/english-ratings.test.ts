@@ -20,6 +20,7 @@ import { ENGLISH_BOOK_SITES_VERSION, FetchQueue } from '../src/cleanup/stage4/qu
 import { BOOK_RATING_SET } from '../src/db/migrations';
 import { listUsers } from '../src/db/users';
 import { parseAmazonUsRating, parseGoodreadsRating } from '../src/ratings/parse';
+import { goodreadsPageBookId } from '../src/ratings/goodreads-pages';
 import { createRatingsRouter } from '../src/ratings/routes';
 import {
   ROUTINE_PRIORITY,
@@ -415,6 +416,54 @@ describe("the first fill (the English cleanup's cached pages)", () => {
     expect(savedRating(e.db, 'goodreads', '555')).toBeNull();
     expect(savedRating(e.db, 'goodreads', GR_NONE)).toBeNull();
     expect(mirror('Echo')).toMatchObject({ count: 15679 + 1959, readers: 15679 });
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+});
+
+describe("the first fill finds a saved id's page wherever part D asked it (2026-12-09)", () => {
+  it('names each cached page by its own book', () => {
+    expect(goodreadsPageBookId(page('goodreads-rating.html'))).toBe(GR_RATED);
+    expect(goodreadsPageBookId(page('goodreads-none.html'))).toBe(GR_NONE);
+    expect(goodreadsPageBookId('<html>no data</html>')).toBeNull();
+  });
+
+  it("reads a page asked by an ISBN the book does not carry, never another book's page", async () => {
+    const { e, link, mirror } = await env();
+    // Echo's page was asked by an ISBN another record gave (not in Calibre): its own book's page.
+    link('Echo', 'goodreads', GR_RATED);
+    link('Echo', 'isbn', '9780000000777');
+    // Fox carries an id whose page is nowhere: the other book's page is never its figure.
+    link('Fox', 'goodreads', '555');
+    const cache = cacheWith([
+      {
+        file: fetchCacheFile('goodreads', 'isbn:9781111111111'),
+        html: page('goodreads-rating.html'),
+      },
+    ]);
+    const s = ratingsService(e.db, cache, null);
+    await s.firstFill();
+    expect(savedRating(e.db, 'goodreads', GR_RATED)).toMatchObject({
+      avg: 4.24,
+      count: 15679,
+      state: 'ok',
+    });
+    expect(savedRating(e.db, 'goodreads', '555')).toBeNull();
+    expect(mirror('Echo')).toMatchObject({ readers: 15679 });
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+
+  it('takes in a page cached after the last look', async () => {
+    const { e, link } = await env();
+    link('Echo', 'goodreads', GR_RATED);
+    const cache = cacheWith([]);
+    const s = ratingsService(e.db, cache, null);
+    await s.firstFill();
+    expect(savedRating(e.db, 'goodreads', GR_RATED)).toBeNull();
+    const file = path.join(cache, 'cleanup', fetchCacheFile('goodreads', 'isbn:9782222222222'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, brotliCompressSync(Buffer.from(page('goodreads-rating.html'))));
+    await s.firstFill();
+    expect(savedRating(e.db, 'goodreads', GR_RATED)).toMatchObject({ count: 15679 });
     fs.rmSync(cache, { recursive: true, force: true });
   });
 });
