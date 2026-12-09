@@ -164,3 +164,24 @@ describe('the language move card', () => {
       expect(langCanMove({ formats: ['EPUB'], hold })).toBe(false);
   });
 });
+
+describe('the books that could not be read', () => {
+  it('once decided, counts every unreadable book, not only the last pass after a restart', () => {
+    const s = status({
+      read: { done: 51_142, total: 51_142, failed: 143, startedAt: 1, leftMs: null },
+      counts: { ...status().counts, other: { unreadable: 173, other_latin: 18 } }
+    });
+    const lines = langMoveLines(s);
+    expect(lines).toContain('173 books couldn’t be read (listed only).');
+    expect(lines.join('\n')).not.toContain('143');
+  });
+  it('during the read, says the count is this pass so far', () => {
+    const s = status({
+      phase: 'read',
+      read: { done: 50, total: 200, failed: 3, startedAt: 1, leftMs: 60_000 }
+    });
+    expect(langMoveLines(s)).toContain(
+      '3 books couldn’t be read so far in this pass (listed only).'
+    );
+  });
+});

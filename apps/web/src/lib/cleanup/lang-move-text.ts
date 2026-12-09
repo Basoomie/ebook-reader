@@ -184,7 +184,16 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
       );
     if (s.counts.forManga) out.push(mangaWaitsLine(s));
   }
-  if (s.read.failed > 0) out.push(`${n(s.read.failed)} books couldn’t be read (listed only).`);
+  // Once decided, the count of the selection (every unreadable book kept); during the read only this
+  // pass's own failures are known (a server restart starts a new pass with the books still to read).
+  const decided = s.phase === 'spot' || s.phase === 'write' || s.phase === 'done';
+  const unreadable = decided ? (s.counts.other.unreadable ?? 0) : s.read.failed;
+  if (unreadable > 0)
+    out.push(
+      decided
+        ? `${n(unreadable)} books couldn’t be read (listed only).`
+        : `${n(unreadable)} books couldn’t be read so far in this pass (listed only).`
+    );
   if (s.moved > 0) out.push(`Moved so far: ${n(s.moved)}.`);
   if (s.spot.total > 0 && s.phase !== 'write' && s.phase !== 'done') out.push(langSpotLine(s));
   return out;
