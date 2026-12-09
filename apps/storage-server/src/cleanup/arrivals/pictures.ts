@@ -121,7 +121,7 @@ export async function ensureLibraryPictures(
   lib: PictureLibrary,
   pacer: SourcePacer,
   shouldStop: () => boolean,
-  opts: { limit: number; refresh?: Set<number>; atOnce?: number },
+  opts: { limit: number; refresh?: Set<number> },
 ): Promise<{ left: number; pending: number } | null> {
   const cache = openStage3Cache(cacheDir);
   try {
@@ -152,36 +152,14 @@ export async function ensureLibraryPictures(
         copyIfOld(f);
       }
     })();
-    // The file as it is now decides what is left to read. The checks wait on the NAS together
-    // (`atOnce` at a time); the books are then taken in their order, exactly as one at a time.
-    // Run 66 (2026-12-09): one at a time, 601 of manga-library's books at 0.46 s a check took
-    // longer than the run's 5-minute stream, so no call ever reached a read and the step never
-    // moved.
-    const files = maybe.map((f) =>
-      resolveInside(lib.libDir, lib.books.get(f.calibre_id)!.filePath),
-    );
-    const stats: ({ size: number; mtimeMs: number } | null)[] = new Array(maybe.length).fill(null);
-    let next = 0;
-    let stopped = false;
-    await Promise.all(
-      Array.from({ length: Math.min(Math.max(1, opts.atOnce ?? 1), maybe.length) }, async () => {
-        while (next < maybe.length) {
-          if (shouldStop()) {
-            stopped = true;
-            return;
-          }
-          const i = next++;
-          stats[i] = files[i] ? await statFile(files[i]).catch(() => null) : null;
-        }
-      }),
-    );
-    if (stopped) return null;
+    // The file as it is now decides what is left to read.
     const toRead: { f: FactRow; file: string; st: { size: number; mtimeMs: number } }[] = [];
     const nowCurrent: FactRow[] = [];
-    for (let i = 0; i < maybe.length; i++) {
-      const f = maybe[i];
-      const file = files[i];
-      const st = stats[i];
+    for (const f of maybe) {
+      if (shouldStop()) return null;
+      const book = lib.books.get(f.calibre_id)!;
+      const file = resolveInside(lib.libDir, book.filePath);
+      const st = file ? await statFile(file).catch(() => null) : null;
       if (!file || !st) continue;
       const atFile = f.quality_size === st.size && f.quality_mtime_ms === Math.round(st.mtimeMs);
       if (atFile && !opts.refresh?.has(f.calibre_id)) {

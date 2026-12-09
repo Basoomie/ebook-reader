@@ -4,20 +4,7 @@
 // stage 3's older size and mtime. The step must end, whatever the books are like.
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-
-// The NAS's share layer makes each file check wait (0.46 s on the NAS, run 66): a stand-in wait.
-const statWait = { ms: 0 };
-vi.mock('../src/calibre/source-fs', async (orig) => {
-  const real = await orig<typeof import('../src/calibre/source-fs')>();
-  return {
-    ...real,
-    statFile: async (file: string) => {
-      if (statWait.ms) await new Promise((r) => setTimeout(r, statWait.ms));
-      return real.statFile(file);
-    },
-  };
-});
+import { describe, expect, it } from 'vitest';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { ensureLibraryPictures } from '../src/cleanup/arrivals/pictures';
 import { SourcePacer } from '../src/cleanup/arrivals/sources-fs';
@@ -162,55 +149,5 @@ describe("the arrivals' read of the library's picture books always ends", () => 
     expect(await call()).toBeNull();
     crash = false;
     expect(await call()).toEqual({ left: 0, pending: 1 });
-  });
-
-  // Run 66 (2026-12-09): 601 file checks one at a time outlasted the run's 5-minute stream on
-  // every call, so no call ever read a book. Checked together, the same books are read in the
-  // same order, and a call ends inside its time.
-  it('file checks wait together: the same reads in the same order, within the time', async () => {
-    const make = () => {
-      const t = setup();
-      for (let id = 1; id <= 40; id++) t.add(id, { stale: id % 2 === 0, pages: id % 3 === 0 });
-      return t;
-    };
-    const run = async (atOnce: number, budgetMs: number) => {
-      const t = make();
-      const reads: string[] = [];
-      const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
-      const end = Date.now() + budgetMs;
-      const out = await ensureLibraryPictures(
-        t.db,
-        t.cacheDir,
-        fakeReader(new Set(['Book 7 (7)']), reads),
-        lib,
-        new SourcePacer(0),
-        () => Date.now() > end,
-        { limit: 200, atOnce },
-      );
-      const rows = t.db
-        .prepare(
-          'SELECT calibre_id, quality_size, images_json, quality_error IS NOT NULL e FROM text_facts ORDER BY calibre_id',
-        )
-        .all();
-      return { out, reads, rows };
-    };
-    statWait.ms = 40;
-    try {
-      // One at a time: 40 checks of 40 ms outlast a 1 s budget, nothing is read (run 66).
-      const slow = await run(1, 1000);
-      expect(slow.out).toBeNull();
-      expect(slow.reads).toEqual([]);
-      // Together: done well inside it, every book read once.
-      const fast = await run(16, 1000);
-      // The 27 books without pages.
-      expect(fast.out).toEqual({ left: 0, pending: 27 });
-      // The same result as one at a time with all the time it needs.
-      const whole = await run(1, 60_000);
-      expect(fast.out).toEqual(whole.out);
-      expect(fast.reads).toEqual(whole.reads);
-      expect(fast.rows).toEqual(whole.rows);
-    } finally {
-      statWait.ms = 0;
-    }
   });
 });
