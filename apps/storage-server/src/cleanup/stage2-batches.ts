@@ -352,6 +352,11 @@ export interface VerifyAnswer {
    * instead of downloading one.
    */
   coverFrom?: string | null;
+  /**
+   * undo (sidecar 1.9.4, quarantine-trim.md): the earlier picture is also in the cover archive;
+   * the sidecar downloads it (`cover`) when the quarantine's copy was trimmed.
+   */
+  coverArchived?: boolean;
   /** Per field: write / done / skip and why. */
   items: { itemId: number; field: string; state: ItemState; detail: string | null }[];
 }
@@ -1628,6 +1633,9 @@ export class Stage2Batches {
       this.setItem(r.item_id, 'verified', null, { lastModified: cur.lastModified }, now);
       answer.cover = true;
       answer.oldCoverPath = rec.old_cover_path;
+      // The same picture, kept in the cover archive (quarantine-trim.md): written from there
+      // once the quarantine's copy is trimmed.
+      if (this.archive?.keptBefore(r.change_id)) answer.coverArchived = true;
       return push('verified', null);
     }
     // Already the old value (an earlier write of this Undo, or put back by hand).
@@ -1959,6 +1967,23 @@ export class Stage2Batches {
   ): Promise<{ bytes: Buffer; ext: string; sha256: string }> {
     const { batch, rows } = this.requireBook(batchId, calibreId);
     const r = rows.find((x) => x.field === 'cover');
+    if (r && batch.kind === 'undo') {
+      // Undo (sidecar 1.9.4): Calibre's earlier picture from the cover archive, exactly as kept
+      // before the write (its quarantine copy was trimmed: quarantine-trim.md). Written as kept:
+      // it is the picture Calibre had.
+      const sha = this.archive?.keptBefore(r.change_id) ?? null;
+      const file = sha ? this.archive!.file(sha) : null;
+      const bytes = file ? await fs.promises.readFile(file).catch(() => null) : null;
+      if (!sha || !file || !bytes)
+        throw new BatchError(409, 'cover_gone', 'The earlier cover is not in the archive');
+      if (createHash('sha256').update(bytes).digest('hex') !== sha)
+        throw new BatchError(
+          409,
+          'cover_changed',
+          'The archived cover does not read back the same',
+        );
+      return { bytes, ext: path.extname(file).slice(1) === 'png' ? 'png' : 'jpg', sha256: sha };
+    }
     if (!r || batch.kind !== 'apply')
       throw new BatchError(404, 'not_found', 'No cover for this book in this batch');
     if (this.stage === EDIT_STAGE) {

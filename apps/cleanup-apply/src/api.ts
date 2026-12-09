@@ -116,6 +116,11 @@ export interface VerifyAnswer {
   oldCoverPath: string | null;
   /** 1.5.0: the user's Undo of a cover: the earlier picture's path in the quarantine. */
   coverFrom?: string | null;
+  /**
+   * 1.9.4 (quarantine-trim.md): Undo of a cover: the earlier picture is also in the server's
+   * cover archive; when the quarantine's copy is gone (trimmed) it is downloaded as `cover`.
+   */
+  coverArchived?: boolean;
   items: { itemId: number; field: string; state: ItemState; detail: string | null }[];
 }
 

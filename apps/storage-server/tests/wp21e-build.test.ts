@@ -768,8 +768,9 @@ describe('the writer (the only code that writes audiobook files)', () => {
       /\b(writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|rename|renameSync|unlink|unlinkSync|rmdir|rmSync|rm|link|linkSync|symlink|copyFile|cp|cpSync|utimes|chmod|chown|truncate|createWriteStream|futimes|lchown)\(|\b(O_CREAT|O_WRONLY|O_RDWR)\b/;
     for (const f of fs.readdirSync(LINK_SRC).filter((x) => x.endsWith('.ts'))) {
       const src = fs.readFileSync(path.join(LINK_SRC, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-      // trash.ts (1.7.0): Calibre's trash only, checked in tests/disk1-paced-deletes.test.ts.
-      if (f === 'writer.ts' || f === 'trash.ts') continue;
+      // trash.ts (1.7.0): Calibre's trash only, checked in tests/disk1-paced-deletes.test.ts;
+      // quarantine.ts (1.8.0): the cleanup quarantine only, checked in tests/quarantine-trim.test.ts.
+      if (f === 'writer.ts' || f === 'trash.ts' || f === 'quarantine.ts') continue;
       expect(src.replace(/\/\/.*$/gm, ''), f).not.toMatch(WRITES);
       expect(src, f).not.toMatch(/fs\.open\(/);
     }

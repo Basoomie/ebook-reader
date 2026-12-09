@@ -93,8 +93,10 @@ import { ConvertWorker } from './convert';
  * here; #characters, if it has one, of the same kind), and a move lists, compares and writes only
  * the columns its target has; a book with a #characters value doesn't move to a library without
  * it (move.ts missingColumns).
+ * 1.9.4 (quarantine-trim.md): Undo of a cover whose earlier picture's quarantine copy was trimmed
+ * downloads the same picture from the server's cover archive (`coverArchived`).
  */
-export const SIDECAR_VERSION = '1.9.3';
+export const SIDECAR_VERSION = '1.9.4';
 
 /** The wait after a batch before asking for the next one (WP20g: the full poll after every batch cost ~1 h of run 7). */
 export const AFTER_BATCH_MS = 1000;
@@ -898,6 +900,23 @@ export class Worker {
     return path.join(this.quarantine.batchDir(batch.id), String(calibreId), 'old-cover.jpg');
   }
 
+  /** The batch's cover of a book from the server, into the sidecar's temp folder (checked). */
+  private async coverToTmp(batch: Batch, calibreId: number): Promise<string> {
+    const base = path.join(this.opts.config.coverTmpDir, `${batch.id}-${calibreId}`);
+    // Only this sidecar writes its temp folder: a leftover from a stop is replaced.
+    for (const ext of ['jpg', 'png', 'part']) await fsp.rm(`${base}.${ext}`, { force: true });
+    const part = `${base}.part`;
+    const got = await this.step('cover download', async () => {
+      const g = await this.retry(() => this.api.downloadCover(batch.id, calibreId, 'cover', part));
+      if (g.sha256 && (await sha256File(part)) !== g.sha256)
+        throw new Error('The cover download is incomplete');
+      return g;
+    });
+    const tmp = `${base}.${got.ext === 'png' ? 'png' : 'jpg'}`;
+    await fsp.rename(part, tmp);
+    return tmp;
+  }
+
   /** Verify with the server, then one set_metadata call. Returns what was attempted, or null. */
   private async writeBook(
     batch: Batch,
@@ -947,22 +966,8 @@ export class Worker {
           if (await exists(answer.coverFrom)) fields.push(`cover:${answer.coverFrom}`);
           else coverSkipped = 'The earlier picture is not in the quarantine any more';
         } else if (!coverSkipped) {
-          const base = path.join(this.opts.config.coverTmpDir, `${batch.id}-${book.calibreId}`);
           try {
-            // Only this sidecar writes its temp folder: a leftover from a stop is replaced.
-            for (const ext of ['jpg', 'png', 'part'])
-              await fsp.rm(`${base}.${ext}`, { force: true });
-            const part = `${base}.part`;
-            const got = await this.step('cover download', async () => {
-              const g = await this.retry(() =>
-                this.api.downloadCover(batch.id, book.calibreId, 'cover', part)
-              );
-              if (g.sha256 && (await sha256File(part)) !== g.sha256)
-                throw new Error('The cover download is incomplete');
-              return g;
-            });
-            tmp = `${base}.${got.ext === 'png' ? 'png' : 'jpg'}`;
-            await fsp.rename(part, tmp);
+            tmp = await this.coverToTmp(batch, book.calibreId);
             fields.push(`cover:${tmp}`);
           } catch (err) {
             coverSkipped = `The book's cover couldn't be fetched: ${shorten((err as Error).message, 300)}`;
@@ -970,6 +975,14 @@ export class Worker {
         }
       } else if (answer.oldCoverPath && (await exists(answer.oldCoverPath))) {
         fields.push(`cover:${answer.oldCoverPath}`);
+      } else if (answer.coverArchived) {
+        // 1.9.4: the quarantine's copy was trimmed: the same picture from the cover archive.
+        try {
+          tmp = await this.coverToTmp(batch, book.calibreId);
+          fields.push(`cover:${tmp}`);
+        } catch (err) {
+          coverSkipped = `Calibre's old cover couldn't be fetched from the cover archive: ${shorten((err as Error).message, 300)}`;
+        }
       } else {
         coverSkipped = "Calibre's old cover is not in the quarantine any more";
       }

@@ -665,6 +665,11 @@ export interface DiskSettings {
   trashKeepDays: number;
   /** Calibre's trash is listed again after this many hours (new removals). */
   trashListHours: number;
+  /**
+   * The cleanup's quarantine (quarantine-trim.md): a batch's folder is deleted this many days
+   * after the batch finished (its Undo then works only while Calibre's trash has the book).
+   */
+  quarantineKeepDays: number;
 }
 
 /**
@@ -1058,6 +1063,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     commitGroups: 2,
     trashKeepDays: 13,
     trashListHours: 24,
+    quarantineKeepDays: 30,
   },
   move: {
     targetFolder: 'manga-library',
@@ -1806,6 +1812,13 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           v.trashListHours,
           1,
           168,
+        ),
+        quarantineKeepDays: num(
+          'The quarantine: delete a batch’s folder after (days)',
+          v.quarantineKeepDays,
+          7,
+          3650,
+          true,
         ),
       } satisfies DiskSettings;
     }

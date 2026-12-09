@@ -436,7 +436,11 @@
                 slowSyncSeconds: Number(settings.disk.slowSyncSeconds),
                 commitGroups: Number(settings.disk.commitGroups),
                 trashKeepDays: Number(settings.disk.trashKeepDays),
-                trashListHours: Number(settings.disk.trashListHours)
+                trashListHours: Number(settings.disk.trashListHours),
+                // Only when the server knows it (quarantine-trim.md).
+                ...(settings.disk.quarantineKeepDays !== undefined
+                  ? { quarantineKeepDays: Number(settings.disk.quarantineKeepDays) }
+                  : {})
               }
             }
           : {}),
@@ -1479,6 +1483,19 @@
             bind:value={settings.disk.trashListHours}
           />
         </label>
+        {#if settings.disk.quarantineKeepDays !== undefined}
+          <label class={field}>
+            <span class={label}>Cleanup quarantine: delete a batch’s folder after (days)</span>
+            <input
+              class="c-input"
+              type="number"
+              min="7"
+              max="3650"
+              step="1"
+              bind:value={settings.disk.quarantineKeepDays}
+            />
+          </label>
+        {/if}
       </fieldset>
     {/if}
 

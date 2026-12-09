@@ -4465,6 +4465,60 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX calibre_known_books_waiting ON calibre_known_books (library_id, origin, run_id);
     `,
   },
+  {
+    version: 74,
+    name: "The quarantine's automatic trim",
+    // quarantine-trim.md (approved by the user 2026-12-09, "Keep it, auto-trim", 30 days by
+    // default): the apply sidecar's quarantine (data/backups/calibre-quarantine) keeps a folder
+    // per batch and never deletes one; the linking sidecar (1.8.0) deletes the folders of batches
+    // finished longer ago than disk.quarantineKeepDays, at disk1's pace. Its Off/Preview/On and
+    // listing (quarantine_trim_state, one row), every batch folder listed with its bytes
+    // (quarantine_folders) and the sidecar batches (quarantine_trim_batches).
+    sql: `
+      CREATE TABLE quarantine_trim_state (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        mode          TEXT NOT NULL DEFAULT 'off' CHECK (mode IN ('off', 'analyse', 'on')),
+        on_at         INTEGER,
+        listed_at     INTEGER,
+        listing_json  TEXT CHECK (listing_json IS NULL OR json_valid(listing_json)),
+        pause_reason  TEXT,
+        pause_detail  TEXT,
+        updated_at    INTEGER NOT NULL
+      );
+      INSERT INTO quarantine_trim_state (id, updated_at) VALUES (1, 0);
+      CREATE TABLE quarantine_folders (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL UNIQUE,
+        ino        INTEGER NOT NULL,
+        dev        INTEGER NOT NULL,
+        mtime_ms   INTEGER NOT NULL,
+        bytes      INTEGER NOT NULL,
+        files      INTEGER NOT NULL,
+        batch_json TEXT,
+        seen_run   TEXT NOT NULL,
+        state      TEXT NOT NULL DEFAULT 'listed'
+                   CHECK (state IN ('listed', 'claimed', 'deleted', 'gone', 'failed')),
+        batch_id   INTEGER,
+        freed      INTEGER,
+        error      TEXT,
+        done_at    INTEGER
+      );
+      CREATE INDEX quarantine_folders_state ON quarantine_folders (state, name);
+      CREATE INDEX quarantine_folders_batch ON quarantine_folders (batch_id) WHERE batch_id IS NOT NULL;
+      CREATE TABLE quarantine_trim_batches (
+        id           INTEGER PRIMARY KEY,
+        kind         TEXT NOT NULL CHECK (kind IN ('list', 'delete')),
+        state        TEXT NOT NULL CHECK (state IN ('claimed', 'reported', 'expired')),
+        ops          INTEGER NOT NULL,
+        bytes        INTEGER NOT NULL DEFAULT 0,
+        freed        INTEGER NOT NULL DEFAULT 0,
+        claimed_at   INTEGER NOT NULL,
+        lease_until  INTEGER NOT NULL,
+        reported_at  INTEGER
+      );
+      CREATE INDEX quarantine_trim_batches_open ON quarantine_trim_batches (state, lease_until);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

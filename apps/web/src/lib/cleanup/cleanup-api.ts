@@ -20,6 +20,7 @@ import type { InheritMode, InheritStatus } from './inherit-text';
 import type { PlaceholderMode, PlaceholderStatus } from './placeholders-text';
 import type { FormatsBook, FormatsList, FormatsMode, FormatsStatus } from './formats-text';
 import type { TrashMode, TrashStatus } from './trash-text';
+import type { QuarantineStatus } from './quarantine-text';
 import type {
   BookmeterMatch,
   BookmeterMode,
@@ -852,6 +853,8 @@ export interface DiskSettings {
   commitGroups: number;
   trashKeepDays: number;
   trashListHours: number;
+  /** The cleanup quarantine: a batch's folder is deleted this many days after it finished. */
+  quarantineKeepDays?: number;
 }
 
 /** WP20g: one source folder (under the sources mount) whose EPUBs are added to a library. */
@@ -3508,6 +3511,24 @@ export class CleanupApi {
     return this.request('PUT', `/cleanup/trash/folders/${encodeURIComponent(folder)}`, {
       delete: yes
     }) as Promise<TrashStatus>;
+  }
+
+  // ---- The cleanup's quarantine, trimmed at disk1's pace (quarantine-trim.md) ----
+
+  quarantine(): Promise<QuarantineStatus> {
+    return this.request('GET', '/cleanup/quarantine') as Promise<QuarantineStatus>;
+  }
+
+  setQuarantineMode(mode: TrashMode): Promise<QuarantineStatus> {
+    return this.request('PUT', '/cleanup/quarantine/mode', { mode }) as Promise<QuarantineStatus>;
+  }
+
+  quarantineAgain(): Promise<QuarantineStatus> {
+    return this.request('POST', '/cleanup/quarantine/again') as Promise<QuarantineStatus>;
+  }
+
+  quarantineResume(): Promise<QuarantineStatus> {
+    return this.request('POST', '/cleanup/quarantine/resume') as Promise<QuarantineStatus>;
   }
 
   formats(): Promise<FormatsStatus> {

@@ -28,6 +28,7 @@ import {
 } from './archive';
 import { inspectLibraryOp, inspectSource, processInfo, type ProcessInfo } from './inspect';
 import { TrashWriter, type TrashEntry } from './trash';
+import { QuarantineWriter, type QuarantineFolder } from './quarantine';
 import { lookAtDisk } from './zfs';
 import {
   LIBRARY_FOLDERS,
@@ -51,8 +52,10 @@ import {
  * between entries (a running parity check or a slow sync stops the batch; the rest is handed out
  * again) and stop at the batch's bytes; Calibre's trash emptied at that pace (trash.ts: list,
  * delete one entry, remove an emptied old-* folder).
+ * 1.8.0 (quarantine-trim.md): the cleanup's quarantine trimmed at that pace (quarantine.ts: list
+ * its batch folders, delete one old batch folder).
  */
-export const VERSION = '1.7.0';
+export const VERSION = '1.8.0';
 
 /** A book archive's listing the server refused as too large (WP20g stop 2). */
 const TOO_LARGE = "The archive's list of files is too large to send";
@@ -88,7 +91,10 @@ interface BatchOp {
     | 'trash_folders'
     | 'trash_list'
     | 'trash_delete'
-    | 'trash_rmdir';
+    | 'trash_rmdir'
+    // 1.8.0: the cleanup's quarantine (`quarantine` names the page or the folder).
+    | 'quarantine_list'
+    | 'quarantine_delete';
   dst: string;
   src: { rel: string; raw: string | null } | null;
   size: number | null;
@@ -109,6 +115,16 @@ interface BatchOp {
   trash?: {
     library: string;
     folder?: string | null;
+    after?: string | null;
+    limit?: number | null;
+    name?: string | null;
+    ino?: number | null;
+    dev?: number | null;
+    mtimeMs?: number | null;
+    minAgeDays?: number | null;
+  } | null;
+  /** 1.8.0: a quarantine operation (a page from `after`, or one folder as listed). */
+  quarantine?: {
     after?: string | null;
     limit?: number | null;
     name?: string | null;
@@ -140,7 +156,9 @@ interface Batch {
     | 'book_list'
     | 'book_extract'
     | 'trash_list'
-    | 'trash_delete';
+    | 'trash_delete'
+    | 'quarantine_list'
+    | 'quarantine_delete';
   leaseSeconds: number;
   /** 1.7.0: a delete batch's pool, slow mark and the bytes it may free. */
   pace?: { pool: string; slowSyncSeconds: number; maxBytes: number } | null;
@@ -173,6 +191,8 @@ export interface OpResult {
   trashEntries?: TrashEntry[];
   more?: boolean;
   files?: number;
+  /** 1.8.0: a page of the quarantine's batch folders. */
+  quarantineFolders?: QuarantineFolder[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -284,6 +304,9 @@ export class LinkWorker {
     const results: OpResult[] = [];
     // 1.7.0: Calibre's trash (never an audiobook writer's).
     if (batch.kind === 'trash_list' || batch.kind === 'trash_delete') return this.trashBatch(batch);
+    // 1.8.0: the cleanup's quarantine (never an audiobook writer's).
+    if (batch.kind === 'quarantine_list' || batch.kind === 'quarantine_delete')
+      return this.quarantineBatch(batch);
     // WP22b: the batch's library's writer (the Calibre import's book batches use the default).
     try {
       this.writer = this.writerFor(batch.library);
@@ -749,6 +772,50 @@ export class LinkWorker {
             0,
             500
           )
+        });
+        break;
+      }
+    }
+    return results;
+  }
+
+  /** 1.8.0: the cleanup's quarantine, listed or trimmed one folder at a time at disk1's pace. */
+  private async quarantineBatch(batch: Batch): Promise<OpResult[]> {
+    const q = new QuarantineWriter({
+      dataDir: this.config.dataDir,
+      subdir: this.config.quarantineSubdir ?? 'backups/calibre-quarantine',
+      minAgeDays: this.config.quarantineMinAgeDays ?? 7
+    });
+    const results: OpResult[] = [];
+    const deletes = new DeletePace(this, batch);
+    for (const op of batch.ops) {
+      if (this.stopped) break;
+      const o = op.quarantine;
+      try {
+        if (!o) throw new WriteRefused('A quarantine operation needs its folder or page');
+        if (batch.kind === 'quarantine_list') {
+          if (op.kind !== 'quarantine_list') throw new WriteRefused(`Not a listing: ${op.kind}`);
+          const r = await q.list(o.after ?? null, o.limit ?? 100);
+          results.push({ id: op.id, ok: true, quarantineFolders: r.folders, more: r.more });
+          continue;
+        }
+        if (op.kind !== 'quarantine_delete')
+          throw new WriteRefused(`Not a quarantine deletion: ${op.kind}`);
+        if (await deletes.stopBefore()) break;
+        if (!o.name || typeof o.ino !== 'number' || typeof o.dev !== 'number')
+          throw new WriteRefused('A quarantine folder needs its name, inode and device');
+        const r = await q.deleteFolder(
+          o.name,
+          { ino: o.ino, dev: o.dev, mtimeMs: o.mtimeMs ?? -1 },
+          o.minAgeDays ?? 0
+        );
+        deletes.freed += r.freed;
+        results.push({ id: op.id, ok: true, existed: r.existed, freed: r.freed, files: r.files });
+      } catch (err) {
+        results.push({
+          id: op.id,
+          ok: false,
+          error: `${op.kind} ${o?.name ?? ''}: ${(err as Error).message}`.slice(0, 500)
         });
         break;
       }

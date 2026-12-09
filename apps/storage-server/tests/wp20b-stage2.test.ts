@@ -530,6 +530,37 @@ describe('stage 2: metadata and covers from the files', () => {
     expect(env.service.stage2BooksLeft(env.libraryId())).toBe(0);
   });
 
+  it('quarantine trim: Undo of a cover whose quarantine copy was trimmed writes it from the cover archive', async () => {
+    await setMode('on');
+    const w = worker();
+    await runAll(w);
+    // The earlier cover was kept twice: in the quarantine and in the cover archive.
+    const kept = fs
+      .readdirSync(quarantine, { recursive: true })
+      .map(String)
+      .filter((f) => f.endsWith('old-cover.jpg'));
+    expect(kept).toHaveLength(1);
+    const undoRow = env.cleanupDb
+      .prepare(`SELECT change_id FROM field_undo WHERE field = 'cover' AND calibre_id = ?`)
+      .get(ids.B2) as { change_id: number };
+    expect(env.service.coverArchive.keptBefore(undoRow.change_id)).not.toBeNull();
+    // The trim deleted the batch's quarantine folder.
+    fs.rmSync(path.join(quarantine, kept[0].split(/[\\/]/)[0]), { recursive: true });
+    const b = env.service.batches
+      .list()
+      .find((x) => x.kind === 'apply' && x.stage === 2 && x.id === kept[0].split(/[\\/]/)[0])!;
+    expect(b).toBeDefined();
+    await request(env.app).post(`/api/v1/cleanup/batches/${b.id}/undo`).set(auth(user)).expect(200);
+    await runAll(w);
+    expect(env.service.batches.get(b.id)!.state).toBe('undone');
+    const back = calibreRecord(env.lib, ids.B2)!;
+    expect(
+      fs
+        .readFileSync(path.join(env.lib.dir, ...back.path.split('/'), 'cover.jpg'))
+        .equals(oldCoverB2),
+    ).toBe(true);
+  });
+
   it("a value the user edited after the analysis is left as it is (the book's other fields go on)", async () => {
     await setMode('analyse');
     // One edited book in a 3-book batch is 33 %: above the default 5 % it would pause the stage.

@@ -2596,6 +2596,55 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     }),
   );
 
+  // ---- The cleanup's quarantine, trimmed at disk1's pace (quarantine-trim.md) ----
+
+  const quarantineStatus = async (service: CleanupService) => {
+    const s = service.quarantine.status();
+    const d = await service.diskPace.state();
+    return { ...s, disk: diskView(d) };
+  };
+
+  router.get(
+    '/cleanup/quarantine',
+    asyncHandler(async (_req, res) => {
+      res.json(await quarantineStatus(serviceOr503(options)));
+    }),
+  );
+
+  router.put(
+    '/cleanup/quarantine/mode',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const mode = (req.body as { mode?: unknown } | undefined)?.mode;
+      if (mode !== 'off' && mode !== 'analyse' && mode !== 'on')
+        throw new ApiError(400, 'bad_mode', 'mode must be off, analyse or on');
+      service.quarantine.setMode(mode);
+      res.json(await quarantineStatus(service));
+    }),
+  );
+
+  router.post(
+    '/cleanup/quarantine/again',
+    asyncHandler(async (_req, res) => {
+      const service = serviceOr503(options);
+      try {
+        service.quarantine.listAgain();
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json(await quarantineStatus(service));
+    }),
+  );
+
+  router.post(
+    '/cleanup/quarantine/resume',
+    asyncHandler(async (_req, res) => {
+      const service = serviceOr503(options);
+      service.quarantine.resume();
+      res.json(await quarantineStatus(service));
+    }),
+  );
+
   // ---- Books without an EPUB (non-epub-books.md) ----
 
   /** The library's pass (`?library=`, default the primary library). */

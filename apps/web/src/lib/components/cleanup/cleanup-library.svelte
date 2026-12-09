@@ -38,6 +38,7 @@
   import LangMoveCard from '$lib/components/cleanup/cleanup-lang-move.svelte';
   import FormatsCard from '$lib/components/cleanup/cleanup-formats.svelte';
   import TrashCard from '$lib/components/cleanup/cleanup-trash.svelte';
+  import QuarantineCard from '$lib/components/cleanup/cleanup-quarantine.svelte';
   import OcrCard from '$lib/components/cleanup/cleanup-ocr.svelte';
   import InheritCard from '$lib/components/cleanup/cleanup-inherit.svelte';
   import PlaceholdersCard from '$lib/components/cleanup/cleanup-placeholders.svelte';
@@ -797,6 +798,11 @@
     <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
     {#if api && passes}
       <TrashCard {api} />
+    {/if}
+    <!-- The cleanup quarantine (one for every library), trimmed at disk1's pace: its card is
+         the primary library's (quarantine-trim.md). -->
+    {#if api && primary}
+      <QuarantineCard {api} />
     {/if}
     <!-- Manga part E: text from the pages of this library's picture books. -->
     {#if api}

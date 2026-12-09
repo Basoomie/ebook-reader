@@ -145,6 +145,9 @@ services:
   # WP20g: ttsu-storage also reads the Calibre new arrivals' source folders read-only from disk1
   # (CLEANUP_BOOK_SOURCES_DIR=/cleanup-sources, from /mnt/disk1/data/torrents); this sidecar
   # (1.4.0) unpacks their book archives only under <source folder>/_extracted/.
+  # 1.8.0 (quarantine-trim.md): it also deletes old batch folders of the cleanup's quarantine
+  # (data/backups/calibre-quarantine, the apply sidecar's /quarantine; QUARANTINE_SUBDIR) at
+  # disk1's pace, when the "Cleanup quarantine" card is On.
   ttsu-cleanup-link:
     build:
       context: ./apps/cleanup-link
