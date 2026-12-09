@@ -404,10 +404,12 @@ export function mangaAdaptations(
     const eqAuthor = eq.find((x) => authorsMeet(x.n.authors, m.authors));
     if (eqAuthor) pick = { n: eqAuthor.n, how: 'name' };
     else {
+      // The manga credits a novel's author as its 原作, or both credit the same 原作 (まどマギ:
+      // the novel's page 原作 Magica Quartet, the manga by Magica Quartet).
       const eqCredit = eq.find(
         (x) =>
           authorsMeet(x.n.authors, m.originalCredits ?? []) ||
-          (m.originalCredits ?? []).some((c) => authorsMeet([c], x.n.authors)),
+          authorsMeet(x.n.originalCredits ?? [], [...m.authors, ...(m.originalCredits ?? [])]),
       );
       if (eqCredit) pick = { n: eqCredit.n, how: 'credit' };
     }

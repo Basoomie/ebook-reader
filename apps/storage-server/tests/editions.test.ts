@@ -156,6 +156,15 @@ describe('editions: manga adaptations', () => {
     expect(got).toEqual(['1<-11:name', '2<-12:prefix', '3<-13:credit']);
   });
 
+  it('pairs a same name whose novel credits the manga author as 原作 (まどマギ)', () => {
+    const novel = {
+      ...s(1, '魔法少女まどか☆マギカ', ['一肇']),
+      originalCredits: ['一肇', 'Magica Quartet'],
+    };
+    const manga = s(2, '魔法少女まどか☆マギカ', ['Magica Quartet', 'ハノカゲ']);
+    expect(mangaAdaptations([novel], [manga]).map((p) => p.how)).toEqual(['credit']);
+  });
+
   it('leaves out a same name with no shared author and no credit (ヴァンパイア)', () => {
     expect(
       mangaAdaptations([s(1, 'ヴァンパイア', ['江坂純'])], [s(2, 'ヴァンパイア', ['DECO*27'])]),
