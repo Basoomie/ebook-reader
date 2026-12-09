@@ -459,8 +459,6 @@ export interface RunProgress {
      */
     picLibTotal?: number;
     picNewTotal?: number;
-    /** Each library's books still to read at its last call (a call cut short skips the rest). */
-    picLeft?: Record<string, number>;
   };
   /**
    * Manga part B: the check against the other libraries after the run's own (p.otherLibraries):
@@ -3018,9 +3016,8 @@ export class BookArrivals {
     // 1. The libraries' picture books (stage 3 read most of them; the rest now, 200 at a time).
     if (!cmp.picLibraries) {
       const left = await h.slice(async () => {
+        let n = 0;
         let pending = 0;
-        let whole = true;
-        const leftOf = (cmp.picLeft ??= {});
         for (const l of libs) {
           const r = await ensureLibraryPictures(
             this.db,
@@ -3029,27 +3026,12 @@ export class BookArrivals {
             l,
             srcPacer,
             h.endStream,
-            {
-              limit: 200,
-              atOnce: getSettings(this.db).pacing.checkFilesAtOnce,
-              readsAtOnce: h.inFlight,
-            },
+            { limit: 200, atOnce: getSettings(this.db).pacing.checkFilesAtOnce },
           );
           if (r === null) return null;
-          leftOf[l.libraryId] = r.left;
+          n += r.left;
           pending += r.pending;
-          // Cut short part way (the books read are saved): the next call goes on from the rest,
-          // straight away ('more'), so no other job slips in between two of the run's turns.
-          if (r.stopped) {
-            whole = false;
-            break;
-          }
         }
-        // A library not reached this call counts as it stood at its last call (none: unknown, so
-        // at least one more call, which reaches it).
-        let n = 0;
-        for (const l of libs) n += leftOf[l.libraryId] ?? (whole ? 0 : 1);
-        if (!whole && cmp.picLibTotal === undefined) return Math.max(1, n);
         // The bar counts these reads (its own start, so the time left is their pace).
         if (cmp.picLibTotal === undefined) {
           cmp.picNewTotal = h.count.total;

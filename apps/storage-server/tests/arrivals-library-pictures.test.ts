@@ -144,7 +144,7 @@ describe("the arrivals' read of the library's picture books always ends", () => 
     expect(await call()).toEqual({ left: 0, pending: 0 });
   });
 
-  it('a reader process that stopped or crashed is not the bookâ€™s fault: tried again next call', async () => {
+  it('a reader process that stopped or crashed is not the book’s fault: tried again next call', async () => {
     const t = setup();
     t.add(1);
     let crash = true;
@@ -212,96 +212,5 @@ describe("the arrivals' read of the library's picture books always ends", () => 
     } finally {
       statWait.ms = 0;
     }
-  });
-
-  // Run 66 after the fix above: the books were read one at a time (13 s each), ~70 an hour. They
-  // are read several at a time now, with the same rows saved; a call cut short keeps and counts
-  // what it read, and the next call reads only the rest.
-  it('reads several books at a time: the same rows, and a call cut short counts what it read', async () => {
-    const make = () => {
-      const t = setup();
-      for (let id = 1; id <= 30; id++) t.add(id, { stale: id % 2 === 0, pages: id % 5 === 0 });
-      return t;
-    };
-    const slowReader = (reads: string[], peak: { now: number; max: number }) =>
-      ({
-        pictures: async (file: string) => {
-          peak.now++;
-          peak.max = Math.max(peak.max, peak.now);
-          await new Promise((r) => setTimeout(r, 15));
-          peak.now--;
-          reads.push(path.basename(path.dirname(file)));
-          if (file.includes('Book 9 (9)'))
-            return { ok: false, code: 'read_failed', message: 'not a zip' };
-          const id = Number(/\((\d+)\)/.exec(file)![1]);
-          return {
-            ok: true,
-            data: {
-              images: [{ h: String(id) }],
-              vertical: id % 2 === 0,
-              coverSide: id,
-              bytesRead: 10,
-            },
-          };
-        },
-      }) as unknown as Stage3Reader;
-    const rowsOf = (t: ReturnType<typeof make>) =>
-      t.db
-        .prepare(
-          `SELECT calibre_id, quality_size, quality_mtime_ms, images_json, vertical, cover_side,
-                  quality_error IS NOT NULL e FROM text_facts ORDER BY calibre_id`,
-        )
-        .all();
-    const run = async (readsAtOnce: number, stopAt = Infinity) => {
-      const t = make();
-      const reads: string[] = [];
-      const stop = () => reads.length >= stopAt;
-      const peak = { now: 0, max: 0 };
-      const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
-      const out = await ensureLibraryPictures(
-        t.db,
-        t.cacheDir,
-        slowReader(reads, peak),
-        lib,
-        new SourcePacer(0),
-        stop,
-        { limit: 200, atOnce: 16, readsAtOnce },
-      );
-      return { t, out, reads, peak, lib };
-    };
-    const one = await run(1);
-    const six = await run(6);
-    expect(one.peak.max).toBe(1);
-    expect(six.peak.max).toBe(6);
-    expect(six.out).toEqual(one.out);
-    // Every book but the 6 with pages (5, 10, ... 30).
-    expect(six.out).toEqual({ left: 0, pending: 24 });
-    expect([...six.reads].sort()).toEqual([...one.reads].sort());
-    expect(rowsOf(six.t)).toEqual(rowsOf(one.t));
-
-    // Cut short after the first reads: what was read is saved and counted.
-    const cut = await run(6, 8);
-    expect(cut.out?.stopped).toBe(true);
-    const readFirst = cut.reads.length;
-    expect(readFirst).toBeGreaterThanOrEqual(8);
-    expect(readFirst).toBeLessThan(24);
-    expect(cut.out).toMatchObject({ pending: 24, left: 24 - readFirst });
-    // The next call reads only the rest, and the rows end as in one whole call.
-    const rest: string[] = [];
-    const out2 = await ensureLibraryPictures(
-      cut.t.db,
-      cut.t.cacheDir,
-      slowReader(rest, { now: 0, max: 0 }),
-      cut.lib,
-      new SourcePacer(0),
-      () => false,
-      { limit: 200, atOnce: 16, readsAtOnce: 6 },
-    );
-    expect(out2).toEqual({ left: 0, pending: 24 - readFirst });
-    expect(rest.filter((r) => cut.reads.includes(r))).toEqual([]);
-    expect([...cut.reads, ...rest].sort()).toEqual([...one.reads].sort());
-    expect(rowsOf(cut.t).map((r) => ({ ...(r as object), quality_at: 0 }))).toEqual(
-      rowsOf(one.t).map((r) => ({ ...(r as object), quality_at: 0 })),
-    );
   });
 });
