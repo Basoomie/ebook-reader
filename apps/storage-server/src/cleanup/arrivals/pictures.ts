@@ -112,7 +112,8 @@ function saveLibraryPictures(
  * book whose file is not there is left for the next snapshot. Neither holds the step.
  *
  * Returns the books still to read (`left`, after this call) and the books this call found to
- * read (`pending`, before its reads), or null when stopped.
+ * read (`pending`, before its reads), with `stopped` when `shouldStop` cut the reads short; null
+ * when stopped before any read could start or when the reader processes failed.
  */
 export async function ensureLibraryPictures(
   db: Database.Database,
@@ -121,8 +122,8 @@ export async function ensureLibraryPictures(
   lib: PictureLibrary,
   pacer: SourcePacer,
   shouldStop: () => boolean,
-  opts: { limit: number; refresh?: Set<number>; atOnce?: number },
-): Promise<{ left: number; pending: number } | null> {
+  opts: { limit: number; refresh?: Set<number>; atOnce?: number; readsAtOnce?: number },
+): Promise<{ left: number; pending: number; stopped?: boolean } | null> {
   const cache = openStage3Cache(cacheDir);
   try {
     const stored = new Map(
@@ -192,34 +193,57 @@ export async function ensureLibraryPictures(
     }
     if (nowCurrent.length) cache.transaction(() => nowCurrent.forEach(copyIfOld))();
     const pending = toRead.length;
+    // `readsAtOnce` books at a time across the reader processes, as the run reads its new files
+    // (run 66 after the file checks: one at a time, 13 s a book, ~70 books an hour). Each book is
+    // saved on its own as it is read, so the order they finish in changes nothing.
+    const batch = toRead.slice(0, opts.limit);
     let read = 0;
-    for (const { f, file, st } of toRead.slice(0, opts.limit)) {
-      if (shouldStop()) return null;
-      const out = await readerPictures(reader, file);
-      // The reader process stopped, crashed or could not start: not the book's fault; next turn.
-      if (
-        !out.ok &&
-        (out.code === 'stopped' || out.code === 'start_failed' || out.code === 'crashed')
-      )
-        return null;
-      read++;
-      if (!out.ok) {
-        unreadableLibraryPictures(db, cache, lib.libraryId, f.calibre_id, st, out);
-        continue;
-      }
-      await pacer.take(out.data.bytesRead);
-      saveLibraryPictures(
-        db,
-        cache,
-        lib.libraryId,
-        f.calibre_id,
-        st,
-        out.data.images,
-        out.data.vertical,
-        out.data.coverSide,
-      );
-    }
-    return { left: pending - read, pending };
+    let at = 0;
+    let broken = false;
+    let cut = false;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(Math.max(1, opts.readsAtOnce ?? 1), batch.length) },
+        async () => {
+          while (at < batch.length && !broken) {
+            if (shouldStop()) {
+              cut = true;
+              return;
+            }
+            const { f, file, st } = batch[at++];
+            const out = await readerPictures(reader, file);
+            // The reader process stopped, crashed or could not start: not the book's fault; next turn.
+            if (
+              !out.ok &&
+              (out.code === 'stopped' || out.code === 'start_failed' || out.code === 'crashed')
+            ) {
+              broken = true;
+              return;
+            }
+            read++;
+            if (!out.ok) {
+              unreadableLibraryPictures(db, cache, lib.libraryId, f.calibre_id, st, out);
+              continue;
+            }
+            await pacer.take(out.data.bytesRead);
+            saveLibraryPictures(
+              db,
+              cache,
+              lib.libraryId,
+              f.calibre_id,
+              st,
+              out.data.images,
+              out.data.vertical,
+              out.data.coverSide,
+            );
+          }
+        },
+      ),
+    );
+    if (broken) return null;
+    // Stopped part way (the stream's time, another job's turn): the books read are saved and
+    // counted, so the caller's bar moves and the next call starts from the rest.
+    return { left: pending - read, pending, stopped: cut || undefined };
   } finally {
     cache.close();
   }

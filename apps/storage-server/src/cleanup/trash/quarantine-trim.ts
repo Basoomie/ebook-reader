@@ -39,7 +39,13 @@ export const QTRIM_SIDECAR_VERSION = '1.8.0';
 /** The apply sidecar that writes an Undo's earlier cover from the cover archive. */
 export const COVER_UNDO_SIDECAR_VERSION = '1.9.4';
 const DAY_MS = 86_400_000;
-const LIST_PAGE = 100;
+/**
+ * Folders a listing page sizes. A page holds the disk until it ends, and sizing a folder walks
+ * every file in it on disk1: 100 a page held the disk 4-6 minutes while new-arrivals run 66
+ * waited (2026-12-09, up to 3.4 s a folder). 10 a page gives the disk back within about half a
+ * minute.
+ */
+const LIST_PAGE = 10;
 const DELETE_OPS = 50;
 const LEASE_SECONDS = 900;
 const OWNER = 'The cleanup quarantine (trimming at disk1’s pace)';
