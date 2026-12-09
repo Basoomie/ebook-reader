@@ -20,7 +20,11 @@ import { ENGLISH_BOOK_SITES_VERSION, FetchQueue } from '../src/cleanup/stage4/qu
 import { BOOK_RATING_SET } from '../src/db/migrations';
 import { listUsers } from '../src/db/users';
 import { parseAmazonUsRating, parseGoodreadsRating } from '../src/ratings/parse';
-import { goodreadsPageBookId } from '../src/ratings/goodreads-pages';
+import {
+  goodreadsPageBookId,
+  goodreadsPageFacts,
+  indexedPageFits,
+} from '../src/ratings/goodreads-pages';
 import { createRatingsRouter } from '../src/ratings/routes';
 import {
   ROUTINE_PRIORITY,
@@ -420,7 +424,93 @@ describe("the first fill (the English cleanup's cached pages)", () => {
   });
 });
 
+/** The rated fixture page's book (work 25335080). */
+const PLACEBO = 'You Are the Placebo: Making Your Mind Matter';
+const retitle = (db: Database.Database, from: string, to: string) =>
+  db.prepare('UPDATE books SET title = ? WHERE title = ?').run(to, from);
+
 describe("the first fill finds a saved id's page wherever part D asked it (2026-12-09)", () => {
+  it("keeps each page's book, work and title", () => {
+    expect(goodreadsPageFacts(page('goodreads-rating.html'))).toEqual({
+      id: GR_RATED,
+      work: '25335080',
+      title: PLACEBO,
+    });
+    expect(goodreadsPageFacts('<html>no data</html>')).toBeNull();
+  });
+
+  it("takes a page found only by its book when the book's own facts agree with it", () => {
+    const facts = { id: '1', work: 'W1', title: 'How to Win Friends and Influence People' };
+    // A page at the book's own keys (its Calibre ISBNs) decides by the work.
+    expect(indexedPageFits(facts, ['W1'], ['Anything'])).toBe(true);
+    expect(indexedPageFits(facts, ['W2'], [facts.title])).toBe(false);
+    // An own page with no readable work (a page shell) is no evidence: the title decides.
+    expect(indexedPageFits(facts, [null], [facts.title])).toBe(true);
+    expect(indexedPageFits(facts, [null], ['Another Book'])).toBe(false);
+    // No own page: the title is the book's, with or without a subtitle naming no other edition.
+    expect(indexedPageFits(facts, [], ['How To Win Friends & Influence People'])).toBe(true);
+    expect(
+      indexedPageFits(
+        { ...facts, title: 'Rest: Why You Get More Done (Series, #2)' },
+        [],
+        ['Rest'],
+      ),
+    ).toBe(true);
+    expect(
+      indexedPageFits(
+        { ...facts, title: facts.title + ': Updated For the Next Generation of Leaders' },
+        [],
+        [facts.title],
+      ),
+    ).toBe(false);
+    expect(
+      indexedPageFits(
+        { ...facts, title: 'The Elements of Style, Fourth Edition' },
+        [],
+        ['The Elements of Style Illustrated'],
+      ),
+    ).toBe(false);
+    expect(indexedPageFits({ ...facts, title: 'Restless' }, [], ['Rest'])).toBe(false);
+    expect(indexedPageFits({ ...facts, title: null }, [], [facts.title])).toBe(false);
+  });
+
+  it("holds a page another work than the book's own ISBN page is", async () => {
+    const { e, link } = await env();
+    // Reality Transurfing 4 carried volume 5's id: its own ISBN's page is another work.
+    retitle(e.db, 'Echo', PLACEBO);
+    link('Echo', 'goodreads', GR_RATED);
+    link('Echo', 'isbn', '9780000000888');
+    const cache = cacheWith([
+      {
+        file: fetchCacheFile('goodreads', 'isbn:9781111111111'),
+        html: page('goodreads-rating.html'),
+      },
+      {
+        file: fetchCacheFile('goodreads', 'isbn:9780000000888'),
+        html: page('goodreads-none.html'),
+      },
+    ]);
+    const s = ratingsService(e.db, cache, null);
+    await s.firstFill();
+    expect(savedRating(e.db, 'goodreads', GR_RATED)).toBeNull();
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+
+  it("holds a page whose title is not the book's", async () => {
+    const { e, link } = await env();
+    link('Echo', 'goodreads', GR_RATED);
+    const cache = cacheWith([
+      {
+        file: fetchCacheFile('goodreads', 'isbn:9781111111111'),
+        html: page('goodreads-rating.html'),
+      },
+    ]);
+    const s = ratingsService(e.db, cache, null);
+    await s.firstFill();
+    expect(savedRating(e.db, 'goodreads', GR_RATED)).toBeNull();
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+
   it('names each cached page by its own book', () => {
     expect(goodreadsPageBookId(page('goodreads-rating.html'))).toBe(GR_RATED);
     expect(goodreadsPageBookId(page('goodreads-none.html'))).toBe(GR_NONE);
@@ -430,6 +520,7 @@ describe("the first fill finds a saved id's page wherever part D asked it (2026-
   it("reads a page asked by an ISBN the book does not carry, never another book's page", async () => {
     const { e, link, mirror } = await env();
     // Echo's page was asked by an ISBN another record gave (not in Calibre): its own book's page.
+    retitle(e.db, 'Echo', PLACEBO);
     link('Echo', 'goodreads', GR_RATED);
     link('Echo', 'isbn', '9780000000777');
     // Fox carries an id whose page is nowhere: the other book's page is never its figure.
@@ -454,6 +545,7 @@ describe("the first fill finds a saved id's page wherever part D asked it (2026-
 
   it('takes in a page cached after the last look', async () => {
     const { e, link } = await env();
+    retitle(e.db, 'Echo', PLACEBO);
     link('Echo', 'goodreads', GR_RATED);
     const cache = cacheWith([]);
     const s = ratingsService(e.db, cache, null);

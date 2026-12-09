@@ -45,7 +45,7 @@ import {
   parseGoodreadsRating,
   type ParsedRating,
 } from './parse';
-import { GoodreadsPages } from './goodreads-pages';
+import { GoodreadsPages, indexedPageFits } from './goodreads-pages';
 import { readRatingSettings, type RatingSettings } from './settings';
 import {
   ENGLISH_SITES,
@@ -415,6 +415,7 @@ export class StoreRatings {
     const isbnsOf = this.db
       .prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND type = 'isbn'")
       .pluck();
+    const titleOf = this.db.prepare('SELECT title FROM books WHERE id = ?').pluck();
     // A saved id's page asked by an ISBN Calibre doesn't carry (part D asks by every ISBN it
     // heard of the book): found by the book each cached page is about.
     const root = this.cacheDir ? path.join(this.cacheDir, 'cleanup') : null;
@@ -440,8 +441,22 @@ export class StoreRatings {
             ? [...new Set(r.books.split('\u001f'))].flatMap((b) => isbnsOf.all(b) as string[])
             : [];
         const files = englishCacheFiles(site, id, isbns);
-        if (site === 'goodreads')
-          for (const f of pagesByBook.get(id) ?? []) if (!files.includes(f)) files.push(f);
+        const extra = site === 'goodreads' ? (pagesByBook.get(id) ?? []) : [];
+        if (extra.some((f) => !files.includes(f))) {
+          // A page found only by its own book is read when the book's own facts agree with it.
+          const ownWorks = files
+            .map((f) => this.goodreadsPages.factsOf(f))
+            .filter((x) => x != null)
+            .map((x) => x.work);
+          const titles = [...new Set(r.books.split('\u001f'))]
+            .map((b) => titleOf.get(b) as string | undefined)
+            .filter((t): t is string => !!t);
+          for (const f of extra) {
+            const facts = this.goodreadsPages.factsOf(f);
+            if (!files.includes(f) && facts && indexedPageFits(facts, ownWorks, titles))
+              files.push(f);
+          }
+        }
         out.push({ site, id, files });
       }
       await nextTurn();
