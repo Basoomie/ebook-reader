@@ -437,22 +437,24 @@ export class EditionLinks {
     };
     const novels = seriesOf(isText);
     const mangas = seriesOf(isManga);
-    // A same-name manga with no shared author: its store page's 原作 credit (cached only).
-    const novelKeys = new Set(novels.map((n) => normTitle(n.name)));
-    for (const m of mangas) {
-      if (!novelKeys.has(normTitle(m.name))) continue;
-      // The first volume whose page is cached and names its credits.
-      for (const v of m.books) {
+    // A same-name novel and manga with no shared author: their store pages' 原作 credits
+    // (cached only), from the first volume whose page is cached and names them.
+    const credit = async (s: (typeof novels)[number]) => {
+      for (const v of s.books) {
         const bw = v.ids.get('bookwalker');
         if (!bw) continue;
         const html = await this.cached('bookwalker', `https://bookwalker.jp/de${bw}/`);
         const credits = html ? bookwalkerOriginalCredits(html) : [];
         if (credits.length) {
-          m.originalCredits = credits;
-          break;
+          s.originalCredits = credits;
+          return;
         }
       }
-    }
+    };
+    const novelKeys = new Set(novels.map((n) => normTitle(n.name)));
+    const mangaNames = new Set(mangas.map((m) => normTitle(m.name)));
+    for (const m of mangas) if (novelKeys.has(normTitle(m.name))) await credit(m);
+    for (const n of novels) if (mangaNames.has(normTitle(n.name))) await credit(n);
     const manga = mangaAdaptations(novels, mangas);
     await turn();
 
