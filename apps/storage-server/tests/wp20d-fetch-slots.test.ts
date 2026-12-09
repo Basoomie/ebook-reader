@@ -1,6 +1,6 @@
 /**
- * TEMPORARY (2026-11-19, removed with stage4/fetch-slots.ts): parallel fetchers, each on its own
- * VPN address. Each fetcher (slot) paces and backs off on its own keys, takes the next due
+ * Parallel fetchers (stage4/fetch-slots.ts, dormant since 2026-12-09), each on its own VPN
+ * address. Each fetcher (slot) paces and backs off on its own keys, takes the next due
  * request from the whole queue, and no request is ever handed to two fetchers. Slot 0 (the
  * usual fetcher) keeps the bare keys, so it runs exactly as before.
  */

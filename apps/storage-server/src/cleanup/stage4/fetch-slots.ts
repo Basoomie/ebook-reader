@@ -1,7 +1,12 @@
 /**
- * TEMPORARY (2026-11-19, to be removed 2026-11-20): parallel fetchers, each behind its own VPN
- * address (gluetun + ttsu-cleanup-fetch, gluetun2 + ttsu-cleanup-fetch2, ...). Remove by
- * reverting the one commit that added this file; nothing in cleanup.db depends on it.
+ * Parallel fetchers, each behind its own VPN address (gluetun + ttsu-cleanup-fetch, gluetun2 +
+ * ttsu-cleanup-fetch2, ...). Kept dormant: used 2026-11-19..12-09 for stage 4, the extra
+ * fetchers and VPNs were removed from the NAS on 2026-12-09 (user: keep the code in case more
+ * than one fetcher is wanted again). With only the usual fetcher running, everything here falls
+ * back to the single-fetcher behaviour (slot 0: bare keys, plain lease tokens). To run more
+ * again, start more fetch containers: apps/cleanup-fetch/README.md "More than one fetcher".
+ * Measured: Amazon treats several fetchers as one client (about 1.5-2x, not Nx); the other
+ * sites scale per fetcher.
  *
  * - Slot 0 is the fetcher named in fetcher_status (as before: it survives a server restart, and
  *   its pace and back-off keys are the bare ones, so its clocks and history are unchanged).
@@ -12,13 +17,12 @@
  *   never handed out twice: the lease is taken in one UPDATE ... WHERE state = 'queued'.
  * - Lease tokens of slots 1+ start with `s<slot>:` (slot 0's stay plain UUIDs), so an answer's
  *   back-off goes to the slot that asked, and a restarted fetcher releases only its own leases.
- * - What this leaves behind after removal: fetch_sites rows named `<key>-<slot>` (read by
- *   nothing) and, for at most a lease's time, leases with prefixed tokens (still answered or
- *   expired as usual).
+ * - The extra fetchers' pace and back-off rows (`<key>-<slot>` in fetch_sites) stay in cleanup.db
+ *   when they stop; nothing reads them until a fetcher has that slot again.
  */
 import type Database from 'better-sqlite3';
 
-/** Fetchers active at once: the usual one plus two on their own VPN addresses. */
+/** Fetchers active at once at most: the usual one plus two on their own VPN addresses. */
 export const MAX_FETCHERS = 3;
 
 /**

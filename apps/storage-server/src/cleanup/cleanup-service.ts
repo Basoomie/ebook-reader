@@ -1152,7 +1152,7 @@ export class CleanupService {
   /** The active fetcher's process (its run id), as last seen by this server process. */
   private fetcherRun: { fetcherId: string; runId: string } | null = null;
 
-  /** Parallel fetchers beside the usual one (temporary: stage4/fetch-slots.ts). */
+  /** Parallel fetchers beside the usual one (dormant: stage4/fetch-slots.ts). */
   private fetcherSlotsOnce: FetcherSlots | null = null;
   private get fetcherSlots(): FetcherSlots {
     return (this.fetcherSlotsOnce ??= new FetcherSlots(

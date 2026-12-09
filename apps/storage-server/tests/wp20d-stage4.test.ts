@@ -442,7 +442,7 @@ describe('stage 4: online sources (Preview)', () => {
         return u.startsWith(url) ? fetch(input, init) : Promise.resolve(internet(u, init));
       },
     );
-    // A second fetcher is active beside the first (temporary: parallel fetchers on their own
+    // A second fetcher is active beside the first (parallel fetchers, each on its own
     // VPN addresses, tests/wp20d-fetch-slots.test.ts); it only beats here, never claims.
     const second = new TestFetcher(
       config,

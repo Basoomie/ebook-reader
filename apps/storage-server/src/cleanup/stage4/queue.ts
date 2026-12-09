@@ -56,7 +56,7 @@ const CATALOG_SITES = new Set<string>(['myanimelist', 'jawiki']);
 /**
  * English books part D: Amazon US, Goodreads, Open Library, Google's English book pages and
  * J-Novel Club (their hosts) from fetcher 1.10.0, and only on the main fetcher (slot 0): the
- * temporary parallel fetchers never ask them (Q20).
+ * parallel fetchers (stage4/fetch-slots.ts) never ask them (Q20).
  */
 export const ENGLISH_BOOK_SITES_VERSION = '1.10.0';
 const ENGLISH_BOOK_SITES = new Set<string>(ENGLISH_BOOK_FETCH_SITES);
@@ -408,7 +408,7 @@ export class FetchQueue {
 
   /**
    * Gives the fetcher one due request per site whose pace and in-flight limit allow it. `slot`
-   * and `version`: a parallel fetcher's (stage4/fetch-slots.ts, temporary); slot 0 is as before.
+   * and `version`: a parallel fetcher's (stage4/fetch-slots.ts, dormant); slot 0 is as before.
    */
   claim(
     now = Date.now(),
