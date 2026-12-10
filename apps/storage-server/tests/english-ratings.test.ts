@@ -474,6 +474,41 @@ describe("the first fill finds a saved id's page wherever part D asked it (2026-
     expect(indexedPageFits({ ...facts, title: null }, [], [facts.title])).toBe(false);
   });
 
+  it('reads the forms Goodreads writes a title in (2026-12-10)', () => {
+    const page = (title: string) => ({ id: '1', work: 'W1', title });
+    // A leading article and "and"/"&" aside.
+    expect(
+      indexedPageFits(page('Secret Door to Success'), [], ['The Secret Door to Success']),
+    ).toBe(true);
+    // A main title written twice, and the one place Goodreads cut the title short.
+    const dark =
+      'Dark Psychology and Manipulation: Discover 40 Covert Emotional Manipulation Techniques, Mind Control, Brainwashing. Learn How to Analyze People, NLP Secret & Science of Persuasion to Influence Anyone';
+    expect(
+      indexedPageFits(
+        page(
+          'Dark Psychology and Manipulation: Dark Psychology and Manipulation: Discover 40 Covert Emotional Manipulation Techniques, Mind Control & Brainwashing. ... & Science of Persuasion to Influence Anyone',
+        ),
+        [],
+        [dark],
+      ),
+    ).toBe(true);
+    // A cut whose words left out name another edition, or whose ends aren't the book's.
+    expect(
+      indexedPageFits(
+        page('Dark Psychology ... Persuasion to Influence Anyone'),
+        [],
+        ['Dark Psychology: Revised and Updated Edition. Persuasion to Influence Anyone'],
+      ),
+    ).toBe(false);
+    expect(
+      indexedPageFits(page('Dark Psychology ... Persuasion to Influence Everyone'), [], [dark]),
+    ).toBe(false);
+    // Cut in two places: held.
+    expect(indexedPageFits(page('Dark Psychology ... Techniques ... Anyone'), [], [dark])).toBe(
+      false,
+    );
+  });
+
   it("holds a page another work than the book's own ISBN page is", async () => {
     const { e, link } = await env();
     // Reality Transurfing 4 carried volume 5's id: its own ISBN's page is another work.

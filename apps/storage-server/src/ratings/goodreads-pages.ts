@@ -77,14 +77,38 @@ export function goodreadsPageFacts(html: string): GoodreadsPageFacts | null {
 const EDITION_WORDS =
   /\b(updated|revised|edition|abridged|unabridged|adapted|condensed|young readers?)\b/;
 
+/**
+ * A title's words for comparing: brackets, punctuation, a leading article and "and"/"&" aside
+ * (Goodreads "Secret Door to Success" is Calibre's "The Secret Door to Success"; "Mind Control &
+ * Brainwashing" its "Mind Control, Brainwashing").
+ */
 const titleKey = (t: string): string =>
   t
     .normalize('NFKD')
     .toLowerCase()
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+    .trim()
+    .split(' ')
+    .filter((w, i) => w !== 'and' && !(i === 0 && /^(?:the|a|an)$/.test(w)))
+    .join(' ');
+
+/**
+ * A page's title as Goodreads writes it, in parts: a main title written twice ("Dark Psychology
+ * and Manipulation: Dark Psychology and Manipulation: Discover…") once, and the words before and
+ * after the one place Goodreads cut it short ("… Brainwashing. ... & Science of Persuasion…").
+ * Null: cut in more than one place.
+ */
+function pageTitleParts(t: string): { head: string; tail: string } | null {
+  const colon = t.split(':');
+  const once =
+    colon.length > 2 && titleKey(colon[0]) !== '' && titleKey(colon[0]) === titleKey(colon[1])
+      ? [colon[0], ...colon.slice(2)].join(':')
+      : t;
+  const cut = once.split(/\s*(?:\.{3}|…)\s*/);
+  if (cut.length > 2) return null;
+  return { head: titleKey(cut[0]), tail: cut.length === 2 ? titleKey(cut[1]) : '' };
+}
 
 /**
  * Whether a saved id's page found only by the index fits the book: a page at the book's own keys
@@ -99,11 +123,22 @@ export function indexedPageFits(
   const works = ownWorks.filter((w): w is string => !!w);
   if (works.length > 0) return page.work !== null && works.includes(page.work);
   if (!page.title) return false;
-  const p = titleKey(page.title);
-  if (!p) return false;
+  const parts = pageTitleParts(page.title);
+  if (!parts || !parts.head) return false;
+  const p = parts.head;
   return bookTitles.some((t) => {
     const b = titleKey(t);
     if (!b) return false;
+    if (parts.tail) {
+      // Cut short: the book's title starts with the words before the cut and ends with those
+      // after it, the words left out naming no other edition.
+      if (b.length <= p.length + parts.tail.length + 1) return false;
+      return (
+        b.startsWith(p + ' ') &&
+        b.endsWith(' ' + parts.tail) &&
+        !EDITION_WORDS.test(b.slice(p.length, b.length - parts.tail.length))
+      );
+    }
     if (b === p) return true;
     const [short, long] = b.length < p.length ? [b, p] : [p, b];
     return long.startsWith(short + ' ') && !EDITION_WORDS.test(long.slice(short.length));
