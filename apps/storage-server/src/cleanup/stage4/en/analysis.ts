@@ -339,21 +339,48 @@ export function followUps(
     if (!grFound) add(STEP.grIsbn(storeIsbn));
     add(STEP.gbIsbn(storeIsbn));
   }
-  // Rules 4: no Goodreads page is the book (none answered, or only another volume's or a
-  // rewrite's): Goodreads by an English ISBN of Open Library's record that is the book, one a
-  // round (How to Win Friends: Goodreads by its file had only the 2022 rewrite).
-  if (
-    !heard.some((h) => h.record.source === 'goodreads') &&
-    !out.some((s) => s.startsWith('gr-'))
-  ) {
-    const olIsbn = heard
-      .filter((h) => h.record.source === 'openlibrary' || h.record.source === 'openlibrary-search')
-      .flatMap((h) => h.record.isbns)
-      .map((i) => to13(i))
-      .find((i) => i && ENGLISH_ISBN.test(i) && !asked13.has(i));
-    if (olIsbn) add(STEP.grIsbn(olIsbn));
+  if (!out.some((s) => s.startsWith('gr-'))) {
+    const s = olGoodreadsStep(heard, facts, new Set([...asked, ...out]));
+    if (s) add(s);
   }
   return out;
+}
+
+/** Rules 4: the most Open Library ISBNs a book's Goodreads page is asked by. */
+export const OL_GOODREADS_MAX = 3;
+
+/**
+ * Rules 4: no Goodreads page is the book (none answered, or only another volume's or a rewrite's):
+ * Goodreads by an English ISBN of Open Library's record that is the book, one at a time, at most
+ * OL_GOODREADS_MAX of them, whatever follow-up rounds are left (How to Win Friends: Goodreads by its
+ * file had only the 2022 rewrite, and by Open Library's first ISBN the Spanish edition; a rules
+ * change decides books again without new rounds).
+ */
+export function olGoodreadsStep(
+  heard: readonly EnHeard[],
+  facts: EnBookFacts,
+  asked: ReadonlySet<string>,
+): string | null {
+  if (heard.some((h) => h.record.source === 'goodreads')) return null;
+  const own = new Set(facts.fileIsbns.map((x) => to13(x.isbn)));
+  const ol = [
+    ...new Set(
+      heard
+        .filter(
+          (h) => h.record.source === 'openlibrary' || h.record.source === 'openlibrary-search',
+        )
+        .flatMap((h) => h.record.isbns)
+        .map((i) => to13(i))
+        .filter((i) => i && ENGLISH_ISBN.test(i) && !own.has(i)),
+    ),
+  ];
+  const isbnsAsked = (re: RegExp) =>
+    new Set([...asked].filter((s) => re.test(s)).map((s) => s.split(':')[1]));
+  const grAsked = isbnsAsked(/^gr-isbn:/);
+  if (ol.filter((i) => grAsked.has(i)).length >= OL_GOODREADS_MAX) return null;
+  const any = isbnsAsked(/^(?:gr|gb|ol)-isbn:/);
+  const next = ol.find((i) => !any.has(i));
+  return next ? STEP.grIsbn(next) : null;
 }
 
 /** Calibre's current values of the fields (the snapshot). */
@@ -960,10 +987,13 @@ export class EnStage4 {
       answers.push({ step: st.step, state: st.state ?? 'failed', body, url: st.url ?? '' });
     }
     const parsed = parseSteps(answers, current.facts);
-    const more =
-      b.rounds < rounds
-        ? followUps(answers, parsed, current.facts, new Set(steps.map((x) => x.step)))
-        : [];
+    const asked = new Set(steps.map((x) => x.step));
+    let more = b.rounds < rounds ? followUps(answers, parsed, current.facts, asked) : [];
+    if (more.length === 0) {
+      // Rules 4: Goodreads by Open Library's ISBNs has its own limit, not the rounds'.
+      const s = olGoodreadsStep(rightRecords(parsed, current.facts).heard, current.facts, asked);
+      if (s) more = [s];
+    }
     if (more.length > 0) {
       this.db.transaction(() => {
         this.enqueueSteps(b.calibre_uuid, more, current);

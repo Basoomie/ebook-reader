@@ -12,7 +12,7 @@ import {
 } from '../src/cleanup/stage4/en/rules';
 import type { EnRecord } from '../src/cleanup/stage4/en/parse';
 import type { EnVia } from '../src/cleanup/stage4/en/rules';
-import { followUps, type ParsedStep } from '../src/cleanup/stage4/en/analysis';
+import { followUps, olGoodreadsStep, type ParsedStep } from '../src/cleanup/stage4/en/analysis';
 
 const facts = (f: Partial<EnBookFacts> = {}): EnBookFacts => ({
   titles: [],
@@ -355,5 +355,28 @@ describe('Goodreads by Open Library’s ISBN', () => {
       ],
     });
     expect(followUps([], p, book, asked(p)).filter((s) => s.startsWith('gr-'))).toEqual([]);
+  });
+  it('has its own limit, whatever rounds are left: at most three of Open Library’s ISBNs', () => {
+    const many = rec({
+      ...ol,
+      isbns: ['9781514755372', '9780671027032', '9780732264031', '9780671675707'],
+    });
+    const heard = (n: number) =>
+      rightRecords([{ via: 'search' as const, records: [many] }], book).heard.slice(0, n + 1);
+    const askedOf = (...isbns: string[]) => new Set(isbns.map((i) => `gr-isbn:${i}`));
+    expect(olGoodreadsStep(heard(1), book, askedOf())).toBe('gr-isbn:9781514755372');
+    expect(olGoodreadsStep(heard(1), book, askedOf('9781514755372', '9780671027032'))).toBe(
+      'gr-isbn:9780732264031',
+    );
+    expect(
+      olGoodreadsStep(heard(1), book, askedOf('9781514755372', '9780671027032', '9780732264031')),
+    ).toBeNull();
+  });
+  it('never asks by the book’s own file ISBN again, nor counts it', () => {
+    const own = facts({ ...book, fileIsbns: [{ isbn: '9781514755372', from: 'opf' }] });
+    const { heard } = rightRecords([{ via: 'search', records: [ol] }], own);
+    expect(olGoodreadsStep(heard, own, new Set(['gr-isbn:9781514755372']))).toBe(
+      'gr-isbn:9780671027032',
+    );
   });
 });
