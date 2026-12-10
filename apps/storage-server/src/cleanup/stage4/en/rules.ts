@@ -29,7 +29,10 @@ import type { EnRecord, EnSource } from './parse';
 // 3 (part E): the records keep the people each credits with their roles and the store's
 // categories (parse.ts), for the AI check's evidence; the rules never read them, so every decision
 // comes out as before (decided again from the stored answers, nothing asked again).
-export const EN_STAGE4_RULES_VERSION = 3;
+// 4 (2026-12-10, two wrong Goodreads ids): a title's number right after its name ("Reality
+// Transurfing 4: Ruling Reality") is read as its volume, and a record whose title names a rewrite
+// the book's doesn't ("…: Updated For the Next Generation of Leaders") is not the book.
+export const EN_STAGE4_RULES_VERSION = 4;
 
 /** The fields the English stage 4 decides (its gate's fields). */
 export const EN_STAGE4_FIELDS = [
@@ -147,13 +150,35 @@ export function otherScript(t: string): boolean {
   return latin < letters.length / 2;
 }
 
-/** A number a title prints ("Vol. 3", "Book 2", "#4"), part B's printed_number. */
+/**
+ * A number a title prints ("Vol. 3", "Book 2", "#4"), part B's printed_number; else one or two
+ * digits right after the name, before a subtitle or the end ("Reality Transurfing 4: Ruling
+ * Reality"; rules 4), never a title's first word ("1984", "12 Rules for Life").
+ */
 export function printedNumberOf(t: string | null | undefined): number | null {
   const m = /(?:\b(?:vol(?:ume)?|book|part|no)\.?\s*|#)(\d+(?:\.\d+)?)\b/i.exec(t ?? '');
   if (m) return Number(m[1]);
   const s = seriesInTitle(t ?? '');
-  return s?.number ?? null;
+  if (s) return s.number;
+  const n = NAME_NUMBER.exec(t ?? '');
+  return n ? Number(n[2]) : null;
 }
+
+// Only in the main title: nothing before the number but its name (no digit, colon or bracket),
+// a colon or the end after it ("…: A 52 Week Guide", "3 Books in 1:", "(…with over 80" are not).
+const NAME_NUMBER = /^([^\d:([]*?[A-Za-z])\s+(\d{1,2})(?=\s*(?::|$))/;
+
+/**
+ * A rewritten or shortened edition, named in a record's title (rules 4): another text unless the
+ * book's own titles name it too or the record is the book's own edition (it gives one of the
+ * file's ISBNs or its Kindle id: "Change Your Life In Seven Days … now fully revised" is the file).
+ */
+/** A printed format a record's title names (Goodreads keeps some as works of their own: "Designing
+ * the Mind … - Gold Edition Hardcover", 5 ratings). Never "edition" alone: an anniversary or
+ * numbered edition is the same text ("Start with Why 15th Anniversary Edition"). */
+const EDITION = /\b(?:hardcover|paperback|large print|\d+\s*pk)\b/i;
+const REWRITE =
+  /\b(?:updated|revised|abridged|adapted|condensed|young readers?|for kids|for teens)\b/i;
 
 /** Two lists of people share someone (surname and initial, or the same long word start). */
 export function peopleMeet(a: readonly string[], b: readonly string[]): boolean {
@@ -195,7 +220,15 @@ export type RecordVerdict =
   | { ok: true; how: 'title and people' | 'title only' }
   | {
       ok: false;
-      why: 'title' | 'companion' | 'summary' | 'original language' | 'volume' | 'people';
+      why:
+        | 'title'
+        | 'companion'
+        | 'summary'
+        | 'original language'
+        | 'rewrite'
+        | 'edition'
+        | 'volume'
+        | 'people';
     };
 
 /**
@@ -219,7 +252,11 @@ export function judgeRecord(r: EnRecord, book: EnBookFacts, via: EnVia): RecordV
     }
   }
   if (best === 'none' || (best === 'more' && via === 'search')) return { ok: false, why: 'title' };
-  if (best !== 'same' && COMPANION.test(t) && !book.titles.some((bt) => COMPANION.test(bt)))
+  const brackets = [...t.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]);
+  if (
+    (best !== 'same' ? COMPANION.test(t) : brackets.some((b) => COMPANION.test(b))) &&
+    !book.titles.some((bt) => COMPANION.test(bt))
+  )
     return { ok: false, why: 'companion' };
   if (book.printed !== null) {
     const n = r.number && !/[-–]/.test(r.number) ? Number(r.number) : printedNumberOf(t);
@@ -232,6 +269,24 @@ export function judgeRecord(r: EnRecord, book: EnBookFacts, via: EnVia): RecordV
   }
   if (!peopleMeet(r.authors, book.people)) return { ok: false, why: 'people' };
   return { ok: true, how: 'title and people' };
+}
+
+/**
+ * judgeRecord, and a record otherwise the book that names a rewrite the book doesn't is not it
+ * (How to Win Friends: the 2022 "Updated For the Next Generation of Leaders" is its own Goodreads
+ * work).
+ */
+export function judgeEdition(r: EnRecord, book: EnBookFacts, via: EnVia): RecordVerdict {
+  const v = judgeRecord(r, book, via);
+  if (!v.ok) return v;
+  const t = r.title ?? '';
+  const rewrite = REWRITE.test(t) && !book.titles.some((bt) => REWRITE.test(bt));
+  const edition = EDITION.test(t) && !book.titles.some((bt) => EDITION.test(bt));
+  if (!rewrite && !edition) return v;
+  const mine = book.fileIsbns.filter((x) => x.from !== 'name').map((x) => x.isbn);
+  if (r.isbns.some((i) => mine.includes(i))) return v;
+  if (book.fileAsin && r.asin === book.fileAsin) return v;
+  return { ok: false, why: rewrite ? 'rewrite' : 'edition' };
 }
 
 // ------------------------------------------------------------------------------------ series
@@ -883,7 +938,13 @@ export function rightRecords(
   const answered = new Set<string>();
   const confirmed = new Set<string>();
   for (const a of answers) {
-    const pick = a.records.slice(0, 5).find((r) => judgeRecord(r, book, a.via).ok);
+    // A rewrite in the answer's place takes the answer away; never the next hit in its stead
+    // (rules 4 only take records away: no new record, no new request).
+    const first = a.records.slice(0, 5).find((r) => {
+      const v = judgeEdition(r, book, a.via);
+      return v.ok || v.why === 'rewrite' || v.why === 'edition';
+    });
+    const pick = first && judgeEdition(first, book, a.via).ok ? first : undefined;
     if (pick) heard.push({ record: pick, via: a.via, key: a.key });
     if (a.via === 'isbn' && a.key && a.records.length > 0) {
       answered.add(a.key);

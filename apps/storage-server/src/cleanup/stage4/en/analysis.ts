@@ -125,6 +125,9 @@ interface StepAnswer {
   url: string;
 }
 
+/** An ISBN of the English-language groups (978-0, 978-1, 979-8). */
+const ENGLISH_ISBN = /^(?:978[01]|9798)/;
+
 /** The step names, each one request of a book. */
 const STEP = {
   olIsbn: (n: string) => `ol-isbn:${n}`,
@@ -335,6 +338,20 @@ export function followUps(
   if (storeIsbn) {
     if (!grFound) add(STEP.grIsbn(storeIsbn));
     add(STEP.gbIsbn(storeIsbn));
+  }
+  // Rules 4: no Goodreads page is the book (none answered, or only another volume's or a
+  // rewrite's): Goodreads by an English ISBN of Open Library's record that is the book, one a
+  // round (How to Win Friends: Goodreads by its file had only the 2022 rewrite).
+  if (
+    !heard.some((h) => h.record.source === 'goodreads') &&
+    !out.some((s) => s.startsWith('gr-'))
+  ) {
+    const olIsbn = heard
+      .filter((h) => h.record.source === 'openlibrary' || h.record.source === 'openlibrary-search')
+      .flatMap((h) => h.record.isbns)
+      .map((i) => to13(i))
+      .find((i) => i && ENGLISH_ISBN.test(i) && !asked13.has(i));
+    if (olIsbn) add(STEP.grIsbn(olIsbn));
   }
   return out;
 }
