@@ -10,7 +10,8 @@ apps/web/tests/parity/.out/
 /docs/
 
 # Local Claude Code settings and launch configs
-/.claude/
+/.claude/*
+!/.claude/rules/
 
 # e2e browser profiles (Playwright / Windows lockout fix: see CLAUDE.md); normally under ../.tmp-e2e
 /.tmp-e2e/
