@@ -2,8 +2,7 @@
 import { writable } from 'svelte/store';
 
 function revertToDefault<T>(set: (value: T) => void, defaultValue?: T) {
-	//@ts-ignore
-	set(defaultValue);
+	set(defaultValue as T);
 }
 
 export function revertWriteable<T>(defaultValue?: T) {

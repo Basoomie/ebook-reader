@@ -53,6 +53,8 @@ export interface CleanupOptions {
   audioLibraries?: Record<string, AudioCleanupService>;
   /** Why the cleanup is off (cleanup.db can't open, no Calibre folder, ...). */
   error?: string;
+  /** Tests: stands in for the Calibre password's Check request. */
+  checkFetch?: typeof fetch;
 }
 
 function rethrow(err: unknown): never {
@@ -1265,7 +1267,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   router.get('/cleanup/settings', (req, res) => {
     const service = serviceOr503(options);
-    res.json({ settings: getSettings(service.db), secrets: service.secrets.info() });
+    res.json({
+      settings: getSettings(service.db),
+      secrets: service.secrets.info(),
+      checks: service.secretChecks(),
+    });
   });
 
   router.put('/cleanup/settings', (req, res) => {
@@ -1310,6 +1316,25 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       }
       // Never echoes the value back.
       res.json({ secrets: service.secrets.info() });
+    }),
+  );
+
+  // A saved secret's read-only Check (Settings › Setup): signs in or lists, never writes.
+  router.post(
+    '/cleanup/secrets/:name/check',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const name = req.params.name;
+      if (!isSecretName(name)) throw new ApiError(404, 'not_found', 'No such secret');
+      try {
+        await service.checkSecret(name, {
+          absRefusal: options.audio ? (k) => options.audio!.absKeyRefusal(k) : undefined,
+          fetchImpl: options.checkFetch,
+        });
+      } catch (err) {
+        throw new ApiError(409, 'not_saved', (err as Error).message);
+      }
+      res.json({ secrets: service.secrets.info(), checks: service.secretChecks() });
     }),
   );
 

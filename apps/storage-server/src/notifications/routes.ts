@@ -57,6 +57,24 @@ export function createNotificationsRouter(service: NotificationService | null): 
     res.json(s.view());
   });
 
+  // The read-only Check (Settings › Setup): Discord is asked for the webhook's details, Gmail is
+  // signed in to; nothing is sent.
+  router.post(
+    '/notifications/secrets/:name/check',
+    asyncHandler(async (req, res) => {
+      const s = svc();
+      const name = req.params.name;
+      if (!isNotificationSecretName(name)) throw new ApiError(404, 'not_found', 'No such secret');
+      try {
+        await s.checkSecret(name);
+      } catch (err) {
+        if (err instanceof SendError) throw new ApiError(409, 'not_saved', err.message);
+        throw err;
+      }
+      res.json(s.view());
+    }),
+  );
+
   router.delete('/notifications/secrets/:name', (req, res) => {
     const s = svc();
     const name = req.params.name;

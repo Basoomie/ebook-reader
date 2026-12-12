@@ -16,7 +16,7 @@
  *   DELETE /hardcover/choices/:hcBookId      Forget my choice
  */
 import express, { Router } from 'express';
-import { ApiError } from '../api/errors';
+import { ApiError, asyncHandler } from '../api/errors';
 import { HardcoverError, type HardcoverSync } from './service';
 import { HardcoverSettingsError } from './settings';
 
@@ -61,6 +61,20 @@ export function createHardcoverRouter(service: HardcoverSync | null): Router {
   router.delete('/hardcover/token', (_req, res) => {
     res.json(need().removeToken());
   });
+
+  // The token's read-only Check (Settings › Setup): one `me` query, nothing applied.
+  router.post(
+    '/hardcover/token/check',
+    asyncHandler(async (_req, res) => {
+      const s = need();
+      try {
+        res.json(await s.checkToken());
+      } catch (err) {
+        if (err instanceof HardcoverError) throw new ApiError(err.status, err.code, err.message);
+        throw err;
+      }
+    }),
+  );
 
   router.post('/hardcover/reviewed', (_req, res) => {
     res.json({ settings: need().markReviewed() });

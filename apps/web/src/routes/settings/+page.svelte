@@ -3,7 +3,7 @@
   import { tap } from 'rxjs';
   import SettingsSearch from '$lib/components/settings/settings-search.svelte';
   import { sectionDomId, settingDomId } from '$lib/settings/settings-catalog';
-  import type { SettingsSearchResult } from '$lib/settings/settings-search';
+  import { resultFromHash, type SettingsSearchResult } from '$lib/settings/settings-search';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { settingsTabHref, tabFromQuery, type SettingsTab } from '$lib/settings/settings-tab';
@@ -137,6 +137,27 @@
   }
 
   /** Opens the result's tab, scrolls to it and points at it for a moment. */
+  /**
+   * Panels above the target may still be loading when it is scrolled to (their content pushes
+   * it down, off the screen). For a few seconds, scroll it back into view whenever it leaves;
+   * stop at once when the person scrolls, taps or presses a key.
+   */
+  function keepInView(target: HTMLElement, block: ScrollLogicalPosition) {
+    const stopOn = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+    let timer = 0;
+    const stop = () => {
+      clearInterval(timer);
+      for (const e of stopOn) window.removeEventListener(e, stop, true);
+    };
+    for (const e of stopOn) window.addEventListener(e, stop, { capture: true, passive: true });
+    const started = performance.now();
+    timer = window.setInterval(() => {
+      if (!target.isConnected || performance.now() - started > 4000) return stop();
+      const r = target.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) target.scrollIntoView({ block });
+    }, 200);
+  }
+
   async function goToResult(result: SettingsSearchResult) {
     if (result.tab !== activeSettings) {
       jumpingToResult = true;
@@ -158,12 +179,14 @@
       if (!target) await new Promise((r) => setTimeout(r, 100));
     }
     if (!target) return;
+    // A row inside a closed fold ("Show the advanced settings") can't be scrolled to: open it.
+    for (let d = target.closest('details'); d; d = d.parentElement?.closest('details') ?? null)
+      d.open = true;
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isSection = target.id === sectionDomId(result.section.id);
-    target.scrollIntoView({
-      behavior: smooth ? 'smooth' : 'auto',
-      block: isSection ? 'start' : 'center'
-    });
+    const block = isSection ? 'start' : 'center';
+    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block });
+    keepInView(target, block);
     const flashEl = isSection
       ? (target.querySelector<HTMLElement>('.s-group-head') ?? target)
       : target;
@@ -201,6 +224,9 @@
     // The tab comes from the address (/settings?tab=audiobooks), so links and reloads keep it.
     activeSettings = tabFromQuery($page.url.searchParams.get('tab'));
     tabReady = true;
+    // A link to a row or section (Settings › Setup's): open it as Search settings does.
+    // Other anchors (Setup's own #keys) are shown by their panel once it has loaded.
+    if (location.hash) jumpToHash(location.hash);
     if (contentEl && typeof MutationObserver !== 'undefined') {
       sectionWatch = new MutationObserver(() => readSections());
       sectionWatch.observe(contentEl, { childList: true, subtree: true });
@@ -227,8 +253,20 @@
 
   let storageQuota = '';
 
+  /** The last hash jumped to, so a link seen both as a navigation and a hashchange jumps once. */
+  let lastJump = { hash: '', at: 0 };
+  function jumpToHash(hash: string) {
+    const now = performance.now();
+    if (hash === lastJump.hash && now - lastJump.at < 1000) return;
+    lastJump = { hash, at: now };
+    const target = resultFromHash(hash);
+    if (target) void goToResult(target);
+  }
+
   afterNavigate((navigation) => {
     const { from, to } = navigation;
+    // A link inside Settings to another tab's row (Setup's links): open it there.
+    if (from && to && from.url.pathname === to.url.pathname && to.url.hash) jumpToHash(to.url.hash);
     // A tab change is a navigation to this same page: Back still goes where it went.
     if (!from || from.url.pathname === to?.url.pathname) return;
     prevPage = `${from.url.pathname}${from.url.search}`;
@@ -280,7 +318,11 @@
   <title>{formatPageTitle('Settings')}</title>
 </svelte:head>
 
-<svelte:window on:scroll={onScroll} on:resize={onScroll} />
+<svelte:window
+  on:scroll={onScroll}
+  on:resize={onScroll}
+  on:hashchange={() => jumpToHash(location.hash)}
+/>
 
 <!-- The catalogue's navy header (navigation only); Back, the title and Search settings sit
      under it; then the tabs (a sidebar from 1024 px, a strip above the content narrower). -->

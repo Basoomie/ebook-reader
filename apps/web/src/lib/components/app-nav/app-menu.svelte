@@ -3,6 +3,8 @@
   import Fa from 'svelte-fa';
   import { pagePath } from '$lib/data/env';
   import { openBugReport } from './app-nav';
+  import { onMount } from 'svelte';
+  import { refreshSetupBadge, setupNotReady$ } from '$lib/setup/setup-store';
 
   /** Where the panel opens: below the button (header) or above it (bottom bar). */
   export let placement: 'below' | 'above' = 'below';
@@ -13,6 +15,9 @@
 
   let open = false;
   let root: HTMLElement;
+
+  // Settings › Setup's count of features you switched on that aren't ready (no badge at 0).
+  onMount(() => void refreshSetupBadge());
 
   function onWindowPointerDown(ev: PointerEvent) {
     if (open && root && !root.contains(ev.target as Node)) open = false;
@@ -41,7 +46,11 @@
     aria-haspopup="menu"
     aria-expanded={open}
     data-testid="app-menu-button"
-    on:click={() => (open = !open)}
+    on:click={() => {
+      open = !open;
+      // Read again when the menu opens (at most every few minutes).
+      if (open) void refreshSetupBadge();
+    }}
   >
     {#if glyph}
       <span class="c-bar-mark" aria-hidden="true" />
@@ -50,6 +59,10 @@
     {:else}
       <Fa icon={faBars} />
       <span class="hidden md:inline">Menu</span>
+    {/if}
+    {#if $setupNotReady$}
+      <span class="c-nav-dot" aria-hidden="true" data-testid="app-menu-setup-dot" />
+      <span class="sr-only">({$setupNotReady$} not ready in Settings › Setup)</span>
     {/if}
   </button>
   {#if open}
@@ -70,9 +83,22 @@
         <Fa icon={faRankingStar} />
         Tier lists
       </a>
-      <a class={item} role="menuitem" href="{pagePath}/settings" on:click={() => (open = false)}>
+      <a
+        class={item}
+        role="menuitem"
+        href="{pagePath}/settings"
+        data-testid="app-menu-settings"
+        on:click={() => (open = false)}
+      >
         <Fa icon={faCog} />
         Settings
+        {#if $setupNotReady$}
+          <span
+            class="c-nav-badge ml-auto"
+            data-testid="app-menu-setup-badge"
+            title="{$setupNotReady$} not ready in Settings › Setup">{$setupNotReady$}</span
+          >
+        {/if}
       </a>
       <button type="button" class={item} role="menuitem" on:click={bugReport}>
         <Fa icon={faBug} />

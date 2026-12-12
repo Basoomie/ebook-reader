@@ -30,7 +30,13 @@ import { readFileSync } from 'fs';
 import { resolveInside } from '../calibre/source-fs';
 import { DISK_OWNERS, DiskLock } from './disk-lock';
 import { presentBookCount } from './handoff';
-import { SecretStore } from './secrets';
+import { SECRET_NAMES, type SecretName, SecretStore } from './secrets';
+import { checkCalibreLogin } from './calibre-login-check';
+import {
+  type CheckResult as KeyCheckResult,
+  type KeyCheckState,
+  KeyChecks,
+} from '../readiness/key-checks';
 import { getSettings } from './settings';
 import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
@@ -326,6 +332,8 @@ export const DISK_PHASES: Record<number, readonly string[]> = {
 
 export class CleanupService {
   readonly secrets: SecretStore;
+  /** The stored keys' last read-only Checks (Settings › Setup), kept in ttsu.db. */
+  readonly keyChecks: KeyChecks;
   /** One disk-heavy job at a time across the Calibre and audiobook cleanups (WP21a). */
   readonly diskLock: DiskLock;
   /** The pace of every bulk delete on disk1 (disk1-paced-deletes.md). */
@@ -384,6 +392,7 @@ export class CleanupService {
     // English books part A: the gate and pause code asks a library's language group here.
     setRuleCodeResolver((lib) => this.rulesOf(lib).code || null);
     this.secrets = new SecretStore(opts.cleanup, opts.main);
+    this.keyChecks = new KeyChecks(opts.main);
     this.aiCore =
       opts.aiCore ??
       new AiCore({
@@ -1600,6 +1609,53 @@ export class CleanupService {
       username: s.calibreUsername,
       password,
     };
+  }
+
+  /** The last read-only Check of each saved secret (null: never checked, or saved since). */
+  secretChecks(): Record<SecretName, KeyCheckState | null> {
+    const info = this.secrets.info();
+    const out = {} as Record<SecretName, KeyCheckState | null>;
+    for (const name of SECRET_NAMES)
+      out[name] = info[name].set ? this.keyChecks.state(name, info[name].updatedAt) : null;
+    return out;
+  }
+
+  /**
+   * A saved secret's read-only Check (Settings › Setup): the Calibre password signs in to the
+   * content server's library list (GET); the Audiobookshelf key lists its users (GET, the check
+   * made before it is saved). Nothing is written anywhere.
+   */
+  async checkSecret(
+    name: SecretName,
+    o: { absRefusal?: (key: string) => Promise<string | null>; fetchImpl?: typeof fetch } = {},
+  ): Promise<KeyCheckState> {
+    const info = this.secrets.info()[name];
+    const value = this.secrets.read(name);
+    if (!info.set || value === null || info.updatedAt === null) throw new Error('Save it first');
+    const s = getSettings(this.db);
+    let result: KeyCheckResult;
+    if (name === 'calibrePassword') {
+      result =
+        !s.contentServerUrl || !s.calibreUsername
+          ? { ok: false, message: 'Fill in the content server address and the user name first.' }
+          : await checkCalibreLogin({
+              url: s.contentServerUrl,
+              username: s.calibreUsername,
+              password: value,
+              timeoutMs: 30_000,
+              fetchImpl: o.fetchImpl,
+            });
+    } else if (!s.audiobooks.absUrl) {
+      result = { ok: false, message: 'Fill in the Audiobookshelf address first.' };
+    } else if (!o.absRefusal) {
+      result = { ok: false, message: 'The audiobook cleanup is off on this server.' };
+    } else {
+      const refusal = await o.absRefusal(value);
+      result = refusal
+        ? { ok: false, message: refusal.replace(', so it was not saved', '') }
+        : { ok: true, message: 'Audiobookshelf took the key (an admin’s).' };
+    }
+    return this.keyChecks.record(name, info.updatedAt, result);
   }
 
   sidecar(now = Date.now()) {

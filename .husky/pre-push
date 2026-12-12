@@ -1,0 +1,26 @@
+# Runs before anything reaches GitHub, in every session (cloud or PC), because git runs it.
+# GitHub can't block a merge on this private repo (no branch protection on the free plan), so
+# this is the gate. Never skip it with --no-verify.
+#
+# Every push: lint, types (web and server), formatting and the web tests (a few minutes).
+# A push to main also runs the server's whole suite (about 15 minutes), so main only ever
+# receives code that passes everything.
+if command -v pnpm >/dev/null 2>&1; then P="pnpm"; else P="npx -y pnpm@10.33.4"; fi
+
+TO_MAIN=0
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] && TO_MAIN=1
+done
+
+fail() {
+  echo "pre-push: $1 failed. Fix it first; never push with --no-verify." >&2
+  exit 1
+}
+
+$P check || fail "check (lint and types)"
+$P format:check || fail "format:check"
+if [ "$TO_MAIN" = 1 ]; then
+  $P test || fail "test (web and server)"
+else
+  $P test:web || fail "test:web"
+fi

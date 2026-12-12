@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Settings page's navigation (Reader, Data, Statistics, Audiobooks, Anki,
+   * The Settings page's navigation (Setup, Reader, Data, Statistics, Audiobooks, Anki,
    * Notifications, Diagnostics) and the open tab's sections:
    * - from 1024 px: a sidebar that stays in view, the tabs in a column and the open tab's
    *   sections under it as jump links, the one you are reading marked;
@@ -11,6 +11,7 @@
   import { SETTINGS_TABS, type SettingsTab } from '$lib/settings/settings-tab';
   import { sectionDomId } from '$lib/settings/settings-catalog';
   import { tick } from 'svelte';
+  import { setupNotReady$ } from '$lib/setup/setup-store';
 
   export let activeSettings: SettingsTab;
   /** The open tab's sections, in page order. */
@@ -19,6 +20,7 @@
   export let current = '';
 
   const GLYPHS: Record<SettingsTab, string> = {
+    Setup: '備',
     Reader: '読',
     Library: '書',
     Data: '蔵',
@@ -78,6 +80,13 @@
         >
           <span class="s-glyph" aria-hidden="true">{GLYPHS[label]}</span>
           <span>{label}</span>
+          {#if label === 'Setup' && $setupNotReady$}
+            <span
+              class="c-nav-badge"
+              data-testid="settings-tab-setup-badge"
+              title="{$setupNotReady$} not ready">{$setupNotReady$}</span
+            >
+          {/if}
         </button>
         {#if activeSettings === label && sections.length}
           <div class="s-side-sections" role="presentation">

@@ -146,10 +146,9 @@
     </div>
     <div class="flex flex-col overflow-auto p-2">
       {#each $readerImageGalleryPictures$ as readerImageGalleryPicture, urlIndex (readerImageGalleryPicture.url)}
-        {@const showSpoiler = $hideSpoilerImage$ && !readerImageGalleryPicture.unspoilered}
         <button
           class="flex justify-center my-4"
-          class:spoiler={showSpoiler}
+          class:spoiler={$hideSpoilerImage$ && !readerImageGalleryPicture.unspoilered}
           data-image-index={urlIndex}
           on:click={() => {
             if (window.matchMedia('(min-width: 1024px)').matches) {
@@ -162,7 +161,7 @@
             alt="galleryImage"
             class="max-h-96 lg:max-h-64"
           />
-          {#if showSpoiler}
+          {#if $hideSpoilerImage$ && !readerImageGalleryPicture.unspoilered}
             <button
               title="Show Image"
               class="spoiler-label"
@@ -182,7 +181,6 @@
     bind:this={imageContainer}
   >
     {#if selectedImage}
-      {@const showSpoiler = $hideSpoilerImage$ && !selectedImage.unspoilered}
       <div class="flex flex-1">
         <button
           title="Previous Image"
@@ -192,9 +190,12 @@
         >
           <Fa icon={faChevronLeft} />
         </button>
-        <div class="flex justify-center items-center flex-1" class:spoiler={showSpoiler}>
+        <div
+          class="flex justify-center items-center flex-1"
+          class:spoiler={$hideSpoilerImage$ && !selectedImage.unspoilered}
+        >
           <img class="max-h-[94vh]" src={selectedImage.url} alt="currentImage" />
-          {#if showSpoiler}
+          {#if $hideSpoilerImage$ && !selectedImage.unspoilered}
             <button
               title="Show Image"
               class="spoiler-label"

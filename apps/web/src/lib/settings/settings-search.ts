@@ -95,3 +95,21 @@ export function searchSettings(query: string, limit = 10): SettingsSearchResult[
   scored.sort((a, b) => b.score - a.score || a.order - b.order);
   return scored.slice(0, limit).map((s) => s.entry.result);
 }
+
+/**
+ * The row or section a link names (`#setting-<row>`, `#s-<section>`), as a search result, so
+ * the page opens it the way "Search settings" does (Settings › Setup's links, 2026-12-12).
+ */
+export function resultFromHash(hash: string): SettingsSearchResult | null {
+  const id = decodeURIComponent(hash.replace(/^#/, ''));
+  const wanted = id.startsWith('setting-')
+    ? { kind: 'setting', id: id.slice('setting-'.length) }
+    : id.startsWith('s-')
+      ? { kind: 'section', id: id.slice(2) }
+      : null;
+  if (!wanted) return null;
+  index ??= buildIndex();
+  return (
+    index.find((e) => e.result.kind === wanted.kind && e.result.id === wanted.id)?.result ?? null
+  );
+}

@@ -41,6 +41,8 @@ import '$lib/calibre-edit/settings';
 import '$lib/library/store-ratings';
 import '$lib/reviews/settings';
 import '$lib/library/search-settings';
+// The editions switch's per-device setting, loaded as the book page and Settings load it.
+import '$lib/editions/settings';
 import { applyDeviceSettings } from './apply-device-settings';
 import { keysWithScope } from './settings-registry';
 

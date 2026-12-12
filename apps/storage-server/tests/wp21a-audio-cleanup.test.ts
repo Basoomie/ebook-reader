@@ -179,7 +179,7 @@ describe('the shared disk lock', () => {
     expect(lock.tryAcquire('audio', 'audio')).toBe(true);
     expect(lock.shouldYield('audio')).toBe(false);
     applying = 'Calibre stage 3 (applying a batch)';
-    await new Promise((r) => setTimeout(r, 1100)); // the check is reused for 1 s
+    await new Promise((r) => setTimeout(r, 5100)); // the check is reused for 5 s (BUSY_CACHE_MS)
     expect(lock.shouldYield('audio')).toBe(true);
     lock.release('audio');
     expect(lock.tryAcquire('audio', 'audio')).toBe(false);
@@ -188,7 +188,7 @@ describe('the shared disk lock', () => {
     expect(lock.tryAcquire('calibre3', 'calibre')).toBe(true);
     lock.release('calibre3');
     applying = null;
-    await new Promise((r) => setTimeout(r, 1100));
+    await new Promise((r) => setTimeout(r, 5100));
     expect(lock.tryAcquire('audio', 'audio')).toBe(true);
   });
 
@@ -203,7 +203,7 @@ describe('the shared disk lock', () => {
            VALUES ('b1', 3, ?, 'apply', 'claimed', 1, ?, ?)`,
         )
         .run(env.libraryId(), Date.now(), Date.now());
-      await new Promise((r) => setTimeout(r, 1100));
+      await new Promise((r) => setTimeout(r, 5100));
       expect(env.service.diskLock.state().calibreApplying).toBe(
         'Calibre stage 3 (applying a batch)',
       );
@@ -229,7 +229,7 @@ describe('the shared disk lock', () => {
       ).run(env.libraryId());
       // No batch is open (the gap while the reader's index takes in the last one).
       expect(env.service.calibreApplying()).toBe('Calibre stage 3 (between batches)');
-      await new Promise((r) => setTimeout(r, 1100));
+      await new Promise((r) => setTimeout(r, 5100));
       expect(env.service.diskLock.calibreBusy()).toBe(true);
       expect(env.service.diskLock.tryAcquire(DISK_OWNERS.audio1, 'audio')).toBe(false);
       db.prepare(`UPDATE stages SET pause_reason = 'library_changed' WHERE stage = 3`).run();
@@ -263,7 +263,7 @@ describe('the shared disk lock', () => {
     expect(DISK_PHASES).toEqual({
       1: ['stat', 'hash'],
       2: ['read'],
-      3: ['text', 'quality'],
+      3: ['text', 'pictures', 'quality'],
       // WP20d: stage 4 reads each EPUB as the measured run did.
       4: ['read'],
     });

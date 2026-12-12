@@ -74,6 +74,7 @@ import type { StoreRatings } from '../ratings/service';
 import { createBookmeterRouter } from '../bookmeter/routes';
 import type { BookmeterSync } from '../bookmeter/service';
 import { createHardcoverRouter } from '../hardcover/routes';
+import { createReadinessRouter } from '../readiness/routes';
 import type { HardcoverSync } from '../hardcover/service';
 import type { AiCore } from '../ai/core';
 import { createNotificationsRouter } from '../notifications/routes';
@@ -334,6 +335,18 @@ export function createApiRouter({
     router.use(createBookmeterRouter(bookmeter));
     // Hardcover shelf sync (2026-12-08): the user's Hardcover shelves.
     router.use(createHardcoverRouter(hardcover));
+    // Settings › Setup (2026-12-12): what each feature still needs, read-only.
+    router.use(
+      createReadinessRouter({
+        db,
+        catalog,
+        audio,
+        cleanup,
+        notifications,
+        ai: ai === undefined ? (cleanup.service?.aiCore ?? null) : ai,
+        hardcover,
+      }),
+    );
     // Uploads (WP7b): a separate source adapter, mounted only when it is on.
     if (catalog.uploads) {
       router.use(

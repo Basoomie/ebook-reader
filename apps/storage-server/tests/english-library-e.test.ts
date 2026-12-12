@@ -145,7 +145,7 @@ describe('English books part E: its own stage, prompt and tasks', () => {
     expect(DEFAULT_SETTINGS.models['stage4en.secondary']).toBe('gpt-6-luna');
     expect(DEFAULT_SETTINGS.models['stage4en.upgradePrimary']).toBe('claude-sonnet-5-5');
     expect(DEFAULT_SETTINGS.models['stage4en.upgradeSecondary']).toBe('gpt-6.1-sol');
-    expect(EN_STAGE4_RULES_VERSION).toBe(3);
+    expect(EN_STAGE4_RULES_VERSION).toBe(4);
   });
 });
 

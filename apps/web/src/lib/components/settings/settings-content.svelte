@@ -64,6 +64,7 @@
   import AudiobooksPanel from '$lib/components/audio/audiobooks-panel.svelte';
   import DiagnosticsPanel from '$lib/components/settings/diagnostics-panel.svelte';
   import NotificationsPanel from '$lib/components/settings/notifications-panel.svelte';
+  import SetupPanel from '$lib/components/settings/setup-panel.svelte';
   import AiPanel from '$lib/components/settings/ai-panel.svelte';
   import ToolbarSettings from '$lib/components/settings/toolbar-settings.svelte';
   import BookLinksSettings from '$lib/components/settings/book-links-settings.svelte';
@@ -738,7 +739,12 @@
 </script>
 
 <div class="flex flex-col gap-10">
-  {#if activeSettings === 'Reader'}
+  {#if activeSettings === 'Setup'}
+    <!-- 2026-12-12: what each feature still needs, read from the library server. -->
+    {#if browser}
+      <SetupPanel />
+    {/if}
+  {:else if activeSettings === 'Reader'}
     <p class="s-callout" data-testid="settings-appearance-note">
       Font size, line height, page margins, writing direction, pages or scrolling and furigana are
       set inside a book: open the menu at the top and tap Aa. They apply at once. The settings here

@@ -18,7 +18,8 @@
    * The app compiles with `immutable: true`, so values the template shows are always
    * replaced, never changed in place.
    */
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { revealHash } from '$lib/setup/reveal-hash';
   import type {
     CleanupApi,
     CleanupSettings,
@@ -218,6 +219,9 @@
       spreadIgnore = percentOf(settings.duplicates?.spreadIgnore);
       void loadAi();
       loadError = '';
+      // A link from Settings › Setup names the part to show (#cleanup-set-<part>).
+      await tick();
+      revealHash();
     } catch (err) {
       loadError = (err as Error).message;
     }
@@ -508,7 +512,7 @@
   <p class="c-notice" role="alert">{loadError}</p>
 {:else if settings && secrets}
   <form class="flex flex-col gap-10" on:submit|preventDefault={save} data-testid="cleanup-settings">
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+    <fieldset id="cleanup-set-content-server" class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
       <legend class={legend}>Calibre content server</legend>
       <label class="{field} sm:col-span-2">
         <span class={label}>Address</span>
@@ -563,6 +567,7 @@
 
     {#if settings.audiobooks}
       <fieldset
+        id="cleanup-set-audiobooks"
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-audiobooks-settings"
       >
@@ -941,6 +946,7 @@
 
     {#if settings.fetch}
       <fieldset
+        id="cleanup-set-fetch"
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-fetch-settings"
       >
@@ -1175,6 +1181,7 @@
 
     {#if settings.arrivals}
       <fieldset
+        id="cleanup-set-arrivals"
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-arrivals-settings"
       >
@@ -1381,6 +1388,7 @@
     {#if settings.epubFollow}
       <!-- epub-follow/follow.ts: Calibre's values written into converted books' EPUBs. -->
       <fieldset
+        id="cleanup-set-epub-follow"
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-epub-follow"
       >
@@ -1417,7 +1425,11 @@
 
     {#if settings.disk}
       <!-- disk1-paced-deletes.md: every bulk delete on disk1 goes at the pool's pace. -->
-      <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-disk">
+      <fieldset
+        id="cleanup-set-disk"
+        class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        data-testid="cleanup-disk"
+      >
         <legend class={legend}>Deleting on disk1</legend>
         <p class="text-c-muted sm:col-span-2">
           Large deletions (an old audiobook library, Calibre’s trash) go a few GB at a time. After
@@ -1500,7 +1512,7 @@
       </fieldset>
     {/if}
 
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+    <fieldset id="cleanup-set-library" class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
       <legend class={legend}>Library</legend>
       <div class="{field} sm:col-span-2" data-testid="cleanup-libraries">
         <span class={label}>Libraries the cleanup works on (the first is the default)</span>
@@ -1592,7 +1604,7 @@
       </div>
     </fieldset>
 
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+    <fieldset id="cleanup-set-tags" class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
       <legend class={legend}>Your tags</legend>
       <label class="{field} sm:col-span-2">
         <span class={label}
@@ -1610,7 +1622,11 @@
       </label>
     </fieldset>
 
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-pacing">
+    <fieldset
+      id="cleanup-set-pacing"
+      class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+      data-testid="cleanup-pacing"
+    >
       <legend class={legend}>Pace (all stages)</legend>
       <label class={field}>
         <span class={label}>Reading speed for book files (MB/s, 0 = no limit)</span>
@@ -1693,7 +1709,11 @@
       </label>
     </fieldset>
 
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-checks">
+    <fieldset
+      id="cleanup-set-checks"
+      class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+      data-testid="cleanup-checks"
+    >
       <legend class={legend}>Checks (all stages)</legend>
       <label class={field}>
         <span class={label}>A field must be right on the labeled books at least (%)</span>
@@ -1789,7 +1809,11 @@
       </label>
     </fieldset>
 
-    <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-covers">
+    <fieldset
+      id="cleanup-set-covers"
+      class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+      data-testid="cleanup-covers"
+    >
       <legend class={legend}>Covers</legend>
       <label class={field}>
         <span class={label}>Covers passed on unchanged up to (MB)</span>
@@ -1850,6 +1874,7 @@
 
     {#if settings.duplicates}
       <fieldset
+        id="cleanup-set-duplicates"
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-duplicates"
       >
@@ -2010,7 +2035,11 @@
     {/if}
 
     {#if settings.ai}
-      <fieldset class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" data-testid="cleanup-ai">
+      <fieldset
+        id="cleanup-set-ai"
+        class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        data-testid="cleanup-ai"
+      >
         <legend class={legend}>AI</legend>
         <p class="text-sm text-c-muted sm:col-span-2">
           The AI keys, the models' prices, batches or one call each, Test batch and the one monthly
@@ -2083,7 +2112,11 @@
         {/if}
       </fieldset>
 
-      <fieldset class="flex min-w-0 flex-col gap-4" data-testid="cleanup-ai-models">
+      <fieldset
+        id="cleanup-set-models"
+        class="flex min-w-0 flex-col gap-4"
+        data-testid="cleanup-ai-models"
+      >
         <legend class={legend}>Models in use</legend>
         <p class="text-sm text-c-muted">
           The steps that ask AI models today, and which model each uses. A model's price, whether it

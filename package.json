@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "cd apps/web && pnpm dev",
     "build": "cd apps/web && pnpm build",
-    "test": "cd apps/web && pnpm test",
+    "test": "pnpm -C apps/web test && pnpm -C apps/storage-server test",
+    "test:web": "pnpm -C apps/web test",
+    "e2e": "pnpm build && pnpm -C apps/storage-server build && node tools/e2e.mjs",
     "prepare": "husky",
-    "check": "eslint --fix-dry-run .",
+    "check": "eslint . && pnpm -C apps/web check && pnpm -C apps/storage-server check",
     "check:pretty": "prettier --debug-check .",
+    "format:check": "prettier --check .",
     "lint": "eslint --fix .",
     "format": "prettier --write ."
   },

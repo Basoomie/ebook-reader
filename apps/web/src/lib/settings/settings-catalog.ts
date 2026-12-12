@@ -39,6 +39,33 @@ export interface CatalogSetting {
 }
 
 export const SETTINGS_SECTIONS: CatalogSection[] = [
+  // Setup (2026-12-12): what each feature still needs, read from the server.
+  {
+    id: 'setup-features',
+    tab: 'Setup',
+    jp: '準備',
+    title: 'Features',
+    description:
+      'What each feature needs before it can run, with a link to each missing setting. A feature you haven’t switched on is never counted as not ready.',
+    keywords: 'setup ready readiness missing needed configure checklist'
+  },
+  {
+    id: 'setup-keys',
+    tab: 'Setup',
+    jp: '鍵',
+    title: 'Keys and passwords',
+    description:
+      'Every key the server keeps, with a Check that only asks the service whether it takes the key: it sends, saves and changes nothing.',
+    keywords: 'key password token api check test webhook'
+  },
+  {
+    id: 'setup-defaults',
+    tab: 'Setup',
+    jp: '初期',
+    title: 'Settings that start off or empty',
+    description: 'How each setting starts on a new server, and why.',
+    keywords: 'default off empty starts'
+  },
   // Reader
   {
     id: 'reader-theme',

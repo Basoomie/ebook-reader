@@ -3,6 +3,7 @@
  * the app password): they are written into the log the Diagnostics page shows.
  */
 import nodemailer from 'nodemailer';
+import { type CheckResult, unreachable } from '../readiness/key-checks';
 
 export type FetchLike = typeof fetch;
 
@@ -132,5 +133,100 @@ export async function sendEmail(o: EmailOptions): Promise<void> {
     throw new SendError(`Gmail: ${scrub(e.message ?? String(err), o.pass).slice(0, 300)}`);
   } finally {
     transport.close();
+  }
+}
+
+// ---- read-only checks (Settings › Setup, 2026-12-12: every stored key gets a read-only Check) ----
+
+/**
+ * Asks Discord for the webhook's own details (a GET of its address): it answers with the
+ * webhook's name when the address works. Nothing is posted.
+ */
+export async function checkDiscordWebhook(
+  webhookUrl: string,
+  { timeoutMs, fetchImpl = fetch }: { timeoutMs: number; fetchImpl?: FetchLike },
+): Promise<CheckResult> {
+  let res: Response;
+  try {
+    res = await fetchImpl(webhookUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    return unreachable('Discord', err, timeoutMs);
+  }
+  if (res.status === 401 || res.status === 404) {
+    return {
+      ok: false,
+      message: `Discord refused the webhook (${res.status}): it was deleted or is wrong.`,
+    };
+  }
+  if (!res.ok) return { ok: false, message: `Discord answered ${res.status}.` };
+  let name = '';
+  try {
+    const body = (await res.json()) as { name?: unknown };
+    if (typeof body.name === 'string') name = body.name;
+  } catch {
+    // The status is enough.
+  }
+  return {
+    ok: true,
+    message: name ? `Discord knows this webhook ("${name}").` : 'Discord knows this webhook.',
+  };
+}
+
+export interface EmailCheckOptions {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  timeoutMs: number;
+}
+
+/**
+ * Signs in to Gmail's mail server with the address and the app password, then leaves: no mail
+ * is sent (nodemailer's verify). `verify` stands in for the sign-in in tests.
+ */
+export async function checkGmail(
+  o: EmailCheckOptions,
+  verify?: (o: EmailCheckOptions) => Promise<void>,
+): Promise<CheckResult> {
+  const pass = o.pass.replace(/\s+/g, '');
+  try {
+    if (verify) await verify({ ...o, pass });
+    else {
+      const transport = nodemailer.createTransport({
+        host: o.host,
+        port: o.port,
+        secure: o.secure,
+        auth: { user: o.user, pass },
+        connectionTimeout: o.timeoutMs,
+        greetingTimeout: o.timeoutMs,
+        socketTimeout: o.timeoutMs,
+      });
+      try {
+        await transport.verify();
+      } finally {
+        transport.close();
+      }
+    }
+    return { ok: true, message: `Gmail took the sign-in for ${o.user}.` };
+  } catch (err) {
+    const e = err as { code?: string; responseCode?: number; message?: string };
+    if (e.code === 'EAUTH' || e.responseCode === 535) {
+      return {
+        ok: false,
+        message: 'Gmail refused the sign-in: check the address and the app password.',
+      };
+    }
+    if (e.code === 'ETIMEDOUT' || e.code === 'ESOCKET' || e.code === 'ECONNECTION') {
+      return { ok: false, message: `Gmail could not be reached (${e.code}).` };
+    }
+    return {
+      ok: false,
+      message: `Gmail: ${scrub(e.message ?? String(err), o.pass).slice(0, 300)}`,
+    };
   }
 }

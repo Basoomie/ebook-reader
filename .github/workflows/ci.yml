@@ -27,8 +27,24 @@ jobs:
         run: pnpm svelte-kit sync
         working-directory: apps/web
 
-      - name: Lint
-        run: pnpm eslint .
+      - name: Lint and types
+        run: pnpm check
+
+      - name: Formatting
+        run: pnpm format:check
+
+      - name: Tests (web and server)
+        run: pnpm test
 
       - name: Test build
         run: pnpm build
+
+      - name: Server build
+        run: pnpm -C apps/storage-server build
+
+      # The fresh-install browser test (apps/web/e2e) on the two builds above.
+      - name: Install the test browser
+        run: pnpm -C apps/web exec playwright install --with-deps chromium
+
+      - name: Fresh-install browser test
+        run: node tools/e2e.mjs

@@ -21,6 +21,7 @@ import type { SyncChange, SyncStore } from '../sync/store';
 import { bookListVersion } from '../catalog/catalog-version';
 import { targetBook, type BookActivity } from '../bookmeter/match';
 import { HardcoverClient, TokenRefused, type FetchLike } from './client';
+import { type CheckResult, type KeyCheckState, KeyChecks } from '../readiness/key-checks';
 import {
   ALL_QUERY,
   HARDCOVER_LISTS,
@@ -51,6 +52,8 @@ import {
 import type { TokenInfo, TokenReader } from './secrets';
 import { HARDCOVER_ARRIVED_EVENT, HARDCOVER_TOKEN_EVENT } from './events';
 
+/** The token's name in key_checks and Settings › Setup's list of stored keys. */
+export const TOKEN_CHECK = 'hardcoverToken';
 export const HARDCOVER_ENTRY_KIND = 'hardcover-entry';
 export const HARDCOVER_APPLIED_KIND = 'hardcover-applied';
 /** The pseudo-device that writes the "hardcover-entry" records (user_seeds). */
@@ -136,6 +139,8 @@ export interface HardcoverStatus {
   /** The token was refused: nothing is asked until a new one is pasted. */
   refused: boolean;
   requests: number;
+  /** The token's last read-only Check (null: this token was never checked). */
+  tokenCheck: KeyCheckState | null;
 }
 
 export interface HcUnmatchedEntry {
@@ -172,6 +177,7 @@ export class HardcoverSync {
   private stopped = true;
   private running: Promise<void> | null = null;
   private matchedVersion: string | null = null;
+  private readonly keyChecks: KeyChecks;
 
   constructor(opts: Options) {
     this.db = opts.db;
@@ -180,6 +186,7 @@ export class HardcoverSync {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((l) => console.log(l));
     this.tickMs = opts.tickMs ?? MINUTE;
+    this.keyChecks = new KeyChecks(this.db, this.now);
     this.client = new HardcoverClient({
       token: () => this.tokens.read(),
       fetch: opts.fetch,
@@ -717,7 +724,33 @@ export class HardcoverSync {
       errorAt: st.error_at,
       refused: st.refused_at !== null,
       requests: this.client.sent,
+      tokenCheck: this.keyChecks.state(TOKEN_CHECK, this.tokens.info().updatedAt),
     };
+  }
+
+  /**
+   * The token's read-only Check (Settings › Setup): one `me` query, which only says whose token it
+   * is. Nothing is read from the shelves, applied or changed, and the routine checks go on as
+   * they were.
+   */
+  async checkToken(): Promise<HardcoverStatus> {
+    const info = this.tokens.info();
+    if (!this.tokens.read() || info.updatedAt === null)
+      throw new HardcoverError(409, 'no_token', 'Paste a Hardcover token first');
+    let result: CheckResult;
+    try {
+      const me = await this.client.query<{ me: { id: number; username: string | null }[] }>(
+        ME_QUERY,
+      );
+      const u = me.me?.[0];
+      result = u
+        ? { ok: true, message: `Hardcover knows this token (${u.username ?? `user ${u.id}`}).` }
+        : { ok: false, message: "Hardcover's answer named no user." };
+    } catch (err) {
+      result = { ok: false, message: (err as Error).message };
+    }
+    this.keyChecks.record(TOKEN_CHECK, info.updatedAt, result);
+    return this.status();
   }
 
   saveSettings(patch: Record<string, unknown>): HardcoverStatus {

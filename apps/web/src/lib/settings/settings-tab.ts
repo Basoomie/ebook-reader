@@ -10,6 +10,7 @@
  */
 
 export const SETTINGS_TABS = [
+  'Setup',
   'Reader',
   'Library',
   'Data',

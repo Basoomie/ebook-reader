@@ -2054,3 +2054,52 @@ html.eink .c-modal-body::-webkit-scrollbar-thumb {
   width: 1.25rem;
   height: 1.25rem;
 }
+
+/* Settings › Setup's links: the place a link names is marked for a moment (lib/setup/reveal-hash.ts). */
+[data-setup-target] {
+  outline: 3px solid var(--c-link, #2b4c9b);
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+
+[id^='setting-'],
+[id^='s-'],
+[id^='cleanup-set-'] {
+  scroll-margin-top: 5rem;
+}
+
+/* Settings › Setup: how many features you switched on aren't ready (the menu and the Setup tab). */
+.c-nav-badge {
+  display: inline-flex;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.35rem;
+  border-radius: 9999px;
+  background-color: var(--c-seal, #b8361f);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.c-nav-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--c-seal, #b8361f);
+}
+
+html.eink .c-nav-badge,
+html.eink .c-nav-dot {
+  background-color: #000;
+}
+
+/* Settings › Setup's cards (a feature, a key, a setting). */
+.c-setup-card {
+  background-color: var(--c-raised);
+  border: var(--c-border-width) solid var(--c-line);
+  border-radius: 10px;
+}

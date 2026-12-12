@@ -56,7 +56,9 @@ if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify
 if (process.env.FAKE_TIMES) fs.appendFileSync(process.env.FAKE_TIMES, `${Date.now()} ${argv[0]}\n`);
 
 function fail(msg, code = 1) {
-  process.stderr.write(msg + '\n');
+  // Written synchronously: on Linux a pipe write is asynchronous and process.exit() would cut
+  // a long message short (Windows pipes are synchronous).
+  fs.writeSync(2, msg + '\n');
   process.exit(code);
 }
 

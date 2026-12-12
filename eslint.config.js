@@ -42,6 +42,8 @@ module.exports = (async () => {
         // WP16: the worker's install script (plain Node) and its build output.
         'apps/gpu-worker/scripts/**',
         'apps/gpu-worker/dist/**',
+        // The storage server's build output (`npm run build`, used by the fresh-install test).
+        'apps/storage-server/dist/**',
         // WP20a: the cleanup sidecar's build output and the fake calibredb used by its tests.
         'apps/cleanup-apply/dist/**',
         // WP20d: the cleanup fetch container's build output.

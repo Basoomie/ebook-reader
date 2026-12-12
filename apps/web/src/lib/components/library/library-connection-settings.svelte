@@ -17,6 +17,7 @@
   import { notifySyncConnectionChanged } from '$lib/sync/sync-service';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { disconnectCopy } from '$lib/confirm/confirm-copy';
+  import { refreshSetupBadge } from '$lib/setup/setup-store';
   import { onMount } from 'svelte';
 
   /**
@@ -54,6 +55,7 @@
     if (!confirmed) return;
     await store.clearConnection();
     notifySyncConnectionChanged();
+    void refreshSetupBadge(true);
     connection = null;
     charCounts = '';
   }

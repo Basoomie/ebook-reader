@@ -336,13 +336,18 @@ describe('the sidecar moves books', () => {
       await new Promise((r) => setTimeout(r, 20));
       const r = await w.cycle();
       await indexAll();
+      const settled = () => {
+        if (r !== 'idle' || env.service.batches.open()) return false;
+        // Done, or paused (a batch that stopped waits for you): nothing more happens by itself.
+        const st = getMoveState(env.cleanupDb);
+        return st.progress.phase === 'done' || st.pausedReason !== null;
+      };
+      // Looked at before the next tick too: each index here writes a new snapshot, and a done
+      // move then starts a new round on the next tick (books tagged since), so "done" may last
+      // only until that tick.
+      if (settled()) return;
       await env.service.tick();
-      if (
-        r === 'idle' &&
-        !env.service.batches.open() &&
-        getMoveState(env.cleanupDb).progress.phase === 'done'
-      )
-        return;
+      if (settled()) return;
     }
   }
 

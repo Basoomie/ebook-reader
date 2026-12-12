@@ -5,3 +5,6 @@ package
 .env
 .firebaserc
 *.local
+e2e/.e2e-token
+test-results/
+playwright-report/

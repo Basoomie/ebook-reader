@@ -2225,6 +2225,23 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 46,
+    name: 'stored key checks',
+    // Settings › Setup (2026-12-12, the user's "All recommended, in order": every stored key gets
+    // a read-only Check). The last Check of each stored key that has no check record of its own
+    // (Discord, Gmail, the Calibre password, the Audiobookshelf key, the Hardcover token), kept
+    // with the key's own save time so a replaced key needs a new Check (src/readiness/).
+    sql: `
+      CREATE TABLE key_checks (
+        name            TEXT PRIMARY KEY,
+        key_updated_at  INTEGER NOT NULL,
+        passed          INTEGER NOT NULL CHECK (passed IN (0, 1)),
+        message         TEXT NOT NULL,
+        checked_at      INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

@@ -121,7 +121,6 @@ describe('migration 24', () => {
        VALUES (7, 0, 'one', 1000, '[]', 'part-0000.flac', 10, 2)`,
     ).run();
     expect(migrate(db)).toBe(LATEST_SCHEMA_VERSION);
-    expect(LATEST_SCHEMA_VERSION).toBe(24);
     expect(db.prepare('SELECT id, kind, state FROM worker_jobs').all()).toEqual([
       { id: 7, kind: 'generate_audiobook', state: 'running' },
     ]);

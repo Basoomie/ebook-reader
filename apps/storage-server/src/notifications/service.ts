@@ -18,7 +18,11 @@ import {
   checkWebhookUrl,
   sendDiscord,
   sendEmail,
+  checkDiscordWebhook,
+  checkGmail,
+  type EmailCheckOptions,
 } from './channels';
+import { type CheckResult, type KeyCheckState, KeyChecks } from '../readiness/key-checks';
 import type { NotificationsConfig } from './config';
 import {
   clip,
@@ -41,6 +45,7 @@ import {
 } from './settings';
 import {
   isNotificationSecretName,
+  NOTIFICATION_SECRET_NAMES,
   NotificationSecretName,
   NotificationSecretStore,
 } from './secrets';
@@ -68,6 +73,8 @@ export interface NotificationServiceOptions {
   now?: () => number;
   log?: (message: string) => void;
   logError?: (message: string, err?: unknown) => void;
+  /** Tests: stands in for the Gmail sign-in of the read-only Check. */
+  verifyEmail?: (o: EmailCheckOptions) => Promise<void>;
 }
 
 export interface RefusedChange {
@@ -107,15 +114,19 @@ export class NotificationService {
   private pokeTimer: NodeJS.Timeout | null = null;
   private sending: Promise<void> | null = null;
   private stopped = false;
+  readonly keyChecks: KeyChecks;
+  private readonly verifyEmail?: (o: EmailCheckOptions) => Promise<void>;
 
   constructor(o: NotificationServiceOptions) {
     this.store = new NotificationStore(o.db);
+    this.verifyEmail = o.verifyEmail;
     this.secrets = new NotificationSecretStore(o.db, o.dbDir);
     this.config = o.config;
     this.fetchImpl = o.fetchImpl ?? fetch;
     this.now = o.now ?? Date.now;
     this.log = o.log ?? ((m) => console.log(m));
     this.logError = o.logError ?? ((m, err) => console.error(m, err ?? ''));
+    this.keyChecks = new KeyChecks(o.db, this.now);
   }
 
   attachWatcher(watcher: NotificationWatcher): void {
@@ -140,6 +151,7 @@ export class NotificationService {
     return {
       settings,
       secrets: this.secrets.info(),
+      checks: this.secretChecks(),
       channels: {
         discord: this.channelReady('discord', settings),
         email: this.channelReady('email', settings),
@@ -158,6 +170,45 @@ export class NotificationService {
       if (problem) throw new SendError(problem);
     }
     return this.secrets.put(name, value.trim(), this.now());
+  }
+
+  /** The last read-only Check of each saved secret (null: this secret was never checked). */
+  secretChecks(): Record<NotificationSecretName, KeyCheckState | null> {
+    const info = this.secrets.info();
+    const out = {} as Record<NotificationSecretName, KeyCheckState | null>;
+    for (const name of NOTIFICATION_SECRET_NAMES) {
+      out[name] = info[name].set ? this.keyChecks.state(name, info[name].updatedAt) : null;
+    }
+    return out;
+  }
+
+  /**
+   * The read-only Check of a saved secret: Discord is asked for the webhook's own details (GET),
+   * Gmail is signed in to and left. No message is sent and nothing is queued or logged as sent.
+   */
+  async checkSecret(name: string): Promise<KeyCheckState> {
+    if (!isNotificationSecretName(name)) throw new SendError('Unknown secret');
+    const info = this.secrets.info()[name];
+    const value = this.secrets.read(name);
+    if (!info.set || value === null || info.updatedAt === null) {
+      throw new SendError(
+        info.unreadable ? 'The saved value can’t be read: paste it again' : 'Save it first',
+      );
+    }
+    const timeoutMs = this.config.sendTimeoutSeconds * 1000;
+    let result: CheckResult;
+    if (name === 'discordWebhookUrl') {
+      result = await checkDiscordWebhook(value, { timeoutMs, fetchImpl: this.fetchImpl });
+    } else {
+      const from = this.settings().email.from;
+      result = from
+        ? await checkGmail(
+            { ...this.config.smtp, user: from, pass: value, timeoutMs },
+            this.verifyEmail,
+          )
+        : { ok: false, message: 'Save the Gmail address first: the password signs in with it.' };
+    }
+    return this.keyChecks.record(name, info.updatedAt, result);
   }
 
   removeSecret(name: string): void {
