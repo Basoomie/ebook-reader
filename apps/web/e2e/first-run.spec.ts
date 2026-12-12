@@ -52,6 +52,8 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
   // No Calibre folder: the reader has nothing to show, and says which setting is missing.
   await expect(page.getByTestId('setup-feature-libraries-state')).toHaveText('Not ready');
   await expect(page.getByTestId('setup-missing-calibre-dir')).toContainText('CALIBRE_DIR');
+  // Every feature's state was read (a rule that fails says “can’t be read”).
+  await expect(page.getByTestId('setup-features')).not.toContainText('can’t be read');
 
   // Every stored key is listed with its state; none is saved on a fresh install.
   const keys = page.locator('[data-testid^="setup-key-"][data-testid$="-state"]');

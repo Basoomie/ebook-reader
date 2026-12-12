@@ -345,6 +345,8 @@ export function createApiRouter({
         notifications,
         ai: ai === undefined ? (cleanup.service?.aiCore ?? null) : ai,
         hardcover,
+        summaries,
+        reviews,
       }),
     );
     // Uploads (WP7b): a separate source adapter, mounted only when it is on.

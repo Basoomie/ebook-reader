@@ -10,8 +10,9 @@ import { getSettings } from '../cleanup/settings';
 import type { HardcoverSync } from '../hardcover/service';
 import type { NotificationService } from '../notifications/service';
 import { readRatingSettings } from '../ratings/settings';
-import { readReviewSettings } from '../reviews/settings';
-import { readSummarySettings, modelsInUse } from '../summaries/settings';
+import type { BookReviews } from '../reviews/service';
+import type { SummaryService } from '../summaries/service';
+import { modelsInUse } from '../summaries/settings';
 import { globalBoolean } from '../sync/global-setting';
 
 /*
@@ -80,6 +81,9 @@ export interface ReadinessDeps {
   notifications: NotificationService | null;
   ai: AiCore | null;
   hardcover: HardcoverSync | null;
+  /** Summaries and reviews keep their settings in their own databases: read through them. */
+  summaries?: SummaryService | null;
+  reviews?: BookReviews | null;
   now?: number;
 }
 
@@ -229,12 +233,7 @@ function ai(d: ReadinessDeps): FeatureReadiness {
 }
 
 function summaries(d: ReadinessDeps): FeatureReadiness {
-  let models: string[] = [];
-  try {
-    models = modelsInUse(readSummarySettings(d.db));
-  } catch {
-    // The summaries' tables aren't there: the feature is off on this server.
-  }
+  const models = d.summaries ? modelsInUse(d.summaries.settings()) : [];
   const auto = globalBoolean(d.db, d.userId, 'summaryAutoOnFirstCompletion', true);
   return feature({
     id: 'summaries',
@@ -243,8 +242,8 @@ function summaries(d: ReadinessDeps): FeatureReadiness {
       ? 'A summary is made when you first complete a book (and when you ask for one).'
       : 'A summary is made when you ask for one.',
     href: '/settings?tab=library#s-library-summaries',
-    inUse: true,
-    needed: aiMissing(d.ai, models),
+    inUse: !!d.summaries,
+    needed: d.summaries ? aiMissing(d.ai, models) : [],
     optional: auto
       ? []
       : [
@@ -258,7 +257,17 @@ function summaries(d: ReadinessDeps): FeatureReadiness {
 }
 
 function reviews(d: ReadinessDeps): FeatureReadiness {
-  const s = readReviewSettings(d.db);
+  if (!d.reviews)
+    return feature({
+      id: 'reviews',
+      name: 'Reviews and What readers say',
+      what: 'The best reviews from 読書メーター, Amazon and Natively, and an AI card of what they say.',
+      href: '/settings?tab=library#s-library-reviews',
+      inUse: false,
+      needed: [],
+      optional: [{ id: 'reviews-off', text: 'Reviews are off on this server.' }],
+    });
+  const s = d.reviews.settings();
   const needed = [
     ...fetchMissing(d.cleanup).map((m) => ({
       ...m,
