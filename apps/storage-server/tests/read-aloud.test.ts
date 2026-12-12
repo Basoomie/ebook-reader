@@ -372,8 +372,15 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
     await t.chooseGlobal();
     const started = Date.now();
     const waiting = t.beat({ engine: null, wait: 10 });
-    setTimeout(() => t.jobs.update(job.id, { state: 'done' }), 300);
+    // Awaited, so the update never runs after this test has closed the database.
+    const ended = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        t.jobs.update(job.id, { state: 'done' });
+        resolve();
+      }, 300),
+    );
     await waiting;
+    await ended;
     expect(Date.now() - started).toBeLessThan(5000);
     // With the voice to let go (keep time 0) it is answered at once too.
     await t.api('put', '/gpu-worker/keep-loaded').send({ minutes: 0 });
