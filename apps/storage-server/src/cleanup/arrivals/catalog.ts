@@ -160,6 +160,11 @@ export async function walkSource(
 ): Promise<WalkTotals | null> {
   const { shouldStop = () => false, shouldPause = () => false, onFile } = opts;
   const now = opts.now ?? Date.now;
+  // A file is gone when this walk didn't see it: seen before `started`. A walk that began in
+  // the millisecond an earlier walk stamped its files would miss what went since, so the walk
+  // starts once the clock has moved past the moment it was called (at most a millisecond).
+  const called = now();
+  while (!opts.now && now() <= called) await new Promise((r) => setImmediate(r));
   const started = now();
   const totals: WalkTotals = {
     files: 0,

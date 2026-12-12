@@ -692,6 +692,7 @@ describe('the user’s edits through the apply sidecar', () => {
       .set('Content-Type', 'text/plain')
       .send('not a picture')
       .expect(415);
+    await nextSecond();
     await request(env.app)
       .post(`/api/v1/books/${id}/calibre-edit`)
       .set(auth(user))
@@ -722,6 +723,13 @@ describe('the user’s edits through the apply sidecar', () => {
     return fs.readFileSync(path.join(env.lib.dir, ...r.path.split('/'), 'cover.jpg'));
   };
 
+  /**
+   * A cover write is confirmed by Calibre's last_modified moving, which Calibre lists to the
+   * second: two writes to one book within a second can't be told apart (a person's edits are
+   * seconds apart). Each cover save in these tests waits for the next second.
+   */
+  const nextSecond = () => new Promise((r) => setTimeout(r, 1005 - (Date.now() % 1000)));
+
   async function newCover(id: string, pic: Buffer, w: Worker) {
     const up = await request(env.app)
       .post(`/api/v1/books/${id}/calibre-edit/cover`)
@@ -729,6 +737,7 @@ describe('the user’s edits through the apply sidecar', () => {
       .set('Content-Type', 'image/jpeg')
       .send(pic)
       .expect(200);
+    await nextSecond();
     await request(env.app)
       .post(`/api/v1/books/${id}/calibre-edit`)
       .set(auth(user))
@@ -781,6 +790,7 @@ describe('the user’s edits through the apply sidecar', () => {
       .post(`/api/v1/books/${id}/calibre-edit/covers/${shaOriginal}/use`)
       .set(auth(user))
       .expect(200);
+    await nextSecond();
     await request(env.app)
       .post(`/api/v1/books/${id}/calibre-edit`)
       .set(auth(user))
@@ -793,6 +803,7 @@ describe('the user’s edits through the apply sidecar', () => {
     const h = await request(env.app).get(`/api/v1/books/${id}/history`).set(auth(user)).expect(200);
     const latest = h.body.entries.find((e: { field: string }) => e.field === 'cover');
     expect(latest).toMatchObject({ who: 'you', undo: { possible: true } });
+    await nextSecond();
     await request(env.app)
       .post(`/api/v1/books/${id}/history/${latest.id}/undo`)
       .set(auth(user))
@@ -867,6 +878,7 @@ describe('the user’s edits through the apply sidecar', () => {
       .set('Content-Type', 'image/jpeg')
       .send(await makeJpeg(90))
       .expect(200);
+    await nextSecond();
     await request(env.app)
       .post(`/api/v1/books/${id}/calibre-edit`)
       .set(auth(user))
