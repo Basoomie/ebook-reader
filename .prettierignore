@@ -12,3 +12,6 @@ apps/storage-server/tests/fixtures/book-reviews/
 apps/storage-server/tests/fixtures/manga-ndl-roles/
 apps/storage-server/tests/fixtures/held-isbn/
 apps/storage-server/tests/fixtures/manga-catalogs/
+# Playwright's output (the fresh-install test).
+apps/web/test-results/
+apps/web/playwright-report/
