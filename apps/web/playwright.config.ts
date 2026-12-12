@@ -16,7 +16,7 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 90_000,
   workers: 1,
-  reporter: process.env.CI ? 'github' : 'list',
+  reporter: 'list',
   use: {
     baseURL: webOrigin,
     trace: 'off',

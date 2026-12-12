@@ -39,15 +39,10 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
 }) => {
   await connect(page);
 
-  // The menu shows that something needs setting up.
-  await page.getByTestId('app-menu-button').filter({ visible: true }).first().click();
-  await expect(
-    page.getByTestId('app-menu-setup-badge').filter({ visible: true }).first()
-  ).toHaveText(/^[1-9]\d*$/);
-  await page.keyboard.press('Escape');
-
   await page.goto('/settings?tab=setup');
   await expect(page.getByTestId('setup-features')).toBeVisible();
+  // The Setup tab shows that something needs setting up.
+  await expect(page.getByTestId('settings-tab-setup-badge').first()).toHaveText(/^[1-9]\d*$/);
   await expect(page.getByTestId('setup-summary')).toContainText('not ready');
   // No Calibre folder: the reader has nothing to show, and says which setting is missing.
   await expect(page.getByTestId('setup-feature-libraries-state')).toHaveText('Not ready');

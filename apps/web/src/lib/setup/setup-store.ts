@@ -11,12 +11,12 @@ import { SetupApi, type Readiness } from './setup-api';
 
 /**
  * How many features you switched on are not ready (Settings › Setup), for the badge on the
- * menu's Settings item and the Setup tab. null: not known (no library server, or it didn't
+ * Setup tab. null: not known (no library server, or it didn't
  * answer): no badge, never a guess.
  */
 export const setupNotReady$ = writable<number | null>(null);
 
-/** Read again at most this often by the menu (Setup itself reads it every time it opens). */
+/** Read again at most this often unless forced (Settings reads it each time it opens). */
 const REFRESH_MS = 5 * 60_000;
 let lastAt = 0;
 let running: Promise<void> | null = null;

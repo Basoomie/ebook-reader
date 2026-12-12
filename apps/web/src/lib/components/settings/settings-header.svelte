@@ -10,10 +10,13 @@
    */
   import { SETTINGS_TABS, type SettingsTab } from '$lib/settings/settings-tab';
   import { sectionDomId } from '$lib/settings/settings-catalog';
-  import { tick } from 'svelte';
-  import { setupNotReady$ } from '$lib/setup/setup-store';
+  import { onMount, tick } from 'svelte';
+  import { refreshSetupBadge, setupNotReady$ } from '$lib/setup/setup-store';
 
   export let activeSettings: SettingsTab;
+
+  // The Setup tab's count of features you switched on that aren't ready (no badge at 0).
+  onMount(() => void refreshSetupBadge(true));
   /** The open tab's sections, in page order. */
   export let sections: { id: string; title: string }[] = [];
   /** The section being read. */

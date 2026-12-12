@@ -214,7 +214,6 @@
   import { describeQuery } from '$lib/library/query/describe';
   import { searchReadsAsOn$, searchSuggestionsOn$ } from '$lib/library/search-settings';
   import type { NameListQuery } from '$lib/library/api';
-  import { refreshSetupBadge } from '$lib/setup/setup-store';
 
   /**
    * Library (WP6, WP7a): browse and search the Calibre catalog and open a book through
@@ -2156,8 +2155,6 @@
     connection = conn;
     connectNotice = '';
     notifySyncConnectionChanged();
-    // Settings › Setup's badge belongs to the server just connected.
-    void refreshSetupBadge(true);
     await startSession(conn);
   }
 
