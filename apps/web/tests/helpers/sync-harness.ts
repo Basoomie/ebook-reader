@@ -52,6 +52,23 @@ export function runServerScript(args: string[], env: Record<string, string> = {}
 }
 
 /** The storage server as a child process (src/index.ts, like the container). */
+/**
+ * Node's fetch, retried once when it reused a keep-alive connection the server had already
+ * closed ("other side closed"), as browsers do. The test process blocks in `spawnSync` while the
+ * server's command line runs (`TestServer.cli`, 5+ s under load), past the server's 5 s
+ * keep-alive timeout, so Node never saw the close before reusing the socket (measured: a 6 s
+ * block before a sync reproduces "fetch failed" every time).
+ */
+async function fetchLikeABrowser(input: Parameters<typeof fetch>[0], init?: RequestInit) {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+    if (cause?.code !== 'UND_ERR_SOCKET' || cause.message !== 'other side closed') throw error;
+    return fetch(input, init);
+  }
+}
+
 export class TestServer {
   private child: ChildProcess | null = null;
   readonly dataDir = tempDir('data');
@@ -156,7 +173,7 @@ export class Device {
   connect() {
     const fetchImpl: typeof fetch = async (input, init) => {
       if (!this.online) throw new TypeError('Failed to fetch (offline)');
-      const response = await fetch(input, init);
+      const response = await fetchLikeABrowser(input, init);
       if (this.dropNextPushResponse && init?.method === 'POST' && String(input).endsWith('/sync')) {
         this.dropNextPushResponse = false;
         await response.arrayBuffer();
