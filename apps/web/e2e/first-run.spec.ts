@@ -40,30 +40,52 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
   await connect(page);
 
   await page.goto('/settings?tab=setup');
-  await expect(page.getByTestId('setup-features')).toBeVisible();
+  // To do opens first: only what stops a feature in use, each step once.
+  await expect(page.getByTestId('setup-todo')).toBeVisible();
   // The Setup tab shows that something needs setting up.
   await expect(page.getByTestId('settings-tab-setup-badge').first()).toHaveText(/^[1-9]\d*$/);
-  await expect(page.getByTestId('setup-summary')).toContainText('not ready');
+  await expect(page.getByTestId('setup-summary')).toContainText('before everything you use works');
   // No Calibre folder: the reader has nothing to show, and says which setting is missing.
-  await expect(page.getByTestId('setup-feature-libraries-state')).toHaveText('Not ready');
   await expect(page.getByTestId('setup-missing-calibre-dir')).toContainText('CALIBRE_DIR');
+  // The AI spending limit stops several features: it is one step, unlocking each of them.
+  await expect(page.getByTestId('setup-missing-ai-limit')).toHaveCount(1);
+  await expect(page.getByTestId('setup-missing-ai-limit')).toContainText('Book summaries');
   // Every feature's state was read (a rule that fails says “can’t be read”).
-  await expect(page.getByTestId('setup-features')).not.toContainText('can’t be read');
-
-  // Every stored key is listed with its state; none is saved on a fresh install.
-  const keys = page.locator('[data-testid^="setup-key-"][data-testid$="-state"]');
-  expect(await keys.count()).toBe(7);
-  for (const text of await keys.allTextContents()) expect(text).not.toMatch(/^Works/);
-
-  // Every link on Setup (with every setting shown) opens the exact control it names.
-  await page.getByTestId('setup-show-all').click();
-  const hrefs = new Set(
+  await expect(page.getByTestId('settings-section-setup')).not.toContainText('can’t be read');
+  const links = async () =>
     (
       await page
         .locator('[data-testid="settings-section-setup"] a[href]')
         .evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute('href') ?? ''))
-    ).filter((h) => h.includes('#'))
-  );
+    ).filter((h) => h.includes('#'));
+  const hrefs = new Set(await links());
+
+  // Features: every feature, each with its checklist.
+  await page.getByTestId('setup-tab-features').click();
+  await expect(page.getByTestId('setup-feature-libraries-state')).toHaveText('Needs you');
+  await expect(page.getByTestId('setup-feature-cleanup-state')).toHaveText('Not turned on');
+  for (const row of await page.locator('[data-testid^="setup-feature-"] > button').all())
+    await row.click();
+  for (const h of await links()) hrefs.add(h);
+
+  // Every stored key is listed with its state; none is saved on a fresh install.
+  await page.getByTestId('setup-tab-keys').click();
+  const keys = page.locator('[data-testid^="setup-key-"][data-testid$="-state"]');
+  expect(await keys.count()).toBe(7);
+  for (const text of await keys.allTextContents()) expect(text).not.toMatch(/^Works/);
+  for (const h of await links()) hrefs.add(h);
+
+  // Every setting: all of them, in groups; search finds one.
+  await page.getByTestId('setup-tab-settings').click();
+  for (const group of await page.locator('[data-testid^="setup-group-"] > button').all())
+    await group.click();
+  expect(await page.locator('[data-testid^="setup-setting-"]').count()).toBeGreaterThan(140);
+  for (const h of await links()) hrefs.add(h);
+  await page.getByTestId('setup-search').fill('digest');
+  await expect(page.locator('[data-testid^="setup-setting-"]').first()).toBeVisible();
+  expect(await page.locator('[data-testid^="setup-setting-"]').count()).toBeLessThan(10);
+
+  // Every link on Setup opens the exact control it names.
   expect(hrefs.size).toBeGreaterThan(40);
   test.info().annotations.push({ type: 'links checked', description: String(hrefs.size) });
   let prev = '';
@@ -81,6 +103,7 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
 test('a link from Setup highlights the setting it opens', async ({ page }) => {
   await connect(page);
   await page.goto('/settings?tab=setup');
+  await page.getByTestId('setup-tab-keys').click();
   const row = page.getByTestId('setup-key-discordWebhookUrl');
   await expect(row).toBeVisible();
   const link = row.getByRole('link').first();

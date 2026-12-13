@@ -6,52 +6,154 @@
    */
 
   /**
-   * Settings › Setup (2026-12-12): what each feature still needs before it can run, with a link
-   * to the exact setting (or the server command, for the few the server has no page for); every
-   * key the server keeps with its read-only Check; and how every setting starts on a new server
-   * and why. Read from the library server (GET /readiness) each time the tab opens. The user's
-   * rules: "A feature that isn't set up must refuse to run and say exactly what's missing, with
-   * links to the settings", "Every stored key gets a read-only Test/Check", "Tell me every
-   * setting I must set before I need it".
+   * Settings › Setup, as agreed from the mock (2026-12-12, the user: "the mock looks good";
+   * "It should be COMPREHENSIVE / COMPLETE, while still being UI/UX friendly and easy to
+   * navigate for all users"). A status line, then four views:
+   * - To do: only what stops a feature you use, each item once, with what it unlocks and one
+   *   action (open the setting, or the steps on the server);
+   * - Features: all of them, filtered, each with its own checklist;
+   * - Keys and passwords: every stored key with its read-only Check, and the helpers' codes;
+   * - Every setting: all of them (server and shared by every device), searchable, filtered,
+   *   grouped by where each is set.
+   * Read from the library server (GET /readiness) each time Setup opens. The view's names are
+   * also the settings catalog's sections (setup-todo, …): Search settings focuses a view's tab,
+   * which opens it.
    */
   import { onMount, tick } from 'svelte';
-  import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import { pagePath } from '$lib/data/env';
+  import { copyText } from '$lib/functions/copy-text';
   import { describeError } from '$lib/notifications/notifications-text';
+  import { sectionDomId } from '$lib/settings/settings-catalog';
   import { GLOBAL_SETUP } from '$lib/setup/global-settings';
   import { revealHash } from '$lib/setup/reveal-hash';
-  import { keyStateText, type Readiness, type SetupApi } from '$lib/setup/setup-api';
+  import {
+    keyStateText,
+    type Readiness,
+    type SetupApi,
+    type SetupMissing
+  } from '$lib/setup/setup-api';
   import { noteReadiness, setupApi } from '$lib/setup/setup-store';
+  import {
+    featureCounts,
+    featureState,
+    filterGroups,
+    groupSummary,
+    keyChip,
+    nasCommand,
+    setupSteps,
+    settingGroups,
+    type FeatureState,
+    type SettingKind
+  } from '$lib/setup/setup-view';
+
+  type View = 'todo' | 'features' | 'keys' | 'settings';
+  const VIEWS: { id: View; label: string }[] = [
+    { id: 'todo', label: 'To do' },
+    { id: 'features', label: 'Features' },
+    { id: 'keys', label: 'Keys and passwords' },
+    { id: 'settings', label: 'Every setting' }
+  ];
 
   let api: SetupApi | null = null;
   let data: Readiness | null = null;
   let connected: boolean | null = null;
   let loadError = '';
+  let loading = false;
+  let checkedAt = 0;
+  let view: View = 'todo';
   let checking: Record<string, boolean> = {};
   let checkError: Record<string, string> = {};
-  let showAll = false;
+  /** Steps, helpers and features whose details are open. */
+  let open: Record<string, boolean> = {};
+  let copied = '';
+  let featureFilter: FeatureState | 'all' = 'all';
+  let settingFilter: SettingKind | 'all' = 'all';
+  let search = '';
+  let openGroups: Record<string, boolean> = {};
 
   const link = (href: string) => `${pagePath}${href}`;
+  const tabId = (v: View) => sectionDomId(`setup-${v}`);
 
-  $: inUse = data?.features.filter((f) => f.inUse) ?? [];
-  $: notInUse = data?.features.filter((f) => !f.inUse) ?? [];
-  $: mustSet = data?.settings.filter((s) => s.role === 'needed' || s.role === 'optional') ?? [];
-  $: others = data?.settings.filter((s) => s.role === 'works') ?? [];
+  $: steps = data ? setupSteps(data) : [];
+  $: counts = data ? featureCounts(data) : { needs: 0, ready: 0, off: 0 };
+  $: readyInUse = data?.features.filter((f) => featureState(f) === 'ready') ?? [];
+  // Each row's state is worked out here: a template {@const} with a call can't be formatted by
+  // prettier-plugin-svelte in this repo.
+  $: features = (data?.features ?? [])
+    .map((f) => ({ f, state: featureState(f) }))
+    .filter(({ state }) => featureFilter === 'all' || state === featureFilter);
+  $: featureName = new Map((data?.features ?? []).map((f) => [f.id, f.name]));
   $: statusOf = new Map((data?.keyStatus ?? []).map((k) => [k.name, k]));
-  // Each stored key with its state (a template {@const} with a call can't be formatted by prettier-plugin-svelte here).
-  $: keyRows = (data?.keys ?? []).map((k) => ({ k, s: statusOf.get(k.name) }));
+  $: keyRows = (data?.keys ?? []).map((k) => ({
+    k,
+    s: statusOf.get(k.name),
+    chip: keyChip(statusOf.get(k.name)),
+    usedBy: k.features.map((id) => featureName.get(id) ?? id).join(', ')
+  }));
+  $: allGroups = data ? settingGroups(data, GLOBAL_SETUP) : [];
+  $: settingTotal = allGroups.reduce((n, g) => n + g.rows.length, 0);
+  $: kindTotals = allGroups.reduce(
+    (t, g) => ({
+      needed: t.needed + g.counts.needed,
+      off: t.off + g.counts.off,
+      works: t.works + g.counts.works
+    }),
+    { needed: 0, off: 0, works: 0 }
+  );
+  $: featureFilters = [
+    { id: 'all', label: `All ${data?.features.length ?? 0}` },
+    { id: 'needs', label: `Needs you ${counts.needs}` },
+    { id: 'ready', label: `Ready ${counts.ready}` },
+    { id: 'off', label: `Not turned on ${counts.off}` }
+  ] as { id: FeatureState | 'all'; label: string }[];
+  $: settingFilters = [
+    { id: 'all', label: `All ${settingTotal}` },
+    { id: 'needed', label: `Needs a value ${kindTotals.needed}` },
+    { id: 'off', label: `Off or empty by choice ${kindTotals.off}` },
+    { id: 'works', label: `Works as it starts ${kindTotals.works}` }
+  ] as { id: SettingKind | 'all'; label: string }[];
+  $: shownGroups = filterGroups(allGroups, settingFilter, search).map((g) => ({
+    ...g,
+    isOpen: search.trim() !== '' || !!openGroups[g.name]
+  }));
+  $: searching = search.trim() !== '';
+  $: viewCount = {
+    todo: steps.length,
+    features: data?.features.length ?? 0,
+    keys: data?.keys.length ?? 0,
+    settings: settingTotal
+  } as Record<View, number>;
+  $: heading = !data
+    ? ''
+    : steps.length
+      ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} before everything you use works`
+      : counts.ready
+        ? 'Everything you use is ready'
+        : 'Nothing is turned on yet';
 
-  onMount(async () => {
+  async function load() {
+    loading = true;
     try {
       api = await setupApi();
       connected = !!api;
       if (!api) return;
       data = await api.get();
+      loadError = '';
+      checkedAt = Date.now();
       noteReadiness(data);
     } catch (err) {
       loadError = describeError(err);
       noteReadiness(null);
+    } finally {
+      loading = false;
     }
+  }
+
+  onMount(async () => {
+    const hash = decodeURIComponent(location.hash.replace(/^#/, ''));
+    if (hash === 'keys') view = 'keys';
+    for (const v of VIEWS) if (hash === tabId(v.id)) view = v.id;
+    await load();
     // A link to #keys (or a row of this tab) is shown once the lists are on the page.
     await tick();
     revealHash();
@@ -63,6 +165,7 @@
     checkError = { ...checkError, [name]: '' };
     try {
       data = await api.check(name);
+      checkedAt = Date.now();
       noteReadiness(data);
     } catch (err) {
       checkError = { ...checkError, [name]: describeError(err) };
@@ -70,223 +173,636 @@
       checking = { ...checking, [name]: false };
     }
   }
+
+  async function copy(id: string, text: string) {
+    copied = (await copyText(text)) ? id : '';
+    if (copied) setTimeout(() => (copied = copied === id ? '' : copied), 2000);
+  }
+
+  const toggle = (id: string) => (open = { ...open, [id]: !open[id] });
+
+  /** The tab list's arrow keys (the ARIA tabs pattern: a tab opens when it gets focus). */
+  function onTabKey(e: KeyboardEvent, i: number) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = VIEWS[(i + step + VIEWS.length) % VIEWS.length];
+    document.getElementById(tabId(next.id))?.focus();
+  }
+
+  function showOffFeatures() {
+    featureFilter = 'off';
+    view = 'features';
+  }
+
+  /** A step with no page to open and no command: set in the server's container settings. */
+  const onServer = (m: SetupMissing) => !m.href && !m.command;
 </script>
 
-<div class="flex flex-col gap-10" data-testid="settings-section-setup">
+<div class="setup flex flex-col gap-6" data-testid="settings-section-setup">
   {#if connected === false}
     <p class="c-notice" data-testid="setup-not-connected">
       This device isn’t connected to the library server, so Setup can’t read it. Connect it on the
       <a class="c-link underline" href={link('/library')}>Library</a> page with the pairing code or token
       from the server.
     </p>
-  {:else if loadError}
+  {:else if loadError && !data}
     <p class="c-notice" role="alert" data-testid="setup-error">{loadError}</p>
   {:else if !data}
     <p class="text-sm text-c-muted">Reading the server…</p>
   {:else}
-    <SettingsGroup id="setup-features" testid="setup-features" card={false}>
-      <p class="mb-3 text-sm" data-testid="setup-summary">
-        {#if data.notReady === 0}
-          Everything you switched on has what it needs.
-        {:else}
-          {data.notReady === 1 ? '1 feature' : `${data.notReady} features`} you switched on
-          {data.notReady === 1 ? 'is' : 'are'} not ready: each lists what is missing.
-        {/if}
+    <section class="setup-card flex flex-col gap-4 p-5 sm:p-6" aria-labelledby="setup-heading">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <h2
+          id="setup-heading"
+          class="font-mincho text-2xl leading-snug sm:text-3xl"
+          data-testid="setup-summary"
+        >
+          {heading}
+        </h2>
+        <span class="text-sm text-c-muted">
+          {loading ? 'Checking…' : 'Checked just now'} ·
+          <button
+            type="button"
+            class="c-link underline"
+            disabled={loading}
+            on:click={load}
+            data-testid="setup-reload">Check again</button
+          >
+        </span>
+      </div>
+      {#if loadError}
+        <p class="text-sm font-semibold" role="alert">{loadError}</p>
+      {/if}
+      <div class="setup-bar" aria-hidden="true">
+        {#if counts.needs}<span class="bg-needs" style="flex: {counts.needs}" />{/if}
+        {#if counts.ready}<span class="bg-ready" style="flex: {counts.ready}" />{/if}
+        {#if counts.off}<span class="bg-off" style="flex: {counts.off}" />{/if}
+      </div>
+      <p class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+        <span><b class="text-needs">{counts.needs}</b> features you use need something</span>
+        <span><b class="text-ready">{counts.ready}</b> ready</span>
+        <span><b>{counts.off}</b> not turned on</span>
       </p>
-      <ul class="flex flex-col gap-3">
-        {#each inUse as f (f.id)}
-          <li class="c-setup-card p-4" data-testid="setup-feature-{f.id}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <a class="font-semibold underline-offset-2 hover:underline" href={link(f.href)}
-                >{f.name}</a
-              >
-              <span
-                class="text-sm font-semibold {f.ready ? 'text-c-muted' : 'text-c-seal'}"
-                data-testid="setup-feature-{f.id}-state">{f.ready ? 'Ready' : 'Not ready'}</span
-              >
-            </div>
-            <p class="mt-1 text-sm text-c-muted">{f.what}</p>
-            {#if f.needed.length}
-              <p class="mt-2 text-sm font-medium">Missing:</p>
-              <ul class="ml-5 list-disc text-sm">
-                {#each f.needed as m (m.id)}
-                  <li data-testid="setup-missing-{m.id}">
-                    {#if m.href}
-                      <a class="c-link underline" href={link(m.href)}>{m.text}</a>
-                    {:else}
-                      {m.text}
+      {#if checkedAt}<span class="hidden" data-testid="setup-checked-at">{checkedAt}</span>{/if}
+    </section>
+
+    <div class="setup-tabs" role="tablist" aria-label="Setup">
+      {#each VIEWS as v, i (v.id)}
+        <button
+          type="button"
+          role="tab"
+          id={tabId(v.id)}
+          aria-selected={view === v.id}
+          aria-controls="setup-view-{v.id}"
+          tabindex={view === v.id ? 0 : -1}
+          class:on={view === v.id}
+          on:click={() => (view = v.id)}
+          on:focus={() => (view = v.id)}
+          on:keydown={(e) => onTabKey(e, i)}
+          data-testid="setup-tab-{v.id}"
+        >
+          {v.label}
+          <span class="setup-count" class:urgent={v.id === 'todo' && viewCount.todo > 0}
+            >{viewCount[v.id]}</span
+          >
+        </button>
+      {/each}
+    </div>
+
+    <div
+      id="setup-view-{view}"
+      role="tabpanel"
+      aria-labelledby={tabId(view)}
+      class="flex flex-col gap-4"
+    >
+      {#if view === 'todo'}
+        <div class="flex flex-col gap-4" data-testid="setup-todo">
+          {#if steps.length}
+            <p class="text-c-muted">
+              Only what stops a feature you use. Do them in any order; each one is gone from this
+              list once it’s done.
+            </p>
+            <ol class="flex flex-col gap-4">
+              {#each steps as step, i (step.item.id)}
+                <li class="setup-card flex gap-4 p-5" data-testid="setup-missing-{step.item.id}">
+                  <span class="setup-num" aria-hidden="true">{i + 1}</span>
+                  <div class="flex min-w-0 flex-1 flex-col gap-2">
+                    <h3 class="text-lg font-semibold leading-snug">{step.item.text}</h3>
+                    {#if onServer(step.item)}
+                      <p class="text-c-muted">
+                        This is set on the NAS, in the library server’s container settings
+                        (ttsu-storage), not in the app. Restart the container after changing it;
+                        this page updates by itself.
+                      </p>
                     {/if}
-                    {#if m.command}
-                      <code class="mt-1 block break-all text-xs">{m.command}</code>
+                    <p class="flex flex-wrap items-center gap-1.5 text-sm">
+                      <span class="text-c-muted">Unlocks</span>
+                      {#each step.unlocks as name (name)}<span class="setup-tag">{name}</span
+                        >{/each}
+                    </p>
+                    {#if step.item.command && open[step.item.id]}
+                      <div class="setup-how" data-testid="setup-how-{step.item.id}">
+                        <p>
+                          Run this on the NAS, in the library server’s container (ttsu-storage):
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <code>{nasCommand(step.item.command)}</code>
+                          <button
+                            type="button"
+                            class="c-btn c-btn-secondary c-btn-sm"
+                            on:click={() => copy(step.item.id, nasCommand(step.item.command ?? ''))}
+                            >{copied === step.item.id ? 'Copied' : 'Copy'}</button
+                          >
+                        </div>
+                      </div>
                     {/if}
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            {#if f.optional.length}
-              <p class="mt-2 text-sm font-medium">Off by choice:</p>
-              <ul class="ml-5 list-disc text-sm text-c-muted">
-                {#each f.optional as m (m.id)}
-                  <li>
-                    {#if m.href}
-                      <a class="c-link underline" href={link(m.href)}>{m.text}</a>
-                    {:else}
-                      {m.text}
-                    {/if}
-                    {#if m.command}
-                      <code class="mt-1 block break-all text-xs">{m.command}</code>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if notInUse.length}
-        <p class="mb-2 mt-6 text-sm font-medium">Not switched on (never counted as not ready):</p>
-        <ul class="flex flex-col gap-3">
-          {#each notInUse as f (f.id)}
-            <li class="c-setup-card p-4" data-testid="setup-feature-{f.id}">
-              <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <a class="font-semibold underline-offset-2 hover:underline" href={link(f.href)}
-                  >{f.name}</a
-                >
-                <span class="text-sm text-c-muted" data-testid="setup-feature-{f.id}-state"
-                  >Off</span
-                >
-              </div>
-              <p class="mt-1 text-sm text-c-muted">{f.what}</p>
-              {#if f.needed.length}
-                <p class="mt-2 text-sm">To switch it on, it needs:</p>
-                <ul class="ml-5 list-disc text-sm text-c-muted">
-                  {#each f.needed as m (m.id)}
-                    <li>
-                      {#if m.href}
-                        <a class="c-link underline" href={link(m.href)}>{m.text}</a>
-                      {:else}
-                        {m.text}
+                    <div class="mt-1 flex flex-wrap gap-2">
+                      {#if step.item.href}
+                        <a class="c-btn c-btn-primary c-btn-sm" href={link(step.item.href)}
+                          >Open the setting</a
+                        >
+                      {:else if step.item.command}
+                        <button
+                          type="button"
+                          class="c-btn c-btn-primary c-btn-sm"
+                          aria-expanded={!!open[step.item.id]}
+                          on:click={() => toggle(step.item.id)}
+                          >{open[step.item.id] ? 'Hide the steps' : 'Show me how'}</button
+                        >
                       {/if}
-                      {#if m.command}
-                        <code class="mt-1 block break-all text-xs">{m.command}</code>
+                    </div>
+                  </div>
+                </li>
+              {/each}
+            </ol>
+          {:else}
+            <p class="setup-card p-5">
+              {counts.ready
+                ? 'Every feature you use has what it needs.'
+                : 'No feature is turned on yet, so nothing needs doing.'}
+            </p>
+          {/if}
+          {#if readyInUse.length}
+            <details class="setup-card px-5 py-4">
+              <summary class="cursor-pointer font-semibold">
+                Already working ({readyInUse.length})
+              </summary>
+              <ul class="mt-2 flex flex-col gap-1">
+                {#each readyInUse as f (f.id)}
+                  <li><span class="text-ready" aria-hidden="true">✓</span> {f.name}</li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
+          {#if counts.off}
+            <p class="text-c-muted">
+              Want more? {counts.off}
+              {counts.off === 1 ? 'feature isn’t' : 'features aren’t'} turned on.
+              <button type="button" class="c-link underline" on:click={showOffFeatures}
+                >See what each one does and needs</button
+              >.
+            </p>
+          {/if}
+        </div>
+      {:else if view === 'features'}
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+          {#each featureFilters as c (c.id)}
+            <button
+              type="button"
+              class="c-chip c-chip-sm"
+              aria-pressed={featureFilter === c.id}
+              on:click={() => (featureFilter = c.id)}
+              data-testid="setup-feature-filter-{c.id}">{c.label}</button
+            >
+          {/each}
+        </div>
+        <ul class="setup-card setup-list">
+          {#each features as { f, state } (f.id)}
+            <li data-testid="setup-feature-{f.id}">
+              <button
+                type="button"
+                class="setup-row"
+                aria-expanded={!!open[`f-${f.id}`]}
+                on:click={() => toggle(`f-${f.id}`)}
+              >
+                <span class="setup-dot {state}" aria-hidden="true" />
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="font-semibold">{f.name}</span>
+                  <span class="text-sm text-c-muted">{f.what}</span>
+                </span>
+                <span
+                  class="whitespace-nowrap text-sm font-semibold {state === 'needs'
+                    ? 'text-needs'
+                    : state === 'ready'
+                      ? 'text-ready'
+                      : 'text-c-muted'}"
+                  data-testid="setup-feature-{f.id}-state"
+                  >{state === 'needs'
+                    ? 'Needs you'
+                    : state === 'ready'
+                      ? 'Ready'
+                      : 'Not turned on'}</span
+                >
+                <span class="text-c-muted" aria-hidden="true">{open[`f-${f.id}`] ? '▴' : '▾'}</span>
+              </button>
+              {#if open[`f-${f.id}`]}
+                <div class="setup-detail">
+                  {#if f.needed.length}
+                    <p class="text-sm font-semibold text-c-muted">
+                      {state === 'off' ? 'To turn it on' : 'What it needs'}
+                    </p>
+                    <ul class="flex flex-col gap-2">
+                      {#each f.needed as m (m.id)}
+                        <li class="setup-req">
+                          <span class="text-needs" aria-hidden="true">○</span>
+                          <span class="flex-1">{m.text}</span>
+                          {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a>{/if}
+                          {#if m.command}<code class="w-full">{nasCommand(m.command)}</code>{/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else if state !== 'off'}
+                    <p class="text-sm">
+                      <span class="text-ready">✓</span> Has everything it needs.
+                    </p>
+                  {/if}
+                  {#if f.optional.length}
+                    <p class="text-sm font-semibold text-c-muted">Off or empty by choice</p>
+                    <ul class="flex flex-col gap-2">
+                      {#each f.optional as m (m.id)}
+                        <li class="setup-req">
+                          <span class="text-c-muted" aria-hidden="true">–</span>
+                          <span class="flex-1">{m.text}</span>
+                          {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a>{/if}
+                          {#if m.command}<code class="w-full">{nasCommand(m.command)}</code>{/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  {/if}
+                  <a class="c-link self-start text-sm underline" href={link(f.href)}
+                    >Go to {f.name}</a
+                  >
+                </div>
+              {/if}
+            </li>
+          {:else}
+            <li class="p-5 text-c-muted">No feature is in this list.</li>
+          {/each}
+        </ul>
+      {:else if view === 'keys'}
+        <p class="text-c-muted" id="keys">
+          An API key or password lets the reader sign in to a service for you. Each is kept
+          encrypted on the server and never shown again. <b class="text-c-ink">Check</b> only asks the
+          service whether it accepts the key: nothing is sent, saved or changed.
+        </p>
+        <ul class="setup-card setup-list" data-testid="setup-keys">
+          {#each keyRows as { k, s, chip, usedBy } (k.name)}
+            <li class="setup-item" data-testid="setup-key-{k.name}">
+              <span class="flex min-w-[13rem] flex-1 flex-col">
+                <span class="font-semibold">{k.label}</span>
+                <span class="text-sm text-c-muted">Used by {usedBy}</span>
+                {#if chip.tone === 'bad' || chip.tone === 'good'}
+                  <span class="text-sm {chip.tone === 'bad' ? 'font-semibold' : 'text-c-muted'}"
+                    >{keyStateText(s)}</span
+                  >
+                {/if}
+                {#if checkError[k.name]}
+                  <span class="text-sm font-semibold" role="alert">{checkError[k.name]}</span>
+                {/if}
+              </span>
+              <span
+                class="setup-chip {chip.tone}"
+                role="status"
+                data-testid="setup-key-{k.name}-state">{chip.text}</span
+              >
+              <span class="flex gap-2">
+                <button
+                  type="button"
+                  class="c-btn c-btn-secondary c-btn-sm"
+                  disabled={!s?.set || s.unreadable || checking[k.name]}
+                  on:click={() => check(k.name)}
+                  data-testid="setup-key-{k.name}-check"
+                  >{checking[k.name] ? 'Checking…' : 'Check'}</button
+                >
+                <a class="c-btn c-btn-ghost c-btn-sm" href={link(k.href)}
+                  >{s?.set ? 'Change' : 'Add'}</a
+                >
+              </span>
+            </li>
+          {/each}
+        </ul>
+        <h3 class="mt-2 text-lg font-semibold">Helpers’ sign-in codes</h3>
+        <p class="text-c-muted">
+          The helper programs on your NAS and PC sign in to the library server with a code it makes.
+          The server keeps only a fingerprint of each, so it can’t check one itself: a helper’s last
+          visit shows whether its code works.
+        </p>
+        <ul class="setup-card setup-list">
+          {#each data.issued as t (t.scope)}
+            <li class="setup-item" data-testid="setup-issued-{t.scope}">
+              <span class="flex min-w-[13rem] flex-1 flex-col">
+                <span class="font-semibold">{t.label}</span>
+                <span class="text-sm text-c-muted">Last visit: {t.seenBy}</span>
+              </span>
+              <button
+                type="button"
+                class="c-btn c-btn-secondary c-btn-sm"
+                aria-expanded={!!open[`t-${t.scope}`]}
+                on:click={() => toggle(`t-${t.scope}`)}
+                >{open[`t-${t.scope}`] ? 'Hide' : 'How to make one'}</button
+              >
+              {#if open[`t-${t.scope}`]}
+                <div class="setup-how w-full">
+                  <p>Run this on the NAS, then give the code it prints to the helper:</p>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <code>{t.command}</code>
+                    <button
+                      type="button"
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={() => copy(`t-${t.scope}`, t.command)}
+                      >{copied === `t-${t.scope}` ? 'Copied' : 'Copy'}</button
+                    >
+                  </div>
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="text-c-muted" data-testid="setup-defaults">
+          Every setting the server keeps and every one shared by your devices ({settingTotal} in all),
+          with how it starts on a new install and why. Search or filter to find one.
+        </p>
+        <label class="flex flex-col gap-1 text-sm text-c-muted">
+          Find a setting
+          <input
+            type="search"
+            class="setup-search"
+            placeholder="e.g. digest, Calibre, spending"
+            bind:value={search}
+            data-testid="setup-search"
+          />
+        </label>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+          {#each settingFilters as c (c.id)}
+            <button
+              type="button"
+              class="c-chip c-chip-sm"
+              aria-pressed={settingFilter === c.id}
+              on:click={() => (settingFilter = c.id)}
+              data-testid="setup-filter-{c.id}">{c.label}</button
+            >
+          {/each}
+        </div>
+        <ul class="setup-card setup-list">
+          {#each shownGroups as g (g.name)}
+            <li data-testid="setup-group-{g.name}">
+              <button
+                type="button"
+                class="setup-row"
+                aria-expanded={g.isOpen}
+                disabled={searching}
+                on:click={() => (openGroups = { ...openGroups, [g.name]: !openGroups[g.name] })}
+              >
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="font-semibold">{g.name}</span>
+                  <span class="text-sm text-c-muted">{groupSummary(g)}</span>
+                </span>
+                <span class="text-c-muted" aria-hidden="true">{g.isOpen ? '▴' : '▾'}</span>
+              </button>
+              {#if g.isOpen}
+                <ul class="setup-detail !gap-0">
+                  {#each g.rows as row (row.id)}
+                    <li class="setup-setting" data-testid="setup-setting-{row.id}">
+                      <span class="flex min-w-[15rem] flex-1 flex-col">
+                        <span class="font-semibold">{row.label}</span>
+                        <span class="text-sm text-c-muted">{row.why}</span>
+                      </span>
+                      <span class="setup-chip {row.kind}"
+                        >{row.kind === 'needed'
+                          ? `Needed by ${row.neededBy.join(', ')}`
+                          : `Starts: ${row.startsAs}`}</span
+                      >
+                      {#if row.href}
+                        <a class="c-link min-w-[2.75rem] underline" href={link(row.href)}>Open</a>
+                      {:else}
+                        <span class="min-w-[2.75rem] text-sm text-c-muted">On the NAS</span>
                       {/if}
                     </li>
                   {/each}
                 </ul>
               {/if}
             </li>
+          {:else}
+            <li class="p-5 text-c-muted">No setting matches.</li>
           {/each}
         </ul>
       {/if}
-    </SettingsGroup>
-
-    <SettingsGroup id="setup-keys" testid="setup-keys" card={false}>
-      <ul id="keys" class="flex flex-col gap-3">
-        {#each keyRows as { k, s } (k.name)}
-          <li class="c-setup-card p-4" data-testid="setup-key-{k.name}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <a class="font-semibold underline-offset-2 hover:underline" href={link(k.href)}
-                >{k.label}</a
-              >
-              <button
-                type="button"
-                class="c-btn c-btn-secondary c-btn-sm"
-                disabled={!s?.set || s.unreadable || checking[k.name]}
-                on:click={() => check(k.name)}
-                data-testid="setup-key-{k.name}-check"
-                >{checking[k.name] ? 'Checking…' : 'Check'}</button
-              >
-            </div>
-            <p
-              class="mt-1 text-sm {s?.check && !s.check.passed ? 'font-semibold' : 'text-c-muted'}"
-              role="status"
-              data-testid="setup-key-{k.name}-state"
-            >
-              {keyStateText(s)}
-            </p>
-            {#if checkError[k.name]}
-              <p class="mt-1 text-sm font-semibold" role="alert">{checkError[k.name]}</p>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      <p class="mb-2 mt-6 text-sm font-medium">Keys the server makes for its helpers</p>
-      <p class="mb-3 text-sm text-c-muted">
-        The server keeps only a fingerprint of these, so it can’t check them itself: the helper’s
-        last contact shows whether its key works. Make one on the server with the command shown.
-      </p>
-      <ul class="flex flex-col gap-3">
-        {#each data.issued as t (t.scope)}
-          <li class="c-setup-card p-4 text-sm" data-testid="setup-issued-{t.scope}">
-            <p class="font-semibold">{t.label}</p>
-            <code class="mt-1 block break-all text-xs">{t.command}</code>
-            <p class="mt-1 text-c-muted">Checked by: {t.seenBy}</p>
-          </li>
-        {/each}
-      </ul>
-    </SettingsGroup>
-
-    <SettingsGroup id="setup-defaults" testid="setup-defaults" card={false}>
-      <p class="mb-2 text-sm font-medium">On the server</p>
-      <ul class="flex flex-col gap-2">
-        {#each mustSet as s (s.key)}
-          <li class="c-setup-card p-3 text-sm" data-testid="setup-setting-{s.key}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              {#if s.href}
-                <a class="font-semibold underline-offset-2 hover:underline" href={link(s.href)}
-                  >{s.label}</a
-                >
-              {:else}
-                <span class="font-semibold">{s.label}</span>
-              {/if}
-              <span class="text-c-muted"
-                >{s.role === 'needed' ? 'Needed' : 'Optional'} · starts: {s.startsAs}</span
-              >
-            </div>
-            <p class="mt-1 text-c-muted">{s.why}</p>
-          </li>
-        {/each}
-      </ul>
-      <p class="mb-2 mt-6 text-sm font-medium">Shared by every device</p>
-      <ul class="flex flex-col gap-2">
-        {#each GLOBAL_SETUP as s (s.key)}
-          <li class="c-setup-card p-3 text-sm" data-testid="setup-global-{s.key}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              {#if s.href}
-                <a class="font-semibold underline-offset-2 hover:underline" href={link(s.href)}
-                  >{s.label}</a
-                >
-              {:else}
-                <span class="font-semibold">{s.label}</span>
-              {/if}
-              <span class="text-c-muted">starts: {s.startsAs}</span>
-            </div>
-            <p class="mt-1 text-c-muted">{s.why}</p>
-          </li>
-        {/each}
-      </ul>
-      <button
-        type="button"
-        class="c-btn c-btn-ghost c-btn-sm mt-4 self-start"
-        aria-expanded={showAll}
-        on:click={() => (showAll = !showAll)}
-        data-testid="setup-show-all"
-        >{showAll ? 'Hide' : 'Show'} the {others.length} server settings that start with a working value</button
-      >
-      {#if showAll}
-        <ul class="mt-2 flex flex-col gap-1 text-sm">
-          {#each others as s (s.key)}
-            <li>
-              {#if s.href}
-                <a class="c-link underline" href={link(s.href)}>{s.label}</a>
-              {:else}
-                {s.label}
-              {/if}
-              <span class="text-c-muted">: {s.startsAs}. {s.why}</span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </SettingsGroup>
+    </div>
   {/if}
 </div>
+
+<style lang="scss">
+  .setup {
+    --setup-needs: var(--c-seal);
+    --setup-ready: #2f6b3f;
+    --setup-off: var(--c-line);
+    --setup-tint: color-mix(in srgb, var(--c-line) 45%, var(--c-raised));
+  }
+  :global(html.catalogue-dark) .setup {
+    --setup-ready: #7fc28f;
+  }
+  :global(html.eink) .setup {
+    --setup-needs: #000;
+    --setup-ready: #000;
+    --setup-tint: #fff;
+  }
+  .setup-card {
+    background-color: var(--c-raised);
+    border: var(--c-border-width, 1px) solid var(--c-line);
+    border-radius: 10px;
+  }
+  .text-needs {
+    color: var(--setup-needs);
+  }
+  .text-ready {
+    color: var(--setup-ready);
+  }
+  .bg-needs {
+    background: var(--setup-needs);
+  }
+  .bg-ready {
+    background: var(--setup-ready);
+  }
+  .bg-off {
+    background: var(--setup-off);
+  }
+  .setup-bar {
+    display: flex;
+    gap: 3px;
+    height: 10px;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .setup-tabs {
+    display: flex;
+    gap: 0.25rem;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--c-line);
+  }
+  .setup-tabs button {
+    flex: 0 0 auto;
+    min-height: 3rem;
+    padding: 0 0.875rem;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+  }
+  .setup-tabs button.on {
+    border-bottom-color: var(--setup-needs);
+    font-weight: 700;
+  }
+  .setup-count {
+    margin-left: 0.25rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    background: var(--setup-tint);
+  }
+  .setup-count.urgent {
+    background: var(--setup-needs);
+    color: #fff;
+  }
+  :global(html.eink) .setup-count.urgent {
+    color: #fff;
+  }
+  .setup-num {
+    flex: 0 0 2rem;
+    height: 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--setup-needs);
+    border-radius: 999px;
+    color: var(--setup-needs);
+    font-weight: 700;
+  }
+  .setup-tag,
+  .setup-chip {
+    border-radius: 999px;
+    padding: 0.1rem 0.65rem;
+    background: var(--setup-tint);
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .setup-chip.bad,
+  .setup-chip.needed {
+    background: color-mix(in srgb, var(--setup-needs) 16%, var(--c-raised));
+    font-weight: 600;
+  }
+  .setup-chip.good,
+  .setup-chip.works {
+    background: color-mix(in srgb, var(--setup-ready) 16%, var(--c-raised));
+  }
+  :global(html.eink) .setup-chip,
+  :global(html.eink) .setup-tag {
+    border: 1px solid #000;
+  }
+  .setup-how {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.875rem 1rem;
+    border-radius: 10px;
+    background: var(--c-bg);
+    font-size: 0.9375rem;
+  }
+  code {
+    font-size: 0.8125rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--c-line);
+    border-radius: 6px;
+    background: var(--c-raised);
+    overflow-wrap: anywhere;
+  }
+  .setup-list > li + li {
+    border-top: 1px solid var(--c-line);
+  }
+  .setup-row {
+    width: 100%;
+    min-height: 3.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    padding: 0.875rem 1.25rem;
+    text-align: left;
+  }
+  .setup-row:disabled {
+    cursor: default;
+  }
+  .setup-dot {
+    flex: 0 0 0.75rem;
+    height: 0.75rem;
+    border-radius: 999px;
+    border: 2px solid var(--setup-off);
+  }
+  .setup-dot.needs {
+    background: var(--setup-needs);
+    border-color: var(--setup-needs);
+  }
+  .setup-dot.ready {
+    background: var(--setup-ready);
+    border-color: var(--setup-ready);
+  }
+  .setup-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding: 0 1.25rem 1.25rem 2.875rem;
+  }
+  .setup-req {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.625rem;
+  }
+  .setup-item,
+  .setup-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.875rem 1.25rem;
+  }
+  .setup-setting {
+    padding: 0.75rem 0;
+    align-items: baseline;
+  }
+  .setup-setting + .setup-setting {
+    border-top: 1px dashed var(--c-line);
+  }
+  .setup-search {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid var(--c-line-strong);
+    border-radius: 10px;
+    background: var(--c-raised);
+    color: var(--c-ink);
+    font-size: 1rem;
+  }
+  @media (max-width: 639px) {
+    .setup-detail {
+      padding-left: 1.25rem;
+    }
+    /* On a phone all four views stay in sight: two rows of two, never scrolled away. */
+    .setup-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      overflow: visible;
+    }
+    .setup-tabs button {
+      white-space: normal;
+      text-align: left;
+    }
+  }
+</style>

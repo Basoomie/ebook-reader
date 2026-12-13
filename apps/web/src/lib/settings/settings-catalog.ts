@@ -39,15 +39,23 @@ export interface CatalogSetting {
 }
 
 export const SETTINGS_SECTIONS: CatalogSection[] = [
-  // Setup (2026-12-12): what each feature still needs, read from the server.
+  // Setup (2026-12-12, redesigned from the mock the user approved): its four views. Search
+  // settings focuses a view's tab, which opens it (components/settings/setup-panel.svelte).
+  {
+    id: 'setup-todo',
+    tab: 'Setup',
+    jp: '準備',
+    title: 'To do',
+    description: 'Only what stops a feature you use, each step once, with what it unlocks.',
+    keywords: 'setup ready readiness missing needed configure checklist steps to do'
+  },
   {
     id: 'setup-features',
     tab: 'Setup',
-    jp: '準備',
+    jp: '機能',
     title: 'Features',
-    description:
-      'What each feature needs before it can run, with a link to each missing setting. A feature you haven’t switched on is never counted as not ready.',
-    keywords: 'setup ready readiness missing needed configure checklist'
+    description: 'Every feature: ready, needs you, or not turned on, with what each needs.',
+    keywords: 'features ready not ready turned on off'
   },
   {
     id: 'setup-keys',
@@ -56,15 +64,15 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Keys and passwords',
     description:
       'Every key the server keeps, with a Check that only asks the service whether it takes the key: it sends, saves and changes nothing.',
-    keywords: 'key password token api check test webhook'
+    keywords: 'key password token api check test webhook helper code'
   },
   {
-    id: 'setup-defaults',
+    id: 'setup-settings',
     tab: 'Setup',
     jp: '初期',
-    title: 'Settings that start off or empty',
-    description: 'How each setting starts on a new server, and why.',
-    keywords: 'default off empty starts'
+    title: 'Every setting',
+    description: 'Every setting, how it starts on a new install and why, with search and filters.',
+    keywords: 'default off empty starts every setting all'
   },
   // Reader
   {
