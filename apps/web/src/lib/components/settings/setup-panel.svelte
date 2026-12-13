@@ -8,13 +8,15 @@
   /**
    * Settings › Setup, as agreed from the mock (2026-12-12, the user: "the mock looks good";
    * "It should be COMPREHENSIVE / COMPLETE, while still being UI/UX friendly and easy to
-   * navigate for all users"). A status line, then four views:
-   * - To do: only what stops a feature you use, each item once, with what it unlocks and one
-   *   action (open the setting, or the steps on the server);
+   * navigate for all users"). A status line, then three views:
+   * - To do: only what stops a feature you use, one card per thing to set up (the user,
+   *   2026-12-13: "It should be one card, similar to the Calibre cleanup under 'Features'"),
+   *   with its checklist, what it unlocks and one action (open the setting, or the steps on the
+   *   server, in the mock's words);
    * - Features: all of them, filtered, each with its own checklist;
-   * - Keys and passwords: every stored key with its read-only Check, and the helpers' codes;
-   * - Every setting: all of them (server and shared by every device), searchable, filtered,
-   *   grouped by where each is set.
+   * - Keys and passwords: every stored key with its read-only Check, and the helpers' codes.
+   * No "Every setting" view (removed with the user's yes, 2026-12-13: it repeated the Settings
+   * pages); a setting set only on the Cleanup page or the NAS is in its feature's checklist.
    * Read from the library server (GET /readiness) each time Setup opens. The view's names are
    * also the settings catalog's sections (setup-todo, …): Search settings focuses a view's tab,
    * which opens it.
@@ -24,7 +26,6 @@
   import { copyText } from '$lib/functions/copy-text';
   import { describeError } from '$lib/notifications/notifications-text';
   import { sectionDomId } from '$lib/settings/settings-catalog';
-  import { GLOBAL_SETUP } from '$lib/setup/global-settings';
   import { revealHash } from '$lib/setup/reveal-hash';
   import {
     keyStateText,
@@ -36,22 +37,18 @@
   import {
     featureCounts,
     featureState,
-    filterGroups,
-    groupSummary,
     keyChip,
     nasCommand,
-    setupSteps,
-    settingGroups,
+    setupCards,
     type FeatureState,
-    type SettingKind
+    type SetupCard
   } from '$lib/setup/setup-view';
 
-  type View = 'todo' | 'features' | 'keys' | 'settings';
+  type View = 'todo' | 'features' | 'keys';
   const VIEWS: { id: View; label: string }[] = [
     { id: 'todo', label: 'To do' },
     { id: 'features', label: 'Features' },
-    { id: 'keys', label: 'Keys and passwords' },
-    { id: 'settings', label: 'Every setting' }
+    { id: 'keys', label: 'Keys and passwords' }
   ];
 
   let api: SetupApi | null = null;
@@ -67,14 +64,15 @@
   let open: Record<string, boolean> = {};
   let copied = '';
   let featureFilter: FeatureState | 'all' = 'all';
-  let settingFilter: SettingKind | 'all' = 'all';
-  let search = '';
-  let openGroups: Record<string, boolean> = {};
 
   const link = (href: string) => `${pagePath}${href}`;
   const tabId = (v: View) => sectionDomId(`setup-${v}`);
 
-  $: steps = data ? setupSteps(data) : [];
+  $: cards = (data ? setupCards(data) : []).map((card) => ({
+    card,
+    main: mainAction(card),
+    commands: card.items.filter((m) => m.command)
+  }));
   $: counts = data ? featureCounts(data) : { needs: 0, ready: 0, off: 0 };
   $: readyInUse = data?.features.filter((f) => featureState(f) === 'ready') ?? [];
   // Each row's state is worked out here: a template {@const} with a call can't be formatted by
@@ -90,43 +88,21 @@
     chip: keyChip(statusOf.get(k.name)),
     usedBy: k.features.map((id) => featureName.get(id) ?? id).join(', ')
   }));
-  $: allGroups = data ? settingGroups(data, GLOBAL_SETUP) : [];
-  $: settingTotal = allGroups.reduce((n, g) => n + g.rows.length, 0);
-  $: kindTotals = allGroups.reduce(
-    (t, g) => ({
-      needed: t.needed + g.counts.needed,
-      off: t.off + g.counts.off,
-      works: t.works + g.counts.works
-    }),
-    { needed: 0, off: 0, works: 0 }
-  );
   $: featureFilters = [
     { id: 'all', label: `All ${data?.features.length ?? 0}` },
     { id: 'needs', label: `Needs you ${counts.needs}` },
     { id: 'ready', label: `Ready ${counts.ready}` },
     { id: 'off', label: `Not turned on ${counts.off}` }
   ] as { id: FeatureState | 'all'; label: string }[];
-  $: settingFilters = [
-    { id: 'all', label: `All ${settingTotal}` },
-    { id: 'needed', label: `Needs a value ${kindTotals.needed}` },
-    { id: 'off', label: `Off or empty by choice ${kindTotals.off}` },
-    { id: 'works', label: `Works as it starts ${kindTotals.works}` }
-  ] as { id: SettingKind | 'all'; label: string }[];
-  $: shownGroups = filterGroups(allGroups, settingFilter, search).map((g) => ({
-    ...g,
-    isOpen: search.trim() !== '' || !!openGroups[g.name]
-  }));
-  $: searching = search.trim() !== '';
   $: viewCount = {
-    todo: steps.length,
+    todo: cards.length,
     features: data?.features.length ?? 0,
-    keys: data?.keys.length ?? 0,
-    settings: settingTotal
+    keys: data?.keys.length ?? 0
   } as Record<View, number>;
   $: heading = !data
     ? ''
-    : steps.length
-      ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} before everything you use works`
+    : cards.length
+      ? `${cards.length} ${cards.length === 1 ? 'step' : 'steps'} before everything you use works`
       : counts.ready
         ? 'Everything you use is ready'
         : 'Nothing is turned on yet';
@@ -197,6 +173,20 @@
 
   /** A step with no page to open and no command: set in the server's container settings. */
   const onServer = (m: SetupMissing) => !m.href && !m.command;
+
+  /**
+   * A card's one button: open the (first) setting, or show the steps on the NAS. A card with
+   * several items also lists each with its own link.
+   */
+  function mainAction(card: SetupCard): { href: string; label: string } | { how: true } | null {
+    const first = card.items.find((m) => m.href);
+    if (card.how || (card.items.length === 1 && card.items[0].command)) return { how: true };
+    if (!first?.href) return card.items.some((m) => m.command) ? { how: true } : null;
+    return {
+      href: first.href,
+      label: card.items.length > 1 ? 'Open the settings' : 'Open the setting'
+    };
+  }
 </script>
 
 <div class="setup flex flex-col gap-6" data-testid="settings-section-setup">
@@ -278,57 +268,88 @@
     >
       {#if view === 'todo'}
         <div class="flex flex-col gap-4" data-testid="setup-todo">
-          {#if steps.length}
+          {#if cards.length}
             <p class="text-c-muted">
               Only what stops a feature you use. Do them in any order; each one is gone from this
               list once it’s done.
             </p>
             <ol class="flex flex-col gap-4">
-              {#each steps as step, i (step.item.id)}
-                <li class="setup-card flex gap-4 p-5" data-testid="setup-missing-{step.item.id}">
+              {#each cards as { card, main, commands }, i (card.key)}
+                <li class="setup-card flex gap-4 p-5" data-testid="setup-step-{card.key}">
                   <span class="setup-num" aria-hidden="true">{i + 1}</span>
                   <div class="flex min-w-0 flex-1 flex-col gap-2">
-                    <h3 class="text-lg font-semibold leading-snug">{step.item.text}</h3>
-                    {#if onServer(step.item)}
+                    <h3 class="text-lg font-semibold leading-snug">{card.title}</h3>
+                    {#if card.why}
+                      <p class="text-c-muted">{card.why}</p>
+                    {:else if card.items.length === 1 && onServer(card.items[0])}
                       <p class="text-c-muted">
                         This is set on the NAS, in the library server’s container settings
                         (ttsu-storage), not in the app. Restart the container after changing it;
                         this page updates by itself.
                       </p>
                     {/if}
+                    {#if card.items.length > 1 || (card.why && !card.how)}
+                      <ul class="flex flex-col gap-2" aria-label="What’s left">
+                        {#each card.items as m (m.id)}
+                          <li class="setup-req" data-testid="setup-missing-{m.id}">
+                            <span class="text-needs" aria-hidden="true">○</span>
+                            <span class="flex-1">{m.text}</span>
+                            {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a
+                              >{/if}
+                          </li>
+                        {/each}
+                      </ul>
+                    {/if}
                     <p class="flex flex-wrap items-center gap-1.5 text-sm">
                       <span class="text-c-muted">Unlocks</span>
-                      {#each step.unlocks as name (name)}<span class="setup-tag">{name}</span
+                      {#each card.unlocks as name (name)}<span class="setup-tag">{name}</span
                         >{/each}
                     </p>
-                    {#if step.item.command && open[step.item.id]}
-                      <div class="setup-how" data-testid="setup-how-{step.item.id}">
-                        <p>
-                          Run this on the NAS, in the library server’s container (ttsu-storage):
-                        </p>
-                        <div class="flex flex-wrap items-center gap-2">
-                          <code>{nasCommand(step.item.command)}</code>
-                          <button
-                            type="button"
-                            class="c-btn c-btn-secondary c-btn-sm"
-                            on:click={() => copy(step.item.id, nasCommand(step.item.command ?? ''))}
-                            >{copied === step.item.id ? 'Copied' : 'Copy'}</button
-                          >
-                        </div>
+                    {#if open[card.key]}
+                      <div class="setup-how" data-testid="setup-how-{card.key}">
+                        {#if card.how}
+                          <p>{card.how}</p>
+                          {#if card.copy}
+                            <div class="flex flex-wrap items-center gap-2">
+                              <code>{card.copy}</code>
+                              <button
+                                type="button"
+                                class="c-btn c-btn-secondary c-btn-sm"
+                                on:click={() => copy(card.key, card.copy ?? '')}
+                                >{copied === card.key ? 'Copied' : 'Copy'}</button
+                              >
+                            </div>
+                          {/if}
+                        {/if}
+                        {#each commands as m (m.id)}
+                          <p>
+                            {card.items.length > 1 ? `${m.text} ` : ''}Run this on the NAS, in the
+                            library server’s container (ttsu-storage):
+                          </p>
+                          <div class="flex flex-wrap items-center gap-2">
+                            <code>{nasCommand(m.command ?? '')}</code>
+                            <button
+                              type="button"
+                              class="c-btn c-btn-secondary c-btn-sm"
+                              on:click={() => copy(m.id, nasCommand(m.command ?? ''))}
+                              >{copied === m.id ? 'Copied' : 'Copy'}</button
+                            >
+                          </div>
+                        {/each}
                       </div>
                     {/if}
                     <div class="mt-1 flex flex-wrap gap-2">
-                      {#if step.item.href}
-                        <a class="c-btn c-btn-primary c-btn-sm" href={link(step.item.href)}
-                          >Open the setting</a
+                      {#if main && 'href' in main}
+                        <a class="c-btn c-btn-primary c-btn-sm" href={link(main.href)}
+                          >{main.label}</a
                         >
-                      {:else if step.item.command}
+                      {:else if main}
                         <button
                           type="button"
                           class="c-btn c-btn-primary c-btn-sm"
-                          aria-expanded={!!open[step.item.id]}
-                          on:click={() => toggle(step.item.id)}
-                          >{open[step.item.id] ? 'Hide the steps' : 'Show me how'}</button
+                          aria-expanded={!!open[card.key]}
+                          on:click={() => toggle(card.key)}
+                          >{open[card.key] ? 'Hide the steps' : 'Show me how'}</button
                         >
                       {/if}
                     </div>
@@ -529,75 +550,6 @@
             </li>
           {/each}
         </ul>
-      {:else}
-        <p class="text-c-muted" data-testid="setup-defaults">
-          Every setting the server keeps and every one shared by your devices ({settingTotal} in all),
-          with how it starts on a new install and why. Search or filter to find one.
-        </p>
-        <label class="flex flex-col gap-1 text-sm text-c-muted">
-          Find a setting
-          <input
-            type="search"
-            class="setup-search"
-            placeholder="e.g. digest, Calibre, spending"
-            bind:value={search}
-            data-testid="setup-search"
-          />
-        </label>
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
-          {#each settingFilters as c (c.id)}
-            <button
-              type="button"
-              class="c-chip c-chip-sm"
-              aria-pressed={settingFilter === c.id}
-              on:click={() => (settingFilter = c.id)}
-              data-testid="setup-filter-{c.id}">{c.label}</button
-            >
-          {/each}
-        </div>
-        <ul class="setup-card setup-list">
-          {#each shownGroups as g (g.name)}
-            <li data-testid="setup-group-{g.name}">
-              <button
-                type="button"
-                class="setup-row"
-                aria-expanded={g.isOpen}
-                disabled={searching}
-                on:click={() => (openGroups = { ...openGroups, [g.name]: !openGroups[g.name] })}
-              >
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="font-semibold">{g.name}</span>
-                  <span class="text-sm text-c-muted">{groupSummary(g)}</span>
-                </span>
-                <span class="text-c-muted" aria-hidden="true">{g.isOpen ? '▴' : '▾'}</span>
-              </button>
-              {#if g.isOpen}
-                <ul class="setup-detail !gap-0">
-                  {#each g.rows as row (row.id)}
-                    <li class="setup-setting" data-testid="setup-setting-{row.id}">
-                      <span class="flex min-w-[15rem] flex-1 flex-col">
-                        <span class="font-semibold">{row.label}</span>
-                        <span class="text-sm text-c-muted">{row.why}</span>
-                      </span>
-                      <span class="setup-chip {row.kind}"
-                        >{row.kind === 'needed'
-                          ? `Needed by ${row.neededBy.join(', ')}`
-                          : `Starts: ${row.startsAs}`}</span
-                      >
-                      {#if row.href}
-                        <a class="c-link min-w-[2.75rem] underline" href={link(row.href)}>Open</a>
-                      {:else}
-                        <span class="min-w-[2.75rem] text-sm text-c-muted">On the NAS</span>
-                      {/if}
-                    </li>
-                  {/each}
-                </ul>
-              {/if}
-            </li>
-          {:else}
-            <li class="p-5 text-c-muted">No setting matches.</li>
-          {/each}
-        </ul>
       {/if}
     </div>
   {/if}
@@ -695,13 +647,11 @@
     font-size: 0.875rem;
     white-space: nowrap;
   }
-  .setup-chip.bad,
-  .setup-chip.needed {
+  .setup-chip.bad {
     background: color-mix(in srgb, var(--setup-needs) 16%, var(--c-raised));
     font-weight: 600;
   }
-  .setup-chip.good,
-  .setup-chip.works {
+  .setup-chip.good {
     background: color-mix(in srgb, var(--setup-ready) 16%, var(--c-raised));
   }
   :global(html.eink) .setup-chip,
@@ -737,9 +687,6 @@
     padding: 0.875rem 1.25rem;
     text-align: left;
   }
-  .setup-row:disabled {
-    cursor: default;
-  }
   .setup-dot {
     flex: 0 0 0.75rem;
     height: 0.75rem;
@@ -766,43 +713,37 @@
     align-items: baseline;
     gap: 0.25rem 0.625rem;
   }
-  .setup-item,
-  .setup-setting {
+  .setup-item {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem 1rem;
     padding: 0.875rem 1.25rem;
   }
-  .setup-setting {
-    padding: 0.75rem 0;
-    align-items: baseline;
-  }
-  .setup-setting + .setup-setting {
-    border-top: 1px dashed var(--c-line);
-  }
-  .setup-search {
-    min-height: 2.75rem;
-    padding: 0.5rem 0.875rem;
-    border: 1px solid var(--c-line-strong);
-    border-radius: 10px;
-    background: var(--c-raised);
-    color: var(--c-ink);
-    font-size: 1rem;
-  }
   @media (max-width: 639px) {
     .setup-detail {
       padding-left: 1.25rem;
     }
-    /* On a phone all four views stay in sight: two rows of two, never scrolled away. */
+    /* On a phone all three views stay in sight in one row, never scrolled away. */
     .setup-tabs {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       overflow: visible;
     }
+    /* Each tab is its name over its count, centred, so the three line up even when a name wraps. */
     .setup-tabs button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      padding: 0.5rem 0.25rem;
       white-space: normal;
-      text-align: left;
+      text-align: center;
+      line-height: 1.25;
+    }
+    .setup-count {
+      margin-left: 0;
     }
   }
 </style>

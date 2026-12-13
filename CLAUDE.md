@@ -11,7 +11,7 @@ Read this before calling anything done (user's choice, 2026-12-11, after setup g
 - Every new server setting, stored key or helper token is in `apps/storage-server/src/readiness/registry.ts` with the words the user sees, its Settings link, how it starts and why; a stored key gets a read-only Check (`src/readiness/key-checks.ts`, the store's `checkSecret`). A new global synced setting that starts off or empty goes in `apps/web/src/lib/setup/global-settings.ts`. `tests/readiness.test.ts` and `lib/setup/global-settings.test.ts` fail otherwise.
 - A feature that isn't set up refuses to run and says what is missing, with links (its entry in `src/readiness/features.ts`, shown in Settings › Setup). It never runs half set up.
 - Settings live in Settings. Nothing the user must set sits only on a working page.
-- The final report lists every setting the user must set and every default that starts off or empty, copied from Settings › Setup, and every choice you made on your own.
+- The final report lists every setting the user must set and every default that starts off or empty, copied from Settings › Setup (its To do and Features lists, which come from `registry.ts` and `features.ts`) and `lib/setup/global-settings.ts` (Setup no longer shows the latter: the user removed its "Every setting" view, 2026-12-13), and every choice you made on your own.
 
 ## Design docs (read before starting any work)
 

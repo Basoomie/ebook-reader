@@ -6,16 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Readiness, SetupFeature } from './setup-api';
-import {
-  featureCounts,
-  nasCommand,
-  filterGroups,
-  groupSummary,
-  keyChip,
-  settingArea,
-  settingGroups,
-  setupSteps
-} from './setup-view';
+import { featureCounts, keyChip, nasCommand, setupCards, setupSteps } from './setup-view';
 
 const feature = (f: Partial<SetupFeature> & { id: string }): SetupFeature => ({
   name: f.id,
@@ -48,44 +39,7 @@ const readiness: Readiness = {
     })
   ],
   notReady: 2,
-  settings: [
-    {
-      key: 'ai.spendLimitUsd',
-      label: 'Monthly spending limit',
-      role: 'needed',
-      startsAs: 'Not set',
-      why: 'A bill never surprises you.',
-      href: '/settings?tab=ai#setting-ai-limit',
-      features: ['ai']
-    },
-    {
-      key: 'notifications.digest',
-      label: 'Daily digest',
-      role: 'works',
-      startsAs: '08:00',
-      why: 'Once a day.',
-      href: '/settings?tab=notifications#setting-notify-digest-time',
-      features: []
-    },
-    {
-      key: 'cleanup.contentServerUrl',
-      label: 'Calibre content server address',
-      role: 'needed',
-      startsAs: 'Empty',
-      why: 'Only you know it.',
-      href: '/cleanup?tab=settings#cleanup-set-content-server',
-      features: ['cleanup']
-    },
-    {
-      key: 'server.port',
-      label: 'Port',
-      role: 'works',
-      startsAs: '3080',
-      why: 'The container’s.',
-      href: null,
-      features: []
-    }
-  ],
+  settings: [],
   keys: [],
   keyStatus: [],
   issued: []
@@ -122,41 +76,68 @@ describe('Settings › Setup views', () => {
     expect(featureCounts(readiness)).toEqual({ needs: 2, ready: 1, off: 1 });
   });
 
-  it('groups every setting by where it is set, in the order of the Settings tabs', () => {
-    const groups = settingGroups(readiness, [
-      {
-        key: 'customThemes',
-        label: 'Your own reader themes',
-        startsAs: 'None',
-        why: 'Built-in ones exist.',
-        href: '/settings?tab=reader#setting-theme'
-      }
-    ]);
-    expect(groups.map((g) => g.name)).toEqual([
-      'Reader',
-      'AI',
-      'Notifications',
-      'Library cleanup',
-      'Set on the server (NAS)'
-    ]);
-    expect(groups.reduce((n, g) => n + g.rows.length, 0)).toBe(5);
-    expect(groups.find((g) => g.name === 'AI')?.rows[0]).toMatchObject({
-      kind: 'needed',
-      neededBy: ['AI models']
-    });
-    expect(groups[0].rows[0].kind).toBe('off');
+  it('gathers everything AI needs into one card that unlocks every feature that needs it', () => {
+    const cards = setupCards(readiness);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ key: 'ai', title: 'Set up AI' });
+    expect(cards[0].items.map((i) => i.id)).toEqual(['ai-limit', 'ai-key']);
+    expect(cards[0].unlocks).toEqual(['AI models', 'Book summaries']);
   });
 
-  it('filters by kind and by every word searched, and counts what is shown', () => {
-    const groups = settingGroups(readiness, []);
-    expect(filterGroups(groups, 'needed', '').flatMap((g) => g.rows.map((r) => r.label))).toEqual([
-      'Monthly spending limit',
-      'Calibre content server address'
+  it('drops the general AI key when the card asks for each provider’s own key', () => {
+    const r: Readiness = {
+      ...readiness,
+      features: [
+        feature({ id: 'ai', name: 'AI models', needed: [{ id: 'ai-key', text: 'Add a key.' }] }),
+        feature({
+          id: 'summaries',
+          name: 'Book summaries',
+          needed: [
+            { id: 'ai-key-anthropic', text: 'Add an Anthropic key.' },
+            { id: 'ai-key-openai', text: 'Add an OpenAI key.' }
+          ]
+        })
+      ]
+    };
+    const [card] = setupCards(r);
+    expect(card.items.map((i) => i.id)).toEqual(['ai-key-anthropic', 'ai-key-openai']);
+    expect(card.unlocks).toEqual(['AI models', 'Book summaries']);
+  });
+
+  it('uses the agreed words and the folder from docker-compose.yml for the Calibre card', () => {
+    const r: Readiness = {
+      ...readiness,
+      features: [
+        feature({
+          id: 'libraries',
+          name: 'Library',
+          needed: [{ id: 'calibre-dir', text: 'CALIBRE_DIR is not set.' }]
+        })
+      ]
+    };
+    const [card] = setupCards(r);
+    expect(card.title).toBe('Tell the server where your Calibre libraries are');
+    expect(card.why).toMatch(/^Until then the Library, search and every book page are empty\./);
+    expect(card.copy).toBe('CALIBRE_DIR=/calibre');
+    expect(card.how).toContain('restart the container');
+  });
+
+  it('gives an item it has no card for a card of its own', () => {
+    const r: Readiness = {
+      ...readiness,
+      features: [
+        feature({ id: 'x', name: 'Something', needed: [{ id: 'x-error', text: 'Can’t be read.' }] })
+      ]
+    };
+    expect(setupCards(r)).toEqual([
+      {
+        key: 'item-x-error',
+        title: 'Can’t be read.',
+        why: '',
+        items: [{ id: 'x-error', text: 'Can’t be read.' }],
+        unlocks: ['Something']
+      }
     ]);
-    const found = filterGroups(groups, 'all', 'daily ONCE');
-    expect(found.map((g) => g.name)).toEqual(['Notifications']);
-    expect(groupSummary(found[0])).toBe('1 setting · all work as they start');
-    expect(filterGroups(groups, 'all', 'nothing like this')).toEqual([]);
   });
 
   it('gives the server’s commands as typed on the NAS', () => {
@@ -166,13 +147,6 @@ describe('Settings › Setup views', () => {
     expect(nasCommand('docker exec ttsu-storage node dist/cli.js token worker "PC"')).toBe(
       'docker exec ttsu-storage node dist/cli.js token worker "PC"'
     );
-  });
-
-  it('says where a link goes', () => {
-    expect(settingArea('/settings?tab=anki#s-anki-fields')).toBe('Anki');
-    expect(settingArea('/settings')).toBe('Reader');
-    expect(settingArea('/cleanup')).toBe('Library cleanup');
-    expect(settingArea(null)).toBe('Set on the server (NAS)');
   });
 
   it('names a key’s state in a word or two', () => {

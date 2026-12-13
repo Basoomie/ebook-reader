@@ -4,15 +4,14 @@
  * All rights reserved.
  */
 
-import { SETTINGS_TABS } from '$lib/settings/settings-tab';
-import type { GlobalSetupEntry } from './global-settings';
 import type { Readiness, SetupFeature, SetupKeyStatus, SetupMissing } from './setup-api';
 
 /**
  * Settings › Setup as the user agreed it from the mock (2026-12-12: "the mock looks good"):
- * a To do list of only what stops a feature in use, the features, the keys, and every setting
- * with search, filters and groups. This file turns GET /readiness into those views; the page
- * (components/settings/setup-panel.svelte) only draws them.
+ * a To do list of only what stops a feature in use, the features and the keys (2026-12-13: one
+ * card per thing to set up, the mock's wording, no "Every setting" view). This file turns
+ * GET /readiness into those views; the page (components/settings/setup-panel.svelte) only draws
+ * them.
  */
 
 /** One thing to do: a missing item of one or more features in use, listed once. */
@@ -20,6 +19,131 @@ export interface SetupStep {
   item: SetupMissing;
   /** The features it unlocks, in the server's order. */
   unlocks: string[];
+}
+
+/**
+ * One card of the To do list: one thing to set up (AI, the Calibre folder, a helper…), with
+ * every missing item of it as a checklist and every feature in use it unlocks.
+ */
+export interface SetupCard {
+  key: string;
+  title: string;
+  why: string;
+  /** Steps on the NAS, for a card with nothing to open in the app. */
+  how?: string;
+  /** A line to copy for those steps. */
+  copy?: string;
+  items: SetupMissing[];
+  unlocks: string[];
+}
+
+interface CardKind {
+  key: string;
+  ids: RegExp;
+  title: string;
+  why: string;
+  how?: string;
+  copy?: string;
+}
+
+/**
+ * The things to set up, by the server's item ids. The Calibre card's words are the mock's,
+ * agreed with the user (2026-12-12), with the folder the repository's docker-compose.yml uses.
+ */
+const CARD_KINDS: CardKind[] = [
+  {
+    key: 'calibre',
+    ids: /^(calibre-dir|library-enable)$/,
+    title: 'Tell the server where your Calibre libraries are',
+    why: 'Until then the Library, search and every book page are empty. This is set on the NAS, not in the app.',
+    how: 'In the NAS’s Docker settings for the ttsu-storage container, set CALIBRE_DIR to the folder that holds your Calibre libraries, then restart the container. This page updates by itself.',
+    copy: 'CALIBRE_DIR=/calibre'
+  },
+  {
+    key: 'ai',
+    ids: /^ai-/,
+    title: 'Set up AI',
+    why: 'Summaries, What readers say and translations ask AI models. Nothing runs until there is a monthly spending limit, so a bill can’t surprise you. An API key is a password-like code from the AI company that lets the reader use its models.'
+  },
+  {
+    key: 'fetch',
+    ids: /^fetch-/,
+    title: 'Start the online lookups helper',
+    why: 'Stores, 読書メーター and review sites are asked through this helper, behind your VPN.'
+  },
+  {
+    key: 'notifications',
+    ids: /^notify-/,
+    title: 'Finish setting up notifications',
+    why: 'Alerts and the daily digest go to Discord or your email once a channel works.'
+  },
+  {
+    key: 'hardcover',
+    ids: /^hardcover-/,
+    title: 'Finish setting up Hardcover shelf sync',
+    why: 'Your Hardcover shelves show in the reader once it can sign in and knows which libraries to match.'
+  },
+  {
+    key: 'cleanup',
+    ids: /^cleanup-/,
+    title: 'Finish setting up the library cleanup',
+    why: 'The cleanup changes Calibre only through its content server and the apply helper.'
+  },
+  {
+    key: 'audiobook-cleanup',
+    ids: /^(abs-|audio-cleanup)/,
+    title: 'Finish setting up the audiobook cleanup',
+    why: 'It builds the Audiobookshelf library, so it needs to reach Audiobookshelf.'
+  },
+  {
+    key: 'audiobooks',
+    ids: /^audio-/,
+    title: 'Give the server your audiobooks folder',
+    why: 'Audiobooks from the NAS play on any device once the server can see the folder. This is set on the NAS, not in the app.'
+  },
+  {
+    key: 'pc',
+    ids: /^pc-/,
+    title: 'Connect the PC helper',
+    why: 'The PC makes subtitles and audiobooks and reads picture books’ text.'
+  }
+];
+
+/**
+ * The To do list as cards: the missing items of every feature in use that isn't ready, each
+ * item once, gathered into one card per thing to set up (the spending limit and both AI keys
+ * are one "Set up AI" card that unlocks every feature that needs them).
+ */
+export function setupCards(r: Readiness): SetupCard[] {
+  const cards = new Map<string, SetupCard>();
+  for (const step of setupSteps(r)) {
+    const kind = CARD_KINDS.find((k) => k.ids.test(step.item.id));
+    const key = kind?.key ?? `item-${step.item.id}`;
+    let card = cards.get(key);
+    if (!card) {
+      card = kind
+        ? {
+            key,
+            title: kind.title,
+            why: kind.why,
+            how: kind.how,
+            copy: kind.copy,
+            items: [],
+            unlocks: []
+          }
+        : { key, title: step.item.text, why: '', items: [], unlocks: [] };
+      cards.set(key, card);
+    }
+    card.items.push(step.item);
+    for (const name of step.unlocks) if (!card.unlocks.includes(name)) card.unlocks.push(name);
+  }
+  // "Add an AI provider's key" is met by either key: when the card already asks for a
+  // provider's own key (summaries use both), the general one would only repeat it.
+  for (const card of cards.values()) {
+    if (card.items.some((m) => m.id.startsWith('ai-key-')))
+      card.items = card.items.filter((m) => m.id !== 'ai-key');
+  }
+  return [...cards.values()];
 }
 
 export type FeatureState = 'needs' | 'ready' | 'off';
@@ -74,119 +198,6 @@ export function keyChip(s: SetupKeyStatus | undefined): {
   if (!s.set) return { text: 'Not saved', tone: 'plain' };
   if (!s.check) return { text: 'Not checked yet', tone: 'plain' };
   return s.check.passed ? { text: 'Works', tone: 'good' } : { text: 'Refused', tone: 'bad' };
-}
-
-export type SettingKind = 'needed' | 'off' | 'works';
-
-export interface SettingRow {
-  id: string;
-  label: string;
-  startsAs: string;
-  why: string;
-  href: string | null;
-  kind: SettingKind;
-  /** For a needed setting: the features that need it. */
-  neededBy: string[];
-}
-
-export interface SettingGroup {
-  name: string;
-  rows: SettingRow[];
-  counts: Record<SettingKind, number>;
-}
-
-const CLEANUP = 'Library cleanup';
-const SERVER_ONLY = 'Set on the server (NAS)';
-
-/** Where a setting is set, as its group's name: the Settings tab its link opens, else the page. */
-export function settingArea(href: string | null | undefined): string {
-  if (!href) return SERVER_ONLY;
-  const [path, query = ''] = href.split('#')[0].split('?');
-  if (path.startsWith('/cleanup')) return CLEANUP;
-  const tab = new URLSearchParams(query).get('tab');
-  if (path.startsWith('/settings')) {
-    return SETTINGS_TABS.find((t) => t.toLowerCase() === (tab ?? '').toLowerCase()) ?? 'Reader';
-  }
-  return SERVER_ONLY;
-}
-
-/**
- * Every setting, the server's (r.settings) and the ones shared by every device (global), in
- * groups by where it is set, in the order of the Settings tabs, then the cleanup, then the server.
- */
-export function settingGroups(r: Readiness, global: readonly GlobalSetupEntry[]): SettingGroup[] {
-  const names = new Map(r.features.map((f) => [f.id, f.name]));
-  const rows: SettingRow[] = [
-    ...r.settings.map(
-      (s): SettingRow => ({
-        id: `server-${s.key}`,
-        label: s.label,
-        startsAs: s.startsAs,
-        why: s.why,
-        href: s.href,
-        kind: s.role === 'needed' ? 'needed' : s.role === 'optional' ? 'off' : 'works',
-        neededBy: s.role === 'needed' ? s.features.map((id) => names.get(id) ?? id) : []
-      })
-    ),
-    ...global.map(
-      (g): SettingRow => ({
-        id: `device-${g.key}`,
-        label: g.label,
-        startsAs: g.startsAs,
-        why: g.why,
-        href: g.href ?? null,
-        kind: 'off',
-        neededBy: []
-      })
-    )
-  ];
-  const order = [...SETTINGS_TABS, CLEANUP, SERVER_ONLY] as string[];
-  const groups = new Map<string, SettingGroup>();
-  for (const row of rows) {
-    const name = settingArea(row.href);
-    let g = groups.get(name);
-    if (!g) {
-      g = { name, rows: [], counts: { needed: 0, off: 0, works: 0 } };
-      groups.set(name, g);
-    }
-    g.rows.push(row);
-    g.counts[row.kind] += 1;
-  }
-  const kindOrder: Record<SettingKind, number> = { needed: 0, off: 1, works: 2 };
-  return [...groups.values()]
-    .map((g) => ({ ...g, rows: g.rows.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]) }))
-    .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-}
-
-/** The groups with only the rows that pass the filter and contain every word of the search. */
-export function filterGroups(
-  groups: SettingGroup[],
-  kind: SettingKind | 'all',
-  search: string
-): SettingGroup[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  return groups
-    .map((g) => {
-      const rows = g.rows.filter((row) => {
-        if (kind !== 'all' && row.kind !== kind) return false;
-        const text = `${row.label} ${row.why} ${row.startsAs} ${g.name}`.toLowerCase();
-        return words.every((w) => text.includes(w));
-      });
-      const counts: Record<SettingKind, number> = { needed: 0, off: 0, works: 0 };
-      for (const row of rows) counts[row.kind] += 1;
-      return { name: g.name, rows, counts };
-    })
-    .filter((g) => g.rows.length);
-}
-
-/** A group's line under its name: "14 settings · 5 off by choice". */
-export function groupSummary(g: SettingGroup): string {
-  const parts = [`${g.rows.length} setting${g.rows.length === 1 ? '' : 's'}`];
-  if (g.counts.needed)
-    parts.push(`${g.counts.needed} need${g.counts.needed === 1 ? 's' : ''} a value`);
-  if (g.counts.off) parts.push(`${g.counts.off} off or empty by choice`);
-  if (!g.counts.needed && !g.counts.off) parts.push('all work as they start');
-  return parts.join(' · ');
 }
 
 /**

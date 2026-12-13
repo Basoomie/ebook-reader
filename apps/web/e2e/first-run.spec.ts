@@ -40,16 +40,27 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
   await connect(page);
 
   await page.goto('/settings?tab=setup');
-  // To do opens first: only what stops a feature in use, each step once.
+  // To do opens first: only what stops a feature in use, one card per thing to set up.
   await expect(page.getByTestId('setup-todo')).toBeVisible();
   // The Setup tab shows that something needs setting up.
   await expect(page.getByTestId('settings-tab-setup-badge').first()).toHaveText(/^[1-9]\d*$/);
   await expect(page.getByTestId('setup-summary')).toContainText('before everything you use works');
-  // No Calibre folder: the reader has nothing to show, and says which setting is missing.
-  await expect(page.getByTestId('setup-missing-calibre-dir')).toContainText('CALIBRE_DIR');
-  // The AI spending limit stops several features: it is one step, unlocking each of them.
+  // The badge, the To do count and the heading give the same number.
+  const steps = (await page.getByTestId('settings-tab-setup-badge').first().textContent())?.trim();
+  await expect(page.getByTestId('setup-tab-todo')).toContainText(`To do ${steps}`);
+  await expect(page.getByTestId('setup-summary')).toContainText(`${steps} step`);
+  // No Calibre folder: the reader has nothing to show; the card says where to set it, in the
+  // words agreed in the mock, with the line to copy.
+  const calibre = page.getByTestId('setup-step-calibre');
+  await expect(calibre).toContainText('Tell the server where your Calibre libraries are');
+  await calibre.getByRole('button', { name: 'Show me how' }).click();
+  await expect(page.getByTestId('setup-how-calibre')).toContainText('CALIBRE_DIR=/calibre');
+  // Everything AI needs is one card, with its checklist, unlocking every feature that needs it.
+  const ai = page.getByTestId('setup-step-ai');
+  await expect(ai).toHaveCount(1);
+  await expect(ai).toContainText('Book summaries');
+  await expect(ai.getByTestId('setup-missing-ai-limit')).toHaveCount(1);
   await expect(page.getByTestId('setup-missing-ai-limit')).toHaveCount(1);
-  await expect(page.getByTestId('setup-missing-ai-limit')).toContainText('Book summaries');
   // Every feature's state was read (a rule that fails says “can’t be read”).
   await expect(page.getByTestId('settings-section-setup')).not.toContainText('can’t be read');
   const links = async () =>
@@ -75,18 +86,8 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
   for (const text of await keys.allTextContents()) expect(text).not.toMatch(/^Works/);
   for (const h of await links()) hrefs.add(h);
 
-  // Every setting: all of them, in groups; search finds one.
-  await page.getByTestId('setup-tab-settings').click();
-  for (const group of await page.locator('[data-testid^="setup-group-"] > button').all())
-    await group.click();
-  expect(await page.locator('[data-testid^="setup-setting-"]').count()).toBeGreaterThan(140);
-  for (const h of await links()) hrefs.add(h);
-  await page.getByTestId('setup-search').fill('digest');
-  await expect(page.locator('[data-testid^="setup-setting-"]').first()).toBeVisible();
-  expect(await page.locator('[data-testid^="setup-setting-"]').count()).toBeLessThan(10);
-
   // Every link on Setup opens the exact control it names.
-  expect(hrefs.size).toBeGreaterThan(40);
+  expect(hrefs.size).toBeGreaterThan(15);
   test.info().annotations.push({ type: 'links checked', description: String(hrefs.size) });
   let prev = '';
   for (const href of hrefs) {

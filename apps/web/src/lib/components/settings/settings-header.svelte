@@ -87,7 +87,8 @@
             <span
               class="c-nav-badge"
               data-testid="settings-tab-setup-badge"
-              title="{$setupNotReady$} not ready">{$setupNotReady$}</span
+              title="{$setupNotReady$} {$setupNotReady$ === 1 ? 'step' : 'steps'} to do"
+              >{$setupNotReady$}</span
             >
           {/if}
         </button>

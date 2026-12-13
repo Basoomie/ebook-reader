@@ -8,10 +8,11 @@ import { writable } from 'svelte/store';
 import { getLibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
 import { SetupApi, type Readiness } from './setup-api';
+import { setupCards } from './setup-view';
 
 /**
- * How many features you switched on are not ready (Settings › Setup), for the badge on the
- * Setup tab. null: not known (no library server, or it didn't
+ * How many steps are on Setup's To do list (one per card), for the badge on the Setup tab, so
+ * the badge, the To do count and the heading give the same number. null: not known (no library server, or it didn't
  * answer): no badge, never a guess.
  */
 export const setupNotReady$ = writable<number | null>(null);
@@ -23,7 +24,7 @@ let running: Promise<void> | null = null;
 
 export function noteReadiness(r: Readiness | null): void {
   lastAt = Date.now();
-  setupNotReady$.set(r ? r.notReady : null);
+  setupNotReady$.set(r ? setupCards(r).length : null);
 }
 
 /** The Setup API for the connected library server, or null when none is connected. */

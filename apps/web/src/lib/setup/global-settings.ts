@@ -5,12 +5,13 @@
  */
 
 /**
- * Settings › Setup: the settings shared by every device (synced "global" settings,
+ * The settings shared by every device (synced "global" settings,
  * lib/sync/settings-registry.ts) that start off or empty, with how they start and why. The
  * server's own settings are listed by the server (GET /readiness). A test fails when a shared
  * setting starts off or empty and isn't listed here, or an entry names one that no longer exists.
  * Per-device preferences aren't listed: each device keeps its own, and none of them is needed
- * for a feature to work.
+ * for a feature to work. Settings › Setup no longer shows this list (its "Every setting" view was
+ * removed with the user's yes, 2026-12-13); it stays as the record a final report copies from.
  */
 
 export interface GlobalSetupEntry {
