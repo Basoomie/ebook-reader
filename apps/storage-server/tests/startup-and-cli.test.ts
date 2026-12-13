@@ -218,12 +218,16 @@ describe('token CLI', () => {
     CLI_TEST_MS,
   );
 
-  it('fails clearly on bad usage or a missing database folder', () => {
-    const env = { DB_DIR: makeTempDir('db'), DATA_DIR: makeTempDir('data') };
-    expect(cli([], env).code).toBe(1);
-    expect(cli(['token', 'create'], env).out).toContain('needs a label');
-    const missing = cli(['token', 'list'], { ...env, DB_DIR: path.join(env.DB_DIR, 'nope') });
-    expect(missing.code).toBe(1);
-    expect(missing.out).toContain('DB_DIR does not exist');
-  });
+  it(
+    'fails clearly on bad usage or a missing database folder',
+    () => {
+      const env = { DB_DIR: makeTempDir('db'), DATA_DIR: makeTempDir('data') };
+      expect(cli([], env).code).toBe(1);
+      expect(cli(['token', 'create'], env).out).toContain('needs a label');
+      const missing = cli(['token', 'list'], { ...env, DB_DIR: path.join(env.DB_DIR, 'nope') });
+      expect(missing.code).toBe(1);
+      expect(missing.out).toContain('DB_DIR does not exist');
+    },
+    CLI_TEST_MS,
+  );
 });
