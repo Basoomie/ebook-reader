@@ -33,8 +33,8 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
-import { proposalCountsByState } from '../proposal-counts';
-import { idsWithout, sidSpotShares } from '../shared-ids/pass';
+import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
+import { ID_PASS_MORE, idsWithout, sidSpotShares } from '../shared-ids/pass';
 import type { Stage2Batches } from '../stage2-batches';
 import type { Stage4Analysis } from '../stage4/analysis';
 import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
@@ -42,6 +42,7 @@ import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
 import type { Stage2Book } from '../stage2-snapshot';
 import { absorbNativelySeries, IdKinds } from './id-kind';
+import { creditsDiffer } from './kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
 import type { OpenbdRecord, WvVerdict } from './rules';
 import {
@@ -50,6 +51,9 @@ import {
   followedWrong,
   hasKindTag,
   isbnMisfit,
+  judgeIsbn,
+  namedInRecord,
+  recordSharedByMates,
   OPENBD_BATCH,
   ownEntryIsbn,
   type OwnEntry,
@@ -109,6 +113,20 @@ const RETRY_MAX_MS = 2 * 3600_000;
 const TRIES = 6;
 const ANALYSIS_PREFIX = 'wrong-volume:';
 export const wvAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+/**
+ * The daily run's own pass over its books (one pipeline P1): its changes are under
+ * `wrong-volume:new:<the arrivals run>`, its rows under the library's id + this.
+ */
+const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
+export const WV_NEW_KEY = '#new';
+/**
+ * The version of this card's rules (rules.ts, kind.ts, id-kind.ts, openbd.ts and the decisions
+ * in this file). Bump it with any change to what the card removes or puts back:
+ * tests/pipeline-ids.test.ts fails when those files change without it. The daily run writes this
+ * card's removals only while this is the version whose whole-library spot check the user passed
+ * (the user, 2026-12-13: "approved rules"); after a bump it only lists them.
+ */
+export const WV_RULES_VERSION = 2;
 
 /** A Calibre ISBN as a 13-digit ISBN (hyphens, spaces and ISBN-10 accepted), else null. */
 export function isbn13Of(v: string | null | undefined): string | null {
@@ -125,6 +143,10 @@ export function peopleOf(book: Stage2Book | null): { authors: string[]; illustra
 
 export interface WvProgress {
   run: number;
+  /** The rules' version the run was started under (absent: a run from before versions). */
+  rules?: number;
+  /** The daily run's pass: the books it looks at (the run's, and those it listed before). */
+  scope?: string[];
   libraryId: string | null;
   phase: WvPhase;
   /** select: the last Calibre id read; propose: the last uuid. */
@@ -207,6 +229,11 @@ export interface WrongVolumeDeps {
   libraryId: string;
   /** Why a write must wait now (a batch open, stages 1-3 writing, the safety checks), else null. */
   writeWait: (libraryId: string) => string | null;
+  /**
+   * The daily run's pass (one pipeline P1): only the books it is given, the same decisions, its
+   * own rows, no spot check (it writes only under rules whose spot check the user passed).
+   */
+  scoped?: boolean;
   log?: (m: string) => void;
 }
 
@@ -261,6 +288,9 @@ export function wvSpotOrderKey(run: number, uuid: string, key: string): string {
 export class WrongVolumePass {
   private readonly db: Database.Database;
   private readonly lib: string;
+  /** The key of this pass's own rows (state, books, spot): the library, or the daily pass's. */
+  private readonly key: string;
+  private readonly scoped: boolean;
   /** The snapshot's Calibre ids in order, kept while the snapshot is the same. */
   private ids: { stamp: number; list: number[] } | null = null;
   private readonly kinds: IdKinds;
@@ -272,6 +302,8 @@ export class WrongVolumePass {
   constructor(private readonly deps: WrongVolumeDeps) {
     this.db = deps.db;
     this.lib = deps.libraryId;
+    this.scoped = !!deps.scoped;
+    this.key = this.scoped ? deps.libraryId + WV_NEW_KEY : deps.libraryId;
     this.kinds = new IdKinds(deps.db, deps.queue);
   }
 
@@ -280,10 +312,10 @@ export class WrongVolumePass {
   state(): WvState {
     this.db
       .prepare(`INSERT OR IGNORE INTO wrong_volume_state (library_id, updated_at) VALUES (?, 0)`)
-      .run(this.lib);
+      .run(this.key);
     const r = this.db
       .prepare('SELECT * FROM wrong_volume_state WHERE library_id = ?')
-      .get(this.lib) as { mode: WvMode; progress_json: string; updated_at: number };
+      .get(this.key) as { mode: WvMode; progress_json: string; updated_at: number };
     const stored = JSON.parse(r.progress_json) as Partial<WvProgress>;
     return {
       libraryId: this.lib,
@@ -296,29 +328,52 @@ export class WrongVolumePass {
   private save(p: WvProgress): void {
     this.db
       .prepare(`INSERT OR IGNORE INTO wrong_volume_state (library_id, updated_at) VALUES (?, 0)`)
-      .run(this.lib);
+      .run(this.key);
     this.db
       .prepare(
         'UPDATE wrong_volume_state SET progress_json = ?, updated_at = ? WHERE library_id = ?',
       )
-      .run(JSON.stringify(p), Date.now(), this.lib);
+      .run(JSON.stringify(p), Date.now(), this.key);
+  }
+
+  /** This pass's analysis id for a run. */
+  aid(run: number): string {
+    return this.scoped ? `${NEW_PREFIX}${run}` : wvAnalysisId(run);
+  }
+
+  /**
+   * The rules' version whose whole-library spot check the user passed (set when the card goes On
+   * for a run made under it), or null. The daily run writes only while it is today's version.
+   */
+  approvedRules(): number | null {
+    const r = this.db
+      .prepare('SELECT approved_rules AS v FROM wrong_volume_state WHERE library_id = ?')
+      .get(this.lib) as { v: number | null } | undefined;
+    return r?.v ?? null;
   }
 
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: WvMode): void {
+    if (this.scoped) throw new Error('The daily pass follows the card: set the card');
     if (mode === 'on' && !this.spotPassed())
       throw new Error(
         'On needs the spot check first: every one of its removals marked, none wrong',
       );
     this.state();
+    // The spot check passed for a run made under today's rules: they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === WV_RULES_VERSION)
+      this.db
+        .prepare('UPDATE wrong_volume_state SET approved_rules = ? WHERE library_id = ?')
+        .run(WV_RULES_VERSION, this.key);
     this.db
       .prepare('UPDATE wrong_volume_state SET mode = ?, updated_at = ? WHERE library_id = ?')
-      .run(mode, Date.now(), this.lib);
+      .run(mode, Date.now(), this.key);
     this.deps.log?.(`Ids of another volume: ${mode === 'analyse' ? 'Preview' : mode}`);
   }
 
   /** A new run from the start (books added or changed since). Refused while writing. */
   again(): void {
+    if (this.scoped) throw new Error('The daily pass starts with a new-arrivals run');
     const p = this.state().progress;
     if (p.phase === 'write')
       throw new Error('The removals are being written: wait for that to end');
@@ -328,13 +383,17 @@ export class WrongVolumePass {
 
   private startRun(fresh: WvProgress): void {
     const db = this.db;
+    fresh.rules = WV_RULES_VERSION;
+    // The whole-library run starts from nothing (the daily pass's open changes too: it judges
+    // those books itself); the daily pass removes only its own.
+    const mine = this.scoped ? NEW_PREFIX : ANALYSIS_PREFIX;
     db.transaction(() => {
       db.prepare(
         `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
-           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+           AND analysis_id LIKE '${mine}%' AND state = 'proposed' AND batch_id IS NULL`,
       ).run(this.lib);
-      db.prepare('DELETE FROM wrong_volume_books WHERE library_id = ?').run(this.lib);
-      db.prepare('DELETE FROM wrong_volume_spot WHERE library_id = ?').run(this.lib);
+      db.prepare('DELETE FROM wrong_volume_books WHERE library_id = ?').run(this.key);
+      db.prepare('DELETE FROM wrong_volume_spot WHERE library_id = ?').run(this.key);
       this.save(fresh);
     })();
   }
@@ -344,6 +403,8 @@ export class WrongVolumePass {
     const st = this.state();
     if (st.mode === 'off') return 'idle';
     const p = st.progress;
+    // The daily pass runs only when a new-arrivals run starts it (forRun).
+    if (this.scoped && !p.scope) return 'idle';
     if (p.libraryId !== this.lib) {
       this.startRun(emptyWvProgress(p.run + (p.libraryId ? 1 : 0), this.lib));
       return 'more';
@@ -412,8 +473,14 @@ export class WrongVolumePass {
   private snapshotIds(): number[] {
     const a = this.deps.analysis;
     const stamp = a.snapshotStamp(this.lib);
-    if (this.ids?.stamp !== stamp) {
-      const list = [...a.loadSnapshot(this.lib).books.keys()].sort((x, y) => x - y);
+    if (this.ids?.stamp !== stamp || this.scoped) {
+      const snap = a.loadSnapshot(this.lib);
+      const list = this.scoped
+        ? (this.state().progress.scope ?? [])
+            .map((u) => a.snapshotBook(this.lib, u)?.calibreId)
+            .filter((id): id is number => id !== undefined && snap.books.has(id))
+            .sort((x, y) => x - y)
+        : [...snap.books.keys()].sort((x, y) => x - y);
       this.ids = { stamp, list };
     }
     return this.ids.list;
@@ -471,7 +538,7 @@ export class WrongVolumePass {
       p.ask.total = (
         this.db
           .prepare(`SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ?`)
-          .get(this.lib) as { n: number }
+          .get(this.key) as { n: number }
       ).n;
       this.next(p, 'ask');
       return 'more';
@@ -505,7 +572,7 @@ export class WrongVolumePass {
           continue;
         }
         put.run(
-          this.lib,
+          this.key,
           b.uuid,
           b.calibreId,
           isbn ?? '',
@@ -532,7 +599,7 @@ export class WrongVolumePass {
         `SELECT calibre_uuid, isbn FROM wrong_volume_books WHERE library_id = ? AND state = 'open'
          ORDER BY calibre_uuid LIMIT ${OPENBD_BATCH}`,
       )
-      .all(this.lib) as { calibre_uuid: string; isbn: string }[];
+      .all(this.key) as { calibre_uuid: string; isbn: string }[];
     if (open.length) {
       const set = db.prepare(
         `UPDATE wrong_volume_books SET state = ?, request_id = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
@@ -551,9 +618,9 @@ export class WrongVolumePass {
       if (q) p.ask.requests++;
       db.transaction(() => {
         for (const r of open)
-          if (q && ask.includes(r)) set.run('asked', q.id, Date.now(), this.lib, r.calibre_uuid);
+          if (q && ask.includes(r)) set.run('asked', q.id, Date.now(), this.key, r.calibre_uuid);
           else {
-            set.run('answered', null, Date.now(), this.lib, r.calibre_uuid);
+            set.run('answered', null, Date.now(), this.key, r.calibre_uuid);
             p.ask.answered++;
           }
       })();
@@ -568,7 +635,7 @@ export class WrongVolumePass {
          WHERE b.library_id = ? AND b.state = 'asked' AND r.state IN ('done', 'gone', 'failed')
          GROUP BY b.request_id LIMIT 20`,
       )
-      .all(this.lib) as { id: number; rstate: string; site: string; tries: number }[];
+      .all(this.key) as { id: number; rstate: string; site: string; tries: number }[];
     // At least one request a step: the slice is measured from the step's start, and reading the
     // waiting list alone took longer than a slice with 28,652 books asked (the rehearsal of
     // 2026-11-30: the step went on without absorbing anything).
@@ -579,7 +646,7 @@ export class WrongVolumePass {
         this.deps.queue.requeue(r.id, WV_PRIORITY, Date.now(), Date.now() + wait);
         db.prepare(
           `UPDATE wrong_volume_books SET tries = tries + 1, updated_at = ? WHERE library_id = ? AND request_id = ? AND state = 'asked'`,
-        ).run(Date.now(), this.lib, r.id);
+        ).run(Date.now(), this.key, r.id);
         continue;
       }
       // An Amazon product page (its credits, asked by decide) is stored by the queue itself; a
@@ -592,7 +659,7 @@ export class WrongVolumePass {
         .prepare(
           `UPDATE wrong_volume_books SET state = ?, updated_at = ? WHERE library_id = ? AND request_id = ? AND state = 'asked'`,
         )
-        .run(ok ? 'answered' : 'refused', Date.now(), this.lib, r.id).changes;
+        .run(ok ? 'answered' : 'refused', Date.now(), this.key, r.id).changes;
       p.ask.answered += n;
     }
     const waiting = (
@@ -600,7 +667,7 @@ export class WrongVolumePass {
         .prepare(
           `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state = 'asked'`,
         )
-        .get(this.lib) as { n: number }
+        .get(this.key) as { n: number }
     ).n;
     if (waiting) return reqs.length ? 'more' : 'wait';
     // Back from decide (Amazon pages it asked for): the books already judged count as done.
@@ -611,7 +678,7 @@ export class WrongVolumePass {
           .prepare(
             `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state IN ('answered', 'refused')`,
           )
-          .get(this.lib) as { n: number }
+          .get(this.key) as { n: number }
       ).n;
     this.next(p, 'decide');
     return 'more';
@@ -622,6 +689,38 @@ export class WrongVolumePass {
   /** The reader's character count of a book (null: not counted, or not in the reader). */
   private charsOf(uuid: string): number | null {
     return readerChars(this.deps.main, this.lib, uuid);
+  }
+
+  /**
+   * The other books of the book's series in this library (the reader's index, by the series
+   * index: a handful of rows) with the title their own ISBN's openBD record carries.
+   */
+  private seriesMates(
+    uuid: string,
+  ): { isbn: string; number: number | null; recordTitle: string }[] {
+    const main = this.deps.main;
+    if (!main) return [];
+    const rows = main
+      .prepare(
+        `SELECT m.title AS title, se.name AS series, i.value AS isbn
+         FROM book_sources s
+         JOIN books b ON b.id = s.book_id
+         JOIN series se ON se.id = b.series_id
+         JOIN books m ON m.series_id = b.series_id AND m.id <> b.id
+         JOIN book_sources ms ON ms.book_id = m.id AND ms.kind = 'calibre' AND ms.library_id = s.library_id
+           AND ms.missing_at IS NULL
+         JOIN book_identifiers i ON i.book_id = m.id AND i.type = 'isbn'
+         WHERE s.kind = 'calibre' AND s.library_id = ? AND s.calibre_uuid = ?`,
+      )
+      .all(this.lib, uuid) as { title: string; series: string; isbn: string }[];
+    const out: { isbn: string; number: number | null; recordTitle: string }[] = [];
+    for (const r of rows) {
+      const isbn = isbn13Of(r.isbn);
+      const rec = isbn ? openbdRecord(this.db, isbn) : null;
+      if (isbn && rec)
+        out.push({ isbn, number: bookNumber(r.title, r.series), recordTitle: rec.title });
+    }
+    return out;
   }
 
   /** The book's ISBN against its record: another volume, or the other kind of edition. */
@@ -667,7 +766,42 @@ export class WrongVolumePass {
     let recordNumber: number | null = null;
     if (isbn) {
       const rec = openbdRecord(this.db, isbn);
-      const j = this.misfit(uuid, title, series, book, rec ?? null);
+      let j = this.misfit(uuid, title, series, book, rec ?? null);
+      // Rules 2: two cases where the record's title alone is no proof (rules.ts).
+      let noProof = false;
+      if (j.verdict === 'wrong' && !j.kind && rec) {
+        const named = j.recordNumber === null && namedInRecord(title, rec.notes ?? null);
+        const shared =
+          j.recordNumber !== null &&
+          recordSharedByMates(rec, j.recordNumber, this.seriesMates(uuid));
+        if (named || shared) {
+          noProof = true;
+          j = {
+            ...j,
+            verdict: 'unknown',
+            why: named
+              ? "the record's own text names this title"
+              : 'openBD gives several ISBNs of the series this same title',
+          };
+        }
+      }
+      // Rules 2: a manga printed in a 文庫 edition (のぞき屋 in 小学館文庫, 凹村戦争 in ハヤカワ
+      // 文庫, 2026-12-13): the label says text, but the record credits everyone the manga does.
+      // Its own edition, never taken off. A novel's record lacks the manga's artist (小隊).
+      if (
+        j.verdict === 'wrong' &&
+        j.kind &&
+        rec &&
+        bookKind(book?.tags ?? [], this.charsOf(uuid)) === 'manga' &&
+        creditsDiffer('manga', peopleOf(book), rec.credits) === false
+      ) {
+        noProof = true;
+        j = {
+          ...j,
+          verdict: 'unknown',
+          why: `${j.why}, but its record credits everyone the manga does`,
+        };
+      }
       verdict = j.verdict;
       why = j.why;
       recordTitle = rec?.title ?? null;
@@ -677,7 +811,7 @@ export class WrongVolumePass {
       // Also over a "right" that only the kind of edition gave (isbnMisfit: a novel's ISBN on a
       // novel says nothing of the volume); a record that is the book's own volume never meets
       // D3's conditions.
-      if (j.verdict !== 'wrong' && rec) {
+      if (j.verdict !== 'wrong' && rec && !noProof) {
         const d3 = ownEntryIsbn(
           { title, series, index: this.seriesIndexOf(book) },
           isbn,
@@ -840,7 +974,7 @@ export class WrongVolumePass {
         `SELECT * FROM wrong_volume_books WHERE library_id = ? AND state IN ('answered', 'refused')
          LIMIT ${ROWS}`,
       )
-      .all(this.lib) as BookRow[];
+      .all(this.key) as BookRow[];
     if (!rows.length) {
       this.flushIsbnAsks(p);
       // Amazon pages asked for their credits, ISBNs Natively pages name: read them, then judge
@@ -850,7 +984,7 @@ export class WrongVolumePass {
           .prepare(
             `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state = 'asked'`,
           )
-          .get(this.lib) as { n: number }
+          .get(this.key) as { n: number }
       ).n;
       if (asked) {
         this.next(p, 'ask');
@@ -884,7 +1018,7 @@ export class WrongVolumePass {
             null,
             null,
             Date.now(),
-            this.lib,
+            this.key,
             r.calibre_uuid,
           );
           continue;
@@ -911,14 +1045,14 @@ export class WrongVolumePass {
             null,
           );
           if (q.state === 'queued' || q.state === 'leased') {
-            toAsk.run(q.id, Date.now(), this.lib, r.calibre_uuid);
+            toAsk.run(q.id, Date.now(), this.key, r.calibre_uuid);
             continue;
           }
         }
         if (j.askIsbn && r.state !== 'refused') {
           // Waits for the ISBN its Natively page names: asked with the others (flushIsbnAsks).
           this.pendingIsbns.set(r.calibre_uuid, j.askIsbn);
-          toAsk.run(null, Date.now(), this.lib, r.calibre_uuid);
+          toAsk.run(null, Date.now(), this.key, r.calibre_uuid);
           continue;
         }
         p.decide.done++;
@@ -931,7 +1065,7 @@ export class WrongVolumePass {
           Object.keys(j.ids).length ? JSON.stringify(j.ids) : null,
           j.adds ? JSON.stringify(j.adds) : null,
           Date.now(),
-          this.lib,
+          this.key,
           r.calibre_uuid,
         );
       }
@@ -968,18 +1102,18 @@ export class WrongVolumePass {
           null,
         );
         if (q.state === 'queued' || q.state === 'leased') {
-          for (const [uuid] of part) setReq.run(q.id, Date.now(), this.lib, uuid);
+          for (const [uuid] of part) setReq.run(q.id, Date.now(), this.key, uuid);
           p.ask.requests++;
         } else {
           if (q.state === 'done') absorbOpenbd(db, this.deps.queue, q.id);
-          for (const [uuid] of part) back.run(Date.now(), this.lib, uuid);
+          for (const [uuid] of part) back.run(Date.now(), this.key, uuid);
         }
       }
       // Waiting with no request: gathered before a restart.
       db.prepare(
         `UPDATE wrong_volume_books SET state = 'answered', updated_at = ?
          WHERE library_id = ? AND state = 'asked' AND request_id IS NULL`,
-      ).run(Date.now(), this.lib);
+      ).run(Date.now(), this.key);
     })();
   }
 
@@ -989,7 +1123,7 @@ export class WrongVolumePass {
       .prepare(
         `SELECT verdict, COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state = 'judged' GROUP BY verdict`,
       )
-      .all(this.lib) as { verdict: string; n: number }[])
+      .all(this.key) as { verdict: string; n: number }[])
       v[r.verdict] = r.n;
     p.verdicts = v;
     const k: Record<string, number> = {};
@@ -998,7 +1132,7 @@ export class WrongVolumePass {
         `SELECT removals_json FROM wrong_volume_books INDEXED BY wrong_volume_books_verdict
          WHERE library_id = ? AND verdict = 'wrong'`,
       )
-      .all(this.lib) as { removals_json: string | null }[])
+      .all(this.key) as { removals_json: string | null }[])
       for (const key of Object.keys(JSON.parse(r.removals_json ?? '{}')))
         k[key] = (k[key] ?? 0) + 1;
     p.removals = k;
@@ -1021,9 +1155,9 @@ export class WrongVolumePass {
     const lib = this.lib;
     const row = db
       .prepare(`SELECT * FROM wrong_volume_books WHERE library_id = ? AND calibre_uuid = ?`)
-      .get(lib, uuid) as BookRow | undefined;
+      .get(this.key, uuid) as BookRow | undefined;
     const book = this.deps.analysis.snapshotBook(lib, uuid);
-    const aid = wvAnalysisId(run);
+    const aid = this.aid(run);
     const rows = db
       .prepare(
         `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
@@ -1050,7 +1184,7 @@ export class WrongVolumePass {
     );
     if (rows.some((r) => ours(r) && r.state === 'undone')) {
       dropMine();
-      setOutcome.run(0, 'undone', Date.now(), lib, uuid);
+      setOutcome.run(0, 'undone', Date.now(), this.key, uuid);
       return 'undone';
     }
     // Judged again from the book as it is now.
@@ -1076,7 +1210,7 @@ export class WrongVolumePass {
       JSON.stringify(again.adds ?? {}) !== JSON.stringify(JSON.parse(row.adds_json ?? '{}'))
     ) {
       dropMine();
-      setOutcome.run(0, 'changed', Date.now(), lib, uuid);
+      setOutcome.run(0, 'changed', Date.now(), this.key, uuid);
       return 'changed';
     }
     const other = rows.some(
@@ -1103,7 +1237,7 @@ export class WrongVolumePass {
       else if (!Object.keys(removed).length) out = 'nothing';
       else if (other) out = 'held';
       if (out !== 'proposed') {
-        setOutcome.run(0, out, now, lib, uuid);
+        setOutcome.run(0, out, now, this.key, uuid);
         return;
       }
       db.prepare(
@@ -1129,7 +1263,7 @@ export class WrongVolumePass {
         now,
         now,
       );
-      setOutcome.run(1, 'proposed', now, lib, uuid);
+      setOutcome.run(1, 'proposed', now, this.key, uuid);
     })();
     return out;
   }
@@ -1140,7 +1274,7 @@ export class WrongVolumePass {
         `SELECT calibre_uuid FROM wrong_volume_books INDEXED BY wrong_volume_books_verdict
          WHERE library_id = ? AND verdict = 'wrong' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT ${ROWS}`,
       )
-      .all(this.lib, p.cursor) as { calibre_uuid: string }[];
+      .all(this.key, p.cursor) as { calibre_uuid: string }[];
     if (p.cursor === '')
       p.propose = {
         done: 0,
@@ -1169,7 +1303,11 @@ export class WrongVolumePass {
   private proposeStep(p: WvProgress): WvStep {
     if (this.proposeChunk(p)) return 'more';
     p.propose.restored = this.restore(p.run);
-    this.next(p, p.propose.proposed + p.propose.restored > 0 ? 'spot' : 'done');
+    const any = p.propose.proposed + p.propose.restored > 0;
+    // The daily pass has no spot check of its own: On (the card On under approved rules) writes,
+    // Preview leaves its changes listed.
+    if (this.scoped) this.next(p, any && this.state().mode === 'on' ? 'write' : 'done');
+    else this.next(p, any ? 'spot' : 'done');
     return 'more';
   }
 
@@ -1186,7 +1324,7 @@ export class WrongVolumePass {
     const db = this.db;
     const lib = this.lib;
     const a = this.deps.analysis;
-    const aid = wvAnalysisId(run);
+    const aid = this.aid(run);
     const taken = db
       .prepare(
         `SELECT calibre_uuid AS u, json_extract(evidence_json, '$.removed.isbn') AS isbn, MAX(id) AS id
@@ -1196,6 +1334,7 @@ export class WrongVolumePass {
          GROUP BY calibre_uuid, isbn`,
       )
       .all(lib) as { u: string; isbn: string; id: number }[];
+    const scope = this.scoped ? new Set(this.state().progress.scope ?? []) : null;
     // Made again from the start each time (from the book as it is now).
     db.transaction(() => {
       db.prepare(
@@ -1205,11 +1344,12 @@ export class WrongVolumePass {
       ).run(lib, aid);
       db.prepare(
         `UPDATE wrong_volume_books SET proposed = 0 WHERE library_id = ? AND outcome = 'restore'`,
-      ).run(lib);
+      ).run(this.key);
     })();
     let n = 0;
     const held = typeof a.heldElsewhere === 'function' ? a.heldElsewhere.bind(a) : null;
     for (const t of taken) {
+      if (scope && !scope.has(t.u)) continue;
       const book = a.snapshotBook(lib, t.u);
       if (!book || book.identifiers.isbn) continue;
       const isbn = isbn13Of(t.isbn);
@@ -1219,6 +1359,23 @@ export class WrongVolumePass {
       const series = a.calibreExtras(lib, book.calibreId)?.series ?? null;
       const j = this.misfit(t.u, book.title, series, book, rec);
       if (j.verdict === 'wrong' || j.unproven) continue;
+      // Rules 2: an ISBN taken off as another volume's (by its record's number, D3's RanobeDB
+      // entry included) goes back only when its record IS the book's volume. "Can't tell" or
+      // "the same kind of edition" is no reason: a Look again after D3's write proposed back 17
+      // other volumes' ISBNs (the proof run of 2026-12-13).
+      const byNumber = (
+        db
+          .prepare(
+            `SELECT json_extract(evidence_json, '$.recordNumber') AS n FROM proposed_changes WHERE id = ?`,
+          )
+          .get(t.id) as { n: number | null } | undefined
+      )?.n;
+      if (
+        byNumber !== null &&
+        byNumber !== undefined &&
+        judgeIsbn({ title: book.title, series, chars: this.charsOf(t.u) }, rec).verdict !== 'right'
+      )
+        continue;
       const rows = db
         .prepare(
           `SELECT id, state, analysis_id, json_extract(evidence_json, '$.restored') AS restored
@@ -1268,7 +1425,7 @@ export class WrongVolumePass {
              book_number, state, verdict, record_title, why, proposed, outcome, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'judged', 'right', ?, ?, 1, 'restore', ?)`,
         ).run(
-          lib,
+          this.key,
           t.u,
           book.calibreId,
           isbn,
@@ -1308,7 +1465,7 @@ export class WrongVolumePass {
         `SELECT calibre_uuid, removals_json FROM wrong_volume_books INDEXED BY wrong_volume_books_verdict
          WHERE library_id = ? AND verdict = 'wrong' AND proposed = 1`,
       )
-      .all(this.lib) as { calibre_uuid: string; removals_json: string | null }[];
+      .all(this.key) as { calibre_uuid: string; removals_json: string | null }[];
     const by: Record<string, { uuid: string; key: string }[]> = {};
     for (const r of rows)
       for (const key of Object.keys(JSON.parse(r.removals_json ?? '{}')))
@@ -1327,17 +1484,17 @@ export class WrongVolumePass {
         `SELECT calibre_uuid FROM wrong_volume_books WHERE library_id = ? AND outcome = 'restore' AND proposed = 1
          ORDER BY calibre_uuid`,
       )
-      .all(this.lib) as { calibre_uuid: string }[];
+      .all(this.key) as { calibre_uuid: string }[];
     let pos = 0;
     db.transaction(() => {
-      db.prepare('DELETE FROM wrong_volume_spot WHERE library_id = ?').run(this.lib);
-      for (const r of restores) put.run(this.lib, r.calibre_uuid, 'restore', pos++);
+      db.prepare('DELETE FROM wrong_volume_spot WHERE library_id = ?').run(this.key);
+      for (const r of restores) put.run(this.key, r.calibre_uuid, 'restore', pos++);
       for (const s of Object.keys(by).sort()) {
         const pick = by[s]
           .map((x) => ({ x, k: wvSpotOrderKey(p.run, x.uuid, x.key) }))
           .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
           .slice(0, shares[s] ?? 0);
-        for (const { x } of pick) put.run(this.lib, x.uuid, x.key, pos++);
+        for (const { x } of pick) put.run(this.key, x.uuid, x.key, pos++);
       }
     })();
     p.spot.drawnAt = Date.now();
@@ -1350,7 +1507,7 @@ export class WrongVolumePass {
       .prepare(
         'SELECT verdict, COUNT(*) AS n FROM wrong_volume_spot WHERE library_id = ? GROUP BY verdict',
       )
-      .all(this.lib) as { verdict: string | null; n: number }[];
+      .all(this.key) as { verdict: string | null; n: number }[];
     const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
     const size = rows.reduce((a, r) => a + r.n, 0);
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
@@ -1370,7 +1527,7 @@ export class WrongVolumePass {
       .prepare(
         'UPDATE wrong_volume_spot SET verdict = ?, decided_at = ? WHERE library_id = ? AND calibre_uuid = ? AND key = ?',
       )
-      .run(verdict, verdict ? Date.now() : null, this.lib, uuid, key);
+      .run(verdict, verdict ? Date.now() : null, this.key, uuid, key);
     if (r.changes === 0) throw new Error('Not one of the spot check’s removals');
     if (st.mode === 'on' && !this.spotPassed()) this.setMode('analyse');
   }
@@ -1391,7 +1548,7 @@ export class WrongVolumePass {
       p.write.waiting = wait;
       return 'wait';
     }
-    const r = await this.deps.batches.plan(this.lib, { analysisId: wvAnalysisId(p.run) });
+    const r = await this.deps.batches.plan(this.lib, { analysisId: this.aid(p.run) });
     if (r.batch) {
       p.write.batches.push(r.batch.id);
       p.write.waiting = 'A batch is being applied';
@@ -1406,6 +1563,91 @@ export class WrongVolumePass {
     p.write.finishedAt = Date.now();
     this.next(p, 'done');
     return 'more';
+  }
+
+  // ------------------------------------------------------------ the daily run's pass
+
+  /**
+   * The daily pass for a new-arrivals run: the run's books (and those it listed before and never
+   * wrote) judged as the whole-library run judges them, then written (`write`: the card is On
+   * and today's rules are the approved ones) or left listed. Returns why the run must wait, or
+   * null when this run's part is done.
+   */
+  async forRun(run: number, uuids: string[], write: boolean): Promise<string | null> {
+    if (!this.scoped) throw new Error('forRun is the daily pass’s');
+    const st = this.state();
+    if (st.progress.run !== run || !st.progress.scope) {
+      if (st.progress.phase === 'write' && st.progress.scope)
+        return 'An earlier run’s id removals are being written';
+      // Books it listed before and never wrote are judged again with this run's.
+      const listed = (
+        this.db
+          .prepare(
+            `SELECT DISTINCT calibre_uuid AS u FROM proposed_changes
+             WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
+               AND analysis_id LIKE '${NEW_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+          )
+          .all(this.lib) as { u: string }[]
+      ).map((r) => r.u);
+      // Books openBD never answered for last time are asked again (never left unjudged for good
+      // because openBD was down that day).
+      const unanswered = (
+        this.db
+          .prepare(
+            `SELECT calibre_uuid AS u FROM wrong_volume_books
+             WHERE library_id = ? AND verdict = 'unknown' AND why = 'openBD never answered'`,
+          )
+          .all(this.key) as { u: string }[]
+      ).map((r) => r.u);
+      const fresh = emptyWvProgress(run, this.lib);
+      fresh.scope = [...new Set([...uuids, ...listed, ...unanswered])].sort();
+      this.startRun(fresh);
+    }
+    const mode: WvMode = write ? 'on' : 'analyse';
+    if (this.state().mode !== mode)
+      this.db
+        .prepare('UPDATE wrong_volume_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+        .run(mode, Date.now(), this.key);
+    const t0 = performance.now();
+    for (;;) {
+      const r = await this.step();
+      const p = this.state().progress;
+      if (p.phase === 'done') return null;
+      if (r === 'wait')
+        return p.phase === 'write'
+          ? (p.write.waiting ?? 'Writing the id removals')
+          : 'Waiting for the ids’ own records (openBD, Amazon)';
+      if (r === 'idle') return null;
+      // A slice of the run's turn: the run's loop comes back for the rest.
+      if (performance.now() - t0 > 200) return ID_PASS_MORE;
+    }
+  }
+
+  /** The daily pass as the card shows it: its last run and what it listed or wrote. */
+  daily(): {
+    run: number | null;
+    phase: WvPhase;
+    books: number;
+    listed: number;
+    written: number;
+    waiting: string | null;
+  } {
+    const p = this.state().progress;
+    const counts = proposalCountsByPrefix(this.db, {
+      library: this.lib,
+      stage: 4,
+      prefix: NEW_PREFIX,
+      field: 'identifiers',
+      states: ['proposed', 'queued', 'applied'],
+    });
+    return {
+      run: p.scope ? p.run : null,
+      phase: p.phase,
+      books: p.scope?.length ?? 0,
+      listed: (counts.proposed ?? 0) + (counts.queued ?? 0),
+      written: counts.applied ?? 0,
+      waiting: p.phase === 'write' ? p.write.waiting : null,
+    };
   }
 
   // ------------------------------------------------------------ the page
@@ -1436,7 +1678,7 @@ export class WrongVolumePass {
     const total = (
       this.db
         .prepare(`SELECT COUNT(*) AS n FROM wrong_volume_books WHERE ${where}`)
-        .get(this.lib) as {
+        .get(this.key) as {
         n: number;
       }
     ).n;
@@ -1445,7 +1687,7 @@ export class WrongVolumePass {
         .prepare(
           `SELECT * FROM wrong_volume_books WHERE ${where} ORDER BY series, book_number, calibre_uuid LIMIT ? OFFSET ?`,
         )
-        .all(this.lib, limit, offset) as BookRow[]
+        .all(this.key, limit, offset) as BookRow[]
     ).map((r) => this.viewOf(r));
     return { total, items };
   }
@@ -1457,7 +1699,7 @@ export class WrongVolumePass {
          JOIN wrong_volume_books b ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid
          WHERE s.library_id = ? ORDER BY s.position`,
       )
-      .all(this.lib) as (BookRow & { spot_key: string; spot_verdict: 'right' | 'wrong' | null })[];
+      .all(this.key) as (BookRow & { spot_key: string; spot_verdict: 'right' | 'wrong' | null })[];
     return rows.map((r) => ({ key: r.spot_key, verdict: r.spot_verdict, book: this.viewOf(r) }));
   }
 
@@ -1466,7 +1708,7 @@ export class WrongVolumePass {
     return proposalCountsByState(this.db, {
       library: this.lib,
       stage: 4,
-      analysis: wvAnalysisId(run),
+      analysis: this.aid(run),
       fields: ['identifiers'],
       states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
     });
@@ -1484,7 +1726,7 @@ export class WrongVolumePass {
               .prepare(
                 `SELECT COUNT(*) AS n FROM wrong_volume_books WHERE library_id = ? AND state IN ('open', 'asked')`,
               )
-              .get(this.lib) as { n: number }
+              .get(this.key) as { n: number }
           ).n
         : 0;
     return {
@@ -1498,6 +1740,7 @@ export class WrongVolumePass {
       proposals,
       spot: { ...this.spotCounts(), passed: this.spotPassed() },
       spotSize: WV_SPOT_SIZE,
+      rules: { version: WV_RULES_VERSION, approved: this.approvedRules() },
     };
   }
 }

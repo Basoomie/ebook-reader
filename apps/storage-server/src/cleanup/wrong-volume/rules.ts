@@ -25,6 +25,11 @@ export interface OpenbdRecord {
   publisher: string | null;
   /** The people it credits (onix Contributor); null when stored before they were read. */
   credits: string[] | null;
+  /**
+   * The record's own texts (onix TextContent: its contents and blurbs, cut to 4,000 characters);
+   * null when stored before they were read (cleanup.db 78).
+   */
+  notes?: string | null;
 }
 
 /** The number the book's own title prints in its series; a title that is the series name is 1. */
@@ -221,6 +226,38 @@ export function otherSubtitle(
   if (sub.length < 4 || !series || extra < 4) return null;
   for (let i = 0; i + 3 <= sub.length; i++) if (own.includes(sub.slice(i, i + 3))) return null;
   return `the record is volume ${m[1]} (${m[2]})`;
+}
+
+/**
+ * Rules 2 of the card (pass.ts judgeBook; stage 4's guard is as before): a book titled by its
+ * volume's subtitle alone (「ちょっと困った訪問者」 for 「新米錬金術師の店舗経営. 04」, 2026-12-13)
+ * shares no word with its record's title, but the record's own text names it: never another book.
+ * The record's own text carries the book's whole title (four characters or more).
+ */
+export function namedInRecord(title: string, notes: string | null): boolean {
+  const own = plain(title);
+  return !!notes && [...own].length >= 4 && plain(notes).includes(own);
+}
+
+/**
+ * Rules 2: the publisher registered several ISBNs of one series under the same title
+ * (ドラえもん 10-26 all 「ドラえもん 1」, 2026-12-13): a record whose exact title another book of
+ * the series holds under another ISBN, that book printing another number than the record's, tells
+ * no volumes apart. `mates`: the series' other books with their ISBN's record title.
+ */
+export function recordSharedByMates(
+  record: { isbn: string; title: string },
+  recordNumber: number,
+  mates: { isbn: string; number: number | null; recordTitle: string }[],
+): boolean {
+  const t = record.title.normalize('NFKC').trim();
+  return mates.some(
+    (m) =>
+      m.isbn !== record.isbn &&
+      m.number !== null &&
+      m.number !== recordNumber &&
+      m.recordTitle.normalize('NFKC').trim() === t,
+  );
 }
 
 /** The book's ISBN against its openBD record (null: openBD has none). */
@@ -496,12 +533,20 @@ export function parseOpenbd(body: string): Map<string, OpenbdRecord> {
     const credits = (Array.isArray(contributors) ? contributors : [])
       .map((c) => str((c as { PersonName?: { content?: unknown } })?.PersonName?.content))
       .filter((n): n is string => n !== null);
+    const texts = (x as { onix?: { CollateralDetail?: { TextContent?: unknown } } } | null)?.onix
+      ?.CollateralDetail?.TextContent;
+    const notes = (Array.isArray(texts) ? texts : [])
+      .map((t) => str((t as { Text?: unknown })?.Text))
+      .filter((n): n is string => n !== null)
+      .join('\n')
+      .slice(0, 4000);
     out.set(s.isbn.replace(/[^0-9X]/gi, ''), {
       isbn: s.isbn.replace(/[^0-9X]/gi, ''),
       title: str(s.title) ?? '',
       label: str(s.series),
       publisher: str(s.publisher),
       credits,
+      notes,
     });
   }
   return out;

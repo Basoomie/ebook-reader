@@ -62,6 +62,7 @@ const NEEDS: Record<string, Need[]> = {
   write2: ['batch'],
   write4: ['batch'],
   write5: ['batch'],
+  ids: ['fetch', 'batch'],
   move: ['batch'],
   langmove: ['batch'],
 };

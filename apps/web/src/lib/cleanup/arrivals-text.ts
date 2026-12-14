@@ -151,6 +151,7 @@ export const PHASE_LABELS: Record<string, string> = {
   check: 'Checking what was written against Calibre',
   move: 'Moving manga to the manga library',
   langmove: 'Moving books in English to the English library',
+  ids: 'Checking the new books’ ids against their own records',
   report: 'Writing the report',
   done: 'Done'
 };

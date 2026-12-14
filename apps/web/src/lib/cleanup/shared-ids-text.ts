@@ -10,6 +10,7 @@
  */
 import { BOOK_LINKS } from '$lib/book-links/links';
 import { etaText, n, type ProgressBar } from './cleanup-text';
+import type { DailyIds, IdRules } from './daily-ids-text';
 
 export type SidMode = 'off' | 'analyse' | 'on';
 export type SidPhase = 'groups' | 'decide' | 'lookup' | 'propose' | 'spot' | 'write' | 'done';
@@ -18,6 +19,9 @@ export type SidHow = 'evidence' | 'record' | 'elsewhere';
 
 export interface SidStatus {
   mode: SidMode;
+  /** One pipeline P1: the rules' version and the approved one; the daily run's pass. */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   pausedReason: string | null;
   pausedDetail: string | null;
   stage4Done: boolean;

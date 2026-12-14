@@ -4543,6 +4543,30 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE old_cover_path IS NOT NULL;
     `,
   },
+  {
+    version: 77,
+    name: 'One pipeline P1: the id cards on the daily run, under approved rules',
+    // The daily new-arrivals run gives its books the two id cards ("Ids of another volume", "Ids
+    // on several books"). It writes a card's removals only while the card's rules are the version
+    // whose whole-library spot check the user passed (the user, 2026-12-13): approved_rules holds
+    // that version, set when the card goes On for a run made under it; NULL until then (the daily
+    // run only lists). The daily pass keeps its own rows in the cards' tables under the
+    // library's id + '#new'.
+    sql: `
+      ALTER TABLE wrong_volume_state ADD COLUMN approved_rules INTEGER;
+      ALTER TABLE shared_ids_state ADD COLUMN approved_rules INTEGER;
+    `,
+  },
+  {
+    version: 78,
+    name: 'One pipeline P1: openBD records with their own texts',
+    // Ids of another volume, rules 2: a book titled by its volume's subtitle is named in its
+    // record's own text (onix TextContent), not in the record's title. NULL: read before; such
+    // a record is asked again (openbd.ts OPENBD_READ_SQL).
+    sql: `
+      ALTER TABLE openbd_records ADD COLUMN notes TEXT;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

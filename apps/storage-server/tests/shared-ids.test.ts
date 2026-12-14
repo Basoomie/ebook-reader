@@ -28,7 +28,12 @@ import {
   sameBook,
   type SidBook,
 } from '../src/cleanup/shared-ids/rules';
-import { SharedIdsPass, idsWithout, sidSpotShares } from '../src/cleanup/shared-ids/pass';
+import {
+  SID_RULES_VERSION,
+  SharedIdsPass,
+  idsWithout,
+  sidSpotShares,
+} from '../src/cleanup/shared-ids/pass';
 import { allowedUrl } from '../../cleanup-fetch/src/hosts';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -243,6 +248,48 @@ describe('shared ids: a record and the books', () => {
     expect(
       decideGroup('google', 'QF', t, none, ['『三国志』東夷伝: 解釈論文集. 下巻'], null, false),
     ).toMatchObject({ kind: 'settled', keep: ['l'] });
+  });
+
+  it('rules 2: a title stored as character codes is the title it spells', () => {
+    // manga-library 203 あの頃の青い星1 and its twin 1851 (the proof run of 2026-12-13: the record
+    // 「あの頃の青い星1」 took the Amazon id off the twin).
+    const plain = book({
+      uuid: 'p',
+      titles: ['あの頃の青い星1'],
+      series: 'あの頃の青い星',
+      index: 1,
+    });
+    const coded = book({
+      uuid: 'c',
+      titles: ['&#12354;&#12398;&#38915;&#12398;&#38738;&#12356;&#26143;1'],
+    });
+    expect(bookKey(coded.titles[0])).toBe(bookKey(plain.titles[0]));
+    expect(bookKey('&#x30B7;&#x30E5;&#x30E1;&#x30FC;&#x30EB;')).toBe(bookKey('シュメール'));
+    expect(
+      decideGroup('amazon_jp', 'B07R1TZVZK', [plain, coded], none, ['あの頃の青い星1']),
+    ).toEqual({
+      kind: 'same',
+    });
+  });
+
+  it('rules 2: a shorter copy under the same title, series and number never loses the id: listed', () => {
+    // japanese-library 22181 and 67029, 狼と香辛料XXI Spring LogIV, 113,705 and 72,025 characters.
+    const full = book({
+      uuid: 'f',
+      titles: ['狼と香辛料XXI Spring LogIV'],
+      series: '狼と香辛料',
+      index: 21,
+      chars: 113705,
+      evidence: { bookwalker: ['bw21'] },
+    });
+    const short = book({ ...full, uuid: 's', chars: 72025, evidence: {} });
+    expect(decideGroup('bookwalker', 'bw21', [full, short], none)).toMatchObject({
+      kind: 'review',
+      why: 'Two copies under one title and number, far apart in length, hold it',
+    });
+    // Another title on that number (another edition's split) is decided as before.
+    const other = book({ ...short, uuid: 'o', titles: ['狼と香辛料 Spring Log 合本'] });
+    expect(decideGroup('bookwalker', 'bw21', [full, other], none).kind).not.toBe('same');
   });
 
   it("a book's own evidence settles it before any record; two owners are review", () => {
@@ -560,6 +607,7 @@ describe('shared ids: the pass', () => {
       CREATE TABLE book_identifiers (book_id INTEGER, type TEXT, value TEXT);
       CREATE INDEX book_identifiers_type_value ON book_identifiers (type, value);
       CREATE INDEX book_sources_book ON book_sources (book_id);
+      CREATE UNIQUE INDEX book_sources_calibre ON book_sources (library_id, calibre_uuid);
     `);
     BOOKS.forEach((b, i) => {
       main
@@ -577,8 +625,9 @@ describe('shared ids: the pass', () => {
     main.close();
   });
 
-  const makePass = () =>
+  const makePass = (scoped = false) =>
     new SharedIdsPass({
+      scoped,
       db,
       main,
       analysis,
@@ -677,6 +726,80 @@ describe('shared ids: the pass', () => {
     await run(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(planned).toEqual(['shared-ids:1']);
+  });
+
+  it('the daily pass decides a run’s books’ ids as the whole-library run does, lists them, and writes only under approved rules (one pipeline P1)', async () => {
+    const byUrl = (url: string) =>
+      url.includes('isbn=9784000000017')
+        ? NDL('X物語', '2')
+        : '<html><title>X物語5 - a - Google ブックス</title><meta property="og:title" content="X物語5"></html>';
+    const groupsOf = (key: string) =>
+      db
+        .prepare(
+          'SELECT key, value, holders_json, outcome, how, why, keep_json FROM shared_ids_groups WHERE library_id = ? ORDER BY key, value',
+        )
+        .all(key) as { key: string; value: string }[];
+    const removalsOf = (key: string) =>
+      db
+        .prepare(
+          'SELECT calibre_uuid, key, value, how FROM shared_ids_removals WHERE library_id = ? ORDER BY calibre_uuid, key',
+        )
+        .all(key) as { calibre_uuid: string; key: string; value: string }[];
+    const daily = makePass(true);
+    const forRun = async (run: number, uuids: string[], write: boolean) => {
+      for (let i = 0; i < 500; i++) {
+        const why = await daily.forRun(run, uuids, write);
+        if (why === null) return;
+        if (why !== 'more') fetchAll(byUrl);
+      }
+      throw new Error('the daily pass never finished');
+    };
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    const whole = groupsOf(LIB);
+    const wholeRemovals = removalsOf(LIB);
+    const wholeNew = db
+      .prepare(
+        `SELECT calibre_uuid, new_json FROM proposed_changes WHERE analysis_id = 'shared-ids:1' ORDER BY calibre_uuid`,
+      )
+      .all();
+    // Run 7 brought x2 (its ISBN, Google id and BOOK☆WALKER id are on x1 too, the Google id on x3
+    // as well): exactly the values x2 holds, each with every holder and the card's own decision.
+    const mine = new Set(['isbn|9784000000017', 'google|GGGG11AAAA', 'bookwalker|BW']);
+    expect(p.approvedRules()).toBe(null);
+    // While the card's own run has a change of a book open, the daily pass holds its own.
+    await forRun(6, ['x2'], false);
+    expect(daily.daily()).toMatchObject({ run: 6, listed: 0, written: 0 });
+    db.prepare(`DELETE FROM proposed_changes WHERE analysis_id = 'shared-ids:1'`).run();
+    await forRun(7, ['x2'], false);
+    expect(groupsOf(LIB + '#new')).toEqual(whole.filter((g) => mine.has(`${g.key}|${g.value}`)));
+    expect(removalsOf(LIB + '#new')).toEqual(
+      wholeRemovals.filter((r) => mine.has(`${r.key}|${r.value}`)),
+    );
+    // The books that lose a value are not only the run's own: x1 and x3 held x2's ids.
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid, new_json FROM proposed_changes WHERE analysis_id = 'shared-ids:new:7' ORDER BY calibre_uuid`,
+        )
+        .all(),
+    ).toEqual(wholeNew);
+    expect(groupsOf(LIB)).toEqual(whole);
+    expect(p.state().progress.phase).toBe('spot');
+    expect(daily.daily()).toMatchObject({ run: 7, phase: 'done', books: 1, listed: 3, written: 0 });
+    expect(planned).toEqual([]);
+    // The spot check passed and the card On: today's rules are approved; the card writes its own.
+    for (const s of p.listSpot()) p.setVerdict(s.uuid, s.key, 'right');
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(SID_RULES_VERSION);
+    db.prepare(`UPDATE shared_ids_state SET mode = 'off' WHERE library_id = ?`).run(LIB);
+    // The next run under approved rules: what was listed is decided again and written.
+    await forRun(8, [], true);
+    expect(planned).toEqual(['shared-ids:new:8']);
+    expect(daily.daily()).toMatchObject({ run: 8, phase: 'done', listed: 0, written: 3 });
+    expect(() => daily.setMode('on')).toThrow(/daily pass/);
+    expect(() => daily.again()).toThrow(/daily pass/);
   });
 
   it('decides every value again before writing: one decided otherwise now is listed, not written', async () => {

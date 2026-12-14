@@ -62,6 +62,8 @@ export class LibraryParts {
   epubFollowRunning: Promise<void> | null = null;
   /** Ids on several books (shared-ids/pass.ts): this library's pass, its loop and its card. */
   sharedIds: SharedIdsPass | null = null;
+  /** One pipeline P1: the same card over the daily run's books only (its own rows). */
+  sharedIdsNew: SharedIdsPass | null = null;
   sharedIdsRunning: Promise<void> | null = null;
   sharedIdsCache: Cache = null;
   /** Books follow RanobeDB's series (rdb-series/pass.ts): this library's pass, its loop and its card. */
@@ -73,6 +75,8 @@ export class LibraryParts {
   seriesLinksCache: Cache = null;
   /** Ids of another volume (wrong-volume/pass.ts): this library's pass, its loop and its card. */
   wrongVolume: WrongVolumePass | null = null;
+  /** One pipeline P1: the same card over the daily run's books only (its own rows). */
+  wrongVolumeNew: WrongVolumePass | null = null;
   wrongVolumeRunning: Promise<void> | null = null;
   wrongVolumeCache: Cache = null;
   /**

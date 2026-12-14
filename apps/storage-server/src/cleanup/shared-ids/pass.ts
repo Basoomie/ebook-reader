@@ -24,7 +24,7 @@
  * the user's is touched, a value the user undid is removed again.
  */
 import type Database from 'better-sqlite3';
-import { proposalCountsByState } from '../proposal-counts';
+import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
 import type { Stage2Batches } from '../stage2-batches';
@@ -64,9 +64,31 @@ const LOOKUP_TRIES = 6;
 const GROUP_ROWS = 1000;
 const ANALYSIS_PREFIX = 'shared-ids:';
 export const sidAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+/**
+ * The daily run's own pass over its books (one pipeline P1): its changes are under
+ * `shared-ids:new:<the arrivals run>`, its rows under the library's id + this.
+ */
+const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
+export const SID_NEW_KEY = '#new';
+/** forRun's answer when it has more to do right away (not a wait). */
+export const ID_PASS_MORE = 'more';
+/**
+ * The version of this card's rules (rules.ts, records.ts and the decisions in this file). Bump
+ * it with any change to what the card removes: tests/pipeline-ids.test.ts fails when those files
+ * change without it. The daily run writes this card's removals only while this is the version
+ * whose whole-library spot check the user passed (the user, 2026-12-13: "approved rules");
+ * after a bump it only lists them.
+ */
+export const SID_RULES_VERSION = 2;
 
 export interface SidProgress {
   run: number;
+  /** The rules' version the run was started under (absent: a run from before versions). */
+  rules?: number;
+  /** The daily run's pass: the books whose ids it looks at (the run's, and those listed before). */
+  scope?: string[];
+  /** The daily run's pass: books of runs it could not look at yet (stage 4 was not done). */
+  pending?: string[];
   libraryId: string | null;
   phase: SidPhase;
   /** groups: the last (key, value) read, as JSON; other phases: the last row's key. */
@@ -158,6 +180,12 @@ export interface SharedIdsDeps {
   stage4Done: () => boolean;
   /** Why a write must wait now (a batch open, stages 1-3 writing, the safety checks), else null. */
   writeWait: (libraryId: string) => string | null;
+  /**
+   * The daily run's pass (one pipeline P1): only the ids of the books it is given (with every
+   * book holding them), the same decisions, its own rows, no spot check (it writes only under
+   * rules whose spot check the user passed).
+   */
+  scoped?: boolean;
   log?: (m: string) => void;
 }
 
@@ -256,6 +284,9 @@ export function idsWithout(
 export class SharedIdsPass {
   private readonly db: Database.Database;
   private readonly lib: string;
+  /** The key of this pass's own rows (state, groups, removals, spot): the library, or the daily pass's. */
+  private readonly key: string;
+  private readonly scoped: boolean;
 
   /** The list of two editions: the user's choices and their write (choices.ts). */
   readonly choices: SidChoices;
@@ -263,6 +294,8 @@ export class SharedIdsPass {
   constructor(private readonly deps: SharedIdsDeps) {
     this.db = deps.db;
     this.lib = deps.libraryId;
+    this.scoped = !!deps.scoped;
+    this.key = this.scoped ? deps.libraryId + SID_NEW_KEY : deps.libraryId;
     this.choices = new SidChoices({
       db: deps.db,
       main: deps.main,
@@ -279,10 +312,10 @@ export class SharedIdsPass {
   state(): SidState {
     this.db
       .prepare(`INSERT OR IGNORE INTO shared_ids_state (library_id, updated_at) VALUES (?, 0)`)
-      .run(this.lib);
+      .run(this.key);
     const r = this.db
       .prepare('SELECT * FROM shared_ids_state WHERE library_id = ?')
-      .get(this.lib) as {
+      .get(this.key) as {
       mode: SidMode;
       progress_json: string;
       paused_reason: string | null;
@@ -303,24 +336,46 @@ export class SharedIdsPass {
   private save(p: SidProgress): void {
     this.db
       .prepare(`INSERT OR IGNORE INTO shared_ids_state (library_id, updated_at) VALUES (?, 0)`)
-      .run(this.lib);
+      .run(this.key);
     this.db
       .prepare('UPDATE shared_ids_state SET progress_json = ?, updated_at = ? WHERE library_id = ?')
-      .run(JSON.stringify(p), Date.now(), this.lib);
+      .run(JSON.stringify(p), Date.now(), this.key);
+  }
+
+  /** This pass's analysis id for a run. */
+  aid(run: number): string {
+    return this.scoped ? `${NEW_PREFIX}${run}` : sidAnalysisId(run);
+  }
+
+  /**
+   * The rules' version whose whole-library spot check the user passed (set when the card goes On
+   * for a run made under it), or null. The daily run writes only while it is today's version.
+   */
+  approvedRules(): number | null {
+    const r = this.db
+      .prepare('SELECT approved_rules AS v FROM shared_ids_state WHERE library_id = ?')
+      .get(this.lib) as { v: number | null } | undefined;
+    return r?.v ?? null;
   }
 
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: SidMode): void {
+    if (this.scoped) throw new Error('The daily pass follows the card: set the card');
     if (mode === 'on' && !this.spotPassed())
       throw new Error(
         'On needs the spot check first: every one of its removals marked, none wrong',
       );
     this.db
       .prepare(`INSERT OR IGNORE INTO shared_ids_state (library_id, updated_at) VALUES (?, 0)`)
-      .run(this.lib);
+      .run(this.key);
+    // The spot check passed for a run made under today's rules: they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === SID_RULES_VERSION)
+      this.db
+        .prepare('UPDATE shared_ids_state SET approved_rules = ? WHERE library_id = ?')
+        .run(SID_RULES_VERSION, this.key);
     this.db
       .prepare('UPDATE shared_ids_state SET mode = ?, updated_at = ? WHERE library_id = ?')
-      .run(mode, Date.now(), this.lib);
+      .run(mode, Date.now(), this.key);
     this.deps.log?.(`Ids on several books: ${mode === 'analyse' ? 'Preview' : mode}`);
   }
 
@@ -329,6 +384,7 @@ export class SharedIdsPass {
    * being written. What was written stays; the old run's open proposals are removed.
    */
   again(): void {
+    if (this.scoped) throw new Error('The daily pass starts with a new-arrivals run');
     const p = this.state().progress;
     if (p.phase === 'write')
       throw new Error('The removals are being written: wait for that to end');
@@ -338,28 +394,35 @@ export class SharedIdsPass {
 
   private startRun(fresh: SidProgress): void {
     const db = this.db;
+    fresh.rules = SID_RULES_VERSION;
+    // The whole-library run starts from nothing (the daily pass's open changes too: it decides
+    // those values itself); the daily pass removes only its own.
+    const mine = this.scoped ? NEW_PREFIX : ANALYSIS_PREFIX;
     db.transaction(() => {
       db.prepare(
         `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
-           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+           AND analysis_id LIKE '${mine}%' AND state = 'proposed' AND batch_id IS NULL`,
       ).run(this.lib);
-      db.prepare('DELETE FROM shared_ids_groups WHERE library_id = ?').run(this.lib);
-      db.prepare('DELETE FROM shared_ids_removals WHERE library_id = ?').run(this.lib);
-      db.prepare('DELETE FROM shared_ids_spot WHERE library_id = ?').run(this.lib);
+      db.prepare('DELETE FROM shared_ids_groups WHERE library_id = ?').run(this.key);
+      db.prepare('DELETE FROM shared_ids_removals WHERE library_id = ?').run(this.key);
+      db.prepare('DELETE FROM shared_ids_spot WHERE library_id = ?').run(this.key);
       this.save(fresh);
     })();
   }
 
   /** One step of the pass; 'idle' when there is nothing to do now, 'wait' on the lookups. */
   async step(): Promise<SidStep> {
-    // The user's choices on the list of two editions are written whatever the pass's mode.
-    if (this.deps.main) {
+    // The user's choices on the list of two editions are written whatever the pass's mode (by
+    // the card's own pass, not the daily one).
+    if (this.deps.main && !this.scoped) {
       const c = await this.choices.step();
       if (c !== 'idle') return c;
     }
     const st = this.state();
     if (st.mode === 'off' || !this.deps.main || !this.deps.stage4Done()) return 'idle';
     const p = st.progress;
+    // The daily pass runs only when a new-arrivals run starts it (forRun).
+    if (this.scoped && !p.scope) return 'idle';
     if (p.libraryId !== this.lib) {
       this.startRun(emptySidProgress(p.run + (p.libraryId ? 1 : 0), this.lib));
       return 'more';
@@ -426,7 +489,67 @@ export class SharedIdsPass {
    * hold is kept with its books. The last value of a full slice is read again with the next one
    * (its books may go on past the slice).
    */
+  /**
+   * The daily pass's groups: every id value one of its books holds that another book of the
+   * library holds too, with all its holders (the same rows the whole-library read keeps for
+   * those values), a few books a step.
+   */
+  private scopedGroupsStep(p: SidProgress): SidStep {
+    const main = this.deps.main!;
+    const scope = p.scope ?? [];
+    let i = p.cursor ? Number(p.cursor) : 0;
+    if (i === 0) p.groups.totalRows = scope.length;
+    if (i >= scope.length) {
+      p.decide.total = (
+        this.db
+          .prepare(`SELECT COUNT(*) AS n FROM shared_ids_groups WHERE library_id = ?`)
+          .get(this.key) as { n: number }
+      ).n;
+      this.next(p, 'decide');
+      return 'more';
+    }
+    const ids = main.prepare(
+      `SELECT bi.type AS k, bi.value AS v FROM book_sources bs INDEXED BY book_sources_calibre
+       JOIN book_identifiers bi ON bi.book_id = bs.book_id
+       WHERE bs.library_id = ? AND bs.calibre_uuid = ? AND bs.kind = 'calibre' AND bs.missing_at IS NULL`,
+    );
+    const holders = main.prepare(
+      `SELECT bs.calibre_uuid AS u
+       FROM book_identifiers bi INDEXED BY book_identifiers_type_value
+       CROSS JOIN book_sources bs INDEXED BY book_sources_book ON bs.book_id = bi.book_id
+       WHERE bi.type = ? AND bi.value = ?
+         AND bs.kind = 'calibre' AND bs.library_id = ? AND bs.missing_at IS NULL
+         AND bs.calibre_uuid IS NOT NULL`,
+    );
+    const put = this.db.prepare(
+      `INSERT OR REPLACE INTO shared_ids_groups (library_id, key, value, holders_json, outcome, updated_at)
+       VALUES (?, ?, ?, ?, 'open', ?)`,
+    );
+    const t0 = performance.now();
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (; i < scope.length; i++) {
+        if (i > Number(p.cursor || 0) && performance.now() - t0 > SLICE_MS) break;
+        for (const id of ids.all(this.lib, scope[i]) as { k: string; v: string }[]) {
+          const us = new Set(
+            (holders.all(id.k, id.v, this.lib) as { u: string }[]).map((r) => r.u),
+          );
+          if (us.size > 1) put.run(this.key, id.k, id.v, JSON.stringify([...us].sort()), now);
+        }
+        p.groups.rows++;
+      }
+    })();
+    p.groups.values = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM shared_ids_groups WHERE library_id = ?`)
+        .get(this.key) as { n: number }
+    ).n;
+    p.cursor = String(i);
+    return 'more';
+  }
+
   private groupsStep(p: SidProgress): SidStep {
+    if (this.scoped) return this.scopedGroupsStep(p);
     const main = this.deps.main!;
     if (p.cursor === '' && p.groups.rows === 0)
       p.groups.totalRows = (
@@ -486,7 +609,7 @@ export class SharedIdsPass {
       p.decide.total = (
         this.db
           .prepare(`SELECT COUNT(*) AS n FROM shared_ids_groups WHERE library_id = ?`)
-          .get(this.lib) as { n: number }
+          .get(this.key) as { n: number }
       ).n;
       this.next(p, 'decide');
       return 'more';
@@ -512,7 +635,7 @@ export class SharedIdsPass {
         const us = new Set<string>();
         while (j < cut.length && cut[j].k === cut[i].k && cut[j].v === cut[i].v) us.add(cut[j++].u);
         if (us.size > 1) {
-          put.run(this.lib, cut[i].k, cut[i].v, JSON.stringify([...us].sort()), now);
+          put.run(this.key, cut[i].k, cut[i].v, JSON.stringify([...us].sort()), now);
           p.groups.values++;
         }
         i = j;
@@ -546,7 +669,7 @@ export class SharedIdsPass {
           d.how,
           JSON.stringify({ keep: d.keep, lose: d.lose, elsewhere: d.elsewhere ?? [] }),
           now,
-          this.lib,
+          this.key,
           key,
           value,
         );
@@ -556,13 +679,13 @@ export class SharedIdsPass {
         );
         for (const u of d.lose) {
           const b = a.snapshotBook(this.lib, u);
-          if (b) put.run(this.lib, u, key, value, b.calibreId, d.how, now);
+          if (b) put.run(this.key, u, key, value, b.calibreId, d.how, now);
         }
       } else if (d.kind === 'same' || d.kind === 'review') {
         db.prepare(
           `UPDATE shared_ids_groups SET outcome = ?, how = NULL, why = ?, updated_at = ?
            WHERE library_id = ? AND key = ? AND value = ?`,
-        ).run(d.kind, d.kind === 'review' ? d.why : null, now, this.lib, key, value);
+        ).run(d.kind, d.kind === 'review' ? d.why : null, now, this.key, key, value);
       }
     })();
     void holders;
@@ -574,7 +697,7 @@ export class SharedIdsPass {
         `SELECT key, value, holders_json FROM shared_ids_groups INDEXED BY shared_ids_groups_outcome
          WHERE library_id = ? AND outcome = 'open' LIMIT 100`,
       )
-      .all(this.lib) as { key: string; value: string; holders_json: string }[];
+      .all(this.key) as { key: string; value: string; holders_json: string }[];
     if (!rows.length) {
       p.lookup.total = this.countOutcome('lookup');
       this.tally(p);
@@ -610,7 +733,7 @@ export class SharedIdsPass {
           `UPDATE shared_ids_groups SET outcome = 'lookup', request_id = ?, updated_at = ?
            WHERE library_id = ? AND key = ? AND value = ?`,
         )
-        .run(q.id, Date.now(), this.lib, r.key, r.value);
+        .run(q.id, Date.now(), this.key, r.key, r.value);
       p.lookup.asked++;
     }
     return 'more';
@@ -623,7 +746,7 @@ export class SharedIdsPass {
           `SELECT COUNT(*) AS n FROM shared_ids_groups INDEXED BY shared_ids_groups_outcome
            WHERE library_id = ? AND outcome = ?`,
         )
-        .get(this.lib, outcome) as { n: number }
+        .get(this.key, outcome) as { n: number }
     ).n;
   }
 
@@ -635,7 +758,7 @@ export class SharedIdsPass {
         `SELECT outcome, how, COUNT(*) AS n FROM shared_ids_groups INDEXED BY shared_ids_groups_outcome
          WHERE library_id = ? GROUP BY outcome, how`,
       )
-      .all(this.lib) as { outcome: string; how: string | null; n: number }[])
+      .all(this.key) as { outcome: string; how: string | null; n: number }[])
       out[r.how ? `${r.outcome}:${r.how}` : r.outcome] = r.n;
     p.outcomes = out;
   }
@@ -651,7 +774,7 @@ export class SharedIdsPass {
          WHERE g.library_id = ? AND g.outcome = 'lookup' AND r.state IN ('done', 'gone', 'failed')
          LIMIT 50`,
       )
-      .all(this.lib) as {
+      .all(this.key) as {
       key: string;
       value: string;
       holders_json: string;
@@ -671,7 +794,7 @@ export class SharedIdsPass {
                AND (g.request_id IS NULL OR NOT EXISTS (SELECT 1 FROM fetch_requests r WHERE r.id = g.request_id))
              LIMIT 50`,
           )
-          .all(this.lib) as { key: string; value: string }[];
+          .all(this.key) as { key: string; value: string }[];
         for (const l of lost) {
           const spec = lookupRequest(l.key, l.value, SID_LOOKUP_PRIORITY);
           if (!spec) continue;
@@ -680,7 +803,7 @@ export class SharedIdsPass {
             .prepare(
               `UPDATE shared_ids_groups SET request_id = ?, updated_at = ? WHERE library_id = ? AND key = ? AND value = ?`,
             )
-            .run(q.id, Date.now(), this.lib, l.key, l.value);
+            .run(q.id, Date.now(), this.key, l.key, l.value);
         }
         return lost.length ? 'more' : 'wait';
       }
@@ -690,7 +813,7 @@ export class SharedIdsPass {
           .prepare(
             `SELECT COUNT(DISTINCT calibre_uuid) AS n FROM shared_ids_removals WHERE library_id = ?`,
           )
-          .get(this.lib) as { n: number }
+          .get(this.key) as { n: number }
       ).n;
       this.next(p, 'propose');
       return 'more';
@@ -710,7 +833,7 @@ export class SharedIdsPass {
           .prepare(
             `UPDATE shared_ids_groups SET tries = tries + 1, updated_at = ? WHERE library_id = ? AND key = ? AND value = ?`,
           )
-          .run(Date.now(), this.lib, r.key, r.value);
+          .run(Date.now(), this.key, r.key, r.value);
         continue;
       }
       let record: string[] | null = null;
@@ -726,7 +849,7 @@ export class SharedIdsPass {
         .prepare(
           `UPDATE shared_ids_groups SET record_json = ? WHERE library_id = ? AND key = ? AND value = ?`,
         )
-        .run(record === null ? null : JSON.stringify(record), this.lib, r.key, r.value);
+        .run(record === null ? null : JSON.stringify(record), this.key, r.key, r.value);
       p.lookup.answered++;
       const d: SidDecision = failed
         ? { kind: 'review', why: failed }
@@ -776,10 +899,10 @@ export class SharedIdsPass {
       .prepare(
         `SELECT key, value, how FROM shared_ids_removals WHERE library_id = ? AND calibre_uuid = ?`,
       )
-      .all(lib, uuid) as { key: string; value: string; how: SidHow }[];
+      .all(this.key, uuid) as { key: string; value: string; how: SidHow }[];
     const book = this.deps.analysis.snapshotBook(lib, uuid);
     if (!rem.length || !book) return 'gone';
-    const aid = sidAnalysisId(run);
+    const aid = this.aid(run);
     const rows = db
       .prepare(
         `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
@@ -795,7 +918,7 @@ export class SharedIdsPass {
     );
     // Undone by the user in any run of this pass: never proposed again.
     if (rows.some((r) => ours(r) && r.state === 'undone')) {
-      setOutcome.run(0, 'undone', Date.now(), lib, uuid);
+      setOutcome.run(0, 'undone', Date.now(), this.key, uuid);
       return 'undone';
     }
     const other = rows.some(
@@ -818,7 +941,7 @@ export class SharedIdsPass {
       else if (!Object.keys(removed).length) out = 'nothing';
       else if (other) out = 'held';
       if (out !== 'proposed') {
-        setOutcome.run(0, out, now, lib, uuid);
+        setOutcome.run(0, out, now, this.key, uuid);
         return;
       }
       const how: Record<string, SidHow> = {};
@@ -838,7 +961,7 @@ export class SharedIdsPass {
         now,
         now,
       );
-      setOutcome.run(1, 'proposed', now, lib, uuid);
+      setOutcome.run(1, 'proposed', now, this.key, uuid);
     })();
     return out;
   }
@@ -849,7 +972,7 @@ export class SharedIdsPass {
         `SELECT DISTINCT calibre_uuid FROM shared_ids_removals
          WHERE library_id = ? AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
       )
-      .all(this.lib, p.cursor) as { calibre_uuid: string }[];
+      .all(this.key, p.cursor) as { calibre_uuid: string }[];
     if (p.cursor === '')
       p.propose = {
         ...p.propose,
@@ -876,7 +999,11 @@ export class SharedIdsPass {
 
   private proposeStep(p: SidProgress): SidStep {
     if (this.proposeChunk(p)) return 'more';
-    this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    // The daily pass has no spot check of its own: On (the card On under approved rules) writes,
+    // Preview leaves its changes listed.
+    if (this.scoped)
+      this.next(p, p.propose.proposed > 0 && this.state().mode === 'on' ? 'write' : 'done');
+    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
     return 'more';
   }
 
@@ -902,7 +1029,7 @@ export class SharedIdsPass {
         `SELECT calibre_uuid, key, how FROM shared_ids_removals
          WHERE library_id = ? AND proposed = 1`,
       )
-      .all(this.lib) as { calibre_uuid: string; key: string; how: string }[];
+      .all(this.key) as { calibre_uuid: string; key: string; how: string }[];
     const slot = (r: { key: string; how: string }) =>
       `${LOOKUP_SITE[r.key as keyof typeof LOOKUP_SITE] ? r.key : 'store'}:${r.how}`;
     const by: Record<string, { calibre_uuid: string; key: string }[]> = {};
@@ -917,13 +1044,13 @@ export class SharedIdsPass {
     );
     let pos = 0;
     db.transaction(() => {
-      db.prepare('DELETE FROM shared_ids_spot WHERE library_id = ?').run(this.lib);
+      db.prepare('DELETE FROM shared_ids_spot WHERE library_id = ?').run(this.key);
       for (const s of Object.keys(by).sort()) {
         const pick = by[s]
           .map((x) => ({ x, k: sidSpotOrderKey(p.run, x.calibre_uuid, x.key) }))
           .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
           .slice(0, shares[s] ?? 0);
-        for (const { x } of pick) put.run(this.lib, x.calibre_uuid, x.key, pos++);
+        for (const { x } of pick) put.run(this.key, x.calibre_uuid, x.key, pos++);
       }
     })();
     p.spot.drawnAt = Date.now();
@@ -936,7 +1063,7 @@ export class SharedIdsPass {
       .prepare(
         'SELECT verdict, COUNT(*) AS n FROM shared_ids_spot WHERE library_id = ? GROUP BY verdict',
       )
-      .all(this.lib) as { verdict: string | null; n: number }[];
+      .all(this.key) as { verdict: string | null; n: number }[];
     const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
     const size = rows.reduce((a, r) => a + r.n, 0);
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
@@ -956,7 +1083,7 @@ export class SharedIdsPass {
       .prepare(
         'UPDATE shared_ids_spot SET verdict = ?, decided_at = ? WHERE library_id = ? AND calibre_uuid = ? AND key = ?',
       )
-      .run(verdict, verdict ? Date.now() : null, this.lib, uuid, key);
+      .run(verdict, verdict ? Date.now() : null, this.key, uuid, key);
     if (r.changes === 0) throw new Error('Not one of the spot check’s removals');
     if (st.mode === 'on' && !this.spotPassed()) this.setMode('analyse');
   }
@@ -980,7 +1107,7 @@ export class SharedIdsPass {
          WHERE g.library_id = ? AND g.outcome = 'settled' AND (g.key > ? OR (g.key = ? AND g.value > ?))
          ORDER BY g.key, g.value LIMIT 200`,
       )
-      .all(this.lib, ck, ck, cv) as {
+      .all(this.key, ck, ck, cv) as {
       key: string;
       value: string;
       holders_json: string;
@@ -993,7 +1120,7 @@ export class SharedIdsPass {
     const a = this.deps.analysis;
     const pair = a.textPair(this.lib);
     const elsewhere = a.sidElsewhere(this.lib);
-    const aid = sidAnalysisId(p.run);
+    const aid = this.aid(p.run);
     const sameSet = (x: string[], y: string[]) =>
       x.length === y.length && [...x].sort().join(',') === [...y].sort().join(',');
     const t0 = performance.now();
@@ -1026,14 +1153,14 @@ export class SharedIdsPass {
           `UPDATE shared_ids_groups SET outcome = 'review', how = NULL, keep_json = NULL,
              why = 'Its decision changed after the spot check: look again from the start', updated_at = ?
            WHERE library_id = ? AND key = ? AND value = ?`,
-        ).run(now, this.lib, r.key, r.value);
+        ).run(now, this.key, r.key, r.value);
         db.prepare(
           'DELETE FROM shared_ids_removals WHERE library_id = ? AND key = ? AND value = ?',
-        ).run(this.lib, r.key, r.value);
+        ).run(this.key, r.key, r.value);
         for (const u of was.lose) {
           const left = db
             .prepare('SELECT 1 FROM shared_ids_removals WHERE library_id = ? AND calibre_uuid = ?')
-            .get(this.lib, u);
+            .get(this.key, u);
           // The book's other removals stand: its change made again without this one.
           if (left) {
             this.proposeOne(p.run, u);
@@ -1073,7 +1200,7 @@ export class SharedIdsPass {
       p.write.waiting = wait;
       return 'wait';
     }
-    const r = await this.deps.batches.plan(this.lib, { analysisId: sidAnalysisId(p.run) });
+    const r = await this.deps.batches.plan(this.lib, { analysisId: this.aid(p.run) });
     if (r.batch) {
       p.write.batches.push(r.batch.id);
       p.write.waiting = 'A batch is being applied';
@@ -1088,6 +1215,113 @@ export class SharedIdsPass {
     p.write.finishedAt = Date.now();
     this.next(p, 'done');
     return 'more';
+  }
+
+  // ------------------------------------------------------------ the daily run's pass
+
+  /**
+   * The daily pass for a new-arrivals run: the ids of the run's books (and of those it listed
+   * before and never wrote) decided as the whole-library run decides them, then written
+   * (`write`: the card is On and today's rules are the approved ones) or left listed. Returns
+   * why the run must wait, or null when this run's part is done.
+   */
+  async forRun(run: number, uuids: string[], write: boolean): Promise<string | null> {
+    if (!this.scoped) throw new Error('forRun is the daily pass’s');
+    if (!this.deps.main) return null;
+    const st = this.state();
+    if (!this.deps.stage4Done()) {
+      // Its evidence is stage 4's: never decided from a library stage 4 is still working on (a
+      // rules deploy deciding again, a stage set Off). The run is not held for it: its books are
+      // kept and looked at with the next run's.
+      const p = st.progress;
+      p.pending = [...new Set([...(p.pending ?? []), ...uuids])].sort();
+      this.save(p);
+      this.deps.log?.(
+        `Ids on several books: run ${run}'s ${uuids.length} books wait for stage 4's own analysis; looked at with the next run`,
+      );
+      return null;
+    }
+    if (st.progress.run !== run || !st.progress.scope) {
+      if (st.progress.phase === 'write' && st.progress.scope)
+        return 'An earlier run’s id removals are being written';
+      const listed = (
+        this.db
+          .prepare(
+            `SELECT DISTINCT calibre_uuid AS u FROM proposed_changes
+             WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
+               AND analysis_id LIKE '${NEW_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+          )
+          .all(this.lib) as { u: string }[]
+      ).map((r) => r.u);
+      const fresh = emptySidProgress(run, this.lib);
+      // Values whose record could not be read last time are looked up again (never left
+      // undecided for good because a site was down that day).
+      const unread = (
+        this.db
+          .prepare(
+            `SELECT holders_json FROM shared_ids_groups
+             WHERE library_id = ? AND outcome = 'review' AND why = 'Its record could not be read'`,
+          )
+          .all(this.key) as { holders_json: string }[]
+      ).flatMap((r) => JSON.parse(r.holders_json) as string[]);
+      const mine = new Set(st.progress.scope ?? []);
+      fresh.scope = [
+        ...new Set([
+          ...uuids,
+          ...listed,
+          ...(st.progress.pending ?? []),
+          ...unread.filter((u) => mine.has(u)),
+        ]),
+      ].sort();
+      this.startRun(fresh);
+    }
+    const mode: SidMode = write ? 'on' : 'analyse';
+    if (this.state().mode !== mode)
+      this.db
+        .prepare('UPDATE shared_ids_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+        .run(mode, Date.now(), this.key);
+    const t0 = performance.now();
+    for (;;) {
+      const r = await this.step();
+      const p = this.state().progress;
+      if (p.phase === 'done') return null;
+      if (r === 'wait')
+        return p.phase === 'write'
+          ? (p.write.waiting ?? 'Writing the id removals')
+          : 'Waiting for the ids’ own records (NDL, Google Books, Amazon)';
+      if (r === 'idle') return null;
+      // A slice of the run's turn: the run's loop comes back for the rest.
+      if (performance.now() - t0 > 200) return ID_PASS_MORE;
+    }
+  }
+
+  /** The daily pass as the card shows it: its last run and what it listed or wrote. */
+  daily(): {
+    run: number | null;
+    phase: SidPhase;
+    books: number;
+    listed: number;
+    written: number;
+    review: number;
+    waiting: string | null;
+  } {
+    const p = this.state().progress;
+    const counts = proposalCountsByPrefix(this.db, {
+      library: this.lib,
+      stage: 4,
+      prefix: NEW_PREFIX,
+      field: 'identifiers',
+      states: ['proposed', 'queued', 'applied'],
+    });
+    return {
+      run: p.scope ? p.run : null,
+      phase: p.phase,
+      books: p.scope?.length ?? 0,
+      listed: (counts.proposed ?? 0) + (counts.queued ?? 0),
+      written: counts.applied ?? 0,
+      review: p.scope ? this.countOutcome('review') : 0,
+      waiting: p.phase === 'write' ? p.write.waiting : null,
+    };
   }
 
   // ------------------------------------------------------------ the page
@@ -1126,8 +1360,8 @@ export class SharedIdsPass {
           number: ex?.series ? (ex.seriesIndex ?? null) : null,
           keeps: !loses,
           proposal: loses
-            ? ((prop.get(this.lib, u, sidAnalysisId(run)) as { state: string } | undefined)
-                ?.state ?? null)
+            ? ((prop.get(this.lib, u, this.aid(run)) as { state: string } | undefined)?.state ??
+              null)
             : null,
         };
       }),
@@ -1145,7 +1379,7 @@ export class SharedIdsPass {
     limit: number,
   ): { total: number; items: SidGroupView[] } {
     const where = ['library_id = ?', 'outcome = ?'];
-    const args: unknown[] = [this.lib, filter.outcome];
+    const args: unknown[] = [this.key, filter.outcome];
     if (filter.key) {
       where.push('key = ?');
       args.push(filter.key);
@@ -1187,7 +1421,7 @@ export class SharedIdsPass {
          LEFT JOIN shared_ids_groups g ON g.library_id = r.library_id AND g.key = r.key AND g.value = r.value
          WHERE s.library_id = ? ORDER BY s.position`,
       )
-      .all(this.lib) as (GroupRow & { calibre_uuid: string; verdict: 'right' | 'wrong' | null })[];
+      .all(this.key) as (GroupRow & { calibre_uuid: string; verdict: 'right' | 'wrong' | null })[];
     this.deps.analysis.loadSnapshot(this.lib);
     const run = this.state().progress.run;
     return rows.map((r) => ({
@@ -1204,7 +1438,7 @@ export class SharedIdsPass {
     return proposalCountsByState(this.db, {
       library: this.lib,
       stage: 4,
-      analysis: sidAnalysisId(run),
+      analysis: this.aid(run),
       fields: ['identifiers'],
       states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
     });
@@ -1218,7 +1452,7 @@ export class SharedIdsPass {
         `SELECT key, how, outcome, COUNT(*) AS n FROM shared_ids_removals INDEXED BY shared_ids_removals_counts
          WHERE library_id = ? GROUP BY key, how, outcome`,
       )
-      .all(this.lib) as { key: string; how: string; outcome: string | null; n: number }[])
+      .all(this.key) as { key: string; how: string; outcome: string | null; n: number }[])
       out[`${r.key}:${r.how}:${r.outcome ?? 'open'}`] = r.n;
     return out;
   }
@@ -1245,6 +1479,7 @@ export class SharedIdsPass {
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
       spotSize: SID_SPOT_SIZE,
+      rules: { version: SID_RULES_VERSION, approved: this.approvedRules() },
       choices: { progress: this.choices.progress(), count: this.choices.count() },
     };
   }

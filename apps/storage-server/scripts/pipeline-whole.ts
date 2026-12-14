@@ -18,10 +18,19 @@
  *     --fetch-cache <CACHE_DIR/cleanup, read only> --out <results.json>
  *   node node_modules/ts-node/dist/bin.js --transpile-only scripts/pipeline-whole.ts compare \
  *     --whole <results.json> --scoped <results.json> [--books <file: one uuid per line>]
+ *
+ * One pipeline P1 (the id cards): `daily` runs a card's DAILY pass (the one a new-arrivals run
+ * steps, `forRun`, listing only) for the books of `--scope` (one uuid per line), `--chunk` books
+ * a run, and writes what it gave them; `compare` then proves it against the whole-library file.
+ * `--fetch openbd,ndlsearch,googlebooks --local-cache <dir under .tmp-e2e>` asks those sites from
+ * this PC for the answers nobody fetched (stored in the local folder, never in the NAS's cache);
+ * a request to any other site is marked failed, in the whole-library run and the daily one alike
+ * (as when the site is down: those ids stay undecided in both, and the tool counts them).
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
+import { brotliDecompressSync } from 'zlib';
 import path from 'path';
 import { SNAPSHOT_DIRNAME } from '../src/calibre/indexer';
 import { migrateCleanup } from '../src/cleanup/cleanup-db';
@@ -129,7 +138,114 @@ const CARDS: Record<
   },
 };
 
+/** Reads stored answers from the local folder first, then the NAS's cache (read only). */
+class OverlayQueue extends FetchQueue {
+  constructor(
+    private readonly odb: Database.Database,
+    local: string,
+    private readonly shared: string,
+    settings: ConstructorParameters<typeof FetchQueue>[2],
+  ) {
+    super(odb, local, settings);
+  }
+  private fromShared(id: number): Buffer | null {
+    const r = this.odb.prepare('SELECT cache_file FROM fetch_requests WHERE id = ?').get(id) as
+      | { cache_file: string | null }
+      | undefined;
+    if (!r?.cache_file) return null;
+    try {
+      return brotliDecompressSync(fs.readFileSync(path.join(this.shared, r.cache_file)));
+    } catch {
+      return null;
+    }
+  }
+  override readAnswer(id: number): Buffer | null {
+    return super.readAnswer(id) ?? this.fromShared(id);
+  }
+  override async readAnswerAsync(id: number): Promise<Buffer | null> {
+    return (await super.readAnswerAsync(id)) ?? this.fromShared(id);
+  }
+}
+
+const fetched: Record<string, number> = {};
+const notFetched: Record<string, number> = {};
+/**
+ * The proof's fetcher: every waiting request of an allowed site asked from this PC at the site's
+ * own pace and reported through the queue's own `report`; the others marked failed. Returns
+ * whether anything moved.
+ */
+async function pump(db: Database.Database, queue: FetchQueue, allowed: Set<string>) {
+  let moved = false;
+  const skip = db
+    .prepare(`SELECT id, site FROM fetch_requests WHERE state IN ('queued', 'leased')`)
+    .all() as { id: number; site: string }[];
+  for (const r of skip) {
+    if (allowed.has(r.site)) continue;
+    db.prepare(
+      `UPDATE fetch_requests SET state = 'failed', error = 'proof run: not asked', lease_token = NULL,
+         finished_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(Date.now(), Date.now(), r.id);
+    notFetched[r.site] = (notFetched[r.site] ?? 0) + 1;
+    moved = true;
+  }
+  for (;;) {
+    const left = (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM fetch_requests WHERE state IN ('queued', 'leased')`)
+        .get() as { n: number }
+    ).n;
+    if (!left) return moved;
+    const { requests } = queue.claim(Date.now(), 0, '99.0.0');
+    if (!requests.length) {
+      await new Promise((res) => setTimeout(res, 1000));
+      continue;
+    }
+    for (const c of requests) {
+      const t0 = Date.now();
+      let answer: Parameters<FetchQueue['report']>[2];
+      try {
+        const res = await fetch(c.url, {
+          method: c.method === 'POST' ? 'POST' : 'GET',
+          headers: {
+            'User-Agent': 'library-metadata-check/1.0',
+            'Accept-Language': 'ja,en;q=0.5',
+            Accept: c.accept ?? '*/*',
+            ...(c.method === 'POST'
+              ? {
+                  'Content-Type': (c.body ?? '').trimStart().startsWith('{')
+                    ? 'application/json'
+                    : 'application/x-www-form-urlencoded',
+                }
+              : {}),
+          },
+          body: c.method === 'POST' ? (c.body ?? '') : undefined,
+          signal: AbortSignal.timeout(60_000),
+        });
+        answer = {
+          status: res.status,
+          ms: Date.now() - t0,
+          error: null,
+          body: Buffer.from(await res.arrayBuffer()),
+          encoding: 'identity',
+        };
+      } catch (e) {
+        answer = {
+          status: null,
+          ms: Date.now() - t0,
+          error: String(e),
+          body: null,
+          encoding: 'identity',
+        };
+      }
+      queue.report(c.id, c.leaseToken, answer);
+      fetched[c.site] = (fetched[c.site] ?? 0) + 1;
+      moved = true;
+    }
+  }
+}
+
 async function run() {
+  const daily = process.argv[2] === 'daily';
   const dir = path.resolve(need('copy'));
   if (!/\.tmp-e2e/.test(dir)) throw new Error('a working copy under .tmp-e2e only');
   const lib = need('library');
@@ -151,7 +267,13 @@ async function run() {
   fs.copyFileSync(path.join(dir, 'snap', `${lib}.db`), snap);
   try {
     // The stored answers are read from the fetch cache; no fetcher runs here, so nothing is asked.
-    const queue = new FetchQueue(db, need('fetch-cache'), () => getSettings(db).fetch);
+    const allowed = new Set((arg('fetch') ?? '').split(',').filter(Boolean));
+    const local = arg('local-cache');
+    if (allowed.size && (!local || !/\.tmp-e2e/.test(path.resolve(local))))
+      throw new Error('--fetch needs --local-cache, a folder under .tmp-e2e');
+    const queue = local
+      ? new OverlayQueue(db, path.resolve(local), need('fetch-cache'), () => getSettings(db).fetch)
+      : new FetchQueue(db, need('fetch-cache'), () => getSettings(db).fetch);
     const analysis = new Stage4Analysis({
       cleanup: db,
       libraryId: lib,
@@ -177,9 +299,9 @@ async function run() {
         : which === 'rdb-series'
           ? new RdbSeriesPass({ ...common, libraryId: lib })
           : which === 'wrong-volume'
-            ? new WrongVolumePass({ ...common, main, libraryId: lib })
+            ? new WrongVolumePass({ ...common, main, libraryId: lib, scoped: daily })
             : which === 'shared-ids'
-              ? new SharedIdsPass({ ...common, main, libraryId: lib })
+              ? new SharedIdsPass({ ...common, main, libraryId: lib, scoped: daily })
               : new BookmeterListings({
                   ...common,
                   targetLibrary: () => lib,
@@ -188,7 +310,12 @@ async function run() {
       again(): void;
       setMode(m: 'analyse'): void;
       step(): Promise<string>;
+      forRun(run: number, uuids: string[], write: boolean): Promise<string | null>;
     };
+    if (daily) {
+      await dailyRuns(db, queue, allowed, pass, which, lib, out);
+      return;
+    }
     const before = db
       .prepare(`SELECT progress_json FROM ${card.state} WHERE library_id = ?`)
       .get(lib) as { progress_json: string } | undefined;
@@ -202,6 +329,10 @@ async function run() {
       if (last === 'more') {
         waits = 0;
         await new Promise((res) => setImmediate(res));
+        continue;
+      }
+      if (last === 'wait' && allowed.size && (await pump(db, queue, allowed))) {
+        waits = 0;
         continue;
       }
       // A wait that does not end is an answer nobody fetched: the card stops there.
@@ -230,9 +361,16 @@ async function run() {
         run: after.run,
         phase: after.phase,
         complete,
+        fetched,
+        notFetched,
+        groups: which === 'shared-ids' ? groupsOf(db, lib) : undefined,
         results,
       }),
     );
+    if (allowed.size)
+      say(
+        `asked from this PC: ${JSON.stringify(fetched)}; not asked: ${JSON.stringify(notFetched)}`,
+      );
     say(
       `${which} ${lib}: run ${after.run}, phase ${after.phase}, last step '${last}', ` +
         `${Math.round((Date.now() - t0) / 1000)} s; ${Object.keys(results).length} books with rows`,
@@ -247,12 +385,167 @@ async function run() {
   }
 }
 
+type Group = { outcome: string; how: string | null; why: string | null; holders: string[] };
+function groupsOf(db: Database.Database, key: string): Record<string, Group> {
+  const out: Record<string, Group> = {};
+  for (const g of db
+    .prepare(
+      'SELECT key, value, outcome, how, why, holders_json FROM shared_ids_groups WHERE library_id = ?',
+    )
+    .all(key) as {
+    key: string;
+    value: string;
+    outcome: string;
+    how: string | null;
+    why: string | null;
+    holders_json: string;
+  }[])
+    out[`${g.key}=${g.value}`] = {
+      outcome: g.outcome,
+      how: g.how,
+      why: g.why,
+      holders: (JSON.parse(g.holders_json) as string[]).sort(),
+    };
+  return out;
+}
+
+/** The card's daily pass, as a new-arrivals run steps it, over the scope in runs of --chunk books. */
+async function dailyRuns(
+  db: Database.Database,
+  queue: FetchQueue,
+  allowed: Set<string>,
+  pass: { forRun(run: number, uuids: string[], write: boolean): Promise<string | null> },
+  which: string,
+  lib: string,
+  out: string,
+) {
+  const scope = fs
+    .readFileSync(path.resolve(need('scope')), 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const size = Number(arg('chunk') ?? scope.length);
+  const key = `${lib}#new`;
+  const prefix = which === 'shared-ids' ? 'shared-ids' : 'wrong-volume';
+  // The card's own open Preview changes would hold the daily pass's (one open change per field
+  // and book): the whole-library file is made first, then its open changes are withdrawn here.
+  const dropped = db
+    .prepare(
+      `DELETE FROM proposed_changes WHERE stage = 4 AND library_id = ? AND state = 'proposed'
+         AND batch_id IS NULL AND analysis_id LIKE ? AND analysis_id NOT LIKE ?`,
+    )
+    .run(lib, `${prefix}:%`, `${prefix}:new:%`).changes;
+  say(`${dropped} open changes of the card's own run withdrawn on the copy`);
+  const results: StepResults = {};
+  const groups: Record<string, Group> = {};
+  const t0 = Date.now();
+  let complete = true;
+  let runs = 0;
+  for (let i = 0; i < scope.length; i += size) {
+    const chunk = scope.slice(i, i + size);
+    const runId = 900_000 + runs++;
+    let waits = 0;
+    for (;;) {
+      const r = await pass.forRun(runId, chunk, false);
+      if (r === null) break;
+      if (r === 'more') {
+        await new Promise((res) => setImmediate(res));
+        continue;
+      }
+      if (allowed.size && (await pump(db, queue, allowed))) {
+        waits = 0;
+        continue;
+      }
+      if (++waits < 20) {
+        await new Promise((res) => setTimeout(res, 250));
+        continue;
+      }
+      say(`NOT COMPLETE: run ${runId} stopped: ${r}`);
+      complete = false;
+      break;
+    }
+    if (!complete) break;
+    // What this run gave: its rows replace an earlier run's for the same book (a book listed
+    // before is judged again with the next run).
+    const mine = new Set<string>();
+    for (const { u, row } of CARDS[which].rows(db, key)) {
+      if (!mine.has(u)) results[u] = [];
+      mine.add(u);
+      results[u].push(row);
+    }
+    if (which === 'shared-ids') Object.assign(groups, groupsOf(db, key));
+  }
+  fs.writeFileSync(
+    out,
+    JSON.stringify({
+      card: which,
+      library: lib,
+      daily: true,
+      scope,
+      runs,
+      complete,
+      fetched,
+      notFetched,
+      groups: which === 'shared-ids' ? groups : undefined,
+      results,
+    }),
+  );
+  say(
+    `${which} ${lib} daily pass: ${scope.length} books in ${runs} runs, ${Math.round((Date.now() - t0) / 1000)} s; ` +
+      `${Object.keys(results).length} books with rows; asked from this PC ${JSON.stringify(fetched)}, not asked ${JSON.stringify(notFetched)}`,
+  );
+}
+
+/**
+ * Ids on several books: a value's decision covers every book holding it, so the daily pass is
+ * right when (1) each value it decided is decided the same by the whole-library run, with the
+ * same holders, (2) every value of the whole-library run that a scope book holds is among them,
+ * and (3) the removals of those values are the same rows.
+ */
+function compareShared(
+  whole: { groups: Record<string, Group>; results: StepResults },
+  scoped: { groups: Record<string, Group>; results: StepResults; scope: string[] },
+): string[] {
+  const diff: string[] = [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [k, g] of Object.entries(scoped.groups))
+    if (!same(g, whole.groups[k]))
+      diff.push(
+        `value ${k}: daily ${JSON.stringify(g)} whole ${JSON.stringify(whole.groups[k] ?? null)}`,
+      );
+  const scope = new Set(scoped.scope);
+  for (const [k, g] of Object.entries(whole.groups))
+    if (g.holders.some((u) => scope.has(u)) && !scoped.groups[k])
+      diff.push(`value ${k}: held by a scope book, the daily pass never decided it`);
+  const rows = (r: StepResults) => {
+    const m = new Map<string, unknown>();
+    for (const [u, list] of Object.entries(r))
+      for (const row of list as { key: string; value: string }[])
+        m.set(`${u} ${row.key}=${row.value}`, row);
+    return m;
+  };
+  const w = rows(whole.results);
+  const s = rows(scoped.results);
+  for (const [k, row] of s)
+    if (!same(row, w.get(k)))
+      diff.push(
+        `removal ${k}: daily ${JSON.stringify(row)} whole ${JSON.stringify(w.get(k) ?? null)}`,
+      );
+  for (const [k] of w) {
+    const value = k.slice(k.indexOf(' ') + 1);
+    if (scoped.groups[value] && !s.has(k)) diff.push(`removal ${k}: in the whole-library run only`);
+  }
+  return diff;
+}
+
 function compare() {
   const load = (f: string) =>
     JSON.parse(fs.readFileSync(path.resolve(f), 'utf8')) as {
       card: string;
       complete: boolean;
       results: StepResults;
+      groups?: Record<string, Group>;
+      scope?: string[];
     };
   const whole = load(need('whole'));
   const scoped = load(need('scoped'));
@@ -265,10 +558,25 @@ function compare() {
         .map((l) => l.trim())
         .filter(Boolean)
     : undefined;
-  const diff = compareResults(whole.results, scoped.results, books);
-  for (const d of diff.slice(0, 50)) say(JSON.stringify(d));
+  const diff: unknown[] =
+    whole.card === 'shared-ids' && scoped.scope
+      ? compareShared(
+          { groups: whole.groups ?? {}, results: whole.results },
+          { groups: scoped.groups ?? {}, results: scoped.results, scope: scoped.scope },
+        )
+      : compareResults(whole.results, scoped.results, books ?? scoped.scope);
+  // A per-book card's daily pass gives rows to its scope only.
+  if (whole.card !== 'shared-ids' && scoped.scope) {
+    const scope = new Set(scoped.scope);
+    // A book an earlier daily run listed and never wrote is judged again with each run (by
+    // design): its row must be the whole-library run's.
+    for (const u of Object.keys(scoped.results))
+      if (!scope.has(u) && JSON.stringify(scoped.results[u]) !== JSON.stringify(whole.results[u]))
+        diff.push({ uuid: u, why: 'a row for a book outside the scope that differs' });
+  }
+  for (const d of diff.slice(0, 50)) say(typeof d === 'string' ? d : JSON.stringify(d));
   say(
-    `${whole.card}: ${books ? books.length : 'all'} books compared, ${diff.length} differ` +
+    `${whole.card}: ${(books ?? scoped.scope) ? (books ?? scoped.scope)!.length : 'all'} books compared, ${diff.length} differ` +
       (whole.complete && scoped.complete ? '' : ' (a run was NOT COMPLETE: no proof)'),
   );
   if (diff.length > 0 || !whole.complete || !scoped.complete) process.exitCode = 1;

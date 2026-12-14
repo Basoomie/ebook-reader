@@ -9,12 +9,16 @@
  * words, its bar with the time left, and each removed id's own page. Pure.
  */
 import { n } from './cleanup-text';
+import type { DailyIds, IdRules } from './daily-ids-text';
 
 export type WvMode = 'off' | 'analyse' | 'on';
 export type WvPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
 
 export interface WvStatus {
   mode: WvMode;
+  /** One pipeline P1: the rules' version and the approved one; the daily run's pass. */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   progress: {
     run: number;
     phase: WvPhase;

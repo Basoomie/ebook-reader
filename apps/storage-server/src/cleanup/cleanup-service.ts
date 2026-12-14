@@ -105,10 +105,10 @@ import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { PlaceholderPass } from './placeholders/pass';
 import { EpubFollow } from './epub-follow/follow';
-import { SharedIdsPass } from './shared-ids/pass';
+import { SID_RULES_VERSION, SharedIdsPass } from './shared-ids/pass';
 import { RdbSeriesPass } from './rdb-series/pass';
 import { SeriesLinksPass } from './series-links/pass';
-import { WrongVolumePass } from './wrong-volume/pass';
+import { WV_RULES_VERSION, WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
 import { LangMovePass } from './move/lang-pass';
 import { LANG_MOVE_SIDECAR_VERSION } from './field-stages';
@@ -525,6 +525,7 @@ export class CleanupService {
       stage4Batches: this.batches.stage4,
       stage5Batches: this.batches.stage5,
       inherit: (lib) => this.lp(lib).inherit,
+      idPasses: (lib) => this.idPasses(lib),
       analysis4: (lib) => this.lp(lib).analysis4,
       runner: this.aiRunner,
       reader: (lib) => this.stage3Reader(lib),
@@ -1007,7 +1008,7 @@ export class CleanupService {
       });
     }
     // Ids on several books: this library's pass (shared-ids/pass.ts).
-    if (a4)
+    if (a4) {
       parts.sharedIds = new SharedIdsPass({
         db: opts.cleanup,
         main: opts.main,
@@ -1019,6 +1020,19 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+      parts.sharedIdsNew = new SharedIdsPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    }
     // Books follow RanobeDB's series: this library's pass (rdb-series/pass.ts).
     if (a4)
       parts.rdbSeries = new RdbSeriesPass({
@@ -1045,7 +1059,7 @@ export class CleanupService {
         log: this.log,
       });
     // Ids of another volume: this library's pass (wrong-volume/pass.ts).
-    if (a4)
+    if (a4) {
       parts.wrongVolume = new WrongVolumePass({
         db: opts.cleanup,
         main: opts.main,
@@ -1056,6 +1070,18 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+      parts.wrongVolumeNew = new WrongVolumePass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    }
     if (!rules.passes) return parts;
     // Replaced books: this library's pass (inherit/pass.ts).
     parts.inherit = new InheritPass(
@@ -2326,7 +2352,7 @@ export class CleanupService {
     const pass = P.sharedIds;
     if (!pass) return null;
     if (P.sharedIdsCache && now - P.sharedIdsCache.at < 5_000) return P.sharedIdsCache.value;
-    const value = pass.status(now);
+    const value = { ...(pass.status(now) as object), daily: P.sharedIdsNew?.daily() ?? null };
     P.sharedIdsCache = { at: now, value };
     return value;
   }
@@ -2422,6 +2448,53 @@ export class CleanupService {
   }
 
   /** Ids of another volume: a library's pass (null: no such cleanup library, or none set up). */
+  /**
+   * One pipeline P1: the id cards' daily passes for a library, in the order they run. A card
+   * that is Off does nothing; one in Preview, or On under rules whose whole-library spot check
+   * the user has not passed, only lists what it finds; On under the approved rules writes.
+   */
+  private idPasses(
+    libraryId: string,
+  ): { name: string; forRun: (run: number, uuids: string[]) => Promise<string | null> }[] {
+    const P = this.lp(libraryId);
+    const out: ReturnType<CleanupService['idPasses']> = [];
+    const wv = P.wrongVolume;
+    const wvNew = P.wrongVolumeNew;
+    if (wv && wvNew)
+      out.push({
+        name: 'Ids of another volume',
+        forRun: async (run, uuids) => {
+          const mode = wv.state().mode;
+          if (mode === 'off') return null;
+          const why = await wvNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && wv.approvedRules() === WV_RULES_VERSION,
+          );
+          P.wrongVolumeCache = null;
+          return why;
+        },
+      });
+    const sid = P.sharedIds;
+    const sidNew = P.sharedIdsNew;
+    if (sid && sidNew)
+      out.push({
+        name: 'Ids on several books',
+        forRun: async (run, uuids) => {
+          const mode = sid.state().mode;
+          if (mode === 'off') return null;
+          const why = await sidNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && sid.approvedRules() === SID_RULES_VERSION,
+          );
+          P.sharedIdsCache = null;
+          return why;
+        },
+      });
+    return out;
+  }
+
   wrongVolumeOf(target: string | null): WrongVolumePass | null {
     if (!target) return null;
     return this.lp(target).wrongVolume;
@@ -2434,7 +2507,7 @@ export class CleanupService {
     const pass = P.wrongVolume;
     if (!pass) return null;
     if (P.wrongVolumeCache && now - P.wrongVolumeCache.at < 5_000) return P.wrongVolumeCache.value;
-    const value = pass.status();
+    const value = { ...(pass.status() as object), daily: P.wrongVolumeNew?.daily() ?? null };
     P.wrongVolumeCache = { at: now, value };
     return value;
   }

@@ -52,7 +52,7 @@ function bodyOf(src: string, header: RegExp): string {
  * Only ever made shorter.
  */
 const KNOWN_GAPS = {
-  P1: ['shared-ids', 'wrong-volume'],
+  P1: [],
   P2: ['bookmeter-more', 'link-discovery', 'series-links'],
   P3: ['bookmeter-listing', 'rdb-series'],
   P4: [

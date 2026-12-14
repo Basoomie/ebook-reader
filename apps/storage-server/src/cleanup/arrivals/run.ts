@@ -143,6 +143,8 @@ import type { LangMovePass } from '../move/lang-pass';
 import { getLangMoveState, langMoveArrivalsAnalysisId } from '../move/lang-state';
 import { waitsForCount } from '../move/select';
 import { INHERIT_WRITING, type InheritPass } from '../inherit/pass';
+import { ID_PASS_MORE } from '../shared-ids/pass';
+import { checkArrivalIsbns, type ArrivalIsbnState } from '../stage4/arrival-isbns';
 import type { WaitReason } from '../../progress/types';
 import { clearStep, restoreStep, saveStep, showStep, waitFor } from './step-line';
 import { getMoveState, moveArrivalsAnalysisId } from '../move/state';
@@ -208,6 +210,7 @@ export type RunPhase =
   | 'check'
   | 'move'
   | 'langmove'
+  | 'ids'
   | 'report'
   | 'done';
 
@@ -338,6 +341,7 @@ export const RUN_PHASES: readonly RunPhase[] = [
   'check',
   'move',
   'langmove',
+  'ids',
   'report',
   'done',
 ];
@@ -537,6 +541,10 @@ export interface RunProgress {
    * (`skip`) and moved in the same run (phase langmove); in Preview they are only counted and go
    * through the stages here. Null: the move is Off, or the library takes no part.
    */
+  /** One pipeline P1: the run's new ISBNs judged by their openBD records before the write. */
+  isbns?: ArrivalIsbnState;
+  /** One pipeline P1: how many of the id cards' daily passes this run has finished. */
+  idsDone?: number;
   lang?: {
     checked: number;
     auto: string[];
@@ -612,6 +620,15 @@ export interface ArrivalsDeps {
   stage5Batches: Stage2Batches;
   /** Replaced books (inherit/pass.ts): this library's pass, or null. */
   inherit?: (libraryId: string) => InheritPass | null;
+  /**
+   * One pipeline P1: the id cards' daily passes for a library ("Ids of another volume", then
+   * "Ids on several books"), in the order they run. Each judges the run's books as its card's
+   * whole-library run does; `forRun` answers why the run must wait, ID_PASS_MORE when it has
+   * more to do right away, or null when its part is done (also when its card is Off).
+   */
+  idPasses?: (
+    libraryId: string,
+  ) => { name: string; forRun: (run: number, uuids: string[]) => Promise<string | null> }[];
   analysis4: (libraryId: string) => Stage4Analysis | null;
   runner: AiRunner;
   /** The reader processes; with a library, those of its language's text (part C). */
@@ -1896,8 +1913,29 @@ export class BookArrivals {
         if (en) return this.enAiStep(run, p, libraryId, en, shouldStop);
         return this.aiStep(run, p, libraryId, shouldStop);
       }
-      case 'write4':
+      case 'write4': {
+        // One pipeline P1: the ISBNs the run's changes would add are judged by their own openBD
+        // records first (stage4/arrival-isbns.ts).
+        const a4 = this.a4(libraryId);
+        if (run.mode === 'on' && a4 && p.stage4 && this.deps.queue && !p.isbns?.done) {
+          const st = (p.isbns ??= {});
+          const r = checkArrivalIsbns(
+            { db: this.db, queue: this.deps.queue, analysis: a4 },
+            p.stage4,
+            st,
+          );
+          this.save(run.id, p);
+          if (r === 'wait') {
+            waitFor(p, 'fetch', "Waiting for openBD's records of the new books' ISBNs");
+            return 'wait';
+          }
+          if (st.refused || st.unanswered)
+            this.deps.log?.(
+              `New arrivals: run ${run.id}: ${st.refused ?? 0} ISBN(s) of another volume or kind not added (openBD); ${st.unanswered ?? 0} openBD never answered`,
+            );
+        }
         return this.writeStep(run, p, libraryId, 4, this.emptyScope(p) ? 'write5' : 'stage5');
+      }
       case 'stage5': {
         const en = this.deps.english?.(libraryId) ?? null;
         if (en) return this.enStage5Step(run, p, libraryId, en, shouldStop);
@@ -1926,6 +1964,8 @@ export class BookArrivals {
       }
       case 'write5':
         return this.writeStep(run, p, libraryId, 5, 'check');
+      case 'ids':
+        return this.idsStep(run, p, libraryId);
       case 'check':
         return this.checkStep(run, p, libraryId);
       case 'move':
@@ -4687,6 +4727,69 @@ export class BookArrivals {
     return r === 'wait' ? 'wait' : 'more';
   }
 
+  // ---------------------------------------------------------------- the id cards
+
+  /**
+   * One pipeline P1: the run's books go through the two id cards once every write and move of the
+   * run is in Calibre and the reader's index (stage 4 adds ids; the cards read them there): in the
+   * run's library the books it added, in each library a move of the run took books to (manga,
+   * books in English) the moved books, by that library's own cards. A Preview run adds nothing
+   * to Calibre, so there is nothing to look at.
+   */
+  private async idsStep(
+    run: RunRow & { p: RunProgress },
+    p: RunProgress,
+    libraryId: string,
+  ): Promise<'more' | 'wait'> {
+    const scopes = new Map<string, string[]>();
+    if (run.mode === 'on') {
+      scopes.set(libraryId, this.stageUuids(p, libraryId));
+      const batches = [...(p.move?.batches ?? []), ...(p.lang?.batches ?? [])];
+      const moved = this.db.prepare(
+        `SELECT to_library_id AS lib, to_uuid AS uuid FROM calibre_moves WHERE batch_id = ? AND state = 'moved'`,
+      );
+      for (const b of batches)
+        for (const m of moved.all(b) as { lib: string; uuid: string }[])
+          scopes.set(m.lib, [...(scopes.get(m.lib) ?? []), m.uuid]);
+    }
+    // The run's library first, then the libraries its moves reached, each card in its order.
+    const passes = [...scopes.keys()]
+      .sort((a, b) => (a === libraryId ? -1 : b === libraryId ? 1 : a < b ? -1 : 1))
+      .flatMap((lib) =>
+        (this.deps.idPasses?.(lib) ?? []).map((x) => ({ ...x, lib, uuids: scopes.get(lib)! })),
+      );
+    const c = this.count(p, 'ids');
+    c.total = passes.length;
+    for (let i = p.idsDone ?? 0; i < passes.length; i++) {
+      const lib = passes[i].lib;
+      if (
+        [2, 4, 5].some((st) => this.deps.batches.awaitingIngest(st, lib)) ||
+        this.deps.batches.moves.awaitingIngest()
+      ) {
+        waitFor(p, 'index', "Waiting for the reader's index to take in the run's changes");
+        return 'wait';
+      }
+      const why = await passes[i].forRun(run.id, passes[i].uuids);
+      if (why === ID_PASS_MORE) {
+        showStep(p, `Checking the new books' ids: ${passes[i].name}`);
+        return 'more';
+      }
+      if (why) {
+        waitFor(
+          p,
+          /writ|batch/i.test(why) ? 'batch' : /record/i.test(why) ? 'fetch' : 'recorded',
+          why,
+        );
+        return 'wait';
+      }
+      p.idsDone = i + 1;
+      c.done = i + 1;
+      this.save(run.id, p);
+    }
+    this.next(run.id, p, 'report');
+    return 'more';
+  }
+
   // ---------------------------------------------------------------- writes
 
   private async writeStep(
@@ -5156,7 +5259,7 @@ export class BookArrivals {
     if (!lm || !lang || !target || run.mode !== 'on' || mode !== 'on') {
       if (lang && run.mode === 'on' && mode !== 'on' && lang.auto.length && !lang.note)
         lang.note = 'Moving books by language is not On: these books stay';
-      this.next(run.id, p, 'report');
+      this.next(run.id, p, 'ids');
       return 'more';
     }
     const analysisId = langMoveArrivalsAnalysisId(run.id);
@@ -5212,7 +5315,7 @@ export class BookArrivals {
         waitFor(p, 'index', "Waiting for the reader's index to take in the move");
         return 'wait';
       }
-      this.next(run.id, p, 'report');
+      this.next(run.id, p, 'ids');
       return 'more';
     }
     const wait = lm.writeWait(libraryId, target);

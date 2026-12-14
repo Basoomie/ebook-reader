@@ -12,14 +12,17 @@ import { getSettings } from '../src/cleanup/settings';
 import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { openbdRequest, openbdRequestIsbns } from '../src/cleanup/wrong-volume/openbd';
-import { WrongVolumePass, isbn13Of } from '../src/cleanup/wrong-volume/pass';
+import { creditsDiffer } from '../src/cleanup/wrong-volume/kind';
+import { WV_RULES_VERSION, WrongVolumePass, isbn13Of } from '../src/cleanup/wrong-volume/pass';
 import {
   bookNumber,
   followedWrong,
   isbnMisfit,
   judgeIsbn,
+  namedInRecord,
   parseOpenbd,
   recordKind,
+  recordSharedByMates,
 } from '../src/cleanup/wrong-volume/rules';
 import { allowedUrl } from '../../cleanup-fetch/src/hosts';
 import { makeTempDir } from './helpers/spawn-server';
@@ -109,6 +112,59 @@ describe('ids of another volume: the rules (real cases)', () => {
     expect(followedWrong(null, 'X', 7, 1)).toBe(false);
   });
 
+  it('rules 2: a record whose title the publisher gave several ISBNs of the series tells no volumes apart (ドラえもん)', () => {
+    // openBD, 2026-12-13: ISBNs …140010-9 (volume 10), …140506-7 (26) and …140001-7 (1) all
+    // answer 「ドラえもん 1」, 1979-03.
+    const rec = { isbn: '9784091400109', title: 'ドラえもん 1' };
+    expect(j('ドラえもん（10）', 'ドラえもん', rec.title).verdict).toBe('wrong');
+    const mates = [
+      { isbn: '9784091401014', number: 11, recordTitle: 'ドラえもん 1' },
+      { isbn: '9784091400017', number: 1, recordTitle: 'ドラえもん 1' },
+    ];
+    expect(recordSharedByMates(rec, 1, mates)).toBe(true);
+    // The series' real volume 1 holding that title is no sign of it, nor the same ISBN on
+    // another book (the usual case: volume 1's ISBN copied onto every volume), nor a mate whose
+    // record is its own.
+    expect(recordSharedByMates(rec, 1, [mates[1]])).toBe(false);
+    expect(
+      recordSharedByMates(rec, 1, [{ isbn: rec.isbn, number: 11, recordTitle: 'ドラえもん 1' }]),
+    ).toBe(false);
+    expect(
+      recordSharedByMates(rec, 1, [
+        { isbn: '9784091401014', number: 11, recordTitle: 'ドラえもん 11' },
+        { isbn: '9784091401021', number: null, recordTitle: 'ドラえもん 1' },
+      ]),
+    ).toBe(false);
+  });
+
+  it('rules 2: a book titled by its volume’s subtitle is named in the record’s own text', () => {
+    // openBD, 2026-12-13: 9784040737492 「新米錬金術師の店舗経営. 04」, its text content
+    // 「ちょっと困った訪問者\n新米錬金術師の店舗経営. 04 ちょっと困った訪問者」.
+    const notes = 'ちょっと困った訪問者\n新米錬金術師の店舗経営. 04 ちょっと困った訪問者';
+    expect(
+      judgeIsbn(
+        { title: 'ちょっと困った訪問者', series: null },
+        { title: '新米錬金術師の店舗経営. 04' },
+      ).why,
+    ).toBe('the record is another book (no words in common)');
+    expect(namedInRecord('ちょっと困った訪問者', notes)).toBe(true);
+    expect(namedInRecord('遺された希望', '遺された希望')).toBe(true);
+    // Another book's record never names it; a short title proves nothing; no text, no proof.
+    expect(namedInRecord('まったく別の本', notes)).toBe(false);
+    expect(namedInRecord('訪問者', notes)).toBe(false);
+    expect(namedInRecord('ちょっと困った訪問者', null)).toBe(false);
+    expect(namedInRecord('ちょっと困った訪問者', '')).toBe(false);
+    const recs = parseOpenbd(
+      JSON.stringify([
+        {
+          summary: { isbn: '9784040737492', title: '新米錬金術師の店舗経営. 04' },
+          onix: { CollateralDetail: { TextContent: [{ TextType: '04', Text: notes }] } },
+        },
+      ]),
+    );
+    expect(recs.get('9784040737492')?.notes).toBe(notes);
+  });
+
   it('reads openBD’s answer and builds its request', () => {
     const recs = parseOpenbd(
       JSON.stringify([
@@ -117,7 +173,14 @@ describe('ids of another volume: the rules (real cases)', () => {
       ]),
     );
     expect([...recs.values()]).toEqual([
-      { isbn: '9784000000017', title: 'X. 1', label: '電撃文庫', publisher: null, credits: [] },
+      {
+        isbn: '9784000000017',
+        title: 'X. 1',
+        label: '電撃文庫',
+        publisher: null,
+        credits: [],
+        notes: '',
+      },
     ]);
     expect(parseOpenbd('not json').size).toBe(0);
     const r = openbdRequest(['9784000000031', '9784000000017', '9784000000017'], -4);
@@ -185,6 +248,24 @@ describe('ids of another volume: the kind of edition (real cases)', () => {
       recordKind({ title: '劇画「蟹工船」小林多喜二の世界', label: '講談社+α文庫' }),
     ).toBeNull();
     expect(recordKind({ title: 'カーマ・スートラ', label: 'まんがで読破' })).toBe('comic');
+  });
+
+  it('rules 2: a manga’s own 文庫 edition credits everyone the manga does; a novel’s record lacks the artist', () => {
+    // openBD, 2026-12-13: のぞき屋 1 (小学館文庫) credits 山本, 英夫, 1968-; 凹村戦争 (ハヤカワ文庫)
+    // 西島, 大介: the manga's own people, so the card keeps the ISBN (pass.ts judgeBook).
+    const none: string[] = [];
+    expect(
+      creditsDiffer('manga', { authors: ['山本英夫'], illustrators: none }, ['山本, 英夫, 1968-']),
+    ).toBe(false);
+    expect(
+      creditsDiffer('manga', { authors: ['西島大介'], illustrators: none }, ['西島, 大介']),
+    ).toBe(false);
+    // 小隊 (文春文庫) credits only the novelist; the manga credits its artist too: the novel's.
+    expect(
+      creditsDiffer('manga', { authors: ['砂川文次', '柏葉比呂樹'], illustrators: none }, [
+        '砂川, 文次, 1990-',
+      ]),
+    ).toBe(true);
   });
 
   it('never from a title’s own words, a scan, or a book without a count', () => {
@@ -302,7 +383,9 @@ describe('ids of another volume: the pass', () => {
     asked = 0;
     // The reader's index: each book's character count.
     main = new Database(':memory:');
-    main.exec(`CREATE TABLE books (id TEXT PRIMARY KEY, char_count INTEGER);
+    main.exec(`CREATE TABLE books (id TEXT PRIMARY KEY, char_count INTEGER, title TEXT, series_id INTEGER);
+      CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE book_identifiers (book_id TEXT, type TEXT, value TEXT);
       CREATE TABLE book_sources (book_id TEXT, kind TEXT, library_id TEXT, calibre_uuid TEXT, missing_at INTEGER);`);
   });
   afterEach(() => {
@@ -310,14 +393,15 @@ describe('ids of another volume: the pass', () => {
     main.close();
   });
   const counted = (uuid: string, chars: number) => {
-    main.prepare('INSERT INTO books VALUES (?, ?)').run('r' + uuid, chars);
+    main.prepare('INSERT INTO books (id, char_count) VALUES (?, ?)').run('r' + uuid, chars);
     main
       .prepare("INSERT INTO book_sources VALUES (?, 'calibre', ?, ?, NULL)")
       .run('r' + uuid, LIB, uuid);
   };
 
-  const makePass = () =>
+  const makePass = (scoped = false) =>
     new WrongVolumePass({
+      scoped,
       db,
       main,
       analysis,
@@ -455,6 +539,136 @@ describe('ids of another volume: the pass', () => {
     p.again();
     await run(p, (ph) => ph === 'spot' || ph === 'done');
     expect(asked).toBe(1);
+  });
+
+  it('rules 2: never another volume by a title openBD gives another book of the series under another ISBN', async () => {
+    // x1 holds …031, whose record is volume 3. A series-mate printing 5 holds another ISBN whose
+    // record carries that same title: the publisher's records tell no volumes apart.
+    main.exec(`INSERT INTO series VALUES (1, 'X物語');
+      INSERT INTO books (id, title, series_id) VALUES ('bx1', 'X物語 1', 1), ('bm5', 'X物語 5', 1);
+      INSERT INTO book_sources VALUES ('bx1', 'calibre', 'L', 'x1', NULL), ('bm5', 'calibre', 'L', 'm5', NULL);
+      INSERT INTO book_identifiers VALUES ('bm5', 'isbn', '978-4-00-000077-7');`);
+    db.prepare(
+      `INSERT INTO openbd_records (isbn, found, title, credits, notes, read_at) VALUES ('9784000000777', 1, ?, '[]', '', 1)`,
+    ).run(OPENBD['9784000000031']);
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' || ph === 'done');
+    expect(
+      db
+        .prepare(
+          `SELECT verdict, why, removals_json FROM wrong_volume_books WHERE calibre_uuid = 'x1'`,
+        )
+        .get(),
+    ).toEqual({
+      verdict: 'unknown',
+      why: 'openBD gives several ISBNs of the series this same title',
+      removals_json: null,
+    });
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE calibre_uuid = 'x1'`).get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it('the daily pass judges a run’s books as the whole-library run does, lists them, and writes only under approved rules (one pipeline P1)', async () => {
+    const rowsOf = (key: string) =>
+      db
+        .prepare(
+          `SELECT calibre_uuid, verdict, record_number, why, removals_json FROM wrong_volume_books
+           WHERE library_id = ? ORDER BY calibre_uuid`,
+        )
+        .all(key);
+    const daily = makePass(true);
+    const forRun = async (run: number, uuids: string[], write: boolean) => {
+      for (let i = 0; i < 500; i++) {
+        const why = await daily.forRun(run, uuids, write);
+        if (why === null) return;
+        if (why !== 'more') fetchAll();
+      }
+      throw new Error('the daily pass never finished');
+    };
+    // The whole-library run, up to its spot check.
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    const whole = rowsOf(LIB);
+    const wholeNew = db
+      .prepare(
+        `SELECT calibre_uuid, new_json FROM proposed_changes WHERE analysis_id = 'wrong-volume:1'`,
+      )
+      .all();
+    // The daily pass over run 7's books (x1, x2, and z2 whose identifiers are yours): the same
+    // verdicts for those books, under its own rows and its own analysis; the card's run untouched.
+    expect(p.approvedRules()).toBe(null);
+    // While the card's own run has a change of a book open, the daily pass holds its own.
+    await forRun(6, ['x1'], false);
+    expect(daily.daily()).toMatchObject({ run: 6, listed: 0, written: 0 });
+    db.prepare(`DELETE FROM proposed_changes WHERE analysis_id = 'wrong-volume:1'`).run();
+    await forRun(7, ['x1', 'x2', 'z2'], false);
+    expect(rowsOf(LIB + '#new')).toEqual(
+      (whole as { calibre_uuid: string }[]).filter((r) => ['x1', 'x2'].includes(r.calibre_uuid)),
+    );
+    expect(rowsOf(LIB)).toEqual(whole);
+    expect(p.state().progress.phase).toBe('spot');
+    expect(p.spotCounts().size).toBe(2);
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid, new_json, state FROM proposed_changes WHERE analysis_id = 'wrong-volume:new:7'`,
+        )
+        .all(),
+    ).toEqual((wholeNew as object[]).map((r) => ({ ...r, state: 'proposed' })));
+    expect(daily.daily()).toMatchObject({ run: 7, phase: 'done', books: 3, listed: 1, written: 0 });
+    // The user passes the spot check and sets the card On: today's rules are the approved ones.
+    for (const s of p.listSpot()) p.setVerdict(s.book.uuid, s.key, 'right');
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(WV_RULES_VERSION);
+    expect(p.status()).toMatchObject({
+      rules: { version: WV_RULES_VERSION, approved: WV_RULES_VERSION },
+    });
+    // "Look again" on the card starts from nothing: the daily pass's listed change goes too.
+    db.prepare(`UPDATE wrong_volume_state SET mode = 'analyse' WHERE library_id = ?`).run(LIB);
+    p.again();
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE state = 'proposed'`).get(),
+    ).toEqual({ n: 0 });
+    db.prepare(`UPDATE wrong_volume_state SET mode = 'off' WHERE library_id = ?`).run(LIB);
+    // The next run, with nothing new: nothing listed is left, so nothing is judged or written.
+    await forRun(8, [], true);
+    expect(daily.daily()).toMatchObject({ run: 8, books: 0, listed: 0, written: 0 });
+    // A run whose book holds another volume's ISBN, under approved rules: written.
+    await forRun(9, ['x1'], true);
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid, new_json, state FROM proposed_changes WHERE analysis_id LIKE 'wrong-volume:new:%'`,
+        )
+        .all(),
+    ).toEqual([
+      { calibre_uuid: 'x1', new_json: JSON.stringify({ bookmeter: 'm1' }), state: 'applied' },
+    ]);
+    expect(daily.daily()).toMatchObject({ run: 9, phase: 'done', listed: 0, written: 1 });
+    // The daily pass never takes the card's switch or its "Look again".
+    expect(() => daily.setMode('on')).toThrow(/daily pass/);
+    expect(() => daily.again()).toThrow(/daily pass/);
+  });
+
+  it('a change the daily pass listed and never wrote is judged again with the next run’s books', async () => {
+    const daily = makePass(true);
+    const forRun = async (run: number, uuids: string[], write: boolean) => {
+      for (let i = 0; i < 500; i++) {
+        const why = await daily.forRun(run, uuids, write);
+        if (why === null) return;
+        if (why !== 'more') fetchAll();
+      }
+    };
+    await forRun(7, ['x1'], false);
+    expect(daily.daily()).toMatchObject({ listed: 1, written: 0 });
+    // Run 8 brings x2 only; x1's listed removal is made again under run 8 and written now.
+    await forRun(8, ['x2'], true);
+    expect(
+      db.prepare(`SELECT analysis_id, calibre_uuid, state FROM proposed_changes ORDER BY id`).all(),
+    ).toEqual([{ analysis_id: 'wrong-volume:new:8', calibre_uuid: 'x1', state: 'applied' }]);
   });
 
   it('never undoes the user’s Undo, and leaves a book changed in Calibre since', async () => {
@@ -820,6 +1034,50 @@ describe('ids of another volume: the pass', () => {
         `UPDATE proposed_changes SET state = 'applied' WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'g1'`,
       ).run();
       expect(p.restore(1)).toBe(0);
+    } finally {
+      BOOKS.splice(-1);
+    }
+  });
+
+  it('rules 2: never puts back an ISBN it took off as another volume’s (D3) unless its record is the book’s volume', async () => {
+    // 勇者、辞めます ～次の職場は魔王城～ (the title prints no number): D3 took off volume 2's
+    // ISBN on 2026-12-02; a Look again judged it "the same kind of edition" and proposed it back.
+    BOOKS.push({
+      uuid: 'd3',
+      id: 22,
+      title: '勇者、辞めます ～次の職場は魔王城～',
+      series: '勇者、辞めます',
+      tags: ['ライトノベル'],
+      ids: { amazon_jp: 'B0YUUSHA01' },
+      authors: ['クオンタム'],
+    });
+    try {
+      counted('d3', 120000);
+      db.prepare(
+        `INSERT INTO openbd_records (isbn, found, title, label, publisher, credits, notes, read_at)
+         VALUES ('9784040744858', 1, '勇者、辞めます : 次の職場は魔王城. 2', '富士見ファンタジア文庫', 'KADOKAWA', '["クオンタム"]', '', 1)`,
+      ).run();
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 22, 'd3', 'identifiers', ?, ?, 'wrong-volume', ?, 'auto', 'applied', 'wrong-volume:2', 1, 1)`,
+      ).run(
+        LIB,
+        JSON.stringify({ amazon_jp: 'B0YUUSHA01', isbn: '9784040744858' }),
+        JSON.stringify({ amazon_jp: 'B0YUUSHA01' }),
+        JSON.stringify({ removed: { isbn: '9784040744858' }, recordNumber: 2, bookNumber: 0 }),
+      );
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' || ph === 'done');
+      expect(p.state().progress.propose.restored).toBe(0);
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM proposed_changes WHERE calibre_uuid = 'd3' AND state = 'proposed'`,
+          )
+          .get(),
+      ).toEqual({ n: 0 });
     } finally {
       BOOKS.splice(-1);
     }

@@ -119,7 +119,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     id: 'stage4',
     name: 'Stage 4: online sources and the AI check',
     fixes: 'Title, authors, illustrator, series and number, description, store ids.',
-    files: ['stage4/analysis.ts', 'stage4/ai-step.ts', 'arrivals/stage4-ai.ts'],
+    files: [
+      'stage4/analysis.ts',
+      'stage4/ai-step.ts',
+      'arrivals/stage4-ai.ts',
+      'stage4/arrival-isbns.ts',
+    ],
     loop: 'round4',
     daily: { kind: 'run-phase', phases: ['stage4', 'ai', 'write4'] },
     whole: 'Decided again by a rules deploy (STAGE4_RULES_VERSION)',
@@ -228,12 +233,10 @@ export const PIPELINE_STEPS: PipelineStep[] = [
       'An ISBN, Amazon, Natively or BOOK☆WALKER id whose own record is another volume or the other kind of edition.',
     files: ['wrong-volume/pass.ts'],
     loop: 'runWrongVolume',
-    daily: {
-      kind: 'gap',
-      package: 'P1',
-      missing:
-        'runs only on "Look again"; a new book’s ISBN is never checked against its own record (stage 4 skips an ISBN openBD was never asked about, and never asks)',
-    },
+    // P1: the card's own pass over the run's books (`scoped`, its rows under '<library>#new'),
+    // after the run's writes are in the index; before the stage-4 write the ISBNs the run would
+    // add are asked of openBD (stage4/arrival-isbns.ts). Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -243,11 +246,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'One store id on two books that are not the same book.',
     files: ['shared-ids/pass.ts'],
     loop: 'runSharedIds',
-    daily: {
-      kind: 'gap',
-      package: 'P1',
-      missing: 'runs only on "Look again"; stage 4 only refuses to add such an id',
-    },
+    // P1: the card's own pass over the ids of the run's books (`scoped`), after Ids of another
+    // volume. Writes only under approved rules; its list of two editions stays the user's.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },

@@ -258,7 +258,8 @@ registerProgressSource({
             : 'NULL AS paused_reason, NULL AS paused_detail';
       const rows = db
         .prepare(
-          `SELECT library_id, mode, progress_json, ${cols} FROM ${def.table} WHERE mode != 'off'`,
+          `SELECT library_id, mode, progress_json, ${cols} FROM ${def.table}
+           WHERE mode != 'off' AND library_id NOT LIKE '%#new'`,
         )
         .all() as {
         library_id: string;

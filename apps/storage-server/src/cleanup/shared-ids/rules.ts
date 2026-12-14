@@ -185,7 +185,14 @@ const BONUS_RECORD = /ショートストーリー|SS|特典|書き下ろし/u;
  * 「ミニスカ宇宙海賊 08」 and 「ミニスカ宇宙海賊8」, 「中央諸国編1」 and 「中央諸国編Ⅰ」 read the same.
  */
 export function bookKey(title: string, dropReadings = false): string {
-  let t = nfkc(title);
+  // Rules 2: a title stored as character codes (「&#12354;&#12398;…」, 8 manga-library books) is
+  // the title it spells: its twin under the plain title is the same book.
+  let t = nfkc(
+    title.replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/giu, (m, h: string, d: string) => {
+      const c = h ? parseInt(h, 16) : parseInt(d, 10);
+      return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : m;
+    }),
+  );
   t = t.replace(EDITION_BRACKET, ' ').replace(EDITION_WORDS, ' ');
   // A reading in brackets (NDL's 「ワールドエンドの探索指南(あるきかた) 3」, Calibre's
   // 「人形剣士＜ドールブレイブ＞は…」): kana only. Set aside only for matching a record (one side
@@ -438,15 +445,43 @@ export function decideGroup(
       why: 'Two editions of one work, or a collection and a work in it, hold it',
     };
   const byOwner = cs.filter((c) => c.some((b) => owns(b, key, value)));
-  const settle = (keep: SidBook[], how: SidHow): SidDecision => ({
-    kind: 'settled',
-    keep: keep.map((b) => b.uuid),
-    lose: cs
+  // Rules 2: a book under a keeper's own title, series and number, apart only by its length (a
+  // shorter file of the volume: 狼と香辛料XXI Spring LogIV at 72,025 beside 113,705 characters) is
+  // never told from it by one store id: listed.
+  const twin = (keep: SidBook[]): boolean =>
+    cs
       .filter((c) => c !== keep)
       .flat()
-      .map((b) => b.uuid),
-    how,
-  });
+      .some((l) =>
+        keep.some((k) => {
+          const kk = bookKey(k.titles[0] ?? '');
+          return (
+            kk.length >= 2 &&
+            kk === bookKey(l.titles[0] ?? '') &&
+            k.series !== null &&
+            l.series !== null &&
+            bookKey(k.series) === bookKey(l.series) &&
+            k.index !== null &&
+            k.index === l.index
+          );
+        }),
+      );
+  const TWIN: SidDecision = {
+    kind: 'review',
+    why: 'Two copies under one title and number, far apart in length, hold it',
+  };
+  const settle = (keep: SidBook[], how: SidHow): SidDecision =>
+    twin(keep)
+      ? TWIN
+      : {
+          kind: 'settled',
+          keep: keep.map((b) => b.uuid),
+          lose: cs
+            .filter((c) => c !== keep)
+            .flat()
+            .map((b) => b.uuid),
+          how,
+        };
   if (byOwner.length === 1) {
     // A split edition (「…成功？(1)」, a third of the volume) never keeps the whole volume's id on its
     // own evidence: listed (run 4's spot check, 2026-12-01: 転移失敗 1's Natively id).

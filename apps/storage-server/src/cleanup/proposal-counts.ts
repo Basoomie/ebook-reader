@@ -119,3 +119,25 @@ export function stage2CountsOf(
     n: number;
   }[];
 }
+
+/** One count per state over every analysis whose id starts with `prefix` (a pass's runs). */
+export function proposalCountsByPrefix(
+  db: Database.Database,
+  q: { library: string; stage: number; prefix: string; field: string; states: readonly string[] },
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of q.states) out[s] = 0;
+  for (const r of db
+    .prepare(
+      `SELECT state, SUM(n) AS n FROM proposal_counts
+       WHERE library_id = ? AND stage = ? AND field = ? AND substr(analysis_id, 1, ?) = ?
+         AND state IN (${marks(q.states.length)})
+       GROUP BY state`,
+    )
+    .all(q.library, q.stage, q.field, q.prefix.length, q.prefix, ...q.states) as {
+    state: string;
+    n: number;
+  }[])
+    out[r.state] = r.n;
+  return out;
+}
