@@ -3560,16 +3560,6 @@ export class CleanupService {
     return value;
   }
 
-  /** Stage 4's books whose changes were all undone, proposed again (the stage-4 card's button). */
-  async reproposeStage4Undone(target: string | null): Promise<{ books: number }> {
-    target = target ?? this.targetLibrary();
-    const P = this.lp(target);
-    const books = (await P.stage4Ai?.reproposeUndone()) ?? 0;
-    P.status4Cache = null;
-    if (books > 0) void this.tick();
-    return { books };
-  }
-
   /** Stage 5's given-up AI questions asked again (the card's button). */
   askStage5AiAgain(target: string | null): { questions: number } {
     target = target ?? this.targetLibrary();
@@ -4404,8 +4394,6 @@ export class CleanupService {
           }
         : null,
       fieldPauses: target ? listFieldPauses(this.db, target, 4) : [],
-      // Books whose changes were all undone (the test batches): written on the card's button.
-      undoneBooks: P.stage4Ai?.isDone() ? P.stage4Ai.undoneBooks().length : 0,
       // Stage 4 On: books and changes written, what is left, the time left (WP20e).
       write: target && p ? this.write4(target, p.analysisId, now) : null,
       read: p

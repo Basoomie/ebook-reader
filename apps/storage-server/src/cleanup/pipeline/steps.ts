@@ -1,0 +1,595 @@
+/**
+ * One pipeline (the user's plan, approved 2026-12-13; decisions.md "One pipeline for new books"):
+ * a fix lives in exactly one place, the step every book goes through. That step runs on new books
+ * in the daily new-arrivals run and on the whole library on request or when its rules change.
+ *
+ * This is the list of every stage, card, one-time pass and command line repair of the Calibre
+ * cleanup, each with how a book the daily run adds gets it. `tests/pipeline-steps.test.ts` reads
+ * the code (the service's round, every pass with a "Look again", stage 4's one-time passes, the
+ * `cli cleanup` commands, the run's phases) and fails when something there is not on this list,
+ * and when the gaps (`daily.kind` 'gap' or `checked` false) are not exactly the ones the test
+ * names: a new fix that the daily run does not call fails the test.
+ *
+ * Nothing here runs anything: the list describes the code and is checked against it.
+ */
+
+/** The work package (P1-P5) that closes a gap. */
+export type PipelinePackage = 'P1' | 'P2' | 'P3' | 'P4' | 'P5';
+
+/** How a book the daily new-arrivals run adds gets the step. */
+export type DailyCall =
+  /** A phase of the run itself (arrivals/run.ts `PHASES`). */
+  | { kind: 'run-phase'; phases: string[] }
+  /** The step's own loop in the service's round takes new books in by itself, with no "Look again". */
+  | { kind: 'continuous'; how: string }
+  /** The normal lookup or decision of a run's book already does what the one-time pass did. */
+  | { kind: 'in-step'; how: string }
+  /** The cause is stopped at the source: a new book cannot need the repair. */
+  | { kind: 'source-fixed'; how: string }
+  /** Not a change to a book's data (upkeep, a tool, a status). */
+  | { kind: 'not-book-data'; why: string }
+  /** The daily run does not call it: books added later never get it. */
+  | { kind: 'gap'; package: PipelinePackage; missing: string };
+
+export interface PipelineStep {
+  id: string;
+  /** The words the user sees (the card's or stage's name), or a plain description. */
+  name: string;
+  fixes: string;
+  /** Source files under src/cleanup (or src/) that hold the step. */
+  files: string[];
+  /** The service's round method that runs it (cleanup-service.ts `round`). */
+  loop?: string;
+  /** Its key in stage 4's progress when it is a one-time pass (`oneTimePassesDone`). */
+  oneTime?: string;
+  /** Its `cli cleanup` command. */
+  cli?: string;
+  daily: DailyCall;
+  /** The whole-library run: the action that exists today, or null when there is none. */
+  whole: string | null;
+  /**
+   * Whether `daily` was read in the code for this list (true), or rests on a report nobody
+   * re-read (false: counted as a gap of its package until it is read and proven).
+   */
+  checked: boolean;
+  /** The package that reads and proves an unchecked claim. */
+  verifyIn?: PipelinePackage;
+}
+
+export const PIPELINE_STEPS: PipelineStep[] = [
+  // ------------------------------------------------------------------ the run and the stages
+  {
+    id: 'arrivals',
+    name: 'New arrivals (books)',
+    fixes: 'Takes a new book in and runs the steps below on it.',
+    files: ['arrivals/run.ts'],
+    loop: 'runArrivals',
+    daily: {
+      kind: 'run-phase',
+      phases: [
+        'scan',
+        'archives',
+        'convert',
+        'identify',
+        'compare',
+        'confirm',
+        'plan',
+        'add',
+        'index',
+        'language',
+        'check',
+        'report',
+        'done',
+      ],
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'stage1',
+    name: 'Stage 1: identical files',
+    fixes: 'A copy identical to a library book is not kept twice.',
+    files: ['stage1.ts'],
+    loop: 'round1',
+    daily: { kind: 'run-phase', phases: ['stage1', 'removals'] },
+    whole: 'Run the analysis again',
+    checked: true,
+  },
+  {
+    id: 'stage2',
+    name: 'Stage 2: the file’s own details',
+    fixes: 'Title, authors, publisher, language, ids and cover from the book’s own file.',
+    files: ['stage2.ts', 'stage2-rules.ts'],
+    loop: 'round2',
+    daily: { kind: 'run-phase', phases: ['stage2', 'write2'] },
+    whole: 'Run the analysis again',
+    checked: true,
+  },
+  {
+    id: 'stage3',
+    name: 'Stage 3: the same book twice',
+    fixes: 'The same text or the same pages under two records.',
+    files: ['stage3.ts', 'stage3-pictures.ts', 'arrivals/pictures.ts'],
+    loop: 'round3',
+    daily: { kind: 'run-phase', phases: ['stage3', 'removals'] },
+    whole: 'Run the analysis again',
+    checked: true,
+  },
+  {
+    id: 'stage4',
+    name: 'Stage 4: online sources and the AI check',
+    fixes: 'Title, authors, illustrator, series and number, description, store ids.',
+    files: ['stage4/analysis.ts', 'stage4/ai-step.ts', 'arrivals/stage4-ai.ts'],
+    loop: 'round4',
+    daily: { kind: 'run-phase', phases: ['stage4', 'ai', 'write4'] },
+    whole: 'Decided again by a rules deploy (STAGE4_RULES_VERSION)',
+    checked: true,
+  },
+  {
+    id: 'stage5',
+    name: 'Stage 5: genres and tags',
+    fixes: 'Genres, subjects, tags and the format tag.',
+    files: ['stage5/step.ts', 'arrivals/stage5-pass.ts'],
+    loop: 'round5',
+    daily: { kind: 'run-phase', phases: ['stage5', 'write5'] },
+    whole: 'Decided again by a rules deploy (STAGE5_RULES_VERSION)',
+    checked: true,
+  },
+
+  // ------------------------------------------------------------------ cards that run by themselves
+  {
+    id: 'inherit',
+    name: 'Replaced books',
+    fixes: 'A new copy kept over a library book gets the values the old record had.',
+    files: ['inherit/pass.ts'],
+    loop: 'runInherit',
+    daily: { kind: 'run-phase', phases: ['inherit'] },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'series-pairs',
+    name: 'Series under two names',
+    fixes: 'One series held under a short and a full name.',
+    files: ['series-pairs/pass.ts'],
+    loop: 'runSeriesPairs',
+    daily: {
+      kind: 'continuous',
+      how: 'a finished run starts again when the library holds a pair it never saw (step: newPairs)',
+    },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'placeholders',
+    name: 'Converted books’ titles and covers',
+    fixes: 'Calibre’s placeholder title, language and cover written over a converted book’s own.',
+    files: ['placeholders/pass.ts', 'arrivals/converted-books.ts'],
+    loop: 'runPlaceholders',
+    daily: {
+      kind: 'source-fixed',
+      how: 'stages 2 and 4 read no placeholder values (blankFileFacts, blankRefFile); the pass still looks at every new conversion (pending)',
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'epub-follow',
+    name: 'The EPUB files follow Calibre',
+    fixes: 'A converted book’s EPUB carries Calibre’s title, authors and cover.',
+    files: ['epub-follow/follow.ts'],
+    loop: 'runEpubFollow',
+    daily: {
+      kind: 'continuous',
+      how: 'its list of converted books is rebuilt at every look (books)',
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'formats',
+    name: 'Books without an EPUB',
+    fixes: 'A book with no EPUB gets one converted from its own file.',
+    files: ['formats/pass.ts'],
+    loop: 'runFormats',
+    daily: {
+      kind: 'continuous',
+      how: 'a finished run takes in books a newer snapshot brings (hasNewBooks)',
+    },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'move',
+    name: 'Manga moved to the manga library',
+    fixes: 'A manga in the text library is moved to the manga library.',
+    files: ['move/pass.ts'],
+    loop: 'runMove',
+    daily: { kind: 'run-phase', phases: ['move'] },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'lang-move',
+    name: 'Books moved to their language’s library',
+    fixes: 'A book in another language is moved to that language’s library.',
+    files: ['move/lang-pass.ts'],
+    loop: 'runLangMove',
+    daily: { kind: 'run-phase', phases: ['langmove'] },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+
+  // ------------------------------------------------------------------ cards the daily run does not call
+  {
+    id: 'wrong-volume',
+    name: 'Ids of another volume',
+    fixes:
+      'An ISBN, Amazon, Natively or BOOK☆WALKER id whose own record is another volume or the other kind of edition.',
+    files: ['wrong-volume/pass.ts'],
+    loop: 'runWrongVolume',
+    daily: {
+      kind: 'gap',
+      package: 'P1',
+      missing:
+        'runs only on "Look again"; a new book’s ISBN is never checked against its own record (stage 4 skips an ISBN openBD was never asked about, and never asks)',
+    },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'shared-ids',
+    name: 'Ids on several books',
+    fixes: 'One store id on two books that are not the same book.',
+    files: ['shared-ids/pass.ts'],
+    loop: 'runSharedIds',
+    daily: {
+      kind: 'gap',
+      package: 'P1',
+      missing: 'runs only on "Look again"; stage 4 only refuses to add such an id',
+    },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'link-discovery',
+    name: 'More direct links',
+    fixes: 'A store link the book’s other records or its series lead to.',
+    files: ['stage4/link-discovery.ts'],
+    loop: 'runLinks',
+    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'series-links',
+    name: 'Store links in a series',
+    fixes: 'A book missing a kind of store link its series-mates have.',
+    files: ['series-links/pass.ts'],
+    loop: 'runSeriesLinks',
+    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'bookmeter-more',
+    name: 'More Bookmeter matches',
+    fixes:
+      'A Bookmeter link for a book stage 4’s first search did not match (second search, the AI on near misses).',
+    files: ['stage4/bookmeter-more.ts'],
+    loop: 'runBookmeter',
+    daily: {
+      kind: 'gap',
+      package: 'P2',
+      missing:
+        'ran once per library and has no "Look again": a new run would ask the AI again and checks Undo only within its own run',
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'bookmeter-listing',
+    name: 'Bookmeter links',
+    fixes: 'The saved Bookmeter link goes to the listing readers use.',
+    files: ['stage4/bookmeter-listing.ts'],
+    loop: 'runListings',
+    daily: {
+      kind: 'gap',
+      package: 'P3',
+      missing:
+        'runs only on "Look again"; stage 4 picks the listing at a book’s first match and never replaces a saved link',
+    },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+  {
+    id: 'rdb-series',
+    name: 'Series from RanobeDB',
+    fixes: 'A book’s series and number follow RanobeDB’s list of the series.',
+    files: ['rdb-series/pass.ts'],
+    loop: 'runRdbSeries',
+    daily: { kind: 'gap', package: 'P3', missing: 'runs only on "Look again"' },
+    whole: 'Look again from the start',
+    checked: true,
+  },
+
+  // ------------------------------------------------------------------ stage 4's one-time passes
+  {
+    id: 'one-time:text-pages',
+    name: 'Stage 4: a text book’s BOOK☆WALKER page that is another book',
+    fixes: 'The page is set aside and the fields it fed are held for review.',
+    files: ['stage4/analysis.ts'],
+    oneTime: 'textPages',
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing:
+        'textPageNotTheBook is called only from the one-time pass; a run’s view marks it done',
+    },
+    whole: 'TEXT_PAGES_VERSION',
+    checked: true,
+  },
+  {
+    id: 'one-time:error-read',
+    name: 'Stage 4: books whose file could not be read',
+    fixes: 'A book left unread is read again at its current path.',
+    files: ['stage4/analysis.ts'],
+    oneTime: 'errorRead',
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing: 'a run’s view marks the pass done: a new book whose read fails is never read again',
+    },
+    whole: 'ERROR_READ_VERSION',
+    checked: true,
+  },
+  {
+    id: 'one-time:ndl-roles',
+    name: 'Stage 4: manga credits from NDL Search',
+    fixes: 'A manga credited only 「著」 gets its credits from NDL’s record.',
+    files: ['stage4/analysis.ts', 'stage4/ndl-credits.ts'],
+    oneTime: 'ndlRoles',
+    daily: {
+      kind: 'in-step',
+      how: 'a run’s lookups ask NDL themselves (afterCore; arrivalView’s note)',
+    },
+    whole: 'NDL_ROLES_VERSION',
+    checked: true,
+  },
+  {
+    id: 'one-time:repick',
+    name: 'Stage 4: the pick among stored store records',
+    fixes: 'A record picked by older rules is picked again.',
+    files: ['stage4/analysis.ts'],
+    oneTime: 'repick',
+    daily: { kind: 'in-step', how: 'reported: the lookup picks with today’s rules' },
+    whole: 'REPICK_VERSION',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'one-time:readings',
+    name: 'Stage 4: author readings without NDL’s notes',
+    fixes: 'A reading stored with NDL’s note is stored clean.',
+    files: ['stage4/analysis.ts'],
+    oneTime: 'readingNotes',
+    daily: { kind: 'in-step', how: 'reported: reading lookups use the fixed reader' },
+    whole: 'READINGS_VERSION',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'one-time:title-fit',
+    name: 'Stage 4: titles too long for a Calibre folder',
+    fixes: 'A held long title is fitted.',
+    files: ['stage4/analysis.ts', 'title-fit.ts'],
+    oneTime: 'titleFit',
+    daily: { kind: 'in-step', how: 'reported: proposals and every planner fit a long title' },
+    whole: 'TITLE_FIT_VERSION',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'one-time:reread',
+    name: 'Stage 4: files first read with no text',
+    fixes: 'A file an older reader found empty is read again.',
+    files: ['stage4/analysis.ts'],
+    oneTime: 'reread',
+    daily: { kind: 'in-step', how: 'reported: new reads use the fixed reader' },
+    whole: 'REREAD_VERSION',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'one-time:bookmeter-editions',
+    name: 'Stage 4: Bookmeter’s edition check',
+    fixes: 'A Bookmeter match of another edition is not taken.',
+    files: ['stage4/analysis.ts', 'stage4/store-links.ts'],
+    oneTime: 'bookmeterEditions',
+    daily: { kind: 'in-step', how: 'reported: every match is judged with the edition check' },
+    whole: null,
+    checked: false,
+    verifyIn: 'P4',
+  },
+
+  // ------------------------------------------------------------------ gaps inside the run's own steps
+  {
+    id: 'gap:series-holds',
+    name: 'Stage 4 for a run: two books on one number, a series split by spelling',
+    fixes: 'An automatic series change that would collide or split is held for review.',
+    files: ['stage4/ai-step.ts', 'arrivals/stage4-ai.ts'],
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing:
+        'holdNumberCollisions and holdSplitRespellings are called only by the library’s step',
+    },
+    whole: 'Decided again by a rules deploy',
+    checked: true,
+  },
+  {
+    id: 'gap:ready-books',
+    name: 'Stage 4: a run’s books left "ready"',
+    fixes:
+      'Books looked up by a run but left out of every later decision and card (608 on 2026-12-13).',
+    files: ['stage4/ai-step.ts'],
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing:
+        'a rules deploy and every card take only books in state "proposed"; the cause is not proven',
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'gap:converted-redecide',
+    name: 'Stage 4: converted books a run added, after a rules change',
+    fixes: 'A rules deploy decides them again like other books.',
+    files: ['stage4/ai-step.ts'],
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing: 'books(withArrivals) leaves every converted book out, the sound imports too',
+    },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'gap:hand-pictures',
+    name: 'Stage 3: picture books added by hand',
+    fixes: 'A picture book added in Calibre is compared by its pages.',
+    files: ['arrivals/run.ts'],
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing: 'reported: only the text compare runs for a hand-added book',
+    },
+    whole: 'PICTURES_VERSION',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'gap:stage3-rules',
+    name: 'Stage 3: pairs with a run’s books, after a rules change',
+    fixes: 'A rules change judges them again.',
+    files: ['stage3.ts', 'arrivals/stage-passes.ts'],
+    daily: {
+      kind: 'gap',
+      package: 'P4',
+      missing: 'reported: a run’s comparisons are not stored as stage-3 pairs',
+    },
+    whole: 'Run the analysis again',
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'gap:marks',
+    name: 'Stage 5: workflow tags recorded before removal',
+    fixes: 'A workflow tag taken off a new book is recorded first.',
+    files: ['stage5/step.ts', 'arrivals/stage5-pass.ts'],
+    daily: { kind: 'gap', package: 'P4', missing: 'reported: a run never records marks' },
+    whole: null,
+    checked: false,
+    verifyIn: 'P4',
+  },
+
+  // ------------------------------------------------------------------ command line
+  {
+    id: 'cli:stale-writes',
+    name: 'cli cleanup stale-writes',
+    fixes: 'A write made on a stale base (an older decision over a newer one).',
+    files: ['stale-writes.ts', 'stage2-batches.ts'],
+    cli: 'stale-writes',
+    daily: {
+      kind: 'source-fixed',
+      how: 'a field write accepts only its own stage’s value as its base (matchingOld; CLAUDE.md’s rule)',
+    },
+    whole: 'cli cleanup stale-writes',
+    checked: true,
+  },
+  {
+    id: 'cli:arrivals-continue',
+    name: 'cli cleanup arrivals-continue',
+    fixes: 'A run cut before stage 4 read its books is taken up again.',
+    files: ['arrivals/run.ts'],
+    cli: 'arrivals-continue',
+    daily: { kind: 'source-fixed', how: 'reported: the run reads its books before it can end' },
+    whole: null,
+    checked: false,
+    verifyIn: 'P4',
+  },
+  {
+    id: 'cli:status',
+    name: 'cli cleanup status',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'status',
+    daily: { kind: 'not-book-data', why: 'prints the stages, batches and tokens' },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'cli:revoke',
+    name: 'cli cleanup revoke',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'revoke',
+    daily: { kind: 'not-book-data', why: 'revokes a sidecar token' },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'cli:decide',
+    name: 'cli cleanup decide 3',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'decide',
+    daily: { kind: 'not-book-data', why: 'records the user’s review decisions' },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'cli:resume',
+    name: 'cli cleanup resume 3',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'resume',
+    daily: { kind: 'not-book-data', why: 'resumes a failed analysis' },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'cli:audio-dryrun',
+    name: 'cli cleanup audio-dryrun',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'audio-dryrun',
+    daily: { kind: 'not-book-data', why: 'the audiobook cleanup’s dry run (another library kind)' },
+    whole: null,
+    checked: true,
+  },
+  {
+    id: 'cli:audio-import-dryrun',
+    name: 'cli cleanup audio-import-dryrun',
+    fixes: '',
+    files: ['../cli.ts'],
+    cli: 'audio-import-dryrun',
+    daily: { kind: 'not-book-data', why: 'the audiobook cleanup’s dry run (another library kind)' },
+    whole: null,
+    checked: true,
+  },
+];
+
+/** The steps a book the daily run adds does not get today, or whose claim nobody proved yet. */
+export function pipelineGaps(
+  steps: PipelineStep[] = PIPELINE_STEPS,
+): Record<PipelinePackage, string[]> {
+  const out: Record<PipelinePackage, string[]> = { P1: [], P2: [], P3: [], P4: [], P5: [] };
+  for (const s of steps) {
+    if (s.daily.kind === 'gap') out[s.daily.package].push(s.id);
+    else if (!s.checked) out[s.verifyIn ?? 'P4'].push(s.id);
+  }
+  for (const k of Object.keys(out) as PipelinePackage[]) out[k].sort();
+  return out;
+}

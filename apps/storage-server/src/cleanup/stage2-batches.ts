@@ -687,7 +687,7 @@ export class Stage2Batches {
       created_at?: number;
     }[];
     // Rules 28: one store record never goes to two books, also when a book was proposed again
-    // after the series step's own hold (new arrivals, "Write them too").
+    // after the series step's own hold (new arrivals).
     if (this.stage === 4) rows = this.holdCrossBook(rows);
     if (this.stage === 5 && rows.length > 0 && !isMangaLibrary(this.db, libraryId))
       arrivalManga = await this.arrivalMangaCache.books(

@@ -340,8 +340,6 @@ export interface Stage4Status {
   /** The AI check after the rules (WP20e); null before it starts. */
   ai?: Stage4AiStatus | null;
   fieldPauses: FieldPause[];
-  /** Books whose changes were all undone (the test batches), written on the card's button (WP20f). */
-  undoneBooks?: number;
   /** Stage 4 On (WP20e): books and changes written, the changes left, the time left. */
   write?: Stage4Write | null;
   /** The reading: books read (each once, from the database), the books with an EPUB, the pace. */
@@ -2530,11 +2528,6 @@ export class CleanupApi {
   /** Stage 4's AI questions that were given up, asked again. */
   askAiAgain(): Promise<{ questions: number }> {
     return this.request('POST', '/cleanup/stage4/ai/ask-again') as Promise<{ questions: number }>;
-  }
-
-  /** Stage 4's books whose changes were all undone (the test batches), proposed again (WP20f). */
-  reproposeStage4Undone(): Promise<{ books: number }> {
-    return this.request('POST', '/cleanup/stage4/repropose-undone') as Promise<{ books: number }>;
   }
 
   // ---------------------------------------------------------------- stage 5 (WP20f)

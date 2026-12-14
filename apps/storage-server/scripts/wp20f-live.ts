@@ -82,7 +82,8 @@ async function main() {
   updateSettings(db, { ai: { ...getSettings(db).ai, labeledOnly: false } });
   // Stage 4's state before any setting changes here (labeledOnly is shared and part of its key).
   const done4 = real4.isDone();
-  const undone4 = real4.undoneBooks();
+  // "Write them too" is gone (one pipeline P0, 2026-12-13: no such book was left); the report keeps its key.
+  const undone4: string[] = [];
   log(`stage 4 done: ${done4}; books with every change undone: ${undone4.length}`);
   const stage4Ai = { isDone: () => done4, progress: () => real4.progress() } as unknown as Stage4Ai;
 

@@ -2957,15 +2957,6 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.askStage4AiAgain(libOf(service, req)));
   });
 
-  router.post('/cleanup/stage4/repropose-undone', async (req, res, next) => {
-    try {
-      const service = serviceOr503(options);
-      res.json(await service.reproposeStage4Undone(libOf(service, req)));
-    } catch (err) {
-      next(err);
-    }
-  });
-
   // ---------------------------------------------------------------- stage 5 (WP20f)
 
   router.get('/cleanup/stage5/proposals', (req, res) => {
