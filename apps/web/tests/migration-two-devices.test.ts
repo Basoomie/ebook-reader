@@ -171,7 +171,9 @@ beforeAll(async () => {
   await desktop.sync();
   await phone.sync();
   desktopApi = new MigrationApi(server.url, tokens[0], 20);
-}, 120_000);
+  // A server start (39.7 s with 20 starting at once) and at least four CLI runs (6.8 s each
+  // alone) on the Windows PC, 2026-12-14: past 120 s in the whole web suite.
+}, 240_000);
 
 afterAll(async () => {
   await server.stop();

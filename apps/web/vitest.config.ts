@@ -15,7 +15,12 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
     // One temp folder per run, deleted at the end (the tests' temp folders used to pile up).
-    globalSetup: ['../../tools/vitest-temp-dir.mjs'],
+    // The storage server, transpiled once before any test file starts it (the two-devices tests),
+    // so test files never build it in parallel inside their own time limits.
+    globalSetup: [
+      '../../tools/vitest-temp-dir.mjs',
+      '../storage-server/tests/helpers/test-build-setup.ts'
+    ],
     testTimeout: 60_000
   }
 });

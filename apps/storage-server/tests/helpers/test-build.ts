@@ -51,6 +51,22 @@ function sleep(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * Errors from touching the lock while another process creates or removes it: Windows answers
+ * EPERM (or EACCES/EBUSY) while a deleted file is still being closed, and the file can vanish
+ * between a failed claim and the read of its holder (ENOENT). Each means "try again".
+ */
+const LOCK_IN_FLUX = new Set(['EEXIST', 'ENOENT', 'EPERM', 'EACCES', 'EBUSY']);
+
+function lockHolder(): number | null {
+  try {
+    return Number(fs.readFileSync(LOCK, 'utf8') || 0);
+  } catch (err) {
+    if (LOCK_IN_FLUX.has((err as NodeJS.ErrnoException).code ?? '')) return null;
+    throw err;
+  }
+}
+
 /** One builder at a time (parallel test runs in this checkout share the folder). */
 function withLock<T>(fn: () => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -59,14 +75,18 @@ function withLock<T>(fn: () => T): T {
       fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' });
       break;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const holder = Number(fs.readFileSync(LOCK, 'utf8') || 0);
+      if (!LOCK_IN_FLUX.has((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      const holder = lockHolder();
       if (holder && !pidAlive(holder)) {
-        fs.rmSync(LOCK, { force: true });
+        try {
+          fs.rmSync(LOCK, { force: true });
+        } catch (rmErr) {
+          if (!LOCK_IN_FLUX.has((rmErr as NodeJS.ErrnoException).code ?? '')) throw rmErr;
+        }
         continue;
       }
       if (Date.now() > deadline) throw new Error(`${LOCK} is held by process ${holder}`);
-      sleep(100);
+      sleep(holder === null ? 10 : 100);
     }
   }
   try {

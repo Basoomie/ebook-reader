@@ -259,7 +259,9 @@ describe('two devices diverging offline (real server)', () => {
     expect(await a.setting('global:scenario7-old')).toBe('before snapshot');
     const posOnA = await a.engine.get('position', `${bookId}:${b.engine.deviceId}`);
     expect(posOnA?.data.charPos).toBe(777);
-  });
+    // Two server starts (39.7 s each with 20 starting at once) and three CLI runs (6.8 s each
+    // alone) on the Windows PC, 2026-12-14: past the default 60 s in the whole web suite.
+  }, 180_000);
 
   it('8. an edit made while a push is in flight stays queued and syncs next time', async () => {
     await pair();

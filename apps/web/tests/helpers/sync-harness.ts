@@ -110,7 +110,9 @@ export class TestServer {
     this.child = child;
     let out = '';
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 30_000);
+      // 11.1 s alone, 39.3-39.7 s for 20 servers started at once (about as many as the web suite
+      // starts together) on the Windows PC, 2026-12-14: past the 30 s this limit was.
+      const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 90_000);
       const onData = (d: Buffer) => {
         out += d.toString();
         if (out.includes('running on port')) {
