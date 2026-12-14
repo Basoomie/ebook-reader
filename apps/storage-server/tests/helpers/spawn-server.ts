@@ -3,6 +3,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { serverEntry } from './test-build';
 
 const SERVER_DIR = path.resolve(__dirname, '..', '..');
 
@@ -31,19 +32,15 @@ export async function freePort(): Promise<number> {
 }
 
 function startProcess(env: Record<string, string | undefined>): ChildProcess {
-  return spawn(
-    process.execPath,
-    ['-r', 'ts-node/register/transpile-only', path.join('src', 'index.ts')],
-    {
-      cwd: SERVER_DIR,
-      env: { ...process.env, ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  return spawn(process.execPath, [serverEntry('index')], {
+    cwd: SERVER_DIR,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 /**
- * Starts src/index.ts exactly as the container does (env-configured, real listen).
+ * Starts the server's entry point (src/index.ts, transpiled once: test-build.ts) as the container does (env-configured, real listen).
  * Used by the legacy characterization suite so it exercises the real entry point,
  * before and after any internal refactor.
  */
@@ -86,7 +83,7 @@ export async function spawnServer(env: Record<string, string | undefined>): Prom
   };
 }
 
-/** Runs src/index.ts and waits for it to exit (for startup-failure tests). */
+/** Runs the server's entry point and waits for it to exit (for startup-failure tests). */
 export async function runUntilExit(
   env: Record<string, string | undefined>,
 ): Promise<{ code: number | null; output: string }> {

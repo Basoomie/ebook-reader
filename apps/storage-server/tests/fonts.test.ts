@@ -18,6 +18,7 @@ import { FontStore, FontTooLargeError, NotAFontError } from '../src/fonts/font-s
 import { cleanFileName } from '../src/fonts/service';
 import { listLegacyFolders } from '../src/migration/legacy-fs';
 import { makeTempDir } from './helpers/spawn-server';
+import { serverEntry } from './helpers/test-build';
 import { makeTestApp } from './helpers/test-app';
 
 /** A stand-in font: the right first bytes and some body (the server only sniffs). */
@@ -377,15 +378,11 @@ describe('cli fonts list', () => {
     await a.push([{ kind: 'font', id: two.id, updatedAt: Date.now() + 1, deletedAt: Date.now() }]);
     fs.rmSync(path.join(s.data, '.uploads', 'fonts', one.id), { recursive: true });
     s.db.pragma('wal_checkpoint(TRUNCATE)');
-    const res = spawnSync(
-      process.execPath,
-      ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), 'fonts', 'list'],
-      {
-        cwd: path.resolve(__dirname, '..'),
-        env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
-        encoding: 'utf8',
-      },
-    );
+    const res = spawnSync(process.execPath, [serverEntry('cli'), 'fonts', 'list'], {
+      cwd: path.resolve(__dirname, '..'),
+      env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
+      encoding: 'utf8',
+    });
     const out = `${res.stdout}${res.stderr}`;
     expect(res.status).toBe(0);
     expect(out).toMatch(new RegExp(`${one.id}.*One.*\\(file missing\\)`));

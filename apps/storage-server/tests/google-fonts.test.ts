@@ -22,6 +22,7 @@ import {
   WHOLE_WOFF2_USER_AGENT,
 } from '../src/fonts/google-fonts';
 import { testTtf, testWoff2 } from './helpers/font-files';
+import { serverEntry } from './helpers/test-build';
 import { makeTestApp } from './helpers/test-app';
 
 const OFL = 'https://scripts.sil.org/OFL';
@@ -486,30 +487,23 @@ describe('google fonts: routes', () => {
     const a = await s.device('A');
     const font = (await s.add(a.auth, 'Zen Old Mincho')).body.font;
     s.db.pragma('wal_checkpoint(TRUNCATE)');
-    const res = spawnSync(
-      process.execPath,
-      ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), 'fonts', 'list'],
-      {
-        cwd: path.resolve(__dirname, '..'),
-        env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
-        encoding: 'utf8',
-      },
-    );
+    const res = spawnSync(process.execPath, [serverEntry('cli'), 'fonts', 'list'], {
+      cwd: path.resolve(__dirname, '..'),
+      env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
+      encoding: 'utf8',
+    });
     const out = `${res.stdout}${res.stderr}`;
     expect(res.status).toBe(0);
     expect(out).toMatch(
       new RegExp(`${font.id}.*Zen Old Mincho.*from Google Fonts  \\+700: \\d+ bytes$`, 'm'),
     );
     fs.rmSync(path.join(fontsDir(s.data), font.id, 'font-700.woff2'));
-    const again = spawnSync(
-      process.execPath,
-      ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), 'fonts', 'list'],
-      {
-        cwd: path.resolve(__dirname, '..'),
-        env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
-        encoding: 'utf8',
-      },
-    );
+    const again = spawnSync(process.execPath, [serverEntry('cli'), 'fonts', 'list'], {
+      cwd: path.resolve(__dirname, '..'),
+      env: { ...process.env, DB_DIR: s.t.config.dbDir, DATA_DIR: s.data },
+      encoding: 'utf8',
+    });
     expect(again.stdout).toMatch(/\(file missing\)/);
-  });
+    // Two CLI runs, each loading the whole server: 17.0 s on the Windows PC (2026-12-14).
+  }, 60_000);
 });

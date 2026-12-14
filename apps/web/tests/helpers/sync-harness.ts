@@ -19,11 +19,13 @@ import { fileURLToPath } from 'node:url';
 import { SyncApi } from '$lib/sync/sync-api';
 import { openSyncDb } from '$lib/sync/sync-db';
 import { SyncEngine } from '$lib/sync/sync-engine';
+import { serverEntry } from '../../../storage-server/tests/helpers/test-build';
 
 const SERVER_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../storage-server'
 );
+/** The fixture scripts in the server's tests/helpers run through ts-node. */
 const TS_NODE = ['-r', 'ts-node/register/transpile-only'];
 
 export function tempDir(prefix: string) {
@@ -42,7 +44,11 @@ function freePort(): Promise<number> {
 }
 
 export function runServerScript(args: string[], env: Record<string, string> = {}) {
-  const res = spawnSync(process.execPath, [...TS_NODE, ...args], {
+  return runNode([...TS_NODE, ...args], env);
+}
+
+function runNode(args: string[], env: Record<string, string>) {
+  const res = spawnSync(process.execPath, args, {
     cwd: SERVER_DIR,
     env: { ...process.env, ...env },
     encoding: 'utf8'
@@ -51,7 +57,10 @@ export function runServerScript(args: string[], env: Record<string, string> = {}
   return res.stdout;
 }
 
-/** The storage server as a child process (src/index.ts, like the container). */
+/**
+ * The storage server as a child process (src/index.ts, transpiled once per run by the server's
+ * tests/helpers/test-build.ts, and run like the container runs dist/index.js).
+ */
 /**
  * Node's fetch, retried once when it reused a keep-alive connection the server had already
  * closed ("other side closed"), as browsers do. The test process blocks in `spawnSync` while the
@@ -84,7 +93,7 @@ export class TestServer {
 
   async start() {
     if (!this.port) this.port = await freePort();
-    const child = spawn(process.execPath, [...TS_NODE, path.join('src', 'index.ts')], {
+    const child = spawn(process.execPath, [serverEntry('index')], {
       cwd: SERVER_DIR,
       env: {
         ...process.env,
@@ -129,7 +138,7 @@ export class TestServer {
   }
 
   cli(...args: string[]) {
-    return runServerScript([path.join('src', 'cli.ts'), ...args], {
+    return runNode([serverEntry('cli'), ...args], {
       DB_DIR: this.dbDir,
       DATA_DIR: this.dataDir
     });

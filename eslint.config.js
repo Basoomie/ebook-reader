@@ -44,6 +44,8 @@ module.exports = (async () => {
         'apps/gpu-worker/dist/**',
         // The storage server's build output (`npm run build`, used by the fresh-install test).
         'apps/storage-server/dist/**',
+        // Its transpile for the tests that start it (tests/helpers/test-build.ts).
+        'apps/storage-server/dist-test/**',
         // WP20a: the cleanup sidecar's build output and the fake calibredb used by its tests.
         'apps/cleanup-apply/dist/**',
         // WP20d: the cleanup fetch container's build output.

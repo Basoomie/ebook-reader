@@ -47,7 +47,9 @@ const listen = (s: http.Server) =>
     s.listen(0, '127.0.0.1', () => resolve((s.address() as AddressInfo).port)),
   );
 
-describe('stage 2: metadata and covers from the files', () => {
+// Each test runs the server in this process and starts the stand-in calibredb many times.
+// Measured 2026-12-14 on the Windows PC: slowest test 22.3 s (median 9.3 s).
+describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () => {
   let env: CleanupEnv;
   let server: http.Server;
   let calibreServer: http.Server;

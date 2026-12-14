@@ -166,7 +166,9 @@ describe('calibredb arguments', () => {
   });
 });
 
-describe('the sidecar with the server', () => {
+// Each test runs the server in this process and starts the stand-in calibredb many times.
+// Measured 2026-12-14 on the Windows PC: slowest test 31.3 s (median 17.7 s).
+describe('the sidecar with the server', { timeout: 60_000 }, () => {
   let env: CleanupEnv;
   let server: http.Server;
   let calibreServer: http.Server;
