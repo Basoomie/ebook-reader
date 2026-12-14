@@ -113,7 +113,7 @@ import {
 } from './relook';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
-import type { RefRecord } from './rules-v3';
+import { clean, type RefRecord } from './rules-v3';
 import { calibreSpellings, seriesKey, spellingOf } from './series-spelling';
 import { commonName, pairGroup } from '../series-pairs/pairs';
 import {
@@ -125,6 +125,7 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
+import { pageAuthor } from '../wrong-volume/author';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
 import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
 import type { KindBookPeople } from '../wrong-volume/kind';
@@ -668,8 +669,11 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
  * 2 (cleanup leftovers' live Preview, 2026-12-08): each set-aside page is marked on the book
  * (`bookwalker.text_aside`); the books version 1 set aside before the mark existed are marked
  * from their set-aside page, read again from the fetch cache and judged as version 1 judged it.
+ * 3 (2026-12-14, the user's "Both"): a page of the book's own title by another author
+ * (wrong-volume/author.ts; 「視線」 by 石沢英太郎 held 永嶋恵美's) is set aside and marked the same
+ * way, text book or manga: stage 4 had picked the page by its title alone.
  */
-export const TEXT_PAGES_VERSION = 2;
+export const TEXT_PAGES_VERSION = 3;
 
 export interface TextPagesState {
   phase: 'running' | 'done';
@@ -685,6 +689,8 @@ export interface TextPagesState {
   kept: number;
   /** Books version 1 set aside, marked from their set-aside page (version 2). */
   marked?: number;
+  /** Of setAside: pages of the book's own title by another author (version 3). */
+  otherAuthor?: number;
   startedAt?: number;
 }
 
@@ -814,6 +820,13 @@ function bwUnusable(ev: OnlineEvidence): boolean {
  * series' list (a page straight from the search doesn't make the book's own series wrong:
  * 口に関するアンケート's novel series was set aside with the manga page found by the search).
  */
+/** A title as stage 4 compares it with a store's, its own trailing imprint 「（新潮文庫）」 aside. */
+function sameTitleKey(t: string | null | undefined): string {
+  if (!t) return '';
+  const imprint = /[（(【]([^）)】]+)[）)】]\s*$/u.exec(t)?.[1];
+  return N(clean(t, imprint ? [imprint] : []) ?? '') ?? '';
+}
+
 function setAsideBw(ev: OnlineEvidence, seriesKey: string | null): void {
   const d = ev.bookwalker.detail!;
   const viaSeries =
@@ -2217,6 +2230,25 @@ export class Stage4Analysis {
           }
           this.keepPreviousBw(ev);
           if (bwUnusable(ev)) delete ev.bookwalker.detail;
+          close('bookwalker');
+          break;
+        }
+        if (body && this.bwOtherAuthor(book, ev)) {
+          // Another author's book of the same title (the search is by title alone): set aside,
+          // the next result read; with none, the book is marked as one whose page was set aside
+          // (its values from fewer sources stay in review, proposals.ts TEXT_ASIDE_HELD).
+          const url = ev.bookwalker.detail!.url;
+          setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+          const next = nextBw(ev);
+          if (next) {
+            q.enqueue(
+              { site: 'bookwalker', key: next[0], url: next[0], priority: prio },
+              w(next[0].includes('/series/') ? 'bookwalker-series' : 'bookwalker-detail'),
+            );
+            break;
+          }
+          this.keepPreviousBw(ev);
+          if (!ev.bookwalker.detail) ev.bookwalker.text_aside = url;
           close('bookwalker');
           break;
         }
@@ -4538,7 +4570,7 @@ export class Stage4Analysis {
     if (!rows.length) {
       p.textPages = { ...st, phase: 'done', version: TEXT_PAGES_VERSION };
       this.log(
-        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (kept as possibly the book: ${st.kept}; set aside before and marked now: ${st.marked ?? 0})`,
+        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (another author's book of the same title: ${st.otherAuthor ?? 0}; kept as possibly the book: ${st.kept}; set aside before and marked now: ${st.marked ?? 0})`,
       );
       addTime(p, 'text pages', performance.now() - t);
       return;
@@ -4554,6 +4586,16 @@ export class Stage4Analysis {
       const book = this.book(r.calibre_uuid);
       if (!book) continue;
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
+      // Version 3: the page of another author's book (its title is the book's), whatever the book.
+      if (ev && !ev.bookwalker.text_aside && this.bwOtherAuthor(book, ev)) {
+        ev.bookwalker.text_aside = ev.bookwalker.detail!.url;
+        setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+        st.setAside++;
+        st.otherAuthor = (st.otherAuthor ?? 0) + 1;
+        this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
+        await this.proposeBook(p, r.calibre_uuid);
+        continue;
+      }
       if (!ev || !ev.query.text_book || ev.bookwalker.text_aside) continue;
       // Version 2: a page version 1 set aside before the mark existed, read again.
       const back = ev.bookwalker.detail ? null : this.setAsideTextPage(ev);
@@ -4895,6 +4937,56 @@ ${f?.colophon_text ?? ''}`,
     if (empty.size >= AMAZON_EMPTY_TRIES) return null;
     const cands = (ev.amazon.search_candidates ?? []).slice(0, 6).filter((c) => !empty.has(c[0]));
     return pickByVolume(ev.query.title, cands, ev.query.text_book);
+  }
+
+  /**
+   * The book's BookWalker page is another author's book of the book's own title
+   * (wrong-volume/author.ts): its title is the book's (as Calibre has it now, as stage 4 found
+   * it or as the file names it: the pages stage 4 would save as the book's id; a page under
+   * another title is the text pages' older judgment's, record-judge.ts), it names a person as
+   * its author and nobody on it is one of the book's authors, as Calibre has them now, as
+   * stage 4 found them or as the file names them, nor one its Amazon record credits.
+   * A record stored before the pages' credits were read (most text books') is read again from
+   * the fetch cache: its keywords alone don't say who is the author and who the translator.
+   * A page that can't be read again is never set aside.
+   */
+  private bwOtherAuthor(book: Stage2Book, ev: OnlineEvidence): boolean {
+    let d = ev.bookwalker.detail;
+    if (!d?.title || !d.url) return false;
+    if (!d.credits) {
+      const id = ev.requests['bookwalker-detail'];
+      const row =
+        id === undefined || id === null
+          ? undefined
+          : (this.db.prepare('SELECT url FROM fetch_requests WHERE id = ?').get(id) as
+              | { url: string }
+              | undefined);
+      const body = row?.url === d.url ? this.deps.queue.readAnswer(id) : null;
+      if (!body) return false;
+      d = { ...parseBwDetail(body), url: d.url };
+      if (!d.title) return false;
+    }
+    const found = calibreAsFound(book, this.stage4Writes(book.uuid));
+    const page = sameTitleKey(d.title);
+    if (!page || ![book.title, found.title, ev.query.title].some((t) => sameTitleKey(t) === page))
+      return false;
+    const authors = [
+      ...new Set([
+        ...book.authors,
+        ...found.authors,
+        ...(ev.query.author ? [ev.query.author] : []),
+      ]),
+    ];
+    const prod = ev.amazon.product as
+      | { authors?: { name?: string | null }[] | null }
+      | null
+      | undefined;
+    const others = (prod?.authors ?? []).map((a) => a?.name ?? '').filter(Boolean);
+    // And the people openBD's record of its ISBN credits (as Ids of another volume reads them).
+    const isbn = (book.identifiers.isbn ?? '').replace(/[^0-9]/g, '');
+    const rec = isbn.length === 13 ? openbdRecord(this.db, isbn) : null;
+    if (rec?.credits) others.push(...rec.credits);
+    return pageAuthor(authors, d, others).verdict === 'wrong';
   }
 
   /** A pick made again found nothing better: the book keeps its BookWalker record. */

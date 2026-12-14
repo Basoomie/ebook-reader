@@ -76,7 +76,7 @@ export const WV_MODE_LABELS: Record<WvMode, string> = { off: 'Off', analyse: 'Pr
 export const WV_HINTS: Record<WvMode, string> = {
   off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
   analyse:
-    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it. Nothing is written.',
+    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it, and the books whose BOOK☆WALKER id is another author’s book of the same title (its saved page names nobody the book credits). Nothing is written.',
   on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). A book whose title prints no number gets the ISBN its own RanobeDB entry lists in place of the wrong one; nothing else is added (its other ids come back through Store links in a series).'
 };
 
@@ -145,7 +145,10 @@ export function wvRecordLine(b: WvRemoval): string {
     : (b.why ?? '');
 }
 
-/** An Amazon or Natively id's own record, when the pass takes it off for its kind of edition. */
+/**
+ * An Amazon or Natively id's own record, when the pass takes it off for its kind of edition; a
+ * BOOK☆WALKER id's own page with its authors, when it is another author's book.
+ */
 function idRecord(b: WvRemoval, key: string): string | null {
   const v = b.ids?.[key];
   return v && v.verdict === 'wrong' ? `${KEY_LABELS[key] ?? key}: ${v.title ?? ''}` : null;
@@ -165,7 +168,7 @@ export function wvSpotRecordLine(b: WvRemoval, key: string): string {
 export function wvListLine(b: WvRemoval): string {
   const parts: string[] = [];
   if (b.isbn) parts.push(`ISBN ${b.isbn} · ${wvRecordLine(b)}`);
-  for (const k of ['amazon_jp', 'natively']) {
+  for (const k of ['amazon_jp', 'natively', 'bookwalker']) {
     const r = idRecord(b, k);
     if (r) parts.push(r);
   }
