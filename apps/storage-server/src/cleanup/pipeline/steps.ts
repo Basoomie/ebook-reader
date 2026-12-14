@@ -281,13 +281,13 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'More Bookmeter matches',
     fixes:
       'A Bookmeter link for a book stage 4’s first search did not match (second search, the AI on near misses).',
-    files: ['stage4/bookmeter-more.ts'],
+    files: ['stage4/bookmeter-more.ts', 'stage4/bookmeter-proof.ts'],
     loop: 'runBookmeter',
     daily: {
       kind: 'gap',
       package: 'P2',
       missing:
-        'the daily run hands its books to the card’s daily pass, which lists its matches and writes none: no rule is shown yet to write none wrong (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
+        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) is written while the card is On; every other match is listed, not written (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
     },
     whole: null,
     checked: true,

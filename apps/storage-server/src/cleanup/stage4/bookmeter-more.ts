@@ -22,6 +22,11 @@
  *   write   On only, after the spot check passed (at most 1 wrong): the proposals made again from
  *           the reader's current snapshot, then written through stage 4's batches (Undo per batch).
  *
+ * The daily pass (one pipeline P2, scoped) has one more phase, proof, after match: a near miss
+ * whose listings' own store lists prove it by bookmeter-proof.ts's two-proof rule is a match
+ * without the AI check, and only those are written (phase write, while the card is On and the
+ * rule's version is the approved one); every other match is listed.
+ *
  * The pass's requests go in at priority -1 (the daily new arrivals' searches never wait behind
  * them) and at Bookmeter's own pace (the queue's site settings). Its waiters are its own
  * (bookmeter_more_waiters; stage 4's lookups take every ready row of fetch_waiters). Work is done
@@ -40,6 +45,17 @@ import type { Stage2Batches } from '../stage2-batches';
 import { getStage } from '../stages';
 import { nfkc } from '../title-rules';
 import { oneTimePassesDone, type BookmeterFacts, type Stage4Analysis } from './analysis';
+import {
+  BM_PROOF_APPROVED_VERSION,
+  BM_PROOF_RULES_VERSION,
+  candidatesOf,
+  holdsComparableId,
+  proofReason,
+  proveMatch,
+  sameBookInput,
+  type ProofCandidate,
+  type ProofKind,
+} from './bookmeter-proof';
 import { chosenDecision, judge, mainTitle, type Check, type Gold } from './bookmeter-rules';
 import type { FetchQueue } from './queue';
 import {
@@ -59,6 +75,7 @@ import {
 
 export const BM_PHASES = [
   'match',
+  'proof',
   'ai',
   'second',
   'stores',
@@ -108,8 +125,12 @@ export interface BmDaily {
   queued: number;
   /** Books stage 4 has not finished with (taken up again by the next pass). */
   pending: number;
-  /** Matches listed, by where they came from. Nothing of them is written. */
-  listed: { rules: number; ai: number; second: number };
+  /** Matches listed, by where they came from (proof: the two-proof rule's, written when On). */
+  listed: { rules: number; ai: number; second: number; proof: number };
+  /** The two-proof rule's matches written to Calibre (all daily passes). */
+  written: number;
+  /** Whether the two-proof rule's matches are written now, and why not. */
+  writes: 'on' | 'card-not-on' | 'rules-not-approved';
   /** Books looked at with no match. */
   none: number;
   costUsd: number;
@@ -235,6 +256,8 @@ export interface BmHit {
   query?: 'stored' | 'q1' | 'q2';
   /** The ASIN stage 4 identified (Natively's lookup at proposing). */
   asin?: string | null;
+  /** The daily pass's two-proof rule (bookmeter-proof.ts): the ids the store list agrees on. */
+  proof?: ProofKind[];
   /** Several results failing only one check: all of them (NEAR_MULTI_SPEC). */
   candidates?: (BookmeterHit & { failed: Check })[];
 }
@@ -294,6 +317,8 @@ export interface BmProgress {
   seeded?: boolean;
   /** The daily pass: its AI spending over every pass so far. */
   spentUsd?: number;
+  /** The daily pass's proof phase: store lists asked and answered, near misses it proved. */
+  proof?: { enqueued: boolean; asked: number; answered: number; failed: number; proven: number };
 }
 
 export function emptyBmProgress(run = 1, libraryId: string | null = null): BmProgress {
@@ -561,6 +586,8 @@ export class BookmeterMore {
     switch (p.phase) {
       case 'match':
         return this.matchStep(p, lib);
+      case 'proof':
+        return this.proofStep(p, lib);
       case 'ai':
         return this.aiStep(p, lib, shouldStop);
       case 'second':
@@ -572,7 +599,7 @@ export class BookmeterMore {
       case 'spot':
         return this.spotStep(st, p, lib);
       case 'write':
-        return this.writeStep(st, p, lib);
+        return this.scoped ? this.dailyWriteStep(p, lib) : this.writeStep(st, p, lib);
       default:
         return 'idle';
     }
@@ -627,7 +654,7 @@ export class BookmeterMore {
           labeled: number | null;
         }[]);
     if (!rows.length) {
-      this.next(p, 'ai');
+      this.next(p, this.scoped ? 'proof' : 'ai');
       return 'more';
     }
     const yours = db.prepare(
@@ -1224,9 +1251,10 @@ export class BookmeterMore {
         .get(key) as { n: number }
     ).n;
     if (open === 0) {
-      // The daily pass ends here: its matches are listed, nothing is proposed or written.
+      // The daily pass: only the two-proof rule's matches are written (dailyWriteStep); every
+      // other match is listed.
       if (this.scoped) p.spentUsd = (p.spentUsd ?? 0) + p.ai.costUsd;
-      this.next(p, this.scoped ? 'done' : 'propose');
+      this.next(p, this.scoped ? 'write' : 'propose');
       return 'more';
     }
     return ready.length ? 'more' : 'wait';
@@ -1250,18 +1278,25 @@ export class BookmeterMore {
         `SELECT calibre_id, source, hit_json, stores_json FROM bookmeter_more_books
          WHERE library_id = ? AND calibre_uuid = ? AND state = 'ready'`,
       )
-      .get(lib, uuid) as
+      .get(this.scoped ? this.lib() : lib, uuid) as
       | { calibre_id: number; source: BmSource; hit_json: string; stores_json: string | null }
       | undefined;
     const book = this.deps.analysis.snapshotBook(lib, uuid);
     if (!row || !book) return 'gone';
-    const aid = bookmeterAnalysisId(run);
+    const aid = this.scoped ? bookmeterNewRunId(run) : bookmeterAnalysisId(run);
+    // The daily pass: its changes of every pass count (a book written or undone in an earlier
+    // pass is never proposed again).
     const mine = db
       .prepare(
-        `SELECT id, state FROM proposed_changes INDEXED BY proposed_changes_book
-         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers' AND analysis_id = ?`,
+        `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers'
+           AND ${this.scoped ? "analysis_id LIKE 'bookmeter-more:new:%'" : 'analysis_id = ?'}`,
       )
-      .all(lib, uuid, aid) as { id: number; state: string }[];
+      .all(...(this.scoped ? [lib, uuid] : [lib, uuid, aid])) as {
+      id: number;
+      state: string;
+      analysis_id: string;
+    }[];
     // Written, being written, or undone by the user (never proposed again).
     if (mine.some((m) => m.state === 'applied' || m.state === 'queued' || m.state === 'undone'))
       return 'written';
@@ -1269,9 +1304,11 @@ export class BookmeterMore {
       .prepare(
         `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
          WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'
-           AND state IN ('proposed', 'queued') AND (analysis_id IS NULL OR analysis_id <> ?) LIMIT 1`,
+           AND state IN ('proposed', 'queued') AND (analysis_id IS NULL OR ${
+             this.scoped ? "analysis_id NOT LIKE 'bookmeter-more:new:%'" : 'analysis_id <> ?'
+           }) LIMIT 1`,
       )
-      .get(lib, uuid, aid);
+      .get(...(this.scoped ? [lib, uuid] : [lib, uuid, aid]));
     const yours = db
       .prepare(
         `SELECT 1 FROM user_fields WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'`,
@@ -1315,7 +1352,12 @@ export class BookmeterMore {
         Object.keys(added).join(','),
         JSON.stringify({
           added,
-          bookmeter: { source: row.source, hit: plainHit(hit), reason: hit.reason ?? null },
+          bookmeter: {
+            source: hit.proof ? 'proof' : row.source,
+            hit: plainHit(hit),
+            reason: hit.reason ?? null,
+            ...(hit.proof ? { proof: hit.proof } : {}),
+          },
         }),
         aid,
         now,
@@ -1523,6 +1565,202 @@ export class BookmeterMore {
     return 'more';
   }
 
+  // ------------------------------------------------------------ the daily pass's proof
+
+  /**
+   * The daily pass only (bookmeter-proof.ts): the store list of every candidate listing of each
+   * near miss that holds an id to compare (its BOOK☆WALKER id, ISBN or Amazon id), then the
+   * two-proof rule. A proven near miss is a match ('ready' with that list: the stores phase has
+   * nothing left to read for it) and is not asked about by the AI check; the rest go on as before.
+   */
+  private proofStep(p: BmProgress, lib: string): BmStep {
+    const db = this.db;
+    const a = this.deps.analysis;
+    const key = this.lib();
+    const pr = (p.proof ??= { enqueued: false, asked: 0, answered: 0, failed: 0, proven: 0 });
+    a.loadSnapshot(lib);
+    const t0 = performance.now();
+    if (!pr.enqueued) {
+      const rows = db
+        .prepare(
+          `SELECT calibre_uuid, labeled, hit_json FROM bookmeter_more_books
+           WHERE library_id = ? AND state = 'near' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+        )
+        .all(key, p.cursor) as { calibre_uuid: string; labeled: number; hit_json: string }[];
+      if (!rows.length) {
+        pr.enqueued = true;
+        p.cursor = '';
+        return 'more';
+      }
+      db.transaction(() => {
+        for (const r of rows) {
+          if (performance.now() - t0 > SLICE_MS) break;
+          p.cursor = r.calibre_uuid;
+          const f = a.bookmeterFacts(lib, r.calibre_uuid);
+          if (!f || !holdsComparableId(f.book.identifiers)) continue;
+          for (const c of candidatesOf(JSON.parse(r.hit_json) as BmHit)) {
+            this.waiter(
+              lib,
+              r.calibre_uuid,
+              'stores',
+              {
+                key: `stores:${c.id}`,
+                url: bookmeterStoresUrl(c.id),
+                accept: 'application/json, text/javascript, */*; q=0.01',
+              },
+              r.labeled === 1,
+            );
+            pr.asked++;
+          }
+        }
+      })();
+      return 'more';
+    }
+    // Every list answered (or failed) first: a book is decided on all of its listings at once.
+    const open = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM bookmeter_more_waiters WHERE library_id = ? AND step = 'stores' AND ready = 0`,
+        )
+        .get(key) as { n: number }
+    ).n;
+    if (open > 0) return 'wait';
+    const books = db
+      .prepare(
+        `SELECT DISTINCT w.calibre_uuid, b.hit_json, b.state FROM bookmeter_more_waiters w
+         JOIN bookmeter_more_books b ON b.library_id = w.library_id AND b.calibre_uuid = w.calibre_uuid
+         WHERE w.library_id = ? AND w.step = 'stores' LIMIT 100`,
+      )
+      .all(key) as { calibre_uuid: string; hit_json: string; state: string }[];
+    if (!books.length) {
+      this.next(p, 'ai');
+      return 'more';
+    }
+    const lists = db.prepare(
+      `SELECT w.request_id, r.key AS rkey, r.state AS rstate FROM bookmeter_more_waiters w
+       JOIN fetch_requests r ON r.id = w.request_id
+       WHERE w.library_id = ? AND w.calibre_uuid = ? AND w.step = 'stores'`,
+    );
+    const drop = db.prepare(
+      `DELETE FROM bookmeter_more_waiters WHERE library_id = ? AND calibre_uuid = ? AND step = 'stores'`,
+    );
+    const proven = db.prepare(
+      `UPDATE bookmeter_more_books SET state = 'ready', source = 'rules', hit_json = ?, stores_json = ?,
+         stores_failed = 0, updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND state = 'near'`,
+    );
+    for (const b of books) {
+      if (performance.now() - t0 > SLICE_MS) break;
+      const ws = lists.all(key, b.calibre_uuid) as {
+        request_id: number;
+        rkey: string;
+        rstate: string;
+      }[];
+      drop.run(key, b.calibre_uuid);
+      const byId = new Map<string, Buffer | string | null>();
+      for (const w of ws) {
+        const body = w.rstate === 'done' ? this.deps.queue.readAnswer(w.request_id) : null;
+        pr.answered++;
+        if (!body) pr.failed++;
+        byId.set(w.rkey.slice('stores:'.length), body);
+      }
+      if (b.state !== 'near') continue;
+      const f = a.bookmeterFacts(lib, b.calibre_uuid);
+      if (!f) continue;
+      const hit = JSON.parse(b.hit_json) as BmHit;
+      const cands: ProofCandidate[] = candidatesOf(hit).map((c) => ({
+        hit: c,
+        body: byId.get(c.id) ?? null,
+      }));
+      const proof = proveMatch(f.book.identifiers, sameBookInput(f), cands);
+      if (!proof) continue;
+      pr.proven++;
+      const chosen: BmHit = {
+        ...plainHit(proof.hit),
+        asin: hit.asin,
+        candidates: hit.candidates,
+        reason: proofReason(proof),
+        proof: proof.agree,
+      };
+      proven.run(
+        JSON.stringify(chosen),
+        JSON.stringify(proof.stores),
+        Date.now(),
+        key,
+        b.calibre_uuid,
+      );
+    }
+    return 'more';
+  }
+
+  /** Whether the daily pass writes the two-proof rule's matches now (else it lists them). */
+  dailyWrites(): BmDaily['writes'] {
+    const lib = this.deps.targetLibrary();
+    if (!lib || getBmState(this.db, lib).mode !== 'on') return 'card-not-on';
+    return BM_PROOF_RULES_VERSION === BM_PROOF_APPROVED_VERSION ? 'on' : 'rules-not-approved';
+  }
+
+  /**
+   * The daily pass's write: the two-proof rule's matches (this pass's and any earlier pass's not
+   * yet written), proposed again from the reader's current snapshot under this pass's analysis
+   * id and written through stage 4's batches, while the card is On and the rule's version is the
+   * approved one. Every other match is listed, never proposed.
+   */
+  private async dailyWriteStep(p: BmProgress, lib: string): Promise<BmStep> {
+    if (this.dailyWrites() !== 'on') {
+      this.next(p, 'done');
+      return 'more';
+    }
+    const key = this.lib();
+    if (!p.write.rebuilt) {
+      const rows = this.db
+        .prepare(
+          `SELECT calibre_uuid FROM bookmeter_more_books
+           WHERE library_id = ? AND state = 'ready' AND json_extract(hit_json, '$.proof') IS NOT NULL
+             AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+        )
+        .all(key, p.cursor) as { calibre_uuid: string }[];
+      if (!rows.length) {
+        p.write.rebuilt = true;
+        p.cursor = '';
+        return 'more';
+      }
+      if (p.cursor === '') p.propose = { proposed: 0, held: 0, nothing: 0, yours: 0 };
+      this.deps.analysis.loadSnapshot(lib);
+      const t0 = performance.now();
+      for (const r of rows) {
+        if (performance.now() - t0 > SLICE_MS) break;
+        p.cursor = r.calibre_uuid;
+        const o = this.proposeOne(lib, p.run, r.calibre_uuid);
+        if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
+      }
+      return 'more';
+    }
+    if (!p.propose.proposed && !p.write.batches.length) {
+      this.next(p, 'done');
+      return 'more';
+    }
+    const wait = this.deps.writeWait(lib);
+    if (wait) {
+      p.write.waiting = wait;
+      return 'wait';
+    }
+    const r = await this.deps.batches.plan(lib, { analysisId: bookmeterNewRunId(p.run) });
+    if (r.batch) {
+      p.write.batches.push(r.batch.id);
+      p.write.waiting = 'A batch is being applied';
+      this.deps.log?.(`More Bookmeter matches (new books): batch ${r.batch.id} planned`);
+      return 'wait';
+    }
+    if (r.reason && !/nothing/i.test(r.reason)) {
+      p.write.waiting = r.reason;
+      return 'wait';
+    }
+    p.write.waiting = null;
+    p.write.finishedAt = Date.now();
+    this.next(p, 'done');
+    return 'more';
+  }
+
   // ------------------------------------------------------------ the daily pass
 
   /**
@@ -1618,6 +1856,16 @@ export class BookmeterMore {
       .all(lib) as { state: string; n: number }[])
       q[r.state] = r.n;
     const working = started && p.phase !== 'done';
+    // The two-proof rule's matches (stored as the rules', marked in the hit).
+    const proof = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM bookmeter_more_books INDEXED BY bookmeter_more_books_state
+           WHERE library_id = ? AND state = 'ready' AND source = 'rules'
+             AND json_extract(hit_json, '$.proof') IS NOT NULL`,
+        )
+        .get(this.lib()) as { n: number }
+    ).n;
     return {
       run: started ? p.run : null,
       phase: !started ? 'idle' : p.phase,
@@ -1625,10 +1873,21 @@ export class BookmeterMore {
       queued: q.queued ?? 0,
       pending: q.pending ?? 0,
       listed: {
-        rules: counts['ready:rules'] ?? 0,
+        rules: (counts['ready:rules'] ?? 0) - proof,
         ai: counts['ready:ai'] ?? 0,
         second: counts['ready:second'] ?? 0,
+        proof,
       },
+      written: (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
+             WHERE stage = 4 AND library_id = ? AND state = 'applied' AND field = 'identifiers'
+               AND class = 'auto' AND analysis_id >= 'bookmeter-more:new:' AND analysis_id < 'bookmeter-more:new;'`,
+          )
+          .get(lib) as { n: number }
+      ).n,
+      writes: this.dailyWrites(),
       none: counts.none ?? 0,
       costUsd: started ? (p.spentUsd ?? 0) + (working ? p.ai.costUsd : 0) : 0,
       waiting: working ? (st.pausedDetail ?? p.ai.wait) : null,
@@ -1638,15 +1897,25 @@ export class BookmeterMore {
 
   /** The daily pass's listed matches, a page at a time, each with what it would add. */
   listDaily(
-    source: BmSource | null,
+    source: BmSource | 'proof' | null,
     offset: number,
     limit: number,
   ): { total: number; items: BmMatch[] } {
     const lib = this.deps.targetLibrary();
     if (!this.scoped || !lib) return { total: 0, items: [] };
     const key = this.lib();
-    const where = `library_id = ? AND state = 'ready' ${source ? 'AND source = ?' : ''}`;
-    const args: unknown[] = source ? [key, source] : [key];
+    const PROOF = `json_extract(hit_json, '$.proof') IS NOT NULL`;
+    const where = `library_id = ? AND state = 'ready' ${
+      source === 'proof'
+        ? `AND source = 'rules' AND ${PROOF}`
+        : source === 'rules'
+          ? `AND source = 'rules' AND NOT ${PROOF}`
+          : source
+            ? 'AND source = ?'
+            : ''
+    }`;
+    const args: unknown[] =
+      source && source !== 'proof' && source !== 'rules' ? [key, source] : [key];
     const total = (
       this.db
         .prepare(`SELECT COUNT(*) AS n FROM bookmeter_more_books WHERE ${where}`)
@@ -1670,8 +1939,31 @@ export class BookmeterMore {
         const m = this.matchDetail(lib, 0, r.calibre_uuid, key);
         const book = a.snapshotBook(lib, r.calibre_uuid);
         if (!m || !book) return [];
-        // What a write would add today, by the card's own guards (nothing is proposed).
         const hit = JSON.parse(r.hit_json) as BmHit;
+        // The two-proof rule's match once proposed: its change as it stands.
+        if (hit.proof) {
+          const c = this.db
+            .prepare(
+              `SELECT state, evidence_json FROM proposed_changes INDEXED BY proposed_changes_book
+               WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers'
+                 AND analysis_id LIKE 'bookmeter-more:new:%' ORDER BY id DESC LIMIT 1`,
+            )
+            .get(lib, r.calibre_uuid) as { state: string; evidence_json: string } | undefined;
+          if (c)
+            return [
+              {
+                ...m,
+                source: 'proof' as const,
+                proposal: {
+                  state: c.state,
+                  added:
+                    (JSON.parse(c.evidence_json) as { added?: Record<string, string> }).added ?? {},
+                  reason: null,
+                },
+              },
+            ];
+        }
+        // What a write would add today, by the card's own guards (nothing is proposed).
         const stores = (r.stores_json ? JSON.parse(r.stores_json) : {}) as StoreIds;
         const held = a.heldElsewhere(lib, r.calibre_uuid);
         const refused = a.refusesId(lib, book);
@@ -1682,7 +1974,13 @@ export class BookmeterMore {
           (isbn) => a.nativelyId(hit.asin ?? null, isbn),
           (k, v) => held(k, v) || refused(k, v),
         );
-        return [{ ...m, proposal: { state: 'listed', added, reason: null } }];
+        return [
+          {
+            ...m,
+            source: hit.proof ? ('proof' as const) : m.source,
+            proposal: { state: 'listed', added, reason: null },
+          },
+        ];
       }),
     };
   }
@@ -1947,7 +2245,8 @@ export interface BmMatch {
   uuid: string;
   calibreId: number;
   labeled: boolean;
-  source: BmSource | null;
+  /** proof: the daily pass's two-proof rule (its rows are stored as the rules'). */
+  source: BmSource | 'proof' | null;
   book: {
     calibreTitle: string | null;
     calibreAuthors: string[];

@@ -17,6 +17,7 @@ import {
   BookmeterMore,
   addedIds,
   bookmeterAnalysisId,
+  bookmeterNewRunId,
   bookmeterBar,
   emptyBmProgress,
   spotShares,
@@ -728,6 +729,105 @@ describe('More Bookmeter coverage: the pass', () => {
         .all(),
     ).toEqual(['a', 'b', 'd'].map((u) => ({ u, a: bookmeterAnalysisId(1) })));
     expect(db.prepare('SELECT COUNT(*) AS n FROM bookmeter_more_waiters').get()).toEqual({ n: 0 });
+  });
+
+  it('the daily pass writes a near miss its listing’s own store list proves, only while the card is On', async () => {
+    const BW = '0f3c1d2e-1111-4222-8333-944455556666';
+    // k: a near miss holding a BOOK☆WALKER id its one listing's store list names, the authors and
+    // volume agreeing. m: the same, but the listing is another author's book of the same title.
+    for (const [uuid, id, listing, author] of [
+      ['k', 30, '71', '伊上 円'],
+      ['m', 31, '72', '永嶋 恵美'],
+    ] as const) {
+      books.set(uuid, {
+        uuid,
+        id,
+        title: 'ドラゴンブラッド 9',
+        authors: ['伊上円'],
+        ids: { bookwalker: BW },
+        hits: [],
+        search: null,
+      });
+      db.prepare(
+        `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, source, hit_json, failed_check, updated_at)
+         VALUES (?, ?, ?, 0, 'near', NULL, ?, 'title', 0)`,
+      ).run(
+        `${LIB}#new`,
+        uuid,
+        id,
+        JSON.stringify({
+          id: listing,
+          title: 'ドラゴンブラッド 9 竜の血',
+          authors: [author],
+          pages: 200,
+        }),
+      );
+    }
+    db.prepare(
+      `INSERT INTO bookmeter_more_state (library_id, progress_json, updated_at) VALUES (?, ?, 0)`,
+    ).run(
+      `${LIB}#new`,
+      JSON.stringify({ ...emptyBmProgress(1, LIB), phase: 'proof', seeded: true }),
+    );
+    const lists = () =>
+      fetchAll((url) =>
+        url.includes('external_book_stores')
+          ? JSON.stringify({
+              resources: [{ alphabet_name: 'bookwalker', url: `https://bookwalker.jp/de${BW}/` }],
+            })
+          : searchPage([]),
+      );
+    const d = pass(true);
+    for (let i = 0; i < 20 && d.daily()?.phase !== 'done'; i++) {
+      await runUntil(d, () => false);
+      lists();
+    }
+    // The card is in Preview: the proven match is listed, nothing is proposed.
+    expect(rowsOf(`${LIB}#new`)).toEqual([
+      { u: 'k', state: 'ready', source: 'rules' },
+      { u: 'm', state: 'none', source: null },
+    ]);
+    expect(runner.evidence.has(`${LIB}:k`)).toBe(false); // never asked the AI check
+    expect(runner.evidence.has(`${LIB}:m`)).toBe(true);
+    expect(d.daily()).toMatchObject({
+      listed: { proof: 1, rules: 0 },
+      written: 0,
+      writes: 'card-not-on',
+    });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
+    const listed = d.listDaily('proof', 0, 20).items;
+    expect(listed.map((x) => [x.uuid, x.source, x.proposal?.state])).toEqual([
+      ['k', 'proof', 'listed'],
+    ]);
+    expect(listed[0].reason).toMatch(/BOOK☆WALKER id/);
+    expect(d.listDaily('rules', 0, 20).total).toBe(0);
+
+    // The card On: the next pass writes it (and only it) through stage 4 by its own analysis id.
+    db.prepare(`UPDATE bookmeter_more_state SET mode = 'on' WHERE library_id = ?`).run(LIB);
+    expect(d.dailyWrites()).toBe('on');
+    d.noteRun(['b']);
+    for (let i = 0; i < 20 && (d.daily()?.run !== 2 || d.daily()?.phase !== 'done'); i++) {
+      await runUntil(d, () => false);
+      answerAll();
+    }
+    expect(planned).toEqual([bookmeterNewRunId(2)]);
+    expect(
+      db.prepare(`SELECT calibre_uuid AS u, state, new_json FROM proposed_changes`).all(),
+    ).toEqual([
+      { u: 'k', state: 'applied', new_json: JSON.stringify({ bookwalker: BW, bookmeter: '71' }) },
+    ]);
+    expect(d.daily()).toMatchObject({ listed: { proof: 1, ai: 1 }, written: 1, writes: 'on' });
+    expect(d.listDaily('proof', 0, 20).items[0].proposal?.state).toBe('applied');
+
+    // Undone by the user: never proposed again by a later pass.
+    db.prepare(`UPDATE proposed_changes SET state = 'undone'`).run();
+    d.noteRun(['c']);
+    for (let i = 0; i < 20 && (d.daily()?.run !== 3 || d.daily()?.phase !== 'done'); i++) {
+      await runUntil(d, () => false);
+      answerAll();
+    }
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes`).get()).toEqual({ n: 1 });
+    expect(planned).toHaveLength(1);
   });
 
   it('the first pass takes in the books added since the card’s run; a later pass takes up what stage 4 owed', async () => {

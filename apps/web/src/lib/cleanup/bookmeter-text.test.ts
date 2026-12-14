@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { etaText } from './cleanup-text';
 import {
   addedText,
+  addedVerb,
   aiBatchLines,
   bookmeterBar,
   bookmeterDailyLines,
@@ -111,6 +112,36 @@ describe('More Bookmeter matches: the lines about new books', () => {
     expect(lines[3]).toBe(
       '12 books wait for the next look; 1 book waits until the cleanup’s online lookup (stage 4) has finished with it.'
     );
+  });
+
+  it('says which matches are written by themselves, and why not when they are listed', () => {
+    const proven = { ...daily, listed: { ...daily.listed, proof: 153 }, written: 150 };
+    const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...proven, writes: 'on' } }));
+    expect(on[0]).toBe(
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match is listed below and not written.'
+    );
+    expect(on[1]).toMatch(/^New books so far: 153 matches proven twice, 150 of them written; 748 /);
+    expect(dailyListed(status({ daily: proven }))).toBe(901);
+    expect(
+      bookmeterDailyLines(
+        status({ mode: 'analyse', daily: { ...proven, writes: 'card-not-on' } })
+      )[0]
+    ).toMatch(/written by itself only while this card is On; now it is listed\./);
+    expect(
+      bookmeterDailyLines(
+        status({ mode: 'on', daily: { ...proven, writes: 'rules-not-approved' } })
+      )[0]
+    ).toMatch(/is listed: that rule changed since it was checked/);
+  });
+
+  it('names what a match’s change is now', () => {
+    const m = (state: string) => ({ proposal: { state, added: {}, reason: null } }) as never;
+    expect(['listed', 'proposed', 'applied', 'undone'].map((s) => addedVerb(m(s)))).toEqual([
+      'Would add',
+      'Adds',
+      'Added',
+      'Added, then undone'
+    ]);
   });
 
   it('before the first pass only says what will happen', () => {

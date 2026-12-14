@@ -1639,7 +1639,9 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
     const source =
-      q.source === 'rules' || q.source === 'ai' || q.source === 'second' ? q.source : null;
+      q.source === 'rules' || q.source === 'ai' || q.source === 'second' || q.source === 'proof'
+        ? q.source
+        : null;
     res.json(service.bookmeterDaily(libOf(service, req), source, offset, limit));
   });
 

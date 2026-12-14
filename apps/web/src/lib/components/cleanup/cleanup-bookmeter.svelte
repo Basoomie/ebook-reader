@@ -40,6 +40,7 @@
   const POLL_MS = 5000;
   const PAGE = 20;
   const SOURCES: BookmeterSource[] = ['rules', 'ai', 'second'];
+  const DAILY_SOURCES: BookmeterSource[] = ['proof', 'rules', 'ai', 'second'];
 
   let status: BookmeterStatus | null = null;
   let error = '';
@@ -324,7 +325,7 @@
     {#if dailyCount > 0 && status.mode !== 'off'}
       <details on:toggle={dailyToggled} data-testid="bookmeter-daily-matches">
         <summary class="cursor-pointer text-sm"
-          >New books’ matches, listed only ({n(daily ? daily.total : dailyCount)})</summary
+          >New books’ matches ({n(daily ? daily.total : dailyCount)})</summary
         >
         <div class="mt-1 flex flex-col gap-1">
           <div class="flex flex-wrap gap-2" role="group" aria-label="New books’ matches found by">
@@ -333,7 +334,7 @@
               aria-pressed={dailySource === null}
               on:click={() => pickDailySource(null)}>All</button
             >
-            {#each SOURCES as s (s)}
+            {#each DAILY_SOURCES.filter((x) => x !== 'proof' || status?.daily?.listed.proof !== undefined) as s (s)}
               <button
                 class="c-chip c-chip-sm"
                 aria-pressed={dailySource === s}

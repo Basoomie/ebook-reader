@@ -3073,7 +3073,7 @@ export class CleanupService {
   /** The daily pass's listed matches (the card's "New books" list). */
   bookmeterDaily(
     target: string | null,
-    source: 'rules' | 'ai' | 'second' | null,
+    source: 'rules' | 'ai' | 'second' | 'proof' | null,
     offset: number,
     limit: number,
   ): unknown {
