@@ -11,7 +11,13 @@ import { getSettings } from '../src/cleanup/settings';
 import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import type { LinkFacts } from '../src/cleanup/stage4/link-rules';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
-import { SeriesLinksPass, cleanIsbn, idsWith } from '../src/cleanup/series-links/pass';
+import {
+  SL_NEW_KEY,
+  SL_RULES_VERSION,
+  SeriesLinksPass,
+  cleanIsbn,
+  idsWith,
+} from '../src/cleanup/series-links/pass';
 import { makeTempDir } from './helpers/spawn-server';
 
 describe('store links in a series: small parts', () => {
@@ -220,8 +226,9 @@ describe('store links in a series: the pass', () => {
     main.close();
   });
 
-  const makePass = () =>
+  const makePass = (scoped = false) =>
     new SeriesLinksPass({
+      scoped,
       db,
       main,
       analysis,
@@ -353,6 +360,65 @@ describe('store links in a series: the pass', () => {
     await run(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(planned).toEqual(['series-links:1']);
+  });
+
+  // One pipeline P2: the daily pass (the series of a new-arrivals run's books).
+  const daily = async (d: SeriesLinksPass, runId: number, uuids: string[], write: boolean) => {
+    for (let i = 0; i < 500; i++) {
+      const r = await d.forRun(runId, uuids, write);
+      if (r === null) return;
+      if (r !== 'more') fetchAll();
+    }
+    throw new Error('the daily pass never ended');
+  };
+  const X2 = {
+    bookmeter: 'm2',
+    isbn: '9784000000024',
+    honto: '222',
+    amazon_jp: A(2),
+    natively: 'nat2',
+  };
+
+  it('daily pass: reads the whole series of the run’s book and lists what the card would, in its own rows', async () => {
+    const d = makePass(true);
+    expect(await d.step()).toBe('idle'); // nothing without a run
+    // X 1 arrived: its series-mate X 2 lacks what the series has.
+    await daily(d, 5, ['x1'], false);
+    const props = () =>
+      db
+        .prepare(
+          `SELECT calibre_uuid AS u, new_json, state, analysis_id FROM proposed_changes ORDER BY id`,
+        )
+        .all() as { u: string; new_json: string; state: string; analysis_id: string }[];
+    expect(props().map((r) => [r.u, JSON.parse(r.new_json), r.state, r.analysis_id])).toEqual([
+      ['x2', X2, 'proposed', 'series-links:new:5'],
+    ]);
+    expect(db.prepare('SELECT DISTINCT library_id AS k FROM series_links_books').all()).toEqual([
+      { k: `${LIB}${SL_NEW_KEY}` },
+    ]);
+    expect(d.daily()).toMatchObject({ run: 5, phase: 'done', books: 1, listed: 1, written: 0 });
+    expect(planned).toEqual([]);
+    // The card itself is untouched, and its own run gives the book the same.
+    const card = makePass();
+    expect(card.state().mode).toBe('off');
+    card.setMode('analyse');
+    await run(card, (ph) => ph === 'spot' && card.state().progress.spot.drawnAt !== null);
+    // The card's new run withdrew the daily pass's open change and made its own.
+    expect(props().map((r) => [r.u, JSON.parse(r.new_json), r.analysis_id])).toEqual([
+      ['x2', X2, 'series-links:1'],
+    ]);
+  });
+
+  it('daily pass: writes only when told to; the rules are approved only by On after the spot check', async () => {
+    const d = makePass(true);
+    expect(() => d.setMode('on')).toThrow(/card/);
+    expect(() => d.again()).toThrow(/new-arrivals/);
+    await daily(d, 6, ['x2'], true);
+    expect(planned).toEqual(['series-links:new:6']);
+    expect(d.daily()).toMatchObject({ run: 6, listed: 0, written: 1 });
+    const card = makePass();
+    expect(card.approvedRules()).toBeNull();
+    expect(card.status().rules).toEqual({ version: SL_RULES_VERSION, approved: null });
   });
 
   it('never adds an ISBN another book holds', async () => {

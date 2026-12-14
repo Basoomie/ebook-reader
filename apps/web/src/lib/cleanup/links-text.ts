@@ -9,6 +9,7 @@
  * stage4/link-discovery.ts (GET /cleanup/links, its lists and the spot check).
  */
 import { etaText, n, type ProgressBar } from './cleanup-text';
+import type { DailyIds, IdRules } from './daily-ids-text';
 
 export type LinksMode = 'off' | 'analyse' | 'on';
 export type LinksPhase = 'record' | 'series' | 'settle' | 'propose' | 'spot' | 'write' | 'done';
@@ -60,6 +61,9 @@ export interface LinksStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
+  /** One pipeline P2: the rules' version and the daily run's pass (absent: an older server). */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   spotSize: number;
 }
 

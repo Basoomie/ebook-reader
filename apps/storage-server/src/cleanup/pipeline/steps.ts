@@ -258,7 +258,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A store link the book’s other records or its series lead to.',
     files: ['stage4/link-discovery.ts'],
     loop: 'runLinks',
-    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    // One pipeline P2: its daily pass (the card's own code over the run's books and their
+    // series), after the id cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -268,7 +270,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A book missing a kind of store link its series-mates have.',
     files: ['series-links/pass.ts'],
     loop: 'runSeriesLinks',
-    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    // One pipeline P2: its daily pass (the card's own code over the run's books and their
+    // series), after the id cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },

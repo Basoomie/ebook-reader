@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLEANUP_SCHEMA_VERSION, openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import {
+  LD_NEW_KEY,
+  LD_RULES_VERSION,
   LinkDiscovery,
   linkAddedIds,
   linkAnalysisId,
@@ -338,8 +340,9 @@ describe('More direct links: the pass', () => {
       idKinds: { titleRefused: () => false, refuses: () => false },
     }) as unknown as Stage4Analysis;
 
-  const pass = () =>
+  const pass = (scoped = false) =>
     new LinkDiscovery({
+      scoped,
       db,
       analysis: standIn(),
       batches: {
@@ -668,6 +671,102 @@ describe('More direct links: the pass', () => {
     await runUntil(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(p.spotCounts().size).toBe(0);
+  });
+
+  // One pipeline P2: the daily pass (a new-arrivals run's books).
+  const daily = async (d: LinkDiscovery, run: number, uuids: string[], write: boolean) => {
+    for (let i = 0; i < 2000; i++) {
+      const r = await d.forRun(run, uuids, write);
+      if (r !== 'more') return r;
+    }
+    throw new Error('the daily pass never ended');
+  };
+
+  it('daily pass: lists what the card finds for the run’s book and its series-mates, in its own rows', async () => {
+    const d = pass(true);
+    expect(await d.step()).toBe('idle'); // nothing without a run
+    expect(await daily(d, 7, ['v1'], false)).toBeNull();
+    expect(proposals().map((x) => [x.u, x.state, x.analysis_id, JSON.parse(x.new_json)])).toEqual([
+      [
+        'v1',
+        'proposed',
+        'link-discovery:new:7',
+        { amazon_jp: 'B00A33COJE', ranobedb: '9026', natively: 'e8f395a12e' },
+      ],
+      ['v2', 'proposed', 'link-discovery:new:7', { ranobedb: '9581' }],
+    ]);
+    const keys = db.prepare('SELECT DISTINCT library_id AS k FROM link_discovery_picks').all() as {
+      k: string;
+    }[];
+    expect(keys).toEqual([{ k: `${LIB}${LD_NEW_KEY}` }]);
+    expect(d.daily()).toMatchObject({ run: 7, phase: 'done', books: 1, listed: 2, written: 0 });
+    // The card itself is untouched: Off, nothing looked at.
+    expect(pass().state()).toMatchObject({ mode: 'off' });
+    expect(pass().state().progress.record.looked).toBe(0);
+    expect(planned).toEqual([]);
+    // The same answers as the card's own run gives these books.
+    const card = pass();
+    db.prepare('DELETE FROM proposed_changes').run();
+    card.setMode('analyse');
+    await runUntil(card, (ph) => ph === 'spot');
+    expect(proposals().map((x) => [x.u, JSON.parse(x.new_json)])).toEqual([
+      ['v1', { amazon_jp: 'B00A33COJE', ranobedb: '9026', natively: 'e8f395a12e' }],
+      ['v2', { ranobedb: '9581' }],
+    ]);
+  });
+
+  it('daily pass: writes only when told to, under its own analysis id', async () => {
+    const d = pass(true);
+    expect(await daily(d, 8, ['v2'], true)).toMatch(/batch/i);
+    expect(await daily(d, 8, ['v2'], true)).toBeNull();
+    expect(planned).toEqual(['link-discovery:new:8']);
+    expect(proposals().every((x) => x.state === 'applied')).toBe(true);
+    expect(d.daily()).toMatchObject({ run: 8, listed: 0, written: 2 });
+  });
+
+  it('daily pass: a book it listed is looked at again with the next run, and the card’s new run withdraws its open changes', async () => {
+    const d = pass(true);
+    await daily(d, 7, ['v1'], false);
+    // The next run brings no book of this series: the listed ones are still looked at.
+    expect(await daily(d, 9, [], false)).toBeNull();
+    expect(proposals().map((x) => [x.u, x.analysis_id])).toEqual([
+      ['v1', 'link-discovery:new:9'],
+      ['v2', 'link-discovery:new:9'],
+    ]);
+    const card = pass();
+    card.setMode('analyse');
+    await card.step(); // the card's run starts: every open change of the card is withdrawn
+    expect(proposals()).toEqual([]);
+  });
+
+  it('daily pass: a claim the card’s last run saw on another book gives the id to neither', async () => {
+    // A book outside the daily pass's look that the card's run saw claim v2's RanobeDB page.
+    db.prepare(
+      `INSERT INTO link_discovery_picks (library_id, calibre_uuid, site, calibre_id, labeled, store_id, store_title, how, state, proposed, updated_at)
+       VALUES (?, 'other', 'ranobedb', 77, 0, '9581', 't', 'record', 'ok', 0, 0)`,
+    ).run(LIB);
+    const d = pass(true);
+    await daily(d, 7, ['v2'], false);
+    expect(proposals().map((x) => x.u)).toEqual(['v1']);
+  });
+
+  it('daily pass: follows the card’s setting, and the rules are approved only by On after the spot check', async () => {
+    const d = pass(true);
+    expect(() => d.setMode('on')).toThrow(/card/);
+    expect(() => d.again()).toThrow(/new-arrivals/);
+    const card = pass();
+    expect(card.approvedRules()).toBeNull();
+    card.setMode('analyse');
+    await runUntil(card, (ph) => ph === 'spot');
+    await card.step();
+    expect(card.approvedRules()).toBeNull();
+    for (const s of card.listSpot(LIB, 1)) card.setVerdict(s.uuid, s.site, 'right');
+    card.setMode('on');
+    expect(card.approvedRules()).toBe(LD_RULES_VERSION);
+    expect((card.status(LIB) as { rules: unknown }).rules).toEqual({
+      version: LD_RULES_VERSION,
+      approved: LD_RULES_VERSION,
+    });
   });
 
   it('reads its polled counts and its settling by index', () => {

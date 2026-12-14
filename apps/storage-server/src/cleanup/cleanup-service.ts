@@ -107,7 +107,7 @@ import { PlaceholderPass } from './placeholders/pass';
 import { EpubFollow } from './epub-follow/follow';
 import { SID_RULES_VERSION, SharedIdsPass } from './shared-ids/pass';
 import { RdbSeriesPass } from './rdb-series/pass';
-import { SeriesLinksPass } from './series-links/pass';
+import { SL_RULES_VERSION, SeriesLinksPass } from './series-links/pass';
 import { WV_RULES_VERSION, WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
 import { LangMovePass } from './move/lang-pass';
@@ -125,7 +125,7 @@ import { FormatsError, FormatsPass, type FormatJobView } from './formats/pass';
 import { formatsAnalysisId } from './formats/state';
 import { LISTED_TEXT } from './formats/select';
 import { booksWithReaderData } from './handoff';
-import { LinkDiscovery } from './stage4/link-discovery';
+import { LD_RULES_VERSION, LinkDiscovery } from './stage4/link-discovery';
 import { BookmeterListings } from './stage4/bookmeter-listing';
 import { CALIBRE_FETCH_SITES, type FetchSite } from './settings';
 import { MangaCatalogs } from './stage5/catalogs/store';
@@ -916,6 +916,19 @@ export class CleanupService {
           log: this.log,
         })
       : null;
+    const linksNew = a4
+      ? new LinkDiscovery({
+          db: opts.cleanup,
+          analysis: a4,
+          batches: this.batches.stage4,
+          targetLibrary: () => libraryId,
+          stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+          writeWait: (lib) => this.bookmeterWriteWait(lib),
+          referenceFile: () => null,
+          scoped: true,
+          log: this.log,
+        })
+      : null;
     const listings = a4
       ? new BookmeterListings({
           db: opts.cleanup,
@@ -1058,6 +1071,20 @@ export class CleanupService {
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       });
+    if (a4)
+      parts.seriesLinksNew = new SeriesLinksPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    parts.linksNew = linksNew;
     // Ids of another volume: this library's pass (wrong-volume/pass.ts).
     if (a4) {
       parts.wrongVolume = new WrongVolumePass({
@@ -2406,7 +2433,7 @@ export class CleanupService {
     const pass = P.seriesLinks;
     if (!pass) return null;
     if (P.seriesLinksCache && now - P.seriesLinksCache.at < 5_000) return P.seriesLinksCache.value;
-    const value = pass.status();
+    const value = { ...pass.status(), daily: P.seriesLinksNew?.daily() ?? null };
     P.seriesLinksCache = { at: now, value };
     return value;
   }
@@ -2449,7 +2476,9 @@ export class CleanupService {
 
   /** Ids of another volume: a library's pass (null: no such cleanup library, or none set up). */
   /**
-   * One pipeline P1: the id cards' daily passes for a library, in the order they run. A card
+   * One pipeline P1 and P2: the id cards' and the link cards' daily passes for a library, in the
+   * order they run (Ids of another volume, Ids on several books, More direct links, Store links
+   * in a series). A card
    * that is Off does nothing; one in Preview, or On under rules whose whole-library spot check
    * the user has not passed, only lists what it finds; On under the approved rules writes.
    */
@@ -2489,6 +2518,42 @@ export class CleanupService {
             mode === 'on' && sid.approvedRules() === SID_RULES_VERSION,
           );
           P.sharedIdsCache = null;
+          return why;
+        },
+      });
+    // One pipeline P2: the link cards, after the id cards (a link is never added beside an id
+    // the id cards would take off).
+    const links = P.links;
+    const linksNew = P.linksNew;
+    if (links && linksNew)
+      out.push({
+        name: 'More direct links',
+        forRun: async (run, uuids) => {
+          const mode = links.state().mode;
+          if (mode === 'off') return null;
+          const why = await linksNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && links.approvedRules() === LD_RULES_VERSION,
+          );
+          P.linksCache = null;
+          return why;
+        },
+      });
+    const sl = P.seriesLinks;
+    const slNew = P.seriesLinksNew;
+    if (sl && slNew)
+      out.push({
+        name: 'Store links in a series',
+        forRun: async (run, uuids) => {
+          const mode = sl.state().mode;
+          if (mode === 'off') return null;
+          const why = await slNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && sl.approvedRules() === SL_RULES_VERSION,
+          );
+          P.seriesLinksCache = null;
           return why;
         },
       });
@@ -3005,7 +3070,10 @@ export class CleanupService {
     const pass = P.links;
     if (!pass) return null;
     if (P.linksCache && now - P.linksCache.at < 5_000) return P.linksCache.value;
-    const value = pass.status(target, now);
+    const value = {
+      ...(pass.status(target, now) as object),
+      daily: P.linksNew?.daily() ?? null,
+    };
     P.linksCache = { at: now, value };
     return value;
   }

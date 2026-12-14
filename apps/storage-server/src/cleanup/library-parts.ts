@@ -71,6 +71,10 @@ export class LibraryParts {
   rdbSeriesRunning: Promise<void> | null = null;
   rdbSeriesCache: Cache = null;
   seriesLinks: SeriesLinksPass | null = null;
+  /** One pipeline P2: the same card over the series of the daily run's books (its own rows). */
+  seriesLinksNew: SeriesLinksPass | null = null;
+  /** One pipeline P2: More direct links over the daily run's books and their series-mates. */
+  linksNew: LinkDiscovery | null = null;
   seriesLinksRunning: Promise<void> | null = null;
   seriesLinksCache: Cache = null;
   /** Ids of another volume (wrong-volume/pass.ts): this library's pass, its loop and its card. */

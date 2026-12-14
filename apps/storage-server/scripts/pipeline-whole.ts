@@ -300,7 +300,7 @@ async function run() {
           scoped: daily,
         })
       : which === 'series-links'
-        ? new SeriesLinksPass({ ...common, main, libraryId: lib })
+        ? new SeriesLinksPass({ ...common, main, libraryId: lib, scoped: daily })
         : which === 'rdb-series'
           ? new RdbSeriesPass({ ...common, libraryId: lib })
           : which === 'wrong-volume'
@@ -432,7 +432,13 @@ async function dailyRuns(
   const size = Number(arg('chunk') ?? scope.length);
   const key = `${lib}#new`;
   const prefix =
-    which === 'shared-ids' ? 'shared-ids' : which === 'links' ? 'link-discovery' : 'wrong-volume';
+    which === 'shared-ids'
+      ? 'shared-ids'
+      : which === 'links'
+        ? 'link-discovery'
+        : which === 'series-links'
+          ? 'series-links'
+          : 'wrong-volume';
   // The card's own open Preview changes would hold the daily pass's (one open change per field
   // and book): the whole-library file is made first, then its open changes are withdrawn here.
   const dropped = db
