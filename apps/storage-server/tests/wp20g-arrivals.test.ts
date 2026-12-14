@@ -803,6 +803,108 @@ describe('wp20g: a run end to end', () => {
     ).toEqual({ n: 2 });
   }, 300_000);
 
+  it('one pipeline P1: the ids step gives each id card the run’s books, and moved books to their new library’s cards', async () => {
+    const arr = env.service.arrivals as unknown as {
+      deps: {
+        idPasses?: (
+          lib: string,
+        ) => { name: string; forRun: (run: number, uuids: string[]) => Promise<string | null> }[];
+        batches: {
+          awaitingIngest: (st: number, lib: string) => boolean;
+          moves: { awaitingIngest: () => boolean };
+        };
+      };
+      idsStep: (run: unknown, p: unknown, lib: string) => Promise<'more' | 'wait'>;
+      stageUuids: (p: unknown, lib: string) => string[];
+    };
+    const row = env.cleanupDb
+      .prepare('SELECT * FROM calibre_arrival_runs ORDER BY id DESC LIMIT 1')
+      .get() as { id: number; mode: string; progress_json: string };
+    const fresh = () => {
+      const p = JSON.parse(row.progress_json);
+      p.phase = 'ids';
+      delete p.idsDone;
+      return p;
+    };
+    const lib = fresh().libraryId as string;
+    const mine = arr.stageUuids(fresh(), lib);
+    expect(mine.length).toBe(2);
+    const calls: [string, string, number, string[]][] = [];
+    let answers: (string | null)[] = [];
+    let indexBehind = false;
+    const old = {
+      idPasses: arr.deps.idPasses,
+      awaiting: arr.deps.batches.awaitingIngest,
+      moves: arr.deps.batches.moves.awaitingIngest,
+    };
+    arr.deps.idPasses = (l) =>
+      ['Ids of another volume', 'Ids on several books'].map((name) => ({
+        name,
+        forRun: async (run, uuids) => {
+          calls.push([l, name, run, uuids]);
+          return answers.length ? answers.shift()! : null;
+        },
+      }));
+    arr.deps.batches.awaitingIngest = () => indexBehind;
+    arr.deps.batches.moves.awaitingIngest = () => false;
+    env.cleanupDb.pragma('foreign_keys = OFF');
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO calibre_moves (change_id, batch_id, from_library_id, from_calibre_id, from_uuid,
+           to_library_id, to_calibre_id, to_uuid, state, moved_at)
+         VALUES (987001, 'p1-move', ?, 1, 'gone', 'other-library', 5, 'moved-book', 'moved', 1),
+                (987002, 'p1-move', ?, 2, 'gone2', 'other-library', 6, 'undone-book', 'undone', 1)`,
+      )
+      .run(lib, lib);
+    try {
+      // A Preview run added nothing: no card is asked.
+      let p = fresh();
+      expect(await arr.idsStep({ ...row, mode: 'analyse', p }, p, lib)).toBe('more');
+      expect(calls).toEqual([]);
+      expect(p.phase).toBe('report');
+
+      // On: the index has not taken in the run's writes yet: it waits, nothing asked.
+      p = fresh();
+      p.move = { ...(p.move ?? {}), batches: ['p1-move'] };
+      indexBehind = true;
+      expect(await arr.idsStep({ ...row, mode: 'on', p }, p, lib)).toBe('wait');
+      expect(calls).toEqual([]);
+      expect(p.phase).toBe('ids');
+      indexBehind = false;
+
+      // The first card has more to do, then waits for a record, then is done; the step picks up
+      // at the card it stopped at.
+      answers = ['more'];
+      expect(await arr.idsStep({ ...row, mode: 'on', p }, p, lib)).toBe('more');
+      expect(p.phase).toBe('ids');
+      answers = ['Waiting for openBD’s record'];
+      expect(await arr.idsStep({ ...row, mode: 'on', p }, p, lib)).toBe('wait');
+      expect(p.wait).toMatchObject({ reason: 'fetch' });
+      expect(calls.map((c) => c[1])).toEqual(['Ids of another volume', 'Ids of another volume']);
+      calls.length = 0;
+      expect(await arr.idsStep({ ...row, mode: 'on', p }, p, lib)).toBe('more');
+      // The run's library first with the run's books, both cards in order; then the library the
+      // move took a book to, with that book only (the undone move's book is nobody's).
+      expect(calls).toEqual([
+        [lib, 'Ids of another volume', row.id, mine],
+        [lib, 'Ids on several books', row.id, mine],
+        ['other-library', 'Ids of another volume', row.id, ['moved-book']],
+        ['other-library', 'Ids on several books', row.id, ['moved-book']],
+      ]);
+      expect(p.counts.ids).toEqual({ done: 4, total: 4 });
+      expect(p.phase).toBe('report');
+    } finally {
+      env.cleanupDb.prepare(`DELETE FROM calibre_moves WHERE batch_id = 'p1-move'`).run();
+      env.cleanupDb.pragma('foreign_keys = ON');
+      arr.deps.idPasses = old.idPasses;
+      arr.deps.batches.awaitingIngest = old.awaiting;
+      arr.deps.batches.moves.awaitingIngest = old.moves;
+      env.cleanupDb
+        .prepare('UPDATE calibre_arrival_runs SET phase = ?, progress_json = ? WHERE id = ?')
+        .run(JSON.parse(row.progress_json).phase, row.progress_json, row.id);
+    }
+  });
+
   it('a finished run’s books stage 4 never read go on in a run of their own from stage 4 (run 7)', () => {
     const db = env.cleanupDb;
     const lib = 'lib-continue';
