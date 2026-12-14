@@ -7,18 +7,19 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir, runUntilExit, spawnServer } from './helpers/spawn-server';
+import { serverEntry } from './helpers/test-build';
 
 const SERVER_DIR = path.resolve(__dirname, '..');
 const TOKEN = 'legacy-token';
-/** Each CLI run compiles the server with ts-node first (about 5 s on a Linux container). */
+/** Each CLI run loads the whole server (7.5 s on the Windows PC, 2026-12-14). */
 const CLI_TEST_MS = 120_000;
 
 function cli(args: string[], env: Record<string, string>) {
-  const res = spawnSync(
-    process.execPath,
-    ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), ...args],
-    { cwd: SERVER_DIR, env: { ...process.env, ...env }, encoding: 'utf8' },
-  );
+  const res = spawnSync(process.execPath, [serverEntry('cli'), ...args], {
+    cwd: SERVER_DIR,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
   return { code: res.status, out: `${res.stdout}${res.stderr}` };
 }
 

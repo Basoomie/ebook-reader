@@ -8,16 +8,17 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { copyRealFixture, fingerprint } from './helpers/calibre-fixture';
 import { makeTempDir, spawnServer, SpawnedServer } from './helpers/spawn-server';
+import { serverEntry } from './helpers/test-build';
 
 const SERVER_DIR = path.resolve(__dirname, '..');
 const TOKEN = 'legacy-token';
 
 function cli(args: string[], env: Record<string, string>) {
-  const res = spawnSync(
-    process.execPath,
-    ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), ...args],
-    { cwd: SERVER_DIR, env: { ...process.env, ...env }, encoding: 'utf8' },
-  );
+  const res = spawnSync(process.execPath, [serverEntry('cli'), ...args], {
+    cwd: SERVER_DIR,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
   return { code: res.status, out: `${res.stdout}${res.stderr}` };
 }
 

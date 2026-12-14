@@ -1,6 +1,9 @@
 .DS_Store
 node_modules
 dist
+# The storage server transpiled for the tests that start it (tests/helpers/test-build.ts)
+apps/storage-server/dist-test/
+apps/storage-server/dist-test.lock
 
 # WP3a parity test: local paths and book data, never commit
 apps/web/tests/parity/manifest.local.json

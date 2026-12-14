@@ -14,6 +14,7 @@ import { listUsers } from '../src/db/users';
 import { DEFAULT_KINDS, KindRegistry, RecordError } from '../src/sync/kinds';
 import { decodeCursor, encodeCursor, SyncStore } from '../src/sync/store';
 import { makeTempDir } from './helpers/spawn-server';
+import { serverEntry } from './helpers/test-build';
 import { makeTestApp } from './helpers/test-app';
 
 const SERVER_DIR = path.resolve(__dirname, '..');
@@ -471,11 +472,11 @@ describe('pull', () => {
 
 describe('sync CLI', () => {
   function cli(args: string[], env: Record<string, string>) {
-    const res = spawnSync(
-      process.execPath,
-      ['-r', 'ts-node/register/transpile-only', path.join('src', 'cli.ts'), ...args],
-      { cwd: SERVER_DIR, env: { ...process.env, ...env }, encoding: 'utf8' },
-    );
+    const res = spawnSync(process.execPath, [serverEntry('cli'), ...args], {
+      cwd: SERVER_DIR,
+      env: { ...process.env, ...env },
+      encoding: 'utf8',
+    });
     return { code: res.status, out: `${res.stdout}${res.stderr}` };
   }
 
@@ -505,5 +506,5 @@ describe('sync CLI', () => {
     const { cursor } = (await t.pull(a.auth)).body;
     expect(cli(['sync', 'new-epoch'], env).code).toBe(0);
     expect((await t.pull(a.auth, { cursor })).status).toBe(409);
-  }, 120_000); // each CLI run compiles the server with ts-node first
+  }, 120_000); // each CLI run loads the whole server
 });
