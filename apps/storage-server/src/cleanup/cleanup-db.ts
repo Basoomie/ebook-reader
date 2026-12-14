@@ -4567,6 +4567,19 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ALTER TABLE openbd_records ADD COLUMN notes TEXT;
     `,
   },
+  {
+    version: 79,
+    name: 'One pipeline P2: the link cards on the daily run, under approved rules',
+    // As migration 77, for More direct links, Store links in a series and More Bookmeter matches:
+    // the rules' version whose whole-library spot check the user passed (NULL until a card goes On
+    // for a run made under today's rules; the daily run only lists until then). Each daily pass
+    // keeps its own rows in its card's tables under the library's id + '#new'.
+    sql: `
+      ALTER TABLE link_discovery_state ADD COLUMN approved_rules INTEGER;
+      ALTER TABLE series_links_state ADD COLUMN approved_rules INTEGER;
+      ALTER TABLE bookmeter_more_state ADD COLUMN approved_rules INTEGER;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
