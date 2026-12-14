@@ -84,6 +84,24 @@ export interface BookmeterStatus {
   batchStallMinutes?: number;
   /** OpenAI's batches' own stall limit (min). */
   batchStallMinutesOpenai?: number;
+  /** The daily pass over new books (missing on a server from before it). */
+  daily?: BookmeterDaily | null;
+}
+
+/** The card's daily pass: it looks at each day's new books, lists its matches, writes none. */
+export interface BookmeterDaily {
+  /** Its own count of passes (null: none started yet). */
+  run: number | null;
+  phase: BookmeterPhase | 'idle';
+  books: number;
+  queued: number;
+  /** Books stage 4 has not finished with (the next pass takes them up again). */
+  pending: number;
+  listed: { rules: number; ai: number; second: number };
+  none: number;
+  costUsd: number;
+  waiting: string | null;
+  finishedAt: number | null;
 }
 
 export interface BookmeterMatch {
@@ -254,6 +272,58 @@ export function spotLine(s: BookmeterStatus | null): string {
   return s.spotPassed
     ? `${base} Passed: On can be switched on.`
     : `${base} More than 1 wrong: On stays off (the rules are looked at again).`;
+}
+
+const count = (c: number, one: string, many: string) =>
+  `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
+
+/** What the daily pass is doing, mid-sentence. */
+const DAILY_STEPS: Partial<Record<BookmeterPhase, string>> = {
+  match: 'comparing them with the search answers already stored',
+  ai: 'the AI check on the near misses',
+  second: 'searching Bookmeter again for books with no results',
+  stores: 'reading the store lists'
+};
+
+/** How many matches the daily pass has listed. */
+export function dailyListed(s: BookmeterStatus | null): number {
+  const l = s?.daily?.listed;
+  return l ? l.rules + l.ai + l.second : 0;
+}
+
+/** The card's lines about new books; none for a server from before the daily pass. */
+export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
+  if (!s || s.daily === undefined) return [];
+  if (s.mode === 'off') return ['New books: not looked at while this card is Off.'];
+  const out = [
+    'New books: each daily run hands its books to this card. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.'
+  ];
+  const d = s.daily;
+  if (!d) return out;
+  const listed = d.listed.rules + d.listed.ai + d.listed.second;
+  if (d.run !== null) {
+    const parts = [
+      `${count(listed, 'match', 'matches')} listed, not written` +
+        (listed
+          ? ` (${d.listed.rules.toLocaleString('en-US')} by the rules, ${d.listed.ai.toLocaleString('en-US')} by the AI check, ${d.listed.second.toLocaleString('en-US')} by the second search)`
+          : ''),
+      `${count(d.none, 'book', 'books')} looked at with no match`
+    ];
+    if (d.costUsd > 0) parts.push(`AI check so far $${d.costUsd.toFixed(2)}`);
+    out.push(`New books so far: ${parts.join('; ')}.`);
+  }
+  if (d.run !== null && d.phase !== 'done' && d.phase !== 'idle')
+    out.push(
+      `Looking at ${count(d.books, 'new book', 'new books')} now: ${DAILY_STEPS[d.phase] ?? 'working'}${d.waiting ? ` (${d.waiting})` : ''}.`
+    );
+  const waits: string[] = [];
+  if (d.queued) waits.push(`${count(d.queued, 'book waits', 'books wait')} for the next look`);
+  if (d.pending)
+    waits.push(
+      `${count(d.pending, 'book waits', 'books wait')} until the cleanup’s online lookup (stage 4) has finished with ${d.pending === 1 ? 'it' : 'them'}`
+    );
+  if (waits.length) out.push(`${waits.join('; ')}.`);
+  return out;
 }
 
 /** "the rules", "the AI check (both models said yes)", "the second search (Q2)". */

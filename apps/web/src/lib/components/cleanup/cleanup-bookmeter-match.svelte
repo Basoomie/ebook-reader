@@ -58,6 +58,8 @@
     {/each}
   {/if}
   <span class="text-c-muted"
-    >Adds: {addedText(m)}{m.storesFailed ? ' (its store list could not be read)' : ''}</span
+    >{m.proposal?.state === 'listed' ? 'Would add' : 'Adds'}: {addedText(m)}{m.storesFailed
+      ? ' (its store list could not be read)'
+      : ''}</span
   >
 </div>

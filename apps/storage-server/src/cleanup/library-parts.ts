@@ -45,6 +45,9 @@ export class LibraryParts {
   waiting4: string | null = null;
   waiting5: string | null = null;
   bookmeterRunning: Promise<void> | null = null;
+  /** More Bookmeter matches' daily pass (one pipeline P2): it lists, never writes. */
+  bookmeterNew: BookmeterMore | null = null;
+  bookmeterNewRunning: Promise<void> | null = null;
   seriesPairsRunning: Promise<void> | null = null;
   linksRunning: Promise<void> | null = null;
   listingsRunning: Promise<void> | null = null;
@@ -142,6 +145,7 @@ export class LibraryParts {
     return (
       this.busy() === null &&
       !this.bookmeterRunning &&
+      !this.bookmeterNewRunning &&
       !this.seriesPairsRunning &&
       !this.linksRunning &&
       !this.listingsRunning &&

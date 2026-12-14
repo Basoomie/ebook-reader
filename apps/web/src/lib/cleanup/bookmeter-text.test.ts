@@ -10,7 +10,9 @@ import {
   addedText,
   aiBatchLines,
   bookmeterBar,
+  bookmeterDailyLines,
   bookmeterLines,
+  dailyListed,
   sourceText,
   spotLine,
   type BookmeterMatch,
@@ -57,6 +59,66 @@ function status(over: Partial<BookmeterStatus> = {}): BookmeterStatus {
     ...over
   };
 }
+
+describe('More Bookmeter matches: the lines about new books', () => {
+  const daily = {
+    run: 3,
+    phase: 'done' as const,
+    books: 0,
+    queued: 0,
+    pending: 0,
+    listed: { rules: 8, ai: 700, second: 40 },
+    none: 1200,
+    costUsd: 0.4649,
+    waiting: null,
+    finishedAt: 1
+  };
+
+  it('says nothing for a server from before the daily pass, and that an Off card looks at nothing', () => {
+    expect(bookmeterDailyLines(status())).toEqual([]);
+    expect(bookmeterDailyLines(status({ mode: 'off', daily }))).toEqual([
+      'New books: not looked at while this card is Off.'
+    ]);
+  });
+
+  it('says the matches are listed and none is written, with the counts and the cost', () => {
+    const lines = bookmeterDailyLines(status({ mode: 'on', daily }));
+    expect(lines[0]).toMatch(/listed below and none is written/);
+    expect(lines[1]).toBe(
+      'New books so far: 748 matches listed, not written (8 by the rules, 700 by the AI check, 40 by the second search); 1,200 books looked at with no match; AI check so far $0.46.'
+    );
+    expect(lines).toHaveLength(2);
+    expect(dailyListed(status({ daily }))).toBe(748);
+  });
+
+  it('says what it is doing and what waits', () => {
+    const lines = bookmeterDailyLines(
+      status({
+        mode: 'analyse',
+        daily: {
+          ...daily,
+          phase: 'ai',
+          books: 60,
+          queued: 12,
+          pending: 1,
+          waiting: 'the daily limit'
+        }
+      })
+    );
+    expect(lines[2]).toBe(
+      'Looking at 60 new books now: the AI check on the near misses (the daily limit).'
+    );
+    expect(lines[3]).toBe(
+      '12 books wait for the next look; 1 book waits until the cleanup’s online lookup (stage 4) has finished with it.'
+    );
+  });
+
+  it('before the first pass only says what will happen', () => {
+    expect(
+      bookmeterDailyLines(status({ mode: 'on', daily: { ...daily, run: null, phase: 'idle' } }))
+    ).toHaveLength(1);
+  });
+});
 
 describe('More Bookmeter matches: the card text', () => {
   it("shows the step, its count and the time left at Bookmeter's pace until measured", () => {

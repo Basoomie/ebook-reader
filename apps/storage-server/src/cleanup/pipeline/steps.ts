@@ -287,7 +287,7 @@ export const PIPELINE_STEPS: PipelineStep[] = [
       kind: 'gap',
       package: 'P2',
       missing:
-        'ran once per library and has no "Look again": a new run would ask the AI again and checks Undo only within its own run',
+        'the daily run hands its books to the card’s daily pass, which lists its matches and writes none: no rule is shown to write none wrong (2026-12-14: of 266 new-book matches whose listing carries the book’s own Amazon id, 27 were another book). The card has no "Look again"',
     },
     whole: null,
     checked: true,

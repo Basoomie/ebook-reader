@@ -444,7 +444,7 @@ describe('More Bookmeter coverage: the pass', () => {
     return r.id;
   };
 
-  const pass = () =>
+  const pass = (scoped = false) =>
     new BookmeterMore({
       db,
       analysis: standIn(books),
@@ -466,6 +466,7 @@ describe('More Bookmeter coverage: the pass', () => {
       stage4Done: () => true,
       writeWait: () => null,
       referenceFile: () => null,
+      scoped,
     });
 
   /** Answers every queued Bookmeter request (the fetcher), by its address. */
@@ -611,6 +612,165 @@ describe('More Bookmeter coverage: the pass', () => {
   afterEach(() => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // ---- one pipeline P2: the daily pass (it lists, never writes)
+
+  /** The fetcher's answers of the whole-run test: Q2 finds d, the store lists by listing. */
+  const answerAll = () =>
+    fetchAll((url) =>
+      url.includes('external_book_stores')
+        ? storesJson(url.includes('/3/') ? '9784000000001' : '9784000000002')
+        : url.includes('author=%E4%BD%9C%E8%80%85%E5%90%8D')
+          ? searchPage([{ id: '44', whole: 'Temptation2 (蜜夢文庫)', authors: ['作者 名'] }])
+          : searchPage([]),
+    );
+  const runDaily = async (p: BookmeterMore) => {
+    for (let i = 0; i < 40; i++) {
+      await runUntil(p, () => false);
+      if (p.daily()?.phase === 'done') return;
+      answerAll();
+    }
+  };
+  const rowsOf = (key: string) =>
+    db
+      .prepare(
+        `SELECT calibre_uuid AS u, state, source FROM bookmeter_more_books WHERE library_id = ? ORDER BY calibre_uuid`,
+      )
+      .all(key) as { u: string; state: string; source: string | null }[];
+
+  it('the daily pass lists what the card’s own steps find for the run’s books, and proposes nothing', async () => {
+    // p: a book stage 4 has not proposed for yet; zz: a book that is not in the library.
+    books.set('p', { uuid: 'p', id: 20, title: 'p', authors: ['x'], hits: [], search: null });
+    db.prepare(
+      `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, pending, updated_at)
+       VALUES (?, 'p', 20, 'a1', 0, 'waiting', 0, 0)`,
+    ).run(LIB);
+    const d = pass(true);
+    expect(d.daily()).toMatchObject({ run: null, phase: 'idle', queued: 0 });
+    expect(await d.step()).toBe('idle'); // nothing handed over: nothing starts
+    expect(d.noteRun(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'p', 'zz', 'a'])).toBe(10);
+    expect(d.daily()).toMatchObject({ run: null, queued: 10 });
+    await runDaily(d);
+
+    // The card's own decisions for the same books (the whole-library test's a, b and d).
+    expect(rowsOf(`${LIB}#new`)).toEqual([
+      { u: 'a', state: 'ready', source: 'rules' },
+      { u: 'b', state: 'ready', source: 'ai' },
+      { u: 'c', state: 'none', source: null },
+      { u: 'd', state: 'ready', source: 'second' },
+    ]);
+    expect(d.state().progress.counts).toMatchObject({
+      before: 1,
+      yours: 1,
+      hasId: 1,
+      leftOut: 1,
+      rules: 1,
+      near: 2,
+      second: 1,
+    });
+    expect(d.daily()).toMatchObject({
+      run: 1,
+      phase: 'done',
+      queued: 0,
+      pending: 1,
+      listed: { rules: 1, ai: 1, second: 1 },
+      none: 1,
+    });
+    // Nothing is proposed, so nothing can be written and no other step waits for these books.
+    expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM bookmeter_more_waiters').get()).toEqual({ n: 0 });
+    // The list: each match with what a write would add today.
+    const list = d.listDaily(null, 0, 20);
+    expect(list.total).toBe(3);
+    expect(list.items.map((m) => [m.uuid, m.result.id, m.proposal])).toEqual([
+      [
+        'a',
+        '3',
+        {
+          state: 'listed',
+          added: { bookmeter: '3', honto: '12345', natively: 'nat1' },
+          reason: null,
+        },
+      ],
+      ['b', '92', expect.objectContaining({ state: 'listed' })],
+      ['d', '44', expect.objectContaining({ state: 'listed' })],
+    ]);
+    expect(d.listDaily('ai', 0, 20).items.map((m) => m.uuid)).toEqual(['b']);
+    // The card itself is untouched, and has no switch through the daily pass.
+    expect(rowsOf(LIB)).toEqual([]);
+    expect(pass().state().progress).toMatchObject({ phase: 'match', startedAt: null });
+    expect(() => d.setMode('on')).toThrow(/follows its card/);
+  });
+
+  it('the card’s whole-library run and the daily pass keep their rows and their answers apart', async () => {
+    const d = pass(true);
+    d.noteRun(['a', 'b', 'c', 'd']);
+    const w = pass();
+    // Both at work at once: each takes only its own answers from the queue.
+    for (let i = 0; i < 40; i++) {
+      await runUntil(d, () => false);
+      await runUntil(w, (ph) => ph === 'spot');
+      if (d.daily()?.phase === 'done' && w.state().progress.phase === 'spot') break;
+      answerAll();
+    }
+    expect(d.daily()).toMatchObject({ phase: 'done', listed: { rules: 1, ai: 1, second: 1 } });
+    expect(w.state().progress.phase).toBe('spot');
+    const ready = (key: string) =>
+      rowsOf(key)
+        .filter((r) => r.state === 'ready')
+        .map((r) => [r.u, r.source]);
+    expect(ready(LIB)).toEqual(ready(`${LIB}#new`));
+    // Only the card's own run proposes.
+    expect(
+      db
+        .prepare('SELECT calibre_uuid AS u, analysis_id AS a FROM proposed_changes ORDER BY 1')
+        .all(),
+    ).toEqual(['a', 'b', 'd'].map((u) => ({ u, a: bookmeterAnalysisId(1) })));
+    expect(db.prepare('SELECT COUNT(*) AS n FROM bookmeter_more_waiters').get()).toEqual({ n: 0 });
+  });
+
+  it('the first pass takes in the books added since the card’s run; a later pass takes up what stage 4 owed', async () => {
+    // The card ran at 1,000: a came with a daily run after it, b was in the library before.
+    db.prepare(`UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?`).run(
+      JSON.stringify({ ...emptyBmProgress(1, LIB), phase: 'done', startedAt: 1000 }),
+      LIB,
+    );
+    const known = db.prepare(
+      `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at) VALUES (?, ?, ?, ?, ?)`,
+    );
+    known.run(LIB, 1, 'a', 'import', 2000);
+    known.run(LIB, 2, 'b', 'baseline', 500);
+    books.set('p', { uuid: 'p', id: 20, title: 'p', authors: ['x'], hits: [], search: null });
+    db.prepare(
+      `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, pending, updated_at)
+       VALUES (?, 'p', 20, 'a1', 0, 'waiting', 0, 0)`,
+    ).run(LIB);
+    const d = pass(true);
+    d.noteRun(['c', 'p']);
+    await runDaily(d);
+    expect(rowsOf(`${LIB}#new`).map((r) => [r.u, r.state])).toEqual([
+      ['a', 'ready'],
+      ['c', 'none'],
+    ]);
+    expect(d.daily()).toMatchObject({ run: 1, phase: 'done', pending: 1 });
+
+    // The next day's run: stage 4 has proposed for p meanwhile; the books of before are not
+    // taken in a second time (b never, a keeps its row).
+    db.prepare(`UPDATE stage4_books SET state = 'proposed' WHERE calibre_uuid = 'p'`).run();
+    known.run(LIB, 9, 'd', 'import', 3000);
+    expect(await d.step()).toBe('idle'); // nothing new handed over: p waits
+    d.noteRun(['b']);
+    await runDaily(d);
+    expect(d.daily()).toMatchObject({ run: 2, phase: 'done', pending: 0, queued: 0 });
+    expect(d.state().progress.counts.looked).toBe(2); // b and p
+    expect(rowsOf(`${LIB}#new`).map((r) => [r.u, r.state])).toEqual([
+      ['a', 'ready'],
+      ['b', 'ready'],
+      ['c', 'none'],
+      ['p', 'none'], // looked at now: no result, no second search finds it
+    ]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
   });
 
   it('is cleanup.db v30 with its tables, Off by default', () => {

@@ -20,7 +20,9 @@
     SOURCE_LABELS,
     aiBatchLines,
     bookmeterBar,
+    bookmeterDailyLines,
     bookmeterLines,
+    dailyListed,
     spotLine,
     type BookmeterMatch,
     type BookmeterMode,
@@ -48,11 +50,15 @@
   let spotOpen = false;
   let matches: { total: number; items: BookmeterMatch[]; offset: number } | null = null;
   let source: BookmeterSource | null = null;
+  let daily: { total: number; items: BookmeterMatch[]; offset: number } | null = null;
+  let dailySource: BookmeterSource | null = null;
 
   $: bar = bookmeterBar(status);
   $: lines = bookmeterLines(status);
   $: spotText = spotLine(status);
   $: batchLines = aiBatchLines(status);
+  $: dailyLines = bookmeterDailyLines(status);
+  $: dailyCount = dailyListed(status);
 
   async function refresh() {
     clearTimeout(timer);
@@ -136,6 +142,24 @@
     source = s;
     void loadMatches(0);
   }
+
+  async function loadDaily(offset = 0) {
+    try {
+      const r = await api.bookmeterDaily(dailySource, offset, PAGE);
+      daily = { ...r, offset };
+    } catch (err) {
+      error = (err as Error).message;
+    }
+  }
+
+  function dailyToggled(e: Event) {
+    if ((e.currentTarget as HTMLDetailsElement).open && !daily) void loadDaily();
+  }
+
+  function pickDailySource(s: BookmeterSource | null) {
+    dailySource = s;
+    void loadDaily(0);
+  }
 </script>
 
 <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="bookmeter-card">
@@ -205,6 +229,9 @@
       <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
     {/if}
     {#each lines as line}<p class="text-sm" data-testid="bookmeter-line">{line}</p>{/each}
+    {#each dailyLines as line}
+      <p class="text-sm text-c-muted" data-testid="bookmeter-daily">{line}</p>
+    {/each}
     {#if spotText}
       <p class="text-sm" data-testid="bookmeter-spot-line">{spotText}</p>
     {/if}
@@ -287,6 +314,56 @@
                   class="c-btn c-btn-ghost c-btn-sm"
                   disabled={matches.offset + PAGE >= matches.total}
                   on:click={() => loadMatches((matches?.offset ?? 0) + PAGE)}>Next</button
+                >
+              </div>
+            {/if}
+          {/if}
+        </div>
+      </details>
+    {/if}
+    {#if dailyCount > 0 && status.mode !== 'off'}
+      <details on:toggle={dailyToggled} data-testid="bookmeter-daily-matches">
+        <summary class="cursor-pointer text-sm"
+          >New books’ matches, listed only ({n(daily ? daily.total : dailyCount)})</summary
+        >
+        <div class="mt-1 flex flex-col gap-1">
+          <div class="flex flex-wrap gap-2" role="group" aria-label="New books’ matches found by">
+            <button
+              class="c-chip c-chip-sm"
+              aria-pressed={dailySource === null}
+              on:click={() => pickDailySource(null)}>All</button
+            >
+            {#each SOURCES as s (s)}
+              <button
+                class="c-chip c-chip-sm"
+                aria-pressed={dailySource === s}
+                on:click={() => pickDailySource(s)}>{SOURCE_LABELS[s]}</button
+              >
+            {/each}
+          </div>
+          {#if daily}
+            {#each daily.items as m (m.uuid)}
+              <div class="c-row border-b border-c-line py-2"><CleanupBookmeterMatch {m} /></div>
+            {:else}
+              <p class="text-sm text-c-muted">Nothing here.</p>
+            {/each}
+            {#if daily.total > PAGE}
+              <div class="flex items-center gap-2 text-sm">
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={daily.offset === 0}
+                  on:click={() => loadDaily(Math.max(0, (daily?.offset ?? 0) - PAGE))}
+                  >Previous</button
+                >
+                <span
+                  >{n(daily.offset + 1)}-{n(Math.min(daily.total, daily.offset + PAGE))} of {n(
+                    daily.total
+                  )}</span
+                >
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={daily.offset + PAGE >= daily.total}
+                  on:click={() => loadDaily((daily?.offset ?? 0) + PAGE)}>Next</button
                 >
               </div>
             {/if}

@@ -1085,6 +1085,22 @@ export class CleanupService {
         log: this.log,
       });
     parts.linksNew = linksNew;
+    // More Bookmeter matches' daily pass: the card's own steps over the daily run's books. It
+    // lists what it finds and writes nothing (no rule is proven to write none wrong).
+    if (bookmeter && analysis4)
+      parts.bookmeterNew = new BookmeterMore({
+        db: opts.cleanup,
+        analysis: analysis4,
+        queue: this.fetchQueue,
+        runner: this.aiRunner,
+        batches: this.batches.stage4,
+        targetLibrary: () => libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        referenceFile: () => null,
+        scoped: true,
+        log: this.log,
+      });
     // Ids of another volume: this library's pass (wrong-volume/pass.ts).
     if (a4) {
       parts.wrongVolume = new WrongVolumePass({
@@ -2557,6 +2573,22 @@ export class CleanupService {
           return why;
         },
       });
+    // More Bookmeter matches: the run only hands its books over. The card's daily pass looks at
+    // them beside the run, lists its matches and writes nothing, so the run never waits for it.
+    const bm = P.bookmeter;
+    const bmNew = P.bookmeterNew;
+    if (bm && bmNew)
+      out.push({
+        name: 'More Bookmeter matches',
+        forRun: async (_run, uuids) => {
+          if (bm.state().mode === 'off') return null;
+          if (bmNew.noteRun(uuids) > 0) {
+            P.bookmeterCache = null;
+            this.runBookmeterOf(libraryId);
+          }
+          return null;
+        },
+      });
     return out;
   }
 
@@ -3014,9 +3046,45 @@ export class CleanupService {
     for (const lib of this.cleanupLibraries()) this.runBookmeterOf(lib);
   }
 
+  /** The card's daily pass, in a loop of its own (it lists only; stepped while the card is not Off). */
+  private runBookmeterNewOf(target: string): void {
+    const P = this.lp(target);
+    const card = P.bookmeter;
+    const pass = P.bookmeterNew;
+    if (P.bookmeterNewRunning || this.stopped || !card || !pass) return;
+    if (card.state().mode === 'off') return;
+    P.bookmeterNewRunning = (async () => {
+      try {
+        for (let i = 0; i < 100_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step(() => this.stopped);
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: More Bookmeter matches (new books) failed:', err);
+      } finally {
+        P.bookmeterNewRunning = null;
+        P.bookmeterCache = null;
+      }
+    })();
+  }
+
+  /** The daily pass's listed matches (the card's "New books" list). */
+  bookmeterDaily(
+    target: string | null,
+    source: 'rules' | 'ai' | 'second' | null,
+    offset: number,
+    limit: number,
+  ): unknown {
+    const pass = target ? this.lp(target).bookmeterNew : null;
+    return pass ? pass.listDaily(source, offset, limit) : { total: 0, items: [] };
+  }
+
   private runBookmeterOf(target: string): void {
     const P = this.lp(target);
     const pass = P.bookmeter;
+    this.runBookmeterNewOf(target);
     if (P.bookmeterRunning || this.stopped || !pass) return;
     P.bookmeterRunning = (async () => {
       try {
@@ -3198,6 +3266,7 @@ export class CleanupService {
       proposals,
       spot: pass.spotCounts(),
       spotPassed: pass.spotPassed(),
+      daily: P.bookmeterNew?.daily() ?? null,
       aiBatches,
       batchStallMinutes: this.aiRunner.settings().batchStallMinutes,
       // OpenAI's batches have their own limit (book summaries session 3).

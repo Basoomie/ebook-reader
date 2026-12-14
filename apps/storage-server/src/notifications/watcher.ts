@@ -620,9 +620,16 @@ export class NotificationWatcher {
           'SELECT library_id, paused_reason, paused_detail FROM bookmeter_more_state WHERE paused_reason IS NOT NULL',
         )
         .all() as { library_id: string; paused_reason: string; paused_detail: string | null }[]) {
-        const key = this.libKey(db, 'stage_paused:bookmeter', b.library_id);
+        // The card's daily pass keeps its state under <library>#new (one pipeline P2).
+        const daily = b.library_id.endsWith('#new');
+        const libId = daily ? b.library_id.slice(0, -'#new'.length) : b.library_id;
+        const key = this.libKey(
+          db,
+          daily ? 'stage_paused:bookmeter-new' : 'stage_paused:bookmeter',
+          libId,
+        );
         active.add(key);
-        const summary = `More Bookmeter matches${this.libraryLabel(db, b.library_id)} paused: ${b.paused_detail ?? stagePauseText(b.paused_reason)}`;
+        const summary = `More Bookmeter matches${daily ? ', new books' : ''}${this.libraryLabel(db, libId)} paused: ${b.paused_detail ?? stagePauseText(b.paused_reason)}`;
         if (
           this.service.observe(key, 'stage_paused', { waitMs: 0, summary, detail: b.paused_detail })
         )
