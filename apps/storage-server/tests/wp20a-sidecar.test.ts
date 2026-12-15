@@ -303,7 +303,12 @@ describe('the sidecar with the server', () => {
       addTimeout?: 'after' | 'never';
       /** This many book lookups answer 408 first (Calibre busy). */
       list408?: number;
-      /** How long Undo waits for books to come back from the trash (s). */
+      /**
+       * How long Undo waits for books to come back from the trash, and a remove for the book to go
+       * (s). Tests of the wait running out set it; otherwise an hour, so the busy-Calibre retries
+       * (each a new program, slow on a busy PC) are never cut off: a book that never comes back
+       * still fails the test, at its hang limit.
+       */
       wait?: number;
     } = {},
   ) {
@@ -316,8 +321,8 @@ describe('the sidecar with the server', () => {
       calibredbTimeoutSeconds: 60,
       checkSeconds: 3600,
       requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: extra.wait ?? 3,
-      removeWaitSeconds: extra.wait ?? 3,
+      trashRestoreWaitSeconds: extra.wait ?? 3600,
+      removeWaitSeconds: extra.wait ?? 3600,
       waitPollSeconds: 0.1,
     };
     const fakeEnv = {
