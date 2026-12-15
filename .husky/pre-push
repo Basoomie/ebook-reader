@@ -2,42 +2,11 @@
 # GitHub can't block a merge on this private repo (no branch protection on the free plan), so
 # this is the gate. Never skip it with --no-verify.
 #
-# Every push: lint, types (web and server), formatting and the web tests related to the pushed
-# files (a change only to comments or spacing counts as none). A push to main also runs the
-# server tests related to them. Related = the tests whose
-# code loads a changed file (tools/related-tests.mjs); a whole suite runs only when the push
-# changes what every test uses (the user, 2026-12-14: "the whole suite should only run if the
-# change affects the whole suite").
+# tools/push-gate.mjs (this checkout's copy, which is main's: every session's push runs it):
+# a push to main holds the push lock until it lands, so nothing can land in between (no race);
+# every check is of the pushed commit: lint and formatting read the pushed files' text from it
+# (never the disk, whose line endings follow the PC's git setting); the types of each app they
+# change and the tests they can affect (the server's on a push to main) run on the disk only
+# once git finds it equal to the commit, else the push stops at once and names the files. Push to main with "node tools/push-main.mjs".
 if command -v pnpm >/dev/null 2>&1; then P="pnpm"; else P="npx -y pnpm@10.33.4"; fi
-
-ZERO=0000000000000000000000000000000000000000
-TO_MAIN=0
-RANGES=""
-while read -r _local_ref local_sha remote_ref remote_sha; do
-  [ "$remote_ref" = "refs/heads/main" ] && TO_MAIN=1
-  [ "$local_sha" = "$ZERO" ] && continue
-  # A new branch has nothing on the other side yet: compare with where it left main.
-  if [ "$remote_sha" = "$ZERO" ]; then
-    base=$(git merge-base "$local_sha" origin/main 2>/dev/null)
-  else
-    base=$remote_sha
-  fi
-  [ -n "$base" ] && RANGES="$RANGES $base..$local_sha"
-done
-
-fail() {
-  echo "pre-push: $1 failed. Fix it first; never push with --no-verify." >&2
-  exit 1
-}
-
-$P check || fail "check (lint and types)"
-$P format:check || fail "format:check"
-if [ -z "$RANGES" ]; then
-  echo "pre-push: nothing pushed that has code (a branch deleted): no tests"
-elif [ "$TO_MAIN" = 1 ]; then
-  # One argument per range (no quotes on purpose).
-  node tools/related-tests.mjs --server $RANGES ||
-    fail "the tests related to this push (web and server)"
-else
-  node tools/related-tests.mjs $RANGES || fail "the web tests related to this push"
-fi
+PNPM="$P" node "$(dirname "$0")/../tools/push-gate.mjs" "$1"

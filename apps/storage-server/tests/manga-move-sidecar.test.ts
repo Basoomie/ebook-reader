@@ -279,8 +279,11 @@ describe('the sidecar moves books', () => {
       calibredbTimeoutSeconds: 60,
       checkSeconds: 3600,
       requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: 3,
-      removeWaitSeconds: 3,
+      // A test where Calibre refuses (fail) is about the sidecar giving up the wait: 3 s. Every
+      // other test, an hour: the busy-Calibre retries (each a new program, slow on a busy PC) must
+      // never be cut off; a book that never comes still fails the test, at its hang limit.
+      trashRestoreWaitSeconds: extra.fail ? 3 : 3600,
+      removeWaitSeconds: extra.fail ? 3 : 3600,
       waitPollSeconds: 0.1,
     } as SidecarConfig;
     const fakeEnv = {

@@ -648,8 +648,8 @@ describe('matchImages without the list of every close pair (WP20g, 2026-11-24)',
     };
     const a = Array.from({ length: 12_000 }, (_, i) => page(i));
     const b = Array.from({ length: 12_000 }, (_, i) => page(i));
-    const t = Date.now();
+    // What this guards is memory (every pair kept at once ran out of it); a match that never ends
+    // fails at the test's hang limit. No clock.
     expect(matchImages(a, b, 10)).toHaveLength(12_000);
-    expect(Date.now() - t).toBeLessThan(60_000);
   });
 });

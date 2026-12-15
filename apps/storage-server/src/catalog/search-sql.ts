@@ -3,6 +3,7 @@
  * query (WP7a). Every condition is a filter on `b` (books) checked while SQLite walks
  * the books in page order, so the plan stays "SCAN b USING INDEX books_added":
  *
+ * - title: books.title only (title_fold for text and `=`).
  * - author/series/tag and plain text: the matching author, series and tag ids are
  *   computed once per term from their small tables (IN (SELECT ...)), never per book.
  * - chars: books.char_count; books without a count never match (also when negated). Only books
@@ -120,6 +121,7 @@ export function anyMatcherSql(column: string, matchers: Matcher[]): SqlCondition
 }
 
 function fieldSql(field: TextField, matchers: Matcher[], db?: Database.Database): SqlCondition {
+  if (field === 'title') return anyMatcherSql('b.title', matchers);
   const name = anyMatcherSql('name', matchers);
   switch (field) {
     case 'author':

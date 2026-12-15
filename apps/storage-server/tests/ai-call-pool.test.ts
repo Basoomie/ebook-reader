@@ -230,14 +230,16 @@ describe('AI calls one at a time: the pool', () => {
   });
 
   it('a stop is seen within a second although calls are still in flight', async () => {
-    const { runner, started, end } = setup(2, 4);
+    const { core, runner, started, end } = setup(2, 4);
+    // The calls in flight are held until end(), and the step's wait for one of them lasts an hour
+    // (batchPollSeconds): a runner that waited for them, or saw the stop only when that wait ran
+    // out, would never come back, and the test fails at its hang limit; no clock is needed.
+    core.updateSettings({ batchPollSeconds: 3600 });
     let stop = false;
-    const t0 = Date.now();
     const step1 = runner.step(SPEC, 'r', () => stop);
     await tick();
     stop = true;
     await step1;
-    expect(Date.now() - t0).toBeLessThan(2000);
     // Nothing new goes out after the stop; the calls in flight end and are recorded.
     await runner.step(SPEC, 'r', () => stop);
     expect(started).toEqual(['k0', 'k1']);

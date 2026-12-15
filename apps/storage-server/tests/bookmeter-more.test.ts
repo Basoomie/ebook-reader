@@ -873,6 +873,49 @@ describe('More Bookmeter coverage: the pass', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
   });
 
+  it('the first pass starts with the books added since the card’s run even when no daily run handed any over', async () => {
+    // Found after P2's deploy: the backlog waited for a run that added a book, and the next runs
+    // were to add none.
+    db.prepare(`UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?`).run(
+      JSON.stringify({ ...emptyBmProgress(1, LIB), phase: 'done', startedAt: 1000 }),
+      LIB,
+    );
+    const known = db.prepare(
+      `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at) VALUES (?, ?, ?, ?, ?)`,
+    );
+    known.run(LIB, 1, 'a', 'import', 2000);
+    known.run(LIB, 2, 'b', 'baseline', 500);
+    const d = pass(true);
+    await runDaily(d);
+    expect(rowsOf(`${LIB}#new`).map((r) => [r.u, r.state])).toEqual([['a', 'ready']]);
+    expect(d.daily()).toMatchObject({ run: 1, phase: 'done' });
+    // Taken in once: with nothing handed over and nothing new, no second pass starts.
+    expect(await d.step()).toBe('idle');
+    expect(d.daily()).toMatchObject({ run: 1 });
+  });
+
+  it('starts no daily pass before the card has run, nor with no book added since its run', async () => {
+    expect(await pass(true).step()).toBe('idle'); // the card never ran: no backlog
+    db.prepare(`UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?`).run(
+      JSON.stringify({ ...emptyBmProgress(1, LIB), phase: 'done', startedAt: 1000 }),
+      LIB,
+    );
+    db.prepare(
+      `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at) VALUES (?, 2, 'b', 'baseline', 500)`,
+    ).run(LIB);
+    const d = pass(true); // a fresh start looks again
+    expect(await d.step()).toBe('idle'); // only a book from before the card's run
+    expect(rowsOf(`${LIB}#new`)).toEqual([]);
+    // Looked for once: a book added later waits for a run's hand-over (no query every round).
+    db.prepare(
+      `INSERT INTO calibre_known_books (library_id, calibre_id, calibre_uuid, origin, added_at) VALUES (?, 3, 'c', 'import', 2000)`,
+    ).run(LIB);
+    expect(await d.step()).toBe('idle');
+    d.noteRun(['c']);
+    await runDaily(d);
+    expect(rowsOf(`${LIB}#new`).map((r) => r.u)).toEqual(['c']);
+  });
+
   it('is cleanup.db v30 with its tables, Off by default', () => {
     expect(CLEANUP_SCHEMA_VERSION).toBeGreaterThanOrEqual(30);
     const fresh = openCleanupDatabase(path.join(dir, 'fresh.db'));

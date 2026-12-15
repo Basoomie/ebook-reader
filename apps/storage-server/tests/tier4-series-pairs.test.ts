@@ -20,6 +20,7 @@ import {
   type PairRule,
 } from '../src/cleanup/series-pairs/pairs';
 import { measureRules, sampleRows, shares, type PairRow } from '../scripts/lib/series-pairs-io';
+import { growth, GROWTH_LIMIT } from './helpers/growth';
 
 const book = (
   calibreId: number,
@@ -180,18 +181,23 @@ describe('libraryPairs', () => {
     expect(pairs.every((p) => p.long === 'Re:ゼロ Ex')).toBe(true);
   });
 
-  it('runs at the library size in well under a second', () => {
-    const series: { name: string; books: number }[] = [];
-    for (let i = 0; i < 9000; i++) {
-      const base = `シリーズ名${String.fromCodePoint(0x4e00 + (i % 2000))}${i}`;
-      series.push({ name: i % 10 === 0 ? `${base}外伝` : base, books: 1 + (i % 5) });
-    }
-    for (let i = 0; i < 9000; i += 10)
-      series.push({ name: `シリーズ名${String.fromCodePoint(0x4e00 + (i % 2000))}${i}`, books: 2 });
-    const t = performance.now();
-    const pairs = libraryPairs(series);
-    expect(performance.now() - t).toBeLessThan(1000);
-    expect(pairs.length).toBeGreaterThan(800);
+  it('runs at the library size with work that grows only with the number of series', async () => {
+    const make = (count: number) => {
+      const series: { name: string; books: number }[] = [];
+      for (let i = 0; i < count; i++) {
+        const base = `シリーズ名${String.fromCodePoint(0x4e00 + (i % 2000))}${i}`;
+        series.push({ name: i % 10 === 0 ? `${base}外伝` : base, books: 1 + (i % 5) });
+      }
+      for (let i = 0; i < count; i += 10)
+        series.push({
+          name: `シリーズ名${String.fromCodePoint(0x4e00 + (i % 2000))}${i}`,
+          books: 2,
+        });
+      return series;
+    };
+    expect(libraryPairs(make(9000)).length).toBeGreaterThan(800);
+    // 1,125 -> 9,000 series (the library's size): every name against every other is 64 times.
+    expect(await growth(make, libraryPairs, 1125)).toBeLessThan(GROWTH_LIMIT);
   });
 });
 

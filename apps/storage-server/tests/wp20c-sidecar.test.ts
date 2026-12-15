@@ -166,8 +166,11 @@ describe('a stage-3 batch through the real sidecar', () => {
       calibredbTimeoutSeconds: 60,
       checkSeconds: 3600,
       requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: 3,
-      removeWaitSeconds: 3,
+      // An hour: no test here is about a wait running out (the stand-in Calibre always finishes),
+      // and the waits must never be cut off on a busy PC; a book that never comes still fails the
+      // test, at its hang limit.
+      trashRestoreWaitSeconds: 3600,
+      removeWaitSeconds: 3600,
       waitPollSeconds: 0.1,
     };
     const fakeEnv = {

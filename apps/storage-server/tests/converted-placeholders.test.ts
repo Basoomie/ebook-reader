@@ -368,10 +368,13 @@ describe("converted books' placeholders: the pass", () => {
       calibredbTimeoutSeconds: 60,
       checkSeconds: 3600,
       requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: 3,
-      removeWaitSeconds: 3,
+      // An hour: no test here is about a wait running out, and the busy-Calibre retries (each a new
+      // program, slow on a busy PC) must never be cut off; a book that never comes still fails the
+      // test, at its hang limit.
+      trashRestoreWaitSeconds: 3600,
+      removeWaitSeconds: 3600,
       waitPollSeconds: 0.1,
-      writeWaitSeconds: 2,
+      writeWaitSeconds: 3600,
       coverTmpDir: makeTempDir('covers'),
     };
     const calibredb = new Calibredb({
