@@ -5,7 +5,8 @@
  * downloads, i.e. break reading. So these queries run in one long-lived worker thread
  * with its own read-only connection; past SEARCH_REGEX_TIMEOUT_SECONDS the thread is
  * terminated (and started again for the next search) and the caller gets
- * RegexTimeoutError. Queries without a pattern never come here.
+ * RegexTimeoutError. Queries without a pattern never come here. A job's time limit starts once the
+ * worker has opened the database: a new worker's start (slow on a busy machine) is not the search.
  *
  * Without a database file (in-memory test databases) queries run on the given
  * connection, unprotected.
@@ -35,18 +36,25 @@ export interface SearchRunnerOptions {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
-  timer: NodeJS.Timeout;
+  /** Set once the worker is ready (startTimer). */
+  timer?: NodeJS.Timeout;
 }
 
 const WORKER = ownCode(__filename, 'search-worker');
 /** A figures job's own time limit (SearchRunner.figures). */
 const FIGURES_TIMEOUT_MS = 60_000;
+/** A new worker that hasn't opened the database by then is stopped (its jobs fail). */
+const WORKER_START_TIMEOUT_MS = 60_000;
 
 export class SearchRunner {
   private worker: Worker | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private closed = false;
+  /** The current worker has opened the database (its `ready` message). */
+  private workerReady = false;
+  /** Timers waiting for the current worker to be ready. */
+  private onReady: (() => void)[] = [];
 
   constructor(private readonly opts: SearchRunnerOptions) {
     if (!opts.file) registerRegexp(opts.db);
@@ -64,8 +72,8 @@ export class SearchRunner {
     const worker = this.ensureWorker();
     const id = this.nextId++;
     return new Promise<unknown[]>((resolve, reject) => {
-      const timer = setTimeout(() => this.timeout(), this.timeoutMs);
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.startTimer(id, this.timeoutMs, () => this.timeout());
       worker.postMessage({ id, sql, params });
     });
   }
@@ -82,11 +90,12 @@ export class SearchRunner {
     const worker = this.ensureWorker();
     const id = this.nextId++;
     return new Promise<FiguresAnswer>((resolve, reject) => {
-      const timer = setTimeout(
-        () => void this.stopWorker(new Error('working out the series figures took too long')),
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.startTimer(
+        id,
         timeoutMs,
+        () => void this.stopWorker(new Error('working out the series figures took too long')),
       );
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       worker.postMessage({ id, figures: job });
     });
   }
@@ -100,11 +109,12 @@ export class SearchRunner {
     const worker = this.ensureWorker();
     const id = this.nextId++;
     return new Promise<OverviewAnswer>((resolve, reject) => {
-      const timer = setTimeout(
-        () => void this.stopWorker(new Error('counting the Overview took too long')),
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.startTimer(
+        id,
         timeoutMs,
+        () => void this.stopWorker(new Error('counting the Overview took too long')),
       );
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       worker.postMessage({ id, overview: job });
     });
   }
@@ -119,9 +129,32 @@ export class SearchRunner {
     const workerData = { file: this.opts.file };
     const worker = startOwnWorker(WORKER, { workerData });
     worker.unref();
+    this.workerReady = false;
+    this.onReady = [];
+    const startup = setTimeout(() => {
+      if (this.worker === worker && !this.workerReady) {
+        void this.stopWorker(new Error('the search worker did not start'));
+      }
+    }, WORKER_START_TIMEOUT_MS);
+    startup.unref();
     worker.on(
       'message',
-      (msg: { id?: number; rows?: unknown[]; figures?: unknown; error?: string }) => {
+      (msg: {
+        id?: number;
+        ready?: boolean;
+        rows?: unknown[];
+        figures?: unknown;
+        error?: string;
+      }) => {
+        if (msg.ready) {
+          clearTimeout(startup);
+          if (this.worker !== worker) return;
+          this.workerReady = true;
+          const start = this.onReady;
+          this.onReady = [];
+          for (const fn of start) fn();
+          return;
+        }
         if (msg.id === undefined) return;
         const job = this.pending.get(msg.id);
         if (!job) return;
@@ -136,6 +169,7 @@ export class SearchRunner {
       if (this.worker === worker) void this.stopWorker(err);
     });
     worker.on('exit', () => {
+      clearTimeout(startup);
       if (this.worker === worker) {
         this.worker = null;
         this.failAll(new Error('the search worker stopped'));
@@ -143,6 +177,16 @@ export class SearchRunner {
     });
     this.worker = worker;
     return worker;
+  }
+
+  /** Starts a job's time limit once the current worker is ready (not while it starts). */
+  private startTimer(id: number, ms: number, onTimeout: () => void): void {
+    const start = () => {
+      const job = this.pending.get(id);
+      if (job) job.timer = setTimeout(onTimeout, ms);
+    };
+    if (this.workerReady) start();
+    else this.onReady.push(start);
   }
 
   private timeout(): void {
@@ -162,6 +206,8 @@ export class SearchRunner {
   private async stopWorker(err: Error): Promise<void> {
     const worker = this.worker;
     this.worker = null;
+    this.workerReady = false;
+    this.onReady = [];
     this.failAll(err);
     if (worker) await worker.terminate();
   }
