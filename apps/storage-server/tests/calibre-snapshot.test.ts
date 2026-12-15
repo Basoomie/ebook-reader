@@ -378,7 +378,9 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
       db.close();
     }
     expect(v).toBeGreaterThan(30);
-    expect(lockFree).toBeGreaterThan(0);
+    // How many copies were lock-free depends on how fast the PC reads between two commits, not
+    // on the code: the lock-free copy is checked on a quiet file and its change detection with a
+    // stat hook (above); here every copy, by either path, is one committed state.
     expect(lockFree + locked).toBe(30);
   });
 
