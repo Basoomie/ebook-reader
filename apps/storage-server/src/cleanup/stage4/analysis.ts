@@ -414,6 +414,13 @@ export interface OnlineEvidence {
      * (proposals.ts TEXT_ASIDE_HELD).
      */
     text_aside?: string;
+    /**
+     * A BOOK☆WALKER page proven another author's book of the same title (bwOtherAuthor, or the
+     * page of the id Calibre holds, bwHeldOtherAuthor), with its description: a description
+     * Calibre holds that is this page's text is replaced automatically by the book's own
+     * (proposals.ts, the user 2026-12-15: "fix the bug automatically").
+     */
+    other_author?: { url: string; description: string | null };
   };
   bookmeter: {
     hits?: BookmeterHit[];
@@ -2238,6 +2245,10 @@ export class Stage4Analysis {
           // the next result read; with none, the book is marked as one whose page was set aside
           // (its values from fewer sources stay in review, proposals.ts TEXT_ASIDE_HELD).
           const url = ev.bookwalker.detail!.url;
+          ev.bookwalker.other_author ??= {
+            url,
+            description: ev.bookwalker.detail!.description ?? null,
+          };
           setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
           const next = nextBw(ev);
           if (next) {
@@ -4587,7 +4598,14 @@ export class Stage4Analysis {
       if (!book) continue;
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
       // Version 3: the page of another author's book (its title is the book's), whatever the book.
+      // And the page of the BOOK☆WALKER id Calibre holds, when stage 4 read another since.
+      const held = ev && !ev.bookwalker.other_author ? this.bwHeldOtherAuthor(book, ev) : null;
+      if (ev && held) ev.bookwalker.other_author = held;
       if (ev && !ev.bookwalker.text_aside && this.bwOtherAuthor(book, ev)) {
+        ev.bookwalker.other_author ??= {
+          url: ev.bookwalker.detail!.url,
+          description: ev.bookwalker.detail!.description ?? null,
+        };
         ev.bookwalker.text_aside = ev.bookwalker.detail!.url;
         setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
         st.setAside++;
@@ -4595,6 +4613,11 @@ export class Stage4Analysis {
         this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
         await this.proposeBook(p, r.calibre_uuid);
         continue;
+      }
+      if (ev && held) {
+        st.otherAuthor = (st.otherAuthor ?? 0) + 1;
+        this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
+        await this.proposeBook(p, r.calibre_uuid);
       }
       if (!ev || !ev.query.text_book || ev.bookwalker.text_aside) continue;
       // Version 2: a page version 1 set aside before the mark existed, read again.
@@ -4977,6 +5000,11 @@ ${f?.colophon_text ?? ''}`,
         ...(ev.query.author ? [ev.query.author] : []),
       ]),
     ];
+    return pageAuthor(authors, d, this.ownCredits(book, ev)).verdict === 'wrong';
+  }
+
+  /** The people the book's own other records credit: its Amazon product, openBD's of its ISBN. */
+  private ownCredits(book: Stage2Book, ev: OnlineEvidence): string[] {
     const prod = ev.amazon.product as
       | { authors?: { name?: string | null }[] | null }
       | null
@@ -4986,7 +5014,39 @@ ${f?.colophon_text ?? ''}`,
     const isbn = (book.identifiers.isbn ?? '').replace(/[^0-9]/g, '');
     const rec = isbn.length === 13 ? openbdRecord(this.db, isbn) : null;
     if (rec?.credits) others.push(...rec.credits);
-    return pageAuthor(authors, d, others).verdict === 'wrong';
+    return others;
+  }
+
+  /**
+   * The saved page of the BOOK☆WALKER id Calibre holds, when it is another author's book by the
+   * rule that takes the id off (Ids of another volume, pass.ts bookwalkerAuthor: Calibre's
+   * authors alone, then the book's own other records): its address and description. Null when
+   * the book holds no id, the page was never saved or nothing is proven. Never fetched.
+   */
+  private bwHeldOtherAuthor(
+    book: Stage2Book,
+    ev: OnlineEvidence,
+  ): { url: string; description: string | null } | null {
+    const id = book.identifiers.bookwalker;
+    if (!id) return null;
+    const url = `https://bookwalker.jp/de${id}/`;
+    const r = this.db
+      .prepare(
+        `SELECT id FROM fetch_requests WHERE site = 'bookwalker' AND key = ? AND state = 'done'`,
+      )
+      .get(url) as { id: number } | undefined;
+    const body = r ? this.deps.queue.readAnswer(r.id) : null;
+    if (!body) return null;
+    let page: ReturnType<typeof parseBwDetail>;
+    try {
+      page = parseBwDetail(body);
+    } catch {
+      return null;
+    }
+    if (!page.title) return null;
+    if (pageAuthor(book.authors, page).verdict !== 'wrong') return null;
+    if (pageAuthor(book.authors, page, this.ownCredits(book, ev)).verdict !== 'wrong') return null;
+    return { url, description: page.description ?? null };
   }
 
   /** A pick made again found nothing better: the book keeps its BookWalker record. */

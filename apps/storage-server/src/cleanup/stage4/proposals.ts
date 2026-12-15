@@ -106,6 +106,8 @@ import {
   type SeriesChoice,
 } from './series-order';
 import type { Stage4Extras } from './snapshot4';
+import { pageAuthor } from '../wrong-volume/author';
+type BwCredit = { role: string; name: string };
 
 export const STAGE4_FIELDS = [
   'title',
@@ -433,7 +435,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !editionOnly &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
-      !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut
+      !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut &&
+      !(p.evidence as { wrongPage?: unknown } | undefined)?.wrongPage
     ) {
       p.class = 'review';
       p.reason = 'Would replace a value the cleanup wrote';
@@ -1468,26 +1471,73 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           amazonTitle,
           ffmt.value === 'manga' || (ffmt.value === 'image-only' && !d.trace.amazonIdentified),
         );
-      push(
-        {
-          field: 'description',
-          old: extras?.comments ?? null,
-          new: cleaned.text,
-          class: otherVolume !== null || otherKind ? 'review' : 'auto',
-          source: dsrc ?? 'none',
-          reason:
-            otherVolume !== null
-              ? `The store record is volume ${otherVolume}; the book's title prints no number`
-              : otherKind
-                ? "The store record is the other kind of edition (a novel's, not the manga's)"
-                : null,
-          evidence: cleaned.removed.length
-            ? { removed: cleaned.removed as RemovedLine[] }
-            : undefined,
-        },
-        extras?.comments ?? null,
-        'description',
-      );
+      // The description Calibre holds is the text of a BOOK☆WALKER page proven another author's
+      // book (analysis.ts other_author), and this one comes from the book's own record (Amazon's,
+      // or the BOOK☆WALKER page stage 4 holds now), which credits one of its authors: written
+      // automatically, though the cleanup wrote the one it replaces (the user, 2026-12-15: "fix
+      // the bug automatically"; measured that day: 41 books hold such a description).
+      const oa = (
+        record.bookwalker as
+          | { other_author?: { url: string; description: string | null } }
+          | null
+          | undefined
+      )?.other_author;
+      const bwNow = record.bookwalker?.detail as
+        | { title?: string | null; keywords?: string | null; credits?: BwCredit[] }
+        | null
+        | undefined;
+      const credited = fromAmazon
+        ? pageAuthor(book.authors, {
+            title: amazonTitle ?? '',
+            keywords: '',
+            credits: (record.amazon?.product?.authors ?? []).map((a) => ({
+              role: a.role || '著',
+              name: a.name,
+            })),
+          }).verdict
+        : /^bookwalker/u.test(dsrc ?? '') && bwNow
+          ? pageAuthor(book.authors, {
+              title: bwNow.title ?? '',
+              keywords: bwNow.keywords ?? '',
+              credits: bwNow.credits ?? [],
+            }).verdict
+          : 'unproven';
+      // Such a book's Amazon record naming another author too (ギフテッド, 鈴木涼美: the record is
+      // 藤野恵美's): its description is another book's again, and is not offered.
+      const offered = !(oa && fromAmazon && credited === 'wrong');
+      const wrongPage =
+        !!oa?.description &&
+        sameText(extras?.comments, cleanDescription(oa.description).text) &&
+        credited === 'kept'
+          ? oa.url
+          : null;
+      if (offered)
+        push(
+          {
+            field: 'description',
+            old: extras?.comments ?? null,
+            new: cleaned.text,
+            class: otherVolume !== null || otherKind ? 'review' : 'auto',
+            source: dsrc ?? 'none',
+            reason:
+              otherVolume !== null
+                ? `The store record is volume ${otherVolume}; the book's title prints no number`
+                : otherKind
+                  ? "The store record is the other kind of edition (a novel's, not the manga's)"
+                  : null,
+            evidence:
+              cleaned.removed.length || wrongPage
+                ? {
+                    ...(cleaned.removed.length
+                      ? { removed: cleaned.removed as RemovedLine[] }
+                      : {}),
+                    ...(wrongPage ? { wrongPage } : {}),
+                  }
+                : undefined,
+          },
+          extras?.comments ?? null,
+          'description',
+        );
     }
   } else if (
     isProcessed(book.tags, book.marks) &&
@@ -1681,6 +1731,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       if (
         p.class === 'auto' &&
         TEXT_ASIDE_HELD.has(p.field) &&
+        !(p.evidence as { wrongPage?: unknown } | undefined)?.wrongPage &&
         !(p.field === 'format' && book.tags.includes(FORMAT_TAGS[p.new as Format]?.ja ?? ' '))
       ) {
         p.class = 'review';
