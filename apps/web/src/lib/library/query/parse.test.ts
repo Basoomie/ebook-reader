@@ -207,9 +207,11 @@ describe('parseQuery: title', () => {
   });
 
   it('reads /pattern/ and /pattern/i values', () => {
-    expect(shapes('title:/十二国記/ title:/^小野不由美$/ title:/^the/i,/外伝$/')).toEqual([
+    expect(shapes('title:/十二国記/ title:/^小野不由美$/')).toEqual([
       { type: 'field', field: 'title', negated: false, matchers: [regex('十二国記')] },
-      { type: 'field', field: 'title', negated: false, matchers: [regex('^小野不由美$')] },
+      { type: 'field', field: 'title', negated: false, matchers: [regex('^小野不由美$')] }
+    ]);
+    expect(shapes('title:/^the/i,/外伝$/')).toEqual([
       {
         type: 'field',
         field: 'title',
