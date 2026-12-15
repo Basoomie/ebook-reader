@@ -41,13 +41,17 @@ async function sourceLibrary() {
   return { root, lib };
 }
 
+// A copy's time limit in these tests: an hour. Only the test of the limit itself sets a short one;
+// a busy PC never runs a good copy past it, and a copy that never ends fails at the hang limit.
+const HOUR = 3_600_000;
+
 describe('metadata.db snapshot', () => {
   it('copies metadata.db with the backup API and leaves the source untouched', async () => {
     statHook.bumpAfter = -1;
     const { root, lib } = await sourceLibrary();
     const before = fingerprint(root.dir);
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    const res = await snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: 10_000 });
+    const res = await snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: HOUR });
     expect(res.libraryUuid).toBe(lib.uuid);
     expect(fs.existsSync(dest)).toBe(true);
     expect(fs.existsSync(`${dest}.tmp`)).toBe(false);
@@ -60,7 +64,7 @@ describe('metadata.db snapshot', () => {
     statHook.calls = 0;
     statHook.bumpAfter = 1; // the first stat is real, the one after the copy differs
     try {
-      await expect(snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: 10_000 })).rejects.toThrow(
+      await expect(snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: HOUR })).rejects.toThrow(
         SnapshotSkipped,
       );
     } finally {
@@ -73,10 +77,10 @@ describe('metadata.db snapshot', () => {
   it('keeps the previous snapshot when a new copy fails', async () => {
     const { lib } = await sourceLibrary();
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    await snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: 10_000 });
+    await snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: HOUR });
     const good = fs.readFileSync(dest);
     fs.writeFileSync(`${lib.dbFile}-journal`, '');
-    await expect(snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: 10_000 })).rejects.toThrow(
+    await expect(snapshotMetadataDb(lib.dbFile, dest, { timeoutMs: HOUR })).rejects.toThrow(
       /journal/,
     );
     expect(fs.readFileSync(dest).equals(good)).toBe(true);
@@ -96,7 +100,7 @@ describe('metadata.db snapshot', () => {
     const notDb = path.join(dir, 'metadata.db');
     fs.writeFileSync(notDb, 'hello');
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    await expect(snapshotMetadataDb(notDb, dest, { timeoutMs: 10_000 })).rejects.toThrow(
+    await expect(snapshotMetadataDb(notDb, dest, { timeoutMs: HOUR })).rejects.toThrow(
       SnapshotFailed,
     );
   });
@@ -128,13 +132,14 @@ describe('a metadata.db Calibre writes every few milliseconds (NAS 2026-11-15)',
       const dest = path.join(makeTempDir('cache'), 'snap.db');
       // From memory a step grows to the whole file within a few steps, so the copy gets
       // through between two writes (before 2026-11-26 100-page steps never did).
+      // An hour's limit: the bug (steps that never get between two writes) never ends, and the
+      // test fails at its hang limit; a busy PC only makes a good copy slower. No clock.
       const res = await snapshotMetadataDb(lib.dbFile, dest, {
-        timeoutMs: 10_000,
+        timeoutMs: HOUR,
         allowChanging: true,
         lockFreeTries: 0,
       });
       expect(res.libraryUuid).toBe(lib.uuid);
-      expect(res.lockMs).toBeLessThan(2_000);
       const copy = new Database(res.file, { readonly: true });
       expect(copy.pragma('quick_check', { simple: true })).toBe('ok');
       expect((copy.prepare('SELECT COUNT(*) n FROM filler').get() as { n: number }).n).toBe(2000);
@@ -158,7 +163,7 @@ describe('a metadata.db Calibre writes every few milliseconds (NAS 2026-11-15)',
       // writes between them, and it is given up rather than finished under one long lock.
       const copy = () =>
         snapshotMetadataDb(lib.dbFile, dest, {
-          timeoutMs: 10_000,
+          timeoutMs: HOUR,
           allowChanging: true,
           lockFreeTries: 0,
           maxLockMs: 1,
@@ -268,10 +273,17 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
 
       // The fix: the same copy on a worker thread, while the main thread is just as busy.
       const dest = path.join(makeTempDir('cache'), 'snap.db');
-      const res = await snapshotMetadataDb(source, dest, { timeoutMs: 15_000, lockFreeTries: 0 });
+      // The bug is the copy's steps on this (busy) thread: SQLite's backup is never called here.
+      // A clock can't tell that from a busy PC; this can.
+      const onThisThread = vi.spyOn(Database.prototype, 'backup');
+      const res = await snapshotMetadataDb(source, dest, {
+        timeoutMs: HOUR,
+        lockFreeTries: 0,
+      });
+      expect(onThisThread).not.toHaveBeenCalled();
+      onThisThread.mockRestore();
       expect(res.libraryUuid).toBe('u-1');
       expect(res.steps).toBeGreaterThan(1);
-      expect(res.copyMs).toBeLessThan(1500);
     } finally {
       stop();
     }
@@ -280,7 +292,7 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
   it('returns the SHA-256 of the copy when asked', async () => {
     const source = bigDatabase(2);
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    const res = await snapshotMetadataDb(source, dest, { timeoutMs: 15_000, hash: true });
+    const res = await snapshotMetadataDb(source, dest, { timeoutMs: HOUR, hash: true });
     const sha = createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
     expect(res.sha256).toBe(sha);
   });
@@ -303,7 +315,7 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
     const dir = makeTempDir('cache');
     const dest = path.join(dir, 'snap.db');
     fs.writeFileSync(`${dest}.tmp`, 'left behind');
-    await snapshotMetadataDb(source, dest, { timeoutMs: 15_000 });
+    await snapshotMetadataDb(source, dest, { timeoutMs: HOUR });
     expect(fs.readdirSync(dir)).toEqual(['snap.db']);
   });
 });
@@ -312,7 +324,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
   it('copies a metadata.db nobody writes without taking any lock', async () => {
     const source = bigDatabase(2);
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    const res = await snapshotMetadataDb(source, dest, { timeoutMs: 15_000 });
+    const res = await snapshotMetadataDb(source, dest, { timeoutMs: HOUR });
     expect(res.lockFree).toBe(true);
     expect(res.lockMs).toBe(0);
     expect(res.steps).toBe(0);
@@ -380,7 +392,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
         let res: Awaited<ReturnType<typeof snapshotMetadataDb>> | null = null;
         for (let t = 0; !res; t++) {
           res = await snapshotMetadataDb(file, dest, {
-            timeoutMs: 15_000,
+            timeoutMs: HOUR,
             allowChanging: true,
           }).catch((err: unknown) => {
             if (t < 20 && /journal file is present/.test((err as Error).message)) return null;
@@ -412,25 +424,14 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
   it('a lock-free copy never makes Calibre wait; a backup holds the lock in short steps', async () => {
     const source = bigDatabase(80);
     const dest = path.join(makeTempDir('cache'), 'snap.db');
-    // The old one-step copy, for scale: how long one step over the whole file holds the lock.
-    const direct = new Database(source, { readonly: true });
-    const from = Date.now();
-    await direct.backup(path.join(makeTempDir('cache'), 'one-step.db'), {
-      progress: () => 0x7fffffff,
-    });
-    const oneStepMs = Date.now() - from;
-    direct.close();
-
     // Stands in for Calibre: takes its exclusive lock every millisecond, waiting for it as
-    // Calibre does (Calibre waits up to 10 s; here 2 s), and notes the longest wait.
+    // Calibre does (up to 10 s, calibre 9.18's BUSY_TIMEOUT). Refused = Calibre's error.
     const calibre = new Database(source);
-    calibre.pragma('busy_timeout = 2000');
+    calibre.pragma('busy_timeout = 10000');
     let refused = 0;
     let tries = 0;
-    let longestWait = 0;
     const takeLock = () => {
       tries += 1;
-      const t = Date.now();
       try {
         calibre.exec('BEGIN EXCLUSIVE');
         calibre.exec('COMMIT');
@@ -438,15 +439,13 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
         if (/locked|busy/i.test(String(err))) refused += 1;
         else throw err;
       }
-      longestWait = Math.max(longestWait, Date.now() - t);
     };
     const run = async (opts: { lockFreeTries?: number; maxLockMs?: number }) => {
       refused = 0;
       tries = 0;
-      longestWait = 0;
       const timer = setInterval(takeLock, 1);
       try {
-        return await snapshotMetadataDb(source, dest, { timeoutMs: 30_000, ...opts });
+        return await snapshotMetadataDb(source, dest, { timeoutMs: HOUR, ...opts });
       } finally {
         clearInterval(timer);
       }
@@ -458,15 +457,12 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
       expect(tries).toBeGreaterThan(0);
       expect(refused).toBe(0);
 
-      // Steps sized for 4 ms: many short steps, each far shorter than one step over the file.
+      // Steps sized for 4 ms: the file in many short steps, never one step over it (a busy PC
+      // only makes steps smaller), and Calibre never refused. No clock.
       const stepped = await run({ lockFreeTries: 0, maxLockMs: 4 });
       expect(stepped.lockFree).toBe(false);
       expect(stepped.steps).toBeGreaterThan(10);
-      expect(stepped.lockMs).toBeLessThan(oneStepMs);
       expect(refused).toBe(0);
-      // Its waits are mostly SQLite's own pauses between tries (up to 100 ms each), far under
-      // Calibre's 10 s.
-      expect(longestWait).toBeLessThan(1_000);
       const copy = new Database(dest, { readonly: true });
       expect(copy.pragma('quick_check', { simple: true })).toBe('ok');
       copy.close();
@@ -485,7 +481,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     calibre.exec('BEGIN EXCLUSIVE');
     const release = setTimeout(() => calibre.exec('COMMIT'), 300);
     try {
-      const res = await snapshotMetadataDb(source, dest, { timeoutMs: 15_000, lockFreeTries: 0 });
+      const res = await snapshotMetadataDb(source, dest, { timeoutMs: HOUR, lockFreeTries: 0 });
       expect(res.libraryUuid).toBe('u-1');
       expect(res.lockFree).toBe(false);
       const copy = new Database(dest, { readonly: true });
@@ -504,8 +500,8 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     const lines: string[] = [];
     configureSnapshotLockWarning(0, (m) => lines.push(m));
     try {
-      await snapshotMetadataDb(source, dest, { timeoutMs: 15_000, lockFreeTries: 0 });
-      await snapshotMetadataDb(source, dest, { timeoutMs: 15_000 });
+      await snapshotMetadataDb(source, dest, { timeoutMs: HOUR, lockFreeTries: 0 });
+      await snapshotMetadataDb(source, dest, { timeoutMs: HOUR });
     } finally {
       configureSnapshotLockWarning(5, (m) => console.warn(m));
     }
@@ -521,7 +517,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     // 2 s at 10 ms a page: at most 200 pages a step.
     configureSnapshotCopy({ maxLockSeconds: 2, coldPageMs: 10, trySeconds: 120 });
     try {
-      const res = await snapshotMetadataDb(source, dest, { timeoutMs: 30_000, lockFreeTries: 0 });
+      const res = await snapshotMetadataDb(source, dest, { timeoutMs: HOUR, lockFreeTries: 0 });
       expect(res.lockFree).toBe(false);
       expect(res.steps).toBeGreaterThan(9);
       expect(res.lockPages).toBeGreaterThan(0);

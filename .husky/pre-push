@@ -4,8 +4,9 @@
 #
 # tools/push-gate.mjs (this checkout's copy, which is main's: every session's push runs it):
 # a push to main holds the push lock until it lands, so nothing can land in between (no race);
-# every check runs in a clean checkout of the pushed commit, never the files on disk: lint and
-# formatting of the pushed files, the types of each app they change, the tests they can affect
-# (the server's on a push to main). Push to main with "node tools/push-main.mjs".
+# every check is of the pushed commit: lint and formatting read the pushed files' text from it
+# (never the disk, whose line endings follow the PC's git setting); the types of each app they
+# change and the tests they can affect (the server's on a push to main) run on the disk only
+# once git finds it equal to the commit, else the push stops at once and names the files. Push to main with "node tools/push-main.mjs".
 if command -v pnpm >/dev/null 2>&1; then P="pnpm"; else P="npx -y pnpm@10.33.4"; fi
 PNPM="$P" node "$(dirname "$0")/../tools/push-gate.mjs" "$1"
