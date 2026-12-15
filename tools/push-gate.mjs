@@ -5,14 +5,17 @@
 //   landed, so main cannot move in between: the checks are of exactly what lands, and no other
 //   push can make it fail. A push that lacks commits main already has is stopped before any
 //   check, in seconds (tools/push-main.mjs merges them first, under the lock, and never is).
-// - Every check runs in a clean checkout of the pushed commit (plain LF line endings whatever
-//   core.autocrlf says, no uncommitted change), never in the files on disk.
+// - Lint and formatting read each pushed file's text from the pushed commit, never the file on
+//   disk (whose line endings follow this PC's git setting). Types and tests run on the files on
+//   disk, so first git must find them equal to the pushed commit (git compares content, line
+//   endings aside); a push whose disk differs stops in seconds and says which files. (A clean
+//   checkout per push was tried: virus scanners read each of its 2,435 new files, and lint took
+//   over 10 minutes.)
 // - What runs: tools/push-checks.mjs (lint and formatting of the pushed files, the types of each
 //   app they change) and tools/related-tests.mjs (the tests the pushed files can affect; the
 //   server's on a push to main).
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquire, heldHere, release } from './push-lock.mjs';
@@ -44,15 +47,12 @@ const pushes = lines.map(([, localSha, remoteRef, remoteSha]) => ({
 if (pushes.every((p) => p.remoteRef.startsWith('refs/push-lock/'))) process.exit(0);
 
 let lock = null; // a lock this process took (and gives back if the push does not go ahead)
-let checkout = null;
-const links = [];
 
 function fail(msg) {
   console.error(`pre-push: ${msg}. Fix it first; never push with --no-verify.`);
   finish(1);
 }
 function finish(code) {
-  cleanCheckout();
   if (code !== 0 && lock) release(remote, lock);
   process.exit(code);
 }
@@ -89,58 +89,6 @@ function gitPid() {
     // Fall back to the hook's own parent: still alive until the push ends.
   }
   return process.ppid;
-}
-
-function cleanCheckout() {
-  if (!checkout) return;
-  for (const l of links.splice(0)) {
-    try {
-      fs.unlinkSync(l); // the link only, never the folder it points to
-    } catch {}
-  }
-  try {
-    git(['worktree', 'remove', '--force', checkout]);
-  } catch {
-    try {
-      fs.rmSync(checkout, { recursive: true, force: true });
-      git(['worktree', 'prune']);
-    } catch {}
-  }
-  checkout = null;
-}
-
-function makeCheckout(sha) {
-  const top = git(['rev-parse', '--show-toplevel']);
-  const common = path.resolve(top, git(['rev-parse', '--git-common-dir']));
-  const scratch = path.resolve(common, '..', '..', '.tmp-e2e');
-  const base = fs.existsSync(scratch)
-    ? path.join(scratch, 'push-gate')
-    : path.join(os.tmpdir(), 'ttsu-push-gate');
-  fs.mkdirSync(base, { recursive: true });
-  checkout = path.join(base, `${sha.slice(0, 10)}-${process.pid}`);
-  git([
-    '-c',
-    'core.autocrlf=false',
-    '-c',
-    'core.eol=lf',
-    'worktree',
-    'add',
-    '--detach',
-    '--quiet',
-    checkout,
-    sha
-  ]);
-  // The installed packages, through links (nothing is installed or copied).
-  const dirs = ['.', ...fs.readdirSync(path.join(top, 'apps')).map((a) => `apps/${a}`)];
-  for (const d of dirs) {
-    const from = path.join(top, d, 'node_modules');
-    const to = path.join(checkout, d, 'node_modules');
-    if (fs.existsSync(from) && fs.existsSync(path.dirname(to)) && !fs.existsSync(to)) {
-      fs.symlinkSync(from, to, 'junction');
-      links.push(to);
-    }
-  }
-  return checkout;
 }
 
 const ranges = [];
@@ -188,13 +136,24 @@ if (!ranges.length) {
 }
 
 const head = toMain ? toMain.localSha : ranges[ranges.length - 1].split('..')[1];
-const dir = makeCheckout(head);
-console.log(`pre-push: checking ${head.slice(0, 8)} in a clean checkout (${dir})`);
+const top = git(['rev-parse', '--show-toplevel']);
+// Types and tests read the disk: it must hold exactly the pushed commit (line endings aside).
+const differ = git(['diff', '--name-only', head]);
+if (differ)
+  fail(
+    `the files on disk differ from the commit being pushed (${head.slice(0, 8)}): commit them or set them aside, then push again:\n${differ}`
+  );
+console.log(`pre-push: checking ${head.slice(0, 8)}`);
 const run = (script, args) =>
   spawnSync(process.execPath, [path.join(TOOLS, script), ...args], {
-    cwd: dir,
+    cwd: top,
     stdio: 'inherit',
-    env: { ...process.env, PNPM: process.env.PNPM || 'pnpm', TTSU_CHECK_ROOT: dir }
+    env: {
+      ...process.env,
+      PNPM: process.env.PNPM || 'pnpm',
+      TTSU_CHECK_ROOT: top,
+      TTSU_PUSH_HEAD: head
+    }
   }).status === 0;
 
 if (!run('push-checks.mjs', ranges)) fail('lint, types or formatting');

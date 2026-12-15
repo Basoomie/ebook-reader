@@ -42,6 +42,7 @@ import { DISK_OWNERS } from '../src/cleanup/disk-lock';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { growth, GROWTH_LIMIT } from './helpers/growth';
 
 const SRC = path.join(__dirname, '..', 'src');
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -371,18 +372,20 @@ describe('groups', () => {
     expect(groupKey(['b', 'a'])).toBe(groupKey(['a', 'b']));
   });
 
-  it('handles a library-sized input without per-pair maps', () => {
-    const n = 200_000;
-    const edges = Array.from({ length: n - 1 }, (_, i) => ({
-      a: i,
-      b: i + 1,
-      test: 'title' as const,
-      verdict: i % 2 === 0 ? ('same' as const) : ('different' as const),
-    }));
-    const t0 = Date.now();
-    const g = groupCopies(n, edges);
-    expect(g.components).toHaveLength(n / 2);
-    expect(Date.now() - t0).toBeLessThan(5000);
+  it('handles a library-sized input without per-pair maps', async () => {
+    const make = (n: number) => ({
+      n,
+      edges: Array.from({ length: n - 1 }, (_, i) => ({
+        a: i,
+        b: i + 1,
+        test: 'title' as const,
+        verdict: i % 2 === 0 ? ('same' as const) : ('different' as const),
+      })),
+    });
+    const { n, edges } = make(200_000);
+    expect(groupCopies(n, edges).components).toHaveLength(n / 2);
+    // 25,000 -> 200,000 recordings: a map per pair is 64 times.
+    expect(await growth(make, (i) => groupCopies(i.n, i.edges), 25_000)).toBeLessThan(GROWTH_LIMIT);
   });
 });
 

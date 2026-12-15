@@ -58,6 +58,7 @@ import type { BookTextModule } from '../src/cleanup/stage3-work';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeZip } from './helpers/epub-fixture';
 import { chaptersOf, makeTextEpub, picture } from './helpers/stage3-fixture';
+import { growth, GROWTH_LIMIT } from './helpers/growth';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -202,14 +203,16 @@ describe('manga C: what becomes one book (units.ts)', () => {
     );
   });
 
-  it('plans 120,000 pictures in well under a second (old/ holds 119,333 files)', async () => {
-    const many: string[] = [];
-    for (let s = 0; s < 47; s++)
-      for (let v = 0; v < 15; v++) many.push(...pagesOf(`old/S${s}/V${v}`, 170));
-    const t0 = performance.now();
-    const u = await planUnits(files(many), 40);
-    expect(u).toHaveLength(47 * 15);
-    expect(performance.now() - t0).toBeLessThan(1500);
+  it('plans 120,000 pictures with work that grows only with their number (old/ holds 119,333 files)', async () => {
+    const make = (series: number) => {
+      const many: string[] = [];
+      for (let s = 0; s < series; s++)
+        for (let v = 0; v < 15; v++) many.push(...pagesOf(`old/S${s}/V${v}`, 170));
+      return files(many);
+    };
+    expect(await planUnits(make(48), 40)).toHaveLength(48 * 15);
+    // 6 -> 48 series (122,400 pictures): every picture against every other is 64 times.
+    expect(await growth(make, (f) => planUnits(f, 40), 6)).toBeLessThan(GROWTH_LIMIT);
   });
 });
 

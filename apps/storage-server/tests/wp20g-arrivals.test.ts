@@ -1389,17 +1389,15 @@ describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
       // Driven from the runs (one row a day: a year is 365) into the known books' index; the
       // known books themselves (60,000 here) are never scanned.
       expect(p, sql).not.toMatch(/SCAN k( |$)/);
-      const t = performance.now();
+      // The plan is the guard (a table read whole grows with it); no clock.
       db.prepare(sql).all('L');
-      expect(performance.now() - t, sql).toBeLessThan(400);
     }
     for (const [sql, args] of hot) {
       const p = plan(sql, ...args);
       expect(p, sql).not.toMatch(/SCAN calibre_arrival_(files|quality)(?! USING)/);
-      const t = performance.now();
+      // A list page may count many rows by its index; never a table read whole (lessons 3). The
+      // plan is the guard; no clock.
       db.prepare(sql).all(...args);
-      // A list page may count many rows by its index; never seconds (lessons 3).
-      expect(performance.now() - t, sql).toBeLessThan(400);
     }
     db.close();
   });
