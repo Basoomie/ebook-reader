@@ -42,7 +42,20 @@ const runner = path.join(cwd, 'node_modules', 'vitest', 'vitest.mjs');
 console.log(`load-check: ${burners} cores kept busy; ${files.length} file(s) in ${APPS[app]}`);
 const started = Date.now();
 const child = spawn(process.execPath, [runner, 'run', ...files], { cwd, stdio: 'inherit' });
+// The PC is never kept busy past an hour (2026-12-15: a test that outlived its hang limit kept 20
+// cores busy for 8.7 hours): past it the run is stopped and counts as failed.
+const LIMIT_MS = 60 * 60 * 1000;
+const limit = setTimeout(() => {
+  console.log('load-check: still running after an hour: stopped (FAIL)');
+  for (const w of workers) w.postMessage('stop');
+  try {
+    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/t', '/f']);
+    else child.kill('SIGKILL');
+  } catch {}
+  setTimeout(() => process.exit(1), 2000);
+}, LIMIT_MS);
 child.on('exit', (code) => {
+  clearTimeout(limit);
   for (const w of workers) w.postMessage('stop');
   const secs = ((Date.now() - started) / 1000).toFixed(1);
   console.log(

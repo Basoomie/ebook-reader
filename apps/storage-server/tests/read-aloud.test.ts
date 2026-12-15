@@ -234,13 +234,16 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
     await t.beat();
     // An idle PC waits in its check-in; a session wakes it.
     const t0 = Date.now();
-    const waiting = t.beat({ wait: 10 });
+    const waiting = t.beat({ wait: 60 });
     setTimeout(() => {
       void t.open(SPY).then((r) => t.batch(r.body.session.id, { sentences: SENTENCES }));
     }, 200);
     const answer = (await waiting).body;
     expect(answer.live).toBe(true);
-    expect(Date.now() - t0).toBeLessThan(5000);
+    // The check-in waits the most the server allows (60 s); woken at once it answers in a moment.
+    // Half that wait: a check-in that waits it out can never come in under it, and a busy PC never
+    // slows a moment to 30 s.
+    expect(Date.now() - t0).toBeLessThan(30_000);
 
     const id = ((await t.api('get', '/gpu-worker')).body.live as boolean)
       ? ((await t.next({ wait: 1 })).body.session.id as string)
@@ -248,7 +251,8 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     // A device waiting for its batch is answered when the PC is done.
     const t1 = Date.now();
-    const devicePoll = t.poll(id, '?wait=10&playing=1');
+    // The most a poll may wait (readAloudPollWaitSeconds, 20 s); half of it below.
+    const devicePoll = t.poll(id, '?wait=20&playing=1');
     setTimeout(() => {
       void t.upload(id, 1, 2).then(() =>
         t.done(id, 1, {
@@ -261,7 +265,7 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
       );
     }, 200);
     const polled = (await devicePoll).body.session;
-    expect(Date.now() - t1).toBeLessThan(8000);
+    expect(Date.now() - t1).toBeLessThan(10_000);
     expect(polled.batches[0].state).toBe('done');
     // Nothing left: the PC waits up to its time and gets the session without a batch.
     const empty = (await t.next({ wait: 0.2 })).body;
@@ -371,7 +375,7 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
     await t.api('post', `/books/${t.bookId(HITSUJI)}/sentence-audio`).send({ text: '遠い。' });
     await t.chooseGlobal();
     const started = Date.now();
-    const waiting = t.beat({ engine: null, wait: 10 });
+    const waiting = t.beat({ engine: null, wait: 60 });
     // Awaited, so the update never runs after this test has closed the database.
     const ended = new Promise<void>((resolve) =>
       setTimeout(() => {
@@ -381,12 +385,15 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
     );
     await waiting;
     await ended;
-    expect(Date.now() - started).toBeLessThan(5000);
+    // The check-in waits the most the server allows (60 s); woken at once it answers in a moment.
+    // Half that wait: a check-in that waits it out can never come in under it, and a busy PC never
+    // slows a moment to 30 s.
+    expect(Date.now() - started).toBeLessThan(30_000);
     // With the voice to let go (keep time 0) it is answered at once too.
     await t.api('put', '/gpu-worker/keep-loaded').send({ minutes: 0 });
     const t2 = Date.now();
-    expect((await t.beat({ wait: 10 })).body.keepVoiceSeconds).toBe(0);
-    expect(Date.now() - t2).toBeLessThan(5000);
+    expect((await t.beat({ wait: 60 })).body.keepVoiceSeconds).toBe(0);
+    expect(Date.now() - t2).toBeLessThan(30_000);
   });
 
   it('keeps the voice as long as Settings says; refuses a bad value', async () => {

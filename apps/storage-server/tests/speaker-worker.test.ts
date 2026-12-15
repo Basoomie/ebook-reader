@@ -26,6 +26,7 @@ import type { BookScript } from '../src/audio/book-script';
 import { HAS_FFMPEG, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, type Track } from './helpers/worker-env';
+import { until } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-docker.cjs');
 
@@ -345,15 +346,14 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(job).toMatchObject({ state: 'done', attempts: 1 });
     expect(t.requests().length).toBe(3);
     // Paused during a long request: the request ends now (not after its 20 s), back to the queue.
-    fs.writeFileSync(path.join(t.state, 'request-ms'), '20000');
+    // An hour a request: a pause that waited for the requests in flight would never come back,
+    // and the test fails at its hang limit; no clock is needed.
+    fs.writeFileSync(path.join(t.state, 'request-ms'), '3600000');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const ticking = t.worker.tick();
-    for (let i = 0; i < 400 && t.requests().length < 4; i++)
-      await new Promise((r) => setTimeout(r, 25));
-    const t0 = Date.now();
+    await until('four requests in flight', () => t.requests().length >= 4);
     await t.api('put', '/gpu-worker/paused').send({ paused: true });
     await ticking;
-    expect(Date.now() - t0).toBeLessThan(5000);
     job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
     expect(fs.readdirSync(t.state).filter((f) => f.endsWith('.pid'))).toEqual([]);

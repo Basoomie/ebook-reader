@@ -327,6 +327,31 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     expect(copyWithoutLock(source, tmp)).toBe(false);
   });
 
+  it('never keeps a lock-free read that a commit landed in the middle of', () => {
+    // The commit comes right after the first 1 MB chunk, at a set point (no race with a timer):
+    // the copy then holds that chunk from before the commit and the rest from after it.
+    const source = bigDatabase(3);
+    const tmp = path.join(makeTempDir('cache'), 'x.tmp');
+    expect(copyWithoutLock(source, tmp)).toBe(true); // nothing in between: kept
+    const writer = new Database(source);
+    const read = fs.readSync.bind(fs) as (...a: unknown[]) => number;
+    let calls = 0;
+    const spy = vi.spyOn(fs, 'readSync').mockImplementation(((...args: unknown[]) => {
+      const n = read(...args);
+      // Call 1 is the header, call 2 the first chunk.
+      if (++calls === 2)
+        writer.prepare('UPDATE filler SET x = zeroblob(4000) WHERE rowid IN (1, 700)').run();
+      return n;
+    }) as never);
+    try {
+      expect(copyWithoutLock(source, tmp)).toBe(false);
+      expect(calls).toBeGreaterThan(2); // the commit came while the file was still being read
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
+  });
+
   it('every copy is a committed state while a writer keeps rewriting pages across the file', async () => {
     // Each commit sets every row (pages all over the file) to the same version, so a copy read
     // part-way through a commit would hold two versions.

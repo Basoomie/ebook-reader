@@ -2,8 +2,9 @@
 # GitHub can't block a merge on this private repo (no branch protection on the free plan), so
 # this is the gate. Never skip it with --no-verify.
 #
-# Every push: lint, types (web and server), formatting and the web tests related to the pushed
-# files (a change only to comments or spacing counts as none). A push to main also runs the
+# Every push: lint and formatting of the pushed files, the types of each app the push changes
+# (tools/push-checks.mjs) and the web tests related to the pushed files (a change only to
+# comments or spacing counts as none). A push to main also runs the
 # server tests related to them. Related = the tests whose
 # code loads a changed file (tools/related-tests.mjs); a whole suite runs only when the push
 # changes what every test uses (the user, 2026-12-14: "the whole suite should only run if the
@@ -30,10 +31,14 @@ fail() {
   exit 1
 }
 
-$P check || fail "check (lint and types)"
-$P format:check || fail "format:check"
 if [ -z "$RANGES" ]; then
-  echo "pre-push: nothing pushed that has code (a branch deleted): no tests"
+  echo "pre-push: nothing pushed that has code (a branch deleted): no checks, no tests"
+else
+  # One argument per range (no quotes on purpose).
+  PNPM="$P" node tools/push-checks.mjs $RANGES || fail "lint, types or formatting"
+fi
+if [ -z "$RANGES" ]; then
+  :
 elif [ "$TO_MAIN" = 1 ]; then
   # One argument per range (no quotes on purpose).
   node tools/related-tests.mjs --server $RANGES ||
