@@ -14,7 +14,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// TTSU_CHECK_ROOT: the push gate's clean checkout of the pushed commit (tools/push-gate.mjs).
+const ROOT =
+  process.env.TTSU_CHECK_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PNPM = process.env.PNPM || 'pnpm';
 
 /** What every app's checks use: a change here checks everything. */

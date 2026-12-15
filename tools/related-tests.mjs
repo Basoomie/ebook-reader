@@ -26,7 +26,9 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// TTSU_CHECK_ROOT: the push gate's clean checkout of the pushed commit (tools/push-gate.mjs).
+const ROOT =
+  process.env.TTSU_CHECK_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const rest = args.filter((a) => !a.startsWith('--'));
