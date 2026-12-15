@@ -26,7 +26,7 @@ import {
   updateAiSettings,
   validateAiSettings,
 } from '../ai/settings';
-import { SETTINGS_FEATURE, SETTINGS_SOURCE } from '../ai/core';
+import { SETTINGS_FEATURE, SETTINGS_SOURCE } from '../ai/settings-keys';
 import { snapshotDir } from '../snapshot';
 import { CLEANUP_AI_SOURCE, cleanupFeatureOf } from './ai-features';
 import { readCleanupSecret } from './secrets';

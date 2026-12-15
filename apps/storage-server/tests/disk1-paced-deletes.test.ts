@@ -294,9 +294,10 @@ describe("Calibre's trash: the sidecar's trash.ts", () => {
     await expect(w.deleteEntry('japanese-library', 'b', '103', e103, 0)).rejects.toThrow(
       /Younger than 7 days/,
     );
-    // Another inode under the name, or a changed mtime: refused.
+    // Another inode under the name, or a changed mtime: refused (not ino + 1: NTFS inodes above
+    // 2^53 round to the same number).
     await expect(
-      w.deleteEntry('japanese-library', 'b', '101', { ...e101, ino: e101.ino + 1 }, 13),
+      w.deleteEntry('japanese-library', 'b', '101', { ...e101, ino: e101.ino === 7 ? 8 : 7 }, 13),
     ).rejects.toThrow(/Not the listed entry/);
     await expect(
       w.deleteEntry('japanese-library', 'b', '101', { ...e101, mtimeMs: e101.mtimeMs + 1 }, 13),

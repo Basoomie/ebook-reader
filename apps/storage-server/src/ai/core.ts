@@ -36,9 +36,9 @@ import type { Provider } from './types';
 import { waitText, type AiWait } from './waits';
 
 const MODEL_RECHECK_MS = 3600_000;
-/** Settings > AI's own spending (Test batch) in the ledger. */
-export const SETTINGS_FEATURE = 'ai-settings';
-export const SETTINGS_SOURCE = 'ai';
+/** Settings > AI's own spending (Test batch) in the ledger (keys in settings-keys.ts). */
+export { SETTINGS_FEATURE, SETTINGS_SOURCE } from './settings-keys';
+import { SETTINGS_FEATURE, SETTINGS_SOURCE } from './settings-keys';
 
 export interface AiCoreDeps {
   /** ttsu.db. */

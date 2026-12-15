@@ -110,7 +110,7 @@ const ROOT_EVERYTHING =
   /^(?:pnpm-lock\.yaml|package\.json|tools\/vitest-temp-dir\.mjs|apps\/storage-server\/tests\/helpers\/test-build(?:-setup)?\.ts)$/;
 /** Server code every test that starts the whole server goes through. */
 const SERVER_CORE =
-  /^apps\/storage-server\/src\/(?:index\.ts|app\.ts|cli\.ts|config\.ts|own-code\.ts|snapshot\.ts|version\.ts|db\/|sync\/|api\/)/;
+  /^apps\/storage-server\/src\/(?:index\.ts|app\.ts|config\.ts|own-code\.ts|snapshot\.ts|version\.ts|db\/|sync\/|api\/)/;
 
 const read = (file) => fs.readFileSync(file, 'utf8');
 const testsOf = (dir) =>
@@ -211,6 +211,9 @@ for (const app of APPS) {
     else related.push(...startsServer.filter((t) => path.posix.basename(t).includes(feature)));
   }
   if (app.name === 'server') {
+    // The command line, started as a program: the tests that start it.
+    if (serverChanged.includes(SERVER + '/src/cli.ts'))
+      related.push(...naming(dir, tests, ["serverEntry('cli')"]));
     // A change a worker thread or child program reaches: the file that starts it.
     for (const { starter, worker } of workerStarters()) {
       if (!fs.existsSync(path.join(ROOT, worker))) continue;

@@ -47,14 +47,10 @@ import { UPLOADS_DIRNAME, UploadStore } from './uploads/upload-store';
 import { readBookScript } from './audio/book-script';
 import { countImportOptions } from './counts/counter-bundle';
 import { importSummaries, type ImportFile } from './summaries/import';
-import { AiCore } from './ai/core';
-import { bookEpub } from './summaries/start';
 import { openSummariesDb, summariesDbPath } from './summaries/summaries-db';
-import { LABELS_REQUESTED, labelPlan } from './summaries/service';
 import { readSummarySettings } from './summaries/settings';
 import { SummaryStore } from './summaries/store';
-import { RecapService, RECAPS_REQUESTED } from './summaries/recap-service';
-import { BUILT_IN_PRICES } from './ai/prices';
+import { RECAPS_REQUESTED } from './summaries/recap-service';
 import { FontStore } from './fonts/font-store';
 import { FontService } from './fonts/service';
 import {
@@ -90,16 +86,21 @@ import {
   requestAudioScan,
 } from './audio/audio-index';
 import { rankEntries, rankForLanguage } from './audio/match';
-import { parseAuthors } from './audio/routes';
 import { listLinks, resolveLink } from './audio/audio-links';
 import { createApplyToken, listApplyTokens, revokeApplyToken } from './cleanup/apply-tokens';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
 import { listStages, stageLibraries } from './cleanup/stages';
-import { recordReviewDecisions, resumeFailedStage3 } from './cleanup/stage3';
-import { continueArrivalsStage4 } from './cleanup/arrivals/run';
 import { findStaleWrites, proposeStaleRepairs } from './cleanup/stale-writes';
 import { snapshotFile } from './calibre/indexer';
-import { importDryRun, runAudioDryRun } from './cleanup/audio/dry-run';
+
+/**
+ * A module only some commands use, loaded when one does: these pull in the AI providers' SDKs,
+ * express and the cleanup's runs, seconds at every start of every other command.
+ */
+function lazy<T>(id: string): T {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require(id) as T;
+}
 
 /**
  * `cli summaries import <file> [--apply]`: the accuracy test's summaries into summaries.db
@@ -127,6 +128,7 @@ async function summariesImportCommand(rest: string[], env: NodeJS.ProcessEnv): P
       file: JSON.parse(readFileSync(file, 'utf8')) as ImportFile,
       apply,
       readScript: async (bookId) => {
+        const { bookEpub } = lazy<typeof import('./summaries/start')>('./summaries/start');
         const epub = bookEpub(state.db, o, bookId);
         if (!epub) throw new Error("the book's EPUB is not available");
         return readBookScript(epub, {
@@ -174,6 +176,8 @@ function summariesLabelCommand(rest: string[], env: NodeJS.ProcessEnv): number {
   try {
     const store = new SummaryStore(sdb);
     const model = readSummarySettings(sdb).translator;
+    const { labelPlan } = lazy<typeof import('./summaries/service')>('./summaries/service');
+    const { BUILT_IN_PRICES } = lazy<typeof import('./ai/prices')>('./ai/prices');
     const plan = labelPlan(store, BUILT_IN_PRICES[model] ?? null);
     for (const s of plan.summaries)
       console.log(`  ${s.title}: ${s.items} relationship${s.items === 1 ? '' : 's'}`);
@@ -192,7 +196,10 @@ function summariesLabelCommand(rest: string[], env: NodeJS.ProcessEnv): number {
     }
     sdb
       .prepare('INSERT OR REPLACE INTO summary_state (key, value) VALUES (?, ?)')
-      .run(LABELS_REQUESTED, String(Date.now()));
+      .run(
+        lazy<typeof import('./summaries/service')>('./summaries/service').LABELS_REQUESTED,
+        String(Date.now()),
+      );
     console.log(
       `Asked the server to label ${n} relationships in ${plan.summaries.length} summaries (${cost}). It starts within a minute; its log says when it is done.`,
     );
@@ -220,6 +227,9 @@ function summariesRecapsCommand(rest: string[], env: NodeJS.ProcessEnv): number 
   try {
     const store = new SummaryStore(sdb);
     const settings = readSummarySettings(sdb);
+    const { RecapService } = lazy<typeof import('./summaries/recap-service')>(
+      './summaries/recap-service',
+    );
     const recaps = new RecapService({
       db: sdb,
       main: state.db,
@@ -239,6 +249,7 @@ function summariesRecapsCommand(rest: string[], env: NodeJS.ProcessEnv): number 
     // The first setup's writer and checkers at list price: 1.2 tokens per character plus the
     // instructions; about a sixth as much written as read; each checker reads about as much.
     const first = settings.route[0];
+    const { BUILT_IN_PRICES } = lazy<typeof import('./ai/prices')>('./ai/prices');
     const wp = BUILT_IN_PRICES[first.writer] ?? null;
     let usd = 0;
     let known = !!wp;
@@ -291,6 +302,7 @@ async function aiFlexTestCommand(model: string, env: NodeJS.ProcessEnv): Promise
   const state = initDatabase(dbDir, path.resolve(env.DATA_DIR ?? '/data'));
   if (!state.ok) fail(`Database unavailable: ${state.error}`);
   try {
+    const { AiCore } = lazy<typeof import('./ai/core')>('./ai/core');
     const core = new AiCore({ db: state.db, dbDir });
     const r = await core.flexTest(model);
     if (r.refusedForCapacity) {
@@ -977,7 +989,9 @@ function audioCommand(db: Database.Database, command: string, rest: string[], us
         title: book.title,
         seriesName: book.series_name,
         seriesIndex: book.series_name ? book.series_index : null,
-        authors: parseAuthors(book.authors_json),
+        authors: lazy<typeof import('./audio/routes')>('./audio/routes').parseAuthors(
+          book.authors_json,
+        ),
       };
       const language = getLibrary(db, book.library_id)?.language ?? null;
       const series = book.series_name ? `  (series ${book.series_name} #${book.series_index})` : '';
@@ -1082,6 +1096,8 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         if (!Number.isInteger(from) || from <= 0)
           fail('cleanup arrivals-continue needs the run: cleanup arrivals-continue 7');
         const cacheDir = path.resolve(env.CACHE_DIR ?? '/cache');
+        const { continueArrivalsStage4 } =
+          lazy<typeof import('./cleanup/arrivals/run')>('./cleanup/arrivals/run');
         const out = continueArrivalsStage4(db, from, (libraryId) => {
           const snap = new Database(snapshotFile(cacheDir, libraryId), {
             readonly: true,
@@ -1109,6 +1125,7 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
             'cleanup resume needs the stage: only stage 3 can resume a failed analysis (cleanup resume 3)',
           );
         // Manga part B: --library <reader library id>, else the primary library (the first one).
+        const { resumeFailedStage3 } = lazy<typeof import('./cleanup/stage3')>('./cleanup/stage3');
         const out = resumeFailedStage3(db, cliLibrary(db, rest));
         console.log(out.message);
         if (!out.ok) process.exitCode = 1;
@@ -1142,6 +1159,8 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         } catch (err) {
           fail(`Can't read ${file}: ${(err as Error).message}`);
         }
+        const { recordReviewDecisions } =
+          lazy<typeof import('./cleanup/stage3')>('./cleanup/stage3');
         const out = recordReviewDecisions(db, cliLibrary(db, rest), input);
         console.log(out.message);
         if (!out.ok) process.exitCode = 1;
@@ -1155,7 +1174,9 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         if (files.length === 0)
           fail('cleanup audio-import-dryrun needs the dry runs’ cleanup-dryrun.db files');
         for (const file of files) {
-          const out = importDryRun(db, file, library);
+          const out = lazy<typeof import('./cleanup/audio/dry-run')>(
+            './cleanup/audio/dry-run',
+          ).importDryRun(db, file, library);
           console.log(
             `${file}: ${out.files} files, ${out.hashes} hashes and ${out.checks} file checks taken over` +
               (out.cached ? `, ${out.cached} cached comparisons.` : '.'),
@@ -1293,13 +1314,15 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
   }
   // The audiobook dry run never opens the live cleanup.db (WP21a).
   if (group === 'cleanup' && command === 'audio-dryrun') {
-    void runAudioDryRun(rest, env).then(
-      (code) => process.exit(code),
-      (err) => {
-        console.error(`Dry run failed: ${(err as Error).message ?? err}`);
-        process.exit(1);
-      },
-    );
+    void lazy<typeof import('./cleanup/audio/dry-run')>('./cleanup/audio/dry-run')
+      .runAudioDryRun(rest, env)
+      .then(
+        (code) => process.exit(code),
+        (err) => {
+          console.error(`Dry run failed: ${(err as Error).message ?? err}`);
+          process.exit(1);
+        },
+      );
     return;
   }
   // The cleanup sidecar's tokens and the cleanup's state live in cleanup.db (WP20a).

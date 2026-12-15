@@ -492,9 +492,10 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
     await expect(d.writer.renameBookFolder(from, 'japanese/作者/本P/中', ino)).rejects.toThrow(
       /can't hold another book/,
     );
-    await expect(d.writer.renameBookFolder(from, 'japanese/作者/本A', ino + 1)).rejects.toThrow(
-      /inode/,
-    );
+    // A different inode (not ino + 1: NTFS inodes above 2^53 round to the same number).
+    await expect(
+      d.writer.renameBookFolder(from, 'japanese/作者/本A', ino === 7 ? 8 : 7),
+    ).rejects.toThrow(/inode/);
     const series = path.join(d.lib, '作者', 'シリーズ');
     await expect(
       d.writer.renameBookFolder('japanese/作者/シリーズ', 'japanese/作者/別', d.ino(series)),
@@ -642,7 +643,7 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
       /Not an audio link/,
     );
     await expect(
-      d.writer.renameBookFile(book, 'タイトル.mp3', '01 タイトル.mp3', ino + 1),
+      d.writer.renameBookFile(book, 'タイトル.mp3', '01 タイトル.mp3', ino === 7 ? 8 : 7),
     ).rejects.toThrow(/inode/);
     await expect(
       d.writer.renameBookFile('japanese-generated/作者G/本G (v1)', '本G.m4b', '01 本G.m4b', 1),
@@ -686,7 +687,7 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
       d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', 'タイトル.mp3', ino),
     ).rejects.toThrow(/already there/);
     await expect(
-      d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino + 1),
+      d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino === 7 ? 8 : 7),
     ).rejects.toThrow(/inode/);
     expect(await d.writer.renameBookFile(book, '本P (1 of 2)/p01.mp3', '01 p01.mp3', ino)).toEqual({
       existed: false,
