@@ -151,7 +151,7 @@ describe('export and bug report (real server)', () => {
       sync: async () => b.engine.status(),
       serverLogs: (signal) => api.recentServerLogs({ signal }),
       secrets: async () => [tokenB],
-      serverTimeoutSeconds: 20
+      serverTimeoutSeconds: 3600
     });
     const server_ = report.server as { included: boolean; lines: { text: string }[] };
     expect(server_.included).toBe(true);

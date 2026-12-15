@@ -489,7 +489,7 @@ describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
         dataDir: path.join(dir, 'data'),
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 5,
+        serverTimeoutSeconds: 3600,
       },
       () => undefined,
     );
@@ -497,7 +497,7 @@ describe('the linking sidecar per library (writer.ts 1.5.0, now 1.6.0)', () => {
       id: 1,
       library: 'klingon',
       kind: 'build',
-      leaseSeconds: 60,
+      leaseSeconds: 3600,
       ops: [{ id: 7, kind: 'folder', dst: 'klingon-new/x' }],
     } as never);
     expect(r).toEqual([{ id: 7, ok: false, error: 'No such audiobook library: klingon' }]);
@@ -662,7 +662,7 @@ describe('the English build and switch through the sidecar and the reader', () =
         dataDir: data,
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 10,
+        serverTimeoutSeconds: 3600,
       },
       () => undefined,
     );
@@ -1054,7 +1054,7 @@ describe('the English daily run (stage 7)', () => {
       roots: { torrents: disk.torrents, library: disk.library, media: disk.media },
       lock: new DiskLock(5),
       reanalyse,
-      abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 1000 }),
+      abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 3_600_000 }),
       fetchImpl,
       timeZone: 'UTC',
     });
@@ -1065,7 +1065,7 @@ describe('the English daily run (stage 7)', () => {
         dataDir: disk.data,
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 5,
+        serverTimeoutSeconds: 3600,
         bsdtar: 'bsdtar',
         archiveCharset: 'CP932',
       },

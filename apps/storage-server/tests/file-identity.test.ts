@@ -51,7 +51,7 @@ async function setup(books: FixtureBook[]) {
     root.dir,
     {},
     {},
-    { config: { background: true, timeoutSeconds: 60 }, counterFile: fakeCounter() },
+    { config: { background: true, timeoutSeconds: 3600 }, counterFile: fakeCounter() },
   );
   envs.push(e);
   await e.indexer.start({ timer: false });

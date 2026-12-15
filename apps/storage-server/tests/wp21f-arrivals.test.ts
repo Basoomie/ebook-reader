@@ -73,6 +73,8 @@ import { IDS, seedBuild, type BuildSeed } from './helpers/build-seed';
 import { makeTempDir } from './helpers/spawn-server';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+const HOUR_MS = 3_600_000;
 const LINK_SRC = path.join(__dirname, '..', '..', 'cleanup-link', 'src');
 const AUDIO_SRC = path.join(__dirname, '..', 'src', 'cleanup', 'audio');
 
@@ -1490,7 +1492,7 @@ describe('a run of stage 7 (Preview, then On)', () => {
       roots: { torrents: disk.torrents, library: disk.library, media: disk.media },
       lock,
       reanalyse,
-      abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 1000 }),
+      abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 3_600_000 }),
       fetchImpl,
       timeZone: 'UTC',
     });
@@ -1501,7 +1503,7 @@ describe('a run of stage 7 (Preview, then On)', () => {
         dataDir: disk.data,
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 5,
+        serverTimeoutSeconds: 3600,
         bsdtar: 'bsdtar',
         archiveCharset: 'CP932',
       },
@@ -1608,24 +1610,36 @@ describe('a run of stage 7 (Preview, then On)', () => {
     setAudioStageMode(t.db, 7, 'on');
     t.stage7.requestRun();
     t.stage7.maybeStart();
-    const lock = (t.stage7 as unknown as { deps: { lock: DiskLock } }).deps.lock;
+    const deps = (t.stage7 as unknown as { deps: { lock: DiskLock; now?: () => number } }).deps;
+    const lock = deps.lock;
+    // The stage's clock moves an hour on while Calibre holds the disk: a wait no busy PC's work
+    // time comes near, so the check never depends on how fast the PC is.
+    let skew = 0;
+    deps.now = () => Date.now() + skew;
     let held = false;
+    let released = false;
     for (let i = 0; i < 400; i++) {
       if (!held && t.stage7.current()?.phase === 'build') {
-        // Calibre takes the disk as the build starts and keeps it for 1.5 s.
+        // Calibre takes the disk as the build starts, for the build's next turn.
         expect(lock.tryAcquire(DISK_OWNERS.calibre3, 'calibre')).toBe(true);
         held = true;
-        setTimeout(() => lock.release(DISK_OWNERS.calibre3), 1500);
       }
       const b = t.stage7.claim();
       if (b) t.stage7.report(b.id, (await t.worker.process(b as never)) as never);
-      if ((await t.stage7.step(() => false)) === 'done') break;
+      const result = await t.stage7.step(() => false);
+      if (held && !released) {
+        skew += HOUR_MS;
+        lock.release(DISK_OWNERS.calibre3);
+        released = true;
+      }
+      if (result === 'done') break;
     }
     const run = t.stage7.lastRun()!;
     expect(run.report).toMatchObject({ mode: 'on', added: 1 });
     const waited = run.progress.build.lockWaitMs;
-    expect(waited).toBeGreaterThanOrEqual(1000);
-    expect(run.progress.phaseTimes.build.ms).toBeLessThan(waited);
+    expect(waited).toBeGreaterThanOrEqual(HOUR_MS);
+    // eslint-disable-next-line no-restricted-syntax -- below an hour of waiting: only a hang reaches it
+    expect(run.progress.phaseTimes.build.ms).toBeLessThan(HOUR_MS);
   });
 
   it('when ABS doesn’t show the book: listed for review with the nudge off; told with it on', async () => {

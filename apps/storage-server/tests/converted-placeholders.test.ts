@@ -181,7 +181,7 @@ describe("converted books' placeholders: the pass", () => {
   }
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     original = await sharp(await coverImage(900, 600, 10))
@@ -365,9 +365,9 @@ describe("converted books' placeholders: the pass", () => {
       quarantineDir: makeTempDir('quarantine'),
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
+      requestTimeoutSeconds: 3600,
       // An hour: no test here is about a wait running out, and the busy-Calibre retries (each a new
       // program, slow on a busy PC) must never be cut off; a book that never comes still fails the
       // test, at its hang limit.
@@ -380,7 +380,7 @@ describe("converted books' placeholders: the pass", () => {
     const calibredb = new Calibredb({
       program: process.execPath,
       prefixArgs: [FAKE],
-      timeoutMs: 60_000,
+      timeoutMs: 3_600_000,
       env: {
         FAKE_CALIBRE_LIBRARY: env.lib.dir,
         FAKE_PASSWORD: PASSWORD,

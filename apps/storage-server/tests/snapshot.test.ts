@@ -174,7 +174,7 @@ describe('scheduleSnapshots', () => {
       expect(log).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(61_000);
-      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1), { timeout: 240_000 });
       expect(log.mock.calls[0][0]).toContain('nightly');
       expect(vi.getTimerCount()).toBe(1); // next night is scheduled
       scheduler.stop();

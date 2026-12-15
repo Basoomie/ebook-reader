@@ -876,7 +876,7 @@ describe('file health', () => {
       ];
       for (const decodeSeconds of [2, 20]) {
         for (const file of files) {
-          const opts = { decodeSeconds, timeoutMs: 30_000 };
+          const opts = { decodeSeconds, timeoutMs: 3_600_000 };
           const combined = await checkHealth(file, TOOLS, opts);
           const separate = await checkHealth(file, TOOLS, { ...opts, combined: false });
           // ffmpeg's messages carry memory addresses; compare them without.
@@ -904,7 +904,7 @@ describe('file health', () => {
       buf.writeUInt32BE(99, chap + 4);
       const file = path.join(dir, 'chapter-ref.m4b');
       fs.writeFileSync(file, buf);
-      const opts = { decodeSeconds: 2, timeoutMs: 30_000 };
+      const opts = { decodeSeconds: 2, timeoutMs: 3_600_000 };
       for (const combined of [true, false]) {
         const r = await checkHealth(file, TOOLS, { ...opts, combined });
         expect(r).toMatchObject({
@@ -923,7 +923,7 @@ describe('file health', () => {
       const dir = makeTempDir('wp21a-health');
       const f = makeAudio(dir);
       const before = treeProof(dir);
-      const opts = { decodeSeconds: 2, timeoutMs: 30_000 };
+      const opts = { decodeSeconds: 2, timeoutMs: 3_600_000 };
       const m4b = await checkHealth(f.m4b, TOOLS, opts);
       expect(m4b).toMatchObject({
         format: 'mp4',
@@ -1162,8 +1162,8 @@ describe('file health', () => {
       expect(parallel.rows).toEqual(oneAtATime.rows);
       expect(parallel.counts).toEqual(oneAtATime.counts);
       // Calibre starts and stops using the disk during the run.
-      const t0 = Date.now();
-      const switching = await runWith(() => Math.floor((Date.now() - t0) / 300) % 2 === 1, 4);
+      let asked = 0;
+      const switching = await runWith(() => Math.floor(asked++ / 3) % 2 === 1, 4);
       expect(switching.rows).toEqual(oneAtATime.rows);
     });
 
@@ -1353,7 +1353,7 @@ describe('stage 0: Audiobookshelf, read only', () => {
 
   it('reads libraries, counts and every user’s progress with titles and paths, only with GET', async () => {
     const { url, methods } = await stubAbs();
-    const client = new AbsClient({ baseUrl: url, apiKey: 'key-1', timeoutMs: 5000 });
+    const client = new AbsClient({ baseUrl: url, apiKey: 'key-1', timeoutMs: 3_600_000 });
     const d = await takeAbsSnapshot(client, url, 1_800_000_000_000);
     expect(methods.every((m) => m.startsWith('GET '))).toBe(true);
     expect(d.serverVersion).toBe('2.37.1');
@@ -1406,10 +1406,10 @@ describe('stage 0: Audiobookshelf, read only', () => {
   it('says plainly when the key is wrong or not an admin’s', async () => {
     const { url } = await stubAbs({ admin: false });
     await expect(
-      takeAbsSnapshot(new AbsClient({ baseUrl: url, apiKey: 'nope', timeoutMs: 5000 }), url),
+      takeAbsSnapshot(new AbsClient({ baseUrl: url, apiKey: 'nope', timeoutMs: 3_600_000 }), url),
     ).rejects.toThrow(/refused the API key/);
     await expect(
-      takeAbsSnapshot(new AbsClient({ baseUrl: url, apiKey: 'key-1', timeoutMs: 5000 }), url),
+      takeAbsSnapshot(new AbsClient({ baseUrl: url, apiKey: 'key-1', timeoutMs: 3_600_000 }), url),
     ).rejects.toThrow(/not an admin/);
   });
 

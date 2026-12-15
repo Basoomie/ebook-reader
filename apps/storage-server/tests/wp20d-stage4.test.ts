@@ -255,7 +255,7 @@ describe('stage 4: online sources (Preview)', () => {
   }
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     smallCover = await makeJpeg(40, 300, 450);
@@ -430,7 +430,7 @@ describe('stage 4: online sources (Preview)', () => {
     const config: FetchConfig = {
       serverUrl: url,
       token: fetchToken,
-      serverTimeoutSeconds: 10,
+      serverTimeoutSeconds: 3600,
       sudachiPython: 'stand-in',
       sudachiScript: '',
     };
@@ -694,7 +694,7 @@ describe('stage 4: online sources (Preview)', () => {
       {
         serverUrl: url,
         token: fetchToken,
-        serverTimeoutSeconds: 10,
+        serverTimeoutSeconds: 3600,
         sudachiPython: 'stand-in',
         sudachiScript: '',
       },
@@ -864,7 +864,7 @@ describe('stage 4: online sources (Preview)', () => {
       {
         serverUrl: url,
         token: fetchToken,
-        serverTimeoutSeconds: 10,
+        serverTimeoutSeconds: 3600,
         sudachiPython: '',
         sudachiScript: '',
       },
@@ -1006,7 +1006,7 @@ describe('stage 4: online sources (Preview)', () => {
       {
         serverUrl: url,
         token: fetchToken,
-        serverTimeoutSeconds: 10,
+        serverTimeoutSeconds: 3600,
         sudachiPython: '',
         sudachiScript: '',
       },
@@ -1064,7 +1064,7 @@ describe('stage 4: online sources (Preview)', () => {
     const config = {
       serverUrl: url,
       token: fetchToken,
-      serverTimeoutSeconds: 10,
+      serverTimeoutSeconds: 3600,
       sudachiPython: '',
       sudachiScript: '',
     };

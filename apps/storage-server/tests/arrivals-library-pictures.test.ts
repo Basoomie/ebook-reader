@@ -12,6 +12,7 @@ import { SourcePacer } from '../src/cleanup/arrivals/sources-fs';
 import type { SnapshotBook } from '../src/cleanup/stage1';
 import type { Stage3Reader } from '../src/counts/book-text-worker';
 import { makeTempDir } from './helpers/spawn-server';
+import { watchWaits } from './helpers/timers';
 
 const LIB = 'lib-a';
 
@@ -244,20 +245,22 @@ describe("run 66: the library's picture books are read a little at every call", 
     const lib = { libraryId: LIB, libDir: t.libDir, books: t.books };
     let lagging = 2;
     const pause = () => lagging-- > 0;
-    const started = Date.now();
-    expect(
-      await ensureLibraryPictures(
-        t.db,
-        t.cacheDir,
-        fakeReader(new Set(), reads),
-        lib,
-        new SourcePacer(0),
-        () => false,
-        { limit: 200, pause },
-      ),
-    ).toEqual({ left: 0, pending: 1, stopped: false });
+    // The 1 s waits fire at once; the test sees each one asked for.
+    const waits = watchWaits({ skip: (ms) => ms === 1000 });
+    const result = await ensureLibraryPictures(
+      t.db,
+      t.cacheDir,
+      fakeReader(new Set(), reads),
+      lib,
+      new SourcePacer(0),
+      () => false,
+      { limit: 200, pause },
+    ).finally(() => waits.stop());
+    expect(result).toEqual({ left: 0, pending: 1, stopped: false });
     expect(reads).toEqual(['Book 1 (1)']);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+    // Two lagging answers: two waits of 1 s before the read.
+    expect(waits.fired).toBe(2);
+    expect(lagging).toBe(-1);
   });
 
   it('a stream that ends while it waits for the server reads nothing and keeps the book left', async () => {

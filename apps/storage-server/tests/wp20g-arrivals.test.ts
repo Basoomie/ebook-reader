@@ -801,7 +801,7 @@ describe('wp20g: a run end to end', () => {
         .prepare(`SELECT COUNT(*) AS n FROM calibre_known_books WHERE origin = 'import'`)
         .get(),
     ).toEqual({ n: 2 });
-  }, 300_000);
+  });
 
   it('one pipeline P1: the ids step gives each id card the run’s books, and moved books to their new library’s cards', async () => {
     const arr = env.service.arrivals as unknown as {
@@ -993,7 +993,7 @@ describe('wp20g: a run end to end', () => {
     ).toEqual({ origin: 'hand' });
     // Stage 4 waits for its own analysis (no fetch container here): the run is stopped.
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   it('stage 2 proposes for a book added after its own analysis read the library', async () => {
     // On the server a finished stage-2 analysis keeps the snapshot it read (here a route's tick
@@ -1099,7 +1099,7 @@ describe('wp20g: a run end to end', () => {
     const o = outcomes();
     expect(o[again.rel_path]).toBe('removed_by_you');
     expect(o['Discord/renamed copy.epub']).toBe('removed_by_you');
-  }, 300_000);
+  });
 
   it('a pair already decided in stage 3’s review stays as decided', async () => {
     env.service.arrivals.stopRun();
@@ -1126,7 +1126,7 @@ describe('wp20g: a run end to end', () => {
         .get(`arrivals:${run.id}`, uuidOf(L.B), uuidOf(H)),
     ).toEqual({ n: 0 });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   /** Run now, after any run that started by itself (a background tick) has ended. */
   const requestWhenFree = async () => {
@@ -1210,7 +1210,7 @@ describe('wp20g: a run end to end', () => {
         .get(`arrivals:${first.id}`),
     ).toEqual({ n: 1 });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   it('a file whose title is too long for Calibre is added with the fitted title (sidecar 1.4.0)', async () => {
     env.service.arrivals.stopRun();
@@ -1257,7 +1257,7 @@ describe('wp20g: a run end to end', () => {
       addTitle: '左遷された無能王子は実力を隠したい2',
     });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 });
 
 describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
@@ -1491,7 +1491,7 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .set(auth(env.userToken()))
       .expect(200);
     expect(st.body.pairs[0]).toMatchObject({ firstDoneAt: null, waiting: N, settleMinutes: 30 });
-  }, 300_000);
+  });
 
   it('once they settled, a follow-up run looks at them by itself and the first run is done', async () => {
     // Half an hour later.
@@ -1585,7 +1585,7 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .set(auth(env.userToken()))
       .expect(200);
     expect(added.body.total).toBe(5);
-  }, 300_000);
+  });
 });
 
 describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
@@ -1677,7 +1677,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
     expect(
       env.cleanupDb.prepare('SELECT state FROM calibre_arrival_runs WHERE id = ?').get(run.id),
     ).toEqual({ state: 'stopped' });
-  }, 300_000);
+  });
 
   it('the next run compares what the stopped run left, keeping the text it had read', async () => {
     const kept = textKept();
@@ -1695,7 +1695,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
     expect(
       env.cleanupDb.prepare('SELECT first_done_at FROM calibre_arrival_pairs').get(),
     ).not.toEqual({ first_done_at: null });
-  }, 300_000);
+  });
 
   it('Off stops the run that is going, and none goes on while Off', async () => {
     a().setMode('analyse');
@@ -1712,7 +1712,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
         .prepare('SELECT state, error FROM calibre_arrival_runs WHERE id = ?')
         .get(run.id),
     ).toEqual({ state: 'stopped', error: 'Stopped: new arrivals set Off' });
-  }, 300_000);
+  });
 });
 
 describe('wp20g: better copies', () => {
@@ -1856,7 +1856,7 @@ describe('wp20g: better copies', () => {
     expect(p.map((x) => x.calibre_id)).toEqual([ids.F]);
     expect(p[0].kept).not.toBe(ids.F);
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 });
 
 describe('wp20g: the compare step keeps several books in flight', () => {

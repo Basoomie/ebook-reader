@@ -168,7 +168,7 @@ describe('the book text and the quote check', () => {
     const script = await readBookScript(file, {
       importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
       maxSentence: 120,
-      timeoutMs: 120_000,
+      timeoutMs: 3_600_000,
     });
     // Each sentence starts where the one before it ends, counted as the reader counts.
     const flat = script.chapters.flatMap((c) => c.sentences);
@@ -1059,7 +1059,7 @@ describe('the fixed engine', () => {
     const script = await readBookScript(write(dir, 'book.epub', epub), {
       importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
       maxSentence: 120,
-      timeoutMs: 120_000,
+      timeoutMs: 3_600_000,
     });
     const r = new RubyIndex(script);
     expect(r.pieces('汐見ナギ')).toEqual([{ t: '汐見', r: 'しおみ' }, { t: 'ナギ' }]);

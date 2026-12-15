@@ -45,7 +45,7 @@ describe('the sidecar saves the batch snapshot', () => {
       serverUrl: 'http://127.0.0.1:1',
       token: 'ttsu_x',
       quarantineDir: quarantine,
-      requestTimeoutSeconds: 5,
+      requestTimeoutSeconds: 3600,
     } as unknown as SidecarConfig;
     const w = new Worker({
       config,

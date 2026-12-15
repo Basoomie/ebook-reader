@@ -1294,7 +1294,7 @@ describe.skipIf(!HAS_TOOLS)('stage 3 on fixture audio with ffmpeg and fpcalc', (
     } finally {
       await env.close();
     }
-  }, 300_000);
+  });
 
   it('stage 3 stops when stage 1 or 2 runs again, and takes no step until both are done', async () => {
     const base = makeTempDir('wp21b-wait');

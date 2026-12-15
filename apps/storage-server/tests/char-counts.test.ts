@@ -88,7 +88,7 @@ async function indexed(
     root.dir,
     {},
     {},
-    { config: { background: true, timeoutSeconds: 60, ...counts }, counterFile },
+    { config: { background: true, timeoutSeconds: 3600, ...counts }, counterFile },
   );
   envs.push(e);
   await e.indexer.start({ timer: false });
@@ -373,6 +373,7 @@ describe('character counts', () => {
         { title: 'Crash', epub: Buffer.from('CRASH') },
         { title: 'Fine', epub: Buffer.from('5') },
       ],
+      // eslint-disable-next-line no-restricted-syntax -- the limit this test expects to run out; it starts once the counter is ready, so the other books' few milliseconds of counting never near it
       { timeoutSeconds: 3 },
       fakeCounter(),
     );

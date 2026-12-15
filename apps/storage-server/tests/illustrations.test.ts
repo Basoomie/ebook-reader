@@ -17,6 +17,7 @@ import { ZipFile } from '../src/migration/zip-read';
 import { readEntryBytes } from '../src/uploads/epub-meta';
 import { CalibreRoot, fingerprint } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
+import { until } from './helpers/wait';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'illustrations', 'illustrated.epub');
 const EPUB = fs.readFileSync(FIXTURE);
@@ -102,15 +103,17 @@ interface ListItem {
 }
 
 /** Asks for the list until it is no longer being prepared. */
-async function listOf(e: IndexerEnv, auth: object, id: string, timeoutMs = 60_000) {
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    const res = await request(e.app).get(`/api/v1/books/${id}/illustrations`).set(auth);
-    if (res.status !== 202) return res;
-    expect(res.body).toEqual({ status: 'preparing' });
-    if (Date.now() > until) throw new Error('the list was never ready');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+async function listOf(e: IndexerEnv, auth: object, id: string) {
+  return until(
+    'the illustrations list',
+    async () => {
+      const res = await request(e.app).get(`/api/v1/books/${id}/illustrations`).set(auth);
+      if (res.status !== 202) return res;
+      expect(res.body).toEqual({ status: 'preparing' });
+      return null;
+    },
+    { every: 300 },
+  );
 }
 
 const entryBytes = async (entry: string) => {

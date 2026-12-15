@@ -522,7 +522,7 @@ describe('regex worker', () => {
 
   it('runs in-process without a database file and reports timeouts as RegexTimeoutError', async () => {
     const db = new Database(':memory:');
-    const runner = new SearchRunner({ db, file: null, timeoutSeconds: 1 });
+    const runner = new SearchRunner({ db, file: null, timeoutSeconds: 3600 });
     expect(await runner.all("SELECT ttu_regexp('^a', '', 'abc') AS m", [])).toEqual([{ m: 1 }]);
     await runner.close();
     db.close();

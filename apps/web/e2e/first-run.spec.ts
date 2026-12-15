@@ -23,7 +23,7 @@ async function connect(page: Page) {
   await page.getByLabel('Server address').fill(apiUrl);
   await page.getByLabel('Pairing code').fill(token());
   await page.getByRole('button', { name: 'Connect' }).click();
-  await expect(page.getByLabel('Pairing code')).toBeHidden({ timeout: 30_000 });
+  await expect(page.getByLabel('Pairing code')).toBeHidden();
 }
 
 test('a new device: Setup says where to connect', async ({ page }) => {
@@ -96,7 +96,7 @@ test('connected to a fresh server: Setup lists what is missing, and every link l
     prev = href;
     const id = decodeURIComponent(href.slice(href.indexOf('#') + 1));
     const target = page.locator(`[id="${id}"]`);
-    await expect(target, why).toBeVisible({ timeout: 20_000 });
+    await expect(target, why).toBeVisible();
     await expect(target, why).toBeInViewport();
   }
 });

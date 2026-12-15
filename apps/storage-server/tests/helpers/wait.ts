@@ -36,6 +36,7 @@ export async function until<T>(
     if (value) return value;
     const reason = opts.gone?.();
     if (reason) throw new Error(`${what}: ${reason}`);
+    // eslint-disable-next-line no-restricted-syntax -- gives up only after HANG_MS: a hang, never a slow PC
     if (Date.now() > giveUpAt) throw new Error(`${what} never happened (${HANG_MS / 1000} s)`);
     await new Promise((r) => setTimeout(r, opts.every ?? 20));
   }

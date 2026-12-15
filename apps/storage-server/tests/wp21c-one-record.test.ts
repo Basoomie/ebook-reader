@@ -39,6 +39,7 @@ import { DiskLock } from '../src/cleanup/disk-lock';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { makeTempDir } from './helpers/spawn-server';
+import { watchWaits } from './helpers/timers';
 
 function hasTool(name: string): boolean {
   try {
@@ -708,11 +709,21 @@ describe('stage 4: the subtitle fix and the one-record rule on stage-3 rows', ()
       answerAll(db, queue, pages, []);
       await stage4.step(() => false);
     }
-    const t0 = Date.now();
-    for (let i = 0; i < 3; i++) await stage4.step(() => false);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(2500);
+    // Each turn with nothing to do waits 1 s. Here the clock moves an hour on in each of those
+    // waits (and the wait itself is cut short), so counting a wait as work would show as hours,
+    // whatever the PC's speed.
+    const HOUR = 3_600_000;
+    const workBefore = stage4.progress()!.phaseTimes.records?.ms ?? 0;
+    const waits = watchWaits({ skip: (ms) => ms === 1000, clockMoves: () => HOUR });
+    try {
+      for (let i = 0; i < 3; i++) await stage4.step(() => false);
+    } finally {
+      waits.stop();
+    }
+    expect(waits.fired).toBeGreaterThanOrEqual(1);
     expect(stage4.progress()!.phase).toBe('records');
-    expect(stage4.progress()!.phaseTimes.records?.ms ?? 0).toBeLessThan(500);
+    const work = (stage4.progress()!.phaseTimes.records?.ms ?? 0) - workBefore;
+    expect(work).toBeLessThan(HOUR);
     lock.release('Calibre stage 4 (applying a batch)');
     await runToEnd(db, stage4, queue, pages, []);
     expect(units(db).map((u) => [u.class, u.review_reason])).toEqual([

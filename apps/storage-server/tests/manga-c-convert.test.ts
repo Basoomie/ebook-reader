@@ -1140,7 +1140,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         '日本史',
       ].sort(),
     );
-  }, 300_000);
+  });
 
   it('a book decided "not identified" by earlier rules (IDENTIFY_VERSION) is looked at again once; a decided review stays', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
@@ -1188,7 +1188,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         .prepare(`SELECT id, decision FROM calibre_arrival_reviews WHERE id = ?`)
         .get(mine.id),
     ).toEqual({ id: mine.id, decision: 'leave' });
-  }, 300_000);
+  });
 
   it('a choice not applied yet is listed and can be taken back; taking back an "add" holds the book again', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
@@ -1229,7 +1229,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(held()).toBe('identify');
     expect((await list('chosen')).items.some((x) => x.id === item.id)).toBe(false);
     expect((await list('reviews')).items.some((x) => x.id === item.id)).toBe(true);
-  }, 300_000);
+  });
 
   it('plans A, C, E: a later run’s copy meets the waiting books; two layouts both stay; a better copy isn’t held', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
@@ -1332,7 +1332,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
         recursive: true,
         force: true,
       });
-  }, 300_000);
+  });
 
   it('On with the folder’s conversion switched off adds no converted book; the folder line promises none', async () => {
     for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
@@ -1378,7 +1378,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(chosen.body.total ?? chosen.body.items.length).toBe(0);
     setConvert(true);
     env.service.arrivals.setMode('analyse');
-  }, 300_000);
+  });
 
   it('On: the new books are added with their names, each with its original as another format', async () => {
     // The folder's first run (the Preview) is done: an On run adds.
@@ -1451,7 +1451,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     expect(env.service.arrivals.conversions.extraFormats(part.file_id).map((f) => f.name)).toEqual([
       'book.cbz',
     ]);
-  }, 300_000);
+  });
 
   it('a converted book in Calibre: its placeholder metadata is never read, and what it caused is withdrawn once (stop 3)', async () => {
     const lib = env.libraryId();
@@ -1747,5 +1747,5 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       fetcherVersion = '1.7.0';
       openbdAnswer = '[]';
     }
-  }, 300_000);
+  });
 });

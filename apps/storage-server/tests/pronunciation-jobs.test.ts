@@ -276,7 +276,7 @@ describe('the real book script with fixes', () => {
     const script = await readBookScript(file, {
       importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
       maxSentence: 120,
-      timeoutMs: 120_000,
+      timeoutMs: 3_600_000,
     });
     if (!HAS_FFMPEG) return;
     const t = await ttsEnv({ script });

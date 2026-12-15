@@ -620,6 +620,7 @@ describe('AI runner', () => {
           'gpt-6.1-sol': 'batch',
           'claude-sonnet-5-5': 'batch',
         },
+        // eslint-disable-next-line no-restricted-syntax -- the test moves a given clock (advance), not the PC's
         batchStallMinutes: 2,
         // OpenAI's batches have their own limit (book summaries session 3).
         batchStallMinutesOpenai: 2,
@@ -661,6 +662,7 @@ describe('AI runner', () => {
   it('"Test batch" shows whether and how fast a provider runs batches for a model', async () => {
     const { core, advance } = await setup({ stallModels: ['gpt-6-luna'] });
     await expect(core.testBatch('claude-haiku-5-5')).rejects.toThrow(/spending limit/);
+    // eslint-disable-next-line no-restricted-syntax -- the test moves a given clock (advance), not the PC's
     core.updateSettings({ spendLimitUsd: 1, batchStallMinutes: 2, batchStallMinutesOpenai: 2 });
     await core.testBatch('claude-haiku-5-5');
     await core.testBatch('gpt-6-luna');

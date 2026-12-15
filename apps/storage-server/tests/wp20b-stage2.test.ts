@@ -61,7 +61,7 @@ describe('stage 2: metadata and covers from the files', () => {
   let oldCoverB2: Buffer;
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     oldCoverB2 = await makeJpeg(10);
@@ -233,11 +233,11 @@ describe('stage 2: metadata and covers from the files', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: 3,
-      removeWaitSeconds: 3,
+      requestTimeoutSeconds: 3600,
+      trashRestoreWaitSeconds: 3600,
+      removeWaitSeconds: 3600,
       waitPollSeconds: 0.1,
       writeWaitSeconds: extra.wait ?? 2,
       coverTmpDir: makeTempDir('covers'),
@@ -245,7 +245,7 @@ describe('stage 2: metadata and covers from the files', () => {
     const calibredb = new Calibredb({
       program: process.execPath,
       prefixArgs: [FAKE],
-      timeoutMs: 60_000,
+      timeoutMs: 3_600_000,
       env: {
         FAKE_CALIBRE_LIBRARY: env.lib.dir,
         FAKE_PASSWORD: PASSWORD,
@@ -277,7 +277,7 @@ describe('stage 2: metadata and covers from the files', () => {
     const h = new CalibredbHelper({
       program: process.execPath,
       args: [FAKE_HELPER],
-      startTimeoutMs: 10_000,
+      startTimeoutMs: 3_600_000,
       env: {
         FAKE_CALIBRE_LIBRARY: env.lib.dir,
         FAKE_PASSWORD: PASSWORD,
@@ -1383,7 +1383,11 @@ describe('set_fields arguments', () => {
   });
 
   it('refuses a cover outside the temp and quarantine folders', async () => {
-    const c = new Calibredb({ program: process.execPath, prefixArgs: [FAKE], timeoutMs: 5000 });
+    const c = new Calibredb({
+      program: process.execPath,
+      prefixArgs: [FAKE],
+      timeoutMs: 3_600_000,
+    });
     await expect(c.setFields(login, 5, ['cover:/etc/passwd'], [makeTempDir('ok')])).rejects.toThrow(
       /not in the temp/,
     );

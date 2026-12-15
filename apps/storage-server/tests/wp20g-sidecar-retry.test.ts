@@ -47,7 +47,7 @@ function setup(opts: {
       batch: {
         id: 1,
         kind: 'add' as const,
-        leaseSeconds: 300,
+        leaseSeconds: 3600,
         items: [
           {
             itemId: 7,

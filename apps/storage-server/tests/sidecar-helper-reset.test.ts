@@ -35,12 +35,12 @@ describe('the calibredb helper after a refused or lost connection (sidecar 1.8.3
     const helper = new CalibredbHelper({
       program: process.execPath,
       args: [FAKE],
-      startTimeoutMs: 10_000,
+      startTimeoutMs: 3_600_000,
       env: { FAKE_HELPER_LOG: log, FAKE_REFUSE_FLAG: refuse, FAKE_LOST_FLAG: lost, ...extra },
       log: (m) => notes.push(m),
     });
     helpers.push(helper);
-    const db = new Calibredb({ program: process.execPath, timeoutMs: 10_000, helper });
+    const db = new Calibredb({ program: process.execPath, timeoutMs: 3_600_000, helper });
     const calls = () =>
       fs
         .readFileSync(log, 'utf8')

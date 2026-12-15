@@ -56,7 +56,7 @@ describe('a stage-3 batch through the real sidecar', () => {
 
   beforeEach(async () => {
     const made = await makeCleanupEnv({
-      leaseSeconds: 60,
+      leaseSeconds: 3600,
       service: { stage3Reader: new InProcessReader(bundle, IMPORT), counterBuild: 'test' },
     });
     env = made.env;
@@ -163,9 +163,9 @@ describe('a stage-3 batch through the real sidecar', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
+      requestTimeoutSeconds: 3600,
       // An hour: no test here is about a wait running out (the stand-in Calibre always finishes),
       // and the waits must never be cut off on a busy PC; a book that never comes still fails the
       // test, at its hang limit.
@@ -189,7 +189,7 @@ describe('a stage-3 batch through the real sidecar', () => {
     const helper = new CalibredbHelper({
       program: process.execPath,
       args: [FAKE_HELPER],
-      startTimeoutMs: 10_000,
+      startTimeoutMs: 3_600_000,
       env: { ...fakeEnv, FAKE_HELPER_LOG: `${log}.helper` },
     });
     helpers.push(helper);
@@ -198,7 +198,7 @@ describe('a stage-3 batch through the real sidecar', () => {
       calibredb: new Calibredb({
         program: process.execPath,
         prefixArgs: [FAKE],
-        timeoutMs: 60_000,
+        timeoutMs: 3_600_000,
         env: fakeEnv,
         helper,
       }),

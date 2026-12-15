@@ -77,7 +77,12 @@ async function setup() {
   });
   await en.addBook({ title: 'Short', cover: 'none', epub: SHORT });
   await en.addBook({ title: 'Long', cover: 'none', epub: LONG });
-  const e = makeIndexerEnv(root.dir, {}, {}, { config: { background: true, timeoutSeconds: 60 } });
+  const e = makeIndexerEnv(
+    root.dir,
+    {},
+    {},
+    { config: { background: true, timeoutSeconds: 3600 } },
+  );
   envs.push(e);
   await e.indexer.start({ timer: false });
   const jaId = enableLibrary(e.db, 'ja', 'ja');

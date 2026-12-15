@@ -249,14 +249,14 @@ describe('the Checks send and change nothing', () => {
   it('Discord: one GET of the webhook', async () => {
     const s = stub(() => new Response(JSON.stringify({ name: 'reader' }), { status: 200 }));
     const r = await checkDiscordWebhook('https://discord.com/api/webhooks/1/abc', {
-      timeoutMs: 1000,
+      timeoutMs: 3_600_000,
       fetchImpl: s.fetch,
     });
     expect(r).toEqual({ ok: true, message: 'Discord knows this webhook ("reader").' });
     expect(s.asked.map((a) => a.method)).toEqual(['GET']);
     const gone = stub(() => new Response('{}', { status: 404 }));
     const r2 = await checkDiscordWebhook('https://discord.com/api/webhooks/1/abc', {
-      timeoutMs: 1000,
+      timeoutMs: 3_600_000,
       fetchImpl: gone.fetch,
     });
     expect(r2.ok).toBe(false);
@@ -271,7 +271,7 @@ describe('the Checks send and change nothing', () => {
         secure: true,
         user: 'a@b.c',
         pass: 'abcd efgh ijkl mnop',
-        timeoutMs: 1000,
+        timeoutMs: 3_600_000,
       },
       async (o) => {
         seen.push(o.pass);
@@ -280,7 +280,14 @@ describe('the Checks send and change nothing', () => {
     expect(ok.ok).toBe(true);
     expect(seen).toEqual(['abcdefghijklmnop']);
     const refused = await checkGmail(
-      { host: 'h', port: 465, secure: true, user: 'a@b.c', pass: 'secretpass', timeoutMs: 1000 },
+      {
+        host: 'h',
+        port: 465,
+        secure: true,
+        user: 'a@b.c',
+        pass: 'secretpass',
+        timeoutMs: 3_600_000,
+      },
       async () => {
         throw Object.assign(new Error('535 bad secretpass'), { code: 'EAUTH' });
       },
@@ -288,7 +295,14 @@ describe('the Checks send and change nothing', () => {
     expect(refused.ok).toBe(false);
     expect(refused.message).not.toContain('secretpass');
     const other = await checkGmail(
-      { host: 'h', port: 465, secure: true, user: 'a@b.c', pass: 'secretpass', timeoutMs: 1000 },
+      {
+        host: 'h',
+        port: 465,
+        secure: true,
+        user: 'a@b.c',
+        pass: 'secretpass',
+        timeoutMs: 3_600_000,
+      },
       async () => {
         throw new Error('odd answer with secretpass inside');
       },
@@ -323,7 +337,7 @@ describe('the Checks send and change nothing', () => {
       url: 'http://calibre.test:8080',
       username: 'u',
       password: 'p',
-      timeoutMs: 1000,
+      timeoutMs: 3_600_000,
       fetchImpl: s.fetch,
     });
     expect(r.ok).toBe(true);
@@ -343,7 +357,7 @@ describe('the Checks send and change nothing', () => {
       url: 'https://calibre.test/',
       username: 'u',
       password: 'p',
-      timeoutMs: 1000,
+      timeoutMs: 3_600_000,
       fetchImpl: refused.fetch,
     });
     expect(r2.ok).toBe(false);

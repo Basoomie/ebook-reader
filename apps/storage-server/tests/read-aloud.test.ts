@@ -405,6 +405,7 @@ describe.skipIf(!HAS_FFMPEG)('live read-aloud (Season 2 Phase 12 session 3)', ()
   });
 
   it('ends a quiet session, puts back a batch the PC lost, and checks what the device sends', async () => {
+    // eslint-disable-next-line no-restricted-syntax -- the test moves a given clock (tickAll), not the PC's
     const t = await setup({ leaseSeconds: 30 });
     await t.chooseGlobal();
     const id = (await t.open(HITSUJI)).body.session.id as string;

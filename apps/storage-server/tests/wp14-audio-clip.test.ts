@@ -16,6 +16,8 @@ import { type AudioClipConfig, DEFAULT_AUDIO_CLIP, parseAudioConfig } from '../s
 import { audioEnv, treeDiff, treeHashes, write } from './helpers/audio-fixtures';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { watchWaits } from './helpers/timers';
+import { until } from './helpers/wait';
 
 function hasTool(name: string): boolean {
   try {
@@ -235,7 +237,7 @@ describe('clip helpers', () => {
       ffmpegPath: '/usr/bin/ffmpeg',
       maxSeconds: 45,
       bitrate: '96k',
-      timeoutSeconds: 10,
+      timeoutSeconds: 3600,
       concurrency: 3,
     });
     expect(warnings).toEqual([]);
@@ -272,6 +274,7 @@ describe.skipIf(!HAS_FFMPEG)('cutting sentence audio with ffmpeg', () => {
     // A range past the end is cut at the end of the file.
     const tail = await t.clip('ひとつ', 'start=3.5&end=9');
     expect(tail.status).toBe(200);
+    // eslint-disable-next-line no-restricted-syntax -- the audio's own length, not a time
     expect(measure(bytes(tail)).duration).toBeLessThan(0.75);
     expectNothingWritten(t);
   });
@@ -358,17 +361,27 @@ describe('refusals', () => {
 describe('a cut that goes wrong', () => {
   it('stops a hung ffmpeg after the timeout; a cut beyond the limit is busy', async () => {
     process.env.FAKE_CLIP_MODE = 'hang';
-    const t = await clipEnv({ fake: true, config: { timeoutSeconds: 1.5, concurrency: 1 } });
+    const t = await clipEnv({ fake: true, config: { timeoutSeconds: 3600, concurrency: 1 } });
     await t.link('ひとつ', SINGLE);
-    const first = t.clip('ひとつ', 'start=0&end=1').then((r) => r);
-    await new Promise((r) => setTimeout(r, 400));
-    const second = await t.clip('ひとつ', 'start=0&end=1');
-    expect([second.status, errorCode(second)]).toEqual([429, 'busy']);
-    const res = await first;
-    expect([res.status, errorCode(res)]).toEqual([504, 'timeout']);
-    // Free again afterwards.
-    const again = await t.clip('ひとつ', 'start=0&end=1');
-    expect([again.status, errorCode(again)]).toEqual([504, 'timeout']);
+    // The hour's limit runs out when the test says, so a busy PC changes nothing.
+    const limits = watchWaits({ hold: (ms) => ms === 3_600_000 });
+    try {
+      const first = t.clip('ひとつ', 'start=0&end=1').then((r) => r);
+      await until('the first cut running', () => limits.held() === 1);
+      const second = await t.clip('ひとつ', 'start=0&end=1');
+      expect([second.status, errorCode(second)]).toEqual([429, 'busy']);
+      limits.fireHeld();
+      const res = await first;
+      expect([res.status, errorCode(res)]).toEqual([504, 'timeout']);
+      // Free again afterwards.
+      const againP = t.clip('ひとつ', 'start=0&end=1').then((r) => r);
+      await until('the next cut running', () => limits.held() === 1);
+      limits.fireHeld();
+      const again = await againP;
+      expect([again.status, errorCode(again)]).toEqual([504, 'timeout']);
+    } finally {
+      limits.stop();
+    }
     expectNothingWritten(t);
   });
 

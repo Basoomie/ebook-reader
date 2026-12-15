@@ -1003,7 +1003,7 @@ describe('the switch through the linking sidecar and the reader', () => {
         dataDir: data,
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 10,
+        serverTimeoutSeconds: 3600,
       },
       () => undefined,
     );
@@ -1764,6 +1764,7 @@ describe('the switch through the linking sidecar and the reader', () => {
     expect(after.pausedAt ?? null).toBeNull();
     expect(after.phaseStartedAt - before.phaseStartedAt).toBeGreaterThanOrEqual(hour);
     expect(after.current!.startedAt - before.current!.startedAt).toBeGreaterThanOrEqual(hour);
+    // eslint-disable-next-line no-restricted-syntax -- an hour: only a hang reaches it
     expect(Date.now() - after.phaseStartedAt).toBeLessThan(hour);
     expect(
       env.cleanupDb

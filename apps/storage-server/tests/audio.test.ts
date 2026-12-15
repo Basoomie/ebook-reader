@@ -253,7 +253,7 @@ describe('settings', () => {
       ffprobePath: 'ffprobe',
       bitrate: '96k',
       minFreeMb: 500,
-      stallMinutes: 5,
+      stallMinutes: 60,
       chapterToleranceMs: 20,
       fileUid: 99,
       fileGid: 100,

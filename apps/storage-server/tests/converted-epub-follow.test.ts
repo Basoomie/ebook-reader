@@ -311,7 +311,7 @@ describe('converted EPUBs follow Calibre: the pass', () => {
   }
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     const add = (

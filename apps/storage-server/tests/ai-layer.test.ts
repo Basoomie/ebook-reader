@@ -111,7 +111,7 @@ function seedOld(c: Database.Database, main: Database.Database) {
       batchSize: 500,
       batchPollSeconds: 60,
       maxTokens: 16000,
-      requestTimeoutSeconds: 180,
+      requestTimeoutSeconds: 3600,
       attempts: 4,
       batchPriceFactor: 0.5,
       prices: { 'claude-haiku-5-5': { inputPerMTok: 0.1, outputPerMTok: 0.5 } },

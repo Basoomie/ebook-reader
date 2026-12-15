@@ -78,7 +78,7 @@ describe.skipIf(!PYTHON)('pronunciation fixes through the real SudachiPy kana st
     const script = await readBookScript(file, {
       importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
       maxSentence: 120,
-      timeoutMs: 120_000,
+      timeoutMs: 3_600_000,
     });
     const sentences = script.chapters.flatMap((c) => c.sentences);
     const entries = [
