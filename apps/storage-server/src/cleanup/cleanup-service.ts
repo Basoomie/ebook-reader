@@ -107,7 +107,7 @@ import { PlaceholderPass } from './placeholders/pass';
 import { EpubFollow } from './epub-follow/follow';
 import { SID_RULES_VERSION, SharedIdsPass } from './shared-ids/pass';
 import { RdbSeriesPass } from './rdb-series/pass';
-import { SeriesLinksPass } from './series-links/pass';
+import { SL_RULES_VERSION, SeriesLinksPass } from './series-links/pass';
 import { WV_RULES_VERSION, WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
 import { LangMovePass } from './move/lang-pass';
@@ -125,7 +125,7 @@ import { FormatsError, FormatsPass, type FormatJobView } from './formats/pass';
 import { formatsAnalysisId } from './formats/state';
 import { LISTED_TEXT } from './formats/select';
 import { booksWithReaderData } from './handoff';
-import { LinkDiscovery } from './stage4/link-discovery';
+import { LD_RULES_VERSION, LinkDiscovery } from './stage4/link-discovery';
 import { BookmeterListings } from './stage4/bookmeter-listing';
 import { CALIBRE_FETCH_SITES, type FetchSite } from './settings';
 import { MangaCatalogs } from './stage5/catalogs/store';
@@ -916,6 +916,19 @@ export class CleanupService {
           log: this.log,
         })
       : null;
+    const linksNew = a4
+      ? new LinkDiscovery({
+          db: opts.cleanup,
+          analysis: a4,
+          batches: this.batches.stage4,
+          targetLibrary: () => libraryId,
+          stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+          writeWait: (lib) => this.bookmeterWriteWait(lib),
+          referenceFile: () => null,
+          scoped: true,
+          log: this.log,
+        })
+      : null;
     const listings = a4
       ? new BookmeterListings({
           db: opts.cleanup,
@@ -1056,6 +1069,36 @@ export class CleanupService {
         libraryId,
         stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
         writeWait: (lib) => this.bookmeterWriteWait(lib),
+        log: this.log,
+      });
+    if (a4)
+      parts.seriesLinksNew = new SeriesLinksPass({
+        db: opts.cleanup,
+        main: opts.main,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    parts.linksNew = linksNew;
+    // More Bookmeter matches' daily pass: the card's own steps over the daily run's books. It
+    // lists what it finds and writes nothing (no rule is proven to write none wrong).
+    if (bookmeter && analysis4)
+      parts.bookmeterNew = new BookmeterMore({
+        db: opts.cleanup,
+        analysis: analysis4,
+        queue: this.fetchQueue,
+        runner: this.aiRunner,
+        batches: this.batches.stage4,
+        targetLibrary: () => libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        referenceFile: () => null,
+        scoped: true,
         log: this.log,
       });
     // Ids of another volume: this library's pass (wrong-volume/pass.ts).
@@ -2406,7 +2449,7 @@ export class CleanupService {
     const pass = P.seriesLinks;
     if (!pass) return null;
     if (P.seriesLinksCache && now - P.seriesLinksCache.at < 5_000) return P.seriesLinksCache.value;
-    const value = pass.status();
+    const value = { ...pass.status(), daily: P.seriesLinksNew?.daily() ?? null };
     P.seriesLinksCache = { at: now, value };
     return value;
   }
@@ -2449,7 +2492,9 @@ export class CleanupService {
 
   /** Ids of another volume: a library's pass (null: no such cleanup library, or none set up). */
   /**
-   * One pipeline P1: the id cards' daily passes for a library, in the order they run. A card
+   * One pipeline P1 and P2: the id cards' and the link cards' daily passes for a library, in the
+   * order they run (Ids of another volume, Ids on several books, More direct links, Store links
+   * in a series). A card
    * that is Off does nothing; one in Preview, or On under rules whose whole-library spot check
    * the user has not passed, only lists what it finds; On under the approved rules writes.
    */
@@ -2490,6 +2535,58 @@ export class CleanupService {
           );
           P.sharedIdsCache = null;
           return why;
+        },
+      });
+    // One pipeline P2: the link cards, after the id cards (a link is never added beside an id
+    // the id cards would take off).
+    const links = P.links;
+    const linksNew = P.linksNew;
+    if (links && linksNew)
+      out.push({
+        name: 'More direct links',
+        forRun: async (run, uuids) => {
+          const mode = links.state().mode;
+          if (mode === 'off') return null;
+          const why = await linksNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && links.approvedRules() === LD_RULES_VERSION,
+          );
+          P.linksCache = null;
+          return why;
+        },
+      });
+    const sl = P.seriesLinks;
+    const slNew = P.seriesLinksNew;
+    if (sl && slNew)
+      out.push({
+        name: 'Store links in a series',
+        forRun: async (run, uuids) => {
+          const mode = sl.state().mode;
+          if (mode === 'off') return null;
+          const why = await slNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && sl.approvedRules() === SL_RULES_VERSION,
+          );
+          P.seriesLinksCache = null;
+          return why;
+        },
+      });
+    // More Bookmeter matches: the run only hands its books over. The card's daily pass looks at
+    // them beside the run, lists its matches and writes nothing, so the run never waits for it.
+    const bm = P.bookmeter;
+    const bmNew = P.bookmeterNew;
+    if (bm && bmNew)
+      out.push({
+        name: 'More Bookmeter matches',
+        forRun: async (_run, uuids) => {
+          if (bm.state().mode === 'off') return null;
+          if (bmNew.noteRun(uuids) > 0) {
+            P.bookmeterCache = null;
+            this.runBookmeterOf(libraryId);
+          }
+          return null;
         },
       });
     return out;
@@ -2949,9 +3046,45 @@ export class CleanupService {
     for (const lib of this.cleanupLibraries()) this.runBookmeterOf(lib);
   }
 
+  /** The card's daily pass, in a loop of its own (it lists only; stepped while the card is not Off). */
+  private runBookmeterNewOf(target: string): void {
+    const P = this.lp(target);
+    const card = P.bookmeter;
+    const pass = P.bookmeterNew;
+    if (P.bookmeterNewRunning || this.stopped || !card || !pass) return;
+    if (card.state().mode === 'off') return;
+    P.bookmeterNewRunning = (async () => {
+      try {
+        for (let i = 0; i < 100_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step(() => this.stopped);
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: More Bookmeter matches (new books) failed:', err);
+      } finally {
+        P.bookmeterNewRunning = null;
+        P.bookmeterCache = null;
+      }
+    })();
+  }
+
+  /** The daily pass's listed matches (the card's "New books" list). */
+  bookmeterDaily(
+    target: string | null,
+    source: 'rules' | 'ai' | 'second' | 'proof' | null,
+    offset: number,
+    limit: number,
+  ): unknown {
+    const pass = target ? this.lp(target).bookmeterNew : null;
+    return pass ? pass.listDaily(source, offset, limit) : { total: 0, items: [] };
+  }
+
   private runBookmeterOf(target: string): void {
     const P = this.lp(target);
     const pass = P.bookmeter;
+    this.runBookmeterNewOf(target);
     if (P.bookmeterRunning || this.stopped || !pass) return;
     P.bookmeterRunning = (async () => {
       try {
@@ -3005,7 +3138,10 @@ export class CleanupService {
     const pass = P.links;
     if (!pass) return null;
     if (P.linksCache && now - P.linksCache.at < 5_000) return P.linksCache.value;
-    const value = pass.status(target, now);
+    const value = {
+      ...(pass.status(target, now) as object),
+      daily: P.linksNew?.daily() ?? null,
+    };
     P.linksCache = { at: now, value };
     return value;
   }
@@ -3130,6 +3266,7 @@ export class CleanupService {
       proposals,
       spot: pass.spotCounts(),
       spotPassed: pass.spotPassed(),
+      daily: P.bookmeterNew?.daily() ?? null,
       aiBatches,
       batchStallMinutes: this.aiRunner.settings().batchStallMinutes,
       // OpenAI's batches have their own limit (book summaries session 3).

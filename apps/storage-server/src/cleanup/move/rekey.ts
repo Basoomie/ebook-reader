@@ -57,6 +57,8 @@ const WITHOUT_ID = [
   'evidence_records',
   'bookmeter_more_waiters',
   'bookmeter_more_spot',
+  // More Bookmeter matches' daily pass (cleanup.db 80): the books it has yet to look at.
+  'bookmeter_more_queue',
   'link_discovery_spot',
   'bookmeter_listing_waiters',
   'bookmeter_listing_spot',
@@ -107,6 +109,25 @@ export function rekeyCleanupState(
              WHERE library_id = ? AND calibre_uuid = ?`,
           )
           .run(to.libraryId, to.uuid, from.libraryId, from.uuid).changes,
+      );
+    // More Bookmeter matches' daily pass keeps its rows under <library>#new (one pipeline P2):
+    // a listed match follows its book (OR REPLACE: the new library's pass may know the book).
+    for (const [table, withId] of [
+      ['bookmeter_more_books', true],
+      ['bookmeter_more_waiters', false],
+    ] as const)
+      add(
+        `${table}#new`,
+        db
+          .prepare(
+            `UPDATE OR REPLACE ${table} SET library_id = ?, calibre_uuid = ?${withId ? ', calibre_id = ?' : ''}
+             WHERE library_id = ? AND calibre_uuid = ?`,
+          )
+          .run(
+            ...[`${to.libraryId}#new`, to.uuid, ...(withId ? [to.calibreId] : [])],
+            `${from.libraryId}#new`,
+            from.uuid,
+          ).changes,
       );
     const oldKey = `${from.libraryId}:${from.uuid}`;
     const newKey = `${to.libraryId}:${to.uuid}`;

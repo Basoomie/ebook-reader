@@ -9,7 +9,12 @@
    * One More Bookmeter match with its evidence (the spot check and the matches list): the library
    * book beside Bookmeter's result, why it was accepted, and the ids it adds.
    */
-  import { addedText, sourceText, type BookmeterMatch } from '$lib/cleanup/bookmeter-text';
+  import {
+    addedText,
+    addedVerb,
+    sourceText,
+    type BookmeterMatch
+  } from '$lib/cleanup/bookmeter-text';
 
   export let m: BookmeterMatch;
 
@@ -58,6 +63,8 @@
     {/each}
   {/if}
   <span class="text-c-muted"
-    >Adds: {addedText(m)}{m.storesFailed ? ' (its store list could not be read)' : ''}</span
+    >{addedVerb(m)}: {addedText(m)}{m.storesFailed
+      ? ' (its store list could not be read)'
+      : ''}</span
   >
 </div>

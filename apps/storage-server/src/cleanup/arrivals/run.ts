@@ -4771,13 +4771,13 @@ export class BookArrivals {
       }
       const why = await passes[i].forRun(run.id, passes[i].uuids);
       if (why === ID_PASS_MORE) {
-        showStep(p, `Checking the new books' ids: ${passes[i].name}`);
+        showStep(p, `Checking the new books' ids and links: ${passes[i].name}`);
         return 'more';
       }
       if (why) {
         waitFor(
           p,
-          /writ|batch/i.test(why) ? 'batch' : /record/i.test(why) ? 'fetch' : 'recorded',
+          /writ|batch/i.test(why) ? 'batch' : /record|answer/i.test(why) ? 'fetch' : 'recorded',
           why,
         );
         return 'wait';

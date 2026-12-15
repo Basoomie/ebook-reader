@@ -1632,6 +1632,19 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(pass.listMatches(lib, pass.state().progress.run, source, offset, limit));
   });
 
+  // The daily pass's matches for new books: listed, nothing of them is written.
+  router.get('/cleanup/bookmeter/daily', (req, res) => {
+    const { service } = bookmeterOr503(req);
+    const q = req.query as Record<string, string | undefined>;
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    const source =
+      q.source === 'rules' || q.source === 'ai' || q.source === 'second' || q.source === 'proof'
+        ? q.source
+        : null;
+    res.json(service.bookmeterDaily(libOf(service, req), source, offset, limit));
+  });
+
   router.get('/cleanup/bookmeter/spot', (req, res) => {
     const { service, pass } = bookmeterOr503(req);
     const lib = libOf(service, req);

@@ -258,7 +258,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A store link the book’s other records or its series lead to.',
     files: ['stage4/link-discovery.ts'],
     loop: 'runLinks',
-    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    // One pipeline P2: its daily pass (the card's own code over the run's books and their
+    // series), after the id cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -268,7 +270,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A book missing a kind of store link its series-mates have.',
     files: ['series-links/pass.ts'],
     loop: 'runSeriesLinks',
-    daily: { kind: 'gap', package: 'P2', missing: 'runs only on "Look again"' },
+    // One pipeline P2: its daily pass (the card's own code over the run's books and their
+    // series), after the id cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -277,13 +281,13 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'More Bookmeter matches',
     fixes:
       'A Bookmeter link for a book stage 4’s first search did not match (second search, the AI on near misses).',
-    files: ['stage4/bookmeter-more.ts'],
+    files: ['stage4/bookmeter-more.ts', 'stage4/bookmeter-proof.ts'],
     loop: 'runBookmeter',
     daily: {
       kind: 'gap',
       package: 'P2',
       missing:
-        'ran once per library and has no "Look again": a new run would ask the AI again and checks Undo only within its own run',
+        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) is written while the card is On; every other match is listed, not written (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
     },
     whole: null,
     checked: true,
