@@ -498,6 +498,8 @@ export class BookmeterMore {
 
   private readonly db: Database.Database;
   private readonly scoped: boolean;
+  /** Libraries whose backlog the daily pass looked for since the server started. */
+  private readonly backlogLooked = new Set<string>();
   constructor(private readonly deps: BookmeterMoreDeps) {
     this.db = deps.db;
     this.scoped = deps.scoped === true;
@@ -1808,11 +1810,16 @@ export class BookmeterMore {
         `SELECT 1 FROM bookmeter_more_queue WHERE library_id = ? AND state IN ('queued', 'scope') LIMIT 1`,
       )
       .get(lib);
-    if (!waits) return false;
+    // The backlog (books added since the card's own run) starts the first pass by itself: it
+    // never waits for a daily run to hand over a book (a run may add none for days).
+    // Looked for once per library while idle (later books come with a run's hand-over).
+    const look = (p.libraryId !== lib || !p.seeded) && (waits || !this.backlogLooked.has(lib));
+    const seed = look ? this.backlog(lib) : [];
+    this.backlogLooked.add(lib);
+    if (!waits && !seed.length) return false;
     const fresh = emptyBmProgress(p.libraryId === lib ? p.run + 1 : 1, lib);
     fresh.seeded = true;
     fresh.spentUsd = p.libraryId === lib ? (p.spentUsd ?? 0) : 0;
-    const seed = p.libraryId === lib && p.seeded ? [] : this.backlog(lib);
     const now = Date.now();
     db.transaction(() => {
       const put = db.prepare(
