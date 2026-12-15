@@ -2924,6 +2924,20 @@ export class CleanupApi {
     }>;
   }
 
+  /** The daily pass's matches for new books: listed, none of them written. */
+  bookmeterDaily(
+    source: BookmeterSource | null,
+    offset = 0,
+    limit = 20
+  ): Promise<{ total: number; items: BookmeterMatch[] }> {
+    const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (source) q.set('source', source);
+    return this.request('GET', `/cleanup/bookmeter/daily?${q}`) as Promise<{
+      total: number;
+      items: BookmeterMatch[];
+    }>;
+  }
+
   bookmeterSpot(): Promise<{
     items: BookmeterMatch[];
     counts: BookmeterStatus['spot'];

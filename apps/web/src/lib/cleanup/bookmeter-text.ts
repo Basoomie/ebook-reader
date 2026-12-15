@@ -13,6 +13,7 @@ import { etaText, n, type ProgressBar } from './cleanup-text';
 export type BookmeterMode = 'off' | 'analyse' | 'on';
 export type BookmeterPhase =
   | 'match'
+  | 'proof'
   | 'ai'
   | 'second'
   | 'stores'
@@ -20,7 +21,7 @@ export type BookmeterPhase =
   | 'spot'
   | 'write'
   | 'done';
-export type BookmeterSource = 'rules' | 'ai' | 'second';
+export type BookmeterSource = 'rules' | 'ai' | 'second' | 'proof';
 
 export interface BookmeterStatus {
   mode: BookmeterMode;
@@ -84,6 +85,32 @@ export interface BookmeterStatus {
   batchStallMinutes?: number;
   /** OpenAI's batches' own stall limit (min). */
   batchStallMinutesOpenai?: number;
+  /** The daily pass over new books (missing on a server from before it). */
+  daily?: BookmeterDaily | null;
+}
+
+/**
+ * The card's daily pass: it looks at each day's new books, writes the matches proven twice (while
+ * the card is On) and lists the others.
+ */
+export interface BookmeterDaily {
+  /** Its own count of passes (null: none started yet). */
+  run: number | null;
+  phase: BookmeterPhase | 'idle';
+  books: number;
+  queued: number;
+  /** Books stage 4 has not finished with (the next pass takes them up again). */
+  pending: number;
+  /** proof: the matches proven twice (missing on a server from before them). */
+  listed: { rules: number; ai: number; second: number; proof?: number };
+  /** The matches proven twice that were written to Calibre. */
+  written?: number;
+  /** Whether those are written now, and why not. */
+  writes?: 'on' | 'card-not-on' | 'rules-not-approved';
+  none: number;
+  costUsd: number;
+  waiting: string | null;
+  finishedAt: number | null;
 }
 
 export interface BookmeterMatch {
@@ -131,6 +158,7 @@ export const BOOKMETER_HINTS: Record<BookmeterMode, string> = {
 
 export const BOOKMETER_PHASES: Record<BookmeterPhase, string> = {
   match: 'Deciding the stored search answers again',
+  proof: 'Reading the store lists of the near misses’ listings',
   ai: 'The AI check on the near misses',
   second: 'Searching again for books with no results',
   stores: 'Reading the store lists',
@@ -143,7 +171,8 @@ export const BOOKMETER_PHASES: Record<BookmeterPhase, string> = {
 export const SOURCE_LABELS: Record<BookmeterSource, string> = {
   rules: 'the rules',
   ai: 'the AI check',
-  second: 'the second search'
+  second: 'the second search',
+  proof: 'two proofs'
 };
 
 /** The phase's bar: done of total, and the time left (counted at most until measured). */
@@ -256,12 +285,96 @@ export function spotLine(s: BookmeterStatus | null): string {
     : `${base} More than 1 wrong: On stays off (the rules are looked at again).`;
 }
 
+const count = (c: number, one: string, many: string) =>
+  `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
+
+/** What the daily pass is doing, mid-sentence. */
+const DAILY_STEPS: Partial<Record<BookmeterPhase, string>> = {
+  match: 'comparing them with the search answers already stored',
+  ai: 'the AI check on the near misses',
+  second: 'searching Bookmeter again for books with no results',
+  proof: 'reading the store lists of the near misses’ listings',
+  stores: 'reading the store lists',
+  write: 'writing the matches proven twice'
+};
+
+/** How many matches the daily pass has listed. */
+export function dailyListed(s: BookmeterStatus | null): number {
+  const l = s?.daily?.listed;
+  return l ? l.rules + l.ai + l.second + (l.proof ?? 0) : 0;
+}
+
+/** The card's lines about new books; none for a server from before the daily pass. */
+export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
+  if (!s || s.daily === undefined) return [];
+  if (s.mode === 'off') return ['New books: not looked at while this card is Off.'];
+  const d = s.daily;
+  const proofWord =
+    'A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree)';
+  const out = [
+    d?.writes === undefined
+      ? 'New books: each daily run hands its books to this card. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.'
+      : `New books: each daily run hands its books to this card. ${proofWord} ${
+          d.writes === 'on'
+            ? 'is written by itself'
+            : d.writes === 'card-not-on'
+              ? 'is written by itself only while this card is On; now it is listed'
+              : 'is listed: that rule changed since it was checked, and writes again once checked'
+        }. Every other match is listed below and not written.`
+  ];
+  if (!d) return out;
+  const listed = d.listed.rules + d.listed.ai + d.listed.second;
+  if (d.run !== null) {
+    const parts = [
+      `${count(listed, 'match', 'matches')} listed, not written` +
+        (listed
+          ? ` (${d.listed.rules.toLocaleString('en-US')} by the rules, ${d.listed.ai.toLocaleString('en-US')} by the AI check, ${d.listed.second.toLocaleString('en-US')} by the second search)`
+          : ''),
+      `${count(d.none, 'book', 'books')} looked at with no match`
+    ];
+    if (d.listed.proof !== undefined)
+      parts.unshift(
+        `${count(d.listed.proof, 'match', 'matches')} proven twice, ${(d.written ?? 0).toLocaleString('en-US')} of them written`
+      );
+    if (d.costUsd > 0) parts.push(`AI check so far $${d.costUsd.toFixed(2)}`);
+    out.push(`New books so far: ${parts.join('; ')}.`);
+  }
+  if (d.run !== null && d.phase !== 'done' && d.phase !== 'idle')
+    out.push(
+      `Looking at ${count(d.books, 'new book', 'new books')} now: ${DAILY_STEPS[d.phase] ?? 'working'}${d.waiting ? ` (${d.waiting})` : ''}.`
+    );
+  const waits: string[] = [];
+  if (d.queued) waits.push(`${count(d.queued, 'book waits', 'books wait')} for the next look`);
+  if (d.pending)
+    waits.push(
+      `${count(d.pending, 'book waits', 'books wait')} until the cleanup’s online lookup (stage 4) has finished with ${d.pending === 1 ? 'it' : 'them'}`
+    );
+  if (waits.length) out.push(`${waits.join('; ')}.`);
+  return out;
+}
+
 /** "the rules", "the AI check (both models said yes)", "the second search (Q2)". */
 export function sourceText(m: BookmeterMatch): string {
   if (!m.source) return '';
+  if (m.source === 'proof')
+    return `${SOURCE_LABELS.proof} (its own store list and the same-book check)`;
   if (m.source === 'second')
     return `${SOURCE_LABELS.second} (${m.result.query === 'q2' ? 'title and author' : 'title without its subtitle'})`;
   return SOURCE_LABELS[m.source];
+}
+
+/** The words before the ids: what the match's change is now. */
+export function addedVerb(m: BookmeterMatch): string {
+  switch (m.proposal?.state) {
+    case 'listed':
+      return 'Would add';
+    case 'applied':
+      return 'Added';
+    case 'undone':
+      return 'Added, then undone';
+    default:
+      return 'Adds';
+  }
 }
 
 /** The ids the match adds, as "bookmeter 123, isbn 978…". */

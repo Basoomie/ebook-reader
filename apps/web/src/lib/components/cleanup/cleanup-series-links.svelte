@@ -11,6 +11,7 @@
    * new link with its book and the store's page, marked Right or Wrong), the folded lists of the
    * new links and of the books no link was found for.
    */
+  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -215,6 +216,9 @@
       <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
     {/if}
     {#each lines as line}<p class="text-sm" data-testid="sl-line">{line}</p>{/each}
+    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
+      <p class="text-sm text-c-muted" data-testid="sl-daily">{line}</p>
+    {/each}
     {#if spotText}<p class="text-sm" data-testid="sl-spot-line">{spotText}</p>{/if}
     {#if status.spot.size > 0}
       <details on:toggle={spotToggled} data-testid="sl-spot">

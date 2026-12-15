@@ -11,6 +11,7 @@
    * (links to open and mark Right or Wrong), the folded list of the new links (paged, by site),
    * and the saved links a series' list disagrees with (listed only).
    */
+  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -220,6 +221,9 @@
       <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
     {/if}
     {#each lines as line}<p class="text-sm" data-testid="links-line">{line}</p>{/each}
+    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
+      <p class="text-sm text-c-muted" data-testid="links-daily">{line}</p>
+    {/each}
     {#if spotText}
       <p class="text-sm" data-testid="links-spot-line">{spotText}</p>
     {/if}

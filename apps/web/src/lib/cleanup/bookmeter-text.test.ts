@@ -8,9 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { etaText } from './cleanup-text';
 import {
   addedText,
+  addedVerb,
   aiBatchLines,
   bookmeterBar,
+  bookmeterDailyLines,
   bookmeterLines,
+  dailyListed,
   sourceText,
   spotLine,
   type BookmeterMatch,
@@ -57,6 +60,96 @@ function status(over: Partial<BookmeterStatus> = {}): BookmeterStatus {
     ...over
   };
 }
+
+describe('More Bookmeter matches: the lines about new books', () => {
+  const daily = {
+    run: 3,
+    phase: 'done' as const,
+    books: 0,
+    queued: 0,
+    pending: 0,
+    listed: { rules: 8, ai: 700, second: 40 },
+    none: 1200,
+    costUsd: 0.4649,
+    waiting: null,
+    finishedAt: 1
+  };
+
+  it('says nothing for a server from before the daily pass, and that an Off card looks at nothing', () => {
+    expect(bookmeterDailyLines(status())).toEqual([]);
+    expect(bookmeterDailyLines(status({ mode: 'off', daily }))).toEqual([
+      'New books: not looked at while this card is Off.'
+    ]);
+  });
+
+  it('says the matches are listed and none is written, with the counts and the cost', () => {
+    const lines = bookmeterDailyLines(status({ mode: 'on', daily }));
+    expect(lines[0]).toMatch(/listed below and none is written/);
+    expect(lines[1]).toBe(
+      'New books so far: 748 matches listed, not written (8 by the rules, 700 by the AI check, 40 by the second search); 1,200 books looked at with no match; AI check so far $0.46.'
+    );
+    expect(lines).toHaveLength(2);
+    expect(dailyListed(status({ daily }))).toBe(748);
+  });
+
+  it('says what it is doing and what waits', () => {
+    const lines = bookmeterDailyLines(
+      status({
+        mode: 'analyse',
+        daily: {
+          ...daily,
+          phase: 'ai',
+          books: 60,
+          queued: 12,
+          pending: 1,
+          waiting: 'the daily limit'
+        }
+      })
+    );
+    expect(lines[2]).toBe(
+      'Looking at 60 new books now: the AI check on the near misses (the daily limit).'
+    );
+    expect(lines[3]).toBe(
+      '12 books wait for the next look; 1 book waits until the cleanup’s online lookup (stage 4) has finished with it.'
+    );
+  });
+
+  it('says which matches are written by themselves, and why not when they are listed', () => {
+    const proven = { ...daily, listed: { ...daily.listed, proof: 153 }, written: 150 };
+    const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...proven, writes: 'on' } }));
+    expect(on[0]).toBe(
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match is listed below and not written.'
+    );
+    expect(on[1]).toMatch(/^New books so far: 153 matches proven twice, 150 of them written; 748 /);
+    expect(dailyListed(status({ daily: proven }))).toBe(901);
+    expect(
+      bookmeterDailyLines(
+        status({ mode: 'analyse', daily: { ...proven, writes: 'card-not-on' } })
+      )[0]
+    ).toMatch(/written by itself only while this card is On; now it is listed\./);
+    expect(
+      bookmeterDailyLines(
+        status({ mode: 'on', daily: { ...proven, writes: 'rules-not-approved' } })
+      )[0]
+    ).toMatch(/is listed: that rule changed since it was checked/);
+  });
+
+  it('names what a match’s change is now', () => {
+    const m = (state: string) => ({ proposal: { state, added: {}, reason: null } }) as never;
+    expect(['listed', 'proposed', 'applied', 'undone'].map((s) => addedVerb(m(s)))).toEqual([
+      'Would add',
+      'Adds',
+      'Added',
+      'Added, then undone'
+    ]);
+  });
+
+  it('before the first pass only says what will happen', () => {
+    expect(
+      bookmeterDailyLines(status({ mode: 'on', daily: { ...daily, run: null, phase: 'idle' } }))
+    ).toHaveLength(1);
+  });
+});
 
 describe('More Bookmeter matches: the card text', () => {
   it("shows the step, its count and the time left at Bookmeter's pace until measured", () => {

@@ -9,6 +9,7 @@
  * words, its bar with the time left, and the new links' store pages. Pure.
  */
 import { n } from './cleanup-text';
+import type { DailyIds, IdRules } from './daily-ids-text';
 
 export type SlMode = 'off' | 'analyse' | 'on';
 export type SlPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
@@ -44,6 +45,9 @@ export interface SlStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number; passed: boolean };
   bar: { phase: SlPhase; done: number; total: number | null } | null;
+  /** One pipeline P2: the rules' version and the daily run's pass (absent: an older server). */
+  rules?: IdRules;
+  daily?: DailyIds | null;
 }
 
 export interface SlLink {

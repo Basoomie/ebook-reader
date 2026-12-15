@@ -21,7 +21,7 @@
  * touched, an id the user undid is proposed again, an id is given to two books.
  */
 import type Database from 'better-sqlite3';
-import { proposalCountsByState } from '../proposal-counts';
+import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
 import { loadGold, mapLabeledIds } from '../stage2-gate';
@@ -64,6 +64,20 @@ export const LINK_SPOT_MAX_WRONG = 0;
 const SLICE_MS = 25;
 const ANALYSIS_PREFIX = 'link-discovery:';
 export const linkAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+/**
+ * One pipeline P2: the daily pass (a new-arrivals run's books) keeps its rows under the key
+ * `<library>#new` and its changes under `link-discovery:new:<run>`, apart from the card's run.
+ */
+export const LD_NEW_KEY = '#new';
+const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
+/**
+ * The rules' version (stage4/link-rules.ts and this file's picks): a run records the one it was
+ * made under, On after its passed spot check records it as approved, and the daily pass writes
+ * only while the approved version is today's. tests/pipeline-links.test.ts pins the rule files.
+ */
+export const LD_RULES_VERSION = 1;
+/** What forRun answers while its turn's slice is used up (the run's loop comes back). */
+export const LINK_PASS_MORE = 'more';
 
 type PerSite = Record<LinkSite, number>;
 const perSite = (): PerSite => ({ amazon: 0, ranobedb: 0, bookwalker: 0 });
@@ -121,6 +135,16 @@ export interface LdProgress {
   longestStepMs: number;
   longestSliceMs: number;
   finishedAt: number | null;
+  /** The rules' version the run was made under (LD_RULES_VERSION). */
+  rules?: number | null;
+  /** The daily pass: the run's books. */
+  scope?: string[] | null;
+  /** The daily pass: its books and their series-mates (all looked at; any may gain a link). */
+  work?: string[];
+  /** The daily pass: the series its books are in. */
+  groupKeys?: string[];
+  /** The daily pass: books stage 4 had no answers for yet, looked at with the next run. */
+  pending?: string[];
 }
 
 export function emptyLdProgress(run = 1, libraryId: string | null = null): LdProgress {
@@ -234,6 +258,8 @@ export interface LinkDiscoveryDeps {
   writeWait: (libraryId: string) => string | null;
   /** The labeled books' file (stage 4's gate), for the labeled line on the card. */
   referenceFile: () => string | null;
+  /** The daily pass (one pipeline P2): only a new-arrivals run's books, through forRun. */
+  scoped?: boolean;
   log?: (m: string) => void;
 }
 
@@ -291,16 +317,37 @@ export class LinkDiscovery {
     map: Map<string, string[]>;
   } | null = null;
 
+  private readonly scoped: boolean;
+
   constructor(private readonly deps: LinkDiscoveryDeps) {
     this.db = deps.db;
+    this.scoped = deps.scoped === true;
+  }
+
+  /** The key of the pass's own rows (state, picks, spot): the library, or the daily pass's. */
+  private key(): string {
+    return this.scoped ? `${this.lib()}${LD_NEW_KEY}` : this.lib();
+  }
+
+  private aid(run: number): string {
+    return this.scoped ? `${NEW_PREFIX}${run}` : linkAnalysisId(run);
   }
 
   state(): LdState {
-    return getLdState(this.db, this.lib());
+    return getLdState(this.db, this.key());
+  }
+
+  /** The rules' version the user passed a whole-library spot check under (null = none yet). */
+  approvedRules(): number | null {
+    const r = this.db
+      .prepare('SELECT approved_rules AS v FROM link_discovery_state WHERE library_id = ?')
+      .get(this.lib()) as { v: number | null } | undefined;
+    return r?.v ?? null;
   }
 
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: LdMode): void {
+    if (this.scoped) throw new Error('The daily pass follows the card’s setting');
     if (mode === 'on' && !this.spotPassed()) {
       throw new Error(`On needs the spot check first: every one of its links marked, none wrong`);
     }
@@ -310,6 +357,11 @@ export class LinkDiscovery {
     this.db
       .prepare('UPDATE link_discovery_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.lib());
+    // The spot check passed for a run made under today's rules: they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === LD_RULES_VERSION)
+      this.db
+        .prepare('UPDATE link_discovery_state SET approved_rules = ? WHERE library_id = ?')
+        .run(LD_RULES_VERSION, this.lib());
     this.deps.log?.(`More direct links: ${mode === 'analyse' ? 'Preview' : mode}`);
   }
 
@@ -319,6 +371,7 @@ export class LinkDiscovery {
    * were never written are removed.
    */
   again(): void {
+    if (this.scoped) throw new Error('The daily pass runs with each new-arrivals run');
     const st = this.state();
     const p = st.progress;
     if (p.phase === 'write') throw new Error('The links are being written: wait for that to end');
@@ -328,14 +381,17 @@ export class LinkDiscovery {
 
   private startRun(fresh: LdProgress): void {
     const db = this.db;
+    fresh.rules = LD_RULES_VERSION;
     db.transaction(() => {
+      // The card's new run withdraws the daily pass's open changes too (its prefix holds
+      // theirs); the daily pass withdraws only its own.
       db.prepare(
         `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
-           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+           AND analysis_id LIKE '${this.scoped ? NEW_PREFIX : ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
       ).run(this.lib());
-      db.prepare('DELETE FROM link_discovery_picks WHERE library_id = ?').run(this.lib());
-      db.prepare('DELETE FROM link_discovery_spot WHERE library_id = ?').run(this.lib());
-      saveProgress(db, this.lib(), fresh);
+      db.prepare('DELETE FROM link_discovery_picks WHERE library_id = ?').run(this.key());
+      db.prepare('DELETE FROM link_discovery_spot WHERE library_id = ?').run(this.key());
+      saveProgress(db, this.key(), fresh);
     })();
   }
 
@@ -344,9 +400,12 @@ export class LinkDiscovery {
     const st = this.state();
     if (st.mode === 'off') return 'idle';
     const lib = this.deps.targetLibrary();
-    if (!lib || !this.deps.stage4Done()) return 'idle';
+    // The daily pass works only on a run's books (forRun), stage 4's own run finished or not:
+    // it reads the stored answers of the books the arrivals run has written.
+    if (this.scoped && !st.progress.scope) return 'idle';
+    if (!lib || (!this.scoped && !this.deps.stage4Done())) return 'idle';
     const p = st.progress;
-    if (p.libraryId !== lib) {
+    if (!this.scoped && p.libraryId !== lib) {
       this.startRun(emptyLdProgress(p.run + (p.libraryId ? 1 : 0), lib));
       return 'more';
     }
@@ -363,7 +422,7 @@ export class LinkDiscovery {
       p.times[phase] = (p.times[phase] ?? 0) + ms;
       // The series phase yields inside a step: its own slices are what the server waits for.
       if (phase !== 'series' && phase !== 'write' && ms > p.longestStepMs) p.longestStepMs = ms;
-      saveProgress(this.db, this.lib(), p);
+      saveProgress(this.db, this.key(), p);
     }
     return r;
   }
@@ -390,7 +449,7 @@ export class LinkDiscovery {
       case 'settle':
         return this.settleStep(p, lib);
       case 'propose':
-        return this.proposeStep(p, lib);
+        return this.proposeStep(st, p, lib);
       case 'spot':
         return this.spotStep(st, p, lib);
       case 'write':
@@ -453,7 +512,7 @@ export class LinkDiscovery {
            saved_id = excluded.saved_id, proposed = 0, updated_at = excluded.updated_at`,
       )
       .run(
-        lib,
+        this.key(),
         f.uuid,
         site,
         f.calibreId,
@@ -481,12 +540,23 @@ export class LinkDiscovery {
           .get(lib) as { n: number }
       ).n;
     a.loadSnapshot(lib);
-    const rows = db
-      .prepare(
-        `SELECT calibre_uuid, labeled FROM stage4_books
-         WHERE library_id = ? AND state = 'proposed' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
-      )
-      .all(lib, p.cursor) as { calibre_uuid: string; labeled: number }[];
+    // The daily pass: its books and their series-mates only (the same look, book by book).
+    const rows = (
+      this.scoped
+        ? db
+            .prepare(
+              `SELECT calibre_uuid, labeled FROM stage4_books
+               WHERE library_id = ? AND state = 'proposed' AND calibre_uuid > ?
+                 AND calibre_uuid IN (SELECT value FROM json_each(?)) ORDER BY calibre_uuid LIMIT 200`,
+            )
+            .all(lib, p.cursor, JSON.stringify(p.work ?? []))
+        : db
+            .prepare(
+              `SELECT calibre_uuid, labeled FROM stage4_books
+               WHERE library_id = ? AND state = 'proposed' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+            )
+            .all(lib, p.cursor)
+    ) as { calibre_uuid: string; labeled: number }[];
     if (!rows.length) {
       this.next(p, 'series');
       return 'more';
@@ -536,7 +606,10 @@ export class LinkDiscovery {
 
   private async seriesStep(p: LdProgress, lib: string, shouldStop: () => boolean): Promise<LdStep> {
     const a = this.deps.analysis;
-    const { keys, map } = this.seriesGroups(lib);
+    const all = this.seriesGroups(lib);
+    const map = all.map;
+    // The daily pass: only the series its books are in (each decided whole, as the card does).
+    const keys = this.scoped ? (p.groupKeys ?? []).filter((k) => map.has(k)) : all.keys;
     p.series.total = keys.length;
     // The next series after the cursor (the keys are sorted: a binary search).
     let lo = 0;
@@ -571,6 +644,7 @@ export class LinkDiscovery {
       'UPDATE link_discovery_picks SET state = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ? AND site = ?',
     );
     const started = performance.now();
+    const k = this.key();
     for (let i = lo; i < keys.length; i++) {
       // One step works through whole series until its time is used; a long series yields inside.
       if (i > lo && performance.now() - started > SLICE_MS) break;
@@ -623,14 +697,14 @@ export class LinkDiscovery {
             }
             const pick = seriesPick(rules, f, entries, (id) => !!held.get(idKey)?.has(id));
             if (!pick) continue;
-            const before = pickOf.get(lib, f.uuid, site) as
+            const before = pickOf.get(k, f.uuid, site) as
               | { store_id: string; how: LinkHow; state: LdPickState }
               | undefined;
             if (before && before.how === 'record') {
               if (before.store_id === pick.id) count.agree++;
               else if (before.state === 'ok') {
                 // The two rules disagree: neither id is kept.
-                setState.run('differs', Date.now(), lib, f.uuid, site);
+                setState.run('differs', Date.now(), k, f.uuid, site);
                 count.differ++;
               }
               continue;
@@ -662,15 +736,39 @@ export class LinkDiscovery {
            SELECT site, store_id FROM link_discovery_picks INDEXED BY link_discovery_picks_id
            WHERE library_id = ? AND state = 'ok' GROUP BY site, store_id HAVING COUNT(*) > 1)`,
       )
-      .run(Date.now(), lib, lib);
+      .run(Date.now(), this.key(), this.key());
     p.settle.clash = r.changes;
-    p.propose.total = (
-      db
+    if (this.scoped) {
+      // A book outside the daily pass's look that the card's last run saw claim the same id:
+      // the id goes to neither, as in the card's own run.
+      p.settle.clash += db
         .prepare(
-          `SELECT COUNT(DISTINCT calibre_uuid) AS n FROM link_discovery_picks WHERE library_id = ? AND state = 'ok'`,
+          `UPDATE link_discovery_picks SET state = 'clash', updated_at = ?
+           WHERE library_id = ? AND state = 'ok' AND EXISTS (
+             SELECT 1 FROM link_discovery_picks o INDEXED BY link_discovery_picks_id
+             WHERE o.library_id = ? AND o.site = link_discovery_picks.site
+               AND o.store_id = link_discovery_picks.store_id AND o.state IN ('ok', 'clash')
+               AND o.calibre_uuid NOT IN (
+                 SELECT calibre_uuid FROM link_discovery_picks WHERE library_id = ?))`,
         )
-        .get(lib) as { n: number }
-    ).n;
+        .run(Date.now(), this.key(), lib, this.key()).changes;
+    }
+    p.propose.total = this.scoped
+      ? (
+          db
+            .prepare(
+              `SELECT COUNT(DISTINCT calibre_uuid) AS n FROM link_discovery_picks
+               WHERE library_id = ? AND state = 'ok' AND calibre_uuid IN (SELECT value FROM json_each(?))`,
+            )
+            .get(this.key(), JSON.stringify(p.work ?? [])) as { n: number }
+        ).n
+      : (
+          db
+            .prepare(
+              `SELECT COUNT(DISTINCT calibre_uuid) AS n FROM link_discovery_picks WHERE library_id = ? AND state = 'ok'`,
+            )
+            .get(lib) as { n: number }
+        ).n;
     this.next(p, 'propose');
     return 'more';
   }
@@ -693,10 +791,15 @@ export class LinkDiscovery {
         `SELECT site, store_id, store_title, how FROM link_discovery_picks
          WHERE library_id = ? AND calibre_uuid = ? AND state = 'ok'`,
       )
-      .all(lib, uuid) as { site: LinkSite; store_id: string; store_title: string; how: LinkHow }[];
+      .all(this.key(), uuid) as {
+      site: LinkSite;
+      store_id: string;
+      store_title: string;
+      how: LinkHow;
+    }[];
     const book = this.deps.analysis.snapshotBook(lib, uuid);
     if (!picks.length || !book) return 'gone';
-    const aid = linkAnalysisId(run);
+    const aid = this.aid(run);
     const rows = db
       .prepare(
         `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
@@ -744,7 +847,7 @@ export class LinkDiscovery {
           ).run(m.id, 'proposed');
       db.prepare(
         'UPDATE link_discovery_picks SET proposed = 0 WHERE library_id = ? AND calibre_uuid = ?',
-      ).run(lib, uuid);
+      ).run(this.key(), uuid);
       if (yours) out = 'yours';
       else if (!Object.keys(added).length) out = 'nothing';
       else if (other) out = 'held';
@@ -772,18 +875,30 @@ export class LinkDiscovery {
       const mark = db.prepare(
         'UPDATE link_discovery_picks SET proposed = 1 WHERE library_id = ? AND calibre_uuid = ? AND site = ?',
       );
-      for (const x of picks) if (links[LINK_KEY[x.site]]) mark.run(lib, uuid, x.site);
+      for (const x of picks) if (links[LINK_KEY[x.site]]) mark.run(this.key(), uuid, x.site);
     })();
     return out;
   }
 
   private proposeChunk(p: LdProgress, lib: string): boolean {
-    const rows = this.db
-      .prepare(
-        `SELECT DISTINCT calibre_uuid FROM link_discovery_picks
-         WHERE library_id = ? AND state = 'ok' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
-      )
-      .all(lib, p.cursor) as { calibre_uuid: string }[];
+    // The daily pass proposes for the run's books and their series-mates (a new book's saved id
+    // can prove the list that gives an older volume its link).
+    const rows = (
+      this.scoped
+        ? this.db
+            .prepare(
+              `SELECT DISTINCT calibre_uuid FROM link_discovery_picks
+               WHERE library_id = ? AND state = 'ok' AND calibre_uuid > ?
+                 AND calibre_uuid IN (SELECT value FROM json_each(?)) ORDER BY calibre_uuid LIMIT 200`,
+            )
+            .all(this.key(), p.cursor, JSON.stringify(p.work ?? []))
+        : this.db
+            .prepare(
+              `SELECT DISTINCT calibre_uuid FROM link_discovery_picks
+               WHERE library_id = ? AND state = 'ok' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+            )
+            .all(lib, p.cursor)
+    ) as { calibre_uuid: string }[];
     if (p.cursor === '')
       p.propose = {
         ...p.propose,
@@ -808,14 +923,19 @@ export class LinkDiscovery {
       p.propose.done++;
       const o = this.proposeOne(lib, p.run, r.calibre_uuid);
       if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
-      if (o === 'proposed' && natively.get(lib, r.calibre_uuid, linkAnalysisId(p.run)))
+      if (o === 'proposed' && natively.get(lib, r.calibre_uuid, this.aid(p.run)))
         p.propose.natively++;
     }
     return true;
   }
 
-  private proposeStep(p: LdProgress, lib: string): LdStep {
+  private proposeStep(st: LdState, p: LdProgress, lib: string): LdStep {
     if (this.proposeChunk(p, lib)) return 'more';
+    if (this.scoped) {
+      // No spot check of its own: it writes under the card's approved rules, else only lists.
+      this.next(p, p.propose.proposed > 0 && st.mode === 'on' ? 'write' : 'done');
+      return 'more';
+    }
     this.labeledLine(p, lib);
     // Nothing to check: nothing to write either.
     this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
@@ -961,7 +1081,7 @@ export class LinkDiscovery {
       p.write.waiting = wait;
       return 'wait';
     }
-    const r = await this.deps.batches.plan(lib, { analysisId: linkAnalysisId(p.run) });
+    const r = await this.deps.batches.plan(lib, { analysisId: this.aid(p.run) });
     if (r.batch) {
       p.write.batches.push(r.batch.id);
       p.write.waiting = 'A batch is being applied';
@@ -976,6 +1096,107 @@ export class LinkDiscovery {
     p.write.finishedAt = Date.now();
     this.next(p, 'done');
     return 'more';
+  }
+
+  // ------------------------------------------------------------ the daily run's pass
+
+  /**
+   * The daily pass for a new-arrivals run: the run's books (with those it listed before and
+   * never wrote, and those stage 4 had not looked up last time) looked at as the card's run
+   * looks at them, their series decided whole, then written (`write`: the card is On and today's
+   * rules are the approved ones) or left listed. Returns why the run must wait, 'more' while its
+   * turn's slice is used up, or null when this run's part is done.
+   */
+  async forRun(run: number, uuids: string[], write: boolean): Promise<string | null> {
+    if (!this.scoped) throw new Error('forRun is the daily pass’s');
+    const lib = this.lib();
+    const st = this.state();
+    if (st.progress.run !== run || !st.progress.scope) {
+      if (st.progress.phase === 'write' && st.progress.scope)
+        return 'An earlier run’s links are being written';
+      const a = this.deps.analysis;
+      a.loadSnapshot(lib);
+      const listed = (
+        this.db
+          .prepare(
+            `SELECT DISTINCT calibre_uuid AS u FROM proposed_changes
+             WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
+               AND analysis_id LIKE '${NEW_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+          )
+          .all(lib) as { u: string }[]
+      ).map((r) => r.u);
+      const want = [...new Set([...uuids, ...listed, ...(st.progress.pending ?? [])])].filter(
+        (u) => a.snapshotBook(lib, u) !== null,
+      );
+      const ready = new Set(
+        (
+          this.db
+            .prepare(
+              `SELECT calibre_uuid AS u FROM stage4_books WHERE library_id = ?
+                 AND calibre_uuid IN (SELECT value FROM json_each(?))`,
+            )
+            .all(lib, JSON.stringify(want)) as { u: string }[]
+        ).map((r) => r.u),
+      );
+      const fresh = emptyLdProgress(run, lib);
+      // Every book stage 4 has looked up: the card's series rule reads them all, whatever came of
+      // stage 4's own proposal (its record rule only those stage 4 proposed for).
+      fresh.scope = want.filter((u) => ready.has(u)).sort();
+      // Stage 4 has not looked these up yet: looked at with the next run.
+      fresh.pending = want.filter((u) => !ready.has(u)).sort();
+      const inScope = new Set(fresh.scope);
+      const work = new Set(fresh.scope);
+      const keys: string[] = [];
+      for (const [key, members] of this.seriesGroups(lib).map) {
+        if (!members.some((u) => inScope.has(u))) continue;
+        keys.push(key);
+        for (const u of members) work.add(u);
+      }
+      fresh.groupKeys = keys.sort();
+      fresh.work = [...work].sort();
+      this.startRun(fresh);
+    }
+    const mode: LdMode = write ? 'on' : 'analyse';
+    if (this.state().mode !== mode)
+      this.db
+        .prepare('UPDATE link_discovery_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+        .run(mode, Date.now(), this.key());
+    const t0 = performance.now();
+    for (;;) {
+      const r = await this.step();
+      const p = this.state().progress;
+      if (p.phase === 'done') return null;
+      if (r === 'wait') return p.write.waiting ?? 'Writing the links';
+      if (r === 'idle') return null;
+      if (performance.now() - t0 > 200) return LINK_PASS_MORE;
+    }
+  }
+
+  /** The daily pass as the card shows it: its last run and what it listed or wrote. */
+  daily(): {
+    run: number | null;
+    phase: LdPhase;
+    books: number;
+    listed: number;
+    written: number;
+    waiting: string | null;
+  } {
+    const p = this.state().progress;
+    const counts = proposalCountsByPrefix(this.db, {
+      library: this.lib(),
+      stage: 4,
+      prefix: NEW_PREFIX,
+      field: 'identifiers',
+      states: ['proposed', 'queued', 'applied'],
+    });
+    return {
+      run: p.scope ? p.run : null,
+      phase: p.phase,
+      books: p.scope?.length ?? 0,
+      listed: (counts.proposed ?? 0) + (counts.queued ?? 0),
+      written: counts.applied ?? 0,
+      waiting: p.phase === 'write' ? p.write.waiting : null,
+    };
   }
 
   // ------------------------------------------------------------ the page
@@ -1126,6 +1347,7 @@ export class LinkDiscovery {
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
       spotSize: LINK_SPOT_SIZE,
+      rules: { version: LD_RULES_VERSION, approved: this.approvedRules() },
     };
   }
 }
