@@ -16,6 +16,8 @@ import { listUsers } from '../src/db/users';
 import { calibreDate, CalibreRoot, FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTestApp } from './helpers/test-app';
+import { watchWaits } from './helpers/timers';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 afterEach(async () => {
@@ -502,22 +504,31 @@ describe('browse groups (GET /api/v1/groups)', () => {
 describe('regex worker', () => {
   it('stops a pattern that runs too long while the server keeps answering', async () => {
     const titleBomb = `${'a'.repeat(40)}!`;
-    const c = await catalogEnv([{ title: titleBomb }, { title: 'other' }], 1);
-    let slowDone = false;
-    const slow = c.get('/books', { q: '/^(a+)+$/' }).then((r) => {
-      slowDone = true;
-      return r;
-    });
-    // A plain request is answered while the pattern still runs in the worker (the pattern never
-    // ends by itself: on the main thread it would hold every other request until its limit).
-    const fast = await c.get('/books', { q: 'other' });
-    expect(fast.status).toBe(200);
-    expect(slowDone).toBe(false);
-    const res = await slow;
-    expect(res.status).toBe(422);
-    expect(res.body.error.code).toBe('regex_timeout');
-    // The next pattern search gets a new worker.
-    expect(await c.titles({ q: '/^oth/' })).toEqual(['other']);
+    const c = await catalogEnv([{ title: titleBomb }, { title: 'other' }]);
+    // The hour's limit runs out when the test says (it counts the worker's start, which a busy PC
+    // can stretch): the next search's limit is held too and never runs out.
+    const limits = watchWaits({ hold: (ms) => ms === 3_600_000 });
+    try {
+      let slowDone = false;
+      const slow = c.get('/books', { q: '/^(a+)+$/' }).then((r) => {
+        slowDone = true;
+        return r;
+      });
+      await until('the pattern search running', () => limits.held() === 1);
+      // A plain request is answered while the pattern still runs in the worker (the pattern
+      // never ends by itself: on the main thread it would hold every other request).
+      const fast = await c.get('/books', { q: 'other' });
+      expect(fast.status).toBe(200);
+      expect(slowDone).toBe(false);
+      limits.fireHeld();
+      const res = await slow;
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('regex_timeout');
+      // The next pattern search gets a new worker.
+      expect(await c.titles({ q: '/^oth/' })).toEqual(['other']);
+    } finally {
+      limits.stop();
+    }
   });
 
   it('runs in-process without a database file and reports timeouts as RegexTimeoutError', async () => {

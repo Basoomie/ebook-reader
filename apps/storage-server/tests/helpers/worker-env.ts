@@ -12,6 +12,7 @@ import { createToken } from '../../src/db/tokens';
 import { listUsers } from '../../src/db/users';
 import { audioEnv, m4b, makeAudiobooksRoot, treeHashes, write } from './audio-fixtures';
 import type { IndexerEnv } from './indexer-env';
+import { hangLimits } from './limits';
 
 export interface Track {
   envs: IndexerEnv[];
@@ -35,7 +36,7 @@ export async function jobEnv(track: Track, config: Partial<WorkerConfig> = {}) {
     db: env.e.db,
     scan: env.service,
     writer: new AudioWriter({ db: env.e.db, root, log: (m) => logs.push(m) }),
-    config: { ...DEFAULT_WORKER, ...config },
+    config: { ...hangLimits(DEFAULT_WORKER), ...config },
     now: () => clock,
     log: (m) => logs.push(m),
     logError: (m) => logs.push(`ERROR ${m}`),

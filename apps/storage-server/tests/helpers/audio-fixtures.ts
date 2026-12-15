@@ -12,6 +12,7 @@ import { DEFAULT_AUDIO } from '../../src/config';
 import { CalibreRoot, fingerprint } from './calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './indexer-env';
 import { makeTempDir } from './spawn-server';
+import { hangLimits } from './limits';
 
 export function box(type: string, ...children: Buffer[]): Buffer {
   const body = Buffer.concat(children);
@@ -187,7 +188,7 @@ export async function audioEnv(
   track.envs.push(e);
   const service = new AudioScanService({
     db: e.db,
-    config: { ...DEFAULT_AUDIO, dir: root },
+    config: { ...hangLimits(DEFAULT_AUDIO), dir: root },
     otherDirs: [{ name: 'DATA_DIR', dir: e.config.dataRoot }],
     log: (m) => e.logs.push(m),
     logError: (m) => e.logs.push(`ERROR ${m}`),

@@ -253,7 +253,8 @@ describe('settings', () => {
       ffprobePath: 'ffprobe',
       bitrate: '96k',
       minFreeMb: 500,
-      stallMinutes: 60,
+      // eslint-disable-next-line no-restricted-syntax -- the parsed setting, not a limit given to the code
+      stallMinutes: 5,
       chapterToleranceMs: 20,
       fileUid: 99,
       fileGid: 100,

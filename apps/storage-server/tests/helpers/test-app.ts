@@ -18,10 +18,19 @@ import { DatabaseState, initDatabase } from '../../src/db/database';
 import { createToken } from '../../src/db/tokens';
 import { listUsers } from '../../src/db/users';
 import { makeTempDir } from './spawn-server';
+import { hangLimits } from './limits';
 
 export const LEGACY_TOKEN = 'legacy-token';
 
+/** Every time limit an hour (helpers/limits.ts); a test's own overrides are kept as given. */
 export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  return {
+    ...hangLimits(defaultTestConfig()),
+    ...overrides,
+  };
+}
+
+function defaultTestConfig(): ServerConfig {
   return {
     dataRoot: makeTempDir('data'),
     authToken: LEGACY_TOKEN,
@@ -40,14 +49,13 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     attachments: { ...DEFAULT_ATTACHMENT_CONFIG },
     logs: { ...DEFAULT_LOG_CONFIG },
     audio: { ...DEFAULT_AUDIO, dir: null },
-    ...overrides,
   };
 }
 
 /** Calibre settings for tests: no settle wait, no rate limit, writable fixtures allowed. */
 export function testCalibreConfig(overrides: Partial<CalibreConfig> = {}): CalibreConfig {
   return {
-    ...DEFAULT_CALIBRE,
+    ...hangLimits(DEFAULT_CALIBRE),
     dir: null,
     diskDir: null,
     cacheDir: makeTempDir('cache'),

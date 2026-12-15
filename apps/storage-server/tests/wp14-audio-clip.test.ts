@@ -237,7 +237,8 @@ describe('clip helpers', () => {
       ffmpegPath: '/usr/bin/ffmpeg',
       maxSeconds: 45,
       bitrate: '96k',
-      timeoutSeconds: 3600,
+      // eslint-disable-next-line no-restricted-syntax -- the parsed setting, not a limit given to the code
+      timeoutSeconds: 10,
       concurrency: 3,
     });
     expect(warnings).toEqual([]);
