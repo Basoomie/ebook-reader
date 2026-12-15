@@ -162,6 +162,46 @@ describe('search language (GET /api/v1/books?q=)', () => {
     expect(await c.titles({ q: 'tag：アンソロジー' })).toEqual(['共著の本']);
   });
 
+  it('filters by title only with title:, as text, = and /pattern/', async () => {
+    const c = await catalogEnv(SAMPLE);
+    expect(await c.titles({ q: 'title:薬屋' })).toEqual([
+      '薬屋のひとりごと 外伝',
+      '薬屋のひとりごと 2',
+      '薬屋のひとりごと 1',
+    ]);
+    // The author's and the series' names are not the title.
+    expect(await c.titles({ q: 'title:日向' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^日向夏$/' })).toEqual([]);
+    expect(await c.titles({ q: '日向' })).toHaveLength(3);
+    // Case and full-width/half-width fold alike; = is the whole title.
+    expect(await c.titles({ q: 'title:LONG' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:１００％' })).toEqual(['100% Pure']);
+    expect(await c.titles({ q: 'title:="the long way"' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:=long' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^the/' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^the/i' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:/[外共]/' })).toEqual(['共著の本', '薬屋のひとりごと 外伝']);
+    expect(await c.titles({ q: 'title:/外伝$/,/^Re/' })).toEqual([
+      'Re:ゼロから始める異世界生活 1',
+      '薬屋のひとりごと 外伝',
+    ]);
+    expect(await c.titles({ q: '-title:薬屋 -title:/^Re/' })).toEqual([
+      '100% Pure',
+      'The Long Way',
+      '共著の本',
+    ]);
+  });
+
+  it('takes a /pattern/ on every name field', async () => {
+    const c = await catalogEnv(SAMPLE);
+    expect(await c.titles({ q: 'author:/^長月/' })).toEqual(['Re:ゼロから始める異世界生活 1']);
+    expect(await c.titles({ q: 'tag:/^ミス/' })).toEqual(['薬屋のひとりごと 1']);
+    expect(await c.titles({ q: 'series:/^薬屋/ -title:/外伝/' })).toEqual([
+      '薬屋のひとりごと 2',
+      '薬屋のひとりごと 1',
+    ]);
+  });
+
   it('negates terms, including books without the field', async () => {
     const c = await catalogEnv(SAMPLE);
     expect(await c.titles({ q: '-series:薬屋 -tag:ライトノベル' })).toEqual([
@@ -269,7 +309,7 @@ describe('search language (GET /api/v1/books?q=)', () => {
     expect(res.body.error.message).toMatch(/isn't a status/);
     expect((await c.get('/books', { q: '/(/' })).body.error.code).toBe('invalid_query');
     expect((await c.get('/books', { q: 'x'.repeat(501) })).body.error.code).toBe('invalid_query');
-    expect(await c.titles({ q: 'title:x' })).toEqual([]);
+    expect(await c.titles({ q: 'titles:x' })).toEqual([]);
   });
 
   it('keeps the books_added walk for text and count filters (60k-book speed)', async () => {
