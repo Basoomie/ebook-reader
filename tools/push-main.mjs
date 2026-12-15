@@ -5,6 +5,7 @@
 // exactly what lands and nothing can land in between. Gives the lock back at the end.
 // Usage: node tools/push-main.mjs [more refspecs, e.g. HEAD:refs/heads/my-branch]
 import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { acquire, release } from './push-lock.mjs';
 
 const remote = 'origin';
@@ -17,6 +18,14 @@ if (git(['status', '--porcelain', '--untracked-files=no'])) {
 }
 const lock = await acquire(remote, { forSha: git(['rev-parse', 'HEAD']), pid: process.pid });
 let code = 1;
+// The merge commit's message check runs commitlint through npx, which on Windows finds it only
+// when npm runs scripts through Git's sh (as a commit from a Git Bash shell does).
+const GIT_SH = 'C:/Program Files/Git/bin/sh.exe';
+const SCRIPT_SHELL =
+  process.platform === 'win32' && !process.env.npm_config_script_shell && fs.existsSync(GIT_SH)
+    ? { npm_config_script_shell: GIT_SH }
+    : {};
+
 try {
   git(['fetch', '--quiet', '--no-tags', remote, 'main']);
   const main = git(['rev-parse', 'FETCH_HEAD']);
@@ -26,7 +35,8 @@ try {
     console.log(`push-main: merging main (${main.slice(0, 8)}) into this branch first`);
     const m = spawnSync('git', ['merge', '--no-edit', main], {
       encoding: 'utf8',
-      stdio: 'inherit'
+      stdio: 'inherit',
+      env: { ...process.env, ...SCRIPT_SHELL }
     });
     if (m.status !== 0) {
       const conflicts = git(['diff', '--name-only', '--diff-filter=U']);
