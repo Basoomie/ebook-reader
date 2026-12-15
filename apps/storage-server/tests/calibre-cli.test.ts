@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { copyRealFixture, fingerprint } from './helpers/calibre-fixture';
 import { makeTempDir, spawnServer, SpawnedServer } from './helpers/spawn-server';
 import { serverEntry } from './helpers/test-build';
+import { until } from './helpers/wait';
 
 const SERVER_DIR = path.resolve(__dirname, '..');
 const TOKEN = 'legacy-token';
@@ -22,13 +23,14 @@ function cli(args: string[], env: Record<string, string>) {
   return { code: res.status, out: `${res.stdout}${res.stderr}` };
 }
 
-async function waitForOutput(server: SpawnedServer, text: string, count = 1, ms = 30_000) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (server.output().split(text).length - 1 >= count) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`timed out waiting for "${text}" x${count}:\n${server.output()}`);
+async function waitForOutput(server: SpawnedServer, text: string, count = 1) {
+  await until(
+    `"${text}" x${count} in the server's output`,
+    () => server.output().split(text).length - 1 >= count,
+    {
+      gone: server.gone,
+    },
+  );
 }
 
 describe('Calibre indexer end to end', () => {
@@ -85,7 +87,7 @@ describe('Calibre indexer end to end', () => {
 
       // Character counts (WP3b): the real counter in its own process, after the poll.
       expect(server.output()).toContain('Character counts: on, spec v1|Off|anchor');
-      await waitForOutput(server, 'Character counts: counted 5 in', 1, 90_000);
+      await waitForOutput(server, 'Character counts: counted 5 in');
       const counted = (await (
         await fetch(`${server.baseUrl}/api/v1/books`, { headers: auth })
       ).json()) as { books: { id: string; charCount: number; charCountStatus: string }[] };
@@ -100,7 +102,7 @@ describe('Calibre indexer end to end', () => {
       expect(cli(['counts', 'rebuild'], env).code).toBe(1);
       const recount = cli(['counts', 'rebuild', '--book', counted.books[0].id], env);
       expect(recount.out).toContain('1 book(s) will be counted again');
-      await waitForOutput(server, 'Character counts: counted 1 in', 1, 90_000);
+      await waitForOutput(server, 'Character counts: counted 1 in');
       expect(cli(['counts', 'retry'], env).out).toContain('0 failed book(s)');
 
       const run = cli(['index', 'run', id!], env);
@@ -114,7 +116,7 @@ describe('Calibre indexer end to end', () => {
       await server.stop();
     }
     expect(fingerprint(root)).toEqual(before);
-  }, 240_000);
+  });
 
   it('stays off, with everything else working, when the Calibre folder is writable', async () => {
     const { root } = copyRealFixture();

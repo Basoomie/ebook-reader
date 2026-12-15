@@ -217,7 +217,7 @@ describe('the time-limited worker thread', () => {
     expect(ticks).toBeGreaterThan(5);
     // A fresh worker answers the next run.
     expect((await runner.apply([fast], [plain('日本')]))[0].reading).toBe('にほん');
-  }, 30_000);
+  });
 });
 
 const track: Track = { envs: [], services: [] };
@@ -371,5 +371,5 @@ describe.skipIf(!HAS_FFMPEG)('the lists (routes)', () => {
       'The pronunciation fix pattern "^(a+)+$" took longer than 1 s on this book; change or remove it',
     );
     expect(await t.latestBook(HITSUJI)).toBeNull();
-  }, 60_000);
+  });
 });

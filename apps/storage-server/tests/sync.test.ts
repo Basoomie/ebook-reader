@@ -506,5 +506,5 @@ describe('sync CLI', () => {
     const { cursor } = (await t.pull(a.auth)).body;
     expect(cli(['sync', 'new-epoch'], env).code).toBe(0);
     expect((await t.pull(a.auth, { cursor })).status).toBe(409);
-  }, 120_000); // each CLI run loads the whole server
+  }); // each CLI run loads the whole server
 });

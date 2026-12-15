@@ -944,7 +944,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       makeTextEpub({ title: '三ツ星カラーズ 1', chapters: chaptersOf(21) }),
     );
     put('scan.pdf', '%PDF-1.4');
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -1554,7 +1554,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     ).lastInsertRowid;
     arrivals.withdrawPlaceholderProposals(['mg|manga'], lib);
     expect(left([later])).toBe(1);
-  }, 120_000);
+  });
 
   it('a converted book in Calibre gets Calibre’s metadata in its EPUB, once (sidecar 1.9.1)', async () => {
     const items = env.cleanupDb
@@ -1610,7 +1610,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       ) as { embedded?: unknown; embedTries?: number };
     expect(st(items[0].unit_id).embedded).toBe(1);
     expect(st(items[1].unit_id)).toMatchObject({ embedded: 'failed', embedTries: 3 });
-  }, 60_000);
+  });
 
   it('12b: a held book’s first and last pages are read once; the ISBN they print identifies it when openBD agrees', async () => {
     // Preview, so no run waits for the sidecar's adds (the On runs above are done with).

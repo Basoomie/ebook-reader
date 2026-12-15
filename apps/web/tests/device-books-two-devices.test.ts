@@ -60,7 +60,7 @@ describe('"On this device" between devices (real server)', () => {
     await syncAll(a, b);
     apiA = new LibraryApi(server.url, tokens[0]);
     apiB = new LibraryApi(server.url, tokens[1]);
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await server.stop();

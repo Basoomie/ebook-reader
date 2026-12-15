@@ -410,7 +410,7 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
         },
       })
       .expect(200);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -451,7 +451,7 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
     expect(gate.pictures).toMatchObject({ checked: 3, right: 3, wrong: [] });
     // Nothing written to Calibre.
     expect(env.cleanupDb.prepare('SELECT COUNT(*) AS n FROM batches').get()).toEqual({ n: 0 });
-  }, 180_000);
+  });
 
   it('the review row’s page: a small JPEG of the copy’s picture', async () => {
     const x = pair('LO', 'HI')!;
@@ -499,7 +499,7 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
     expect(after.picturesVersion).toBe(PICTURES_VERSION);
     expect(after.picturesRead).toBe(0);
     expect(pair('LO', 'HI')).toMatchObject({ class: 'duplicate', keep_id: ids.HI });
-  }, 180_000);
+  });
 
   it('page facts read before the colour measure: the colour of sampled pages, the file hash kept', async () => {
     // As the 3,914 books stage 3's Preview hashed: pages and file hash, no colour.
@@ -535,7 +535,7 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
     ) as { chroma?: number }[];
     expect(chroma.filter((c) => typeof c.chroma === 'number').length).toBe(12);
     expect(sha('HI')).toBe(before);
-  }, 180_000);
+  });
 
   it('stage 3’s labeled books count only in their own library (an id in another library is another book)', async () => {
     // A label naming book LO's id as an omnibus: in its own library (the primary) it counts.
@@ -575,7 +575,7 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
       }
     ).gate;
     expect(again.kinds.missed).toHaveLength(0);
-  }, 180_000);
+  });
 });
 
 // ---------------------------------------------------------------- the new arrivals
@@ -665,7 +665,7 @@ describe('manga D1: new picture books are checked by their pages before they are
       pictureEpub('ぶっく 2', await pages(600, 12, 800, 80)),
     );
     fs.writeFileSync(path.join(src, 'scan.pdf'), '%PDF-1.4');
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await env?.close();

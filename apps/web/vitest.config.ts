@@ -21,6 +21,9 @@ export default defineConfig({
       '../../tools/vitest-temp-dir.mjs',
       '../storage-server/tests/helpers/test-build-setup.ts'
     ],
-    testTimeout: 60_000
+    // Only a hang reaches these: a test waits for what it needs, never a fixed time, and must not
+    // fail because the PC is busy (storage-server tests/helpers/wait.ts; the user, 2026-12-14).
+    testTimeout: 300_000,
+    hookTimeout: 300_000
   }
 });

@@ -74,7 +74,7 @@ beforeAll(() => {
     write(template, `${SPLIT}/02.m4a`, 'b');
     write(template, `${GONE}/gone.m4a`, 'c');
   }
-}, 120_000);
+});
 
 afterAll(() => {
   if (template) fs.rmSync(template, { recursive: true, force: true });
@@ -274,7 +274,7 @@ describe.skipIf(!HAS_FFMPEG)('cutting sentence audio with ffmpeg', () => {
     expect(tail.status).toBe(200);
     expect(measure(bytes(tail)).duration).toBeLessThan(0.75);
     expectNothingWritten(t);
-  }, 60_000);
+  });
 
   it('cuts from the chosen file of a folder of several', async () => {
     const t = await clipEnv();
@@ -283,14 +283,14 @@ describe.skipIf(!HAS_FFMPEG)('cutting sentence audio with ffmpeg', () => {
     expect(res.status).toBe(200);
     expect(measure(bytes(res)).meanDb).toBeGreaterThan(-20);
     expectNothingWritten(t);
-  }, 60_000);
+  });
 
   it('refuses a start after the end of the audiobook', async () => {
     const t = await clipEnv();
     await t.link('ひとつ', SINGLE);
     const res = await t.clip('ひとつ', 'start=10&end=11');
     expect([res.status, errorCode(res)]).toEqual([400, 'out_of_range']);
-  }, 60_000);
+  });
 });
 
 // ---------------------------------------------------------------- refusals
@@ -370,7 +370,7 @@ describe('a cut that goes wrong', () => {
     const again = await t.clip('ひとつ', 'start=0&end=1');
     expect([again.status, errorCode(again)]).toEqual([504, 'timeout']);
     expectNothingWritten(t);
-  }, 20_000);
+  });
 
   it('reports a failure without server folders in the message', async () => {
     process.env.FAKE_CLIP_MODE = 'fail';
@@ -392,5 +392,5 @@ describe('a cut that goes wrong', () => {
     const res = await t.clip('ひとつ', 'start=0&end=1');
     expect([res.status, errorCode(res)]).toEqual([500, 'clip_failed']);
     expectNothingWritten(t);
-  }, 20_000);
+  });
 });

@@ -87,7 +87,7 @@ describe('stage 3 reader processes', () => {
       minEstimate: 0.05,
     });
     expect(idx.ok && idx.data.pairs.map((p) => [p.a, p.b])).toEqual([[1, 2]]);
-  }, 180_000);
+  });
 
   it('a closed pool answers "stopped"', async () => {
     const w = new Stage3Worker(

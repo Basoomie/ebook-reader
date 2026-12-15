@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { COUNTER_BUNDLE } from '../counts/counter-bundle';
 import type { DialoguePart, ScriptSegment } from './voice-map';
+import { ownCode } from '../own-code';
 
 export interface ScriptSentence {
   text: string;
@@ -45,9 +46,7 @@ export interface BookScript {
   chapters: ScriptChapter[];
 }
 
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const CHILD_SCRIPT = path.join(__dirname, `book-script-child${RUNNING_TS ? '.ts' : '.js'}`);
-const CHILD_EXEC_ARGV = RUNNING_TS ? ['-r', 'ts-node/register/transpile-only'] : [];
+const CHILD = ownCode(__filename, 'book-script-child');
 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 
 export type ScriptReader = (
@@ -58,9 +57,9 @@ export type ScriptReader = (
 /** Reads a book's script with the counter bundle in a child process. */
 export const readBookScript: ScriptReader = (file, { importOptions, maxSentence, timeoutMs }) =>
   new Promise((resolve, reject) => {
-    const child = fork(CHILD_SCRIPT, [COUNTER_BUNDLE], {
+    const child = fork(CHILD.file, [COUNTER_BUNDLE], {
       cwd: SERVER_ROOT,
-      execArgv: [...CHILD_EXEC_ARGV, '--max-old-space-size=2048'],
+      execArgv: [...CHILD.execArgv, '--max-old-space-size=2048'],
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
     try {

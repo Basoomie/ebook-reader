@@ -27,6 +27,7 @@ import { readEntryBytes } from '../uploads/epub-meta';
 import type { UploadStore } from '../uploads/upload-store';
 import { fileHashes, locateCalibreFile } from './file-hashes';
 import { getBookFileFor, type CatalogUser } from './queries';
+import { ownCode } from '../own-code';
 
 export const ILLUSTRATIONS_DIRNAME = 'illustrations';
 /** Thumbnail height in px (the strip shows them at most ~220 px high, sharp on 2x screens). */
@@ -98,17 +99,15 @@ export function imageType(entry: string): string {
   return IMAGE_TYPES[path.extname(entry).toLowerCase()] ?? 'application/octet-stream';
 }
 
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const CHILD_SCRIPT = path.join(__dirname, `illustrations-child${RUNNING_TS ? '.ts' : '.js'}`);
-const CHILD_EXEC_ARGV = RUNNING_TS ? ['-r', 'ts-node/register/transpile-only'] : [];
+const CHILD = ownCode(__filename, 'illustrations-child');
 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 
 /** Reads a book's illustrations list with the counter bundle in a child process. */
 export const readIllustrations: ListReader = (file, importOptions, timeoutMs) =>
   new Promise((resolve, reject) => {
-    const child = fork(CHILD_SCRIPT, [COUNTER_BUNDLE], {
+    const child = fork(CHILD.file, [COUNTER_BUNDLE], {
       cwd: SERVER_ROOT,
-      execArgv: [...CHILD_EXEC_ARGV, '--max-old-space-size=2048'],
+      execArgv: [...CHILD.execArgv, '--max-old-space-size=2048'],
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
     try {

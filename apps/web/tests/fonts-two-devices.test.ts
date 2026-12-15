@@ -127,7 +127,7 @@ describe('custom fonts between devices (real server)', () => {
     await a.open();
     await b.open();
     await syncAll(a, b);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

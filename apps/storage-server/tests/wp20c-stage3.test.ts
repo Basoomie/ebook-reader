@@ -184,7 +184,7 @@ describe('stage 3: content duplicates', () => {
         pacing: { batchSize: 500, maxBatchPercent: 10 },
       })
       .expect(200);
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -324,7 +324,7 @@ describe('stage 3: content duplicates', () => {
     const status = (await request(env.app).get('/api/v1/cleanup/status').set(auth(user))).body;
     expect(status.stage3.waiting).toBe('Preview: nothing is changed in Calibre');
     expect(status.stage3.gate.passed).toBe(true);
-  }, 120_000);
+  });
 
   it('a decision on a review pair turns into a removal; a re-run adds nothing twice', async () => {
     const t = await pairOf('T1', 'T2');
@@ -348,7 +348,7 @@ describe('stage 3: content duplicates', () => {
       .get('/api/v1/cleanup/proposals?stage=3&state=proposed&limit=50')
       .set(auth(user));
     expect(again.body.total).toBe(5);
-  }, 120_000);
+  });
 
   it('On: one removal batch through stage 1’s path, the handoff and Undo', async () => {
     await request(env.app)
@@ -492,7 +492,7 @@ describe('stage 3: content duplicates', () => {
     env.service.batches.checkIngested();
     expect(getStage(env.cleanupDb, env.libraryId(), 3).pauseReason).toBeNull();
     expect(env.readerBook(uuids.A1)).toEqual({ bookId: a1Reader, missing: false });
-  }, 120_000);
+  });
 
   it('a copy whose file changed after the analysis pauses the stage; nothing is removed', async () => {
     // Fresh analysis (the undone copies are not proposed again), then edit a kept file.
@@ -544,7 +544,7 @@ describe('stage 3: content duplicates', () => {
       "A copy's file changed since the analysis",
     ]);
     expect(fs.existsSync(env.lib.epubFile(extra))).toBe(true);
-  }, 120_000);
+  });
 
   it("a preview whose marker stage 2 took out of Calibre's title is still a preview", async () => {
     await request(env.app).post('/api/v1/cleanup/stages/3/resume').set(auth(user)).expect(200);
@@ -601,5 +601,5 @@ describe('stage 3: content duplicates', () => {
       .get('/api/v1/cleanup/proposals?stage=3&state=proposed&limit=50')
       .set(auth(user));
     expect(props.body.items.map((i: { calibre_id: number }) => i.calibre_id)).not.toContain(pv);
-  }, 120_000);
+  });
 });

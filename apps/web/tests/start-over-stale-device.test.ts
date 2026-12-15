@@ -116,7 +116,7 @@ describe('Start over on a device whose mirror is behind (real server)', () => {
     registerBookStateSync(b.engine);
     await a.sync();
     await b.sync();
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

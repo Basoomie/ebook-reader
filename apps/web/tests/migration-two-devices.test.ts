@@ -31,6 +31,7 @@ import {
   statRow
 } from '../../storage-server/tests/helpers/epub-fixture';
 import { Device, tempDir, TestServer } from './helpers/sync-harness';
+import { until } from '../../storage-server/tests/helpers/wait';
 
 const FIXTURE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -99,17 +100,9 @@ const uuids: Record<string, string> = {};
 let dir1 = '';
 let dir2 = '';
 
-async function waitFor<T>(
-  fn: () => Promise<T | null | undefined | false>,
-  ms = 60_000
-): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const value = await fn();
-    if (value) return value as T;
-    if (Date.now() > until) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+/** Waits for what `fn` looks at (no deadline of its own: storage-server tests/helpers/wait.ts). */
+function waitFor<T>(fn: () => Promise<T | null | undefined | false>): Promise<T> {
+  return until('the awaited state', fn, { every: 300 });
 }
 
 beforeAll(async () => {
@@ -171,9 +164,7 @@ beforeAll(async () => {
   await desktop.sync();
   await phone.sync();
   desktopApi = new MigrationApi(server.url, tokens[0], 20);
-  // A server start (39.7 s with 20 starting at once) and at least four CLI runs (6.8 s each
-  // alone) on the Windows PC, 2026-12-14: past 120 s in the whole web suite.
-}, 240_000);
+});
 
 afterAll(async () => {
   await server.stop();
@@ -300,5 +291,5 @@ describe('migration with two devices against the real server', () => {
     server.cli('migration', 'undo');
     await phone.sync();
     expect(await legacyBookIdForTitle(phone.engine, T1)).toBeNull();
-  }, 120_000);
+  });
 });

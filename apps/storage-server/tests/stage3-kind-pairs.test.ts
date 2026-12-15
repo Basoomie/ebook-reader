@@ -194,7 +194,7 @@ describe('rules 5: stage 3 measures the pairs it decided from their titles', () 
     };
     await made.setup();
     user = env.userToken();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();

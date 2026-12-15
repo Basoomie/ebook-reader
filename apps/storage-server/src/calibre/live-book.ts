@@ -12,10 +12,10 @@
  *   keeps answering. `lookupLiveBookSync` is only for the few callers that must stay
  *   synchronous; give it the Calibre id.
  */
-import path from 'path';
-import { Worker } from 'worker_threads';
+import type { Worker } from 'worker_threads';
 import { readLiveBook, type LiveBook, type LiveBookKey } from './live-book-read';
 import { openSourceDatabase } from './source-fs';
+import { ownCode, startOwnWorker } from '../own-code';
 
 export type { LiveBook, LiveBookKey } from './live-book-read';
 
@@ -24,8 +24,7 @@ const BUSY_TIMEOUT_MS = 3000;
 /** A lookup not answered in this time fails, and the thread is started again. */
 const LOOKUP_LIMIT_MS = 120_000;
 
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const WORKER_FILE = path.join(__dirname, `live-book-worker${RUNNING_TS ? '.ts' : '.js'}`);
+const WORKER = ownCode(__filename, 'live-book-worker');
 
 /** The book now, read on the calling thread. Throws when the database can't be read. */
 export function lookupLiveBookSync(
@@ -72,12 +71,7 @@ function failAll(err: Error): void {
 }
 
 function startWorker(): Worker {
-  const w = RUNNING_TS
-    ? new Worker(
-        `require('ts-node/register/transpile-only'); require(${JSON.stringify(WORKER_FILE)});`,
-        { eval: true },
-      )
-    : new Worker(WORKER_FILE);
+  const w = startOwnWorker(WORKER);
   // Never keeps the process alive on its own (tests, shutdown).
   w.unref();
   w.on('message', (reply: LookupReply) => {

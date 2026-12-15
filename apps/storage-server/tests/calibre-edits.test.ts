@@ -427,8 +427,7 @@ describe('the user’s edits through the apply sidecar', () => {
     const detail = await request(env.app).get(`/api/v1/books/${id}`).set(auth(user)).expect(200);
     expect(detail.body).toMatchObject({ title: '新しい題名', rating: 9, languages: ['jpn'] });
     // The index saw the writes: they are the edit's, not "Changed in Calibre".
-    env.service.sortChanges();
-    await new Promise((res) => setTimeout(res, 50));
+    await sortedOut();
     expect(env.cleanupDb.prepare('SELECT COUNT(*) n FROM calibre_seen_changes').get()).toEqual({
       n: 0,
     });
@@ -605,8 +604,7 @@ describe('the user’s edits through the apply sidecar', () => {
     const id = book(ids.A);
     env.lib.setTitle(ids.A, 'Calibreで直した題名');
     await env.index();
-    env.service.sortChanges();
-    await new Promise((res) => setTimeout(res, 50));
+    await sortedOut();
     const seen = env.cleanupDb
       .prepare('SELECT field, kind, new_json FROM calibre_seen_changes')
       .all();
@@ -728,6 +726,15 @@ describe('the user’s edits through the apply sidecar', () => {
    * second: two writes to one book within a second can't be told apart (a person's edits are
    * seconds apart). Each cover save in these tests waits for the next second.
    */
+  /**
+   * Waits until the changes the index saw are sorted out. A pass already running (started by the
+   * index) may predate the last rows: the second call then sorts out what is left.
+   */
+  const sortedOut = async () => {
+    await env.service.sortChanges();
+    await env.service.sortChanges();
+  };
+
   const nextSecond = () => new Promise((r) => setTimeout(r, 1005 - (Date.now() % 1000)));
 
   async function newCover(id: string, pic: Buffer, w: Worker) {
@@ -844,17 +851,7 @@ describe('the user’s edits through the apply sidecar', () => {
     await env.lib.setCover(ids.A, 150);
     // (a flat picture: the archive keeps it whatever it looks like)
     await env.index();
-    env.service.sortChanges();
-    for (let i = 0; i < 50; i++) {
-      await new Promise((res) => setTimeout(res, 20));
-      if (
-        env.service.coverArchive.list({
-          libraryId: env.readerBook(uuidOf(ids.A))!.libraryId,
-          uuid: uuidOf(ids.A),
-        }).length
-      )
-        break;
-    }
+    await sortedOut();
     const list = await request(env.app)
       .get(`/api/v1/books/${id}/calibre-edit/covers`)
       .set(auth(user))

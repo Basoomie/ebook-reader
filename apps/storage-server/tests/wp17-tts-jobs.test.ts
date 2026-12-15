@@ -534,5 +534,5 @@ describe('the real book script (the reader import in a child process)', () => {
       { text: '近い！', reading: '近い！', ruby: [], position: 4, paragraphEnd: true },
     ]);
     expect(script.characters).toBe(8);
-  }, 120_000);
+  });
 });

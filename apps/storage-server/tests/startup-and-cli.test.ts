@@ -8,11 +8,10 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir, runUntilExit, spawnServer } from './helpers/spawn-server';
 import { serverEntry } from './helpers/test-build';
+import { until } from './helpers/wait';
 
 const SERVER_DIR = path.resolve(__dirname, '..');
 const TOKEN = 'legacy-token';
-/** Each CLI run loads the whole server (7.5 s on the Windows PC, 2026-12-14). */
-const CLI_TEST_MS = 120_000;
 
 function cli(args: string[], env: Record<string, string>) {
   const res = spawnSync(process.execPath, [serverEntry('cli'), ...args], {
@@ -44,16 +43,14 @@ describe('server startup', () => {
       expect(server.output()).toContain('AUTH_TOKEN is set but no longer used');
 
       // Catch-up snapshot on first start.
-      const deadline = Date.now() + 10_000;
-      let snaps: string[] = [];
-      while (Date.now() < deadline) {
-        snaps = fs.existsSync(path.join(dbDir, 'snapshots'))
+      const snapsNow = () =>
+        fs.existsSync(path.join(dbDir, 'snapshots'))
           ? fs.readdirSync(path.join(dbDir, 'snapshots'))
           : [];
-        if (snaps.some((s) => s.endsWith('Z.db'))) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      expect(snaps.filter((s) => /^ttsu-\d{8}-\d{6}Z\.db$/.test(s))).toHaveLength(1);
+      // Waits for ttsu.db's own: the cleanup database's snapshot may be made first.
+      const ttsuSnapshots = () => snapsNow().filter((s) => /^ttsu-\d{8}-\d{6}Z\.db$/.test(s));
+      await until('the first snapshot', () => ttsuSnapshots().length > 0, { gone: server.gone });
+      expect(ttsuSnapshots()).toHaveLength(1);
       expect(server.output()).toContain('CORS origin: http://tower:3080');
       expect(server.output()).not.toContain('allows any origin');
     } finally {
@@ -124,111 +121,99 @@ describe('server startup', () => {
 });
 
 describe('token CLI', () => {
-  it(
-    'creates, lists and revokes tokens that the running server honors',
-    async () => {
-      const dbDir = makeTempDir('db');
-      const dataDir = makeTempDir('data');
-      const env = { DB_DIR: dbDir, DATA_DIR: dataDir };
-      const server = await spawnServer({ AUTH_TOKEN: TOKEN, ...env });
-      try {
-        const created = cli(['token', 'create', 'My', 'Phone'], env);
-        expect(created.code, created.out).toBe(0);
-        const token = created.out.match(/ttsu_[A-Za-z0-9_-]{43}/)?.[0];
-        expect(token).toBeTruthy();
-        const id = created.out.match(/\(id ([0-9a-f-]{36})\)/)?.[1];
-        expect(id).toBeTruthy();
+  it('creates, lists and revokes tokens that the running server honors', async () => {
+    const dbDir = makeTempDir('db');
+    const dataDir = makeTempDir('data');
+    const env = { DB_DIR: dbDir, DATA_DIR: dataDir };
+    const server = await spawnServer({ AUTH_TOKEN: TOKEN, ...env });
+    try {
+      const created = cli(['token', 'create', 'My', 'Phone'], env);
+      expect(created.code, created.out).toBe(0);
+      const token = created.out.match(/ttsu_[A-Za-z0-9_-]{43}/)?.[0];
+      expect(token).toBeTruthy();
+      const id = created.out.match(/\(id ([0-9a-f-]{36})\)/)?.[1];
+      expect(id).toBeTruthy();
 
-        const me = await fetch(`${server.baseUrl}/api/v1/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        expect(me.status).toBe(200);
-        expect(((await me.json()) as any).token.label).toBe('My Phone');
+      const me = await fetch(`${server.baseUrl}/api/v1/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(me.status).toBe(200);
+      expect(((await me.json()) as any).token.label).toBe('My Phone');
 
-        const listed = cli(['token', 'list'], env);
-        expect(listed.out).toContain('label="My Phone"');
-        expect(listed.out).toContain('active');
-        expect(listed.out).not.toContain(token!);
+      const listed = cli(['token', 'list'], env);
+      expect(listed.out).toContain('label="My Phone"');
+      expect(listed.out).toContain('active');
+      expect(listed.out).not.toContain(token!);
 
-        expect(cli(['token', 'revoke', id!], env).code).toBe(0);
-        const after = await fetch(`${server.baseUrl}/api/v1/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        expect(after.status).toBe(401);
-        expect(cli(['token', 'revoke', id!], env).code).toBe(1);
+      expect(cli(['token', 'revoke', id!], env).code).toBe(0);
+      const after = await fetch(`${server.baseUrl}/api/v1/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(after.status).toBe(401);
+      expect(cli(['token', 'revoke', id!], env).code).toBe(1);
 
-        // WP16: a GPU worker token reaches the worker's routes only.
-        const worker = cli(['token', 'worker', 'PC', 'GPU', 'worker'], env);
-        expect(worker.code, worker.out).toBe(0);
-        const workerToken = worker.out.match(/ttsu_[A-Za-z0-9_-]{43}/)?.[0];
-        const asWorker = async (p: string, method = 'GET') => {
-          const go = () =>
-            fetch(`${server.baseUrl}/api/v1${p}`, {
-              method,
-              headers: { Authorization: `Bearer ${workerToken}` },
-            });
-          // The CLI call can outlast the server's keep-alive: a reused socket may be reset.
-          try {
-            return await go();
-          } catch {
-            return go();
-          }
-        };
-        expect((await asWorker('/me')).status).toBe(403);
-        // The worker routes answer (503: no audiobooks folder on this test server).
-        expect((await asWorker('/worker/claim', 'POST')).status).toBe(503);
-        expect(cli(['token', 'list'], env).out).toMatch(/label="PC GPU worker"\s+scope=worker/);
-      } finally {
-        await server.stop();
-      }
-    },
-    CLI_TEST_MS,
-  );
+      // WP16: a GPU worker token reaches the worker's routes only.
+      const worker = cli(['token', 'worker', 'PC', 'GPU', 'worker'], env);
+      expect(worker.code, worker.out).toBe(0);
+      const workerToken = worker.out.match(/ttsu_[A-Za-z0-9_-]{43}/)?.[0];
+      const asWorker = async (p: string, method = 'GET') => {
+        const go = () =>
+          fetch(`${server.baseUrl}/api/v1${p}`, {
+            method,
+            headers: { Authorization: `Bearer ${workerToken}` },
+          });
+        // The CLI call can outlast the server's keep-alive: a reused socket may be reset.
+        try {
+          return await go();
+        } catch {
+          return go();
+        }
+      };
+      expect((await asWorker('/me')).status).toBe(403);
+      // The worker routes answer (503: no audiobooks folder on this test server).
+      expect((await asWorker('/worker/claim', 'POST')).status).toBe(503);
+      expect(cli(['token', 'list'], env).out).toMatch(/label="PC GPU worker"\s+scope=worker/);
+    } finally {
+      await server.stop();
+    }
+  });
 
-  it(
-    'makes a pairing code the running server trades for a token',
-    async () => {
-      const dbDir = makeTempDir('db');
-      const dataDir = makeTempDir('data');
-      const env = { DB_DIR: dbDir, DATA_DIR: dataDir, PAIR_CODE_MINUTES: '5' };
-      const server = await spawnServer({ AUTH_TOKEN: TOKEN, ...env });
-      try {
-        const paired = cli(['token', 'pair', 'Boox'], env);
-        expect(paired.code, paired.out).toBe(0);
-        expect(paired.out).toContain('within 5 minute(s)');
-        const code = paired.out.match(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/m)?.[0];
-        expect(code).toBeTruthy();
+  it('makes a pairing code the running server trades for a token', async () => {
+    const dbDir = makeTempDir('db');
+    const dataDir = makeTempDir('data');
+    const env = { DB_DIR: dbDir, DATA_DIR: dataDir, PAIR_CODE_MINUTES: '5' };
+    const server = await spawnServer({ AUTH_TOKEN: TOKEN, ...env });
+    try {
+      const paired = cli(['token', 'pair', 'Boox'], env);
+      expect(paired.code, paired.out).toBe(0);
+      expect(paired.out).toContain('within 5 minute(s)');
+      const code = paired.out.match(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/m)?.[0];
+      expect(code).toBeTruthy();
 
-        const res = await fetch(`${server.baseUrl}/api/v1/pair`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code }),
-        });
-        expect(res.status).toBe(200);
-        const { token } = (await res.json()) as { token: string };
-        const me = await fetch(`${server.baseUrl}/api/v1/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        expect(((await me.json()) as any).token.label).toBe('Boox');
-        expect(cli(['token', 'list'], env).out).toContain('label="Boox"');
-        expect(cli(['thumbs', 'rotate-key'], env).code).toBe(0);
-      } finally {
-        await server.stop();
-      }
-    },
-    CLI_TEST_MS,
-  );
+      const res = await fetch(`${server.baseUrl}/api/v1/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      expect(res.status).toBe(200);
+      const { token } = (await res.json()) as { token: string };
+      const me = await fetch(`${server.baseUrl}/api/v1/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(((await me.json()) as any).token.label).toBe('Boox');
+      expect(cli(['token', 'list'], env).out).toContain('label="Boox"');
+      expect(cli(['thumbs', 'rotate-key'], env).code).toBe(0);
+    } finally {
+      await server.stop();
+    }
+  });
 
-  it(
-    'fails clearly on bad usage or a missing database folder',
-    () => {
-      const env = { DB_DIR: makeTempDir('db'), DATA_DIR: makeTempDir('data') };
-      expect(cli([], env).code).toBe(1);
-      expect(cli(['token', 'create'], env).out).toContain('needs a label');
-      const missing = cli(['token', 'list'], { ...env, DB_DIR: path.join(env.DB_DIR, 'nope') });
-      expect(missing.code).toBe(1);
-      expect(missing.out).toContain('DB_DIR does not exist');
-    },
-    CLI_TEST_MS,
-  );
+  it('fails clearly on bad usage or a missing database folder', () => {
+    const env = { DB_DIR: makeTempDir('db'), DATA_DIR: makeTempDir('data') };
+    expect(cli([], env).code).toBe(1);
+    expect(cli(['token', 'create'], env).out).toContain('needs a label');
+    const missing = cli(['token', 'list'], { ...env, DB_DIR: path.join(env.DB_DIR, 'nope') });
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain('DB_DIR does not exist');
+  });
 });

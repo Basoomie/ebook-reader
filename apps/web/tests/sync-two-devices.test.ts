@@ -33,11 +33,24 @@ describe('two devices diverging offline (real server)', () => {
     bookId = seeded.bookId;
     tokens = seeded.tokens;
     await server.start();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await server.stop();
   });
+
+  /**
+   * Waits until `device` would stamp an edit after `stamp`. An edit is stamped with the device's
+   * clock plus its estimate of the server's offset, which is off by up to half a round trip (long
+   * on a busy PC): waiting for the device's own stamp clock, not a fixed time, keeps "the later
+   * edit" later however busy the PC is.
+   */
+  async function stampsAfter(device: Device, stamp: number) {
+    const { clockOffsetMs } = await device.engine.getMeta();
+    // +2: the stamp is rounded, and a timer may fire up to 1 ms early.
+    const wait = stamp + 2 - (Date.now() + device.clockSkewMs + clockOffsetMs);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  }
 
   /** A fresh pair of devices per test (tokens are single-device). */
   async function pair() {
@@ -63,8 +76,8 @@ describe('two devices diverging offline (real server)', () => {
       const id = `global:scenario1${order.join('')}`;
       a.online = false;
       b.online = false;
-      await a.engine.write('setting', id, { value: 'from A' });
-      await new Promise((r) => setTimeout(r, 50));
+      const fromA = await a.engine.write('setting', id, { value: 'from A' });
+      await stampsAfter(b, fromA.updatedAt);
       await b.engine.write('setting', id, { value: 'from B' });
       a.online = true;
       b.online = true;
@@ -87,8 +100,8 @@ describe('two devices diverging offline (real server)', () => {
 
     a.online = false;
     b.online = false;
-    await a.engine.write('setting', id, {}, { deleted: true });
-    await new Promise((r) => setTimeout(r, 50));
+    const deleted = await a.engine.write('setting', id, {}, { deleted: true });
+    await stampsAfter(b, deleted.updatedAt);
     await b.engine.write('setting', id, { value: 2 });
     a.online = true;
     b.online = true;
@@ -100,8 +113,8 @@ describe('two devices diverging offline (real server)', () => {
 
     a.online = false;
     b.online = false;
-    await b.engine.write('setting', id, { value: 3 });
-    await new Promise((r) => setTimeout(r, 50));
+    const three = await b.engine.write('setting', id, { value: 3 });
+    await stampsAfter(a, three.updatedAt);
     await a.engine.write('setting', id, {}, { deleted: true });
     a.online = true;
     b.online = true;
@@ -196,7 +209,7 @@ describe('two devices diverging offline (real server)', () => {
     const stored = await b.engine.get('setting', id);
     expect(stored!.updatedAt).toBeLessThan(Date.now() + 2 * DAY - 60_000);
 
-    await new Promise((r) => setTimeout(r, 50));
+    await stampsAfter(a, stored!.updatedAt);
     await a.engine.write('setting', id, { value: 'A, later' });
     await a.sync();
     await b.sync();
@@ -259,9 +272,7 @@ describe('two devices diverging offline (real server)', () => {
     expect(await a.setting('global:scenario7-old')).toBe('before snapshot');
     const posOnA = await a.engine.get('position', `${bookId}:${b.engine.deviceId}`);
     expect(posOnA?.data.charPos).toBe(777);
-    // Two server starts (39.7 s each with 20 starting at once) and three CLI runs (6.8 s each
-    // alone) on the Windows PC, 2026-12-14: past the default 60 s in the whole web suite.
-  }, 180_000);
+  });
 
   it('8. an edit made while a push is in flight stays queued and syncs next time', async () => {
     await pair();

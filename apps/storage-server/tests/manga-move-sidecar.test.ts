@@ -130,10 +130,7 @@ describe("calibre's comic renames (1.9.2)", () => {
   });
 });
 
-// Each test runs the server in this process and its stand-in calibredb: about 33 Node
-// program starts and 14 snapshot-worker threads (ts-node) per test. Measured 2026-12-14 on the
-// Windows PC: slowest test 27.7 s (median 19.6 s).
-describe('the sidecar moves books', { timeout: 60_000 }, () => {
+describe('the sidecar moves books', () => {
   let env: CleanupEnv;
   let manga: LibraryFixture;
   let server: http.Server;

@@ -37,7 +37,7 @@ describe('"Continue from...?" between two devices (real server)', () => {
   beforeAll(async () => {
     ({ bookId, tokens } = seedServer(server, 12));
     await server.start();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await server.stop();

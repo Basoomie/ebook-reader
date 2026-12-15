@@ -1856,5 +1856,5 @@ describe.skipIf(!HAS_TOOLS)('sample audio with ffmpeg and fpcalc', () => {
       class: 'unknown',
       review_reason: 'editions compared',
     });
-  }, 240_000);
+  });
 });

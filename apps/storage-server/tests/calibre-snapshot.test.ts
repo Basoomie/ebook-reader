@@ -275,7 +275,7 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
     } finally {
       stop();
     }
-  }, 60_000);
+  });
 
   it('returns the SHA-256 of the copy when asked', async () => {
     const source = bigDatabase(2);
@@ -380,7 +380,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     expect(v).toBeGreaterThan(30);
     expect(lockFree).toBeGreaterThan(0);
     expect(lockFree + locked).toBe(30);
-  }, 120_000);
+  });
 
   it('a lock-free copy never makes Calibre wait; a backup holds the lock in short steps', async () => {
     const source = bigDatabase(80);
@@ -446,7 +446,7 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     } finally {
       calibre.close();
     }
-  }, 60_000);
+  });
 
   it('a backup begun while Calibre holds its write lock waits for it, never ends with no copy', async () => {
     // SQLite reports 0 pages remaining for a refused first step, and better-sqlite3 then ended

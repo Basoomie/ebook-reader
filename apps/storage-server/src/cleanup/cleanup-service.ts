@@ -1999,7 +1999,7 @@ export class CleanupService {
   private async round(): Promise<void> {
     this.batches.expireLeases();
     this.batches.checkIngested();
-    this.sortChanges();
+    void this.sortChanges();
     // Manga part B: every library the cleanup works on, the primary one first.
     for (const target of this.cleanupLibraries()) {
       if (this.stopped) return;
@@ -3154,9 +3154,11 @@ export class CleanupService {
    * What the reader's index saw change in Calibre, sorted out in chunks of 500 that yield to the
    * event loop between them (never blocks a request for long). Called after every index and on
    * every round while rows wait (a change of a book in an unfinished batch waits for it).
+   * Resolves when the pass (this one, or the one already running) is done.
    */
-  sortChanges(): void {
-    if (this.attributing || this.stopped) return;
+  sortChanges(): Promise<void> {
+    if (this.attributing) return this.attributing;
+    if (this.stopped) return Promise.resolve();
     let pending = false;
     let covers = false;
     try {
@@ -3164,10 +3166,10 @@ export class CleanupService {
       covers = this.db.prepare('SELECT 1 FROM cover_archive_wanted LIMIT 1').get() !== undefined;
     } catch (err) {
       this.logError('Cleanup: reading the changes the index saw failed:', err);
-      return;
+      return Promise.resolve();
     }
-    if (!pending && !covers) return;
-    this.attributing = (async () => {
+    if (!pending && !covers) return Promise.resolve();
+    const pass = (async () => {
       try {
         for (let i = 0; pending && i < 200 && !this.stopped; i++) {
           const r = this.attribution.drain(500);
@@ -3189,6 +3191,8 @@ export class CleanupService {
         this.attributing = null;
       }
     })();
+    this.attributing = pass;
+    return pass;
   }
 
   /**

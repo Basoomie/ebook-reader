@@ -248,7 +248,7 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
       if (pageRows === 1) referenceTurns = turns;
     }
     expect(referenceTurns).toBeGreaterThan(50);
-  }, 120_000);
+  });
 
   it('after a restart at any turn: the same result, and nothing to apply before it', async () => {
     const points = new Set<number>([1, 2, 3, referenceTurns - 1, referenceTurns]);
@@ -315,7 +315,7 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
       expect(dump(db), `decided at the group's turn ${at}`).toEqual(expected);
       db.close();
     }
-  }, 120_000);
+  });
 
   it('an analysis started meanwhile is never written over', async () => {
     for (const phase of ['reclassify', 'group'] as const) {
@@ -347,5 +347,5 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
       expect(getStage(db, lib, 3).state).toBe('analysing');
       db.close();
     }
-  }, 120_000);
+  });
 });

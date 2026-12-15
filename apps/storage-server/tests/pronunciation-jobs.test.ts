@@ -241,7 +241,7 @@ describe.skipIf(!HAS_FFMPEG)("the book page's text check and version note", () =
       fileName: '羊と鋼の森.m4b',
     });
     expect((await check(t)).audiobook).toEqual({ version: 1, madeWithCurrentFixes: true });
-  }, 60_000);
+  });
 });
 
 describe('the real book script with fixes', () => {
@@ -291,5 +291,5 @@ describe('the real book script with fixes', () => {
       'シイナまっぴる。',
     ]);
     expect(res.body.job.params.fixes).toMatchObject({ book: 1, global: 1, places: 3 });
-  }, 120_000);
+  });
 });

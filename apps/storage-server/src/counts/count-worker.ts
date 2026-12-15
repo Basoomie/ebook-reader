@@ -8,6 +8,7 @@ import { ChildProcess, fork } from 'child_process';
 import os from 'os';
 import path from 'path';
 import type { CountImportOptions } from './counter-bundle';
+import { ownCode } from '../own-code';
 
 export type CountErrorCode = 'file_missing' | 'read_error' | 'bad_epub' | 'timeout' | 'crashed';
 
@@ -58,11 +59,7 @@ export interface CountWorkerOptions {
   log?: (message: string) => void;
 }
 
-// Compiled server: dist/counts/count-child.js. Tests and `npm run dev` run the
-// TypeScript sources, so the child needs ts-node too.
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const CHILD_SCRIPT = path.join(__dirname, `count-child${RUNNING_TS ? '.ts' : '.js'}`);
-const CHILD_EXEC_ARGV = RUNNING_TS ? ['-r', 'ts-node/register/transpile-only'] : [];
+const CHILD = ownCode(__filename, 'count-child');
 /** The server package (src/.. or dist/..), so the child resolves its modules there. */
 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -154,8 +151,8 @@ export class CountWorker {
     if (this.child) return Promise.resolve(this.child);
     if (this.starting) return this.starting;
     this.stderrTail = '';
-    const child = fork(CHILD_SCRIPT, [this.opts.counterFile], {
-      execArgv: [...CHILD_EXEC_ARGV, `--max-old-space-size=${this.opts.maxMemoryMb}`],
+    const child = fork(CHILD.file, [this.opts.counterFile], {
+      execArgv: [...CHILD.execArgv, `--max-old-space-size=${this.opts.maxMemoryMb}`],
       cwd: SERVER_ROOT,
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       serialization: 'json',

@@ -7,9 +7,9 @@
  * again for the next run) and the caller gets FixTimeoutError naming the entry that was
  * running. Runs one at a time, in order.
  */
-import path from 'path';
-import { Worker } from 'worker_threads';
+import type { Worker } from 'worker_threads';
 import type { FixEntry, FixSentence, SentenceResult } from './fix-rules';
+import { ownCode, startOwnWorker } from '../own-code';
 
 export class FixTimeoutError extends Error {
   constructor(
@@ -32,9 +32,7 @@ interface Pending {
   entryId: number | null;
 }
 
-// Under ts-node (dev, tests) the worker is TypeScript too.
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const WORKER_FILE = path.join(__dirname, `fix-worker${RUNNING_TS ? '.ts' : '.js'}`);
+const WORKER = ownCode(__filename, 'fix-worker');
 
 export class FixRunner {
   private worker: Worker | null = null;
@@ -82,12 +80,7 @@ export class FixRunner {
 
   private ensureWorker(): Promise<Worker> {
     if (this.ready) return this.ready;
-    const worker = RUNNING_TS
-      ? new Worker(
-          `require('ts-node/register/transpile-only'); require(${JSON.stringify(WORKER_FILE)});`,
-          { eval: true },
-        )
-      : new Worker(WORKER_FILE);
+    const worker = startOwnWorker(WORKER);
     worker.unref();
     let started: (w: Worker) => void = () => undefined;
     let failed: (err: Error) => void = () => undefined;

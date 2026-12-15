@@ -681,7 +681,7 @@ describe('stage 4: online sources (Preview)', () => {
       (getStage(env.cleanupDb, env.libraryId(), 4).progress as { amazonSweep?: { phase: string } })
         .amazonSweep?.phase,
     ).toBe('done');
-  }, 120_000);
+  });
 
   it('asks Bookmeter’s plain index, and asks again for books the v2 index found nothing for', async () => {
     const fetchToken = createApplyToken(env.cleanupDb, 'fetch', Date.now(), 'fetch').token;
@@ -825,7 +825,7 @@ describe('stage 4: online sources (Preview)', () => {
         }
       ).bookwalkerRetry,
     ).toMatchObject({ phase: 'done', books: 1 });
-  }, 120_000);
+  });
 
   it("asks each site again as soon as its pace allows, and an answer runs no other stage's round", async () => {
     // Found live 2026-11-17: every site ran 1.3-2 s over its pace (a claim once a second, and a
@@ -915,7 +915,7 @@ describe('stage 4: online sources (Preview)', () => {
     }
     // The 10 answers woke stage 4 only: stages 1-3 ran in no round (no timer in the test).
     expect(otherRounds).toBe(0);
-  }, 60_000);
+  });
 
   it('asks a slow site two at a time at its pace when set to, never more', async () => {
     // Found 2026-11-19: Bookmeter answers in about a second, so one request at a time ran at
@@ -983,7 +983,7 @@ describe('stage 4: online sources (Preview)', () => {
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(490);
     const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
     expect(mean).toBeLessThan(1000);
-  }, 60_000);
+  });
 
   it('asks a restarted fetcher’s requests again at once, not after their leases', async () => {
     // Found live 2026-11-18: a VPN switch every 15 minutes restarts the fetch container; every
@@ -1056,7 +1056,7 @@ describe('stage 4: online sources (Preview)', () => {
       .prepare("SELECT state, attempts FROM fetch_requests WHERE key = 'stuck'")
       .get() as { state: string; attempts: number };
     expect(row.state).toBe('done');
-  }, 60_000);
+  });
 
   it("counts the library's present books once until the catalog changes", () => {
     const lib = env.libraryId();

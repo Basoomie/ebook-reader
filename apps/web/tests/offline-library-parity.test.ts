@@ -250,7 +250,7 @@ describe('offline Library answers like the server (real server)', () => {
       items: itemsByCollection(await device.engine.getAll(COLLECTION_ITEM_KIND)),
       audioOnDevice: audioIds
     }));
-  }, 180_000);
+  });
 
   afterAll(async () => {
     device?.engine.close();

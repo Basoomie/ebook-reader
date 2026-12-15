@@ -788,7 +788,7 @@ describe('the writer (the only code that writes audiobook files)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-describe('the build through the linking sidecar', { timeout: 120_000 }, () => {
+describe('the build through the linking sidecar', () => {
   let close: (() => Promise<void>) | null = null;
   afterEach(async () => {
     await close?.();

@@ -39,7 +39,7 @@ function li(it: Item): string {
   const authors = it.authors
     .map((a) => `<li><a href="/search?author=${encodeURIComponent(a)}">${a}</a></li>`)
     .join('');
-  const cut = it.title.length > 22 ? `${it.title.slice(0, 22)}…` : it.title;
+  const cut = it.title.length > 22 ? `${it.title.slice(0)}…` : it.title;
   return (
     `<li class="group__book"><div class="book__thumbnail"><div class="thumbnail__cover"><a href="/books/${it.id}">` +
     `<img alt="${it.title}" class="cover__image" src="https://m.media-amazon.com/images/I/${it.id}._SL500_.jpg" /></a>` +

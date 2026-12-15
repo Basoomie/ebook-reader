@@ -184,7 +184,7 @@ describe('the book text and the quote check', () => {
     // "ＡＢＣの港で…" starts after 汐見ナギは、 (5 counted characters; furigana not counted).
     expect(idx.find('abcの港で潮呪を知った')).toEqual({ position: s0.position + 5, chapter: 0 });
     expect(idx.find('灯台の光が遠くで揺れていた')?.chapter).toBe(1);
-  }, 180_000);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1027,7 +1027,7 @@ describe('the fixed engine', () => {
     expect(r.pieces('帝人', { dictionary: true })).toEqual([{ t: '帝人', r: 'みかど' }]);
     expect(r.pieces('結婚')).toBeNull();
     expect(r.pieces('結婚', { dictionary: true })).toEqual([{ t: '結婚', r: 'けっこん' }]);
-  }, 60_000);
+  });
 
   it('the real import gives readings from its own ruby', async () => {
     const dir = makeTempDir('sum-ruby');
@@ -1064,7 +1064,7 @@ describe('the fixed engine', () => {
     const r = new RubyIndex(script);
     expect(r.pieces('汐見ナギ')).toEqual([{ t: '汐見', r: 'しおみ' }, { t: 'ナギ' }]);
     expect(r.pieces('潮呪')).toEqual([{ t: '潮呪', r: 'ちょうじゅ' }]);
-  }, 180_000);
+  });
 
   it("written text: a model's literal \\n and ids go; only the overview keeps paragraphs", () => {
     expect(cleanWritten('一行目。\\n二行目 (gemma:3:2, gemma:5:1)。', 'ja', false)).toBe(

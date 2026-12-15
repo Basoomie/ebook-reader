@@ -28,6 +28,7 @@ import { getStage } from '../src/cleanup/stages';
 import { calibreDate, fingerprint } from './helpers/calibre-fixture';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
 const FAKE_HELPER = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb-helper.cjs');
@@ -166,9 +167,7 @@ describe('calibredb arguments', () => {
   });
 });
 
-// Each test runs the server in this process and starts the stand-in calibredb many times.
-// Measured 2026-12-14 on the Windows PC: slowest test 31.3 s (median 17.7 s).
-describe('the sidecar with the server', { timeout: 60_000 }, () => {
+describe('the sidecar with the server', () => {
   let env: CleanupEnv;
   let server: http.Server;
   let calibreServer: http.Server;
@@ -380,10 +379,10 @@ describe('the sidecar with the server', { timeout: 60_000 }, () => {
       .set(auth(user))
       .send({ mode: 'on' })
       .expect(200);
-    for (let i = 0; i < 100 && getStage(env.cleanupDb, env.libraryId(), 1).state !== 'ready'; i++) {
+    await until(`stage 1 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+    });
     expect(getStage(env.cleanupDb, env.libraryId(), 1).state).toBe('ready');
   }
 
@@ -766,13 +765,14 @@ describe('the sidecar with the server', { timeout: 60_000 }, () => {
     const w = worker();
     await w.cycle();
     env.cleanupDb.prepare('UPDATE sidecar_status SET last_seen_at = 1').run();
+    const before = Date.now();
     await w.keepAlive();
     const seen = (
       env.cleanupDb.prepare('SELECT last_seen_at FROM sidecar_status').get() as {
         last_seen_at: number;
       }
     ).last_seen_at;
-    expect(Date.now() - seen).toBeLessThan(5000);
+    expect(seen).toBeGreaterThanOrEqual(before);
     const away = worker({
       fetchImpl: async () => {
         throw new Error('connect ECONNREFUSED');

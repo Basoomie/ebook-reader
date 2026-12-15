@@ -956,7 +956,7 @@ function scenario(): BuildSeed {
   };
 }
 
-describe('the switch through the linking sidecar and the reader', { timeout: 180_000 }, () => {
+describe('the switch through the linking sidecar and the reader', () => {
   let close: (() => Promise<void>) | null = null;
   afterEach(async () => {
     await close?.();

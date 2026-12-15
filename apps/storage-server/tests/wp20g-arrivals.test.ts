@@ -676,7 +676,7 @@ describe('wp20g: a run end to end', () => {
     fs.writeFileSync(path.join(src, 'Discord', 'song.mp3'), 'mp3');
     fs.writeFileSync(path.join(src, 'Discord', 'E.epub.!qB'), 'downloading');
     fs.writeFileSync(path.join(src, 'pack.zip'), makeZip([{ name: 'inner/D.epub', data: D }]));
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -729,7 +729,7 @@ describe('wp20g: a run end to end', () => {
       .get('/api/v1/cleanup/arrivals/not-imported.csv')
       .set(auth(env.userToken()));
     expect(csv.text).toContain('kindle.azw3');
-  }, 180_000);
+  });
 
   it('once the folder’s first run (the Preview) is done, an On run adds the new books', async () => {
     // No "Add these" (user, 2026-11-23): the Preview above was the folder's first run.
@@ -1022,7 +1022,7 @@ describe('wp20g: a run end to end', () => {
         .get(),
     ).toEqual({ new_json: JSON.stringify('新しい本') });
     env.cleanupDb.prepare(`DELETE FROM proposed_changes WHERE analysis_id = 'arrivals:9999'`).run();
-  }, 120_000);
+  });
 
   it('a book with the same text as another copy and no clear winner is a duplicate, also when decided before', async () => {
     const v = (otherKey: number, keep: 'new' | 'other' | null, cls = 'duplicate') =>
@@ -1402,7 +1402,7 @@ describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
       expect(performance.now() - t, sql).toBeLessThan(400);
     }
     db.close();
-  }, 120_000);
+  });
 });
 
 describe('wp20g: the settle time on a folder’s first look', () => {
@@ -1448,7 +1448,7 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       fs.writeFileSync(f, makeTextEpub({ title: `B${i}`, chapters: chaptersOf(200 + i) }));
       fs.utimesSync(f, old, old);
     }
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -1633,7 +1633,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
         path.join(src, `book ${i}.epub`),
         makeTextEpub({ title: `S${i}`, chapters: chaptersOf(300 + i) }),
       );
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -1783,7 +1783,7 @@ describe('wp20g: better copies', () => {
     env.addReaderData(env.readerBook(uuidOf(ids.E))!.bookId);
     fs.writeFileSync(path.join(src, 'E plus.epub'), Eplus);
     fs.writeFileSync(path.join(src, 'F plus.epub'), Fplus);
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();

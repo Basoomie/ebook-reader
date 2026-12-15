@@ -148,7 +148,7 @@ describe('the language rule', () => {
       reader.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 });
 
 describe('cleanup.db 73', () => {

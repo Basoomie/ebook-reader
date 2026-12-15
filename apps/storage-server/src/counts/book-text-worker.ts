@@ -25,6 +25,7 @@ import type {
   TextResult,
 } from './book-text-child';
 import { doWork, type ReaderModule } from '../cleanup/stage3-work';
+import { ownCode } from '../own-code';
 
 export type Outcome<T> =
   | { ok: true; data: T }
@@ -72,9 +73,7 @@ export interface Stage3WorkerOptions {
   log?: (m: string) => void;
 }
 
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const CHILD_SCRIPT = path.join(__dirname, `book-text-child${RUNNING_TS ? '.ts' : '.js'}`);
-const CHILD_EXEC_ARGV = RUNNING_TS ? ['-r', 'ts-node/register/transpile-only'] : [];
+const CHILD = ownCode(__filename, 'book-text-child');
 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 const STDERR_TAIL = 2000;
 /** The index of the whole library (a sort of every sample): minutes at most. */
@@ -155,8 +154,8 @@ class OneReader {
     if (this.child) return Promise.resolve(this.child);
     if (this.starting) return this.starting;
     this.stderr = '';
-    const child = fork(CHILD_SCRIPT, [this.opts.bundle], {
-      execArgv: [...CHILD_EXEC_ARGV, `--max-old-space-size=${this.opts.maxMemoryMb ?? 2048}`],
+    const child = fork(CHILD.file, [this.opts.bundle], {
+      execArgv: [...CHILD.execArgv, `--max-old-space-size=${this.opts.maxMemoryMb ?? 2048}`],
       cwd: SERVER_ROOT,
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       serialization: 'json',

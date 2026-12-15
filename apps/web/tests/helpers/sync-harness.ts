@@ -20,6 +20,7 @@ import { SyncApi } from '$lib/sync/sync-api';
 import { openSyncDb } from '$lib/sync/sync-db';
 import { SyncEngine } from '$lib/sync/sync-engine';
 import { serverEntry } from '../../../storage-server/tests/helpers/test-build';
+import { until } from '../../../storage-server/tests/helpers/wait';
 
 const SERVER_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -109,23 +110,13 @@ export class TestServer {
     });
     this.child = child;
     let out = '';
-    await new Promise<void>((resolve, reject) => {
-      // 11.1 s alone, 39.3-39.7 s for 20 servers started at once (about as many as the web suite
-      // starts together) on the Windows PC, 2026-12-14: past the 30 s this limit was.
-      const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 90_000);
-      const onData = (d: Buffer) => {
-        out += d.toString();
-        if (out.includes('running on port')) {
-          clearTimeout(timer);
-          resolve();
-        }
-      };
-      child.stdout!.on('data', onData);
-      child.stderr!.on('data', (d: Buffer) => (out += d.toString()));
-      child.on('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`server exited (code ${code}):\n${out}`));
-      });
+    child.stdout!.on('data', (d: Buffer) => (out += d.toString()));
+    child.stderr!.on('data', (d: Buffer) => (out += d.toString()));
+    await until('the server to start', () => out.includes('running on port'), {
+      gone: () =>
+        child.exitCode !== null || child.signalCode !== null
+          ? `the server exited (code ${child.exitCode ?? child.signalCode}):\n${out}`
+          : null
     });
   }
 
@@ -204,6 +195,19 @@ export class Device {
     const record = await this.engine.get('setting', id);
     return record && record.deletedAt === null ? record.data.value : undefined;
   }
+}
+
+/**
+ * Waits until an edit `later` makes now is stamped after every edit `earlier` has made so far.
+ * Each device stamps an edit with its clock plus its estimate of the server's offset, which is
+ * off by up to half a round trip (long on a busy PC); waiting for the difference of the two
+ * devices' estimates, not a fixed time, keeps the order however busy the PC is.
+ */
+export async function afterLastEditOf(earlier: Device, later: Device) {
+  const e = earlier.clockSkewMs + (await earlier.engine.getMeta()).clockOffsetMs;
+  const l = later.clockSkewMs + (await later.engine.getMeta()).clockOffsetMs;
+  // +2: stamps are rounded, and a timer may fire up to 1 ms early.
+  await new Promise((r) => setTimeout(r, Math.max(0, e - l) + 2));
 }
 
 /**

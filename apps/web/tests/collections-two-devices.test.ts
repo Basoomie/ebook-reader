@@ -34,7 +34,7 @@ import { bookProgressLabel } from '$lib/library/progress';
 import { positionReadThroughId } from '$lib/sync/book-state';
 import { getBookState, startBookOver, type BookStateDeps } from '$lib/sync/book-state-service';
 import { positionRecordId } from '$lib/sync/record-position';
-import { Device, TestServer, seedServer } from './helpers/sync-harness';
+import { afterLastEditOf, Device, TestServer, seedServer } from './helpers/sync-harness';
 
 /** The server's fixed id for "Planned" (storage-server src/collections/seed.ts). */
 const PLANNED = '5e7d2c1a-8b4f-4c3e-9a6d-0f1b2c3d4e5f';
@@ -80,7 +80,7 @@ describe('collections between devices (real server)', () => {
     await a.open();
     await b.open();
     await syncAll(a, b);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();
@@ -118,7 +118,7 @@ describe('collections between devices (real server)', () => {
     a.online = false;
     b.online = false;
     await moveBooks(PLANNED, [b3], 0, collectionsDeps(a));
-    await new Promise((r) => setTimeout(r, 5));
+    await afterLastEditOf(a, b);
     await moveBooks(PLANNED, [b3], 99, collectionsDeps(b));
     a.online = true;
     b.online = true;
@@ -205,7 +205,7 @@ describe('collections between devices (real server)', () => {
     expect(planned).toHaveLength(1);
     expect(planned[0].deletedAt).not.toBeNull();
     c.engine.close();
-  }, 120_000);
+  });
 
   it('shows the furthest place of the current read on any device', async () => {
     const book = books[3];

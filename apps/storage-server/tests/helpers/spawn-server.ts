@@ -4,6 +4,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { serverEntry } from './test-build';
+import { until } from './wait';
 
 const SERVER_DIR = path.resolve(__dirname, '..', '..');
 
@@ -12,6 +13,8 @@ export interface SpawnedServer {
   dataDir: string;
   dbDir: string;
   output: () => string;
+  /** Why the server is gone (it exited), or null while it runs. */
+  gone: () => string | null;
   stop: () => Promise<void>;
 }
 
@@ -54,26 +57,18 @@ export async function spawnServer(env: Record<string, string | undefined>): Prom
   child.stdout!.on('data', (d) => (out += d.toString()));
   child.stderr!.on('data', (d) => (out += d.toString()));
 
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 25_000);
-    const check = () => {
-      if (out.includes('running on port')) {
-        clearTimeout(timer);
-        resolve();
-      }
-    };
-    child.stdout!.on('data', check);
-    child.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`server exited early (code ${code}):\n${out}`));
-    });
-  });
+  const gone = () =>
+    child.exitCode !== null || child.signalCode !== null
+      ? `the server exited (code ${child.exitCode ?? child.signalCode}):\n${out}`
+      : null;
+  await until('the server to start', () => out.includes('running on port'), { gone });
 
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     dataDir,
     dbDir,
     output: () => out,
+    gone,
     stop: () =>
       new Promise<void>((resolve) => {
         if (child.exitCode !== null) return resolve();
@@ -91,14 +86,11 @@ export async function runUntilExit(
   let out = '';
   child.stdout!.on('data', (d) => (out += d.toString()));
   child.stderr!.on('data', (d) => (out += d.toString()));
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(`process did not exit:\n${out}`));
-    }, 25_000);
-    child.on('exit', (code) => {
-      clearTimeout(timer);
-      resolve({ code, output: out });
-    });
-  });
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  try {
+    await until('the server to exit', () => child.exitCode !== null || child.signalCode !== null);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+  return { code: await exited, output: out };
 }

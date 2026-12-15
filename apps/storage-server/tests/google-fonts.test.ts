@@ -504,6 +504,5 @@ describe('google fonts: routes', () => {
       encoding: 'utf8',
     });
     expect(again.stdout).toMatch(/\(file missing\)/);
-    // Two CLI runs, each loading the whole server: 17.0 s on the Windows PC (2026-12-14).
-  }, 60_000);
+  });
 });

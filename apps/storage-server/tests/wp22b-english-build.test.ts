@@ -612,284 +612,276 @@ function dump2(db: Database.Database, t: string): Record<string, unknown>[] {
 }
 
 // ---------------------------------------------------------------------------------------------
-describe(
-  'the English build and switch through the sidecar and the reader',
-  { timeout: 240_000 },
-  () => {
-    let close: (() => Promise<void>) | null = null;
-    afterEach(async () => {
-      await close?.();
-      close = null;
+describe('the English build and switch through the sidecar and the reader', () => {
+  let close: (() => Promise<void>) | null = null;
+  afterEach(async () => {
+    await close?.();
+    close = null;
+  });
+
+  async function setup() {
+    // disk1's /proc, moving (the deletion waits for its commits: disk1-paced-deletes.md).
+    const proc = startFakeProc();
+    process.env.ZFS_PROC_DIR = proc.dir;
+    const dir = makeTempDir('wp22b-switch');
+    const data = path.join(dir, 'data');
+    const media = path.join(data, 'media', 'audiobooks');
+    const roots = (folder: string) => ({
+      torrents: path.join(data, 'torrents', 'audiobooks', folder),
+      library: path.join(media, folder),
+      media,
     });
+    const common = {
+      readerWrittenFiles: () => [],
+      readerState: () => 'reader',
+      readLabels: () => ({ text: JSON.stringify({ books: [] }), error: null }),
+    };
+    const { env, setup: indexSetup } = await makeCleanupEnv({
+      audio: { roots: roots('japanese'), ...common },
+      english: { roots: roots('english'), ...common },
+    });
+    await indexSetup();
+    const ja = seedBuild(env.cleanupDb, dir, japaneseScenario());
+    const en = seedBuild(env.cleanupDb, dir, englishScenario(), ENGLISH_AUDIO);
+    updateSettings(env.cleanupDb, {
+      audiobooks: {
+        buildBatchOps: 5,
+        buildPreflightOps: 10,
+        buildRehashSample: 3,
+        deleteBatchOps: 4,
+      },
+    });
+    const server = http.createServer(env.app);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    const token = createApplyToken(env.cleanupDb, 'link sidecar', Date.now(), 'link').token;
+    const worker = new LinkWorker(
+      {
+        serverUrl: `http://127.0.0.1:${port}`,
+        token,
+        dataDir: data,
+        dirMode: 0o777,
+        fileMode: 0o666,
+        serverTimeoutSeconds: 10,
+      },
+      () => undefined,
+    );
+    let absLibs: { name: string | null; folders: string[] }[] | null = [];
+    (env.english as unknown as { absLibraries: () => Promise<unknown> }).absLibraries = async () =>
+      absLibs;
+    // The reader: one library whose audio folder is english (no Japanese links in this test).
+    updateLibrary(env.db, env.libraryId(), { audioDir: 'english' });
+    const scan = new AudioScanService({
+      db: env.db,
+      config: { ...DEFAULT_AUDIO, dir: media },
+      otherDirs: [],
+    });
+    await scan.start({ timer: false });
+    await scan.idle();
+    env.english!.attachReader(
+      switchReader({ db: env.db, scan, resumeMerges: () => undefined, dbDir: env.dbDir }),
+    );
+    close = async () => {
+      await scan.stop();
+      await new Promise<void>((r) => server.close(() => r()));
+      await env.close();
+      proc.stop();
+    };
+    const user = { Authorization: `Bearer ${env.userToken()}` };
+    return { env, ja, en, media, worker, user, setAbs: (l: typeof absLibs) => (absLibs = l) };
+  }
 
-    async function setup() {
-      // disk1's /proc, moving (the deletion waits for its commits: disk1-paced-deletes.md).
-      const proc = startFakeProc();
-      process.env.ZFS_PROC_DIR = proc.dir;
-      const dir = makeTempDir('wp22b-switch');
-      const data = path.join(dir, 'data');
-      const media = path.join(data, 'media', 'audiobooks');
-      const roots = (folder: string) => ({
-        torrents: path.join(data, 'torrents', 'audiobooks', folder),
-        library: path.join(media, folder),
-        media,
-      });
-      const common = {
-        readerWrittenFiles: () => [],
-        readerState: () => 'reader',
-        readLabels: () => ({ text: JSON.stringify({ books: [] }), error: null }),
-      };
-      const { env, setup: indexSetup } = await makeCleanupEnv({
-        audio: { roots: roots('japanese'), ...common },
-        english: { roots: roots('english'), ...common },
-      });
-      await indexSetup();
-      const ja = seedBuild(env.cleanupDb, dir, japaneseScenario());
-      const en = seedBuild(env.cleanupDb, dir, englishScenario(), ENGLISH_AUDIO);
-      updateSettings(env.cleanupDb, {
-        audiobooks: {
-          buildBatchOps: 5,
-          buildPreflightOps: 10,
-          buildRehashSample: 3,
-          deleteBatchOps: 4,
-        },
-      });
-      const server = http.createServer(env.app);
-      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-      const port = (server.address() as AddressInfo).port;
-      const token = createApplyToken(env.cleanupDb, 'link sidecar', Date.now(), 'link').token;
-      const worker = new LinkWorker(
-        {
-          serverUrl: `http://127.0.0.1:${port}`,
-          token,
-          dataDir: data,
-          dirMode: 0o777,
-          fileMode: 0o666,
-          serverTimeoutSeconds: 10,
-        },
-        () => undefined,
-      );
-      let absLibs: { name: string | null; folders: string[] }[] | null = [];
-      (env.english as unknown as { absLibraries: () => Promise<unknown> }).absLibraries =
-        async () => absLibs;
-      // The reader: one library whose audio folder is english (no Japanese links in this test).
-      updateLibrary(env.db, env.libraryId(), { audioDir: 'english' });
-      const scan = new AudioScanService({
-        db: env.db,
-        config: { ...DEFAULT_AUDIO, dir: media },
-        otherDirs: [],
-      });
-      await scan.start({ timer: false });
-      await scan.idle();
-      env.english!.attachReader(
-        switchReader({ db: env.db, scan, resumeMerges: () => undefined, dbDir: env.dbDir }),
-      );
-      close = async () => {
-        await scan.stop();
-        await new Promise<void>((r) => server.close(() => r()));
-        await env.close();
-        proc.stop();
-      };
-      const user = { Authorization: `Bearer ${env.userToken()}` };
-      return { env, ja, en, media, worker, user, setAbs: (l: typeof absLibs) => (absLibs = l) };
-    }
-
-    async function build(env: CleanupEnv, w: LinkWorker, user: Record<string, string>) {
-      const s6 = env.english!.stage6!;
-      for (const mode of ['analyse', 'on'] as const) {
-        await request(env.app)
-          .put('/api/v1/cleanup/audio/stages/6?library=english')
-          .set(user)
-          .send({ mode })
-          .expect(200);
-        const want = mode === 'analyse' ? 'planned' : 'done';
-        for (let i = 0; i < 800 && s6.progress()?.phase !== want; i++) {
-          await s6.step(() => false, mode, {});
-          await w.cycle().catch(() => undefined);
-        }
-        expect(s6.progress()?.phase).toBe(want);
-      }
-      expect(s6.progress()!.check!.passed, JSON.stringify(s6.progress()!.check)).toBe(true);
-    }
-
-    async function drive(env: CleanupEnv, w: LinkWorker, until: () => boolean, max = 1500) {
-      const sw = env.english!.switcher!;
-      for (let i = 0; i < max && !until(); i++) {
-        if (sw.isRunning() && !sw.pause()) await sw.step(() => false);
-        await w.cycle().catch(() => undefined);
-        if (sw.pause()) break;
-      }
-      expect(sw.pause(), JSON.stringify(sw.pause())).toBeNull();
-      expect(until()).toBe(true);
-    }
-
-    const start = (env: CleanupEnv, user: Record<string, string>, action: string) =>
-      request(env.app)
-        .post('/api/v1/cleanup/audio/switch/start?library=english')
+  async function build(env: CleanupEnv, w: LinkWorker, user: Record<string, string>) {
+    const s6 = env.english!.stage6!;
+    for (const mode of ['analyse', 'on'] as const) {
+      await request(env.app)
+        .put('/api/v1/cleanup/audio/stages/6?library=english')
         .set(user)
-        .send({ action });
+        .send({ mode })
+        .expect(200);
+      const want = mode === 'analyse' ? 'planned' : 'done';
+      for (let i = 0; i < 800 && s6.progress()?.phase !== want; i++) {
+        await s6.step(() => false, mode, {});
+        await w.cycle().catch(() => undefined);
+      }
+      expect(s6.progress()?.phase).toBe(want);
+    }
+    expect(s6.progress()!.check!.passed, JSON.stringify(s6.progress()!.check)).toBe(true);
+  }
 
-    it('builds english-new, switches, undoes, switches again and deletes english-old; Japanese untouched', async () => {
-      const { env, ja, en, media, worker, user, setAbs } = await setup();
-      const sw = env.english!.switcher!;
-      const uid = listUsers(env.db)[0].id;
-      const japanese0 = treeProof(path.join(path.dirname(ja.torrents), '..', '..'));
-      const jaRows = () => ({
-        stages: env.cleanupDb.prepare('SELECT * FROM audio_stages ORDER BY stage').all(),
-        switch: env.cleanupDb.prepare('SELECT * FROM audio_switch WHERE id = 1').get(),
-        covers: env.cleanupDb.prepare('SELECT * FROM audio_covers_state WHERE id = 1').get(),
-        values: env.cleanupDb.prepare(`SELECT * FROM ai_values WHERE stage = 'audio5'`).all(),
-      });
-      const ja0 = jaRows();
-      // A reader link into the English library (Maskerade's first part).
-      saveLink(env.db, uid, {
-        bookId: 'mask',
-        state: 'linked',
-        folderRelPath: 'english/Terry Pratchett/Maskerade',
-        fileName: 'dw18_01.mp3',
-        subtitleState: null,
-        subtitleRelPath: null,
-        source: 'library',
-        confirmedAt: 4242,
-      });
+  async function drive(env: CleanupEnv, w: LinkWorker, until: () => boolean, max = 1500) {
+    const sw = env.english!.switcher!;
+    for (let i = 0; i < max && !until(); i++) {
+      if (sw.isRunning() && !sw.pause()) await sw.step(() => false);
+      await w.cycle().catch(() => undefined);
+      if (sw.pause()) break;
+    }
+    expect(sw.pause(), JSON.stringify(sw.pause())).toBeNull();
+    expect(until()).toBe(true);
+  }
 
-      // The build (stage 6 for English).
-      await build(env, worker, user);
-      expect(fs.existsSync(path.join(media, 'english-new'))).toBe(true);
-      expect(fs.existsSync(path.join(media, 'japanese-new'))).toBe(false);
-      const meta = JSON.parse(
-        fs.readFileSync(
-          path.join(
-            media,
-            'english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/metadata.json',
-          ),
-          'utf8',
-        ),
-      ) as Record<string, unknown>;
-      expect(meta).toMatchObject({
-        title: 'Maskerade',
-        series: ['Discworld #18', 'Discworld: Witches #5'],
-      });
-      expect(
-        fs.lstatSync(
-          path.join(media, 'english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/dw18_01.mp3'),
-        ).ino,
-      ).toBe(fs.lstatSync(path.join(en.torrents, 'Discworld/18 - Masquerade/dw18_01.mp3')).ino);
-      const torrents0 = treeProof(en.torrents);
-      const library0 = treeProof(en.library);
-      const ino = (rel: string) =>
-        String(fs.lstatSync(path.join(media, rel), { bigint: true }).ino);
-      const inoEnglish = ino('english');
-      const inoNew = ino('english-new');
+  const start = (env: CleanupEnv, user: Record<string, string>, action: string) =>
+    request(env.app)
+      .post('/api/v1/cleanup/audio/switch/start?library=english')
+      .set(user)
+      .send({ action });
 
-      // Refused while Audiobookshelf has a library on the English folders.
-      setAbs([{ name: 'English Audiobooks', folders: ['/audiobooks/english'] }]);
-      let r = await start(env, user, 'switch');
-      expect(r.status).toBe(409);
-      expect(r.body.error.message).toMatch(/English Audiobooks.*delete that library/);
-      // The Japanese library's ABS library is not one of the English switch's folders.
-      setAbs([{ name: 'Japanese Audiobooks', folders: ['/audiobooks/japanese'] }]);
-
-      // 1. The switch.
-      r = await start(env, user, 'switch');
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect(isHeld(env.db, 'switch')).toBe(true);
-      const phases: string[] = [];
-      await drive(env, worker, () => {
-        const ph = sw.progress()?.phase ?? '';
-        if (!phases.includes(ph)) phases.push(ph);
-        return sw.state() === 'switched';
-      });
-      expect(phases).toEqual([
-        'hold',
-        'late',
-        'from_library',
-        'check',
-        'links',
-        'snapshot',
-        'rename',
-        'remap',
-        'rescan',
-        'verify',
-        'release',
-      ]);
-      expect(sw.progress()!.check!.passed).toBe(true);
-      expect(isHeld(env.db, 'switch')).toBe(false);
-      // The Japanese merge wait is the Japanese switch's: the English one never set it.
-      expect(isHeld(env.db, 'merge_wait')).toBe(false);
-      expect(librarySwitched(env.cleanupDb, ENGLISH_AUDIO)).toBe(true);
-      expect(librarySwitched(env.cleanupDb, JAPANESE_AUDIO)).toBe(false);
-      expect(ino('english-old')).toBe(inoEnglish);
-      expect(ino('english')).toBe(inoNew);
-      // The torrents: unchanged but for _from-library (the library-only audio and the file
-      // without a torrent twin; ABS's own files and files with a twin stay where they are).
-      const torrents1 = treeProof(en.torrents);
-      for (const [rel, e] of torrents0) expect(torrents1.get(rel)?.line, rel).toBe(e.line);
-      expect([...torrents1.keys()].filter((k) => !torrents0.has(k)).sort()).toEqual([
-        '_from-library',
-        '_from-library/The Molecule of More',
-        '_from-library/The Molecule of More/Molecule.mp3',
-        '_from-library/The Molecule of More/notes.txt',
-      ]);
-      expect(torrents1.get('_from-library/The Molecule of More/Molecule.mp3')!.ino).toBe(
-        library0.get('Lieberman/The Molecule of More/Molecule.mp3')!.ino,
-      );
-      // The library-only book is in the new library with its metadata.json.
-      expect(
-        fs.existsSync(
-          path.join(media, 'english/Daniel Z. Lieberman/The Molecule of More/Molecule.mp3'),
-        ),
-      ).toBe(true);
-      // The reader's link follows its file (confirmed_at kept) and resolves.
-      const link = getLink(env.db, uid, 'mask')!;
-      expect(link.confirmedAt).toBe(4242);
-      expect(`${link.folderRelPath}/${link.fileName}`).toBe(
-        afterRenames('english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/dw18_01.mp3'),
-      );
-      expect(resolveLink(env.db, link).status).toBe('ok');
-
-      // 2. Undo, then the switch again.
-      setAbs([]);
-      r = await start(env, user, 'undo');
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      await drive(env, worker, () => sw.state() === 'none');
-      expect(ino('english')).toBe(inoEnglish);
-      expect(ino('english-new')).toBe(inoNew);
-      expect(getLink(env.db, uid, 'mask')!.folderRelPath).toBe('english/Terry Pratchett/Maskerade');
-      r = await start(env, user, 'switch');
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      await drive(env, worker, () => sw.state() === 'switched');
-
-      // 3. Delete english-old: every non-audio file read again against its twin (the PDF, the
-      // EPUB) or its _from-library name (notes.txt); ABS's own files go with it.
-      r = await start(env, user, 'delete');
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      await drive(env, worker, () => sw.state() === 'deleted');
-      const p = sw.progress()!;
-      expect(p.files).toMatchObject({ total: 3, same: 3, different: 0, noTwin: 0, unreadable: 0 });
-      expect(p.inventory).toEqual({ copied: [] });
-      expect(fs.existsSync(path.join(media, 'english-old'))).toBe(false);
-      expect(resolveLink(env.db, getLink(env.db, uid, 'mask')!).status).toBe('ok');
-      // The torrents keep every file (each now with one name fewer: the old library's).
-      expect(contents(treeProof(en.torrents))).toEqual(contents(torrents1));
-
-      // The Japanese library: its files, stage rows, switch and covers rows and values as before.
-      const japanese1 = treeProof(path.join(path.dirname(ja.torrents), '..', '..'));
-      const jaFiles = (m: Map<string, { line: string }>) =>
-        new Map([...contents(m)].filter(([k]) => /(^|\/)japanese(\/|$)/.test(k)));
-      expect(jaFiles(japanese1)).toEqual(jaFiles(japanese0));
-      expect(jaRows()).toEqual(ja0);
+  it('builds english-new, switches, undoes, switches again and deletes english-old; Japanese untouched', async () => {
+    const { env, ja, en, media, worker, user, setAbs } = await setup();
+    const sw = env.english!.switcher!;
+    const uid = listUsers(env.db)[0].id;
+    const japanese0 = treeProof(path.join(path.dirname(ja.torrents), '..', '..'));
+    const jaRows = () => ({
+      stages: env.cleanupDb.prepare('SELECT * FROM audio_stages ORDER BY stage').all(),
+      switch: env.cleanupDb.prepare('SELECT * FROM audio_switch WHERE id = 1').get(),
+      covers: env.cleanupDb.prepare('SELECT * FROM audio_covers_state WHERE id = 1').get(),
+      values: env.cleanupDb.prepare(`SELECT * FROM ai_values WHERE stage = 'audio5'`).all(),
+    });
+    const ja0 = jaRows();
+    // A reader link into the English library (Maskerade's first part).
+    saveLink(env.db, uid, {
+      bookId: 'mask',
+      state: 'linked',
+      folderRelPath: 'english/Terry Pratchett/Maskerade',
+      fileName: 'dw18_01.mp3',
+      subtitleState: null,
+      subtitleRelPath: null,
+      source: 'library',
+      confirmedAt: 4242,
     });
 
-    it("the English switch waits while the Japanese one runs (the reader's hold is one)", async () => {
-      const { env, user } = await setup();
-      env.cleanupDb.prepare(`UPDATE audio_switch SET state = 'running' WHERE id = 1`).run();
-      const r = await start(env, user, 'switch');
-      expect(r.status).toBe(409);
-      expect(r.body.error.message).toMatch(/other library’s switch is working/);
+    // The build (stage 6 for English).
+    await build(env, worker, user);
+    expect(fs.existsSync(path.join(media, 'english-new'))).toBe(true);
+    expect(fs.existsSync(path.join(media, 'japanese-new'))).toBe(false);
+    const meta = JSON.parse(
+      fs.readFileSync(
+        path.join(media, 'english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/metadata.json'),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    expect(meta).toMatchObject({
+      title: 'Maskerade',
+      series: ['Discworld #18', 'Discworld: Witches #5'],
     });
-  },
-);
+    expect(
+      fs.lstatSync(
+        path.join(media, 'english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/dw18_01.mp3'),
+      ).ino,
+    ).toBe(fs.lstatSync(path.join(en.torrents, 'Discworld/18 - Masquerade/dw18_01.mp3')).ino);
+    const torrents0 = treeProof(en.torrents);
+    const library0 = treeProof(en.library);
+    const ino = (rel: string) => String(fs.lstatSync(path.join(media, rel), { bigint: true }).ino);
+    const inoEnglish = ino('english');
+    const inoNew = ino('english-new');
+
+    // Refused while Audiobookshelf has a library on the English folders.
+    setAbs([{ name: 'English Audiobooks', folders: ['/audiobooks/english'] }]);
+    let r = await start(env, user, 'switch');
+    expect(r.status).toBe(409);
+    expect(r.body.error.message).toMatch(/English Audiobooks.*delete that library/);
+    // The Japanese library's ABS library is not one of the English switch's folders.
+    setAbs([{ name: 'Japanese Audiobooks', folders: ['/audiobooks/japanese'] }]);
+
+    // 1. The switch.
+    r = await start(env, user, 'switch');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(isHeld(env.db, 'switch')).toBe(true);
+    const phases: string[] = [];
+    await drive(env, worker, () => {
+      const ph = sw.progress()?.phase ?? '';
+      if (!phases.includes(ph)) phases.push(ph);
+      return sw.state() === 'switched';
+    });
+    expect(phases).toEqual([
+      'hold',
+      'late',
+      'from_library',
+      'check',
+      'links',
+      'snapshot',
+      'rename',
+      'remap',
+      'rescan',
+      'verify',
+      'release',
+    ]);
+    expect(sw.progress()!.check!.passed).toBe(true);
+    expect(isHeld(env.db, 'switch')).toBe(false);
+    // The Japanese merge wait is the Japanese switch's: the English one never set it.
+    expect(isHeld(env.db, 'merge_wait')).toBe(false);
+    expect(librarySwitched(env.cleanupDb, ENGLISH_AUDIO)).toBe(true);
+    expect(librarySwitched(env.cleanupDb, JAPANESE_AUDIO)).toBe(false);
+    expect(ino('english-old')).toBe(inoEnglish);
+    expect(ino('english')).toBe(inoNew);
+    // The torrents: unchanged but for _from-library (the library-only audio and the file
+    // without a torrent twin; ABS's own files and files with a twin stay where they are).
+    const torrents1 = treeProof(en.torrents);
+    for (const [rel, e] of torrents0) expect(torrents1.get(rel)?.line, rel).toBe(e.line);
+    expect([...torrents1.keys()].filter((k) => !torrents0.has(k)).sort()).toEqual([
+      '_from-library',
+      '_from-library/The Molecule of More',
+      '_from-library/The Molecule of More/Molecule.mp3',
+      '_from-library/The Molecule of More/notes.txt',
+    ]);
+    expect(torrents1.get('_from-library/The Molecule of More/Molecule.mp3')!.ino).toBe(
+      library0.get('Lieberman/The Molecule of More/Molecule.mp3')!.ino,
+    );
+    // The library-only book is in the new library with its metadata.json.
+    expect(
+      fs.existsSync(
+        path.join(media, 'english/Daniel Z. Lieberman/The Molecule of More/Molecule.mp3'),
+      ),
+    ).toBe(true);
+    // The reader's link follows its file (confirmed_at kept) and resolves.
+    const link = getLink(env.db, uid, 'mask')!;
+    expect(link.confirmedAt).toBe(4242);
+    expect(`${link.folderRelPath}/${link.fileName}`).toBe(
+      afterRenames('english-new/Terry Pratchett/Discworld/Vol 18 - Maskerade/dw18_01.mp3'),
+    );
+    expect(resolveLink(env.db, link).status).toBe('ok');
+
+    // 2. Undo, then the switch again.
+    setAbs([]);
+    r = await start(env, user, 'undo');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await drive(env, worker, () => sw.state() === 'none');
+    expect(ino('english')).toBe(inoEnglish);
+    expect(ino('english-new')).toBe(inoNew);
+    expect(getLink(env.db, uid, 'mask')!.folderRelPath).toBe('english/Terry Pratchett/Maskerade');
+    r = await start(env, user, 'switch');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await drive(env, worker, () => sw.state() === 'switched');
+
+    // 3. Delete english-old: every non-audio file read again against its twin (the PDF, the
+    // EPUB) or its _from-library name (notes.txt); ABS's own files go with it.
+    r = await start(env, user, 'delete');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await drive(env, worker, () => sw.state() === 'deleted');
+    const p = sw.progress()!;
+    expect(p.files).toMatchObject({ total: 3, same: 3, different: 0, noTwin: 0, unreadable: 0 });
+    expect(p.inventory).toEqual({ copied: [] });
+    expect(fs.existsSync(path.join(media, 'english-old'))).toBe(false);
+    expect(resolveLink(env.db, getLink(env.db, uid, 'mask')!).status).toBe('ok');
+    // The torrents keep every file (each now with one name fewer: the old library's).
+    expect(contents(treeProof(en.torrents))).toEqual(contents(torrents1));
+
+    // The Japanese library: its files, stage rows, switch and covers rows and values as before.
+    const japanese1 = treeProof(path.join(path.dirname(ja.torrents), '..', '..'));
+    const jaFiles = (m: Map<string, { line: string }>) =>
+      new Map([...contents(m)].filter(([k]) => /(^|\/)japanese(\/|$)/.test(k)));
+    expect(jaFiles(japanese1)).toEqual(jaFiles(japanese0));
+    expect(jaRows()).toEqual(ja0);
+  });
+
+  it("the English switch waits while the Japanese one runs (the reader's hold is one)", async () => {
+    const { env, user } = await setup();
+    env.cleanupDb.prepare(`UPDATE audio_switch SET state = 'running' WHERE id = 1`).run();
+    const r = await start(env, user, 'switch');
+    expect(r.status).toBe(409);
+    expect(r.body.error.message).toMatch(/other library’s switch is working/);
+  });
+});
 
 // ---------------------------------------------------------------------------------------------
 describe('the English daily run (stage 7)', () => {

@@ -106,7 +106,7 @@ describe('whispersync between devices (real server)', () => {
     };
     depsA = deps(a, seed.tokens[0], rowsA);
     depsB = deps(b, seed.tokens[1], rowsB);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

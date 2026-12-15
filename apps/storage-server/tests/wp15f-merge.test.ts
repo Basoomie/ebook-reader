@@ -548,7 +548,7 @@ beforeAll(() => {
     { rate: 44100, channels: 2, seed: 6 },
   );
   write(template, 'japanese-srt/分割の本 1.srt', '1\n00:00:00,000 --> 00:00:01,000\nテスト\n');
-}, 120_000);
+});
 
 afterAll(() => {
   if (template) fs.rmSync(template, { recursive: true, force: true });

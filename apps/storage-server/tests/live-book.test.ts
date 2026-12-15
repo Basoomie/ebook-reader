@@ -88,12 +88,12 @@ describe('lookupLiveBook (its own thread)', () => {
     expect(threaded).toEqual(sync);
     expect(await lookupLiveBook(file, { uuid: 'uuid-b', calibreId: 7 })).toMatchObject({ id: 2 });
     expect(await lookupLiveBook(file, { uuid: 'nobody' })).toBeNull();
-  }, 30_000);
+  });
 
   it('rejects when the database can not be read, and keeps working after', async () => {
     await expect(lookupLiveBook(path.join(dir, 'missing.db'), { uuid: 'x' })).rejects.toThrow();
     expect(await lookupLiveBook(file, { uuid: 'uuid-a' })).toMatchObject({ id: 1 });
-  }, 30_000);
+  });
 
   it('serves currentCalibreEpub and liveTitleSort', async () => {
     expect(await currentCalibreEpub(dir, 'uuid-a', 1)).toBe('Author/A (1)/A - Author.epub');
@@ -103,5 +103,5 @@ describe('lookupLiveBook (its own thread)', () => {
     expect(liveTitleSort(dir, 'uuid-a', 1)).toBe('A sort');
     expect(liveTitleSort(dir, 'uuid-b')).toBe('');
     expect(liveTitleSort(dir, 'nobody', 1)).toBeNull();
-  }, 30_000);
+  });
 });

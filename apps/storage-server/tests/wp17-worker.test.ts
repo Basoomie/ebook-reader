@@ -25,6 +25,7 @@ import type { BookScript } from '../src/audio/book-script';
 import { HAS_FFMPEG, SCRIPT, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, SPY, type Track } from './helpers/worker-env';
+import { until } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'wp17', 'fake-tts-docker.cjs');
 
@@ -151,14 +152,18 @@ async function workerEnv(
   return { ...t, s, worker, log, calls, state, jobJson, setMode, modelsDir, served };
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, ms = 20_000) {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (ok(v)) return v;
-    if (Date.now() > until) throw new Error(`timed out; last value ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
+/** Waits for `ok` (no deadline of its own: tests/helpers/wait.ts). */
+async function waitFor<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean): Promise<T> {
+  let last: T | undefined;
+  await until(
+    'the awaited state',
+    async () => {
+      last = await fn();
+      return ok(last);
+    },
+    { every: 50 },
+  );
+  return last as T;
 }
 
 describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
@@ -201,7 +206,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     // What the PC found out about the model was recorded.
     const models = (await request(t.app).get('/api/v1/tts/models').set(t.auth)).body.models;
     expect(models[0]).toMatchObject({ supportsDescription: true, supportsClip: true });
-  }, 60_000);
+  });
 
   it('reads the waiting sentence clips for Anki with the voice kept loaded (1.2.0)', async () => {
     const t = await workerEnv('ok');
@@ -260,7 +265,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
       expect(audio.status).toBe(200);
       expect(audio.headers['content-type']).toBe('audio/mpeg');
     }
-  }, 60_000);
+  });
 
   it('a running audiobook makes way for a sentence clip after its chapter', async () => {
     const t = await workerEnv('slow');
@@ -299,7 +304,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     expect(await t.latestBook(HITSUJI)).toMatchObject({ state: 'done', linked: true });
     expect(t.served().map((r) => r.op)).toEqual(['load', 'read', 'quit']);
     expect(t.jobJson(2).chapters.map((c: { index: number }) => c.index)).toEqual([1]);
-  }, 60_000);
+  });
 
   it('pauses after the current chapter and continues with the next one', async () => {
     const t = await workerEnv('slow');
@@ -327,7 +332,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     expect(await t.latestBook(HITSUJI)).toMatchObject({ state: 'done', linked: true });
     // The second run read only the chapter still to do.
     expect(t.jobJson(2).chapters.map((c: { index: number }) => c.index)).toEqual([1]);
-  }, 60_000);
+  });
 
   it('stops with docker kill when the job is stopped in the reader; nothing is saved', async () => {
     const t = await workerEnv('hang');
@@ -344,7 +349,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     expect(t.calls()).toContainEqual(['kill', `ttsu-tts-${id}`]);
     expect(fs.existsSync(path.join(t.s.workDir, `job-${id}`))).toBe(false);
     expect(fs.existsSync(path.join(t.root, 'japanese-generated'))).toBe(false);
-  }, 60_000);
+  });
 
   it("reports the program's failure with its last lines", async () => {
     const t = await workerEnv('fail');
@@ -357,18 +362,20 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
       'The TTS program failed (exit code 1): RuntimeError: CUDA out of memory',
     );
     expect(job.logTail).toContain('Traceback');
-  }, 60_000);
+  });
 
   it('leaves TTS jobs waiting while the TTS program is missing, and says so', async () => {
     const t = await workerEnv('no-tts-image');
     const voice = await t.addVoice();
     await t.startBook(HITSUJI, { voiceId: voice.id });
-    expect(await t.worker.tick()).toBeGreaterThan(0);
+    await t.worker.tick();
+    // Nothing ran: no container started, the job still waits.
+    expect(t.calls().filter((c) => c[0] === 'run')).toEqual([]);
     expect(await t.latestBook(HITSUJI)).toMatchObject({ state: 'queued' });
     const status = (await request(t.app).get('/api/v1/gpu-worker').set(t.auth)).body;
     expect(status.problem).toBe('The TTS program is not on the PC (node main.js build-tts)');
     expect(status.ttsImage).toBe(TTS_IMAGE);
-  }, 60_000);
+  });
 
   it('deletes the files of models removed from the list, and nothing else', async () => {
     const t = await workerEnv('ok');
@@ -393,7 +400,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     expect(fs.existsSync(gone)).toBe(false);
     expect(fs.existsSync(path.dirname(gone))).toBe(false);
     expect(fs.existsSync(path.join(keep, 'model.safetensors'))).toBe(true);
-  }, 60_000);
+  });
 });
 
 describe.skipIf(!HAS_FFMPEG)('the worker with two voices (Season 2 Phase 12 session 4)', () => {
@@ -472,7 +479,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker with two voices (Season 2 Phase 12 sess
       '[dialogue]「行こう」[narration]と彼は言った。',
       '[dialogue]「近い！」',
     ]);
-  }, 60_000);
+  });
 
   it('waits for a newer program on the PC (an older one would read it with one voice)', async () => {
     const t = await twoVoices('ok');
@@ -480,7 +487,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker with two voices (Season 2 Phase 12 sess
     await t.heartbeat({ version: '1.2.0' });
     expect(await t.claim()).toBeNull();
     expect((await t.latestBook(HITSUJI)).state).toBe('queued');
-  }, 60_000);
+  });
 
   it('reads aloud and reads Enrich clips with both voices kept in the voice process', async () => {
     const t = await twoVoices('ok');
@@ -538,7 +545,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker with two voices (Season 2 Phase 12 sess
       { reading: 'と彼は言った。', voice: 'narration' },
     ]);
     expect(t.served().filter((r) => r.op === 'load')).toHaveLength(1);
-  }, 60_000);
+  });
 });
 
 describe.skipIf(!HAS_FFMPEG)('the worker reading aloud (Season 2 Phase 12 session 3)', () => {
@@ -636,7 +643,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker reading aloud (Season 2 Phase 12 sessio
     await t.tts.idle();
     expect(t.served().map((r) => r.op)).toEqual(['load', 'read', 'read', 'quit']);
     expect(await t.latestBook(SPY)).toMatchObject({ state: 'done' });
-  }, 60_000);
+  });
 
   it('stops a running audiobook at once for read-aloud and continues it afterwards', async () => {
     const t = await liveEnv('slow');
@@ -667,7 +674,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker reading aloud (Season 2 Phase 12 sessio
     await t.worker.tick();
     await t.tts.idle();
     expect(await t.latestBook(HITSUJI)).toMatchObject({ state: 'done', linked: true });
-  }, 60_000);
+  });
 
   it('tells the device when the voice cannot be loaded', async () => {
     const t = await liveEnv('load-fail');
@@ -681,5 +688,5 @@ describe.skipIf(!HAS_FFMPEG)('the worker reading aloud (Season 2 Phase 12 sessio
     expect(failed.batches[0].error).toBe('RuntimeError: CUDA out of memory');
     await request(t.app).delete(`/api/v1/read-aloud/sessions/${id}`).set(t.auth);
     await serving;
-  }, 60_000);
+  });
 });

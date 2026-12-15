@@ -872,7 +872,7 @@ describe.skipIf(!HAS_TOOLS)('never compared by stage 3: compared here with the r
       db.prepare('SELECT win_key, made_at FROM audio_fingerprints ORDER BY win_key').all(),
     ).toEqual(before);
     expect(units(db).map((x) => x.class)).toEqual(['auto', 'auto', 'review', 'review']);
-  }, 240_000);
+  });
 });
 
 describe('a record you chose (WP21f-2 stop B2, online-corrections.ts)', () => {
@@ -926,7 +926,7 @@ describe('a record you chose (WP21f-2 stop B2, online-corrections.ts)', () => {
     expect(stage4.progress()!.records).toMatchObject({ shared: 1, review: 0, lookedUpAgain: 0 });
     // The chosen unit asked only for its record; nothing was searched for it.
     expect(asked.filter((u) => u === abjpProduct('235405').url)).toHaveLength(1);
-  }, 120_000);
+  });
 
   it('every entry names a torrent file, a store and an id', () => {
     for (const c of RECORD_CORRECTIONS) {

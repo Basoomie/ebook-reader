@@ -191,7 +191,7 @@ describe('an English library in the cleanup: stages 1-3 and the import (part C),
         libraries: ['japanese-library', 'manga-library', 'english-library'],
       })
       .expect(200);
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();

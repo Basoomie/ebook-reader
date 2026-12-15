@@ -40,6 +40,7 @@ import {
 import { positionRecordId } from '$lib/sync/record-position';
 import { settingScope } from '$lib/sync/settings-registry';
 import { Device, tempDir, TestServer } from './helpers/sync-harness';
+import { until } from '../../storage-server/tests/helpers/wait';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(HERE, '../../storage-server/tests/fixtures/calibre-7.1');
@@ -63,17 +64,9 @@ function hashTree(dir: string): Record<string, string> {
   return out;
 }
 
-async function waitFor<T>(
-  fn: () => Promise<T | null | undefined | false>,
-  ms = 60_000
-): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const value = await fn();
-    if (value) return value as T;
-    if (Date.now() > until) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+/** Waits for what `fn` looks at (no deadline of its own: storage-server tests/helpers/wait.ts). */
+function waitFor<T>(fn: () => Promise<T | null | undefined | false>): Promise<T> {
+  return until('the awaited state', fn, { every: 300 });
 }
 
 const calibreRoot = tempDir('calibre');
@@ -148,7 +141,7 @@ describe('uploads between devices (real server)', () => {
     await a.open();
     await b.open();
     await syncAll(a, b);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

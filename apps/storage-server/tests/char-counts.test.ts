@@ -16,6 +16,7 @@ import { LATEST_SCHEMA_VERSION, MIGRATIONS, migrate } from '../src/db/migrations
 import { CalibreRoot, fingerprint, FixtureBook, LibraryFixture } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { untilFile } from './helpers/wait';
 import type { CountsConfig } from '../src/config';
 
 const WEB_FIXTURES = path.resolve(__dirname, '..', '..', 'web', 'tests', 'fixtures');
@@ -48,7 +49,10 @@ function fakeCounter(version = 1, reportedVersion = version): string {
 exports.EPUB_COUNT_VERSION = ${reportedVersion};
 exports.countEpubForServer = async (blob, options) => {
   const text = Buffer.from(await blob.slice(0, 32).arrayBuffer()).toString('utf8').trim();
-  if (text === 'HANG') return new Promise(() => {});
+  if (text === 'HANG') {
+    require('fs').writeFileSync(__filename + '.hanging', '');
+    return new Promise(() => {});
+  }
   if (text === 'CRASH') process.exit(3);
   if (text === 'BAD') throw new Error('not an EPUB');
   return { characters: Number(text) + (options.importHTMLFixMode === 'Extended' ? 1000 : 0) };
@@ -173,7 +177,7 @@ describe('character counts', () => {
     const processed = e.counts.processed;
     await poll(e);
     expect(e.counts.processed).toBe(processed);
-  }, 120_000);
+  });
 
   it('counts again when the EPUB changes (keeping the old count meanwhile) or the spec changes', async () => {
     const { e, root, lib, ids } = await indexed(
@@ -406,12 +410,17 @@ describe('character counts', () => {
   });
 
   it('stops a count in progress without recording it', async () => {
-    const { e } = await indexed([{ title: 'Hang', epub: Buffer.from('HANG') }], {}, fakeCounter());
+    // The count never ends, and its own limit is an hour: a stop that waited for the count
+    // instead of dropping it would never return.
+    const counter = fakeCounter();
+    const { e } = await indexed(
+      [{ title: 'Hang', epub: Buffer.from('HANG') }],
+      { timeoutSeconds: 3600 },
+      counter,
+    );
     await e.indexer.tick();
-    await new Promise((r) => setTimeout(r, 2000));
-    const started = Date.now();
+    await untilFile(`${counter}.hanging`);
     await e.counts.stop();
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(e.db.prepare('SELECT COUNT(*) AS n FROM char_counts').get()).toEqual({ n: 0 });
   });
 });

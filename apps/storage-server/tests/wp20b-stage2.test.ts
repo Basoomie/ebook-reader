@@ -36,6 +36,7 @@ import {
   makeMetaEpub,
   setStage2Fields,
 } from './helpers/stage2-fixture';
+import { until } from './helpers/wait';
 
 const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
 const FAKE_HELPER = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb-helper.cjs');
@@ -47,9 +48,7 @@ const listen = (s: http.Server) =>
     s.listen(0, '127.0.0.1', () => resolve((s.address() as AddressInfo).port)),
   );
 
-// Each test runs the server in this process and starts the stand-in calibredb many times.
-// Measured 2026-12-14 on the Windows PC: slowest test 22.3 s (median 9.3 s).
-describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () => {
+describe('stage 2: metadata and covers from the files', () => {
   let env: CleanupEnv;
   let server: http.Server;
   let calibreServer: http.Server;
@@ -308,10 +307,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
       .set(auth(user))
       .send({ mode })
       .expect(200);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect(getStage(env.cleanupDb, env.libraryId(), 2).state).toBe('ready');
   }
 
@@ -396,10 +395,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
     expect(env.service.batches.list()).toEqual([]);
     // A second analysis reads no file again (each EPUB's evidence is kept).
     await request(env.app).post('/api/v1/cleanup/stages/2/analyse').set(auth(user)).expect(200);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect((getStage(env.cleanupDb, env.libraryId(), 2).progress as any).filesRead).toBe(0);
     const status = await request(env.app).get('/api/v1/cleanup/status').set(auth(user)).expect(200);
     expect(status.body.stage2.waiting).toBe('Preview: nothing is changed in Calibre');
@@ -525,10 +524,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
     });
     // Undone fields are not proposed again by a new analysis.
     await request(env.app).post('/api/v1/cleanup/stages/2/analyse').set(auth(user)).expect(200);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect(env.service.stage2BooksLeft(env.libraryId())).toBe(0);
   });
 
@@ -656,9 +655,9 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
       .prepare('UPDATE proposed_changes SET new_json = ? WHERE id = ?')
       .run(JSON.stringify(['X,Y']), row.id);
     await setMode('on');
-    const t0 = Date.now();
-    await runAll(worker({ wait: 60 }));
-    expect(Date.now() - t0).toBeLessThan(30_000);
+    // The wait for a written value is an hour: a sidecar that waited here instead of failing at
+    // once would never finish.
+    await runAll(worker({ wait: 3600 }));
     const item = env.cleanupDb
       .prepare('SELECT state, detail FROM batch_items WHERE change_id = ?')
       .get(row.id) as { state: string; detail: string };
@@ -673,10 +672,9 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
       .send({ failedPausePercent: 100 })
       .expect(200);
     await setMode('on');
-    const t0 = Date.now();
-    await runAll(worker({ denied: ids.B1, wait: 60 }));
-    // Without the change this waits the full 60 s for a value that can't appear.
-    expect(Date.now() - t0).toBeLessThan(30_000);
+    // The wait for a written value is an hour: a sidecar that waited for a value that can't
+    // appear, instead of failing at once, would never finish.
+    await runAll(worker({ denied: ids.B1, wait: 3600 }));
     const items = env.cleanupDb
       .prepare(
         `SELECT i.state, i.detail FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
@@ -890,10 +888,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
     expect(calibreRecord(env.lib, ids.B2)!.title).toBe('正しい題名');
     // The gate compares the file with what stage 2 replaced, not with its own write.
     env.service.reanalyse(null, 2);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect(getStage(env.cleanupDb, env.libraryId(), 2).state).toBe('ready');
     expect(listFieldPauses(env.cleanupDb, env.libraryId(), 2)).toEqual([]);
   });
@@ -1012,10 +1010,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
     env.cleanupDb.prepare(`DELETE FROM proposed_changes WHERE stage = 2`).run();
     await putAtOnce(16);
     await request(env.app).post('/api/v1/cleanup/stages/2/analyse').set(auth(user)).expect(200);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect(result()).toEqual(one);
   });
 
@@ -1060,10 +1058,10 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
       insert.run(lib, 900002, 'review', 'A review item', 'proposed').lastInsertRowid,
     );
     env.service.reanalyse(null, 2);
-    for (let i = 0; i < 300 && getStage(env.cleanupDb, env.libraryId(), 2).state !== 'ready'; i++) {
+    await until(`stage 2 to be ready`, async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 2).state === 'ready';
+    });
     expect(getStage(env.cleanupDb, env.libraryId(), 2).state).toBe('ready');
     const rows = env.cleanupDb
       .prepare(
@@ -1112,8 +1110,7 @@ describe('stage 2: metadata and covers from the files', { timeout: 60_000 }, () 
     release();
     // The copy runs on a worker thread (2026-11-26), whose start alone can take longer than a
     // fixed wait: wait for the copy itself.
-    for (let i = 0; i < 200 && !env.service.batches.get(planned.id)!.snapshotSha256; i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until('the snapshot copy', () => env.service.batches.get(planned.id)!.snapshotSha256);
     // Once made, the next claim hands the batch out (the copy is reused, not made again).
     const sha = env.service.batches.get(planned.id)!.snapshotSha256;
     expect(sha).toMatch(/^[0-9a-f]{64}$/);

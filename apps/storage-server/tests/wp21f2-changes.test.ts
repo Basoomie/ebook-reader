@@ -987,686 +987,673 @@ describe('what changes for a book already in the library (library-plan.ts)', () 
 });
 
 // ---------------------------------------------------------------------------------------------
-describe(
-  'library changes through the sidecar, the reader and a stand-in Audiobookshelf',
-  { timeout: 120_000 },
-  () => {
-    let close: (() => Promise<void>) | null = null;
-    afterEach(async () => {
-      await close?.();
-      close = null;
-    });
+describe('library changes through the sidecar, the reader and a stand-in Audiobookshelf', () => {
+  let close: (() => Promise<void>) | null = null;
+  afterEach(async () => {
+    await close?.();
+    close = null;
+  });
 
-    const V = {
-      A: {
-        title: '本A',
-        authors: ['作者'],
-        narrators: ['読み手'],
-        series: [{ name: 'シリーズ', position: 3, label: '3' }],
-        publisher: '出版社',
-        year: 2020,
-      },
-      P: {
-        title: '本P',
-        authors: ['作者'],
-        narrators: ['読み手'],
-        series: [],
-        publisher: '出版社',
-        year: 2020,
-      },
-      C: {
-        title: '本C',
-        authors: ['作者'],
-        narrators: ['読み手'],
-        series: [],
-        publisher: '出版社',
-        year: 2020,
-      },
+  const V = {
+    A: {
+      title: '本A',
+      authors: ['作者'],
+      narrators: ['読み手'],
+      series: [{ name: 'シリーズ', position: 3, label: '3' }],
+      publisher: '出版社',
+      year: 2020,
+    },
+    P: {
+      title: '本P',
+      authors: ['作者'],
+      narrators: ['読み手'],
+      series: [],
+      publisher: '出版社',
+      year: 2020,
+    },
+    C: {
+      title: '本C',
+      authors: ['作者'],
+      narrators: ['読み手'],
+      series: [],
+      publisher: '出版社',
+      year: 2020,
+    },
+  };
+
+  async function setup(opts: { absRewrites?: boolean; pSeriesSelf?: boolean } = {}) {
+    const dir = makeTempDir('wp21f2-run');
+    const data = path.join(dir, 'data');
+    const roots = {
+      torrents: path.join(data, 'torrents', 'audiobooks', 'japanese'),
+      library: path.join(data, 'media', 'audiobooks', 'japanese'),
+      media: path.join(data, 'media', 'audiobooks'),
     };
-
-    async function setup(opts: { absRewrites?: boolean; pSeriesSelf?: boolean } = {}) {
-      const dir = makeTempDir('wp21f2-run');
-      const data = path.join(dir, 'data');
-      const roots = {
-        torrents: path.join(data, 'torrents', 'audiobooks', 'japanese'),
-        library: path.join(data, 'media', 'audiobooks', 'japanese'),
-        media: path.join(data, 'media', 'audiobooks'),
-      };
-      const { env, setup: indexSetup } = await makeCleanupEnv({
-        audio: {
-          roots,
-          readerWrittenFiles: () => [],
-          readerState: () => 'reader',
-          readLabels: () => ({ text: JSON.stringify({ books: [] }), error: null }),
-        },
-      });
-      await indexSetup();
-      // Decided values now: 本A has no series any more, 本C has a new publisher.
-      const seed: BuildSeed = {
-        files: [
-          { root: 'torrents', rel: 'TMW/本A.m4b', bytes: Buffer.alloc(3000, 1) },
-          {
-            root: 'torrents',
-            rel: 'Discord/本P/～１敗目～ 本編.mp3',
-            bytes: Buffer.alloc(2000, 2),
-          },
-          { root: 'torrents', rel: 'Discord/本P/タイトル.mp3', bytes: Buffer.alloc(1000, 3) },
-          { root: 'torrents', rel: 'TMW/本C.m4b', bytes: Buffer.alloc(3500, 4) },
-        ],
-        books: [
-          { rel: 'TMW/本A.m4b', kind: 'file', files: ['TMW/本A.m4b'] },
-          {
-            rel: 'Discord/本P',
-            kind: 'folder',
-            files: ['Discord/本P/～１敗目～ 本編.mp3', 'Discord/本P/タイトル.mp3'],
-          },
-          { rel: 'TMW/本C.m4b', kind: 'file', files: ['TMW/本C.m4b'] },
-        ],
-        copies: [
-          {
-            key: 'cA',
-            bookKey: 'torrents:TMW/本A.m4b',
-            kind: 'file',
-            files: ['torrents:TMW/本A.m4b'],
-          },
-          // Stage 3's story order: タイトル first (its name sorts after ～１敗目～).
-          {
-            key: 'cP',
-            bookKey: 'torrents:Discord/本P',
-            kind: 'parts',
-            files: [
-              'torrents:Discord/本P/タイトル.mp3',
-              'torrents:Discord/本P/～１敗目～ 本編.mp3',
-            ],
-          },
-          {
-            key: 'cC',
-            bookKey: 'torrents:TMW/本C.m4b',
-            kind: 'file',
-            files: ['torrents:TMW/本C.m4b'],
-          },
-        ],
-        units: [
-          {
-            key: 'uA',
-            kind: 'record',
-            name: '本A',
-            copies: ['cA'],
-            values: { ...V.A, series: [] },
-          },
-          {
-            key: 'uP',
-            kind: 'record',
-            name: '本P',
-            copies: ['cP'],
-            // WP21g: a series named as the book itself (it moves into its own folder).
-            values: opts.pSeriesSelf
-              ? { ...V.P, series: [{ name: '本P', position: 1, label: null }] }
-              : V.P,
-          },
-          {
-            key: 'uC',
-            kind: 'record',
-            name: '本C',
-            copies: ['cC'],
-            values: {
-              ...V.C,
-              publisher: '新しい出版社',
-            },
-          },
-        ],
-        libraryCopies: {},
-      };
-      const disk = seedBuild(env.cleanupDb, dir, seed);
-      const db = env.cleanupDb;
-      // What stage 6 built (as after the switch): the folders, links and metadata.json.
-      db.prepare(`UPDATE audio_stages SET progress_json = ? WHERE stage = 6`).run(
-        JSON.stringify({ analysisId: 'b6', phase: 'done' }),
-      );
-      const built = [
-        {
-          unit: 'uA',
-          copy: 'cA',
-          folder: '作者/シリーズ/Vol 3 - 本A',
-          series: 'シリーズ',
-          v: V.A,
-          files: [['TMW/本A.m4b', '本A.m4b']],
-        },
-        {
-          unit: 'uP',
-          copy: 'cP',
-          folder: '作者/本P',
-          series: null,
-          v: V.P,
-          files: [
-            ['Discord/本P/～１敗目～ 本編.mp3', '～１敗目～ 本編.mp3'],
-            ['Discord/本P/タイトル.mp3', 'タイトル.mp3'],
-          ],
-        },
-        {
-          unit: 'uC',
-          copy: 'cC',
-          folder: '作者/本C',
-          series: null,
-          v: V.C,
-          files: [['TMW/本C.m4b', '本C.m4b']],
-        },
-      ];
-      for (const b of built) {
-        const meta = metadataBytes(bookValues(b.v, b.v.title));
-        const id = Number(
-          db
-            .prepare(
-              `INSERT INTO audio_build_books (analysis_id, unit_key, copy_key, area, state, folder, base_folder, author, series, title, notes_json, files, pdfs, cover, metadata)
-             VALUES ('b6', ?, ?, 'main', 'build', ?, ?, '作者', ?, ?, '[]', ?, 0, 1, ?)`,
-            )
-            .run(
-              b.unit,
-              b.copy,
-              `japanese-new/${b.folder}`,
-              `japanese-new/${b.folder}`,
-              b.series,
-              b.folder.split('/').pop(),
-              b.files.length,
-              meta,
-            ).lastInsertRowid,
-        );
-        const abs = path.join(roots.library, ...b.folder.split('/'));
-        fs.mkdirSync(abs, { recursive: true });
-        for (const [src, name] of b.files) {
-          fs.linkSync(path.join(roots.torrents, ...src.split('/')), path.join(abs, name));
-          db.prepare(
-            `INSERT INTO audio_build_ops (analysis_id, book_id, kind, dst, src_file_id, src_rel, state) VALUES ('b6', ?, 'link', ?, ?, ?, 'done')`,
-          ).run(id, `japanese-new/${b.folder}/${name}`, disk.fileId(`torrents:${src}`), src);
-        }
-        fs.writeFileSync(path.join(abs, 'metadata.json'), meta);
-      }
-      // Your edit of 本C's title in Audiobookshelf (ABS writes it into metadata.json).
-      const cMeta = path.join(roots.library, '作者', '本C', 'metadata.json');
-      fs.writeFileSync(
-        cMeta,
-        JSON.stringify(
-          { ...JSON.parse(fs.readFileSync(cMeta, 'utf8')), title: 'あなたの題名', chapters: [] },
-          null,
-          2,
-        ),
-      );
-      // A merged file the reader wrote (settled long ago).
-      const merged = path.join(roots.media, 'japanese-merged', '作者', '本P', '本P (merged).m4b');
-      fs.mkdirSync(path.dirname(merged), { recursive: true });
-      fs.writeFileSync(merged, 'merged audio');
-      const old = new Date('2020-01-01T00:00:00Z');
-      fs.utimesSync(merged, old, old);
-      fs.mkdirSync(path.join(roots.media, 'japanese-generated'), { recursive: true });
-      updateSettings(db, { audiobooks: { libraryChanges: 'on' } });
-      // The reader: its scanner over media/audiobooks, a link to 本A.
-      updateLibrary(env.db, env.libraryId(), { audioDir: 'japanese' });
-      const scan = new AudioScanService({
-        db: env.db,
-        config: { ...DEFAULT_AUDIO, dir: roots.media },
-        otherDirs: [],
-      });
-      await scan.start({ timer: false });
-      await scan.idle();
-      const uid = listUsers(env.db)[0].id;
-      env.db
-        .prepare(
-          `INSERT INTO audio_links (user_id, book_id, state, folder_rel_path, file_name, source, confirmed_at) VALUES (?, 'book-a', 'linked', ?, '本A.m4b', 'library', 1234)`,
-        )
-        .run(uid, 'japanese/作者/シリーズ/Vol 3 - 本A');
-      // The reader's own record of the merge it wrote.
-      env.db
-        .prepare(
-          `INSERT INTO audio_writes (purpose, temp_rel_path, final_rel_path, direct, state, created_at, updated_at)
-           VALUES ('merge', 'japanese-merged/作者/本P/.tmp', 'japanese-merged/作者/本P/本P (merged).m4b', 0, 'done', 1, 1)`,
-        )
-        .run();
-      const reader = switchReader({
-        db: env.db,
-        scan,
-        resumeMerges: () => undefined,
-        dbDir: env.dbDir,
-      });
-      // A stand-in Audiobookshelf: three items; progress and a bookmark on 本A; a library scan
-      // moves 本A's item to its new folder.
-      const items: { id: string; relPath: string; addedAt: number; lastScan?: number }[] = [
-        { id: 'i1', relPath: '作者/シリーズ/Vol 3 - 本A', addedAt: 1 },
-        { id: 'i2', relPath: '作者/本P', addedAt: 1 },
-        { id: 'i3', relPath: '作者/本C', addedAt: 1 },
-      ];
-      const calls: string[] = [];
-      const patched: unknown[] = [];
-      const patchedBy: Record<string, unknown[]> = {};
-      const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
-        const u = new URL(String(url));
-        const method = init?.method ?? 'GET';
-        calls.push(`${method} ${u.pathname}`);
-        const json = (v: unknown) =>
-          new Response(JSON.stringify(v), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
-        if (u.pathname === '/api/libraries')
-          return json({
-            libraries: [
-              {
-                id: 'lib1',
-                name: 'Japanese Audiobooks',
-                folders: [{ fullPath: '/audiobooks/japanese' }],
-              },
-            ],
-          });
-        if (u.pathname === '/api/libraries/lib1/items')
-          return json({ results: items, total: items.length });
-        if (u.pathname === '/api/users') return json({ users: [{ id: 'u1', username: 'root' }] });
-        if (u.pathname === '/api/users/u1')
-          return json({
-            username: 'root',
-            mediaProgress: [{ libraryItemId: 'i1', currentTime: 30, isFinished: false }],
-            bookmarks: [{ libraryItemId: 'i1', time: 30 }],
-          });
-        if (u.pathname === '/api/libraries/lib1/scan' && method === 'POST') {
-          items[0].relPath = '作者/本A';
-          if (opts.pSeriesSelf) items[1].relPath = '作者/本P/Vol 1 - 本P';
-          // As ABS 2.37.1 does: its scan rewrites every book's metadata.json (its own form).
-          if (opts.absRewrites)
-            for (const it of items) {
-              const f = path.join(roots.library, ...it.relPath.split('/'), 'metadata.json');
-              if (fs.existsSync(f)) fs.writeFileSync(f, fs.readFileSync(f));
-            }
-          return new Response('OK', { status: 200 });
-        }
-        // ABS's edit call clears the series it kept (B1's finding); the item reads back cleared.
-        const edit = /^\/api\/items\/(i\d)\/media$/.exec(u.pathname);
-        if (edit && method === 'PATCH') {
-          const body = JSON.parse(String(init?.body));
-          if (edit[1] === 'i1') patched.push(body);
-          (patchedBy[edit[1]] ??= []).push(body);
-          return json({ updated: true });
-        }
-        if (u.pathname === '/api/items/i2')
-          return json({
-            media: {
-              metadata: (patchedBy.i2?.at(-1) as { metadata?: unknown } | undefined)?.metadata ?? {
-                publisher: '古い出版社',
-              },
-              tags: [],
-            },
-          });
-        if (/^\/api\/items\/i\d$/.test(u.pathname))
-          return json({
-            lastScan: items.find((it) => `/api/items/${it.id}` === u.pathname)?.lastScan ?? null,
-            media: {
-              metadata: { series: patched.length ? [] : [{ name: 'シリーズ', sequence: '3' }] },
-              tags: [],
-            },
-          });
-        return new Response('{}', { status: 404 });
-      }) as typeof fetch;
-      const stage7 = env.audio!.stage7! as unknown as {
-        existingTree: () => Promise<ExistingTree>;
-        currentPlan: () => Promise<PlannedBook[]>;
-      };
-      const changes = new LibraryChanges({
-        db,
-        media: roots.media,
-        lock: new DiskLock(5),
-        abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 1000 }),
-        fetchImpl,
-        reader: () => reader,
-        tree: () => stage7.existingTree(),
-        plan: () => stage7.currentPlan(),
-        sidecarVersion: () => ({ version: '1.6.1', lastSeen: Date.now() }),
-      });
-      const worker = new LinkWorker(
-        {
-          serverUrl: 'http://x',
-          token: 'ttsu_x',
-          dataDir: data,
-          dirMode: 0o777,
-          fileMode: 0o666,
-          serverTimeoutSeconds: 5,
-          bsdtar: 'bsdtar',
-          archiveCharset: 'CP932',
-        },
-        () => undefined,
-      );
-      close = async () => {
-        await scan.stop();
-        await env.close();
-      };
-      return {
-        env,
-        db,
+    const { env, setup: indexSetup } = await makeCleanupEnv({
+      audio: {
         roots,
-        changes,
-        worker,
-        reader,
-        uid,
-        calls,
-        items,
-        scan,
-        patched,
-        patchedBy,
-      };
-    }
-
-    async function drive(
-      t: Awaited<ReturnType<typeof setup>>,
-      mode: 'analyse' | 'on',
-      runId: number,
-    ) {
-      const c = t.changes.start(mode);
-      for (let i = 0; i < 300; i++) {
-        const r = await t.changes.step(runId, c, () => false);
-        if (typeof r === 'object') throw new Error(r.pause);
-        if (r === 'done') return c;
-        const b = t.changes.claim(runId, c);
-        if (b) t.changes.report(b.id, (await t.worker.process(b as never)) as never);
-      }
-      throw new Error(`not done: ${c.phase}`);
-    }
-
-    const tree = (root: string) => {
-      const out: Record<string, string> = {};
-      const walk = (d: string) => {
-        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-          const p = path.join(d, e.name);
-          const rel = path.relative(root, p).replace(/\\/g, '/');
-          if (e.isDirectory()) {
-            out[rel + '/'] = 'dir';
-            walk(p);
-          } else {
-            const st = fs.lstatSync(p);
-            out[rel] =
-              `${st.ino}|${st.size}|${createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`;
-          }
-        }
-      };
-      walk(root);
-      return out;
+        readerWrittenFiles: () => [],
+        readerState: () => 'reader',
+        readLabels: () => ({ text: JSON.stringify({ books: [] }), error: null }),
+      },
+    });
+    await indexSetup();
+    // Decided values now: 本A has no series any more, 本C has a new publisher.
+    const seed: BuildSeed = {
+      files: [
+        { root: 'torrents', rel: 'TMW/本A.m4b', bytes: Buffer.alloc(3000, 1) },
+        {
+          root: 'torrents',
+          rel: 'Discord/本P/～１敗目～ 本編.mp3',
+          bytes: Buffer.alloc(2000, 2),
+        },
+        { root: 'torrents', rel: 'Discord/本P/タイトル.mp3', bytes: Buffer.alloc(1000, 3) },
+        { root: 'torrents', rel: 'TMW/本C.m4b', bytes: Buffer.alloc(3500, 4) },
+      ],
+      books: [
+        { rel: 'TMW/本A.m4b', kind: 'file', files: ['TMW/本A.m4b'] },
+        {
+          rel: 'Discord/本P',
+          kind: 'folder',
+          files: ['Discord/本P/～１敗目～ 本編.mp3', 'Discord/本P/タイトル.mp3'],
+        },
+        { rel: 'TMW/本C.m4b', kind: 'file', files: ['TMW/本C.m4b'] },
+      ],
+      copies: [
+        {
+          key: 'cA',
+          bookKey: 'torrents:TMW/本A.m4b',
+          kind: 'file',
+          files: ['torrents:TMW/本A.m4b'],
+        },
+        // Stage 3's story order: タイトル first (its name sorts after ～１敗目～).
+        {
+          key: 'cP',
+          bookKey: 'torrents:Discord/本P',
+          kind: 'parts',
+          files: ['torrents:Discord/本P/タイトル.mp3', 'torrents:Discord/本P/～１敗目～ 本編.mp3'],
+        },
+        {
+          key: 'cC',
+          bookKey: 'torrents:TMW/本C.m4b',
+          kind: 'file',
+          files: ['torrents:TMW/本C.m4b'],
+        },
+      ],
+      units: [
+        {
+          key: 'uA',
+          kind: 'record',
+          name: '本A',
+          copies: ['cA'],
+          values: { ...V.A, series: [] },
+        },
+        {
+          key: 'uP',
+          kind: 'record',
+          name: '本P',
+          copies: ['cP'],
+          // WP21g: a series named as the book itself (it moves into its own folder).
+          values: opts.pSeriesSelf
+            ? { ...V.P, series: [{ name: '本P', position: 1, label: null }] }
+            : V.P,
+        },
+        {
+          key: 'uC',
+          kind: 'record',
+          name: '本C',
+          copies: ['cC'],
+          values: {
+            ...V.C,
+            publisher: '新しい出版社',
+          },
+        },
+      ],
+      libraryCopies: {},
     };
-
-    it('WP21g: a book whose series is named as itself moves into its own folder (aside first, the preflight passes)', async () => {
-      const t = await setup({ pSeriesSelf: true });
-      const c0 = path.join(t.roots.library, '作者', '本P');
-      const ino = fs.lstatSync(c0).ino;
-      const c = await drive(t, 'on', 1);
-      expect(c.error).toBeNull();
-      expect(c.preflightProblems).toEqual([]);
-      const to = path.join(c0, 'Vol 1 - 本P');
-      expect(fs.lstatSync(to).ino).toBe(ino);
-      expect(fs.readdirSync(c0)).toEqual(['Vol 1 - 本P']);
-      expect(fs.readdirSync(to).sort()).toEqual([
-        '01 タイトル.mp3',
-        '02 ～１敗目～ 本編.mp3',
-        'metadata.json',
-      ]);
-      expect(
-        fs
-          .readdirSync(path.join(t.roots.library, '作者'))
-          .filter((n) => n.startsWith('.ttsu-move')),
-      ).toEqual([]);
-    });
-
-    it('Preview plans every change and writes nothing; On makes them, remaps the link, and ABS keeps the items', async () => {
-      const t = await setup();
-      const before = { media: tree(t.roots.media), torrents: tree(t.roots.torrents) };
-      // Preview.
-      const p = await drive(t, 'analyse', 1);
-      expect(p.counts).toMatchObject({
-        changes: 3,
-        metadata: 2,
-        moves: 1,
-        renames: 2,
-        rmdirs: 1,
-        readerFiles: 1,
-        links: 1,
-        userFields: 1,
-        reviews: 0,
-      });
-      expect(tree(t.roots.media)).toEqual(before.media);
-      expect(tree(t.roots.torrents)).toEqual(before.torrents);
-      expect(t.calls.some((c) => c.startsWith('POST'))).toBe(false);
-      const listed = t.changes.list(1, 'changes').items as {
-        folderFrom: string;
-        folderTo: string | null;
-        fields: { field: string }[];
-        userFields: string[];
-        renames: { to: string }[];
-      }[];
-      expect(listed.map((x) => [x.folderFrom, x.folderTo])).toEqual([
-        ['japanese/作者/シリーズ/Vol 3 - 本A', 'japanese/作者/本A'],
-        ['japanese/作者/本C', null],
-        ['japanese/作者/本P', null],
-      ]);
-      expect(listed[1].userFields).toEqual(['title']);
-      expect(listed[2].renames.map((r) => r.to).sort()).toEqual([
-        '01 タイトル.mp3',
-        '02 ～１敗目～ 本編.mp3',
-      ]);
-      // On.
-      const inoA = fs.lstatSync(path.join(t.roots.library, '作者', 'シリーズ', 'Vol 3 - 本A')).ino;
-      const c = await drive(t, 'on', 2);
-      expect(c.error).toBeNull();
-      // 本A moved (the same folder), its new metadata.json without the series; シリーズ removed.
-      const a = path.join(t.roots.library, '作者', '本A');
-      expect(fs.lstatSync(a).ino).toBe(inoA);
-      expect(JSON.parse(fs.readFileSync(path.join(a, 'metadata.json'), 'utf8')).series).toEqual([]);
-      expect(fs.existsSync(path.join(t.roots.library, '作者', 'シリーズ'))).toBe(false);
-      // 本P's links numbered in story order (the same files).
-      expect(fs.readdirSync(path.join(t.roots.library, '作者', '本P')).sort()).toEqual([
-        '01 タイトル.mp3',
-        '02 ～１敗目～ 本編.mp3',
-        'metadata.json',
-      ]);
-      expect(fs.lstatSync(path.join(t.roots.library, '作者', '本P', '01 タイトル.mp3')).ino).toBe(
-        fs.lstatSync(path.join(t.roots.torrents, 'Discord', '本P', 'タイトル.mp3')).ino,
-      );
-      // 本C: your title kept, the new publisher written.
-      const cm = JSON.parse(
-        fs.readFileSync(path.join(t.roots.library, '作者', '本C', 'metadata.json'), 'utf8'),
-      );
-      expect(cm).toMatchObject({ title: 'あなたの題名', publisher: '新しい出版社' });
-      // The reader-written file has its original name under _merged/ (the same file).
-      const mergedT = path.join(t.roots.torrents, '_merged', '作者', '本P', '本P (merged).m4b');
-      expect(fs.lstatSync(mergedT).ino).toBe(
-        fs.lstatSync(path.join(t.roots.media, 'japanese-merged', '作者', '本P', '本P (merged).m4b'))
-          .ino,
-      );
-      // The torrents: every file as it was; only _merged/ is new.
-      const after = tree(t.roots.torrents);
-      for (const [k, v] of Object.entries(before.torrents)) expect(after[k], k).toBe(v);
-      expect(
-        Object.keys(after)
-          .filter((k) => !(k in before.torrents))
-          .every((k) => k.startsWith('_merged/')),
-      ).toBe(true);
-      // The reader's link follows the move; confirmed_at kept; it plays; the hold is gone.
-      const link = t.env.db
-        .prepare(
-          `SELECT folder_rel_path, file_name, confirmed_at FROM audio_links WHERE book_id = 'book-a'`,
-        )
-        .get() as Record<string, unknown>;
-      expect(link).toEqual({
-        folder_rel_path: 'japanese/作者/本A',
-        file_name: '本A.m4b',
-        confirmed_at: 1234,
-      });
-      expect(c.remap).toMatchObject({ changed: 1, resolveBefore: 1, resolveAfter: 1 });
-      expect(c.snapshot).toMatch(/library-changes/);
-      expect(t.reader.held('switch')).toBe(false);
-      // ABS: one library scan; every changed book seen, the same item; progress and bookmark kept.
-      expect(t.calls.filter((x) => x.startsWith('POST'))).toEqual([
-        'POST /api/libraries/lib1/scan',
-      ]);
-      // The series 本A lost: cleared through ABS's edit call (only that field), read back empty.
-      expect(t.patched).toEqual([{ metadata: { series: [] } }]);
-      expect(t.calls.filter((x) => x.startsWith('PATCH'))).toEqual(['PATCH /api/items/i1/media']);
-      expect(c.abs).toMatchObject({ verified: 3, notYet: 0, problems: [], cleared: 1 });
-      // The ledger follows: nothing more to change at the next run.
-      const again = await drive(t, 'on', 3);
-      expect(again.counts.changes).toBe(0);
-      expect(again.counts.readerFiles).toBe(0);
-    });
-
-    it('item 6: what ABS made of our write is proven by its import of the book or its own last scan; a later change is not; a real edit stays yours in a proven file', async () => {
-      const t = await setup();
-      const now = Date.now();
-      t.items[1].addedAt = now; // 本P: imported by ABS just after we built it
-      t.items[0].lastScan = now; // 本A: ABS's own scan of it just now (imported long before)
-      t.items[2].addedAt = now; // 本C: imported now, with your title edit in its file
-      const c = await drive(t, 'analyse', 1);
-      expect(c.seen).toMatchObject({ checked: 3, proven: 3, unproven: 0, notInAbs: 0 });
-      expect(t.calls.filter((x) => x.startsWith('GET /api/items/'))).toEqual(['GET /api/items/i1']);
-      // Proven, yet your title is no form of ABS's: still yours.
-      const listed = t.changes.list(1, 'changes').items as {
-        folderFrom: string;
-        userFields: string[];
-      }[];
-      expect(listed.find((x) => x.folderFrom === 'japanese/作者/本C')!.userFields).toEqual([
-        'title',
-      ]);
-      // A file that changed long after every scan of the book: not provable.
-      const P = (
-        t.db
-          .prepare(`SELECT id FROM audio_library_books WHERE folder = 'japanese/作者/本P'`)
-          .get() as { id: number }
-      ).id;
-      t.db.prepare('UPDATE audio_library_books SET seen_state = NULL WHERE id = ?').run(P);
-      const later = new Date(now + 3_600_000);
-      fs.utimesSync(path.join(t.roots.library, '作者', '本P', 'metadata.json'), later, later);
-      const c2 = await drive(t, 'analyse', 2);
-      expect(c2.seen).toMatchObject({ checked: 1, proven: 0, unproven: 1 });
-      expect(
-        t.db.prepare('SELECT seen_state, seen FROM audio_library_books WHERE id = ?').get(P),
-      ).toEqual({ seen_state: 'unproven', seen: null });
-      // A book ABS doesn't show yet is asked again at the next run.
-      t.items.splice(1, 1);
-      t.db.prepare('UPDATE audio_library_books SET seen_state = NULL WHERE id = ?').run(P);
-      const c3 = await drive(t, 'analyse', 3);
-      expect(c3.seen).toMatchObject({ checked: 1, notInAbs: 1 });
-      expect(
-        (
-          t.db.prepare('SELECT seen_state FROM audio_library_books WHERE id = ?').get(P) as {
-            seen_state: string | null;
-          }
-        ).seen_state,
-      ).toBeNull();
-    });
-
-    it('item 6: a metadata-only run is applied and scanned; your edit stays yours at the next write; what ABS made of each write; the older value it kept, set on your word', async () => {
-      const t = await setup({ absRewrites: true });
-      // As stage 7 keeps each run's progress (the seen step reads the scans we asked for there).
-      const remember = (runId: number, c: { startedAt: number }) =>
-        t.db
+    const disk = seedBuild(env.cleanupDb, dir, seed);
+    const db = env.cleanupDb;
+    // What stage 6 built (as after the switch): the folders, links and metadata.json.
+    db.prepare(`UPDATE audio_stages SET progress_json = ? WHERE stage = 6`).run(
+      JSON.stringify({ analysisId: 'b6', phase: 'done' }),
+    );
+    const built = [
+      {
+        unit: 'uA',
+        copy: 'cA',
+        folder: '作者/シリーズ/Vol 3 - 本A',
+        series: 'シリーズ',
+        v: V.A,
+        files: [['TMW/本A.m4b', '本A.m4b']],
+      },
+      {
+        unit: 'uP',
+        copy: 'cP',
+        folder: '作者/本P',
+        series: null,
+        v: V.P,
+        files: [
+          ['Discord/本P/～１敗目～ 本編.mp3', '～１敗目～ 本編.mp3'],
+          ['Discord/本P/タイトル.mp3', 'タイトル.mp3'],
+        ],
+      },
+      {
+        unit: 'uC',
+        copy: 'cC',
+        folder: '作者/本C',
+        series: null,
+        v: V.C,
+        files: [['TMW/本C.m4b', '本C.m4b']],
+      },
+    ];
+    for (const b of built) {
+      const meta = metadataBytes(bookValues(b.v, b.v.title));
+      const id = Number(
+        db
           .prepare(
-            `INSERT OR REPLACE INTO audio_arrival_runs (id, trigger, mode, state, phase, started_at, finished_at, progress_json)
-             VALUES (?, 'now', 'on', 'done', 'done', ?, ?, ?)`,
+            `INSERT INTO audio_build_books (analysis_id, unit_key, copy_key, area, state, folder, base_folder, author, series, title, notes_json, files, pdfs, cover, metadata)
+             VALUES ('b6', ?, ?, 'main', 'build', ?, ?, '作者', ?, ?, '[]', ?, 0, 1, ?)`,
           )
-          .run(runId, c.startedAt, Date.now(), JSON.stringify({ changes: c }));
-      const bookId = (folder: string) =>
-        (
-          t.db.prepare('SELECT id FROM audio_library_books WHERE folder = ?').get(folder) as {
-            id: number;
+          .run(
+            b.unit,
+            b.copy,
+            `japanese-new/${b.folder}`,
+            `japanese-new/${b.folder}`,
+            b.series,
+            b.folder.split('/').pop(),
+            b.files.length,
+            meta,
+          ).lastInsertRowid,
+      );
+      const abs = path.join(roots.library, ...b.folder.split('/'));
+      fs.mkdirSync(abs, { recursive: true });
+      for (const [src, name] of b.files) {
+        fs.linkSync(path.join(roots.torrents, ...src.split('/')), path.join(abs, name));
+        db.prepare(
+          `INSERT INTO audio_build_ops (analysis_id, book_id, kind, dst, src_file_id, src_rel, state) VALUES ('b6', ?, 'link', ?, ?, ?, 'done')`,
+        ).run(id, `japanese-new/${b.folder}/${name}`, disk.fileId(`torrents:${src}`), src);
+      }
+      fs.writeFileSync(path.join(abs, 'metadata.json'), meta);
+    }
+    // Your edit of 本C's title in Audiobookshelf (ABS writes it into metadata.json).
+    const cMeta = path.join(roots.library, '作者', '本C', 'metadata.json');
+    fs.writeFileSync(
+      cMeta,
+      JSON.stringify(
+        { ...JSON.parse(fs.readFileSync(cMeta, 'utf8')), title: 'あなたの題名', chapters: [] },
+        null,
+        2,
+      ),
+    );
+    // A merged file the reader wrote (settled long ago).
+    const merged = path.join(roots.media, 'japanese-merged', '作者', '本P', '本P (merged).m4b');
+    fs.mkdirSync(path.dirname(merged), { recursive: true });
+    fs.writeFileSync(merged, 'merged audio');
+    const old = new Date('2020-01-01T00:00:00Z');
+    fs.utimesSync(merged, old, old);
+    fs.mkdirSync(path.join(roots.media, 'japanese-generated'), { recursive: true });
+    updateSettings(db, { audiobooks: { libraryChanges: 'on' } });
+    // The reader: its scanner over media/audiobooks, a link to 本A.
+    updateLibrary(env.db, env.libraryId(), { audioDir: 'japanese' });
+    const scan = new AudioScanService({
+      db: env.db,
+      config: { ...DEFAULT_AUDIO, dir: roots.media },
+      otherDirs: [],
+    });
+    await scan.start({ timer: false });
+    await scan.idle();
+    const uid = listUsers(env.db)[0].id;
+    env.db
+      .prepare(
+        `INSERT INTO audio_links (user_id, book_id, state, folder_rel_path, file_name, source, confirmed_at) VALUES (?, 'book-a', 'linked', ?, '本A.m4b', 'library', 1234)`,
+      )
+      .run(uid, 'japanese/作者/シリーズ/Vol 3 - 本A');
+    // The reader's own record of the merge it wrote.
+    env.db
+      .prepare(
+        `INSERT INTO audio_writes (purpose, temp_rel_path, final_rel_path, direct, state, created_at, updated_at)
+           VALUES ('merge', 'japanese-merged/作者/本P/.tmp', 'japanese-merged/作者/本P/本P (merged).m4b', 0, 'done', 1, 1)`,
+      )
+      .run();
+    const reader = switchReader({
+      db: env.db,
+      scan,
+      resumeMerges: () => undefined,
+      dbDir: env.dbDir,
+    });
+    // A stand-in Audiobookshelf: three items; progress and a bookmark on 本A; a library scan
+    // moves 本A's item to its new folder.
+    const items: { id: string; relPath: string; addedAt: number; lastScan?: number }[] = [
+      { id: 'i1', relPath: '作者/シリーズ/Vol 3 - 本A', addedAt: 1 },
+      { id: 'i2', relPath: '作者/本P', addedAt: 1 },
+      { id: 'i3', relPath: '作者/本C', addedAt: 1 },
+    ];
+    const calls: string[] = [];
+    const patched: unknown[] = [];
+    const patchedBy: Record<string, unknown[]> = {};
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${u.pathname}`);
+      const json = (v: unknown) =>
+        new Response(JSON.stringify(v), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      if (u.pathname === '/api/libraries')
+        return json({
+          libraries: [
+            {
+              id: 'lib1',
+              name: 'Japanese Audiobooks',
+              folders: [{ fullPath: '/audiobooks/japanese' }],
+            },
+          ],
+        });
+      if (u.pathname === '/api/libraries/lib1/items')
+        return json({ results: items, total: items.length });
+      if (u.pathname === '/api/users') return json({ users: [{ id: 'u1', username: 'root' }] });
+      if (u.pathname === '/api/users/u1')
+        return json({
+          username: 'root',
+          mediaProgress: [{ libraryItemId: 'i1', currentTime: 30, isFinished: false }],
+          bookmarks: [{ libraryItemId: 'i1', time: 30 }],
+        });
+      if (u.pathname === '/api/libraries/lib1/scan' && method === 'POST') {
+        items[0].relPath = '作者/本A';
+        if (opts.pSeriesSelf) items[1].relPath = '作者/本P/Vol 1 - 本P';
+        // As ABS 2.37.1 does: its scan rewrites every book's metadata.json (its own form).
+        if (opts.absRewrites)
+          for (const it of items) {
+            const f = path.join(roots.library, ...it.relPath.split('/'), 'metadata.json');
+            if (fs.existsSync(f)) fs.writeFileSync(f, fs.readFileSync(f));
           }
-        ).id;
-      const c2 = await drive(t, 'on', 2);
-      remember(2, c2);
-      expect(c2.error).toBeNull();
-      const C = bookId('japanese/作者/本C');
-      const P = bookId('japanese/作者/本P');
-      // Your title, kept by run 2's write, is recorded as yours.
-      expect(
-        t.db.prepare('SELECT field FROM audio_library_owners WHERE book_id = ?').all(C),
-      ).toEqual([{ field: 'title' }]);
-      // A later decision changes only 本C's publisher: a run with no move and no rename.
-      expect(
-        t.db
-          .prepare(
-            `UPDATE ai_values SET value_json = ? WHERE stage = 'audio5' AND item_key = 'uC' AND field = 'publisher'`,
-          )
-          .run(JSON.stringify('三番目の出版社')).changes,
-      ).toBe(1);
-      const scans = () => t.calls.filter((x) => x === 'POST /api/libraries/lib1/scan').length;
-      const scansBefore = scans();
-      const c3 = await drive(t, 'on', 3);
-      remember(3, c3);
-      expect(c3.counts).toMatchObject({ changes: 1, metadata: 1, moves: 0, renames: 0 });
-      // Bug A: the change is applied (the ledger updated) and ABS scans (both were skipped).
-      expect(
-        t.db.prepare('SELECT state FROM audio_library_changes WHERE run_id = 3').all(),
-      ).toEqual([{ state: 'applied' }]);
-      expect(scans()).toBe(scansBefore + 1);
-      // Bug B: your title is kept at this second write (it was taken back to the cleanup's).
-      const cFile = path.join(t.roots.library, '作者', '本C', 'metadata.json');
-      expect(JSON.parse(fs.readFileSync(cFile, 'utf8'))).toMatchObject({
-        title: 'あなたの題名',
-        publisher: '三番目の出版社',
-      });
-      // The next run: nothing to change; 本C's file since run 3's scan is ABS's (proven by time).
-      const c4 = await drive(t, 'on', 4);
-      remember(4, c4);
-      expect(c4.counts.changes).toBe(0);
-      expect(c4.seen).toMatchObject({ checked: 1, proven: 1, unproven: 0 });
-      const seenC = t.db
-        .prepare('SELECT seen_state, seen, written_run FROM audio_library_books WHERE id = ?')
-        .get(C) as { seen_state: string; seen: Buffer; written_run: number };
-      expect(seenC.seen_state).toBe('seen');
-      expect(seenC.written_run).toBe(3);
-      expect(seenC.seen.equals(fs.readFileSync(cFile))).toBe(true);
-      // 本P's file changed before any scan of ours could explain it: not provable, so a
-      // differing field would be yours.
-      expect(
-        (
-          t.db.prepare('SELECT seen_state FROM audio_library_books WHERE id = ?').get(P) as {
-            seen_state: string;
-          }
-        ).seen_state,
-      ).toBe('unproven');
+        return new Response('OK', { status: 200 });
+      }
+      // ABS's edit call clears the series it kept (B1's finding); the item reads back cleared.
+      const edit = /^\/api\/items\/(i\d)\/media$/.exec(u.pathname);
+      if (edit && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body));
+        if (edit[1] === 'i1') patched.push(body);
+        (patchedBy[edit[1]] ??= []).push(body);
+        return json({ updated: true });
+      }
+      if (u.pathname === '/api/items/i2')
+        return json({
+          media: {
+            metadata: (patchedBy.i2?.at(-1) as { metadata?: unknown } | undefined)?.metadata ?? {
+              publisher: '古い出版社',
+            },
+            tags: [],
+          },
+        });
+      if (/^\/api\/items\/i\d$/.test(u.pathname))
+        return json({
+          lastScan: items.find((it) => `/api/items/${it.id}` === u.pathname)?.lastScan ?? null,
+          media: {
+            metadata: { series: patched.length ? [] : [{ name: 'シリーズ', sequence: '3' }] },
+            tags: [],
+          },
+        });
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    const stage7 = env.audio!.stage7! as unknown as {
+      existingTree: () => Promise<ExistingTree>;
+      currentPlan: () => Promise<PlannedBook[]>;
+    };
+    const changes = new LibraryChanges({
+      db,
+      media: roots.media,
+      lock: new DiskLock(5),
+      abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 1000 }),
+      fetchImpl,
+      reader: () => reader,
+      tree: () => stage7.existingTree(),
+      plan: () => stage7.currentPlan(),
+      sidecarVersion: () => ({ version: '1.6.1', lastSeen: Date.now() }),
+    });
+    const worker = new LinkWorker(
+      {
+        serverUrl: 'http://x',
+        token: 'ttsu_x',
+        dataDir: data,
+        dirMode: 0o777,
+        fileMode: 0o666,
+        serverTimeoutSeconds: 5,
+        bsdtar: 'bsdtar',
+        archiveCharset: 'CP932',
+      },
+      () => undefined,
+    );
+    close = async () => {
+      await scan.stop();
+      await env.close();
+    };
+    return {
+      env,
+      db,
+      roots,
+      changes,
+      worker,
+      reader,
+      uid,
+      calls,
+      items,
+      scan,
+      patched,
+      patchedBy,
+    };
+  }
 
-      // ABS kept an older value after our write (ST 黄's case, on 本P's publisher).
-      const pFile = path.join(t.roots.library, '作者', '本P', 'metadata.json');
-      const oldP = { ...JSON.parse(fs.readFileSync(pFile, 'utf8')), publisher: '古い出版社' };
-      const oldBytes = Buffer.from(JSON.stringify(oldP, null, 2));
-      fs.writeFileSync(pFile, oldBytes);
+  async function drive(
+    t: Awaited<ReturnType<typeof setup>>,
+    mode: 'analyse' | 'on',
+    runId: number,
+  ) {
+    const c = t.changes.start(mode);
+    for (let i = 0; i < 300; i++) {
+      const r = await t.changes.step(runId, c, () => false);
+      if (typeof r === 'object') throw new Error(r.pause);
+      if (r === 'done') return c;
+      const b = t.changes.claim(runId, c);
+      if (b) t.changes.report(b.id, (await t.worker.process(b as never)) as never);
+    }
+    throw new Error(`not done: ${c.phase}`);
+  }
+
+  const tree = (root: string) => {
+    const out: Record<string, string> = {};
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        const rel = path.relative(root, p).replace(/\\/g, '/');
+        if (e.isDirectory()) {
+          out[rel + '/'] = 'dir';
+          walk(p);
+        } else {
+          const st = fs.lstatSync(p);
+          out[rel] =
+            `${st.ino}|${st.size}|${createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`;
+        }
+      }
+    };
+    walk(root);
+    return out;
+  };
+
+  it('WP21g: a book whose series is named as itself moves into its own folder (aside first, the preflight passes)', async () => {
+    const t = await setup({ pSeriesSelf: true });
+    const c0 = path.join(t.roots.library, '作者', '本P');
+    const ino = fs.lstatSync(c0).ino;
+    const c = await drive(t, 'on', 1);
+    expect(c.error).toBeNull();
+    expect(c.preflightProblems).toEqual([]);
+    const to = path.join(c0, 'Vol 1 - 本P');
+    expect(fs.lstatSync(to).ino).toBe(ino);
+    expect(fs.readdirSync(c0)).toEqual(['Vol 1 - 本P']);
+    expect(fs.readdirSync(to).sort()).toEqual([
+      '01 タイトル.mp3',
+      '02 ～１敗目～ 本編.mp3',
+      'metadata.json',
+    ]);
+    expect(
+      fs.readdirSync(path.join(t.roots.library, '作者')).filter((n) => n.startsWith('.ttsu-move')),
+    ).toEqual([]);
+  });
+
+  it('Preview plans every change and writes nothing; On makes them, remaps the link, and ABS keeps the items', async () => {
+    const t = await setup();
+    const before = { media: tree(t.roots.media), torrents: tree(t.roots.torrents) };
+    // Preview.
+    const p = await drive(t, 'analyse', 1);
+    expect(p.counts).toMatchObject({
+      changes: 3,
+      metadata: 2,
+      moves: 1,
+      renames: 2,
+      rmdirs: 1,
+      readerFiles: 1,
+      links: 1,
+      userFields: 1,
+      reviews: 0,
+    });
+    expect(tree(t.roots.media)).toEqual(before.media);
+    expect(tree(t.roots.torrents)).toEqual(before.torrents);
+    expect(t.calls.some((c) => c.startsWith('POST'))).toBe(false);
+    const listed = t.changes.list(1, 'changes').items as {
+      folderFrom: string;
+      folderTo: string | null;
+      fields: { field: string }[];
+      userFields: string[];
+      renames: { to: string }[];
+    }[];
+    expect(listed.map((x) => [x.folderFrom, x.folderTo])).toEqual([
+      ['japanese/作者/シリーズ/Vol 3 - 本A', 'japanese/作者/本A'],
+      ['japanese/作者/本C', null],
+      ['japanese/作者/本P', null],
+    ]);
+    expect(listed[1].userFields).toEqual(['title']);
+    expect(listed[2].renames.map((r) => r.to).sort()).toEqual([
+      '01 タイトル.mp3',
+      '02 ～１敗目～ 本編.mp3',
+    ]);
+    // On.
+    const inoA = fs.lstatSync(path.join(t.roots.library, '作者', 'シリーズ', 'Vol 3 - 本A')).ino;
+    const c = await drive(t, 'on', 2);
+    expect(c.error).toBeNull();
+    // 本A moved (the same folder), its new metadata.json without the series; シリーズ removed.
+    const a = path.join(t.roots.library, '作者', '本A');
+    expect(fs.lstatSync(a).ino).toBe(inoA);
+    expect(JSON.parse(fs.readFileSync(path.join(a, 'metadata.json'), 'utf8')).series).toEqual([]);
+    expect(fs.existsSync(path.join(t.roots.library, '作者', 'シリーズ'))).toBe(false);
+    // 本P's links numbered in story order (the same files).
+    expect(fs.readdirSync(path.join(t.roots.library, '作者', '本P')).sort()).toEqual([
+      '01 タイトル.mp3',
+      '02 ～１敗目～ 本編.mp3',
+      'metadata.json',
+    ]);
+    expect(fs.lstatSync(path.join(t.roots.library, '作者', '本P', '01 タイトル.mp3')).ino).toBe(
+      fs.lstatSync(path.join(t.roots.torrents, 'Discord', '本P', 'タイトル.mp3')).ino,
+    );
+    // 本C: your title kept, the new publisher written.
+    const cm = JSON.parse(
+      fs.readFileSync(path.join(t.roots.library, '作者', '本C', 'metadata.json'), 'utf8'),
+    );
+    expect(cm).toMatchObject({ title: 'あなたの題名', publisher: '新しい出版社' });
+    // The reader-written file has its original name under _merged/ (the same file).
+    const mergedT = path.join(t.roots.torrents, '_merged', '作者', '本P', '本P (merged).m4b');
+    expect(fs.lstatSync(mergedT).ino).toBe(
+      fs.lstatSync(path.join(t.roots.media, 'japanese-merged', '作者', '本P', '本P (merged).m4b'))
+        .ino,
+    );
+    // The torrents: every file as it was; only _merged/ is new.
+    const after = tree(t.roots.torrents);
+    for (const [k, v] of Object.entries(before.torrents)) expect(after[k], k).toBe(v);
+    expect(
+      Object.keys(after)
+        .filter((k) => !(k in before.torrents))
+        .every((k) => k.startsWith('_merged/')),
+    ).toBe(true);
+    // The reader's link follows the move; confirmed_at kept; it plays; the hold is gone.
+    const link = t.env.db
+      .prepare(
+        `SELECT folder_rel_path, file_name, confirmed_at FROM audio_links WHERE book_id = 'book-a'`,
+      )
+      .get() as Record<string, unknown>;
+    expect(link).toEqual({
+      folder_rel_path: 'japanese/作者/本A',
+      file_name: '本A.m4b',
+      confirmed_at: 1234,
+    });
+    expect(c.remap).toMatchObject({ changed: 1, resolveBefore: 1, resolveAfter: 1 });
+    expect(c.snapshot).toMatch(/library-changes/);
+    expect(t.reader.held('switch')).toBe(false);
+    // ABS: one library scan; every changed book seen, the same item; progress and bookmark kept.
+    expect(t.calls.filter((x) => x.startsWith('POST'))).toEqual(['POST /api/libraries/lib1/scan']);
+    // The series 本A lost: cleared through ABS's edit call (only that field), read back empty.
+    expect(t.patched).toEqual([{ metadata: { series: [] } }]);
+    expect(t.calls.filter((x) => x.startsWith('PATCH'))).toEqual(['PATCH /api/items/i1/media']);
+    expect(c.abs).toMatchObject({ verified: 3, notYet: 0, problems: [], cleared: 1 });
+    // The ledger follows: nothing more to change at the next run.
+    const again = await drive(t, 'on', 3);
+    expect(again.counts.changes).toBe(0);
+    expect(again.counts.readerFiles).toBe(0);
+  });
+
+  it('item 6: what ABS made of our write is proven by its import of the book or its own last scan; a later change is not; a real edit stays yours in a proven file', async () => {
+    const t = await setup();
+    const now = Date.now();
+    t.items[1].addedAt = now; // 本P: imported by ABS just after we built it
+    t.items[0].lastScan = now; // 本A: ABS's own scan of it just now (imported long before)
+    t.items[2].addedAt = now; // 本C: imported now, with your title edit in its file
+    const c = await drive(t, 'analyse', 1);
+    expect(c.seen).toMatchObject({ checked: 3, proven: 3, unproven: 0, notInAbs: 0 });
+    expect(t.calls.filter((x) => x.startsWith('GET /api/items/'))).toEqual(['GET /api/items/i1']);
+    // Proven, yet your title is no form of ABS's: still yours.
+    const listed = t.changes.list(1, 'changes').items as {
+      folderFrom: string;
+      userFields: string[];
+    }[];
+    expect(listed.find((x) => x.folderFrom === 'japanese/作者/本C')!.userFields).toEqual(['title']);
+    // A file that changed long after every scan of the book: not provable.
+    const P = (
+      t.db
+        .prepare(`SELECT id FROM audio_library_books WHERE folder = 'japanese/作者/本P'`)
+        .get() as { id: number }
+    ).id;
+    t.db.prepare('UPDATE audio_library_books SET seen_state = NULL WHERE id = ?').run(P);
+    const later = new Date(now + 3_600_000);
+    fs.utimesSync(path.join(t.roots.library, '作者', '本P', 'metadata.json'), later, later);
+    const c2 = await drive(t, 'analyse', 2);
+    expect(c2.seen).toMatchObject({ checked: 1, proven: 0, unproven: 1 });
+    expect(
+      t.db.prepare('SELECT seen_state, seen FROM audio_library_books WHERE id = ?').get(P),
+    ).toEqual({ seen_state: 'unproven', seen: null });
+    // A book ABS doesn't show yet is asked again at the next run.
+    t.items.splice(1, 1);
+    t.db.prepare('UPDATE audio_library_books SET seen_state = NULL WHERE id = ?').run(P);
+    const c3 = await drive(t, 'analyse', 3);
+    expect(c3.seen).toMatchObject({ checked: 1, notInAbs: 1 });
+    expect(
+      (
+        t.db.prepare('SELECT seen_state FROM audio_library_books WHERE id = ?').get(P) as {
+          seen_state: string | null;
+        }
+      ).seen_state,
+    ).toBeNull();
+  });
+
+  it('item 6: a metadata-only run is applied and scanned; your edit stays yours at the next write; what ABS made of each write; the older value it kept, set on your word', async () => {
+    const t = await setup({ absRewrites: true });
+    // As stage 7 keeps each run's progress (the seen step reads the scans we asked for there).
+    const remember = (runId: number, c: { startedAt: number }) =>
       t.db
         .prepare(
-          `UPDATE audio_library_books SET before = ?, seen = ?, seen_state = 'seen' WHERE id = ?`,
+          `INSERT OR REPLACE INTO audio_arrival_runs (id, trigger, mode, state, phase, started_at, finished_at, progress_json)
+             VALUES (?, 'now', 'on', 'done', 'done', ?, ?, ?)`,
         )
-        .run(oldBytes, oldBytes, P);
-      const c5 = await drive(t, 'on', 5);
-      remember(5, c5);
-      expect(c5.counts).toMatchObject({ changes: 1, absKept: 1, metadata: 0, userFields: 0 });
-      const review = t.changes.list(5, 'review').items as {
-        absKept: { field: string; mine: unknown }[];
-        reviews: { kind: string }[];
-      }[];
-      expect(review.map((r) => r.absKept.map((x) => [x.field, x.mine]))).toEqual([
-        [['publisher', '古い出版社']],
-      ]);
-      expect(review[0].reviews.map((r) => r.kind)).toEqual(['abs_kept']);
-      expect(JSON.parse(fs.readFileSync(pFile, 'utf8')).publisher).toBe('古い出版社');
-      expect(t.patchedBy.i2).toBeUndefined();
-      // "Use the cleanup's": written, then set through ABS's edit call; the choice is spent.
-      t.changes.choose(P, 'publisher', 'ours');
-      const c6 = await drive(t, 'on', 6);
-      remember(6, c6);
-      expect(c6.error).toBeNull();
-      expect(JSON.parse(fs.readFileSync(pFile, 'utf8')).publisher).toBe('出版社');
-      expect(t.patchedBy.i2).toEqual([{ metadata: { publisher: '出版社' } }]);
-      expect(c6.abs).toMatchObject({ set: 1, problems: [] });
-      expect(
-        t.db.prepare('SELECT COUNT(*) AS n FROM audio_library_choices WHERE book_id = ?').get(P),
-      ).toEqual({ n: 0 });
-      // Nothing left; your title still yours.
-      const c7 = await drive(t, 'on', 7);
-      expect(c7.counts.changes).toBe(0);
-      expect(c7.seen).toMatchObject({ proven: 1 });
-      expect(JSON.parse(fs.readFileSync(cFile, 'utf8')).title).toBe('あなたの題名');
+        .run(runId, c.startedAt, Date.now(), JSON.stringify({ changes: c }));
+    const bookId = (folder: string) =>
+      (
+        t.db.prepare('SELECT id FROM audio_library_books WHERE folder = ?').get(folder) as {
+          id: number;
+        }
+      ).id;
+    const c2 = await drive(t, 'on', 2);
+    remember(2, c2);
+    expect(c2.error).toBeNull();
+    const C = bookId('japanese/作者/本C');
+    const P = bookId('japanese/作者/本P');
+    // Your title, kept by run 2's write, is recorded as yours.
+    expect(t.db.prepare('SELECT field FROM audio_library_owners WHERE book_id = ?').all(C)).toEqual(
+      [{ field: 'title' }],
+    );
+    // A later decision changes only 本C's publisher: a run with no move and no rename.
+    expect(
+      t.db
+        .prepare(
+          `UPDATE ai_values SET value_json = ? WHERE stage = 'audio5' AND item_key = 'uC' AND field = 'publisher'`,
+        )
+        .run(JSON.stringify('三番目の出版社')).changes,
+    ).toBe(1);
+    const scans = () => t.calls.filter((x) => x === 'POST /api/libraries/lib1/scan').length;
+    const scansBefore = scans();
+    const c3 = await drive(t, 'on', 3);
+    remember(3, c3);
+    expect(c3.counts).toMatchObject({ changes: 1, metadata: 1, moves: 0, renames: 0 });
+    // Bug A: the change is applied (the ledger updated) and ABS scans (both were skipped).
+    expect(t.db.prepare('SELECT state FROM audio_library_changes WHERE run_id = 3').all()).toEqual([
+      { state: 'applied' },
+    ]);
+    expect(scans()).toBe(scansBefore + 1);
+    // Bug B: your title is kept at this second write (it was taken back to the cleanup's).
+    const cFile = path.join(t.roots.library, '作者', '本C', 'metadata.json');
+    expect(JSON.parse(fs.readFileSync(cFile, 'utf8'))).toMatchObject({
+      title: 'あなたの題名',
+      publisher: '三番目の出版社',
     });
-  },
-);
+    // The next run: nothing to change; 本C's file since run 3's scan is ABS's (proven by time).
+    const c4 = await drive(t, 'on', 4);
+    remember(4, c4);
+    expect(c4.counts.changes).toBe(0);
+    expect(c4.seen).toMatchObject({ checked: 1, proven: 1, unproven: 0 });
+    const seenC = t.db
+      .prepare('SELECT seen_state, seen, written_run FROM audio_library_books WHERE id = ?')
+      .get(C) as { seen_state: string; seen: Buffer; written_run: number };
+    expect(seenC.seen_state).toBe('seen');
+    expect(seenC.written_run).toBe(3);
+    expect(seenC.seen.equals(fs.readFileSync(cFile))).toBe(true);
+    // 本P's file changed before any scan of ours could explain it: not provable, so a
+    // differing field would be yours.
+    expect(
+      (
+        t.db.prepare('SELECT seen_state FROM audio_library_books WHERE id = ?').get(P) as {
+          seen_state: string;
+        }
+      ).seen_state,
+    ).toBe('unproven');
+
+    // ABS kept an older value after our write (ST 黄's case, on 本P's publisher).
+    const pFile = path.join(t.roots.library, '作者', '本P', 'metadata.json');
+    const oldP = { ...JSON.parse(fs.readFileSync(pFile, 'utf8')), publisher: '古い出版社' };
+    const oldBytes = Buffer.from(JSON.stringify(oldP, null, 2));
+    fs.writeFileSync(pFile, oldBytes);
+    t.db
+      .prepare(
+        `UPDATE audio_library_books SET before = ?, seen = ?, seen_state = 'seen' WHERE id = ?`,
+      )
+      .run(oldBytes, oldBytes, P);
+    const c5 = await drive(t, 'on', 5);
+    remember(5, c5);
+    expect(c5.counts).toMatchObject({ changes: 1, absKept: 1, metadata: 0, userFields: 0 });
+    const review = t.changes.list(5, 'review').items as {
+      absKept: { field: string; mine: unknown }[];
+      reviews: { kind: string }[];
+    }[];
+    expect(review.map((r) => r.absKept.map((x) => [x.field, x.mine]))).toEqual([
+      [['publisher', '古い出版社']],
+    ]);
+    expect(review[0].reviews.map((r) => r.kind)).toEqual(['abs_kept']);
+    expect(JSON.parse(fs.readFileSync(pFile, 'utf8')).publisher).toBe('古い出版社');
+    expect(t.patchedBy.i2).toBeUndefined();
+    // "Use the cleanup's": written, then set through ABS's edit call; the choice is spent.
+    t.changes.choose(P, 'publisher', 'ours');
+    const c6 = await drive(t, 'on', 6);
+    remember(6, c6);
+    expect(c6.error).toBeNull();
+    expect(JSON.parse(fs.readFileSync(pFile, 'utf8')).publisher).toBe('出版社');
+    expect(t.patchedBy.i2).toEqual([{ metadata: { publisher: '出版社' } }]);
+    expect(c6.abs).toMatchObject({ set: 1, problems: [] });
+    expect(
+      t.db.prepare('SELECT COUNT(*) AS n FROM audio_library_choices WHERE book_id = ?').get(P),
+    ).toEqual({ n: 0 });
+    // Nothing left; your title still yours.
+    const c7 = await drive(t, 'on', 7);
+    expect(c7.counts.changes).toBe(0);
+    expect(c7.seen).toMatchObject({ proven: 1 });
+    expect(JSON.parse(fs.readFileSync(cFile, 'utf8')).title).toBe('あなたの題名');
+  });
+});
 
 // ---------------------------------------------------------------------------------------------
 describe('the two ABS calls the library changes make', () => {

@@ -62,7 +62,7 @@ describe('stage 3: resuming a failed analysis', () => {
     await add('D', chaptersOf(6));
     await made.setup();
     user = env.userToken();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();

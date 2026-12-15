@@ -15,11 +15,11 @@
  * or two on the NAS.
  */
 import type Database from 'better-sqlite3';
-import path from 'path';
-import { Worker } from 'worker_threads';
+import type { Worker } from 'worker_threads';
 import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresAnswer, type FiguresJob } from './series-figures';
 import { computeOverview, type OverviewAnswer, type OverviewJob } from './overview';
+import { ownCode, startOwnWorker } from '../own-code';
 
 export class RegexTimeoutError extends Error {}
 
@@ -38,9 +38,7 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-// Under ts-node (dev, tests) the worker is TypeScript too.
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const WORKER_FILE = path.join(__dirname, `search-worker${RUNNING_TS ? '.ts' : '.js'}`);
+const WORKER = ownCode(__filename, 'search-worker');
 /** A figures job's own time limit (SearchRunner.figures). */
 const FIGURES_TIMEOUT_MS = 60_000;
 
@@ -119,12 +117,7 @@ export class SearchRunner {
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
     const workerData = { file: this.opts.file };
-    const worker = RUNNING_TS
-      ? new Worker(
-          `require('ts-node/register/transpile-only'); require(${JSON.stringify(WORKER_FILE)});`,
-          { eval: true, workerData },
-        )
-      : new Worker(WORKER_FILE, { workerData });
+    const worker = startOwnWorker(WORKER, { workerData });
     worker.unref();
     worker.on(
       'message',

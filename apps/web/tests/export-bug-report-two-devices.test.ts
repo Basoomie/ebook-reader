@@ -61,7 +61,7 @@ describe('export and bug report (real server)', () => {
     await syncAll(a, b);
     aId = (await a.engine.status()).deviceId!;
     bId = (await b.engine.status()).deviceId!;
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

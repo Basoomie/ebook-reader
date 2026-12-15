@@ -891,7 +891,7 @@ describe('file health', () => {
           );
         }
       }
-    }, 120_000);
+    });
 
     it('a file whose chapter track reference is broken plays clean (live run, 2026-11-18)', async () => {
       const dir = makeTempDir('wp21a-qtchap');
@@ -1165,7 +1165,7 @@ describe('file health', () => {
       const t0 = Date.now();
       const switching = await runWith(() => Math.floor((Date.now() - t0) / 300) % 2 === 1, 4);
       expect(switching.rows).toEqual(oneAtATime.rows);
-    }, 120_000);
+    });
 
     it("the live stage 2 takes over a dry run's file checks; only changed files are checked again", async () => {
       const base = makeTempDir('wp21a-s2imp');

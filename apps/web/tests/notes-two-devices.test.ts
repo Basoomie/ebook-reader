@@ -29,7 +29,7 @@ import {
 } from '$lib/notes/notes-service';
 import { startBookOver, type BookStateDeps } from '$lib/sync/book-state-service';
 import { addBookmark, getBookmarks, removeBookmark, renameBookmark } from '$lib/notes/bookmarks';
-import { Device, TestServer, seedServer } from './helpers/sync-harness';
+import { afterLastEditOf, Device, TestServer, seedServer } from './helpers/sync-harness';
 
 function deps(device: Device): NotesDeps {
   return { getEngine: async () => device.engine, warn: () => {} };
@@ -67,7 +67,7 @@ describe('highlights and notes between devices (real server)', () => {
     await a.open();
     await b.open();
     await syncAll(a, b);
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();
@@ -119,7 +119,7 @@ describe('highlights and notes between devices (real server)', () => {
     await removeHighlight(h.id, deps(a));
     // B's edit must be later than A's removal: within the same millisecond lww breaks the
     // tie by device id, and A's removal of the note may win (the intended rule).
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await afterLastEditOf(a, b);
     const [onB] = (await getBookNotes(book, deps(b))).highlights.filter((x) => x.id === h.id);
     await saveNote({ bookId: book, highlight: onB, noteId: onB.note?.id }, '残したいメモ', deps(b));
     a.online = true;
@@ -167,7 +167,7 @@ describe('highlights and notes between devices (real server)', () => {
     a.online = false;
     b.online = false;
     await removeBookmark(second.id, deps(a));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await afterLastEditOf(a, b);
     await renameBookmark(first.id, '猫の名前の場所', deps(b));
     a.online = true;
     b.online = true;

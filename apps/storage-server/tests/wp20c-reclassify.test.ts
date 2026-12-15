@@ -63,7 +63,7 @@ describe('stage 3: classified again, and the review decisions', () => {
     };
     await made.setup();
     user = env.userToken();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();

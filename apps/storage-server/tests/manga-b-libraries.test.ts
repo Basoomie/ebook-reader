@@ -361,7 +361,7 @@ describe('two libraries: the service, the checks and the new arrivals', () => {
     // manga's folder: japanese-library's A (the same bytes) and B's text in another edition.
     fs.writeFileSync(path.join(sources, 'manga', 'A again.epub'), A);
     fs.writeFileSync(path.join(sources, 'manga', 'B again.epub'), Bcopy);
-  }, 120_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -477,7 +477,7 @@ describe('two libraries: the service, the checks and the new arrivals', () => {
       )
       .all() as { library_id: string; b: number }[];
     expect(states.map((s) => s.b)).toEqual([1, 1]);
-  }, 120_000);
+  });
 
   it('a book added by hand that copies a book of the other library is review, never removed', async () => {
     // Added by hand to manga-library: japanese-library's A (the same file) and B's text again.
@@ -534,7 +534,7 @@ describe('two libraries: the service, the checks and the new arrivals', () => {
     ).id;
     expect(() => env.service.arrivals.decide(id, 'add_new')).toThrow();
     env.service.arrivals.decide(id, 'keep_both');
-  }, 120_000);
+  });
 
   it('a run with no new file reads nothing of the other library (run 11)', async () => {
     // A book manga-library got since (a move): stages 1 and 3 never read it.
@@ -553,7 +553,7 @@ describe('two libraries: the service, the checks and the new arrivals', () => {
       .get() as { library_id: string; state: string; error: string | null };
     expect(run).toMatchObject({ library_id: env.libraryId(), state: 'done' });
     expect(facts()).toEqual({ n: 0 });
-  }, 120_000);
+  });
 
   it('an add batch names its library; an older sidecar never gets another library’s', async () => {
     const run = Number(

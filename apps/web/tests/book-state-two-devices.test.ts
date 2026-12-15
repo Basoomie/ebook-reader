@@ -115,7 +115,7 @@ describe('book state between two devices (real server)', () => {
     await b.open();
     await a.sync();
     await b.sync();
-  }, 180_000);
+  });
 
   afterAll(async () => {
     a?.engine.close();

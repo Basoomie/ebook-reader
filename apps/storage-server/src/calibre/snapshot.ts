@@ -21,9 +21,9 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
-import { Worker } from 'worker_threads';
 import { METADATA_DB, readHeader, SourceStat, statFile } from './source-fs';
 import { maxStepPagesFor, type SnapshotJob, type SnapshotJobResult } from './snapshot-worker';
+import { ownCode, startOwnWorker } from '../own-code';
 
 /** Pages of a backup's first step (4 KiB pages: 1 MiB); later steps are sized from its pace. */
 const FIRST_STEP_PAGES = 256;
@@ -74,9 +74,7 @@ export function describeLock(result: { lockFree: boolean; lockMs: number }): str
   return `lock held ${(result.lockMs / 1000).toFixed(1)} s at most`;
 }
 
-// Under ts-node (dev, tests) the worker is TypeScript too.
-const RUNNING_TS = path.extname(__filename) === '.ts';
-const WORKER_FILE = path.join(__dirname, `snapshot-worker${RUNNING_TS ? '.ts' : '.js'}`);
+const WORKER = ownCode(__filename, 'snapshot-worker');
 
 /** A temporary reason not to snapshot now; the next poll retries. */
 export class SnapshotSkipped extends Error {}
@@ -197,12 +195,7 @@ async function removeStaleTmps(dest: string): Promise<void> {
 function runInWorker(job: SnapshotJob, timeoutMs: number): Promise<SnapshotJobResult> {
   return new Promise((resolve, reject) => {
     const workerData = { snapshotJob: job };
-    const worker = RUNNING_TS
-      ? new Worker(
-          `require('ts-node/register/transpile-only'); require(${JSON.stringify(WORKER_FILE)});`,
-          { eval: true, workerData },
-        )
-      : new Worker(WORKER_FILE, { workerData });
+    const worker = startOwnWorker(WORKER, { workerData });
     let settled = false;
     const finish = (fn: () => void) => {
       if (settled) return;

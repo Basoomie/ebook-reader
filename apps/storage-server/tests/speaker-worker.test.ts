@@ -269,7 +269,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     await t.worker.tick();
     expect(t.ranges.length).toBe(before);
-  }, 60_000);
+  });
 
   it('continues a broken download; a damaged file is deleted and the job fails', async () => {
     const t = await workerEnv();
@@ -294,7 +294,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     await t.worker.tick();
     expect((await t.api('get', `/books/${t.book}/speakers`)).body.job.state).toBe('done');
-  }, 60_000);
+  });
 
   it('makes way when paused and continues; Stop ends it; the container goes each time', async () => {
     const t = await workerEnv();
@@ -332,7 +332,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await second;
     expect((await t.api('get', `/books/${t.book}/speakers`)).body.job.state).toBe('cancelled');
     expect(fs.readdirSync(t.state).filter((f) => f.endsWith('.pid'))).toEqual([]);
-  }, 60_000);
+  });
 
   it('a request longer than the lease keeps the job; a pause ends a request at once', async () => {
     // The live run (2026-11-17): a busy PC took minutes per request and the job was given up
@@ -357,7 +357,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
     expect(fs.readdirSync(t.state).filter((f) => f.endsWith('.pid'))).toEqual([]);
-  }, 60_000);
+  });
 
   it('says why: the model did not load; the speaker program missing', async () => {
     const t = await workerEnv('load-fail');
@@ -370,7 +370,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     const r = await t.worker.readiness();
     expect(r.kinds).not.toContain('attribute_speakers');
     expect(r.problem).toMatch(/speaker program is not on the PC \(node main\.js pull-speakers\)/);
-  }, 60_000);
+  });
 
   it('deletes the files of speaker models removed in the reader', async () => {
     const t = await workerEnv();
@@ -380,5 +380,5 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await request(t.app).delete(`/api/v1/speaker-models/${t.modelId}`).set(t.auth);
     await t.worker.tick();
     expect(fs.existsSync(path.dirname(t.modelFile))).toBe(false);
-  }, 60_000);
+  });
 });

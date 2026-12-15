@@ -180,7 +180,7 @@ describe('illustrations of a Calibre book (the real child process)', () => {
     expect(fs.readdirSync(path.join(cache, version)).sort()).toEqual(
       ['list.json', 't0.webp', 't1.webp', 't2.webp', 't3.webp', 't4.webp'].sort(),
     );
-  }, 120_000);
+  });
 
   it('a damaged EPUB answers failed with the reason, and is not read again', async () => {
     const { e, lib, calibreIds, auth, idOf } = await env();
@@ -193,7 +193,7 @@ describe('illustrations of a Calibre book (the real child process)', () => {
     const again = await request(e.app).get(`/api/v1/books/${id}/illustrations`).set(auth);
     expect(again.status).toBe(200);
     expect(again.body).toEqual(res.body);
-  }, 120_000);
+  });
 });
 
 describe('illustrations: cache, versions and access', () => {

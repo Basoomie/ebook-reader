@@ -111,7 +111,7 @@ describe('a global setting added by an update reaches every device (real server)
     phone.values.startDayHoursForTracker = '0';
     await phone.cycle();
     expect(phone.values.startDayHoursForTracker).toBe('4');
-  }, 120_000);
+  });
 
   afterAll(async () => {
     desktop?.engine.close();

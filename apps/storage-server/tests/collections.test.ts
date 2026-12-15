@@ -591,7 +591,7 @@ describe('collection cards (GET /api/v1/collections/cards)', () => {
     expect(cards.get(slow)?.error?.code).toBe('regex_timeout');
     expect(cards.get('unread')?.bookCount).toBe(BOOKS.length);
     expect(cards.get('unread')?.error).toBeUndefined();
-  }, 30_000);
+  });
 
   it('picks collage tiles in the decided order', () => {
     const m = (id: string, series: number | null, index: number | null, added: number) => ({

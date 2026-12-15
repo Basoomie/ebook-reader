@@ -147,7 +147,7 @@ describe('a stage-3 batch through the real sidecar', () => {
       .set(auth(user))
       .send({ value: PASSWORD })
       .expect(200);
-  }, 60_000);
+  });
 
   afterEach(async () => {
     for (const h of helpers.splice(0)) h.stop();
@@ -274,5 +274,5 @@ describe('a stage-3 batch through the real sidecar', () => {
     expect(env.readerBook(uuids.A1)).toEqual({ bookId: a1Reader, missing: false });
     expect(tagsOf(ids.A2)).toEqual(['ln']);
     expect(env.service.batches.get(batch.id)!.state).toBe('undone');
-  }, 120_000);
+  });
 });

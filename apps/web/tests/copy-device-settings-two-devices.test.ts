@@ -147,7 +147,7 @@ describe('one tap copies all of another device’s own settings (real server)', 
     await fresh.open();
     await fresh.cycle();
     await fresh.cycle();
-  }, 120_000);
+  });
 
   afterAll(async () => {
     old?.engine.close();

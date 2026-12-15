@@ -503,12 +503,16 @@ describe('regex worker', () => {
   it('stops a pattern that runs too long while the server keeps answering', async () => {
     const titleBomb = `${'a'.repeat(40)}!`;
     const c = await catalogEnv([{ title: titleBomb }, { title: 'other' }], 1);
-    const started = Date.now();
-    const slow = c.get('/books', { q: '/^(a+)+$/' });
-    // A plain request is answered while the pattern runs in the worker.
+    let slowDone = false;
+    const slow = c.get('/books', { q: '/^(a+)+$/' }).then((r) => {
+      slowDone = true;
+      return r;
+    });
+    // A plain request is answered while the pattern still runs in the worker (the pattern never
+    // ends by itself: on the main thread it would hold every other request until its limit).
     const fast = await c.get('/books', { q: 'other' });
     expect(fast.status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(900);
+    expect(slowDone).toBe(false);
     const res = await slow;
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('regex_timeout');

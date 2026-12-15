@@ -116,5 +116,5 @@ describe.skipIf(!PYTHON)('pronunciation fixes through the real SudachiPy kana st
       'コウちゃをのむ。',
       'にっぽんのしゅとはとうきょうです。',
     ]);
-  }, 180_000);
+  });
 });
