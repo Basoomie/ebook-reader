@@ -14,9 +14,10 @@
  *   query   := term (whitespace term)*        whitespace includes U+3000
  *   term    := ["-"] (filter | regex | text)  terms combine with AND; "-" negates
  *   filter  := field (":" | "：") value       field names ignore case
- *   field   := author | illustrator | series | tag | chars | words | level | rating | ratings | readers
+ *   field   := title | author | illustrator | series | tag | chars | words | level | rating | ratings | readers
  *              | kept | myrating | status | favorite | on
- *   author/illustrator/series/tag value := ["="] item ("," item)*   "=" exact; "," = any of
+ *   title/author/illustrator/series/tag value := ["="] item ("," item)*   "=" exact; "," = any of;
+ *                                            title: the book's title only
  *   item    := "quoted" | /regex/[i] | bare  (a quoted item is never split at commas)
  *   chars   := [<|<=|>|>=|=] N  |  N-N       N: digits, "," or "_" separators, "k" = 1000;
  *                                            books that count in characters only
@@ -77,7 +78,7 @@ export type QueryBookmeterList = (typeof QUERY_BOOKMETER_LISTS)[number];
 export const QUERY_HARDCOVER_LISTS = ['read', 'reading', 'wish', 'paused', 'dnf'] as const;
 export type QueryHardcoverList = (typeof QUERY_HARDCOVER_LISTS)[number];
 
-export type TextField = 'author' | 'illustrator' | 'series' | 'tag';
+export type TextField = 'title' | 'author' | 'illustrator' | 'series' | 'tag';
 
 export type Matcher =
   | { kind: 'text'; value: string; exact: boolean }
@@ -93,7 +94,7 @@ interface TermBase {
 export type QueryTerm =
   /** Plain text or a bare /regex/: title, any author or illustrator name or the series name. */
   | (TermBase & { type: 'any'; matcher: Matcher })
-  /** author: / illustrator: / series: / tag: with one or more alternatives (any of them). */
+  /** title: / author: / illustrator: / series: / tag: with one or more alternatives (any of them). */
   | (TermBase & { type: 'field'; field: TextField; matchers: Matcher[] })
   /** chars: inclusive bounds; null = open. Books that count in characters only. */
   | (TermBase & { type: 'chars'; min: number | null; max: number | null })
@@ -157,6 +158,7 @@ class QueryError extends Error {
 }
 
 const FIELDS = [
+  'title',
   'author',
   'illustrator',
   'series',
@@ -180,7 +182,7 @@ const FIELDS = [
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
+  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 

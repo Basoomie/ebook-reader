@@ -8,11 +8,12 @@
   const rows: [string, string][] = [
     ['薬屋 外伝', 'Words in the title, an author, an illustrator or the series (all of them)'],
     ['"Jane Doe"', 'Words that belong together'],
+    ['title:十二国記', 'Title contains the text (the title only, not authors or series)'],
     ['author:日向', 'Author name contains the text'],
     ['illustrator:しのとうこ', 'Illustrator name contains the text'],
     ['series:薬屋', 'Series name contains the text'],
     ['tag:SF', 'Tag contains the text'],
-    ['tag:=SF', 'Exactly this tag (= works for author:, illustrator: and series: too)'],
+    ['tag:=SF', 'Exactly this tag (= works for title:, author:, illustrator: and series: too)'],
     ['tag:SF tag:BL', 'Books with both tags'],
     ['tag:SF,BL', 'Books with either tag'],
     ['chars:<150000', 'Fewer than 150,000 characters (also >, <=, >=, 50k-150k)'],
@@ -29,7 +30,8 @@
     ['status:reading', 'Unread, reading, completed or dropped (commas for either)'],
     ['favorite:yes', 'Your favorites'],
     ['-status:completed', 'A minus leaves out what follows'],
-    ['/^薬屋.*[0-9]$/', 'A pattern (regular expression); add i for any case: /abc/i']
+    ['/^薬屋.*[0-9]$/', 'A pattern (regular expression); add i for any case: /abc/i'],
+    ['title:/^薬屋/', 'A pattern on one field (title:, author:, illustrator:, series:, tag:)']
   ];
 
   function close() {

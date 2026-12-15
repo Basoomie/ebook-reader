@@ -57,8 +57,8 @@ describe('parseQuery: plain text', () => {
   });
 
   it('treats unknown field names and slashes inside words as text', () => {
-    expect(shapes('Re:ゼロ Fate/stay 1/2 Re：ゼロ title:x')).toEqual(
-      ['Re:ゼロ', 'Fate/stay', '1/2', 'Re：ゼロ', 'title:x'].map((v) => ({
+    expect(shapes('Re:ゼロ Fate/stay 1/2 Re：ゼロ titles:x')).toEqual(
+      ['Re:ゼロ', 'Fate/stay', '1/2', 'Re：ゼロ', 'titles:x'].map((v) => ({
         type: 'any',
         negated: false,
         matcher: text(v)
@@ -187,6 +187,71 @@ describe('parseQuery: author, series and tag', () => {
     expect(error('author:').message).toMatch(/author: needs a value/);
     expect(error('x tag:"" y')).toMatchObject({ start: 2 });
     expect(error('series:,').message).toMatch(/series: needs a value/);
+  });
+});
+
+describe('parseQuery: title', () => {
+  const regex = (source: string, ignoreCase = false) => ({ kind: 'regex', source, ignoreCase });
+
+  it('reads title: like the other name fields: text, = and any of', () => {
+    expect(shapes('title:十二国記 Title:="月の影 影の海",魔性の子 title：ｘ')).toEqual([
+      { type: 'field', field: 'title', negated: false, matchers: [text('十二国記')] },
+      {
+        type: 'field',
+        field: 'title',
+        negated: false,
+        matchers: [text('月の影 影の海', true), text('魔性の子', true)]
+      },
+      { type: 'field', field: 'title', negated: false, matchers: [text('ｘ')] }
+    ]);
+  });
+
+  it('reads /pattern/ and /pattern/i values', () => {
+    expect(shapes('title:/十二国記/ title:/^小野不由美$/ title:/^the/i,/外伝$/')).toEqual([
+      { type: 'field', field: 'title', negated: false, matchers: [regex('十二国記')] },
+      { type: 'field', field: 'title', negated: false, matchers: [regex('^小野不由美$')] },
+      {
+        type: 'field',
+        field: 'title',
+        negated: false,
+        matchers: [regex('^the', true), regex('外伝$')]
+      }
+    ]);
+  });
+
+  it('negates and combines with other terms', () => {
+    expect(shapes('title:/[目見]/ -status:completed -title:外伝')).toEqual([
+      { type: 'field', field: 'title', negated: false, matchers: [regex('[目見]')] },
+      { type: 'status', negated: true, values: ['completed'] },
+      { type: 'field', field: 'title', negated: true, matchers: [text('外伝')] }
+    ]);
+    expect(usesRegex({ terms: terms('title:/[目見]/') })).toBe(true);
+    expect(usesRegex({ terms: terms('title:目') })).toBe(false);
+  });
+
+  it('takes a long character class (about 190 kanji)', () => {
+    const kanji = Array.from({ length: 190 }, (_, i) => String.fromCharCode(0x4e00 + i * 7)).join(
+      ''
+    );
+    expect(shapes(`title:/[${kanji}]/ -status:completed`)).toEqual([
+      { type: 'field', field: 'title', negated: false, matchers: [regex(`[${kanji}]`)] },
+      { type: 'status', negated: true, values: ['completed'] }
+    ]);
+  });
+
+  it('needs a value and a valid pattern', () => {
+    expect(error('title:').message).toMatch(/title: needs a value/);
+    expect(error('title:/(/').message).toMatch(/isn't valid/);
+    expect(error('title:/x/g').message).toMatch(/Only the i flag/);
+  });
+
+  it('takes a /pattern/ on every name field', () => {
+    for (const field of ['title', 'author', 'illustrator', 'series', 'tag']) {
+      expect(shapes(`${field}:/^a b/i -${field}:/c/`)).toEqual([
+        { type: 'field', field, negated: false, matchers: [regex('^a b', true)] },
+        { type: 'field', field, negated: true, matchers: [regex('c')] }
+      ]);
+    }
   });
 });
 
