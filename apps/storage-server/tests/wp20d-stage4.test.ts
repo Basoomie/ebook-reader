@@ -10,7 +10,6 @@ import fs from 'fs';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
-import { monitorEventLoopDelay } from 'perf_hooks';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FetchConfig } from '../../cleanup-fetch/src/config';
@@ -23,6 +22,7 @@ import { getStage, updateStage } from '../src/cleanup/stages';
 import { makeJpeg } from './helpers/calibre-fixture';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { watchMainThread } from './helpers/stall';
 import { addStage2Tables, makeMetaEpub } from './helpers/stage2-fixture';
 import {
   amazonDp,
@@ -449,17 +449,17 @@ describe('stage 4: online sources (Preview)', () => {
       () => {},
       (input, init) => fetch(input, init),
     );
-    // The server must stay responsive: the longest event-loop block over the whole run.
-    const delay = monitorEventLoopDelay({ resolution: 10 });
-    delay.enable();
+    // The server must stay responsive: the longest stretch of work on the main thread over the
+    // whole run, in its own CPU time (a busy PC doesn't count: tests/helpers/stall.ts).
+    const mainThread = watchMainThread();
     const running = fetcher.run();
     await sleep(300);
     await second.heartbeat();
     expect((second as unknown as { active: boolean }).active).toBe(true);
 
-    const deadline = Date.now() + 90_000;
+    // Until done: a run that never ends fails at the test's hang limit, never on a busy PC.
     let phase = '';
-    while (Date.now() < deadline) {
+    for (;;) {
       await env.service.tick();
       phase = String(
         (getStage(env.cleanupDb, env.libraryId(), 4).progress as { phase?: string }).phase,
@@ -469,7 +469,7 @@ describe('stage 4: online sources (Preview)', () => {
     }
     fetcher.stop();
     await running;
-    delay.disable();
+    const longestWork = mainThread.stop();
     expect(phase).toBe('done');
     // Each book is counted once (the labeled books were counted twice: read first, then again
     // when the library pass skipped them), and the page's numbers come from the database.
@@ -496,7 +496,7 @@ describe('stage 4: online sources (Preview)', () => {
     expect(st4.read.done).toBe(st4.read.total);
     // Done: nothing left to show.
     expect(st4.timeLeft).toBeNull();
-    expect(delay.max / 1e6).toBeLessThan(500);
+    expect(longestWork).toBeLessThan(500);
     expect(metadataDbHash()).toBe(before);
 
     // Every store host the fetcher asked is on its list; Natively's search was never used.
@@ -707,8 +707,8 @@ describe('stage 4: online sources (Preview)', () => {
     const phase = () =>
       String((getStage(env.cleanupDb, env.libraryId(), 4).progress as { phase?: string }).phase);
     const running = fetcher.run();
-    let deadline = Date.now() + 90_000;
-    while (Date.now() < deadline && phase() !== 'done') {
+    // Until done: a run that never ends fails at the test's hang limit, never on a busy PC.
+    while (phase() !== 'done') {
       await env.service.tick();
       await sleep(200);
     }
@@ -781,8 +781,7 @@ describe('stage 4: online sources (Preview)', () => {
       env.logs.filter((m) => m.startsWith('Stage 4: labeled books checked')).length;
     const firstChecks = checks();
     expect(firstChecks).toBe(1);
-    deadline = Date.now() + 30_000;
-    while (Date.now() < deadline && phase() !== 'done') {
+    while (phase() !== 'done') {
       await env.service.tick();
       await sleep(100);
     }
@@ -857,6 +856,10 @@ describe('stage 4: online sources (Preview)', () => {
       };
     }
     const starts: Record<string, number[]> = {};
+    // Every claim's answer, in order (the fetcher claims one at a time), and whether the late
+    // request below was queued before it was sent.
+    const claims: { afterLate: boolean; urls: string[]; waitMs: number }[] = [];
+    let lateQueued = false;
     const fetcher = new TestFetcher(
       {
         serverUrl: url,
@@ -868,7 +871,17 @@ describe('stage 4: online sources (Preview)', () => {
       () => {},
       async (input, init) => {
         const u = String(input);
-        if (u.startsWith(url)) return fetch(input, init);
+        if (u.startsWith(url)) {
+          if (!u.endsWith('/cleanup-fetch/claim')) return fetch(input, init);
+          const afterLate = lateQueued;
+          const res = await fetch(input, init);
+          const body = (await res.clone().json()) as {
+            requests: { url: string }[];
+            waitMs: number;
+          };
+          claims.push({ afterLate, urls: body.requests.map((r) => r.url), waitMs: body.waitMs });
+          return res;
+        }
         const site = u.includes('ranobedb') ? 'ranobedb' : 'bookwalker';
         (starts[site] ??= []).push(Date.now());
         await sleep(50);
@@ -878,6 +891,14 @@ describe('stage 4: online sources (Preview)', () => {
         );
       },
     );
+    // How long the fetcher waits after each claim (it waits nowhere else between claims).
+    const waits: number[] = [];
+    const f = fetcher as unknown as { waitOrWake: (ms: number) => Promise<void> };
+    const waitOrWake = f.waitOrWake.bind(fetcher);
+    f.waitOrWake = (ms: number) => {
+      waits.push(ms);
+      return waitOrWake(ms);
+    };
     const running = fetcher.run();
     const open = () =>
       (
@@ -885,8 +906,8 @@ describe('stage 4: online sources (Preview)', () => {
           .prepare("SELECT COUNT(*) AS n FROM fetch_requests WHERE state IN ('queued', 'leased')")
           .get() as { n: number }
       ).n;
-    const deadline = Date.now() + 30_000;
-    while (open() > 0 && Date.now() < deadline) await sleep(100);
+    // No time limits: a request never asked fails at the test's hang limit, never on a busy PC.
+    while (open() > 0) await sleep(100);
     // A request that appears while the fetcher has nothing to do (a book's next step) is
     // asked within about a second, not after a long wait.
     await sleep(2500);
@@ -896,25 +917,64 @@ describe('stage 4: online sources (Preview)', () => {
       null,
       queuedAt,
     );
-    while (open() > 0 && Date.now() < deadline + 10_000) await sleep(100);
+    lateQueued = true;
+    while (open() > 0) await sleep(100);
     fetcher.stop();
     await running;
     expect(open()).toBe(0);
-    const late = starts.ranobedb.pop()!;
-    expect(late - queuedAt).toBeLessThan(1300);
+    starts.ranobedb.pop();
+    // The late request went out with the first claim sent after it was queued (or one before).
+    const lateAt = claims.findIndex((c) => c.urls.some((x) => x.endsWith('/book/late')));
+    expect(lateAt).toBeGreaterThanOrEqual(0);
+    expect(lateAt).toBeLessThanOrEqual(claims.findIndex((c) => c.afterLate));
     expect(starts.ranobedb).toHaveLength(6);
     expect(starts.bookwalker).toHaveLength(4);
+    // Nothing waits beyond the pace: after each claim the fetcher waits exactly what the server
+    // said, at most a second (the server's wait is exact: the next test), counted, not timed.
+    expect(waits.length).toBeGreaterThanOrEqual(claims.length);
+    claims.forEach((c, i) => expect(waits[i]).toBe(Math.max(20, Math.min(c.waitMs, 1000))));
     for (const site of ['ranobedb', 'bookwalker']) {
       const t = starts[site];
       const gaps = t.slice(1).map((x, i) => x - t[i]);
-      // The pace (1 s start to start) is kept, and nothing waits much beyond it.
-      for (const g of gaps) {
-        expect(g).toBeGreaterThanOrEqual(990);
-        expect(g).toBeLessThan(1250);
-      }
+      // The pace (1 s start to start) is kept: a busy PC only makes gaps longer.
+      for (const g of gaps) expect(g).toBeGreaterThanOrEqual(990);
     }
     // The 10 answers woke stage 4 only: stages 1-3 ran in no round (no timer in the test).
     expect(otherRounds).toBe(0);
+  });
+
+  it("tells the fetcher exactly when a site's pace next allows a request", async () => {
+    // The server's wait is exact, so no site waits beyond its pace (found live 2026-11-17:
+    // every site ran 1.3-2 s over it). Given times, not timed.
+    const s0 = getSettings(env.cleanupDb).fetch;
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(user))
+      .send({
+        fetch: {
+          ...s0,
+          sites: { ...s0.sites, ranobedb: { enabled: true, intervalSeconds: 0.5, inFlight: 2 } },
+        },
+      })
+      .expect(200);
+    const q = env.service.fetchQueue;
+    const t0 = Date.now() + 3_600_000;
+    for (let i = 0; i < 3; i++)
+      q.enqueue(
+        { site: 'ranobedb', key: `pace${i}`, url: `https://ranobedb.org/api/v0/book/p${i}` },
+        null,
+        t0,
+      );
+    const ranobedb = (r: ReturnType<typeof q.claim>) =>
+      r.requests.filter((x) => x.url.includes('/book/p')).length;
+    const first = q.claim(t0, 0, '9.9.9');
+    expect(ranobedb(first)).toBe(1);
+    // (Right after a claim the site isn't counted: the fetcher asks again once it has answered.)
+    const early = q.claim(t0 + 300, 0, '9.9.9');
+    expect(ranobedb(early)).toBe(0);
+    expect(early.waitMs).toBe(200);
+    const due = q.claim(t0 + 500, 0, '9.9.9');
+    expect(ranobedb(due)).toBe(1);
   });
 
   it('asks a slow site two at a time at its pace when set to, never more', async () => {
@@ -971,24 +1031,30 @@ describe('stage 4: online sources (Preview)', () => {
           )
           .get() as { n: number }
       ).n;
-    const deadline = Date.now() + 30_000;
-    while (open() > 0 && Date.now() < deadline) await sleep(100);
+    // No time limit: a request never asked fails at the test's hang limit.
+    while (open() > 0) await sleep(100);
     fetcher.stop();
     await running;
     expect(open()).toBe(0);
     expect(starts).toHaveLength(10);
     expect(most).toBe(2);
     const gaps = starts.slice(1).map((x, i) => x - starts[i]);
-    // The pace holds between starts, and two at once beat one at a time (1.5 s each).
+    // The pace holds between starts (a busy PC only makes gaps longer); two at once is `most`.
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(490);
-    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
-    expect(mean).toBeLessThan(1000);
   });
 
   it('asks a restarted fetcher’s requests again at once, not after their leases', async () => {
     // Found live 2026-11-18: a VPN switch every 15 minutes restarts the fetch container; every
     // site with a request in flight then stood still for its 2-minute lease.
     const fetchToken = createApplyToken(env.cleanupDb, 'fetch', Date.now(), 'fetch').token;
+    // Leases of an hour: a request asked again only when its lease runs out is never asked
+    // again here, and the test fails at its hang limit. No clock.
+    const s0 = getSettings(env.cleanupDb).fetch;
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(user))
+      .send({ fetch: { ...s0, leaseSeconds: 3600 } })
+      .expect(200);
     const q = env.service.fetchQueue;
     q.enqueue(
       { site: 'ranobedb', key: 'stuck', url: 'https://ranobedb.org/api/v0/book/stuck' },
@@ -1024,13 +1090,11 @@ describe('stage 4: online sources (Preview)', () => {
           .prepare("SELECT COUNT(*) AS n FROM fetch_requests WHERE state = 'leased'")
           .get() as { n: number }
       ).n;
-    let deadline = Date.now() + 10_000;
-    while (asked.length === 0 && Date.now() < deadline) await sleep(50);
+    while (asked.length === 0) await sleep(50);
     expect(leased()).toBe(1);
     first.stop();
     await firstRun;
-    // The restarted process (same fetcher id, new run) asks it again within seconds.
-    const restartedAt = Date.now();
+    // The restarted process (same fetcher id, new run) asks it again at once, not after its lease.
     const second = new TestFetcher(
       config,
       () => {},
@@ -1044,14 +1108,12 @@ describe('stage 4: online sources (Preview)', () => {
     expect(second.id).toBe(first.id);
     expect(second.runId).not.toBe(first.runId);
     const secondRun = second.run();
-    deadline = Date.now() + 10_000;
-    while (asked.length < 2 && Date.now() < deadline) await sleep(50);
+    while (asked.length < 2) await sleep(50);
     second.stop();
     await secondRun;
     if (savedId === undefined) delete process.env.FETCHER_ID;
     else process.env.FETCHER_ID = savedId;
     expect(asked).toHaveLength(2);
-    expect(asked[1] - restartedAt).toBeLessThan(3000);
     const row = env.cleanupDb
       .prepare("SELECT state, attempts FROM fetch_requests WHERE key = 'stuck'")
       .get() as { state: string; attempts: number };
