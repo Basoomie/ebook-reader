@@ -937,8 +937,9 @@ export class WrongVolumePass {
     // Copies, so the page they were cut from isn't kept alive by them.
     const who = Buffer.from(j.names.join('、'), 'utf8').toString('utf8');
     const title = Buffer.from(page.title, 'utf8').toString('utf8');
+    // The spot check shows this line alone: it names both sides, so the user can judge it.
     return {
-      title: `${title} (${who})`,
+      title: `${title} (${who}; this book is by ${book.authors.join('、')})`,
       verdict: 'wrong',
       why: `its BOOK☆WALKER page is another author's book (${who})`,
     };

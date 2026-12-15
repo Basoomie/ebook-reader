@@ -222,7 +222,7 @@ export function wvLines(s: WvStatus | null): string[] {
   const v = p.verdicts;
   if (Object.keys(v).length)
     out.push(
-      `Books: ${n(v.right ?? 0)} with their own ids, ${n(v.wrong ?? 0)} holding another volume’s or the other kind of edition’s, ${n(v.unknown ?? 0)} can’t be told (no record, or a record without a number or kind).`
+      `Books: ${n(v.right ?? 0)} with their own ids, ${n(v.wrong ?? 0)} holding another volume’s, the other kind of edition’s or another author’s book’s, ${n(v.unknown ?? 0)} can’t be told (no record, or a record without a number or kind).`
     );
   const r = p.removals;
   if (Object.keys(r).length)

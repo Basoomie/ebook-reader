@@ -53,7 +53,7 @@ describe('ids of another volume: the card', () => {
   it('says what the run found', () => {
     expect(wvLines(status())).toEqual([
       'Books whose ids can be checked (an ISBN with a series and a number their title prints, or a format tag): 40 of 100.',
-      'Books: 30 with their own ids, 4 holding another volume’s or the other kind of edition’s, 6 can’t be told (no record, or a record without a number or kind).',
+      'Books: 30 with their own ids, 4 holding another volume’s, the other kind of edition’s or another author’s book’s, 6 can’t be told (no record, or a record without a number or kind).',
       'To take off: ISBN 4, Natively 1.',
       'Books: 3 to write, 0 written.',
       'Left alone: 1 wait: another change of their store links is open.'
@@ -150,15 +150,19 @@ describe('ids of another volume: Amazon and Natively ids of the other kind', () 
       removals: { bookwalker: 'c740f4f0' },
       ids: {
         bookwalker: {
-          title: '視線 (永嶋恵美)',
+          title: '視線 (永嶋恵美; this book is by 石沢英太郎)',
           verdict: 'wrong',
           why: "its BOOK☆WALKER page is another author's book (永嶋恵美)"
         }
       },
       outcome: null
     } as unknown as WvRemoval;
-    expect(wvSpotRecordLine(w, 'bookwalker')).toBe('BOOK☆WALKER: 視線 (永嶋恵美)');
-    expect(wvListLine(w)).toBe('BOOK☆WALKER: 視線 (永嶋恵美) · takes off BOOK☆WALKER c740f4f0');
+    expect(wvSpotRecordLine(w, 'bookwalker')).toBe(
+      'BOOK☆WALKER: 視線 (永嶋恵美; this book is by 石沢英太郎)'
+    );
+    expect(wvListLine(w)).toBe(
+      'BOOK☆WALKER: 視線 (永嶋恵美; this book is by 石沢英太郎) · takes off BOOK☆WALKER c740f4f0'
+    );
   });
 });
 

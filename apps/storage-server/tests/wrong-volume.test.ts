@@ -1207,7 +1207,7 @@ describe('ids of another volume: the pass', () => {
         why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
         ids_json: JSON.stringify({
           bookwalker: {
-            title: '視線 (永嶋恵美)',
+            title: '視線 (永嶋恵美; this book is by 石沢英太郎)',
             verdict: 'wrong',
             why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
           },

@@ -50,7 +50,7 @@
   let spot: WvSpotItem[] | null = null;
   let shown: Record<string, { total: number; items: WvRemoval[]; offset: number }> = {};
   const SECTIONS: { id: string; wrong: boolean; label: string }[] = [
-    { id: 'wrong', wrong: true, label: 'Books with an ISBN of another volume' },
+    { id: 'wrong', wrong: true, label: 'Books with an id of another book' },
     { id: 'unknown', wrong: false, label: 'ISBNs that can’t be told (left as they are)' }
   ];
 
