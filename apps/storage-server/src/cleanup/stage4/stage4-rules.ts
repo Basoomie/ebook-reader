@@ -136,7 +136,11 @@ import {
 // pass set aside keeps its format, title, series, illustrator and description in review
 // (proposals.ts TEXT_ASIDE_HELD); decided again after that pass's version 2 marks them, so the
 // holds after the series step (one store record on several books, two books on one number) apply.
-export const STAGE4_RULES_VERSION = 36;
+// 37 (2026-12-14): a BOOK☆WALKER page of the book's own title by another author is never the
+// book's record (wrong-volume/author.ts; the search is by title alone: 「視線」 by 石沢英太郎 held
+// 永嶋恵美's): set aside when read and by the text pages' pass version 3, the book marked and held
+// like rules 36's; decided again after that pass so the same holds apply.
+export const STAGE4_RULES_VERSION = 37;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

@@ -41,6 +41,7 @@ import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
 import type { Stage2Book } from '../stage2-snapshot';
+import { pageAuthor, pageOtherForm } from './author';
 import { absorbNativelySeries, IdKinds } from './id-kind';
 import { creditsDiffer } from './kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
@@ -125,8 +126,10 @@ export const WV_NEW_KEY = '#new';
  * tests/pipeline-ids.test.ts fails when those files change without it. The daily run writes this
  * card's removals only while this is the version whose whole-library spot check the user passed
  * (the user, 2026-12-13: "approved rules"); after a bump it only lists them.
+ * 3 (2026-12-14, the user's "Both"): a BOOK☆WALKER id whose own saved page is another author's
+ * book is taken off (author.ts), and every book holding a BOOK☆WALKER id is looked at.
  */
-export const WV_RULES_VERSION = 2;
+export const WV_RULES_VERSION = 3;
 
 /** A Calibre ISBN as a 13-digit ISBN (hyphens, spaces and ISBN-10 accepted), else null. */
 export function isbn13Of(v: string | null | undefined): string | null {
@@ -566,7 +569,9 @@ export class WrongVolumePass {
         const byKind =
           hasKindTag(b.tags ?? []) &&
           (!!isbn || !!b.identifiers.amazon_jp || !!b.identifiers.natively);
-        if (!byVolume && !byKind) continue;
+        // Rules 3: or by its BOOK☆WALKER page's author (author.ts).
+        const byAuthor = !!b.identifiers.bookwalker;
+        if (!byVolume && !byKind && !byAuthor) continue;
         if (this.isYours(b.uuid)) {
           p.select.yours++;
           continue;
@@ -875,6 +880,18 @@ export class WrongVolumePass {
         }
       }
     }
+    // Rules 3: its BOOK☆WALKER id by its own saved page's author (whoever wrote it).
+    if (ids.bookwalker && !removals.bookwalker) {
+      const b = this.bookwalkerAuthor(uuid, ids, book, kind);
+      if (b) {
+        views.bookwalker = b;
+        removals.bookwalker = ids.bookwalker;
+        if (verdict !== 'wrong') {
+          verdict = 'wrong';
+          why = b.why ?? why;
+        }
+      }
+    }
     return {
       verdict,
       recordTitle,
@@ -886,6 +903,74 @@ export class WrongVolumePass {
       askPage,
       askIsbn,
     };
+  }
+
+  /**
+   * The book's BOOK☆WALKER id when its own saved page is another author's book (author.ts): the
+   * page's title and authors, and why it goes. Null when the page was never saved, is empty,
+   * names one of the book's authors or says nothing of who wrote it.
+   */
+  private bookwalkerAuthor(
+    uuid: string,
+    ids: Record<string, string>,
+    book: Stage2Book | null,
+    kind: 'text' | 'manga' | null = null,
+  ): WvIdView | null {
+    if (!book || !ids.bookwalker) return null;
+    const r = this.db
+      .prepare(
+        `SELECT id FROM fetch_requests WHERE site = 'bookwalker' AND key = ? AND state = 'done'`,
+      )
+      .get(`https://bookwalker.jp/de${ids.bookwalker}/`) as { id: number } | undefined;
+    const body = r ? this.deps.queue.readAnswer(r.id) : null;
+    if (!body) return null;
+    let page: ReturnType<typeof parseBwDetail>;
+    try {
+      page = parseBwDetail(body);
+    } catch {
+      return null;
+    }
+    if (!page.title) return null;
+    // Copies, so the page they were cut from isn't kept alive by them.
+    const title = Buffer.from(page.title, 'utf8').toString('utf8');
+    // The names the book's own other records credit (read only for a page about to go).
+    const j =
+      pageAuthor(book.authors, page).verdict === 'wrong'
+        ? pageAuthor(book.authors, page, this.otherCredits(uuid, ids))
+        : null;
+    if (j?.verdict !== 'wrong') {
+      // The same work's other form (the manga's page on the novel, the novel's on the manga).
+      const o = pageOtherForm(kind, book.authors, page);
+      if (!o) return null;
+      const people = Buffer.from(o.names.join('、'), 'utf8').toString('utf8');
+      return {
+        title: `${title} (${people}; this book is by ${book.authors.join('、')})`,
+        verdict: 'wrong',
+        why: `its BOOK☆WALKER page is ${o.form === 'comic' ? 'the manga' : 'the novel'} of this work (${people})`,
+      };
+    }
+    const who = Buffer.from(j.names.join('、'), 'utf8').toString('utf8');
+    // The spot check shows this line alone: it names both sides, so the user can judge it.
+    return {
+      title: `${title} (${who}; this book is by ${book.authors.join('、')})`,
+      verdict: 'wrong',
+      why: `its BOOK☆WALKER page is another author's book (${who})`,
+    };
+  }
+
+  /** The people the book's own other records credit: openBD's of its ISBN, its Amazon product. */
+  private otherCredits(uuid: string, ids: Record<string, string>): string[] {
+    const out: string[] = [];
+    const isbn = isbn13Of(ids.isbn);
+    const rec = isbn ? openbdRecord(this.db, isbn) : null;
+    if (rec?.credits) out.push(...rec.credits);
+    const prod = this.deps.analysis.loadOnline?.(this.lib, uuid)?.amazon?.product as
+      | { asin?: string | null; authors?: { name?: string | null }[] | null }
+      | null
+      | undefined;
+    if (prod?.authors && (!ids.amazon_jp || !prod.asin || prod.asin === ids.amazon_jp))
+      for (const a of prod.authors) if (a?.name) out.push(a.name);
+    return out;
   }
 
   /** The book's Calibre series number (null without a series). */

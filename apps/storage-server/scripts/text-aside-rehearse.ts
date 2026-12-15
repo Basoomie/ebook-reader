@@ -1,5 +1,5 @@
 /**
- * Cleanup leftovers' live Preview: the text pages' pass version 2 (analysis.ts TEXT_PAGES_VERSION)
+ * Cleanup leftovers' live Preview: the text pages' pass (version 2, and 3: another author's page) (analysis.ts TEXT_PAGES_VERSION)
  * run once over a library on a working copy of cleanup.db, as the deploy runs it: books version 1
  * set aside are marked from their set-aside page (read from the fetch cache) and proposed again,
  * with proposals.ts's hold on their fields. Nothing is asked or fetched. Writes every open stage-4

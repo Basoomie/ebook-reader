@@ -1090,4 +1090,141 @@ describe('ids of another volume: the pass', () => {
     expect(asked).toBe(0);
     expect(p.state().progress.phase).toBe('ask');
   });
+
+  it('rules 3: takes off a BOOK☆WALKER id whose own saved page is another author’s book', async () => {
+    const bw = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+    const page = (title: string, credits: [string, string][], kw: string) =>
+      `<script type="application/ld+json">${JSON.stringify({ name: title })}</script>` +
+      `<meta name="keywords" content="${kw}">` +
+      `<dl class="t-c-product-main-data__authors">${credits
+        .map(([r, n]) => `<dt>${r}</dt><dd><a href="#">${n}</a></dd>`)
+        .join('')}</dl>`;
+    /** A page stage 4 saved (the fetch cache). */
+    const save = (id: string, html: string) => {
+      const url = `https://bookwalker.jp/de${id}/`;
+      q.enqueue({ site: 'bookwalker', key: url, url, priority: 0 }, null);
+      PAGES[url] = html;
+    };
+    const before = BOOKS.length;
+    try {
+      BOOKS.push(
+        // 視線 by 石沢英太郎 holding 永嶋恵美's 視線 (stage 4 picked the page by its title).
+        {
+          uuid: 'a1',
+          id: 31,
+          title: '視線',
+          series: null,
+          authors: ['石沢英太郎'],
+          ids: { bookwalker: bw(1), amazon_jp: 'B093GZ9CJW' },
+        },
+        // The same person under another form of a character: kept.
+        {
+          uuid: 'a2',
+          id: 32,
+          title: '神様ゲーム',
+          series: null,
+          authors: ['宮﨑柊羽'],
+          ids: { bookwalker: bw(2) },
+        },
+        // The page names only the translator: nothing proven, kept.
+        {
+          uuid: 'a3',
+          id: 33,
+          title: 'ランボオ詩集',
+          series: null,
+          authors: ['ランボー'],
+          ids: { bookwalker: bw(3) },
+        },
+        // Its page was never saved: not judged.
+        {
+          uuid: 'a4',
+          id: 34,
+          title: '砂の魚',
+          series: null,
+          authors: ['二一'],
+          ids: { bookwalker: bw(4) },
+        },
+        // Calibre's author is the odd one out: the book's own Amazon record credits the page's.
+        {
+          uuid: 'a5',
+          id: 35,
+          title: 'グイン・サーガ143',
+          series: null,
+          authors: ['栗本薫'],
+          ids: { bookwalker: bw(5) },
+        },
+      );
+      save(
+        bw(1),
+        page('視線', [['著', '永嶋恵美']], '視線,シセン,永嶋恵美,光文社文庫,文芸・小説,電子書籍'),
+      );
+      save(
+        bw(2),
+        page(
+          '神様ゲーム',
+          [['著者', '宮崎柊羽']],
+          '神様ゲーム,カミサマゲーム,宮崎柊羽,角川スニーカー文庫,ライトノベル,電子書籍',
+        ),
+      );
+      save(
+        bw(3),
+        page(
+          'ランボオ詩集',
+          [['訳', '中原中也']],
+          'ランボオ詩集,ランボオシシュウ,中原中也,文芸・小説,電子書籍',
+        ),
+      );
+      save(
+        bw(5),
+        page(
+          'グイン・サーガ143',
+          [['著', '五代ゆう']],
+          'グイン・サーガ143,グインサーガ,五代ゆう,ハヤカワ文庫JA,文芸・小説,電子書籍',
+        ),
+      );
+      fetchAll();
+      (analysis as unknown as { loadOnline: (l: string, u: string) => unknown }).loadOnline = (
+        _l,
+        u,
+      ) => (u === 'a5' ? { amazon: { product: { authors: [{ name: '五代 ゆう' }] } } } : null);
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      const rows = db
+        .prepare(
+          `SELECT calibre_uuid, verdict, why, removals_json, ids_json FROM wrong_volume_books
+           WHERE calibre_uuid LIKE 'a_' ORDER BY calibre_uuid`,
+        )
+        .all() as { calibre_uuid: string; verdict: string; removals_json: string | null }[];
+      expect(rows.map((r) => [r.calibre_uuid, r.verdict, r.removals_json])).toEqual([
+        ['a1', 'wrong', JSON.stringify({ bookwalker: bw(1) })],
+        ['a2', 'unknown', null],
+        ['a3', 'unknown', null],
+        ['a4', 'unknown', null],
+        ['a5', 'unknown', null],
+      ]);
+      expect(rows[0]).toMatchObject({
+        why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
+        ids_json: JSON.stringify({
+          bookwalker: {
+            title: '視線 (永嶋恵美; this book is by 石沢英太郎)',
+            verdict: 'wrong',
+            why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
+          },
+        }),
+      });
+      // The change takes off only that id.
+      const props = db
+        .prepare(
+          `SELECT new_json, evidence_json FROM proposed_changes WHERE calibre_uuid = 'a1' AND state = 'proposed'`,
+        )
+        .all() as { new_json: string; evidence_json: string }[];
+      expect(
+        props.map((r) => [JSON.parse(r.new_json), JSON.parse(r.evidence_json).removed]),
+      ).toEqual([[{ amazon_jp: 'B093GZ9CJW' }, { bookwalker: bw(1) }]]);
+    } finally {
+      BOOKS.splice(before);
+      (analysis as unknown as { loadOnline: () => null }).loadOnline = () => null;
+    }
+  });
 });
