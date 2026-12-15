@@ -106,7 +106,8 @@ import {
   type SeriesChoice,
 } from './series-order';
 import type { Stage4Extras } from './snapshot4';
-import { pageAuthor } from '../wrong-volume/author';
+import { pageAuthor, pageForm, type PageForm } from '../wrong-volume/author';
+import { amazonKind } from '../wrong-volume/kind';
 type BwCredit = { role: string; name: string };
 
 export const STAGE4_FIELDS = [
@@ -1478,7 +1479,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       // the bug automatically"; measured that day: 41 books hold such a description).
       const oa = (
         record.bookwalker as
-          | { other_author?: { url: string; description: string | null } }
+          | { other_author?: { url: string; description: string | null; form?: PageForm } }
           | null
           | undefined
       )?.other_author;
@@ -1504,11 +1505,23 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           : 'unproven';
       // Such a book's Amazon record naming another author too (ギフテッド, 鈴木涼美: the record is
       // 藤野恵美's): its description is another book's again, and is not offered.
-      const offered = !(oa && fromAmazon && credited === 'wrong');
+      // A page set aside as the same work's other form (the manga's on the novel): the record
+      // that replaces its text must be the book's own form, by its label (kind.ts amazonKind) or
+      // the store's category; a record of the other form again is not offered.
+      const ownForm = oa?.form ? (oa.form === 'comic' ? 'text' : 'comic') : null;
+      const recordForm = fromAmazon
+        ? amazonKind(amazonTitle ?? '')
+        : bwNow
+          ? pageForm({ keywords: bwNow.keywords ?? '' })
+          : null;
+      const offered =
+        !(oa && fromAmazon && credited === 'wrong') &&
+        !(oa?.form && fromAmazon && recordForm === oa.form);
       const wrongPage =
         !!oa?.description &&
         sameText(extras?.comments, cleanDescription(oa.description).text) &&
-        credited === 'kept'
+        credited === 'kept' &&
+        (!ownForm || recordForm === ownForm)
           ? oa.url
           : null;
       if (offered)

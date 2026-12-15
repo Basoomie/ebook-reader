@@ -47,7 +47,7 @@ describe('one pipeline P1: the id cards’ rules carry a version', () => {
     'wrong-volume/pass.ts',
   ];
   const SID_FILES = ['shared-ids/rules.ts', 'shared-ids/records.ts', 'shared-ids/pass.ts'];
-  const WV_PINS: Record<number, string> = { 2: 'a3d5a57fae228d48', 3: '1c2867503fb1cf56' };
+  const WV_PINS: Record<number, string> = { 2: 'a3d5a57fae228d48', 3: '1edd11c3ae0b49e4' };
   const SID_PINS: Record<number, string> = { 2: '38915aa2087d2445' };
 
   it('Ids of another volume: its files are those of its version', () => {

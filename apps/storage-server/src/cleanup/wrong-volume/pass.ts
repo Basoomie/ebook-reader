@@ -41,7 +41,7 @@ import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
 import type { Stage2Book } from '../stage2-snapshot';
-import { pageAuthor } from './author';
+import { pageAuthor, pageOtherForm } from './author';
 import { absorbNativelySeries, IdKinds } from './id-kind';
 import { creditsDiffer } from './kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
@@ -882,7 +882,7 @@ export class WrongVolumePass {
     }
     // Rules 3: its BOOK☆WALKER id by its own saved page's author (whoever wrote it).
     if (ids.bookwalker && !removals.bookwalker) {
-      const b = this.bookwalkerAuthor(uuid, ids, book);
+      const b = this.bookwalkerAuthor(uuid, ids, book, kind);
       if (b) {
         views.bookwalker = b;
         removals.bookwalker = ids.bookwalker;
@@ -914,6 +914,7 @@ export class WrongVolumePass {
     uuid: string,
     ids: Record<string, string>,
     book: Stage2Book | null,
+    kind: 'text' | 'manga' | null = null,
   ): WvIdView | null {
     if (!book || !ids.bookwalker) return null;
     const r = this.db
@@ -930,13 +931,25 @@ export class WrongVolumePass {
       return null;
     }
     if (!page.title) return null;
-    if (pageAuthor(book.authors, page).verdict !== 'wrong') return null;
-    // The names the book's own other records credit (read only for a page about to go).
-    const j = pageAuthor(book.authors, page, this.otherCredits(uuid, ids));
-    if (j.verdict !== 'wrong') return null;
     // Copies, so the page they were cut from isn't kept alive by them.
-    const who = Buffer.from(j.names.join('、'), 'utf8').toString('utf8');
     const title = Buffer.from(page.title, 'utf8').toString('utf8');
+    // The names the book's own other records credit (read only for a page about to go).
+    const j =
+      pageAuthor(book.authors, page).verdict === 'wrong'
+        ? pageAuthor(book.authors, page, this.otherCredits(uuid, ids))
+        : null;
+    if (j?.verdict !== 'wrong') {
+      // The same work's other form (the manga's page on the novel, the novel's on the manga).
+      const o = pageOtherForm(kind, book.authors, page);
+      if (!o) return null;
+      const people = Buffer.from(o.names.join('、'), 'utf8').toString('utf8');
+      return {
+        title: `${title} (${people}; this book is by ${book.authors.join('、')})`,
+        verdict: 'wrong',
+        why: `its BOOK☆WALKER page is ${o.form === 'comic' ? 'the manga' : 'the novel'} of this work (${people})`,
+      };
+    }
+    const who = Buffer.from(j.names.join('、'), 'utf8').toString('utf8');
     // The spot check shows this line alone: it names both sides, so the user can judge it.
     return {
       title: `${title} (${who}; this book is by ${book.authors.join('、')})`,

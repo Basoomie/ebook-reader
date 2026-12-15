@@ -96,6 +96,7 @@ import {
 import {
   evidenceStoreIds,
   proposeStage4,
+  sameText,
   type AuthorReading,
   type CalibreCoverNow,
   type Stage4Proposal,
@@ -125,10 +126,11 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
-import { pageAuthor } from '../wrong-volume/author';
+import { cleanDescription } from './desc';
+import { pageAuthor, pageForm, pageOtherForm, type PageForm } from '../wrong-volume/author';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
 import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
-import type { KindBookPeople } from '../wrong-volume/kind';
+import { amazonKind, type KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N, NA } from '../title-rules';
@@ -420,7 +422,7 @@ export interface OnlineEvidence {
      * Calibre holds that is this page's text is replaced automatically by the book's own
      * (proposals.ts, the user 2026-12-15: "fix the bug automatically").
      */
-    other_author?: { url: string; description: string | null };
+    other_author?: { url: string; description: string | null; form?: PageForm };
   };
   bookmeter: {
     hits?: BookmeterHit[];
@@ -2240,15 +2242,12 @@ export class Stage4Analysis {
           close('bookwalker');
           break;
         }
-        if (body && this.bwOtherAuthor(book, ev)) {
+        if (body && this.bwOtherAuthor(book, ev, p.libraryId)) {
           // Another author's book of the same title (the search is by title alone): set aside,
           // the next result read; with none, the book is marked as one whose page was set aside
           // (its values from fewer sources stay in review, proposals.ts TEXT_ASIDE_HELD).
           const url = ev.bookwalker.detail!.url;
-          ev.bookwalker.other_author ??= {
-            url,
-            description: ev.bookwalker.detail!.description ?? null,
-          };
+          ev.bookwalker.other_author ??= this.bwOtherBook(book, ev, p.libraryId)!;
           setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
           const next = nextBw(ev);
           if (next) {
@@ -4599,13 +4598,11 @@ export class Stage4Analysis {
       const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
       // Version 3: the page of another author's book (its title is the book's), whatever the book.
       // And the page of the BOOK☆WALKER id Calibre holds, when stage 4 read another since.
-      const held = ev && !ev.bookwalker.other_author ? this.bwHeldOtherAuthor(book, ev) : null;
+      const held =
+        ev && !ev.bookwalker.other_author ? this.bwHeldOtherAuthor(book, ev, p.libraryId) : null;
       if (ev && held) ev.bookwalker.other_author = held;
-      if (ev && !ev.bookwalker.text_aside && this.bwOtherAuthor(book, ev)) {
-        ev.bookwalker.other_author ??= {
-          url: ev.bookwalker.detail!.url,
-          description: ev.bookwalker.detail!.description ?? null,
-        };
+      if (ev && !ev.bookwalker.text_aside && this.bwOtherAuthor(book, ev, p.libraryId)) {
+        ev.bookwalker.other_author ??= this.bwOtherBook(book, ev, p.libraryId)!;
         ev.bookwalker.text_aside = ev.bookwalker.detail!.url;
         setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
         st.setAside++;
@@ -4973,9 +4970,18 @@ ${f?.colophon_text ?? ''}`,
    * the fetch cache: its keywords alone don't say who is the author and who the translator.
    * A page that can't be read again is never set aside.
    */
-  private bwOtherAuthor(book: Stage2Book, ev: OnlineEvidence): boolean {
+  private bwOtherAuthor(book: Stage2Book, ev: OnlineEvidence, libraryId: string): boolean {
+    return this.bwOtherBook(book, ev, libraryId) !== null;
+  }
+
+  /** bwOtherAuthor's answer as other_author keeps it: the page, and its form when that is the proof. */
+  private bwOtherBook(
+    book: Stage2Book,
+    ev: OnlineEvidence,
+    libraryId: string,
+  ): { url: string; description: string | null; form?: PageForm } | null {
     let d = ev.bookwalker.detail;
-    if (!d?.title || !d.url) return false;
+    if (!d?.title || !d.url) return null;
     if (!d.credits) {
       const id = ev.requests['bookwalker-detail'];
       const row =
@@ -4985,14 +4991,14 @@ ${f?.colophon_text ?? ''}`,
               | { url: string }
               | undefined);
       const body = row?.url === d.url ? this.deps.queue.readAnswer(id) : null;
-      if (!body) return false;
+      if (!body) return null;
       d = { ...parseBwDetail(body), url: d.url };
-      if (!d.title) return false;
+      if (!d.title) return null;
     }
     const found = calibreAsFound(book, this.stage4Writes(book.uuid));
     const page = sameTitleKey(d.title);
     if (!page || ![book.title, found.title, ev.query.title].some((t) => sameTitleKey(t) === page))
-      return false;
+      return null;
     const authors = [
       ...new Set([
         ...book.authors,
@@ -5000,7 +5006,20 @@ ${f?.colophon_text ?? ''}`,
         ...(ev.query.author ? [ev.query.author] : []),
       ]),
     ];
-    return pageAuthor(authors, d, this.ownCredits(book, ev)).verdict === 'wrong';
+    const page0 = { url: d.url, description: ev.bookwalker.detail!.description ?? null };
+    if (pageAuthor(authors, d, this.ownCredits(book, ev)).verdict === 'wrong') return page0;
+    // The same work's other form (author.ts pageOtherForm): the manga's page on the novel.
+    const o = pageOtherForm(this.kindOfBook(libraryId, book).kind, authors, d);
+    return o ? { ...page0, form: o.form } : null;
+  }
+
+  /** The form of a page set aside as the same work's other form (null: another author's). */
+  private bwOtherFormOf(
+    libraryId: string,
+    book: Stage2Book,
+    page: Parameters<typeof pageForm>[0],
+  ): PageForm | null {
+    return pageOtherForm(this.kindOfBook(libraryId, book).kind, book.authors, page)?.form ?? null;
   }
 
   /** The people the book's own other records credit: its Amazon product, openBD's of its ISBN. */
@@ -5026,7 +5045,8 @@ ${f?.colophon_text ?? ''}`,
   private bwHeldOtherAuthor(
     book: Stage2Book,
     ev: OnlineEvidence,
-  ): { url: string; description: string | null } | null {
+    libraryId: string,
+  ): { url: string; description: string | null; form?: PageForm } | null {
     const id = book.identifiers.bookwalker;
     if (!id) return null;
     const url = `https://bookwalker.jp/de${id}/`;
@@ -5044,9 +5064,26 @@ ${f?.colophon_text ?? ''}`,
       return null;
     }
     if (!page.title) return null;
-    if (pageAuthor(book.authors, page).verdict !== 'wrong') return null;
-    if (pageAuthor(book.authors, page, this.ownCredits(book, ev)).verdict !== 'wrong') return null;
-    return { url, description: page.description ?? null };
+    const other =
+      pageAuthor(book.authors, page).verdict === 'wrong' &&
+      pageAuthor(book.authors, page, this.ownCredits(book, ev)).verdict === 'wrong';
+    const form = other ? null : this.bwOtherFormOf(libraryId, book, page);
+    if (!other && !form) return null;
+    // Only for a book whose description is that page's text: the one thing this is read for.
+    // Any other book is left as it is (looked at again, 今日から俺はロリのヒモ!, a manga, was
+    // offered its novel's Amazon id: rehearsal of 2026-12-15).
+    const comments = this.calibreExtras(libraryId, book.calibreId)?.comments;
+    if (!page.description || !sameText(comments, cleanDescription(page.description).text))
+      return null;
+    // And, for the other form's page, only when a record of the book's own form is at hand to
+    // take its place (the manga above has its novel's Amazon record and no page of its own).
+    if (form) {
+      const own = form === 'comic' ? 'text' : 'comic';
+      const product = ev.amazon.product as { title?: string | null } | null | undefined;
+      const now = ev.bookwalker.detail;
+      if (amazonKind(product?.title ?? '') !== own && (!now || pageForm(now) !== own)) return null;
+    }
+    return { url, description: page.description, ...(form ? { form } : {}) };
   }
 
   /** A pick made again found nothing better: the book keeps its BookWalker record. */

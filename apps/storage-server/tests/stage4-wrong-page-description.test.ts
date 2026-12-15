@@ -35,7 +35,8 @@ const record = (o: {
   amazonAuthors?: string[];
   /** The page stage 4 holds now (read after the wrong one), in place of an Amazon record. */
   ownPage?: { keywords: string };
-  otherAuthor?: { url: string; description: string | null } | null;
+  otherAuthor?: { url: string; description: string | null; form?: 'comic' | 'text' } | null;
+  amazonTitle?: string;
   textAside?: boolean;
 }) =>
   ({
@@ -45,7 +46,7 @@ const record = (o: {
       ? {}
       : {
           product: {
-            title: '浮雲 (新潮文庫)',
+            title: o.amazonTitle ?? '浮雲 (新潮文庫)',
             authors: (o.amazonAuthors ?? ['二葉亭 四迷']).map((name) => ({ name, role: '著' })),
             description: OWN,
           },
@@ -140,5 +141,38 @@ describe('a description written from another author’s BOOK☆WALKER page', () 
     expect(run(record({ otherAuthor: { url: PAGE, description: null } }), WRONG)).toMatchObject({
       class: 'review',
     });
+  });
+
+  it('the manga’s page on the novel: replaced only by a record of the novel', () => {
+    const comic = { url: PAGE, description: WRONG, form: 'comic' as const };
+    // The Amazon record is the novel's (a 文庫 label).
+    expect(run(record({ otherAuthor: comic }), WRONG)).toMatchObject({ new: OWN, class: 'auto' });
+    // The Amazon record is the manga's too: its text is the other form's again, not offered.
+    expect(
+      run(record({ otherAuthor: comic, amazonTitle: '浮雲 (ビッグコミックス)' }), WRONG),
+    ).toBeUndefined();
+    // A record whose form its title doesn't say: left to the user.
+    expect(run(record({ otherAuthor: comic, amazonTitle: '浮雲' }), WRONG)).toMatchObject({
+      class: 'review',
+    });
+    // The page stage 4 holds now must be filed as the novel.
+    expect(
+      run(
+        record({
+          otherAuthor: comic,
+          ownPage: { keywords: '浮雲,ウキグモ,二葉亭四迷,新潮文庫,文芸・小説,電子書籍' },
+        }),
+        WRONG,
+      ),
+    ).toMatchObject({ class: 'auto' });
+    expect(
+      run(
+        record({
+          otherAuthor: comic,
+          ownPage: { keywords: '浮雲,ウキグモ,二葉亭四迷,ビッグコミックス,マンガ,電子書籍' },
+        }),
+        WRONG,
+      ),
+    ).toMatchObject({ class: 'review' });
   });
 });

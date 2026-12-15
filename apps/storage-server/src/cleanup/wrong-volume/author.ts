@@ -233,3 +233,70 @@ export function pageAuthor(
     return { verdict: 'unproven', names };
   return { verdict: 'wrong', names };
 }
+
+// ---------------------------------------------------------------- the same work's other form
+
+/**
+ * A BOOK☆WALKER page that is the same work's other form: the manga's page on the novel, the
+ * novel's on the manga (the user's "Yes, design it" and "Yes, build it", 2026-12-15; measured that
+ * day on every saved page: of 34,600 books whose form and whose page's form are both known, 163
+ * differ: 144 novels of japanese-library hold a マンガ page (転生したらスライムだった件, 妖怪アパートの
+ * 幽雅な日常), 19 manga of manga-library a novel's (わたしが恋人になれるわけないじゃん、ムリムリ!)).
+ *
+ * The store's own category is not proof alone: it files two novels under マンガ (彼女たちが綴じる世界,
+ * 彼岸花の咲く夜に: the novelist and an illustrator are all they credit) and three manga under
+ * 文芸・小説 / ライトノベル (ものがたり ゆんぼくん 1 and 2, 青ブタ振り返りコミック: their own author
+ * alone). So the page's credits must say it too:
+ * - a novel's page is the comic's when it is filed under マンガ and names, under a role that is
+ *   not an illustrator's (イラスト, 画, 絵) nor 原作, someone who is none of the book's authors (the
+ *   manga's artist);
+ * - a manga's page is the novel's when it is filed under a text category and credits an
+ *   illustrator (a comic's page credits none).
+ */
+export type PageForm = 'comic' | 'text';
+
+const TEXT_CATEGORIES = ['ライトノベル', '文芸・小説', '新文芸'];
+const ILLUSTRATOR = /^(イラスト|挿絵|挿画|装画)/u;
+/** Roles that never prove a comic: an illustrator's, the original work's, and the ones that say nothing. */
+const NOT_ARTIST = /^(画|絵|原作)/u;
+
+/** The form the store files the page under (its keywords' category), null for any other. */
+export function pageForm(page: PagePeople): PageForm | null {
+  const t = (page.keywords ?? '').split(',').map((s) => s.trim());
+  const category = t.length >= 2 && t[t.length - 1] === '電子書籍' ? t[t.length - 2] : null;
+  if (category === 'マンガ') return 'comic';
+  return category && TEXT_CATEGORIES.includes(category) ? 'text' : null;
+}
+
+/**
+ * The page is the other form than the book ('text' or 'manga', rules.ts bookKind): the form it is,
+ * and the people who prove it. Null when the forms agree or nothing proves it.
+ */
+export function pageOtherForm(
+  kind: 'text' | 'manga' | null,
+  authors: readonly string[],
+  page: PagePeople,
+): { form: PageForm; names: string[] } | null {
+  const form = kind ? pageForm(page) : null;
+  if (!form) return null;
+  const credits = (page.credits ?? []).filter((c) => c.name.trim());
+  if (kind === 'text' && form === 'comic') {
+    const mine = authors.map((a) => a.trim()).filter((a) => a && !ANONYMOUS.test(a));
+    if (!mine.length || mine.some((a) => GROUP.test(a))) return null;
+    const artists = credits.filter((c) => {
+      const role = c.role.trim();
+      return (
+        !NOT_AUTHOR.test(role) &&
+        !NOT_ARTIST.test(role) &&
+        !NOT_PERSON.test(c.name) &&
+        !mine.some((a) => NA(a) === NA(c.name) || sameAuthor(a, c.name) || shareNamePart(a, c.name))
+      );
+    });
+    return artists.length ? { form, names: artists.map((c) => c.name) } : null;
+  }
+  if (kind === 'manga' && form === 'text') {
+    const drawn = credits.filter((c) => ILLUSTRATOR.test(c.role.trim()));
+    return drawn.length ? { form, names: credits.map((c) => c.name) } : null;
+  }
+  return null;
+}
