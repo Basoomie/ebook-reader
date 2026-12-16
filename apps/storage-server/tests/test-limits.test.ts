@@ -48,4 +48,9 @@ describe('time limits in tests', () => {
       zero: { timeoutSeconds: 0 },
     });
   });
+
+  it("raises vitest's own limit on a worker's calls to it to an hour", () => {
+    // tools/vitest-rpc-limit.mjs, loaded into this worker by vitest.config.ts.
+    expect((globalThis as { __vitestRpcLimitMs?: number }).__vitestRpcLimitMs).toBe(3_600_000);
+  });
 });
