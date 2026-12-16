@@ -201,7 +201,8 @@ export function ownListing(
   const taken = hits.filter(
     (h, i) =>
       j.tier[i] !== null &&
-      COMIC_LABEL.test(nfkc(h.listTitle ?? h.title)) &&
+      // The whole title: the list's text is cut short and often loses the label.
+      (COMIC_LABEL.test(nfkc(h.title)) || COMIC_LABEL.test(nfkc(h.listTitle ?? ''))) &&
       h.authors.some((a) => sameAuthor(a, first)),
   );
   const best = mostRegistered(taken);

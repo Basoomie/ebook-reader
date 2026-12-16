@@ -51,7 +51,7 @@ describe('one pipeline P1: the id cards’ rules carry a version', () => {
   const WV_PINS: Record<number, string> = {
     2: 'a3d5a57fae228d48',
     3: '1edd11c3ae0b49e4',
-    4: '1dcd6a4d27c62ea8',
+    4: 'cb9b55ac6846989c',
   };
   const SID_PINS: Record<number, string> = { 2: '38915aa2087d2445' };
 

@@ -797,20 +797,20 @@ describe('ids of another volume: the pass', () => {
       PAGES[url] = stores(urls);
     };
     const kino = (isbn: string) => `https://www.kinokuniya.co.jp/f/dsg-01-${isbn}`;
-    const hit = (id: string, title: string, authors: string[], registrations: number) => ({
-      id,
-      title,
-      authors,
-      pages: null,
-      registrations,
-    });
+    const hit = (
+      id: string,
+      title: string,
+      authors: string[],
+      registrations: number,
+      listTitle?: string,
+    ) => ({ id, title, authors, pages: null, registrations, listTitle });
     // Each book's saved 読書メーター answers (stage 4's facts).
     const ANSWERS: Record<string, ReturnType<typeof hit>[]> = {
       // 氷姫 2, a manga holding the novel's listing: the manga's listing (MFコミックス) is in the
-      // answers beside the novel's.
+      // answers beside the novel's; the search list's text is cut before the label.
       m1: [
         hit('n1', '氷姫 2 (電撃文庫)', ['皐月陽龍'], 900),
-        hit('c1', '氷姫 2 (MFコミックス)', ['椀田くろ'], 125),
+        hit('c1', '氷姫 2 (MFコミックス)', ['椀田 くろ'], 125, '氷姫 2 (MF…'),
       ],
       // 蟹船, a novel holding the まんがで読破 listing: its own listing names its Amazon id.
       t1: [
@@ -905,6 +905,10 @@ describe('ids of another volume: the pass', () => {
             title: b.title,
             authors: u === 'm1' ? ['皐月陽龍'] : (b.authors ?? []),
             own: [b.title],
+            // Stage 4's decided reading, as the real manga carry (the chosen rules' tier).
+            ...(u === 'm1'
+              ? { chosen: { series: '氷姫', ix: 2, fmt: 'manga', calTitle: b.title } }
+              : {}),
           },
           kind: null,
           queryTitle: b.title,
