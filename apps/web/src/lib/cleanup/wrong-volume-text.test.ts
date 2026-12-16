@@ -166,6 +166,41 @@ describe('ids of another volume: Amazon and Natively ids of the other kind', () 
   });
 });
 
+describe('ids of another volume: a 読書メーター listing of the other form', () => {
+  const b = {
+    title: '他校の氷姫を助けたら、お友達から始める事になりました 2',
+    series: '',
+    bookNumber: 0,
+    calibreId: 2145,
+    isbn: '',
+    recordTitle: null,
+    recordNumber: null,
+    why: "its 読書メーター listing is the novel's (電撃文庫)",
+    removals: { bookmeter: '22266537', honto: '33910035' },
+    adds: { bookmeter: '22689455' },
+    ids: {
+      bookmeter: {
+        title: '他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫]',
+        verdict: 'wrong',
+        why: "its 読書メーター listing is the novel's (電撃文庫)"
+      }
+    },
+    outcome: null
+  } as unknown as WvRemoval;
+
+  it('names the listing’s record, what came with it and the listing put in', () => {
+    expect(wvSpotRecordLine(b, 'bookmeter')).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] · puts in 読書メーター 22689455'
+    );
+    expect(wvSpotRecordLine(b, 'honto')).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] (its store list gave this id)'
+    );
+    expect(wvListLine(b)).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] · takes off 読書メーター 22266537, honto 33910035 · puts in 読書メーター 22689455 (the book’s own listing)'
+    );
+  });
+});
+
 describe('ids of another volume: an ISBN put back', () => {
   it('names the ISBN and its record', () => {
     const b = {

@@ -41,7 +41,15 @@ import { parseAmazonDp, parseBwDetail } from '../stage4/parse';
 import type { FetchQueue } from '../stage4/queue';
 import { isbn13From10 } from '../stage4/store-links';
 import type { Stage2Book } from '../stage2-snapshot';
+import { listingIds, type ListingIds } from '../stage4/bookmeter-proof';
 import { pageAuthor, pageOtherForm } from './author';
+import {
+  listingClash,
+  listingOtherKind,
+  listingRemovals,
+  ownListing,
+  savedListings,
+} from './listing';
 import { absorbNativelySeries, IdKinds } from './id-kind';
 import { creditsDiffer } from './kind';
 import { absorbOpenbd, openbdRead, openbdRecord, openbdRequest, readerChars } from './openbd';
@@ -128,8 +136,11 @@ export const WV_NEW_KEY = '#new';
  * (the user, 2026-12-13: "approved rules"); after a bump it only lists them.
  * 3 (2026-12-14, the user's "Both"): a BOOK☆WALKER id whose own saved page is another author's
  * book is taken off (author.ts), and every book holding a BOOK☆WALKER id is looked at.
+ * 4 (2026-12-16, the user's "Remove, add if proven"): a 読書メーター listing of the same work's
+ * other form is taken off with the store ids its store list gave, and the book's own listing put
+ * in its place where proven (listing.ts); every book with a kind tag and a listing is looked at.
  */
-export const WV_RULES_VERSION = 3;
+export const WV_RULES_VERSION = 4;
 
 /** A Calibre ISBN as a 13-digit ISBN (hyphens, spaces and ISBN-10 accepted), else null. */
 export function isbn13Of(v: string | null | undefined): string | null {
@@ -571,7 +582,9 @@ export class WrongVolumePass {
           (!!isbn || !!b.identifiers.amazon_jp || !!b.identifiers.natively);
         // Rules 3: or by its BOOK☆WALKER page's author (author.ts).
         const byAuthor = !!b.identifiers.bookwalker;
-        if (!byVolume && !byKind && !byAuthor) continue;
+        // Rules 4: or by its 読書メーター listing's own ISBN (listing.ts).
+        const byListing = hasKindTag(b.tags ?? []) && !!b.identifiers.bookmeter;
+        if (!byVolume && !byKind && !byAuthor && !byListing) continue;
         if (this.isYours(b.uuid)) {
           p.select.yours++;
           continue;
@@ -892,6 +905,35 @@ export class WrongVolumePass {
         }
       }
     }
+    // Rules 4: its 読書メーター listing when that is the same work's other form (its own ISBN,
+    // listing.ts), with the store ids its store list gave; the book's own listing in its place
+    // where proven. Only saved answers are read.
+    if (ids.bookmeter && kind && book && !removals.bookmeter) {
+      const l = this.listingOf(ids.bookmeter);
+      const kb = { tags: book.tags ?? [], chars: this.charsOf(uuid), ...peopleOf(book) };
+      const c = l
+        ? listingClash(
+            kb,
+            isbn13Of(ids.isbn),
+            l,
+            (i) => openbdRecord(this.db, i) ?? null,
+            (i) => !this.askedIsbns.has(i) && !openbdRead(this.db, i),
+            () => this.bwPageOtherForm(l.stores.bookwalker, kind, book.authors),
+          )
+        : null;
+      if (c && 'ask' in c) askIsbn ??= c.ask;
+      else if (c && l) {
+        Object.assign(removals, listingRemovals(ids, ids.bookmeter, l));
+        const own = this.ownListingOf(uuid, book, kind, ids, removals);
+        if (own) adds.bookmeter = own.id;
+        const line = own ? `${c.why}; the book's own: ${own.id} (${own.why})` : c.why;
+        views.bookmeter = { title: c.title, verdict: 'wrong', why: line };
+        if (verdict !== 'wrong') {
+          verdict = 'wrong';
+          why = c.why;
+        }
+      }
+    }
     return {
       verdict,
       recordTitle,
@@ -1025,6 +1067,64 @@ export class WrongVolumePass {
         return Object.fromEntries(Object.entries(n).filter(([k, v]) => o[k] !== v));
     }
     return {};
+  }
+
+  /** A saved answer by its site and key (null: never fetched, or gone). */
+  private storedAnswer(site: string, key: string): Buffer | null {
+    const r = this.db
+      .prepare(`SELECT id FROM fetch_requests WHERE site = ? AND key = ? AND state = 'done'`)
+      .get(site, key) as { id: number } | undefined;
+    return r ? this.deps.queue.readAnswer(r.id) : null;
+  }
+
+  /** A 読書メーター listing's saved store list, read (null: never saved). */
+  private listingOf(id: string): ListingIds | null {
+    const body = this.storedAnswer('bookmeter', `stores:${id}`);
+    return body ? listingIds(body) : null;
+  }
+
+  /** The saved BOOK☆WALKER page of a listing's store list is the other form (author.ts). */
+  private bwPageOtherForm(
+    bw: string | undefined,
+    kind: 'text' | 'manga',
+    authors: string[],
+  ): boolean {
+    const body = bw ? this.storedAnswer('bookwalker', `https://bookwalker.jp/de${bw}/`) : null;
+    if (!body) return false;
+    try {
+      return pageOtherForm(kind, authors, parseBwDetail(body)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The book's own listing among the saved answers, once its wrong one is off (listing.ts). */
+  private ownListingOf(
+    uuid: string,
+    book: Stage2Book,
+    kind: 'text' | 'manga',
+    ids: Record<string, string>,
+    removals: Record<string, string>,
+  ): { id: string; why: string } | null {
+    const f = this.deps.analysis.bookmeterFacts(this.lib, uuid);
+    if (!f) return null;
+    const kept = Object.fromEntries(Object.entries(ids).filter(([k, v]) => removals[k] !== v));
+    const hits = savedListings(
+      f,
+      (k) => this.storedAnswer('bookmeter', k),
+      (id) => this.deps.queue.readAnswer(id),
+    ).filter((h) => h.id !== ids.bookmeter);
+    const held = this.deps.analysis.heldElsewhere(this.lib, uuid);
+    const kb = { tags: book.tags ?? [], chars: this.charsOf(uuid), ...peopleOf(book) };
+    return ownListing(
+      { kind, authors: book.authors, kept, facts: f },
+      hits,
+      (id) => this.listingOf(id),
+      (id, l) =>
+        held('bookmeter', id) ||
+        (!!l &&
+          listingOtherKind(kb, isbn13Of(kept.isbn), l, (i) => openbdRecord(this.db, i) ?? null)),
+    );
   }
 
   /** The title of an id's own stored record (Natively's page, BOOK☆WALKER's, Amazon's). */
