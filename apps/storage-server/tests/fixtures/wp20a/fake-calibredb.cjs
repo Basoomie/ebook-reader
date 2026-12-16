@@ -80,7 +80,9 @@ if (!/^https?:\/\//.test(withLibrary)) fail('Only remote use is simulated');
 if (opt('--password') !== '<stdin>') fail('The password must come through stdin');
 if (has('--permanent')) fail('--permanent is never allowed in these tests', 3);
 
-const stdin = fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '');
+// Run as a thread by the stand-in helper, the password comes from the helper (FAKE_STDIN), the
+// way the real helper hands it to calibre's own code; as a program, through stdin.
+const stdin = (process.env.FAKE_STDIN ?? fs.readFileSync(0, 'utf8')).replace(/\r?\n$/, '');
 if (stdin !== process.env.FAKE_PASSWORD) fail('Invalid username/password');
 
 const sub = argv[0] === 'trash' ? `trash ${argv[1]}` : argv[0];
