@@ -16,8 +16,10 @@
  *     Amazon) and none it differs on, the same book by bookmeter-same.ts apart from the title's
  *     wording (More Bookmeter's two proofs, P2); else
  *  2. for a manga holding none of those ids: the most registered listing stage 4's own match
- *     takes (judgeBookmeter: the title, an author and the volume) whose title carries a comic
- *     label and whose authors include the book's first author.
+ *     takes (judgeBookmeter: the title, an author and the volume) on the book's own (Calibre's)
+ *     authors, whose title carries a comic label and whose authors include the book's first
+ *     author. Calibre's authors, not stage 4's: on the manga measured, stage 4 had decided the
+ *     novelist alone (that is how it took the novel's listing).
  * Never a listing another book holds, one whose own ISBN is the other form, or one whose store
  * list names an id the book holds otherwise.
  */
@@ -195,7 +197,7 @@ export function ownListing(
   if (book.kind !== 'manga') return null;
   const first = book.authors[0];
   if (!first) return null;
-  const j = judgeBookmeter(hits, book.facts.input);
+  const j = judgeBookmeter(hits, { ...book.facts.input, authors: book.authors });
   const taken = hits.filter(
     (h, i) =>
       j.tier[i] !== null &&

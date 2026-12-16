@@ -900,7 +900,12 @@ describe('ids of another volume: the pass', () => {
         if (!b || !ANSWERS[u]) return null;
         return {
           book: null,
-          input: { title: b.title, authors: b.authors ?? [], own: [b.title] },
+          // Stage 4 decided the novelist alone for the manga (as on the books measured).
+          input: {
+            title: b.title,
+            authors: u === 'm1' ? ['皐月陽龍'] : (b.authors ?? []),
+            own: [b.title],
+          },
           kind: null,
           queryTitle: b.title,
           bookmeter: { hits: ANSWERS[u] },
