@@ -106,7 +106,7 @@ import { InheritPass } from './inherit/pass';
 import { PlaceholderPass } from './placeholders/pass';
 import { EpubFollow } from './epub-follow/follow';
 import { SID_RULES_VERSION, SharedIdsPass } from './shared-ids/pass';
-import { RdbSeriesPass } from './rdb-series/pass';
+import { RDB_RULES_VERSION, RdbSeriesPass } from './rdb-series/pass';
 import { SL_RULES_VERSION, SeriesLinksPass } from './series-links/pass';
 import { WV_RULES_VERSION, WrongVolumePass } from './wrong-volume/pass';
 import { MovePass } from './move/pass';
@@ -1081,6 +1081,33 @@ export class CleanupService {
         libraryId,
         stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
         writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    if (a4)
+      parts.rdbSeriesNew = new RdbSeriesPass({
+        db: opts.cleanup,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        scoped: true,
+        log: this.log,
+      });
+    // Bookmeter links' daily pass: the card's own search and pick for the daily run's books,
+    // beside the run (an author's pages are read at Bookmeter's pace and never hold the run).
+    if (a4)
+      parts.listingsNew = new BookmeterListings({
+        db: opts.cleanup,
+        analysis: a4,
+        queue: this.fetchQueue,
+        batches: this.batches.stage4,
+        targetLibrary: () => libraryId,
+        stage4Done: () => stage4Finished(this.db, libraryId, stage4Ai?.isDone() ?? false),
+        writeWait: (lib) => this.bookmeterWriteWait(lib),
+        referenceFile: () => null,
         scoped: true,
         log: this.log,
       });
@@ -2371,7 +2398,7 @@ export class CleanupService {
     const pass = P.rdbSeries;
     if (!pass) return null;
     if (P.rdbSeriesCache && now - P.rdbSeriesCache.at < 5_000) return P.rdbSeriesCache.value;
-    const value = pass.status(now);
+    const value = { ...(pass.status(now) as object), daily: P.rdbSeriesNew?.daily() ?? null };
     P.rdbSeriesCache = { at: now, value };
     return value;
   }
@@ -2571,6 +2598,41 @@ export class CleanupService {
           );
           P.seriesLinksCache = null;
           return why;
+        },
+      });
+    // One pipeline P3: Series from RanobeDB, the card's own steps for the run's books.
+    const rdb = P.rdbSeries;
+    const rdbNew = P.rdbSeriesNew;
+    if (rdb && rdbNew)
+      out.push({
+        name: 'Series from RanobeDB',
+        forRun: async (run, uuids) => {
+          const mode = rdb.state().mode;
+          if (mode === 'off') return null;
+          const why = await rdbNew.forRun(
+            run,
+            uuids,
+            mode === 'on' && rdb.approvedRules() === RDB_RULES_VERSION,
+          );
+          P.rdbSeriesCache = null;
+          return why;
+        },
+      });
+    // One pipeline P3: Bookmeter links. The run only hands its books over; the card's daily pass
+    // reads their authors' pages beside the run (Bookmeter's pace never holds the run) and
+    // writes only under the card's approved rules.
+    const bl = P.listings;
+    const blNew = P.listingsNew;
+    if (bl && blNew)
+      out.push({
+        name: 'Bookmeter links',
+        forRun: async (_run, uuids) => {
+          if (bl.state().mode === 'off') return null;
+          if (blNew.noteRun(uuids) > 0) {
+            P.listingsCache = null;
+            this.runListingsOf(libraryId);
+          }
+          return null;
         },
       });
     // More Bookmeter matches: the run only hands its books over. The card's daily pass looks at
@@ -3162,9 +3224,32 @@ export class CleanupService {
     for (const lib of this.cleanupLibraries()) this.runListingsOf(lib);
   }
 
+  /** The card's daily pass, in a loop of its own (stepped while the card is not Off). */
+  private runListingsNewOf(target: string): void {
+    const P = this.lp(target);
+    const pass = P.listingsNew;
+    if (P.listingsNewRunning || this.stopped || !P.listings || !pass) return;
+    P.listingsNewRunning = (async () => {
+      try {
+        for (let i = 0; i < 1_000_000; i++) {
+          if (this.stopped) break;
+          const r = await pass.step();
+          if (r === 'idle' || r === 'wait') break;
+          await new Promise((res) => setImmediate(res));
+        }
+      } catch (err) {
+        this.logError('Cleanup: Bookmeter links (new books) failed:', err);
+      } finally {
+        P.listingsNewRunning = null;
+        P.listingsCache = null;
+      }
+    })();
+  }
+
   private runListingsOf(target: string): void {
     const P = this.lp(target);
     const pass = P.listings;
+    this.runListingsNewOf(target);
     if (P.listingsRunning || this.stopped || !pass) return;
     P.listingsRunning = (async () => {
       try {
@@ -3190,7 +3275,10 @@ export class CleanupService {
     if (!pass) return null;
     if (P.listingsCache && now - P.listingsCache.at < 5_000) return P.listingsCache.value;
     const b = this.fetchQueue.blocked('bookmeter', now);
-    const value = pass.status(target, now, b && b.reason !== 'pace' ? b.reason : null);
+    const value = {
+      ...(pass.status(target, now, b && b.reason !== 'pace' ? b.reason : null) as object),
+      daily: P.listingsNew?.daily() ?? null,
+    };
     P.listingsCache = { at: now, value };
     return value;
   }

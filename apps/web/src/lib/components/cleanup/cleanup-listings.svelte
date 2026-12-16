@@ -27,6 +27,7 @@
     type ListingsStatus
   } from '$lib/cleanup/listings-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { listingsOnCopy } from '$lib/confirm/confirm-copy';
   import CleanupListingItem from './cleanup-listing-item.svelte';
@@ -208,6 +209,9 @@
       <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
     {/if}
     {#each lines as line}<p class="text-sm" data-testid="listings-line">{line}</p>{/each}
+    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
+      <p class="text-sm text-c-muted" data-testid="listings-daily">{line}</p>
+    {/each}
     {#if spotText}
       <p class="text-sm" data-testid="listings-spot-line">{spotText}</p>
     {/if}

@@ -8,6 +8,7 @@
  * Books follow RanobeDB's series: the card's types and words on /cleanup. The server's pass is
  * cleanup/rdb-series/pass.ts (GET /cleanup/rdb-series, its lists and the spot check).
  */
+import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export type RdbMode = 'off' | 'analyse' | 'on';
@@ -23,6 +24,9 @@ export type RdbPhase =
 export type RdbOutcome = 'join' | 'move' | 'onename' | 'edition' | 'review' | 'leave';
 
 export interface RdbStatus {
+  /** One pipeline P3: the card's rules and its pass over new books (absent on an older server). */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   mode: RdbMode;
   pausedReason: string | null;
   pausedDetail: string | null;

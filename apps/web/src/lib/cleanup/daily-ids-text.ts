@@ -13,6 +13,16 @@ export interface DailyIds {
   written: number;
   /** Ids on several books: values no record settles (the card's "To decide by hand"). */
   review?: number;
+  /** Series from RanobeDB: changes held because other books of the series would change too. */
+  mates?: number;
+  /** Series from RanobeDB: books left to the next run (a series list was not answered in time). */
+  left?: number;
+  /** Bookmeter links: books handed over that wait for the next pass. */
+  queued?: number;
+  /** Bookmeter links: authors whose pages are still being read. */
+  authorsOpen?: number;
+  /** Bookmeter links: `run` counts the card's own passes beside the daily runs. */
+  pass?: boolean;
   waiting: string | null;
 }
 
@@ -52,9 +62,20 @@ export function dailyIdsLines(
     if (daily.listed) parts.push(n(daily.listed, 'change', 'changes') + ' listed, not written');
     if (daily.written) parts.push(n(daily.written, 'change', 'changes') + ' written so far');
     if (daily.review) parts.push(n(daily.review, 'id', 'ids') + ' no record settles');
+    if (daily.mates)
+      parts.push(
+        n(daily.mates, 'change', 'changes') +
+          ' left for “Look again from the start” (other books of the series change with it)'
+      );
+    if (daily.left)
+      parts.push(n(daily.left, 'book', 'books') + ' left for the next run (a series list is open)');
+    if (daily.authorsOpen)
+      parts.push(n(daily.authorsOpen, 'author', 'authors') + ' still being read on Bookmeter');
     const state =
       daily.phase === 'done' ? '' : daily.waiting ? ` (${daily.waiting})` : ' (still working)';
-    out.push(`Run ${daily.run}: ${parts.join(', ')}${state}.`);
+    out.push(`${daily.pass ? 'Pass' : 'Run'} ${daily.run}: ${parts.join(', ')}${state}.`);
   }
+  if (daily?.queued)
+    out.push(`${n(daily.queued, 'new book waits', 'new books wait')} for the next pass.`);
   return out;
 }

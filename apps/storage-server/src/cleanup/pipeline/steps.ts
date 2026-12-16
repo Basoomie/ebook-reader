@@ -298,12 +298,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'The saved Bookmeter link goes to the listing readers use.',
     files: ['stage4/bookmeter-listing.ts'],
     loop: 'runListings',
-    daily: {
-      kind: 'gap',
-      package: 'P3',
-      missing:
-        'runs only on "Look again"; stage 4 picks the listing at a book’s first match and never replaces a saved link',
-    },
+    // One pipeline P3: the run's phase `ids` hands its books to the card's daily pass, which
+    // reads their authors' pages beside the run and writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -313,7 +310,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A book’s series and number follow RanobeDB’s list of the series.',
     files: ['rdb-series/pass.ts'],
     loop: 'runRdbSeries',
-    daily: { kind: 'gap', package: 'P3', missing: 'runs only on "Look again"' },
+    // One pipeline P3: its daily pass (the card's own steps; changes for the run's books only),
+    // after the link cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },

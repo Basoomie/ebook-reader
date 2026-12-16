@@ -8,6 +8,7 @@
  * Bookmeter links: the card's types and words on /cleanup. The server's pass is
  * stage4/bookmeter-listing.ts (GET /cleanup/bookmeter-links, its lists and the spot check).
  */
+import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export type ListingsMode = 'off' | 'analyse' | 'on';
@@ -24,6 +25,9 @@ export type ListingState =
   | 'yours';
 
 export interface ListingsStatus {
+  /** One pipeline P3: the card's rules and its pass over new books (absent on an older server). */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   mode: ListingsMode;
   pausedReason: string | null;
   pausedDetail: string | null;
