@@ -818,6 +818,9 @@ describe('ids of another volume: the pass', () => {
         hit('n2', '蟹船', ['多喜二'], 60),
         hit('n3', '蟹船 (新潮文庫)', ['多喜二'], 6000),
       ],
+      // カナ, the Kindle text of a novel holding the まんがで読破 listing: the only listing naming its
+      // ISBN names a print book's Amazon page, not its own Kindle id: another edition, never added.
+      t3: [hit('c6', 'カナ (まんがで読破)', ['多喜二'], 1000), hit('n6', 'カナ', ['多喜二'], 60)],
     };
     const before = BOOKS.length;
     const saved = (analysis as unknown as { bookmeterFacts?: unknown }).bookmeterFacts;
@@ -839,6 +842,15 @@ describe('ids of another volume: the pass', () => {
           series: null,
           authors: ['多喜二'],
           ids: { bookmeter: 'c2', amazon_jp: 'B00KANI000' },
+          tags: ['小説'],
+        },
+        {
+          uuid: 't3',
+          id: 45,
+          title: 'カナ',
+          series: null,
+          authors: ['多喜二'],
+          ids: { bookmeter: 'c6', amazon_jp: 'B00KANA000', isbn: '9784000000147' },
           tags: ['小説'],
         },
         // Calibre names only the novelist on this manga: the novel's record credits everyone it
@@ -875,6 +887,14 @@ describe('ids of another volume: the pass', () => {
       save('n4', [kino('9784000000123')]);
       save('c5', [kino('9784000000109')]);
       save('c1', []);
+      save('c6', [kino('9784000000130')]);
+      save('n6', [kino('9784000000147'), 'https://www.amazon.co.jp/dp/4000000146']);
+      OPENBD['9784000000130'] = 'カナ';
+      LABELS['9784000000130'] = 'まんがで読破';
+      CREDITS['9784000000130'] = ['多喜二', 'バンミカス'];
+      OPENBD['9784000000147'] = 'カナ';
+      LABELS['9784000000147'] = '新潮文庫';
+      CREDITS['9784000000147'] = ['多喜二'];
       OPENBD['9784000000093'] = '氷姫 2';
       LABELS['9784000000093'] = '電撃文庫';
       CREDITS['9784000000093'] = ['皐月陽龍', 'みすみ'];
@@ -892,6 +912,7 @@ describe('ids of another volume: the pass', () => {
       counted('t1', 90000);
       counted('m2', 900);
       counted('t2', 80000);
+      counted('t3', 90000);
       (analysis as unknown as { bookmeterFacts: unknown }).bookmeterFacts = (
         _l: string,
         u: string,
@@ -924,7 +945,7 @@ describe('ids of another volume: the pass', () => {
       const rows = db
         .prepare(
           `SELECT calibre_uuid, verdict, why, removals_json, adds_json FROM wrong_volume_books
-           WHERE calibre_uuid IN ('m1', 't1', 'm2', 't2') ORDER BY calibre_uuid`,
+           WHERE calibre_uuid IN ('m1', 't1', 'm2', 't2', 't3') ORDER BY calibre_uuid`,
         )
         .all();
       expect(rows).toEqual([
@@ -951,6 +972,13 @@ describe('ids of another volume: the pass', () => {
         },
         // Its own ISBN's record credits only the book's author: kept, and so is its listing.
         expect.objectContaining({ calibre_uuid: 't2', removals_json: null, adds_json: null }),
+        // The manga's listing goes; the print edition's is not put in its place.
+        expect.objectContaining({
+          calibre_uuid: 't3',
+          verdict: 'wrong',
+          removals_json: JSON.stringify({ bookmeter: 'c6' }),
+          adds_json: null,
+        }),
       ]);
       // The change puts the book's own listing in place of the novel's; the other ids stay.
       const m1 = db
@@ -979,7 +1007,14 @@ describe('ids of another volume: the pass', () => {
       BOOKS.splice(before);
       (analysis as unknown as { bookmeterFacts: unknown }).bookmeterFacts = saved;
       (analysis as unknown as { heldElsewhere: unknown }).heldElsewhere = () => () => false;
-      for (const x of ['9784000000093', '9784000000116', '9784000000123', '9784000000109']) {
+      for (const x of [
+        '9784000000093',
+        '9784000000116',
+        '9784000000123',
+        '9784000000109',
+        '9784000000130',
+        '9784000000147',
+      ]) {
         delete OPENBD[x];
         delete LABELS[x];
         delete CREDITS[x];

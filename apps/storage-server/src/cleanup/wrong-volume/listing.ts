@@ -152,6 +152,16 @@ export function savedListings(
   return lists.reduce((a, b) => mergeHits(a, b), []);
 }
 
+/**
+ * The listing's Amazon page is another than the one the book keeps, print or e-book alike: an
+ * edition of its own. 学問のすすめ (2026-12-16): the book is the 青空文庫 Kindle text (B009B1KN4M);
+ * Calibre's ISBN and the listing it agrees with are a print edition (4777162362).
+ */
+function otherAmazon(kept: Record<string, string>, l: ListingIds): boolean {
+  const held = [kept.amazon_jp, kept.asin, kept['mobi-asin']].filter((x): x is string => !!x);
+  return !!l.amazon && held.length > 0 && !held.includes(l.amazon);
+}
+
 export interface OwnListingBook {
   kind: 'text' | 'manga';
   /** Calibre's authors (the first is the one a manga's listing must name). */
@@ -177,7 +187,8 @@ export function ownListing(
     const l = storesOf(h.id);
     if (!l) continue;
     const c = compareIds(book.kept, l);
-    if (c.agree.length && !c.differ.length) strict.push({ hit: h, agree: c.agree });
+    if (c.agree.length && !c.differ.length && !otherAmazon(book.kept, l))
+      strict.push({ hit: h, agree: c.agree });
   }
   if (strict.length > 1) return null;
   if (strict.length === 1) {
