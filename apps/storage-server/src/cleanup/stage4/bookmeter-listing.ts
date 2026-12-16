@@ -42,6 +42,8 @@ import type { Stage2Batches } from '../stage2-batches';
 import { getSettings } from '../settings';
 import { bookmeterAnswers, type BookmeterFacts, type Stage4Analysis } from './analysis';
 import { judge, mainTitle, type Gold } from './bookmeter-rules';
+import { listingText, sameBook } from './bookmeter-same';
+import { nfkc } from './ref-text';
 import type { FetchQueue } from './queue';
 import {
   BOOKMETER_AUTHOR_SEARCH_KEY,
@@ -176,12 +178,14 @@ export function decideListing(
   const j = judgeBookmeter(hits, book);
   // Second look (bookmeter-listings.md 8): today's checks, plus every other listing of the same
   // book once the book's own listing is known (a listing the checks take, or the saved one).
-  const listings = bookListings(hits, book, j, saved);
-  const taken = listings.map((l) => l.hit);
-  const best = mostRegistered(taken);
   const si = hits.findIndex((h) => h.id === saved);
   const savedHit = si >= 0 ? hits[si] : null;
   const savedGuard = si >= 0 ? j.guard[si] : null;
+  const listings = bookListings(hits, book, j, saved);
+  if (savedHit && savedGuard === null)
+    listings.push(...kanjiNumberListings(hits, book, j, savedHit, listings));
+  const taken = listings.map((l) => l.hit);
+  const best = mostRegistered(taken);
   const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
     state,
     saved: savedHit ? listingOf(savedHit) : null,
@@ -196,6 +200,95 @@ export function decideListing(
   if (savedGuard) return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+const KANJI_NUMBER = /([(（])\s*([一二三四五六七八九十]{1,3})\s*([)）])/gu;
+const KANJI_DIGITS: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+/** 「（十二）」 as 「(12)」: a kanji number standing alone in brackets, written as its digits. */
+export function kanjiParensAsDigits(t: string): string {
+  return t.replace(KANJI_NUMBER, (_m, open: string, k: string, close: string) => {
+    let v = 0;
+    let cur = 0;
+    for (const ch of k) {
+      if (ch === '十') {
+        v += (cur || 1) * 10;
+        cur = 0;
+      } else cur = KANJI_DIGITS[ch] ?? 0;
+    }
+    return `${open}${v + cur}${close}`;
+  });
+}
+
+/** A listing's imprint: its last bracket that is no number, its code and marks aside. */
+export function listingLabel(title: string): string {
+  const groups = [...nfkc(title).matchAll(/\(([^()]*)\)/gu)].map((m) => m[1].trim());
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i].replace(/(?:\s+\S{1,2})?\s+[0-9][0-9-]*$/u, '').replace(/[・･\s]/gu, '');
+    if (g.length >= 2 && !/^[0-9一二三四五六七八九十上中下]+$/u.test(g)) return g;
+  }
+  return '';
+}
+
+/** The words after a title's last number (its volume's subtitle), as a key; '' when none. */
+function afterNumber(title: string): string {
+  const t = listingText(kanjiParensAsDigits(title));
+  const all = [...t.matchAll(/[0-9]+/gu)];
+  const last = all[all.length - 1];
+  if (!last) return '';
+  return t.slice(last.index + last[0].length).replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+/**
+ * Listings that are the book once a kanji number alone in brackets is read as its digits
+ * (三国志（二） = 三国志 (2)), which the shared check does not do: the card took another
+ * edition's 「新装版 三国志(二)」 (5 volumes) for 三国志（二） of 吉川英治歴史時代文庫 (8) and
+ * never saw that edition's own 「三国志 (2)」 (2026-12-16). Taken only with a second sign that it
+ * is the same volume, because two editions may cut a work into different volumes: the saved
+ * listing's own imprint, or the same subtitle after the number. Without one, measured on a copy
+ * of 2026-12-15, it took 風と共に去りぬ（一） (岩波文庫, 6 volumes) to 新潮文庫's (1) of 5 and
+ * 存在と時間1 (古典新訳文庫, 8) to 岩波文庫's (一) of 4. Only the title as written; never a
+ * listing a guard set aside.
+ */
+function kanjiNumberListings(
+  hits: BookmeterHit[],
+  book: BookmeterBook,
+  j: ReturnType<typeof judgeBookmeter>,
+  savedHit: BookmeterHit,
+  have: BookListing[],
+): BookListing[] {
+  const marked = (t: string) => /[(（]\s*[一二三四五六七八九十]{1,3}\s*[)）]/u.test(t);
+  const own = (book.own ?? [book.title]).filter((t): t is string => typeof t === 'string');
+  const sb = {
+    title: kanjiParensAsDigits(book.title),
+    authors: book.authors,
+    series: book.chosen?.series ?? null,
+    fmt: book.chosen ? book.chosen.fmt : undefined,
+    own: own.map(kanjiParensAsDigits),
+  };
+  const label = listingLabel(savedHit.title);
+  const sub = afterNumber(book.title);
+  const out: BookListing[] = [];
+  hits.forEach((h, i) => {
+    if (j.tier[i] !== null || j.guard[i] !== null || have.some((l) => l.hit === h)) return;
+    if (!marked(h.title) && !marked(book.title)) return;
+    const s = sameBook({ ...h, title: kanjiParensAsDigits(h.title) }, sb);
+    if (s.fails.length !== 0 || s.how !== 'as-written') return;
+    const sameLabel = label !== '' && listingLabel(h.title) === label;
+    const sameSubtitle = [...sub].length >= 3 && afterNumber(h.title) === sub;
+    if (sameLabel || sameSubtitle) out.push({ hit: h, via: 'as-written' });
+  });
+  return out;
 }
 
 /** The answers merged in order, each listing once (see decideListing). */

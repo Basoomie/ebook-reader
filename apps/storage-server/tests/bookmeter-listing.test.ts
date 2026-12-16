@@ -20,6 +20,7 @@ import {
   BookmeterListings,
   refusedWaitMs,
   decideListing,
+  listingLabel,
   emptyBlProgress,
   listingAnalysisId,
   listingBar,
@@ -181,6 +182,47 @@ describe('Bookmeter links: the pick', () => {
     );
     expect(acceptBookmeter([manga, novel], book).hit?.id).toBe('8000');
     expect(acceptBookmeter([manga], book).reason).toMatch(/adaptation/);
+  });
+
+  it('a kanji number in brackets is the digit only with the saved imprint or the same subtitle', () => {
+    const au = ['吉川 英治'];
+    // 三国志（二） of 吉川英治歴史時代文庫 (8 volumes): its own edition's 「(2)」, not 新装版's
+    // 「(二)」 (5 volumes), which the shared check takes as written.
+    const sangoku: BookmeterBook = { title: '三国志（二）', authors: ['吉川英治'] };
+    const kindle = hit('5658956', '三国志（二） (吉川英治歴史時代文庫)', ['吉川英治'], 33);
+    const own = hit('566607', '三国志 (2) (吉川英治歴史時代文庫 34)', au, 3025);
+    const other = hit('576875', '新装版 三国志(二) (講談社文庫 よ 1-24)', au, 387);
+    const vol3 = hit('566608', '三国志(3)(吉川英治歴史時代文庫 35)', au, 9000);
+    expect(decideListing('5658956', [kindle, other, own, vol3], sangoku)).toMatchObject({
+      state: 'change',
+      pick: { id: '566607' },
+    });
+    expect(listingLabel('三国志 (2) (吉川英治歴史時代文庫 34)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('私本太平記(一) (吉川英治歴史・時代文庫 63)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('天と地と 4 (角川文庫 緑 273-13)')).toBe('角川文庫');
+    expect(listingLabel('三国志（二）')).toBe('');
+    // Another imprint and no subtitle: two editions may cut the work differently. Nothing changes.
+    const kaze: BookmeterBook = {
+      title: '風と共に去りぬ（一）',
+      authors: ['マーガレット・ミッチェル'],
+    };
+    const iwanami = hit(
+      '9683749',
+      '風と共に去りぬ（一） (岩波文庫)',
+      ['マーガレット・ミッチェル'],
+      433,
+    );
+    const shincho = hit('1', '風と共に去りぬ (1) (新潮文庫)', ['マーガレット・ミッチェル'], 2050);
+    expect(decideListing('9683749', [iwanami, shincho], kaze).state).toBe('keep');
+    // The same subtitle after the number: the same volume under another imprint.
+    const ryoma: BookmeterBook = { title: '龍馬（四） 薩長篇', authors: ['津本陽'] };
+    const kadokawa = hit('366234', '龍馬 四、薩長篇 (角川文庫)', ['津本 陽'], 17);
+    const shueisha = hit('468442', '龍馬 4 薩長篇 (集英社文庫)', ['津本 陽'], 39);
+    const vol5 = hit('2', '龍馬 5 流星篇 (集英社文庫)', ['津本 陽'], 420);
+    expect(decideListing('366234', [kadokawa, shueisha, vol5], ryoma)).toMatchObject({
+      state: 'change',
+      pick: { id: '468442' },
+    });
   });
 
   it('decides a saved id: change to more registrations, keep on a tie, adaptation, unseen', () => {

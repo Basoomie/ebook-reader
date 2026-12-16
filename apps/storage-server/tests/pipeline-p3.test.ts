@@ -36,7 +36,7 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     'stage4/store-links.ts',
   ];
   const RDB_PINS: Record<number, string> = { 1: '655ecdf9f94baf0d' };
-  const BL_PINS: Record<number, string> = { 1: 'd0d1062b0cbb0243' };
+  const BL_PINS: Record<number, string> = { 1: '12b8197f03c99084' };
 
   it('Series from RanobeDB: its files are those of its version', () => {
     expect(
