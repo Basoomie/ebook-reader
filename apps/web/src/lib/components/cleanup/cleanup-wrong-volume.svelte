@@ -222,8 +222,9 @@
         <summary class="cursor-pointer text-sm">The spot check ({n(status.spot.size)} ids)</summary>
         <p class="mt-1 text-sm text-c-muted">
           Right: the id is another volume’s, the other kind of edition’s or another author’s book,
-          not this book’s (open its page); for an ISBN put back, it is this book’s own. Wrong:
-          otherwise (or you can’t tell).
+          not this book’s (open its page); for an ISBN put back, it is this book’s own; a
+          読書メーター listing put in is this book’s own listing. Wrong: otherwise (or you can’t
+          tell).
         </p>
         {#if spot}
           <div class="mt-1 flex flex-col">
