@@ -14,6 +14,7 @@ import type { AiRunner } from '../../ai/runner';
 import { waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
 import { writeDecisions } from '../ai-decide/values';
+import { recordMarks } from '../marks';
 import { getSettings } from '../settings';
 import { currentAnalysisId, getStage } from '../stages';
 import { inManga, mangaBooks } from '../format-gate';
@@ -262,6 +263,14 @@ export class ArrivalStage5 {
     const vocab = effectiveVocab(settings.tagList);
     const snap = this.deps.analysis.loadSnapshot(view.libraryId);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
+    // One pipeline P4: the workflow marks of the run's books are recorded before this change
+    // removes them from Calibre, as the library's stage 5 records them (marks.ts; step.ts
+    // marksStep): stage 2's and stage 4's rules read the record once the tag is gone.
+    recordMarks(
+      this.db,
+      view.libraryId,
+      uuids.flatMap((u) => byUuid.get(u) ?? []),
+    );
     const formats = this.formats(view, uuids);
     const heldOf = this.held(view.libraryId);
     const ownOf = this.db.prepare(

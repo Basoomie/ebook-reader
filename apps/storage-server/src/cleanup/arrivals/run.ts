@@ -4313,6 +4313,29 @@ export class BookArrivals {
           const kk = await withFile(kept);
           if (a && kk) proposeStage3Removal(pd, a, kk, pair);
         }
+        // One pipeline P4: a picture book added by hand has no text to compare: by its pages,
+        // as a new picture book of the import is compared (manga part D1).
+        const handPictures = hand.filter((b) => {
+          const t = news.get(b.calibreId);
+          return !!t && !t.error && t.imageOnly;
+        });
+        if (
+          handPictures.length &&
+          !(await this.handPictures(
+            run.id,
+            libraryId,
+            libDir,
+            books,
+            handPictures,
+            goneBy1,
+            p,
+            pd,
+            withFile,
+            decision,
+            pacer,
+          ))
+        )
+          return false;
         // Manga part B (answer 3): the same books against the other libraries, review only.
         for (const other of p.otherLibraries ?? []) {
           if (shouldStop()) return false;
@@ -4334,6 +4357,143 @@ export class BookArrivals {
     if (ok === null || ok === false) return 'wait';
     this.next(run.id, p, 'removals');
     return 'more';
+  }
+
+  /**
+   * One pipeline P4: picture books added by hand, compared by their pages with every library's
+   * picture books (arrivals/pictures.ts matchNewPictures, the import's own compare; the text
+   * compare above finds nothing for a book without text). The same pages in this library: the
+   * copy the picture rules keep stays and the other goes through stage 3's removal, as a text
+   * pair does (never a library book with reader data: review; a pair already decided stays as
+   * decided); no clear winner: both stay. In another library: a 'cross_copy' review item, never
+   * a removal. False when stopped.
+   */
+  private async handPictures(
+    runId: number,
+    libraryId: string,
+    libDir: string,
+    books: Map<number, SnapshotBook>,
+    hand: SnapshotBook[],
+    goneBy1: Set<number>,
+    p: RunProgress,
+    pd: PassDeps,
+    withFile: (
+      b: SnapshotBook,
+    ) => Promise<(SnapshotBook & { sha256: string; size: number; mtimeMs: number }) | null>,
+    decision: Database.Statement,
+    pacer: SourcePacer,
+  ): Promise<boolean> {
+    const reader = this.deps.reader();
+    const libs: PictureLibrary[] = [{ libraryId, libDir, books }];
+    for (const other of p.otherLibraries ?? []) {
+      if ((p.identicalOnly ?? []).includes(other)) continue;
+      const row = getLibrary(this.deps.main, other);
+      if (!row || !this.deps.calibreDir || !fs.existsSync(snapshotFile(this.deps.cacheDir, other)))
+        continue;
+      libs.push({
+        libraryId: other,
+        libDir: path.join(this.deps.calibreDir, row.folder),
+        books: this.snapshotBooks(other),
+      });
+    }
+    const byLib = new Map(libs.map((l) => [l.libraryId, l]));
+    const keyOf = (calibreId: number) => -(HAND_CROSS_KEY + calibreId);
+    const news: NewPictureBook[] = [];
+    for (const b of hand) {
+      if (this.stopRequested) return false;
+      const pictures = await readLibraryPictures(
+        this.db,
+        this.deps.cacheDir,
+        reader,
+        libs[0],
+        b.calibreId,
+        pacer,
+      );
+      if (pictures) news.push({ key: keyOf(b.calibreId), titles: [b.title], pictures });
+    }
+    if (!news.length) return true;
+    const verdicts = await matchNewPictures(
+      this.db,
+      this.deps.cacheDir,
+      reader,
+      libs,
+      news,
+      (lib, id) =>
+        readLibraryPictures(this.db, this.deps.cacheDir, reader, byLib.get(lib)!, id, pacer),
+    );
+    const handIds = new Set(news.map((n) => -n.key - HAND_CROSS_KEY));
+    for (const b of hand) {
+      for (const v of verdicts.get(keyOf(b.calibreId)) ?? []) {
+        // Another book added by hand in this run is met as a library book (it is one); the
+        // book's own row in the library's index is no pair.
+        if (v.library === null || v.cls !== 'duplicate') continue;
+        const otherId = v.otherKey;
+        const inLib = v.library;
+        if (inLib === libraryId && otherId === b.calibreId) continue;
+        // Two books added by hand in this run meet from both sides: decided once (from the lower
+        // id's), or a tie would send both away.
+        if (inLib === libraryId && handIds.has(otherId) && otherId < b.calibreId) continue;
+        const pair = {
+          aInB: v.aInB,
+          bInA: v.bInA,
+          cls: v.cls,
+          rule: v.rule,
+          reason: v.reason,
+          best: v.best,
+        };
+        if (inLib !== libraryId) {
+          const lib = byLib.get(inLib)!;
+          const there = lib.books.get(otherId);
+          const row = getLibrary(this.deps.main, inLib);
+          const name = row?.name || row?.folder || inLib;
+          if (there)
+            this.addReview(
+              runId,
+              `cross:${b.uuid}:${there.uuid}`,
+              'cross_copy',
+              null,
+              there.calibreId,
+              there.uuid,
+              {
+                reason: `The same pages as ${name} book ${otherId} (${v.reason})`,
+                pair,
+                title: there.title,
+                newId: b.calibreId,
+                library: inLib,
+                libraryName: name,
+              },
+              inLib,
+            );
+          continue;
+        }
+        const other = books.get(otherId);
+        if (!other || v.keep === null || goneBy1.has(otherId)) continue;
+        if (
+          decision.get(libraryId, b.uuid, other.uuid) ||
+          decision.get(libraryId, other.uuid, b.uuid)
+        )
+          continue;
+        const removed = v.keep === 'new' ? other : b;
+        const kept = v.keep === 'new' ? b : other;
+        if (v.keep === 'new' && hasReaderData(pd, removed.uuid)) {
+          this.addReview(
+            runId,
+            `better:${kept.uuid}:${removed.uuid}`,
+            'better_copy',
+            null,
+            removed.calibreId,
+            removed.uuid,
+            { pair, newId: kept.calibreId, title: removed.title },
+          );
+          continue;
+        }
+        const a = await withFile(removed);
+        const kk = await withFile(kept);
+        if (a && kk) proposeStage3Removal(pd, a, kk, pair);
+      }
+    }
+    this.log?.(`new arrivals: ${news.length} picture books added by hand compared by their pages`);
+    return true;
   }
 
   /**

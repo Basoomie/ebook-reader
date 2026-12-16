@@ -54,6 +54,8 @@ import {
 } from '../stage4/ai-prompt';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { FIELD_NAMES, SCORED_FIELDS } from '../stage4/score';
+import { sameTitle } from '../stage4/bookmeter-same';
+import { heldNumberCollisions, type CollideBook } from '../stage4/series-collisions';
 import { balanced, chooseSpellings, seriesKey } from '../stage4/series-spelling';
 import { orderSeries, type SeriesBook } from '../stage4/series-order';
 import { writeSeriesOrder, type SeriesOrderRow } from '../stage4/series-order-store';
@@ -317,6 +319,7 @@ export class ArrivalStage4Ai {
           storedAiValues(this.db, itemKeyOf(view.libraryId, uuid)),
         );
       }
+      this.holdSeries(view);
       this.next(ai, 'done');
       return 'done';
     }
@@ -448,6 +451,87 @@ export class ArrivalStage4Ai {
     }
     if (rows.length) writeSeriesOrder(this.db, view.libraryId, rows);
     return out;
+  }
+
+  /**
+   * One pipeline P4: the two holds the library's series step puts on its automatic series changes
+   * (ai-step.ts holdNumberCollisions, holdSplitRespellings), for the run's own: an On run wrote a
+   * new book onto a number another book of the series keeps (純喫茶トルンカ 〈新装版〉 on 1 beside
+   * しあわせの香り, ミニスカ宇宙海賊 1 and 2 beside 超ミニスカ宇宙海賊's) and under a second
+   * spelling of the series (「獣の奏者」 beside 獣の奏者): measured 2026-12-16. Held for review,
+   * never changed: Calibre's value for every book of the library, the run's automatic changes in
+   * their place.
+   *  - a number another book keeps, unless the two are the same volume by their titles
+   *    (bookmeter-same.ts sameTitle: a second copy joins its twin's place);
+   *  - a series name the library's other books spell differently (the same series by seriesKey).
+   * Returns how many were held.
+   */
+  holdSeries(view: Stage4Progress): number {
+    const open = new Map<string, NonNullable<CollideBook['proposal']>>();
+    for (const r of this.db
+      .prepare(
+        `SELECT id, calibre_uuid, class, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series' AND analysis_id = ?`,
+      )
+      .all(view.libraryId, view.analysisId) as {
+      id: number;
+      calibre_uuid: string;
+      class: string;
+      new_json: string | null;
+    }[]) {
+      const v = r.new_json
+        ? (JSON.parse(r.new_json) as { name?: string | null; index?: number | null } | null)
+        : null;
+      open.set(r.calibre_uuid, {
+        id: r.id,
+        auto: r.class === 'auto',
+        name: v?.name ?? null,
+        index: v?.index ?? null,
+      });
+    }
+    if (![...open.values()].some((o) => o.auto)) return 0;
+    const books: CollideBook[] = [];
+    // The spellings the library's other books hold, by series.
+    const spelled = new Map<string, Map<string, number>>();
+    for (const [uuid, c] of this.deps.analysis.calibreSeriesAll(view)) {
+      const proposal = open.get(uuid) ?? null;
+      books.push({ uuid, title: c.title, now: { name: c.name, index: c.index }, proposal });
+      if (proposal || !c.name) continue;
+      const k = seriesKey(c.name);
+      if (!k) continue;
+      const m = spelled.get(k) ?? new Map<string, number>();
+      m.set(c.name, (m.get(c.name) ?? 0) + 1);
+      spelled.set(k, m);
+    }
+    const holds = heldNumberCollisions(
+      books,
+      (a, b) => !!(sameTitle(a.title, b.title) ?? sameTitle(b.title, a.title)),
+    );
+    for (const b of books) {
+      const p = b.proposal;
+      if (!p?.auto || !p.name || holds.has(p.id)) continue;
+      const names = spelled.get(seriesKey(p.name));
+      if (!names || names.has(p.name)) continue;
+      const [most, n] = [...names].sort((x, y) => y[1] - x[1])[0];
+      holds.set(
+        p.id,
+        `The library holds this series as 「${most}」 (${n} ${n === 1 ? 'book' : 'books'}): one spelling per series`,
+      );
+    }
+    if (!holds.size) return 0;
+    const hold = this.db.prepare(
+      `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ? WHERE id = ? AND class = 'auto'`,
+    );
+    const now = Date.now();
+    let held = 0;
+    this.db.transaction(() => {
+      for (const [id, why] of holds) held += hold.run(why, now, id).changes;
+    })();
+    if (held)
+      this.deps.log?.(
+        `New arrivals, stage 4: ${held} series changes held (a number another book keeps, or a second spelling of a series)`,
+      );
+    return held;
   }
 
   /**

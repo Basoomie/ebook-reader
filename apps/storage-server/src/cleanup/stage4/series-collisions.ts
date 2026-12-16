@@ -29,7 +29,15 @@ const placeKey = (s: { name: string | null; index: number | null }): string | nu
 const fmt = (n: number): string => String(n);
 
 /** The automatic series changes to hold, with the reason for each (by proposal id). */
-export function heldNumberCollisions(books: readonly CollideBook[]): Map<number, string> {
+export function heldNumberCollisions(
+  books: readonly CollideBook[],
+  /**
+   * One pipeline P4, for a new-arrivals run: two books the caller calls the same volume may share
+   * a number (a second copy of a volume joins its twin's place; 138 of the 154 numbers a run's
+   * book shared on 2026-12-16 were that). The library's own step passes nothing: unchanged.
+   */
+  sameVolume?: (a: CollideBook, b: CollideBook) => boolean,
+): Map<number, string> {
   const held = new Map<number, string>();
   const autoOf = (b: CollideBook) =>
     b.proposal && b.proposal.auto && !held.has(b.proposal.id) ? b.proposal : null;
@@ -47,7 +55,7 @@ export function heldNumberCollisions(books: readonly CollideBook[]): Map<number,
       const k = placeKey({ name: p.name, index: p.index });
       // Only a change of place: a book staying where it is (a respelling) moves nothing.
       if (!k || k === placeKey(b.now)) continue;
-      const others = (at.get(k) ?? []).filter((o) => o.uuid !== b.uuid);
+      const others = (at.get(k) ?? []).filter((o) => o.uuid !== b.uuid && !sameVolume?.(b, o));
       if (!others.length) continue;
       held.set(
         p.id,

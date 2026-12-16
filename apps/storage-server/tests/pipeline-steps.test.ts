@@ -55,22 +55,9 @@ const KNOWN_GAPS = {
   P1: [],
   P2: ['bookmeter-more'],
   P3: [],
-  P4: [
-    'cli:arrivals-continue',
-    'gap:converted-redecide',
-    'gap:hand-pictures',
-    'gap:marks',
-    'gap:ready-books',
-    'gap:series-holds',
-    'gap:stage3-rules',
-    'one-time:bookmeter-editions',
-    'one-time:error-read',
-    'one-time:readings',
-    'one-time:repick',
-    'one-time:reread',
-    'one-time:text-pages',
-    'one-time:title-fit',
-  ],
+  // P4 closed twelve (2026-12-16). Left: converted books stay out of re-decides (the user's
+  // decision) and a run's comparisons are not stage-3 pairs (reported, not measured).
+  P4: ['gap:converted-redecide', 'gap:stage3-rules'],
   P5: [],
 };
 

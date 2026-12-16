@@ -3961,7 +3961,14 @@ export class CleanupService {
       // The one-time passes (Bookmeter's edition check, the fixed picker's picks), then the AI
       // check (WP20e). A pass that reopens books sends the analysis back to its lookups, which
       // wait for the fetcher like any lookup (the round above, next time).
-      if (!oneTimePassesDone(p) || P.analysis4.relookPending(target) || P.stage4Ai?.needsWork()) {
+      if (
+        !oneTimePassesDone(p) ||
+        P.analysis4.relookPending(target) ||
+        P.analysis4.runBooksPending(target) ||
+        P.analysis4.failedReadsMoved(p) ||
+        P.analysis4.cutRunBooksPending(p) ||
+        P.stage4Ai?.needsWork()
+      ) {
         P.waiting4 = null;
         this.runAnalysis4(target);
         return;
