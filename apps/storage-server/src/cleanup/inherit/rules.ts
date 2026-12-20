@@ -193,7 +193,13 @@ export function mergeInherit(
       out.push({ ...first, value: { add, remove: [] }, from: null, conflict: null });
       continue;
     }
-    const distinct = [...new Set(found.map(({ c }) => JSON.stringify(c.value)))];
+    // A published date is its day: two old records of one day agree, and the review list reads
+    // the days, not Calibre's milliseconds.
+    const shown = (v: unknown): string =>
+      field === 'pubdate' && typeof v === 'number'
+        ? new Date(v).toISOString().slice(0, 10)
+        : JSON.stringify(v);
+    const distinct = [...new Set(found.map(({ c }) => shown(c.value)))];
     out.push({
       ...first,
       from: found[0].i,

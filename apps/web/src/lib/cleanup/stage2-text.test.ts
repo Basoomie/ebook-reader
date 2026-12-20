@@ -14,6 +14,7 @@ import {
   itemStateText
 } from './cleanup-text';
 import {
+  fieldLabel,
   fieldPauseResumable,
   fieldPauseTitle,
   fieldStateText,
@@ -68,6 +69,12 @@ describe('stage 2 wording', () => {
     expect(valueText('publisher', '')).toBe('(none)');
     expect(sourceText('file-unconfirmed')).toBe('From the book’s file (not confirmed yet)');
     expect(sourceText('normalize')).toBe('Calibre’s own value, tidied');
+    // A replaced book's date and rating for review (the two old records disagree).
+    expect(fieldLabel('pubdate')).toBe('Published');
+    expect(valueText('pubdate', Date.UTC(2014, 1, 15, 17, 36))).toBe('2014-02-15');
+    expect(valueText('pubdate', null)).toBe('(none)');
+    expect(valueText('rating', 9)).toBe('4.5 of 5');
+    expect(sourceText('inherit')).toBe('From the book this copy replaced');
     expect(fieldStateText('proposed', 'review')).toBe('Waiting for your review');
     expect(fieldStateText('applied')).toBe('Written');
   });

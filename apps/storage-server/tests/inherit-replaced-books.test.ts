@@ -176,7 +176,21 @@ describe('replaced books: rules 2 (the date, the rating, every tag)', () => {
       add: ['ライトノベル', '学園', '恋愛'],
       remove: [],
     });
-    expect(merged.find((c) => c.field === 'pubdate')!.conflict).toMatch(/different values/);
+    // The review list reads the days, never Calibre's milliseconds.
+    expect(merged.find((c) => c.field === 'pubdate')!.conflict).toBe(
+      'The library books this copy replaced had different values: 2016-11-10 / 2016-11-11',
+    );
+    // Two old records of one day agree, whatever their time of day: the first one's is given.
+    const sameDay = mergeInherit(
+      [values({ pubdate: DAY }), values({ pubdate: DAY + 3_600_000 })],
+      values(),
+      [],
+      new Set(),
+      tagRules(),
+    );
+    expect(sameDay).toEqual([
+      { field: 'pubdate', stage: 2, before: null, value: DAY, from: 0, conflict: null },
+    ]);
   });
 });
 
