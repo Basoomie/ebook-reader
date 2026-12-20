@@ -95,6 +95,7 @@ describe.skipIf(!DIR)('real OCR run', () => {
             error: j.error,
             startedAt: j.startedAt,
             finishedAt: j.finishedAt,
+            // eslint-disable-next-line no-restricted-syntax -- a figure written to the report, not checked
             minutes: (Date.now() - t0) / 60000,
             pages: cur?.pages,
             chars: cur?.charCount,
@@ -126,6 +127,7 @@ describe.skipIf(!DIR)('real OCR run', () => {
           state: j.state,
           error: j.error,
           tail: (j as { logTail?: string | null }).logTail ?? null,
+          // eslint-disable-next-line no-restricted-syntax -- a figure written to the report, not checked
           minutes: (Date.now() - t0) / 60000,
           pages: cur?.pages,
           chars: cur?.charCount,

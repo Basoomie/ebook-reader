@@ -321,7 +321,7 @@ describe('a PC clip through the waiting-clip runner', () => {
     };
     return {
       actions,
-      anki: () => new AnkiConnect({ url: 'http://anki.test:8765', timeoutSeconds: 5, fetchImpl })
+      anki: () => new AnkiConnect({ url: 'http://anki.test:8765', timeoutSeconds: 3600, fetchImpl })
     };
   }
 

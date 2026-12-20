@@ -318,6 +318,7 @@ describe('change detection and snapshots', () => {
     const root = new CalibreRoot();
     const lib = root.library('a');
     await lib.addBook({ title: 'One' });
+    // eslint-disable-next-line no-restricted-syntax -- the limit this test expects to pass (after 0.4 s); a busy PC only makes it pass sooner
     const e = env(root.dir, { settleSeconds: 600, maxSettleWaitSeconds: 0.3 });
     await e.indexer.start({ timer: false });
     const id = enableLibrary(e.db, 'a');

@@ -91,6 +91,7 @@ const garbled = (v: unknown): boolean =>
         ? looksLikeMojibake((v as { name: string }).name)
         : false;
 import type { StoreIds } from './store-links';
+import { otherImprint } from './imprint';
 import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,
@@ -106,6 +107,9 @@ import {
   type SeriesChoice,
 } from './series-order';
 import type { Stage4Extras } from './snapshot4';
+import { pageAuthor, pageForm, type PageForm } from '../wrong-volume/author';
+import { amazonKind } from '../wrong-volume/kind';
+type BwCredit = { role: string; name: string };
 
 export const STAGE4_FIELDS = [
   'title',
@@ -433,7 +437,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       !editionOnly &&
       WRITTEN_KEPT.has(p.field) &&
       !(p.field === 'title' && p.source === 'series-order') &&
-      !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut
+      !(p.evidence as { notesOut?: unknown } | undefined)?.notesOut &&
+      !(p.evidence as { wrongPage?: unknown } | undefined)?.wrongPage
     ) {
       p.class = 'review';
       p.reason = 'Would replace a value the cleanup wrote';
@@ -1468,26 +1473,85 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           amazonTitle,
           ffmt.value === 'manga' || (ffmt.value === 'image-only' && !d.trace.amazonIdentified),
         );
-      push(
-        {
-          field: 'description',
-          old: extras?.comments ?? null,
-          new: cleaned.text,
-          class: otherVolume !== null || otherKind ? 'review' : 'auto',
-          source: dsrc ?? 'none',
-          reason:
-            otherVolume !== null
-              ? `The store record is volume ${otherVolume}; the book's title prints no number`
-              : otherKind
-                ? "The store record is the other kind of edition (a novel's, not the manga's)"
-                : null,
-          evidence: cleaned.removed.length
-            ? { removed: cleaned.removed as RemovedLine[] }
-            : undefined,
-        },
-        extras?.comments ?? null,
-        'description',
-      );
+      // The description Calibre holds is the text of a BOOK☆WALKER page proven another author's
+      // book (analysis.ts other_author), and this one comes from the book's own record (Amazon's,
+      // or the BOOK☆WALKER page stage 4 holds now), which credits one of its authors: written
+      // automatically, though the cleanup wrote the one it replaces (the user, 2026-12-15: "fix
+      // the bug automatically"; measured that day: 41 books hold such a description).
+      const oa = (
+        record.bookwalker as
+          | { other_author?: { url: string; description: string | null; form?: PageForm } }
+          | null
+          | undefined
+      )?.other_author;
+      const bwNow = record.bookwalker?.detail as
+        | { title?: string | null; keywords?: string | null; credits?: BwCredit[] }
+        | null
+        | undefined;
+      const credited = fromAmazon
+        ? pageAuthor(book.authors, {
+            title: amazonTitle ?? '',
+            keywords: '',
+            credits: (record.amazon?.product?.authors ?? []).map((a) => ({
+              role: a.role || '著',
+              name: a.name,
+            })),
+          }).verdict
+        : /^bookwalker/u.test(dsrc ?? '') && bwNow
+          ? pageAuthor(book.authors, {
+              title: bwNow.title ?? '',
+              keywords: bwNow.keywords ?? '',
+              credits: bwNow.credits ?? [],
+            }).verdict
+          : 'unproven';
+      // Such a book's Amazon record naming another author too (ギフテッド, 鈴木涼美: the record is
+      // 藤野恵美's): its description is another book's again, and is not offered.
+      // A page set aside as the same work's other form (the manga's on the novel): the record
+      // that replaces its text must be the book's own form, by its label (kind.ts amazonKind) or
+      // the store's category; a record of the other form again is not offered.
+      const ownForm = oa?.form ? (oa.form === 'comic' ? 'text' : 'comic') : null;
+      const recordForm = fromAmazon
+        ? amazonKind(amazonTitle ?? '')
+        : bwNow
+          ? pageForm({ keywords: bwNow.keywords ?? '' })
+          : null;
+      const offered =
+        !(oa && fromAmazon && credited === 'wrong') &&
+        !(oa?.form && fromAmazon && recordForm === oa.form);
+      const wrongPage =
+        !!oa?.description &&
+        sameText(extras?.comments, cleanDescription(oa.description).text) &&
+        credited === 'kept' &&
+        (!ownForm || recordForm === ownForm)
+          ? oa.url
+          : null;
+      if (offered)
+        push(
+          {
+            field: 'description',
+            old: extras?.comments ?? null,
+            new: cleaned.text,
+            class: otherVolume !== null || otherKind ? 'review' : 'auto',
+            source: dsrc ?? 'none',
+            reason:
+              otherVolume !== null
+                ? `The store record is volume ${otherVolume}; the book's title prints no number`
+                : otherKind
+                  ? "The store record is the other kind of edition (a novel's, not the manga's)"
+                  : null,
+            evidence:
+              cleaned.removed.length || wrongPage
+                ? {
+                    ...(cleaned.removed.length
+                      ? { removed: cleaned.removed as RemovedLine[] }
+                      : {}),
+                    ...(wrongPage ? { wrongPage } : {}),
+                  }
+                : undefined,
+          },
+          extras?.comments ?? null,
+          'description',
+        );
     }
   } else if (
     isProcessed(book.tags, book.marks) &&
@@ -1567,6 +1631,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // 2026-11-28: the same id only on the same book; 読書メーター's store list had given one ISBN to
   // several volumes).
   const elsewhere: Record<string, string> = {};
+  const otherEdition: Record<string, string> = {};
   for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
     if (!val || ids[k] === val) continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
@@ -1577,6 +1642,21 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     }
     if (input.otherVolume?.(k, val)) {
       elsewhere[k] = val;
+      continue;
+    }
+    // Never a BOOK☆WALKER page of another imprint than the book's own Amazon record names (雪国:
+    // the file is 角川文庫's, the page read was 新潮文庫's; 2026-12-16): two editions, one of the
+    // two records is not this book's, so the id is not added.
+    if (
+      k === 'bookwalker' &&
+      d.trace.amazonIdentified &&
+      bwDetailOf(record, val) &&
+      otherImprint(
+        (record.amazon?.product as { title?: string } | null | undefined)?.title,
+        bwDetailOf(record, val),
+      )
+    ) {
+      otherEdition[k] = val;
       continue;
     }
     ids[k] = val;
@@ -1591,7 +1671,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         class: 'auto',
         source: Object.keys(added).join(','),
         reason: null,
-        evidence: Object.keys(elsewhere).length ? { added, heldElsewhere: elsewhere } : { added },
+        evidence: {
+          added,
+          ...(Object.keys(elsewhere).length ? { heldElsewhere: elsewhere } : {}),
+          ...(Object.keys(otherEdition).length ? { otherImprint: otherEdition } : {}),
+        },
       },
       book.identifiers,
     );
@@ -1681,6 +1765,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       if (
         p.class === 'auto' &&
         TEXT_ASIDE_HELD.has(p.field) &&
+        !(p.evidence as { wrongPage?: unknown } | undefined)?.wrongPage &&
         !(p.field === 'format' && book.tags.includes(FORMAT_TAGS[p.new as Format]?.ja ?? ' '))
       ) {
         p.class = 'review';
@@ -1829,6 +1914,12 @@ export interface AuthorReading {
   ambiguous?: boolean;
   /** The reading as stored before NDL's notes were left out (READINGS_VERSION 1). */
   noted?: string | null;
+}
+
+/** The title of the book's stored BOOK☆WALKER page when it is the page of this id; else null. */
+function bwDetailOf(record: RefRecord, id: string): string | null {
+  const d = record.bookwalker?.detail as { url?: string; title?: string } | null | undefined;
+  return d?.url?.includes(`/de${id}`) ? (d.title ?? null) : null;
 }
 
 /**

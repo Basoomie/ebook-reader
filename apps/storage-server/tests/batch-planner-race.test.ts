@@ -15,7 +15,7 @@ describe('batch planners racing each other', () => {
   let books: number[];
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     books = [];

@@ -519,7 +519,7 @@ describe('the real book script (the reader import in a child process)', () => {
     const script = await readBookScript(file, {
       importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
       maxSentence: 120,
-      timeoutMs: 120_000,
+      timeoutMs: 3_600_000,
     });
     expect(script.chapters.map((c) => c.title)).toEqual(['一章', '二章']);
     expect(script.chapters[0].sentences).toEqual([

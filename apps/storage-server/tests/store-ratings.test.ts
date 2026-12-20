@@ -36,6 +36,7 @@ import { readScoreParams, saveRating, savedRating, updateScoreParams } from '../
 import { calibreDate, CalibreRoot, type FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'store-ratings');
 const page = (name: string) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -731,10 +732,9 @@ describe("Natively's learners' rating (the level's reader)", () => {
     });
     levels.start();
     try {
-      const start = Date.now();
-      while (!savedRating(e.db, 'natively', 'aa11') && Date.now() - start < 3000) {
-        await new Promise((r) => setTimeout(r, 5));
-      }
+      await until('the natively rating saved', () => savedRating(e.db, 'natively', 'aa11'), {
+        every: 5,
+      });
     } finally {
       await levels.stop();
     }

@@ -417,7 +417,7 @@ function fakeAnki({
         return err(`unknown action ${body.action}`);
     }
   };
-  const anki = new AnkiConnect({ url: 'http://anki.test:8765/', timeoutSeconds: 5, fetchImpl });
+  const anki = new AnkiConnect({ url: 'http://anki.test:8765/', timeoutSeconds: 3600, fetchImpl });
   return { anki, calls, media };
 }
 
@@ -927,7 +927,7 @@ describe('enrich last card', () => {
     );
     const down = new AnkiConnect({
       url: 'http://127.0.0.1:8765',
-      timeoutSeconds: 1,
+      timeoutSeconds: 3600,
       fetchImpl: async () => {
         throw new TypeError('Failed to fetch');
       }
@@ -942,6 +942,7 @@ describe('enrich last card', () => {
   it('times out a request that hangs', async () => {
     const hung = new AnkiConnect({
       url: 'http://127.0.0.1:8765',
+      // eslint-disable-next-line no-restricted-syntax -- the limit this test expects to run out
       timeoutSeconds: 1,
       fetchImpl: (_u, init) =>
         new Promise((_, reject) =>

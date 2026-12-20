@@ -34,6 +34,7 @@ import type { WorkerConfig } from '../src/config';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, HITSUJI_FOLDER, jobEnv, type JobEnv, SPY } from './helpers/worker-env';
+import { until } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'wp16', 'fake-docker.cjs');
 
@@ -231,14 +232,19 @@ async function queued(t: JobEnv): Promise<number> {
   return res.body.job.id;
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, ms = 15_000) {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (ok(v)) return v;
-    if (Date.now() > until) throw new Error(`timed out; last value ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
+async function waitFor<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean) {
+  let last: T | undefined;
+  await until(
+    'the awaited value',
+    async () => {
+      last = await fn();
+      return ok(last);
+    },
+    { every: 50 },
+  ).catch((err: Error) => {
+    throw new Error(`${err.message}; last value ${JSON.stringify(last)}`);
+  });
+  return last as T;
 }
 
 describe('the worker against the server', () => {

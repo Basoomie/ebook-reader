@@ -23,7 +23,11 @@ const LOCK = `${TEST_BUILD_DIR}.lock`;
 const MANIFEST = path.join(TEST_BUILD_DIR, '.manifest.json');
 /** Bump when the way files are written changes, so every file is written again. */
 const BUILD_FORMAT = 1;
-const LOCK_WAIT_MS = 120_000;
+/**
+ * How long a live builder may hold the lock before it counts as hung: half an hour, far past any
+ * build on a loaded PC (a dead holder's lock is taken over at once).
+ */
+const LOCK_WAIT_MS = 30 * 60_000;
 
 type Ts = typeof import('typescript');
 
@@ -85,6 +89,7 @@ function withLock<T>(fn: () => T): T {
         }
         continue;
       }
+      // eslint-disable-next-line no-restricted-syntax -- half an hour of a live holder: a hang, never a slow PC
       if (Date.now() > deadline) throw new Error(`${LOCK} is held by process ${holder}`);
       sleep(holder === null ? 10 : 100);
     }

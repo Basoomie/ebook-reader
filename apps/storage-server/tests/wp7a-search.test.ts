@@ -16,6 +16,8 @@ import { listUsers } from '../src/db/users';
 import { calibreDate, CalibreRoot, FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTestApp } from './helpers/test-app';
+import { watchWaits } from './helpers/timers';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 afterEach(async () => {
@@ -160,6 +162,46 @@ describe('search language (GET /api/v1/books?q=)', () => {
     expect(await c.titles({ q: 'tag：アンソロジー' })).toEqual(['共著の本']);
   });
 
+  it('filters by title only with title:, as text, = and /pattern/', async () => {
+    const c = await catalogEnv(SAMPLE);
+    expect(await c.titles({ q: 'title:薬屋' })).toEqual([
+      '薬屋のひとりごと 外伝',
+      '薬屋のひとりごと 2',
+      '薬屋のひとりごと 1',
+    ]);
+    // The author's and the series' names are not the title.
+    expect(await c.titles({ q: 'title:日向' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^日向夏$/' })).toEqual([]);
+    expect(await c.titles({ q: '日向' })).toHaveLength(3);
+    // Case and full-width/half-width fold alike; = is the whole title.
+    expect(await c.titles({ q: 'title:LONG' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:１００％' })).toEqual(['100% Pure']);
+    expect(await c.titles({ q: 'title:="the long way"' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:=long' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^the/' })).toEqual([]);
+    expect(await c.titles({ q: 'title:/^the/i' })).toEqual(['The Long Way']);
+    expect(await c.titles({ q: 'title:/[外共]/' })).toEqual(['共著の本', '薬屋のひとりごと 外伝']);
+    expect(await c.titles({ q: 'title:/外伝$/,/^Re/' })).toEqual([
+      'Re:ゼロから始める異世界生活 1',
+      '薬屋のひとりごと 外伝',
+    ]);
+    expect(await c.titles({ q: '-title:薬屋 -title:/^Re/' })).toEqual([
+      '100% Pure',
+      'The Long Way',
+      '共著の本',
+    ]);
+  });
+
+  it('takes a /pattern/ on every name field', async () => {
+    const c = await catalogEnv(SAMPLE);
+    expect(await c.titles({ q: 'author:/^長月/' })).toEqual(['Re:ゼロから始める異世界生活 1']);
+    expect(await c.titles({ q: 'tag:/^ミス/' })).toEqual(['薬屋のひとりごと 1']);
+    expect(await c.titles({ q: 'series:/^薬屋/ -title:/外伝/' })).toEqual([
+      '薬屋のひとりごと 2',
+      '薬屋のひとりごと 1',
+    ]);
+  });
+
   it('negates terms, including books without the field', async () => {
     const c = await catalogEnv(SAMPLE);
     expect(await c.titles({ q: '-series:薬屋 -tag:ライトノベル' })).toEqual([
@@ -267,7 +309,7 @@ describe('search language (GET /api/v1/books?q=)', () => {
     expect(res.body.error.message).toMatch(/isn't a status/);
     expect((await c.get('/books', { q: '/(/' })).body.error.code).toBe('invalid_query');
     expect((await c.get('/books', { q: 'x'.repeat(501) })).body.error.code).toBe('invalid_query');
-    expect(await c.titles({ q: 'title:x' })).toEqual([]);
+    expect(await c.titles({ q: 'titles:x' })).toEqual([]);
   });
 
   it('keeps the books_added walk for text and count filters (60k-book speed)', async () => {
@@ -502,27 +544,36 @@ describe('browse groups (GET /api/v1/groups)', () => {
 describe('regex worker', () => {
   it('stops a pattern that runs too long while the server keeps answering', async () => {
     const titleBomb = `${'a'.repeat(40)}!`;
-    const c = await catalogEnv([{ title: titleBomb }, { title: 'other' }], 1);
-    let slowDone = false;
-    const slow = c.get('/books', { q: '/^(a+)+$/' }).then((r) => {
-      slowDone = true;
-      return r;
-    });
-    // A plain request is answered while the pattern still runs in the worker (the pattern never
-    // ends by itself: on the main thread it would hold every other request until its limit).
-    const fast = await c.get('/books', { q: 'other' });
-    expect(fast.status).toBe(200);
-    expect(slowDone).toBe(false);
-    const res = await slow;
-    expect(res.status).toBe(422);
-    expect(res.body.error.code).toBe('regex_timeout');
-    // The next pattern search gets a new worker.
-    expect(await c.titles({ q: '/^oth/' })).toEqual(['other']);
+    const c = await catalogEnv([{ title: titleBomb }, { title: 'other' }]);
+    // The hour's limit runs out when the test says (it counts the worker's start, which a busy PC
+    // can stretch): the next search's limit is held too and never runs out.
+    const limits = watchWaits({ hold: (ms) => ms === 3_600_000 });
+    try {
+      let slowDone = false;
+      const slow = c.get('/books', { q: '/^(a+)+$/' }).then((r) => {
+        slowDone = true;
+        return r;
+      });
+      await until('the pattern search running', () => limits.held() === 1);
+      // A plain request is answered while the pattern still runs in the worker (the pattern
+      // never ends by itself: on the main thread it would hold every other request).
+      const fast = await c.get('/books', { q: 'other' });
+      expect(fast.status).toBe(200);
+      expect(slowDone).toBe(false);
+      limits.fireHeld();
+      const res = await slow;
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('regex_timeout');
+      // The next pattern search gets a new worker.
+      expect(await c.titles({ q: '/^oth/' })).toEqual(['other']);
+    } finally {
+      limits.stop();
+    }
   });
 
   it('runs in-process without a database file and reports timeouts as RegexTimeoutError', async () => {
     const db = new Database(':memory:');
-    const runner = new SearchRunner({ db, file: null, timeoutSeconds: 1 });
+    const runner = new SearchRunner({ db, file: null, timeoutSeconds: 3600 });
     expect(await runner.all("SELECT ttu_regexp('^a', '', 'abc') AS m", [])).toEqual([{ m: 1 }]);
     await runner.close();
     db.close();

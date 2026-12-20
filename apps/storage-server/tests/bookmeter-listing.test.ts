@@ -16,9 +16,11 @@ import type { BookmeterFacts, Stage4Analysis } from '../src/cleanup/stage4/analy
 import { adaptationListing } from '../src/cleanup/stage4/bookmeter-rules';
 import {
   BL_SEARCH_VERSION,
+  BL_RULES_VERSION,
   BookmeterListings,
   refusedWaitMs,
   decideListing,
+  listingLabel,
   emptyBlProgress,
   listingAnalysisId,
   listingBar,
@@ -180,6 +182,47 @@ describe('Bookmeter links: the pick', () => {
     );
     expect(acceptBookmeter([manga, novel], book).hit?.id).toBe('8000');
     expect(acceptBookmeter([manga], book).reason).toMatch(/adaptation/);
+  });
+
+  it('a kanji number in brackets is the digit only with the saved imprint or the same subtitle', () => {
+    const au = ['吉川 英治'];
+    // 三国志（二） of 吉川英治歴史時代文庫 (8 volumes): its own edition's 「(2)」, not 新装版's
+    // 「(二)」 (5 volumes), which the shared check takes as written.
+    const sangoku: BookmeterBook = { title: '三国志（二）', authors: ['吉川英治'] };
+    const kindle = hit('5658956', '三国志（二） (吉川英治歴史時代文庫)', ['吉川英治'], 33);
+    const own = hit('566607', '三国志 (2) (吉川英治歴史時代文庫 34)', au, 3025);
+    const other = hit('576875', '新装版 三国志(二) (講談社文庫 よ 1-24)', au, 387);
+    const vol3 = hit('566608', '三国志(3)(吉川英治歴史時代文庫 35)', au, 9000);
+    expect(decideListing('5658956', [kindle, other, own, vol3], sangoku)).toMatchObject({
+      state: 'change',
+      pick: { id: '566607' },
+    });
+    expect(listingLabel('三国志 (2) (吉川英治歴史時代文庫 34)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('私本太平記(一) (吉川英治歴史・時代文庫 63)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('天と地と 4 (角川文庫 緑 273-13)')).toBe('角川文庫');
+    expect(listingLabel('三国志（二）')).toBe('');
+    // Another imprint and no subtitle: two editions may cut the work differently. Nothing changes.
+    const kaze: BookmeterBook = {
+      title: '風と共に去りぬ（一）',
+      authors: ['マーガレット・ミッチェル'],
+    };
+    const iwanami = hit(
+      '9683749',
+      '風と共に去りぬ（一） (岩波文庫)',
+      ['マーガレット・ミッチェル'],
+      433,
+    );
+    const shincho = hit('1', '風と共に去りぬ (1) (新潮文庫)', ['マーガレット・ミッチェル'], 2050);
+    expect(decideListing('9683749', [iwanami, shincho], kaze).state).toBe('keep');
+    // The same subtitle after the number: the same volume under another imprint.
+    const ryoma: BookmeterBook = { title: '龍馬（四） 薩長篇', authors: ['津本陽'] };
+    const kadokawa = hit('366234', '龍馬 四、薩長篇 (角川文庫)', ['津本 陽'], 17);
+    const shueisha = hit('468442', '龍馬 4 薩長篇 (集英社文庫)', ['津本 陽'], 39);
+    const vol5 = hit('2', '龍馬 5 流星篇 (集英社文庫)', ['津本 陽'], 420);
+    expect(decideListing('366234', [kadokawa, shueisha, vol5], ryoma)).toMatchObject({
+      state: 'change',
+      pick: { id: '468442' },
+    });
   });
 
   it('decides a saved id: change to more registrations, keep on a tie, adaptation, unseen', () => {
@@ -427,8 +470,9 @@ describe('Bookmeter links: the pass', () => {
       },
     }) as unknown as Stage4Analysis;
 
-  const pass = () =>
+  const pass = (scoped = false) =>
     new BookmeterListings({
+      scoped,
       db,
       analysis: standIn(),
       queue: q,
@@ -943,5 +987,146 @@ describe('Bookmeter links: the pass', () => {
          WHERE w.library_id = 'x' AND w.state = 'done' LIMIT 50`,
       ),
     ).toMatch(/bookmeter_listing_books_author/);
+  });
+
+  // ------------------------------------------------------------ one pipeline P3: the daily pass
+
+  /**
+   * Bookmeter lists volume 3's paperback on the author's second page. (An author's pages are
+   * read once and kept: the listing is there before any pass reads them.)
+   */
+  const listE = () =>
+    live['七月隆文'].splice(22, 0, {
+      id: '7000003',
+      whole: '庶民サンプル 3 (星海社FICTIONS)',
+      authors: ['七月 隆文'],
+      reg: 300,
+    });
+  /** A new volume by 七月隆文, saved to its little-logged Kindle listing. */
+  const addE = () => {
+    add(
+      {
+        uuid: 'e',
+        id: 5,
+        title: '庶民サンプル 3',
+        authors: ['七月隆文'],
+        ids: { bookmeter: '333', isbn: '979' },
+      },
+      [{ id: '333', whole: '庶民サンプル 3 (Kindle版)', authors: ['七月 隆文'], reg: 5 }],
+    );
+    stamp++;
+  };
+  /** The daily pass and the fetcher in turn until the pass has nothing left to do. */
+  const driveDaily = async (p: BookmeterListings) => {
+    for (let i = 0; i < 40; i++) {
+      for (let j = 0; j < 500; j++) {
+        const r = await p.step();
+        if (r === 'idle' || r === 'wait') break;
+      }
+      if (!q.claim(tick()).requests.length && (await p.step()) === 'idle') return;
+      fetchAll(byUrl);
+    }
+  };
+  const decisions = (key: string) =>
+    db
+      .prepare(
+        'SELECT calibre_uuid AS u, state, decision_json AS d FROM bookmeter_listing_books WHERE library_id = ? ORDER BY calibre_uuid',
+      )
+      .all(key) as { u: string; state: string; d: string | null }[];
+  const queue = () =>
+    db
+      .prepare(
+        'SELECT calibre_uuid AS u, state, saved_id AS s FROM bookmeter_listing_queue ORDER BY calibre_uuid',
+      )
+      .all() as { u: string; state: string; s: string | null }[];
+
+  it('the daily pass follows the card: nothing while it is Off', async () => {
+    addE();
+    const daily = pass(true);
+    expect(daily.noteRun(['e'])).toBe(1);
+    expect(await daily.step()).toBe('idle');
+    expect(decisions(`${LIB}#new`)).toEqual([]);
+  });
+
+  it('the daily pass takes in the books the card never looked at, decides them as the card’s whole-library run does, and only lists while the rules are not approved', async () => {
+    listE();
+    const card = pass();
+    card.setMode('analyse');
+    await drive(card);
+    addE();
+    const daily = pass(true);
+    // No run handed a book over: the backlog starts the pass by itself.
+    expect(daily.backlog(LIB)).toEqual(['e']);
+    await driveDaily(daily);
+    expect(daily.state().progress.phase).toBe('done');
+    // Its own book and the other books of that author (their saved listings set where the
+    // author's walk stops); nothing of the other authors.
+    const mine = decisions(`${LIB}#new`);
+    expect(mine.map((r) => [r.u, r.state])).toEqual([
+      ['a', 'change'],
+      ['b', 'keep'],
+      ['e', 'change'],
+    ]);
+    // A change is proposed for its own book only, under its own analysis; the card's stay.
+    const pr = proposals();
+    expect(pr.map((x) => [x.u, x.analysis_id, x.state])).toEqual([
+      ['a', listingAnalysisId(1), 'proposed'],
+      ['c', listingAnalysisId(1), 'proposed'],
+      ['e', 'bookmeter-listing:new:1', 'proposed'],
+    ]);
+    expect(JSON.parse(pr[2].new_json)).toEqual({ bookmeter: '7000003', isbn: '979' });
+    expect(planned).toEqual([]);
+    expect(queue()).toEqual([{ u: 'e', state: 'looked', s: '333' }]);
+    expect(daily.daily()).toMatchObject({ run: 1, phase: 'done', books: 1, listed: 1, written: 0 });
+    // Looked at: no backlog, and no new pass by itself.
+    expect(daily.backlog(LIB)).toEqual([]);
+    expect(await pass(true).step()).toBe('idle');
+    // The card's whole-library run decides every one of those books the same way.
+    card.again();
+    await drive(card);
+    const whole = new Map(decisions(LIB).map((r) => [r.u, r]));
+    for (const r of mine) expect(whole.get(r.u), r.u).toEqual(r);
+    // ... and withdrew the daily pass's open change (its own run proposes it now).
+    expect(proposals().map((x) => [x.u, x.analysis_id])).toEqual([
+      ['a', listingAnalysisId(2)],
+      ['c', listingAnalysisId(2)],
+      ['e', listingAnalysisId(2)],
+    ]);
+  });
+
+  it('the daily pass writes only while the card is On under the rules its spot check passed', async () => {
+    listE();
+    const card = pass();
+    card.setMode('analyse');
+    await drive(card);
+    await card.step();
+    for (const sp of card.listSpot(LIB, 1)) card.setVerdict(sp.uuid, 'right');
+    card.setMode('on');
+    expect(card.approvedRules()).toBe(BL_RULES_VERSION);
+    await runUntil(card, (ph) => ph === 'done');
+    await runUntil(card, (ph) => ph === 'done');
+    expect(planned).toEqual([listingAnalysisId(1)]);
+    // A deploy with other rules: the approval is of another version, so the pass only lists.
+    db.prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?').run(
+      BL_RULES_VERSION - 1,
+      LIB,
+    );
+    addE();
+    const daily = pass(true);
+    expect(daily.noteRun(['e', 'zz-no-such-book'])).toBe(2);
+    await driveDaily(daily);
+    expect(planned).toEqual([listingAnalysisId(1)]);
+    expect(daily.daily()).toMatchObject({ books: 2, listed: 1, written: 0 });
+    // Approved again: the listed change is made again and written, by itself.
+    db.prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?').run(
+      BL_RULES_VERSION,
+      LIB,
+    );
+    await driveDaily(daily);
+    await driveDaily(daily);
+    expect(planned).toEqual([listingAnalysisId(1), 'bookmeter-listing:new:2']);
+    expect(daily.daily()).toMatchObject({ listed: 0, written: 1 });
+    expect(daily.state().progress.phase).toBe('done');
+    expect(queue().every((r) => r.state === 'looked')).toBe(true);
   });
 });

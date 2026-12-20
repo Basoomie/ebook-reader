@@ -96,6 +96,7 @@ import {
 import {
   evidenceStoreIds,
   proposeStage4,
+  sameText,
   type AuthorReading,
   type CalibreCoverNow,
   type Stage4Proposal,
@@ -113,7 +114,7 @@ import {
 } from './relook';
 import { readRefEpub, type RefFile } from './ref-epub';
 import { nfkc } from './ref-text';
-import type { RefRecord } from './rules-v3';
+import { clean, type RefRecord } from './rules-v3';
 import { calibreSpellings, seriesKey, spellingOf } from './series-spelling';
 import { commonName, pairGroup } from '../series-pairs/pairs';
 import {
@@ -125,9 +126,11 @@ import {
 } from '../shared-ids/rules';
 import type { SpFacts, SpLibraryBook } from '../series-pairs/pass';
 import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './series-order';
+import { cleanDescription } from './desc';
+import { pageAuthor, pageForm, pageOtherForm, type PageForm } from '../wrong-volume/author';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
 import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
-import type { KindBookPeople } from '../wrong-volume/kind';
+import { amazonKind, type KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N, NA } from '../title-rules';
@@ -194,6 +197,18 @@ export const ARRIVAL_ANALYSIS_PREFIX = 'arrivals:';
 export const isArrivalAnalysis = (id: string | null | undefined): boolean =>
   typeof id === 'string' && id.startsWith(ARRIVAL_ANALYSIS_PREFIX);
 export const arrivalAnalysisId = (runId: number): string => `${ARRIVAL_ANALYSIS_PREFIX}${runId}`;
+
+/**
+ * The books of one library (its id the parameter) that a finished new-arrivals run left before
+ * their proposals. By the index on (analysis_id, state), forced: the runs' rows only (the planner
+ * took the library's 57,000 rows by the primary key, 69 ms a poll on a copy of the live database).
+ */
+const RUN_BOOKS_OPEN = `FROM stage4_books s INDEXED BY stage4_books_state
+  WHERE s.analysis_id >= 'arrivals:' AND s.analysis_id < 'arrivals;'
+    AND s.state IN ('read', 'waiting', 'ready') AND s.library_id = ?
+    AND NOT EXISTS (
+      SELECT 1 FROM calibre_arrival_runs r
+      WHERE r.id = CAST(substr(s.analysis_id, 10) AS INTEGER) AND r.finished_at IS NULL)`;
 
 export const REF_KIND = 'reffile';
 export const ONLINE_KIND = 'online';
@@ -305,6 +320,12 @@ export interface Stage4Progress {
    * looked up like any book of the analysis.
    */
   errorRead?: ErrorReadState;
+  /** The newest finished On run whose never-read books were looked for (readCutRunBooks). */
+  cutRunsThrough?: number;
+  /** An arrivals run's view: its failed reads were read again once (arrivalFailedReads). */
+  arrivalReread?: boolean;
+  /** An arrivals run's view: the text pages' pass went over its books (arrivalTextPagesPass). */
+  arrivalTextPages?: boolean;
   /**
    * Text books' BOOK☆WALKER pages that are clearly another book (TEXT_PAGES_VERSION,
    * textPagesStep): set aside, the book proposed again without them.
@@ -413,6 +434,13 @@ export interface OnlineEvidence {
      * (proposals.ts TEXT_ASIDE_HELD).
      */
     text_aside?: string;
+    /**
+     * A BOOK☆WALKER page proven another author's book of the same title (bwOtherAuthor, or the
+     * page of the id Calibre holds, bwHeldOtherAuthor), with its description: a description
+     * Calibre holds that is this page's text is replaced automatically by the book's own
+     * (proposals.ts, the user 2026-12-15: "fix the bug automatically").
+     */
+    other_author?: { url: string; description: string | null; form?: PageForm };
   };
   bookmeter: {
     hits?: BookmeterHit[];
@@ -668,8 +696,11 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
  * 2 (cleanup leftovers' live Preview, 2026-12-08): each set-aside page is marked on the book
  * (`bookwalker.text_aside`); the books version 1 set aside before the mark existed are marked
  * from their set-aside page, read again from the fetch cache and judged as version 1 judged it.
+ * 3 (2026-12-14, the user's "Both"): a page of the book's own title by another author
+ * (wrong-volume/author.ts; 「視線」 by 石沢英太郎 held 永嶋恵美's) is set aside and marked the same
+ * way, text book or manga: stage 4 had picked the page by its title alone.
  */
-export const TEXT_PAGES_VERSION = 2;
+export const TEXT_PAGES_VERSION = 3;
 
 export interface TextPagesState {
   phase: 'running' | 'done';
@@ -685,6 +716,8 @@ export interface TextPagesState {
   kept: number;
   /** Books version 1 set aside, marked from their set-aside page (version 2). */
   marked?: number;
+  /** Of setAside: pages of the book's own title by another author (version 3). */
+  otherAuthor?: number;
   startedAt?: number;
 }
 
@@ -814,6 +847,13 @@ function bwUnusable(ev: OnlineEvidence): boolean {
  * series' list (a page straight from the search doesn't make the book's own series wrong:
  * 口に関するアンケート's novel series was set aside with the manga page found by the search).
  */
+/** A title as stage 4 compares it with a store's, its own trailing imprint 「（新潮文庫）」 aside. */
+function sameTitleKey(t: string | null | undefined): string {
+  if (!t) return '';
+  const imprint = /[（(【]([^）)】]+)[）)】]\s*$/u.exec(t)?.[1];
+  return N(clean(t, imprint ? [imprint] : []) ?? '') ?? '';
+}
+
 function setAsideBw(ev: OnlineEvidence, seriesKey: string | null): void {
   const d = ev.bookwalker.detail!;
   const viaSeries =
@@ -1084,8 +1124,85 @@ export class Stage4Analysis {
     if (!isArrivalAnalysis(p.analysisId)) throw new Error('Not an arrivals run');
     if (p.phase === 'lookups') await this.lookupStep(p);
     if (p.phase === 'final') await this.finalStep(p);
+    // One pipeline P4: what the library's one-time passes do for its books, for the run's own,
+    // once each: a book whose file could not be read is read again (it goes back to the lookups),
+    // then the text pages' pass over the run's proposed books.
+    if (p.phase === 'done' && !p.error && !p.arrivalReread) {
+      p.arrivalReread = true;
+      await this.arrivalFailedReads(p);
+    }
+    if (p.phase === 'done' && !p.error && !p.arrivalTextPages) {
+      p.arrivalTextPages = true;
+      await this.arrivalTextPagesPass(p);
+    }
     this.save(p);
     return p.phase === 'done';
+  }
+
+  /**
+   * The run's books left 'error' by a failed file read, read again where the snapshot has them
+   * now (as errorReadStep reads the library's): a read that failed while the file was busy or
+   * moving. One that reads goes back to the run's lookups. Returns how many.
+   */
+  private async arrivalFailedReads(p: Stage4Progress): Promise<number> {
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid FROM stage4_books WHERE analysis_id = ? AND state = 'error' ORDER BY calibre_uuid`,
+      )
+      .all(p.analysisId) as { calibre_uuid: string }[];
+    const failed = rows.filter((r) => {
+      const ref = this.loadRef(p.libraryId, r.calibre_uuid);
+      return !!ref && !ref.file;
+    });
+    if (!failed.length) return 0;
+    await this.loadSnapshotAsync(p.libraryId);
+    const libDir = this.libraryDir(p.libraryId);
+    let n = 0;
+    for (const r of failed) {
+      const book = this.book(r.calibre_uuid);
+      if (!book?.filePath) continue;
+      const { ev } = await this.readBook(p, libDir, p.libraryId, book, true);
+      if (!ev?.file) continue;
+      this.db
+        .prepare(
+          `UPDATE stage4_books SET calibre_id = ?, state = 'read', error = NULL, updated_at = ?
+           WHERE library_id = ? AND calibre_uuid = ?`,
+        )
+        .run(book.calibreId, Date.now(), p.libraryId, r.calibre_uuid);
+      n++;
+    }
+    if (n) {
+      this.log(
+        `New arrivals, stage 4: ${n} of ${failed.length} files that could not be read were read now`,
+      );
+      p.phase = 'lookups';
+      p.finishedAt = null;
+    }
+    return n;
+  }
+
+  /** The text pages' pass (textPagesBook) over the run's proposed books. */
+  private async arrivalTextPagesPass(p: Stage4Progress): Promise<void> {
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid FROM stage4_books WHERE analysis_id = ? AND state = 'proposed' ORDER BY calibre_uuid`,
+      )
+      .all(p.analysisId) as { calibre_uuid: string }[];
+    if (!rows.length) return;
+    this.loadSnapshot(p.libraryId);
+    const st: TextPagesState = { ...doneTextPages(), total: rows.length };
+    const mangaLibrary = isMangaLibrary(this.db, p.libraryId);
+    const minShared = getSettings(this.db).checks.textPageMinShared;
+    const slicer = new Slicer(p);
+    for (const r of rows) {
+      await slicer.maybeYield();
+      st.done++;
+      await this.textPagesBook(p, r.calibre_uuid, st, mangaLibrary, minShared);
+    }
+    if (st.setAside || st.otherAuthor)
+      this.log(
+        `New arrivals, stage 4: ${st.setAside} BOOK☆WALKER pages that are another book set aside (another author's book of the same title: ${st.otherAuthor ?? 0})`,
+      );
   }
 
   /** WP20g: the arrival view's books by state (for the run's bar). */
@@ -1274,6 +1391,20 @@ export class Stage4Analysis {
       await this.relookStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done';
+    }
+    if (p && p.phase === 'done' && !p.error && oneTimePassesDone(p) && this.failedReadsMoved(p)) {
+      // Read again by the failed reads' pass (it reads every failed read, a few dozen).
+      p.errorRead = undefined;
+      this.save(p, 'analysing');
+      return false;
+    }
+    if (p && p.phase === 'done' && !p.error && (await this.readCutRunBooks(p))) {
+      this.save(p, 'analysing');
+      return false;
+    }
+    if (p && p.phase === 'done' && !p.error && this.adoptRunBooks(p)) {
+      this.save(p, 'analysing');
+      return false;
     }
     if (!p || p.phase === 'done') return true;
     try {
@@ -2217,6 +2348,26 @@ export class Stage4Analysis {
           }
           this.keepPreviousBw(ev);
           if (bwUnusable(ev)) delete ev.bookwalker.detail;
+          close('bookwalker');
+          break;
+        }
+        if (body && this.bwOtherAuthor(book, ev, p.libraryId)) {
+          // Another author's book of the same title (the search is by title alone): set aside,
+          // the next result read; with none, the book is marked as one whose page was set aside
+          // (its values from fewer sources stay in review, proposals.ts TEXT_ASIDE_HELD).
+          const url = ev.bookwalker.detail!.url;
+          ev.bookwalker.other_author ??= this.bwOtherBook(book, ev, p.libraryId)!;
+          setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+          const next = nextBw(ev);
+          if (next) {
+            q.enqueue(
+              { site: 'bookwalker', key: next[0], url: next[0], priority: prio },
+              w(next[0].includes('/series/') ? 'bookwalker-series' : 'bookwalker-detail'),
+            );
+            break;
+          }
+          this.keepPreviousBw(ev);
+          if (!ev.bookwalker.detail) ev.bookwalker.text_aside = url;
           close('bookwalker');
           break;
         }
@@ -4538,7 +4689,7 @@ export class Stage4Analysis {
     if (!rows.length) {
       p.textPages = { ...st, phase: 'done', version: TEXT_PAGES_VERSION };
       this.log(
-        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (kept as possibly the book: ${st.kept}; set aside before and marked now: ${st.marked ?? 0})`,
+        `Stage 4: text books' BOOK☆WALKER pages that are another book set aside: ${st.setAside} (another author's book of the same title: ${st.otherAuthor ?? 0}; kept as possibly the book: ${st.kept}; set aside before and marked now: ${st.marked ?? 0})`,
       );
       addTime(p, 'text pages', performance.now() - t);
       return;
@@ -4551,45 +4702,74 @@ export class Stage4Analysis {
       await slicer.maybeYield();
       st.cursor = r.calibre_uuid;
       st.done++;
-      const book = this.book(r.calibre_uuid);
-      if (!book) continue;
-      const ev = this.loadOnline(p.libraryId, r.calibre_uuid);
-      if (!ev || !ev.query.text_book || ev.bookwalker.text_aside) continue;
-      // Version 2: a page version 1 set aside before the mark existed, read again.
-      const back = ev.bookwalker.detail ? null : this.setAsideTextPage(ev);
-      const cur = ev.bookwalker.detail ?? back;
-      if (!cur?.url || !cur.title) continue;
-      if (isMangaBook(db, p.libraryId, r.calibre_uuid, mangaLibrary)) continue;
-      const facts = this.bookFacts(p, { uuid: r.calibre_uuid }, ev);
-      // A page read again is judged as version 1 read it: a text book's stored page carried no
-      // credits (38,517 of 38,641 on japanese-library), and 146 pages version 1 set aside credit
-      // the book's own author on another of its books (骨音's page 「池袋ウエストゲートパーク ザ
-      // レジェンド」). Without them the judge only sets aside more, never keeps a page it set aside.
-      const rec = { ...bwFacts(cur), credits: back ? null : (cur.credits ?? null) };
-      if (!clearlyNotTheBook(facts, ev.query.title, rec)) continue;
-      const titles = [facts.title, ev.query.title, book.title];
-      if (
-        !textPageNotTheBook(
-          facts,
-          ev.query.title,
-          rec,
-          { titles, authors: book.authors },
-          minShared,
-        )
-      ) {
-        if (!back) st.kept++;
-        continue;
-      }
-      ev.bookwalker.text_aside = cur.url;
-      if (back) st.marked = (st.marked ?? 0) + 1;
-      else {
-        setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
-        st.setAside++;
-      }
-      this.saveEvidence(p.libraryId, r.calibre_uuid, ONLINE_KIND, ev);
-      await this.proposeBook(p, r.calibre_uuid);
+      await this.textPagesBook(p, r.calibre_uuid, st, mangaLibrary, minShared);
     }
     addTime(p, 'text pages', performance.now() - t);
+  }
+
+  /**
+   * One book of the text pages' pass. One pipeline P4: an arrivals run passes its own books
+   * through it too, once they are proposed (arrivalStep): the pass reached a new book only when
+   * its version next changed.
+   */
+  private async textPagesBook(
+    p: Stage4Progress,
+    uuid: string,
+    st: TextPagesState,
+    mangaLibrary: boolean,
+    minShared: number,
+  ): Promise<void> {
+    const book = this.book(uuid);
+    if (!book) return;
+    const ev = this.loadOnline(p.libraryId, uuid);
+    // Version 3: the page of another author's book (its title is the book's), whatever the book.
+    // And the page of the BOOK☆WALKER id Calibre holds, when stage 4 read another since.
+    const held =
+      ev && !ev.bookwalker.other_author ? this.bwHeldOtherAuthor(book, ev, p.libraryId) : null;
+    if (ev && held) ev.bookwalker.other_author = held;
+    if (ev && !ev.bookwalker.text_aside && this.bwOtherAuthor(book, ev, p.libraryId)) {
+      ev.bookwalker.other_author ??= this.bwOtherBook(book, ev, p.libraryId)!;
+      ev.bookwalker.text_aside = ev.bookwalker.detail!.url;
+      setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+      st.setAside++;
+      st.otherAuthor = (st.otherAuthor ?? 0) + 1;
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      await this.proposeBook(p, uuid);
+      return;
+    }
+    if (ev && held) {
+      st.otherAuthor = (st.otherAuthor ?? 0) + 1;
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      await this.proposeBook(p, uuid);
+    }
+    if (!ev || !ev.query.text_book || ev.bookwalker.text_aside) return;
+    // Version 2: a page version 1 set aside before the mark existed, read again.
+    const back = ev.bookwalker.detail ? null : this.setAsideTextPage(ev);
+    const cur = ev.bookwalker.detail ?? back;
+    if (!cur?.url || !cur.title) return;
+    if (isMangaBook(this.db, p.libraryId, uuid, mangaLibrary)) return;
+    const facts = this.bookFacts(p, { uuid: uuid }, ev);
+    // A page read again is judged as version 1 read it: a text book's stored page carried no
+    // credits (38,517 of 38,641 on japanese-library), and 146 pages version 1 set aside credit
+    // the book's own author on another of its books (骨音's page 「池袋ウエストゲートパーク ザ
+    // レジェンド」). Without them the judge only sets aside more, never keeps a page it set aside.
+    const rec = { ...bwFacts(cur), credits: back ? null : (cur.credits ?? null) };
+    if (!clearlyNotTheBook(facts, ev.query.title, rec)) return;
+    const titles = [facts.title, ev.query.title, book.title];
+    if (
+      !textPageNotTheBook(facts, ev.query.title, rec, { titles, authors: book.authors }, minShared)
+    ) {
+      if (!back) st.kept++;
+      return;
+    }
+    ev.bookwalker.text_aside = cur.url;
+    if (back) st.marked = (st.marked ?? 0) + 1;
+    else {
+      setAsideBw(ev, this.requestKey(ev.requests['bookwalker-series']));
+      st.setAside++;
+    }
+    this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+    await this.proposeBook(p, uuid);
   }
 
   /**
@@ -4672,6 +4852,145 @@ export class Stage4Analysis {
       st.reopened++;
     }
     addTime(p, 'error read', performance.now() - t);
+  }
+
+  /**
+   * One pipeline P4: whether a finished new-arrivals run left books of this library on the way to
+   * their proposals (read, waiting for an answer, or answered). A one-time pass that asks a source
+   * again reopens every book of the library, a run's too, but the lookups propose only the
+   * analysis's own books: 623 books a run had added, reopened by the fixed picker's pass on
+   * 2026-11-29 and 11-30, stayed 'ready' and were never decided again (measured 2026-12-16). A
+   * run cut after it read its books leaves them the same way.
+   */
+  runBooksPending(libraryId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 ${RUN_BOOKS_OPEN} LIMIT 1`).get(libraryId);
+  }
+
+  /** The newest finished On run of the library (0: none). */
+  private lastFinishedRun(libraryId: string): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COALESCE(MAX(id), 0) AS n FROM calibre_arrival_runs
+           WHERE library_id = ? AND mode = 'on' AND finished_at IS NOT NULL`,
+        )
+        .get(libraryId) as { n: number }
+    ).n;
+  }
+
+  /**
+   * One pipeline P4: whether an On new-arrivals run finished since readCutRunBooks last looked
+   * (one indexed read; the look itself happens once per finished run).
+   */
+  cutRunBooksPending(p: Stage4Progress): boolean {
+    if (isArrivalAnalysis(p.analysisId)) return false;
+    return this.lastFinishedRun(p.libraryId) > (p.cutRunsThrough ?? 0);
+  }
+
+  /**
+   * One pipeline P4: the books of finished On runs that stage 4 never read (the run stopped or
+   * failed before its stage 4, or stage 4 had no analysis then): read into this analysis like
+   * the failed reads' books and sent to its lookups. Before, only `cli cleanup
+   * arrivals-continue` took them up, by hand, for a run that ended well. Only books Calibre has
+   * with an EPUB now; a run still going keeps its own. True when any was read.
+   */
+  private async readCutRunBooks(p: Stage4Progress): Promise<boolean> {
+    if (!this.cutRunBooksPending(p)) return false;
+    const through = this.lastFinishedRun(p.libraryId);
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT b.calibre_uuid FROM calibre_arrival_books b
+           JOIN calibre_arrival_runs r ON r.id = b.run_id
+         WHERE b.library_id = ? AND r.library_id = b.library_id AND r.mode = 'on'
+           AND r.finished_at IS NOT NULL AND r.id > ? AND r.id <= ?
+           AND NOT EXISTS (SELECT 1 FROM stage4_books s
+                           WHERE s.library_id = b.library_id AND s.calibre_uuid = b.calibre_uuid)
+           AND NOT EXISTS (SELECT 1 FROM calibre_arrival_books b2
+                             JOIN calibre_arrival_runs r2 ON r2.id = b2.run_id
+                           WHERE b2.library_id = b.library_id AND b2.calibre_uuid = b.calibre_uuid
+                             AND r2.finished_at IS NULL)
+         ORDER BY b.calibre_uuid`,
+      )
+      .all(p.libraryId, p.cutRunsThrough ?? 0, through) as { calibre_uuid: string }[];
+    let n = 0;
+    if (rows.length) {
+      await this.loadSnapshotAsync(p.libraryId);
+      const libDir = this.libraryDir(p.libraryId);
+      const put = this.db.prepare(
+        `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT(library_id, calibre_uuid) DO NOTHING`,
+      );
+      const slicer = new Slicer(p);
+      for (const r of rows) {
+        await slicer.maybeYield();
+        const book = this.book(r.calibre_uuid);
+        if (!book?.filePath) continue;
+        const { ev } = await this.readBook(p, libDir, p.libraryId, book);
+        n += put.run(
+          p.libraryId,
+          r.calibre_uuid,
+          book.calibreId,
+          p.analysisId,
+          ev?.file ? 'read' : 'error',
+          Date.now(),
+        ).changes;
+      }
+    }
+    p.cutRunsThrough = through;
+    if (!n) {
+      this.save(p);
+      return false;
+    }
+    this.log(
+      `Stage 4: ${n} books of new-arrivals runs that ended before stage 4 read them were read now`,
+    );
+    p.phase = 'lookups';
+    p.finishedAt = null;
+    return true;
+  }
+
+  /**
+   * One pipeline P4: whether a book left 'error' by a failed file read is at another path in
+   * Calibre now than where the read failed (a folder Calibre renamed, a file put back): the failed
+   * reads' pass read such books only when its version changed. A file still at its path that
+   * still fails is not asked again.
+   */
+  failedReadsMoved(p: Stage4Progress): boolean {
+    if (isArrivalAnalysis(p.analysisId)) return false;
+    const rows = this.db
+      .prepare(`SELECT calibre_uuid FROM stage4_books WHERE library_id = ? AND state = 'error'`)
+      .all(p.libraryId) as { calibre_uuid: string }[];
+    if (!rows.length) return false;
+    this.loadSnapshot(p.libraryId);
+    for (const r of rows) {
+      const book = this.book(r.calibre_uuid);
+      if (!book?.filePath) continue;
+      const ref = this.loadRef(p.libraryId, r.calibre_uuid);
+      if (ref && !ref.file && ref.path !== book.filePath) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Takes those books into this analysis and sends it back to its lookups, as the failed reads'
+   * pass does with the books it reads (errorReadStep): they are looked up, decided, checked by the
+   * AI step and proposed like any book. A run still going keeps its own. True when any was taken.
+   */
+  private adoptRunBooks(p: Stage4Progress): boolean {
+    if (isArrivalAnalysis(p.analysisId) || !this.runBooksPending(p.libraryId)) return false;
+    const n = this.db
+      .prepare(
+        `UPDATE stage4_books SET analysis_id = ?, updated_at = ?
+         WHERE (library_id, calibre_uuid) IN (SELECT s.library_id, s.calibre_uuid ${RUN_BOOKS_OPEN})`,
+      )
+      .run(p.analysisId, Date.now(), p.libraryId).changes;
+    if (!n) return false;
+    this.log(
+      `Stage 4: ${n} books of finished new-arrivals runs taken up again (reopened after their run, or left by a run that was cut)`,
+    );
+    p.phase = 'lookups';
+    p.finishedAt = null;
+    return true;
   }
 
   /** Whether books listed to look up again are due a look (stage4/relook.ts). */
@@ -4895,6 +5214,133 @@ ${f?.colophon_text ?? ''}`,
     if (empty.size >= AMAZON_EMPTY_TRIES) return null;
     const cands = (ev.amazon.search_candidates ?? []).slice(0, 6).filter((c) => !empty.has(c[0]));
     return pickByVolume(ev.query.title, cands, ev.query.text_book);
+  }
+
+  /**
+   * The book's BookWalker page is another author's book of the book's own title
+   * (wrong-volume/author.ts): its title is the book's (as Calibre has it now, as stage 4 found
+   * it or as the file names it: the pages stage 4 would save as the book's id; a page under
+   * another title is the text pages' older judgment's, record-judge.ts), it names a person as
+   * its author and nobody on it is one of the book's authors, as Calibre has them now, as
+   * stage 4 found them or as the file names them, nor one its Amazon record credits.
+   * A record stored before the pages' credits were read (most text books') is read again from
+   * the fetch cache: its keywords alone don't say who is the author and who the translator.
+   * A page that can't be read again is never set aside.
+   */
+  private bwOtherAuthor(book: Stage2Book, ev: OnlineEvidence, libraryId: string): boolean {
+    return this.bwOtherBook(book, ev, libraryId) !== null;
+  }
+
+  /** bwOtherAuthor's answer as other_author keeps it: the page, and its form when that is the proof. */
+  private bwOtherBook(
+    book: Stage2Book,
+    ev: OnlineEvidence,
+    libraryId: string,
+  ): { url: string; description: string | null; form?: PageForm } | null {
+    let d = ev.bookwalker.detail;
+    if (!d?.title || !d.url) return null;
+    if (!d.credits) {
+      const id = ev.requests['bookwalker-detail'];
+      const row =
+        id === undefined || id === null
+          ? undefined
+          : (this.db.prepare('SELECT url FROM fetch_requests WHERE id = ?').get(id) as
+              | { url: string }
+              | undefined);
+      const body = row?.url === d.url ? this.deps.queue.readAnswer(id) : null;
+      if (!body) return null;
+      d = { ...parseBwDetail(body), url: d.url };
+      if (!d.title) return null;
+    }
+    const found = calibreAsFound(book, this.stage4Writes(book.uuid));
+    const page = sameTitleKey(d.title);
+    if (!page || ![book.title, found.title, ev.query.title].some((t) => sameTitleKey(t) === page))
+      return null;
+    const authors = [
+      ...new Set([
+        ...book.authors,
+        ...found.authors,
+        ...(ev.query.author ? [ev.query.author] : []),
+      ]),
+    ];
+    const page0 = { url: d.url, description: ev.bookwalker.detail!.description ?? null };
+    if (pageAuthor(authors, d, this.ownCredits(book, ev)).verdict === 'wrong') return page0;
+    // The same work's other form (author.ts pageOtherForm): the manga's page on the novel.
+    const o = pageOtherForm(this.kindOfBook(libraryId, book).kind, authors, d);
+    return o ? { ...page0, form: o.form } : null;
+  }
+
+  /** The form of a page set aside as the same work's other form (null: another author's). */
+  private bwOtherFormOf(
+    libraryId: string,
+    book: Stage2Book,
+    page: Parameters<typeof pageForm>[0],
+  ): PageForm | null {
+    return pageOtherForm(this.kindOfBook(libraryId, book).kind, book.authors, page)?.form ?? null;
+  }
+
+  /** The people the book's own other records credit: its Amazon product, openBD's of its ISBN. */
+  private ownCredits(book: Stage2Book, ev: OnlineEvidence): string[] {
+    const prod = ev.amazon.product as
+      | { authors?: { name?: string | null }[] | null }
+      | null
+      | undefined;
+    const others = (prod?.authors ?? []).map((a) => a?.name ?? '').filter(Boolean);
+    // And the people openBD's record of its ISBN credits (as Ids of another volume reads them).
+    const isbn = (book.identifiers.isbn ?? '').replace(/[^0-9]/g, '');
+    const rec = isbn.length === 13 ? openbdRecord(this.db, isbn) : null;
+    if (rec?.credits) others.push(...rec.credits);
+    return others;
+  }
+
+  /**
+   * The saved page of the BOOK☆WALKER id Calibre holds, when it is another author's book by the
+   * rule that takes the id off (Ids of another volume, pass.ts bookwalkerAuthor: Calibre's
+   * authors alone, then the book's own other records): its address and description. Null when
+   * the book holds no id, the page was never saved or nothing is proven. Never fetched.
+   */
+  private bwHeldOtherAuthor(
+    book: Stage2Book,
+    ev: OnlineEvidence,
+    libraryId: string,
+  ): { url: string; description: string | null; form?: PageForm } | null {
+    const id = book.identifiers.bookwalker;
+    if (!id) return null;
+    const url = `https://bookwalker.jp/de${id}/`;
+    const r = this.db
+      .prepare(
+        `SELECT id FROM fetch_requests WHERE site = 'bookwalker' AND key = ? AND state = 'done'`,
+      )
+      .get(url) as { id: number } | undefined;
+    const body = r ? this.deps.queue.readAnswer(r.id) : null;
+    if (!body) return null;
+    let page: ReturnType<typeof parseBwDetail>;
+    try {
+      page = parseBwDetail(body);
+    } catch {
+      return null;
+    }
+    if (!page.title) return null;
+    const other =
+      pageAuthor(book.authors, page).verdict === 'wrong' &&
+      pageAuthor(book.authors, page, this.ownCredits(book, ev)).verdict === 'wrong';
+    const form = other ? null : this.bwOtherFormOf(libraryId, book, page);
+    if (!other && !form) return null;
+    // Only for a book whose description is that page's text: the one thing this is read for.
+    // Any other book is left as it is (looked at again, 今日から俺はロリのヒモ!, a manga, was
+    // offered its novel's Amazon id: rehearsal of 2026-12-15).
+    const comments = this.calibreExtras(libraryId, book.calibreId)?.comments;
+    if (!page.description || !sameText(comments, cleanDescription(page.description).text))
+      return null;
+    // And, for the other form's page, only when a record of the book's own form is at hand to
+    // take its place (the manga above has its novel's Amazon record and no page of its own).
+    if (form) {
+      const own = form === 'comic' ? 'text' : 'comic';
+      const product = ev.amazon.product as { title?: string | null } | null | undefined;
+      const now = ev.bookwalker.detail;
+      if (amazonKind(product?.title ?? '') !== own && (!now || pageForm(now) !== own)) return null;
+    }
+    return { url, description: page.description, ...(form ? { form } : {}) };
   }
 
   /** A pick made again found nothing better: the book keeps its BookWalker record. */

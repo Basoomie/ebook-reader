@@ -441,9 +441,13 @@ afterEach(() => {
   for (const c of controllers.splice(0)) c.destroy();
 });
 
-const until = async (fn: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
+/** Gives up only after 240 s: a hang, never a slow PC (the tests' own limit is 300 s). */
+const HANG_MS = 240_000;
+
+const until = async (fn: () => boolean) => {
+  const end = Date.now() + HANG_MS;
   while (!fn()) {
+    // eslint-disable-next-line no-restricted-syntax -- gives up only after HANG_MS: a hang
     if (Date.now() > end) throw new Error('timed out');
     await new Promise((r) => setTimeout(r, 10));
   }

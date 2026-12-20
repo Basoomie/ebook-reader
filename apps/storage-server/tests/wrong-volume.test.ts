@@ -787,6 +787,241 @@ describe('ids of another volume: the pass', () => {
     }
   });
 
+  it('rules 4: takes off a 読書メーター listing of the other form with its store ids, and puts the book’s own in its place where proven', async () => {
+    /** A listing's store list as 読書メーター serves it. */
+    const stores = (urls: string[]) =>
+      JSON.stringify({ resources: urls.map((url) => ({ alphabet_name: 'x', url })) });
+    const save = (id: string, urls: string[]) => {
+      const url = `https://bookmeter.com/api/v1/books/${id}/external_book_stores.json`;
+      q.enqueue({ site: 'bookmeter', key: `stores:${id}`, url, priority: 0 }, null);
+      PAGES[url] = stores(urls);
+    };
+    const kino = (isbn: string) => `https://www.kinokuniya.co.jp/f/dsg-01-${isbn}`;
+    const hit = (
+      id: string,
+      title: string,
+      authors: string[],
+      registrations: number,
+      listTitle?: string,
+    ) => ({ id, title, authors, pages: null, registrations, listTitle });
+    // Each book's saved 読書メーター answers (stage 4's facts).
+    const ANSWERS: Record<string, ReturnType<typeof hit>[]> = {
+      // 氷姫 2, a manga holding the novel's listing: the manga's listing (MFコミックス) is in the
+      // answers beside the novel's; the search list's text is cut before the label.
+      m1: [
+        hit('n1', '氷姫 2 (電撃文庫)', ['皐月陽龍'], 900),
+        hit('c1', '氷姫 2 (MFコミックス)', ['椀田 くろ'], 125, '氷姫 2 (MF…'),
+      ],
+      // 蟹船, a novel holding the まんがで読破 listing: its own listing names its Amazon id.
+      t1: [
+        hit('c2', '蟹船 (まんがで読破)', ['多喜二'], 1000),
+        hit('n2', '蟹船', ['多喜二'], 60),
+        hit('n3', '蟹船 (新潮文庫)', ['多喜二'], 6000),
+      ],
+      // カナ, the Kindle text of a novel holding the まんがで読破 listing: the only listing naming its
+      // ISBN names a print book's Amazon page, not its own Kindle id: another edition, never added.
+      t3: [hit('c6', 'カナ (まんがで読破)', ['多喜二'], 1000), hit('n6', 'カナ', ['多喜二'], 60)],
+    };
+    const before = BOOKS.length;
+    const saved = (analysis as unknown as { bookmeterFacts?: unknown }).bookmeterFacts;
+    try {
+      BOOKS.push(
+        {
+          uuid: 'm1',
+          id: 41,
+          title: '氷姫 2',
+          series: '氷姫',
+          authors: ['椀田くろ', '皐月陽龍', 'みすみ'],
+          ids: { bookmeter: 'n1', honto: 'h1', ebookjapan: '827719/A1', unext: 'u1' },
+          tags: ['マンガ'],
+        },
+        {
+          uuid: 't1',
+          id: 42,
+          title: '蟹船',
+          series: null,
+          authors: ['多喜二'],
+          ids: { bookmeter: 'c2', amazon_jp: 'B00KANI000' },
+          tags: ['小説'],
+        },
+        {
+          uuid: 't3',
+          id: 45,
+          title: 'カナ',
+          series: null,
+          authors: ['多喜二'],
+          ids: { bookmeter: 'c6', amazon_jp: 'B00KANA000', isbn: '9784000000147' },
+          tags: ['小説'],
+        },
+        // Calibre names only the novelist on this manga: the novel's record credits everyone it
+        // does, so its label alone is no proof, and its listing's BOOK☆WALKER page is not saved.
+        {
+          uuid: 'm2',
+          id: 43,
+          title: 'ヒモ',
+          series: null,
+          authors: ['暁雪'],
+          ids: { bookmeter: 'n4' },
+          tags: ['マンガ'],
+        },
+        // The listing names the book's own ISBN: judged by its ISBN alone (as before).
+        {
+          uuid: 't2',
+          id: 44,
+          title: '花嫁',
+          series: null,
+          authors: ['春場'],
+          ids: { bookmeter: 'c5', isbn: '9784000000109' },
+          tags: ['小説'],
+        },
+      );
+      save('n1', [
+        kino('9784000000093'),
+        'https://honto.jp/ebook/pd_111.html',
+        'https://ebookjapan.yahoo.co.jp/books/827719/A1',
+      ]);
+      // honto's id on the book is 'h1', not the list's 111: it stays.
+      save('c2', [kino('9784000000116')]);
+      save('n2', ['https://www.amazon.co.jp/dp/B00KANI000']);
+      save('n3', ['https://www.amazon.co.jp/dp/4101084017']);
+      save('n4', [kino('9784000000123')]);
+      save('c5', [kino('9784000000109')]);
+      save('c1', []);
+      save('c6', [kino('9784000000130')]);
+      save('n6', [kino('9784000000147'), 'https://www.amazon.co.jp/dp/4000000146']);
+      OPENBD['9784000000130'] = 'カナ';
+      LABELS['9784000000130'] = 'まんがで読破';
+      CREDITS['9784000000130'] = ['多喜二', 'バンミカス'];
+      OPENBD['9784000000147'] = 'カナ';
+      LABELS['9784000000147'] = '新潮文庫';
+      CREDITS['9784000000147'] = ['多喜二'];
+      OPENBD['9784000000093'] = '氷姫 2';
+      LABELS['9784000000093'] = '電撃文庫';
+      CREDITS['9784000000093'] = ['皐月陽龍', 'みすみ'];
+      OPENBD['9784000000116'] = '蟹船';
+      LABELS['9784000000116'] = 'まんがで読破';
+      CREDITS['9784000000116'] = ['多喜二', 'バンミカス'];
+      OPENBD['9784000000123'] = 'ヒモ';
+      LABELS['9784000000123'] = 'MF文庫J';
+      CREDITS['9784000000123'] = ['暁雪'];
+      OPENBD['9784000000109'] = '花嫁 1';
+      LABELS['9784000000109'] = 'KCDX';
+      CREDITS['9784000000109'] = ['春場'];
+      fetchAll();
+      counted('m1', 1200);
+      counted('t1', 90000);
+      counted('m2', 900);
+      counted('t2', 80000);
+      counted('t3', 90000);
+      (analysis as unknown as { bookmeterFacts: unknown }).bookmeterFacts = (
+        _l: string,
+        u: string,
+      ) => {
+        const b = BOOKS.find((x) => x.uuid === u);
+        if (!b || !ANSWERS[u]) return null;
+        return {
+          book: null,
+          // Stage 4 decided the novelist alone for the manga (as on the books measured).
+          input: {
+            title: b.title,
+            authors: u === 'm1' ? ['皐月陽龍'] : (b.authors ?? []),
+            own: [b.title],
+            // Stage 4's decided reading, as the real manga carry (the chosen rules' tier).
+            ...(u === 'm1'
+              ? { chosen: { series: '氷姫', ix: 2, fmt: 'manga', calTitle: b.title } }
+              : {}),
+          },
+          kind: null,
+          queryTitle: b.title,
+          bookmeter: { hits: ANSWERS[u] },
+          searchRequest: null,
+          storeTitles: [],
+          asin: null,
+        };
+      };
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      const rows = db
+        .prepare(
+          `SELECT calibre_uuid, verdict, why, removals_json, adds_json FROM wrong_volume_books
+           WHERE calibre_uuid IN ('m1', 't1', 'm2', 't2', 't3') ORDER BY calibre_uuid`,
+        )
+        .all();
+      expect(rows).toEqual([
+        {
+          calibre_uuid: 'm1',
+          verdict: 'wrong',
+          why: "its 読書メーター listing is the novel's (電撃文庫)",
+          removals_json: JSON.stringify({ bookmeter: 'n1', ebookjapan: '827719/A1' }),
+          adds_json: JSON.stringify({ bookmeter: 'c1' }),
+        },
+        {
+          calibre_uuid: 'm2',
+          verdict: 'unknown',
+          why: 'nothing to judge',
+          removals_json: null,
+          adds_json: null,
+        },
+        {
+          calibre_uuid: 't1',
+          verdict: 'wrong',
+          why: "its 読書メーター listing is the manga's (まんがで読破)",
+          removals_json: JSON.stringify({ bookmeter: 'c2' }),
+          adds_json: JSON.stringify({ bookmeter: 'n2' }),
+        },
+        // Its own ISBN's record credits only the book's author: kept, and so is its listing.
+        expect.objectContaining({ calibre_uuid: 't2', removals_json: null, adds_json: null }),
+        // The manga's listing goes; the print edition's is not put in its place.
+        expect.objectContaining({
+          calibre_uuid: 't3',
+          verdict: 'wrong',
+          removals_json: JSON.stringify({ bookmeter: 'c6' }),
+          adds_json: null,
+        }),
+      ]);
+      // The change puts the book's own listing in place of the novel's; the other ids stay.
+      const m1 = db
+        .prepare(
+          `SELECT new_json FROM proposed_changes WHERE analysis_id = 'wrong-volume:1' AND calibre_uuid = 'm1'`,
+        )
+        .get() as { new_json: string };
+      expect(JSON.parse(m1.new_json)).toEqual({ bookmeter: 'c1', honto: 'h1', unext: 'u1' });
+      // Another book holds the manga's listing: nothing is put in its place.
+      (analysis as unknown as { heldElsewhere: unknown }).heldElsewhere =
+        () => (k: string, v: string) =>
+          k === 'bookmeter' && v === 'c1';
+      p.again();
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      expect(
+        db
+          .prepare(
+            `SELECT removals_json, adds_json FROM wrong_volume_books WHERE calibre_uuid = 'm1'`,
+          )
+          .get(),
+      ).toEqual({
+        removals_json: JSON.stringify({ bookmeter: 'n1', ebookjapan: '827719/A1' }),
+        adds_json: null,
+      });
+    } finally {
+      BOOKS.splice(before);
+      (analysis as unknown as { bookmeterFacts: unknown }).bookmeterFacts = saved;
+      (analysis as unknown as { heldElsewhere: unknown }).heldElsewhere = () => () => false;
+      for (const x of [
+        '9784000000093',
+        '9784000000116',
+        '9784000000123',
+        '9784000000109',
+        '9784000000130',
+        '9784000000147',
+      ]) {
+        delete OPENBD[x];
+        delete LABELS[x];
+        delete CREDITS[x];
+      }
+    }
+  });
+
   it('takes off Amazon and Natively ids of the other kind of edition, proven by their credits', async () => {
     const natPage = (type: string, credits: string, isbn = '') =>
       `<div class="item-type">${type}</div><div class="author-display" title="${credits}"></div>` +
@@ -1089,5 +1324,142 @@ describe('ids of another volume: the pass', () => {
     await run(p, (ph) => ph === 'decide', '1.7.0');
     expect(asked).toBe(0);
     expect(p.state().progress.phase).toBe('ask');
+  });
+
+  it('rules 3: takes off a BOOK☆WALKER id whose own saved page is another author’s book', async () => {
+    const bw = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+    const page = (title: string, credits: [string, string][], kw: string) =>
+      `<script type="application/ld+json">${JSON.stringify({ name: title })}</script>` +
+      `<meta name="keywords" content="${kw}">` +
+      `<dl class="t-c-product-main-data__authors">${credits
+        .map(([r, n]) => `<dt>${r}</dt><dd><a href="#">${n}</a></dd>`)
+        .join('')}</dl>`;
+    /** A page stage 4 saved (the fetch cache). */
+    const save = (id: string, html: string) => {
+      const url = `https://bookwalker.jp/de${id}/`;
+      q.enqueue({ site: 'bookwalker', key: url, url, priority: 0 }, null);
+      PAGES[url] = html;
+    };
+    const before = BOOKS.length;
+    try {
+      BOOKS.push(
+        // 視線 by 石沢英太郎 holding 永嶋恵美's 視線 (stage 4 picked the page by its title).
+        {
+          uuid: 'a1',
+          id: 31,
+          title: '視線',
+          series: null,
+          authors: ['石沢英太郎'],
+          ids: { bookwalker: bw(1), amazon_jp: 'B093GZ9CJW' },
+        },
+        // The same person under another form of a character: kept.
+        {
+          uuid: 'a2',
+          id: 32,
+          title: '神様ゲーム',
+          series: null,
+          authors: ['宮﨑柊羽'],
+          ids: { bookwalker: bw(2) },
+        },
+        // The page names only the translator: nothing proven, kept.
+        {
+          uuid: 'a3',
+          id: 33,
+          title: 'ランボオ詩集',
+          series: null,
+          authors: ['ランボー'],
+          ids: { bookwalker: bw(3) },
+        },
+        // Its page was never saved: not judged.
+        {
+          uuid: 'a4',
+          id: 34,
+          title: '砂の魚',
+          series: null,
+          authors: ['二一'],
+          ids: { bookwalker: bw(4) },
+        },
+        // Calibre's author is the odd one out: the book's own Amazon record credits the page's.
+        {
+          uuid: 'a5',
+          id: 35,
+          title: 'グイン・サーガ143',
+          series: null,
+          authors: ['栗本薫'],
+          ids: { bookwalker: bw(5) },
+        },
+      );
+      save(
+        bw(1),
+        page('視線', [['著', '永嶋恵美']], '視線,シセン,永嶋恵美,光文社文庫,文芸・小説,電子書籍'),
+      );
+      save(
+        bw(2),
+        page(
+          '神様ゲーム',
+          [['著者', '宮崎柊羽']],
+          '神様ゲーム,カミサマゲーム,宮崎柊羽,角川スニーカー文庫,ライトノベル,電子書籍',
+        ),
+      );
+      save(
+        bw(3),
+        page(
+          'ランボオ詩集',
+          [['訳', '中原中也']],
+          'ランボオ詩集,ランボオシシュウ,中原中也,文芸・小説,電子書籍',
+        ),
+      );
+      save(
+        bw(5),
+        page(
+          'グイン・サーガ143',
+          [['著', '五代ゆう']],
+          'グイン・サーガ143,グインサーガ,五代ゆう,ハヤカワ文庫JA,文芸・小説,電子書籍',
+        ),
+      );
+      fetchAll();
+      (analysis as unknown as { loadOnline: (l: string, u: string) => unknown }).loadOnline = (
+        _l,
+        u,
+      ) => (u === 'a5' ? { amazon: { product: { authors: [{ name: '五代 ゆう' }] } } } : null);
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      const rows = db
+        .prepare(
+          `SELECT calibre_uuid, verdict, why, removals_json, ids_json FROM wrong_volume_books
+           WHERE calibre_uuid LIKE 'a_' ORDER BY calibre_uuid`,
+        )
+        .all() as { calibre_uuid: string; verdict: string; removals_json: string | null }[];
+      expect(rows.map((r) => [r.calibre_uuid, r.verdict, r.removals_json])).toEqual([
+        ['a1', 'wrong', JSON.stringify({ bookwalker: bw(1) })],
+        ['a2', 'unknown', null],
+        ['a3', 'unknown', null],
+        ['a4', 'unknown', null],
+        ['a5', 'unknown', null],
+      ]);
+      expect(rows[0]).toMatchObject({
+        why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
+        ids_json: JSON.stringify({
+          bookwalker: {
+            title: '視線 (永嶋恵美; this book is by 石沢英太郎)',
+            verdict: 'wrong',
+            why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
+          },
+        }),
+      });
+      // The change takes off only that id.
+      const props = db
+        .prepare(
+          `SELECT new_json, evidence_json FROM proposed_changes WHERE calibre_uuid = 'a1' AND state = 'proposed'`,
+        )
+        .all() as { new_json: string; evidence_json: string }[];
+      expect(
+        props.map((r) => [JSON.parse(r.new_json), JSON.parse(r.evidence_json).removed]),
+      ).toEqual([[{ amazon_jp: 'B093GZ9CJW' }, { bookwalker: bw(1) }]]);
+    } finally {
+      BOOKS.splice(before);
+      (analysis as unknown as { loadOnline: () => null }).loadOnline = () => null;
+    }
   });
 });

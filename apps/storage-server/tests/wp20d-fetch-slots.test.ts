@@ -237,7 +237,7 @@ describe('parallel fetchers through the routes (temporary)', () => {
   let token: string;
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     await made.setup();
     openSites(env.cleanupDb);

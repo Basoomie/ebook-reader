@@ -282,7 +282,7 @@ describe('offline Library answers like the server (real server)', () => {
       expect(await allBooks(offline, plain), `${q} default`).toEqual(await allBooks(api, plain));
       expect(await offline.count(plain), `${q} count`).toBe(await api.count(plain));
     }
-  }, 300_000);
+  });
 
   it('the library picker, open groups (series order unless sorted) and scopes', async () => {
     const cases: (BookListQuery & { sort?: ServerSort<string> })[] = [
@@ -338,7 +338,7 @@ describe('offline Library answers like the server (real server)', () => {
       const lib = { by, library: 'lib2' };
       expect(await allGroups(offline, lib)).toEqual(await allGroups(api, lib));
     }
-  }, 300_000);
+  });
 
   it('lookups (a list in its own order) and the summaries themselves', async () => {
     const ids = [bookIds[21], bookIds[2], bookIds[22], bookIds[6], bookIds[2], randomUUID()];

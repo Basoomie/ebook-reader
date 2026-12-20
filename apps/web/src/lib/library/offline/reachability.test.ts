@@ -35,7 +35,7 @@ describe('Reachability', () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 503 }));
     const r = new Reachability(fetchImpl);
     r.markUnreachable();
-    await expect(r.check('http://nas:3081', 5)).resolves.toBe(true);
+    await expect(r.check('http://nas:3081', 3600)).resolves.toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('http://nas:3081/api/v1/health');
@@ -56,7 +56,7 @@ describe('Reachability', () => {
 
   it('counts a network error as unreachable', async () => {
     const r = new Reachability(vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
-    await expect(r.check('http://nas:3081', 5)).resolves.toBe(false);
+    await expect(r.check('http://nas:3081', 3600)).resolves.toBe(false);
     expect(r.knownUnreachable()).toBe(true);
   });
 
@@ -64,12 +64,12 @@ describe('Reachability', () => {
     let answer: (r: Response) => void = () => {};
     const fetchImpl = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
     const r = new Reachability(fetchImpl);
-    const a = r.check('http://nas:3081', 5);
-    const b = r.check('http://nas:3081', 5);
+    const a = r.check('http://nas:3081', 3600);
+    const b = r.check('http://nas:3081', 3600);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     answer(new Response('{}'));
     await expect(Promise.all([a, b])).resolves.toEqual([true, true]);
-    void r.check('http://nas:3081', 5);
+    void r.check('http://nas:3081', 3600);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
@@ -148,7 +148,7 @@ describe('serverWorthAskingNow (Enrich)', () => {
     r.markUnreachable();
     await expect(serverWorthAskingNow(r, 'http://nas:3081', 5, true)).resolves.toBe(false);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(r.knownUnreachable()).toBe(false));
+    await vi.waitFor(() => expect(r.knownUnreachable()).toBe(false), { timeout: 240_000 });
     // The next tap asks.
     await expect(serverWorthAskingNow(r, 'http://nas:3081', 5, true)).resolves.toBe(true);
   });

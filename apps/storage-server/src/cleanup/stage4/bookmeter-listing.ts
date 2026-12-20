@@ -34,7 +34,7 @@
  * again, an identifier other than `bookmeter` is added, changed or removed.
  */
 import type Database from 'better-sqlite3';
-import { proposalCountsByState } from '../proposal-counts';
+import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
 import { loadGold, mapLabeledIds } from '../stage2-gate';
@@ -42,6 +42,8 @@ import type { Stage2Batches } from '../stage2-batches';
 import { getSettings } from '../settings';
 import { bookmeterAnswers, type BookmeterFacts, type Stage4Analysis } from './analysis';
 import { judge, mainTitle, type Gold } from './bookmeter-rules';
+import { listingText, sameBook } from './bookmeter-same';
+import { nfkc } from './ref-text';
 import type { FetchQueue } from './queue';
 import {
   BOOKMETER_AUTHOR_SEARCH_KEY,
@@ -110,6 +112,22 @@ export function refusedWaitMs(retries: number): number {
 }
 const ANALYSIS_PREFIX = 'bookmeter-listing:';
 export const listingAnalysisId = (run: number): string => `${ANALYSIS_PREFIX}${run}`;
+/**
+ * The daily pass (one pipeline P3): the card's own search and pick for the books a new-arrivals
+ * run added (and, once, every book with a saved id the card's run never looked at). Its rows
+ * are under `<library>#new`; its changes under `bookmeter-listing:new:<run>`. Every book of
+ * each such book's first author is queued with it, so an author's walk stops where the card's
+ * whole-library run stops it; a change is proposed only for the pass's own books.
+ */
+export const BL_NEW_KEY = '#new';
+const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
+/**
+ * The rules' version (this pass's pick and store-links.ts / bookmeter-same.ts behind it). The
+ * daily pass writes only while the card is On and the version the user passed a whole-library
+ * spot check under is this one (bookmeter_listing_state.approved_rules);
+ * tests/pipeline-p3.test.ts pins the rule files to it.
+ */
+export const BL_RULES_VERSION = 1;
 
 export const bookmeterUrl = (id: string): string => `https://bookmeter.com/books/${id}`;
 
@@ -160,12 +178,14 @@ export function decideListing(
   const j = judgeBookmeter(hits, book);
   // Second look (bookmeter-listings.md 8): today's checks, plus every other listing of the same
   // book once the book's own listing is known (a listing the checks take, or the saved one).
-  const listings = bookListings(hits, book, j, saved);
-  const taken = listings.map((l) => l.hit);
-  const best = mostRegistered(taken);
   const si = hits.findIndex((h) => h.id === saved);
   const savedHit = si >= 0 ? hits[si] : null;
   const savedGuard = si >= 0 ? j.guard[si] : null;
+  const listings = bookListings(hits, book, j, saved);
+  if (savedHit && savedGuard === null)
+    listings.push(...kanjiNumberListings(hits, book, j, savedHit, listings));
+  const taken = listings.map((l) => l.hit);
+  const best = mostRegistered(taken);
   const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
     state,
     saved: savedHit ? listingOf(savedHit) : null,
@@ -180,6 +200,95 @@ export function decideListing(
   if (savedGuard) return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+const KANJI_NUMBER = /([(（])\s*([一二三四五六七八九十]{1,3})\s*([)）])/gu;
+const KANJI_DIGITS: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+/** 「（十二）」 as 「(12)」: a kanji number standing alone in brackets, written as its digits. */
+export function kanjiParensAsDigits(t: string): string {
+  return t.replace(KANJI_NUMBER, (_m, open: string, k: string, close: string) => {
+    let v = 0;
+    let cur = 0;
+    for (const ch of k) {
+      if (ch === '十') {
+        v += (cur || 1) * 10;
+        cur = 0;
+      } else cur = KANJI_DIGITS[ch] ?? 0;
+    }
+    return `${open}${v + cur}${close}`;
+  });
+}
+
+/** A listing's imprint: its last bracket that is no number, its code and marks aside. */
+export function listingLabel(title: string): string {
+  const groups = [...nfkc(title).matchAll(/\(([^()]*)\)/gu)].map((m) => m[1].trim());
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i].replace(/(?:\s+\S{1,2})?\s+[0-9][0-9-]*$/u, '').replace(/[・･\s]/gu, '');
+    if (g.length >= 2 && !/^[0-9一二三四五六七八九十上中下]+$/u.test(g)) return g;
+  }
+  return '';
+}
+
+/** The words after a title's last number (its volume's subtitle), as a key; '' when none. */
+function afterNumber(title: string): string {
+  const t = listingText(kanjiParensAsDigits(title));
+  const all = [...t.matchAll(/[0-9]+/gu)];
+  const last = all[all.length - 1];
+  if (!last) return '';
+  return t.slice(last.index + last[0].length).replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+/**
+ * Listings that are the book once a kanji number alone in brackets is read as its digits
+ * (三国志（二） = 三国志 (2)), which the shared check does not do: the card took another
+ * edition's 「新装版 三国志(二)」 (5 volumes) for 三国志（二） of 吉川英治歴史時代文庫 (8) and
+ * never saw that edition's own 「三国志 (2)」 (2026-12-16). Taken only with a second sign that it
+ * is the same volume, because two editions may cut a work into different volumes: the saved
+ * listing's own imprint, or the same subtitle after the number. Without one, measured on a copy
+ * of 2026-12-15, it took 風と共に去りぬ（一） (岩波文庫, 6 volumes) to 新潮文庫's (1) of 5 and
+ * 存在と時間1 (古典新訳文庫, 8) to 岩波文庫's (一) of 4. Only the title as written; never a
+ * listing a guard set aside.
+ */
+function kanjiNumberListings(
+  hits: BookmeterHit[],
+  book: BookmeterBook,
+  j: ReturnType<typeof judgeBookmeter>,
+  savedHit: BookmeterHit,
+  have: BookListing[],
+): BookListing[] {
+  const marked = (t: string) => /[(（]\s*[一二三四五六七八九十]{1,3}\s*[)）]/u.test(t);
+  const own = (book.own ?? [book.title]).filter((t): t is string => typeof t === 'string');
+  const sb = {
+    title: kanjiParensAsDigits(book.title),
+    authors: book.authors,
+    series: book.chosen?.series ?? null,
+    fmt: book.chosen ? book.chosen.fmt : undefined,
+    own: own.map(kanjiParensAsDigits),
+  };
+  const label = listingLabel(savedHit.title);
+  const sub = afterNumber(book.title);
+  const out: BookListing[] = [];
+  hits.forEach((h, i) => {
+    if (j.tier[i] !== null || j.guard[i] !== null || have.some((l) => l.hit === h)) return;
+    if (!marked(h.title) && !marked(book.title)) return;
+    const s = sameBook({ ...h, title: kanjiParensAsDigits(h.title) }, sb);
+    if (s.fails.length !== 0 || s.how !== 'as-written') return;
+    const sameLabel = label !== '' && listingLabel(h.title) === label;
+    const sameSubtitle = [...sub].length >= 3 && afterNumber(h.title) === sub;
+    if (sameLabel || sameSubtitle) out.push({ hit: h, via: 'as-written' });
+  });
+  return out;
 }
 
 /** The answers merged in order, each listing once (see decideListing). */
@@ -207,6 +316,10 @@ export function replaceBookmeter(
 
 export interface BlProgress {
   run: number;
+  /** The rules' version the run was made under (BL_RULES_VERSION). */
+  rules?: number;
+  /** The daily pass: its own books (the scope) and whether their authors are all queued. */
+  daily?: { books: number; scopeQueued: boolean; closed: boolean };
   /** BL_SEARCH_VERSION the run's search step follows (missing = 1). */
   searchVersion?: number;
   libraryId: string | null;
@@ -357,6 +470,8 @@ export interface BookmeterListingDeps {
   writeWait: (libraryId: string) => string | null;
   /** The labeled books' file (stage 4's gate), for the labeled line on the card. */
   referenceFile: () => string | null;
+  /** The daily pass (one pipeline P3): see BL_NEW_KEY. */
+  scoped?: boolean;
   log?: (m: string) => void;
 }
 
@@ -391,6 +506,20 @@ export class BookmeterListings {
     return this.deps.targetLibrary() ?? '';
   }
 
+  private readonly scoped: boolean;
+  /** The key of the pass's own rows (state, books, walks, waiters, spot). */
+  private k(lib: string): string {
+    return this.scoped && lib ? `${lib}${BL_NEW_KEY}` : lib;
+  }
+  private key(): string {
+    return this.k(this.lib());
+  }
+  private aid(run: number): string {
+    return this.scoped ? `${NEW_PREFIX}${run}` : listingAnalysisId(run);
+  }
+  /** The daily pass looked for its backlog (once per library per server start). */
+  private readonly backlogLooked = new Set<string>();
+
   private readonly db: Database.Database;
   private saved: {
     lib: string;
@@ -400,24 +529,39 @@ export class BookmeterListings {
 
   constructor(private readonly deps: BookmeterListingDeps) {
     this.db = deps.db;
+    this.scoped = deps.scoped === true;
   }
 
   state(): BlState0 {
-    return getBlState(this.db, this.lib());
+    return getBlState(this.db, this.key());
+  }
+
+  /** The rules' version the user passed a whole-library spot check under (null = none yet). */
+  approvedRules(): number | null {
+    const r = this.db
+      .prepare('SELECT approved_rules AS v FROM bookmeter_listing_state WHERE library_id = ?')
+      .get(this.lib()) as { v: number | null } | undefined;
+    return r?.v ?? null;
   }
 
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: BlMode): void {
+    if (this.scoped) throw new Error('The daily pass follows the card’s setting');
     if (mode === 'on' && !this.spotPassed())
       throw new Error('On needs the spot check first: every one of its books marked, none wrong');
     this.db
       .prepare(
         `INSERT OR IGNORE INTO bookmeter_listing_state (library_id, updated_at) VALUES (?, 0)`,
       )
-      .run(this.lib());
+      .run(this.key());
     this.db
       .prepare('UPDATE bookmeter_listing_state SET mode = ?, updated_at = ? WHERE library_id = ?')
-      .run(mode, Date.now(), this.lib());
+      .run(mode, Date.now(), this.key());
+    // The spot check passed for a run made under today's rules: they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === BL_RULES_VERSION)
+      this.db
+        .prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?')
+        .run(BL_RULES_VERSION, this.lib());
     this.deps.log?.(`Bookmeter links: ${mode === 'analyse' ? 'Preview' : mode}`);
   }
 
@@ -426,6 +570,7 @@ export class BookmeterListings {
    * are being written. What was written stays; open proposals never written are removed.
    */
   again(): void {
+    if (this.scoped) throw new Error('The daily pass runs with each new-arrivals run');
     const p = this.state().progress;
     if (p.phase === 'write') throw new Error('The links are being written: wait for that to end');
     this.startRun(emptyBlProgress(p.run + 1, null));
@@ -434,21 +579,24 @@ export class BookmeterListings {
 
   private startRun(fresh: BlProgress): void {
     const db = this.db;
+    fresh.rules = BL_RULES_VERSION;
     db.transaction(() => {
+      // The card's new run withdraws the daily pass's open changes too; the daily pass only its own.
       db.prepare(
         `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
-           AND analysis_id LIKE '${ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
+           AND analysis_id LIKE '${this.scoped ? NEW_PREFIX : ANALYSIS_PREFIX}%' AND state = 'proposed' AND batch_id IS NULL`,
       ).run(this.lib());
-      db.prepare('DELETE FROM bookmeter_listing_books WHERE library_id = ?').run(this.lib());
-      db.prepare('DELETE FROM bookmeter_listing_waiters WHERE library_id = ?').run(this.lib());
-      db.prepare('DELETE FROM bookmeter_author_walks WHERE library_id = ?').run(this.lib());
-      db.prepare('DELETE FROM bookmeter_listing_spot WHERE library_id = ?').run(this.lib());
-      saveProgress(db, this.lib(), fresh);
+      db.prepare('DELETE FROM bookmeter_listing_books WHERE library_id = ?').run(this.key());
+      db.prepare('DELETE FROM bookmeter_listing_waiters WHERE library_id = ?').run(this.key());
+      db.prepare('DELETE FROM bookmeter_author_walks WHERE library_id = ?').run(this.key());
+      db.prepare('DELETE FROM bookmeter_listing_spot WHERE library_id = ?').run(this.key());
+      saveProgress(db, this.key(), fresh);
     })();
   }
 
   /** One step of the pass; 'idle' when there is nothing to do now. */
   async step(): Promise<BlStep> {
+    if (this.scoped) return this.dailyStep();
     const st = this.state();
     if (st.mode === 'off') return 'idle';
     const lib = this.deps.targetLibrary();
@@ -482,9 +630,185 @@ export class BookmeterListings {
       const ms = performance.now() - t;
       p.times[phase] = (p.times[phase] ?? 0) + ms;
       if (phase !== 'write' && ms > p.longestStepMs) p.longestStepMs = Math.round(ms);
-      saveProgress(this.db, this.lib(), p);
+      saveProgress(this.db, this.key(), p);
     }
     return r;
+  }
+
+  /**
+   * One step of the daily pass. It follows the card: Off = nothing; it writes only while the
+   * card is On and today's rules are the ones the user passed a spot check under, else it lists.
+   */
+  private async dailyStep(): Promise<BlStep> {
+    const lib = this.deps.targetLibrary();
+    if (!lib) return 'idle';
+    const card = getBlState(this.db, lib);
+    if (card.mode === 'off') return 'idle';
+    const write = card.mode === 'on' && this.approvedRules() === BL_RULES_VERSION;
+    let st = this.state();
+    const mode: BlMode = write ? 'on' : 'analyse';
+    if (st.mode !== mode) {
+      this.db
+        .prepare('UPDATE bookmeter_listing_state SET mode = ?, updated_at = ? WHERE library_id = ?')
+        .run(mode, Date.now(), this.key());
+      st = this.state();
+    }
+    let p = st.progress;
+    // The card left On (or its rules are no longer the approved ones) while the pass wrote: what
+    // is not written stays listed, and the pass ends so the next books are looked at.
+    if (p.libraryId === lib && p.phase === 'write' && !write) {
+      this.next(p, 'done');
+      this.closeDaily(lib, p);
+      saveProgress(this.db, this.key(), p);
+    }
+    if (p.libraryId !== lib || p.phase === 'done') {
+      if (p.libraryId === lib && p.daily && !p.daily.closed) this.closeDaily(lib, p);
+      if (!this.startNext(lib, p, write)) return 'idle';
+      st = this.state();
+      p = st.progress;
+    }
+    p.startedAt ??= Date.now();
+    p.phaseStartedAt ??= Date.now();
+    const phase = p.phase;
+    const t = performance.now();
+    let r: BlStep;
+    try {
+      r = await this.phaseStep(st, p, lib);
+      if (p.phase === 'done') {
+        this.closeDaily(lib, p);
+        r = 'more';
+      }
+    } finally {
+      const ms = performance.now() - t;
+      p.times[phase] = (p.times[phase] ?? 0) + ms;
+      if (phase !== 'write' && ms > p.longestStepMs) p.longestStepMs = Math.round(ms);
+      saveProgress(this.db, this.key(), p);
+    }
+    return r;
+  }
+
+  /** The pass's books were looked at: each is recorded with the saved id it was looked at with. */
+  private closeDaily(lib: string, p: BlProgress): void {
+    this.db
+      .prepare(
+        `UPDATE bookmeter_listing_queue SET state = 'looked', updated_at = ?,
+           saved_id = COALESCE((SELECT b.saved_id FROM bookmeter_listing_books b
+             WHERE b.library_id = ? AND b.calibre_uuid = bookmeter_listing_queue.calibre_uuid), '')
+         WHERE library_id = ? AND state = 'scope'`,
+      )
+      .run(Date.now(), this.k(lib), lib);
+    if (p.daily) p.daily.closed = true;
+    this.saved = null;
+    this.deps.log?.(`Bookmeter links: the daily pass ${p.run} is done`);
+  }
+
+  /** The daily new-arrivals run hands over its books (its phase `ids`); the pass works beside it. */
+  noteRun(uuids: string[]): number {
+    const lib = this.deps.targetLibrary();
+    if (!this.scoped || !lib || !uuids.length) return 0;
+    const put = this.db.prepare(
+      `INSERT INTO bookmeter_listing_queue (library_id, calibre_uuid, state, saved_id, updated_at)
+       VALUES (?, ?, 'queued', NULL, ?)
+       ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at
+         WHERE bookmeter_listing_queue.state = 'looked'`,
+    );
+    const now = Date.now();
+    let n = 0;
+    this.db.transaction(() => {
+      for (const u of new Set(uuids)) n += put.run(lib, u, now).changes;
+    })();
+    return n;
+  }
+
+  /**
+   * The books with a saved id that neither the card's run nor a daily pass looked at with that
+   * id (added since, or their id saved or changed since). None while the card has not listed
+   * every book of a run for the library (that run looks at them itself).
+   */
+  backlog(lib: string): string[] {
+    const card = getBlState(this.db, lib).progress;
+    if (card.libraryId !== lib || !card.search.enqueued) return [];
+    const seen = new Map<string, string>();
+    for (const r of this.db
+      .prepare(
+        'SELECT calibre_uuid AS u, saved_id AS s FROM bookmeter_listing_books WHERE library_id = ?',
+      )
+      .iterate(lib) as IterableIterator<{ u: string; s: string }>)
+      seen.set(r.u, r.s);
+    const looked = new Map<string, string | null>();
+    for (const r of this.db
+      .prepare(
+        `SELECT calibre_uuid AS u, saved_id AS s FROM bookmeter_listing_queue WHERE library_id = ? AND state = 'looked'`,
+      )
+      .iterate(lib) as IterableIterator<{ u: string; s: string | null }>)
+      looked.set(r.u, r.s);
+    return this.deps.analysis
+      .bookmeterSaved(lib)
+      .filter((b) => seen.get(b.uuid) !== b.saved && looked.get(b.uuid) !== b.saved)
+      .map((b) => b.uuid);
+  }
+
+  /** Starts the next daily pass when books wait for it. */
+  private startNext(lib: string, p: BlProgress, write: boolean): boolean {
+    const db = this.db;
+    const waits = !!db
+      .prepare(
+        `SELECT 1 FROM bookmeter_listing_queue WHERE library_id = ? AND state IN ('queued', 'scope') LIMIT 1`,
+      )
+      .get(lib);
+    // Changes an earlier pass listed and never wrote: made again with the next pass, and by
+    // themselves once the card is On under today's rules.
+    const listed = (
+      db
+        .prepare(
+          `SELECT DISTINCT calibre_uuid AS u FROM proposed_changes INDEXED BY proposed_changes_counts
+           WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'identifiers'
+             AND analysis_id LIKE '${NEW_PREFIX}%' AND batch_id IS NULL`,
+        )
+        .all(lib) as { u: string }[]
+    ).map((r) => r.u);
+    // The backlog starts the first pass by itself, looked for once per library per server start.
+    const seed = this.backlogLooked.has(lib) ? [] : this.backlog(lib);
+    this.backlogLooked.add(lib);
+    if (!waits && !seed.length && !(write && listed.length)) return false;
+    const fresh = emptyBlProgress(p.libraryId === lib ? p.run + 1 : 1, lib);
+    const now = Date.now();
+    db.transaction(() => {
+      const put = db.prepare(
+        `INSERT INTO bookmeter_listing_queue (library_id, calibre_uuid, state, saved_id, updated_at)
+         VALUES (?, ?, 'queued', NULL, ?)
+         ON CONFLICT(library_id, calibre_uuid) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at`,
+      );
+      for (const u of seed) put.run(lib, u, now);
+      for (const u of listed) put.run(lib, u, now);
+      db.prepare(
+        `UPDATE bookmeter_listing_queue SET state = 'scope', updated_at = ? WHERE library_id = ? AND state = 'queued'`,
+      ).run(now, lib);
+      fresh.daily = {
+        books: (
+          db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM bookmeter_listing_queue WHERE library_id = ? AND state = 'scope'`,
+            )
+            .get(lib) as { n: number }
+        ).n,
+        scopeQueued: false,
+        closed: false,
+      };
+      this.startRun(fresh);
+    })();
+    this.deps.log?.(
+      `Bookmeter links: the daily pass ${fresh.run} starts (${fresh.daily?.books ?? 0} books${seed.length ? `, ${seed.length} of them never looked at before` : ''})`,
+    );
+    return true;
+  }
+
+  private inScope(lib: string, uuid: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM bookmeter_listing_queue WHERE library_id = ? AND calibre_uuid = ? AND state = 'scope'`,
+      )
+      .get(lib, uuid);
   }
 
   private next(p: BlProgress, phase: BlPhase): void {
@@ -576,7 +900,7 @@ export class BookmeterListings {
            author = COALESCE(excluded.author, author)`,
       )
       .run(
-        lib,
+        this.k(lib),
         uuid,
         calibreId,
         labeled ? 1 : 0,
@@ -609,9 +933,10 @@ export class BookmeterListings {
     const a = this.deps.analysis;
     a.loadSnapshot(lib);
     const t0 = performance.now();
+    if (this.scoped && p.daily && !p.daily.scopeQueued) return this.queueScope(p, lib, t0);
     if (!p.search.enqueued) {
       const all = this.savedBooks(lib);
-      p.books = all.length;
+      if (!this.scoped) p.books = all.length;
       let i = 0;
       if (p.cursor) {
         let lo = 0;
@@ -638,41 +963,55 @@ export class BookmeterListings {
          VALUES (?, ?, ?, 0, 'wait', 0, ?)
          ON CONFLICT (library_id, author) DO UPDATE SET stop = MIN(stop, excluded.stop)`,
       );
+      // The daily pass: the other books of its books' authors only (their saved listings set
+      // where each author's walk stops, as in the card's run); its own books are queued already.
+      const mate = this.scoped;
+      const hasWalk = db.prepare(
+        'SELECT 1 FROM bookmeter_author_walks WHERE library_id = ? AND author = ?',
+      );
+      const hasRow = db.prepare(
+        'SELECT 1 FROM bookmeter_listing_books WHERE library_id = ? AND calibre_uuid = ?',
+      );
+      const one = (b: { uuid: string; calibreId: number; saved: string }): void => {
+        const labeled =
+          (labeledOf.get(lib, b.uuid) as { labeled: number } | undefined)?.labeled === 1;
+        if (this.isYours(lib, b.uuid)) {
+          if (!mate) this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'yours', null);
+          return;
+        }
+        const f = a.bookmeterFacts(lib, b.uuid);
+        if (!f) {
+          if (!mate) this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'nofacts', null);
+          return;
+        }
+        const author = bookmeterAuthor(f.input.authors);
+        if (mate && (!author || !hasWalk.get(this.k(lib), author))) return;
+        const stored = this.answersOf(f, null);
+        if (!author) {
+          // No author to walk: the stored searches are all there is (counted on the card).
+          p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
+          const d = decideListing(b.saved, stored, f.input);
+          this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
+          return;
+        }
+        // What a better listing must beat: the saved listing's count (unknown: walk to the cap).
+        const savedHit = stored.find((h) => h.id === b.saved);
+        const stop =
+          typeof savedHit?.registrations === 'number' && savedHit.registrations >= 0
+            ? savedHit.registrations
+            : 0;
+        this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'search', null, author);
+        walk.run(this.k(lib), author, stop, Date.now());
+        p.search.asked++;
+      };
       db.transaction(() => {
         for (; i < all.length; i++) {
           if (performance.now() - t0 > SLICE_MS) break;
           const b = all[i];
           p.cursor = b.uuid;
           p.search.looked++;
-          const labeled =
-            (labeledOf.get(lib, b.uuid) as { labeled: number } | undefined)?.labeled === 1;
-          if (this.isYours(lib, b.uuid)) {
-            this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'yours', null);
-            continue;
-          }
-          const f = a.bookmeterFacts(lib, b.uuid);
-          if (!f) {
-            this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'nofacts', null);
-            continue;
-          }
-          const stored = this.answersOf(f, null);
-          const author = bookmeterAuthor(f.input.authors);
-          if (!author) {
-            // No author to walk: the stored searches are all there is (counted on the card).
-            p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-            const d = decideListing(b.saved, stored, f.input);
-            this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
-            continue;
-          }
-          // What a better listing must beat: the saved listing's count (unknown: walk to the cap).
-          const savedHit = stored.find((h) => h.id === b.saved);
-          const stop =
-            typeof savedHit?.registrations === 'number' && savedHit.registrations >= 0
-              ? savedHit.registrations
-              : 0;
-          this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, 'search', null, author);
-          walk.run(lib, author, stop, Date.now());
-          p.search.asked++;
+          if (mate && hasRow.get(this.k(lib), b.uuid)) continue;
+          one(b);
         }
       })();
       return 'more';
@@ -683,7 +1022,7 @@ export class BookmeterListings {
         `SELECT author FROM bookmeter_author_walks INDEXED BY bookmeter_author_walks_state
          WHERE library_id = ? AND state = 'wait' LIMIT 200`,
       )
-      .all(lib) as { author: string }[];
+      .all(this.k(lib)) as { author: string }[];
     if (waiting.length) {
       db.transaction(() => {
         for (const w of waiting) {
@@ -700,7 +1039,7 @@ export class BookmeterListings {
          FROM bookmeter_listing_waiters w JOIN fetch_requests r ON r.id = w.request_id
          WHERE w.ready = 1 AND w.library_id = ? LIMIT 100`,
       )
-      .all(lib) as { request_id: number; waiter: string; rstate: string; rkey: string }[];
+      .all(this.k(lib)) as { request_id: number; waiter: string; rstate: string; rkey: string }[];
     const cap = Math.max(1, getSettings(db).fetch.bookmeterAuthorPages ?? 8);
     for (const w of ready) {
       if (performance.now() - t0 > SLICE_MS) break;
@@ -708,7 +1047,7 @@ export class BookmeterListings {
         // A book's own search from a run of version 2: nothing waits on it now.
         db.prepare(
           'DELETE FROM bookmeter_listing_waiters WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
-        ).run(w.request_id, lib, w.waiter);
+        ).run(w.request_id, this.k(lib), w.waiter);
         continue;
       }
       const author = w.waiter.slice(AUTHOR_WAITER.length);
@@ -716,7 +1055,7 @@ export class BookmeterListings {
         .prepare(
           'SELECT stop, pages, retries, first_reg FROM bookmeter_author_walks WHERE library_id = ? AND author = ?',
         )
-        .get(lib, author) as
+        .get(this.k(lib), author) as
         | { stop: number; pages: number; retries: number; first_reg: number | null }
         | undefined;
       const page = Number(w.rkey.slice(w.rkey.lastIndexOf('\n') + 1)) || 1;
@@ -733,15 +1072,15 @@ export class BookmeterListings {
           );
           db.prepare(
             'UPDATE bookmeter_listing_waiters SET ready = 0 WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
-          ).run(w.request_id, lib, w.waiter);
+          ).run(w.request_id, this.k(lib), w.waiter);
           db.prepare(
             'UPDATE bookmeter_author_walks SET retries = ?, updated_at = ? WHERE library_id = ? AND author = ?',
-          ).run(retries, Date.now(), lib, author);
+          ).run(retries, Date.now(), this.k(lib), author);
           return;
         }
         db.prepare(
           'DELETE FROM bookmeter_listing_waiters WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
-        ).run(w.request_id, lib, w.waiter);
+        ).run(w.request_id, this.k(lib), w.waiter);
         if (!walk) return;
         p.search.answered++;
         if (w.rstate === 'gone') {
@@ -756,7 +1095,7 @@ export class BookmeterListings {
           this.deps.queue.requeue(w.request_id, BL_PRIORITY - 1);
           db.prepare(
             'INSERT OR REPLACE INTO bookmeter_listing_waiters (request_id, library_id, calibre_uuid, ready) VALUES (?, ?, ?, 0)',
-          ).run(w.request_id, lib, w.waiter);
+          ).run(w.request_id, this.k(lib), w.waiter);
           return;
         }
         const hits = parseBookmeterSearch(body);
@@ -772,7 +1111,7 @@ export class BookmeterListings {
           );
           db.prepare(
             'UPDATE bookmeter_author_walks SET pages = ?, retries = 0, first_reg = ?, left_pages = ?, updated_at = ? WHERE library_id = ? AND author = ?',
-          ).run(page, firstReg, left, Date.now(), lib, author);
+          ).run(page, firstReg, left, Date.now(), this.k(lib), author);
           this.askPage(lib, author, page + 1);
         } else this.endWalk(p, lib, author, page);
       })();
@@ -787,7 +1126,7 @@ export class BookmeterListings {
           `SELECT COUNT(*) AS n FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
            WHERE library_id = ? AND state = 'search'`,
         )
-        .get(lib) as { n: number }
+        .get(this.k(lib)) as { n: number }
     ).n;
     if (open === 0) {
       p.propose.total = this.countState(lib, 'change');
@@ -797,12 +1136,80 @@ export class BookmeterListings {
     return ready.length || decided ? 'more' : 'wait';
   }
 
+  /**
+   * The daily pass's own books, queued as the card's run queues a book (the user's, a book
+   * without stage 4's answers or without an author decided at once; the others under their
+   * first author). A book without a saved id has nothing to look at.
+   */
+  private queueScope(p: BlProgress, lib: string, t0: number): BlStep {
+    const db = this.db;
+    const a = this.deps.analysis;
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid AS u FROM bookmeter_listing_queue
+         WHERE library_id = ? AND state = 'scope' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
+      )
+      .all(lib, p.cursor) as { u: string }[];
+    if (!rows.length) {
+      p.daily!.scopeQueued = true;
+      p.cursor = '';
+      return 'more';
+    }
+    const labeledOf = db.prepare(
+      'SELECT labeled FROM stage4_books WHERE library_id = ? AND calibre_uuid = ?',
+    );
+    const walk = db.prepare(
+      `INSERT INTO bookmeter_author_walks (library_id, author, stop, pages, state, retries, updated_at)
+       VALUES (?, ?, ?, 0, 'wait', 0, ?)
+       ON CONFLICT (library_id, author) DO UPDATE SET stop = MIN(stop, excluded.stop)`,
+    );
+    db.transaction(() => {
+      let first = true;
+      for (const r of rows) {
+        if (!first && performance.now() - t0 > SLICE_MS) break;
+        first = false;
+        p.cursor = r.u;
+        const book = a.snapshotBook(lib, r.u);
+        const saved = book?.identifiers.bookmeter;
+        if (!book || !saved) continue;
+        p.books++;
+        const labeled = (labeledOf.get(lib, r.u) as { labeled: number } | undefined)?.labeled === 1;
+        if (this.isYours(lib, r.u)) {
+          this.putBook(lib, r.u, book.calibreId, labeled, saved, 'yours', null);
+          continue;
+        }
+        const f = a.bookmeterFacts(lib, r.u);
+        if (!f) {
+          this.putBook(lib, r.u, book.calibreId, labeled, saved, 'nofacts', null);
+          continue;
+        }
+        const stored = this.answersOf(f, null);
+        const author = bookmeterAuthor(f.input.authors);
+        if (!author) {
+          p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
+          const d = decideListing(saved, stored, f.input);
+          this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
+          continue;
+        }
+        const savedHit = stored.find((h) => h.id === saved);
+        const stop =
+          typeof savedHit?.registrations === 'number' && savedHit.registrations >= 0
+            ? savedHit.registrations
+            : 0;
+        this.putBook(lib, r.u, book.calibreId, labeled, saved, 'search', null, author);
+        walk.run(this.k(lib), author, stop, Date.now());
+        p.search.asked++;
+      }
+    })();
+    return 'more';
+  }
+
   /** Authors with a walk in this run. */
   private walkCount(lib: string): number {
     return (
       this.db
         .prepare('SELECT COUNT(*) AS n FROM bookmeter_author_walks WHERE library_id = ?')
-        .get(lib) as { n: number }
+        .get(this.k(lib)) as { n: number }
     ).n;
   }
 
@@ -819,12 +1226,12 @@ export class BookmeterListings {
         `INSERT INTO bookmeter_listing_waiters (request_id, library_id, calibre_uuid, ready)
          VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET ready = excluded.ready`,
       )
-      .run(r.id, lib, `${AUTHOR_WAITER}${author}`, ready);
+      .run(r.id, this.k(lib), `${AUTHOR_WAITER}${author}`, ready);
     this.db
       .prepare(
         `UPDATE bookmeter_author_walks SET state = 'walk', updated_at = ? WHERE library_id = ? AND author = ?`,
       )
-      .run(Date.now(), lib, author);
+      .run(Date.now(), this.k(lib), author);
   }
 
   private endWalk(p: BlProgress, lib: string, author: string, pages: number): void {
@@ -832,7 +1239,7 @@ export class BookmeterListings {
       .prepare(
         `UPDATE bookmeter_author_walks SET state = 'done', pages = ?, updated_at = ? WHERE library_id = ? AND author = ?`,
       )
-      .run(pages, Date.now(), lib, author);
+      .run(pages, Date.now(), this.k(lib), author);
     p.search.walked = (p.search.walked ?? 0) + 1;
   }
 
@@ -855,7 +1262,7 @@ export class BookmeterListings {
            ON b.library_id = w.library_id AND b.author = w.author AND b.state = 'search'
          WHERE w.library_id = ? AND w.state = 'done' LIMIT 50`,
       )
-      .all(lib) as {
+      .all(this.k(lib)) as {
       calibre_uuid: string;
       calibre_id: number;
       labeled: number;
@@ -900,7 +1307,7 @@ export class BookmeterListings {
           `SELECT COUNT(*) AS n FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
            WHERE library_id = ? AND state = ?`,
         )
-        .get(lib, state) as { n: number }
+        .get(this.k(lib), state) as { n: number }
     ).n;
   }
 
@@ -924,16 +1331,16 @@ export class BookmeterListings {
         `SELECT saved_id, decision_json FROM bookmeter_listing_books
          WHERE library_id = ? AND calibre_uuid = ? AND state = 'change'`,
       )
-      .get(lib, uuid) as { saved_id: string; decision_json: string } | undefined;
+      .get(this.k(lib), uuid) as { saved_id: string; decision_json: string } | undefined;
     const book = this.deps.analysis.snapshotBook(lib, uuid);
     if (!row || !book) {
       // Nothing to write: an open proposal made before (the Preview's) goes too, or the planner
       // would count the book as changed in Calibre and pause stage 4.
-      this.dropOpen(lib, listingAnalysisId(run), uuid);
+      this.dropOpen(lib, this.aid(run), uuid);
       return book ? 'gone' : 'removed';
     }
     const d = JSON.parse(row.decision_json) as BlDecision;
-    const aid = listingAnalysisId(run);
+    const aid = this.aid(run);
     const rows = db
       .prepare(
         `SELECT id, state, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
@@ -966,7 +1373,7 @@ export class BookmeterListings {
           ).run(m.id, 'proposed');
       db.prepare(
         'UPDATE bookmeter_listing_books SET proposed = 0 WHERE library_id = ? AND calibre_uuid = ?',
-      ).run(lib, uuid);
+      ).run(this.k(lib), uuid);
       if (yours) out = 'yours';
       else if (gone) out = 'gone';
       else if (other) out = 'held';
@@ -991,7 +1398,7 @@ export class BookmeterListings {
       );
       db.prepare(
         'UPDATE bookmeter_listing_books SET proposed = 1 WHERE library_id = ? AND calibre_uuid = ?',
-      ).run(lib, uuid);
+      ).run(this.k(lib), uuid);
     })();
     return out;
   }
@@ -1008,7 +1415,7 @@ export class BookmeterListings {
         .run(lib, uuid, aid).changes;
       db.prepare(
         'UPDATE bookmeter_listing_books SET proposed = 0 WHERE library_id = ? AND calibre_uuid = ?',
-      ).run(lib, uuid);
+      ).run(this.k(lib), uuid);
       return n;
     })();
   }
@@ -1020,7 +1427,7 @@ export class BookmeterListings {
    * the next books are; these have nothing to write, so they never reach it.
    */
   dropRemoved(p: BlProgress, lib: string): number {
-    const aid = listingAnalysisId(p.run);
+    const aid = this.aid(p.run);
     // Run on every tick of the write step, also while a batch is applied: without stage = 4 it
     // walked every change of the library (686,674 rows, 6.8 s, the server unreachable for an
     // hour on 2026-11-26); the counts index reads only this run's open changes.
@@ -1057,7 +1464,7 @@ export class BookmeterListings {
         `SELECT calibre_uuid, saved_id, decision_json, proposed FROM bookmeter_listing_books
          WHERE library_id = ? AND state = 'change'`,
       )
-      .all(lib) as {
+      .all(this.k(lib)) as {
       calibre_uuid: string;
       saved_id: string;
       decision_json: string;
@@ -1066,6 +1473,7 @@ export class BookmeterListings {
     this.deps.analysis.loadSnapshot(lib);
     const c = { proposed: 0, held: 0, yours: 0, gone: 0, removed: 0 };
     for (const r of rows) {
+      if (this.scoped && !this.inScope(lib, r.calibre_uuid)) continue;
       if (r.proposed) {
         c.proposed++;
         continue;
@@ -1090,7 +1498,7 @@ export class BookmeterListings {
         `SELECT calibre_uuid FROM bookmeter_listing_books
          WHERE library_id = ? AND state = 'change' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT 200`,
       )
-      .all(lib, p.cursor) as { calibre_uuid: string }[];
+      .all(this.k(lib), p.cursor) as { calibre_uuid: string }[];
     if (p.cursor === '')
       p.propose = { ...p.propose, done: 0, proposed: 0, held: 0, yours: 0, gone: 0, removed: 0 };
     if (!rows.length) return false;
@@ -1099,6 +1507,8 @@ export class BookmeterListings {
     for (const r of rows) {
       if (performance.now() - t0 > SLICE_MS) break;
       p.cursor = r.calibre_uuid;
+      // The daily pass proposes only for its own books (an author's other books wait for the card's run).
+      if (this.scoped && !this.inScope(lib, r.calibre_uuid)) continue;
       p.propose.done++;
       const o = this.proposeOne(lib, p.run, r.calibre_uuid);
       if (o !== 'written') p.propose[o] = (p.propose[o] ?? 0) + 1;
@@ -1108,6 +1518,11 @@ export class BookmeterListings {
 
   private proposeStep(p: BlProgress, lib: string): BlStep {
     if (this.proposeChunk(p, lib)) return 'more';
+    if (this.scoped) {
+      // No spot check of its own: it writes under the card's approved rules, else it lists.
+      this.next(p, p.propose.proposed > 0 && this.state().mode === 'on' ? 'write' : 'done');
+      return 'more';
+    }
     this.labeledLine(p, lib);
     this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
     return 'more';
@@ -1128,7 +1543,7 @@ export class BookmeterListings {
           `SELECT calibre_id, decision_json FROM bookmeter_listing_books
            WHERE library_id = ? AND state = 'change' AND labeled = 1 AND proposed = 1`,
         )
-        .all(lib) as { calibre_id: number; decision_json: string }[];
+        .all(this.k(lib)) as { calibre_id: number; decision_json: string }[];
       const flagged: { calibreId: number; why: string[] }[] = [];
       let changes = 0;
       for (const r of rows) {
@@ -1167,7 +1582,7 @@ export class BookmeterListings {
         `SELECT calibre_uuid FROM bookmeter_listing_books
          WHERE library_id = ? AND state = 'change' AND proposed = 1`,
       )
-      .all(lib) as { calibre_uuid: string }[];
+      .all(this.k(lib)) as { calibre_uuid: string }[];
     const pick = rows
       .map((r) => ({ uuid: r.calibre_uuid, k: listingSpotOrderKey(p.run, r.calibre_uuid) }))
       .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
@@ -1177,8 +1592,8 @@ export class BookmeterListings {
        VALUES (?, ?, ?, NULL, NULL)`,
     );
     db.transaction(() => {
-      db.prepare('DELETE FROM bookmeter_listing_spot WHERE library_id = ?').run(this.lib());
-      pick.forEach((x, i) => put.run(lib, x.uuid, i));
+      db.prepare('DELETE FROM bookmeter_listing_spot WHERE library_id = ?').run(this.key());
+      pick.forEach((x, i) => put.run(this.k(lib), x.uuid, i));
     })();
     p.spot.drawnAt = Date.now();
     p.spot.size = pick.length;
@@ -1190,7 +1605,7 @@ export class BookmeterListings {
       .prepare(
         'SELECT verdict, COUNT(*) AS n FROM bookmeter_listing_spot WHERE library_id = ? GROUP BY verdict',
       )
-      .all(this.lib()) as { verdict: string | null; n: number }[];
+      .all(this.key()) as { verdict: string | null; n: number }[];
     const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
     const size = rows.reduce((a, r) => a + r.n, 0);
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
@@ -1235,7 +1650,7 @@ export class BookmeterListings {
       p.write.waiting = wait;
       return 'wait';
     }
-    const r = await this.deps.batches.plan(lib, { analysisId: listingAnalysisId(p.run) });
+    const r = await this.deps.batches.plan(lib, { analysisId: this.aid(p.run) });
     if (r.batch) {
       p.write.batches.push(r.batch.id);
       p.write.waiting = 'A batch is being applied';
@@ -1265,7 +1680,7 @@ export class BookmeterListings {
          WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers' AND analysis_id = ?
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(lib, row.calibre_uuid, listingAnalysisId(run)) as { state: string } | undefined;
+      .get(lib, row.calibre_uuid, this.aid(run)) as { state: string } | undefined;
     const withUrl = (l: BlListing) => ({ ...l, url: bookmeterUrl(l.id) });
     return {
       uuid: row.calibre_uuid,
@@ -1298,7 +1713,7 @@ export class BookmeterListings {
         `SELECT * FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
          WHERE library_id = ? AND state = ? ORDER BY calibre_uuid LIMIT ? OFFSET ?`,
       )
-      .all(lib, state, limit, offset) as BookRow[];
+      .all(this.k(lib), state, limit, offset) as BookRow[];
     this.deps.analysis.loadSnapshot(lib);
     return { total, items: rows.map((r) => this.bookOf(lib, run, r)) };
   }
@@ -1311,7 +1726,7 @@ export class BookmeterListings {
          JOIN bookmeter_listing_books b ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid
          WHERE s.library_id = ? ORDER BY s.position`,
       )
-      .all(lib) as (BookRow & { verdict: 'right' | 'wrong' | null })[];
+      .all(this.k(lib)) as (BookRow & { verdict: 'right' | 'wrong' | null })[];
     this.deps.analysis.loadSnapshot(lib);
     return rows.map((r) => ({ ...this.bookOf(lib, run, r), verdict: r.verdict }));
   }
@@ -1324,7 +1739,7 @@ export class BookmeterListings {
         `SELECT state, COUNT(*) AS n FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
          WHERE library_id = ? GROUP BY state`,
       )
-      .all(lib) as { state: string; n: number }[])
+      .all(this.k(lib)) as { state: string; n: number }[])
       out[r.state] = r.n;
     return out;
   }
@@ -1335,7 +1750,7 @@ export class BookmeterListings {
     return proposalCountsByState(this.db, {
       library: lib,
       stage: 4,
-      analysis: listingAnalysisId(run),
+      analysis: this.aid(run),
       fields: ['identifiers'],
       states: ['proposed', 'queued', 'applied', 'skipped', 'undone'],
     });
@@ -1349,7 +1764,7 @@ export class BookmeterListings {
           `SELECT COUNT(*) AS n FROM bookmeter_author_walks INDEXED BY bookmeter_author_walks_state
            WHERE library_id = ? AND state = 'walk' AND retries > 0`,
         )
-        .get(lib) as { n: number }
+        .get(this.k(lib)) as { n: number }
     ).n;
   }
 
@@ -1363,7 +1778,7 @@ export class BookmeterListings {
         `SELECT author, stop, pages FROM bookmeter_author_walks INDEXED BY bookmeter_author_walks_state
          WHERE library_id = ? AND state = 'walk' AND pages > 0 AND left_pages IS NULL LIMIT 50`,
       )
-      .all(lib) as { author: string; stop: number; pages: number }[];
+      .all(this.k(lib)) as { author: string; stop: number; pages: number }[];
     const set = this.db.prepare(
       'UPDATE bookmeter_author_walks SET first_reg = ?, left_pages = ? WHERE library_id = ? AND author = ?',
     );
@@ -1374,7 +1789,7 @@ export class BookmeterListings {
         r.pages === 1 ? first : (this.stored(bookmeterAuthorPage(r.author, r.pages).key) ?? []);
       const firstReg = countOf(first[0]);
       const left = walkPagesLeft(firstReg, countOf(last[last.length - 1]), r.pages, r.stop, cap);
-      set.run(firstReg, left, lib, r.author);
+      set.run(firstReg, left, this.k(lib), r.author);
     }
   }
 
@@ -1390,14 +1805,14 @@ export class BookmeterListings {
          FROM bookmeter_author_walks w INDEXED BY bookmeter_author_walks_state
          WHERE w.library_id = ? AND w.state IN ('wait', 'walk')`,
       )
-      .get(lib) as { n: number; unknown: number | null; left: number | null };
+      .get(this.k(lib)) as { n: number; unknown: number | null; left: number | null };
     if (!open.n) return 0;
     const ended = this.db
       .prepare(
         `SELECT COUNT(*) AS n, SUM(pages) AS pages FROM bookmeter_author_walks INDEXED BY bookmeter_author_walks_state
          WHERE library_id = ? AND state = 'done'`,
       )
-      .get(lib) as { n: number; pages: number | null };
+      .get(this.k(lib)) as { n: number; pages: number | null };
     const mean = ended.n ? Math.max(1, (ended.pages ?? 0) / ended.n) : 1;
     // An estimated walk's estimate counts its page in flight; a walk without one has it in mean.
     return Math.round((open.left ?? 0) + (open.unknown ?? 0) * mean);
@@ -1411,7 +1826,7 @@ export class BookmeterListings {
           `SELECT COUNT(*) AS n FROM bookmeter_author_walks INDEXED BY bookmeter_author_walks_state
            WHERE library_id = ? AND state IN ('wait', 'walk')`,
         )
-        .get(lib) as { n: number }
+        .get(this.k(lib)) as { n: number }
     ).n;
   }
 
@@ -1459,6 +1874,52 @@ export class BookmeterListings {
       spotPassed: this.spotPassed(),
       spotSize: BL_SPOT_SIZE,
       siteWait,
+      rules: { version: BL_RULES_VERSION, approved: this.approvedRules() },
+    };
+  }
+
+  /** The daily pass as the card shows it. */
+  daily(): {
+    run: number | null;
+    phase: BlPhase;
+    books: number;
+    /** Books a run handed over that wait for the next pass. */
+    queued: number;
+    authorsOpen: number;
+    listed: number;
+    written: number;
+    waiting: string | null;
+    /** Its runs are its own passes, not the new-arrivals runs. */
+    pass: true;
+  } | null {
+    const lib = this.deps.targetLibrary();
+    if (!this.scoped || !lib) return null;
+    const p = this.state().progress;
+    const started = p.libraryId === lib && !!p.daily;
+    const counts = proposalCountsByPrefix(this.db, {
+      library: lib,
+      stage: 4,
+      prefix: NEW_PREFIX,
+      field: 'identifiers',
+      states: ['proposed', 'queued', 'applied'],
+    });
+    const queued = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM bookmeter_listing_queue WHERE library_id = ? AND state = 'queued'`,
+        )
+        .get(lib) as { n: number }
+    ).n;
+    return {
+      run: started ? p.run : null,
+      phase: started ? p.phase : 'done',
+      books: started ? (p.daily?.books ?? 0) : 0,
+      queued,
+      authorsOpen: started && p.phase === 'search' ? this.openSearches(lib) : 0,
+      listed: (counts.proposed ?? 0) + (counts.queued ?? 0),
+      written: counts.applied ?? 0,
+      waiting: started && p.phase === 'write' ? p.write.waiting : null,
+      pass: true,
     };
   }
 }

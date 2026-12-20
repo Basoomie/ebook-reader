@@ -50,7 +50,7 @@
   let spot: WvSpotItem[] | null = null;
   let shown: Record<string, { total: number; items: WvRemoval[]; offset: number }> = {};
   const SECTIONS: { id: string; wrong: boolean; label: string }[] = [
-    { id: 'wrong', wrong: true, label: 'Books with an ISBN of another volume' },
+    { id: 'wrong', wrong: true, label: 'Books with an id of another book' },
     { id: 'unknown', wrong: false, label: 'ISBNs that can’t be told (left as they are)' }
   ];
 
@@ -221,8 +221,9 @@
       <details on:toggle={spotToggled} data-testid="wv-spot">
         <summary class="cursor-pointer text-sm">The spot check ({n(status.spot.size)} ids)</summary>
         <p class="mt-1 text-sm text-c-muted">
-          Right: the id is another volume’s or the other kind of edition’s, not this book’s (open
-          its page); for an ISBN put back, it is this book’s own. Wrong: otherwise (or you can’t
+          Right: the id is another volume’s, the other kind of edition’s or another author’s book,
+          not this book’s (open its page); for an ISBN put back, it is this book’s own; a
+          読書メーター listing put in is this book’s own listing. Wrong: otherwise (or you can’t
           tell).
         </p>
         {#if spot}

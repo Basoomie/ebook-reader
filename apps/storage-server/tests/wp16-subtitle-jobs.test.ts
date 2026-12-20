@@ -166,6 +166,7 @@ describe('a job from start to finish', () => {
       kind: 'sync_subtitles',
       bookTitle: HITSUJI,
       audioFileName: '羊と鋼の森.m4b',
+      // eslint-disable-next-line no-restricted-syntax -- the job as stored, not a limit given to the code
       leaseSeconds: 120,
     });
     expect(job.audioSize).toBeGreaterThan(0);
@@ -269,6 +270,7 @@ describe('a job from start to finish', () => {
 
 describe('the PC going away', () => {
   it('waits while the worker is off, re-queues an expired lease and fails after the attempts', async () => {
+    // eslint-disable-next-line no-restricted-syntax -- the test moves a given clock (t.tick), not the PC's
     const t = await jobEnv({ leaseSeconds: 60, maxAttempts: 2, offlineSeconds: 120 });
     const id = await linkedAndQueued(t);
     t.tick(3_600_000); // an hour with the PC off: the job just waits

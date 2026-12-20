@@ -235,6 +235,7 @@ describe('a batch the provider refuses as a whole', () => {
 
   it('counts a try when the batch was refused for what was sent, and gives a question up after its tries', async () => {
     const { opts, db, core, runner, advance } = await setup();
+    // eslint-disable-next-line no-restricted-syntax -- the test moves a given clock (advance), not the PC's
     core.updateSettings({ attempts: 2, batchFailWaitMinutes: 1 });
     opts.fail = { code: 'invalid_request', message: 'The input file is not valid JSONL.' };
     put(runner, 3);

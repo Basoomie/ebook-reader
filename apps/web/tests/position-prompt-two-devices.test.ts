@@ -105,8 +105,12 @@ describe('"Continue from...?" between two devices (real server)', () => {
   }
 
   it('offers the device that is further along, with its name and time', async () => {
+    // The test's own start, to bound the clocks the devices learn.
+    const testFrom = Date.now();
     await pair();
+    const wroteFrom = Date.now();
     await readTo(a, 40_000);
+    const wroteBy = Date.now();
     await a.sync();
     await readTo(b, 5_000);
     await b.sync();
@@ -124,8 +128,13 @@ describe('"Continue from...?" between two devices (real server)', () => {
       })
     ]);
     const row = prompt!.rows[0];
-    // Shown on B's clock: within a few seconds of now.
-    expect(Math.abs(row.localAt - Date.now())).toBeLessThan(10_000);
+    // Shown on B's clock: the time A wrote it. Each device learns the server's clock as the middle
+    // of one of its requests (pairing ones included), so each is off by at most half a request's
+    // time; both together by at most the whole test's time, plus 2 ms of rounding.
+    // eslint-disable-next-line no-restricted-syntax -- the test's own length, as slack for the clocks the devices learned: no limit
+    const slack = Date.now() - testFrom + 2;
+    expect(row.localAt).toBeGreaterThanOrEqual(wroteFrom - slack);
+    expect(row.localAt).toBeLessThanOrEqual(wroteBy + slack);
     expect(prompt!.lastSyncAt).not.toBeNull();
     expect(prompt!.lastError).toBeNull();
 

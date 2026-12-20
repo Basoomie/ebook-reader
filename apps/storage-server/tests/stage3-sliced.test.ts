@@ -144,7 +144,7 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
     // The file is in WAL mode; its in-memory copies are not (else SQLite looks for a WAL file).
     before[18] = 1;
     before[19] = 1;
-  }, 300_000);
+  });
 
   afterAll(async () => {
     await env?.close();
@@ -277,7 +277,7 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
       expect(dump(db), `restart at turn ${k}`).toEqual(reference);
       db.close();
     }
-  }, 300_000);
+  });
 
   it('a decision made while the copies are chosen is in the result', async () => {
     const uuid = (k: string) =>

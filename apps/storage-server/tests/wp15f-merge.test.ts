@@ -33,6 +33,7 @@ import { createToken } from '../src/db/tokens';
 import { audioEnv, treeDiff, treeHashes, write } from './helpers/audio-fixtures';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until, untilFile } from './helpers/wait';
 
 function hasTool(name: string): boolean {
   try {
@@ -559,6 +560,7 @@ const services: AudioScanService[] = [];
 const mergeServices: MergeService[] = [];
 afterEach(async () => {
   delete process.env.FAKE_FFMPEG_MODE;
+  delete process.env.FAKE_FFMPEG_STARTED;
   while (mergeServices.length) await mergeServices.pop()!.stop();
   while (services.length) await services.pop()!.stop();
   while (envs.length) await envs.pop()!.close();
@@ -579,18 +581,20 @@ async function mergeEnv({
   const cache = makeTempDir('wp15f-cache');
   const logs: string[] = [];
   const workdir = new MergeWorkdir(cache, root);
+  // The service reads this object's values when it uses them: a test may change one mid-merge.
+  const mergeConfig: AudioMergeConfig = {
+    ...DEFAULT_AUDIO_MERGE,
+    minFreeMb: 0,
+    stallMinutes: 60,
+    ...(fake ? { ffmpegPath: process.execPath } : {}),
+    ...config,
+  };
   const merges = new MergeService({
     db: env.e.db,
     scan: env.service,
     writer: new AudioWriter({ db: env.e.db, root, log: (m) => logs.push(m) }),
     workdir,
-    config: {
-      ...DEFAULT_AUDIO_MERGE,
-      minFreeMb: 0,
-      stallMinutes: 1,
-      ...(fake ? { ffmpegPath: process.execPath } : {}),
-      ...config,
-    },
+    config: mergeConfig,
     log: (m) => logs.push(m),
     logError: (m) => logs.push(`ERROR ${m}`),
     ...(fake ? { ffmpegPrefixArgs: [FAKE_FFMPEG] } : {}),
@@ -625,6 +629,7 @@ async function mergeEnv({
   return {
     ...env,
     merges,
+    mergeConfig,
     workdir,
     logs,
     folder,
@@ -666,18 +671,19 @@ function topBoxes(file: string): string[] {
   return out;
 }
 
-async function waitFor<T>(
-  fn: () => Promise<T> | T,
-  ok: (v: T) => boolean,
-  ms = 10_000,
-): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (ok(v)) return v;
-    if (Date.now() > until) throw new Error(`timed out; last value ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
+async function waitFor<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean): Promise<T> {
+  let last: T | undefined;
+  await until(
+    'the awaited value',
+    async () => {
+      last = await fn();
+      return ok(last);
+    },
+    { every: 50 },
+  ).catch((err: Error) => {
+    throw new Error(`${err.message}; last value ${JSON.stringify(last)}`);
+  });
+  return last as T;
 }
 
 const UNCHANGED = { added: [], removed: [], changed: [] };
@@ -815,6 +821,7 @@ describe.skipIf(!HAS_FFMPEG)('merging with ffmpeg', () => {
       drift.durationDiffMs,
     );
     expect(drift.chapters).toMatchObject({ countEqual: true, titlesEqual: true });
+    // eslint-disable-next-line no-restricted-syntax -- chapter positions in the file, not a time
     expect(drift.chapters.maxStartDiffMs).toBeLessThanOrEqual(1);
     // Where each file's audio really is: AAC priming and padding move it by up to about two
     // AAC frames (46 ms each at 22 kHz) for every file up to it (measured; decisions.md
@@ -846,6 +853,7 @@ describe.skipIf(!HAS_FFMPEG)('merging with ffmpeg', () => {
       drift.durationDiffMs,
     );
     expect(drift.chapters).toMatchObject({ countEqual: true, titlesEqual: true });
+    // eslint-disable-next-line no-restricted-syntax -- chapter positions in the file, not a time
     expect(drift.chapters.maxStartDiffMs).toBeLessThanOrEqual(1);
     expect(
       drift.files.every((f, i) => Math.abs(f.driftMs!) <= (i + 1) * 100 && f.score! > 0.9),
@@ -1078,8 +1086,14 @@ describe.skipIf(!HAS_FFMPEG)('a merge that goes wrong leaves nothing behind', ()
 
   it('ffmpeg making no progress is stopped', async () => {
     process.env.FAKE_FFMPEG_MODE = 'hang';
-    const t = await mergeEnv({ fake: true, config: { stallMinutes: 0.01 } });
+    const started = path.join(makeTempDir('wp15f-mark'), 'ffmpeg-started');
+    process.env.FAKE_FFMPEG_STARTED = started;
+    // An hour while ffprobe reads the inputs (it has the same limit), so a busy PC can't
+    // stop a probe; 0.6 s once the stand-in ffmpeg is running and saying nothing.
+    const t = await mergeEnv({ fake: true });
     await t.post('混合', MIXED, ['a.mp3', 'b.m4a']);
+    await untilFile(started);
+    t.mergeConfig.stallMinutes = 0.01;
     await t.merges.idle();
     expect(await t.latest('混合')).toMatchObject({
       state: 'failed',

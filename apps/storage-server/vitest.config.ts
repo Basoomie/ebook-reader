@@ -1,5 +1,8 @@
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { defineConfig } from 'vitest/config';
+
+const RPC_LIMIT = pathToFileURL(path.join(__dirname, '../../tools/vitest-rpc-limit.mjs')).href;
 
 export default defineConfig({
   test: {
@@ -13,5 +16,7 @@ export default defineConfig({
     // fail because the PC is busy (tests/helpers/wait.ts; the user, 2026-12-14).
     testTimeout: 300_000,
     hookTimeout: 300_000,
+    // Vitest's own 60 s limit on its workers' calls to it, raised to an hour (tools/vitest-rpc-limit.mjs).
+    poolOptions: { forks: { execArgv: ['--import', RPC_LIMIT] } },
   },
 });

@@ -20,6 +20,7 @@ import { bookTags, termOfLabel, type TagTerm } from '$lib/library/tag-terms';
  *   full-width and half-width letters and digits match alike; /patterns/ (Unicode mode,
  *   optional i) run on the original text;
  * - plain text: the title, the series name or any author or illustrator name (not tags);
+ *   title: the title only;
  * - chars: books without a count never match, negated or not;
  * - level: the Natively level; books without one never match, negated or not;
  * - status: no record = unread; `next` is the next volume of a series (next-in-series.ts);
@@ -101,6 +102,8 @@ function anyMatcher(value: string | null | undefined, matchers: readonly Matcher
 /** The names a book has for a text field (authors, illustrators and tags without repeats). */
 export function fieldNames(book: CatalogBook, field: TextField): string[] {
   switch (field) {
+    case 'title':
+      return [book.title];
     case 'author':
       return [...new Set(book.authors.map((a) => a.name))];
     case 'illustrator':

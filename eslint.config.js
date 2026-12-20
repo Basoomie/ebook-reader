@@ -200,6 +200,22 @@ module.exports = (async () => {
       rules: {
         'headers/header-format': 'off'
       }
+    },
+    {
+      // Tests never depend on how busy the PC is: no clocks, deadlines or short limits in them
+      // (the user, 2026-12-14/15; tools/test-clock-rules.cjs says what to write instead).
+      files: [
+        'apps/storage-server/tests/**/*.ts',
+        'apps/storage-server/vitest.config.ts',
+        'apps/web/src/**/*.test.ts',
+        'apps/web/tests/**/*.ts',
+        'apps/web/e2e/**/*.ts',
+        'apps/web/vitest.config.ts',
+        'apps/web/playwright.config.ts'
+      ],
+      rules: {
+        'no-restricted-syntax': ['error', ...require('./tools/test-clock-rules.cjs')]
+      }
     }
   );
 })();

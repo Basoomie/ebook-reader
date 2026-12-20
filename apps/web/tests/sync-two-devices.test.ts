@@ -198,6 +198,7 @@ describe('two devices diverging offline (real server)', () => {
   });
 
   it('6. a clock two days ahead is clamped; a genuinely later edit still wins', async () => {
+    const scenarioStart = Date.now();
     await pair();
     const id = 'global:scenario6';
     // B synced with a correct clock, then its clock jumps two days ahead offline.
@@ -215,9 +216,15 @@ describe('two devices diverging offline (real server)', () => {
     await b.sync();
     expect(await b.setting(id)).toBe('A, later');
 
-    // B has learned the offset from the server: its next write is stamped correctly.
+    // B has learned the offset from the server: its next write is stamped correctly, not two
+    // days ahead. Learned over a request, it can be off by at most a request's time, which the
+    // scenario's own time bounds.
+    const writing = Date.now();
     const next = await b.engine.write('setting', 'global:scenario6-next', { value: 1 });
-    expect(Math.abs(next.updatedAt - Date.now())).toBeLessThan(10_000);
+    // eslint-disable-next-line no-restricted-syntax -- the test's own length, as slack for the clock B learned: no limit
+    const slack = Date.now() - scenarioStart;
+    expect(next.updatedAt).toBeGreaterThanOrEqual(writing - slack);
+    expect(next.updatedAt).toBeLessThanOrEqual(Date.now() + slack);
   });
 
   it('7. the server is restored to an older snapshot: devices re-send what they have', async () => {

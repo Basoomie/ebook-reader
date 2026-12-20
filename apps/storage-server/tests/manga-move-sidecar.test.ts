@@ -162,7 +162,7 @@ describe('the sidecar moves books', () => {
   };
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addMoveColumns(env.lib);
     const epubA = bytes('a');
@@ -276,9 +276,9 @@ describe('the sidecar moves books', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
+      requestTimeoutSeconds: 3600,
       // A test where Calibre refuses (fail) is about the sidecar giving up the wait: 3 s. Every
       // other test, an hour: the busy-Calibre retries (each a new program, slow on a busy PC) must
       // never be cut off; a book that never comes still fails the test, at its hang limit.
@@ -305,7 +305,7 @@ describe('the sidecar moves books', () => {
       helper = new CalibredbHelper({
         program: process.execPath,
         args: [FAKE_HELPER],
-        startTimeoutMs: 10_000,
+        startTimeoutMs: 3_600_000,
         env: fakeEnv,
       });
       helpers.push(helper);
@@ -316,7 +316,7 @@ describe('the sidecar moves books', () => {
       calibredb: new Calibredb({
         program: process.execPath,
         prefixArgs: [FAKE],
-        timeoutMs: 60_000,
+        timeoutMs: 3_600_000,
         env: fakeEnv,
         helper,
       }),

@@ -166,6 +166,12 @@ interface PassDef {
   fetch?: string[];
   /** Steps the apply helper works on (a conversion), never beside a batch. */
   apply?: string[];
+  /**
+   * Its daily pass works beside the new-arrivals runs, in a loop of its own (its row under the
+   * library's id + '#new'): shown under this title. The other cards' daily passes are steps of
+   * the run itself (its phase `ids`).
+   */
+  daily?: string;
 }
 
 export const PASSES: PassDef[] = [
@@ -183,6 +189,7 @@ export const PASSES: PassDef[] = [
     title: 'Bookmeter links',
     pause: 'reason+detail',
     fetch: ['search'],
+    daily: 'Bookmeter links (new books)',
   },
   {
     table: 'bookmeter_more_state',
@@ -207,7 +214,7 @@ export const PASSES: PassDef[] = [
 
 function passEntry(
   env: ProgressEnv,
-  def: { table: string; title: string; fetch?: string[]; apply?: string[] },
+  def: { table: string; title: string; fetch?: string[]; apply?: string[]; key?: string },
   libraryId: string,
   mode: string,
   pause: ProgressWait | null,
@@ -229,7 +236,7 @@ function passEntry(
   if (def.apply?.includes(phase)) needs.push('apply', 'batch');
   const c = countOf(p);
   return {
-    key: `pass:${def.table}:${libraryId}`,
+    key: `pass:${def.key ?? def.table}:${libraryId}`,
     title: `${def.title}${lib(env, libraryId)}`,
     link: cleanupLink(libraryId),
     step: phase,
@@ -259,7 +266,7 @@ registerProgressSource({
       const rows = db
         .prepare(
           `SELECT library_id, mode, progress_json, ${cols} FROM ${def.table}
-           WHERE mode != 'off' AND library_id NOT LIKE '%#new'`,
+           WHERE mode != 'off'${def.daily ? '' : " AND library_id NOT LIKE '%#new'"}`,
         )
         .all() as {
         library_id: string;
@@ -270,11 +277,12 @@ registerProgressSource({
       }[];
       for (const r of rows) {
         const p = parse(r.progress_json);
+        const own = r.library_id.endsWith('#new');
         const e = p
           ? passEntry(
               env,
-              def,
-              r.library_id,
+              own ? { ...def, title: def.daily ?? def.title, key: `${def.table}#new` } : def,
+              own ? r.library_id.slice(0, -4) : r.library_id,
               r.mode,
               pauseWait(r.paused_reason, r.paused_detail),
               p,

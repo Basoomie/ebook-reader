@@ -76,8 +76,8 @@ export const WV_MODE_LABELS: Record<WvMode, string> = { off: 'Off', analyse: 'Pr
 export const WV_HINTS: Record<WvMode, string> = {
   off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
   analyse:
-    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it. Nothing is written.',
-  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). A book whose title prints no number gets the ISBN its own RanobeDB entry lists in place of the wrong one; nothing else is added (its other ids come back through Store links in a series).'
+    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it, the books whose BOOK☆WALKER id is another author’s book of the same title (its saved page names nobody the book credits), and the books whose 読書メーター listing is the same work’s other form (the novel’s on a manga, the manga’s on a novel, by the listing’s own ISBN) with the store ids its store list gave. Nothing is written.',
+  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). A book whose title prints no number gets the ISBN its own RanobeDB entry lists in place of the wrong one, and a book whose 読書メーター listing goes gets its own listing where the saved 読書メーター answers prove it; nothing else is added (its other ids come back through Store links in a series).'
 };
 
 export const WV_PHASES: Record<WvPhase, string> = {
@@ -145,11 +145,23 @@ export function wvRecordLine(b: WvRemoval): string {
     : (b.why ?? '');
 }
 
-/** An Amazon or Natively id's own record, when the pass takes it off for its kind of edition. */
+/**
+ * An Amazon or Natively id's own record, when the pass takes it off for its kind of edition; a
+ * BOOK☆WALKER id's own page with its authors, when it is another author's book.
+ */
 function idRecord(b: WvRemoval, key: string): string | null {
   const v = b.ids?.[key];
   return v && v.verdict === 'wrong' ? `${KEY_LABELS[key] ?? key}: ${v.title ?? ''}` : null;
 }
+
+/** Ids a 読書メーター listing's store list gives (taken off with a listing of the other form). */
+const LISTING_STORES = ['rakuten', 'honto', 'ebookjapan', 'unext', 'bookwalker'];
+
+/** Why an id is put in, by its kind. */
+const PUT_IN_WHY: Record<string, string> = {
+  isbn: 'RanobeDB lists it for this book',
+  bookmeter: 'the book’s own listing'
+};
 
 /** The id a spot-check item names: the one taken off, or the ISBN put back. */
 export function wvSpotValue(b: WvRemoval, key: string): string {
@@ -158,14 +170,21 @@ export function wvSpotValue(b: WvRemoval, key: string): string {
 
 /** The record a spot-check removal is checked against: its own (Amazon, Natively) or the ISBN's. */
 export function wvSpotRecordLine(b: WvRemoval, key: string): string {
-  return idRecord(b, key) ?? wvRecordLine(b);
+  const own = idRecord(b, key);
+  const listing = idRecord(b, 'bookmeter');
+  if (key === 'bookmeter' && own)
+    return b.adds?.bookmeter ? `${own} · puts in 読書メーター ${b.adds.bookmeter}` : own;
+  if (own) return own;
+  // A store id that came with a listing of the other form: that listing's record.
+  if (listing && LISTING_STORES.includes(key)) return `${listing} (its store list gave this id)`;
+  return wvRecordLine(b);
 }
 
 /** A listed book's records: its ISBN's (when it has one), its Amazon and Natively ids', and what goes. */
 export function wvListLine(b: WvRemoval): string {
   const parts: string[] = [];
   if (b.isbn) parts.push(`ISBN ${b.isbn} · ${wvRecordLine(b)}`);
-  for (const k of ['amazon_jp', 'natively']) {
+  for (const k of ['amazon_jp', 'natively', 'bookwalker', 'bookmeter']) {
     const r = idRecord(b, k);
     if (r) parts.push(r);
   }
@@ -178,7 +197,9 @@ export function wvListLine(b: WvRemoval): string {
       ? ` · takes off ${off.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')}`
       : '') +
     (on.length
-      ? ` · puts in ${on.map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id}`).join(', ')} (RanobeDB lists it for this book)`
+      ? ` · puts in ${on
+          .map(([k, id]) => `${KEY_LABELS[k] ?? k} ${id} (${PUT_IN_WHY[k] ?? 'this book’s own'})`)
+          .join(', ')}`
       : '')
   );
 }
@@ -219,7 +240,7 @@ export function wvLines(s: WvStatus | null): string[] {
   const v = p.verdicts;
   if (Object.keys(v).length)
     out.push(
-      `Books: ${n(v.right ?? 0)} with their own ids, ${n(v.wrong ?? 0)} holding another volume’s or the other kind of edition’s, ${n(v.unknown ?? 0)} can’t be told (no record, or a record without a number or kind).`
+      `Books: ${n(v.right ?? 0)} with their own ids, ${n(v.wrong ?? 0)} holding another volume’s, the other kind of edition’s or another author’s book’s, ${n(v.unknown ?? 0)} can’t be told (no record, or a record without a number or kind).`
     );
   const r = p.removals;
   if (Object.keys(r).length)

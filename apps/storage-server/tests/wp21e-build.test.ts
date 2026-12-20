@@ -829,7 +829,7 @@ describe('the build through the linking sidecar', () => {
           dataDir: data,
           dirMode: 0o777,
           fileMode: 0o666,
-          serverTimeoutSeconds: 10,
+          serverTimeoutSeconds: 3600,
         },
         () => undefined,
       );

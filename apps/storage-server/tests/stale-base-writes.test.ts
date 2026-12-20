@@ -49,7 +49,7 @@ describe('writes on a stale base', () => {
   let url: string;
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
     id = await env.lib.addBook({
@@ -154,19 +154,19 @@ describe('writes on a stale base', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
-      trashRestoreWaitSeconds: 3,
-      removeWaitSeconds: 3,
+      requestTimeoutSeconds: 3600,
+      trashRestoreWaitSeconds: 3600,
+      removeWaitSeconds: 3600,
       waitPollSeconds: 0.1,
-      writeWaitSeconds: 2,
+      writeWaitSeconds: 3600,
       coverTmpDir: makeTempDir('covers'),
     };
     const calibredb = new Calibredb({
       program: process.execPath,
       prefixArgs: [FAKE],
-      timeoutMs: 60_000,
+      timeoutMs: 3_600_000,
       env: {
         FAKE_CALIBRE_LIBRARY: env.lib.dir,
         FAKE_PASSWORD: PASSWORD,

@@ -62,6 +62,7 @@ export interface NameCount {
 export const MAX_SUGGESTIONS = 8;
 
 const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
+  title: 'Title contains the text (the title only)',
   author: 'Author name contains the text',
   illustrator: 'Illustrator name contains the text',
   series: 'Series name contains the text',
@@ -84,7 +85,7 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
 };
 
 const FIELD_AT =
-  /^(author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
+  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -127,7 +128,7 @@ export function contextAt(text: string, cursor: number): SuggestContext {
   let valueStart = bodyStart + field[0].length;
   if (cursor < valueStart) return { kind: 'none' };
   const isName = (NAME_FIELDS as readonly string[]).includes(name);
-  if ((isName || name === 'lang') && text[valueStart] === '=') valueStart += 1;
+  if ((isName || name === 'title' || name === 'lang') && text[valueStart] === '=') valueStart += 1;
   if (cursor < valueStart) return { kind: 'none' };
   // The comma-separated item under the caret.
   let from = valueStart;

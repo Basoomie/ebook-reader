@@ -31,6 +31,7 @@
     type RdbStatus
   } from '$lib/cleanup/rdb-series-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { rdbSeriesOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -212,6 +213,9 @@
       <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
     {/if}
     {#each lines as line}<p class="text-sm" data-testid="rdb-line">{line}</p>{/each}
+    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
+      <p class="text-sm text-c-muted" data-testid="rdb-daily">{line}</p>
+    {/each}
     {#if spotText}<p class="text-sm" data-testid="rdb-spot-line">{spotText}</p>{/if}
     {#if status.spot.size > 0}
       <details on:toggle={spotToggled} data-testid="rdb-spot">

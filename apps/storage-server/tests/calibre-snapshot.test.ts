@@ -239,6 +239,7 @@ function busyLoop(): () => void {
   let on = true;
   const turn = () => {
     const end = Date.now() + 50;
+    // eslint-disable-next-line no-restricted-syntax -- the test keeps the thread busy on purpose; nothing is checked against the clock here
     while (Date.now() < end);
     if (on) setTimeout(turn, 0);
   };
@@ -266,6 +267,7 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
           return 100;
         },
       });
+      // eslint-disable-next-line no-restricted-syntax -- a lower bound showing better-sqlite3's own cost: a busy PC only makes it longer
       const inThreadMs = Date.now() - started;
       inThread.close();
       expect(steps).toBeGreaterThan(40);
@@ -301,6 +303,7 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
     const source = bigDatabase(20);
     const dir = makeTempDir('cache');
     const dest = path.join(dir, 'snap.db');
+    // eslint-disable-next-line no-restricted-syntax -- the limit this test expects to run out
     await expect(snapshotMetadataDb(source, dest, { timeoutMs: 1 })).rejects.toThrow(
       /took longer than/,
     );

@@ -801,7 +801,7 @@ describe('wp20g: a run end to end', () => {
         .prepare(`SELECT COUNT(*) AS n FROM calibre_known_books WHERE origin = 'import'`)
         .get(),
     ).toEqual({ n: 2 });
-  }, 300_000);
+  });
 
   it('one pipeline P1: the ids step gives each id card the run’s books, and moved books to their new library’s cards', async () => {
     const arr = env.service.arrivals as unknown as {
@@ -871,6 +871,45 @@ describe('wp20g: a run end to end', () => {
       expect(calls).toEqual([]);
       expect(p.phase).toBe('ids');
       indexBehind = false;
+
+      // A finished stage-5 batch is never marked as taken in (checkIngested looks at stages 1-4
+      // and the moves), and every library has some: asking for them held the step for good
+      // (run 88 waited from 2026-12-15, and no daily run started after it). Only stages 2 and 4
+      // are asked; the run's own tag writes wait for metadata.db copied after the last of them.
+      const asked: number[] = [];
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO batches (id, stage, library_id, kind, state, item_count, created_at, finished_at, updated_at)
+           VALUES ('p1-old-tags', 5, ?, 'apply', 'applied', 1, 1, 2, 2),
+                  ('p1-own-tags', 5, ?, 'apply', 'applied', 1, 3, ?, 4)`,
+        )
+        .run(lib, lib, Date.now() + 3_600_000);
+      expect(old.awaiting.call(arr.deps.batches, 5, lib)).not.toBeNull();
+      arr.deps.batches.awaitingIngest = (st, l) => {
+        asked.push(st);
+        return st === 5
+          ? (old.awaiting.call(arr.deps.batches, st, l) as unknown as boolean)
+          : false;
+      };
+      const quiet = fresh();
+      quiet.move = { ...(quiet.move ?? {}), batches: ['p1-move'] };
+      expect(await arr.idsStep({ ...row, mode: 'on', p: quiet }, quiet, lib)).toBe('more');
+      expect(asked).not.toContain(5);
+      expect(calls.length).toBeGreaterThan(0);
+      calls.length = 0;
+      // Its own tags, written after the reader's copy of metadata.db was made: it waits for a
+      // newer copy, and goes on once the batch is older than the copy.
+      const tags = fresh();
+      tags.writes = { ...(tags.writes ?? {}), s5: { batches: ['p1-own-tags'] } };
+      expect(await arr.idsStep({ ...row, mode: 'on', p: tags }, tags, lib)).toBe('wait');
+      expect(tags.wait).toMatchObject({ reason: 'index' });
+      expect(calls).toEqual([]);
+      env.cleanupDb.prepare(`UPDATE batches SET finished_at = 1 WHERE id = 'p1-own-tags'`).run();
+      expect(await arr.idsStep({ ...row, mode: 'on', p: tags }, tags, lib)).toBe('more');
+      expect(calls.length).toBeGreaterThan(0);
+      calls.length = 0;
+      env.cleanupDb.prepare(`DELETE FROM batches WHERE id IN ('p1-old-tags', 'p1-own-tags')`).run();
+      arr.deps.batches.awaitingIngest = () => indexBehind;
 
       // The first card has more to do, then waits for a record, then is done; the step picks up
       // at the card it stopped at.
@@ -993,7 +1032,7 @@ describe('wp20g: a run end to end', () => {
     ).toEqual({ origin: 'hand' });
     // Stage 4 waits for its own analysis (no fetch container here): the run is stopped.
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   it('stage 2 proposes for a book added after its own analysis read the library', async () => {
     // On the server a finished stage-2 analysis keeps the snapshot it read (here a route's tick
@@ -1099,7 +1138,7 @@ describe('wp20g: a run end to end', () => {
     const o = outcomes();
     expect(o[again.rel_path]).toBe('removed_by_you');
     expect(o['Discord/renamed copy.epub']).toBe('removed_by_you');
-  }, 300_000);
+  });
 
   it('a pair already decided in stage 3’s review stays as decided', async () => {
     env.service.arrivals.stopRun();
@@ -1126,7 +1165,7 @@ describe('wp20g: a run end to end', () => {
         .get(`arrivals:${run.id}`, uuidOf(L.B), uuidOf(H)),
     ).toEqual({ n: 0 });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   /** Run now, after any run that started by itself (a background tick) has ended. */
   const requestWhenFree = async () => {
@@ -1210,7 +1249,7 @@ describe('wp20g: a run end to end', () => {
         .get(`arrivals:${first.id}`),
     ).toEqual({ n: 1 });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 
   it('a file whose title is too long for Calibre is added with the fitted title (sidecar 1.4.0)', async () => {
     env.service.arrivals.stopRun();
@@ -1257,7 +1296,7 @@ describe('wp20g: a run end to end', () => {
       addTitle: '左遷された無能王子は実力を隠したい2',
     });
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 });
 
 describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
@@ -1491,7 +1530,7 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .set(auth(env.userToken()))
       .expect(200);
     expect(st.body.pairs[0]).toMatchObject({ firstDoneAt: null, waiting: N, settleMinutes: 30 });
-  }, 300_000);
+  });
 
   it('once they settled, a follow-up run looks at them by itself and the first run is done', async () => {
     // Half an hour later.
@@ -1585,7 +1624,7 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .set(auth(env.userToken()))
       .expect(200);
     expect(added.body.total).toBe(5);
-  }, 300_000);
+  });
 });
 
 describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
@@ -1677,7 +1716,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
     expect(
       env.cleanupDb.prepare('SELECT state FROM calibre_arrival_runs WHERE id = ?').get(run.id),
     ).toEqual({ state: 'stopped' });
-  }, 300_000);
+  });
 
   it('the next run compares what the stopped run left, keeping the text it had read', async () => {
     const kept = textKept();
@@ -1695,7 +1734,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
     expect(
       env.cleanupDb.prepare('SELECT first_done_at FROM calibre_arrival_pairs').get(),
     ).not.toEqual({ first_done_at: null });
-  }, 300_000);
+  });
 
   it('Off stops the run that is going, and none goes on while Off', async () => {
     a().setMode('analyse');
@@ -1712,7 +1751,7 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
         .prepare('SELECT state, error FROM calibre_arrival_runs WHERE id = ?')
         .get(run.id),
     ).toEqual({ state: 'stopped', error: 'Stopped: new arrivals set Off' });
-  }, 300_000);
+  });
 });
 
 describe('wp20g: better copies', () => {
@@ -1856,7 +1895,7 @@ describe('wp20g: better copies', () => {
     expect(p.map((x) => x.calibre_id)).toEqual([ids.F]);
     expect(p[0].kept).not.toBe(ids.F);
     env.service.arrivals.stopRun();
-  }, 300_000);
+  });
 });
 
 describe('wp20g: the compare step keeps several books in flight', () => {

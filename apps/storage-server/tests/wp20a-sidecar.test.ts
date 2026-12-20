@@ -186,7 +186,7 @@ describe('the sidecar with the server', () => {
     );
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 60 });
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     ids = {
       A1: await env.lib.addBook({
@@ -318,9 +318,9 @@ describe('the sidecar with the server', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
+      requestTimeoutSeconds: 3600,
       trashRestoreWaitSeconds: extra.wait ?? 3600,
       removeWaitSeconds: extra.wait ?? 3600,
       waitPollSeconds: 0.1,
@@ -343,7 +343,7 @@ describe('the sidecar with the server', () => {
       helper = new CalibredbHelper({
         program: process.execPath,
         args: [FAKE_HELPER],
-        startTimeoutMs: 10_000,
+        startTimeoutMs: 3_600_000,
         env: { ...fakeEnv, FAKE_HELPER_LOG: `${log}.helper` },
       });
       helpers.push(helper);
@@ -351,7 +351,7 @@ describe('the sidecar with the server', () => {
     const calibredb = new Calibredb({
       program: process.execPath,
       prefixArgs: [FAKE],
-      timeoutMs: 60_000,
+      timeoutMs: 3_600_000,
       env: fakeEnv,
       helper,
     });

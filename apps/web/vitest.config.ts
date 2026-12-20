@@ -7,6 +7,8 @@
 import { defineConfig } from 'vitest/config';
 import { sveltekit } from '@sveltejs/kit/vite';
 
+const RPC_LIMIT = new URL('../../tools/vitest-rpc-limit.mjs', import.meta.url).href;
+
 export default defineConfig({
   plugins: [sveltekit()],
   test: {
@@ -24,6 +26,8 @@ export default defineConfig({
     // Only a hang reaches these: a test waits for what it needs, never a fixed time, and must not
     // fail because the PC is busy (storage-server tests/helpers/wait.ts; the user, 2026-12-14).
     testTimeout: 300_000,
-    hookTimeout: 300_000
+    hookTimeout: 300_000,
+    // Vitest's own 60 s limit on its workers' calls to it, raised to an hour (tools/vitest-rpc-limit.mjs).
+    poolOptions: { forks: { execArgv: ['--import', RPC_LIMIT] } }
   }
 });

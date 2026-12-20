@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WorkPipe as TextPipe } from '../src/cleanup/stage3';
+import { watchWaits } from './helpers/timers';
 
 /** A run whose books finish when the test says so. */
 function controlled() {
@@ -92,10 +93,11 @@ describe('stage 3 text pipeline', () => {
     pipe.run = c.run;
     pipe.limit = 1;
     pipe.fill();
-    const t0 = Date.now();
-    await pipe.wait(30);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(25);
-    const waiting = pipe.wait(10_000);
+    const waits = watchWaits({ skip: (ms) => ms === 30 });
+    await pipe.wait(30).finally(() => waits.stop());
+    // No book finished: it returned because the 30 ms it was given ran out.
+    expect(waits.fired).toBe(1);
+    const waiting = pipe.wait(3_600_000);
     await c.finish(1);
     await waiting;
     expect(pipe.take()).toEqual(['book 1']);

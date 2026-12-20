@@ -12,6 +12,8 @@ if (args.includes('-version')) {
   process.exit(0);
 }
 const mode = process.env.FAKE_FFMPEG_MODE || 'hang';
+// FAKE_FFMPEG_STARTED: a file to create once running (a test waits for it).
+if (process.env.FAKE_FFMPEG_STARTED) fs.writeFileSync(process.env.FAKE_FFMPEG_STARTED, '');
 fs.writeFileSync(args[args.length - 1], 'partial output');
 if (mode === 'fail') {
   process.stderr.write('Invalid data found when processing input\n');

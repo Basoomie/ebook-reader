@@ -11,6 +11,7 @@ import {
 } from '../src/thumbnails/thumbnails';
 import { CalibreRoot, fingerprint, LibraryFixture } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
+import { watchWaits } from './helpers/timers';
 
 const envs: IndexerEnv[] = [];
 afterEach(async () => {
@@ -136,11 +137,17 @@ describe('thumbnails', () => {
     );
     // Turn the background pass on now that the books are indexed.
     (e.thumbnails as unknown as { opts: { background: boolean } }).opts.background = true;
-    const start = Date.now();
+    // The clock stands still but for the pacing's own waits, which fire at once and move it on:
+    // the waits asked for are exactly the pacing's, however fast the PC.
+    const waits = watchWaits({
+      frozen: true,
+      skip: (ms) => ms > 0 && ms % 200 === 0,
+      clockMoves: (ms) => ms,
+    });
     e.thumbnails.wake();
-    await e.thumbnails.idle();
-    // 4 starts at 5/s: at least 3 gaps of 200 ms.
-    expect(Date.now() - start).toBeGreaterThanOrEqual(550);
+    await e.thumbnails.idle().finally(() => waits.stop());
+    // 4 starts at 5/s: the 2nd, 3rd and 4th each wait 200 ms for their turn.
+    expect(waits.delays.filter((ms) => ms > 0 && ms % 200 === 0)).toEqual([200, 200, 200]);
     expect(e.thumbnails.pending(10)).toEqual([]);
   });
 

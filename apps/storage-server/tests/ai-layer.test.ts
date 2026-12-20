@@ -111,6 +111,7 @@ function seedOld(c: Database.Database, main: Database.Database) {
       batchSize: 500,
       batchPollSeconds: 60,
       maxTokens: 16000,
+      // eslint-disable-next-line no-restricted-syntax -- an old stored setting this test moves, not a limit the test runs under
       requestTimeoutSeconds: 180,
       attempts: 4,
       batchPriceFactor: 0.5,

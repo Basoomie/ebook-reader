@@ -35,7 +35,7 @@ function deps(extra: Partial<BugReportDeps> = {}): BugReportDeps {
     }),
     serverLogs: async () => serverLogs,
     secrets: async () => [TOKEN],
-    serverTimeoutSeconds: 5,
+    serverTimeoutSeconds: 3600,
     now: () => new Date('2026-11-10T12:00:00Z'),
     ...extra
   };
@@ -84,6 +84,7 @@ describe('buildBugReport', () => {
     let aborted = false;
     const pending = buildBugReport(
       deps({
+        // eslint-disable-next-line no-restricted-syntax -- fake timers: the test moves the clock itself
         serverTimeoutSeconds: 3,
         serverLogs: (signal) =>
           new Promise(() => signal.addEventListener('abort', () => (aborted = true)))

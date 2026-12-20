@@ -367,7 +367,7 @@ describe('the quarantine trim: a whole round (server and sidecar)', () => {
         dataDir: Q.data,
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 5,
+        serverTimeoutSeconds: 3600,
         bsdtar: 'bsdtar',
         archiveCharset: 'CP932',
         sevenZip: '7zz',

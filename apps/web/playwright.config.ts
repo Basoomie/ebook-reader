@@ -12,9 +12,15 @@ const apiPort = Number(process.env.E2E_API_PORT ?? 3912);
 const webPort = Number(process.env.E2E_WEB_PORT ?? 4912);
 const webOrigin = `http://127.0.0.1:${webPort}`;
 
+// Only a hang reaches these limits: the test waits for what it needs and must never fail because
+// the PC is busy (the user, 2026-12-14). Every expect waits up to 4 minutes (Playwright's own
+// default is 5 s), the whole test up to 30 minutes, each server's start up to 10.
+const HANG_MS = 240_000;
+
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 90_000,
+  timeout: 30 * 60_000,
+  expect: { timeout: HANG_MS },
   workers: 1,
   reporter: 'list',
   use: {
@@ -30,13 +36,13 @@ export default defineConfig({
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
       env: { E2E_API_PORT: String(apiPort), E2E_WEB_ORIGIN: webOrigin },
       reuseExistingServer: false,
-      timeout: 120_000
+      timeout: 10 * 60_000
     },
     {
       command: `npx vite preview --host 127.0.0.1 --port ${webPort} --strictPort`,
       url: `${webOrigin}/`,
       reuseExistingServer: false,
-      timeout: 60_000
+      timeout: 10 * 60_000
     }
   ]
 });

@@ -434,7 +434,7 @@ describe('the pass through the real sidecar', () => {
 
   beforeEach(async () => {
     const made = await makeCleanupEnv({
-      leaseSeconds: 60,
+      leaseSeconds: 3600,
       service: { stage3Reader: new InProcessReader(bundle, IMPORT), counterBuild: 'test' },
     });
     env = made.env;
@@ -525,9 +525,9 @@ describe('the pass through the real sidecar', () => {
       quarantineDir: quarantine,
       calibredb: process.execPath,
       minFreeMb: 1,
-      calibredbTimeoutSeconds: 60,
+      calibredbTimeoutSeconds: 3600,
       checkSeconds: 3600,
-      requestTimeoutSeconds: 10,
+      requestTimeoutSeconds: 3600,
       // An hour: no test here is about a wait running out, and the busy-Calibre retries (each a new
       // program, slow on a busy PC) must never be cut off; a book that never comes still fails the
       // test, at its hang limit.
@@ -547,7 +547,7 @@ describe('the pass through the real sidecar', () => {
     const helper = new CalibredbHelper({
       program: process.execPath,
       args: [FAKE_HELPER],
-      startTimeoutMs: 10_000,
+      startTimeoutMs: 3_600_000,
       env: { ...fakeEnv, TTSU_EXPORT_DIRS: `${quarantine}:${formatTmp}` },
     });
     helpers.push(helper);
@@ -561,7 +561,7 @@ describe('the pass through the real sidecar', () => {
       calibredb: new Calibredb({
         program: process.execPath,
         prefixArgs: [FAKE],
-        timeoutMs: 60_000,
+        timeoutMs: 3_600_000,
         env: fakeEnv,
         helper,
       }),
@@ -785,7 +785,7 @@ describe('the pass through the real sidecar', () => {
     expect(again.map((r) => r.calibre_id)).not.toContain(ids.U1);
     expect(again.map((r) => r.calibre_id)).not.toContain(ids.C1);
     expect(again.map((r) => r.calibre_id)).toContain(ids.F1);
-  }, 300_000);
+  });
 
   it('a run decided under older rules reopens only the books the new rules can change', async () => {
     const w = worker();
@@ -885,7 +885,7 @@ describe('the pass through the real sidecar', () => {
       .split('\n')
       .filter((l) => l.includes('"add_format"') && l.includes(`"${ids.U1}"`));
     expect(adds).toHaveLength(1);
-  }, 300_000);
+  });
 
   it('a write Calibre never saved, and a failed write, are written again', async () => {
     const w = worker();
@@ -978,5 +978,5 @@ describe('the pass through the real sidecar', () => {
     expect(change('D1').state).toBe('applied');
     expect(pass().state().pausedReason).toBeNull();
     void lib;
-  }, 300_000);
+  });
 });

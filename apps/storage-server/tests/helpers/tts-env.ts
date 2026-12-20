@@ -26,6 +26,7 @@ import { VoiceService } from '../../src/voices/voice-service';
 import { VoiceStore } from '../../src/voices/voice-store';
 import { makeTempDir } from './spawn-server';
 import { jobEnv, type Track } from './worker-env';
+import { hangLimits } from './limits';
 
 export function hasTool(name: string): boolean {
   try {
@@ -166,7 +167,7 @@ export async function ttsEnv(
   const voices = new VoiceService({
     db: t.e.db,
     store: new VoiceStore(t.e.config.dataRoot),
-    config: { ...DEFAULT_TTS, voiceClipMinSeconds: 1 },
+    config: { ...hangLimits(DEFAULT_TTS), voiceClipMinSeconds: 1 },
     ffmpegPath: 'ffmpeg',
     ffprobePath: 'ffprobe',
   });
@@ -174,7 +175,7 @@ export async function ttsEnv(
   // Season 2 Phase 12: the pronunciation fixes (their worker thread starts when first used).
   const fixes = new FixService(
     t.e.db,
-    new FixRunner({ timeoutSeconds: opts.fixTimeoutSeconds ?? 30 }),
+    new FixRunner({ timeoutSeconds: opts.fixTimeoutSeconds ?? 3600 }),
     () => clock,
   );
   track.services.push({ stop: () => fixes.close() } as never);
@@ -187,8 +188,11 @@ export async function ttsEnv(
     models,
     voices,
     fixes,
-    config: { ...DEFAULT_TTS, clipKeepDays: opts.clipKeepDays ?? DEFAULT_TTS.clipKeepDays },
-    tools: { ...DEFAULT_AUDIO_MERGE, minFreeMb: 0 },
+    config: {
+      ...hangLimits(DEFAULT_TTS),
+      clipKeepDays: opts.clipKeepDays ?? DEFAULT_TTS.clipKeepDays,
+    },
+    tools: { ...hangLimits(DEFAULT_AUDIO_MERGE), minFreeMb: 0 },
     cacheDir,
     calibreDir: t.e.config.calibre.dir,
     uploads: null,
@@ -221,7 +225,7 @@ export async function ttsEnv(
     tts,
     choices: voiceChoices,
     voices,
-    config: { ...DEFAULT_TTS, ...opts.readAloud },
+    config: { ...hangLimits(DEFAULT_TTS), ...opts.readAloud },
     bitrate: '128k',
     cacheDir,
     audiobooksRoot: t.service.root,

@@ -131,6 +131,29 @@ describe('offline search terms', () => {
     expect(matchesQuery(b, q('series:=月と灯台'), ctx())).toBe(true);
   });
 
+  it('title: looks at the title only, like the server', () => {
+    expect(matchesQuery(b, q('title:gj部'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('title:="ｇｊ部 第20巻"'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('title:=gj部'), ctx())).toBe(false);
+    // Series, author and tag names are not the title.
+    expect(matchesQuery(b, q('title:灯台'), ctx())).toBe(false);
+    expect(matchesQuery(b, q('title:著者'), ctx())).toBe(false);
+    expect(matchesQuery(b, q('title:/^著者一$/'), ctx())).toBe(false);
+    // Patterns see the original title.
+    expect(matchesQuery(b, q('title:/^ＧＪ/'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('title:/^gj/i'), ctx())).toBe(false);
+    expect(matchesQuery(b, q('title:/[目巻]/'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('-title:/[目見]/'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('-title:巻'), ctx())).toBe(false);
+  });
+
+  it('takes a /pattern/ on every name field', () => {
+    expect(matchesQuery(b, q('author:/^Co /'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('series:/灯台$/'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('tag:/^ホ/'), ctx())).toBe(true);
+    expect(matchesQuery(b, q('tag:/^ラ/'), ctx())).toBe(false);
+  });
+
   it('matches illustrators: the illustrator: field and plain text', () => {
     const drawn = book('i', {
       title: '本',

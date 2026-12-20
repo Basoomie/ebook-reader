@@ -301,7 +301,7 @@ describe('wp20g: book archive listings the server can take (1.4.1)', () => {
         dataDir: makeTempDir('wp20g-link-413'),
         dirMode: 0o777,
         fileMode: 0o666,
-        serverTimeoutSeconds: 5,
+        serverTimeoutSeconds: 3600,
         bsdtar: 'bsdtar',
         archiveCharset: 'CP932',
       },

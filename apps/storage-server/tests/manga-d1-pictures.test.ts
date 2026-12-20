@@ -695,7 +695,7 @@ describe('manga D1: new picture books are checked by their pages before they are
       .get(`/api/v1/cleanup/arrivals/not-imported.csv?library=${env.libraryId()}`)
       .set(auth(env.userToken()));
     expect(csv.text).toContain('scan.pdf');
-  }, 300_000);
+  });
 });
 
 describe('manga D1: migration 45', () => {

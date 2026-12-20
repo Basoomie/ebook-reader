@@ -86,7 +86,7 @@ async function setup(books: FixtureBook[], opts: { counterFile?: string; maxMb?:
     {},
     opts.maxMb === undefined ? {} : { uploads: { maxMb: opts.maxMb, stagedHours: 24 } },
     opts.counterFile
-      ? { config: { background: true, timeoutSeconds: 60 }, counterFile: opts.counterFile }
+      ? { config: { background: true, timeoutSeconds: 3600 }, counterFile: opts.counterFile }
       : {},
     { uploads: true },
   );

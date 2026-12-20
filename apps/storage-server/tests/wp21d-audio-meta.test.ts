@@ -22,6 +22,7 @@ import { startAiStandin } from './helpers/ai-standin';
 import { liveCases, liveLabels, seedStage4, type SeedUnit } from './helpers/audio-meta-seed';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 function freshDb(): Database.Database {
   const s = initCleanupDatabase(makeTempDir('wp21d-meta'));
@@ -346,15 +347,16 @@ async function makeStage(units: SeedUnit[] = liveCases()) {
   return { env, db, token: env.userToken() };
 }
 
-async function untilDone(e: CleanupEnv, ms = 30_000) {
-  const t0 = Date.now();
-  for (;;) {
-    await e.audio!.tick();
-    const p = e.audio!.stage5.progress();
-    if (p?.phase === 'done') return p;
-    if (Date.now() - t0 > ms) throw new Error(`stage 5 still ${p?.phase}: ${p?.wait}`);
-    await new Promise((r) => setTimeout(r, 30));
-  }
+function untilDone(e: CleanupEnv) {
+  return until(
+    'stage 5 done',
+    async () => {
+      await e.audio!.tick();
+      const p = e.audio!.stage5.progress();
+      return p?.phase === 'done' ? p : null;
+    },
+    { every: 30 },
+  );
 }
 
 const value = (db: Database.Database, key: string, field: string) =>

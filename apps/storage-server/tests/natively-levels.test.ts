@@ -16,6 +16,7 @@ import { readNativelySettings, saveNativelySettings } from '../src/natively/sett
 import { calibreDate, CalibreRoot, type FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import express from 'express';
+import { until } from './helpers/wait';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'natively');
 const page = (name: string) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -164,12 +165,8 @@ function service(db: IndexerEnv['db'], fetch: FetchLike, now?: () => number) {
   return s;
 }
 
-async function until(cond: () => boolean, ms = 3000) {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 5));
-  }
+function waitFor(cond: () => boolean) {
+  return until('the condition', cond, { every: 5 });
 }
 
 describe('the books mirror (migration 32)', () => {
@@ -221,7 +218,7 @@ describe('NativelyLevels', () => {
     const stub = stubNatively({ aa11: 31, bb22: 'temp' });
     const s = service(e.db, stub.fetch);
     s.start();
-    await until(() => !s.progress().pass.running && stub.asked.length === 2);
+    await waitFor(() => !s.progress().pass.running && stub.asked.length === 2);
     expect(stub.asked.sort()).toEqual(['aa11', 'bb22']);
     expect(mirror('Alpha')).toEqual({ level: 31, temporary: 0 });
     expect(mirror('Beta')).toEqual({ level: 25, temporary: 1 });
@@ -258,7 +255,7 @@ describe('NativelyLevels', () => {
     const stub = stubNatively({ aa11: 1, bb22: 2, cc33: 3, dd44: 4 });
     const s = service(e.db, stub.fetch);
     s.start();
-    await until(() => stub.asked.length === 1);
+    await waitFor(() => stub.asked.length === 1);
     const answer = s.refresh('dd44', 2000);
     expect(await answer).toMatchObject({ level: 4 });
     expect(stub.asked.slice(0, 2)).toEqual(['aa11', 'dd44']);
@@ -291,7 +288,7 @@ describe('NativelyLevels', () => {
     const s = service(e.db, fetch);
     s.start();
     // Alpha has a saved row, so the first pass reads only Beta.
-    await until(() => stub.asked.includes('bb22'), 3000);
+    await waitFor(() => stub.asked.includes('bb22'));
     expect(stub.asked.slice(0, 3)).toEqual(['refused', 'refused', 'bb22']);
     expect(mirror('Beta').level).toBe(22);
     expect(s.progress().waitingUntil).toBeNull();
@@ -315,7 +312,7 @@ describe('NativelyLevels', () => {
     expect(s.progress().pass.running).toBe(false);
     link('Alpha', 'aa11');
     s.wake();
-    await until(() => mirror('Alpha').level === 27);
+    await waitFor(() => mirror('Alpha').level === 27);
     expect(stub.asked).toEqual(['aa11']);
   });
 

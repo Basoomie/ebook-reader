@@ -36,8 +36,8 @@ describe('request options', () => {
     standin = await startAiStandin({ answer: () => ({ kind: 'json', json: { title: 'x' } }) });
     const a = new AnthropicProvider('k', standin.anthropicUrl);
     const o = new OpenAiProvider('k', standin.openaiUrl);
-    expect((await a.call({ ...BASE, model: 'claude-haiku-5-5' }, 5000)).kind).toBe('answered');
-    expect((await o.call({ ...BASE, model: 'gpt-6-luna' }, 5000)).kind).toBe('answered');
+    expect((await a.call({ ...BASE, model: 'claude-haiku-5-5' }, 3_600_000)).kind).toBe('answered');
+    expect((await o.call({ ...BASE, model: 'gpt-6-luna' }, 3_600_000)).kind).toBe('answered');
     const [ab, ob] = standin.calls
       .filter((c: { body?: unknown }) => c.body)
       .map((c: { body: unknown }) => c.body);
@@ -69,8 +69,8 @@ describe('request options', () => {
     const a = new AnthropicProvider('k', standin.anthropicUrl);
     const o = new OpenAiProvider('k', standin.openaiUrl);
     const opts = { effort: 'high' as const, stream: true, outputLimit: 64000, maxTokens: 64000 };
-    const ra = await a.call({ ...BASE, ...opts, model: 'claude-sonnet-5-5' }, 5000);
-    const ro = await o.call({ ...BASE, ...opts, model: 'gpt-6.1-sol' }, 5000);
+    const ra = await a.call({ ...BASE, ...opts, model: 'claude-sonnet-5-5' }, 3_600_000);
+    const ro = await o.call({ ...BASE, ...opts, model: 'gpt-6.1-sol' }, 3_600_000);
     expect(ra).toMatchObject({
       kind: 'answered',
       json: { title: 'ナギ' },
@@ -105,10 +105,10 @@ describe('request options', () => {
     standin = await startAiStandin({ answer: () => ({ kind: 'refusal' }) });
     const a = new AnthropicProvider('k', standin.anthropicUrl);
     const o = new OpenAiProvider('k', standin.openaiUrl);
-    expect((await a.call({ ...BASE, stream: true, model: 'claude-sonnet-5-5' }, 5000)).kind).toBe(
-      'blocked',
-    );
-    expect((await o.call({ ...BASE, stream: true, model: 'gpt-6.1-sol' }, 5000)).kind).toBe(
+    expect(
+      (await a.call({ ...BASE, stream: true, model: 'claude-sonnet-5-5' }, 3_600_000)).kind,
+    ).toBe('blocked');
+    expect((await o.call({ ...BASE, stream: true, model: 'gpt-6.1-sol' }, 3_600_000)).kind).toBe(
       'blocked',
     );
   });

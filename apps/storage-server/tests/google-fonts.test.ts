@@ -242,13 +242,16 @@ describe('google fonts: list and CSS', () => {
 
   it('parses GOOGLE_FONTS_TIMEOUT_SECONDS', () => {
     const warnings: string[] = [];
+    // eslint-disable-next-line no-restricted-syntax -- the parsed default, not a limit given to the code
     expect(parseFontConfig({}, warnings)).toEqual({ maxMb: 64, googleTimeoutSeconds: 60 });
     expect(parseFontConfig({ GOOGLE_FONTS_TIMEOUT_SECONDS: '120' }, warnings)).toEqual({
       maxMb: 64,
+      // eslint-disable-next-line no-restricted-syntax -- the parsed setting, not a limit given to the code
       googleTimeoutSeconds: 120,
     });
     expect(parseFontConfig({ GOOGLE_FONTS_TIMEOUT_SECONDS: '1' }, warnings)).toEqual({
       maxMb: 64,
+      // eslint-disable-next-line no-restricted-syntax -- the parsed setting, not a limit given to the code
       googleTimeoutSeconds: 60,
     });
     expect(warnings).toHaveLength(1);
@@ -423,7 +426,7 @@ describe('google fonts: routes', () => {
 
   it('refuses a file over FONT_MAX_MB and removes what it downloaded', async () => {
     stubGoogle({ big: 2 * 1024 * 1024 });
-    const s = await setup({ fonts: { maxMb: 1, googleTimeoutSeconds: 60 } });
+    const s = await setup({ fonts: { maxMb: 1, googleTimeoutSeconds: 3600 } });
     const a = await s.device('A');
     const res = await s.add(a.auth, 'Zen Old Mincho');
     expect(res.status).toBe(413);

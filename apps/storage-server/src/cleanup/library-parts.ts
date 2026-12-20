@@ -51,6 +51,9 @@ export class LibraryParts {
   seriesPairsRunning: Promise<void> | null = null;
   linksRunning: Promise<void> | null = null;
   listingsRunning: Promise<void> | null = null;
+  /** One pipeline P3: Bookmeter links for the daily run's books (its own rows), and its loop. */
+  listingsNew: BookmeterListings | null = null;
+  listingsNewRunning: Promise<void> | null = null;
   /** Books without an EPUB: this library's pass (set once made) and its running loop. */
   formats: FormatsPass | null = null;
   formatsRunning: Promise<void> | null = null;
@@ -71,6 +74,8 @@ export class LibraryParts {
   sharedIdsCache: Cache = null;
   /** Books follow RanobeDB's series (rdb-series/pass.ts): this library's pass, its loop and its card. */
   rdbSeries: RdbSeriesPass | null = null;
+  /** One pipeline P3: the same card for the daily run's books (its own rows). */
+  rdbSeriesNew: RdbSeriesPass | null = null;
   rdbSeriesRunning: Promise<void> | null = null;
   rdbSeriesCache: Cache = null;
   seriesLinks: SeriesLinksPass | null = null;
@@ -149,6 +154,7 @@ export class LibraryParts {
       !this.seriesPairsRunning &&
       !this.linksRunning &&
       !this.listingsRunning &&
+      !this.listingsNewRunning &&
       !this.formatsRunning &&
       !this.inheritRunning &&
       !this.placeholdersRunning &&

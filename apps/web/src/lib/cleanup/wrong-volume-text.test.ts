@@ -53,7 +53,7 @@ describe('ids of another volume: the card', () => {
   it('says what the run found', () => {
     expect(wvLines(status())).toEqual([
       'Books whose ids can be checked (an ISBN with a series and a number their title prints, or a format tag): 40 of 100.',
-      'Books: 30 with their own ids, 4 holding another volume’s or the other kind of edition’s, 6 can’t be told (no record, or a record without a number or kind).',
+      'Books: 30 with their own ids, 4 holding another volume’s, the other kind of edition’s or another author’s book’s, 6 can’t be told (no record, or a record without a number or kind).',
       'To take off: ISBN 4, Natively 1.',
       'Books: 3 to write, 0 written.',
       'Left alone: 1 wait: another change of their store links is open.'
@@ -134,6 +134,69 @@ describe('ids of another volume: Amazon and Natively ids of the other kind', () 
   it('lists a book without an ISBN by its ids’ records', () => {
     expect(wvListLine(b)).toBe(
       'Amazon: 八男って、それはないでしょう！ １ (MFC) · Natively: Manga; 楠本 弘樹 · takes off Amazon B015DS7NL2, Natively n1'
+    );
+  });
+
+  it('names the page and its authors of a BOOK☆WALKER id of another author’s book', () => {
+    const w = {
+      title: '視線',
+      series: '',
+      bookNumber: 0,
+      calibreId: 80105,
+      isbn: '',
+      recordTitle: null,
+      recordNumber: null,
+      why: "its BOOK☆WALKER page is another author's book (永嶋恵美)",
+      removals: { bookwalker: 'c740f4f0' },
+      ids: {
+        bookwalker: {
+          title: '視線 (永嶋恵美; this book is by 石沢英太郎)',
+          verdict: 'wrong',
+          why: "its BOOK☆WALKER page is another author's book (永嶋恵美)"
+        }
+      },
+      outcome: null
+    } as unknown as WvRemoval;
+    expect(wvSpotRecordLine(w, 'bookwalker')).toBe(
+      'BOOK☆WALKER: 視線 (永嶋恵美; this book is by 石沢英太郎)'
+    );
+    expect(wvListLine(w)).toBe(
+      'BOOK☆WALKER: 視線 (永嶋恵美; this book is by 石沢英太郎) · takes off BOOK☆WALKER c740f4f0'
+    );
+  });
+});
+
+describe('ids of another volume: a 読書メーター listing of the other form', () => {
+  const b = {
+    title: '他校の氷姫を助けたら、お友達から始める事になりました 2',
+    series: '',
+    bookNumber: 0,
+    calibreId: 2145,
+    isbn: '',
+    recordTitle: null,
+    recordNumber: null,
+    why: "its 読書メーター listing is the novel's (電撃文庫)",
+    removals: { bookmeter: '22266537', honto: '33910035' },
+    adds: { bookmeter: '22689455' },
+    ids: {
+      bookmeter: {
+        title: '他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫]',
+        verdict: 'wrong',
+        why: "its 読書メーター listing is the novel's (電撃文庫)"
+      }
+    },
+    outcome: null
+  } as unknown as WvRemoval;
+
+  it('names the listing’s record, what came with it and the listing put in', () => {
+    expect(wvSpotRecordLine(b, 'bookmeter')).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] · puts in 読書メーター 22689455'
+    );
+    expect(wvSpotRecordLine(b, 'honto')).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] (its store list gave this id)'
+    );
+    expect(wvListLine(b)).toBe(
+      '読書メーター: 他校の氷姫を助けたら、お友達から始める事になりました [電撃文庫] · takes off 読書メーター 22266537, honto 33910035 · puts in 読書メーター 22689455 (the book’s own listing)'
     );
   });
 });
