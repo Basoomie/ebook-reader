@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imprintLabel, otherImprint } from '../src/cleanup/stage4/pick';
+import { imprintLabel, otherImprint } from '../src/cleanup/stage4/imprint';
 
 describe("stage 4: a BOOK☆WALKER page of another imprint is not the book's", () => {
   it('reads the imprint a store title ends with', () => {

@@ -91,7 +91,7 @@ const garbled = (v: unknown): boolean =>
         ? looksLikeMojibake((v as { name: string }).name)
         : false;
 import type { StoreIds } from './store-links';
-import { otherImprint } from './pick';
+import { otherImprint } from './imprint';
 import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,

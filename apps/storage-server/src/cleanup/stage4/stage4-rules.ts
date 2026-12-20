@@ -141,7 +141,7 @@ import {
 // 永嶋恵美's): set aside when read and by the text pages' pass version 3, the book marked and held
 // like rules 36's; decided again after that pass so the same holds apply.
 // 38 (2026-12-16): a BOOK☆WALKER page of another imprint than the book's own Amazon record names
-// is not added as the book's id (pick.ts otherImprint, proposals.ts: 雪国, 角川文庫's file offered
+// is not added as the book's id (imprint.ts otherImprint, proposals.ts: 雪国, 角川文庫's file offered
 // 新潮文庫's page once Ids of another volume had taken the manga's page off); decided again so the
 // open proposal goes. Measured as a deploy decides, before and after on one copy: that 1 change.
 export const STAGE4_RULES_VERSION = 38;
