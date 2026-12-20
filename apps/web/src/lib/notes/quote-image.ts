@@ -33,15 +33,20 @@ import { HIGHLIGHT_SOLIDS } from './swatch';
 
 export type QuoteDirection = 'horizontal' | 'vertical';
 export type QuoteAlign = 'start' | 'center';
-export type QuoteSize = 'square' | 'portrait';
+export type QuoteSize = 'square' | 'portrait' | 'custom';
 export type QuoteBackground = 'paper' | 'white' | 'navy' | 'ink' | 'tint' | 'cover' | 'custom';
 export type QuoteMark = 'line' | 'quotes' | 'corner' | 'none';
 export type QuoteFrame = 'none' | 'line' | 'card';
+/** How the title and author are set: a line each at the bottom, or columns on the left. */
+export type QuoteFooterDirection = 'horizontal' | 'vertical';
 
 export interface QuoteImageOptions {
   direction: QuoteDirection;
   align: QuoteAlign;
   size: QuoteSize;
+  /** The image's width and height in px when `size` is "custom". */
+  customWidth: number;
+  customHeight: number;
   background: QuoteBackground;
   /** The colour of the "custom" background (#rrggbb). */
   customBackground: string;
@@ -60,6 +65,7 @@ export interface QuoteImageOptions {
   showTitle: boolean;
   showAuthor: boolean;
   showNote: boolean;
+  footerDirection: QuoteFooterDirection;
 }
 
 export interface QuoteContent {
@@ -76,6 +82,8 @@ export const DEFAULT_QUOTE_OPTIONS: QuoteImageOptions = {
   direction: 'horizontal',
   align: 'start',
   size: 'square',
+  customWidth: 1080,
+  customHeight: 1350,
   background: 'paper',
   customBackground: '#e8f3ec',
   quoteSize: null,
@@ -87,13 +95,36 @@ export const DEFAULT_QUOTE_OPTIONS: QuoteImageOptions = {
   cardColor: null,
   showTitle: true,
   showAuthor: true,
-  showNote: false
+  showNote: false,
+  footerDirection: 'horizontal'
 };
 
-export const QUOTE_SIZES: Record<QuoteSize, { width: number; height: number }> = {
+export const QUOTE_SIZES: Record<
+  Exclude<QuoteSize, 'custom'>,
+  { width: number; height: number }
+> = {
   square: { width: 1080, height: 1080 },
   portrait: { width: 1080, height: 1350 }
 };
+
+/** The custom size's range (px), the same for width and height. */
+export const QUOTE_DIMENSION_MIN = 400;
+export const QUOTE_DIMENSION_MAX = 2400;
+export const QUOTE_DIMENSION_STEP = 10;
+
+function clampDimension(value: number): number {
+  const stepped = Math.ceil(value / QUOTE_DIMENSION_STEP) * QUOTE_DIMENSION_STEP;
+  return Math.min(QUOTE_DIMENSION_MAX, Math.max(QUOTE_DIMENSION_MIN, stepped));
+}
+
+/** The image's width and height for these choices. */
+export function quoteDimensions(options: QuoteImageOptions): { width: number; height: number } {
+  if (options.size !== 'custom') return QUOTE_SIZES[options.size];
+  return {
+    width: clampDimension(options.customWidth),
+    height: clampDimension(options.customHeight)
+  };
+}
 
 /** The quote size slider's range (px at full size). */
 export const QUOTE_SIZE_MIN = 24;
@@ -285,8 +316,20 @@ export interface QuoteLayout {
   box: { left: number; top: number; width: number; height: number };
   note: string[];
   noteTop: number;
+  noteLeft: number;
   footer: { title: string; author: string };
+  /** Vertical title and author: columns on the left, ending at the bottom margin. */
+  footerColumns: { text: string; x: number; top: number; size: number; weight: number }[];
 }
+
+/** Vertical title and author: column width, character heights, gap before the quote. */
+const FOOTER_COLUMN = 52;
+const FOOTER_TITLE_SIZE = 32;
+const FOOTER_AUTHOR_SIZE = 28;
+const FOOTER_GAP = 32;
+const FOOTER_STEP = 1.12;
+/** Room kept at the bottom right for the app's mark when the title and author are columns. */
+const BRAND_SPACE = 64;
 
 function fitLines(
   ctx: Ctx,
@@ -313,15 +356,42 @@ export function layoutQuote(
   content: QuoteContent,
   options: QuoteImageOptions
 ): QuoteLayout {
-  const { width, height } = QUOTE_SIZES[options.size];
+  const { width, height } = quoteDimensions(options);
   const margin = options.frame === 'none' ? MARGIN : FRAMED_MARGIN;
-  const inner = width - margin * 2;
-
-  // Footer: title over author, from the bottom margin up.
   const title = options.showTitle ? content.title.trim() : '';
   const author = options.showAuthor ? content.author.trim() : '';
   const footerLines = (title ? 1 : 0) + (author ? 1 : 0);
-  const footerTop = height - margin - (footerLines ? footerLines * 46 + 8 : 0);
+  const vertical = options.footerDirection === 'vertical' && footerLines > 0;
+  const top = margin + MARK_SPACE[options.mark];
+
+  // Horizontal: title over author, from the bottom margin up. Vertical: columns on the
+  // left (title right of author, as read), each ending at the bottom margin.
+  let footerTop = height - margin - (footerLines ? footerLines * 46 + 8 : 0);
+  let left = margin;
+  const footerColumns: QuoteLayout['footerColumns'] = [];
+  if (vertical) {
+    footerTop = height - margin - BRAND_SPACE;
+    const room = height - margin - top;
+    const parts = [
+      { text: author, size: FOOTER_AUTHOR_SIZE, weight: 400 },
+      { text: title, size: FOOTER_TITLE_SIZE, weight: 700 }
+    ].filter((p) => p.text);
+    parts.forEach((p, i) => {
+      const step = p.size * FOOTER_STEP;
+      const text = p.text.replace(/\s+/g, ' ');
+      const chars = [...text];
+      const max = Math.max(1, Math.floor(room / step));
+      const kept = chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
+      footerColumns.push({
+        text: kept,
+        x: margin + FOOTER_COLUMN * i + FOOTER_COLUMN / 2,
+        top: height - margin - [...kept].length * step,
+        size: p.size,
+        weight: p.weight
+      });
+    });
+    left = margin + footerColumns.length * FOOTER_COLUMN + FOOTER_GAP;
+  }
 
   // Note: up to four lines of small text above the footer.
   let note: string[] = [];
@@ -330,17 +400,16 @@ export function layoutQuote(
   if (noteBody) {
     ctx.font = `400 30px ${SANS}`;
     note = clampLines(
-      breakLines(noteBody, inner - 32, (s) => ctx.measureText(s).width),
+      breakLines(noteBody, width - margin - left - 32, (s) => ctx.measureText(s).width),
       options.size === 'portrait' ? 5 : 4
     );
     noteTop = footerTop - 40 - note.length * 44;
   }
 
-  const top = margin + MARK_SPACE[options.mark];
   const box = {
-    left: margin,
+    left,
     top,
-    width: inner,
+    width: Math.max(40, width - margin - left),
     height: Math.max(80, noteTop - 48 - top)
   };
   const text = content.text.trim();
@@ -374,8 +443,67 @@ export function layoutQuote(
     box,
     note,
     noteTop,
-    footer: { title, author }
+    noteLeft: left,
+    footer: vertical ? { title: '', author: '' } : { title, author },
+    footerColumns
   };
+}
+
+/**
+ * A custom size that hugs the quote as it is drawn now: the empty room beside and below
+ * the lines (or columns) trimmed away, the quote's size kept (or, on Auto, fitted again,
+ * never cut). Vertical title and author keep room for their whole text.
+ */
+export function fitQuoteDimensions(
+  ctx: Ctx,
+  content: QuoteContent,
+  options: QuoteImageOptions
+): { width: number; height: number } {
+  const layout = layoutQuote(ctx, content, options);
+  const { height } = quoteDimensions(options);
+  const { box, margin } = layout;
+  const below = height - (box.top + box.height);
+  let width: number;
+  let tall: number;
+  if (options.direction === 'vertical') {
+    const longest = Math.max(0, ...layout.lines.map((c) => [...c].length)) * layout.step;
+    width = box.left + layout.lines.length * layout.advance + margin;
+    tall = box.top + longest + below;
+  } else {
+    ctx.font = `500 ${layout.size}px ${MINCHO}`;
+    const longest = Math.max(0, ...layout.lines.map((l) => ctx.measureText(l).width));
+    width = box.left + Math.ceil(longest) + margin;
+    tall = box.top + layout.lines.length * layout.advance + below;
+  }
+  if (layout.footerColumns.length) {
+    const full = [
+      options.showAuthor ? [content.author.trim(), FOOTER_AUTHOR_SIZE] : null,
+      options.showTitle ? [content.title.trim(), FOOTER_TITLE_SIZE] : null
+    ].map((p) =>
+      p ? [...(p[0] as string).replace(/\s+/g, ' ')].length * (p[1] as number) * FOOTER_STEP : 0
+    );
+    tall = Math.max(tall, box.top + Math.max(...full) + margin);
+  }
+
+  // Trimming can break the note or the lines differently: grow until nothing is cut.
+  const shown = layout.lines.join('');
+  let fitted = { width: clampDimension(width), height: clampDimension(tall) };
+  for (let i = 0; i < 400; i += 1) {
+    const next = layoutQuote(ctx, content, {
+      ...options,
+      size: 'custom',
+      customWidth: fitted.width,
+      customHeight: fitted.height
+    });
+    if (next.lines.join('') === shown && next.size >= layout.size) break;
+    const grown =
+      options.direction === 'vertical'
+        ? { ...fitted, width: clampDimension(fitted.width + QUOTE_DIMENSION_STEP) }
+        : { ...fitted, height: clampDimension(fitted.height + QUOTE_DIMENSION_STEP) };
+    if (grown.width === fitted.width && grown.height === fitted.height) break;
+    fitted = grown;
+  }
+  return fitted;
 }
 
 function drawCover(ctx: Ctx, cover: CanvasImageSource, width: number, height: number) {
@@ -408,7 +536,7 @@ function roundedRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: nu
 
 function drawFrame(ctx: Ctx, options: QuoteImageOptions, colors: QuoteColors) {
   if (options.frame === 'none') return;
-  const { width, height } = QUOTE_SIZES[options.size];
+  const { width, height } = quoteDimensions(options);
   const w = width - FRAME_INSET * 2;
   const h = height - FRAME_INSET * 2;
   roundedRect(ctx, FRAME_INSET, FRAME_INSET, w, h, FRAME_RADIUS);
@@ -441,7 +569,7 @@ export function drawQuoteImage(
   options: QuoteImageOptions,
   cover: CoverImage
 ): void {
-  const { width, height } = QUOTE_SIZES[options.size];
+  const { width, height } = quoteDimensions(options);
   const background = options.background === 'cover' && !cover ? 'ink' : options.background;
   const colors = quoteColors(options, content.color, background);
   const layout = layoutQuote(ctx, content, options);
@@ -481,18 +609,32 @@ export function drawQuoteImage(
   // The note, small, with a rule on its left.
   if (layout.note.length) {
     ctx.fillStyle = colors.mark;
-    ctx.fillRect(margin, layout.noteTop, 4, layout.note.length * 44 - 8);
+    ctx.fillRect(layout.noteLeft, layout.noteTop, 4, layout.note.length * 44 - 8);
     layout.note.forEach((line, i) => {
       drawText(
         ctx,
         line,
-        margin + 28,
+        layout.noteLeft + 28,
         layout.noteTop + 30 + i * 44,
         `400 30px ${SANS}`,
         colors.muted
       );
     });
   }
+
+  // Vertical title and author: columns at the left edge, ending at the bottom.
+  layout.footerColumns.forEach((column) => {
+    drawVerticalColumn(
+      ctx,
+      column.text,
+      column.x,
+      column.top,
+      column.size,
+      column.size * FOOTER_STEP,
+      `${column.weight} ${column.size}px ${SANS}`,
+      column.weight === 700 ? colors.ink : colors.muted
+    );
+  });
 
   // Footer: title and author on the left, the app's mark on the right.
   const footerWidth = width - margin * 2 - 140;
@@ -551,8 +693,9 @@ export async function renderQuoteImage(
       : null;
   const draw = (c: CoverImage) => {
     const canvas = doc.createElement('canvas');
-    canvas.width = QUOTE_SIZES[options.size].width;
-    canvas.height = QUOTE_SIZES[options.size].height;
+    const { width, height } = quoteDimensions(options);
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('This browser cannot draw the image');
     drawQuoteImage(ctx, content, options, c);
@@ -592,6 +735,16 @@ function pick<T extends string>(value: unknown, allowed: readonly T[], fallback:
 
 const colorOrNull = (value: unknown) => (isHexColor(value) ? value : null);
 
+function dimensionOr(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return value !== null &&
+    Number.isFinite(n) &&
+    n >= QUOTE_DIMENSION_MIN &&
+    n <= QUOTE_DIMENSION_MAX
+    ? Math.round(n)
+    : fallback;
+}
+
 export function loadQuoteOptions(
   storage: Storage | undefined = defaultStorage()
 ): QuoteImageOptions {
@@ -603,7 +756,9 @@ export function loadQuoteOptions(
     return {
       direction: pick(v.direction, ['horizontal', 'vertical'], d.direction),
       align: pick(v.align, ['start', 'center'], d.align),
-      size: pick(v.size, ['square', 'portrait'], d.size),
+      size: pick(v.size, ['square', 'portrait', 'custom'], d.size),
+      customWidth: dimensionOr(v.customWidth, d.customWidth),
+      customHeight: dimensionOr(v.customHeight, d.customHeight),
       background: pick(v.background, QUOTE_BACKGROUNDS, d.background),
       customBackground: isHexColor(v.customBackground) ? v.customBackground : d.customBackground,
       quoteSize:
@@ -621,7 +776,8 @@ export function loadQuoteOptions(
       cardColor: colorOrNull(v.cardColor),
       showTitle: typeof v.showTitle === 'boolean' ? v.showTitle : d.showTitle,
       showAuthor: typeof v.showAuthor === 'boolean' ? v.showAuthor : d.showAuthor,
-      showNote: typeof v.showNote === 'boolean' ? v.showNote : d.showNote
+      showNote: typeof v.showNote === 'boolean' ? v.showNote : d.showNote,
+      footerDirection: pick(v.footerDirection, ['horizontal', 'vertical'], d.footerDirection)
     };
   } catch {
     return { ...DEFAULT_QUOTE_OPTIONS };
