@@ -7,7 +7,7 @@
 /**
  * Replaced books on /cleanup (the server's inherit/pass.ts): a new arrival kept over a library
  * book of the same text gets the old record's values it lacks (series, store ids, publisher,
- * languages, illustrators, custom tags). The card's words and lines.
+ * languages, illustrators, tags, the published date, the rating). The card's words and lines.
  */
 import { etaText, n } from './cleanup-text';
 
@@ -61,7 +61,9 @@ export const INHERIT_FIELDS: Record<string, string> = {
   publisher: 'Publisher',
   languages: 'Languages',
   illustrator: 'Illustrators',
-  tags: 'Your tags'
+  tags: 'Tags',
+  pubdate: 'Published',
+  rating: 'Rating'
 };
 
 const STATES: Record<string, string> = {
@@ -123,6 +125,9 @@ export function inheritValue(field: string, v: unknown): string {
     const t = v as { add?: string[] } | string[];
     return Array.isArray(t) ? t.join(', ') || '—' : `+ ${(t.add ?? []).join(', ')}`;
   }
+  // The day as Calibre holds it (UTC); the rating in stars (Calibre keeps half stars as 1-10).
+  if (field === 'pubdate' && typeof v === 'number') return new Date(v).toISOString().slice(0, 10);
+  if (field === 'rating' && typeof v === 'number') return `${v / 2} of 5`;
   if (Array.isArray(v)) return v.length ? v.join(', ') : '—';
   return String(v) || '—';
 }

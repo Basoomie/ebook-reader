@@ -109,8 +109,8 @@
   {#if status}
     <p class="text-sm text-c-muted">
       A new arrival kept over a library book of the same text gets the values the old book had and
-      the new copy lacks: its series, store ids, publisher, languages, illustrators and your tags. A
-      value the new copy has is never replaced.
+      the new copy lacks: its series, store ids, publisher, languages, illustrators, tags, published
+      date and rating. A value the new copy has is never replaced.
     </p>
     <p class="text-sm text-c-muted">{INHERIT_HINTS[status.mode]}</p>
     {#if status.waiting && status.mode === 'on'}

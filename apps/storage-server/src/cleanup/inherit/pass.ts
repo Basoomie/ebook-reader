@@ -17,19 +17,40 @@
  *   (run.ts phase `inherit`), so its stages 2-5 see the kept copy with the old record's values.
  * - Once a value is written, an open review item of another analysis proposing that same value
  *   for the same field is closed (Calibre has it now).
+ * - Rules 2 (rules.ts, 2026-12-20): the replacements looked at under earlier rules are looked at
+ *   once more for what the new rules give (the published date, the rating, every tag), a slice a
+ *   step. A stage whose changes are all held by a paused field never makes the pass or a
+ *   new-arrivals run wait: the next stage is planned, and the run goes on.
  */
 import type Database from 'better-sqlite3';
 import { getSettings } from '../settings';
 import { catalogValues, bookOfUuid } from '../edits/catalog';
 import { yoursOf } from '../edits/yours';
 import type { Stage2Batches } from '../stage2-batches';
-import { mergeInherit, type InheritValues } from './rules';
-import { PROPOSED_TWICE_REASON, TWO_VALUES_REASON } from '../stage2-batches';
+import {
+  INHERIT_RULES_VERSION,
+  mergeInherit,
+  type InheritField,
+  type InheritTagRules,
+  type InheritValues,
+} from './rules';
+import { EVERY_FIELD_PAUSED, PROPOSED_TWICE_REASON, TWO_VALUES_REASON } from '../stage2-batches';
+import { stage5LabelKinds } from '../stage5/hold';
+import { FORMAT_TAGS, isRemovedTag } from '../stage5/vocab';
+import { EN_FORMAT_LABELS } from '../stage5/en/labels';
+import { ruleCodeOf } from '../lang/scope';
 
 export const INHERIT_ANALYSIS = 'inherit';
 const SOURCE = 'inherit';
 /** Replacements looked at in one step (each reads a few rows of both databases). */
 const STEP_PAIRS = 200;
+/** What rules 2 added: the only fields a look again gives (the others were decided then). */
+const AGAIN_FIELDS: ReadonlySet<InheritField> = new Set(['pubdate', 'rating', 'tags']);
+/**
+ * Records looked at again in one step (timed on a copy of the live databases, 2026-12-20: 200
+ * took 140-290 ms on the PC, too long for one slice of the server's thread).
+ */
+const AGAIN_STEP = 25;
 
 export type InheritMode = 'off' | 'analyse' | 'on';
 
@@ -65,6 +86,10 @@ interface Progress {
   scannedTo?: number;
   /** The one-time look again at copies refused for two changes of one field (1: done). */
   regrouped?: number;
+  /** The rules every recorded replacement was looked at with (absent: the rules before 2). */
+  rules?: number;
+  /** The look again under new rules: every record up to this old book's uuid is done. */
+  againAfter?: string;
 }
 
 /** What the cleanup knew of the old record's value (stage2-batches.ts `written`). */
@@ -87,6 +112,8 @@ export interface InheritEvidence {
   unconfirmed?: boolean;
   /** The Calibre ids of every library book the copy replaced, when several. */
   from?: number[];
+  /** Found by the look again under newer rules (the replacement itself is older). */
+  again?: boolean;
 }
 
 /** The new arrivals run's line while this pass writes its batch (the run waits for the batch). */
@@ -199,7 +226,45 @@ export class InheritPass {
         languages: (v.languages as string[]) ?? [],
         illustrator: (v.illustrator as string[]) ?? [],
         tags: (v.tags as string[]) ?? [],
+        pubdate: typeof v.pubdate === 'number' ? v.pubdate : null,
+        rating: typeof v.rating === 'number' && v.rating > 0 ? v.rating : null,
       },
+    };
+  }
+
+  /** The format tags of this library (stage 5's own and "Tags you can pick"), lower-case. */
+  private formatLabels(): Set<string> {
+    const out = new Set<string>(Object.values(FORMAT_TAGS).map((t) => t.ja.toLowerCase()));
+    for (const [l, k] of stage5LabelKinds(getSettings(this.db).tagList))
+      if (k === 'format') out.add(l);
+    if (ruleCodeOf(this.libraryId) === 'en') for (const l of EN_FORMAT_LABELS) out.add(l);
+    return out;
+  }
+
+  /**
+   * Which of an old record's tags the kept copy takes over (rules.ts): the tags the cleanup
+   * added to the kept copy that it no longer holds were taken off by the user.
+   */
+  private tagRules(keptUuid: string, keptTags: string[], formats: Set<string>): InheritTagRules {
+    const r = this.db
+      .prepare(
+        `SELECT value_json FROM applied_values
+         WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags'`,
+      )
+      .get(this.libraryId, keptUuid) as { value_json: string } | undefined;
+    let added: string[] = [];
+    try {
+      const v = r ? (JSON.parse(r.value_json) as { added?: unknown }) : null;
+      if (v && Array.isArray(v.added))
+        added = v.added.filter((x): x is string => typeof x === 'string');
+    } catch {
+      added = [];
+    }
+    const has = new Set(keptTags.map((t) => t.toLowerCase()));
+    return {
+      removed: isRemovedTag,
+      format: (t) => formats.has(t.toLowerCase()),
+      takenOff: new Set(added.map((t) => t.toLowerCase()).filter((t) => !has.has(t))),
     };
   }
 
@@ -255,10 +320,17 @@ export class InheritPass {
    * Looks at the replacements given: proposals for what each kept copy lacks. A copy that
    * replaced several library books is decided with all of them (one change per field: the write
    * refuses two changes of one field, live 2026-11-28: 19 copies), and a field the pass already
-   * proposed or wrote for the copy is not proposed again.
+   * proposed or wrote for the copy is not proposed again. `again`: the look again under newer
+   * rules, only what they added (tags also where earlier tags were written: the change only adds
+   * what the copy lacks now); the record of the first look keeps its fields.
    */
-  propose(pairs: InheritPair[], now = Date.now()): { pairs: number; changes: number } {
+  propose(
+    pairs: InheritPair[],
+    now = Date.now(),
+    again = false,
+  ): { pairs: number; changes: number } {
     const customTags = getSettings(this.db).customTags;
+    const formats = this.formatLabels();
     const insert = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
          new_json, source, evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
@@ -270,9 +342,14 @@ export class InheritPass {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const done = this.db.prepare(
-      `SELECT DISTINCT field FROM proposed_changes INDEXED BY proposed_changes_book
+      `SELECT field, MAX(state IN ('proposed', 'queued')) AS open
+       FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND source = '${SOURCE}'
-         AND analysis_id = '${INHERIT_ANALYSIS}' AND state IN ('proposed', 'queued', 'applied')`,
+         AND analysis_id = '${INHERIT_ANALYSIS}' AND state IN ('proposed', 'queued', 'applied')
+       GROUP BY field`,
+    );
+    const earlier = this.db.prepare(
+      'SELECT state, fields_json FROM calibre_inherits WHERE library_id = ? AND removed_uuid = ?',
     );
     let changes = 0;
     let looked = 0;
@@ -291,7 +368,18 @@ export class InheritPass {
           pair: InheritPair;
           old: { values: InheritValues; title: string; calibreId: number };
         }[];
-        const rec = (p: InheritPair, state: string, fields: string[]) =>
+        const rec = (p: InheritPair, state: string, fields: string[]) => {
+          // A look again adds to the first look's record, never takes from it.
+          const first = again
+            ? (earlier.get(this.libraryId, p.removedUuid) as
+                | { state: string; fields_json: string }
+                | undefined)
+            : undefined;
+          if (first) {
+            if (state === 'gone') return;
+            fields = [...new Set([...(JSON.parse(first.fields_json) as string[]), ...fields])];
+            if (first.state === 'proposed') state = 'proposed';
+          }
           record.run(
             this.libraryId,
             p.removedUuid,
@@ -303,19 +391,21 @@ export class InheritPass {
             JSON.stringify(fields),
             now,
           );
+        };
         if (!kept || known.length === 0) {
           for (const { pair } of olds) rec(pair, 'gone', []);
           continue;
         }
         const yours = new Set(yoursOf(this.db, this.libraryId, keptUuid).map((y) => y.field));
-        for (const r of done.all(this.libraryId, keptUuid) as { field: string }[])
-          yours.add(r.field);
+        for (const r of done.all(this.libraryId, keptUuid) as { field: string; open: number }[])
+          if (r.open || !(again && r.field === 'tags')) yours.add(r.field);
         const list = mergeInherit(
           known.map((k) => k.old.values),
           kept.values,
           customTags,
           yours,
-        );
+          this.tagRules(keptUuid, kept.values.tags, formats),
+        ).filter((c) => !again || AGAIN_FIELDS.has(c.field));
         for (const c of list) {
           const src = c.from === null ? known[0].pair : known[c.from].pair;
           const prov = c.from === null ? null : this.provenance(src.removedUuid, c.field);
@@ -329,6 +419,7 @@ export class InheritPass {
             },
             ...(known.length > 1 ? { from: known.map((k) => k.pair.removedId) } : {}),
             ...(prov?.unconfirmed ? { unconfirmed: true } : {}),
+            ...(again ? { again: true } : {}),
           };
           insert.run(
             c.stage,
@@ -394,6 +485,42 @@ export class InheritPass {
       this.deps.log?.(`Replaced books: ${kept.length} copies looked at again (merged)`);
   }
 
+  /**
+   * Rules 2: the replacements looked at under earlier rules, looked at once more for what the
+   * new rules give, 25 records a step (each reads a few rows of both databases). Returns
+   * whether a slice was done. A database with no earlier look is marked at once.
+   */
+  private lookAgain(now: number): boolean {
+    const p = this.state().progress;
+    if ((p.rules ?? 1) >= INHERIT_RULES_VERSION) return false;
+    const rows = this.db
+      .prepare(
+        `SELECT removed_uuid, kept_uuid FROM calibre_inherits
+         WHERE library_id = ? AND removed_uuid > ? AND state <> 'gone'
+         ORDER BY removed_uuid LIMIT ?`,
+      )
+      .all(this.libraryId, p.againAfter ?? '', AGAIN_STEP) as {
+      removed_uuid: string;
+      kept_uuid: string;
+    }[];
+    if (rows.length === 0) {
+      p.rules = INHERIT_RULES_VERSION;
+      delete p.againAfter;
+      this.saveProgress(p, now);
+      return false;
+    }
+    const pairs = [...new Set(rows.map((r) => r.kept_uuid))].flatMap((u) => this.pairsOfKept(u));
+    const r = pairs.length ? this.propose(pairs, now, true) : { pairs: 0, changes: 0 };
+    // propose() saved nothing of the progress: the mark moves on with this slice.
+    p.againAfter = rows[rows.length - 1].removed_uuid;
+    this.saveProgress(p, now);
+    if (r.changes)
+      this.deps.log?.(
+        `Replaced books: ${r.changes} more values proposed for ${r.pairs} books looked at again`,
+      );
+    return true;
+  }
+
   /** Open proposals of the pass (proposed or queued), all or of one run's replacements. */
   open(run: number | null = null): number {
     return (
@@ -410,11 +537,14 @@ export class InheritPass {
 
   /**
    * Plans the next batch of the pass's proposals (stage 4, then 2, then 5). Returns the batch
-   * planned, or why nothing was (null when nothing is left).
+   * planned, or why nothing was (null when nothing is left). A stage whose changes are all held
+   * by a paused field is passed over: the next stage's are planned, and the answer says so only
+   * when no stage had a batch.
    */
   async writeNext(now = Date.now()): Promise<{ batch: string | null; reason: string | null }> {
     const wait = this.deps.writeWait(this.libraryId);
     if (wait) return { batch: null, reason: wait };
+    let held = false;
     for (const stage of ['stage4', 'stage2', 'stage5'] as const) {
       const r = await this.deps.batches[stage].plan(this.libraryId, {
         analysisId: INHERIT_ANALYSIS,
@@ -428,9 +558,10 @@ export class InheritPass {
         this.deps.log?.(`Replaced books: batch ${r.batch.id} planned (${stage})`);
         return { batch: r.batch.id, reason: null };
       }
-      if (r.reason && !/nothing/i.test(r.reason)) return { batch: null, reason: r.reason };
+      if (r.reason === EVERY_FIELD_PAUSED) held = true;
+      else if (r.reason && !/nothing/i.test(r.reason)) return { batch: null, reason: r.reason };
     }
-    return { batch: null, reason: null };
+    return { batch: null, reason: held ? EVERY_FIELD_PAUSED : null };
   }
 
   /**
@@ -501,6 +632,7 @@ export class InheritPass {
     const { mode } = this.state();
     if (mode === 'off') return 'idle';
     this.regroup(now);
+    if (this.lookAgain(now)) return 'more';
     if (this.scanNew(null, now)) return 'more';
     if (mode !== 'on') return 'idle';
     this.closeAnswered(now);
@@ -527,7 +659,10 @@ export class InheritPass {
       return null;
     }
     const w = await this.writeNext(now);
-    return w.batch ? INHERIT_WRITING : (w.reason ?? null);
+    if (w.batch) return INHERIT_WRITING;
+    // Held by a paused field: those wait for their gate, the run doesn't (its stages go on with
+    // the kept copy as it is; the pass writes them once the field is lifted, if still wanted).
+    return w.reason === EVERY_FIELD_PAUSED ? null : (w.reason ?? null);
   }
 
   counts(): Record<string, number> {
