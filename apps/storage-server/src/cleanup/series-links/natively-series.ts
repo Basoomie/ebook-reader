@@ -57,7 +57,9 @@ export function parseNativelySeries(html: string): NativelySeriesItem[] {
  * By its number alone a side book never takes a main volume's page, nor a main volume a side
  * book's (2026-12-20: 「ソードアート・オンラインDL版外伝4」, on number 4 in Calibre, was given the
  * page of 「ソードアート・オンライン4 フェアリィ・ダンス」; of the 33 links that look found by number
- * it was the only one with a side book's word on one side).
+ * it was the only one with a side book's word on one side). Nor a page whose own subtitle is
+ * another one: with the side books out of the way, 「風の大陸 氷の島1 黄金の夜叉」 (number 1 in
+ * Calibre) would take 「風の大陸<第1部 邂逅編>」 and 氷の島3 the page of 第3部.
  */
 export function pickNativelyItem(
   items: readonly NativelySeriesItem[],
@@ -71,7 +73,26 @@ export function pickNativelyItem(
   const series = book.series;
   if (!series || printedNumber(it.title, series) !== book.index) return null;
   const side = (t: string) => SIDE.test(afterName(t, series) ?? t);
-  return side(book.title) === side(it.title) ? it : null;
+  if (side(book.title) !== side(it.title)) return null;
+  return otherSubtitle(afterName(book.title, series), afterName(it.title, series)) ? null : it;
+}
+
+/** The words of a volume's subtitle: what follows the series name, its numbers and marks aside. */
+function subtitleKey(after: string | null): string {
+  return squash((after ?? '').replace(/[0-9０-９一二三四五六七八九十]+/gu, ''));
+}
+
+/**
+ * Two volumes whose subtitles are both printed and share nothing (no two letters in a row):
+ * 「氷の島1 黄金の夜叉」 and 「<第1部 邂逅編>」. One side without a subtitle says nothing.
+ */
+export function otherSubtitle(a: string | null, b: string | null): boolean {
+  const x = subtitleKey(a);
+  const y = subtitleKey(b);
+  if ([...x].length < 3 || [...y].length < 3) return false;
+  const xs = [...x];
+  for (let i = 0; i + 1 < xs.length; i++) if (y.includes(xs[i] + xs[i + 1])) return false;
+  return true;
 }
 
 const ASCII = /^[\x20-\x7e]+$/;

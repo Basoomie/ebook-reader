@@ -19,7 +19,11 @@ import {
   idsWith,
   otherTranslation,
 } from '../src/cleanup/series-links/pass';
-import { nativelyOtherAuthor, pickNativelyItem } from '../src/cleanup/series-links/natively-series';
+import {
+  nativelyOtherAuthor,
+  otherSubtitle,
+  pickNativelyItem,
+} from '../src/cleanup/series-links/natively-series';
 import { makeTempDir } from './helpers/spawn-server';
 
 describe('store links in a series: small parts', () => {
@@ -35,6 +39,35 @@ describe('store links in a series: small parts', () => {
     expect(cleanIsbn('12345')).toBeNull();
     expect(cleanIsbn(undefined)).toBeNull();
   });
+  it('by its number alone a volume never takes a page with another subtitle', () => {
+    // japanese-library 23315, 23312, 23302, 29897, 2026-12-20 (the pages read on Natively).
+    const kaze = [
+      { id: 'bd428f39f1', num: 1, title: '風の大陸<第1部 邂逅編>' },
+      { id: '4a1dac60be', num: 2, title: '風の大陸<第2部>精霊の歌' },
+      { id: 'c93a57f7cd', num: 3, title: '風の大陸<第3部>風雲の都市' },
+    ];
+    const pick = (title: string, index: number) =>
+      pickNativelyItem(kaze, { title, series: '風の大陸', index })?.id ?? null;
+    expect(pick('風の大陸 氷の島1 黄金の夜叉', 1)).toBeNull();
+    expect(pick('風の大陸 氷の島3 雨の魔女', 3)).toBeNull();
+    expect(pick('風の大陸第二部 精霊の歌', 2)).toBe('4a1dac60be');
+    // One side without a subtitle, or the subtitle before the series name: as before.
+    expect(
+      pickNativelyItem([{ id: 'ce0a51aa48', num: 2, title: '大暴力。―未来放浪ガルディーン<2>' }], {
+        title: '未来放浪ガルディーン② 大暴力。',
+        series: '未来放浪ガルディーン',
+        index: 2,
+      })?.id,
+    ).toBe('ce0a51aa48');
+    expect(otherSubtitle('7', '7another side the moon-first quarter')).toBe(false);
+    expect(
+      otherSubtitle(
+        '2 ─勇者四人に巻き込まれたユニークチート─',
+        ' 2 -勇者四人に巻き込まれたユニークチート-',
+      ),
+    ).toBe(false);
+  });
+
   it('by its number alone a side book never takes a main volume’s Natively page', () => {
     // japanese-library 42017, 2026-12-20: Calibre holds the side story on number 4.
     const items = [

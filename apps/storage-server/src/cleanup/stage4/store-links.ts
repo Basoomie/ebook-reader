@@ -416,7 +416,9 @@ export interface BookListing {
  * The listings that are this book (Bookmeter listings, second look): the hits judgeBookmeter
  * takes, and, once the book's own listing is known (one of those, or `anchor`: the saved id when
  * the answers show it and no guard set it aside), every other hit the same-book check finds
- * (bookmeter-same.ts). The same-book check never makes a first match.
+ * (bookmeter-same.ts). The same-book check never makes a first match. A saved audiobook listing
+ * still anchors it: the checks took it as this very volume, only its form is another (measured
+ * 2026-12-20: without it 鬼人幻燈抄 2, 3, 6, 9, 10 and one more stayed on their audiobook listings).
  */
 export function bookListings(
   hits: BookmeterHit[],
@@ -430,7 +432,7 @@ export function bookListings(
     if (t !== null) out.push({ hit: h, via: t });
   });
   const ai = anchor === null ? -1 : hits.findIndex((h) => h.id === anchor);
-  if (!out.length && (ai < 0 || j.guard[ai] !== null)) return out;
+  if (!out.length && (ai < 0 || (j.guard[ai] !== null && j.guard[ai] !== 'audio'))) return out;
   const sb = {
     title: book.title,
     authors: book.authors,

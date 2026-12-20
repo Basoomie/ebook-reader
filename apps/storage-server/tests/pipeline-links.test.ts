@@ -38,7 +38,7 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
   const SL_PINS: Record<number, string> = {
     1: 'ea1331f6ab2aa24f',
     2: 'ea8f278e2041f048',
-    3: 'fe10fb7b53ec92bd',
+    3: '61d54b4e1018ab38',
   };
 
   it('More direct links: its files are those of its version', () => {

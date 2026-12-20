@@ -184,12 +184,25 @@ export function decideListing(
   // own title, also where today's checks would not have taken it.
   const savedGuard: BookmeterGuard | null =
     si >= 0 ? (j.guard[si] ?? (savedHit && audioListing(savedHit) ? 'audio' : null)) : null;
+  // A translated book's saved listing names its imprint: a listing of another imprint, or of
+  // none, may be another translation (夜間飛行 of 光文社古典新訳文庫 → PHP研究所's, 2026-12-20).
+  const savedLabel =
+    savedHit && savedGuard === null && translatedBook(book) ? listingLabel(savedHit.title) : '';
   const listings = bookListings(hits, book, j, saved).filter(
     (l) =>
-      !(l.via === 'reading' && l.hit.id !== saved && latinBeforeNumber(l.hit.title, book.title)),
+      l.hit.id === saved ||
+      !(
+        audioListing(l.hit) ||
+        (l.via === 'reading' && latinBeforeNumber(l.hit.title, book.title)) ||
+        (savedLabel !== '' && listingLabel(l.hit.title) !== savedLabel)
+      ),
   );
-  if (savedHit && savedGuard === null)
-    listings.push(...kanjiNumberListings(hits, book, j, savedHit, listings));
+  if (savedHit && (savedGuard === null || savedGuard === 'audio'))
+    listings.push(
+      ...kanjiNumberListings(hits, book, j, savedHit, listings).filter(
+        (l) => savedLabel === '' || listingLabel(l.hit.title) === savedLabel,
+      ),
+    );
   const taken = listings.map((l) => l.hit);
   const best = mostRegistered(taken);
   const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
@@ -206,6 +219,18 @@ export function decideListing(
   if (savedGuard) return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+/**
+ * A book whose authors are all written in katakana or Latin letters: a translated work (or a pen
+ * name, for which the hold below only keeps a link where it is). Its editions of other imprints
+ * are other translations as often as not, and a search result does not name the translator.
+ */
+export function translatedBook(book: Pick<BookmeterBook, 'authors'>): boolean {
+  return (
+    book.authors.length > 0 &&
+    book.authors.every((a) => /^[\p{Script=Katakana}ー・=＝.\sA-Za-z]+$/u.test(nfkc(a).trim()))
+  );
 }
 
 /** A word that only marks the volume (Vol.2, Episode 3), not a name. */

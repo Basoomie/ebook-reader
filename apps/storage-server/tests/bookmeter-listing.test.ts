@@ -22,6 +22,7 @@ import {
   decideListing,
   latinBeforeNumber,
   listingLabel,
+  translatedBook,
   emptyBlProgress,
   listingAnalysisId,
   listingBar,
@@ -276,6 +277,99 @@ describe('Bookmeter links: the pick', () => {
         chosen: { ...book.chosen!, fmt: 'manga', calTitle: '夜間飛行 (まんがで読破)' },
       }).hit?.id,
     ).toBe('48983');
+  });
+
+  it('moves a link off a saved audiobook listing to the book’s own, never to another audiobook’s', () => {
+    // japanese-library 57050 and 79405, 2026-12-20: right before the audiobook guard, kept by it.
+    const kijin: BookmeterBook = {
+      title: '鬼人幻燈抄 ： 3 江戸編 残雪酔夢',
+      authors: ['中西モトオ'],
+      chosen: {
+        series: '鬼人幻燈抄',
+        ix: 3,
+        fmt: 'novel',
+        calTitle: '鬼人幻燈抄 ： 3 江戸編 残雪酔夢',
+      },
+    };
+    const audio = hit('19822183', '[3巻]鬼人幻燈抄 ： 3 江戸編　残雪酔夢', ['中西 モトオ'], 3);
+    const print = hit(
+      '19304651',
+      '鬼人幻燈抄(三)-江戸編 残雪酔夢 (双葉文庫)',
+      ['中西 モトオ'],
+      180,
+    );
+    const other = hit('1', '[3巻] 鬼人幻燈抄 ： 3 江戸編 残雪酔夢: 双葉社.', ['中西 モトオ'], 999);
+    expect(decideListing('19822183', [audio, other, print], kijin)).toMatchObject({
+      state: 'change',
+      pick: { id: '19304651' },
+      savedGuard: 'audio',
+    });
+    const joka: BookmeterBook = {
+      title: '異世界に落とされた... 浄化は基本！2',
+      authors: ['ほのぼのる500'],
+      chosen: {
+        series: '異世界に落とされた...浄化は基本!',
+        ix: 2,
+        fmt: 'light novel',
+        calTitle: '異世界に落とされた... 浄化は基本！2',
+      },
+    };
+    expect(
+      decideListing(
+        '23407001',
+        [
+          hit('23407001', '[2巻]異世界に落とされた…浄化は基本！2', ['ほのぼのる500'], 1),
+          hit('15849792', '異世界に落とされた……浄化は基本! 2', ['ほのぼのる500'], 83),
+        ],
+        joka,
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: '15849792' }, savedGuard: 'audio' });
+  });
+
+  it('never moves a translated book’s link to another imprint’s listing', () => {
+    // japanese-library 64664, 2026-12-20: 光文社古典新訳文庫 (二木麻里 訳) → PHP研究所's 夜間飛行.
+    const book: BookmeterBook = {
+      title: '夜間飛行',
+      authors: ['サン=テグジュペリ'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '夜間飛行' },
+    };
+    expect(translatedBook(book)).toBe(true);
+    expect(translatedBook({ authors: ['中西モトオ'] })).toBe(false);
+    const own = hit('7897035', '夜間飛行 (光文社古典新訳文庫)', ['サン＝テグジュペリ'], 154);
+    const php = hit('121869', '夜間飛行', ['サン・テグジュペリ'], 161);
+    const manga = hit('48983', '夜間飛行 (まんがで読破)', ['サン=テグジュペリ'], 255);
+    expect(decideListing('7897035', [manga, php, own], book)).toMatchObject({ state: 'keep' });
+    // The same imprint's other listing, and a saved listing naming no imprint, move as before.
+    const hal: BookmeterBook = {
+      title: '一千億の針',
+      authors: ['ハル・クレメント'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '一千億の針' },
+    };
+    expect(
+      decideListing(
+        'a',
+        [
+          hit('a', '一千億の針 (創元SF文庫 ク 2-4)', ['ハル・クレメント'], 48),
+          hit('b', '一千億の針【新版】 (創元SF文庫)', ['ハル・クレメント'], 101),
+        ],
+        { ...hal, own: ['一千億の針', '一千億の針【新版】'] },
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: 'b' } });
+    const brown: BookmeterBook = {
+      title: '73光年の妖怪',
+      authors: ['フレドリック・ブラウン'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '73光年の妖怪' },
+    };
+    expect(
+      decideListing(
+        'a',
+        [
+          hit('a', '73光年の妖怪', ['フレドリック・ブラウン'], 6),
+          hit('b', '73光年の妖怪 (1963年) (創元推理文庫)', ['フレドリック・ブラウン'], 69),
+        ],
+        { ...brown, own: ['73光年の妖怪', '73光年の妖怪 (1963年)'] },
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: 'b' } });
   });
 
   it('never moves a link to a listing with Latin words between the title and the number', () => {
