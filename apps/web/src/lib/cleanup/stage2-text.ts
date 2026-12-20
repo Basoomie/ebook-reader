@@ -89,6 +89,15 @@ export function fieldEvidence(p: Proposal): FieldEvidence | null {
   return ev && 'group' in ev ? ev : null;
 }
 
+/**
+ * The book's title a change carries, whichever step proposed it (a replaced book's change has
+ * its title without stage 2's own evidence); null when it carries none.
+ */
+export function proposalTitle(p: Proposal): string | null {
+  const t = (p.evidence as { title?: unknown } | null)?.title;
+  return typeof t === 'string' && t !== '' ? t : null;
+}
+
 function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }

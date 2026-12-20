@@ -14,6 +14,7 @@ import {
   itemStateText
 } from './cleanup-text';
 import {
+  proposalTitle,
   fieldLabel,
   fieldPauseResumable,
   fieldPauseTitle,
@@ -75,6 +76,10 @@ describe('stage 2 wording', () => {
     expect(valueText('pubdate', null)).toBe('(none)');
     expect(valueText('rating', 9)).toBe('4.5 of 5');
     expect(sourceText('inherit')).toBe('From the book this copy replaced');
+    // Its row is headed by the book's title, as stage 2's own rows are.
+    const held = { id: 1, calibre_id: 76144, calibre_uuid: 'u', state: 'proposed' };
+    expect(proposalTitle({ ...held, evidence: { title: 'SAO' } } as never)).toBe('SAO');
+    expect(proposalTitle({ ...held, evidence: null } as never)).toBeNull();
     expect(fieldStateText('proposed', 'review')).toBe('Waiting for your review');
     expect(fieldStateText('applied')).toBe('Written');
   });
