@@ -75,7 +75,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * made under, On after its passed spot check records it as approved, and the daily pass writes
  * only while the approved version is today's. tests/pipeline-links.test.ts pins the rule files.
  */
-export const LD_RULES_VERSION = 1;
+export const LD_RULES_VERSION = 2;
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const LINK_PASS_MORE = 'more';
 

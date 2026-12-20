@@ -143,7 +143,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * records it as approved, and the daily pass writes only while the approved version is today's.
  * tests/pipeline-links.test.ts pins the rule files.
  */
-export const SL_RULES_VERSION = 1;
+export const SL_RULES_VERSION = 2;
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const SL_PASS_MORE = 'more';
 const NEVER_ANSWERED = 'The site never answered';

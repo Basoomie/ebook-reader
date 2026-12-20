@@ -134,7 +134,7 @@ import { amazonKind, type KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
 import { seriesChoiceOf } from './series-order-store';
 import { N, NA } from '../title-rules';
-import { seriesGroupKey, type LinkFacts } from './link-rules';
+import { japaneseText, seriesGroupKey, type LinkFacts } from './link-rules';
 import {
   MEASURED_V3,
   SCORED_FIELDS,
@@ -4063,6 +4063,7 @@ export class Stage4Analysis {
       own: bookmeterOwnTexts(book, ref, d, rec.amazon?.product?.title)
         .filter((t): t is string => typeof t === 'string')
         .map((t) => nfkc(t)),
+      japanese: japaneseText(ref.front_text, ref.colophon_text),
       amazonRejected: d.amazonRejected,
       amazon: prod?.asin
         ? {

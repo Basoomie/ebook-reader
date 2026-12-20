@@ -74,6 +74,11 @@ export interface LinkFacts {
   opfTitle: string | null;
   /** The book's own texts (its titles, the identified Amazon title, first and last pages). */
   own: string[];
+  /**
+   * Whether the file's first and last pages are Japanese text (they hold kana); null or absent
+   * when the file gave no page text.
+   */
+  japanese?: boolean | null;
   amazonRejected: string | null;
   amazon: {
     id: string;
@@ -104,11 +109,38 @@ const ILLUSTRATOR = /イラスト|絵|画|illust/iu;
 /** A Kindle page's id; a print page's is its ISBN-10. */
 export const KINDLE_ID = /^B0[0-9A-Z]{8}$/;
 
+/**
+ * A store title that names another language's edition (Amazon: "(Traditional Chinese Edition)",
+ * "(English Edition)"). Found 2026-12-20 by reading every link of a whole-library run: 9698
+ * 阪急電車, a Japanese file, was given the page of its Chinese translation.
+ */
+const OTHER_LANGUAGE =
+  /\((?:(?:Traditional|Simplified) )?(?:Chinese|Korean|English|French|German|Spanish|Italian|Portuguese|Russian|Thai|Vietnamese|Indonesian) Edition\)/iu;
+const KANA = /[\u3041-\u3096\u30a1-\u30fa]/u;
+
+/** Whether page text is Japanese (it holds kana); null without any text. */
+export function japaneseText(...texts: (string | null | undefined)[]): boolean | null {
+  const all = texts.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+  return all.length ? all.some((t) => KANA.test(t)) : null;
+}
+
+/**
+ * The page of another language's edition is the book's only when the file's own pages are known
+ * not to be Japanese: a Japanese file, and a file whose pages could not be read, never get it.
+ */
+export function otherLanguageEdition(f: Pick<LinkFacts, 'japanese'>, title: string): boolean {
+  return OTHER_LANGUAGE.test(nfkc(title)) && f.japanese !== false;
+}
+
 /** The store title names no edition the book's own texts lack. */
 export function sameEdition(own: readonly string[], title: string): boolean {
   if (editionNotes(title).some((x) => !own.some((t) => t.includes(x)))) return false;
   return ![...nfkc(title).matchAll(EDITION_WORD)].some((m) => !own.some((t) => t.includes(m[0])));
 }
+
+/** sameEdition, and not the page of another language's edition. */
+const editionOk = (f: LinkFacts, title: string): boolean =>
+  sameEdition(f.own, title) && !otherLanguageEdition(f, title);
 
 function bookRow(f: LinkFacts, which: 'decided' | 'calibre'): BookRow {
   const base = {
@@ -154,7 +186,7 @@ export function recordHit(f: LinkFacts, site: LinkSite): Hit | null {
       title: f.amazon.title,
       authors: authors.length ? authors : f.amazon.authors,
       pages: null,
-      edOk: sameEdition(f.own, f.amazon.title),
+      edOk: editionOk(f, f.amazon.title),
     };
   }
   if (site === 'ranobedb' && f.ranobedb)
@@ -163,7 +195,7 @@ export function recordHit(f: LinkFacts, site: LinkSite): Hit | null {
       title: f.ranobedb.title,
       authors: f.ranobedb.authors,
       pages: null,
-      edOk: sameEdition(f.own, f.ranobedb.title),
+      edOk: editionOk(f, f.ranobedb.title),
     };
   if (site === 'bookwalker' && f.bookwalker)
     return {
@@ -171,7 +203,7 @@ export function recordHit(f: LinkFacts, site: LinkSite): Hit | null {
       title: f.bookwalker.title,
       authors: f.bookwalker.keywords.split(/[,、]/u).map((s) => s.trim()),
       pages: null,
-      edOk: sameEdition(f.own, f.bookwalker.title),
+      edOk: editionOk(f, f.bookwalker.title),
     };
   return null;
 }
@@ -287,7 +319,7 @@ export function seriesPick(
       title: e.title,
       authors: [],
       pages: null,
-      edOk: sameEdition(f.own, e.title),
+      edOk: editionOk(f, e.title),
     };
     // The list has no authors: the anchor's author stands in for the check.
     if (failedWith(rules, b, h).some((x) => x !== 'author')) continue;
