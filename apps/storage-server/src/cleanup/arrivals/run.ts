@@ -4920,10 +4920,26 @@ export class BookArrivals {
       );
     const c = this.count(p, 'ids');
     c.total = passes.length;
+    // Stage 5's batches are never marked as taken in (Batches.checkIngested looks at stages 1-4
+    // and the moves), so asking for them waited for good: run 88 sat here from 2026-12-15 and no
+    // daily run started after it. The run's own tag writes are in the reader's copy once
+    // metadata.db was copied after the last of them (as the move step waits for them).
+    const tagsBehind = (lib: string): boolean => {
+      if (lib !== libraryId || !p.writes.s5?.batches.length) return false;
+      const file = snapshotFile(this.deps.cacheDir, lib);
+      const st = fs.existsSync(file) ? fs.statSync(file) : null;
+      const last = p.writes.s5.batches
+        .map((id) => this.deps.batches.get(id)?.finishedAt ?? 0)
+        .reduce((a, b) => Math.max(a, b), 0);
+      if (st && st.mtimeMs >= last) return false;
+      this.deps.wantIngest(lib);
+      return true;
+    };
     for (let i = p.idsDone ?? 0; i < passes.length; i++) {
       const lib = passes[i].lib;
       if (
-        [2, 4, 5].some((st) => this.deps.batches.awaitingIngest(st, lib)) ||
+        [2, 4].some((st) => this.deps.batches.awaitingIngest(st, lib)) ||
+        tagsBehind(lib) ||
         this.deps.batches.moves.awaitingIngest()
       ) {
         waitFor(p, 'index', "Waiting for the reader's index to take in the run's changes");
