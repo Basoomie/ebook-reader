@@ -41,7 +41,7 @@ import { loadGold, mapLabeledIds } from '../stage2-gate';
 import type { Stage2Batches } from '../stage2-batches';
 import { getSettings } from '../settings';
 import { bookmeterAnswers, type BookmeterFacts, type Stage4Analysis } from './analysis';
-import { judge, mainTitle, type Gold } from './bookmeter-rules';
+import { audioListing, judge, mainTitle, type Gold } from './bookmeter-rules';
 import { listingText, sameBook } from './bookmeter-same';
 import { nfkc } from './ref-text';
 import type { FetchQueue } from './queue';
@@ -127,7 +127,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 1;
+export const BL_RULES_VERSION = 2;
 
 export const bookmeterUrl = (id: string): string => `https://bookmeter.com/books/${id}`;
 
@@ -180,8 +180,14 @@ export function decideListing(
   // book once the book's own listing is known (a listing the checks take, or the saved one).
   const si = hits.findIndex((h) => h.id === saved);
   const savedHit = si >= 0 ? hits[si] : null;
-  const savedGuard = si >= 0 ? j.guard[si] : null;
-  const listings = bookListings(hits, book, j, saved);
+  // An audiobook's listing is one whatever its title agrees with: the saved one is told by its
+  // own title, also where today's checks would not have taken it.
+  const savedGuard: BookmeterGuard | null =
+    si >= 0 ? (j.guard[si] ?? (savedHit && audioListing(savedHit) ? 'audio' : null)) : null;
+  const listings = bookListings(hits, book, j, saved).filter(
+    (l) =>
+      !(l.via === 'reading' && l.hit.id !== saved && latinBeforeNumber(l.hit.title, book.title)),
+  );
   if (savedHit && savedGuard === null)
     listings.push(...kanjiNumberListings(hits, book, j, savedHit, listings));
   const taken = listings.map((l) => l.hit);
@@ -196,10 +202,35 @@ export function decideListing(
   });
   if (!best) return out(savedGuard ? 'adaptation' : 'keep', null);
   if (best.id === saved) return out('keep', best);
-  // The saved listing is a comic or an adaptation of this text book: the book's own listing.
+  // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing.
   if (savedGuard) return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+/** A word that only marks the volume (Vol.2, Episode 3), not a name. */
+const VOLUME_WORD =
+  /^(?:vol|volume|no|ep|episode|part|act|file|folder|stage|chapter|level|lv|case|season)$/iu;
+
+/**
+ * Latin words standing between the title and its volume number that the book's own title lacks
+ * (「私の推しは悪役令嬢。-Revolution-(2) (一迅社ノベルス)」 for the e-book 「私の推しは悪役令嬢。2」:
+ * the print edition retitled, 3 volumes of 323 pages against 5 of 457; 「機動戦士ガンダム THE
+ * ORIGIN (1)」 for 「機動戦士ガンダムⅠ」): the shared check reads them as a ruby reading. A link is
+ * never moved to such a listing (2026-12-20; the saved link is left as it is). A reading or an
+ * English subtitle after the number (「半分の月がのぼる空2 waiting for the half-moon」) is not this.
+ */
+export function latinBeforeNumber(listing: string, bookTitle: string): boolean {
+  let t = nfkc(listing).trim();
+  // The trailing label (「(一迅社ノベルス)」), never the number's own brackets.
+  for (;;) {
+    const m = /\s*\(([^()]*)\)\s*$/u.exec(t);
+    if (!m || /^[0-9]+$/u.test(m[1].trim())) break;
+    t = t.slice(0, m.index).trim();
+  }
+  const m = /([A-Za-z]{3,})[\s\-‐―─~・.!?]*[([〈<]?\s*[0-9]+\s*[)\]〉>]?\s*巻?$/u.exec(t);
+  if (!m || VOLUME_WORD.test(m[1])) return false;
+  return !nfkc(bookTitle).toLowerCase().includes(m[1].toLowerCase());
 }
 
 const KANJI_NUMBER = /([(（])\s*([一二三四五六七八九十]{1,3})\s*([)）])/gu;

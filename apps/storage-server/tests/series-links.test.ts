@@ -17,7 +17,9 @@ import {
   SeriesLinksPass,
   cleanIsbn,
   idsWith,
+  otherTranslation,
 } from '../src/cleanup/series-links/pass';
+import { nativelyOtherAuthor, pickNativelyItem } from '../src/cleanup/series-links/natively-series';
 import { makeTempDir } from './helpers/spawn-server';
 
 describe('store links in a series: small parts', () => {
@@ -32,6 +34,79 @@ describe('store links in a series: small parts', () => {
     expect(cleanIsbn('4000000027')).toBe('9784000000024');
     expect(cleanIsbn('12345')).toBeNull();
     expect(cleanIsbn(undefined)).toBeNull();
+  });
+  it('by its number alone a side book never takes a main volume’s Natively page', () => {
+    // japanese-library 42017, 2026-12-20: Calibre holds the side story on number 4.
+    const items = [
+      { id: 'aaaa000003', num: 3, title: 'ソードアート・オンライン3 フェアリィ・ダンス' },
+      { id: '4c13cc9ea5', num: 4, title: 'ソードアート・オンライン4 フェアリィ・ダンス' },
+    ];
+    const series = 'ソードアート・オンライン';
+    expect(
+      pickNativelyItem(items, { title: 'ソードアート・オンラインDL版外伝4', series, index: 4 }),
+    ).toBeNull();
+    // The volume itself, by its title or by its number under another subtitle.
+    expect(
+      pickNativelyItem(items, {
+        title: 'ソードアート・オンライン4 フェアリィ・ダンス',
+        series,
+        index: 4,
+      })?.id,
+    ).toBe('4c13cc9ea5');
+    expect(
+      pickNativelyItem(items, { title: 'ソードアート・オンライン 4', series, index: 4 })?.id,
+    ).toBe('4c13cc9ea5');
+    // A side book's own entry, both sides naming it.
+    expect(
+      pickNativelyItem([{ id: 'bbbb000001', num: 1, title: 'X物語 外伝1 遠い日' }], {
+        title: 'X物語外伝 1',
+        series: 'X物語',
+        index: 1,
+      })?.id,
+    ).toBe('bbbb000001');
+  });
+  it('a book holding another translation’s Amazon page gets nothing from its listing’s store list', () => {
+    // japanese-library 58689: グーテンベルク21's 北垣信行訳 holding 光文社古典新訳文庫's page.
+    const facts = (own: string[], authors: string[], roles: string[]) => ({
+      amazon: {
+        id: 'B009KZ46GA',
+        title: 'カラマーゾフの兄弟１ (光文社古典新訳文庫)',
+        authors: ['ドストエフスキー', '亀山 郁夫'],
+        roles,
+        breadcrumbs: [],
+      },
+      own,
+      calibre: { title: 'カラマーゾフの兄弟 1', authors, series: null, index: null, ids: {} },
+    });
+    const kitagaki = ['カラマーゾフの兄弟 １', 'ドストエフスキー作／北垣信行訳 二〇〇六年'];
+    expect(otherTranslation(facts(kitagaki, ['ドストエフスキー'], ['著', '翻訳']))).toBe(
+      '亀山 郁夫',
+    );
+    // The file, or Calibre, names the page's translator: the book's own page.
+    expect(
+      otherTranslation(
+        facts(['ドストエフスキー　亀山郁夫／訳'], ['ドストエフスキー'], ['著', '翻訳']),
+      ),
+    ).toBeNull();
+    expect(
+      otherTranslation(facts(kitagaki, ['ドストエフスキー', '亀山郁夫'], ['著', '翻訳'])),
+    ).toBeNull();
+    // A page crediting no translator, or a file naming no translation: nothing is known.
+    expect(otherTranslation(facts(kitagaki, ['ドストエフスキー'], ['著', '著']))).toBeNull();
+    expect(
+      otherTranslation(facts(['カラマーゾフの兄弟 １'], ['ドストエフスキー'], ['著', '翻訳'])),
+    ).toBeNull();
+    expect(otherTranslation(null)).toBeNull();
+  });
+  it('a Natively entry of another author is not the book’s', () => {
+    // japanese-library 38042: 吉川英治's 三国志 08 against 宮城谷昌光's 三国志 第八巻.
+    expect(nativelyOtherAuthor(['吉川英治'], ['宮城谷昌光'])).toBe(true);
+    expect(nativelyOtherAuthor(['川原礫'], ['川原 礫'])).toBe(false);
+    expect(nativelyOtherAuthor(['四葉夕卜'], ['四葉 夕ト'])).toBe(false);
+    // Nothing to compare, an unknown author, or Natively's Latin spelling: no proof.
+    expect(nativelyOtherAuthor(['吉川英治'], [])).toBe(false);
+    expect(nativelyOtherAuthor(['Unknown'], ['二月 公'])).toBe(false);
+    expect(nativelyOtherAuthor(['奥田英朗'], ['Hideo Okuda'])).toBe(false);
   });
 });
 
@@ -287,6 +362,14 @@ describe('store links in a series: the pass', () => {
                       // Every store the listing names, also one no series-mate has (never added).
                       { url: 'https://honto.jp/ebook/pd_222.html' },
                       { url: 'https://unext.jp/book/title/BSD0001' },
+                      // m7's listing is another edition: it names a BOOK☆WALKER id of its own.
+                      ...(c.url.includes('m7')
+                        ? [
+                            {
+                              url: `https://bookwalker.jp/de${'1'.repeat(8)}-1111-1111-1111-${'1'.repeat(12)}/`,
+                            },
+                          ]
+                        : []),
                     ],
                   });
         q.report(c.id, c.leaseToken, answer(body), clock);
@@ -444,6 +527,38 @@ describe('store links in a series: the pass', () => {
           .prepare(`SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'y3'`)
           .get(),
       ).toEqual({ state: 'none', value: null, why: 'Another book holds its ISBN' });
+    } finally {
+      BOOKS.pop();
+    }
+  });
+
+  it('adds nothing from a listing that names another BOOK☆WALKER id than the book holds', async () => {
+    // japanese-library 9588, 2026-12-20: the book holds the 単行本版's id, its listing is the 文庫's.
+    BOOKS.push({
+      uuid: 'y7',
+      id: 7,
+      sid: 2,
+      title: 'Y物語3',
+      index: 3,
+      ids: { bookmeter: 'm7', bookwalker: `${'2'.repeat(8)}-2222-2222-2222-${'2'.repeat(12)}` },
+      standin: false,
+    });
+    main.prepare('INSERT INTO books VALUES (?, ?, NULL)').run('b7', 2);
+    main.prepare(`INSERT INTO book_sources VALUES ('b7', 'calibre', ?, 'y7', 7, NULL)`).run(LIB);
+    main.prepare(`INSERT INTO book_identifiers VALUES ('b7', 'bookmeter', 'm7')`).run();
+    try {
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' || ph === 'done');
+      expect(
+        db
+          .prepare(`SELECT state, value, why FROM series_links_books WHERE calibre_uuid = 'y7'`)
+          .get(),
+      ).toEqual({
+        state: 'none',
+        value: null,
+        why: 'Its 読書メーター listing names another BOOK☆WALKER id than the book holds',
+      });
     } finally {
       BOOKS.pop();
     }

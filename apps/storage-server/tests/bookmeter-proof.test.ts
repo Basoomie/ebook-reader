@@ -153,7 +153,7 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
     'stage4/ref-text.ts',
     'title-rules.ts',
   ];
-  const PINS: Record<number, string> = { 1: '3f1cdb5f83d7c3af' };
+  const PINS: Record<number, string> = { 1: '3f1cdb5f83d7c3af', 2: 'cd413b3445df5d9e' };
 
   it('its files are those of its version', () => {
     expect(

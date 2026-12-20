@@ -4,7 +4,8 @@
  * id. A series-mate's stored Natively page names its series; the series page lists every volume
  * with its place ("Book #3"), its own Natively id and its title. Pure: the page text in, facts out.
  */
-import { printedNumber, squash } from '../stage4/series-order';
+import { afterName, printedNumber, SIDE, squash } from '../stage4/series-order';
+import { pageAuthor } from '../wrong-volume/author';
 
 /** One volume as a Natively series page lists it. */
 export interface NativelySeriesItem {
@@ -52,6 +53,11 @@ export function parseNativelySeries(html: string): NativelySeriesItem[] {
 /**
  * The Natively volume that is the book: the only listed volume on the book's series number whose
  * title is the book's own, or prints that number after the series name. Null when none or more.
+ *
+ * By its number alone a side book never takes a main volume's page, nor a main volume a side
+ * book's (2026-12-20: 「ソードアート・オンラインDL版外伝4」, on number 4 in Calibre, was given the
+ * page of 「ソードアート・オンライン4 フェアリィ・ダンス」; of the 33 links that look found by number
+ * it was the only one with a side book's word on one side).
  */
 export function pickNativelyItem(
   items: readonly NativelySeriesItem[],
@@ -62,6 +68,32 @@ export function pickNativelyItem(
   if (onNumber.length !== 1) return null;
   const it = onNumber[0];
   if (squash(it.title) === squash(book.title)) return it;
-  if (book.series && printedNumber(it.title, book.series) === book.index) return it;
-  return null;
+  const series = book.series;
+  if (!series || printedNumber(it.title, series) !== book.index) return null;
+  const side = (t: string) => SIDE.test(afterName(t, series) ?? t);
+  return side(book.title) === side(it.title) ? it : null;
+}
+
+const ASCII = /^[\x20-\x7e]+$/;
+
+/**
+ * A Natively entry that is another author's book (2026-12-20: Calibre's series 「三国志」 holds
+ * 吉川英治's and 宮城谷昌光's; a volume of 宮城谷昌光's named his Natively series, and 吉川英治's
+ * 「三国志 08 望蜀の巻」 was given 宮城谷昌光's 「三国志 第八巻」). The rule that takes a BOOK☆WALKER id of
+ * another author's book off (wrong-volume/author.ts `pageAuthor`): only when the entry names
+ * people and none of them is one of the book's authors under any spelling. A name Natively writes
+ * in Latin letters for a book credited in Japanese (Hideo Okuda, 奥田英朗) proves nothing.
+ */
+export function nativelyOtherAuthor(
+  authors: readonly string[],
+  credits: readonly string[],
+): boolean {
+  const mine = authors.map((a) => a.trim()).filter(Boolean);
+  const theirs = credits.map((c) => c.trim()).filter(Boolean);
+  if (!mine.length || !theirs.length) return false;
+  if (mine.every((a) => ASCII.test(a)) !== theirs.every((c) => ASCII.test(c))) return false;
+  return (
+    pageAuthor(mine, { credits: theirs.map((name) => ({ role: '', name })), keywords: '' })
+      .verdict === 'wrong'
+  );
 }

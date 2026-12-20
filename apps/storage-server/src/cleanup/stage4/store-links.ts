@@ -22,6 +22,7 @@ import { nums, pyQuote } from './pick';
 import {
   COMIC_LABEL,
   adaptationListing,
+  audioListing,
   chosenDecision,
   novelListingForComic,
   type ChosenBook,
@@ -302,15 +303,20 @@ export type BookmeterBook = {
   own?: (string | null | undefined)[];
   /** The chosen rules' other inputs (stage 4's decided series and format, Calibre's title). */
   chosen?: Omit<ChosenBook, 'title' | 'authors'>;
+  /**
+   * The reading log (bookmeter/match.ts): what the user logged is matched to their book whatever
+   * its form, so an audiobook's listing of the book counts. Never set where a link is chosen.
+   */
+  anyForm?: boolean;
 };
 
 /** Why a hit that is not this book's listing was set aside by a guard. */
-export type BookmeterGuard = 'comic' | 'adaptation' | 'novel';
+export type BookmeterGuard = 'comic' | 'adaptation' | 'novel' | 'audio';
 
 export interface BookmeterJudged {
   /** Per hit, in the order given: the tier that takes it as this book (null: neither). */
   tier: (1 | 2 | null)[];
-  /** Per hit: the guard that set it aside (a comic or an adaptation of a text book). */
+  /** Per hit: the guard that set it aside (a comic or an adaptation of a text book, an audiobook). */
   guard: (BookmeterGuard | null)[];
   /** A hit set aside only for an edition note the book does not have. */
   edition: boolean;
@@ -347,6 +353,8 @@ export function judgeBookmeter(hits: BookmeterHit[], book: BookmeterBook): Bookm
   const bookComic = COMIC_LABEL.test(nfkc(book.title));
   const comicBook = book.chosen !== undefined && fmt === 'manga';
   const guardOf = (h: BookmeterHit): BookmeterGuard | null => {
+    // An audiobook's listing is never a book's link, text or comic (bookmeter-rules.ts).
+    if (!book.anyForm && audioListing(h)) return 'audio';
     // A comic never takes the novel's listing (manga D2).
     if (comicBook)
       return novelListingForComic(h.listTitle ?? h.title, [book.title, ...own]) ||
@@ -486,11 +494,13 @@ export function acceptBookmeter(
       ? 'only an adaptation (the book’s author named as 原作 beside another author)'
       : j.guard.includes('comic')
         ? 'only a comic edition (a comic label the book does not have)'
-        : j.edition
-          ? 'only another edition (a 【…】 edition note the book itself does not have)'
-          : hits.length
-            ? 'no result with the same title, author and volume'
-            : 'no results',
+        : j.guard.includes('audio')
+          ? 'only an audiobook’s listing (titled 「[N巻] …」)'
+          : j.edition
+            ? 'only another edition (a 【…】 edition note the book itself does not have)'
+            : hits.length
+              ? 'no result with the same title, author and volume'
+              : 'no results',
   };
 }
 

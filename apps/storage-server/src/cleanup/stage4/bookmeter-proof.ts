@@ -27,8 +27,10 @@ import {
   type StoreIds,
 } from './store-links';
 
-export const BM_PROOF_RULES_VERSION = 1;
-export const BM_PROOF_APPROVED_VERSION = 1;
+// Version 2 (2026-12-20): the same-book check also refuses an audiobook's listing and the まんが
+// label; not approved, so the daily pass lists its matches until it is measured again.
+export const BM_PROOF_RULES_VERSION = 2 as number;
+export const BM_PROOF_APPROVED_VERSION = 1 as number;
 
 /** The same-book check's failures the rule allows: only the title's wording. */
 const ALLOWED: ReadonlySet<SameFail> = new Set(['title']);

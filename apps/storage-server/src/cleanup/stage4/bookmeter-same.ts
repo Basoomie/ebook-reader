@@ -19,6 +19,7 @@ import {
   CHOSEN_RULES,
   COMIC_LABEL,
   adaptationListing,
+  audioListing,
   makeRules,
   novelListingForComic,
   type BookRow,
@@ -35,7 +36,15 @@ export interface SameBook {
   own: string[];
 }
 
-export type SameFail = 'author' | 'volume' | 'title' | 'set' | 'comic' | 'adaptation' | 'novel';
+export type SameFail =
+  | 'author'
+  | 'volume'
+  | 'title'
+  | 'set'
+  | 'comic'
+  | 'adaptation'
+  | 'novel'
+  | 'audio';
 
 /** How the title was found to be the same (kept in the decision). */
 export type SameHow = 'as-written' | 'reading' | 'subtitle' | 'order';
@@ -270,6 +279,8 @@ export function sameBook(
   if (!how) fails.push(volKey(hit.title) === volKey(book.title) ? 'title' : 'volume');
   const set = SET_WORD.exec(H);
   if (set && !own.some((t) => t.includes(set[0]))) fails.push('set');
+  // An audiobook's listing (「[9巻] …: TO Books.」) is never another listing of a book.
+  if (audioListing(hit)) fails.push('audio');
   if (book.fmt === 'manga' && novelListingForComic(hit.title, [book.series ?? '', book.title]))
     fails.push('novel');
   if (book.fmt !== 'manga' && book.fmt !== 'image-only') {

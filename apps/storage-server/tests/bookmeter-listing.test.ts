@@ -20,6 +20,7 @@ import {
   BookmeterListings,
   refusedWaitMs,
   decideListing,
+  latinBeforeNumber,
   listingLabel,
   emptyBlProgress,
   listingAnalysisId,
@@ -37,6 +38,7 @@ import {
   bookListings,
   bookmeterAuthor,
   bookmeterAuthorPage,
+  judgeBookmeter,
   parseBookmeterSearch,
   walkPagesLeft,
   type BookmeterBook,
@@ -253,6 +255,130 @@ describe('Bookmeter links: the pick', () => {
       pick: { id: '2' },
     });
     expect(decideListing('1', [manga], book)).toMatchObject({ state: 'adaptation', pick: null });
+  });
+
+  it('never takes the manga version of a classic (まんがで読破) as the novel’s listing', () => {
+    // japanese-library 64664, 2026-12-20: the link was to move to the manga version (255 against 154).
+    const book: BookmeterBook = {
+      title: '夜間飛行',
+      authors: ['サン=テグジュペリ'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '夜間飛行' },
+    };
+    const novel = hit('7897035', '夜間飛行 (光文社古典新訳文庫)', ['サン＝テグジュペリ'], 154);
+    const manga = hit('48983', '夜間飛行 (まんがで読破)', ['サン=テグジュペリ'], 255);
+    expect(decideListing('7897035', [manga, novel], book)).toMatchObject({ state: 'keep' });
+    expect(acceptBookmeter([manga, novel], book).hit?.id).toBe('7897035');
+    // The manga version itself keeps its listing.
+    expect(
+      acceptBookmeter([manga, novel], {
+        ...book,
+        title: '夜間飛行 (まんがで読破)',
+        chosen: { ...book.chosen!, fmt: 'manga', calTitle: '夜間飛行 (まんがで読破)' },
+      }).hit?.id,
+    ).toBe('48983');
+  });
+
+  it('never moves a link to a listing with Latin words between the title and the number', () => {
+    // japanese-library 79762, 2026-12-20: the e-book's volume 2 and the retitled print edition's.
+    expect(
+      latinBeforeNumber(
+        '私の推しは悪役令嬢。-Revolution-(2) (一迅社ノベルス)',
+        '私の推しは悪役令嬢。2',
+      ),
+    ).toBe(true);
+    expect(latinBeforeNumber('機動戦士ガンダム THE ORIGIN (1)', '機動戦士ガンダムⅠ')).toBe(true);
+    // After the number, a volume word, the book's own words, a katakana reading: not this.
+    expect(
+      latinBeforeNumber(
+        '半分の月がのぼる空2 waiting for the half-moon (電撃文庫 は 2-17)',
+        '半分の月がのぼる空2',
+      ),
+    ).toBe(false);
+    expect(latinBeforeNumber('六本木夜間診療所 Vol.2', '六本木夜間診療所2')).toBe(false);
+    expect(
+      latinBeforeNumber(
+        'ルゥとよゐこの悪党稼業Folder.3 (HJ文庫 ふ 5-1-3)',
+        'ルゥとよゐこの悪党稼業 Folder.3',
+      ),
+    ).toBe(false);
+    expect(
+      latinBeforeNumber(
+        'とある魔術の禁書目録(インデックス) (9) (電撃文庫)',
+        'とある魔術の禁書目録(9)',
+      ),
+    ).toBe(false);
+    expect(latinBeforeNumber('C3 -シーキューブ- (3)', 'C3 -シーキューブ- III')).toBe(false);
+    const book: BookmeterBook = {
+      title: '私の推しは悪役令嬢。2',
+      authors: ['いのり。'],
+      chosen: {
+        series: '私の推しは悪役令嬢。',
+        ix: 2,
+        fmt: 'light novel',
+        calTitle: '私の推しは悪役令嬢。2',
+      },
+    };
+    const own = hit('23067912', '私の推しは悪役令嬢。2', ['いのり。'], 3);
+    const print = hit(
+      '19617515',
+      '私の推しは悪役令嬢。-Revolution-(2) (一迅社ノベルス)',
+      ['いのり。,花ヶ田'],
+      56,
+    );
+    expect(decideListing('23067912', [print, own], book)).toMatchObject({ state: 'keep' });
+    // A link already on such a listing is left as it is.
+    expect(decideListing('19617515', [print, own], book).state).not.toBe('change');
+  });
+
+  it('never takes an audiobook’s listing (「[9巻] …: TO Books.」) as a book’s', () => {
+    // japanese-library 78914, 2026-12-20: Audible Studios' product, 37 registrations against 12.
+    const book: BookmeterBook = {
+      title: '本好きの下剋上 第三部 領主の養女II',
+      authors: ['香月美夜'],
+      chosen: {
+        series: '本好きの下剋上',
+        ix: 9,
+        fmt: 'light novel',
+        calTitle: '本好きの下剋上 第三部 領主の養女II',
+      },
+    };
+    const kindle = hit('12775261', '本好きの下剋上 第三部「領主の養女II」', ['香月 美夜'], 12);
+    const audio = hit(
+      '16049169',
+      '[9巻] 本好きの下剋上 第三部「領主の養女2」: TO Books.',
+      ['香月 美夜'],
+      37,
+    );
+    expect(decideListing('12775261', [audio, kindle], book)).toMatchObject({ state: 'keep' });
+    // Saved to the audiobook's listing: the book's own when one is known, else listed, not changed.
+    expect(decideListing('16049169', [audio, kindle], book)).toMatchObject({
+      state: 'change',
+      savedGuard: 'audio',
+      pick: { id: '12775261' },
+    });
+    expect(decideListing('16049169', [audio], book)).toMatchObject({
+      state: 'adaptation',
+      savedGuard: 'audio',
+      pick: null,
+    });
+    const plain: BookmeterBook = {
+      title: '鬼人幻燈抄 2 江戸編 幸福の庭',
+      authors: ['中西モトオ'],
+      chosen: {
+        series: '鬼人幻燈抄',
+        ix: 2,
+        fmt: 'novel',
+        calTitle: '鬼人幻燈抄 2 江戸編 幸福の庭',
+      },
+    };
+    const audio2 = hit('19823407', '[2巻]鬼人幻燈抄 2 江戸編 幸福の庭', ['中西 モトオ'], 4);
+    expect(acceptBookmeter([audio2], plain)).toEqual({
+      hit: null,
+      reason: 'only an audiobook’s listing (titled 「[N巻] …」)',
+    });
+    // The reading log matches what the user logged, whatever its form.
+    expect(judgeBookmeter([audio2], { ...plain, anyForm: true }).guard[0]).toBeNull();
+    expect(judgeBookmeter([audio2], plain).guard[0]).toBe('audio');
   });
 
   it("merges the answers in order, each listing once, with the latest answer's count", () => {

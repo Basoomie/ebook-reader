@@ -86,7 +86,7 @@ describe('Bookmeter links: the card', () => {
     );
     expect(lines).toContain('Read the listings of 8,000 of 9,000 authors (21,000 pages).');
     expect(lines).toContain(
-      'Decided: 1,700 to change, 30,000 already the listing most readers registered, 3 saved to a comic or an adaptation, 12 whose saved listing the searches did not show.'
+      'Decided: 1,700 to change, 30,000 already the listing most readers registered, 3 saved to a comic, an adaptation or an audiobook, 12 whose saved listing the searches did not show.'
     );
     expect(lines).toContain(
       'Left alone: 4,150 the AI check matched, 2 with store links you edited.'

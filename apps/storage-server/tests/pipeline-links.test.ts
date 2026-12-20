@@ -35,7 +35,11 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     'stage4/store-links.ts',
   ];
   const LD_PINS: Record<number, string> = { 1: 'a0572253818e996e', 2: '77b1a68de7976b42' };
-  const SL_PINS: Record<number, string> = { 1: 'ea1331f6ab2aa24f', 2: 'ea8f278e2041f048' };
+  const SL_PINS: Record<number, string> = {
+    1: 'ea1331f6ab2aa24f',
+    2: 'ea8f278e2041f048',
+    3: 'fe10fb7b53ec92bd',
+  };
 
   it('More direct links: its files are those of its version', () => {
     expect(
