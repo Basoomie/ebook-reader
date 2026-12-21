@@ -4870,6 +4870,21 @@ export class CleanupService {
       this.runAnalysis3(target);
       return;
     }
+    // Books that came after the analysis (a daily run's, a move's): stage 3 takes them in with
+    // its own steps once no run is going and no batch is open, so their pairs reach the Review
+    // list and a rules change judges them again (the one pipeline's gap:stage3-rules).
+    if (
+      !this.batches.open() &&
+      !this.arrivals.currentRun() &&
+      !P.analysing &&
+      !P.analysing2 &&
+      P.analysis3.needsNewBooks(progress)
+    ) {
+      P.analysis3.takeInNewBooks();
+      P.waiting3 = 'Analysing';
+      this.runAnalysis3(target);
+      return;
+    }
     if (stage.mode !== 'on') {
       P.waiting3 = 'Preview: nothing is changed in Calibre';
       return;

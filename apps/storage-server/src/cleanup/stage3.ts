@@ -143,6 +143,16 @@ export interface Stage3Progress {
   rulesKey?: string | null;
   /** After a reclassify: the quality step reads only the books without picture facts. */
   qualityMissingOnly?: boolean;
+  /**
+   * The highest Calibre id the candidate step has taken in. Books above it came later (a daily
+   * run's, a move's): takeInNewBooks makes their pairs with stage 3's own steps. Absent on an
+   * analysis made before it was kept: its text phase's last book (textCursor) stands for it.
+   */
+  lookedThrough?: number;
+  /** While new books are taken in: the candidate step keeps only pairs with a book above this. */
+  newFrom?: number | null;
+  /** Books taken in after the analysis, summed over every take-in. */
+  newBooksTaken?: number;
   textErrors: number;
   imageOnly: number;
   // pictures (manga part D1)
@@ -1412,7 +1422,12 @@ export class Stage3Analysis {
     const libDir = this.libraryDir(p.libraryId);
     const dup = getSettings(this.deps.cleanup).duplicates;
     const ids = [...books.keys()].filter((id) => id > p.textCursor).sort((a, b) => a - b);
-    const pipe = new WorkPipe<TextOut>(p.analysisId, books.size, ids);
+    // Taking in new books: the bar counts the new books only.
+    const pipe = new WorkPipe<TextOut>(
+      p.analysisId,
+      p.newFrom != null ? p.textDone + ids.length : books.size,
+      ids,
+    );
     const facts = this.deps.cleanup.prepare(
       'SELECT * FROM text_facts WHERE library_id = ? AND calibre_id = ?',
     );
@@ -1461,21 +1476,29 @@ export class Stage3Analysis {
         | undefined;
       const kindOf = (fileTitle: string | null) =>
         kindForBook(book, fileTitle, titleBefore, this.lang, sourceName);
+      const mtime = Math.round(st.mtimeMs);
+      const sameFile = !!old && old.size === st.size && old.mtime_ms === mtime;
+      const sketchOf = (build: string | null) =>
+        !!cached && cached.size === st.size && cached.mtime_ms === mtime && cached.build === build;
+      // Taking in new books: what a daily run (or an earlier read) found in this very file is
+      // kept, under whichever counter build read it, as the analysis keeps its other books' facts
+      // (a reader's error too: the file is the same). Re-reading thousands of a run's books from
+      // the disk would change nothing the library's other books were read with.
+      const takenAsRead =
+        p.newFrom != null && sameFile && (old!.error !== null || sketchOf(old!.counter_build));
       if (
-        old &&
-        old.error === null &&
-        old.size === st.size &&
-        old.mtime_ms === Math.round(st.mtimeMs) &&
-        old.counter_build === this.deps.counterBuild &&
-        cached &&
-        cached.size === st.size &&
-        cached.mtime_ms === Math.round(st.mtimeMs) &&
-        cached.build === this.deps.counterBuild
+        takenAsRead ||
+        (old &&
+          old.error === null &&
+          sameFile &&
+          old.counter_build === this.deps.counterBuild &&
+          sketchOf(this.deps.counterBuild))
       ) {
+        const kept = old!;
         const kind =
-          old.kind_by === 'text'
-            ? { kind: old.kind!, marker: old.kind_marker }
-            : kindOf(old.file_title);
+          kept.kind_by === 'text'
+            ? { kind: kept.kind!, marker: kept.kind_marker }
+            : kindOf(kept.file_title);
         return {
           reused: true,
           row: {
@@ -1485,7 +1508,7 @@ export class Stage3Analysis {
             reuse: 1,
             kind: kind.kind,
             marker: kind.marker,
-            kindBy: old.kind_by === 'text' ? 'text' : 'title',
+            kindBy: kept.kind_by === 'text' ? 'text' : 'title',
             readerChars: this.readerChars(p.libraryId, book.uuid, st.size),
           },
         };
@@ -1715,6 +1738,10 @@ export class Stage3Analysis {
       throw new Error(`The candidate index failed: ${out.message}`);
     }
     p.indexStats = out.data.stats as unknown as Record<string, number>;
+    // Taking in new books: only the pairs with a book the analysis hasn't taken in yet (the
+    // others stay as the analysis made them, never found again under other common samples).
+    const newFrom = p.newFrom ?? null;
+    const fresh = (x: number, y: number) => newFrom === null || Math.max(x, y) > newFrom;
 
     const insert = this.deps.cleanup.prepare(
       `INSERT OR IGNORE INTO content_pairs (analysis_id, library_id, a_id, a_uuid, b_id, b_uuid,
@@ -1725,7 +1752,7 @@ export class Stage3Analysis {
     for (const c of out.data.pairs) {
       const a = books.get(c.a);
       const b = books.get(c.b);
-      if (!a || !b) continue;
+      if (!a || !b || !fresh(c.a, c.b)) continue;
       pairs.push({
         analysis: p.analysisId,
         lib: p.libraryId,
@@ -1756,7 +1783,7 @@ export class Stage3Analysis {
       // As the index's own pairs: only books with text to compare.
       const textOf = (f: FactRow | undefined) =>
         !!f && f.error === null && f.image_only === 0 && (f.samples ?? 0) > 0;
-      if (!a || !b || x === y || !textOf(fa) || !textOf(fb)) continue;
+      if (!a || !b || x === y || !textOf(fa) || !textOf(fb) || !fresh(x, y)) continue;
       if (pairs.some((q) => q.a === x && q.b === y)) continue;
       pairs.push({
         analysis: p.analysisId,
@@ -1782,7 +1809,7 @@ export class Stage3Analysis {
         const gb = map.get(g.b);
         if (ga === undefined || gb === undefined || ga === gb) continue;
         const [x, y] = ga < gb ? [ga, gb] : [gb, ga];
-        if (have.has(`${x}:${y}`)) continue;
+        if (have.has(`${x}:${y}`) || !fresh(x, y)) continue;
         const a = books.get(x);
         const b = books.get(y);
         if (!a || !b) continue;
@@ -1807,8 +1834,11 @@ export class Stage3Analysis {
     p.imageOnly = [...facts.values()].filter(
       (f) => f.image_only === 1 && books.has(f.calibre_id),
     ).length;
-    const pictured = await this.pictureCandidates(p, books, facts);
-    if (pictured === null) return p;
+    const found = await this.pictureCandidates(p, books, facts);
+    if (found === null) return p;
+    const pictured = found.filter((x) => fresh(x.a.calibreId, x.b.calibreId));
+    // Every book the text phase read is taken in from here on (a full analysis: the library).
+    const through = Math.max(p.lookedThrough ?? 0, p.textCursor);
     this.deps.cleanup.transaction(() => {
       for (const x of pairs) insert.run(x);
       this.insertPicturePairs(p, books, pictured);
@@ -1828,6 +1858,8 @@ export class Stage3Analysis {
       // The classes are made from here on with these rules and settings (a change later makes
       // the finished analysis classify again; the copy choice never stamps this itself).
       p.rulesKey = stage3RulesKey(getSettings(this.deps.cleanup).duplicates, this.lang);
+      p.lookedThrough = through;
+      p.newFrom = null;
       this.save(p, 'analysing');
     })();
     this.deps.log?.(
@@ -1874,6 +1906,110 @@ export class Stage3Analysis {
     this.picturePipe = null;
     this.save(p, 'analysing');
     this.deps.log?.('Cleanup stage 3: reading the picture books for the picture pairs');
+    return p;
+  }
+
+  // ---- new books (the daily run's, a move's) ----
+
+  private newIds: { key: string; ids: number[] } | null = null;
+
+  /** The last Calibre id a finished analysis has taken in. */
+  private takenInThrough(p: Stage3Progress): number {
+    return p.lookedThrough ?? p.textCursor;
+  }
+
+  /**
+   * The books with an EPUB in the reader's snapshot that came after the analysis took the library
+   * in, and how many of them new arrivals haven't finished with (not recorded yet, or their run
+   * still going): those make it wait. Two indexed queries, no book file read.
+   */
+  newBooks(p: Stage3Progress): { ids: number[]; unsettled: number } {
+    const from = this.takenInThrough(p);
+    const file = snapshotFile(this.deps.cacheDir, p.libraryId);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      return { ids: [], unsettled: 0 };
+    }
+    // The snapshot is read again only when the indexer made a new one (the round asks often).
+    const key = `${file}|${st.mtimeMs}|${st.size}|${from}`;
+    let ids: number[];
+    if (this.newIds?.key === key) ids = this.newIds.ids;
+    else {
+      const snap = new Database(file, { readonly: true, fileMustExist: true });
+      try {
+        ids = (
+          snap
+            .prepare(`SELECT DISTINCT book FROM data WHERE format = 'EPUB' AND book > ?`)
+            .all(from) as { book: number }[]
+        ).map((r) => r.book);
+      } finally {
+        snap.close();
+      }
+      this.newIds = { key, ids };
+    }
+    if (ids.length === 0) return { ids, unsettled: 0 };
+    const settled = new Set(
+      (
+        this.deps.cleanup
+          .prepare(
+            `SELECT k.calibre_id FROM calibre_known_books k
+             LEFT JOIN calibre_arrival_runs r ON r.id = k.run_id
+             WHERE k.library_id = ? AND k.calibre_id > ? AND k.gone_at IS NULL
+               AND (k.run_id IS NULL OR r.finished_at IS NOT NULL)`,
+          )
+          .all(p.libraryId, from) as { calibre_id: number }[]
+      ).map((r) => r.calibre_id),
+    );
+    return { ids, unsettled: ids.filter((id) => !settled.has(id)).length };
+  }
+
+  /**
+   * Whether a finished analysis has new books to take in (every one of them settled by new
+   * arrivals). A reclassify or the picture rules go first: they take in nothing new.
+   */
+  needsNewBooks(p: Stage3Progress): boolean {
+    if (p.phase !== 'done' || p.error) return false;
+    if (this.needsReclassify(p) || this.needsPictures(p)) return false;
+    const n = this.newBooks(p);
+    return n.ids.length > 0 && n.unsettled === 0;
+  }
+
+  /**
+   * Makes a finished analysis take in the books that came after it, with its own steps: the text
+   * phase from the last book it took in (a book a daily run read is not read again: its facts
+   * and sketch are current), the pictures phase (only books without current page facts), the
+   * candidate step keeping only pairs with a new book, the compare phase (pairs not measured),
+   * the quality step (books missing facts only) and the copy choice over the whole library.
+   * Every pair the analysis has stays as it is.
+   */
+  takeInNewBooks(): Stage3Progress | null {
+    const p = this.progress();
+    if (!p || !this.needsNewBooks(p)) return null;
+    const from = this.takenInThrough(p);
+    const count = this.newBooks(p).ids.length;
+    p.newFrom = from;
+    p.newBooksTaken = (p.newBooksTaken ?? 0) + count;
+    p.phase = 'text';
+    p.textCursor = from;
+    p.textDone = 0;
+    p.textTotal = count;
+    p.picturesTotal = 0;
+    p.picturesDone = 0;
+    p.picturesWait = null;
+    p.compareDone = 0;
+    p.qualityCursor = 0;
+    p.qualityDone = 0;
+    p.qualityErrors = 0;
+    p.qualityMissingOnly = true;
+    p.finishedAt = null;
+    p.phaseStartedAt = Date.now();
+    p.phaseStartDone = 0;
+    this.textPipe = null;
+    this.picturePipe = null;
+    this.save(p, 'analysing');
+    this.deps.log?.(`Cleanup stage 3: taking in ${count} books added after Calibre id ${from}`);
     return p;
   }
 

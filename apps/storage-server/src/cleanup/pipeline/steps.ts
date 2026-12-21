@@ -479,14 +479,13 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'Stage 3: pairs with a run’s books, after a rules change',
     fixes: 'A rules change judges them again.',
     files: ['stage3.ts', 'arrivals/stage-passes.ts'],
+    loop: 'round3',
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing: 'reported: a run’s comparisons are not stored as stage-3 pairs',
+      kind: 'continuous',
+      how: 'once a run has finished, stage 3’s finished analysis takes in the books after the last one it took in with its own steps (pairs with a new book only), so they are stage-3 pairs (step: takeInNewBooks)',
     },
     whole: 'Run the analysis again',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'gap:marks',
