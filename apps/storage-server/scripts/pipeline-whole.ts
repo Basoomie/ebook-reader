@@ -395,6 +395,34 @@ async function run() {
     const complete = ['spot', 'write', 'done'].includes(String(after.phase));
     const results: StepResults = {};
     for (const { u, row } of card.rows(db, lib)) (results[u] ??= []).push(row);
+    // --then-on (More direct links): switch the card On after its look, as the user would, and
+    // report what that did (a look that listed nothing needs no spot check; any other is refused).
+    let thenOn: unknown;
+    if (which === 'links' && process.argv.includes('--then-on')) {
+      const ld = pass as unknown as LinkDiscovery;
+      const count = (sql: string) => (db.prepare(sql).get(lib) as { n: number }).n;
+      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE 'link-discovery:%' AND state IN ('proposed','queued')`;
+      const emptyLook = ld.emptyLook();
+      const was = { approved: ld.approvedRules(), open: count(open) };
+      let refused: string | null = null;
+      try {
+        ld.setMode('on');
+        for (let i = 0; i < 50 && (await ld.step()) === 'more'; i++);
+      } catch (err) {
+        refused = (err as Error).message;
+      }
+      thenOn = {
+        emptyLook,
+        refused,
+        mode: ld.state().mode,
+        phase: ld.state().progress.phase,
+        approvedBefore: was.approved,
+        approvedAfter: ld.approvedRules(),
+        openBefore: was.open,
+        openAfter: count(open),
+        batches: (db.prepare('SELECT COUNT(*) AS n FROM batches').get() as { n: number }).n,
+      };
+    }
     fs.writeFileSync(
       out,
       JSON.stringify({
@@ -403,6 +431,7 @@ async function run() {
         run: after.run,
         phase: after.phase,
         complete,
+        thenOn,
         fetched,
         notFetched,
         groups: which === 'shared-ids' ? groupsOf(db, lib) : undefined,

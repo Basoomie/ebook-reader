@@ -38,7 +38,9 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     1: 'a0572253818e996e',
     2: '77b1a68de7976b42',
     3: 'd0ed9e28cdc9c329',
-    4: 'd32588336a3dbae6',
+    // Re-pinned 2026-12-21: link-discovery.ts lets a look that listed nothing be switched On
+    // (emptyLook); no link is decided differently.
+    4: 'eda5498ee38d9fd6',
   };
   const SL_PINS: Record<number, string> = {
     1: 'ea1331f6ab2aa24f',

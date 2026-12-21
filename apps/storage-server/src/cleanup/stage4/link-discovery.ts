@@ -348,7 +348,7 @@ export class LinkDiscovery {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: LdMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card’s setting');
-    if (mode === 'on' && !this.spotPassed()) {
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook()) {
       throw new Error(`On needs the spot check first: every one of its links marked, none wrong`);
     }
     this.db
@@ -357,12 +357,32 @@ export class LinkDiscovery {
     this.db
       .prepare('UPDATE link_discovery_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.lib());
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === LD_RULES_VERSION)
-      this.db
-        .prepare('UPDATE link_discovery_state SET approved_rules = ? WHERE library_id = ?')
-        .run(LD_RULES_VERSION, this.lib());
+    // The spot check passed for a run made under today's rules (or its look listed nothing):
+    // they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === LD_RULES_VERSION) this.approve();
     this.deps.log?.(`More direct links: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE link_discovery_state SET approved_rules = ? WHERE library_id = ?')
+      .run(LD_RULES_VERSION, this.lib());
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended having listed no link: there
+   * is nothing to check, so the look stands in for the spot check (the user, 2026-12-21: a card
+   * whose look lists nothing could never be switched On, so its daily pass only listed).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    const p = this.state().progress;
+    return (
+      p.phase === 'done' &&
+      p.rules === LD_RULES_VERSION &&
+      p.propose.proposed === 0 &&
+      this.spotCounts().size === 0
+    );
   }
 
   /**
@@ -940,6 +960,11 @@ export class LinkDiscovery {
     this.labeledLine(p, lib);
     // Nothing to check: nothing to write either.
     this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    // An On card whose look under today's rules listed nothing: the rules are the approved ones.
+    if (p.propose.proposed === 0 && st.mode === 'on' && p.rules === LD_RULES_VERSION) {
+      this.approve();
+      this.deps.log?.('More direct links: the look listed nothing; its rules are approved');
+    }
     return 'more';
   }
 
@@ -1347,6 +1372,7 @@ export class LinkDiscovery {
       proposals,
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
+      emptyLook: this.emptyLook(),
       spotSize: LINK_SPOT_SIZE,
       rules: { version: LD_RULES_VERSION, approved: this.approvedRules() },
     };

@@ -788,6 +788,55 @@ describe('More direct links: the pass', () => {
     expect(p.spotCounts().size).toBe(0);
   });
 
+  const nothingToFind = () => {
+    for (const f of books.values()) {
+      f.amazon = null;
+      f.ranobedb = null;
+      f.ranobedbList = [];
+    }
+  };
+
+  it('a look that lists nothing can be switched On, and its rules are approved', async () => {
+    nothingToFind();
+    const p = pass();
+    p.setMode('analyse');
+    expect(p.emptyLook()).toBe(false); // not looked yet
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.emptyLook()).toBe(true);
+    expect((p.status(LIB) as { emptyLook: boolean }).emptyLook).toBe(true);
+    expect(p.approvedRules()).toBeNull();
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(LD_RULES_VERSION);
+    // Nothing was proposed or written.
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get() as { n: number }).n,
+    ).toBe(0);
+  });
+
+  it('an On card whose new look lists nothing has its rules approved by that look', async () => {
+    nothingToFind();
+    const p = pass();
+    p.setMode('analyse');
+    await runUntil(p, (ph) => ph === 'done');
+    p.setMode('on');
+    db.prepare('UPDATE link_discovery_state SET approved_rules = ?').run(LD_RULES_VERSION - 1);
+    p.again();
+    expect(p.emptyLook()).toBe(false); // the new look has not ended
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(LD_RULES_VERSION);
+  });
+
+  it('a look that listed links is never an empty look, before or after its write', async () => {
+    const p = pass();
+    p.setMode('analyse');
+    await runUntil(p, (ph) => ph === 'spot');
+    await p.step();
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+  });
+
   // One pipeline P2: the daily pass (a new-arrivals run's books).
   const daily = async (d: LinkDiscovery, run: number, uuids: string[], write: boolean) => {
     for (let i = 0; i < 2000; i++) {
