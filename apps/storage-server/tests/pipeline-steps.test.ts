@@ -55,9 +55,9 @@ const KNOWN_GAPS = {
   P1: [],
   P2: ['bookmeter-more'],
   P3: [],
-  // P4 closed twelve (2026-12-16). Left: converted books stay out of re-decides (the user's
-  // decision) and a run's comparisons are not stage-3 pairs (reported, not measured).
-  P4: ['gap:converted-redecide', 'gap:stage3-rules'],
+  // P4 closed twelve (2026-12-16), and a run's books as stage-3 pairs (2026-12-21: stage 3 takes
+  // them in itself). Left: converted books stay out of re-decides (the user's decision).
+  P4: ['gap:converted-redecide'],
   P5: [],
 };
 
