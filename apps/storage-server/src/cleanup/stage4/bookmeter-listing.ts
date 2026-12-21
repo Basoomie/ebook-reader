@@ -41,7 +41,14 @@ import { loadGold, mapLabeledIds } from '../stage2-gate';
 import type { Stage2Batches } from '../stage2-batches';
 import { getSettings } from '../settings';
 import { bookmeterAnswers, type BookmeterFacts, type Stage4Analysis } from './analysis';
-import { audioListing, judge, mainTitle, type Gold } from './bookmeter-rules';
+import {
+  COMIC_LABEL,
+  audioListing,
+  judge,
+  mainTitle,
+  novelListingForComic,
+  type Gold,
+} from './bookmeter-rules';
 import { listingText, sameBook } from './bookmeter-same';
 import { nfkc } from './ref-text';
 import type { FetchQueue } from './queue';
@@ -127,7 +134,12 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 2;
+export const BL_RULES_VERSION = 3;
+
+/** Calibre's マンガ tag, for decideListing. */
+const mangaOf = (f: BookmeterFacts): { mangaTag: boolean } => ({
+  mangaTag: f.book.tags.includes('マンガ'),
+});
 
 export const bookmeterUrl = (id: string): string => `https://bookmeter.com/books/${id}`;
 
@@ -174,7 +186,11 @@ export function decideListing(
   saved: string,
   hits: BookmeterHit[],
   book: BookmeterBook,
+  opts: { mangaTag?: boolean } = {},
 ): BlDecision {
+  // A comic: stage 4's format, or Calibre's マンガ tag (stage 4 decides many tagged manga a
+  // picture book, 'image-only', and the comic guards below it only know 'manga').
+  const comic = book.chosen?.fmt === 'manga' || !!opts.mangaTag;
   const j = judgeBookmeter(hits, book);
   // Second look (bookmeter-listings.md 8): today's checks, plus every other listing of the same
   // book once the book's own listing is known (a listing the checks take, or the saved one).
@@ -193,6 +209,7 @@ export function decideListing(
       l.hit.id === saved ||
       !(
         audioListing(l.hit) ||
+        (comic && textListingForComic(l.hit, savedHit, book)) ||
         (l.via === 'reading' && latinBeforeNumber(l.hit.title, book.title)) ||
         (savedLabel !== '' && listingLabel(l.hit.title) !== savedLabel)
       ),
@@ -215,10 +232,62 @@ export function decideListing(
   });
   if (!best) return out(savedGuard ? 'adaptation' : 'keep', null);
   if (best.id === saved) return out('keep', best);
-  // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing.
-  if (savedGuard) return out('change', best);
+  // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
+  // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
+  // imprint too) is left for a listing that credits one of the book's authors it does not (the
+  // artist of the comic of a novel); without that it is judged by registrations like any other.
+  if (savedGuard && (savedGuard !== 'novel' || !savedHit || creditsMore(best, savedHit, book)))
+    return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+/** A listing's authors as one key (「糸杉柾宏,まじかり」; spaces and ・ aside). */
+const creditKey = (s: string): string => nfkc(s).replace(/[\s・･]/gu, '');
+
+/** `pick` credits one of the book's authors that `saved` does not. */
+function creditsMore(pick: BookmeterHit, saved: BookmeterHit, book: BookmeterBook): boolean {
+  const p = creditKey((pick.authors ?? []).join(','));
+  const s = creditKey((saved.authors ?? []).join(','));
+  return book.authors.some((a) => {
+    const k = creditKey(a);
+    return k.length >= 2 && p.includes(k) && !s.includes(k);
+  });
+}
+
+/** A listing's imprint, the stores' own format words aside (「羅生門（kindle）」 names none). */
+const imprintOf = (title: string): string => {
+  const label = listingLabel(title);
+  return /^(?:kindle|キンドル|電子書籍|電子版|ebook)/iu.test(label) ? '' : label;
+};
+
+/**
+ * A text book's listing offered to a comic (2026-12-21, manga-library's first look: 13 of 143
+ * changes). Two kinds, both the work the comic is drawn from, with many more registrations:
+ * a listing under a novel's imprint and no comic's (「破戒 (新潮文庫)」 for まんがで読破's 破戒; the
+ * guard in judgeBookmeter knows it only for books stage 4 decided 'manga'), and, for a comic
+ * whose saved listing names a comic imprint, a listing that names no imprint at all (「こころ」,
+ * 「武士道」, 「異世界のんびり農家 08」: the novel's; a search result has only its title to tell
+ * by). A listing under another imprint that is no novel's stays (アフタヌーンKC, 少年マガジンKC).
+ */
+export function textListingForComic(
+  hit: BookmeterHit,
+  savedHit: BookmeterHit | null,
+  book: BookmeterBook,
+): boolean {
+  const own = (book.own ?? []).filter((t): t is string => typeof t === 'string');
+  const titles = [book.title, ...own];
+  if (
+    novelListingForComic(hit.title, titles) ||
+    (hit.listTitle !== undefined && novelListingForComic(hit.listTitle, titles))
+  )
+    return true;
+  return (
+    !!savedHit &&
+    COMIC_LABEL.test(nfkc(savedHit.title)) &&
+    !COMIC_LABEL.test(nfkc(hit.title)) &&
+    imprintOf(hit.title) === ''
+  );
 }
 
 /**
@@ -1046,7 +1115,7 @@ export class BookmeterListings {
         if (!author) {
           // No author to walk: the stored searches are all there is (counted on the card).
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(b.saved, stored, f.input);
+          const d = decideListing(b.saved, stored, f.input, mangaOf(f));
           this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
           return;
         }
@@ -1243,7 +1312,7 @@ export class BookmeterListings {
         const author = bookmeterAuthor(f.input.authors);
         if (!author) {
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(saved, stored, f.input);
+          const d = decideListing(saved, stored, f.input, mangaOf(f));
           this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
           continue;
         }
@@ -1349,7 +1418,12 @@ export class BookmeterListings {
         ah = this.authorHits(r.author, r.pages);
         pages.set(r.author, ah);
       }
-      const d = decideListing(r.saved_id, mergeAnswers([this.answersOf(f, null), ah]), f.input);
+      const d = decideListing(
+        r.saved_id,
+        mergeAnswers([this.answersOf(f, null), ah]),
+        f.input,
+        mangaOf(f),
+      );
       this.putBook(lib, r.calibre_uuid, r.calibre_id, r.labeled === 1, r.saved_id, d.state, d);
       p.search.decided = (p.search.decided ?? 0) + 1;
     }
