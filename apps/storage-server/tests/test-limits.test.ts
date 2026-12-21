@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AUDIO, DEFAULT_AUDIO_MERGE, DEFAULT_TTS, DEFAULT_WORKER } from '../src/config';
 import { hangLimits, shortLimits } from './helpers/limits';
 import { testCalibreConfig, testConfig } from './helpers/test-app';
+import { HANG_MS, TEST_HANG_MS } from './helpers/wait';
 
 describe('time limits in tests', () => {
   it('the product has short limits, which tests must not run under', () => {
@@ -52,5 +53,19 @@ describe('time limits in tests', () => {
   it("raises vitest's own limit on a worker's calls to it to an hour", () => {
     // tools/vitest-rpc-limit.mjs, loaded into this worker by vitest.config.ts.
     expect((globalThis as { __vitestRpcLimitMs?: number }).__vitestRpcLimitMs).toBe(3_600_000);
+  });
+
+  it('gives a test and a hook an hour, so only a hang reaches their limit', ({ task }) => {
+    // vitest.config.ts: a heavy test took over 5 minutes on a busy PC with no bug (2026-12-21).
+    expect(task.timeout).toBeGreaterThanOrEqual(3_600_000);
+    const worker = (globalThis as { __vitest_worker__?: { config: { hookTimeout: number } } })
+      .__vitest_worker__;
+    expect(worker?.config.hookTimeout).toBeGreaterThanOrEqual(3_600_000);
+  });
+
+  it("a wait in a test gives up only after nearly an hour, inside the test's own limit", () => {
+    expect(HANG_MS).toBeGreaterThanOrEqual(50 * 60_000);
+    expect(HANG_MS).toBeLessThan(TEST_HANG_MS);
+    expect(TEST_HANG_MS).toBeGreaterThanOrEqual(3_600_000);
   });
 });

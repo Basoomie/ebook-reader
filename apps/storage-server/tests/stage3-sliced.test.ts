@@ -21,6 +21,7 @@ import type { SliceOptions } from '../src/cleanup/slices';
 import { getStage } from '../src/cleanup/stages';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, fakeText, makeTextEpub } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -95,12 +96,11 @@ describe('stage 3: the reclassify and the copy choice in slices', () => {
       .set(auth(env.userToken()))
       .send({ mode: 'analyse' })
       .expect(200);
-    for (let i = 0; i < 2000; i++) {
+    await until("stage 3's analysis ready or failed", async () => {
       await env.service.tick();
       const st = getStage(env.cleanupDb, lib, 3).state;
-      if (st === 'ready' || st === 'failed') break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+      return st === 'ready' || st === 'failed';
+    });
     expect(getStage(env.cleanupDb, lib, 3).state).toBe('ready');
     await env.service.stop();
     const db = env.cleanupDb;

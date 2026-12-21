@@ -34,6 +34,7 @@ import { saveReviewSettings } from '../src/reviews/settings';
 import { calibreDate, CalibreRoot, type FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'book-reviews');
 const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -282,7 +283,7 @@ async function answerAll(
 ): Promise<number> {
   const db = (q as unknown as { db: Database.Database }).db;
   let n = 0;
-  for (let tries = 0; tries < 40; tries++) {
+  await until('every request answered', () => {
     for (const c of q.claim().requests) {
       q.report(c.id, c.leaseToken, answer(pages(c.site, c.url), status));
       n += 1;
@@ -290,9 +291,8 @@ async function answerAll(
     const left = db
       .prepare("SELECT COUNT(*) AS n FROM fetch_requests WHERE state IN ('queued', 'leased')")
       .get() as { n: number };
-    if (left.n === 0) break;
-    await new Promise((r) => setTimeout(r, 100));
-  }
+    return left.n === 0;
+  });
   return n;
 }
 
@@ -387,8 +387,10 @@ describe('the book page', () => {
     fs.writeFileSync(file, brotliCompressSync(Buffer.from(fixture('amazon-B00CRFBIIY.html'))));
     const { reviews } = setup(e, q, { cacheDir: cache });
     expect(reviews.forBook(id('Alpha'), true)!.refreshing).toBe(true);
-    for (let i = 0; i < 50 && !reviews.forBook(id('Alpha'), false)!.sources.amazon_jp; i++)
-      await new Promise((r) => setTimeout(r, 20));
+    await until(
+      'waiting while !reviews.forBook(id("Alpha"), false)!.sources.amazon_jp',
+      () => !!reviews.forBook(id('Alpha'), false)!.sources.amazon_jp,
+    );
     expect(reviews.forBook(id('Alpha'), false)!.sources.amazon_jp!.reviews).toHaveLength(8);
     expect(requests(cdb)).toHaveLength(0);
   });

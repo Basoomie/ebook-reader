@@ -14,6 +14,7 @@ import { getSettings } from '../src/cleanup/settings';
 import { getStage } from '../src/cleanup/stages';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, fakeText, makeTextEpub } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -70,15 +71,14 @@ describe('stage 3: classified again, and the review decisions', () => {
   });
 
   async function settle() {
-    for (let i = 0; i < 1200; i++) {
+    return until("stage 3's analysis ready or failed, nothing left to reclassify", async () => {
       await env.service.tick();
       const st = getStage(env.cleanupDb, env.libraryId(), 3).state;
       const p = env.service.analysis3?.progress();
-      if ((st === 'ready' || st === 'failed') && p && !env.service.analysis3!.needsReclassify(p))
-        return st;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw new Error('stage 3 analysis did not finish');
+      return (st === 'ready' || st === 'failed') && p && !env.service.analysis3!.needsReclassify(p)
+        ? st
+        : null;
+    });
   }
   const pair = (x: string, y: string) =>
     env.cleanupDb

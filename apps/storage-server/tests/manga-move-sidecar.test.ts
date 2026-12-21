@@ -27,6 +27,7 @@ import type { LibraryFixture } from './helpers/calibre-fixture';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { addStage2Tables, setStage2Fields } from './helpers/stage2-fixture';
+import { until } from './helpers/wait';
 
 const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
 const FAKE_HELPER = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb-helper.cjs');
@@ -333,10 +334,9 @@ describe('the sidecar moves books', () => {
     env.service.move.setMode('on');
   }
 
-  async function runAll(w: Worker, rounds = 24) {
-    for (let i = 0; i < rounds; i++) {
+  async function runAll(w: Worker) {
+    await until('the move done or paused', async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
       const r = await w.cycle();
       await indexAll();
       const settled = () => {
@@ -348,10 +348,10 @@ describe('the sidecar moves books', () => {
       // Looked at before the next tick too: each index here writes a new snapshot, and a done
       // move then starts a new round on the next tick (books tagged since), so "done" may last
       // only until that tick.
-      if (settled()) return;
+      if (settled()) return true;
       await env.service.tick();
-      if (settled()) return;
-    }
+      return settled();
+    });
   }
 
   const fieldsOf = (lib: LibraryFixture, id: number) => ({
@@ -512,7 +512,7 @@ describe('the sidecar moves books', () => {
   it('a renamed ZIP whose stored bytes differ, or an extracted one, takes the copy out again', async () => {
     await zipBesideEpub();
     await preview();
-    await runAll(worker({ archive: 'changed' }), 6);
+    await runAll(worker({ archive: 'changed' }));
     const changed = itemOf(ids.B);
     expect(changed.state).toBe('failed');
     expect(changed.detail).toMatch(/The CBZ stored in the new library is not the book's ZIP/);
@@ -524,7 +524,7 @@ describe('the sidecar moves books', () => {
     env.service.move.resume();
     const p = getMoveState(env.cleanupDb).progress;
     saveMoveProgress(env.cleanupDb, { ...p, phase: 'done', snapshotMtimeMs: 1 });
-    await runAll(worker({ archive: 'extract' }), 6);
+    await runAll(worker({ archive: 'extract' }));
     const extracted = itemOf(ids.B);
     expect(extracted.state).toBe('failed');
     expect(extracted.detail).toMatch(/^Not every format arrived \(EPUB,ZIP\)/);
@@ -542,7 +542,7 @@ describe('the sidecar moves books', () => {
       const r = await real(b, i, copy);
       return { ok: r.ok, problems: r.problems } as typeof r;
     };
-    await runAll(worker({ archive: 'comic' }), 6);
+    await runAll(worker({ archive: 'comic' }));
     const item = itemOf(ids.B);
     expect(item.state).toBe('failed');
     expect(item.detail).toMatch(/the server did not check CBZ/);
@@ -631,7 +631,7 @@ describe('the sidecar moves books', () => {
     await preview();
     // Live 2026-11-28: Calibre refused the remove ("database is locked") after the copy was in.
     const logs: string[] = [];
-    await runAll(worker({ fail: 'remove', logs }), 4);
+    await runAll(worker({ fail: 'remove', logs }));
     const left = row(manga, 'SELECT id, uuid FROM books') as { id: number; uuid: string };
     expect(row(manga, 'SELECT COUNT(*) AS n FROM books')!.n).toBe(1);
     expect(row(env.lib, 'SELECT id FROM books WHERE id = ?', ids.A)).toBeDefined();

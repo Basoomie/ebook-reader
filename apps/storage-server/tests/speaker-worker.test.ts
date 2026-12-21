@@ -303,8 +303,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const ticking = t.worker.tick();
     // Pause once the first request is answered.
-    for (let i = 0; i < 200 && t.requests().length < 1; i++)
-      await new Promise((r) => setTimeout(r, 25));
+    await until('the first request answered', () => t.requests().length >= 1);
     await t.api('put', '/gpu-worker/paused').send({ paused: true });
     await ticking;
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
@@ -326,8 +325,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     // Stop while it runs.
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const second = t.worker.tick();
-    for (let i = 0; i < 200 && t.requests().length < prompts.length + 1; i++)
-      await new Promise((r) => setTimeout(r, 25));
+    await until('the second run asking', () => t.requests().length >= prompts.length + 1);
     const id = (await t.api('get', `/books/${t.book}/speakers`)).body.job.id;
     await t.api('post', `/audio/subtitle-jobs/${id}/cancel`).send({});
     await second;

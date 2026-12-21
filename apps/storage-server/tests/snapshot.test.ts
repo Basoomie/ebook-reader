@@ -16,6 +16,7 @@ import {
   takeSnapshot,
 } from '../src/snapshot';
 import { makeTempDir } from './helpers/spawn-server';
+import { HANG_MS } from './helpers/wait';
 
 function dbWithData() {
   const dir = makeTempDir('db');
@@ -174,7 +175,7 @@ describe('scheduleSnapshots', () => {
       expect(log).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(61_000);
-      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1), { timeout: 240_000 });
+      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1), { timeout: HANG_MS });
       expect(log.mock.calls[0][0]).toContain('nightly');
       expect(vi.getTimerCount()).toBe(1); // next night is scheduled
       scheduler.stop();

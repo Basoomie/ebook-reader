@@ -40,6 +40,7 @@ import { readReviews, readSet, writeSet, type StoredReview } from '../src/review
 import { calibreDate, CalibreRoot } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'book-reviews');
 const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -368,10 +369,6 @@ function setup(e: IndexerEnv, q: FetchQueue | null, cacheDir: string | null) {
   return { reviews, ratings, db };
 }
 
-const until = async (f: () => boolean) => {
-  for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 20));
-};
-
 describe('English books', () => {
   it("reads an opened English book's cached Goodreads and Amazon US pages; a Japanese book's ids stay out", async () => {
     const { e, id, link } = await env();
@@ -398,7 +395,10 @@ describe('English books', () => {
     expect(reviews.bookIds(id('Echo'))).toEqual({ goodreads: GR, amazon: 'B000000E01' });
 
     expect(reviews.forBook(id('Echo'), true)!.refreshing).toBe(true);
-    await until(() => !!readSet(db, 'goodreads', GR) && !!readSet(db, 'amazon', 'B000000E01'));
+    await until(
+      'both stores answered',
+      () => !!readSet(db, 'goodreads', GR) && !!readSet(db, 'amazon', 'B000000E01'),
+    );
     const a = reviews.forBook(id('Echo'), false)!;
     expect(a.refreshing).toBe(false);
     expect(a.sources.goodreads!.reviews).toHaveLength(4);

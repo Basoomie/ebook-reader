@@ -44,6 +44,7 @@ import { SyncStore } from '../src/sync/store';
 import { makeAiCore } from './helpers/ai-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { testConfig } from './helpers/test-app';
+import { until } from './helpers/wait';
 
 // ---------------------------------------------------------------------------------------------
 // a small book (positions as the reader counts them)
@@ -510,16 +511,15 @@ const complete = (bookId: string, n = 1) => [
   { kind: 'read-through', id: `${bookId}:${n}`, data: finished(n) },
 ];
 
-/** Runs passes until no job is open (or `max` passes). */
-async function drain(e: Env, max = 400) {
-  for (let i = 0; i < max; i++) {
+/** Runs passes until no job is open. */
+async function drain(e: Env) {
+  await until('no summary job open', async () => {
     await e.svc.pass();
-    await new Promise((r) => setTimeout(r, 10));
     const open = e.sdb
       .prepare(`SELECT COUNT(*) AS n FROM summary_jobs WHERE state IN ('queued', 'running')`)
       .get() as { n: number };
-    if (!open.n) return;
-  }
+    return !open.n;
+  });
 }
 
 const jobs = (e: Env) =>
@@ -996,10 +996,10 @@ describe('session 4: relationship labels and the job’s step', () => {
       .prepare('INSERT INTO summary_state (key, value) VALUES (?, ?)')
       .run(LABELS_REQUESTED, '1');
     const before = e.stand.calls.filter((c) => c.schema === 'translation').length;
-    for (let i = 0; i < 20; i++) {
+    await until('the labels asked', async () => {
       await e.svc.pass();
-      await new Promise((r) => setTimeout(r, 10));
-    }
+      return e.stand.calls.some((c) => c.schema === 'labels');
+    });
     await drain(e);
     const labels = e.stand.calls.filter((c) => c.schema === 'labels');
     expect(labels).toHaveLength(1);
@@ -1024,16 +1024,15 @@ describe('session 4: relationship labels and the job’s step', () => {
     await push(e, complete(e.books.solo));
     const user = listUsers(e.main)[0].id;
     const seen: string[] = [];
-    for (let i = 0; i < 400; i++) {
+    await until('the summary job done', async () => {
       await e.svc.pass();
-      await new Promise((r) => setTimeout(r, 5));
       const d = e.sync.getRecord(user, 'book-summary', e.books.solo)?.data as
         | { making: string | null; phase: string | null; since: number | null }
         | undefined;
       if (d?.phase && seen[seen.length - 1] !== d.phase) seen.push(d.phase);
       if (d?.making === 'running') expect(d.since).toBeTypeOf('number');
-      if (jobs(e)[0]?.state === 'done') break;
-    }
+      return jobs(e)[0]?.state === 'done';
+    });
     expect(seen).toEqual(['reading', 'checking', 'writing']);
     const d = e.sync.getRecord(user, 'book-summary', e.books.solo)!.data as { phase: unknown };
     expect(d.phase).toBeNull();
@@ -1378,15 +1377,14 @@ describe('session 4b: "Make a summary when a book is first completed"', () => {
 
 const DESC = '<div><p>港町の灯台守。<br/>第三巻。</p><p>書き下ろし短編を収録。</p></div>';
 
-async function drainDescriptions(e: Env, max = 200) {
-  for (let i = 0; i < max; i++) {
+async function drainDescriptions(e: Env) {
+  await until('no description translation queued', async () => {
     await e.svc.pass();
-    await new Promise((r) => setTimeout(r, 5));
     const open = e.sdb
       .prepare(`SELECT COUNT(*) AS n FROM description_translations WHERE state = 'queued'`)
       .get() as { n: number };
-    if (!open.n) return;
-  }
+    return !open.n;
+  });
 }
 
 describe('session 4b: book descriptions translated like summaries', () => {
@@ -1576,11 +1574,10 @@ const recapJobs = (e: Env) =>
     error: string | null;
   }[];
 
-/** Runs passes until no summary or recap job is open (or `max` passes). */
-async function drainAll(e: Env, max = 400) {
-  for (let i = 0; i < max; i++) {
+/** Runs passes until no summary or recap job is open. */
+async function drainAll(e: Env) {
+  await until('no summary or recap job open', async () => {
     await e.svc.pass();
-    await new Promise((r) => setTimeout(r, 10));
     const a = e.sdb
       .prepare(`SELECT COUNT(*) AS n FROM summary_jobs WHERE state IN ('queued', 'running')`)
       .get() as { n: number };
@@ -1589,8 +1586,8 @@ async function drainAll(e: Env, max = 400) {
         `SELECT COUNT(*) AS n FROM series_recap_jobs WHERE state = 'running' OR (state = 'queued' AND due_at <= ?)`,
       )
       .get(e.clock.t) as { n: number };
-    if (!a.n && !b.n) return;
-  }
+    return !a.n && !b.n;
+  });
 }
 
 const recapCalls = (e: Env) => e.stand.calls.filter((c) => c.schema === 'story_so_far');

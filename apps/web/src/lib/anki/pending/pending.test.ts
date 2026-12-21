@@ -237,7 +237,7 @@ describe('the waiting-clip store', () => {
     await tab1.add(clip());
     await tab1.delete('c1');
 
-    await expect.poll(() => seen, { timeout: 240_000 }).toBe(2);
+    await expect.poll(() => seen, { timeout: 55 * 60_000 }).toBe(2);
   });
 
   it('lets one tab take a clip at a time; an old claim runs out', async () => {

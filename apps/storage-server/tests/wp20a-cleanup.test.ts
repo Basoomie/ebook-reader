@@ -23,6 +23,7 @@ import { getStage } from '../src/cleanup/stages';
 import { calibreDate, fingerprint } from './helpers/calibre-fixture';
 import { type CleanupEnv, healthyHeartbeat, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const bytes = (fill: string, n = 4096) => Buffer.alloc(n, fill);
@@ -293,14 +294,10 @@ describe('stage 1, batches, handoff and Undo', () => {
       .set(auth(user))
       .send({ mode })
       .expect(200);
-    for (let i = 0; i < 50; i++) {
+    await until("stage 1's analysis ready", async () => {
       await env.service.tick();
-      if (getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready') return;
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    throw new Error(
-      `analysis did not finish: ${JSON.stringify(getStage(env.cleanupDb, env.libraryId(), 1))}`,
-    );
+      return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+    });
   }
 
   async function ready() {
@@ -690,10 +687,10 @@ describe('stage 1, batches, handoff and Undo', () => {
     // "Run the analysis again" clears the pause; the new analysis no longer has those copies.
     await request(env.app).post('/api/v1/cleanup/stages/1/analyse').set(auth(user)).expect(200);
     expect(getStage(env.cleanupDb, env.libraryId(), 1).pauseReason).toBeNull();
-    for (let i = 0; i < 50 && getStage(env.cleanupDb, env.libraryId(), 1).state !== 'ready'; i++) {
+    await until("stage 1's analysis ready", async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+    });
     await env.service.tick();
     const left = env.cleanupDb
       .prepare('SELECT calibre_id, state FROM proposed_changes ORDER BY calibre_id')
@@ -742,10 +739,10 @@ describe('stage 1, batches, handoff and Undo', () => {
       )
       .run();
     await request(env.app).post('/api/v1/cleanup/stages/1/analyse').set(auth(user)).expect(200);
-    for (let i = 0; i < 50 && getStage(env.cleanupDb, env.libraryId(), 1).state !== 'ready'; i++) {
+    await until("stage 1's analysis ready", async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+    });
     // A2 (skipped before any batch) is gone; the three copies the stopped batch never
     // finished stay in its history as replaced, and are proposed again under new rows.
     const rows = env.cleanupDb
@@ -799,10 +796,10 @@ describe('stage 1, batches, handoff and Undo', () => {
     // (they are referenced by its items: deleting them would break the analysis).
     await request(env.app).post('/api/v1/cleanup/stages/1/resume').set(auth(user)).expect(200);
     await request(env.app).post('/api/v1/cleanup/stages/1/analyse').set(auth(user)).expect(200);
-    for (let i = 0; i < 50 && getStage(env.cleanupDb, env.libraryId(), 1).state !== 'ready'; i++) {
+    await until("stage 1's analysis ready", async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+    });
     const after = getStage(env.cleanupDb, env.libraryId(), 1);
     expect(after.state).toBe('ready');
     expect((after.progress as { error: string | null }).error).toBeNull();

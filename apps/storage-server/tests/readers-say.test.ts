@@ -31,6 +31,13 @@ import { BookReviews } from '../src/reviews/service';
 import { writeSet, type StoredReview } from '../src/reviews/store';
 import { makeAiCore } from './helpers/ai-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
+
+/** The part of a run's wait the drain reads. */
+interface AiWaitLike {
+  kind: string;
+  nextUsd?: number;
+}
 
 const MODEL = 'claude-sonnet-5-5';
 
@@ -433,10 +440,37 @@ function setup(o: { limit?: number } = {}): Env {
       return env.rs;
     },
     async drain() {
-      for (let i = 0; i < 40; i++) {
+      await until('no review summary or translation left to write', async () => {
         await env.rs.pass();
-        await new Promise((r) => setTimeout(r, 2));
-      }
+        const open = rdb
+          .prepare(
+            `SELECT (SELECT COUNT(*) FROM reader_cards WHERE state IN ('queued', 'writing')) +
+                    (SELECT COUNT(*) FROM reader_card_translations WHERE state = 'queued') AS n`,
+          )
+          .get() as { n: number };
+        if (!open.n) return true;
+        // Or every card still open waits at the monthly limit, and the limit is still reached
+        // (nothing more happens until it is raised).
+        const runs = [
+          ...(
+            env.rs as unknown as { runs: Map<string, { h: { wait: AiWaitLike | null } }> }
+          ).runs.values(),
+        ];
+        const queued = rdb
+          .prepare(`SELECT COUNT(*) AS n FROM reader_cards WHERE state = 'queued'`)
+          .get() as { n: number };
+        const room = core.room();
+        return (
+          !queued.n &&
+          runs.length > 0 &&
+          runs.every(
+            (r) =>
+              r.h.wait?.kind === 'limit_reached' &&
+              room.limitUsd !== null &&
+              room.spentUsd + room.reservedUsd + (r.h.wait.nextUsd ?? 0) > room.limitUsd,
+          )
+        );
+      });
     },
     addReviews(site, n, opts = {}) {
       const from = opts.from ?? sets[site].length;
@@ -589,9 +623,7 @@ describe('What readers say on a stand-in provider', () => {
     e.rs.view(e.book, true);
     // Only the write is answered before the restart.
     await e.rs.pass();
-    for (let i = 0; i < 20 && !e.stand.calls.length; i++)
-      await new Promise((r) => setTimeout(r, 2));
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 2));
+    await until('waiting while !e.stand.calls.length', () => e.stand.calls.length);
     const asked = e.stand.calls.length;
     expect(asked).toBeGreaterThanOrEqual(1);
     e.restart();

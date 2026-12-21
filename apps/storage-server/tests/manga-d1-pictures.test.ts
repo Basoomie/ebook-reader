@@ -40,6 +40,7 @@ import type { BookTextModule } from '../src/cleanup/stage3-work';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeZip } from './helpers/epub-fixture';
 import { picture } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -344,12 +345,11 @@ describe('manga D1: stage 3 compares picture books by their pages', () => {
   let user: string;
 
   const settle = async () => {
-    for (let i = 0; i < 1200; i++) {
+    await until("stage 3's analysis ready or failed", async () => {
       await env.service.tick();
       const st = getStage(env.cleanupDb, env.libraryId(), 3).state;
-      if (st === 'ready' || st === 'failed') return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+      return st === 'ready' || st === 'failed' ? st : null;
+    });
   };
   const pair = (x: string, y: string) => {
     const [a, b] = ids[x] < ids[y] ? [ids[x], ids[y]] : [ids[y], ids[x]];
@@ -586,8 +586,7 @@ describe('manga D1: new picture books are checked by their pages before they are
   let src: string;
 
   const settle = async () => {
-    for (let i = 0; i < 600 && env.service.libraryBusy(); i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until('the library not busy', () => !env.service.libraryBusy());
   };
   const steps = async (max = 300) => {
     for (let i = 0; i < max; i++) {

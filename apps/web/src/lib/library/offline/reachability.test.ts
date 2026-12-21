@@ -148,7 +148,7 @@ describe('serverWorthAskingNow (Enrich)', () => {
     r.markUnreachable();
     await expect(serverWorthAskingNow(r, 'http://nas:3081', 5, true)).resolves.toBe(false);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(r.knownUnreachable()).toBe(false), { timeout: 240_000 });
+    await vi.waitFor(() => expect(r.knownUnreachable()).toBe(false), { timeout: 55 * 60_000 });
     // The next tap asks.
     await expect(serverWorthAskingNow(r, 'http://nas:3081', 5, true)).resolves.toBe(true);
   });

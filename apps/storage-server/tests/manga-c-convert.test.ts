@@ -59,6 +59,7 @@ import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cle
 import { makeZip } from './helpers/epub-fixture';
 import { chaptersOf, makeTextEpub, picture } from './helpers/stage3-fixture';
 import { growth, GROWTH_LIMIT } from './helpers/growth';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -589,8 +590,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   const pageNumber = (n: string) => n;
 
   const settle = async () => {
-    for (let i = 0; i < 600 && env.service.libraryBusy(); i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until('the library not busy', () => !env.service.libraryBusy());
   };
   /** The linking sidecar: lists archives; picture archives hold no EPUB. */
   const playArchives = async () => {
@@ -771,24 +771,23 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       }
     }
   };
-  const steps = async (max = 300) => {
-    for (let i = 0; i < max; i++) {
+  const steps = () =>
+    until('the arrivals run idle or waiting for the add', async () => {
       await settle();
       await playArchives();
       await settle();
       await playConverts();
       await playFetch();
       const r = await env.service.arrivals.step();
-      if (r === 'idle') return;
+      if (r === 'idle') return true;
       if (r === 'wait') {
         const run = env.service.arrivals.currentRun();
-        if (!run) return;
+        if (!run) return true;
         // An add batch waits for the sidecar (played by the test after the run).
-        if (run.p.phase === 'add' || run.p.phase === 'index') return;
-        await new Promise((res) => setTimeout(res, 20));
+        if (run.p.phase === 'add' || run.p.phase === 'index') return true;
       }
-    }
-  };
+      return false;
+    });
   const units = () =>
     env.cleanupDb
       .prepare(
@@ -1143,7 +1142,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   });
 
   it('a book decided "not identified" by earlier rules (IDENTIFY_VERSION) is looked at again once; a decided review stays', async () => {
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     expect(env.service.arrivals.currentRun()).toBeNull();
     const held = env.cleanupDb
       .prepare(
@@ -1165,7 +1164,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       .run(mine.id);
     env.service.arrivals.requestRun();
     await steps();
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const v = (unit: number) =>
       (
         env.cleanupDb
@@ -1191,7 +1190,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   });
 
   it('a choice not applied yet is listed and can be taken back; taking back an "add" holds the book again', async () => {
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const item = env.cleanupDb
       .prepare(
         `SELECT r.id, u.file_id FROM calibre_arrival_reviews r JOIN calibre_arrival_units u ON u.id = r.unit_id
@@ -1232,7 +1231,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   });
 
   it('plans A, C, E: a later run’s copy meets the waiting books; two layouts both stay; a better copy isn’t held', async () => {
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const fileOf = (rel: string, prefix = '') =>
       env.cleanupDb
         .prepare(
@@ -1292,14 +1291,14 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       makeZip(smaller.map((data, i) => ({ name: `${String(i + 1).padStart(3, '0')}.jpg`, data }))),
     );
     // A run may already be going (the folder's state); the zip is then taken by the next one.
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     try {
       env.service.arrivals.requestRun();
     } catch {
       // one is starting: its steps below take the zip
     }
     await steps();
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const zip = fileOf('Yotsuba/[あずまきよひこ] よつばと 第15巻 [単ページ].zip');
     // A copy of the folder, which stays new (its pages are as sharp or sharper).
     expect(zip.outcome).toBe('duplicate');
@@ -1335,7 +1334,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
   });
 
   it('On with the folder’s conversion switched off adds no converted book; the folder line promises none', async () => {
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const setConvert = (on: boolean) =>
       updateSettings(env.cleanupDb, {
         arrivals: {
@@ -1351,7 +1350,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
     env.service.arrivals.setMode('on');
     env.service.arrivals.requestRun();
     await steps();
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     const added = env.cleanupDb
       .prepare(
         `SELECT COUNT(*) AS n FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
@@ -1382,7 +1381,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
 
   it('On: the new books are added with their names, each with its original as another format', async () => {
     // The folder's first run (the Preview) is done: an On run adds.
-    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+    for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
     expect(env.service.arrivals.currentRun()).toBeNull();
     env.service.arrivals.setMode('on');
     env.service.arrivals.requestRun();
@@ -1702,7 +1701,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       // Run 1: the held books' pages are sent to be read (folders and mokuro volumes only).
       env.service.arrivals.requestRun();
       await steps();
-      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
       expect([...asked.keys()].sort()).toEqual(sent.map((h) => `unit-${h.unit_id}`).sort());
       for (const pages of asked.values()) {
         expect(pages.length).toBeGreaterThan(0);
@@ -1712,7 +1711,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       // with what their pages showed.
       env.service.arrivals.requestRun();
       await steps();
-      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
       const st = JSON.parse(
         (
           env.cleanupDb
@@ -1739,7 +1738,7 @@ describe('manga C: a run end to end (Preview, then On)', () => {
       const n = asked.size;
       env.service.arrivals.requestRun();
       await steps();
-      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps(50);
+      for (let i = 0; i < 100 && env.service.arrivals.currentRun(); i++) await steps();
       expect(asked.size).toBe(n);
     } finally {
       (env.service.arrivals as unknown as { deps: { ocrPages?: unknown } }).deps.ocrPages =

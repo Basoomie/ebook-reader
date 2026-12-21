@@ -49,6 +49,7 @@ import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { getStage } from '../src/cleanup/stages';
 import { makeTempDir } from './helpers/spawn-server';
 import { makeCleanupEnv } from './helpers/cleanup-env';
+import { until } from './helpers/wait';
 
 const SRC = path.join(__dirname, '..', 'src');
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -276,24 +277,21 @@ describe('the shared disk lock', () => {
       await setup();
       lock.tryAcquire(DISK_OWNERS.audio1, 'audio');
       env.service.setMode(null, 1, 'analyse');
-      for (let i = 0; i < 20; i++) {
+      // Waits until stage 1 asks for the disk (it queues behind the audiobook job).
+      await until('stage 1 waiting for the disk', async () => {
         await env.service.tick();
-        await new Promise((r) => setTimeout(r, 10));
-      }
+        return lock.state().waiting.length > 0;
+      });
       expect(getStage(env.cleanupDb, env.libraryId(), 1).state).not.toBe('ready');
       expect(lock.shouldYield(DISK_OWNERS.audio1)).toBe(true);
       expect(lock.state().waiting[0].owner).toBe(
         `${DISK_OWNERS.calibre1} · ${env.service.libraryName(env.libraryId())}`,
       );
       lock.release(DISK_OWNERS.audio1);
-      for (
-        let i = 0;
-        i < 100 && getStage(env.cleanupDb, env.libraryId(), 1).state !== 'ready';
-        i++
-      ) {
+      await until("stage 1's analysis ready", async () => {
         await env.service.tick();
-        await new Promise((r) => setTimeout(r, 20));
-      }
+        return getStage(env.cleanupDb, env.libraryId(), 1).state === 'ready';
+      });
       expect(getStage(env.cleanupDb, env.libraryId(), 1).state).toBe('ready');
       expect(lock.state().holder).toBeNull();
       expect(env.service.status().disk).toEqual({
@@ -1488,11 +1486,12 @@ describe('stage 0: Audiobookshelf, read only', () => {
         .expect(200);
       await request(env.app).post('/api/v1/cleanup/audio/abs-snapshots').set(auth).expect(202);
       let status: { stage0: { latest: { id: number } | null } } | null = null;
-      for (let i = 0; i < 50 && !status?.stage0.latest; i++) {
-        await new Promise((r) => setTimeout(r, 20));
+      await until('the audiobook snapshot recorded', async () => {
+        if (status?.stage0.latest) return true;
         status = (await request(env.app).get('/api/v1/cleanup/audio/status').set(auth).expect(200))
           .body;
-      }
+        return !!status?.stage0.latest;
+      });
       const id = status!.stage0.latest!.id;
       const json = await request(env.app)
         .get(`/api/v1/cleanup/audio/abs-snapshots/${id}`)

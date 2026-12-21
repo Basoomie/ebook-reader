@@ -13,6 +13,7 @@ import { resumeFailedStage3 } from '../src/cleanup/stage3';
 import { getStage } from '../src/cleanup/stages';
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, makeTextEpub } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -69,13 +70,11 @@ describe('stage 3: resuming a failed analysis', () => {
   });
 
   async function settle() {
-    for (let i = 0; i < 1200; i++) {
+    return until("stage 3's analysis ready or failed", async () => {
       await env.service.tick();
       const st = getStage(env.cleanupDb, env.libraryId(), 3).state;
-      if (st === 'ready' || st === 'failed') return st;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw new Error('stage 3 analysis did not finish');
+      return st === 'ready' || st === 'failed' ? st : null;
+    });
   }
   const pairs = () =>
     env.cleanupDb

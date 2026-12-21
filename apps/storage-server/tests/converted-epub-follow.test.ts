@@ -383,6 +383,12 @@ describe('converted EPUBs follow Calibre: the pass', () => {
       .set(auth(user))
       .send({ value: 'pw' })
       .expect(200);
+    // The settings above woke the service's round, which runs this pass in the background. Let it
+    // finish before the converted books are recorded below: a turn still running later would look at
+    // them first, before a test changes their files (it did on a busy PC: the import's first look saw
+    // the file before embedAs, so the test's look found nothing to hold).
+    await env.service.tick();
+    await env.service.lp(lib).epubFollowRunning;
     const db = env.cleanupDb;
     const methods: Record<string, [string, string]> = {
       COMIC: ['comic', 'CBZ'],

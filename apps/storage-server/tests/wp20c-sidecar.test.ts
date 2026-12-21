@@ -25,6 +25,7 @@ import { calibreDate } from './helpers/calibre-fixture';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { chaptersOf, makeTextEpub, picture } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
 const FAKE_HELPER = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb-helper.cjs');
@@ -240,10 +241,10 @@ describe('a stage-3 batch through the real sidecar', () => {
       .set(auth(user))
       .send({ mode: 'on' })
       .expect(200);
-    for (let i = 0; i < 400 && getStage(env.cleanupDb, env.libraryId(), 3).state !== 'ready'; i++) {
+    await until("stage 3's analysis ready", async () => {
       await env.service.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
+      return getStage(env.cleanupDb, env.libraryId(), 3).state === 'ready';
+    });
     const p = env.service.analysis3!.progress()!;
     expect(p.gate?.passed).toBe(true);
     expect(p.toRemove).toBe(1);
