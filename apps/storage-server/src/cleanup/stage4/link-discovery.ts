@@ -75,7 +75,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * made under, On after its passed spot check records it as approved, and the daily pass writes
  * only while the approved version is today's. tests/pipeline-links.test.ts pins the rule files.
  */
-export const LD_RULES_VERSION = 2;
+export const LD_RULES_VERSION = 3;
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const LINK_PASS_MORE = 'more';
 
@@ -688,6 +688,7 @@ export class LinkDiscovery {
                 entries,
                 (id) =>
                   held.get(idKey)?.get(id) !== undefined && held.get(idKey)?.get(id) !== f.uuid,
+                site,
               );
               if (other && other.id !== have) {
                 this.putPick(lib, f, labeled, site, 'series', 'saved', other.id, other.title, have);
@@ -695,7 +696,7 @@ export class LinkDiscovery {
               }
               continue;
             }
-            const pick = seriesPick(rules, f, entries, (id) => !!held.get(idKey)?.has(id));
+            const pick = seriesPick(rules, f, entries, (id) => !!held.get(idKey)?.has(id), site);
             if (!pick) continue;
             const before = pickOf.get(k, f.uuid, site) as
               | { store_id: string; how: LinkHow; state: LdPickState }

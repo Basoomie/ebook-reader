@@ -84,6 +84,22 @@ describe('More direct links: rule A (the record already found)', () => {
     expect(recordPick(f, 'bookwalker')?.id).toBe(BW(2));
   });
 
+  it('never gives a manga or a picture book RanobeDB’s entry: it lists novels only', () => {
+    // ありふれた職業で世界最強 5 (the manga, RoGa & 白米良) → RanobeDB 19101, the novel's volume 5.
+    const f = facts({
+      uuid: 'a',
+      title,
+      amazon,
+      ranobedb: { id: '9581', title: title.replace(/～/g, '~'), authors: [AUTHOR] },
+    });
+    for (const fmt of ['manga', 'image-only']) {
+      const picture = { ...f, decided: { ...f.decided, fmt } };
+      expect(recordPick(picture, 'ranobedb')).toBeNull();
+      expect(recordPick(picture, 'amazon')?.id).toBe('B00DONBNAQ');
+    }
+    expect(recordPick({ ...f, decided: { ...f.decided, fmt: null } }, 'ranobedb')?.id).toBe('9581');
+  });
+
   it('refuses a print page: its id is the ISBN-10', () => {
     const f = facts({ uuid: 'a', title, amazon: { ...amazon, id: '4047284297' } });
     expect(recordPick(f, 'amazon')).toBeNull();
@@ -196,6 +212,14 @@ describe('More direct links: rule B (series neighbours)', () => {
       id: '9026',
       title: list[0][1],
     });
+  });
+
+  it('gives a manga of the series no RanobeDB entry from the list, and still an Amazon one', () => {
+    const entries = seriesEntries([v1, v9], 'ranobedb');
+    const manga = { ...v1, decided: { ...v1.decided, fmt: 'manga' } };
+    expect(seriesPick(linkRules(), manga, entries, () => false, 'ranobedb')).toBeNull();
+    expect(seriesPick(linkRules(), v1, entries, () => false, 'ranobedb')?.id).toBe('9026');
+    expect(seriesPick(linkRules(), manga, entries, () => false, 'amazon')?.id).toBe('9026');
   });
 
   it('has no list without a saved id in it, and none for another author', () => {

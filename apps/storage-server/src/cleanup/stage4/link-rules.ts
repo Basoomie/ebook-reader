@@ -210,6 +210,15 @@ export function recordHit(f: LinkFacts, site: LinkSite): Hit | null {
 
 const textBook = (f: LinkFacts) => f.decided.fmt !== 'manga' && f.decided.fmt !== 'image-only';
 
+/**
+ * RanobeDB lists novels only: its entry is never the page of a book decided a manga or a picture
+ * book. Found 2026-12-20 by reading every link of manga-library's first whole-library look: 63
+ * manga were offered the entry of the novel they are drawn from (ありふれた職業で世界最強 5 → the
+ * novel's volume 5), same title, same number, the novel's author among the manga's.
+ */
+export const novelSiteOnPictures = (f: LinkFacts, site: LinkSite): boolean =>
+  site === 'ranobedb' && !textBook(f);
+
 /** The checks the picked record fails against the book's decided or Calibre values. */
 export function recordFails(
   rules: CandidateRules,
@@ -229,7 +238,7 @@ export function recordFails(
         (textBook(f) && (!!f.amazonRejected || amazonSaysManga(f.amazon!.breadcrumbs)))
       : site === 'bookwalker'
         ? textBook(f) && BW_MANGA.test(f.bookwalker!.keywords)
-        : false;
+        : novelSiteOnPictures(f, site);
   if (other) fails.push('edition');
   return fails;
 }
@@ -299,14 +308,17 @@ export function seriesEntries(
 /**
  * Rule B for one book of the series: the one entry with the book's title and volume (by
  * Calibre's values), from a list anchored by a book that shares an author with it. `taken`: an
- * id Calibre already holds (on any book) is never a candidate. Null when no entry or several pass.
+ * id Calibre already holds (on any book) is never a candidate. Null when no entry or several pass,
+ * and for a manga or picture book at a site that lists novels only (`site`).
  */
 export function seriesPick(
   rules: CandidateRules,
   f: LinkFacts,
   entries: ReadonlyMap<string, SeriesEntry>,
   taken: (id: string) => boolean,
+  site?: LinkSite,
 ): LinkPick | null {
+  if (site && novelSiteOnPictures(f, site)) return null;
   const b = bookRow(f, 'calibre');
   if (!(N(b.t) ?? '')) return null;
   const mine = authorKeys(f);
