@@ -4599,6 +4599,31 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX bookmeter_more_queue_state ON bookmeter_more_queue (library_id, state, calibre_uuid);
     `,
   },
+  {
+    version: 81,
+    name: 'One pipeline P3: Series from RanobeDB and Bookmeter links on the daily run',
+    // As migrations 77 and 79: the rules' version whose whole-library spot check the user passed
+    // (NULL until a card goes On for a run made under today's rules; the daily pass only lists
+    // until then). Each daily pass keeps its own rows in its card's tables under the library's
+    // id + '#new'. bookmeter_listing_queue: the books Bookmeter links' daily pass
+    // (stage4/bookmeter-listing.ts, BL_NEW_KEY) looks at: 'queued' as a daily run hands them
+    // over, 'scope' while a pass looks at them, 'looked' afterwards with the saved id it was
+    // looked at with (a book whose id changes since is looked at again). One small row per book,
+    // read by its primary key and by state.
+    sql: `
+      ALTER TABLE rdb_series_state ADD COLUMN approved_rules INTEGER;
+      ALTER TABLE bookmeter_listing_state ADD COLUMN approved_rules INTEGER;
+      CREATE TABLE bookmeter_listing_queue (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN ('queued', 'scope', 'looked')),
+        saved_id      TEXT,
+        updated_at    INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX bookmeter_listing_queue_state ON bookmeter_listing_queue (library_id, state, calibre_uuid);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

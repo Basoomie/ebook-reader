@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { linksOnCopy } from '$lib/confirm/confirm-copy';
 import { describe, expect, it } from 'vitest';
 import {
   linksBar,
@@ -128,6 +129,20 @@ describe('More direct links: the card’s words', () => {
     expect(
       linksSpotLine(status({ spot: { size: 50, right: 50, wrong: 0, open: 0 }, spotPassed: true }))
     ).toMatch(/Passed: On can be switched on/);
+  });
+
+  it('asks before On in words that fit a look that listed nothing', () => {
+    expect(linksOnCopy(0).message[0]).toBe('This look listed no link, so nothing is written now.');
+    expect(linksOnCopy(3).message[0]).toMatch(/^3 books get /);
+  });
+
+  it('says a look that listed no link needs no spot check', () => {
+    expect(linksSpotLine(status({ emptyLook: true }))).toBe(
+      'This look listed no link, so there is nothing to check: On can be switched on.'
+    );
+    expect(linksSpotLine(status({ emptyLook: true, mode: 'on' }))).toBe(
+      'This look listed no link, so there was nothing to check.'
+    );
   });
 
   it('adds up the picks of a state per site', () => {

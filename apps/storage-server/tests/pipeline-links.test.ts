@@ -34,8 +34,22 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     'stage4/link-rules.ts',
     'stage4/store-links.ts',
   ];
-  const LD_PINS: Record<number, string> = { 1: 'a0572253818e996e' };
-  const SL_PINS: Record<number, string> = { 1: 'ea1331f6ab2aa24f' };
+  const LD_PINS: Record<number, string> = {
+    1: 'a0572253818e996e',
+    2: '77b1a68de7976b42',
+    3: 'd0ed9e28cdc9c329',
+    // Re-pinned 2026-12-21: link-discovery.ts lets a look that listed nothing be switched On
+    // (emptyLook); no link is decided differently.
+    4: 'eda5498ee38d9fd6',
+  };
+  const SL_PINS: Record<number, string> = {
+    1: 'ea1331f6ab2aa24f',
+    2: 'ea8f278e2041f048',
+    // Re-pinned 2026-12-21, twice: link-rules.ts gained the RanobeDB-on-manga rule and then the
+    // BOOK☆WALKER novels' list rule; this card's only call (seriesEntries and seriesPick for Amazon,
+    // without a site) reaches neither.
+    3: 'b2d7c5cb2ed8e0a4',
+  };
 
   it('More direct links: its files are those of its version', () => {
     expect(

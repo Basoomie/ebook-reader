@@ -27,8 +27,12 @@ import {
   type StoreIds,
 } from './store-links';
 
-export const BM_PROOF_RULES_VERSION = 1;
-export const BM_PROOF_APPROVED_VERSION = 1;
+// Version 2 (2026-12-20): the same-book check also refuses an audiobook's listing and the まんが
+// label. Approved the same day (the user: "Merge, keep it writing"): the pass's own proof step on a
+// copy of the live databases proves the same 158 matches with the same listings under versions 1
+// and 2.
+export const BM_PROOF_RULES_VERSION = 2 as number;
+export const BM_PROOF_APPROVED_VERSION = 2 as number;
 
 /** The same-book check's failures the rule allows: only the title's wording. */
 const ALLOWED: ReadonlySet<SameFail> = new Set(['title']);

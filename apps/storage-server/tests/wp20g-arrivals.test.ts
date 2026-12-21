@@ -872,6 +872,45 @@ describe('wp20g: a run end to end', () => {
       expect(p.phase).toBe('ids');
       indexBehind = false;
 
+      // A finished stage-5 batch is never marked as taken in (checkIngested looks at stages 1-4
+      // and the moves), and every library has some: asking for them held the step for good
+      // (run 88 waited from 2026-12-15, and no daily run started after it). Only stages 2 and 4
+      // are asked; the run's own tag writes wait for metadata.db copied after the last of them.
+      const asked: number[] = [];
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO batches (id, stage, library_id, kind, state, item_count, created_at, finished_at, updated_at)
+           VALUES ('p1-old-tags', 5, ?, 'apply', 'applied', 1, 1, 2, 2),
+                  ('p1-own-tags', 5, ?, 'apply', 'applied', 1, 3, ?, 4)`,
+        )
+        .run(lib, lib, Date.now() + 3_600_000);
+      expect(old.awaiting.call(arr.deps.batches, 5, lib)).not.toBeNull();
+      arr.deps.batches.awaitingIngest = (st, l) => {
+        asked.push(st);
+        return st === 5
+          ? (old.awaiting.call(arr.deps.batches, st, l) as unknown as boolean)
+          : false;
+      };
+      const quiet = fresh();
+      quiet.move = { ...(quiet.move ?? {}), batches: ['p1-move'] };
+      expect(await arr.idsStep({ ...row, mode: 'on', p: quiet }, quiet, lib)).toBe('more');
+      expect(asked).not.toContain(5);
+      expect(calls.length).toBeGreaterThan(0);
+      calls.length = 0;
+      // Its own tags, written after the reader's copy of metadata.db was made: it waits for a
+      // newer copy, and goes on once the batch is older than the copy.
+      const tags = fresh();
+      tags.writes = { ...(tags.writes ?? {}), s5: { batches: ['p1-own-tags'] } };
+      expect(await arr.idsStep({ ...row, mode: 'on', p: tags }, tags, lib)).toBe('wait');
+      expect(tags.wait).toMatchObject({ reason: 'index' });
+      expect(calls).toEqual([]);
+      env.cleanupDb.prepare(`UPDATE batches SET finished_at = 1 WHERE id = 'p1-own-tags'`).run();
+      expect(await arr.idsStep({ ...row, mode: 'on', p: tags }, tags, lib)).toBe('more');
+      expect(calls.length).toBeGreaterThan(0);
+      calls.length = 0;
+      env.cleanupDb.prepare(`DELETE FROM batches WHERE id IN ('p1-old-tags', 'p1-own-tags')`).run();
+      arr.deps.batches.awaitingIngest = () => indexBehind;
+
       // The first card has more to do, then waits for a record, then is done; the step picks up
       // at the card it stopped at.
       answers = ['more'];

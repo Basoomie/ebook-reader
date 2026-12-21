@@ -22,6 +22,10 @@ import {
   emptyBmProgress,
   spotShares,
 } from '../src/cleanup/stage4/bookmeter-more';
+import {
+  BM_PROOF_APPROVED_VERSION,
+  BM_PROOF_RULES_VERSION,
+} from '../src/cleanup/stage4/bookmeter-proof';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import {
   acceptBookmeter,
@@ -804,11 +808,20 @@ describe('More Bookmeter coverage: the pass', () => {
 
     // The card On: the next pass writes it (and only it) through stage 4 by its own analysis id.
     db.prepare(`UPDATE bookmeter_more_state SET mode = 'on' WHERE library_id = ?`).run(LIB);
-    expect(d.dailyWrites()).toBe('on');
+    // Only under the rules version that was measured and approved (bookmeter-proof.ts): under a
+    // newer one the card On still only lists.
+    const approved = BM_PROOF_RULES_VERSION === BM_PROOF_APPROVED_VERSION;
+    expect(d.dailyWrites()).toBe(approved ? 'on' : 'rules-not-approved');
     d.noteRun(['b']);
     for (let i = 0; i < 20 && (d.daily()?.run !== 2 || d.daily()?.phase !== 'done'); i++) {
       await runUntil(d, () => false);
       answerAll();
+    }
+    if (!approved) {
+      expect(planned).toEqual([]);
+      expect(db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes`).get()).toEqual({ n: 0 });
+      expect(d.daily()).toMatchObject({ written: 0, writes: 'rules-not-approved' });
+      return;
     }
     expect(planned).toEqual([bookmeterNewRunId(2)]);
     expect(

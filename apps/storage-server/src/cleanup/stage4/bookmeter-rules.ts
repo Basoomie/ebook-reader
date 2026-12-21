@@ -213,7 +213,27 @@ export interface Options {
   seriesTail?: boolean;
 }
 
-export const COMIC_LABEL = /コミックス|COMICS|Comics|コミック|ＣＯＭＩＣＳ|マンガ|漫画/u;
+/**
+ * まんが too (2026-12-20): 「夜間飛行 (まんがで読破)」, the manga version of a classic, was taken as
+ * the novel's listing (it has more registrations than the 光文社古典新訳文庫 one).
+ */
+export const COMIC_LABEL = /コミックス|COMICS|Comics|コミック|ＣＯＭＩＣＳ|マンガ|まんが|漫画/u;
+
+/**
+ * An audiobook's listing (2026-12-20): Audible's products are on 読書メーター under their own
+ * titles, 「[9巻] 本好きの下剋上～…～第三部「領主の養女2」: TO Books.」, with 0 pages and Audible
+ * Studios as the publisher or an audible.co.jp link. Eight volumes of 本好きの下剋上 were to be
+ * moved to them (37 registrations against the Kindle listing's 12). Of the 27 such listings the
+ * Bookmeter links card had met in japanese-library, 24 say so on their own page and 3 (KADOKAWA,
+ * 0 pages, the same title form) do not say what they are; no listing of a book starts this way.
+ * A search result has only its title to tell by.
+ */
+const AUDIO_LISTING = /^\s*\[\s*\d+\s*巻\s*\]/u;
+
+/** A listing titled as Audible titles its products (「[N巻] …」). */
+export function audioListing(h: { title: string; listTitle?: string }): boolean {
+  return AUDIO_LISTING.test(nfkc(h.title)) || AUDIO_LISTING.test(nfkc(h.listTitle ?? ''));
+}
 
 /** A novel's label in a listing (「オーバーラップ文庫」, 「ヒーロー文庫」, 「HJ NOVELS」, 「カドカワBOOKS」). */
 export const NOVEL_LABEL =

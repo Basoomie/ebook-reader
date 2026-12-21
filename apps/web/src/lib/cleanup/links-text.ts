@@ -61,6 +61,8 @@ export interface LinksStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
+  /** The look under today's rules listed no link: On needs no spot check (absent: an older server). */
+  emptyLook?: boolean;
   /** One pipeline P2: the rules' version and the daily run's pass (absent: an older server). */
   rules?: IdRules;
   daily?: DailyIds | null;
@@ -214,7 +216,13 @@ export function linksLines(s: LinksStatus | null): string[] {
 
 /** The spot check's line. */
 export function linksSpotLine(s: LinksStatus | null): string {
-  if (!s || s.spot.size === 0) return '';
+  if (!s) return '';
+  if (s.spot.size === 0) {
+    if (!s.emptyLook) return '';
+    return s.mode === 'on'
+      ? 'This look listed no link, so there was nothing to check.'
+      : 'This look listed no link, so there is nothing to check: On can be switched on.';
+  }
   const marked = s.spot.size - s.spot.open;
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)

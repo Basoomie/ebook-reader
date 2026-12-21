@@ -146,7 +146,7 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     id: 'inherit',
     name: 'Replaced books',
     fixes: 'A new copy kept over a library book gets the values the old record had.',
-    files: ['inherit/pass.ts'],
+    files: ['inherit/pass.ts', 'inherit/rules.ts'],
     loop: 'runInherit',
     daily: { kind: 'run-phase', phases: ['inherit'] },
     whole: null,
@@ -298,12 +298,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'The saved Bookmeter link goes to the listing readers use.',
     files: ['stage4/bookmeter-listing.ts'],
     loop: 'runListings',
-    daily: {
-      kind: 'gap',
-      package: 'P3',
-      missing:
-        'runs only on "Look again"; stage 4 picks the listing at a book’s first match and never replaces a saved link',
-    },
+    // One pipeline P3: the run's phase `ids` hands its books to the card's daily pass, which
+    // reads their authors' pages beside the run and writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -313,7 +310,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A book’s series and number follow RanobeDB’s list of the series.',
     files: ['rdb-series/pass.ts'],
     loop: 'runRdbSeries',
-    daily: { kind: 'gap', package: 'P3', missing: 'runs only on "Look again"' },
+    // One pipeline P3: its daily pass (the card's own steps; changes for the run's books only),
+    // after the link cards. Writes only under approved rules.
+    daily: { kind: 'run-phase', phases: ['ids'] },
     whole: 'Look again from the start',
     checked: true,
   },
@@ -326,10 +325,8 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     files: ['stage4/analysis.ts'],
     oneTime: 'textPages',
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing:
-        'textPageNotTheBook is called only from the one-time pass; a run’s view marks it done',
+      kind: 'in-step',
+      how: 'a run’s stage 4 passes its own proposed books through the pass’s per-book code (arrivalStep, arrivalTextPagesPass → textPagesBook)',
     },
     whole: 'TEXT_PAGES_VERSION',
     checked: true,
@@ -341,9 +338,8 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     files: ['stage4/analysis.ts'],
     oneTime: 'errorRead',
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing: 'a run’s view marks the pass done: a new book whose read fails is never read again',
+      kind: 'in-step',
+      how: 'a run reads its failed reads again before it ends (arrivalFailedReads); the library’s analysis reads a failed book again when Calibre holds it at another path (failedReadsMoved)',
     },
     whole: 'ERROR_READ_VERSION',
     checked: true,
@@ -367,10 +363,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A record picked by older rules is picked again.',
     files: ['stage4/analysis.ts'],
     oneTime: 'repick',
-    daily: { kind: 'in-step', how: 'reported: the lookup picks with today’s rules' },
+    daily: {
+      kind: 'in-step',
+      how: 'a run’s lookup picks with today’s rules (pick.ts, closeTitles); the pass’s set-aside of a manga’s page that is clearly another book finds none among the 492 run-added manga holding a page (both libraries, the 2026-12-16 copy)',
+    },
     whole: 'REPICK_VERSION',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'one-time:readings',
@@ -378,10 +376,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A reading stored with NDL’s note is stored clean.',
     files: ['stage4/analysis.ts'],
     oneTime: 'readingNotes',
-    daily: { kind: 'in-step', how: 'reported: reading lookups use the fixed reader' },
+    daily: {
+      kind: 'in-step',
+      how: 'every reading is read by ndlNameReading (store-links.ts), the only reader of NDL’s rows',
+    },
     whole: 'READINGS_VERSION',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'one-time:title-fit',
@@ -389,10 +389,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A held long title is fitted.',
     files: ['stage4/analysis.ts', 'title-fit.ts'],
     oneTime: 'titleFit',
-    daily: { kind: 'in-step', how: 'reported: proposals and every planner fit a long title' },
+    daily: {
+      kind: 'in-step',
+      how: 'proposalsFor fits every title it proposes (fitTitle), a run’s too',
+    },
     whole: 'TITLE_FIT_VERSION',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'one-time:reread',
@@ -400,10 +402,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A file an older reader found empty is read again.',
     files: ['stage4/analysis.ts'],
     oneTime: 'reread',
-    daily: { kind: 'in-step', how: 'reported: new reads use the fixed reader' },
+    daily: {
+      kind: 'in-step',
+      how: 'a run reads its books with readBook → readRefEpub, the reader the pass read again with',
+    },
     whole: 'REREAD_VERSION',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'one-time:bookmeter-editions',
@@ -411,10 +415,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A Bookmeter match of another edition is not taken.',
     files: ['stage4/analysis.ts', 'stage4/store-links.ts'],
     oneTime: 'bookmeterEditions',
-    daily: { kind: 'in-step', how: 'reported: every match is judged with the edition check' },
+    daily: {
+      kind: 'in-step',
+      how: 'acceptBookmeter judges every hit with editionNotes (store-links.ts), in a run’s lookups too',
+    },
     whole: null,
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
 
   // ------------------------------------------------------------------ gaps inside the run's own steps
@@ -424,10 +430,8 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'An automatic series change that would collide or split is held for review.',
     files: ['stage4/ai-step.ts', 'arrivals/stage4-ai.ts'],
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing:
-        'holdNumberCollisions and holdSplitRespellings are called only by the library’s step',
+      kind: 'in-step',
+      how: 'the run holds its own automatic series changes after its series phase (ArrivalStage4Ai.holdSeries): a number another book keeps unless the two are the same volume, and a second spelling of a series',
     },
     whole: 'Decided again by a rules deploy',
     checked: true,
@@ -437,12 +441,10 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'Stage 4: a run’s books left "ready"',
     fixes:
       'Books looked up by a run but left out of every later decision and card (608 on 2026-12-13).',
-    files: ['stage4/ai-step.ts'],
+    files: ['stage4/analysis.ts', 'stage4/ai-step.ts'],
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing:
-        'a rules deploy and every card take only books in state "proposed"; the cause is not proven',
+      kind: 'continuous',
+      how: 'the library’s analysis takes a finished run’s books that are read, waiting or ready into itself and proposes them (adoptRunBooks; the cause: a one-time pass reopened them and the lookups propose only the analysis’s own books)',
     },
     whole: null,
     checked: true,
@@ -466,13 +468,11 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A picture book added in Calibre is compared by its pages.',
     files: ['arrivals/run.ts'],
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      missing: 'reported: only the text compare runs for a hand-added book',
+      kind: 'in-step',
+      how: 'the run’s stage 3 compares a hand-added picture book by its pages (handPictures → matchNewPictures)',
     },
     whole: 'PICTURES_VERSION',
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'gap:stage3-rules',
@@ -493,10 +493,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'Stage 5: workflow tags recorded before removal',
     fixes: 'A workflow tag taken off a new book is recorded first.',
     files: ['stage5/step.ts', 'arrivals/stage5-pass.ts'],
-    daily: { kind: 'gap', package: 'P4', missing: 'reported: a run never records marks' },
+    daily: {
+      kind: 'in-step',
+      how: 'the run’s stage 5 records its books’ marks before it proposes their tags (ArrivalStage5 propose → recordMarks)',
+    },
     whole: null,
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
 
   // ------------------------------------------------------------------ command line
@@ -519,10 +521,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     fixes: 'A run cut before stage 4 read its books is taken up again.',
     files: ['arrivals/run.ts'],
     cli: 'arrivals-continue',
-    daily: { kind: 'source-fixed', how: 'reported: the run reads its books before it can end' },
+    daily: {
+      kind: 'continuous',
+      how: 'the library’s analysis reads the books of a finished On run that stage 4 never read (readCutRunBooks) and takes up the ones it read but never proposed (adoptRunBooks)',
+    },
     whole: null,
-    checked: false,
-    verifyIn: 'P4',
+    checked: true,
   },
   {
     id: 'cli:status',

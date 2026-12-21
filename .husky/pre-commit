@@ -1,1 +1,2 @@
-npx lint-staged
+# Started with node, not npx: on Windows npx starts the repo's own tools from the wrong folder and fails.
+node node_modules/lint-staged/bin/lint-staged.js

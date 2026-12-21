@@ -1310,7 +1310,12 @@ export class BatchService {
         items: [],
         books: this.fieldWriter(batch.stage).sidecarBooks(batch),
         chunkSize: settings.pacing.lookupChunk,
-        listFields: batch.stage === EDIT_STAGE ? EDIT_LIST_FIELDS : LIST_FIELDS,
+        // The published date and the rating are listed for the user's edits and for a batch
+        // that writes one (replaced books, inherit/rules.ts 2): the write's check reads them.
+        listFields:
+          batch.stage === EDIT_STAGE || this.fieldWriter(batch.stage).listsDates(batch)
+            ? EDIT_LIST_FIELDS
+            : LIST_FIELDS,
       };
     }
     const rows = this.db

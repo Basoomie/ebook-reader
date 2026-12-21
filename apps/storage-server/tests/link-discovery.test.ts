@@ -21,10 +21,13 @@ import {
 } from '../src/cleanup/stage4/link-discovery';
 import {
   SPOT_SLOTS,
+  japaneseText,
   linkRules,
   linkSpotShares,
+  otherLanguageEdition,
   recordPick,
   sameEdition,
+  bwNovelPage,
   seriesEntries,
   seriesGroupKey,
   seriesPick,
@@ -82,6 +85,22 @@ describe('More direct links: rule A (the record already found)', () => {
     expect(recordPick(f, 'bookwalker')?.id).toBe(BW(2));
   });
 
+  it('never gives a manga or a picture book RanobeDB’s entry: it lists novels only', () => {
+    // ありふれた職業で世界最強 5 (the manga, RoGa & 白米良) → RanobeDB 19101, the novel's volume 5.
+    const f = facts({
+      uuid: 'a',
+      title,
+      amazon,
+      ranobedb: { id: '9581', title: title.replace(/～/g, '~'), authors: [AUTHOR] },
+    });
+    for (const fmt of ['manga', 'image-only']) {
+      const picture = { ...f, decided: { ...f.decided, fmt } };
+      expect(recordPick(picture, 'ranobedb')).toBeNull();
+      expect(recordPick(picture, 'amazon')?.id).toBe('B00DONBNAQ');
+    }
+    expect(recordPick({ ...f, decided: { ...f.decided, fmt: null } }, 'ranobedb')?.id).toBe('9581');
+  });
+
   it('refuses a print page: its id is the ISBN-10', () => {
     const f = facts({ uuid: 'a', title, amazon: { ...amazon, id: '4047284297' } });
     expect(recordPick(f, 'amazon')).toBeNull();
@@ -129,6 +148,27 @@ describe('More direct links: rule A (the record already found)', () => {
     expect(recordPick(bw, 'bookwalker')?.id).toBe(BW(2));
   });
 
+  it('never gives a manga a BOOK☆WALKER page filed as a novel', () => {
+    // 2105 (2026-12-21): the manga ゾンビのあふれた世界で俺だけが襲われない 3 → the novel's volume 3.
+    const novel = `${title},ヨミ,${AUTHOR},サブロー,ノクスノベルス,新文芸,電子書籍`;
+    const f = facts({ uuid: 'a', title, bookwalker: { id: BW(2), title, keywords: novel } });
+    expect(recordPick(f, 'bookwalker')?.id).toBe(BW(2));
+    expect(recordPick({ ...f, decided: { ...f.decided, fmt: 'manga' } }, 'bookwalker')).toBeNull();
+    // A scanned novel is a picture book: the novel's page stays its page.
+    const scan = { ...f, decided: { ...f.decided, fmt: 'image-only' } };
+    expect(recordPick(scan, 'bookwalker')?.id).toBe(BW(2));
+    // Stage 4 decides many manga a picture book: Calibre's マンガ tag says it is drawn.
+    expect(recordPick({ ...scan, mangaTag: true }, 'bookwalker')).toBeNull();
+    // A page filed as a guide or under manga is still a manga's.
+    for (const category of ['実用', 'マンガ']) {
+      const page = { id: BW(2), title, keywords: `${title},${AUTHOR},${category},電子書籍` };
+      const manga = facts({ uuid: 'a', title, bookwalker: page });
+      manga.decided.fmt = 'manga';
+      expect(recordPick(manga, 'bookwalker')?.id).toBe(BW(2));
+    }
+    expect(bwNovelPage('x,ライトノベル')).toBe(false); // no category without the closing 電子書籍
+  });
+
   it("refuses an edition the book's own texts do not name, in any bracket", () => {
     const t = '神父さまの囲われ者';
     const f = facts({
@@ -146,6 +186,30 @@ describe('More direct links: rule A (the record already found)', () => {
     expect(recordPick(f, 'amazon')?.id).toBe('B0DCK68FT5');
     expect(sameEdition(['x'], 'x [改版]【電子版限定書き下ろしSS付】')).toBe(false);
     expect(sameEdition(['x'], 'x【電子特典付き】')).toBe(true); // a store bonus is the e-book itself
+  });
+
+  it("refuses another language's edition unless the file's pages are known not to be Japanese", () => {
+    // 9698 (2026-12-20): a Japanese file was given the page of its Chinese translation.
+    const t = '阪急電車';
+    const zh = {
+      ...amazon,
+      id: 'B0GY8BH425',
+      title: `${t}（暢銷百萬記念版） (city系列) (Traditional Chinese Edition)`,
+      authors: [AUTHOR],
+    };
+    const f = facts({ uuid: 'a', title: t, amazon: zh, japanese: true });
+    expect(recordPick(f, 'amazon')).toBeNull();
+    // Pages that could not be read prove nothing: no link.
+    expect(recordPick({ ...f, japanese: null }, 'amazon')).toBeNull();
+    expect(recordPick(facts({ uuid: 'a', title: t, amazon: zh }), 'amazon')).toBeNull();
+    // A file that is not Japanese keeps the page (and shows the title alone was accepted).
+    expect(recordPick({ ...f, japanese: false }, 'amazon')?.id).toBe('B0GY8BH425');
+    expect(otherLanguageEdition({ japanese: true }, 'X (English Edition)')).toBe(true);
+    expect(otherLanguageEdition({ japanese: true }, 'X (Kindle Edition)')).toBe(false);
+    expect(otherLanguageEdition({ japanese: true }, 'X (角川文庫)')).toBe(false);
+    expect(japaneseText(null, '')).toBeNull();
+    expect(japaneseText('珍惜能夠相遇的緣分', 'Copyright 2012')).toBe(false);
+    expect(japaneseText('珍惜', 'ホームに電車が滑り込んで')).toBe(true);
   });
 });
 
@@ -172,6 +236,44 @@ describe('More direct links: rule B (series neighbours)', () => {
     });
   });
 
+  it('gives a manga of the series no RanobeDB entry from the list, and still an Amazon one', () => {
+    const entries = seriesEntries([v1, v9], 'ranobedb');
+    const manga = { ...v1, decided: { ...v1.decided, fmt: 'manga' } };
+    expect(seriesPick(linkRules(), manga, entries, () => false, 'ranobedb')).toBeNull();
+    expect(seriesPick(linkRules(), v1, entries, () => false, 'ranobedb')?.id).toBe('9026');
+    expect(seriesPick(linkRules(), manga, entries, () => false, 'amazon')?.id).toBe('9026');
+  });
+
+  it('gives a manga no entry of a BOOK☆WALKER list that is the novels’', () => {
+    // The list holds the saved id of volume 9, whose own stored page is filed as a novel.
+    const bwList: [string, string][] = [
+      [BW(1), VOL(1, '離婚できたら一攫千金!')],
+      [BW(9), VOL(9, '離婚のはずが大波乱!?')],
+    ];
+    const page = (category: string) => ({
+      id: BW(9),
+      title: bwList[1][1],
+      keywords: `${bwList[1][1]},${AUTHOR},${category},電子書籍`,
+    });
+    const anchor = (category: string) => ({
+      ...book('v9', 9, '離婚のはずが大波乱!?', { bookwalker: BW(9) }),
+      bookwalkerList: bwList,
+      bookwalker: page(category),
+    });
+    const manga = { ...v1, decided: { ...v1.decided, fmt: 'manga' } };
+    const scan = { ...v1, decided: { ...v1.decided, fmt: 'image-only' } };
+    const novels = seriesEntries([v1, anchor('ライトノベル')], 'bookwalker');
+    expect(seriesPick(linkRules(), manga, novels, () => false, 'bookwalker')).toBeNull();
+    expect(seriesPick(linkRules(), v1, novels, () => false, 'bookwalker')?.id).toBe(BW(1));
+    expect(seriesPick(linkRules(), scan, novels, () => false, 'bookwalker')?.id).toBe(BW(1));
+    // 2105: decided a picture book, tagged マンガ in Calibre.
+    const tagged = { ...scan, mangaTag: true };
+    expect(seriesPick(linkRules(), tagged, novels, () => false, 'bookwalker')).toBeNull();
+    // The manga's own list still gives the manga its volume.
+    const comics = seriesEntries([v1, anchor('マンガ')], 'bookwalker');
+    expect(seriesPick(linkRules(), manga, comics, () => false, 'bookwalker')?.id).toBe(BW(1));
+  });
+
   it('has no list without a saved id in it, and none for another author', () => {
     const noAnchor = book('v9', 9, '離婚のはずが大波乱!?');
     expect(seriesEntries([v1, noAnchor], 'ranobedb').size).toBe(0);
@@ -179,6 +281,19 @@ describe('More direct links: rule B (series neighbours)', () => {
     expect(
       seriesPick(linkRules(), stranger, seriesEntries([v1, v9], 'ranobedb'), () => false),
     ).toBeNull();
+  });
+
+  it("leaves another language's edition in the list to a file that is not Japanese", () => {
+    const en = VOL(1, '離婚できたら一攫千金!').replace(/～/g, '~') + ' (English Edition)';
+    const entries = seriesEntries([v1, v9], 'ranobedb');
+    const only = new Map([
+      ['77777', { title: en, anchorAuthors: entries.get('9026')!.anchorAuthors }],
+    ]);
+    expect(seriesPick(linkRules(), { ...v1, japanese: true }, only, () => false)).toBeNull();
+    expect(seriesPick(linkRules(), v1, only, () => false)).toBeNull();
+    expect(seriesPick(linkRules(), { ...v1, japanese: false }, only, () => false)?.id).toBe(
+      '77777',
+    );
   });
 
   it('never takes an id Calibre already holds, nor one of two entries that both match', () => {
@@ -671,6 +786,55 @@ describe('More direct links: the pass', () => {
     await runUntil(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(p.spotCounts().size).toBe(0);
+  });
+
+  const nothingToFind = () => {
+    for (const f of books.values()) {
+      f.amazon = null;
+      f.ranobedb = null;
+      f.ranobedbList = [];
+    }
+  };
+
+  it('a look that lists nothing can be switched On, and its rules are approved', async () => {
+    nothingToFind();
+    const p = pass();
+    p.setMode('analyse');
+    expect(p.emptyLook()).toBe(false); // not looked yet
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.emptyLook()).toBe(true);
+    expect((p.status(LIB) as { emptyLook: boolean }).emptyLook).toBe(true);
+    expect(p.approvedRules()).toBeNull();
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(LD_RULES_VERSION);
+    // Nothing was proposed or written.
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get() as { n: number }).n,
+    ).toBe(0);
+  });
+
+  it('an On card whose new look lists nothing has its rules approved by that look', async () => {
+    nothingToFind();
+    const p = pass();
+    p.setMode('analyse');
+    await runUntil(p, (ph) => ph === 'done');
+    p.setMode('on');
+    db.prepare('UPDATE link_discovery_state SET approved_rules = ?').run(LD_RULES_VERSION - 1);
+    p.again();
+    expect(p.emptyLook()).toBe(false); // the new look has not ended
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(LD_RULES_VERSION);
+  });
+
+  it('a look that listed links is never an empty look, before or after its write', async () => {
+    const p = pass();
+    p.setMode('analyse');
+    await runUntil(p, (ph) => ph === 'spot');
+    await p.step();
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
   });
 
   // One pipeline P2: the daily pass (a new-arrivals run's books).

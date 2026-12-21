@@ -26,16 +26,20 @@
   import { loadCover, loadImageFonts, type CoverImage } from '$lib/image/canvas-text';
   import {
     drawQuoteImage,
+    fitQuoteDimensions,
     layoutQuote,
     loadQuoteOptions,
     QUOTE_BACKGROUND_NAMES,
     QUOTE_BACKGROUNDS,
+    QUOTE_DIMENSION_MAX,
+    QUOTE_DIMENSION_MIN,
+    QUOTE_DIMENSION_STEP,
     QUOTE_FRAME_NAMES,
     QUOTE_MARK_NAMES,
     QUOTE_SIZE_MAX,
     QUOTE_SIZE_MIN,
-    QUOTE_SIZES,
     quoteColors,
+    quoteDimensions,
     quoteImageFileName,
     quotePalette,
     renderQuoteImage,
@@ -85,7 +89,7 @@
     options.background === 'cover' && coverLoaded && !cover ? 'ink' : options.background
   );
   $: previewStyle = (() => {
-    const { width, height } = QUOTE_SIZES[options.size];
+    const { width, height } = quoteDimensions(options);
     return `width: min(100%, ${width * PREVIEW_SCALE}px, calc(60vh * ${width / height}));`;
   })();
   $: saveQuoteOptions(options);
@@ -132,7 +136,7 @@
 
   function draw(o: QuoteImageOptions, c: CoverImage, q: QuoteContent) {
     if (!canvas) return;
-    const { width, height } = QUOTE_SIZES[o.size];
+    const { width, height } = quoteDimensions(o);
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
@@ -148,6 +152,26 @@
   function set<K extends keyof QuoteImageOptions>(key: K, value: QuoteImageOptions[K]) {
     options = { ...options, [key]: value };
     status = '';
+  }
+
+  /** A custom size starts from the image shown now. */
+  function custom() {
+    const { width, height } = quoteDimensions(options);
+    options = { ...options, size: 'custom', customWidth: width, customHeight: height };
+    status = '';
+  }
+
+  /** Trims the empty room around the quote (a custom size the sliders can adjust). */
+  function fit() {
+    const ctx = canvas?.getContext('2d');
+    if (!ctx) return;
+    try {
+      const { width, height } = fitQuoteDimensions(ctx, content, options);
+      options = { ...options, size: 'custom', customWidth: width, customHeight: height };
+      status = '';
+    } catch (error) {
+      status = `The size could not be worked out: ${(error as Error).message}`;
+    }
   }
 
   /** The picker needs #rrggbb; automatic colours may be rgba(). */
@@ -423,7 +447,45 @@
             data-testid="quote-size-portrait"
             on:click={() => set('size', 'portrait')}>Portrait</button
           >
+          <button
+            type="button"
+            class={toggle}
+            aria-pressed={options.size === 'custom'}
+            data-testid="quote-size-custom"
+            on:click={custom}>Custom</button
+          >
         </div>
+        {#if options.size === 'custom'}
+          {#each [{ key: 'customWidth', label: 'Width' }, { key: 'customHeight', label: 'Height' }] as dim (dim.key)}
+            <label class="mt-2 flex min-h-[2.75rem] items-center gap-3">
+              <span class="w-12 shrink-0">{dim.label}</span>
+              <input
+                type="range"
+                class="min-w-0 flex-1"
+                min={QUOTE_DIMENSION_MIN}
+                max={QUOTE_DIMENSION_MAX}
+                step={QUOTE_DIMENSION_STEP}
+                value={dim.key === 'customWidth' ? options.customWidth : options.customHeight}
+                data-testid="quote-{dim.key === 'customWidth' ? 'width' : 'height'}"
+                on:input={(ev) =>
+                  set(
+                    dim.key === 'customWidth' ? 'customWidth' : 'customHeight',
+                    Number(ev.currentTarget.value)
+                  )}
+              />
+              <span class="w-12 shrink-0 text-right tabular-nums"
+                >{dim.key === 'customWidth' ? options.customWidth : options.customHeight}</span
+              >
+            </label>
+          {/each}
+        {/if}
+        <button
+          type="button"
+          class="c-btn c-btn-secondary c-btn-sm mt-2 w-full text-sm"
+          title="Trim the empty room around the quote"
+          data-testid="quote-size-fit"
+          on:click={fit}>Fit to quote</button
+        >
       </fieldset>
 
       {#if content.title.trim() || content.author.trim() || hasNote}
@@ -452,6 +514,26 @@
               />
               Author
             </label>
+          {/if}
+          {#if (content.title.trim() && options.showTitle) || (content.author.trim() && options.showAuthor)}
+            <div class="flex gap-2 pb-2">
+              <button
+                type="button"
+                class={toggle}
+                aria-pressed={options.footerDirection === 'horizontal'}
+                title="Title and author along the bottom"
+                data-testid="quote-footer-horizontal"
+                on:click={() => set('footerDirection', 'horizontal')}>Horizontal</button
+              >
+              <button
+                type="button"
+                class={toggle}
+                aria-pressed={options.footerDirection === 'vertical'}
+                title="Title and author as columns on the left"
+                data-testid="quote-footer-vertical"
+                on:click={() => set('footerDirection', 'vertical')}>Vertical 縦</button
+              >
+            </div>
           {/if}
           {#if hasNote}
             <label class="flex min-h-[2.75rem] items-center gap-3">

@@ -76,7 +76,21 @@ describe('replaced books card', () => {
         before: [],
         value: { add: ['22ARead'], remove: [] }
       })
-    ).toBe('Your tags: — → + 22ARead');
+    ).toBe('Tags: — → + 22ARead');
+    // Rules 2: the published date (the day) and the rating (stars).
+    const line = (field: string, value: unknown) =>
+      inheritItemLine({
+        id: 9,
+        calibreId: 83433,
+        title: 'ハンドレッド12',
+        field,
+        before: null,
+        value,
+        state: 'proposed',
+        reason: null
+      });
+    expect(line('pubdate', Date.UTC(2016, 10, 10))).toBe('Published: — → 2016-11-10');
+    expect(line('rating', 9)).toBe('Rating: — → 4.5 of 5');
     expect(inheritState({ ...item, field: 'series', before: null, value: null })).toBe('to write');
   });
 

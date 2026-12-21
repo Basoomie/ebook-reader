@@ -91,6 +91,7 @@ const garbled = (v: unknown): boolean =>
         ? looksLikeMojibake((v as { name: string }).name)
         : false;
 import type { StoreIds } from './store-links';
+import { otherImprint } from './imprint';
 import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,
@@ -1630,6 +1631,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // 2026-11-28: the same id only on the same book; 読書メーター's store list had given one ISBN to
   // several volumes).
   const elsewhere: Record<string, string> = {};
+  const otherEdition: Record<string, string> = {};
   for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
     if (!val || ids[k] === val) continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
@@ -1640,6 +1642,21 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
     }
     if (input.otherVolume?.(k, val)) {
       elsewhere[k] = val;
+      continue;
+    }
+    // Never a BOOK☆WALKER page of another imprint than the book's own Amazon record names (雪国:
+    // the file is 角川文庫's, the page read was 新潮文庫's; 2026-12-16): two editions, one of the
+    // two records is not this book's, so the id is not added.
+    if (
+      k === 'bookwalker' &&
+      d.trace.amazonIdentified &&
+      bwDetailOf(record, val) &&
+      otherImprint(
+        (record.amazon?.product as { title?: string } | null | undefined)?.title,
+        bwDetailOf(record, val),
+      )
+    ) {
+      otherEdition[k] = val;
       continue;
     }
     ids[k] = val;
@@ -1654,7 +1671,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         class: 'auto',
         source: Object.keys(added).join(','),
         reason: null,
-        evidence: Object.keys(elsewhere).length ? { added, heldElsewhere: elsewhere } : { added },
+        evidence: {
+          added,
+          ...(Object.keys(elsewhere).length ? { heldElsewhere: elsewhere } : {}),
+          ...(Object.keys(otherEdition).length ? { otherImprint: otherEdition } : {}),
+        },
       },
       book.identifiers,
     );
@@ -1893,6 +1914,12 @@ export interface AuthorReading {
   ambiguous?: boolean;
   /** The reading as stored before NDL's notes were left out (READINGS_VERSION 1). */
   noted?: string | null;
+}
+
+/** The title of the book's stored BOOK☆WALKER page when it is the page of this id; else null. */
+function bwDetailOf(record: RefRecord, id: string): string | null {
+  const d = record.bookwalker?.detail as { url?: string; title?: string } | null | undefined;
+  return d?.url?.includes(`/de${id}`) ? (d.title ?? null) : null;
 }
 
 /**

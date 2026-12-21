@@ -52,3 +52,28 @@ describe('an id card’s lines about new books', () => {
     expect(dailyIdsLines('analyse', { version: 1, approved: null }, null).length).toBe(1);
   });
 });
+
+describe('the P3 cards’ lines about new books', () => {
+  it('Series from RanobeDB: changes held with their series and books left for the next run', () => {
+    const lines = dailyIdsLines(
+      'on',
+      { version: 1, approved: 1 },
+      { ...daily, listed: 1, written: 2, mates: 3, left: 4 }
+    );
+    expect(lines[1]).toBe(
+      'Run 61: 12 books looked at, 1 change listed, not written, 2 changes written so far, 3 changes left for “Look again from the start” (other books of the series change with it), 4 books left for the next run (a series list is open).'
+    );
+  });
+
+  it('Bookmeter links: its own passes, the authors still read and the books waiting', () => {
+    const lines = dailyIdsLines(
+      'analyse',
+      { version: 1, approved: null },
+      { ...daily, run: 2, phase: 'search', pass: true, authorsOpen: 5, queued: 1 }
+    );
+    expect(lines.slice(1)).toEqual([
+      'Pass 2: 12 books looked at, 5 authors still being read on Bookmeter (still working).',
+      '1 new book waits for the next pass.'
+    ]);
+  });
+});

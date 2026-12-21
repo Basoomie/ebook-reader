@@ -8,9 +8,21 @@
  * Only what the kept copy lacks is given: a value the kept copy has (its file's, a later stage's
  * decision, the user's) is never replaced, and a store id is only added, never changed. The
  * field each value goes through is the stage that writes it (series, ids and illustrators stage
- * 4, publisher and languages stage 2, a custom tag stage 5).
+ * 4, publisher and languages stage 2, tags stage 5); the published date and the rating, which
+ * no stage decides, go with stage 2's.
+ *
+ * Rules 2 (2026-12-20, found on run 89: ハンドレッド12 lost its date and two tags, 16 its date;
+ * measured on the 1,122 replacements so far: 296 copies without the old date, 350 without some
+ * of the old tags, 14 without the old rating): the published date and the rating when the kept
+ * copy has none, and every tag of the old record the kept copy lacks, not only the custom ones
+ * (the copy's own stage 5 then adds what it decides: nothing the library book had is lost).
+ * Never a tag stage 5 takes off, never a second format tag, never a tag the user took off the
+ * kept copy.
  */
 import { isCustomTag } from '../settings';
+
+/** A change to these rules that changes what is given bumps it (the pass then looks again). */
+export const INHERIT_RULES_VERSION = 2;
 
 /** The values of a book the pass reads (the reader's index of Calibre). */
 export interface InheritValues {
@@ -20,7 +32,24 @@ export interface InheritValues {
   languages: string[];
   illustrator: string[];
   tags: string[];
+  /** The published date (ms), null when Calibre has none. */
+  pubdate: number | null;
+  /** The rating (1-10, half stars), null when the book has none. */
+  rating: number | null;
 }
+
+/** What decides which of the old record's tags a kept copy takes over. */
+export interface InheritTagRules {
+  /** A tag stage 5 takes off (never given: it would be taken off again). */
+  removed: (tag: string) => boolean;
+  /** A format tag (a book has one: none is given to a copy that holds one). */
+  format: (tag: string) => boolean;
+  /** Lower-case: tags the cleanup added to the kept copy that the user took off again. */
+  takenOff: ReadonlySet<string>;
+}
+
+/** Without tag rules (the rules before 2): only the custom tags are given. */
+const CUSTOM_ONLY: InheritTagRules | null = null;
 
 export type InheritField =
   | 'series'
@@ -28,7 +57,9 @@ export type InheritField =
   | 'publisher'
   | 'languages'
   | 'illustrator'
-  | 'tags';
+  | 'tags'
+  | 'pubdate'
+  | 'rating';
 
 /** The stage whose field batches write each field. */
 export const INHERIT_STAGE: Record<InheritField, 2 | 4 | 5> = {
@@ -38,6 +69,8 @@ export const INHERIT_STAGE: Record<InheritField, 2 | 4 | 5> = {
   publisher: 2,
   languages: 2,
   tags: 5,
+  pubdate: 2,
+  rating: 2,
 };
 
 export interface InheritChange {
@@ -54,14 +87,15 @@ const blank = (s: string | null | undefined) => (s ?? '').trim() === '';
 /**
  * What the kept copy takes over from the old record: each field the kept copy has no value of
  * and the old record has, the store ids the kept copy lacks (added to its own), and the old
- * record's custom tags the kept copy lacks. `yours`: the kept copy's fields that are the user's
- * (never given).
+ * record's tags the kept copy lacks (`tagRules`; without them only the custom ones). `yours`:
+ * the kept copy's fields that are the user's (never given).
  */
 export function inheritChanges(
   old: InheritValues,
   kept: InheritValues,
   customTags: string[],
   yours: ReadonlySet<string> = new Set(),
+  tagRules: InheritTagRules | null = CUSTOM_ONLY,
 ): InheritChange[] {
   const out: InheritChange[] = [];
   const add = (field: InheritField, before: unknown, value: unknown) => {
@@ -80,8 +114,16 @@ export function inheritChanges(
     add('languages', kept.languages, old.languages);
   if (kept.illustrator.length === 0 && old.illustrator.length > 0)
     add('illustrator', kept.illustrator, old.illustrator);
+  if (kept.pubdate === null && old.pubdate !== null) add('pubdate', null, old.pubdate);
+  if (kept.rating === null && old.rating !== null) add('rating', null, old.rating);
   const has = new Set(kept.tags.map((t) => t.toLowerCase()));
-  const tags = old.tags.filter((t) => isCustomTag(t, customTags) && !has.has(t.toLowerCase()));
+  const hasFormat = !!tagRules && kept.tags.some((t) => tagRules.format(t));
+  const tags = old.tags.filter((t) => {
+    if (has.has(t.toLowerCase()) || t.includes(',')) return false;
+    if (isCustomTag(t, customTags)) return true;
+    if (!tagRules || tagRules.removed(t) || tagRules.takenOff.has(t.toLowerCase())) return false;
+    return !(hasFormat && tagRules.format(t));
+  });
   if (tags.length > 0) add('tags', kept.tags, { add: tags, remove: [] });
   return out;
 }
@@ -105,8 +147,9 @@ export function mergeInherit(
   kept: InheritValues,
   customTags: string[],
   yours: ReadonlySet<string> = new Set(),
+  tagRules: InheritTagRules | null = CUSTOM_ONLY,
 ): MergedChange[] {
-  const per = olds.map((o) => inheritChanges(o, kept, customTags, yours));
+  const per = olds.map((o) => inheritChanges(o, kept, customTags, yours, tagRules));
   const fields = [...new Set(per.flat().map((c) => c.field))];
   const out: MergedChange[] = [];
   for (const field of fields) {
@@ -136,16 +179,27 @@ export function mergeInherit(
     if (field === 'tags') {
       const add: string[] = [];
       const seen = new Set<string>();
+      let format = false;
       for (const { c } of found)
-        for (const t of (c.value as { add: string[] }).add)
-          if (!seen.has(t.toLowerCase())) {
-            seen.add(t.toLowerCase());
-            add.push(t);
-          }
+        for (const t of (c.value as { add: string[] }).add) {
+          if (seen.has(t.toLowerCase())) continue;
+          // One format tag a book: the first old record's.
+          const isFormat = !!tagRules && !isCustomTag(t, customTags) && tagRules.format(t);
+          if (isFormat && format) continue;
+          format ||= isFormat;
+          seen.add(t.toLowerCase());
+          add.push(t);
+        }
       out.push({ ...first, value: { add, remove: [] }, from: null, conflict: null });
       continue;
     }
-    const distinct = [...new Set(found.map(({ c }) => JSON.stringify(c.value)))];
+    // A published date is its day: two old records of one day agree, and the review list reads
+    // the days, not Calibre's milliseconds.
+    const shown = (v: unknown): string =>
+      field === 'pubdate' && typeof v === 'number'
+        ? new Date(v).toISOString().slice(0, 10)
+        : JSON.stringify(v);
+    const distinct = [...new Set(found.map(({ c }) => shown(c.value)))];
     out.push({
       ...first,
       from: found[0].i,

@@ -9,11 +9,13 @@ import { recordingCtx } from '$lib/image/recording-ctx';
 import {
   DEFAULT_QUOTE_OPTIONS,
   drawQuoteImage,
+  fitQuoteDimensions,
   layoutQuote,
   luminance,
   loadQuoteOptions,
   QUOTE_OPTIONS_KEY,
   QUOTE_SIZES,
+  quoteDimensions,
   quoteImageFileName,
   quoteColors,
   quotePalette,
@@ -340,6 +342,143 @@ describe('quote image choices (WP19d follow-up)', () => {
       mark: 'line',
       frame: 'none',
       customBackground: DEFAULT_QUOTE_OPTIONS.customBackground
+    });
+  });
+});
+
+describe('custom image size and vertical title and author', () => {
+  const twoColumns =
+    '「うっわあ」素敵、と言おうとした瞬間、隣でスミレが口を開いた。\n「まさかここに泊まるの？」';
+
+  it('uses the custom width and height, kept within the range', () => {
+    expect(quoteDimensions(opts({ size: 'portrait', customWidth: 600 }))).toEqual(
+      QUOTE_SIZES.portrait
+    );
+    expect(quoteDimensions(opts({ size: 'custom', customWidth: 600, customHeight: 1350 }))).toEqual(
+      { width: 600, height: 1350 }
+    );
+    expect(quoteDimensions(opts({ size: 'custom', customWidth: 10, customHeight: 99999 }))).toEqual(
+      { width: 400, height: 2400 }
+    );
+  });
+
+  it('draws the whole canvas in the custom size', () => {
+    const rec = recordingCtx();
+    drawQuoteImage(
+      rec.ctx,
+      content(),
+      opts({ size: 'custom', customWidth: 640, customHeight: 1500 }),
+      null
+    );
+    const rect = rec.calls.find((c) => c.name === 'fillRect');
+    expect(rect?.args).toEqual([0, 0, 640, 1500]);
+  });
+
+  it('sets the title and author as columns on the left, ending at the bottom', () => {
+    const { ctx } = recordingCtx();
+    const o = opts({ size: 'portrait', direction: 'vertical', footerDirection: 'vertical' });
+    const layout = layoutQuote(ctx, content(), o);
+    expect(layout.footer).toEqual({ title: '', author: '' });
+    expect(layout.footerColumns.map((c) => c.text)).toEqual([
+      '羽田宇佐',
+      '週に一度クラスメイトを買う話５'
+    ]);
+    // Author leftmost, title to its right (read right to left), both ending at the bottom margin.
+    expect(layout.footerColumns[0].x).toBeLessThan(layout.footerColumns[1].x);
+    for (const c of layout.footerColumns) {
+      expect(c.top + [...c.text].length * c.size * 1.12).toBeCloseTo(1350 - 96);
+    }
+    // The quote moves right of them and gains the height the bottom footer took.
+    const flat = layoutQuote(ctx, content(), { ...o, footerDirection: 'horizontal' });
+    expect(layout.box.left).toBeGreaterThan(flat.box.left + 100);
+    expect(layout.box.top + layout.box.height).toBeGreaterThan(flat.box.top + flat.box.height);
+  });
+
+  it('cuts a vertical title too long for the image with an ellipsis', () => {
+    const { ctx } = recordingCtx();
+    const layout = layoutQuote(
+      ctx,
+      content({ title: 'あ'.repeat(80) }),
+      opts({ footerDirection: 'vertical' })
+    );
+    const title = layout.footerColumns[1];
+    expect(title.text.endsWith('…')).toBe(true);
+    expect(title.top).toBeGreaterThanOrEqual(layout.box.top);
+  });
+
+  it('draws the vertical title and author one character at a time', () => {
+    const rec = recordingCtx();
+    drawQuoteImage(rec.ctx, content(), opts({ footerDirection: 'vertical' }), null);
+    const texts = rec.calls.filter((c) => c.name === 'fillText').map((c) => c.args[0]);
+    expect(texts).toContain('羽');
+    expect(texts).not.toContain('羽田宇佐');
+  });
+
+  it('fits a two-column vertical quote into a narrow image without cutting it', () => {
+    const { ctx } = recordingCtx();
+    const o = opts({
+      size: 'portrait',
+      direction: 'vertical',
+      quoteSize: 40,
+      footerDirection: 'vertical'
+    });
+    const before = layoutQuote(ctx, content({ text: twoColumns }), o);
+    const fitted = fitQuoteDimensions(ctx, content({ text: twoColumns }), o);
+    expect(fitted.width).toBeLessThan(700);
+    const after = layoutQuote(ctx, content({ text: twoColumns }), {
+      ...o,
+      size: 'custom',
+      customWidth: fitted.width,
+      customHeight: fitted.height
+    });
+    expect(after.lines).toEqual(before.lines);
+    expect(after.lines.join('')).not.toContain('…');
+    // Room for the whole title column.
+    expect(after.footerColumns[1].text).toBe('週に一度クラスメイトを買う話５');
+  });
+
+  it('fits a short horizontal quote by trimming the height and width, keeping Auto large', () => {
+    const { ctx } = recordingCtx();
+    const o = opts({ size: 'portrait' });
+    const fitted = fitQuoteDimensions(ctx, content({ text: 'マグカップ' }), o);
+    expect(fitted.height).toBeLessThan(1350);
+    expect(fitted.width).toBeLessThan(1080);
+    const after = layoutQuote(ctx, content({ text: 'マグカップ' }), {
+      ...o,
+      size: 'custom',
+      customWidth: fitted.width,
+      customHeight: fitted.height
+    });
+    expect(after.size).toBe(84);
+    expect(after.lines).toEqual(['マグカップ']);
+  });
+
+  it('remembers the custom size and the title direction, dropping invalid ones', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v)
+    };
+    saveQuoteOptions(
+      opts({ size: 'custom', customWidth: 620, customHeight: 1400, footerDirection: 'vertical' }),
+      storage
+    );
+    const loaded = loadQuoteOptions(storage);
+    expect(loaded).toMatchObject({
+      size: 'custom',
+      customWidth: 620,
+      customHeight: 1400,
+      footerDirection: 'vertical'
+    });
+    store.set(
+      QUOTE_OPTIONS_KEY,
+      JSON.stringify({ size: 'huge', customWidth: 5, customHeight: 'x', footerDirection: 'up' })
+    );
+    expect(loadQuoteOptions(storage)).toMatchObject({
+      size: 'square',
+      customWidth: 1080,
+      customHeight: 1350,
+      footerDirection: 'horizontal'
     });
   });
 });

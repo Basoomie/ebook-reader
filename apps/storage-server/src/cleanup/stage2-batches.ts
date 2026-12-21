@@ -1092,6 +1092,9 @@ export class Stage2Batches {
     // Stage 5's tags: a change applied to what Calibre holds at the write (a tag added since
     // stays), also on books without an EPUB (removals only): nothing to compare here.
     if (r.field === 'tags') return null;
+    // The published date and the rating (replaced books, inherit/rules.ts 2) are not in the
+    // snapshot: the write's own check lists them and skips a book that has a value by then.
+    if (r.field === 'pubdate' || r.field === 'rating') return null;
     // A title fitted for Calibre's names (from Calibre's own title) doesn't read the file either.
     const fromCalibre = r.field === 'title' && (ev as { titleFit?: boolean }).titleFit === true;
     if (!book.filePath && !fromCalibre) return 'The book has no EPUB in Calibre any more';
@@ -1205,6 +1208,16 @@ export class Stage2Batches {
           restored_at: number | null;
         }
       | undefined;
+  }
+
+  /** Whether the batch writes a published date or a rating (listed only then). */
+  listsDates(batch: BatchRow): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
+         WHERE i.batch_id = ? AND c.field IN ('pubdate', 'rating') LIMIT 1`,
+      )
+      .get(batch.id);
   }
 
   sidecarBooks(batch: BatchRow): Stage2SidecarBook[] {

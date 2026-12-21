@@ -94,8 +94,9 @@ const CARDS: Record<
       (
         db
           .prepare(
-            `SELECT calibre_uuid AS u, sid, outcome, name, idx, proposed FROM rdb_series_books
-             WHERE library_id = ? AND (proposed = 1 OR outcome NOT IN ('same', 'none'))`,
+            // Every book's row: the daily pass decides the whole library as the card's run does.
+            `SELECT calibre_uuid AS u, sid, bid, outcome, name, idx, why, proposed FROM rdb_series_books
+             WHERE library_id = ?`,
           )
           .all(lib) as ({ u: string } & Row)[]
       ).map(({ u, ...row }) => ({ u, row })),
@@ -130,8 +131,8 @@ const CARDS: Record<
       (
         db
           .prepare(
-            `SELECT calibre_uuid AS u, saved_id, state, proposed FROM bookmeter_listing_books
-             WHERE library_id = ?`,
+            `SELECT calibre_uuid AS u, saved_id, state, decision_json AS decision, proposed
+             FROM bookmeter_listing_books WHERE library_id = ?`,
           )
           .all(lib) as ({ u: string } & Row)[]
       ).map(({ u, ...row }) => ({ u, row })),
@@ -302,7 +303,7 @@ async function run() {
       : which === 'series-links'
         ? new SeriesLinksPass({ ...common, main, libraryId: lib, scoped: daily })
         : which === 'rdb-series'
-          ? new RdbSeriesPass({ ...common, libraryId: lib })
+          ? new RdbSeriesPass({ ...common, libraryId: lib, scoped: daily })
           : which === 'wrong-volume'
             ? new WrongVolumePass({ ...common, main, libraryId: lib, scoped: daily })
             : which === 'shared-ids'
@@ -311,12 +312,42 @@ async function run() {
                   ...common,
                   targetLibrary: () => lib,
                   referenceFile: () => null,
+                  scoped: daily,
                 })) as unknown as {
       again(): void;
       setMode(m: 'analyse'): void;
       step(): Promise<string>;
       forRun(run: number, uuids: string[], write: boolean): Promise<string | null>;
+      noteRun?(uuids: string[]): number;
     };
+    if (process.argv[2] === 'rows') {
+      // The card's rows as the copy holds them (after a `run`), with whether that run ended.
+      const st = JSON.parse(
+        (
+          db.prepare(`SELECT progress_json FROM ${card.state} WHERE library_id = ?`).get(lib) as {
+            progress_json: string;
+          }
+        ).progress_json,
+      ) as { run?: number; phase?: string };
+      const results: StepResults = {};
+      for (const { u, row } of card.rows(db, lib)) (results[u] ??= []).push(row);
+      const complete = ['spot', 'write', 'done'].includes(String(st.phase));
+      fs.writeFileSync(
+        out,
+        JSON.stringify({
+          card: which,
+          library: lib,
+          run: st.run,
+          phase: st.phase,
+          complete,
+          results,
+        }),
+      );
+      say(
+        `${which} ${lib}: run ${st.run}, phase ${st.phase}; ${Object.keys(results).length} books with rows`,
+      );
+      return;
+    }
     if (daily) {
       await dailyRuns(db, queue, allowed, pass, which, lib, out);
       return;
@@ -324,7 +355,13 @@ async function run() {
     const before = db
       .prepare(`SELECT progress_json FROM ${card.state} WHERE library_id = ?`)
       .get(lib) as { progress_json: string } | undefined;
-    if ((JSON.parse(before?.progress_json ?? '{}') as { run?: number }).run) pass.again();
+    // --continue: the copy's own unfinished run goes on (after a run that stopped at answers
+    // nobody had fetched, with --fetch for them now).
+    if (
+      (JSON.parse(before?.progress_json ?? '{}') as { run?: number }).run &&
+      !process.argv.includes('--continue')
+    )
+      pass.again();
     pass.setMode('analyse');
     const t0 = Date.now();
     let waits = 0;
@@ -358,6 +395,34 @@ async function run() {
     const complete = ['spot', 'write', 'done'].includes(String(after.phase));
     const results: StepResults = {};
     for (const { u, row } of card.rows(db, lib)) (results[u] ??= []).push(row);
+    // --then-on (More direct links): switch the card On after its look, as the user would, and
+    // report what that did (a look that listed nothing needs no spot check; any other is refused).
+    let thenOn: unknown;
+    if (which === 'links' && process.argv.includes('--then-on')) {
+      const ld = pass as unknown as LinkDiscovery;
+      const count = (sql: string) => (db.prepare(sql).get(lib) as { n: number }).n;
+      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE 'link-discovery:%' AND state IN ('proposed','queued')`;
+      const emptyLook = ld.emptyLook();
+      const was = { approved: ld.approvedRules(), open: count(open) };
+      let refused: string | null = null;
+      try {
+        ld.setMode('on');
+        for (let i = 0; i < 50 && (await ld.step()) === 'more'; i++);
+      } catch (err) {
+        refused = (err as Error).message;
+      }
+      thenOn = {
+        emptyLook,
+        refused,
+        mode: ld.state().mode,
+        phase: ld.state().progress.phase,
+        approvedBefore: was.approved,
+        approvedAfter: ld.approvedRules(),
+        openBefore: was.open,
+        openAfter: count(open),
+        batches: (db.prepare('SELECT COUNT(*) AS n FROM batches').get() as { n: number }).n,
+      };
+    }
     fs.writeFileSync(
       out,
       JSON.stringify({
@@ -366,6 +431,7 @@ async function run() {
         run: after.run,
         phase: after.phase,
         complete,
+        thenOn,
         fetched,
         notFetched,
         groups: which === 'shared-ids' ? groupsOf(db, lib) : undefined,
@@ -419,7 +485,11 @@ async function dailyRuns(
   db: Database.Database,
   queue: FetchQueue,
   allowed: Set<string>,
-  pass: { forRun(run: number, uuids: string[], write: boolean): Promise<string | null> },
+  pass: {
+    forRun(run: number, uuids: string[], write: boolean): Promise<string | null>;
+    step(): Promise<string>;
+    noteRun?(uuids: string[]): number;
+  },
   which: string,
   lib: string,
   out: string,
@@ -438,7 +508,11 @@ async function dailyRuns(
         ? 'link-discovery'
         : which === 'series-links'
           ? 'series-links'
-          : 'wrong-volume';
+          : which === 'rdb-series'
+            ? 'rdb-series'
+            : which === 'bookmeter-links'
+              ? 'bookmeter-listing'
+              : 'wrong-volume';
   // The card's own open Preview changes would hold the daily pass's (one open change per field
   // and book): the whole-library file is made first, then its open changes are withdrawn here.
   const dropped = db
@@ -457,8 +531,13 @@ async function dailyRuns(
     const chunk = scope.slice(i, i + size);
     const runId = 900_000 + runs++;
     let waits = 0;
+    // Bookmeter links: the run only hands its books over; the pass works in its own loop.
+    const handed = which === 'bookmeter-links';
+    if (handed) pass.noteRun!(chunk);
     for (;;) {
-      const r = await pass.forRun(runId, chunk, false);
+      const r = handed
+        ? await pass.step().then((x) => (x === 'idle' ? null : x))
+        : await pass.forRun(runId, chunk, false);
       if (r === null) break;
       if (r === 'more') {
         await new Promise((res) => setImmediate(res));
@@ -480,7 +559,29 @@ async function dailyRuns(
     // What this run gave: its rows replace an earlier run's for the same book (a book listed
     // before is judged again with the next run).
     const mine = new Set<string>();
+    if (handed) {
+      const ph = (
+        JSON.parse(
+          (
+            db
+              .prepare('SELECT progress_json FROM bookmeter_listing_state WHERE library_id = ?')
+              .get(key) as { progress_json: string }
+          ).progress_json,
+        ) as { phase?: string }
+      ).phase;
+      if (ph !== 'done') {
+        say(`NOT COMPLETE: the daily pass stopped at '${ph}'`);
+        complete = false;
+        break;
+      }
+    }
+    // The two P3 cards give rows to other books too (the whole library; an author's other
+    // books): a scope book's rows are those of the run it was handed to.
+    const widely = which === 'rdb-series' || which === 'bookmeter-links';
+    const inChunk = new Set(chunk);
+    const inScope = new Set(scope);
     for (const { u, row } of CARDS[which].rows(db, key)) {
+      if (widely && inScope.has(u) && !inChunk.has(u)) continue;
       if (!mine.has(u)) results[u] = [];
       mine.add(u);
       results[u].push(row);
@@ -577,13 +678,28 @@ function compare() {
           { groups: scoped.groups ?? {}, results: scoped.results, scope: scoped.scope },
         )
       : compareResults(whole.results, scoped.results, books ?? scoped.scope);
+  // The two P3 cards' daily passes decide other books too (the whole library; an author's
+  // other books) and propose only for their own: outside the scope `proposed` is left aside.
+  const widely = whole.card === 'rdb-series' || whole.card === 'bookmeter-links';
+  const bare = (rows: unknown): string =>
+    JSON.stringify(
+      ((rows as Record<string, unknown>[] | undefined) ?? []).map((r) => ({
+        ...r,
+        proposed: null,
+      })),
+    );
   // A per-book card's daily pass gives rows to its scope only.
   if (whole.card !== 'shared-ids' && scoped.scope) {
     const scope = new Set(scoped.scope);
     // A book an earlier daily run listed and never wrote is judged again with each run (by
     // design): its row must be the whole-library run's.
     for (const u of Object.keys(scoped.results))
-      if (!scope.has(u) && JSON.stringify(scoped.results[u]) !== JSON.stringify(whole.results[u]))
+      if (
+        !scope.has(u) &&
+        (widely
+          ? bare(scoped.results[u]) !== bare(whole.results[u])
+          : JSON.stringify(scoped.results[u]) !== JSON.stringify(whole.results[u]))
+      )
         diff.push({ uuid: u, why: 'a row for a book outside the scope that differs' });
   }
   for (const d of diff.slice(0, 50)) say(typeof d === 'string' ? d : JSON.stringify(d));

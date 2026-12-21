@@ -1328,6 +1328,17 @@ export function bookmeterOnCopy(books: number): ConfirmCopy {
 
 /** More direct links: switching it On. */
 export function linksOnCopy(books: number): ConfirmCopy {
+  // A look that listed nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch More direct links On?',
+      message: [
+        'This look listed no link, so nothing is written now.',
+        'From now on each daily run writes the Amazon, RanobeDB and BOOK☆WALKER ids it finds for new books, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Write the new direct links to Calibre?',
     message: [

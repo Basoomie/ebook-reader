@@ -62,6 +62,8 @@ const WITHOUT_ID = [
   'link_discovery_spot',
   'bookmeter_listing_waiters',
   'bookmeter_listing_spot',
+  // Bookmeter links' daily pass (cleanup.db 81): the books it looks at and has looked at.
+  'bookmeter_listing_queue',
   // Stage 4's books to look up again (cleanup.db 63).
   'stage4_relook',
 ];

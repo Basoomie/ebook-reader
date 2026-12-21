@@ -42,7 +42,10 @@ const FIELD_LABELS: Record<string, string> = {
   identifiers: 'Amazon id',
   publisher: 'Publisher',
   languages: 'Language',
-  illustrator: 'Illustrator'
+  illustrator: 'Illustrator',
+  // Replaced books (the server's inherit/rules.ts, rules 2): a kept copy's date and rating.
+  pubdate: 'Published',
+  rating: 'Rating'
 };
 
 export function fieldLabel(field: string | undefined): string {
@@ -52,7 +55,8 @@ export function fieldLabel(field: string | undefined): string {
 const SOURCE_TEXT: Record<string, string> = {
   'file-unconfirmed': 'From the book’s file (not confirmed yet)',
   file: 'From the book’s file',
-  normalize: 'Calibre’s own value, tidied'
+  normalize: 'Calibre’s own value, tidied',
+  inherit: 'From the book this copy replaced'
 };
 
 export function sourceText(source: string | undefined): string {
@@ -73,12 +77,25 @@ export function valueText(field: string | undefined, value: unknown): string {
   if (Array.isArray(value))
     return value.length ? value.join(field === 'authors' ? ' & ' : ', ') : '(none)';
   if (typeof value === 'string') return value === '' ? '(none)' : value;
+  // The day as Calibre holds it (UTC); the rating in stars (Calibre keeps half stars as 1-10).
+  if (field === 'pubdate' && typeof value === 'number')
+    return new Date(value).toISOString().slice(0, 10);
+  if (field === 'rating' && typeof value === 'number') return `${value / 2} of 5`;
   return String(value);
 }
 
 export function fieldEvidence(p: Proposal): FieldEvidence | null {
   const ev = p.evidence;
   return ev && 'group' in ev ? ev : null;
+}
+
+/**
+ * The book's title a change carries, whichever step proposed it (a replaced book's change has
+ * its title without stage 2's own evidence); null when it carries none.
+ */
+export function proposalTitle(p: Proposal): string | null {
+  const t = (p.evidence as { title?: unknown } | null)?.title;
+  return typeof t === 'string' && t !== '' ? t : null;
 }
 
 function num(v: unknown): number {

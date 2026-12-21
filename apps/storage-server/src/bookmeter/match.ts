@@ -201,6 +201,8 @@ export function matchEntry(
       authors: b.authors,
       own: [b.title],
       chosen: { series: b.series, fmt: null, calTitle: b.title },
+      // What the user logged is their book whatever its form (an audiobook's listing too).
+      anyForm: true,
     });
     return j.tier[0] !== null;
   });

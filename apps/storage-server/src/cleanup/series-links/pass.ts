@@ -48,7 +48,12 @@ import type { FetchQueue, RequestSpec } from '../stage4/queue';
 import { bookmeterStoresUrl, parseBookmeterStores } from '../stage4/store-links';
 import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
-import { nativelySeriesOf, parseNativelySeries, pickNativelyItem } from './natively-series';
+import {
+  nativelyOtherAuthor,
+  nativelySeriesOf,
+  parseNativelySeries,
+  pickNativelyItem,
+} from './natively-series';
 import {
   absorbOpenbd,
   openbdRead,
@@ -56,6 +61,8 @@ import {
   openbdRequest,
   readerChars,
 } from '../wrong-volume/openbd';
+import { compareIds, listingIds, type ProofKind } from '../stage4/bookmeter-proof';
+import { foldName } from '../wrong-volume/author';
 import { absorbNativelySeries, IdKinds, type IdKindBook } from '../wrong-volume/id-kind';
 import { bookKind, bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
 
@@ -143,7 +150,35 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * records it as approved, and the daily pass writes only while the approved version is today's.
  * tests/pipeline-links.test.ts pins the rule files.
  */
-export const SL_RULES_VERSION = 1;
+export const SL_RULES_VERSION = 3;
+
+const PROOF_LABELS: Record<ProofKind, string> = {
+  bookwalker: 'BOOK☆WALKER id',
+  isbn: 'ISBN',
+  amazon: 'Amazon id',
+};
+
+/**
+ * The book's saved Amazon record is another translation's (2026-12-20: 「カラマーゾフの兄弟 1」, the
+ * file グーテンベルク21's 北垣信行訳, holds 光文社古典新訳文庫's Amazon id, ISBN and 読書メーター
+ * listing, and was to get that edition's BOOK☆WALKER page from the listing's store list): the
+ * record credits a translator, the file's own pages credit a translation (訳), and neither they
+ * nor Calibre's authors name anyone the record credits as translator. Null when not so. Such a
+ * book gets nothing from its listing's store list; a hold only.
+ */
+export function otherTranslation(
+  f: Pick<LinkFacts, 'amazon' | 'own' | 'calibre'> | null,
+): string | null {
+  if (!f?.amazon) return null;
+  const translators = f.amazon.authors.filter((_, i) => /訳/u.test(f.amazon!.roles[i] ?? ''));
+  if (!translators.length) return null;
+  // Compared as names are everywhere here (old and new character forms, spacing, kana size).
+  const text = foldName([...f.own, ...f.calibre.authors].join('\n'));
+  if (!text.includes('訳')) return null;
+  return translators.some((t) => foldName(t) !== '' && text.includes(foldName(t)))
+    ? null
+    : translators.join('、');
+}
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const SL_PASS_MORE = 'more';
 const NEVER_ANSWERED = 'The site never answered';
@@ -779,6 +814,30 @@ export class SeriesLinksPass {
           const st = parseBookmeterStores(body) as Record<string, string | undefined>;
           const got: Record<string, string> = {};
           const heldKinds: string[] = [];
+          // Never from the listing of another translation (the book's own pages name another's).
+          const translator = otherTranslation(a.linkFacts(this.lib, r.calibre_uuid));
+          if (translator) {
+            out('none', null, `Its Amazon page is another translation (${translator} 訳)`);
+            continue;
+          }
+          // Never from a listing that names another BOOK☆WALKER id, ISBN or Amazon id than the
+          // book holds: the listing is another edition than the book's ids (2026-12-20: 「卒業
+          // 桜舞う春に、また君と」 holds the 単行本版's BOOK☆WALKER id, its listing is the 文庫's,
+          // and the 文庫's ISBN was to be added). More Bookmeter's two-proof rule reads it so.
+          const differs = compareIds(
+            a.snapshotBook(this.lib, r.calibre_uuid)?.identifiers ?? {},
+            listingIds(body),
+          ).differ;
+          if (differs.length) {
+            out(
+              'none',
+              null,
+              `Its 読書メーター listing names another ${differs
+                .map((k) => PROOF_LABELS[k])
+                .join(', ')} than the book holds`,
+            );
+            continue;
+          }
           for (const k of storeSource(r.source).kinds) {
             const v = k === 'isbn' ? cleanIsbn(st.isbn) : (st[k] ?? null);
             if (!v) continue;
@@ -874,6 +933,11 @@ export class SeriesLinksPass {
                 ? 'No one volume of the Natively series is this book'
                 : 'The Natively series page lists no volumes',
             );
+            continue;
+          }
+          // Never another author's volume on the same number (the entry's credits, just read).
+          if (nativelyOtherAuthor(book.authors, this.kinds.natively(pick.id)?.credits ?? [])) {
+            out('none', pick.id, 'The Natively page is another author’s book');
             continue;
           }
           if (held(r.calibre_uuid)('natively', pick.id)) {

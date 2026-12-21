@@ -11,6 +11,7 @@
     fieldEvidence,
     fieldLabel,
     fieldStateText,
+    proposalTitle,
     sourceText,
     valueText
   } from '$lib/cleanup/stage2-text';
@@ -36,7 +37,7 @@
 
 <li class="c-tile flex flex-col gap-1 rounded p-3 text-sm" data-testid="cleanup-field-change">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <span class="font-bold break-all">{ev?.title || `Calibre #${item.calibre_id}`}</span>
+    <span class="font-bold break-all">{proposalTitle(item) || `Calibre #${item.calibre_id}`}</span>
     <span class="c-count">{fieldStateText(state ?? item.state, item.class)}</span>
   </div>
   <div class="text-c-muted">

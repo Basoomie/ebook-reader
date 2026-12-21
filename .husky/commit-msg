@@ -1,1 +1,2 @@
-npx --no -- commitlint --edit $1
+# Started with node, not npx: on Windows npx starts the repo's own tools from the wrong folder and fails.
+node node_modules/@commitlint/cli/cli.js --edit "$1"

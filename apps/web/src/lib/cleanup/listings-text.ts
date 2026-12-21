@@ -8,6 +8,7 @@
  * Bookmeter links: the card's types and words on /cleanup. The server's pass is
  * stage4/bookmeter-listing.ts (GET /cleanup/bookmeter-links, its lists and the spot check).
  */
+import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export type ListingsMode = 'off' | 'analyse' | 'on';
@@ -24,6 +25,9 @@ export type ListingState =
   | 'yours';
 
 export interface ListingsStatus {
+  /** One pipeline P3: the card's rules and its pass over new books (absent on an older server). */
+  rules?: IdRules;
+  daily?: DailyIds | null;
   mode: ListingsMode;
   pausedReason: string | null;
   pausedDetail: string | null;
@@ -89,7 +93,7 @@ export interface ListingItem {
   book: { title: string | null; authors: string[]; decidedTitle: string | null };
   saved: ListingRef;
   pick: ListingRef | null;
-  savedGuard: 'comic' | 'adaptation' | null;
+  savedGuard: 'comic' | 'adaptation' | 'novel' | 'audio' | null;
   proposal: string | null;
   verdict?: 'right' | 'wrong' | null;
 }
@@ -124,7 +128,7 @@ export const LISTING_LISTS: { state: ListingState; label: string; note: string }
   },
   {
     state: 'adaptation',
-    label: 'Saved links to a comic or an adaptation',
+    label: 'Saved links to a comic, an adaptation or an audiobook',
     note: 'No listing of the book itself was found. Nothing here is changed: open the listing, and to fix one, edit the book’s details.'
   },
   {
@@ -139,9 +143,11 @@ export const LISTING_LISTS: { state: ListingState; label: string; note: string }
   }
 ];
 
-export const GUARD_TEXT: Record<'comic' | 'adaptation', string> = {
+export const GUARD_TEXT: Record<'comic' | 'adaptation' | 'novel' | 'audio', string> = {
   comic: 'the saved listing is a comic edition',
-  adaptation: 'the saved listing is an adaptation (the author named as 原作)'
+  adaptation: 'the saved listing is an adaptation (the author named as 原作)',
+  novel: 'the saved listing is the novel’s, and this book is a comic',
+  audio: 'the saved listing is an audiobook’s (titled 「[N巻] …」)'
 };
 
 /** "123 registered" or "registered count not shown". */
@@ -205,7 +211,9 @@ export function listingsLines(s: ListingsStatus | null): string[] {
   if (decided > 0)
     out.push(
       `Decided: ${n(c('change'))} to change, ${n(c('keep'))} already the listing most readers registered` +
-        (c('adaptation') ? `, ${n(c('adaptation'))} saved to a comic or an adaptation` : '') +
+        (c('adaptation')
+          ? `, ${n(c('adaptation'))} saved to a comic, an adaptation or an audiobook`
+          : '') +
         (c('unseen') ? `, ${n(c('unseen'))} whose saved listing the searches did not show` : '') +
         (c('unsearched') ? `, ${n(c('unsearched'))} 読書メーター could not search` : '') +
         '.'

@@ -16,9 +16,13 @@ import type { BookmeterFacts, Stage4Analysis } from '../src/cleanup/stage4/analy
 import { adaptationListing } from '../src/cleanup/stage4/bookmeter-rules';
 import {
   BL_SEARCH_VERSION,
+  BL_RULES_VERSION,
   BookmeterListings,
   refusedWaitMs,
   decideListing,
+  latinBeforeNumber,
+  listingLabel,
+  translatedBook,
   emptyBlProgress,
   listingAnalysisId,
   listingBar,
@@ -35,6 +39,7 @@ import {
   bookListings,
   bookmeterAuthor,
   bookmeterAuthorPage,
+  judgeBookmeter,
   parseBookmeterSearch,
   walkPagesLeft,
   type BookmeterBook,
@@ -182,6 +187,47 @@ describe('Bookmeter links: the pick', () => {
     expect(acceptBookmeter([manga], book).reason).toMatch(/adaptation/);
   });
 
+  it('a kanji number in brackets is the digit only with the saved imprint or the same subtitle', () => {
+    const au = ['吉川 英治'];
+    // 三国志（二） of 吉川英治歴史時代文庫 (8 volumes): its own edition's 「(2)」, not 新装版's
+    // 「(二)」 (5 volumes), which the shared check takes as written.
+    const sangoku: BookmeterBook = { title: '三国志（二）', authors: ['吉川英治'] };
+    const kindle = hit('5658956', '三国志（二） (吉川英治歴史時代文庫)', ['吉川英治'], 33);
+    const own = hit('566607', '三国志 (2) (吉川英治歴史時代文庫 34)', au, 3025);
+    const other = hit('576875', '新装版 三国志(二) (講談社文庫 よ 1-24)', au, 387);
+    const vol3 = hit('566608', '三国志(3)(吉川英治歴史時代文庫 35)', au, 9000);
+    expect(decideListing('5658956', [kindle, other, own, vol3], sangoku)).toMatchObject({
+      state: 'change',
+      pick: { id: '566607' },
+    });
+    expect(listingLabel('三国志 (2) (吉川英治歴史時代文庫 34)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('私本太平記(一) (吉川英治歴史・時代文庫 63)')).toBe('吉川英治歴史時代文庫');
+    expect(listingLabel('天と地と 4 (角川文庫 緑 273-13)')).toBe('角川文庫');
+    expect(listingLabel('三国志（二）')).toBe('');
+    // Another imprint and no subtitle: two editions may cut the work differently. Nothing changes.
+    const kaze: BookmeterBook = {
+      title: '風と共に去りぬ（一）',
+      authors: ['マーガレット・ミッチェル'],
+    };
+    const iwanami = hit(
+      '9683749',
+      '風と共に去りぬ（一） (岩波文庫)',
+      ['マーガレット・ミッチェル'],
+      433,
+    );
+    const shincho = hit('1', '風と共に去りぬ (1) (新潮文庫)', ['マーガレット・ミッチェル'], 2050);
+    expect(decideListing('9683749', [iwanami, shincho], kaze).state).toBe('keep');
+    // The same subtitle after the number: the same volume under another imprint.
+    const ryoma: BookmeterBook = { title: '龍馬（四） 薩長篇', authors: ['津本陽'] };
+    const kadokawa = hit('366234', '龍馬 四、薩長篇 (角川文庫)', ['津本 陽'], 17);
+    const shueisha = hit('468442', '龍馬 4 薩長篇 (集英社文庫)', ['津本 陽'], 39);
+    const vol5 = hit('2', '龍馬 5 流星篇 (集英社文庫)', ['津本 陽'], 420);
+    expect(decideListing('366234', [kadokawa, shueisha, vol5], ryoma)).toMatchObject({
+      state: 'change',
+      pick: { id: '468442' },
+    });
+  });
+
   it('decides a saved id: change to more registrations, keep on a tie, adaptation, unseen', () => {
     const kindle = hit('6542818', '庶民サンプル 2 (Kindle版)', ['七月 隆文'], 18);
     const paper = hit('7000001', '庶民サンプル 2', ['七月 隆文'], 444);
@@ -210,6 +256,223 @@ describe('Bookmeter links: the pick', () => {
       pick: { id: '2' },
     });
     expect(decideListing('1', [manga], book)).toMatchObject({ state: 'adaptation', pick: null });
+  });
+
+  it('never takes the manga version of a classic (まんがで読破) as the novel’s listing', () => {
+    // japanese-library 64664, 2026-12-20: the link was to move to the manga version (255 against 154).
+    const book: BookmeterBook = {
+      title: '夜間飛行',
+      authors: ['サン=テグジュペリ'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '夜間飛行' },
+    };
+    const novel = hit('7897035', '夜間飛行 (光文社古典新訳文庫)', ['サン＝テグジュペリ'], 154);
+    const manga = hit('48983', '夜間飛行 (まんがで読破)', ['サン=テグジュペリ'], 255);
+    expect(decideListing('7897035', [manga, novel], book)).toMatchObject({ state: 'keep' });
+    expect(acceptBookmeter([manga, novel], book).hit?.id).toBe('7897035');
+    // The manga version itself keeps its listing.
+    expect(
+      acceptBookmeter([manga, novel], {
+        ...book,
+        title: '夜間飛行 (まんがで読破)',
+        chosen: { ...book.chosen!, fmt: 'manga', calTitle: '夜間飛行 (まんがで読破)' },
+      }).hit?.id,
+    ).toBe('48983');
+  });
+
+  it('moves a link off a saved audiobook listing to the book’s own, never to another audiobook’s', () => {
+    // japanese-library 57050 and 79405, 2026-12-20: right before the audiobook guard, kept by it.
+    const kijin: BookmeterBook = {
+      title: '鬼人幻燈抄 ： 3 江戸編 残雪酔夢',
+      authors: ['中西モトオ'],
+      chosen: {
+        series: '鬼人幻燈抄',
+        ix: 3,
+        fmt: 'novel',
+        calTitle: '鬼人幻燈抄 ： 3 江戸編 残雪酔夢',
+      },
+    };
+    const audio = hit('19822183', '[3巻]鬼人幻燈抄 ： 3 江戸編　残雪酔夢', ['中西 モトオ'], 3);
+    const print = hit(
+      '19304651',
+      '鬼人幻燈抄(三)-江戸編 残雪酔夢 (双葉文庫)',
+      ['中西 モトオ'],
+      180,
+    );
+    const other = hit('1', '[3巻] 鬼人幻燈抄 ： 3 江戸編 残雪酔夢: 双葉社.', ['中西 モトオ'], 999);
+    expect(decideListing('19822183', [audio, other, print], kijin)).toMatchObject({
+      state: 'change',
+      pick: { id: '19304651' },
+      savedGuard: 'audio',
+    });
+    const joka: BookmeterBook = {
+      title: '異世界に落とされた... 浄化は基本！2',
+      authors: ['ほのぼのる500'],
+      chosen: {
+        series: '異世界に落とされた...浄化は基本!',
+        ix: 2,
+        fmt: 'light novel',
+        calTitle: '異世界に落とされた... 浄化は基本！2',
+      },
+    };
+    expect(
+      decideListing(
+        '23407001',
+        [
+          hit('23407001', '[2巻]異世界に落とされた…浄化は基本！2', ['ほのぼのる500'], 1),
+          hit('15849792', '異世界に落とされた……浄化は基本! 2', ['ほのぼのる500'], 83),
+        ],
+        joka,
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: '15849792' }, savedGuard: 'audio' });
+  });
+
+  it('never moves a translated book’s link to another imprint’s listing', () => {
+    // japanese-library 64664, 2026-12-20: 光文社古典新訳文庫 (二木麻里 訳) → PHP研究所's 夜間飛行.
+    const book: BookmeterBook = {
+      title: '夜間飛行',
+      authors: ['サン=テグジュペリ'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '夜間飛行' },
+    };
+    expect(translatedBook(book)).toBe(true);
+    expect(translatedBook({ authors: ['中西モトオ'] })).toBe(false);
+    const own = hit('7897035', '夜間飛行 (光文社古典新訳文庫)', ['サン＝テグジュペリ'], 154);
+    const php = hit('121869', '夜間飛行', ['サン・テグジュペリ'], 161);
+    const manga = hit('48983', '夜間飛行 (まんがで読破)', ['サン=テグジュペリ'], 255);
+    expect(decideListing('7897035', [manga, php, own], book)).toMatchObject({ state: 'keep' });
+    // The same imprint's other listing, and a saved listing naming no imprint, move as before.
+    const hal: BookmeterBook = {
+      title: '一千億の針',
+      authors: ['ハル・クレメント'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '一千億の針' },
+    };
+    expect(
+      decideListing(
+        'a',
+        [
+          hit('a', '一千億の針 (創元SF文庫 ク 2-4)', ['ハル・クレメント'], 48),
+          hit('b', '一千億の針【新版】 (創元SF文庫)', ['ハル・クレメント'], 101),
+        ],
+        { ...hal, own: ['一千億の針', '一千億の針【新版】'] },
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: 'b' } });
+    const brown: BookmeterBook = {
+      title: '73光年の妖怪',
+      authors: ['フレドリック・ブラウン'],
+      chosen: { series: null, ix: null, fmt: 'novel', calTitle: '73光年の妖怪' },
+    };
+    expect(
+      decideListing(
+        'a',
+        [
+          hit('a', '73光年の妖怪', ['フレドリック・ブラウン'], 6),
+          hit('b', '73光年の妖怪 (1963年) (創元推理文庫)', ['フレドリック・ブラウン'], 69),
+        ],
+        { ...brown, own: ['73光年の妖怪', '73光年の妖怪 (1963年)'] },
+      ),
+    ).toMatchObject({ state: 'change', pick: { id: 'b' } });
+  });
+
+  it('never moves a link to a listing with Latin words between the title and the number', () => {
+    // japanese-library 79762, 2026-12-20: the e-book's volume 2 and the retitled print edition's.
+    expect(
+      latinBeforeNumber(
+        '私の推しは悪役令嬢。-Revolution-(2) (一迅社ノベルス)',
+        '私の推しは悪役令嬢。2',
+      ),
+    ).toBe(true);
+    expect(latinBeforeNumber('機動戦士ガンダム THE ORIGIN (1)', '機動戦士ガンダムⅠ')).toBe(true);
+    // After the number, a volume word, the book's own words, a katakana reading: not this.
+    expect(
+      latinBeforeNumber(
+        '半分の月がのぼる空2 waiting for the half-moon (電撃文庫 は 2-17)',
+        '半分の月がのぼる空2',
+      ),
+    ).toBe(false);
+    expect(latinBeforeNumber('六本木夜間診療所 Vol.2', '六本木夜間診療所2')).toBe(false);
+    expect(
+      latinBeforeNumber(
+        'ルゥとよゐこの悪党稼業Folder.3 (HJ文庫 ふ 5-1-3)',
+        'ルゥとよゐこの悪党稼業 Folder.3',
+      ),
+    ).toBe(false);
+    expect(
+      latinBeforeNumber(
+        'とある魔術の禁書目録(インデックス) (9) (電撃文庫)',
+        'とある魔術の禁書目録(9)',
+      ),
+    ).toBe(false);
+    expect(latinBeforeNumber('C3 -シーキューブ- (3)', 'C3 -シーキューブ- III')).toBe(false);
+    const book: BookmeterBook = {
+      title: '私の推しは悪役令嬢。2',
+      authors: ['いのり。'],
+      chosen: {
+        series: '私の推しは悪役令嬢。',
+        ix: 2,
+        fmt: 'light novel',
+        calTitle: '私の推しは悪役令嬢。2',
+      },
+    };
+    const own = hit('23067912', '私の推しは悪役令嬢。2', ['いのり。'], 3);
+    const print = hit(
+      '19617515',
+      '私の推しは悪役令嬢。-Revolution-(2) (一迅社ノベルス)',
+      ['いのり。,花ヶ田'],
+      56,
+    );
+    expect(decideListing('23067912', [print, own], book)).toMatchObject({ state: 'keep' });
+    // A link already on such a listing is left as it is.
+    expect(decideListing('19617515', [print, own], book).state).not.toBe('change');
+  });
+
+  it('never takes an audiobook’s listing (「[9巻] …: TO Books.」) as a book’s', () => {
+    // japanese-library 78914, 2026-12-20: Audible Studios' product, 37 registrations against 12.
+    const book: BookmeterBook = {
+      title: '本好きの下剋上 第三部 領主の養女II',
+      authors: ['香月美夜'],
+      chosen: {
+        series: '本好きの下剋上',
+        ix: 9,
+        fmt: 'light novel',
+        calTitle: '本好きの下剋上 第三部 領主の養女II',
+      },
+    };
+    const kindle = hit('12775261', '本好きの下剋上 第三部「領主の養女II」', ['香月 美夜'], 12);
+    const audio = hit(
+      '16049169',
+      '[9巻] 本好きの下剋上 第三部「領主の養女2」: TO Books.',
+      ['香月 美夜'],
+      37,
+    );
+    expect(decideListing('12775261', [audio, kindle], book)).toMatchObject({ state: 'keep' });
+    // Saved to the audiobook's listing: the book's own when one is known, else listed, not changed.
+    expect(decideListing('16049169', [audio, kindle], book)).toMatchObject({
+      state: 'change',
+      savedGuard: 'audio',
+      pick: { id: '12775261' },
+    });
+    expect(decideListing('16049169', [audio], book)).toMatchObject({
+      state: 'adaptation',
+      savedGuard: 'audio',
+      pick: null,
+    });
+    const plain: BookmeterBook = {
+      title: '鬼人幻燈抄 2 江戸編 幸福の庭',
+      authors: ['中西モトオ'],
+      chosen: {
+        series: '鬼人幻燈抄',
+        ix: 2,
+        fmt: 'novel',
+        calTitle: '鬼人幻燈抄 2 江戸編 幸福の庭',
+      },
+    };
+    const audio2 = hit('19823407', '[2巻]鬼人幻燈抄 2 江戸編 幸福の庭', ['中西 モトオ'], 4);
+    expect(acceptBookmeter([audio2], plain)).toEqual({
+      hit: null,
+      reason: 'only an audiobook’s listing (titled 「[N巻] …」)',
+    });
+    // The reading log matches what the user logged, whatever its form.
+    expect(judgeBookmeter([audio2], { ...plain, anyForm: true }).guard[0]).toBeNull();
+    expect(judgeBookmeter([audio2], plain).guard[0]).toBe('audio');
   });
 
   it("merges the answers in order, each listing once, with the latest answer's count", () => {
@@ -427,8 +690,9 @@ describe('Bookmeter links: the pass', () => {
       },
     }) as unknown as Stage4Analysis;
 
-  const pass = () =>
+  const pass = (scoped = false) =>
     new BookmeterListings({
+      scoped,
       db,
       analysis: standIn(),
       queue: q,
@@ -943,5 +1207,146 @@ describe('Bookmeter links: the pass', () => {
          WHERE w.library_id = 'x' AND w.state = 'done' LIMIT 50`,
       ),
     ).toMatch(/bookmeter_listing_books_author/);
+  });
+
+  // ------------------------------------------------------------ one pipeline P3: the daily pass
+
+  /**
+   * Bookmeter lists volume 3's paperback on the author's second page. (An author's pages are
+   * read once and kept: the listing is there before any pass reads them.)
+   */
+  const listE = () =>
+    live['七月隆文'].splice(22, 0, {
+      id: '7000003',
+      whole: '庶民サンプル 3 (星海社FICTIONS)',
+      authors: ['七月 隆文'],
+      reg: 300,
+    });
+  /** A new volume by 七月隆文, saved to its little-logged Kindle listing. */
+  const addE = () => {
+    add(
+      {
+        uuid: 'e',
+        id: 5,
+        title: '庶民サンプル 3',
+        authors: ['七月隆文'],
+        ids: { bookmeter: '333', isbn: '979' },
+      },
+      [{ id: '333', whole: '庶民サンプル 3 (Kindle版)', authors: ['七月 隆文'], reg: 5 }],
+    );
+    stamp++;
+  };
+  /** The daily pass and the fetcher in turn until the pass has nothing left to do. */
+  const driveDaily = async (p: BookmeterListings) => {
+    for (let i = 0; i < 40; i++) {
+      for (let j = 0; j < 500; j++) {
+        const r = await p.step();
+        if (r === 'idle' || r === 'wait') break;
+      }
+      if (!q.claim(tick()).requests.length && (await p.step()) === 'idle') return;
+      fetchAll(byUrl);
+    }
+  };
+  const decisions = (key: string) =>
+    db
+      .prepare(
+        'SELECT calibre_uuid AS u, state, decision_json AS d FROM bookmeter_listing_books WHERE library_id = ? ORDER BY calibre_uuid',
+      )
+      .all(key) as { u: string; state: string; d: string | null }[];
+  const queue = () =>
+    db
+      .prepare(
+        'SELECT calibre_uuid AS u, state, saved_id AS s FROM bookmeter_listing_queue ORDER BY calibre_uuid',
+      )
+      .all() as { u: string; state: string; s: string | null }[];
+
+  it('the daily pass follows the card: nothing while it is Off', async () => {
+    addE();
+    const daily = pass(true);
+    expect(daily.noteRun(['e'])).toBe(1);
+    expect(await daily.step()).toBe('idle');
+    expect(decisions(`${LIB}#new`)).toEqual([]);
+  });
+
+  it('the daily pass takes in the books the card never looked at, decides them as the card’s whole-library run does, and only lists while the rules are not approved', async () => {
+    listE();
+    const card = pass();
+    card.setMode('analyse');
+    await drive(card);
+    addE();
+    const daily = pass(true);
+    // No run handed a book over: the backlog starts the pass by itself.
+    expect(daily.backlog(LIB)).toEqual(['e']);
+    await driveDaily(daily);
+    expect(daily.state().progress.phase).toBe('done');
+    // Its own book and the other books of that author (their saved listings set where the
+    // author's walk stops); nothing of the other authors.
+    const mine = decisions(`${LIB}#new`);
+    expect(mine.map((r) => [r.u, r.state])).toEqual([
+      ['a', 'change'],
+      ['b', 'keep'],
+      ['e', 'change'],
+    ]);
+    // A change is proposed for its own book only, under its own analysis; the card's stay.
+    const pr = proposals();
+    expect(pr.map((x) => [x.u, x.analysis_id, x.state])).toEqual([
+      ['a', listingAnalysisId(1), 'proposed'],
+      ['c', listingAnalysisId(1), 'proposed'],
+      ['e', 'bookmeter-listing:new:1', 'proposed'],
+    ]);
+    expect(JSON.parse(pr[2].new_json)).toEqual({ bookmeter: '7000003', isbn: '979' });
+    expect(planned).toEqual([]);
+    expect(queue()).toEqual([{ u: 'e', state: 'looked', s: '333' }]);
+    expect(daily.daily()).toMatchObject({ run: 1, phase: 'done', books: 1, listed: 1, written: 0 });
+    // Looked at: no backlog, and no new pass by itself.
+    expect(daily.backlog(LIB)).toEqual([]);
+    expect(await pass(true).step()).toBe('idle');
+    // The card's whole-library run decides every one of those books the same way.
+    card.again();
+    await drive(card);
+    const whole = new Map(decisions(LIB).map((r) => [r.u, r]));
+    for (const r of mine) expect(whole.get(r.u), r.u).toEqual(r);
+    // ... and withdrew the daily pass's open change (its own run proposes it now).
+    expect(proposals().map((x) => [x.u, x.analysis_id])).toEqual([
+      ['a', listingAnalysisId(2)],
+      ['c', listingAnalysisId(2)],
+      ['e', listingAnalysisId(2)],
+    ]);
+  });
+
+  it('the daily pass writes only while the card is On under the rules its spot check passed', async () => {
+    listE();
+    const card = pass();
+    card.setMode('analyse');
+    await drive(card);
+    await card.step();
+    for (const sp of card.listSpot(LIB, 1)) card.setVerdict(sp.uuid, 'right');
+    card.setMode('on');
+    expect(card.approvedRules()).toBe(BL_RULES_VERSION);
+    await runUntil(card, (ph) => ph === 'done');
+    await runUntil(card, (ph) => ph === 'done');
+    expect(planned).toEqual([listingAnalysisId(1)]);
+    // A deploy with other rules: the approval is of another version, so the pass only lists.
+    db.prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?').run(
+      BL_RULES_VERSION - 1,
+      LIB,
+    );
+    addE();
+    const daily = pass(true);
+    expect(daily.noteRun(['e', 'zz-no-such-book'])).toBe(2);
+    await driveDaily(daily);
+    expect(planned).toEqual([listingAnalysisId(1)]);
+    expect(daily.daily()).toMatchObject({ books: 2, listed: 1, written: 0 });
+    // Approved again: the listed change is made again and written, by itself.
+    db.prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?').run(
+      BL_RULES_VERSION,
+      LIB,
+    );
+    await driveDaily(daily);
+    await driveDaily(daily);
+    expect(planned).toEqual([listingAnalysisId(1), 'bookmeter-listing:new:2']);
+    expect(daily.daily()).toMatchObject({ listed: 0, written: 1 });
+    expect(daily.state().progress.phase).toBe('done');
+    expect(queue().every((r) => r.state === 'looked')).toBe(true);
   });
 });
