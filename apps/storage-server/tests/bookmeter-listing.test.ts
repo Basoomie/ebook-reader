@@ -258,6 +258,138 @@ describe('Bookmeter links: the pick', () => {
     expect(decideListing('1', [manga], book)).toMatchObject({ state: 'adaptation', pick: null });
   });
 
+  it('never moves a comic to the text book’s listing', () => {
+    // manga-library's first look, 2026-12-21: 13 of 143 changes moved a comic to the work it is
+    // drawn from. 破戒 (95): stage 4 decided the file a picture book, Calibre tags it マンガ.
+    const hakai: BookmeterBook = {
+      title: '破戒 (まんがで読破)',
+      authors: ['島崎藤村'],
+      chosen: { series: null, ix: null, fmt: 'image-only', calTitle: '破戒 (まんがで読破)' },
+    };
+    const own = hit('495867', '破戒 (まんがで読破)', ['島崎藤村'], 729);
+    const bunko = hit('567240', '破戒 (新潮文庫)', ['島崎藤村'], 5719);
+    expect(decideListing('495867', [bunko, own], hakai, { mangaTag: true })).toMatchObject({
+      state: 'keep',
+    });
+    // Without the tag the file is a picture book and nothing says it is a comic: as before.
+    expect(decideListing('495867', [bunko, own], hakai)).toMatchObject({
+      state: 'change',
+      pick: { id: '567240' },
+    });
+    // こころ (109): the novel's listing names no imprint at all.
+    const kokoro: BookmeterBook = {
+      title: 'こころ',
+      authors: ['バラエティ・アートワークス', '夏目漱石'],
+      chosen: { series: null, ix: null, fmt: 'manga', calTitle: 'こころ' },
+    };
+    const comic = hit('551849', 'こころ (まんがで読破)', ['夏目漱石'], 811);
+    const novel = hit('578337', 'こころ', ['夏目漱石'], 35565);
+    expect(decideListing('551849', [novel, comic], kokoro)).toMatchObject({ state: 'keep' });
+    // 羅生門 (110): a store's format word is no imprint; the comic's other listing is taken.
+    const rashomon: BookmeterBook = {
+      title: '羅生門',
+      authors: ['バラエティ・アートワークス', '芥川龍之介'],
+      chosen: { series: null, ix: null, fmt: 'manga', calTitle: '羅生門 (まんがで読破)' },
+    };
+    const reissue = hit('23293990', '羅生門(まんがで読破)', ['芥川龍之介,Teamバンミカス'], 4);
+    const kindle = hit('11175142', '羅生門（kindle）', ['芥川 龍之介'], 702);
+    const first = hit('555001', '羅生門 (まんがで読破)', ['芥川 龍之介'], 408);
+    expect(decideListing('23293990', [kindle, first, reissue], rashomon)).toMatchObject({
+      state: 'change',
+      pick: { id: '555001' },
+    });
+    // An art book filed under a comics label (516, tagged 画像のみ) still moves to its own
+    // listing, which names no imprint.
+    const artBook: BookmeterBook = {
+      title: '三嶋くろね画集 Cheers! この素晴らしい世界に祝福を!',
+      authors: ['暁なつめ'],
+      chosen: { series: null, ix: null, fmt: 'manga', calTitle: '三嶋くろね画集 Cheers！' },
+    };
+    const store = hit(
+      '18000001',
+      '三嶋くろね画集 Cheers！　この素晴らしい世界に祝福を！ (カドカワデジタルコミックス)',
+      ['三嶋 くろね,暁 なつめ'],
+      0,
+    );
+    const book = hit(
+      '11259200',
+      '三嶋くろね画集 Cheers! この素晴らしい世界に祝福を!',
+      ['三嶋 くろね,暁 なつめ'],
+      59,
+    );
+    expect(decideListing('18000001', [book, store], artBook, { pictureTag: true })).toMatchObject({
+      state: 'change',
+      pick: { id: '11259200' },
+    });
+    // A comic's listing under an imprint that only lacks the word コミックス is still taken.
+    const medalist: BookmeterBook = {
+      title: 'メダリスト（8）',
+      authors: ['つるまいかだ'],
+      chosen: { series: 'メダリスト', ix: 8, fmt: 'manga', calTitle: 'メダリスト（8）' },
+    };
+    const digital = hit(
+      '21224868',
+      'メダリスト（８） (アフタヌーンコミックス)',
+      ['つるまいかだ'],
+      21,
+    );
+    const print = hit('21224867', 'メダリスト(8) (アフタヌーンKC)', ['つるまいかだ'], 1135);
+    expect(decideListing('21224868', [print, digital], medalist)).toMatchObject({
+      state: 'change',
+      pick: { id: '21224867' },
+    });
+  });
+
+  it('leaves a comic’s saved listing under a 文庫 imprint unless another credits its artist', () => {
+    // 新ルパン三世 1 (6033): 双葉文庫 is the comic's own edition (50 registered); the card moved
+    // it to another publisher's edition with 22 because 文庫 reads as a novel's imprint.
+    const lupin: BookmeterBook = {
+      title: '新ルパン三世 : 1',
+      authors: ['モンキー・パンチ'],
+      chosen: { series: '新ルパン三世', ix: 1, fmt: 'manga', calTitle: '新ルパン三世 ： 1' },
+    };
+    const futaba = hit(
+      '192673',
+      '新ルパン三世 1 (双葉文庫 も 3-19 名作シリーズ)',
+      ['モンキー パンチ'],
+      50,
+    );
+    const chuko = hit(
+      '54498',
+      '新ルパン三世 (1) (中公文庫―コミック版 (Cも1-1))',
+      ['モンキー・パンチ'],
+      22,
+    );
+    expect(decideListing('192673', [futaba, chuko], lupin)).toMatchObject({
+      state: 'keep',
+      savedGuard: 'novel',
+    });
+    // 寝取り魔法使いの冒険 1 (2843): the saved listing is the novel's, and the comic's own
+    // listing credits the artist the novel's does not: moved, whatever the counts.
+    const netori: BookmeterBook = {
+      title: '寝取り魔法使いの冒険 1',
+      authors: ['まじかり', '糸杉柾宏'],
+      chosen: {
+        series: '寝取り魔法使いの冒険',
+        ix: 1,
+        fmt: 'manga',
+        calTitle: '寝取り魔法使いの冒険 1',
+      },
+    };
+    const lightNovel = hit('18178327', '寝取り魔法使いの冒険(1) (オシリス文庫)', ['まじかり'], 9);
+    const redComics = hit(
+      '21728791',
+      '寝取り魔法使いの冒険　１ (チャンピオンREDコミックス)',
+      ['糸杉柾宏,まじかり,まくわうに'],
+      2,
+    );
+    expect(decideListing('18178327', [lightNovel, redComics], netori)).toMatchObject({
+      state: 'change',
+      savedGuard: 'novel',
+      pick: { id: '21728791' },
+    });
+  });
+
   it('never takes the manga version of a classic (まんがで読破) as the novel’s listing', () => {
     // japanese-library 64664, 2026-12-20: the link was to move to the manga version (255 against 154).
     const book: BookmeterBook = {

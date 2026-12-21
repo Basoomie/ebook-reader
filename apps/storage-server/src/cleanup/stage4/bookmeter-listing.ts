@@ -136,10 +136,11 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  */
 export const BL_RULES_VERSION = 3;
 
-/** Calibre's マンガ tag, for decideListing. */
-const mangaOf = (f: BookmeterFacts): { mangaTag: boolean } => ({
-  mangaTag: f.book.tags.includes('マンガ'),
-});
+/** Calibre's マンガ and 画像のみ tags, for decideListing. */
+const mangaOf = (f: BookmeterFacts): { mangaTag: boolean; pictureTag: boolean } => {
+  const tags = Array.isArray(f.book.tags) ? f.book.tags : [];
+  return { mangaTag: tags.includes('マンガ'), pictureTag: tags.includes('画像のみ') };
+};
 
 export const bookmeterUrl = (id: string): string => `https://bookmeter.com/books/${id}`;
 
@@ -186,11 +187,12 @@ export function decideListing(
   saved: string,
   hits: BookmeterHit[],
   book: BookmeterBook,
-  opts: { mangaTag?: boolean } = {},
+  opts: { mangaTag?: boolean; pictureTag?: boolean } = {},
 ): BlDecision {
-  // A comic: stage 4's format, or Calibre's マンガ tag (stage 4 decides many tagged manga a
-  // picture book, 'image-only', and the comic guards below it only know 'manga').
-  const comic = book.chosen?.fmt === 'manga' || !!opts.mangaTag;
+  // A comic: Calibre's マンガ tag (stage 4 decides many tagged manga a picture book,
+  // 'image-only', and the comic guards below it only know 'manga'), or stage 4's format unless
+  // Calibre tags the book 画像のみ (an art book filed under a comics label: 三嶋くろね画集).
+  const comic = !!opts.mangaTag || (book.chosen?.fmt === 'manga' && !opts.pictureTag);
   const j = judgeBookmeter(hits, book);
   // Second look (bookmeter-listings.md 8): today's checks, plus every other listing of the same
   // book once the book's own listing is known (a listing the checks take, or the saved one).
