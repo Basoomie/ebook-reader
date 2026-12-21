@@ -134,7 +134,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 3;
+export const BL_RULES_VERSION = 4;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 const mangaOf = (f: BookmeterFacts): { mangaTag: boolean; pictureTag: boolean } => {
@@ -220,6 +220,19 @@ export function decideListing(
     listings.push(
       ...kanjiNumberListings(hits, book, j, savedHit, listings).filter(
         (l) => savedLabel === '' || listingLabel(l.hit.title) === savedLabel,
+      ),
+    );
+  // The book's own listing is known (a listing the checks take, or the saved one): the listings
+  // a store's tag before the title hid from the checks join the pick.
+  if (
+    j.tier.some((t) => t !== null) ||
+    (savedHit && (savedGuard === null || savedGuard === 'audio'))
+  )
+    listings.push(
+      ...leadingTagListings(hits, book, j, listings).filter(
+        (l) =>
+          !(comic && textListingForComic(l.hit, savedHit, book)) &&
+          (savedLabel === '' || listingLabel(l.hit.title) === savedLabel),
       ),
     );
   const taken = listings.map((l) => l.hit);
@@ -414,6 +427,56 @@ function kanjiNumberListings(
     const sameLabel = label !== '' && listingLabel(h.title) === label;
     const sameSubtitle = [...sub].length >= 3 && afterNumber(h.title) === sub;
     if (sameLabel || sameSubtitle) out.push({ hit: h, via: 'as-written' });
+  });
+  return out;
+}
+
+/**
+ * A store's tag before a listing's title that is no part of the title: TOブックス's 「【小説N巻】」
+ * (the form and the count through the whole series), 「【文庫】」, and ポプラ文庫's label code
+ * 「([も]3-1)」, which the same listing prints again in its trailing label. Never a bracket that is
+ * the title itself (「【推しの子】」) or names an edition of its own (「【TOジュニア文庫】」, 「【合本版】」).
+ */
+const LEADING_TAG =
+  /^\s*(?:【(?:小説|文庫)\s*(?:[0-9]+\s*巻)?】|\(P?\[[ぁ-ん]\][0-9]+-[0-9]+\))\s*/u;
+
+/** The listing's title without a store's tag before it (the title itself when it has none). */
+export function dropLeadingTag(title: string): string {
+  const t = nfkc(title);
+  const s = t.replace(LEADING_TAG, '').trim();
+  return s === '' || s === t.trim() ? title : s;
+}
+
+/**
+ * Listings that are the book once a store's tag before the title is set aside, which the shared
+ * check does not do: it reads 「【小説2巻】本好きの下剋上～…～第一部「兵士の娘2」」 (TOブックス's print
+ * listing, 3,847 registered) as another title (「小説…」) printing one number more, so 本好きの下剋上
+ * 第一部「兵士の娘Ⅱ」 was moved off its audiobook listing to a reader-made duplicate of 13
+ * registrations, and thirty volumes of the series sat on such listings (2026-12-21). The rest of
+ * the title goes through the shared same-book check as it is: title, volume and author must
+ * agree, and a comic, an adaptation, a set or an audiobook is never taken. Never a listing a
+ * guard set aside.
+ */
+function leadingTagListings(
+  hits: BookmeterHit[],
+  book: BookmeterBook,
+  j: ReturnType<typeof judgeBookmeter>,
+  have: BookListing[],
+): BookListing[] {
+  const sb = {
+    title: book.title,
+    authors: book.authors,
+    series: book.chosen?.series ?? null,
+    fmt: book.chosen ? book.chosen.fmt : undefined,
+    own: (book.own ?? [book.title]).filter((t): t is string => typeof t === 'string'),
+  };
+  const out: BookListing[] = [];
+  hits.forEach((h, i) => {
+    if (j.tier[i] !== null || j.guard[i] !== null || have.some((l) => l.hit === h)) return;
+    const title = dropLeadingTag(h.title);
+    if (title === h.title) return;
+    const s = sameBook({ ...h, title }, sb);
+    if (s.fails.length === 0 && s.how) out.push({ hit: h, via: s.how });
   });
   return out;
 }
