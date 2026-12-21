@@ -1378,6 +1378,8 @@ export class Stage3Analysis {
     const settings = getSettings(this.deps.cleanup);
     let pipe = this.textPipe;
     if (!pipe || pipe.analysisId !== p.analysisId || pipe.stopped) {
+      // The snapshot's books read in slices first (openTextPipe then finds them read).
+      await this.loadBooksAsync(p.libraryId, this.slicer());
       pipe = this.textPipe = this.openTextPipe(p);
     }
     p.textTotal = pipe.total;
@@ -1716,8 +1718,10 @@ export class Stage3Analysis {
   }
 
   private async candidatesStep(p: Stage3Progress): Promise<Stage3Progress> {
-    const books = this.loadBooks(p.libraryId);
-    const facts = this.facts(p.libraryId);
+    // Read in slices: it runs after every daily run now (taking in its books), not only once.
+    const sl = this.slicer();
+    const books = await this.loadBooksAsync(p.libraryId, sl);
+    const facts = await this.factsAsync(p.libraryId, sl);
     const s = getSettings(this.deps.cleanup);
     const present = [...books.keys()].filter((id) => {
       const f = facts.get(id);
@@ -2048,7 +2052,9 @@ export class Stage3Analysis {
       this.picturePipe.analysisId !== p.analysisId ||
       this.picturePipe.stopped
     ) {
-      const facts = this.facts(p.libraryId);
+      const sl = this.slicer();
+      await this.loadBooksAsync(p.libraryId, sl);
+      const facts = await this.factsAsync(p.libraryId, sl);
       const all = this.pictureBooks(p.libraryId, facts);
       const stored = new Map(
         (
