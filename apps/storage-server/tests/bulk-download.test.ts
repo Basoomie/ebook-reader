@@ -17,6 +17,7 @@ import { uniqueNames, zipSize, zipStream, type ZipEntry } from '../src/catalog/z
 import { audioEnv } from './helpers/audio-fixtures';
 import { fingerprint } from './helpers/calibre-fixture';
 import type { IndexerEnv } from './helpers/indexer-env';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 const services: AudioScanService[] = [];
@@ -138,12 +139,10 @@ describe('zip stream', () => {
 const SPY2 = 'スパイ教室02 《愛娘》のグレーテ';
 
 async function ready(t: { e: IndexerEnv; auth: Record<string, string> }, token: string) {
-  for (let i = 0; i < 200; i++) {
+  return until('the download ready', async () => {
     const res = await request(t.e.app).get(`/api/v1/books/download-zip/${token}`).set(t.auth);
-    if (res.body.state !== 'preparing') return res;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('the ZIP was never ready');
+    return res.body.state !== 'preparing' ? res : null;
+  });
 }
 
 describe('bulk download routes', () => {

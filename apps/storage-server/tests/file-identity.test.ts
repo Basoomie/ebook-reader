@@ -16,6 +16,7 @@ import { getThumbnailRecord } from '../src/thumbnails/thumbnails';
 import { calibreDate, CalibreRoot, FixtureBook, LibraryFixture } from './helpers/calibre-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 afterEach(async () => {
@@ -137,15 +138,16 @@ describe('character counts keep unchanged files', () => {
     const newRel = `Author ${calibreId}/Renamed (${calibreId})`;
     // Windows can refuse a rename for a moment while something (a virus scan) reads the
     // just-written files: try again briefly.
-    for (let attempt = 0; ; attempt++) {
+    // Windows refuses the rename while something still holds a file open (EPERM): tried again.
+    await until('the folder renamed', () => {
       try {
         fs.renameSync(oldDir, path.join(t.lib.dir, newRel));
-        break;
+        return true;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EPERM' || attempt >= 50) throw err;
-        await new Promise((r) => setTimeout(r, 100));
+        if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+        return false;
       }
-    }
+    });
     t.lib.exec((db) =>
       db
         .prepare('UPDATE books SET path = ?, title = ?, last_modified = ? WHERE id = ?')

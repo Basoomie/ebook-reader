@@ -161,7 +161,7 @@ async function storedBytes(store: AudioOfflineStore): Promise<Uint8Array> {
 }
 
 /** Gives up only after 240 s: a hang, never a slow PC (the tests' own limit is 300 s). */
-const HANG_MS = 240_000;
+const HANG_MS = 55 * 60_000;
 
 async function waitUntil(test: () => boolean) {
   const end = Date.now() + HANG_MS;

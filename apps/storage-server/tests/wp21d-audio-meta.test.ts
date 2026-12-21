@@ -381,14 +381,12 @@ describe('stage 5 through the service', () => {
       (await api(request(e.app).put('/api/v1/cleanup/audio/stages/5')).send({ mode: 'analyse' }))
         .status,
     ).toBe(200);
-    for (let i = 0; i < 20 && e.audio!.stage5.progress()?.phase !== 'models'; i++) {
+    await until('stage 5 at the models, paused for the spending limit', async () => {
       await e.audio!.tick();
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    for (let i = 0; i < 5; i++) {
-      await e.audio!.tick();
-      await new Promise((r) => setTimeout(r, 30));
-    }
+      return (
+        e.audio!.stage5.progress()?.phase === 'models' && getAudioStage(db, 5).pauseReason === 'ai'
+      );
+    });
     const waiting = (await api(request(e.app).get('/api/v1/cleanup/audio/status'))).body.stage5;
     expect(waiting.progress.phase).toBe('models');
     expect(waiting.waiting).toBe('Set a monthly spending limit first (Settings > AI)');
@@ -615,10 +613,10 @@ describe('stage 5 through the service', () => {
       spendLimitUsd: 0.002,
     });
     e.audio!.setMode(5, 'analyse');
-    for (let i = 0; i < 60 && getAudioStage(db, 5).pauseReason !== 'ai'; i++) {
+    await until('stage 5 paused for the spending limit', async () => {
       await e.audio!.tick();
-      await new Promise((r) => setTimeout(r, 30));
-    }
+      return getAudioStage(db, 5).pauseReason === 'ai';
+    });
     await new Promise((r) => setTimeout(r, 30));
     expect(getAudioStage(db, 5).pauseDetail).toMatch(/^Monthly spending limit reached/);
     expect(paused).toContain('5:ai');

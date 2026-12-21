@@ -31,6 +31,7 @@ import {
 } from './helpers/epub-fixture';
 import { enableLibrary, IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 afterEach(async () => {
@@ -646,11 +647,10 @@ describe('routes', () => {
     expect(start.status).toBe(202);
     expect(start.body.scan.running).toBe(true);
     let overview;
-    for (let i = 0; i < 100; i++) {
+    await until('the scan finished', async () => {
       overview = await request(t.e.app).get('/api/v1/migration').set(d.auth);
-      if (!overview.body.scan.running) break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
+      return !overview.body.scan.running;
+    });
     expect(overview!.body.scan.error).toBeNull();
     expect(overview!.body.books).toHaveLength(7);
     expect(overview!.body.devices.map((x: { name: string }) => x.name)).toEqual(['Desktop']);

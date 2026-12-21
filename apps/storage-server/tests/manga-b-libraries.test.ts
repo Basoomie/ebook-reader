@@ -43,6 +43,7 @@ import { InProcessReader } from '../src/counts/book-text-worker';
 import type { BookTextModule } from '../src/cleanup/stage3-work';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, makeTextEpub } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -278,8 +279,7 @@ describe('two libraries: the service, the checks and the new arrivals', () => {
   const mangaId = () => listLibraries(env.db).find((l) => l.folder === 'manga-library')!.id;
 
   const settle = async () => {
-    for (let i = 0; i < 600 && env.service.libraryBusy(); i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until('the library not busy', () => !env.service.libraryBusy());
   };
   const steps = async (max = 300) => {
     for (let i = 0; i < max; i++) {

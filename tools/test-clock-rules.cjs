@@ -5,7 +5,7 @@
 //
 // What to write instead (tests/helpers in apps/storage-server):
 // - wait for a condition with no deadline of its own: `until()` (wait.ts); only a hang reaches the
-//   test's hang limit;
+//   test's hang limit; never a loop of N tries with a sleep between them;
 // - give the code under test long time limits (an hour) so only a real hang reaches them;
 // - count what happened (calls, claims, steps) instead of timing it, or pass the time in;
 // - work that must not grow too fast: `growth()` (growth.ts, CPU time at n and 8n);
@@ -21,30 +21,38 @@ const msg = (what) =>
 
 module.exports = [
   {
-    selector:
-      'CallExpression[callee.name=/^(it|test|beforeAll|beforeEach|afterAll|afterEach)$/][arguments.length>=2] > Literal[value>0][value<600000]',
-    message: msg("A test limit under 10 minutes (only a hang may reach a test's limit)")
+    // A loop that counts its tries and sleeps between them gives up after tries x sleep: a
+    // deadline a busy PC can reach (2026-12-21: 200 x 25 ms let a worker's first request miss its
+    // 5 s, and a test failed with no bug). Wait for the thing with until() instead.
+    selector: "ForStatement[update]:has(CallExpression[callee.name='setTimeout'])",
+    message: msg('A loop that counts its tries and sleeps between them is a deadline')
   },
   {
     selector:
-      'CallExpression[callee.object.name=/^(it|test|describe)$/][arguments.length>=2] > Literal[value>0][value<600000]',
-    message: msg("A test limit under 10 minutes (only a hang may reach a test's limit)")
+      'CallExpression[callee.name=/^(it|test|beforeAll|beforeEach|afterAll|afterEach)$/][arguments.length>=2] > Literal[value>0][value<3600000]',
+    message: msg("A test limit under an hour (only a hang may reach a test's limit)")
   },
   {
-    // 240 s is the hang limit inside a test (a test's own limit is 300 s), e.g. for vi.waitFor.
     selector:
-      "Property[key.name='timeout'][value.type='Literal'][value.value>0][value.value<240000]",
-    message: msg('A time limit under 4 minutes (only a hang may reach it)')
+      'CallExpression[callee.object.name=/^(it|test|describe)$/][arguments.length>=2] > Literal[value>0][value<3600000]',
+    message: msg("A test limit under an hour (only a hang may reach a test's limit)")
+  },
+  {
+    // An hour is the hang limit inside a test too (a test's own limit is an hour), e.g. for vi.waitFor:
+    // a heavy test took over 5 minutes on a busy PC with no bug (2026-12-21).
+    selector:
+      "Property[key.name='timeout'][value.type='Literal'][value.value>0][value.value<3600000]",
+    message: msg('A time limit under an hour (only a hang may reach it)')
   },
   {
     selector:
       "CallExpression[callee.object.name='vi'][callee.property.name=/^(waitFor|waitUntil)$/][arguments.length<2]",
-    message: msg('vi.waitFor gives up after 1 s unless given { timeout: 240_000 }')
+    message: msg('vi.waitFor gives up after 1 s unless given { timeout: 3_600_000 }')
   },
   {
     selector:
       "CallExpression[callee.object.name='expect'][callee.property.name='poll'][arguments.length<2]",
-    message: msg('expect.poll gives up after 1 s unless given { timeout: 240_000 }')
+    message: msg('expect.poll gives up after 1 s unless given { timeout: 3_600_000 }')
   },
   {
     selector: "CallExpression[callee.object.name='performance'][callee.property.name='now']",

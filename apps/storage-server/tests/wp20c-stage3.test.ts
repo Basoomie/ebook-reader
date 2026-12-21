@@ -18,6 +18,7 @@ import { getStage } from '../src/cleanup/stages';
 import { fingerprint } from './helpers/calibre-fixture';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, fakeText, makeTextEpub, picture } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -192,13 +193,11 @@ describe('stage 3: content duplicates', () => {
 
   /** Waits for the service's own analysis loop (never steps it in parallel). */
   async function settle() {
-    for (let i = 0; i < 1200; i++) {
+    await until("stage 3's analysis ready or failed", async () => {
       await env.service.tick();
       const st = getStage(env.cleanupDb, env.libraryId(), 3).state;
-      if (st === 'ready' || st === 'failed') return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw new Error('stage 3 analysis did not finish');
+      return st === 'ready' || st === 'failed' ? st : null;
+    });
   }
 
   async function analyse(mode: 'analyse' | 'on' = 'analyse') {

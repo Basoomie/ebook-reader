@@ -24,6 +24,7 @@ import { createBookmeterRouter } from '../src/bookmeter/routes';
 import { calibreDate, CalibreRoot, type FixtureBook } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 // ------------------------------------------------------------------ pages in Bookmeter's markup
 
@@ -229,20 +230,17 @@ function service(db: Database.Database, q: FetchQueue) {
 /** Answers every claimed request from `pages` (url → html, or a status number). */
 async function serve(q: FetchQueue, pages: Record<string, string | number>): Promise<string[]> {
   const asked: string[] = [];
-  for (let round = 0; round < 400; round++) {
+  await until('every request answered', () => {
     const { requests } = q.claim();
-    if (requests.length === 0) {
-      if ((queued.get(q)?.() ?? 0) === 0) break;
-      await new Promise((r) => setTimeout(r, 60));
-      continue;
-    }
+    if (requests.length === 0) return (queued.get(q)?.() ?? 0) === 0;
     for (const r of requests) {
       asked.push(r.url);
       const p = pages[r.url];
       if (p === undefined) throw new Error(`no page for ${r.url}`);
       q.report(r.id, r.leaseToken, typeof p === 'number' ? answer('', p) : answer(p));
     }
-  }
+    return false;
+  });
   return asked;
 }
 

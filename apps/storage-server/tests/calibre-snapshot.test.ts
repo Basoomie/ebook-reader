@@ -14,6 +14,7 @@ import {
 import { copyWithoutLock, maxStepPagesFor, nextStepPages } from '../src/calibre/snapshot-worker';
 import { CalibreRoot, fingerprint } from './helpers/calibre-fixture';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 // Lets a test pretend metadata.db changed between the stat before and after the copy.
 const statHook = vi.hoisted(() => ({ bumpAfter: -1, calls: 0 }));
@@ -308,8 +309,10 @@ describe('a busy server (NAS 2026-11-26: the copy took longer than 600 s)', () =
       /took longer than/,
     );
     // The stopped thread's file goes once the thread has stopped.
-    for (let i = 0; i < 100 && fs.readdirSync(dir).length > 0; i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until(
+      'waiting while fs.readdirSync(dir).length > 0',
+      () => !(fs.readdirSync(dir).length > 0),
+    );
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 

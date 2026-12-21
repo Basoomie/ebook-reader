@@ -48,6 +48,7 @@ import { makeAiCore } from './helpers/ai-env';
 import { write } from './helpers/audio-fixtures';
 import { makeZip } from './helpers/epub-fixture';
 import { makeTempDir } from './helpers/spawn-server';
+import { until } from './helpers/wait';
 
 // ---------------------------------------------------------------------------------------------
 // a small book script (positions as the reader counts them)
@@ -722,8 +723,9 @@ describe('the setups through the shared layer', () => {
     const p1 = pumpOf(b.runner);
     // Stop as soon as the first match question was answered.
     const run1 = runCloudSetup({ runner: b.runner, pump: p1, runId: 'r1' }, INPUT, 'two', () => 1);
-    for (let i = 0; i < 2000 && !log.calls.some((c) => c.schema === 'pairs'); i++)
-      await new Promise((r) => setTimeout(r, 5));
+    await until('waiting while !log.calls.some((c) => c.schema === "pairs")', () =>
+      log.calls.some((c) => c.schema === 'pairs'),
+    );
     p1.stop();
     await expect(run1).rejects.toThrow();
     const before = log.calls.length;

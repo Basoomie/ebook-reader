@@ -49,6 +49,7 @@ import type { BookTextModule } from '../src/cleanup/stage3-work';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeZip } from './helpers/epub-fixture';
 import { chaptersOf, fakeText, makeTextEpub } from './helpers/stage3-fixture';
+import { until } from './helpers/wait';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -507,8 +508,7 @@ describe('wp20g: a run end to end', () => {
 
   /** The stages' own analyses (a route's tick starts them) finish before the run goes on. */
   const settle = async () => {
-    for (let i = 0; i < 600 && env.service.libraryBusy(); i++)
-      await new Promise((r) => setTimeout(r, 50));
+    await until('the library not busy', () => !env.service.libraryBusy());
   };
   const steps = async (max = 200, archives = true) => {
     for (let i = 0; i < max; i++) {
@@ -1453,13 +1453,14 @@ describe('wp20g: the settle time on a folder’s first look', () => {
   });
 
   const drive = async () => {
-    for (let i = 0; i < 2000; i++) {
-      for (let j = 0; j < 600 && env.service.libraryBusy(); j++)
-        await new Promise((r) => setTimeout(r, 50));
+    // Until the run ends, or waits for an add batch: no sidecar plays it here.
+    await until('the arrivals run finished or waiting for its add', async () => {
+      await until('the library not busy', () => !env.service.libraryBusy());
       const r = await env.service.arrivals.step();
-      if (r === 'idle' && !env.service.arrivals.currentRun()) return;
-      if (r === 'wait') await new Promise((res) => setTimeout(res, 20));
-    }
+      const run = env.service.arrivals.currentRun();
+      if (r === 'idle' && !run) return true;
+      return r === 'wait' && (run?.p.phase === 'add' || run?.p.phase === 'index');
+    });
   };
   const counts = () =>
     Object.fromEntries(
@@ -1647,13 +1648,14 @@ describe('wp20g: Stop, Off, and a stopped run’s comparison', () => {
     throw new Error('the run never reached the text stage');
   };
   const drive = async () => {
-    for (let i = 0; i < 2000; i++) {
-      for (let j = 0; j < 600 && env.service.libraryBusy(); j++)
-        await new Promise((r) => setTimeout(r, 50));
+    // Until the run ends, or waits for an add batch: no sidecar plays it here.
+    await until('the arrivals run finished or waiting for its add', async () => {
+      await until('the library not busy', () => !env.service.libraryBusy());
       const r = await a().step();
-      if (r === 'idle' && !a().currentRun()) return;
-      if (r === 'wait') await new Promise((res) => setTimeout(res, 20));
-    }
+      const run = a().currentRun();
+      if (r === 'idle' && !run) return true;
+      return r === 'wait' && (run?.p.phase === 'add' || run?.p.phase === 'index');
+    });
   };
   const textKept = () =>
     (
@@ -1789,8 +1791,7 @@ describe('wp20g: better copies', () => {
 
   const run = async () => {
     for (let i = 0; i < 300; i++) {
-      for (let j = 0; j < 600 && env.service.libraryBusy(); j++)
-        await new Promise((r) => setTimeout(r, 50));
+      await until('the library not busy', () => !env.service.libraryBusy());
       const r = await env.service.arrivals.step();
       if (r !== 'more') return;
     }
@@ -1996,8 +1997,7 @@ describe('wp20g: library pairs measured while each book is read', () => {
       env.service.arrivals.setMode('analyse');
       env.service.arrivals.requestRun();
       for (let i = 0; i < 400; i++) {
-        for (let j = 0; j < 600 && env.service.libraryBusy(); j++)
-          await new Promise((r) => setTimeout(r, 50));
+        await until('the library not busy', () => !env.service.libraryBusy());
         if ((await env.service.arrivals.step()) !== 'more') break;
       }
       const rows = env.cleanupDb
@@ -2076,7 +2076,7 @@ describe('wp20g: library pairs measured while each book is read', () => {
     expect([o['N one.epub'][0], o['N two.epub'][0]].sort()).toEqual(['duplicate', 'new']);
     for (const r of ['D rip 1.epub', 'D rip 2.epub', 'D rip 3.epub'])
       expect(o[r]).toEqual(['duplicate', 'D']);
-  }, 600_000);
+  });
 });
 
 describe('wp20g: the per-book library lookup', () => {
