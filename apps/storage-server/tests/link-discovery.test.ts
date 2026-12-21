@@ -27,6 +27,7 @@ import {
   otherLanguageEdition,
   recordPick,
   sameEdition,
+  bwNovelPage,
   seriesEntries,
   seriesGroupKey,
   seriesPick,
@@ -147,6 +148,27 @@ describe('More direct links: rule A (the record already found)', () => {
     expect(recordPick(bw, 'bookwalker')?.id).toBe(BW(2));
   });
 
+  it('never gives a manga a BOOK☆WALKER page filed as a novel', () => {
+    // 2105 (2026-12-21): the manga ゾンビのあふれた世界で俺だけが襲われない 3 → the novel's volume 3.
+    const novel = `${title},ヨミ,${AUTHOR},サブロー,ノクスノベルス,新文芸,電子書籍`;
+    const f = facts({ uuid: 'a', title, bookwalker: { id: BW(2), title, keywords: novel } });
+    expect(recordPick(f, 'bookwalker')?.id).toBe(BW(2));
+    expect(recordPick({ ...f, decided: { ...f.decided, fmt: 'manga' } }, 'bookwalker')).toBeNull();
+    // A scanned novel is a picture book: the novel's page stays its page.
+    const scan = { ...f, decided: { ...f.decided, fmt: 'image-only' } };
+    expect(recordPick(scan, 'bookwalker')?.id).toBe(BW(2));
+    // Stage 4 decides many manga a picture book: Calibre's マンガ tag says it is drawn.
+    expect(recordPick({ ...scan, mangaTag: true }, 'bookwalker')).toBeNull();
+    // A page filed as a guide or under manga is still a manga's.
+    for (const category of ['実用', 'マンガ']) {
+      const page = { id: BW(2), title, keywords: `${title},${AUTHOR},${category},電子書籍` };
+      const manga = facts({ uuid: 'a', title, bookwalker: page });
+      manga.decided.fmt = 'manga';
+      expect(recordPick(manga, 'bookwalker')?.id).toBe(BW(2));
+    }
+    expect(bwNovelPage('x,ライトノベル')).toBe(false); // no category without the closing 電子書籍
+  });
+
   it("refuses an edition the book's own texts do not name, in any bracket", () => {
     const t = '神父さまの囲われ者';
     const f = facts({
@@ -220,6 +242,36 @@ describe('More direct links: rule B (series neighbours)', () => {
     expect(seriesPick(linkRules(), manga, entries, () => false, 'ranobedb')).toBeNull();
     expect(seriesPick(linkRules(), v1, entries, () => false, 'ranobedb')?.id).toBe('9026');
     expect(seriesPick(linkRules(), manga, entries, () => false, 'amazon')?.id).toBe('9026');
+  });
+
+  it('gives a manga no entry of a BOOK☆WALKER list that is the novels’', () => {
+    // The list holds the saved id of volume 9, whose own stored page is filed as a novel.
+    const bwList: [string, string][] = [
+      [BW(1), VOL(1, '離婚できたら一攫千金!')],
+      [BW(9), VOL(9, '離婚のはずが大波乱!?')],
+    ];
+    const page = (category: string) => ({
+      id: BW(9),
+      title: bwList[1][1],
+      keywords: `${bwList[1][1]},${AUTHOR},${category},電子書籍`,
+    });
+    const anchor = (category: string) => ({
+      ...book('v9', 9, '離婚のはずが大波乱!?', { bookwalker: BW(9) }),
+      bookwalkerList: bwList,
+      bookwalker: page(category),
+    });
+    const manga = { ...v1, decided: { ...v1.decided, fmt: 'manga' } };
+    const scan = { ...v1, decided: { ...v1.decided, fmt: 'image-only' } };
+    const novels = seriesEntries([v1, anchor('ライトノベル')], 'bookwalker');
+    expect(seriesPick(linkRules(), manga, novels, () => false, 'bookwalker')).toBeNull();
+    expect(seriesPick(linkRules(), v1, novels, () => false, 'bookwalker')?.id).toBe(BW(1));
+    expect(seriesPick(linkRules(), scan, novels, () => false, 'bookwalker')?.id).toBe(BW(1));
+    // 2105: decided a picture book, tagged マンガ in Calibre.
+    const tagged = { ...scan, mangaTag: true };
+    expect(seriesPick(linkRules(), tagged, novels, () => false, 'bookwalker')).toBeNull();
+    // The manga's own list still gives the manga its volume.
+    const comics = seriesEntries([v1, anchor('マンガ')], 'bookwalker');
+    expect(seriesPick(linkRules(), manga, comics, () => false, 'bookwalker')?.id).toBe(BW(1));
   });
 
   it('has no list without a saved id in it, and none for another author', () => {

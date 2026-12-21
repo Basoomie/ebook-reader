@@ -38,13 +38,15 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     1: 'a0572253818e996e',
     2: '77b1a68de7976b42',
     3: 'd0ed9e28cdc9c329',
+    4: 'd32588336a3dbae6',
   };
   const SL_PINS: Record<number, string> = {
     1: 'ea1331f6ab2aa24f',
     2: 'ea8f278e2041f048',
-    // Re-pinned 2026-12-21: link-rules.ts gained the RanobeDB-on-manga rule, which this card's only
-    // call (seriesPick for Amazon, without a site) never reaches.
-    3: '2958ff991f0a5910',
+    // Re-pinned 2026-12-21, twice: link-rules.ts gained the RanobeDB-on-manga rule and then the
+    // BOOK☆WALKER novels' list rule; this card's only call (seriesEntries and seriesPick for Amazon,
+    // without a site) reaches neither.
+    3: 'b2d7c5cb2ed8e0a4',
   };
 
   it('More direct links: its files are those of its version', () => {

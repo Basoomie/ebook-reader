@@ -79,6 +79,11 @@ export interface LinkFacts {
    * when the file gave no page text.
    */
   japanese?: boolean | null;
+  /**
+   * Calibre holds the マンガ tag. Stage 4 decides many manga a picture book ('image-only'): the
+   * tag says which of them are drawn.
+   */
+  mangaTag?: boolean;
   amazonRejected: string | null;
   amazon: {
     id: string;
@@ -219,6 +224,20 @@ const textBook = (f: LinkFacts) => f.decided.fmt !== 'manga' && f.decided.fmt !=
 export const novelSiteOnPictures = (f: LinkFacts, site: LinkSite): boolean =>
   site === 'ranobedb' && !textBook(f);
 
+/** A manga: stage 4 decided it one, or Calibre holds the マンガ tag. */
+const mangaBook = (f: LinkFacts) => f.decided.fmt === 'manga' || !!f.mangaTag;
+
+/** BOOK☆WALKER's categories for novels (its keywords end: …, label, category, 電子書籍). */
+const BW_NOVEL_CATEGORIES = ['ライトノベル', '文芸・小説', '新文芸'];
+
+/** Whether a BOOK☆WALKER page's keywords file it as a novel. */
+export function bwNovelPage(keywords: string): boolean {
+  const t = keywords.split(',').map((s) => s.trim());
+  return (
+    t.length >= 2 && t[t.length - 1] === '電子書籍' && BW_NOVEL_CATEGORIES.includes(t[t.length - 2])
+  );
+}
+
 /** The checks the picked record fails against the book's decided or Calibre values. */
 export function recordFails(
   rules: CandidateRules,
@@ -237,7 +256,8 @@ export function recordFails(
       ? !KINDLE_ID.test(h.id) ||
         (textBook(f) && (!!f.amazonRejected || amazonSaysManga(f.amazon!.breadcrumbs)))
       : site === 'bookwalker'
-        ? textBook(f) && BW_MANGA.test(f.bookwalker!.keywords)
+        ? (textBook(f) && BW_MANGA.test(f.bookwalker!.keywords)) ||
+          (mangaBook(f) && bwNovelPage(f.bookwalker!.keywords))
         : novelSiteOnPictures(f, site);
   if (other) fails.push('edition');
   return fails;
@@ -276,6 +296,11 @@ export interface SeriesEntry {
   title: string;
   /** The authors of the book whose saved id proves the list is this series'. */
   anchorAuthors: Set<string>;
+  /**
+   * The list is the novels' (BOOK☆WALKER only): a page of it that stage 4 holds for a book of the
+   * series is filed as a novel. Such a list's entry is never a manga's page.
+   */
+  novels?: boolean;
 }
 
 /**
@@ -300,7 +325,15 @@ export function seriesEntries(
     const held = new Set(list.map(([id]) => id).filter((id) => anchors.has(id))).size;
     if (site !== 'amazon' && held * 2 < anchors.size) continue;
     const anchorAuthors = authorKeys(anchors.get(hit[0])!);
-    for (const [id, title] of list) if (!entries.has(id)) entries.set(id, { title, anchorAuthors });
+    const listed = new Set(list.map(([id]) => id));
+    const novels =
+      site === 'bookwalker' &&
+      group.some(
+        (g) => g.bookwalker && listed.has(g.bookwalker.id) && bwNovelPage(g.bookwalker.keywords),
+      );
+    for (const [id, title] of list)
+      if (!entries.has(id))
+        entries.set(id, { title, anchorAuthors, ...(novels ? { novels } : {}) });
   }
   return entries;
 }
@@ -325,6 +358,9 @@ export function seriesPick(
   let pick: LinkPick | null = null;
   for (const [id, e] of entries) {
     if (taken(id)) continue;
+    // The novels' list: its volume N is not the manga's volume N (found 2026-12-21: the manga
+    // ゾンビのあふれた世界で俺だけが襲われない 3 was offered the novel's volume 3).
+    if (e.novels && mangaBook(f)) continue;
     if (![...e.anchorAuthors].some((x) => mine.has(x))) continue;
     const h: Hit = {
       id,

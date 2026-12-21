@@ -4064,6 +4064,7 @@ export class Stage4Analysis {
         .filter((t): t is string => typeof t === 'string')
         .map((t) => nfkc(t)),
       japanese: japaneseText(ref.front_text, ref.colophon_text),
+      mangaTag: book.tags.includes('マンガ'),
       amazonRejected: d.amazonRejected,
       amazon: prod?.asin
         ? {
