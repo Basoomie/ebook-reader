@@ -79,7 +79,7 @@ export const ID_PASS_MORE = 'more';
  * whose whole-library spot check the user passed (the user, 2026-12-13: "approved rules");
  * after a bump it only lists them.
  */
-export const SID_RULES_VERSION = 2;
+export const SID_RULES_VERSION = 3;
 
 export interface SidProgress {
   run: number;
@@ -361,18 +361,16 @@ export class SharedIdsPass {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: SidMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card: set the card');
-    if (mode === 'on' && !this.spotPassed())
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook())
       throw new Error(
         'On needs the spot check first: every one of its removals marked, none wrong',
       );
     this.db
       .prepare(`INSERT OR IGNORE INTO shared_ids_state (library_id, updated_at) VALUES (?, 0)`)
       .run(this.key);
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === SID_RULES_VERSION)
-      this.db
-        .prepare('UPDATE shared_ids_state SET approved_rules = ? WHERE library_id = ?')
-        .run(SID_RULES_VERSION, this.key);
+    // The spot check passed for a run made under today's rules (or its look listed nothing):
+    // they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === SID_RULES_VERSION) this.approve();
     this.db
       .prepare('UPDATE shared_ids_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.key);
@@ -390,6 +388,29 @@ export class SharedIdsPass {
       throw new Error('The removals are being written: wait for that to end');
     this.startRun(emptySidProgress(p.run + 1, this.lib));
     this.deps.log?.('Ids on several books: looking again from the start');
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE shared_ids_state SET approved_rules = ? WHERE library_id = ?')
+      .run(SID_RULES_VERSION, this.key);
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended having listed no removal:
+   * there is nothing to check, so the look stands in for the spot check (as More direct links'
+   * does since 2026-12-21: a card whose look lists nothing could never be switched On again
+   * after a rules change, so its daily pass only listed).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    const p = this.state().progress;
+    return (
+      p.phase === 'done' &&
+      p.rules === SID_RULES_VERSION &&
+      p.propose.proposed === 0 &&
+      this.spotCounts().size === 0
+    );
   }
 
   private startRun(fresh: SidProgress): void {
@@ -1003,7 +1024,14 @@ export class SharedIdsPass {
     // Preview leaves its changes listed.
     if (this.scoped)
       this.next(p, p.propose.proposed > 0 && this.state().mode === 'on' ? 'write' : 'done');
-    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    else {
+      this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+      // An On card whose look under today's rules listed nothing: the rules are the approved ones.
+      if (p.propose.proposed === 0 && this.state().mode === 'on' && p.rules === SID_RULES_VERSION) {
+        this.approve();
+        this.deps.log?.('Ids on several books: the look listed nothing; its rules are approved');
+      }
+    }
     return 'more';
   }
 
@@ -1478,6 +1506,7 @@ export class SharedIdsPass {
       proposals,
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
+      emptyLook: this.emptyLook(),
       spotSize: SID_SPOT_SIZE,
       rules: { version: SID_RULES_VERSION, approved: this.approvedRules() },
       choices: { progress: this.choices.progress(), count: this.choices.count() },

@@ -53,7 +53,7 @@ describe('one pipeline P1: the id cards’ rules carry a version', () => {
     3: '1edd11c3ae0b49e4',
     4: 'af71b274c93e2f6e',
   };
-  const SID_PINS: Record<number, string> = { 2: '38915aa2087d2445' };
+  const SID_PINS: Record<number, string> = { 2: '38915aa2087d2445', 3: '0479002046087c24' };
 
   it('Ids of another volume: its files are those of its version', () => {
     expect(

@@ -355,12 +355,25 @@ export function matchKeys(
   return [...out];
 }
 
+/**
+ * Google prints a volume twice after some titles: 「ラーメン大好き小泉さん 10 10」 is volume 10 (the
+ * page's ISBN is the volume's own). Read as 「…1010」 no holder was the record's book and every
+ * holder lost the id, volume 10 too (manga-library's first look, 2026-12-21). Such a record is
+ * read once as well as twice, so a book that matched it as written still does. Never a number
+ * the title itself ends with (「No.6 6」): the pair stands apart, after a space.
+ */
+const DOUBLED_VOLUME = /(?<=\S)\s+(\d+)\s+\1\s*$/u;
+
 /** A record's titles as keys. */
 export function recordKeys(record: string[]): Set<string> {
   // 読書メーター's 「俺は星間国家の悪徳領主! 4巻」 is volume 4: a 巻 after the number is read as the
   // number alone too (2026-12-04).
   return new Set(
     record
+      .flatMap((t) => {
+        const once = nfkc(t).replace(DOUBLED_VOLUME, ' $1');
+        return once === nfkc(t) ? [t] : [t, once];
+      })
       .flatMap((t) => [bookKey(t), bookKey(t, true)])
       .flatMap((k) => (/\d巻$/u.test(k) ? [k, k.slice(0, -1)] : [k]))
       .filter((k) => k.length >= 2),

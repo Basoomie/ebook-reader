@@ -58,6 +58,8 @@ export interface SidStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
+  /** The look under today's rules listed no removal: On needs no spot check (absent: an older server). */
+  emptyLook?: boolean;
   spotSize: number;
   /** The list of two editions: the write of the user's choices, and the counts. */
   choices?: { progress: SidChoiceProgress; count: { chosen: number; sets: number } };
@@ -302,7 +304,13 @@ export function sidLines(s: SidStatus | null): string[] {
 
 /** The spot check's line. */
 export function sidSpotLine(s: SidStatus | null): string {
-  if (!s || s.spot.size === 0) return '';
+  if (!s) return '';
+  if (s.spot.size === 0) {
+    if (!s.emptyLook) return '';
+    return s.mode === 'on'
+      ? 'This look left nothing to write, so there was nothing to check.'
+      : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
+  }
   const marked = s.spot.size - s.spot.open;
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)

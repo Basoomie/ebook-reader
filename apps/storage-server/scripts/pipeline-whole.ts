@@ -398,10 +398,10 @@ async function run() {
     // --then-on (More direct links): switch the card On after its look, as the user would, and
     // report what that did (a look that listed nothing needs no spot check; any other is refused).
     let thenOn: unknown;
-    if (which === 'links' && process.argv.includes('--then-on')) {
+    if ((which === 'links' || which === 'shared-ids') && process.argv.includes('--then-on')) {
       const ld = pass as unknown as LinkDiscovery;
       const count = (sql: string) => (db.prepare(sql).get(lib) as { n: number }).n;
-      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE 'link-discovery:%' AND state IN ('proposed','queued')`;
+      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE '${which === 'links' ? 'link-discovery' : 'shared-ids'}:%' AND state IN ('proposed','queued')`;
       const emptyLook = ld.emptyLook();
       const was = { approved: ld.approvedRules(), open: count(open) };
       let refused: string | null = null;

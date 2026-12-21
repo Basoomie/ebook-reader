@@ -16,6 +16,7 @@ import {
   sidSpotLine,
   type SidStatus
 } from './shared-ids-text';
+import { sharedIdsOnCopy } from '$lib/confirm/confirm-copy';
 
 function status(
   over: Partial<SidStatus['progress']> = {},
@@ -89,6 +90,19 @@ describe('Ids on several books: the card', () => {
     expect(sidSpotLine(status())).toBe(
       'Spot check: 20 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
     );
+    // A look that listed nothing: nothing to check, On can be switched on.
+    const none = { spot: { size: 0, right: 0, wrong: 0, open: 0 } };
+    expect(sidSpotLine(status({}, none))).toBe('');
+    expect(sidSpotLine(status({}, { ...none, emptyLook: true }))).toBe(
+      'This look left nothing to write, so there is nothing to check: On can be switched on.'
+    );
+    expect(sidSpotLine(status({}, { ...none, emptyLook: true, mode: 'on' }))).toBe(
+      'This look left nothing to write, so there was nothing to check.'
+    );
+    expect(sharedIdsOnCopy(0).message[0]).toBe(
+      'This look left nothing to write, so nothing is written now.'
+    );
+    expect(sharedIdsOnCopy(3).message[0]).toMatch(/^3 books lose /);
     expect(recordUrl('google', 'SPqXzQEACAAJ')).toBe(
       'https://books.google.co.jp/books?id=SPqXzQEACAAJ'
     );

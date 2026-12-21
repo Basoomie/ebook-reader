@@ -1352,6 +1352,17 @@ export function linksOnCopy(books: number): ConfirmCopy {
 
 /** Ids on several books: switching it On. */
 export function sharedIdsOnCopy(books: number): ConfirmCopy {
+  // A look that listed nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Ids on several books On?',
+      message: [
+        'This look left nothing to write, so nothing is written now.',
+        'From now on each daily run takes off a new book’s store id or ISBN that belongs to another book of the library, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Take the ids off the books they do not belong to?',
     message: [

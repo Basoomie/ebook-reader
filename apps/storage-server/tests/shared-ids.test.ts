@@ -126,6 +126,49 @@ describe('shared ids: a record and the books', () => {
     expect(sameAsRecord(matchKeys(v2), recordKeys(['特級ギルドへようこそ!']))).toBe(false);
   });
 
+  it('reads a volume Google prints twice once: 「… 10 10」 is volume 10, never 1010', () => {
+    const vol = (n: number) =>
+      book({
+        uuid: `v${n}`,
+        titles: [`ラーメン大好き小泉さん【秋田書店版】 ${n}`],
+        series: 'ラーメン大好き小泉さん',
+        index: n,
+      });
+    const rec = ['ラーメン大好き小泉さん 10 10'];
+    expect(sameAsRecord(matchKeys(vol(10)), recordKeys(rec))).toBe(true);
+    expect(sameAsRecord(matchKeys(vol(2)), recordKeys(rec))).toBe(false);
+    expect(otherVolume(matchKeys(vol(2)), recordKeys(rec))).toBe(true);
+    // Volume 10 keeps its own Google id; volumes 2 and 7 lose it.
+    expect(
+      decideGroup('google', 'iErp0AEACAAJ', [vol(10), vol(7), vol(2)], none, rec, null, false),
+    ).toMatchObject({ kind: 'settled', how: 'record', keep: ['v10'], lose: ['v7', 'v2'] });
+    // None of the holders is volume 12: all lose it, as before.
+    expect(
+      decideGroup(
+        'google',
+        '2T7p0AEACAAJ',
+        [vol(3), vol(6), vol(9)],
+        none,
+        ['ラーメン大好き小泉さん 12 12'],
+        null,
+        false,
+      ),
+    ).toMatchObject({ kind: 'settled', how: 'elsewhere', keep: [] });
+    // 「… 1 1」 is read as volume 1 and, as before, as written: a volume 11 that matched it still
+    // does, and with both holding the id nothing is settled (listed).
+    const rec1 = ['ラーメン大好き小泉さん 1 1'];
+    expect(sameAsRecord(matchKeys(vol(1)), recordKeys(rec1))).toBe(true);
+    expect(sameAsRecord(matchKeys(vol(11)), recordKeys(rec1))).toBe(true);
+    expect(decideGroup('google', 'G', [vol(1), vol(11)], none, rec1, null, false)).toMatchObject({
+      kind: 'review',
+    });
+    // A number the title itself ends with is no doubled volume.
+    expect(recordKeys(['No.6 6'])).toEqual(new Set([bookKey('No.6 6')]));
+    expect(recordKeys(['魔法科高校の劣等生 22'])).toEqual(
+      new Set([bookKey('魔法科高校の劣等生 22')]),
+    );
+  });
+
   it('tells another volume of the same title', () => {
     const rec = recordKeys(['落第騎士の英雄譚(キャバルリィ)19 画集&タペストリー付き特装版 19']);
     const v4 = book({ uuid: 'v4', titles: ['落第騎士の英雄譚＜キャバルリィ＞4【電子特装版】'] });
@@ -720,12 +763,60 @@ describe('shared ids: the pass', () => {
       ['x3', { isbn: '9784000000024' }],
     ]);
     expect(p.status()).toMatchObject({ spot: { size: 5, open: 5 } });
+    // A look that listed removals is no empty look, before its spot check or after its write.
+    expect(p.emptyLook()).toBe(false);
     expect(() => p.setMode('on')).toThrow(/spot check/);
     for (const s of p.listSpot()) p.setVerdict(s.uuid, s.key, 'right');
     p.setMode('on');
     await run(p, (ph) => ph === 'done');
     expect(p.state().progress.phase).toBe('done');
     expect(planned).toEqual(['shared-ids:1']);
+    expect(p.emptyLook()).toBe(false);
+  });
+
+  it('a look that lists nothing stands in for the spot check: On is allowed and approves the rules', async () => {
+    // Every holder's store links are the user's: the look decides them and proposes nothing.
+    for (const b of BOOKS)
+      db.prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, ?, 'identifiers', 'edit', 1)`,
+      ).run(LIB, b.uuid);
+    const open = () =>
+      (db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get() as { n: number }).n;
+    const p = makePass();
+    p.setMode('analyse');
+    // Nothing looked at yet, then a look still running: no empty look.
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await run(p, (ph) => ph === 'decide');
+    expect(p.emptyLook()).toBe(false);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress).toMatchObject({ phase: 'done', rules: SID_RULES_VERSION });
+    expect(p.state().progress.propose.proposed).toBe(0);
+    expect(p.status()).toMatchObject({ emptyLook: true, spotPassed: false, spot: { size: 0 } });
+    expect(p.approvedRules()).not.toBe(SID_RULES_VERSION);
+    p.setMode('on');
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(SID_RULES_VERSION);
+    // The daily pass is never an empty look of its own.
+    expect(makePass(true).emptyLook()).toBe(false);
+    // An On card after a rules change: its next look that lists nothing approves them by itself.
+    db.prepare(`UPDATE shared_ids_state SET approved_rules = '1' WHERE library_id = ?`).run(LIB);
+    expect(p.approvedRules()).not.toBe(SID_RULES_VERSION);
+    p.again();
+    expect(p.emptyLook()).toBe(false);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state()).toMatchObject({ mode: 'on', progress: { phase: 'done' } });
+    expect(p.approvedRules()).toBe(SID_RULES_VERSION);
+    // A look made under earlier rules is no empty look.
+    const st = p.state().progress;
+    db.prepare('UPDATE shared_ids_state SET progress_json = ? WHERE library_id = ?').run(
+      JSON.stringify({ ...st, rules: SID_RULES_VERSION - 1 }),
+      LIB,
+    );
+    expect(p.emptyLook()).toBe(false);
+    // Nothing was proposed or written by any of it.
+    expect(open()).toBe(0);
+    expect(planned).toEqual([]);
   });
 
   it('the daily pass decides a run’s books’ ids as the whole-library run does, lists them, and writes only under approved rules (one pipeline P1)', async () => {
