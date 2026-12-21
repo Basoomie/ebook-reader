@@ -20,6 +20,7 @@ import {
   BookmeterListings,
   refusedWaitMs,
   decideListing,
+  dropLeadingTag,
   latinBeforeNumber,
   listingLabel,
   translatedBook,
@@ -226,6 +227,45 @@ describe('Bookmeter links: the pick', () => {
       state: 'change',
       pick: { id: '468442' },
     });
+  });
+
+  it('takes the print listing behind a store’s tag before the title (【小説2巻】), never another volume’s', () => {
+    // japanese-library 7030, 2026-12-21: off its audiobook listing to a reader-made duplicate of
+    // 13 registrations, because the print listing readers log reads as another title.
+    const au = ['香月美夜'];
+    const name = '本好きの下剋上～司書になるためには手段を選んでいられません～';
+    const book: BookmeterBook = { title: `${name}第一部「兵士の娘Ⅱ」`, authors: au };
+    const audio = hit('14069082', `[2巻] ${name}第一部「兵士の娘2」: TO Books.`, ['香月 美夜'], 42);
+    const dup = hit('12775413', `${name}第一部「兵士の娘II」`, ['香月 美夜'], 13);
+    const print = hit('9024998', `【小説2巻】${name}第一部「兵士の娘2」`, au, 3847);
+    const vol3 = hit('9500000', `【小説3巻】${name}第一部「兵士の娘3」`, au, 3600);
+    const part2 = hit('9600000', `【小説5巻】${name}第二部「神殿の巫女見習い2」`, au, 3500);
+    const junior = hit('14216035', '【TOジュニア文庫】本好きの下剋上　第一部　兵士の娘２', au, 130);
+    const all = [vol3, print, part2, junior, audio, dup];
+    expect(dropLeadingTag(print.title)).toBe(`${name.normalize('NFKC')}第一部「兵士の娘2」`);
+    expect(dropLeadingTag(junior.title)).toBe(junior.title);
+    expect(dropLeadingTag('【推しの子】 1 (ヤングジャンプコミックス)')).toBe(
+      '【推しの子】 1 (ヤングジャンプコミックス)',
+    );
+    // Saved on the audiobook's listing, and saved on the duplicate: both go to the print listing.
+    expect(decideListing('14069082', all, book)).toMatchObject({
+      state: 'change',
+      pick: { id: '9024998' },
+    });
+    expect(decideListing('12775413', all, book)).toMatchObject({
+      state: 'change',
+      pick: { id: '9024998' },
+    });
+    // The junior edition keeps its own listing (another title), whatever the counts.
+    const jr: BookmeterBook = { title: '本好きの下剋上 第一部 兵士の娘2', authors: au };
+    expect(decideListing('14216035', all, jr)).toMatchObject({ state: 'keep' });
+    // A comic of the same name never takes the novel's print listing.
+    const comicSaved = hit('7000000', `${name}第一部「兵士の娘Ⅱ」 (コロナ・コミックス)`, au, 90);
+    expect(decideListing('7000000', [print, comicSaved], book, { mangaTag: true })).toMatchObject({
+      state: 'keep',
+    });
+    // Never a first match: nothing of the book is known, so the tagged listing is not taken.
+    expect(decideListing('1', [print], book)).toMatchObject({ pick: null });
   });
 
   it('decides a saved id: change to more registrations, keep on a tie, adaptation, unseen', () => {
