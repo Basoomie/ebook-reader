@@ -63,6 +63,8 @@ export default function generateEpubHtml(
   { importHTMLFixMode, restrictImportFixToAnchor }: EpubHtmlImportOptions
 ) {
   const fallbackData = new Map<string, string>();
+  /** The manifest's pictures by id: a reading order may list a picture itself as a page. */
+  const itemIdToPictureRef: Record<string, string> = {};
   const applyImportFixes = importHTMLFixMode !== ImportHTMLFixMode.OFF;
   const selfClosingContentTagsToFix =
     applyImportFixes && !restrictImportFixToAnchor ? selfClosingContentTags : [];
@@ -85,9 +87,24 @@ export default function generateEpubHtml(
       if (item['@_properties'] === 'nav') {
         navKey = item['@_href'];
       }
+    } else if (String(item['@_media-type'] || '').startsWith('image/')) {
+      itemIdToPictureRef[item['@_id']] = item['@_href'];
     }
     return acc;
   }, {});
+
+  /**
+   * The picture a reading-order entry stands for when it names no page of text, directly or
+   * through its fallback (publishers' picture-only manga files list their page pictures as the
+   * reading order). Such an entry used to stop the import; every other entry reads as before.
+   */
+  const pictureOf = (idRef: string): string | undefined => {
+    const fallbackRef = fallbackData.get(idRef);
+
+    return itemIdToHtmlRef[idRef] || (fallbackRef && itemIdToHtmlRef[fallbackRef])
+      ? undefined
+      : itemIdToPictureRef[idRef];
+  };
 
   const blobLocations = Object.entries(data).reduce<string[]>((acc, [key, value]) => {
     const isV2Toc = key.endsWith('.ncx') && !tocData.content;
@@ -155,14 +172,19 @@ export default function generateEpubHtml(
 
   if (mainChapters.length) {
     firstChapterMatchIndex = itemRefs.findIndex((ref) =>
-      mainChapters[0].reference.includes(itemIdToHtmlRef[ref['@_idref'].split('/').pop() || ''])
+      mainChapters[0].reference.includes(
+        itemIdToHtmlRef[ref['@_idref'].split('/').pop() || ''] ?? pictureOf(ref['@_idref'])
+      )
     );
 
     if (firstChapterMatchIndex !== 0) {
       const firstRef = itemRefs[0]['@_idref'];
       const firstHTMLRef = itemIdToHtmlRef[firstRef];
       const fallbackRef = fallbackData.get(firstRef);
-      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef);
+      const reference =
+        firstHTMLRef ||
+        (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) ||
+        pictureOf(firstRef);
 
       mainChapters.unshift({
         reference,
@@ -188,7 +210,15 @@ export default function generateEpubHtml(
       htmlHref = itemIdToHtmlRef[itemIdRef];
     }
 
+    const pictureHref = htmlHref ? undefined : pictureOf(item['@_idref']);
     let contentToParse = (data[htmlHref] as string) || '';
+
+    if (pictureHref) {
+      // A page that is the picture alone, named as a text page beside the picture would name it.
+      itemIdRef = item['@_idref'];
+      htmlHref = pictureHref;
+      contentToParse = `<html><body><img src="${escapeAttribute(path.basename(pictureHref))}" alt=""/></body></html>`;
+    }
 
     for (const tagMatch of selfClosingContentTagsToFix) {
       const matches = contentToParse.match(new RegExp(`<${tagMatch}[^>]+?>`, 'gim')) || [];
@@ -333,6 +363,14 @@ function countForElement(containerEl: Node) {
   });
 
   return characterCount;
+}
+
+function escapeAttribute(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function flattenAnchorHref(el: HTMLElement) {
