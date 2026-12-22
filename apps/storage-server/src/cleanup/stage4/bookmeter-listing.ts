@@ -138,6 +138,12 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
 export const BL_RULES_VERSION = 4;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
+/** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
+const heldListing = (a: Stage4Analysis, lib: string, uuid: string): ((id: string) => boolean) => {
+  const held = a.heldElsewhere(lib, uuid);
+  return (id) => held('bookmeter', id);
+};
+
 const mangaOf = (f: BookmeterFacts): { mangaTag: boolean; pictureTag: boolean } => {
   const tags = Array.isArray(f.book.tags) ? f.book.tags : [];
   return { mangaTag: tags.includes('マンガ'), pictureTag: tags.includes('画像のみ') };
@@ -188,7 +194,16 @@ export function decideListing(
   saved: string,
   hits: BookmeterHit[],
   book: BookmeterBook,
-  opts: { mangaTag?: boolean; pictureTag?: boolean } = {},
+  opts: {
+    mangaTag?: boolean;
+    pictureTag?: boolean;
+    /**
+     * The listing another book of the library holds that is not this book by the shared ids' own
+     * test (`Stage4Analysis.heldElsewhere`: one series number, stage 3's text answer, the title
+     * with editions aside), as stage 4, More Bookmeter matches and store links already refuse it.
+     */
+    held?: (id: string) => boolean;
+  } = {},
 ): BlDecision {
   // A comic: Calibre's マンガ tag (stage 4 decides many tagged manga a picture book,
   // 'image-only', and the comic guards below it only know 'manga'), or stage 4's format unless
@@ -248,6 +263,11 @@ export function decideListing(
   });
   if (!best) return out(savedGuard ? 'adaptation' : 'keep', null);
   if (best.id === saved) return out('keep', best);
+  // Never a listing another book of the library holds (2026-12-22: 三国志 02 桃園の巻, ゴマブックス'
+  // digital part of 11, had been moved to 「三国志 (2) (吉川英治歴史時代文庫 34)」, the listing the
+  // library's own 三国志（二） of that 8-volume edition holds: an edition split another way prints
+  // the same number). Held only: the book keeps its saved listing, nothing else is picked.
+  if (opts.held?.(best.id)) return out('keep', savedHit);
   // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
   // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
   // imprint too) is left for a listing that credits one of the book's authors it does not (the
@@ -1194,7 +1214,10 @@ export class BookmeterListings {
         if (!author) {
           // No author to walk: the stored searches are all there is (counted on the card).
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(b.saved, stored, f.input, mangaOf(f));
+          const d = decideListing(b.saved, stored, f.input, {
+            ...mangaOf(f),
+            held: heldListing(a, lib, b.uuid),
+          });
           this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
           return;
         }
@@ -1391,7 +1414,10 @@ export class BookmeterListings {
         const author = bookmeterAuthor(f.input.authors);
         if (!author) {
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(saved, stored, f.input, mangaOf(f));
+          const d = decideListing(saved, stored, f.input, {
+            ...mangaOf(f),
+            held: heldListing(a, lib, r.u),
+          });
           this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
           continue;
         }
@@ -1497,12 +1523,10 @@ export class BookmeterListings {
         ah = this.authorHits(r.author, r.pages);
         pages.set(r.author, ah);
       }
-      const d = decideListing(
-        r.saved_id,
-        mergeAnswers([this.answersOf(f, null), ah]),
-        f.input,
-        mangaOf(f),
-      );
+      const d = decideListing(r.saved_id, mergeAnswers([this.answersOf(f, null), ah]), f.input, {
+        ...mangaOf(f),
+        held: heldListing(this.deps.analysis, lib, r.calibre_uuid),
+      });
       this.putBook(lib, r.calibre_uuid, r.calibre_id, r.labeled === 1, r.saved_id, d.state, d);
       p.search.decided = (p.search.decided ?? 0) + 1;
     }

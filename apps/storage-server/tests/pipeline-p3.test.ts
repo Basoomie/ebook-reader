@@ -45,9 +45,10 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     1: '12b8197f03c99084',
     2: 'bb00843c1379f6bf',
     3: 'a894b7aca5abd3f6',
-    // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
-    // for the spot check (pipeline/empty-look.ts); no decision changes.
-    4: '17c9dd27b36de35c',
+    // Re-pinned 2026-12-22: the held-listing guard only keeps a saved listing (never picks another),
+    // and a look that leaves nothing to write and nothing waiting stands in for the spot check
+    // (pipeline/empty-look.ts); no decision changes.
+    4: '97a1c6c4a9db7bdd',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {
