@@ -443,7 +443,11 @@ export class TtsJobService {
    * (per user for samples) and samples not kept within a day.
    */
   async sweep(): Promise<void> {
+    // A sweep a timer or a finished job started can run after the server closed the database
+    // (shutdown, tests): there is nothing to sweep then.
+    if (!this.db.open) return;
     const ids = await this.workdir.jobIds();
+    if (!this.db.open) return;
     const keep = new Set<number>();
     const rows = this.db
       .prepare(
