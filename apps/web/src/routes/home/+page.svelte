@@ -875,7 +875,7 @@
 <AppHeader title="Home" />
 
 <div class="{pxScreen} pb-24 pt-16 xl:pt-14" data-testid="home-page">
-  <CataloguePageHeader jp="ホーム" title="Home">
+  <CataloguePageHeader jp="ホーム" title="Home" inline>
     <div class="flex items-center gap-2">
       <!-- Search palette step 2: the header's search button replaces this one while it is on. -->
       {#if !$searchHeaderButton$}

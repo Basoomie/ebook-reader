@@ -37,7 +37,7 @@
   import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
   import ViewedGroupMenu from '$lib/components/library/viewed-group-menu.svelte';
   import { pagePath } from '$lib/data/env';
-  import { coverSize } from '$lib/library/cover-size';
+  import { STRIP_COVER_MAX, coverSize } from '$lib/library/cover-size';
   import { formatBookCharCount } from '$lib/library/char-counts';
   import { authorHref, bookDetailsHref, plural, seriesNumber } from '$lib/library/format';
   import { libraryCoverSize$ } from '$lib/library/settings';
@@ -91,7 +91,8 @@
     retry: void;
   }>();
 
-  $: size = coverSize($libraryCoverSize$);
+  // Never wider than the old slider's largest: one cover a row is for grids, not strips.
+  $: size = Math.min(STRIP_COVER_MAX, coverSize($libraryCoverSize$));
   $: books = view.status === 'ok' ? view.books : [];
   $: items = view.status === 'ok' ? (view.items ?? null) : null;
   $: heroBook = hero && books.length ? books[0] : null;
@@ -107,6 +108,18 @@
         .filter(Boolean)
         .join(' · ')
     : '';
+
+  $: heroProgressParts = heroProgress
+    ? [
+        heroProgress.words
+          ? `${heroProgress.words.read.toLocaleString('en')} / ${heroProgress.words.total.toLocaleString('en')} words`
+          : heroProgress.chars
+            ? `${heroProgress.chars.read.toLocaleString('en')} / ${heroProgress.chars.total.toLocaleString('en')} chars`
+            : '',
+        `${Math.floor(heroProgress.fraction * 100)}%`,
+        heroProgress.timeLeft ? `${heroProgress.timeLeft} left` : ''
+      ].filter(Boolean)
+    : [];
 
   function openHero() {
     if (!heroBook) return;
@@ -145,7 +158,7 @@
     {#if heroBook}
       <div class="c-hero mb-4 flex max-w-2xl gap-4 rounded p-4" data-testid="home-hero">
         <button
-          class="c-cover c-focus aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-sm sm:w-28"
+          class="c-cover c-focus aspect-[2/3] w-24 shrink-0 self-start overflow-hidden rounded-sm sm:w-28"
           aria-label={heroBook.title}
           on:click={openHero}
         >
@@ -175,18 +188,11 @@
                 style="width: {Math.round(heroProgress.fraction * 100)}%"
               />
             </div>
+            <!-- Each part stays whole; a line breaks only between parts (2026-12-22). -->
             <p class="text-xs text-c-muted" data-testid="home-hero-progress">
-              {[
-                heroProgress.words
-                  ? `${heroProgress.words.read.toLocaleString('en')} / ${heroProgress.words.total.toLocaleString('en')} words`
-                  : heroProgress.chars
-                    ? `${heroProgress.chars.read.toLocaleString('en')} / ${heroProgress.chars.total.toLocaleString('en')} chars`
-                    : '',
-                `${Math.floor(heroProgress.fraction * 100)}%`,
-                heroProgress.timeLeft ? `${heroProgress.timeLeft} left` : ''
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              {#each heroProgressParts as part, i (i)}{i ? ' · ' : ''}<span
+                  class="whitespace-nowrap">{part}</span
+                >{/each}
             </p>
           {/if}
           <div class="mt-auto pt-1">

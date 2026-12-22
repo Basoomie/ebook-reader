@@ -11,7 +11,11 @@
     COVER_SIZE_MIN,
     COVER_SIZE_START,
     COVER_SIZE_STEP,
-    coverSize
+    autoColumns,
+    columnRange,
+    columnsFor,
+    coverSize,
+    sizeForColumns
   } from '$lib/library/cover-size';
   import { coverBlurDefault, type CoverBlurDefault } from '$lib/library/cover-blur';
   import {
@@ -33,6 +37,13 @@
   export let details = true;
   /** Show "Load more while scrolling". */
   export let autoLoad = true;
+  /**
+   * The width of the cover grid in front of you (0 = not known). Known, the slider picks
+   * covers per row (2026-12-22); else it picks a width in px as before.
+   */
+  export let gridWidth = 0;
+
+  let windowWidth = 0;
 
   $: grid = $libraryView$ !== 'list';
   $: size = coverSize($libraryCoverSize$);
@@ -47,7 +58,24 @@
   function onSlider(ev: Event) {
     $libraryCoverSize$ = coverSize((ev.currentTarget as HTMLInputElement).value);
   }
+
+  $: perRow = gridWidth > 0;
+  // The page reports the width rounded (1200.8 px as 1201): a pixel less never overflows.
+  $: width = Math.max(0, gridWidth - 1);
+  $: [fewest, most] = perRow ? columnRange(width) : [1, 1];
+  $: columns = perRow
+    ? Math.min(most, Math.max(fewest, size ? columnsFor(width, size) : autoColumns(windowWidth)))
+    : 0;
+  // Left is small covers (more per row), right is large, as the px slider was.
+  $: sliderValue = most + fewest - columns;
+
+  function onPerRow(ev: Event) {
+    const value = Number((ev.currentTarget as HTMLInputElement).value);
+    $libraryCoverSize$ = sizeForColumns(width, most + fewest - value);
+  }
 </script>
+
+<svelte:window bind:innerWidth={windowWidth} />
 
 <DropdownMenu
   buttonClass="c-btn c-btn-ghost px-3"
@@ -87,22 +115,40 @@
         <span class="flex justify-between text-sm">
           <span class="font-medium">Cover size</span>
           <span class="text-c-muted" data-testid="cover-size-value"
-            >{size ? `${size} px` : 'Automatic'}</span
+            >{#if perRow}{size ? '' : 'Automatic · '}{columns} per row{:else}{size
+                ? `${size} px`
+                : 'Automatic'}{/if}</span
           >
         </span>
       </label>
-      <input
-        id="library-cover-size"
-        class="c-range h-12 w-full"
-        type="range"
-        min={COVER_SIZE_MIN}
-        max={COVER_SIZE_MAX}
-        step={COVER_SIZE_STEP}
-        value={size || COVER_SIZE_START}
-        disabled={!grid}
-        data-testid="cover-size"
-        on:input={onSlider}
-      />
+      {#if perRow}
+        <input
+          id="library-cover-size"
+          class="c-range h-12 w-full"
+          type="range"
+          min={fewest}
+          max={most}
+          step={1}
+          value={sliderValue}
+          aria-valuetext="{columns} per row"
+          disabled={!grid || fewest === most}
+          data-testid="cover-size"
+          on:input={onPerRow}
+        />
+      {:else}
+        <input
+          id="library-cover-size"
+          class="c-range h-12 w-full"
+          type="range"
+          min={COVER_SIZE_MIN}
+          max={COVER_SIZE_MAX}
+          step={COVER_SIZE_STEP}
+          value={size || COVER_SIZE_START}
+          disabled={!grid}
+          data-testid="cover-size"
+          on:input={onSlider}
+        />
+      {/if}
       <div class="flex items-center justify-between text-xs text-c-muted">
         <span>Small</span>
         <button
