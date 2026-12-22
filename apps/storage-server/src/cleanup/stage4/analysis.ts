@@ -4006,6 +4006,37 @@ export class Stage4Analysis {
     return this.extras?.get(calibreId) ?? null;
   }
 
+  private mateCache: {
+    extras: Map<number, Stage4Extras>;
+    bySeries: Map<string, number[]>;
+  } | null = null;
+  /**
+   * The books Calibre holds in the book's series, the book itself among them, by uuid; none for
+   * a book without a series. The index is made once per snapshot (one pass over its books).
+   */
+  seriesMates(libraryId: string, calibreId: number): string[] {
+    this.loadSnapshot(libraryId);
+    const extras = this.extras;
+    const series = extras?.get(calibreId)?.series;
+    if (!extras || !series) return [];
+    if (this.mateCache?.extras !== extras) {
+      const bySeries = new Map<string, number[]>();
+      for (const [id, e] of extras) {
+        if (!e.series) continue;
+        const l = bySeries.get(e.series);
+        if (l) l.push(id);
+        else bySeries.set(e.series, [id]);
+      }
+      this.mateCache = { extras, bySeries };
+    }
+    const out: string[] = [];
+    for (const id of this.mateCache.bySeries.get(series) ?? []) {
+      const u = this.snapshot?.books.get(id)?.uuid;
+      if (u) out.push(u);
+    }
+    return out;
+  }
+
   /** The reader's snapshot record of a book (loads the snapshot when it changed). */
   snapshotBook(libraryId: string, uuid: string): Stage2Book | null {
     this.loadSnapshot(libraryId);

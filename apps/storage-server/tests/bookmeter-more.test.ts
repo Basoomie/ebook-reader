@@ -21,7 +21,9 @@ import {
   bookmeterBar,
   emptyBmProgress,
   spotShares,
+  LIST_RULES,
 } from '../src/cleanup/stage4/bookmeter-more';
+import { pagesFar, pagesUnknown } from '../src/cleanup/stage4/bookmeter-pages';
 import {
   BM_PROOF_APPROVED_VERSION,
   BM_PROOF_RULES_VERSION,
@@ -135,6 +137,15 @@ function standIn(books: Map<string, Book>): Stage4Analysis {
     nativelyId: (_asin: string | null, isbn: string | null) =>
       isbn === '9784000000001' ? 'nat1' : null,
     heldElsewhere: () => () => false,
+    calibreExtras: (_lib: string, id: number) => ({
+      series: [...books.values()].find((b) => b.id === id)?.series ?? null,
+    }),
+    seriesMates: (_lib: string, id: number) => {
+      const series = [...books.values()].find((b) => b.id === id)?.series;
+      return series
+        ? [...books.values()].filter((b) => b.series === series).map((b) => b.uuid)
+        : [];
+    },
     // Another volume or the other kind of edition (wrong-volume/kind.ts): none here.
     refusesId: () => () => false,
   } as unknown as Stage4Analysis;
@@ -399,6 +410,40 @@ describe('More Bookmeter coverage: pure parts', () => {
         write: { done: 1500, total: 27267, pace: { ms: 270_000, items: 1500 } },
       }),
     ).toMatchObject({ leftMs: (270_000 / 1500) * 25767, measured: true });
+  });
+});
+
+describe('More Bookmeter coverage: a listing of another edition by its page count', () => {
+  const pictures = (n: number | null) => ({ imageOnly: true, pictures: n });
+  it('is far when a pictures-only file and the listing differ by a tenth under or 15 % over', () => {
+    // 雷火 (角川's 15 volumes in the library) against バーガーSC's 12 and the novel's listing.
+    expect(pagesFar(pictures(266), 317)).toBe(true);
+    expect(pagesFar(pictures(270), 505)).toBe(true);
+    expect(pagesFar(pictures(274), 311)).toBe(true);
+    expect(pagesFar(pictures(202), 304)).toBe(true);
+    // タブロウ・ゲート I: 秋田書店's file against あすかコミックスDX's thinner volume.
+    expect(pagesFar(pictures(194), 149)).toBe(true);
+    // The book's own listings: 雷火 8 and 13, a magazine of 106 pictures on 112 pages.
+    expect(pagesFar(pictures(266), 266)).toBe(false);
+    expect(pagesFar(pictures(266), 264)).toBe(false);
+    expect(pagesFar(pictures(106), 112)).toBe(false);
+    expect(pagesFar(pictures(90), 100)).toBe(false);
+    expect(pagesFar(pictures(89), 100)).toBe(true);
+    expect(pagesFar(pictures(114), 100)).toBe(false);
+    expect(pagesFar(pictures(115), 100)).toBe(true);
+  });
+  it('decides nothing for a book with text, an unread file or a listing without a page count', () => {
+    expect(pagesFar({ imageOnly: false, pictures: 12 }, 300)).toBe(false);
+    expect(pagesFar(null, 300)).toBe(false);
+    expect(pagesFar(pictures(null), 300)).toBe(false);
+    expect(pagesFar(pictures(0), 300)).toBe(false);
+    for (const pages of [null, undefined, 0, 1]) {
+      expect(pagesFar(pictures(258), pages)).toBe(false);
+      expect(pagesUnknown(pictures(258), pages)).toBe(true);
+    }
+    expect(pagesUnknown(pictures(258), 186)).toBe(false);
+    expect(pagesUnknown({ imageOnly: false, pictures: 12 }, 0)).toBe(false);
+    expect(pagesUnknown(null, 0)).toBe(false);
   });
 });
 
@@ -1083,6 +1128,231 @@ describe('More Bookmeter coverage: the pass', () => {
     d.noteRun(['c']);
     await runDaily(d);
     expect(rowsOf(`${LIB}#new`).map((r) => r.u)).toEqual(['c']);
+  });
+
+  it('never lists a match to another edition’s volume by its page count, nor one without a count in such a series', () => {
+    const ready = (
+      uuid: string,
+      id: number,
+      title: string,
+      series: string | null,
+      hit: { id: string; title: string; pages: number | null },
+      file: { imageOnly: boolean; pictures: number } | null,
+      key = LIB,
+      tags = ['マンガ'],
+    ) => {
+      books.set(uuid, {
+        uuid,
+        id,
+        title,
+        authors: ['藤原カムイ'],
+        tags,
+        series,
+        hits: [],
+        search: null,
+      });
+      db.prepare(
+        `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, source, hit_json, stores_json, updated_at)
+         VALUES (?, ?, ?, 0, 'ready', 'rules', ?, '{}', 0)`,
+      ).run(key, uuid, id, JSON.stringify({ ...hit, authors: ['藤原 カムイ'] }));
+      if (file)
+        db.prepare(
+          `INSERT INTO text_facts (library_id, calibre_id, calibre_uuid, file_path, chars, image_entries, image_only)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          LIB,
+          id,
+          uuid,
+          `${uuid}.epub`,
+          file.imageOnly ? 0 : 90000,
+          file.pictures,
+          file.imageOnly ? 1 : 0,
+        );
+    };
+    const pics = (n: number) => ({ imageOnly: true, pictures: n });
+    // 雷火, 角川's 15 volumes: 5 against バーガーSC (317 pages), 8 against its own listing, 14
+    // against スコラSC's listing with no page count.
+    ready(
+      'r05',
+      105,
+      '雷火 (5)',
+      '雷火',
+      { id: '41232', title: '雷火 5 (バーガーSC)', pages: 317 },
+      pics(266),
+    );
+    ready(
+      'r08',
+      108,
+      '雷火（8）',
+      '雷火',
+      { id: '11977191', title: '雷火　（8）', pages: 266 },
+      pics(266),
+    );
+    ready(
+      'r14',
+      114,
+      '雷火 (14)',
+      '雷火',
+      { id: '155795', title: '雷火 14 (スコラSC)', pages: 0 },
+      pics(258),
+    );
+    // Another series: no page count and no far match beside it.
+    ready(
+      'x01',
+      201,
+      'NEEDLESS 4',
+      'NEEDLESS',
+      { id: '494338', title: 'NEEDLESS 4 (ヤングジャンプコミックス)', pages: 0 },
+      pics(200),
+    );
+    // A book with text, and a book whose file stage 3 has not read.
+    ready(
+      't01',
+      301,
+      '物語 1',
+      '物語',
+      { id: '700', title: '物語 1 (文庫)', pages: 300 },
+      { imageOnly: false, pictures: 12 },
+    );
+    ready('s01', 250, '画集', null, { id: '600', title: '画集', pages: 43 }, pics(22), LIB, [
+      '画像のみ',
+    ]);
+    // A comic Calibre holds in no series is a volume all the same.
+    ready('c02', 251, '愛蔵版 2', null, { id: '601', title: '愛蔵版 2', pages: 388 }, pics(195));
+    ready('n01', 302, '物語 2', '物語', { id: '701', title: '物語 2 (文庫)', pages: 300 }, null);
+    // A series whose far match is the daily pass's.
+    ready(
+      'd02',
+      402,
+      '百鬼夜行抄 10巻',
+      '百鬼夜行抄',
+      { id: '576312', title: '百鬼夜行抄 10 (ソノラマコミック文庫)', pages: 258 },
+      pics(207),
+      `${LIB}#new`,
+    );
+    ready(
+      'd03',
+      403,
+      '百鬼夜行抄 11巻',
+      '百鬼夜行抄',
+      { id: '576313', title: '百鬼夜行抄 11 (ソノラマコミック文庫)', pages: null },
+      pics(205),
+    );
+
+    const p = pass();
+    // An open change of an earlier look is taken back when the match is held.
+    expect(p.proposeOne(LIB, 7, 'r08')).toBe('proposed');
+    db.prepare(
+      `UPDATE proposed_changes SET calibre_uuid = 'r05', calibre_id = 105 WHERE calibre_uuid = 'r08'`,
+    ).run();
+    const out = Object.fromEntries(
+      ['r05', 'r08', 'r14', 'x01', 's01', 'c02', 't01', 'n01', 'd03'].map((u) => [
+        u,
+        p.proposeOne(LIB, 7, u),
+      ]),
+    );
+    expect(out).toEqual({
+      r05: 'cut',
+      r08: 'proposed',
+      r14: 'cut',
+      x01: 'proposed',
+      s01: 'proposed',
+      c02: 'cut',
+      t01: 'proposed',
+      n01: 'proposed',
+      d03: 'cut',
+    });
+    expect(
+      (
+        db
+          .prepare(
+            `SELECT calibre_uuid FROM proposed_changes WHERE field = 'identifiers' ORDER BY calibre_uuid`,
+          )
+          .all() as { calibre_uuid: string }[]
+      ).map((r) => r.calibre_uuid),
+    ).toEqual(['n01', 'r08', 's01', 't01', 'x01']);
+    // The daily pass holds its own far match too (nothing it could write by itself).
+    expect(pass(true).proposeOne(LIB, 7, 'd02')).toBe('cut');
+  });
+
+  it('a Preview listed under the earlier rules lists its matches again, with a new spot check', async () => {
+    const p = pass();
+    for (let i = 0; i < 6; i++)
+      db.prepare(
+        `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, source, hit_json, stores_json, updated_at)
+         VALUES (?, ?, ?, 0, 'ready', 'rules', ?, '{}', 0)`,
+      ).run(
+        LIB,
+        'b' + i,
+        60 + i,
+        JSON.stringify({ id: String(i), title: 't', authors: [], pages: i === 0 ? 200 : null }),
+      );
+    for (let i = 0; i < 6; i++)
+      books.set('b' + i, {
+        ...books.get('b')!,
+        uuid: 'b' + i,
+        id: 60 + i,
+        ids: {},
+        series: 'S' + i,
+      });
+    const st = p.state().progress;
+    st.libraryId = LIB;
+    st.phase = 'propose';
+    db.prepare('UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?').run(
+      JSON.stringify(st),
+      LIB,
+    );
+    await runUntil(p, (ph) => ph === 'spot');
+    await p.step(); // draws
+    const listed = () =>
+      (
+        db
+          .prepare(
+            `SELECT calibre_uuid FROM proposed_changes WHERE state = 'proposed' ORDER BY calibre_uuid`,
+          )
+          .all() as { calibre_uuid: string }[]
+      ).map((r) => r.calibre_uuid);
+    const spot = () =>
+      db
+        .prepare('SELECT calibre_uuid, verdict FROM bookmeter_more_spot ORDER BY position')
+        .all() as {
+        calibre_uuid: string;
+        verdict: string | null;
+      }[];
+    expect(listed()).toEqual(['b0', 'b1', 'b2', 'b3', 'b4', 'b5']);
+    for (const s of spot()) p.setVerdict(s.calibre_uuid, 'right');
+    expect(p.state().progress.listRules).toBe(LIST_RULES);
+
+    // As the server before stored it: no listing rules recorded. Stage 3 has read b0's file:
+    // pictures only, 120 of them against the listing's 200 pages.
+    const old = p.state().progress;
+    delete old.listRules;
+    db.prepare('UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?').run(
+      JSON.stringify(old),
+      LIB,
+    );
+    db.prepare(
+      `INSERT INTO text_facts (library_id, calibre_id, calibre_uuid, file_path, chars, image_entries, image_only)
+       VALUES (?, 60, 'b0', 'b0.epub', 0, 120, 1)`,
+    ).run(LIB);
+    const again = pass();
+    await runUntil(again, () => false);
+    const now = again.state().progress;
+    expect(now.phase).toBe('spot');
+    expect(now.listRules).toBe(LIST_RULES);
+    expect(now.propose).toMatchObject({ proposed: 5, otherCut: 1 });
+    expect(listed()).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    expect(
+      spot()
+        .map((s) => s.calibre_uuid)
+        .sort(),
+    ).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    expect(spot().every((s) => s.verdict === null)).toBe(true);
+    // Once only: the marks of the new spot check stay.
+    for (const s of spot()) again.setVerdict(s.calibre_uuid, 'right');
+    await runUntil(again, () => false);
+    expect(again.state().progress.phase).toBe('spot');
+    expect(spot().every((s) => s.verdict === 'right')).toBe(true);
   });
 
   it('is cleanup.db v30 with its tables, Off by default', () => {

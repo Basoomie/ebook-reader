@@ -36,6 +36,8 @@ export interface RepairBook {
   calibreId: number;
   identifiers: Record<string, string>;
   publisher: string | null;
+  /** Calibre holds an EPUB of it (the write path writes no book without one). */
+  epub: boolean;
 }
 
 export type RepairOutcome =
@@ -43,13 +45,21 @@ export type RepairOutcome =
   | 'proposed'
   /** The book is gone from Calibre. */
   | 'gone'
+  /**
+   * The book has no EPUB: the write path writes no such book (stage 2's batches skip it), so it
+   * waits for one (the "Books without an EPUB" pass), as the RanobeDB series pass's books do.
+   */
+  | 'noepub'
   /** None of its listed values is held any more (changed or removed since the list). */
   | 'changed'
   /** The field is the user's own (an edit): never touched. */
   | 'yours'
   /** Another change of the field is open: left until it is decided. */
   | 'held'
-  /** This repair was proposed before (in any state): never proposed twice. */
+  /**
+   * An earlier repair took off or replaced one of these values already (in any state: an Undo
+   * puts it back, and the repair never takes it again). Another value of the field is not.
+   */
   | 'done';
 
 export interface RepairPlan {
@@ -106,10 +116,27 @@ export function planRepairs(
      WHERE library_id = ? AND calibre_uuid = ? AND field = ? AND state IN ('proposed', 'queued')`,
   );
   const before = db.prepare(
-    `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+    `SELECT old_json, new_json FROM proposed_changes INDEXED BY proposed_changes_book
      WHERE library_id = ? AND calibre_uuid = ? AND field = ? AND analysis_id LIKE '${DATA_REPAIR_PREFIX}%'
        AND analysis_id <> ?`,
   );
+  /** An earlier repair of the book's field took this value off or replaced it. */
+  const repairedBefore = (uuid: string, field: string, its: RepairItem[]): boolean =>
+    (
+      before.all(libraryId, uuid, field, analysisId) as {
+        old_json: string | null;
+        new_json: string | null;
+      }[]
+    ).some((r) => {
+      const o = JSON.parse(r.old_json ?? 'null') as unknown;
+      const n = JSON.parse(r.new_json ?? 'null') as unknown;
+      return its.some((it) =>
+        field === 'publisher'
+          ? o === it.value && n !== it.value
+          : (o as Record<string, string> | null)?.[it.key] === it.value &&
+            (n as Record<string, string> | null)?.[it.key] !== it.value,
+      );
+    });
   const groups = new Map<string, RepairItem[]>();
   for (const it of items) {
     const field = it.key === 'publisher' ? 'publisher' : 'identifiers';
@@ -155,8 +182,9 @@ export function planRepairs(
       plan.next = plan.items[0]?.next ?? null;
     }
     if (!plan.items.length) plan.outcome = 'changed';
+    else if (!book.epub) plan.outcome = 'noepub';
     else if (yours.get(libraryId, book.uuid, field)) plan.outcome = 'yours';
-    else if (before.get(libraryId, book.uuid, field, analysisId)) plan.outcome = 'done';
+    else if (repairedBefore(book.uuid, field, plan.items)) plan.outcome = 'done';
     else if (
       (open.all(libraryId, book.uuid, field) as { analysis_id: string | null }[]).some(
         (r) => r.analysis_id !== analysisId,
