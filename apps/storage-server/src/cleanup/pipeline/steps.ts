@@ -518,6 +518,21 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     checked: true,
   },
   {
+    id: 'cli:data-repair',
+    name: 'cli cleanup data-repair',
+    fixes:
+      'Another book’s or edition’s ids and publishers already in Calibre, from a reviewed list with proof per value (written by the round as stage 2’s changes, with Undo).',
+    files: ['data-repair.ts'],
+    loop: 'runDataRepair',
+    cli: 'data-repair',
+    daily: {
+      kind: 'source-fixed',
+      how: 'stage 4 never adds a value another book holds, another volume’s or edition’s record, or one an applied change took off (proposals.ts: heldElsewhere, otherVolume, takenOff); the loop writes only a list proposed by the cli',
+    },
+    whole: 'cli cleanup data-repair <list.tsv> --propose',
+    checked: true,
+  },
+  {
     id: 'cli:arrivals-continue',
     name: 'cli cleanup arrivals-continue',
     fixes: 'A run cut before stage 4 read its books is taken up again.',
