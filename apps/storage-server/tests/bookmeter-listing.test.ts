@@ -31,6 +31,7 @@ import {
   mergeAnswers,
   pagePace,
   replaceBookmeter,
+  storeListSold,
 } from '../src/cleanup/stage4/bookmeter-listing';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import {
@@ -252,6 +253,68 @@ describe('Bookmeter links: the pick', () => {
       pick: { id: '11087638' },
     });
     expect(decideListing('566607', [own, bunko], goma, { held: () => true }).state).toBe('keep');
+  });
+
+  it('keeps a revised edition on its own listing, and puts one back that was moved off it', () => {
+    const au = ['綾辻 行人'];
+    const book: BookmeterBook = { title: '緋色の囁き 〈新装改訂版〉', authors: ['綾辻行人'] };
+    const own = hit('16879111', '緋色の囁き 〈新装改訂版〉 (講談社文庫 あ 52-30)', au, 1305);
+    const first = hit('579011', '緋色の囁き (講談社文庫 あ 52-6)', au, 4166);
+    // On its own listing: the first edition's 4,166 registrations do not move it.
+    expect(decideListing('16879111', [own, first], book)).toMatchObject({
+      state: 'keep',
+      pick: { id: '16879111' },
+    });
+    // Moved off it before the rule: back to the edition's own.
+    expect(decideListing('579011', [own, first], book)).toMatchObject({
+      state: 'change',
+      pick: { id: '16879111' },
+    });
+    // Among the edition's own listings the most registered one.
+    const kindle = hit('17000000', '緋色の囁き 〈新装改訂版〉 (講談社文庫)', au, 12);
+    expect(decideListing('17000000', [kindle, own, first], book)).toMatchObject({
+      state: 'change',
+      pick: { id: '16879111' },
+    });
+    // No listing names the edition: the saved one stays, whatever the counts.
+    expect(
+      decideListing('17000001', [hit('17000001', '緋色の囁き', au, 3), first], book).state,
+    ).toBe('keep');
+    // 改訂版 is not 新装改訂版, and a 新装版 is the same text in another dress (decision 1).
+    const kaitei = hit('17000002', '緋色の囁き 改訂版', au, 9000);
+    expect(decideListing('16879111', [own, kaitei], book).state).toBe('keep');
+    // Put back only on a listing a store sells: one a reader made (its store list names no
+    // store) is passed over for the edition's next listing, and with none the book stays; a
+    // list nobody read proves nothing. A book already on its own listing is never asked about.
+    const sold = (map: Record<string, boolean | null>) => (id: string) => map[id] ?? null;
+    expect(
+      decideListing('579011', [own, first], book, { sold: sold({ 16879111: true }) }),
+    ).toMatchObject({
+      state: 'change',
+      pick: { id: '16879111' },
+    });
+    for (const s of [false, null])
+      expect(
+        decideListing('579011', [own, first], book, { sold: sold({ 16879111: s }) }),
+      ).toMatchObject({
+        state: 'keep',
+        pick: { id: '579011' },
+      });
+    expect(
+      decideListing('579011', [own, kindle, first], book, {
+        sold: sold({ 16879111: false, 17000000: true }),
+      }),
+    ).toMatchObject({ state: 'change', pick: { id: '17000000' } });
+    expect(decideListing('16879111', [own, first], book, { sold: () => false }).state).toBe('keep');
+    expect(storeListSold('{"resources":[]}')).toBe(false);
+    expect(storeListSold('{"resources":[{"id":1,"alphabet_name":"amazon"}]}')).toBe(true);
+    expect(storeListSold('<html>busy</html>')).toBeNull();
+    const plain: BookmeterBook = { title: '緋色の囁き 新装版', authors: ['綾辻行人'] };
+    const dress = hit('17000003', '緋色の囁き 新装版 (講談社文庫)', au, 20);
+    expect(decideListing('17000003', [dress, first], plain)).toMatchObject({
+      state: 'change',
+      pick: { id: '579011' },
+    });
   });
 
   it('takes the print listing behind a store’s tag before the title (【小説2巻】), never another volume’s', () => {
@@ -973,7 +1036,11 @@ describe('Bookmeter links: the pass', () => {
   /** Each author's listings on Bookmeter, most registered first; served 20 a page. */
   const live: Record<string, Parameters<typeof searchPage>[0]> = {};
   const asked: string[] = [];
+  /** Each listing's store list, by its id (a listing not named here is sold by one store). */
+  const storeLists: Record<string, string> = {};
   const byUrl = (url: string) => {
+    const list = /books\/(\d+)\/external_book_stores/.exec(url);
+    if (list) return storeLists[list[1]] ?? '{"resources":[{"id":1,"alphabet_name":"amazon"}]}';
     const au = decodeURIComponent(/author=([^&]*)/.exec(url)?.[1] ?? '');
     const page = Number(/page=(\d+)/.exec(url)?.[1] ?? 1);
     asked.push(`${au}#${page}`);
@@ -995,6 +1062,7 @@ describe('Bookmeter links: the pass', () => {
     planned = [];
     stamp = 1;
     for (const k of Object.keys(live)) delete live[k];
+    for (const k of Object.keys(storeLists)) delete storeLists[k];
     asked.length = 0;
     const au = ['七月 隆文'];
     // a: saved the Kindle listing; only the author's listings show the paperback (page 2).
@@ -1434,6 +1502,91 @@ describe('Bookmeter links: the pass', () => {
     expect(p.state().mode).toBe('analyse');
     await runUntil(p, () => false);
     expect(p.openSearches(LIB)).toBe(3);
+  });
+
+  it('puts a revised edition back on its own listing only when that listing’s store list proves it', async () => {
+    // Books the card had moved to the earlier edition's listing. e: its own listing is one a
+    // reader made (新版 放浪記, 2026-12-22); f: a store sells it; g: nobody read its store list;
+    // h: it names another Kindle id than the book's; i: another ISBN than the book's, the one
+    // the book got from the listing it leaves (総理の夫 新版); j: another ISBN from nowhere (the
+    // book holds 改訂第２版's).
+    const dp = (id: string) =>
+      `{"resources":[{"id":1,"alphabet_name":"amazon","url":"https://www.amazon.co.jp/dp/${id}/ref=x"}]}`;
+    const shelf = (
+      uuid: string,
+      id: number,
+      title: string,
+      ids: Record<string, string>,
+      lists: { own?: string; plain?: string },
+    ) => {
+      const author = `著者${uuid}`;
+      const [plain, own] = [`${id}001`, `${id}002`];
+      const hits = [
+        { id: plain, whole: title.replace(/^新版 /, ''), authors: [author], reg: 1751 },
+        { id: own, whole: title, authors: [author], reg: 26 },
+      ];
+      add({ uuid, id, title, authors: [author], ids: { bookmeter: plain, ...ids } }, hits);
+      live[author] = hits;
+      if (lists.own) store(`stores:${own}`, lists.own);
+      if (lists.plain) store(`stores:${plain}`, lists.plain);
+    };
+    shelf('e', 5, '新版 放浪記', {}, { own: '{"resources":[]}' });
+    shelf('f', 6, '新版 ことわざの論理', { amazon_jp: 'B00PMD1IM4' }, { own: dp('4487805031') });
+    shelf('g', 7, '新版 天命の暗号', {}, {});
+    shelf('h', 8, '新版 エルフ', { amazon_jp: 'B0G4XSTYGG' }, { own: dp('B0H35Q2DZW') });
+    shelf(
+      'i',
+      9,
+      '新版 総理の夫',
+      { isbn: '9784408553184' },
+      { own: dp('4408556289'), plain: dp('4408553182') },
+    );
+    shelf(
+      'j',
+      10,
+      '新版 中学理科',
+      { isbn: '9784046076267' },
+      { own: dp('4046047755'), plain: dp('4046012345') },
+    );
+    const states = () =>
+      Object.fromEntries(
+        rows()
+          .filter((r) => r.u >= 'e')
+          .map((r) => [r.u, r.state]),
+      );
+    const p = pass();
+    p.setMode('analyse');
+    await drive(p);
+    expect(states()).toEqual({
+      e: 'keep',
+      f: 'change',
+      g: 'keep',
+      h: 'keep',
+      i: 'change',
+      j: 'keep',
+    });
+    expect(JSON.parse(proposals().find((x) => x.u === 'f')!.new_json)).toEqual({
+      bookmeter: '6002',
+      amazon_jp: 'B00PMD1IM4',
+    });
+    // g's list was asked for, by the shared key and Bookmeter's own address; nobody waited.
+    expect(
+      db
+        .prepare(`SELECT url FROM fetch_requests WHERE site = 'bookmeter' AND key = 'stores:7002'`)
+        .get(),
+    ).toEqual({ url: 'https://bookmeter.com/api/v1/books/7002/external_book_stores.json' });
+    // Answered since: the next look puts g back; the others stay as they were decided.
+    fetchAll(byUrl);
+    p.again();
+    await drive(p);
+    expect(states()).toEqual({
+      e: 'keep',
+      f: 'change',
+      g: 'change',
+      h: 'keep',
+      i: 'change',
+      j: 'keep',
+    });
   });
 
   it('looks again from the start: a new run, its unwritten proposals gone, written ones kept', async () => {
