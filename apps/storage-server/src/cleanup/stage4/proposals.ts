@@ -92,6 +92,7 @@ const garbled = (v: unknown): boolean =>
         : false;
 import type { StoreIds } from './store-links';
 import { otherImprint } from './imprint';
+import { bwProofHold, type BwProofHold } from './bw-proof';
 import { seriesKey, spellingOf, unwrapSeries, wrappedSeries } from './series-spelling';
 import {
   PART_PLACE,
@@ -556,7 +557,13 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
             ? null
             : 'The file has text, so not image-only; the format is not confirmed',
         }
-      : ffmt0;
+      : d.trace.comicListed && ffmt0.auto
+        ? {
+            ...ffmt0,
+            auto: false,
+            reason: COMIC_LISTED_REASON,
+          }
+        : ffmt0;
   // Rules 27: a manga's or image-only book's credits (illustrator-credits.ts).
   const mangaFmt = ffmt.value !== null && MANGA_FORMATS.has(ffmt.value);
   const mangaSure = mangaFmt && ffmt.auto && !ffmt.unconfirmed;
@@ -1632,8 +1639,11 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // several volumes).
   const elsewhere: Record<string, string> = {};
   const otherEdition: Record<string, string> = {};
+  const unproven: Record<string, BwProofHold> = {};
   for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
     if (!val || ids[k] === val) continue;
+    // Rules 39: the novel's records on a picture file whose comic is listed (stage4-rules.ts).
+    if (d.trace.comicListed) continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
     if (input.takenOff?.(k, val)) continue; // taken off by a later pass: never put back
     if (input.heldElsewhere?.(k, val)) {
@@ -1659,6 +1669,18 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       otherEdition[k] = val;
       continue;
     }
+    // Rules 39: a BOOK☆WALKER id only when its own page, read, is this book's edition (bw-proof.ts:
+    // 8番出口's listing id answered "not found"; 青空文庫 files given 新潮文庫's page).
+    if (k === 'bookwalker') {
+      const why = bwProofHold(record, val, {
+        authors: book.authors,
+        illustrators: book.illustrators,
+      });
+      if (why) {
+        unproven[val] = why;
+        continue;
+      }
+    }
     ids[k] = val;
     added[k] = val;
   }
@@ -1675,6 +1697,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           added,
           ...(Object.keys(elsewhere).length ? { heldElsewhere: elsewhere } : {}),
           ...(Object.keys(otherEdition).length ? { otherImprint: otherEdition } : {}),
+          ...(Object.keys(unproven).length ? { bookwalkerUnproven: unproven } : {}),
         },
       },
       book.identifiers,
@@ -1753,6 +1776,15 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           ? 'The title is only a number: no record can be proven this book'
           : `A file of ${record.file.images ?? 0} pictures is not the novel its record is`;
       }
+  // Rules 39: a picture file on a light novel's record with a comic of its title listed: no value
+  // from the records is proven the book's (今日から俺はロリのヒモ!: the novel's blurb and
+  // illustrator, held before only because its store ids were offered to several books).
+  if (d.trace.comicListed)
+    for (const p of out)
+      if (p.class === 'auto' && !FILE_SOURCES.has(p.source) && p.field !== 'kind') {
+        p.class = 'review';
+        p.reason = COMIC_LISTED_REASON;
+      }
   // Cleanup leftovers' live Preview (2026-12-08): a book whose BOOK☆WALKER page the text pages'
   // pass set aside as another book (analysis.ts TEXT_PAGES_VERSION) had that page holding these
   // fields in review; without it, the values the stores and the models give became automatic
@@ -1783,6 +1815,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
 export const TEXT_ASIDE_HELD = new Set(['format', 'title', 'series', 'illustrator', 'description']);
 export const TEXT_ASIDE_REASON =
   "The book's BOOK☆WALKER page was another book: this field is held for review without it";
+
+/** Rules 39's hold (stage4-rules.ts comicOfTitleListed). */
+const COMIC_LISTED_REASON =
+  "A picture file on a light novel's Amazon record, and a comic of its title is listed: the novel scanned or its manga, not proven";
 
 /** Rules 28: proposals that come from the book's own file (or no record), kept by its guards. */
 const FILE_SOURCES = new Set(['file', 'colophon', 'title-fit', 'rules', 'ndl', 'generated']);

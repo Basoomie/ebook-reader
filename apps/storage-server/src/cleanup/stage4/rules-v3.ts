@@ -102,6 +102,8 @@ export interface V3Trace {
   amazonByAsin: boolean;
   ranobedbIdentified: boolean;
   lnHint: boolean;
+  /** Rules 39: a comic of the Amazon record's title is listed beside a picture file. */
+  comicListed?: boolean;
   amazon: AmazonView | null;
   ranobedb: RanobeView | null;
   cleaned: {
