@@ -295,13 +295,26 @@ describe('wrong values repaired', () => {
       .run(env.libraryId(), id, uuid).lastInsertRowid;
     expect(one(HELD)).toBe('held');
     env.cleanupDb.prepare('DELETE FROM proposed_changes WHERE id = ?').run(open);
-    env.cleanupDb
-      .prepare(
-        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
-           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
-         VALUES (2, ?, ?, ?, 'identifiers', '{}', '{}', 'data-repair', '{}', 'auto', NULL, 'undone', ?, 1, 1)`,
-      )
-      .run(env.libraryId(), id, uuid, dataRepairAnalysisId(7));
+    const earlier = (old: Record<string, string>, next: Record<string, string>) =>
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+             evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+           VALUES (2, ?, ?, ?, 'identifiers', ?, ?, 'data-repair', '{}', 'auto', NULL, 'undone', ?, 1, 1)`,
+        )
+        .run(
+          env.libraryId(),
+          id,
+          uuid,
+          JSON.stringify(old),
+          JSON.stringify(next),
+          dataRepairAnalysisId(7),
+        );
+    // An earlier repair of another value of the field does not hold this one.
+    earlier({ ...HELD, natively: 'abc' }, HELD);
+    expect(one(HELD)).toBe('proposed');
+    // One that took this very value off (then undone): never taken again.
+    earlier(HELD, {});
     expect(one(HELD)).toBe('done');
     env.cleanupDb
       .prepare(
