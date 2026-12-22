@@ -292,6 +292,7 @@
 
   // WP19a: the cover size of the Display menu (shared with the Library).
   $: gridLayout = coverGrid($libraryCoverSize$);
+  let gridWidth = 0;
   $: listClass = grid ? gridLayout.classes : '';
   $: listStyle = grid && gridLayout.style ? gridLayout.style : undefined;
 </script>
@@ -303,12 +304,14 @@
 <AppHeader title="Collections" />
 
 <div class="{pxScreen} pb-24 pt-16 xl:pt-14" data-testid="collections-page">
+  <!-- The cover grids' width, for the Display menu's covers per row. -->
+  <div class="h-0" aria-hidden="true" bind:clientWidth={gridWidth} />
   <CataloguePageHeader jp="書架" title="Collections">
     <span slot="meta" class="text-sm text-c-muted" data-testid="collections-count">
       {plural(BUILTIN_COLLECTIONS.length + mine.length, 'collection', 'collections')}
     </span>
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <LibraryDisplayMenu details={false} autoLoad={false} />
+      <LibraryDisplayMenu details={false} autoLoad={false} {gridWidth} />
       <button class="c-btn c-btn-primary" data-testid="new-collection-page" on:click={create}>
         New collection
       </button>

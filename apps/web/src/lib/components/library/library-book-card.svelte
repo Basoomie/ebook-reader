@@ -70,11 +70,12 @@
   let menuOpen = false;
 
   $: status = state && state.status !== 'unread' ? STATUS_LABELS[state.status] : '';
-  // Author names are links (WP19a); the rest of the line is text.
-  $: rest = [seriesNumber(book), formatBookCharCount(book), progress ?? status]
-    .filter(Boolean)
-    .join(' · ');
-  $: info = [authorNames(book), rest].filter(Boolean).join(' · ');
+  // Author names are links (WP19a); the rest of the line is text. Each part stays whole
+  // (2026-12-22): a part that doesn't fit in two lines is left out, never cut.
+  $: restParts = [seriesNumber(book), formatBookCharCount(book), progress ?? status].filter(
+    Boolean
+  ) as string[];
+  $: info = [authorNames(book), ...restParts].filter(Boolean).join(' · ');
   $: ribbon =
     book.series?.index !== null && book.series?.index !== undefined
       ? formatSeriesIndex(book.series.index)
@@ -94,7 +95,7 @@
   }
 </script>
 
-<li class="c-card relative min-w-0" data-testid="library-card" data-book-id={book.id}>
+<li class="c-card c-card-q relative min-w-0" data-testid="library-card" data-book-id={book.id}>
   <button
     class="c-focus block w-full rounded-sm text-left"
     aria-pressed={selectMode ? selected : undefined}
@@ -117,51 +118,57 @@
           {#if selected}<Fa icon={faCheck} />{/if}
         </span>
       {/if}
-      {#if book.source === 'upload'}
-        <span
-          class="c-badge absolute bottom-2 left-2 px-2"
-          class:hidden={selectMode}
-          title="Uploaded (not in Calibre)"
-          data-testid="uploaded-badge"
-        >
-          Uploaded
-        </span>
-      {:else if ratingText}
-        <!-- Store ratings (2026-11-25): only while sorted by one of their sorts. -->
-        <span
-          class="c-badge absolute bottom-2 left-2 px-2 text-[0.7rem]"
-          class:hidden={selectMode}
-          data-testid="card-store-rating">{ratingText}</span
-        >
-      {:else if book.nativelyLevel}
-        <!-- The Natively level (2026-11-24), bottom left as "on this device" is bottom right. -->
-        <span
-          class="c-badge absolute bottom-2 left-2 px-2 text-[0.7rem]"
-          class:hidden={selectMode}
-          data-testid="card-natively-level"
-          ><NativelyLevelTag
-            level={book.nativelyLevel}
-            variant="inline"
-            testid="card-level"
-          /></span
-        >
-      {/if}
-      {#if onDevice}
-        <!-- A download mark, not a tick: a tick read as "finished". -->
-        <span
-          class="c-badge absolute bottom-2 right-2 flex items-center gap-1.5 text-[0.7rem]"
-          title={audioOnDevice ? 'Saved on this device, with its audio' : 'Saved on this device'}
-          data-testid="on-device-badge"
-        >
-          <Fa icon={faDownload} />
-          {#if audioOnDevice}
-            <span data-testid="audio-on-device-badge"><Fa icon={faHeadphones} /></span>
-          {/if}
-          <span class="sr-only"
-            >{audioOnDevice ? 'Saved on this device, with its audio' : 'Saved on this device'}</span
+      <!-- One row for the bottom badges, so they never overlap: when both don't fit, the
+           "on this device" mark moves up above the other (2026-12-22). -->
+      <div class="c-cover-badges">
+        {#if book.source === 'upload'}
+          <span
+            class="c-badge px-2"
+            class:hidden={selectMode}
+            title="Uploaded (not in Calibre)"
+            data-testid="uploaded-badge"
           >
-        </span>
-      {/if}
+            Uploaded
+          </span>
+        {:else if ratingText}
+          <!-- Store ratings (2026-11-25): only while sorted by one of their sorts. -->
+          <span
+            class="c-badge px-2 text-[0.7rem]"
+            class:hidden={selectMode}
+            data-testid="card-store-rating">{ratingText}</span
+          >
+        {:else if book.nativelyLevel}
+          <!-- The Natively level (2026-11-24), bottom left as "on this device" is bottom right. -->
+          <span
+            class="c-badge px-2 text-[0.7rem]"
+            class:hidden={selectMode}
+            data-testid="card-natively-level"
+            ><NativelyLevelTag
+              level={book.nativelyLevel}
+              variant="inline"
+              testid="card-level"
+            /></span
+          >
+        {/if}
+        {#if onDevice}
+          <!-- A download mark, not a tick: a tick read as "finished". -->
+          <span
+            class="c-badge ml-auto flex items-center gap-1.5 text-[0.7rem]"
+            title={audioOnDevice ? 'Saved on this device, with its audio' : 'Saved on this device'}
+            data-testid="on-device-badge"
+          >
+            <Fa icon={faDownload} />
+            {#if audioOnDevice}
+              <span data-testid="audio-on-device-badge"><Fa icon={faHeadphones} /></span>
+            {/if}
+            <span class="sr-only"
+              >{audioOnDevice
+                ? 'Saved on this device, with its audio'
+                : 'Saved on this device'}</span
+            >
+          </span>
+        {/if}
+      </div>
     </div>
   </button>
   {#if progressFraction !== null}
@@ -220,16 +227,21 @@
     </svelte:element>
   {/if}
   {#if infoLine && info}
-    <div class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-c-muted" data-testid="card-info">
-      {#each book.authors as author, i (i)}<a
-          class="c-link"
-          class:pointer-events-none={selectMode}
-          href={authorLink(author.name)}
-          tabindex={selectMode ? -1 : undefined}
-          data-testid="author-link">{author.name}</a
-        >{i < book.authors.length - 1 ? ', ' : ''}{/each}{book.authors.length && rest
-        ? ' · '
-        : ''}{rest}
+    <div class="c-info mt-0.5 text-xs leading-relaxed text-c-muted" data-testid="card-info">
+      <div class="c-info-row">
+        {#if book.authors.length}
+          <span class="c-info-part c-info-authors"
+            >{#each book.authors as author, i (i)}<a
+                class="c-link"
+                class:pointer-events-none={selectMode}
+                href={authorLink(author.name)}
+                tabindex={selectMode ? -1 : undefined}
+                data-testid="author-link">{author.name}</a
+              >{i < book.authors.length - 1 ? ', ' : ''}{/each}</span
+          >
+        {/if}
+        {#each restParts as part, i (i)}<span class="c-info-part">{part}</span>{/each}
+      </div>
     </div>
   {/if}
 </li>
@@ -259,6 +271,92 @@
     line-height: 1;
     text-align: center;
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+  }
+
+  /* Narrow covers (four a row on a phone, Home's strips) get smaller badges and corner
+     buttons, so nothing on the cover overlaps (2026-12-22). */
+  .c-card-q {
+    container-type: inline-size;
+  }
+
+  .c-cover-badges {
+    position: absolute;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: flex-end;
+    gap: 0.25rem;
+  }
+
+  @container (max-width: 8.5rem) {
+    .c-cover-badges {
+      right: 0.3rem;
+      bottom: 0.3rem;
+      left: 0.3rem;
+    }
+
+    .c-cover-badges :global(.c-badge) {
+      height: 1.25rem;
+      gap: 0.25rem;
+      padding-inline: 0.375rem;
+      font-size: 0.625rem;
+    }
+
+    .c-ribbon {
+      left: 0.35rem;
+    }
+
+    .c-card-dots {
+      top: 0.25rem;
+      right: 0.25rem;
+    }
+  }
+
+  @container (max-width: 6.5rem) {
+    /* "Lv 25" instead of "Level 25". */
+    .c-cover-badges :global(.c-nlevel-word) {
+      font-size: 0;
+    }
+
+    .c-cover-badges :global(.c-nlevel-word)::before {
+      content: attr(data-short);
+      font-size: 0.625rem;
+    }
+  }
+
+  /* The details under a cover: whole parts with a dot between them, at most two lines;
+     the row's negative margin hides the dot of a part that starts a line. */
+  .c-info {
+    max-height: calc(2 * 1.625em);
+    overflow: hidden;
+  }
+
+  .c-info-row {
+    display: flex;
+    flex-wrap: wrap;
+    margin-left: -0.9em;
+  }
+
+  .c-info-part {
+    position: relative;
+    padding-left: 0.9em;
+    white-space: nowrap;
+  }
+
+  .c-info-part::before {
+    content: '·';
+    position: absolute;
+    left: 0;
+    width: 0.9em;
+    text-align: center;
+  }
+
+  .c-info-authors {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .c-cover-selected {

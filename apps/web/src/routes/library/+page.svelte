@@ -478,6 +478,7 @@
   $: grid = $libraryView$ !== 'list';
   $: infoLine = $libraryInfoLine$;
   $: gridLayout = coverGrid($libraryCoverSize$);
+  let gridWidth = 0;
   // WP19a: load the next page near the end of the list (else a "Load more" button).
   $: autoLoad = browser && $libraryAutoLoad$ && canLoadWhenVisible();
   // WP19b: the page header's label and title.
@@ -2476,6 +2477,8 @@
 <AppHeader title="Library" />
 
 <div class="{pxScreen} pb-24 pt-16 xl:pt-14" data-testid="library-page">
+  <!-- The cover grids' width, for the Display menu's covers per row. -->
+  <div class="h-0" aria-hidden="true" bind:clientWidth={gridWidth} />
   {#if connection === undefined}
     <p class="py-8">Loading…</p>
   {:else if connection === null}
@@ -2925,7 +2928,7 @@
               on:change={(ev) => onSort(ev.detail)}
             />
           {/if}
-          <LibraryDisplayMenu />
+          <LibraryDisplayMenu {gridWidth} />
           {#if !showingGroups && !reorderMode}
             <button
               class="c-btn {selectMode ? 'c-btn-primary' : 'c-btn-ghost'} px-3"

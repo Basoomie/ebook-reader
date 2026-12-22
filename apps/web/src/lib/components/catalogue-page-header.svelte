@@ -20,13 +20,24 @@
   export let titleTestid = '';
   /** A muted second name after the title (a tag's other-language label: "· Fantasy"). */
   export let titleAlt = '';
+  /**
+   * Keep the right side on the title's row at every width (2026-12-22): for a few small
+   * buttons (Home's Edit), never a search box. Without it the right side wraps under the
+   * title when the title column would be under 20rem, which on a phone left Edit alone
+   * on a line of its own under "Home".
+   */
+  export let inline = false;
 
   /** Long titles (series, collections) a step smaller, so they fit beside the search box. */
   $: long = [...title].length > 12;
 </script>
 
-<div class="flex flex-wrap items-end justify-between gap-x-8 gap-y-3 pb-4 pt-6">
-  <div class="c-header-main flex min-w-0 max-w-full flex-col gap-1">
+<div
+  class="flex items-end justify-between gap-y-3 pb-4 pt-6 {inline
+    ? 'flex-nowrap gap-x-4'
+    : 'flex-wrap gap-x-8'}"
+>
+  <div class="c-header-main flex min-w-0 max-w-full flex-col gap-1" class:c-inline={inline}>
     <div class="flex min-w-0 flex-wrap items-center gap-x-4">
       <slot name="back" />
       <span class="c-jp-label" aria-hidden="true">{jp}</span>
@@ -47,7 +58,7 @@
     </div>
     <slot name="sub" />
   </div>
-  <slot />
+  {#if inline}<div class="shrink-0"><slot /></div>{:else}<slot />{/if}
 </div>
 
 <style>
@@ -55,6 +66,10 @@
      than 20rem. */
   .c-header-main {
     flex: 1 1 20rem;
+  }
+
+  .c-header-main.c-inline {
+    flex: 1 1 0;
   }
 
   /* A title that still wraps splits into even lines, not one character on a line of its

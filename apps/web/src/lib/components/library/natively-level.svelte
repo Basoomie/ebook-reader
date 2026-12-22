@@ -28,7 +28,8 @@
   data-testid={testid}
   data-level={level.level}
   data-temporary={level.temporary ? 'true' : 'false'}
-  >Level {level.level}{#if level.temporary}<sup class="c-nlevel-mark">??</sup>{/if}</span
+  ><span class="c-nlevel-word" data-short="Lv">Level</span>
+  {level.level}{#if level.temporary}<sup class="c-nlevel-mark">??</sup>{/if}</span
 >
 
 <style>
