@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: 0e6877c252b3cbe6
+ * build: cad33b9ba962303b
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -14532,6 +14532,7 @@ var selfClosingContentTags = [
 ];
 function generateEpubHtml(data, contents, document2, contentsDirectory, { importHTMLFixMode, restrictImportFixToAnchor }) {
   const fallbackData = /* @__PURE__ */ new Map();
+  const itemIdToPictureRef = {};
   const applyImportFixes = importHTMLFixMode !== "Off" /* OFF */;
   const selfClosingContentTagsToFix = applyImportFixes && !restrictImportFixToAnchor ? selfClosingContentTags : [];
   let tocData = { type: 3, content: "" };
@@ -14545,9 +14546,15 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
       if (item["@_properties"] === "nav") {
         navKey = item["@_href"];
       }
+    } else if (String(item["@_media-type"] || "").startsWith("image/")) {
+      itemIdToPictureRef[item["@_id"]] = item["@_href"];
     }
     return acc;
   }, {});
+  const pictureOf = (idRef) => {
+    const fallbackRef = fallbackData.get(idRef);
+    return itemIdToHtmlRef[idRef] || fallbackRef && itemIdToHtmlRef[fallbackRef] ? void 0 : itemIdToPictureRef[idRef];
+  };
   const blobLocations = Object.entries(data).reduce((acc, [key, value]) => {
     const isV2Toc = key.endsWith(".ncx") && !tocData.content;
     if (isV2Toc || navKey === key) {
@@ -14599,13 +14606,15 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
   }
   if (mainChapters.length) {
     firstChapterMatchIndex = itemRefs.findIndex(
-      (ref) => mainChapters[0].reference.includes(itemIdToHtmlRef[ref["@_idref"].split("/").pop() || ""])
+      (ref) => mainChapters[0].reference.includes(
+        itemIdToHtmlRef[ref["@_idref"].split("/").pop() || ""] ?? pictureOf(ref["@_idref"])
+      )
     );
     if (firstChapterMatchIndex !== 0) {
       const firstRef = itemRefs[0]["@_idref"];
       const firstHTMLRef = itemIdToHtmlRef[firstRef];
       const fallbackRef = fallbackData.get(firstRef);
-      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef);
+      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) || (pictureOf(firstRef) ?? firstHTMLRef);
       mainChapters.unshift({
         reference,
         charactersWeight: 1,
@@ -14626,7 +14635,13 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
       itemIdRef = fallbackData.get(itemIdRef);
       htmlHref = itemIdToHtmlRef[itemIdRef];
     }
+    const pictureHref = htmlHref ? void 0 : pictureOf(item["@_idref"]);
     let contentToParse = data[htmlHref] || "";
+    if (pictureHref) {
+      itemIdRef = item["@_idref"];
+      htmlHref = pictureHref;
+      contentToParse = `<html><body><img src="${escapeAttribute(import_path_browserify2.default.basename(pictureHref))}" alt=""/></body></html>`;
+    }
     for (const tagMatch of selfClosingContentTagsToFix) {
       const matches = contentToParse.match(new RegExp(`<${tagMatch}[^>]+?>`, "gim")) || [];
       for (const match of matches) {
@@ -14728,6 +14743,9 @@ function countForElement(containerEl) {
     characterCount += getCharacterCount(node);
   });
   return characterCount;
+}
+function escapeAttribute(value) {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 function flattenAnchorHref(el) {
   Array.from(el.getElementsByTagName("a")).forEach((tag) => {
