@@ -229,6 +229,31 @@ describe('Bookmeter links: the pick', () => {
     });
   });
 
+  it('never moves a book to a listing another, different book of the library holds', () => {
+    // 三国志 02 桃園の巻 of ゴマブックス' 11 digital parts: 「三国志 (2)」 of the 8-volume 文庫 prints
+    // the same number, and the library's own 三国志（二） holds it.
+    const au = ['吉川 英治'];
+    const goma: BookmeterBook = { title: '三国志 02 桃園の巻', authors: ['吉川英治'] };
+    const own = hit('11087638', '三国志 02 桃園の巻', au, 4);
+    const bunko = hit('566607', '三国志 (2) (吉川英治歴史時代文庫 34)', au, 3025);
+    expect(decideListing('11087638', [own, bunko], goma)).toMatchObject({
+      state: 'change',
+      pick: { id: '566607' },
+    });
+    const held = (id: string): boolean => id === '566607';
+    expect(decideListing('11087638', [own, bunko], goma, { held })).toMatchObject({
+      state: 'keep',
+      pick: { id: '11087638' },
+    });
+    // Held only: nothing else is picked in its place, and the saved listing is never set aside.
+    const other = hit('9', '三国志 02 桃園の巻 (ゴマブックス)', au, 40);
+    expect(decideListing('11087638', [own, bunko, other], goma, { held })).toMatchObject({
+      state: 'keep',
+      pick: { id: '11087638' },
+    });
+    expect(decideListing('566607', [own, bunko], goma, { held: () => true }).state).toBe('keep');
+  });
+
   it('takes the print listing behind a store’s tag before the title (【小説2巻】), never another volume’s', () => {
     // japanese-library 7030, 2026-12-21: off its audiobook listing to a reader-made duplicate of
     // 13 registrations, because the print listing readers log reads as another title.
@@ -854,6 +879,8 @@ describe('Bookmeter links: the pass', () => {
       bookmeterFacts: (_lib: string, uuid: string) => facts(uuid),
       // No choices on the list of two editions (Ids on several books).
       chosenAway: () => () => false,
+      // No listing held by another book of the library.
+      heldElsewhere: () => () => false,
       snapshotBook: (_lib: string, uuid: string) => {
         const b = books.get(uuid);
         return b
