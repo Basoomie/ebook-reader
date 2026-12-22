@@ -144,7 +144,12 @@ import {
 // is not added as the book's id (imprint.ts otherImprint, proposals.ts: 雪国, 角川文庫's file offered
 // 新潮文庫's page once Ids of another volume had taken the manga's page off); decided again so the
 // open proposal goes. Measured as a deploy decides, before and after on one copy: that 1 change.
-export const STAGE4_RULES_VERSION = 38;
+// 39 (2026-12-22, stage 4 On): a BOOK☆WALKER id only when its own page, read, is the book's
+// edition (bw-proof.ts: no page, a 青空文庫 file on another label, a credited person the book and
+// its file never name: 8番出口's dead listing id, ヰタ・セクスアリス, 父と子, 阿Q正伝, 夢十夜), and a
+// picture file on a light novel's Amazon record with a comic of its title listed keeps its format
+// in review without the record's ids (今日から俺はロリのヒモ!). Holds only.
+export const STAGE4_RULES_VERSION = 39;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in
@@ -163,6 +168,31 @@ const KIND_NAME: Record<EditionKind, Kind> = {
   special: 'special edition',
   omnibus: 'omnibus',
 };
+
+/** A store title's work: brackets (labels, editions), a comic set's words and the number aside. */
+function workOf(t: string | null | undefined): string {
+  return nfkc(t ?? '')
+    .replace(/[(（[【［][^)）\]】］]*[)）\]】］]/gu, '')
+    .replace(/コミック\s*(?:全|\d).*$/u, '')
+    .replace(/[\s!！?？・:：]/gu, '')
+    .replace(/\d+$/u, '')
+    .toLowerCase();
+}
+
+/**
+ * Amazon's or BOOK☆WALKER's search results list a comic (its title names コミック/COMIC) of the
+ * same work as the Amazon record's title (rules 39).
+ */
+export function comicOfTitleListed(r: RefRecord, title: string | null | undefined): boolean {
+  const w = workOf(title);
+  if (w.length < 2) return false;
+  const list = (x: unknown): [unknown, string][] =>
+    ((x as { search_candidates?: [unknown, string][] } | null | undefined)?.search_candidates ??
+      []) as [unknown, string][];
+  return [...list(r.amazon), ...list(r.bookwalker)].some(
+    ([, t]) => /コミック|COMIC/iu.test(nfkc(t ?? '')) && workOf(t) === w,
+  );
+}
 
 /** Amazon's menu path says manga (rules v3's own test), and not ライトノベル. */
 export function amazonSaysManga(breadcrumbs: readonly string[] | null | undefined): boolean {
@@ -186,6 +216,8 @@ export interface Stage4Decision {
   /** Why an Amazon match was set aside. */
   amazonRejected: string | null;
   kindMarker: string | null;
+  /** Rules 39: a picture file on a light novel's Amazon record with a comic of its title listed. */
+  comicListed?: boolean;
   trace: V3Trace;
 }
 
@@ -215,6 +247,20 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
     values.fmt = 'light novel' as Format;
   }
 
+  let comicListed = false;
+  // Rules 39: a picture file read as image-only on a light novel's Amazon record, where the
+  // stores list a comic of the same title, is the novel scanned or its manga: neither proven
+  // (今日から俺はロリのヒモ!: a manga given the novel's Amazon id and 画像のみ). Marked only: the
+  // decision stays as it was (the models' answers combine with it as before) and proposals.ts
+  // keeps the format in review and adds no store id.
+  if (
+    values.fmt === 'image-only' &&
+    trace.amazonIdentified &&
+    (ap?.breadcrumbs || []).join(' ').includes('ライトノベル') &&
+    comicOfTitleListed(r, ap?.title)
+  )
+    comicListed = true;
+
   mangaCredits(values, auto, trace, r);
 
   const titles = [r.file.opf_title, r.calibre.cal_title];
@@ -230,7 +276,15 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
   auto.kind = true;
 
   const numberGuess = guessNumber(values, trace, r, k.kind);
-  return { values, auto, numberGuess, amazonRejected, kindMarker: k.marker, trace };
+  return {
+    values,
+    auto,
+    numberGuess,
+    amazonRejected,
+    kindMarker: k.marker,
+    trace,
+    ...(comicListed ? { comicListed } : {}),
+  };
 }
 
 /**
