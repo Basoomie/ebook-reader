@@ -210,6 +210,15 @@ describe('More Bookmeter matches: the card text', () => {
     expect(lines).toContain('Store lists: 100 of 28,117 read (2 failed: the Bookmeter id alone).');
   });
 
+  it('says how many matches are not listed as another edition by their page count', () => {
+    expect(bookmeterLines(status()).some((l) => l.includes('not listed'))).toBe(false);
+    const s = status();
+    s.progress.propose.otherCut = 46;
+    expect(bookmeterLines(s)).toContain(
+      "46 not listed: the listing's page count is far from the book's file (another edition's volume), or it gives none in a series where that happened."
+    );
+  });
+
   it("says the spot check's state and when On can be switched on", () => {
     expect(spotLine(status())).toBe('');
     expect(spotLine(status({ spot: { size: 50, right: 40, wrong: 1, open: 9 } }))).toBe(

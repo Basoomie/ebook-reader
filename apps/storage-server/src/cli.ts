@@ -1182,6 +1182,7 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
           const pub = snap.prepare(
             'SELECT p.name FROM publishers p JOIN books_publishers_link l ON l.publisher = p.id WHERE l.book = ?',
           );
+          const epub = snap.prepare("SELECT 1 FROM data WHERE book = ? AND upper(format) = 'EPUB'");
           plans = repair.planRepairs(
             db,
             libraryId,
@@ -1197,6 +1198,7 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
                 calibreId: b.id,
                 identifiers: idents,
                 publisher: (pub.get(id) as { name: string } | undefined)?.name ?? null,
+                epub: epub.get(id) !== undefined,
               };
             },
             aid,

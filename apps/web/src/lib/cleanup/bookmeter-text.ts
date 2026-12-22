@@ -54,7 +54,14 @@ export interface BookmeterStatus {
     };
     second: { books: number; asked: number; found: number };
     stores: { asked: number; answered: number; failed: number };
-    propose: { proposed: number; held: number; nothing: number; yours: number };
+    propose: {
+      proposed: number;
+      held: number;
+      nothing: number;
+      yours: number;
+      /** Not listed: the listing is another edition's volume by its page count. */
+      otherCut?: number;
+    };
     spot: { drawnAt: number | null; size: number };
     write: { waiting: string | null; batches: string[]; finishedAt: number | null };
     labeled: { matches: number; flagged: { calibreId: number; why: string[] }[] } | null;
@@ -248,6 +255,10 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
     );
   if (p.propose.held)
     out.push(`${n(p.propose.held)} wait: another change of their store links is still open.`);
+  if (p.propose.otherCut)
+    out.push(
+      `${n(p.propose.otherCut)} not listed: the listing's page count is far from the book's file (another edition's volume), or it gives none in a series where that happened.`
+    );
   if (p.labeled)
     out.push(
       `Labeled books: ${n(p.labeled.matches)} new matches; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`

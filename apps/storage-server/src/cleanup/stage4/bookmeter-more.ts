@@ -56,6 +56,7 @@ import {
   type ProofCandidate,
   type ProofKind,
 } from './bookmeter-proof';
+import { pagesFar, pagesUnknown, type FilePictures } from './bookmeter-pages';
 import { plainMatch } from './bookmeter-plain';
 import { chosenDecision, judge, mainTitle, type Check, type Gold } from './bookmeter-rules';
 import type { FetchQueue } from './queue';
@@ -91,6 +92,8 @@ export type BmSource = 'rules' | 'ai' | 'second';
 
 /** The spot check's size and its bar (design: 50 books, at most 1 wrong). */
 export const SPOT_SIZE = 50;
+/** How long a series' answer "one of its matches is far" is kept before it is read again. */
+const FAR_SERIES_MS = 30_000;
 export const SPOT_MAX_WRONG = 1;
 /**
  * The pass's requests wait behind everything else in the queue (the daily new arrivals' first):
@@ -246,12 +249,26 @@ export const NEAR_MULTI_SPEC: AiStageSpec<NearMultiEvidence, 'primary' | 'second
  * finished before it asks those books again once (reaskStep).
  */
 export const NEAR_VERSION = 2;
+/**
+ * The rules a match is listed by (2: never another edition's volume by its page count,
+ * bookmeter-pages.ts). A Preview that listed its matches under an earlier version and has not
+ * started writing lists them again: its spot check is drawn anew from what is still listed.
+ */
+export const LIST_RULES = 2;
 const MULTI = 'several';
 /**
  * The rules the daily pass's write step writes by (2: the same-title rule beside the two-proof
  * rule). A pass that finished its write step under an earlier version runs that step once more.
  */
 export const DAILY_WRITE_RULES = 2;
+
+/** What proposing one match came to (`cut`: another edition's volume, bookmeter-pages.ts). */
+export type ProposeOutcome = 'proposed' | 'held' | 'nothing' | 'yours' | 'gone' | 'written' | 'cut';
+
+function tally(p: BmProgress, o: ProposeOutcome): void {
+  if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
+  else if (o === 'cut') p.propose.otherCut = (p.propose.otherCut ?? 0) + 1;
+}
 /** A match the daily pass writes by itself: proven twice, or by the same-title rule. */
 const SELF_WRITING = `(json_extract(hit_json, '$.proof') IS NOT NULL OR json_extract(hit_json, '$.plain') IS NOT NULL)`;
 /** The same-title rule's matches (never one proven twice). */
@@ -322,7 +339,11 @@ export interface BmProgress {
   };
   second: { books: number; asked: number; found: number; rate: Rate | null; enqueued: boolean };
   stores: { asked: number; answered: number; failed: number; rate: Rate | null; enqueued: boolean };
-  propose: { proposed: number; held: number; nothing: number; yours: number };
+  /**
+   * `otherCut`: matches not listed because the listing is another edition's volume by its page
+   * count (bookmeter-pages.ts).
+   */
+  propose: { proposed: number; held: number; nothing: number; yours: number; otherCut?: number };
   spot: { drawnAt: number | null; size: number; notified: boolean };
   write: {
     rebuilt: boolean;
@@ -344,6 +365,8 @@ export interface BmProgress {
   finishedAt: number | null;
   /** NEAR_VERSION the near misses were decided with (missing = 1). */
   nearVersion?: number;
+  /** LIST_RULES the matches were listed by (missing = 1). */
+  listRules?: number;
   /** The one-time re-ask of a finished Preview's near misses (reaskStep). */
   reask?: { cursor: string; asked: number } | null;
   /** The daily pass: the library's books added since the card's own run were taken in once. */
@@ -393,6 +416,7 @@ export function emptyBmProgress(run = 1, libraryId: string | null = null): BmPro
     times: {},
     finishedAt: null,
     nearVersion: NEAR_VERSION,
+    listRules: LIST_RULES,
     reask: null,
   };
 }
@@ -426,7 +450,14 @@ export function getBmState(db: Database.Database, libraryId: string): BmState {
     libraryId: r.library_id,
     mode: r.mode,
     // A run saved before NEAR_VERSION existed was decided with version 1 (not the default).
-    progress: stored.phase ? { ...base, ...stored, nearVersion: stored.nearVersion ?? 1 } : base,
+    progress: stored.phase
+      ? {
+          ...base,
+          ...stored,
+          nearVersion: stored.nearVersion ?? 1,
+          listRules: stored.listRules ?? 1,
+        }
+      : base,
     pausedReason: r.paused_reason,
     pausedDetail: r.paused_detail,
     updatedAt: r.updated_at,
@@ -590,6 +621,13 @@ export class BookmeterMore {
       return 'more';
     }
     if (p.phase === 'done') return 'idle';
+    if (!this.scoped && p.phase === 'spot' && (p.listRules ?? 1) < LIST_RULES) {
+      // Listed under earlier rules and nothing written yet: listed again, the spot check anew.
+      this.db.prepare('DELETE FROM bookmeter_more_spot WHERE library_id = ?').run(this.lib());
+      p.spot = { drawnAt: null, size: 0, notified: false };
+      this.next(p, 'propose');
+      this.deps.log?.('More Bookmeter matches: the matches are listed again under the new rules');
+    }
     p.startedAt ??= Date.now();
     p.phaseStartedAt ??= Date.now();
     const t = performance.now();
@@ -1304,11 +1342,7 @@ export class BookmeterMore {
    * snapshot: stage 4's add-only keys (proposals.ts; never an id Calibre already has). Its earlier
    * open row is replaced. Held when another pass's identifiers change of the book is open.
    */
-  proposeOne(
-    lib: string,
-    run: number,
-    uuid: string,
-  ): 'proposed' | 'held' | 'nothing' | 'yours' | 'gone' | 'written' {
+  proposeOne(lib: string, run: number, uuid: string): ProposeOutcome {
     const db = this.db;
     const row = db
       .prepare(
@@ -1363,8 +1397,10 @@ export class BookmeterMore {
       (isbn) => this.deps.analysis.nativelyId(hit.asin ?? null, isbn),
       (k, v) => held(k, v) || refused(k, v),
     );
+    // Never a listing that is another edition's volume by its page count (bookmeter-pages.ts).
+    const cut = this.otherCut(lib, uuid, book.calibreId, hit.pages);
     const now = Date.now();
-    let out: 'proposed' | 'held' | 'nothing' | 'yours' = 'proposed';
+    let out: 'proposed' | 'held' | 'nothing' | 'yours' | 'cut' = 'proposed';
     db.transaction(() => {
       // The earlier open row is replaced; a set-aside row stays (a batch may point at it).
       for (const m of mine)
@@ -1373,6 +1409,7 @@ export class BookmeterMore {
             'DELETE FROM proposed_changes WHERE id = ? AND state = ? AND batch_id IS NULL',
           ).run(m.id, 'proposed');
       if (yours) out = 'yours';
+      else if (cut) out = 'cut';
       else if (!Object.keys(added).length) out = 'nothing';
       else if (other) out = 'held';
       if (out !== 'proposed') return;
@@ -1404,6 +1441,64 @@ export class BookmeterMore {
     return out;
   }
 
+  /** What stage 3 read from the book's file; null when it has not read it (or could not). */
+  private filePictures(lib: string, uuid: string): FilePictures | null {
+    const r = this.db
+      .prepare(
+        `SELECT image_only, image_entries FROM text_facts
+         WHERE library_id = ? AND calibre_uuid = ? AND error IS NULL`,
+      )
+      .get(lib, uuid) as { image_only: number; image_entries: number | null } | undefined;
+    return r ? { imageOnly: r.image_only === 1, pictures: r.image_entries } : null;
+  }
+
+  private farCache = new Map<string, { at: number; far: boolean }>();
+  /**
+   * Another volume of the book's series has a match (either pass's) whose listing's page count
+   * is far from that book's own pictures. Point reads of the series' own books only (a query
+   * over every match's file facts took 4.5 s on japanese-library); kept for FAR_SERIES_MS.
+   */
+  private seriesHasFar(lib: string, calibreId: number): boolean {
+    const a = this.deps.analysis;
+    const series = a.calibreExtras(lib, calibreId)?.series;
+    if (!series) return false;
+    const key = `${lib}\n${series}`;
+    const c = this.farCache.get(key);
+    if (c && Date.now() - c.at < FAR_SERIES_MS) return c.far;
+    const match = this.db.prepare(
+      `SELECT json_extract(hit_json, '$.pages') AS pages FROM bookmeter_more_books
+       WHERE library_id = ? AND calibre_uuid = ? AND state = 'ready' AND hit_json IS NOT NULL`,
+    );
+    let far = false;
+    for (const u of a.seriesMates(lib, calibreId)) {
+      for (const k of [lib, `${lib}${BM_NEW_KEY}`]) {
+        const m = match.get(k, u) as { pages: number | null } | undefined;
+        if (m && pagesFar(this.filePictures(lib, u), m.pages)) far = true;
+      }
+      if (far) break;
+    }
+    if (this.farCache.size > 5000) this.farCache.clear();
+    this.farCache.set(key, { at: Date.now(), far });
+    return far;
+  }
+
+  /**
+   * The match is another edition's volume by its page count (bookmeter-pages.ts): the book is in
+   * a series or a comic, and the listing's pages are far from the file's pictures, or the listing gives no
+   * page count and another volume of the series has such a match.
+   */
+  private otherCut(lib: string, uuid: string, calibreId: number, pages: number | null): boolean {
+    // Only a volume can be another cut's volume: a book Calibre holds in a series, or a comic
+    // (Calibre's マンガ tag) it holds in none. Any other single book's page count differs from
+    // its listing's for other reasons: a digital issue, a picture book, a scan of spreads.
+    const series = !!this.deps.analysis.calibreExtras(lib, calibreId)?.series;
+    if (!series && !this.deps.analysis.snapshotBook(lib, uuid)?.tags.includes('マンガ'))
+      return false;
+    const file = this.filePictures(lib, uuid);
+    if (pagesFar(file, pages)) return true;
+    return series && pagesUnknown(file, pages) && this.seriesHasFar(lib, calibreId);
+  }
+
   private proposeStep(p: BmProgress, lib: string): BmStep {
     const rows = this.db
       .prepare(
@@ -1412,7 +1507,10 @@ export class BookmeterMore {
       )
       .all(lib, p.cursor) as { calibre_uuid: string }[];
     // Counted afresh by each pass (a re-ask proposes every book again).
-    if (p.cursor === '') p.propose = { proposed: 0, held: 0, nothing: 0, yours: 0 };
+    if (p.cursor === '') {
+      p.propose = { proposed: 0, held: 0, nothing: 0, yours: 0 };
+      p.listRules = LIST_RULES;
+    }
     if (!rows.length) {
       this.labeledLine(p, lib);
       this.next(p, 'spot');
@@ -1424,7 +1522,7 @@ export class BookmeterMore {
       if (performance.now() - t0 > SLICE_MS) break;
       p.cursor = r.calibre_uuid;
       const o = this.proposeOne(lib, p.run, r.calibre_uuid);
-      if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
+      tally(p, o);
     }
     return 'more';
   }
@@ -1576,7 +1674,7 @@ export class BookmeterMore {
         if (performance.now() - t0 > SLICE_MS) break;
         p.cursor = r.calibre_uuid;
         const o = this.proposeOne(lib, p.run, r.calibre_uuid);
-        if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
+        tally(p, o);
       }
       return 'more';
     }
@@ -1862,7 +1960,7 @@ export class BookmeterMore {
         if (performance.now() - t0 > SLICE_MS) break;
         p.cursor = r.calibre_uuid;
         const o = this.proposeOne(lib, p.run, r.calibre_uuid);
-        if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
+        tally(p, o);
       }
       return 'more';
     }
@@ -2684,7 +2782,12 @@ export function bookmeterBar(
     case 'propose':
       return {
         phase: 'propose',
-        done: p.propose.proposed + p.propose.held + p.propose.nothing + p.propose.yours,
+        done:
+          p.propose.proposed +
+          p.propose.held +
+          p.propose.nothing +
+          p.propose.yours +
+          (p.propose.otherCut ?? 0),
         total: null,
         leftMs: null,
         measured: false,

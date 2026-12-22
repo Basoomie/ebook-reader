@@ -172,6 +172,7 @@ describe('wrong values repaired', () => {
       calibreId,
       identifiers: r.identifiers,
       publisher: r.publisher,
+      epub: true,
     };
   };
   const deps = () => ({
@@ -275,17 +276,19 @@ describe('wrong values repaired', () => {
     });
   });
 
-  it("leaves a value no longer held, the user's field, an open change and an earlier run's", () => {
-    const one = (values: Record<string, string>) =>
+  it("leaves a value no longer held, a book without an EPUB, the user's field, an open change and an earlier run's", () => {
+    const one = (values: Record<string, string>, epub = true) =>
       planRepairs(
         env.cleanupDb,
         env.libraryId(),
         [{ calibreId: id, key: 'isbn', value: WRONG_ISBN, next: '', proof: 'p' }],
-        () => ({ uuid, calibreId: id, identifiers: values, publisher: null }),
+        () => ({ uuid, calibreId: id, identifiers: values, publisher: null, epub }),
         AID,
       )[0].outcome;
     expect(one({ isbn: '9784000000000' })).toBe('changed');
     expect(one(HELD)).toBe('proposed');
+    // A book without an EPUB waits for one: the write path writes no such book.
+    expect(one(HELD, false)).toBe('noepub');
     const open = env.cleanupDb
       .prepare(
         `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
