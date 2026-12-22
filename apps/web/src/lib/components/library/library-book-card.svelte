@@ -34,6 +34,7 @@
   import LibraryBookMenu from './library-book-menu.svelte';
   import NativelyLevelTag from './natively-level.svelte';
   import { cardRatingParts } from '$lib/library/store-ratings';
+  import { libraryTitleMode$ } from '$lib/library/settings';
 
   export let book: CatalogBook;
   export let thumbnailUrl: string;
@@ -215,25 +216,28 @@
     </div>
   {/if}
   <!-- WP19c: the title opens the book's details (in select mode it selects, as the cover). -->
-  <svelte:element
-    this={selectMode ? 'button' : 'a'}
-    class="c-title c-focus mt-1.5 min-h-[2.75rem] w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
-    href={selectMode ? undefined : detailsHref}
-    tabindex={selectMode ? -1 : undefined}
-    role={selectMode ? 'button' : undefined}
-    data-testid="card-title"
-    on:click={onTitleClick}
-  >
-    {#if state?.favorite}
-      <span
-        class="mr-0.5 inline-block align-[-1px] text-c-seal"
-        title="Favorite"
-        data-testid="favorite-mark"
-      >
-        <Fa icon={faStar} size="xs" />
-      </span>
-    {/if}{book.title}
-  </svelte:element>
+  {#if $libraryTitleMode$ !== 'hide'}
+    <svelte:element
+      this={selectMode ? 'button' : 'a'}
+      class="c-focus c-title mt-1.5 block w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
+      class:c-title-clamp={$libraryTitleMode$ === 'truncate'}
+      href={selectMode ? undefined : detailsHref}
+      tabindex={selectMode ? -1 : undefined}
+      role={selectMode ? 'button' : undefined}
+      data-testid="card-title"
+      on:click={onTitleClick}
+    >
+      {#if state?.favorite}
+        <span
+          class="mr-0.5 inline-block align-[-1px] text-c-seal"
+          title="Favorite"
+          data-testid="favorite-mark"
+        >
+          <Fa icon={faStar} size="xs" />
+        </span>
+      {/if}{book.title}
+    </svelte:element>
+  {/if}
   {#if infoLine && info}
     <div class="c-info mt-0.5 text-xs leading-relaxed text-c-muted" data-testid="card-info">
       <div class="c-info-row">
@@ -255,6 +259,17 @@
 </li>
 
 <style>
+  /* Truncate: two lines at most and always the height of two, so every card's title is even.
+     (Tailwind's line-clamp can't be used: its display is overridden by `block`.) */
+  .c-title-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    height: calc(2 * 1.375em + 0.25rem);
+  }
+
   .c-ribbon {
     position: absolute;
     top: 0;
@@ -274,15 +289,6 @@
      buttons, so nothing on the cover overlaps (2026-12-22). */
   .c-card-q {
     container-type: inline-size;
-  }
-
-  /* At most two lines (the old line-clamp-2 lost to "block" and never cut a title). */
-  .c-title {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
   }
 
   /* Both badges on one row, never wrapped, shrunk or overlapping; the text stays at least
@@ -315,13 +321,7 @@
   }
 
   @container (max-width: 8.5rem) {
-    /* Four a row on a phone: a smaller title, three lines of it. */
-    .c-title {
-      font-size: 13px;
-      -webkit-line-clamp: 3;
-      line-clamp: 3;
-    }
-
+    /* Four a row on a phone: a title a step smaller, so fewer words break onto new lines. */
     .c-cover-badges {
       right: 0.25rem;
       bottom: 0.25rem;
@@ -355,6 +355,13 @@
       height: 1px;
       overflow: hidden;
       clip-path: inset(50%);
+    }
+  }
+
+  @container (max-width: 6.25rem) {
+    /* Four a row on a phone: a title a step smaller, so fewer words break onto new lines. */
+    .c-title {
+      font-size: 13px;
     }
   }
 

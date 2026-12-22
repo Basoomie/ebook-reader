@@ -47,6 +47,17 @@ export const libraryView$ = writableStringLocalStorageSubject<'grid' | 'list'>()
 export const libraryInfoLine$ = writableBooleanLocalStorageSubject()('libraryInfoLine', true);
 
 /**
+ * Titles under book covers in the grids (per device): 'show' (the whole title, the default),
+ * 'hide' (no title; the cover and the details line stay) or 'truncate' (two lines at most, so
+ * every card's title has the same height and rows stay even).
+ */
+export type LibraryTitleMode = 'show' | 'hide' | 'truncate';
+export const libraryTitleMode$ = writableStringLocalStorageSubject<LibraryTitleMode>()(
+  'libraryTitleMode',
+  'show'
+);
+
+/**
  * WP19a: the last book sort picked outside a series or a manual collection ("title-asc";
  * '' = date added, newest first). See lib/library/sort.ts.
  */
