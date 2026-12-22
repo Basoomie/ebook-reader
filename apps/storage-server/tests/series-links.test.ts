@@ -21,8 +21,12 @@ import {
 } from '../src/cleanup/series-links/pass';
 import {
   nativelyOtherAuthor,
+  nativelyPageIds,
+  nativelyPageNames,
   otherSubtitle,
   pickNativelyItem,
+  pictureBookOfText,
+  untaggedOtherForm,
 } from '../src/cleanup/series-links/natively-series';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -131,6 +135,87 @@ describe('store links in a series: small parts', () => {
     ).toBeNull();
     expect(otherTranslation(null)).toBeNull();
   });
+  it('by its number alone a book never takes the page of an edition cut into other volumes', () => {
+    // manga-library 8042, 7920 and 6996, 2026-12-21 (the pages read on Natively).
+    const pick = (itemTitle: string, title: string, series: string, index: number) =>
+      pickNativelyItem([{ id: 'cccc000001', num: index, title: itemTitle }], {
+        title,
+        series,
+        index,
+      });
+    const moon = '美少女戦士セーラームーン';
+    expect(pick(`${moon}新装版 7`, `${moon} 7`, moon, 7)).toBeNull();
+    expect(
+      pick('ドラえもん(3) 藤子・F・不二雄大全集', 'ドラえもん（3）', 'ドラえもん', 3),
+    ).toBeNull();
+    const eighth = '世界八番目の不思議';
+    expect(pick(`${eighth} 1`, `${eighth}【分冊版】 1`, eighth, 1)).toBeNull();
+    // Both name the edition (the title or Calibre's series), or neither does: picked as before.
+    expect(pick(`${moon}新装版 7`, `${moon} 新装版 7`, moon, 7)?.id).toBe('cccc000001');
+    expect(pick(`${moon}新装版 7`, `${moon} 7`, `${moon} 新装版`, 7)?.id).toBe('cccc000001');
+    expect(pick(`${moon} 7`, `${moon}（7）`, moon, 7)?.id).toBe('cccc000001');
+    // An edition of the same volumes says nothing.
+    expect(pick('犬になったら(9)', '犬になったら（9）【特装版】', '犬になったら', 9)?.id).toBe(
+      'cccc000001',
+    );
+  });
+
+  it('a Natively page proves a volume only by an ISBN or Amazon id the book holds', () => {
+    const page = (isbn13: string | null, amazon: string[]) =>
+      [
+        isbn13
+          ? `<div class="book-meta-label">ISBN13:</div><div class="book-meta-value">${isbn13}</div>`
+          : '',
+        ...amazon.map(
+          (a) =>
+            `<a class="where-to-find-url" href="https://www.amazon.co.jp/dp/${a}/ref=nosim?tag=x">Amazon</a>`,
+        ),
+        // The series' blurb names volume 1's Amazon page: not this book's.
+        '\\"sourceUrl\\":\\"https://www.amazon.co.jp/dp/B0SERIES01/ref=nosim\\"',
+      ].join('');
+    const ids = nativelyPageIds(page('9784575721546', ['4575721549', 'B009DYOHBM']));
+    expect(ids).toEqual({ isbns: ['9784575721546'], amazon: ['4575721549', 'B009DYOHBM'] });
+    // The book's ISBN (also written as ISBN-10 or with dashes), or any Amazon id it holds.
+    expect(nativelyPageNames({ isbn: '9784575721546' }, ids)).toBe(true);
+    expect(nativelyPageNames({ isbn: '978-4-575-72154-6' }, ids)).toBe(true);
+    expect(nativelyPageNames({ 'mobi-asin': 'B009DYOHBM' }, ids)).toBe(true);
+    // Another edition's ISBN, an id the page names only in the series' blurb, or no id at all.
+    expect(nativelyPageNames({ isbn: '9784575933406', amazon_jp: 'B0SERIES01' }, ids)).toBe(false);
+    expect(nativelyPageNames({ bookmeter: '123', google: 'abc' }, ids)).toBe(false);
+    // A page that lists only a print book's Amazon link names that book's ISBN.
+    expect(
+      nativelyPageNames({ isbn: '9784063348422' }, nativelyPageIds(page(null, ['4063348423']))),
+    ).toBe(true);
+  });
+
+  it('a book with no format tag never takes the other form’s Natively page', () => {
+    // manga-library 7883 さくら荘のペットな彼女3: a scan of the manga, no tag, the light novel's page.
+    expect(untaggedOtherForm([], 0, 'text')).toBe(true);
+    expect(untaggedOtherForm(['コメディ'], 1200, 'text')).toBe(true);
+    expect(untaggedOtherForm([], 150_000, 'comic')).toBe(true);
+    // The same form, an unknown type or count, a tagged book (the kind rule's) and scans: not judged.
+    expect(untaggedOtherForm([], 0, 'comic')).toBe(false);
+    expect(untaggedOtherForm([], 150_000, 'text')).toBe(false);
+    expect(untaggedOtherForm([], 0, null)).toBe(false);
+    expect(untaggedOtherForm([], null, 'text')).toBe(false);
+    expect(untaggedOtherForm(['マンガ'], 0, 'text')).toBe(false);
+    expect(untaggedOtherForm(['画像のみ'], 0, 'text')).toBe(false);
+  });
+
+  it('a picture book never takes a text book’s Natively page that lacks one of its authors', () => {
+    // manga-library 4310 ありふれた職業で世界最強 1: the manga, tagged 画像のみ, the light novel's page.
+    const manga = ['RoGa', '白米良', 'たかやKi'];
+    expect(pictureBookOfText(['画像のみ'], manga, ['白米良'], 'text')).toBe(true);
+    // A scan of the text book itself (manga-library 26, a children's book), under any spelling.
+    expect(pictureBookOfText(['画像のみ'], ['宮下恵茉'], ['宮下 恵茉'], 'text')).toBe(false);
+    // A manga's entry, an entry naming nobody, Latin against Japanese, or a tagged book: not judged.
+    expect(pictureBookOfText(['画像のみ'], manga, ['白米良'], 'comic')).toBe(false);
+    expect(pictureBookOfText(['画像のみ'], manga, [], 'text')).toBe(false);
+    expect(pictureBookOfText(['画像のみ'], ['奥田英朗'], ['Hideo Okuda'], 'text')).toBe(false);
+    expect(pictureBookOfText(['画像のみ', 'マンガ'], manga, ['白米良'], 'text')).toBe(false);
+    expect(pictureBookOfText([], manga, ['白米良'], 'text')).toBe(false);
+  });
+
   it('a Natively entry of another author is not the book’s', () => {
     // japanese-library 38042: 吉川英治's 三国志 08 against 宮城谷昌光's 三国志 第八巻.
     expect(nativelyOtherAuthor(['吉川英治'], ['宮城谷昌光'])).toBe(true);
@@ -175,6 +260,20 @@ const NAT_MANGA_SERIES_PAGE = [
 ].join('');
 /** The series page served (a test may serve the manga's). */
 let natSeriesPage = NAT_SERIES_PAGE;
+/** What a volume's own Natively page adds to NAT_BOOK_PAGE: its Amazon links (by Natively id). */
+const NAT_PAGE_AMAZON: Record<string, string> = { aaaa000003: `B0AAAAAAA3` };
+/** Volumes whose own Natively page answers 404. */
+const NAT_PAGE_GONE = new Set<string>();
+const natBookPage = (url: string) => {
+  const id = /\/book\/([0-9a-f]+)\//.exec(url)?.[1] ?? '';
+  const asin = NAT_PAGE_AMAZON[id];
+  return (
+    NAT_BOOK_PAGE +
+    (asin
+      ? `<a class="where-to-find-url" href="https://www.amazon.co.jp/dp/${asin}/ref=nosim?tag=x">Amazon</a>`
+      : '')
+  );
+};
 
 describe('store links in a series: the pass', () => {
   let dir: string;
@@ -377,7 +476,7 @@ describe('store links in a series: the pass', () => {
               isbns.map((x) => (OPENBD[x] ? { summary: { isbn: x, title: OPENBD[x] } } : null)),
             )
           : c.url.includes('learnnatively.com/book/')
-            ? NAT_BOOK_PAGE
+            ? natBookPage(c.url)
             : c.url.includes('learnnatively.com/series/')
               ? natSeriesPage
               : c.url.includes('amazon')
@@ -405,7 +504,8 @@ describe('store links in a series: the pass', () => {
                         : []),
                     ],
                   });
-        q.report(c.id, c.leaseToken, answer(body), clock);
+        const gone = NAT_PAGE_GONE.has(/\/book\/([0-9a-f]+)\//.exec(c.url)?.[1] ?? '');
+        q.report(c.id, c.leaseToken, gone ? { ...answer(''), status: 404 } : answer(body), clock);
       }
     }
   };
@@ -647,9 +747,26 @@ describe('store links in a series: the pass', () => {
           )
           .all(),
       ).toEqual([
-        { calibre_uuid: 'x2', state: 'found', value: 'aaaa000002', why: null },
+        // X 2 holds no ISBN or Amazon id: its volume's page proves nothing, the link is listed.
+        {
+          calibre_uuid: 'x2',
+          state: 'none',
+          value: 'aaaa000002',
+          why: 'Its Natively page names no ISBN or Amazon id the book holds',
+        },
+        // X 3: its volume's own page names the Amazon id X 3 holds.
         { calibre_uuid: 'x3', state: 'found', value: 'aaaa000003', why: null },
       ]);
+      // Each picked volume's own page was asked once.
+      expect(
+        (
+          db
+            .prepare(
+              `SELECT key FROM fetch_requests WHERE site = 'natively' AND key IN ('aaaa000002', 'aaaa000003') AND state = 'done' ORDER BY key`,
+            )
+            .all() as { key: string }[]
+        ).map((r) => r.key),
+      ).toEqual(['aaaa000002', 'aaaa000003']);
       const props = Object.fromEntries(
         (
           db
@@ -659,12 +776,46 @@ describe('store links in a series: the pass', () => {
             .all() as { calibre_uuid: string; new_json: string }[]
         ).map((r) => [r.calibre_uuid, JSON.parse(r.new_json)]),
       );
-      // X 2: the series page says aaaa000002, its new Amazon id says nat2: neither is added.
+      // X 2: the series page says aaaa000002 (not proven), its new Amazon id says nat2: neither
+      // is added.
       expect(props.x2.natively).toBeUndefined();
       expect(props.x2.amazon_jp).toBe(A(2));
       // X 3: the series page's volume 3.
       expect(props.x3.natively).toBe('aaaa000003');
     } finally {
+      delete BOOKS[0].ids.natively;
+    }
+  });
+
+  it('a volume whose own Natively page never answers is not added', async () => {
+    BOOKS[0].ids.natively = 'aaaa000001';
+    main.prepare(`INSERT INTO book_identifiers VALUES ('b1', 'natively', 'aaaa000001')`).run();
+    NAT_PAGE_GONE.add('aaaa000003');
+    try {
+      q.enqueue(
+        { site: 'natively', key: 'aaaa000001', url: 'https://learnnatively.com/book/aaaa000001/' },
+        null,
+        clock,
+      );
+      fetchAll();
+      const p = makePass();
+      p.setMode('analyse');
+      await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+      expect(
+        db
+          .prepare(
+            `SELECT state, value, why FROM series_links_books WHERE part = 'natively' AND calibre_uuid = 'x3'`,
+          )
+          .get(),
+      ).toEqual({ state: 'none', value: 'aaaa000003', why: 'The site never answered' });
+      const x3 = db
+        .prepare(
+          `SELECT new_json FROM proposed_changes WHERE analysis_id = 'series-links:1' AND calibre_uuid = 'x3'`,
+        )
+        .get() as { new_json: string } | undefined;
+      expect(x3 ? JSON.parse(x3.new_json).natively : undefined).toBeUndefined();
+    } finally {
+      NAT_PAGE_GONE.delete('aaaa000003');
       delete BOOKS[0].ids.natively;
     }
   });

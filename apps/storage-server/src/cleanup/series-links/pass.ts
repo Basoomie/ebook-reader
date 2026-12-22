@@ -29,7 +29,8 @@
  * series named by a series-mate's stored Natively page; ask: that series page (one per series,
  * key `series:<id>`); decide: the only listed volume on the book's series number whose title is
  * the book's own or prints that number (natively-series.ts), never an id another book holds or
- * two books of the run would take.
+ * two books of the run would take; then that volume's own Natively page (key `<id>`), asked once:
+ * the link is found only when the page names an ISBN or Amazon id the book holds (2026-12-21).
  *
  * Never: a key the book has is changed, a book whose identifiers are the user's is touched, a
  * change the user undid is made again, a value another book holds is added (unless one book).
@@ -50,9 +51,13 @@ import { isbnDigits } from '../shared-ids/rules';
 import { sidSpotShares } from '../shared-ids/pass';
 import {
   nativelyOtherAuthor,
+  nativelyPageIds,
+  nativelyPageNames,
   nativelySeriesOf,
   parseNativelySeries,
   pickNativelyItem,
+  pictureBookOfText,
+  untaggedOtherForm,
 } from './natively-series';
 import {
   absorbOpenbd,
@@ -64,6 +69,7 @@ import {
 import { compareIds, listingIds, type ProofKind } from '../stage4/bookmeter-proof';
 import { foldName } from '../wrong-volume/author';
 import { absorbNativelySeries, IdKinds, type IdKindBook } from '../wrong-volume/id-kind';
+import { nativelyKind } from '../wrong-volume/kind';
 import { bookKind, bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
@@ -150,7 +156,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * records it as approved, and the daily pass writes only while the approved version is today's.
  * tests/pipeline-links.test.ts pins the rule files.
  */
-export const SL_RULES_VERSION = 3;
+export const SL_RULES_VERSION = 4;
 
 const PROOF_LABELS: Record<ProofKind, string> = {
   bookwalker: 'BOOK☆WALKER id',
@@ -182,6 +188,10 @@ export function otherTranslation(
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const SL_PASS_MORE = 'more';
 const NEVER_ANSWERED = 'The site never answered';
+/** The Natively part's holds of a volume it picked (the proposal still hears that pick). */
+const NAT_UNPROVEN = 'Its Natively page names no ISBN or Amazon id the book holds';
+const NAT_OTHER_FORM =
+  'The Natively page is the other form of this work; the book’s tags don’t say which it is';
 
 export interface SlProgress {
   run: number;
@@ -690,6 +700,16 @@ export class SeriesLinksPass {
     return r ? this.deps.queue.readAnswer(r.id) : null;
   }
 
+  /** A Natively page's stored answer (a series page `series:<id>`, a book page `<id>`). */
+  private nativelyAnswer(key: string): Buffer | null {
+    const r = this.db
+      .prepare(
+        "SELECT id FROM fetch_requests WHERE site = 'natively' AND key = ? AND state = 'done'",
+      )
+      .get(key) as { id: number } | undefined;
+    return r ? this.deps.queue.readAnswer(r.id) : null;
+  }
+
   /** The Natively series named by the first of these Natively books whose stored page names one. */
   private nativelySeriesFrom(nativelyIds: readonly string[]): string | null {
     const q = this.db.prepare(
@@ -791,20 +811,25 @@ export class SeriesLinksPass {
         // The store list part waits for openBD's record of the ISBN it would add (the guard
         // below): its row's request is then openBD's, and the store list is read by its key.
         const req = r.request_id
-          ? (db.prepare('SELECT site, state FROM fetch_requests WHERE id = ?').get(r.request_id) as
-              | { site: string; state: string }
-              | undefined)
+          ? (db
+              .prepare('SELECT site, state, key FROM fetch_requests WHERE id = ?')
+              .get(r.request_id) as { site: string; state: string; key: string } | undefined)
           : undefined;
         const viaOpenbd = r.part === 'isbn' && req?.site === 'openbd';
-        if (r.state === 'refused' && !viaOpenbd) {
+        // The Natively part waits for the page of the volume it picked (the proof below): its
+        // row's request is then that page's, and the series page is read by its key.
+        const viaPage = r.part === 'natively' && !!req && !req.key.startsWith('series:');
+        if (r.state === 'refused' && !viaOpenbd && !viaPage) {
           out('none', null, NEVER_ANSWERED);
           continue;
         }
         const body = viaOpenbd
           ? this.storesAnswer(storeSource(r.source).listing)
-          : r.request_id
-            ? this.deps.queue.readAnswer(r.request_id)
-            : null;
+          : viaPage
+            ? this.nativelyAnswer(`series:${r.source}`)
+            : r.request_id
+              ? this.deps.queue.readAnswer(r.request_id)
+              : null;
         if (!body) {
           out('none', null, 'The answer could not be read');
           continue;
@@ -935,6 +960,25 @@ export class SeriesLinksPass {
             );
             continue;
           }
+          // Never the other form's page for a book with no format tag yet (the kind rule above
+          // judges only tagged books).
+          const entryKind = nativelyKind(this.kinds.natively(pick.id)?.type ?? null);
+          if (
+            untaggedOtherForm(
+              book.tags ?? [],
+              readerChars(this.deps.main, this.lib, r.calibre_uuid),
+              entryKind,
+            ) ||
+            pictureBookOfText(
+              book.tags ?? [],
+              book.authors,
+              this.kinds.natively(pick.id)?.credits ?? [],
+              entryKind,
+            )
+          ) {
+            out('none', pick.id, NAT_OTHER_FORM);
+            continue;
+          }
           // Never another author's volume on the same number (the entry's credits, just read).
           if (nativelyOtherAuthor(book.authors, this.kinds.natively(pick.id)?.credits ?? [])) {
             out('none', pick.id, 'The Natively page is another author’s book');
@@ -942,6 +986,34 @@ export class SeriesLinksPass {
           }
           if (held(r.calibre_uuid)('natively', pick.id)) {
             out('none', pick.id, 'Another book holds this Natively page');
+            continue;
+          }
+          // Found only with a second proof: the volume's own Natively page, asked once, names
+          // an ISBN or Amazon id the book holds (natively-series.ts `nativelyPageNames`). A
+          // number and a title alone also fit another edition's volume of the same number.
+          const page = this.nativelyAnswer(pick.id);
+          if (!page) {
+            if (viaPage && req?.key === pick.id) {
+              out('none', pick.id, NEVER_ANSWERED);
+              continue;
+            }
+            const q = this.deps.queue.enqueue(
+              {
+                site: 'natively',
+                key: pick.id,
+                url: `https://learnnatively.com/book/${pick.id}/`,
+                priority: this.prio,
+              },
+              null,
+            );
+            db.prepare(
+              `UPDATE series_links_books SET state = 'asked', request_id = ?, tries = 0, updated_at = ?
+               WHERE library_id = ? AND calibre_uuid = ? AND part = ?`,
+            ).run(q.id, Date.now(), this.key, r.calibre_uuid, r.part);
+            continue;
+          }
+          if (!nativelyPageNames(book.identifiers ?? {}, nativelyPageIds(page.toString('utf8')))) {
+            out('none', pick.id, NAT_UNPROVEN);
             continue;
           }
           // Two books of the run on one page: neither takes it.
@@ -1169,6 +1241,17 @@ export class SeriesLinksPass {
       delete v.natively;
       Object.assign(add, v);
     }
+    // The volume the series page gave that its own page did not prove is never added, and it
+    // still speaks against another id (as it did while it was added by its number alone).
+    const unproven = db
+      .prepare(
+        `SELECT value FROM series_links_books WHERE library_id = ? AND calibre_uuid = ?
+           AND part = 'natively' AND state = 'none' AND value IS NOT NULL AND why IN (?, ?, ?)`,
+      )
+      .get(this.key, uuid, NAT_UNPROVEN, NAT_OTHER_FORM, NEVER_ANSWERED) as
+      | { value: string }
+      | undefined;
+    if (unproven && nat.size) nat.add(unproven.value);
     if (nat.size === 1) add.natively = [...nat][0];
     const { ids, added } = idsWith(book.identifiers, add);
     const now = Date.now();

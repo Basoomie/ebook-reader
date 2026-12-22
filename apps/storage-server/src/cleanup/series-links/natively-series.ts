@@ -4,8 +4,10 @@
  * id. A series-mate's stored Natively page names its series; the series page lists every volume
  * with its place ("Book #3"), its own Natively id and its title. Pure: the page text in, facts out.
  */
+import { isbn13Of } from '../stage4/bookmeter-proof';
 import { afterName, printedNumber, SIDE, squash } from '../stage4/series-order';
-import { pageAuthor } from '../wrong-volume/author';
+import { pageAuthor, sameAuthor } from '../wrong-volume/author';
+import { hasKindTag, MANGA_MAX_CHARS, TEXT_MIN_CHARS } from '../wrong-volume/rules';
 
 /** One volume as a Natively series page lists it. */
 export interface NativelySeriesItem {
@@ -59,7 +61,8 @@ export function parseNativelySeries(html: string): NativelySeriesItem[] {
  * page of 「ソードアート・オンライン4 フェアリィ・ダンス」; of the 33 links that look found by number
  * it was the only one with a side book's word on one side). Nor a page whose own subtitle is
  * another one: with the side books out of the way, 「風の大陸 氷の島1 黄金の夜叉」 (number 1 in
- * Calibre) would take 「風の大陸<第1部 邂逅編>」 and 氷の島3 the page of 第3部.
+ * Calibre) would take 「風の大陸<第1部 邂逅編>」 and 氷の島3 the page of 第3部. Nor a page of an
+ * edition that cuts the work into other volumes (`otherSplit`).
  */
 export function pickNativelyItem(
   items: readonly NativelySeriesItem[],
@@ -72,6 +75,7 @@ export function pickNativelyItem(
   if (squash(it.title) === squash(book.title)) return it;
   const series = book.series;
   if (!series || printedNumber(it.title, series) !== book.index) return null;
+  if (otherSplit(`${book.title} ${series}`, it.title)) return null;
   const side = (t: string) => SIDE.test(afterName(t, series) ?? t);
   if (side(book.title) !== side(it.title)) return null;
   return otherSubtitle(afterName(book.title, series), afterName(it.title, series)) ? null : it;
@@ -95,7 +99,119 @@ export function otherSubtitle(a: string | null, b: string | null): boolean {
   return true;
 }
 
+/** Words of an edition that cuts a work into other volumes than its first edition. */
+const SPLIT_WORDS = [
+  '新装版',
+  '完全版',
+  '愛蔵版',
+  '文庫版',
+  '大全集',
+  'ワイド版',
+  '豪華版',
+  '分冊版',
+  '単話版',
+  '合本版',
+  '合冊版',
+  '総集編',
+] as const;
+
+/**
+ * One side names an edition that cuts the work into other volumes and the other does not
+ * (2026-12-21, manga-library's first look: 「美少女戦士セーラームーン 7」 of the 18 volumes was given
+ * 「美少女戦士セーラームーン新装版 7」 of 12, 「ドラえもん（3）」 the 藤子・F・不二雄大全集's 3, and
+ * 「世界八番目の不思議【分冊版】 1」 the whole volume 1). The same number of two such editions is
+ * not the same book. 特装版, 通常版 and 電子版 are the same volume and say nothing.
+ */
+export function otherSplit(a: string, b: string): boolean {
+  const x = a.normalize('NFKC');
+  const y = b.normalize('NFKC');
+  return SPLIT_WORDS.some((w) => x.includes(w) !== y.includes(w));
+}
+
+/** The ids a Natively book page names for its own book: its ISBNs and its Amazon links. */
+export interface NativelyPageIds {
+  isbns: string[];
+  amazon: string[];
+}
+
+/**
+ * A Natively book page's own ids: the ISBN lines of its details and the Amazon links of its
+ * "where to find" list (never an Amazon link elsewhere on the page: the series' blurb names
+ * volume 1's).
+ */
+export function nativelyPageIds(html: string): NativelyPageIds {
+  const isbns = new Set<string>();
+  const amazon = new Set<string>();
+  for (const m of html.matchAll(/ISBN(?:13)?:[^0-9]{0,80}([0-9]{9,12}[0-9Xx])/g)) {
+    const v = isbn13Of(m[1]);
+    if (v) isbns.add(v);
+  }
+  for (const m of html.matchAll(
+    /class="where-to-find-url"[^>]{0,40}href="https:\/\/www\.amazon\.co\.jp\/(?:dp|gp\/product)\/([0-9A-Z]{10})/g,
+  )) {
+    amazon.add(m[1]);
+    const v = /^[0-9]/.test(m[1]) ? isbn13Of(m[1]) : null;
+    if (v) isbns.add(v);
+  }
+  return { isbns: [...isbns], amazon: [...amazon] };
+}
+
+/**
+ * The Natively page names an ISBN or an Amazon id the book holds (2026-12-21): a volume picked by
+ * its number alone is written only with this second proof. Read on all 833 picks of
+ * manga-library's first look: titles and numbers agreed on every one, and about 20 were another
+ * edition's or another form's page (the 文庫 of クレヨンしんちゃん, the 大全集 of ドラえもん). A page
+ * that names none of the book's ids is not proven either way: the link is listed, never written.
+ */
+export function nativelyPageNames(
+  held: Record<string, string | undefined>,
+  page: NativelyPageIds,
+): boolean {
+  const isbn = isbn13Of(held.isbn);
+  if (isbn && page.isbns.includes(isbn)) return true;
+  return [held.amazon_jp, held.asin, held['mobi-asin']].some((x) => !!x && page.amazon.includes(x));
+}
+
+/**
+ * A book with no format tag yet whose file says the other form than the Natively entry's type
+ * (2026-12-21: 「さくら荘のペットな彼女3」, a scan of the manga with no tag, held the novel's ISBN and
+ * was given the light novel's page): pictures only and the entry a text book's, or a text and
+ * the entry a manga's. A tagged book is judged by the kind rule; 画像のみ (scans of any book) is
+ * never judged.
+ */
+export function untaggedOtherForm(
+  tags: readonly string[],
+  chars: number | null,
+  entry: 'text' | 'comic' | null,
+): boolean {
+  if (!entry || chars === null) return false;
+  if (hasKindTag(tags) || tags.includes('画像のみ')) return false;
+  return entry === 'text' ? chars <= MANGA_MAX_CHARS : chars >= TEXT_MIN_CHARS;
+}
+
 const ASCII = /^[\x20-\x7e]+$/;
+
+/**
+ * A picture book (画像のみ, no format tag) and a text book's Natively entry that does not credit
+ * one of the book's authors: the manga of that work, whose artist the novel's entry lacks
+ * (2026-12-21: manga-library 「ありふれた職業で世界最強 1」 by RoGa, 白米良 and たかやKi held the light
+ * novel's ISBN and was given the light novel's page, which credits 白米良 and たかやKi). A scan of
+ * the text book itself credits nobody its entry lacks. An entry naming nobody, or one side in
+ * Latin letters only, proves nothing.
+ */
+export function pictureBookOfText(
+  tags: readonly string[],
+  authors: readonly string[],
+  credits: readonly string[],
+  entry: 'text' | 'comic' | null,
+): boolean {
+  if (entry !== 'text' || hasKindTag(tags) || !tags.includes('画像のみ')) return false;
+  const mine = authors.map((x) => x.trim()).filter(Boolean);
+  const theirs = credits.map((c) => c.trim()).filter(Boolean);
+  if (!mine.length || !theirs.length) return false;
+  if (mine.every((x) => ASCII.test(x)) !== theirs.every((c) => ASCII.test(c))) return false;
+  return mine.some((x) => !theirs.some((c) => sameAuthor(x, c)));
+}
 
 /**
  * A Natively entry that is another author's book (2026-12-20: Calibre's series 「三国志」 holds

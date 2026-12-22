@@ -49,6 +49,10 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // BOOK☆WALKER novels' list rule; this card's only call (seriesEntries and seriesPick for Amazon,
     // without a site) reaches neither.
     3: 'b2d7c5cb2ed8e0a4',
+    // 2026-12-21: a volume picked by its number is found only when its own Natively page names an
+    // id the book holds, never across editions cut into other volumes, never the other form for a
+    // book with no format tag.
+    4: '01aad12f3e63db25',
   };
 
   it('More direct links: its files are those of its version', () => {
