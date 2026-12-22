@@ -653,8 +653,25 @@ html.catalogue.eink .mdc-elevation--z24 button.border-current:not(:disabled):act
   }
 
   .c-card:focus-within .c-card-dots,
-  .c-card-dots.c-open {
+  .c-card-dots.c-open,
+  .c-card-dots:has([aria-expanded='true']) {
     opacity: 1;
+  }
+
+  /* Cards in a narrow grid (four a row on a phone): a title a step smaller, so a word
+     like "Completed" fits on its line instead of breaking inside (2026-12-22). */
+  .c-card-q {
+    container-type: inline-size;
+  }
+
+  .c-group-title {
+    font-size: 15px;
+  }
+
+  @container (max-width: 8.5rem) {
+    .c-group-title {
+      font-size: 13px;
+    }
   }
 
   @media (hover: hover) and (pointer: fine) {

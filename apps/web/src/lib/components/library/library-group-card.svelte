@@ -61,7 +61,11 @@
 </script>
 
 {#if layout === 'grid'}
-  <li class="c-card min-w-0" data-testid="group-card" data-group={group.name ?? ''}>
+  <li
+    class="c-card c-card-q relative min-w-0"
+    data-testid="group-card"
+    data-group={group.name ?? ''}
+  >
     <a
       class="c-focus block rounded-sm"
       {href}
@@ -84,33 +88,35 @@
           </span>
         {/if}
         {#if figureText}
+          <!-- A long figure ("Went on to vol 2: 69 %") wraps inside the cover instead of
+               running past its edge on a narrow card (2026-12-22). -->
           <span
-            class="c-badge absolute bottom-2 left-2 px-2 text-[0.7rem]"
+            class="c-badge c-figure absolute bottom-2 left-2 px-2 text-[0.7rem]"
             data-testid="group-figure">{figureText}</span
           >
         {/if}
       </div>
-      <div class="mt-2 line-clamp-2 font-mincho text-[15px] font-bold leading-snug">
+      <div class="c-group-title mt-2 line-clamp-2 break-words font-mincho font-bold leading-snug">
         {termParts ? termParts[0] : groupTitle(group)}
       </div>
       {#if termParts}
-        <div class="truncate text-xs leading-snug text-c-muted" data-testid="group-title-alt">
+        <div class="line-clamp-2 text-xs leading-snug text-c-muted" data-testid="group-title-alt">
           {termParts[1]}
         </div>
       {/if}
     </a>
-    <div class="flex items-start">
-      {#if infoLine}
-        <div class="min-w-0 grow text-xs leading-relaxed text-c-muted" data-testid="group-info">
-          {#each details as line}<div class="truncate">{line}</div>{/each}
-        </div>
-      {:else}
-        <div class="grow" />
-      {/if}
-      {#if menu && !selectMode}
+    <!-- The details get the card's whole width; ⋮ sits on the cover's corner as on book
+         cards (2026-12-22). -->
+    {#if infoLine}
+      <div class="text-xs leading-relaxed text-c-muted" data-testid="group-info">
+        {#each details as line}<div>{line}</div>{/each}
+      </div>
+    {/if}
+    {#if menu && !selectMode}
+      <div class="c-card-dots absolute right-2 top-2 z-10">
         <slot name="menu" />
-      {/if}
-    </div>
+      </div>
+    {/if}
   </li>
 {:else}
   <li
@@ -159,5 +165,15 @@
   .c-cover-selected {
     outline: 3px solid var(--c-link);
     outline-offset: 2px;
+  }
+
+  .c-figure {
+    max-width: calc(100% - 1rem);
+    height: auto;
+    min-height: 1.5rem;
+    padding-block: 0.125rem;
+    border-radius: 10px;
+    line-height: 1.25;
+    white-space: normal;
   }
 </style>

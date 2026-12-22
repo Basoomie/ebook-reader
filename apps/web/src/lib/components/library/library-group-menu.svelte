@@ -43,7 +43,7 @@
 
 <DropdownMenu
   buttonClass={variant === 'grid'
-    ? 'c-btn c-btn-ghost -mr-2 c-btn-icon c-btn-sm'
+    ? 'c-btn c-btn-secondary c-cover-dots h-9 min-h-0 w-9 rounded-full p-0'
     : 'c-btn c-btn-ghost c-btn-icon'}
   align="right"
   label="More: {title}"
