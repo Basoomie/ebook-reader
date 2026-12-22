@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: 097fc44284ffcbcf
+ * build: cad33b9ba962303b
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -14614,7 +14614,7 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
       const firstRef = itemRefs[0]["@_idref"];
       const firstHTMLRef = itemIdToHtmlRef[firstRef];
       const fallbackRef = fallbackData.get(firstRef);
-      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) || pictureOf(firstRef);
+      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) || (pictureOf(firstRef) ?? firstHTMLRef);
       mainChapters.unshift({
         reference,
         charactersWeight: 1,

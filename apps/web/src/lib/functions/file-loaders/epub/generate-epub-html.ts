@@ -184,7 +184,7 @@ export default function generateEpubHtml(
       const reference =
         firstHTMLRef ||
         (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) ||
-        pictureOf(firstRef);
+        (pictureOf(firstRef) ?? firstHTMLRef);
 
       mainChapters.unshift({
         reference,

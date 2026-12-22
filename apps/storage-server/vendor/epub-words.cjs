@@ -3,7 +3,7 @@
  * EPUB import and word rule (apps/web/src/lib/server/epub/server-words.ts).
  * Rebuild with `pnpm build:server-words` in apps/web after changing that code.
  * word-count-version: 1
- * build: 57c2fe8d0a6cf101
+ * build: a0a808edb30962e9
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -14592,7 +14592,7 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
       const firstRef = itemRefs[0]["@_idref"];
       const firstHTMLRef = itemIdToHtmlRef[firstRef];
       const fallbackRef = fallbackData.get(firstRef);
-      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) || pictureOf(firstRef);
+      const reference = firstHTMLRef || (fallbackRef ? itemIdToHtmlRef[fallbackRef] : firstHTMLRef) || (pictureOf(firstRef) ?? firstHTMLRef);
       mainChapters.unshift({
         reference,
         charactersWeight: 1,
