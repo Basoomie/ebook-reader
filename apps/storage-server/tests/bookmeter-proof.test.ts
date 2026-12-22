@@ -137,7 +137,8 @@ const hashOf = (files: string[]): string => {
 };
 
 describe('More Bookmeter matches: the two-proof rule carries a version', () => {
-  // Everything the rule decides with: the rule, the same-book check and what it reads titles,
+  // Everything the daily pass writes by itself with: the two-proof rule, the same-title rule
+  // (bookmeter-plain.ts, since version 3), the same-book check and what it reads titles,
   // authors and volumes with, and the store-list parser. A change to any of these needs
   // BM_PROOF_RULES_VERSION bumped and its hash pinned here; the daily pass then lists those
   // matches until the rule is measured again on new books (every match read, none wrong) and
@@ -145,6 +146,7 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
   // keeps the version: re-pin its hash and say so in the commit.
   const FILES = [
     'stage4/bookmeter-proof.ts',
+    'stage4/bookmeter-plain.ts',
     'stage4/bookmeter-same.ts',
     'stage4/bookmeter-rules.ts',
     'stage4/store-links.ts',
@@ -153,7 +155,11 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
     'stage4/ref-text.ts',
     'title-rules.ts',
   ];
-  const PINS: Record<number, string> = { 1: '3f1cdb5f83d7c3af', 2: '1239d6fac28890ba' };
+  const PINS: Record<number, string> = {
+    1: '3f1cdb5f83d7c3af',
+    2: '1239d6fac28890ba',
+    3: '74e1783e4a99fc64',
+  };
 
   it('its files are those of its version', () => {
     expect(
@@ -163,6 +169,6 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
   });
 
   it('writes only under the approved version', () => {
-    expect(BM_PROOF_APPROVED_VERSION).toBe(2);
+    expect(BM_PROOF_APPROVED_VERSION).toBe(3);
   });
 });

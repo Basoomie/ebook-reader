@@ -79,6 +79,8 @@ interface Book {
   title: string;
   authors: string[];
   ids?: Record<string, string>;
+  /** Calibre's tags (the same-title rule reads the book's kind from them). */
+  tags?: string[];
   kind?: string;
   fmt?: string;
   series?: string | null;
@@ -103,6 +105,7 @@ function standIn(books: Map<string, Book>): Stage4Analysis {
         uuid: b.uuid,
         title: b.title,
         authors: b.authors,
+        tags: b.tags ?? [],
         identifiers: b.ids ?? {},
       } as never,
       input: {
@@ -841,6 +844,159 @@ describe('More Bookmeter coverage: the pass', () => {
     }
     expect(db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes`).get()).toEqual({ n: 1 });
     expect(planned).toHaveLength(1);
+  });
+
+  it('a listed match of the same title, number and author is written by itself; the others stay listed', async () => {
+    // Three matches a finished pass listed under the write rules of before (the AI check's and
+    // the second search's): s is the book's own listing, t another split of the work (三国志（八）
+    // against 新潮文庫's (8)), n the manga of the novel.
+    const listed = [
+      [
+        's',
+        40,
+        'NEEDLESS 4',
+        '今井神',
+        'マンガ',
+        'ai',
+        'NEEDLESS 4 (ヤングジャンプコミックス)',
+        '今井 神',
+      ],
+      ['t', 41, '三国志（八）', '吉川英治', '小説', 'ai', '三国志(8)(新潮文庫)', '吉川 英治'],
+      [
+        'n',
+        42,
+        '剣士 5',
+        '柑橘ゆすら',
+        'ライトノベル',
+        'second',
+        '剣士 5 (ヤングジャンプコミックス)',
+        '柑橘 ゆすら',
+      ],
+    ] as const;
+    for (const [uuid, id, title, author, tag, source, listing, listed_by] of listed) {
+      books.set(uuid, { uuid, id, title, authors: [author], tags: [tag], hits: [], search: null });
+      db.prepare(
+        `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, source, hit_json, stores_json, updated_at)
+         VALUES (?, ?, ?, 0, 'ready', ?, ?, '{}', 0)`,
+      ).run(
+        `${LIB}#new`,
+        uuid,
+        id,
+        source,
+        JSON.stringify({ id: String(id + 100), title: listing, authors: [listed_by], pages: 200 }),
+      );
+    }
+    db.prepare(
+      `INSERT INTO bookmeter_more_state (library_id, progress_json, updated_at) VALUES (?, ?, 0)`,
+    ).run(
+      `${LIB}#new`,
+      JSON.stringify({ ...emptyBmProgress(3, LIB), phase: 'done', seeded: true, finishedAt: 1 }),
+    );
+    db.prepare(
+      `INSERT INTO bookmeter_more_state (library_id, mode, updated_at) VALUES (?, 'analyse', 0)
+       ON CONFLICT(library_id) DO UPDATE SET mode = 'analyse'`,
+    ).run(LIB);
+    const d = pass(true);
+    // The card in Preview: the finished pass runs its write step once more and only lists.
+    await runUntil(d, () => false);
+    expect(d.daily()).toMatchObject({
+      phase: 'done',
+      listed: { plain: 1, ai: 1, second: 1, rules: 0, proof: 0 },
+      written: 0,
+      writes: 'card-not-on',
+    });
+    expect(
+      d.listDaily('plain', 0, 20).items.map((x) => [x.uuid, x.source, x.proposal?.state]),
+    ).toEqual([['s', 'plain', 'listed']]);
+    expect(d.listDaily('ai', 0, 20).items.map((x) => x.uuid)).toEqual(['t']);
+    expect(d.listDaily(null, 0, 20).total).toBe(3);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
+    expect(await d.step()).toBe('idle'); // once only
+
+    // The card On: the listed match is written now, without waiting for the next day's books.
+    db.prepare(`UPDATE bookmeter_more_state SET mode = 'on' WHERE library_id = ?`).run(LIB);
+    const approved = BM_PROOF_RULES_VERSION === BM_PROOF_APPROVED_VERSION;
+    await runUntil(d, () => false);
+    if (!approved) {
+      expect(planned).toEqual([]);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
+      return;
+    }
+    await runUntil(d, () => false);
+    expect(planned).toEqual([bookmeterNewRunId(3)]);
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid AS u, state, new_json, evidence_json AS e FROM proposed_changes`,
+        )
+        .all(),
+    ).toEqual([
+      {
+        u: 's',
+        state: 'applied',
+        new_json: JSON.stringify({ bookmeter: '140' }),
+        e: expect.stringContaining('"source":"plain"'),
+      },
+    ]);
+    expect(d.daily()).toMatchObject({
+      phase: 'done',
+      listed: { plain: 1, ai: 1, second: 1 },
+      written: 1,
+    });
+    expect(d.listDaily('plain', 0, 20).items[0].proposal?.state).toBe('applied');
+    expect(await d.step()).toBe('idle');
+    expect(planned).toHaveLength(1);
+  });
+
+  it('two listed copies of one volume matching the one listing both stay listed', async () => {
+    for (const [uuid, id] of [
+      ['s1', 50],
+      ['s2', 51],
+    ] as const) {
+      books.set(uuid, {
+        uuid,
+        id,
+        title: 'NEEDLESS 4',
+        authors: ['今井神'],
+        tags: ['マンガ'],
+        hits: [],
+        search: null,
+      });
+      db.prepare(
+        `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, source, hit_json, stores_json, updated_at)
+         VALUES (?, ?, ?, 0, 'ready', 'ai', ?, '{}', 0)`,
+      ).run(
+        `${LIB}#new`,
+        uuid,
+        id,
+        JSON.stringify({
+          id: '494338',
+          title: 'NEEDLESS 4 (ヤングジャンプコミックス)',
+          authors: ['今井 神'],
+          pages: 208,
+        }),
+      );
+    }
+    db.prepare(
+      `INSERT INTO bookmeter_more_state (library_id, progress_json, updated_at) VALUES (?, ?, 0)`,
+    ).run(
+      `${LIB}#new`,
+      JSON.stringify({ ...emptyBmProgress(3, LIB), phase: 'done', seeded: true, finishedAt: 1 }),
+    );
+    db.prepare(
+      `INSERT INTO bookmeter_more_state (library_id, mode, updated_at) VALUES (?, 'on', 0)
+       ON CONFLICT(library_id) DO UPDATE SET mode = 'on'`,
+    ).run(LIB);
+    const d = pass(true);
+    await runUntil(d, () => false);
+    expect(d.daily()).toMatchObject({
+      phase: 'done',
+      listed: { plain: 0, ai: 2 },
+      shared: 2,
+      written: 0,
+    });
+    expect(planned).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });
   });
 
   it('the first pass takes in the books added since the card’s run; a later pass takes up what stage 4 owed', async () => {

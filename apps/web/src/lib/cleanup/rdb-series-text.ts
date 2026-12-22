@@ -35,7 +35,7 @@ export interface RdbStatus {
     run: number;
     phase: RdbPhase;
     lists: { read: number; total: number; asked: number; answered: number };
-    match: { done: number; total: number; matched: number };
+    match: { done: number; total: number; matched: number; noEpub?: number };
     decide: { done: number; total: number };
     outcomes: Record<string, number>;
     propose: {
@@ -55,8 +55,6 @@ export interface RdbStatus {
   bar: { phase: RdbPhase; done: number; total: number | null; leftMs: number | null };
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
-  /** The spot check's books whose change waits for an EPUB (missing on a server from before). */
-  spotWaiting?: number;
   spotPassed: boolean;
   spotSize: number;
 }
@@ -153,6 +151,10 @@ export function rdbLines(s: RdbStatus | null): string[] {
     );
   if (p.match.matched > 0)
     out.push(`${n(p.match.matched)} books are a RanobeDB book by their own title.`);
+  if (p.match.noEpub)
+    out.push(
+      `${n(p.match.noEpub)} ${p.match.noEpub === 1 ? 'book without an EPUB is' : 'books without an EPUB are'} not looked at: whether one is the novel or its manga is known only once it has an EPUB (Books without an EPUB).`
+    );
   const parts = [
     o.join ? `${n(o.join)} join their series` : null,
     o.move ? `${n(o.move)} move to their own series` : null,
@@ -187,12 +189,7 @@ export function rdbLines(s: RdbStatus | null): string[] {
 export function rdbSpotLine(s: RdbStatus | null): string {
   if (!s || s.spot.size === 0) return '';
   const marked = s.spot.size - s.spot.open;
-  const waits = s.spotWaiting ?? 0;
-  const base =
-    `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.` +
-    (waits
-      ? ` ${n(waits)} of its books ${waits === 1 ? 'has' : 'have'} no EPUB yet: ${waits === 1 ? 'its change is' : 'their changes are'} checked here and not written now.`
-      : '');
+  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;

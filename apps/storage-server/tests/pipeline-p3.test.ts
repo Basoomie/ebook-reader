@@ -35,7 +35,7 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     'stage4/bookmeter-rules.ts',
     'stage4/store-links.ts',
   ];
-  const RDB_PINS: Record<number, string> = { 1: '655ecdf9f94baf0d' };
+  const RDB_PINS: Record<number, string> = { 1: '655ecdf9f94baf0d', 2: '98d059a500cff4e9' };
   const BL_PINS: Record<number, string> = {
     1: '12b8197f03c99084',
     2: 'bb00843c1379f6bf',

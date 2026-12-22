@@ -1,18 +1,10 @@
 /**
  * Series from RanobeDB, rules 2 (2026-12-21): a number in the subtitle every entry of a series
  * carries is no volume's (魔王と聖女が導く冒険者ライフ ―魔法適性0だけど…― was written as volume 0),
- * and a look whose changes all wait for an EPUB still gets its spot check.
+ * and a book without an EPUB is matched to no entry (its form is not known).
  */
-import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { migrateCleanup } from '../src/cleanup/cleanup-db';
-import {
-  RDB_RULES_VERSION,
-  RDB_SPOT_SIZE,
-  RdbSeriesPass,
-  emptyRdbProgress,
-  type RdbProgress,
-} from '../src/cleanup/rdb-series/pass';
+import { noRanobedbBook } from '../src/cleanup/rdb-series/pass';
 import {
   RdbTally,
   decide,
@@ -125,109 +117,20 @@ describe('a number in the series’ subtitle is no volume’s', () => {
   });
 });
 
-describe('the spot check of a look whose changes wait for an EPUB', () => {
-  const LIB = 'L';
-  function setup(books: { uuid: string; epub: boolean; outcome: string }[]) {
-    const db = new Database(':memory:');
-    migrateCleanup(db);
-    const put = db.prepare(
-      `INSERT INTO rdb_series_books (library_id, calibre_uuid, calibre_id, title, tkey, cal_series, cal_index,
-         sid, bid, grp, outcome, name, idx, why, proposed, updated_at)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, 's', ?, 'g', ?, 'Series', ?, NULL, NULL, 1)`,
-    );
-    books.forEach((b, i) =>
-      put.run(LIB, b.uuid, i + 1, `Series ${i + 1}`, `k${i}`, `b${i}`, b.outcome, i + 1),
-    );
-    const byUuid = new Map(books.map((b, i) => [b.uuid, { ...b, id: i + 1 }]));
-    const pass = new RdbSeriesPass({
-      db,
-      libraryId: LIB,
-      analysis: {
-        loadSnapshot: () => undefined,
-        snapshotBook: (_l: string, u: string) => {
-          const b = byUuid.get(u);
-          return b ? { calibreId: b.id, uuid: u, filePath: b.epub ? `${u}.epub` : null } : null;
-        },
-        calibreExtras: () => ({ series: null, seriesIndex: null }),
-      } as never,
-      queue: {} as never,
-      batches: {} as never,
-      stage4Done: () => true,
-      writeWait: () => null,
-    });
-    const p: RdbProgress = {
-      ...emptyRdbProgress(1, LIB),
-      phase: 'propose',
-      rules: RDB_RULES_VERSION,
-    };
-    const inner = pass as unknown as {
-      save(p: RdbProgress): void;
-      proposeStep(st: unknown, p: RdbProgress): string;
-      spotStep(st: unknown, p: RdbProgress): string;
-    };
-    for (let i = 0; i < 1000 && p.phase === 'propose'; i++) inner.proposeStep(pass.state(), p);
-    if (p.phase === 'spot') inner.spotStep(pass.state(), p);
-    inner.save(p);
-    const open = () =>
-      (db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes`).get() as { n: number }).n;
-    return { db, pass, p, open };
-  }
-
-  it('is drawn from them: marked right, On is allowed, the rules are approved, nothing is proposed', () => {
-    const { pass, p, open } = setup([
-      { uuid: 'a', epub: false, outcome: 'join' },
-      { uuid: 'b', epub: false, outcome: 'join' },
-      { uuid: 'c', epub: false, outcome: 'move' },
-    ]);
-    expect(p.phase).toBe('spot');
-    expect(p.propose).toMatchObject({ proposed: 0, noepub: 3 });
-    expect(pass.spotCounts()).toMatchObject({ size: 3, open: 3 });
-    expect(pass.spotWaiting()).toBe(3);
-    expect(pass.listSpot().map((x) => x.book?.proposal)).toEqual(['noepub', 'noepub', 'noepub']);
-    expect(() => pass.setMode('on')).toThrow(/spot check/);
-    for (const u of ['a', 'b']) pass.setVerdict(u, 'right');
-    expect(() => pass.setMode('on')).toThrow(/spot check/);
-    pass.setVerdict('c', 'right');
-    pass.setMode('on');
-    expect(pass.state().mode).toBe('on');
-    expect(pass.approvedRules()).toBe(RDB_RULES_VERSION);
-    expect(open()).toBe(0);
+describe('a book without an EPUB (rules 2)', () => {
+  it('is matched to no entry: nothing says yet whether it is the novel or its manga', () => {
+    // 薬屋のひとりごと(12), a ZIP of the manga with no format tag: it had matched the novel's volume 12.
+    expect(noRanobedbBook(false, { tags: ['TMW-collection-7'], filePath: null })).toBe('no-epub');
+    expect(noRanobedbBook(false, { tags: [], filePath: '' })).toBe('no-epub');
   });
-  it('one marked wrong keeps On refused', () => {
-    const { pass } = setup([
-      { uuid: 'a', epub: false, outcome: 'join' },
-      { uuid: 'b', epub: false, outcome: 'join' },
-    ]);
-    pass.setVerdict('a', 'right');
-    pass.setVerdict('b', 'wrong');
-    expect(() => pass.setMode('on')).toThrow(/spot check/);
-    expect(pass.approvedRules()).toBeNull();
+  it('a book with an EPUB is matched as before; a manga or picture book is a comic as before', () => {
+    expect(noRanobedbBook(false, { tags: ['ライトノベル'], filePath: 'a/b.epub' })).toBeNull();
+    expect(noRanobedbBook(false, { tags: [], filePath: 'a/b.epub' })).toBeNull();
+    expect(noRanobedbBook(true, { tags: [], filePath: 'a/b.epub' })).toBe('comic');
+    expect(noRanobedbBook(false, { tags: ['マンガ'], filePath: 'a/b.epub' })).toBe('comic');
+    expect(noRanobedbBook(false, { tags: ['画像のみ'], filePath: null })).toBe('comic');
   });
-  it('the changes to write come first; the waiting ones only fill it up to its size', () => {
-    const few = setup([
-      { uuid: 'w', epub: true, outcome: 'onename' },
-      { uuid: 'a', epub: false, outcome: 'join' },
-      { uuid: 'b', epub: false, outcome: 'join' },
-    ]);
-    expect(few.open()).toBe(1);
-    expect(few.pass.listSpot().map((x) => x.uuid)[0]).toBe('w');
-    expect(few.pass.spotCounts().size).toBe(3);
-    expect(few.pass.spotWaiting()).toBe(2);
-    const many = setup([
-      ...Array.from({ length: RDB_SPOT_SIZE + 5 }, (_, i) => ({
-        uuid: `w${String(i).padStart(2, '0')}`,
-        epub: true,
-        outcome: 'join',
-      })),
-      { uuid: 'a', epub: false, outcome: 'join' },
-    ]);
-    expect(many.pass.spotCounts().size).toBe(RDB_SPOT_SIZE);
-    expect(many.pass.spotWaiting()).toBe(0);
-  });
-  it('a look with nothing to change draws none, as before', () => {
-    const { p, pass } = setup([{ uuid: 'a', epub: true, outcome: 'same' }]);
-    expect(p.phase).toBe('done');
-    expect(pass.spotCounts().size).toBe(0);
-    expect(() => pass.setMode('on')).toThrow(/spot check/);
+  it('a book the reader’s copy does not show is matched as before', () => {
+    expect(noRanobedbBook(false, null)).toBeNull();
   });
 });

@@ -31,8 +31,15 @@ import {
 // label. Approved the same day (the user: "Merge, keep it writing"): the pass's own proof step on a
 // copy of the live databases proves the same 158 matches with the same listings under versions 1
 // and 2.
-export const BM_PROOF_RULES_VERSION = 2 as number;
-export const BM_PROOF_APPROVED_VERSION = 2 as number;
+// Version 3 (2026-12-21): the same-title rule (bookmeter-plain.ts) joins what the daily pass writes
+// by itself; the two-proof rule is unchanged. Approved by the user the same day ("Yes, A on all
+// three": "Write by itself only matches with the same title, same number and a shared author").
+// Measured through the pass's own write step on a copy of the live databases of that day: of the
+// 793 listed matches the rule takes 461, each read, none wrong; 217 are written (ids added only)
+// and 244 stay listed, two copies of one volume matching the one listing (the batch planner gives
+// a store record to one book only).
+export const BM_PROOF_RULES_VERSION = 3 as number;
+export const BM_PROOF_APPROVED_VERSION = 3 as number;
 
 /** The same-book check's failures the rule allows: only the title's wording. */
 const ALLOWED: ReadonlySet<SameFail> = new Set(['title']);

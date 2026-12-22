@@ -21,7 +21,7 @@ export type BookmeterPhase =
   | 'spot'
   | 'write'
   | 'done';
-export type BookmeterSource = 'rules' | 'ai' | 'second' | 'proof';
+export type BookmeterSource = 'rules' | 'ai' | 'second' | 'proof' | 'plain';
 
 export interface BookmeterStatus {
   mode: BookmeterMode;
@@ -101,9 +101,14 @@ export interface BookmeterDaily {
   queued: number;
   /** Books stage 4 has not finished with (the next pass takes them up again). */
   pending: number;
-  /** proof: the matches proven twice (missing on a server from before them). */
-  listed: { rules: number; ai: number; second: number; proof?: number };
-  /** The matches proven twice that were written to Calibre. */
+  /**
+   * proof: the matches proven twice; plain: those of the same title, number and author (each
+   * missing on a server from before it).
+   */
+  listed: { rules: number; ai: number; second: number; proof?: number; plain?: number };
+  /** Same-title matches left listed: two of the library's books match the one listing. */
+  shared?: number;
+  /** The matches of those two kinds that were written to Calibre. */
   written?: number;
   /** Whether those are written now, and why not. */
   writes?: 'on' | 'card-not-on' | 'rules-not-approved';
@@ -172,7 +177,8 @@ export const SOURCE_LABELS: Record<BookmeterSource, string> = {
   rules: 'the rules',
   ai: 'the AI check',
   second: 'the second search',
-  proof: 'two proofs'
+  proof: 'two proofs',
+  plain: 'same title and author'
 };
 
 /** The phase's bar: done of total, and the time left (counted at most until measured). */
@@ -295,13 +301,13 @@ const DAILY_STEPS: Partial<Record<BookmeterPhase, string>> = {
   second: 'searching Bookmeter again for books with no results',
   proof: 'reading the store lists of the near misses’ listings',
   stores: 'reading the store lists',
-  write: 'writing the matches proven twice'
+  write: 'writing the matches that are written by themselves'
 };
 
 /** How many matches the daily pass has listed. */
 export function dailyListed(s: BookmeterStatus | null): number {
   const l = s?.daily?.listed;
-  return l ? l.rules + l.ai + l.second + (l.proof ?? 0) : 0;
+  return l ? l.rules + l.ai + l.second + (l.proof ?? 0) + (l.plain ?? 0) : 0;
 }
 
 /** The card's lines about new books; none for a server from before the daily pass. */
@@ -314,7 +320,11 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
   const out = [
     d?.writes === undefined
       ? 'New books: each daily run hands its books to this card. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.'
-      : `New books: each daily run hands its books to this card. ${proofWord} ${
+      : `New books: each daily run hands its books to this card. ${proofWord}${
+          d.listed.plain === undefined
+            ? ''
+            : ', or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book),'
+        } ${
           d.writes === 'on'
             ? 'is written by itself'
             : d.writes === 'card-not-on'
@@ -334,10 +344,16 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
     ];
     if (d.listed.proof !== undefined)
       parts.unshift(
-        `${count(d.listed.proof, 'match', 'matches')} proven twice, ${(d.written ?? 0).toLocaleString('en-US')} of them written`
+        d.listed.plain === undefined
+          ? `${count(d.listed.proof, 'match', 'matches')} proven twice, ${(d.written ?? 0).toLocaleString('en-US')} of them written`
+          : `${count(d.listed.proof, 'match', 'matches')} proven twice and ${d.listed.plain.toLocaleString('en-US')} of the same title, number and author, ${(d.written ?? 0).toLocaleString('en-US')} of them written`
       );
     if (d.costUsd > 0) parts.push(`AI check so far $${d.costUsd.toFixed(2)}`);
     out.push(`New books so far: ${parts.join('; ')}.`);
+    if (d.shared)
+      out.push(
+        `${count(d.shared, 'match of', 'matches of')} the same title, number and author ${d.shared === 1 ? 'stays' : 'stay'} listed: two of your books match the one listing (two copies of a volume), and a listing is given to one book only.`
+      );
   }
   if (d.run !== null && d.phase !== 'done' && d.phase !== 'idle')
     out.push(
@@ -358,6 +374,8 @@ export function sourceText(m: BookmeterMatch): string {
   if (!m.source) return '';
   if (m.source === 'proof')
     return `${SOURCE_LABELS.proof} (its own store list and the same-book check)`;
+  if (m.source === 'plain')
+    return `${SOURCE_LABELS.plain} (the listing’s title, number and an author are the book’s own)`;
   if (m.source === 'second')
     return `${SOURCE_LABELS.second} (${m.result.query === 'q2' ? 'title and author' : 'title without its subtitle'})`;
   return SOURCE_LABELS[m.source];

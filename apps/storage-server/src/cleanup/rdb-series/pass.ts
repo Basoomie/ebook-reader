@@ -83,6 +83,8 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * The rules' version (rules.ts and this pass's decisions). The daily pass writes only while the
  * card is On and the version the user passed a whole-library spot check under is this one
  * (rdb_series_state.approved_rules); tests/pipeline-p3.test.ts pins the rule files to it.
+ * Version 2 (2026-12-21): a number in the series' own subtitle is no volume number (80677 was
+ * kept on #0), and a book without an EPUB is matched to no entry (noRanobedbBook).
  */
 export const RDB_RULES_VERSION = 2;
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
@@ -114,7 +116,8 @@ export interface RdbProgress {
   startedAt: number | null;
   phaseStartedAt: number | null;
   lists: { read: number; total: number; asked: number; answered: number };
-  match: { done: number; total: number; matched: number };
+  /** noEpub: books left because they have no EPUB (their form is not known). */
+  match: { done: number; total: number; matched: number; noEpub?: number };
   decide: { done: number; total: number };
   /** Books by outcome once decided. */
   outcomes: Record<string, number>;
@@ -631,7 +634,7 @@ export class RdbSeriesPass {
   private matchStep(p: RdbProgress): RdbStep {
     if (!this.buildIndexStep(p)) return 'more';
     const all = this.libraryBooks();
-    if (p.cursor === '') p.match = { done: 0, total: all.length, matched: 0 };
+    if (p.cursor === '') p.match = { done: 0, total: all.length, matched: 0, noEpub: 0 };
     const start = p.cursor === '' ? 0 : parseInt(p.cursor, 10);
     // RanobeDB lists light novels: a manga is no RanobeDB book (every book of a library the move
     // filled, a book stage 4 decided manga or picture-only, a book tagged so; manga-library's
@@ -662,11 +665,13 @@ export class RdbSeriesPass {
       for (; i < all.length; i++) {
         if (i > start && performance.now() - t0 > SLICE_MS) break;
         const b = all[i];
-        const tags = this.deps.analysis.snapshotBook(this.lib, b.uuid)?.tags ?? [];
-        const comic =
-          inManga(manga, b.uuid) || tags.some((t) => t === 'マンガ' || t === '画像のみ');
+        const left = noRanobedbBook(
+          inManga(manga, b.uuid),
+          this.deps.analysis.snapshotBook(this.lib, b.uuid),
+        );
+        if (left === 'no-epub') p.match.noEpub = (p.match.noEpub ?? 0) + 1;
         const hit =
-          comic || (pending(b.uuid) && !mine?.has(b.uuid))
+          left || (pending(b.uuid) && !mine?.has(b.uuid))
             ? null
             : matchTitle(this.titleIndex!, b.title);
         if (hit) p.match.matched++;
@@ -1137,8 +1142,7 @@ export class RdbSeriesPass {
     if (this.proposeChunk(p)) return 'more';
     // The daily pass has no spot check of its own: it writes under the card's approved rules.
     if (this.scoped) this.next(p, p.propose.proposed > 0 && st.mode === 'on' ? 'write' : 'done');
-    // A look whose changes all wait for an EPUB still gets its spot check (drawn from them).
-    else this.next(p, p.propose.proposed + (p.propose.noepub ?? 0) > 0 ? 'spot' : 'done');
+    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
     return 'more';
   }
 
@@ -1156,33 +1160,27 @@ export class RdbSeriesPass {
     return 'idle';
   }
 
-  /**
-   * The spot check: the look's changes to write, by outcome; where they are fewer than its size,
-   * the rest from the changes that wait for an EPUB (the user, 2026-12-21: a look whose changes
-   * all wait had no spot check, so the card could never go On nor its rules be approved). A
-   * waiting change is decided by the same rules and written only once the book has an EPUB.
-   */
   drawSpot(p: RdbProgress): void {
     const db = this.db;
-    const of = (proposed: string) =>
-      db
-        .prepare(
-          `SELECT calibre_uuid, outcome FROM rdb_series_books
-           WHERE library_id = ? AND proposed = ?`,
-        )
-        .all(this.key, proposed) as { calibre_uuid: string; outcome: string }[];
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid, outcome FROM rdb_series_books
+         WHERE library_id = ? AND proposed = 'proposed'`,
+      )
+      .all(this.key) as { calibre_uuid: string; outcome: string }[];
+    const by: Record<string, string[]> = {};
+    for (const r of rows) (by[r.outcome] ??= []).push(r.calibre_uuid);
+    const shares = sidSpotShares(
+      Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
+      RDB_SPOT_SIZE,
+    );
     const put = db.prepare(
       `INSERT OR REPLACE INTO rdb_series_spot (library_id, calibre_uuid, position, verdict, decided_at)
        VALUES (?, ?, ?, NULL, NULL)`,
     );
     let pos = 0;
-    const draw = (rows: { calibre_uuid: string; outcome: string }[], size: number) => {
-      const by: Record<string, string[]> = {};
-      for (const r of rows) (by[r.outcome] ??= []).push(r.calibre_uuid);
-      const shares = sidSpotShares(
-        Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
-        size,
-      );
+    db.transaction(() => {
+      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.key);
       for (const s of Object.keys(by).sort()) {
         const pick = by[s]
           .map((u) => ({ u, k: rdbSpotOrderKey(p.run, u) }))
@@ -1190,11 +1188,6 @@ export class RdbSeriesPass {
           .slice(0, shares[s] ?? 0);
         for (const { u } of pick) put.run(this.key, u, pos++);
       }
-    };
-    db.transaction(() => {
-      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.key);
-      draw(of('proposed'), RDB_SPOT_SIZE);
-      if (pos < RDB_SPOT_SIZE) draw(of('noepub'), RDB_SPOT_SIZE - pos);
     })();
     p.spot.drawnAt = Date.now();
     p.spot.size = pos;
@@ -1210,19 +1203,6 @@ export class RdbSeriesPass {
     const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
     const size = rows.reduce((a, r) => a + r.n, 0);
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
-  }
-
-  /** The spot check's books whose change waits for an EPUB (checked, not written now). */
-  spotWaiting(): number {
-    return (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM rdb_series_spot s
-           JOIN rdb_series_books b ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid
-           WHERE s.library_id = ? AND b.proposed = 'noepub'`,
-        )
-        .get(this.key) as { n: number }
-    ).n;
   }
 
   spotPassed(): boolean {
@@ -1421,7 +1401,6 @@ export class RdbSeriesPass {
       }),
       proposals,
       spot: this.spotCounts(),
-      spotWaiting: this.spotWaiting(),
       spotPassed: this.spotPassed(),
       spotSize: RDB_SPOT_SIZE,
       rules: { version: RDB_RULES_VERSION, approved: this.approvedRules() },
@@ -1603,6 +1582,24 @@ export function rdbBar(
     default:
       return { phase: p.phase, done: 0, total: null, leftMs: null };
   }
+}
+
+/**
+ * Why a book is matched to no RanobeDB entry, or null. RanobeDB lists light novels: a manga is
+ * no RanobeDB book ('comic': stage 4 decided it manga or picture-only, or Calibre tags it so).
+ * Rules 2: a book without an EPUB is left too ('no-epub'). The cleanup reads a book's form from
+ * its EPUB, so nothing says yet whether it is the novel or the manga of the same title and
+ * number, and such a book is written only once it has one anyway. The look of 2026-12-21 had
+ * matched 87 of them to a novel's entry: of the 45 holding an ISBN, openBD's record of 5 is a
+ * comic's (薬屋のひとりごと(12) ビッグガンガンコミックス, 魔王様、リトライ! 1 モンスターコミックス, …) and
+ * one is another volume's; the 42 without an ISBN could not be told apart at all.
+ */
+export function noRanobedbBook(
+  manga: boolean,
+  book: { tags?: readonly string[]; filePath?: string | null } | null | undefined,
+): 'comic' | 'no-epub' | null {
+  if (manga || (book?.tags ?? []).some((t) => t === 'マンガ' || t === '画像のみ')) return 'comic';
+  return book && !book.filePath ? 'no-epub' : null;
 }
 
 /**

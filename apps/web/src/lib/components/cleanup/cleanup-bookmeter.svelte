@@ -40,7 +40,7 @@
   const POLL_MS = 5000;
   const PAGE = 20;
   const SOURCES: BookmeterSource[] = ['rules', 'ai', 'second'];
-  const DAILY_SOURCES: BookmeterSource[] = ['proof', 'rules', 'ai', 'second'];
+  const DAILY_SOURCES: BookmeterSource[] = ['proof', 'plain', 'rules', 'ai', 'second'];
 
   let status: BookmeterStatus | null = null;
   let error = '';
@@ -334,7 +334,7 @@
               aria-pressed={dailySource === null}
               on:click={() => pickDailySource(null)}>All</button
             >
-            {#each DAILY_SOURCES.filter((x) => x !== 'proof' || status?.daily?.listed.proof !== undefined) as s (s)}
+            {#each DAILY_SOURCES.filter((x) => (x !== 'proof' && x !== 'plain') || status?.daily?.listed[x] !== undefined) as s (s)}
               <button
                 class="c-chip c-chip-sm"
                 aria-pressed={dailySource === s}

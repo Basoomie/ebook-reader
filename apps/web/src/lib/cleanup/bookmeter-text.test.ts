@@ -14,6 +14,7 @@ import {
   bookmeterDailyLines,
   bookmeterLines,
   dailyListed,
+  SOURCE_LABELS,
   sourceText,
   spotLine,
   type BookmeterMatch,
@@ -132,6 +133,26 @@ describe('More Bookmeter matches: the lines about new books', () => {
         status({ mode: 'on', daily: { ...proven, writes: 'rules-not-approved' } })
       )[0]
     ).toMatch(/is listed: that rule changed since it was checked/);
+  });
+
+  it('names the matches of the same title, number and author beside those proven twice', () => {
+    const both = { ...daily, listed: { ...daily.listed, proof: 153, plain: 461 }, written: 600 };
+    const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...both, writes: 'on' } }));
+    expect(on[0]).toBe(
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match is listed below and not written.'
+    );
+    expect(on[1]).toMatch(
+      /^New books so far: 153 matches proven twice and 461 of the same title, number and author, 600 of them written; 748 /
+    );
+    expect(dailyListed(status({ daily: both }))).toBe(1362);
+    expect(SOURCE_LABELS.plain).toBe('same title and author');
+    expect(on).toHaveLength(2);
+    const two = bookmeterDailyLines(
+      status({ mode: 'on', daily: { ...both, shared: 244, writes: 'on' } })
+    );
+    expect(two[2]).toBe(
+      '244 matches of the same title, number and author stay listed: two of your books match the one listing (two copies of a volume), and a listing is given to one book only.'
+    );
   });
 
   it('names what a match’s change is now', () => {

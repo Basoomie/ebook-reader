@@ -281,13 +281,13 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     name: 'More Bookmeter matches',
     fixes:
       'A Bookmeter link for a book stage 4’s first search did not match (second search, the AI on near misses).',
-    files: ['stage4/bookmeter-more.ts', 'stage4/bookmeter-proof.ts'],
+    files: ['stage4/bookmeter-more.ts', 'stage4/bookmeter-proof.ts', 'stage4/bookmeter-plain.ts'],
     loop: 'runBookmeter',
     daily: {
       kind: 'gap',
       package: 'P2',
       missing:
-        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) is written while the card is On; every other match is listed, not written (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
+        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) and a listed match of the book’s own title, number, author and form (bookmeter-plain.ts, measured none wrong) are written while the card is On; every other match is listed, not written (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
     },
     whole: null,
     checked: true,
@@ -457,6 +457,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     daily: {
       kind: 'gap',
       package: 'P4',
+      // Stays a gap by the user's choice (2026-12-21, "Yes, A on all three": "Leave them
+      // excluded, as you decided before; no cost."): deciding them again brought back withdrawn
+      // placeholder guesses (284 manga changes, rules 29's measurement).
       missing: 'books(withArrivals) leaves every converted book out, the sound imports too',
     },
     whole: null,
