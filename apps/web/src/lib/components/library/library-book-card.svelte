@@ -28,6 +28,7 @@
   import LibraryBookMenu from './library-book-menu.svelte';
   import NativelyLevelTag from './natively-level.svelte';
   import { cardRatingText } from '$lib/library/store-ratings';
+  import { libraryTitleMode$ } from '$lib/library/settings';
 
   export let book: CatalogBook;
   export let thumbnailUrl: string;
@@ -196,25 +197,28 @@
     </div>
   {/if}
   <!-- WP19c: the title opens the book's details (in select mode it selects, as the cover). -->
-  <svelte:element
-    this={selectMode ? 'button' : 'a'}
-    class="c-focus mt-1.5 line-clamp-2 block min-h-[2.75rem] w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
-    href={selectMode ? undefined : detailsHref}
-    tabindex={selectMode ? -1 : undefined}
-    role={selectMode ? 'button' : undefined}
-    data-testid="card-title"
-    on:click={onTitleClick}
-  >
-    {#if state?.favorite}
-      <span
-        class="mr-0.5 inline-block align-[-1px] text-c-seal"
-        title="Favorite"
-        data-testid="favorite-mark"
-      >
-        <Fa icon={faStar} size="xs" />
-      </span>
-    {/if}{book.title}
-  </svelte:element>
+  {#if $libraryTitleMode$ !== 'hide'}
+    <svelte:element
+      this={selectMode ? 'button' : 'a'}
+      class="c-focus c-title mt-1.5 block w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
+      class:c-title-clamp={$libraryTitleMode$ === 'truncate'}
+      href={selectMode ? undefined : detailsHref}
+      tabindex={selectMode ? -1 : undefined}
+      role={selectMode ? 'button' : undefined}
+      data-testid="card-title"
+      on:click={onTitleClick}
+    >
+      {#if state?.favorite}
+        <span
+          class="mr-0.5 inline-block align-[-1px] text-c-seal"
+          title="Favorite"
+          data-testid="favorite-mark"
+        >
+          <Fa icon={faStar} size="xs" />
+        </span>
+      {/if}{book.title}
+    </svelte:element>
+  {/if}
   {#if infoLine && info}
     <div class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-c-muted" data-testid="card-info">
       {#each book.authors as author, i (i)}<a
@@ -231,6 +235,17 @@
 </li>
 
 <style>
+  /* Truncate: two lines at most and always the height of two, so every card's title is even.
+     (Tailwind's line-clamp can't be used: its display is overridden by `block`.) */
+  .c-title-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    height: calc(2 * 1.375 * 15px + 0.25rem);
+  }
+
   .c-ribbon {
     position: absolute;
     top: 0;
