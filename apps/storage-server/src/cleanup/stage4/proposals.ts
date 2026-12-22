@@ -557,7 +557,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
             ? null
             : 'The file has text, so not image-only; the format is not confirmed',
         }
-      : d.trace.comicListed && ffmt0.auto
+      : d.comicListed && ffmt0.auto
         ? {
             ...ffmt0,
             auto: false,
@@ -1643,7 +1643,12 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   for (const [k, val] of evidenceStoreIds(d, record, v, input.bookmeter, input.natively)) {
     if (!val || ids[k] === val) continue;
     // Rules 39: the novel's records on a picture file whose comic is listed (stage4-rules.ts).
-    if (d.trace.comicListed) continue;
+    if (d.comicListed) continue;
+    // Rules 39: RanobeDB lists novels only, so its entry is never a manga's or a picture book's
+    // (a re-decide offered 63 manga-library manga their novel's entry automatically: ありふれた職業で
+    // 世界最強 1-14, 異世界のんびり農家; More direct links' novelSiteOnPictures, 2026-12-21).
+    if (k === 'ranobedb' && (MANGA_FORMATS.has(d.values.fmt) || book.tags.includes('マンガ')))
+      continue;
     if (ids[k] && ids[k] !== val) continue; // never replace an id Calibre already has
     if (input.takenOff?.(k, val)) continue; // taken off by a later pass: never put back
     if (input.heldElsewhere?.(k, val)) {
@@ -1779,7 +1784,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
   // Rules 39: a picture file on a light novel's record with a comic of its title listed: no value
   // from the records is proven the book's (今日から俺はロリのヒモ!: the novel's blurb and
   // illustrator, held before only because its store ids were offered to several books).
-  if (d.trace.comicListed)
+  if (d.comicListed)
     for (const p of out)
       if (p.class === 'auto' && !FILE_SOURCES.has(p.source) && p.field !== 'kind') {
         p.class = 'review';

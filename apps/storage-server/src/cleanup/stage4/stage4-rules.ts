@@ -216,6 +216,8 @@ export interface Stage4Decision {
   /** Why an Amazon match was set aside. */
   amazonRejected: string | null;
   kindMarker: string | null;
+  /** Rules 39: a picture file on a light novel's Amazon record with a comic of its title listed. */
+  comicListed?: boolean;
   trace: V3Trace;
 }
 
@@ -245,6 +247,7 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
     values.fmt = 'light novel' as Format;
   }
 
+  let comicListed = false;
   // Rules 39: a picture file read as image-only on a light novel's Amazon record, where the
   // stores list a comic of the same title, is the novel scanned or its manga: neither proven
   // (今日から俺はロリのヒモ!: a manga given the novel's Amazon id and 画像のみ). Marked only: the
@@ -256,7 +259,7 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
     (ap?.breadcrumbs || []).join(' ').includes('ライトノベル') &&
     comicOfTitleListed(r, ap?.title)
   )
-    trace.comicListed = true;
+    comicListed = true;
 
   mangaCredits(values, auto, trace, r);
 
@@ -273,7 +276,15 @@ export function decideStage4(record: RefRecord, options: Stage4Options = {}): St
   auto.kind = true;
 
   const numberGuess = guessNumber(values, trace, r, k.kind);
-  return { values, auto, numberGuess, amazonRejected, kindMarker: k.marker, trace };
+  return {
+    values,
+    auto,
+    numberGuess,
+    amazonRejected,
+    kindMarker: k.marker,
+    trace,
+    ...(comicListed ? { comicListed } : {}),
+  };
 }
 
 /**

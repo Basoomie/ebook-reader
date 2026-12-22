@@ -160,10 +160,10 @@ describe("rules 39: a picture file on a light novel's Amazon record", () => {
     // Unchanged, so the models' answers combine with the rules as before (a rules format made
     // unsure let both models' 「light novel」 become automatic on the manga).
     expect(held.auto.fmt).toBe(true);
-    expect(held.trace.comicListed).toBe(true);
+    expect(held.comicListed).toBe(true);
     const plain = decideStage4(loli(false));
     expect(plain.values.fmt).toBe('image-only');
     expect(plain.auto.fmt).toBe(true);
-    expect(plain.trace.comicListed).toBeUndefined();
+    expect(plain.comicListed).toBeUndefined();
   });
 });
