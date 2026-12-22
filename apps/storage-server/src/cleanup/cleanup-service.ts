@@ -104,6 +104,7 @@ import {
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { PlaceholderPass } from './placeholders/pass';
+import { writeNextRepair } from './data-repair';
 import { EpubFollow } from './epub-follow/follow';
 import { SID_RULES_VERSION, SharedIdsPass } from './shared-ids/pass';
 import { RDB_RULES_VERSION, RdbSeriesPass } from './rdb-series/pass';
@@ -2086,6 +2087,7 @@ export class CleanupService {
     this.runLangMove();
     this.runFormats();
     this.runInherit();
+    this.runDataRepair();
     this.runPlaceholders();
     this.runEpubFollow();
     this.runLinks();
@@ -2205,6 +2207,31 @@ export class CleanupService {
         P.inheritRunning = null;
       }
     })();
+  }
+
+  /**
+   * Wrong values already in Calibre (data-repair.ts): a reviewed list proposed by
+   * `cli cleanup data-repair`, written a batch at a time like any stage's changes. One plan per
+   * round and library; nothing while a new-arrivals run writes.
+   */
+  private dataRepairRunning = new Set<string>();
+  runDataRepair(): void {
+    if (this.stopped || this.arrivals.currentRun()) return;
+    for (const lib of this.cleanupLibraries()) {
+      if (this.dataRepairRunning.has(lib)) continue;
+      this.dataRepairRunning.add(lib);
+      void writeNextRepair(
+        {
+          db: this.db,
+          batches: { stage2: this.batches.stage2 },
+          writeWait: (l) => this.bookmeterWriteWait(l),
+          log: this.log,
+        },
+        lib,
+      )
+        .catch((err) => this.logError('Cleanup: wrong values repaired failed:', err))
+        .finally(() => this.dataRepairRunning.delete(lib));
+    }
   }
 
   /** Replaced books: a library's pass (null: no such cleanup library). */
