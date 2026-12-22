@@ -1389,6 +1389,17 @@ export function sharedIdsChoicesCopy(chosen: number): ConfirmCopy {
 
 /** Books follow RanobeDB's series: switching it On. */
 export function rdbSeriesOnCopy(books: number): ConfirmCopy {
+  // A look that left nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Series from RanobeDB On?',
+      message: [
+        'This look left nothing to write, so nothing is written now.',
+        'From now on each daily run puts the new books it looks at in the series RanobeDB lists them in, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Put the books in their RanobeDB series?',
     message: [
@@ -1402,6 +1413,17 @@ export function rdbSeriesOnCopy(books: number): ConfirmCopy {
 
 /** Ids of another volume: switching it On. */
 export function wrongVolumeOnCopy(books: number): ConfirmCopy {
+  // A look that left nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Ids of another volume On?',
+      message: [
+        'This look left nothing to write, so nothing is written now.',
+        'From now on each daily run takes off a new book’s ISBN whose own record is another volume or the other kind of edition, with the ids that came with it, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Take off the ids of another volume?',
     message: [
@@ -1415,6 +1437,17 @@ export function wrongVolumeOnCopy(books: number): ConfirmCopy {
 
 /** Store links in a series: switching it On. */
 export function seriesLinksOnCopy(books: number): ConfirmCopy {
+  // A look that left nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Store links in a series On?',
+      message: [
+        'This look left nothing to write, so nothing is written now.',
+        'From now on each daily run adds to a new book the store links its series-mates have, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Add the missing store links?',
     message: [
@@ -1428,6 +1461,17 @@ export function seriesLinksOnCopy(books: number): ConfirmCopy {
 
 /** Bookmeter links: switching it On. */
 export function listingsOnCopy(books: number): ConfirmCopy {
+  // A look that left nothing: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Bookmeter links On?',
+      message: [
+        'This look left nothing to write, so nothing is written now.',
+        'From now on each daily pass changes a new book’s 読書メーター id to the listing most readers registered, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Write the changed 読書メーター links to Calibre?',
     message: [

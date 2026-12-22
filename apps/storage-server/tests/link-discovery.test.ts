@@ -837,6 +837,30 @@ describe('More direct links: the pass', () => {
     expect(() => p.setMode('on')).toThrow(/spot check/);
   });
 
+  it('a look whose links all wait behind another open change is no empty look (2026-12-22)', async () => {
+    for (const u of books.keys())
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 0, ?, 'identifiers', '{}', '{}', 'test', '{}', 'auto', NULL, 'proposed', 'other:1', 1, 1)`,
+      ).run(LIB, u);
+    const p = pass();
+    p.setMode('analyse');
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose.proposed).toBe(0);
+    expect(p.state().progress.propose.held).toBeGreaterThan(0);
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    expect(p.approvedRules()).toBeNull();
+    // An On card's look whose links wait approves nothing either.
+    db.prepare(`UPDATE link_discovery_state SET mode = 'on', approved_rules = ?`).run(
+      LD_RULES_VERSION - 1,
+    );
+    p.again();
+    await runUntil(p, (ph) => ph === 'done');
+    expect(p.approvedRules()).toBe(LD_RULES_VERSION - 1);
+  });
+
   // One pipeline P2: the daily pass (a new-arrivals run's books).
   const daily = async (d: LinkDiscovery, run: number, uuids: string[], write: boolean) => {
     for (let i = 0; i < 2000; i++) {

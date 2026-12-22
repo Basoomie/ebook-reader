@@ -35,6 +35,7 @@
  * Never: a key the book has is changed, a book whose identifiers are the user's is touched, a
  * change the user undid is made again, a value another book holds is added (unless one book).
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
@@ -403,18 +404,31 @@ export class SeriesLinksPass {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: SlMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card’s setting');
-    if (mode === 'on' && !this.spotPassed())
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook())
       throw new Error('On needs the spot check first: every one of its links marked, none wrong');
     this.state();
     this.db
       .prepare('UPDATE series_links_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.lib);
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === SL_RULES_VERSION)
-      this.db
-        .prepare('UPDATE series_links_state SET approved_rules = ? WHERE library_id = ?')
-        .run(SL_RULES_VERSION, this.lib);
+    // The spot check passed for a run made under today's rules (or its look left nothing to
+    // write and nothing waiting): they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === SL_RULES_VERSION) this.approve();
     this.deps.log?.(`Store links in a series: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE series_links_state SET approved_rules = ? WHERE library_id = ?')
+      .run(SL_RULES_VERSION, this.lib);
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended with no link listed and none
+   * waiting behind another open change: it stands in for the spot check (pipeline/empty-look.ts).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    return isEmptyLook(this.state().progress, SL_RULES_VERSION, this.spotCounts().size);
   }
 
   /** A new run from the start (books added or changed since). Refused while writing. */
@@ -1317,7 +1331,14 @@ export class SeriesLinksPass {
     // The daily pass has no spot check of its own: it writes under the card's approved rules,
     // else only lists.
     if (this.scoped) this.next(p, p.propose.proposed > 0 && st.mode === 'on' ? 'write' : 'done');
-    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    else {
+      this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+      // An On card whose look under today's rules left nothing: the rules are the approved ones.
+      if (st.mode === 'on' && isEmptyLook(p, SL_RULES_VERSION, this.spotCounts().size)) {
+        this.approve();
+        this.deps.log?.('Store links in a series: the look listed nothing; its rules are approved');
+      }
+    }
     return 'more';
   }
 
@@ -1439,6 +1460,7 @@ export class SeriesLinksPass {
     progress: SlProgress;
     proposals: Record<string, number>;
     spot: { size: number; right: number; wrong: number; open: number; passed: boolean };
+    emptyLook: boolean;
     bar: { phase: SlPhase; done: number; total: number | null } | null;
     rules: { version: number; approved: number | null };
   } {
@@ -1477,6 +1499,7 @@ export class SeriesLinksPass {
       progress: p,
       proposals,
       spot: { ...c, passed: this.spotPassed() },
+      emptyLook: this.emptyLook(),
       bar,
       rules: { version: SL_RULES_VERSION, approved: this.approvedRules() },
     };

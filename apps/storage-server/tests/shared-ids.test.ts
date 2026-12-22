@@ -819,6 +819,28 @@ describe('shared ids: the pass', () => {
     expect(planned).toEqual([]);
   });
 
+  it('a look whose removals all wait behind another open change is no empty look (2026-12-22)', async () => {
+    for (const b of BOOKS)
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 0, ?, 'identifiers', '{}', '{}', 'test', '{}', 'auto', NULL, 'proposed', 'other:1', 1, 1)`,
+      ).run(LIB, b.uuid);
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose.proposed).toBe(0);
+    expect(p.state().progress.propose.held).toBeGreaterThan(0);
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    db.prepare(
+      `UPDATE shared_ids_state SET mode = 'on', approved_rules = '1' WHERE library_id = ?`,
+    ).run(LIB);
+    p.again();
+    await run(p, (ph) => ph === 'done');
+    expect(p.approvedRules()).not.toBe(SID_RULES_VERSION);
+  });
+
   it('the daily pass decides a run’s books’ ids as the whole-library run does, lists them, and writes only under approved rules (one pipeline P1)', async () => {
     const byUrl = (url: string) =>
       url.includes('isbn=9784000000017')

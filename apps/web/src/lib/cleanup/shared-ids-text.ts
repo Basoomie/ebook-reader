@@ -11,6 +11,7 @@
 import { BOOK_LINKS } from '$lib/book-links/links';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
+import { waitingLookLine } from './empty-look-text';
 
 export type SidMode = 'off' | 'analyse' | 'on';
 export type SidPhase = 'groups' | 'decide' | 'lookup' | 'propose' | 'spot' | 'write' | 'done';
@@ -306,7 +307,7 @@ export function sidLines(s: SidStatus | null): string[] {
 export function sidSpotLine(s: SidStatus | null): string {
   if (!s) return '';
   if (s.spot.size === 0) {
-    if (!s.emptyLook) return '';
+    if (!s.emptyLook) return waitingLookLine(s.progress);
     return s.mode === 'on'
       ? 'This look left nothing to write, so there was nothing to check.'
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';

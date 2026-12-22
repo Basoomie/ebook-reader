@@ -22,6 +22,7 @@
  *            then stage 4's open review proposals for those books' series are withdrawn (Calibre
  *            now holds RanobeDB's series; stage 4 decides them again from there).
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
@@ -317,7 +318,7 @@ export class RdbSeriesPass {
 
   setMode(mode: RdbMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card’s setting');
-    if (mode === 'on' && !this.spotPassed())
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook())
       throw new Error('On needs the spot check first: every one of its changes marked, none wrong');
     this.db
       .prepare(`INSERT OR IGNORE INTO rdb_series_state (library_id, updated_at) VALUES (?, 0)`)
@@ -325,12 +326,26 @@ export class RdbSeriesPass {
     this.db
       .prepare('UPDATE rdb_series_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.key);
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === RDB_RULES_VERSION)
-      this.db
-        .prepare('UPDATE rdb_series_state SET approved_rules = ? WHERE library_id = ?')
-        .run(RDB_RULES_VERSION, this.lib);
+    // The spot check passed for a run made under today's rules (or its look left nothing to
+    // write and nothing waiting): they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === RDB_RULES_VERSION) this.approve();
     this.deps.log?.(`RanobeDB series: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE rdb_series_state SET approved_rules = ? WHERE library_id = ?')
+      .run(RDB_RULES_VERSION, this.lib);
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended with no change listed and
+   * none waiting (behind another open change, or for an EPUB): it stands in for the spot check
+   * (pipeline/empty-look.ts).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    return isEmptyLook(this.state().progress, RDB_RULES_VERSION, this.spotCounts().size);
   }
 
   /** A new run from the start. Refused while a run's changes are being written. */
@@ -1142,7 +1157,14 @@ export class RdbSeriesPass {
     if (this.proposeChunk(p)) return 'more';
     // The daily pass has no spot check of its own: it writes under the card's approved rules.
     if (this.scoped) this.next(p, p.propose.proposed > 0 && st.mode === 'on' ? 'write' : 'done');
-    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    else {
+      this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+      // An On card whose look under today's rules left nothing: the rules are the approved ones.
+      if (st.mode === 'on' && isEmptyLook(p, RDB_RULES_VERSION, this.spotCounts().size)) {
+        this.approve();
+        this.deps.log?.('RanobeDB series: the look listed nothing; its rules are approved');
+      }
+    }
     return 'more';
   }
 
@@ -1402,6 +1424,7 @@ export class RdbSeriesPass {
       proposals,
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
+      emptyLook: this.emptyLook(),
       spotSize: RDB_SPOT_SIZE,
       rules: { version: RDB_RULES_VERSION, approved: this.approvedRules() },
     };

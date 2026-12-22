@@ -1185,6 +1185,76 @@ describe('Bookmeter links: the pass', () => {
     expect(p.proposeOne(LIB, 2, 'a')).toBe('written');
   });
 
+  // 2026-12-22: a look that leaves nothing to write and nothing waiting stands in for the spot check.
+  const yoursIds = (u: string) =>
+    db
+      .prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, since, source) VALUES (?, ?, 'identifiers', 0, 'edit')`,
+      )
+      .run(LIB, u);
+  const openOther = (u: string) =>
+    db
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 1, ?, 'identifiers', '{}', '{}', 'x', 'auto', 'proposed', 'other', 0, 0)`,
+      )
+      .run(LIB, u);
+  const ours = () =>
+    (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes WHERE analysis_id LIKE 'bookmeter-listing:%'`,
+        )
+        .get() as { n: number }
+    ).n;
+  const lookToEnd = async (p: BookmeterListings) => {
+    await drive(p);
+    await runUntil(p, (ph) => ph === 'done');
+  };
+
+  it('a look that lists nothing can be switched On and approves the rules; nothing is written by it', async () => {
+    yoursIds('a');
+    yoursIds('c');
+    const p = pass();
+    p.setMode('analyse');
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await lookToEnd(p);
+    expect(p.state().progress).toMatchObject({ phase: 'done', propose: { proposed: 0, held: 0 } });
+    expect(p.emptyLook()).toBe(true);
+    expect(p.status(LIB)).toMatchObject({ emptyLook: true, spotPassed: false });
+    expect(p.approvedRules()).toBeNull();
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(BL_RULES_VERSION);
+    expect(ours()).toBe(0);
+    expect(planned).toEqual([]);
+    expect(pass(true).emptyLook()).toBe(false);
+    // An On card after a rules change: its next look that lists nothing approves them.
+    db.prepare(`UPDATE bookmeter_listing_state SET approved_rules = 1`).run();
+    p.again();
+    expect(p.emptyLook()).toBe(false);
+    await lookToEnd(p);
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(BL_RULES_VERSION);
+    expect(ours()).toBe(0);
+  });
+
+  it('a look whose only change waits behind another open change is no empty look', async () => {
+    yoursIds('c');
+    openOther('a');
+    const p = pass();
+    p.setMode('analyse');
+    await lookToEnd(p);
+    expect(p.state().progress).toMatchObject({ phase: 'done', propose: { proposed: 0, held: 1 } });
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    db.prepare(`UPDATE bookmeter_listing_state SET mode = 'on', approved_rules = 1`).run();
+    p.again();
+    await lookToEnd(p);
+    expect(p.approvedRules()).toBe(1);
+    expect(ours()).toBe(0);
+  });
+
   it('allows On only with every book of the spot check right, then writes by its own analysis id', async () => {
     const p = pass();
     p.setMode('analyse');

@@ -10,6 +10,7 @@
  */
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
+import { waitingLookLine } from './empty-look-text';
 
 export type RdbMode = 'off' | 'analyse' | 'on';
 export type RdbPhase =
@@ -56,6 +57,8 @@ export interface RdbStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
+  /** The look under today's rules left nothing to write or waiting: On needs no spot check (absent: an older server). */
+  emptyLook?: boolean;
   spotSize: number;
 }
 
@@ -187,7 +190,13 @@ export function rdbLines(s: RdbStatus | null): string[] {
 
 /** The spot check's line. */
 export function rdbSpotLine(s: RdbStatus | null): string {
-  if (!s || s.spot.size === 0) return '';
+  if (!s) return '';
+  if (s.spot.size === 0) {
+    if (!s.emptyLook) return waitingLookLine(s.progress);
+    return s.mode === 'on'
+      ? 'This look left nothing to write, so there was nothing to check.'
+      : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
+  }
   const marked = s.spot.size - s.spot.open;
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)

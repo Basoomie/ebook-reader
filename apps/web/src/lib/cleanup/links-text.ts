@@ -10,6 +10,7 @@
  */
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
+import { waitingLookLine } from './empty-look-text';
 
 export type LinksMode = 'off' | 'analyse' | 'on';
 export type LinksPhase = 'record' | 'series' | 'settle' | 'propose' | 'spot' | 'write' | 'done';
@@ -218,7 +219,7 @@ export function linksLines(s: LinksStatus | null): string[] {
 export function linksSpotLine(s: LinksStatus | null): string {
   if (!s) return '';
   if (s.spot.size === 0) {
-    if (!s.emptyLook) return '';
+    if (!s.emptyLook) return waitingLookLine(s.progress);
     return s.mode === 'on'
       ? 'This look listed no link, so there was nothing to check.'
       : 'This look listed no link, so there is nothing to check: On can be switched on.';

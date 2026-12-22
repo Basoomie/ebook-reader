@@ -33,6 +33,7 @@
  * Never: a book whose identifiers are the user's is touched, a change the user undid is proposed
  * again, an identifier other than `bookmeter` is added, changed or removed.
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
@@ -737,7 +738,7 @@ export class BookmeterListings {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: BlMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card’s setting');
-    if (mode === 'on' && !this.spotPassed())
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook())
       throw new Error('On needs the spot check first: every one of its books marked, none wrong');
     this.db
       .prepare(
@@ -747,12 +748,25 @@ export class BookmeterListings {
     this.db
       .prepare('UPDATE bookmeter_listing_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.key());
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === BL_RULES_VERSION)
-      this.db
-        .prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?')
-        .run(BL_RULES_VERSION, this.lib());
+    // The spot check passed for a run made under today's rules (or its look left nothing to
+    // write and nothing waiting): they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === BL_RULES_VERSION) this.approve();
     this.deps.log?.(`Bookmeter links: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE bookmeter_listing_state SET approved_rules = ? WHERE library_id = ?')
+      .run(BL_RULES_VERSION, this.lib());
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended with no link listed and none
+   * waiting behind another open change: it stands in for the spot check (pipeline/empty-look.ts).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    return isEmptyLook(this.state().progress, BL_RULES_VERSION, this.spotCounts().size);
   }
 
   /**
@@ -1720,6 +1734,11 @@ export class BookmeterListings {
     }
     this.labeledLine(p, lib);
     this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    // An On card whose look under today's rules left nothing: the rules are the approved ones.
+    if (this.state().mode === 'on' && isEmptyLook(p, BL_RULES_VERSION, this.spotCounts().size)) {
+      this.approve();
+      this.deps.log?.('Bookmeter links: the look listed nothing; its rules are approved');
+    }
     return 'more';
   }
 
@@ -2067,6 +2086,7 @@ export class BookmeterListings {
       proposals,
       spot: this.spotCounts(),
       spotPassed: this.spotPassed(),
+      emptyLook: this.emptyLook(),
       spotSize: BL_SPOT_SIZE,
       siteWait,
       rules: { version: BL_RULES_VERSION, approved: this.approvedRules() },

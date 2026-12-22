@@ -637,6 +637,95 @@ describe('store links in a series: the pass', () => {
     expect(card.status().rules).toEqual({ version: SL_RULES_VERSION, approved: null });
   });
 
+  // 2026-12-22: a look that leaves nothing to write and nothing waiting stands in for the spot check.
+  const openOther = (uuid: string, field = 'identifiers') =>
+    db
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 0, ?, ?, '{}', '{}', 'test', '{}', 'auto', NULL, 'proposed', 'other:1', 1, 1)`,
+      )
+      .run(LIB, uuid, field);
+  const ours = () =>
+    (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes WHERE analysis_id LIKE 'series-links:%'`,
+        )
+        .get() as { n: number }
+    ).n;
+
+  it('a look that lists nothing can be switched On and approves the rules; nothing is written by it', async () => {
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'x2', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    const p = makePass();
+    p.setMode('analyse');
+    expect(p.emptyLook()).toBe(false); // not looked yet
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose).toMatchObject({ proposed: 0, held: 0 });
+    expect(p.emptyLook()).toBe(true);
+    expect(p.status()).toMatchObject({ emptyLook: true, spot: { size: 0, passed: false } });
+    expect(p.approvedRules()).toBeNull();
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(SL_RULES_VERSION);
+    expect(ours()).toBe(0);
+    expect(planned).toEqual([]);
+    expect(makePass(true).emptyLook()).toBe(false);
+    // The daily pass under those rules writes what the rules give a book, and only that.
+    db.prepare(`DELETE FROM user_fields WHERE calibre_uuid = 'x2'`).run();
+    const d = makePass(true);
+    await daily(d, 7, ['x1'], true);
+    expect(planned).toEqual(['series-links:new:7']);
+    expect(
+      (
+        db.prepare(`SELECT calibre_uuid AS u, new_json FROM proposed_changes`).all() as {
+          u: string;
+          new_json: string;
+        }[]
+      ).map((r) => [r.u, JSON.parse(r.new_json)]),
+    ).toEqual([['x2', X2]]);
+    // An On card after a rules change: its next look that lists nothing approves them.
+    db.prepare(`UPDATE series_links_state SET approved_rules = 1`).run();
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'x2', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    p.again();
+    expect(p.emptyLook()).toBe(false);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(SL_RULES_VERSION);
+  });
+
+  it('a look whose only change waits behind another open change is no empty look', async () => {
+    openOther('x2');
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose).toMatchObject({ proposed: 0, held: 1 });
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    expect(p.approvedRules()).toBeNull();
+    // An On card's look with a waiting change approves nothing either.
+    db.prepare(`UPDATE series_links_state SET mode = 'on', approved_rules = 1`).run();
+    p.again();
+    await run(p, (ph) => ph === 'done');
+    expect(p.approvedRules()).toBe(1);
+    expect(ours()).toBe(0);
+  });
+
+  it('a look that listed links is never an empty look, before or after its write', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    expect(p.emptyLook()).toBe(false);
+    for (const s of p.listSpot()) p.setVerdict(s.uuid, s.part, 'right');
+    p.setMode('on');
+    await run(p, (ph) => ph === 'done');
+    expect(p.emptyLook()).toBe(false);
+  });
+
   it('never adds an ISBN another book holds', async () => {
     // Y 2 is not yours but has the ISBN; a third Y book without one gets the list naming Y 2's.
     BOOKS.push({

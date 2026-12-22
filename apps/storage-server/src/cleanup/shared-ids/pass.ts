@@ -23,6 +23,7 @@
  * Never: a value is added, a value no evidence settles is removed, a book whose identifiers are
  * the user's is touched, a value the user undid is removed again.
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
@@ -404,13 +405,7 @@ export class SharedIdsPass {
    */
   emptyLook(): boolean {
     if (this.scoped) return false;
-    const p = this.state().progress;
-    return (
-      p.phase === 'done' &&
-      p.rules === SID_RULES_VERSION &&
-      p.propose.proposed === 0 &&
-      this.spotCounts().size === 0
-    );
+    return isEmptyLook(this.state().progress, SID_RULES_VERSION, this.spotCounts().size);
   }
 
   private startRun(fresh: SidProgress): void {
@@ -1027,7 +1022,7 @@ export class SharedIdsPass {
     else {
       this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
       // An On card whose look under today's rules listed nothing: the rules are the approved ones.
-      if (p.propose.proposed === 0 && this.state().mode === 'on' && p.rules === SID_RULES_VERSION) {
+      if (this.state().mode === 'on' && isEmptyLook(p, SID_RULES_VERSION, this.spotCounts().size)) {
         this.approve();
         this.deps.log?.('Ids on several books: the look listed nothing; its rules are approved');
       }

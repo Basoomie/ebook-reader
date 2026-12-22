@@ -35,12 +35,19 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     'stage4/bookmeter-rules.ts',
     'stage4/store-links.ts',
   ];
-  const RDB_PINS: Record<number, string> = { 1: '655ecdf9f94baf0d', 2: '98d059a500cff4e9' };
+  const RDB_PINS: Record<number, string> = {
+    1: '655ecdf9f94baf0d',
+    // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
+    // for the spot check (pipeline/empty-look.ts); no decision changes.
+    2: '810c4eb3b35f783b',
+  };
   const BL_PINS: Record<number, string> = {
     1: '12b8197f03c99084',
     2: 'bb00843c1379f6bf',
     3: 'a894b7aca5abd3f6',
-    4: '8d2b3117761a2578',
+    // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
+    // for the spot check (pipeline/empty-look.ts); no decision changes.
+    4: '17c9dd27b36de35c',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {

@@ -40,7 +40,9 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     3: 'd0ed9e28cdc9c329',
     // Re-pinned 2026-12-21: link-discovery.ts lets a look that listed nothing be switched On
     // (emptyLook); no link is decided differently.
-    4: 'eda5498ee38d9fd6',
+    // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
+    // for the spot check (pipeline/empty-look.ts); no decision changes.
+    4: '4a1c283da92d43f3',
   };
   const SL_PINS: Record<number, string> = {
     1: 'ea1331f6ab2aa24f',
@@ -52,7 +54,9 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // 2026-12-21: a volume picked by its number is found only when its own Natively page names an
     // id the book holds, never across editions cut into other volumes, never the other form for a
     // book with no format tag.
-    4: '01aad12f3e63db25',
+    // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
+    // for the spot check (pipeline/empty-look.ts); no decision changes.
+    4: '69067eef44f5d13b',
   };
 
   it('More direct links: its files are those of its version', () => {

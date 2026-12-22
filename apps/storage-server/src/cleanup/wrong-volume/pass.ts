@@ -30,6 +30,7 @@
  * Never: a book whose identifiers are the user's is touched, a change the user undid is made
  * again, an id is added, a value the book no longer holds is removed.
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
@@ -369,20 +370,34 @@ export class WrongVolumePass {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: WvMode): void {
     if (this.scoped) throw new Error('The daily pass follows the card: set the card');
-    if (mode === 'on' && !this.spotPassed())
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook())
       throw new Error(
         'On needs the spot check first: every one of its removals marked, none wrong',
       );
     this.state();
-    // The spot check passed for a run made under today's rules: they are the approved ones.
-    if (mode === 'on' && this.state().progress.rules === WV_RULES_VERSION)
-      this.db
-        .prepare('UPDATE wrong_volume_state SET approved_rules = ? WHERE library_id = ?')
-        .run(WV_RULES_VERSION, this.key);
+    // The spot check passed for a run made under today's rules (or its look left nothing to
+    // write and nothing waiting): they are the approved ones.
+    if (mode === 'on' && this.state().progress.rules === WV_RULES_VERSION) this.approve();
     this.db
       .prepare('UPDATE wrong_volume_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.key);
     this.deps.log?.(`Ids of another volume: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  private approve(): void {
+    this.db
+      .prepare('UPDATE wrong_volume_state SET approved_rules = ? WHERE library_id = ?')
+      .run(WV_RULES_VERSION, this.key);
+  }
+
+  /**
+   * The card's whole-library look, made under today's rules, ended with no removal listed, no
+   * ISBN put back and none waiting behind another open change: it stands in for the spot check
+   * (pipeline/empty-look.ts).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    return wvEmptyLook(this.state().progress, this.spotCounts().size);
   }
 
   /** A new run from the start (books added or changed since). Refused while writing. */
@@ -1492,7 +1507,14 @@ export class WrongVolumePass {
     // The daily pass has no spot check of its own: On (the card On under approved rules) writes,
     // Preview leaves its changes listed.
     if (this.scoped) this.next(p, any && this.state().mode === 'on' ? 'write' : 'done');
-    else this.next(p, any ? 'spot' : 'done');
+    else {
+      this.next(p, any ? 'spot' : 'done');
+      // An On card whose look under today's rules left nothing: the rules are the approved ones.
+      if (this.state().mode === 'on' && wvEmptyLook(p, this.spotCounts().size)) {
+        this.approve();
+        this.deps.log?.('Ids of another volume: the look listed nothing; its rules are approved');
+      }
+    }
     return 'more';
   }
 
@@ -1924,10 +1946,23 @@ export class WrongVolumePass {
       }),
       proposals,
       spot: { ...this.spotCounts(), passed: this.spotPassed() },
+      emptyLook: this.emptyLook(),
       spotSize: WV_SPOT_SIZE,
       rules: { version: WV_RULES_VERSION, approved: this.approvedRules() },
     };
   }
+}
+
+/** An empty look of this card: an ISBN it puts back is a change it lists, as a removal is. */
+function wvEmptyLook(p: WvProgress, spotSize: number): boolean {
+  return isEmptyLook(
+    {
+      ...p,
+      propose: { ...p.propose, proposed: p.propose.proposed + (p.propose.restored ?? 0) },
+    },
+    WV_RULES_VERSION,
+    spotSize,
+  );
 }
 
 // ---------------------------------------------------------------- the card's bar

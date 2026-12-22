@@ -178,8 +178,9 @@
             class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
             role="radio"
             aria-checked={status.mode === mode}
-            disabled={busy || (mode === 'on' && status.mode !== 'on' && !status.spot.passed)}
-            title={mode === 'on' && !status.spot.passed
+            disabled={busy ||
+              (mode === 'on' && status.mode !== 'on' && !status.spot.passed && !status.emptyLook)}
+            title={mode === 'on' && !status.spot.passed && !status.emptyLook
               ? 'On needs the spot check first (every one marked, none wrong)'
               : undefined}
             on:click={() => setMode(mode)}

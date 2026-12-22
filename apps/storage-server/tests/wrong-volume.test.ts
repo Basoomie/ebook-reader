@@ -541,6 +541,92 @@ describe('ids of another volume: the pass', () => {
     expect(asked).toBe(1);
   });
 
+  // 2026-12-22: a look that leaves nothing to write and nothing waiting stands in for the spot check.
+  const openOther = (uuid: string) =>
+    db
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 0, ?, 'identifiers', '{}', '{}', 'test', '{}', 'auto', NULL, 'proposed', 'other:1', 1, 1)`,
+      )
+      .run(LIB, uuid);
+  const ours = () =>
+    (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes WHERE analysis_id LIKE 'wrong-volume:%'`,
+        )
+        .get() as { n: number }
+    ).n;
+
+  it('a look that lists nothing can be switched On and approves the rules; nothing is written by it', async () => {
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'x1', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    const p = makePass();
+    p.setMode('analyse');
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose).toMatchObject({ proposed: 0, held: 0 });
+    expect(p.emptyLook()).toBe(true);
+    expect(p.status()).toMatchObject({ emptyLook: true, spot: { size: 0, passed: false } });
+    expect(p.approvedRules()).toBeNull();
+    p.setMode('on');
+    expect(p.approvedRules()).toBe(WV_RULES_VERSION);
+    expect(ours()).toBe(0);
+    expect(makePass(true).emptyLook()).toBe(false);
+    // The daily pass under those rules writes what the rules give a book, and only that.
+    db.prepare(`DELETE FROM user_fields WHERE calibre_uuid = 'x1'`).run();
+    const d = makePass(true);
+    for (let i = 0; i < 500; i++) {
+      const why = await d.forRun(7, ['x1'], true);
+      if (why === null) break;
+      if (why !== 'more') fetchAll();
+    }
+    expect(
+      db
+        .prepare(`SELECT calibre_uuid AS u, new_json, state FROM proposed_changes ORDER BY id`)
+        .all(),
+    ).toEqual([{ u: 'x1', new_json: JSON.stringify({ bookmeter: 'm1' }), state: 'applied' }]);
+    // An On card after a rules change: its next look that lists nothing approves them.
+    db.prepare(`UPDATE wrong_volume_state SET approved_rules = 1`).run();
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since) VALUES (?, 'x1', 'identifiers', 'edit', 1)`,
+    ).run(LIB);
+    p.again();
+    expect(p.emptyLook()).toBe(false);
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().mode).toBe('on');
+    expect(p.approvedRules()).toBe(WV_RULES_VERSION);
+  });
+
+  it('a look whose only change waits behind another open change is no empty look', async () => {
+    openOther('x1');
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'done');
+    expect(p.state().progress.propose).toMatchObject({ proposed: 0, held: 1 });
+    expect(p.emptyLook()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/spot check/);
+    db.prepare(`UPDATE wrong_volume_state SET mode = 'on', approved_rules = 1`).run();
+    p.again();
+    await run(p, (ph) => ph === 'done');
+    expect(p.approvedRules()).toBe(1);
+    expect(ours()).toBe(0);
+  });
+
+  it('a look that listed removals is never an empty look, before or after its write', async () => {
+    const p = makePass();
+    p.setMode('analyse');
+    await run(p, (ph) => ph === 'spot' && p.state().progress.spot.drawnAt !== null);
+    expect(p.emptyLook()).toBe(false);
+    for (const s of p.listSpot()) p.setVerdict(s.book.uuid, s.key, 'right');
+    p.setMode('on');
+    await run(p, (ph) => ph === 'done');
+    expect(p.emptyLook()).toBe(false);
+  });
+
   it('rules 2: never another volume by a title openBD gives another book of the series under another ISBN', async () => {
     // x1 holds …031, whose record is volume 3. A series-mate printing 5 holds another ISBN whose
     // record carries that same title: the publisher's records tell no volumes apart.

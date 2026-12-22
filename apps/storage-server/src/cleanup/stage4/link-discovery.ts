@@ -20,6 +20,7 @@
  * Never: an id Calibre has is replaced or removed, a book whose identifiers are the user's is
  * touched, an id the user undid is proposed again, an id is given to two books.
  */
+import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
 import { createHash } from 'crypto';
@@ -376,13 +377,7 @@ export class LinkDiscovery {
    */
   emptyLook(): boolean {
     if (this.scoped) return false;
-    const p = this.state().progress;
-    return (
-      p.phase === 'done' &&
-      p.rules === LD_RULES_VERSION &&
-      p.propose.proposed === 0 &&
-      this.spotCounts().size === 0
-    );
+    return isEmptyLook(this.state().progress, LD_RULES_VERSION, this.spotCounts().size);
   }
 
   /**
@@ -961,7 +956,7 @@ export class LinkDiscovery {
     // Nothing to check: nothing to write either.
     this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
     // An On card whose look under today's rules listed nothing: the rules are the approved ones.
-    if (p.propose.proposed === 0 && st.mode === 'on' && p.rules === LD_RULES_VERSION) {
+    if (st.mode === 'on' && isEmptyLook(p, LD_RULES_VERSION, this.spotCounts().size)) {
       this.approve();
       this.deps.log?.('More direct links: the look listed nothing; its rules are approved');
     }

@@ -10,6 +10,7 @@
  */
 import { n } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
+import { waitingLookLine } from './empty-look-text';
 
 export type SlMode = 'off' | 'analyse' | 'on';
 export type SlPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
@@ -44,6 +45,8 @@ export interface SlStatus {
   };
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number; passed: boolean };
+  /** The look under today's rules left nothing to write or waiting: On needs no spot check (absent: an older server). */
+  emptyLook?: boolean;
   bar: { phase: SlPhase; done: number; total: number | null } | null;
   /** One pipeline P2: the rules' version and the daily run's pass (absent: an older server). */
   rules?: IdRules;
@@ -223,7 +226,13 @@ export function slLines(s: SlStatus | null): string[] {
 
 /** The spot check's line. */
 export function slSpotLine(s: SlStatus | null): string {
-  if (!s || s.spot.size === 0) return '';
+  if (!s) return '';
+  if (s.spot.size === 0) {
+    if (!s.emptyLook) return waitingLookLine(s.progress);
+    return s.mode === 'on'
+      ? 'This look left nothing to write, so there was nothing to check.'
+      : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
+  }
   const marked = s.spot.size - s.spot.open;
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.passed) return `${base} Passed: On can be switched on.`;
