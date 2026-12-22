@@ -380,6 +380,9 @@ const USAGE = `Usage:
                                              run's books that stage 4 never read (a new run)
   cli cleanup stale-writes [--apply]         Writes made on a stale base (an older decision over a newer
                                              one) that still stand; --apply proposes their repair once
+  cli cleanup data-repair --library <id> --key jl <list.tsv> [--run 1] [--propose]
+                                             Wrong values in Calibre from a reviewed list (lib id
+                                             title key value new proof): a dry run, or --propose
   cli cleanup resume 3                       Resume stage 3's failed analysis at the step that failed
                                              (keeps the books read and the pairs measured)
   cli cleanup audio-dryrun --stage 0|1|2 --out <folder>
@@ -1147,6 +1150,83 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         const due = all.filter((s) => !s.skip && s.repair !== null).length;
         console.log(`${all.length} written on a stale base, ${due} to repair.`);
         if (rest.includes('--apply')) console.log(`Proposed ${proposeStaleRepairs(db, all)}.`);
+        break;
+      }
+      case 'data-repair': {
+        // 2026-12-22: wrong values already in Calibre (another book's or edition's ids and
+        // publishers), from a reviewed list with proof per value; a dry run without --propose.
+        const file = rest.find((a) => a.endsWith('.tsv'));
+        const at = (n: string) => (rest.includes(n) ? rest[rest.indexOf(n) + 1] : undefined);
+        const key = at('--key');
+        if (!file || !key)
+          fail(
+            'cleanup data-repair needs the list and its library key: cleanup data-repair --library <id> --key jl list.tsv [--run 1] [--propose]',
+          );
+        const libraryId = cliLibrary(db, rest);
+        const run = Number(at('--run') ?? 1);
+        if (!Number.isInteger(run) || run <= 0) fail('--run is a whole number');
+        const repair = lazy<typeof import('./cleanup/data-repair')>('./cleanup/data-repair');
+        const aid = repair.dataRepairAnalysisId(run);
+        const items = repair.parseRepairList(readFileSync(file, 'utf8'), key);
+        const snap = new Database(
+          snapshotFile(path.resolve(env.CACHE_DIR ?? '/cache'), libraryId),
+          {
+            readonly: true,
+            fileMustExist: true,
+          },
+        );
+        let plans: import('./cleanup/data-repair').RepairPlan[];
+        try {
+          const book = snap.prepare('SELECT id, uuid FROM books WHERE id = ?');
+          const ids = snap.prepare('SELECT type, val FROM identifiers WHERE book = ?');
+          const pub = snap.prepare(
+            'SELECT p.name FROM publishers p JOIN books_publishers_link l ON l.publisher = p.id WHERE l.book = ?',
+          );
+          plans = repair.planRepairs(
+            db,
+            libraryId,
+            items,
+            (id) => {
+              const b = book.get(id) as { id: number; uuid: string } | undefined;
+              if (!b) return null;
+              const idents: Record<string, string> = {};
+              for (const r of ids.all(id) as { type: string; val: string }[])
+                idents[r.type] = r.val;
+              return {
+                uuid: b.uuid,
+                calibreId: b.id,
+                identifiers: idents,
+                publisher: (pub.get(id) as { name: string } | undefined)?.name ?? null,
+              };
+            },
+            aid,
+          );
+        } finally {
+          snap.close();
+        }
+        const by: Record<string, number> = {};
+        for (const p of plans) {
+          by[p.outcome] = (by[p.outcome] ?? 0) + 1;
+          const what = p.items.map(
+            (i) => `${i.key} ${i.value}${i.next ? ` -> ${i.next}` : ' (off)'}`,
+          );
+          const gone = p.stale.map((i) => `${i.key} ${i.value}`);
+          console.log(
+            `${p.outcome.padEnd(8)} book ${p.calibreId} ${p.field}: ${what.join(', ')}${gone.length ? ` | no longer held: ${gone.join(', ')}` : ''}`,
+          );
+        }
+        console.log(
+          `${items.length} values on ${new Set(items.map((i) => i.calibreId)).size} books: ${Object.entries(
+            by,
+          )
+            .map(([k, n]) => `${n} ${k}`)
+            .join(', ')}.`,
+        );
+        if (rest.includes('--propose'))
+          console.log(
+            `Proposed ${repair.proposeRepairs(db, libraryId, plans, aid)} changes as ${aid}; the server writes them a batch at a time.`,
+          );
+        console.log('Written so far:', JSON.stringify(repair.repairCounts(db, libraryId, aid)));
         break;
       }
       case 'decide': {
