@@ -254,6 +254,42 @@ describe('Bookmeter links: the pick', () => {
     expect(decideListing('566607', [own, bunko], goma, { held: () => true }).state).toBe('keep');
   });
 
+  it('keeps a revised edition on its own listing, and puts one back that was moved off it', () => {
+    const au = ['綾辻 行人'];
+    const book: BookmeterBook = { title: '緋色の囁き 〈新装改訂版〉', authors: ['綾辻行人'] };
+    const own = hit('16879111', '緋色の囁き 〈新装改訂版〉 (講談社文庫 あ 52-30)', au, 1305);
+    const first = hit('579011', '緋色の囁き (講談社文庫 あ 52-6)', au, 4166);
+    // On its own listing: the first edition's 4,166 registrations do not move it.
+    expect(decideListing('16879111', [own, first], book)).toMatchObject({
+      state: 'keep',
+      pick: { id: '16879111' },
+    });
+    // Moved off it before the rule: back to the edition's own.
+    expect(decideListing('579011', [own, first], book)).toMatchObject({
+      state: 'change',
+      pick: { id: '16879111' },
+    });
+    // Among the edition's own listings the most registered one.
+    const kindle = hit('17000000', '緋色の囁き 〈新装改訂版〉 (講談社文庫)', au, 12);
+    expect(decideListing('17000000', [kindle, own, first], book)).toMatchObject({
+      state: 'change',
+      pick: { id: '16879111' },
+    });
+    // No listing names the edition: the saved one stays, whatever the counts.
+    expect(
+      decideListing('17000001', [hit('17000001', '緋色の囁き', au, 3), first], book).state,
+    ).toBe('keep');
+    // 改訂版 is not 新装改訂版, and a 新装版 is the same text in another dress (decision 1).
+    const kaitei = hit('17000002', '緋色の囁き 改訂版', au, 9000);
+    expect(decideListing('16879111', [own, kaitei], book).state).toBe('keep');
+    const plain: BookmeterBook = { title: '緋色の囁き 新装版', authors: ['綾辻行人'] };
+    const dress = hit('17000003', '緋色の囁き 新装版 (講談社文庫)', au, 20);
+    expect(decideListing('17000003', [dress, first], plain)).toMatchObject({
+      state: 'change',
+      pick: { id: '579011' },
+    });
+  });
+
   it('takes the print listing behind a store’s tag before the title (【小説2巻】), never another volume’s', () => {
     // japanese-library 7030, 2026-12-21: off its audiobook listing to a reader-made duplicate of
     // 13 registrations, because the print listing readers log reads as another title.

@@ -135,7 +135,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 4;
+export const BL_RULES_VERSION = 5;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 /** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
@@ -251,7 +251,17 @@ export function decideListing(
           (savedLabel === '' || listingLabel(l.hit.title) === savedLabel),
       ),
     );
-  const taken = listings.map((l) => l.hit);
+  // A revised edition keeps its own listing (the user, 2026-12-22: "it keeps its own listing,
+  // not another books listing"): for a book whose own title names one (改訂版, 新版, 完全版 …),
+  // only the listings that name that edition are the book; with none of them among the
+  // listings the book keeps its saved one. A saved listing that lacks the word (the card moved
+  // 25 such books to the earlier edition's on 2026-11-26 and 12-20) goes back to the edition's.
+  const edition = revisedEdition(book.title);
+  const named =
+    edition.length > 0 ? listings.filter((l) => namesEdition(l.hit.title, edition)) : [];
+  const pool = edition.length > 0 && named.length > 0 ? named : listings;
+  const offEdition = named.length > 0 && !!savedHit && !namesEdition(savedHit.title, edition);
+  const taken = pool.map((l) => l.hit);
   const best = mostRegistered(taken);
   const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
     state,
@@ -268,6 +278,10 @@ export function decideListing(
   // library's own 三国志（二） of that 8-volume edition holds: an edition split another way prints
   // the same number). Held only: the book keeps its saved listing, nothing else is picked.
   if (opts.held?.(best.id)) return out('keep', savedHit);
+  // No listing names the book's revised edition: never another edition's in its place.
+  if (edition.length > 0 && named.length === 0 && savedHit && savedGuard === null)
+    return out('keep', savedHit);
+  if (offEdition) return out('change', best);
   // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
   // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
   // imprint too) is left for a listing that credits one of the book's authors it does not (the
@@ -276,6 +290,24 @@ export function decideListing(
     return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+/**
+ * The words that say a book is a revised edition: other content than the edition before it. A
+ * 新装版, 文庫版, 特装版 or 電子版 is the same text in another dress and stays one book with its
+ * work (decision 1).
+ */
+const REVISED_WORDS = /新装改訂版|増補改訂版|改訂新版|改訂版|増補版|改版|新版|完全版|決定版/gu;
+
+/** The revised-edition words a title names (the longest first: 新装改訂版 is not 改訂版). */
+export function revisedEdition(title: string): string[] {
+  return [...new Set(nfkc(title).match(REVISED_WORDS) ?? [])].sort();
+}
+
+/** The listing names every revised-edition word of the book's title. */
+function namesEdition(listing: string, edition: string[]): boolean {
+  const has = revisedEdition(listing);
+  return edition.every((w) => has.includes(w));
 }
 
 /** A listing's authors as one key (「糸杉柾宏,まじかり」; spaces and ・ aside). */

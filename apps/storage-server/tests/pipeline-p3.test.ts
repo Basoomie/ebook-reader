@@ -49,6 +49,8 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     // and a look that leaves nothing to write and nothing waiting stands in for the spot check
     // (pipeline/empty-look.ts); no decision changes.
     4: '97a1c6c4a9db7bdd',
+    // A revised edition keeps its own listing (2026-12-22).
+    5: 'bf530f9796c3a6bb',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {
