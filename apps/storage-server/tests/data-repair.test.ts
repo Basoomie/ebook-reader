@@ -1,0 +1,325 @@
+/**
+ * Wrong values already in Calibre (2026-12-22, data-repair.ts): a reviewed list's ids and
+ * publishers taken off or replaced through stage 2's batches, with Undo, never as the user's;
+ * an older card proposal made on the wrong value is never written back over the repair.
+ */
+import Database from 'better-sqlite3';
+import http from 'http';
+import type { AddressInfo } from 'net';
+import path from 'path';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Calibredb } from '../../cleanup-apply/src/calibredb';
+import type { SidecarConfig } from '../../cleanup-apply/src/config';
+import { Worker } from '../../cleanup-apply/src/worker';
+import {
+  dataRepairAnalysisId,
+  openRepairAnalyses,
+  parseRepairList,
+  planRepairs,
+  proposeRepairs,
+  repairCounts,
+  type RepairBook,
+  writeNextRepair,
+} from '../src/cleanup/data-repair';
+import { updateStage } from '../src/cleanup/stages';
+import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
+import { makeTempDir } from './helpers/spawn-server';
+import { addStage2Tables, calibreRecord, makeMetaEpub } from './helpers/stage2-fixture';
+
+const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
+const PASSWORD = 'calibre-test-password';
+const quiet = { info: () => {}, error: () => {} };
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+const listen = (s: http.Server) =>
+  new Promise<number>((resolve) =>
+    s.listen(0, '127.0.0.1', () => resolve((s.address() as AddressInfo).port)),
+  );
+
+const WRONG_ISBN = '9784865540550';
+const HELD = { isbn: WRONG_ISBN, bookmeter: '111', amazon_jp: 'B0OK' };
+const AID = dataRepairAnalysisId(1);
+const list = (rows: string[][]) =>
+  ['lib\tid\ttitle\tkey\tvalue\tnew\tproof', ...rows.map((r) => r.join('\t'))].join('\n');
+
+describe('wrong values repaired', () => {
+  let env: CleanupEnv;
+  let server: http.Server;
+  let calibreServer: http.Server;
+  let url: string;
+  let log: string;
+  let id: number;
+  let uuid: string;
+
+  beforeEach(async () => {
+    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
+    env = made.env;
+    addStage2Tables(env.lib);
+    id = await env.lib.addBook({
+      title: '漫画の本 1',
+      authors: ['作者'],
+      publisher: 'スクウェア・エニックス',
+      cover: 'none',
+      epub: makeMetaEpub({ title: '漫画の本 1', creators: [{ name: '作者', role: 'aut' }] }),
+    });
+    for (let i = 0; i < 20; i++)
+      await env.lib.addBook({
+        title: `棚の本 ${i}`,
+        authors: ['棚の作者'],
+        cover: 'none',
+        epub: makeMetaEpub({ title: `棚の本 ${i}`, creators: [{ name: '棚の作者', role: 'aut' }] }),
+      });
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    const ident = meta.prepare('INSERT INTO identifiers (book, type, val) VALUES (?, ?, ?)');
+    for (const [k, v] of Object.entries(HELD)) ident.run(id, k, v);
+    uuid = (meta.prepare('SELECT uuid FROM books WHERE id = ?').get(id) as { uuid: string }).uuid;
+    meta.close();
+    await made.setup();
+    server = http.createServer(env.app);
+    calibreServer = http.createServer((_req, res) => {
+      res.setHeader('Server', 'calibre 9.18.0');
+      res.end('<html></html>');
+    });
+    const port = await listen(server);
+    const cport = await listen(calibreServer);
+    url = `http://127.0.0.1:${port}`;
+    log = path.join(makeTempDir('log'), 'calls.log');
+    const user = env.userToken();
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(user))
+      .send({
+        contentServerUrl: `http://127.0.0.1:${cport}`,
+        calibreUsername: 'u',
+        pacing: {
+          itemDelaySeconds: 0,
+          batchSize: 500,
+          maxBatchPercent: 10,
+          readMbPerSecond: 0,
+          lookupChunk: 2,
+        },
+      })
+      .expect(200);
+    await request(env.app)
+      .put('/api/v1/cleanup/secrets/calibrePassword')
+      .set(auth(user))
+      .send({ value: PASSWORD })
+      .expect(200);
+    for (const [stage, aid] of [
+      [2, 'a2'],
+      [4, 'a4'],
+    ] as const)
+      updateStage(env.cleanupDb, env.libraryId(), stage, {
+        progress: { analysisId: aid, phase: 'done', libraryId: env.libraryId() } as Record<
+          string,
+          unknown
+        >,
+      });
+  });
+
+  afterEach(async () => {
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => calibreServer.close(r));
+    await env.close();
+  });
+
+  function worker() {
+    const config: SidecarConfig = {
+      serverUrl: url,
+      token: env.applyToken(),
+      quarantineDir: makeTempDir('quarantine'),
+      calibredb: process.execPath,
+      minFreeMb: 1,
+      calibredbTimeoutSeconds: 3600,
+      checkSeconds: 3600,
+      requestTimeoutSeconds: 3600,
+      trashRestoreWaitSeconds: 3600,
+      removeWaitSeconds: 3600,
+      waitPollSeconds: 0.1,
+      writeWaitSeconds: 3600,
+      coverTmpDir: makeTempDir('covers'),
+    };
+    const calibredb = new Calibredb({
+      program: process.execPath,
+      prefixArgs: [FAKE],
+      timeoutMs: 3_600_000,
+      env: {
+        FAKE_CALIBRE_LIBRARY: env.lib.dir,
+        FAKE_PASSWORD: PASSWORD,
+        FAKE_VERSION: '9.18.0',
+        FAKE_ILLUSTRATOR: '1',
+        FAKE_LOG: log,
+        FAKE_TIMES: `${log}.times`,
+      },
+      helper: null,
+    });
+    return new Worker({ config, calibredb, log: quiet, retryMinMs: 20, retryMaxMs: 100 });
+  }
+
+  async function runBatch() {
+    const w = worker();
+    for (let i = 0; i < 20; i++) {
+      const r = await w.cycle();
+      if (r === 'idle' && !env.service.batches.open()) return;
+    }
+  }
+
+  const bookOf = (calibreId: number): RepairBook | null => {
+    const r = calibreRecord(env.lib, calibreId);
+    if (!r) return null;
+    return {
+      uuid: calibreId === id ? uuid : 'other',
+      calibreId,
+      identifiers: r.identifiers,
+      publisher: r.publisher,
+    };
+  };
+  const deps = () => ({
+    db: env.cleanupDb,
+    batches: { stage2: env.service.batches.stage2 },
+    writeWait: () => null,
+  });
+  const items = () =>
+    parseRepairList(
+      list([
+        ['jl', String(id), '漫画の本 1', 'isbn', WRONG_ISBN, '', "the novel's ISBN"],
+        [
+          'jl',
+          String(id),
+          '漫画の本 1',
+          'publisher',
+          'スクウェア・エニックス',
+          'SBクリエイティブ',
+          'BW',
+        ],
+        ['ml', '999', 'other library', 'isbn', '1', '', 'not this library'],
+      ]),
+      'jl',
+    );
+  const propose = () =>
+    proposeRepairs(
+      env.cleanupDb,
+      env.libraryId(),
+      planRepairs(env.cleanupDb, env.libraryId(), items(), bookOf, AID),
+      AID,
+    );
+
+  it('takes the wrong id off and replaces the publisher through stage 2, with Undo', async () => {
+    const plans = planRepairs(env.cleanupDb, env.libraryId(), items(), bookOf, AID);
+    expect(plans.map((p) => [p.field, p.outcome])).toEqual([
+      ['identifiers', 'proposed'],
+      ['publisher', 'proposed'],
+    ]);
+    expect(proposeRepairs(env.cleanupDb, env.libraryId(), plans, AID)).toBe(2);
+    expect(openRepairAnalyses(env.cleanupDb, env.libraryId())).toEqual([AID]);
+
+    const first = await writeNextRepair(deps(), env.libraryId());
+    expect(first.batch).not.toBeNull();
+    await runBatch();
+    const after = calibreRecord(env.lib, id)!;
+    expect(after.identifiers).toEqual({ bookmeter: '111', amazon_jp: 'B0OK' });
+    expect(after.publisher).toBe('SBクリエイティブ');
+    expect(repairCounts(env.cleanupDb, env.libraryId(), AID)).toEqual({ applied: 2 });
+    // Never the user's: the cleanup may change these fields again.
+    expect(
+      env.cleanupDb
+        .prepare('SELECT COUNT(*) AS n FROM user_fields WHERE calibre_uuid = ?')
+        .get(uuid),
+    ).toEqual({ n: 0 });
+    // Nothing left; proposing the same list again proposes nothing new.
+    await env.index();
+    expect(openRepairAnalyses(env.cleanupDb, env.libraryId())).toEqual([]);
+    expect(await writeNextRepair(deps(), env.libraryId())).toEqual({ batch: null, reason: null });
+    expect(
+      planRepairs(env.cleanupDb, env.libraryId(), items(), bookOf, AID).map((p) => p.outcome),
+    ).toEqual(['changed', 'changed']);
+
+    await env.service.batches.undo(first.batch!);
+    await runBatch();
+    const back = calibreRecord(env.lib, id)!;
+    expect(back.identifiers).toEqual(HELD);
+    expect(back.publisher).toBe('スクウェア・エニックス');
+  });
+
+  it('a card proposal made on the wrong value is not written back over the repair', async () => {
+    expect(propose()).toBe(2);
+    // A stage-4 card proposed after the list was proposed, from Calibre's values then.
+    const card = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+             evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+           VALUES (4, ?, ?, ?, 'identifiers', ?, ?, 'amazon_jp', '{}', 'auto', NULL, 'proposed', 'link-discovery:1', 1, 1)`,
+        )
+        .run(
+          env.libraryId(),
+          id,
+          uuid,
+          JSON.stringify(HELD),
+          JSON.stringify({ ...HELD, natively: 'n1' }),
+        ).lastInsertRowid,
+    );
+    expect((await writeNextRepair(deps(), env.libraryId())).batch).not.toBeNull();
+    await runBatch();
+    const plan = await env.service.batches.stage4.plan(env.libraryId(), {
+      analysisId: 'link-discovery:1',
+    });
+    expect(plan.batch).not.toBeNull();
+    await runBatch();
+    expect(
+      env.cleanupDb.prepare('SELECT state FROM proposed_changes WHERE id = ?').get(card),
+    ).toEqual({ state: 'skipped' });
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual({
+      bookmeter: '111',
+      amazon_jp: 'B0OK',
+    });
+  });
+
+  it("leaves a value no longer held, the user's field, an open change and an earlier run's", () => {
+    const one = (values: Record<string, string>) =>
+      planRepairs(
+        env.cleanupDb,
+        env.libraryId(),
+        [{ calibreId: id, key: 'isbn', value: WRONG_ISBN, next: '', proof: 'p' }],
+        () => ({ uuid, calibreId: id, identifiers: values, publisher: null }),
+        AID,
+      )[0].outcome;
+    expect(one({ isbn: '9784000000000' })).toBe('changed');
+    expect(one(HELD)).toBe('proposed');
+    const open = env.cleanupDb
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'identifiers', '{}', '{}', 'x', '{}', 'auto', NULL, 'proposed', 'link-discovery:1', 1, 1)`,
+      )
+      .run(env.libraryId(), id, uuid).lastInsertRowid;
+    expect(one(HELD)).toBe('held');
+    env.cleanupDb.prepare('DELETE FROM proposed_changes WHERE id = ?').run(open);
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (2, ?, ?, ?, 'identifiers', '{}', '{}', 'data-repair', '{}', 'auto', NULL, 'undone', ?, 1, 1)`,
+      )
+      .run(env.libraryId(), id, uuid, dataRepairAnalysisId(7));
+    expect(one(HELD)).toBe('done');
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since, change_id)
+         VALUES (?, ?, 'identifiers', '{}', 'edit', 1, NULL)`,
+      )
+      .run(env.libraryId(), uuid);
+    expect(one(HELD)).toBe('yours');
+  });
+
+  it('reads only a list with its header and whole rows', () => {
+    expect(() => parseRepairList('id\tkey\n1\tisbn', 'jl')).toThrow(/first row/);
+    expect(() => parseRepairList(list([['jl', 'x', 't', 'isbn', '1', '', 'p']]), 'jl')).toThrow(
+      /no book id/,
+    );
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'publisher', 'A', '', 'p']]), 'jl'),
+    ).toThrow(/replaced/);
+    expect(items()).toHaveLength(2);
+  });
+});
