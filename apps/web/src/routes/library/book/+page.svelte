@@ -81,7 +81,7 @@
     type CoverRules
   } from '$lib/library/cover-blur';
   import type { Collection, CollectionItem } from '$lib/collections/collections';
-  import { coverSize } from '$lib/library/cover-size';
+  import { STRIP_COVER_MAX, coverSize } from '$lib/library/cover-size';
   import { descriptionParagraphs } from '$lib/library/description';
   import {
     authorHref,
@@ -266,7 +266,8 @@
     : false;
   // The Series and Also by rows scroll sideways like Home's rows (2026-11-23): the Library's
   // cover size, else Home's automatic widths.
-  $: stripSize = coverSize($libraryCoverSize$);
+  // Never wider than the old slider's largest: one cover a row is for grids, not strips.
+  $: stripSize = Math.min(STRIP_COVER_MAX, coverSize($libraryCoverSize$));
   $: stripClass = `c-strip grid grid-flow-col gap-4 pb-2 ${
     stripSize ? '' : 'auto-cols-[7rem] sm:auto-cols-[8.5rem]'
   }`;

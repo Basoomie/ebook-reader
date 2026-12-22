@@ -320,15 +320,30 @@ export function cardRatingText(
   book: Pick<CatalogBook, 'storeRating' | 'readers'>,
   sortKey: string | null | undefined
 ): string | null {
+  const parts = cardRatingParts(book, sortKey);
+  return parts ? parts.main + parts.extra : null;
+}
+
+/**
+ * cardRatingText in two parts (2026-12-22): `main` always shows; `extra` is left out on
+ * covers too narrow for both badges on one row (the sort already says what the number is).
+ */
+export function cardRatingParts(
+  book: Pick<CatalogBook, 'storeRating' | 'readers'>,
+  sortKey: string | null | undefined
+): { main: string; extra: string } | null {
   if (sortKey === 'rating' && book.storeRating) {
-    return `${formatStars(book.storeRating.avg)} · ${formatCount(book.storeRating.count)}`;
+    return {
+      main: formatStars(book.storeRating.avg),
+      extra: ` · ${formatCount(book.storeRating.count)}`
+    };
   }
   if (sortKey === 'ratings' && book.storeRating) {
     const n = book.storeRating.count;
-    return `${formatCount(n)} ${n === 1 ? 'rating' : 'ratings'}`;
+    return { main: formatCount(n), extra: n === 1 ? ' rating' : ' ratings' };
   }
   if (sortKey === 'readers' && book.readers !== null && book.readers !== undefined) {
-    return `${formatCount(book.readers)} read it`;
+    return { main: formatCount(book.readers), extra: ' read it' };
   }
   return null;
 }
