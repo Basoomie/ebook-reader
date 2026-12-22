@@ -84,7 +84,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * card is On and the version the user passed a whole-library spot check under is this one
  * (rdb_series_state.approved_rules); tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const RDB_RULES_VERSION = 1;
+export const RDB_RULES_VERSION = 2;
 /** What forRun answers while its turn's slice is used up (the run's loop comes back). */
 export const RDB_PASS_MORE = 'more';
 /** The daily pass waits this long for a related series' list; then its books wait for the next run. */
@@ -1137,7 +1137,8 @@ export class RdbSeriesPass {
     if (this.proposeChunk(p)) return 'more';
     // The daily pass has no spot check of its own: it writes under the card's approved rules.
     if (this.scoped) this.next(p, p.propose.proposed > 0 && st.mode === 'on' ? 'write' : 'done');
-    else this.next(p, p.propose.proposed > 0 ? 'spot' : 'done');
+    // A look whose changes all wait for an EPUB still gets its spot check (drawn from them).
+    else this.next(p, p.propose.proposed + (p.propose.noepub ?? 0) > 0 ? 'spot' : 'done');
     return 'more';
   }
 
@@ -1155,27 +1156,33 @@ export class RdbSeriesPass {
     return 'idle';
   }
 
+  /**
+   * The spot check: the look's changes to write, by outcome; where they are fewer than its size,
+   * the rest from the changes that wait for an EPUB (the user, 2026-12-21: a look whose changes
+   * all wait had no spot check, so the card could never go On nor its rules be approved). A
+   * waiting change is decided by the same rules and written only once the book has an EPUB.
+   */
   drawSpot(p: RdbProgress): void {
     const db = this.db;
-    const rows = db
-      .prepare(
-        `SELECT calibre_uuid, outcome FROM rdb_series_books
-         WHERE library_id = ? AND proposed = 'proposed'`,
-      )
-      .all(this.key) as { calibre_uuid: string; outcome: string }[];
-    const by: Record<string, string[]> = {};
-    for (const r of rows) (by[r.outcome] ??= []).push(r.calibre_uuid);
-    const shares = sidSpotShares(
-      Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
-      RDB_SPOT_SIZE,
-    );
+    const of = (proposed: string) =>
+      db
+        .prepare(
+          `SELECT calibre_uuid, outcome FROM rdb_series_books
+           WHERE library_id = ? AND proposed = ?`,
+        )
+        .all(this.key, proposed) as { calibre_uuid: string; outcome: string }[];
     const put = db.prepare(
       `INSERT OR REPLACE INTO rdb_series_spot (library_id, calibre_uuid, position, verdict, decided_at)
        VALUES (?, ?, ?, NULL, NULL)`,
     );
     let pos = 0;
-    db.transaction(() => {
-      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.key);
+    const draw = (rows: { calibre_uuid: string; outcome: string }[], size: number) => {
+      const by: Record<string, string[]> = {};
+      for (const r of rows) (by[r.outcome] ??= []).push(r.calibre_uuid);
+      const shares = sidSpotShares(
+        Object.fromEntries(Object.entries(by).map(([s, v]) => [s, v.length])),
+        size,
+      );
       for (const s of Object.keys(by).sort()) {
         const pick = by[s]
           .map((u) => ({ u, k: rdbSpotOrderKey(p.run, u) }))
@@ -1183,6 +1190,11 @@ export class RdbSeriesPass {
           .slice(0, shares[s] ?? 0);
         for (const { u } of pick) put.run(this.key, u, pos++);
       }
+    };
+    db.transaction(() => {
+      db.prepare('DELETE FROM rdb_series_spot WHERE library_id = ?').run(this.key);
+      draw(of('proposed'), RDB_SPOT_SIZE);
+      if (pos < RDB_SPOT_SIZE) draw(of('noepub'), RDB_SPOT_SIZE - pos);
     })();
     p.spot.drawnAt = Date.now();
     p.spot.size = pos;
@@ -1198,6 +1210,19 @@ export class RdbSeriesPass {
     const n = (v: string | null) => rows.find((r) => r.verdict === v)?.n ?? 0;
     const size = rows.reduce((a, r) => a + r.n, 0);
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
+  }
+
+  /** The spot check's books whose change waits for an EPUB (checked, not written now). */
+  spotWaiting(): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM rdb_series_spot s
+           JOIN rdb_series_books b ON b.library_id = s.library_id AND b.calibre_uuid = s.calibre_uuid
+           WHERE s.library_id = ? AND b.proposed = 'noepub'`,
+        )
+        .get(this.key) as { n: number }
+    ).n;
   }
 
   spotPassed(): boolean {
@@ -1396,6 +1421,7 @@ export class RdbSeriesPass {
       }),
       proposals,
       spot: this.spotCounts(),
+      spotWaiting: this.spotWaiting(),
       spotPassed: this.spotPassed(),
       spotSize: RDB_SPOT_SIZE,
       rules: { version: RDB_RULES_VERSION, approved: this.approvedRules() },

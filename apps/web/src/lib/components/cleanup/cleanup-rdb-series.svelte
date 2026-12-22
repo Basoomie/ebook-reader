@@ -242,6 +242,11 @@
                       m.book.number
                     )}</span
                   >
+                  {#if m.book.proposal === 'noepub'}
+                    <span class="text-xs text-c-muted" data-testid="rdb-spot-waits"
+                      >No EPUB yet: checked here, not written now.</span
+                    >
+                  {/if}
                   {#if m.book.entry}
                     <span class="text-xs text-c-muted"
                       >RanobeDB: <a

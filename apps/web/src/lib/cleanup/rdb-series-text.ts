@@ -55,6 +55,8 @@ export interface RdbStatus {
   bar: { phase: RdbPhase; done: number; total: number | null; leftMs: number | null };
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
+  /** The spot check's books whose change waits for an EPUB (missing on a server from before). */
+  spotWaiting?: number;
   spotPassed: boolean;
   spotSize: number;
 }
@@ -185,7 +187,12 @@ export function rdbLines(s: RdbStatus | null): string[] {
 export function rdbSpotLine(s: RdbStatus | null): string {
   if (!s || s.spot.size === 0) return '';
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const waits = s.spotWaiting ?? 0;
+  const base =
+    `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.` +
+    (waits
+      ? ` ${n(waits)} of its books ${waits === 1 ? 'has' : 'have'} no EPUB yet: ${waits === 1 ? 'its change is' : 'their changes are'} checked here and not written now.`
+      : '');
   if (s.spot.wrong > 0)
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;

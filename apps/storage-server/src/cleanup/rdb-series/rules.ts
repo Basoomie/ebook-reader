@@ -414,6 +414,40 @@ export function listSeriesName(list: RdbList): string {
   return m[1];
 }
 
+const SUBTITLE_OPEN = /^[―─—‐\-~〜～(「『【〈《[]/u;
+
+/**
+ * The subtitle every entry of a list carries, to its end (「―魔法適性0だけど極大魔力に覚醒しました―」
+ * after 「魔王と聖女が導く冒険者ライフ」 and 「…冒険者ライフ2」): the series' own, as RanobeDB writes
+ * it (NFKC, spaces aside), or null. Only one that opens with a dash, a tilde or a bracket and
+ * holds a number: a number in it is no volume's (rules 2, 2026-12-21: that 0 was written as the
+ * first volume's number).
+ */
+export function seriesSubtitle(list: RdbList): string | null {
+  if (list.books.length < 2) return null;
+  const ts = list.books.map((e) => nfkcName(e.title).replace(/\s+/gu, ''));
+  let k = 0;
+  const first = ts[0];
+  while (
+    k < first.length &&
+    ts.every((t) => k < t.length && t[t.length - 1 - k] === first[first.length - 1 - k])
+  )
+    k++;
+  let tail = first.slice(first.length - k);
+  // From its opening mark on (a volume's own number or word before it is not the subtitle's).
+  while (tail && !SUBTITLE_OPEN.test(tail)) tail = tail.slice(1);
+  return [...tail].length >= 4 && /\d/u.test(tail) ? tail : null;
+}
+
+/** A title without the series' subtitle at its end (spaces aside); as it is when it has none. */
+export function withoutSeriesSubtitle(title: string, subtitle: string | null): string {
+  if (!subtitle) return title;
+  const t = nfkcName(title);
+  const tail = [...subtitle].map((c) => c.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('\\s*');
+  const m = new RegExp(`\\s*${tail}\\s*$`, 'u').exec(t);
+  return m && m.index > 0 ? t.slice(0, m.index) : title;
+}
+
 /**
  * A book in an edition's own series (rule B's 「最弱テイマー…(TOジュニア文庫)」, a 新装版 series)
  * stays there when the change would take it out (2026-12-02: run 3 would have moved the TOジュニア
@@ -492,8 +526,12 @@ function decideBook(
     );
     return own.every((x) => entryPlace(list, x.bid) === x.index);
   })();
-  const printedIn = (title: string, name: string): number | null =>
-    printedNumber(title, name) ?? printedNumber(title, listName);
+  // A number in the subtitle every entry of the list carries is the series', no volume's.
+  const subtitle = seriesSubtitle(list);
+  const printedIn = (title: string, name: string): number | null => {
+    const t = withoutSeriesSubtitle(title, subtitle);
+    return printedNumber(t, name) ?? printedNumber(t, listName);
+  };
   // A number printed in the title only where the series' numbered books in the library up to it
   // sit at the numbers their titles print: 男女の友情は成立する？ counts 「Flag 4.〈上〉」 and 「〈下〉」
   // as two books, so Flag 10 is 11 and Flag 12 is 13, not 12 (2026-12-07, run 9); a split after
@@ -604,6 +642,31 @@ function decideBook(
       why: `Its place in RanobeDB’s list; ${b.index} was left from books no longer in the series`,
     };
   };
+  // The card's own write of a number it read in the series' subtitle (魔法適性0 as volume 0, written
+  // 2026-12-02): the book's place in RanobeDB's list, where Calibre still holds that write, the
+  // title prints no number outside the subtitle, the series' other numbered books sit on their
+  // own places (one at least) and no other book holds the place.
+  const subtitleNumber = (): RdbDecision | null => {
+    const w = b.wrote;
+    if (!subtitle || !w || b.index === null || w.name !== b.series || w.index !== b.index)
+      return null;
+    if ((printedNumber(b.title, target) ?? printedNumber(b.title, listName)) !== b.index)
+      return null;
+    if (printedIn(b.title, target) !== null) return null;
+    const place = entryPlace(list, b.hit!.bid);
+    if (place === null || place === b.index) return null;
+    const others = (lib.groupNumbers?.get(g) ?? []).filter(
+      (x) => x.bid !== b.hit!.bid && list.books.some((e) => e.id === x.bid),
+    );
+    if (!others.length || !others.every((x) => entryPlace(list, x.bid) === x.index)) return null;
+    if (clash(target, place)) return null;
+    return {
+      outcome: 'onename',
+      name: target,
+      index: place,
+      why: `Its place in RanobeDB’s list; ${b.index} was read from the series’ subtitle`,
+    };
+  };
   if (!b.series) {
     // A series of one book is a series only as part of a work (本好き's 貴族院外伝 一年生, related
     // to the main series); a standalone novel RanobeDB lists alone gets none.
@@ -619,7 +682,7 @@ function decideBook(
   }
   const sg = lib.seriesGroup.get(b.series);
   if (sg === g) {
-    if (b.series === target) return renumber() ?? none('same');
+    if (b.series === target) return renumber() ?? subtitleNumber() ?? none('same');
     if (!shareStart(b.series, target))
       return none('leave', `${b.series} and ${target} are not one name`);
     // Another spelling of its own series: the number stays.

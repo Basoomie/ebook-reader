@@ -1389,6 +1389,17 @@ export function sharedIdsChoicesCopy(chosen: number): ConfirmCopy {
 
 /** Books follow RanobeDB's series: switching it On. */
 export function rdbSeriesOnCopy(books: number): ConfirmCopy {
+  // A look whose changes all wait for an EPUB: On writes nothing now, it lets the daily runs write.
+  if (books === 0)
+    return {
+      title: 'Switch Series from RanobeDB On?',
+      message: [
+        'Every change of this look waits for an EPUB, so nothing is written now.',
+        'From now on each daily run puts a new book in the series RanobeDB lists it in, matched by the book’s own title, in batches through stage 4; each batch can be undone from the batches list.'
+      ],
+      confirmLabel: 'Switch it On',
+      irreversible: false
+    };
   return {
     title: 'Put the books in their RanobeDB series?',
     message: [
