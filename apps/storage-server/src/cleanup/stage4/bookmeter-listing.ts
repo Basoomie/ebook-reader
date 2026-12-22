@@ -50,6 +50,7 @@ import {
   novelListingForComic,
   type Gold,
 } from './bookmeter-rules';
+import { otherSplit } from '../series-links/natively-series';
 import { compareIds, listingIds } from './bookmeter-proof';
 import { listingText, sameBook } from './bookmeter-same';
 import { nfkc } from './ref-text';
@@ -137,7 +138,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 5;
+export const BL_RULES_VERSION = 6;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 /** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
@@ -266,10 +267,19 @@ export function decideListing(
   // only the listings that name that edition are the book; with none of them among the
   // listings the book keeps its saved one. A saved listing that lacks the word (the card moved
   // 25 such books to the earlier edition's on 2026-11-26 and 12-20) goes back to the edition's.
-  const edition = revisedEdition(book.title);
-  const named =
-    edition.length > 0 ? listings.filter((l) => namesEdition(l.hit.title, edition)) : [];
-  const pool = edition.length > 0 && named.length > 0 ? named : listings;
+  // The book's own titles are stage 4's decided one and Calibre's: the decided title may drop an
+  // edition word Calibre's keeps (美少女戦士セーラームーン 完全版（4） was decided without it and
+  // offered 新装版's volume 4, manga-library's look of 2026-12-22).
+  const titles = `${book.title} ${book.chosen?.calTitle ?? ''}`;
+  // A comic never moves to an edition cut into other volumes (the same look: 【愛蔵版】新世紀
+  // エヴァンゲリオン（6） of 7 to the ordinary volume 6 of 14, 新装版 2001夜物語 to the first
+  // edition's): the same number of two such editions is not the same book. Holds only.
+  const own = comic
+    ? listings.filter((l) => l.hit.id === saved || !otherSplit(titles, l.hit.title))
+    : listings;
+  const edition = revisedEdition(titles);
+  const named = edition.length > 0 ? own.filter((l) => namesEdition(l.hit.title, edition)) : [];
+  const pool = edition.length > 0 && named.length > 0 ? named : own;
   const offEdition = named.length > 0 && !!savedHit && !namesEdition(savedHit.title, edition);
   const taken = pool.map((l) => l.hit);
   const best = mostRegistered(taken);

@@ -52,6 +52,7 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     // A revised edition keeps its own listing, put back only on a listing a store sells
     // (2026-12-22).
     5: '3e39e3c82fac1188',
+    6: 'ce6e5396390079e4',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {

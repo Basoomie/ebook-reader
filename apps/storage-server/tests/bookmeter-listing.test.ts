@@ -255,6 +255,80 @@ describe('Bookmeter links: the pick', () => {
     expect(decideListing('566607', [own, bunko], goma, { held: () => true }).state).toBe('keep');
   });
 
+  it("reads the edition from Calibre's title too, and never moves a comic to another cut", () => {
+    // manga-library's look of 2026-12-22. Stage 4's decided title had dropped 完全版.
+    const moon: BookmeterBook = {
+      title: '美少女戦士セーラームーン（4）',
+      authors: ['武内直子'],
+      chosen: {
+        series: null,
+        ix: 4,
+        fmt: 'manga',
+        calTitle: '美少女戦士セーラームーン 完全版（4）',
+        opfTitle: null,
+      },
+    };
+    const kanzen = hit(
+      '14151195',
+      '美少女戦士セーラームーン　完全版（４） (なかよしコミックス)',
+      ['武内直子'],
+      12,
+    );
+    const shinso = hit(
+      '528239',
+      '美少女戦士セーラームーン新装版(4) (KCデラックス)',
+      ['武内 直子'],
+      389,
+    );
+    expect(decideListing('14151195', [kanzen, shinso], moon, { mangaTag: true })).toMatchObject({
+      state: 'keep',
+    });
+    expect(decideListing('14151195', [kanzen, shinso], { ...moon, chosen: undefined }).state).toBe(
+      'change',
+    );
+    // 愛蔵版 is no revised edition, but a comic's 愛蔵版 is cut into other volumes (7 against 14).
+    const eva: BookmeterBook = {
+      title: '新世紀エヴァンゲリオン（6）',
+      authors: ['貞本義行'],
+      chosen: {
+        series: null,
+        ix: 6,
+        fmt: 'image-only',
+        calTitle: '【愛蔵版】新世紀エヴァンゲリオン（6）〈電子特別版〉',
+        opfTitle: null,
+      },
+    };
+    const aizo = hit(
+      '16414056',
+      '【愛蔵版】新世紀エヴァンゲリオン (6) ([バラエティ])',
+      ['貞本 義行'],
+      91,
+    );
+    const plain6 = hit(
+      '570987',
+      '新世紀エヴァンゲリオン (6) (カドカワコミックス・エース)',
+      ['貞本 義行'],
+      1927,
+    );
+    expect(decideListing('16414056', [aizo, plain6], eva).state).toBe('change');
+    expect(decideListing('16414056', [aizo, plain6], eva, { mangaTag: true }).state).toBe('keep');
+    // The other way too: the ordinary volume never moves to the 愛蔵版's listing.
+    const eva6: BookmeterBook = { title: '新世紀エヴァンゲリオン（6）', authors: ['貞本義行'] };
+    const big = { ...aizo, registrations: 5000 };
+    expect(decideListing('570987', [big, plain6], eva6, { mangaTag: true }).state).toBe('keep');
+    // The same volume under another label is still judged by registrations.
+    const kindle6 = hit(
+      '9',
+      '新世紀エヴァンゲリオン（６） (角川コミックス・エース)',
+      ['貞本 義行'],
+      3,
+    );
+    expect(decideListing('9', [kindle6, plain6], eva6, { mangaTag: true })).toMatchObject({
+      state: 'change',
+      pick: { id: '570987' },
+    });
+  });
+
   it('keeps a revised edition on its own listing, and puts one back that was moved off it', () => {
     const au = ['綾辻 行人'];
     const book: BookmeterBook = { title: '緋色の囁き 〈新装改訂版〉', authors: ['綾辻行人'] };
