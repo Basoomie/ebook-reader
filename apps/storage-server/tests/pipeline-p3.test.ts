@@ -40,7 +40,8 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     1: '12b8197f03c99084',
     2: 'bb00843c1379f6bf',
     3: 'a894b7aca5abd3f6',
-    4: '8d2b3117761a2578',
+    // Re-pinned 2026-12-22: the held-listing guard only keeps a saved listing (never picks another).
+    4: 'c2db87f731bf19ad',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {
