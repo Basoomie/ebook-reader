@@ -36,6 +36,8 @@ export interface RepairBook {
   calibreId: number;
   identifiers: Record<string, string>;
   publisher: string | null;
+  /** Calibre holds an EPUB of it (the write path writes no book without one). */
+  epub: boolean;
 }
 
 export type RepairOutcome =
@@ -43,6 +45,11 @@ export type RepairOutcome =
   | 'proposed'
   /** The book is gone from Calibre. */
   | 'gone'
+  /**
+   * The book has no EPUB: the write path writes no such book (stage 2's batches skip it), so it
+   * waits for one (the "Books without an EPUB" pass), as the RanobeDB series pass's books do.
+   */
+  | 'noepub'
   /** None of its listed values is held any more (changed or removed since the list). */
   | 'changed'
   /** The field is the user's own (an edit): never touched. */
@@ -175,6 +182,7 @@ export function planRepairs(
       plan.next = plan.items[0]?.next ?? null;
     }
     if (!plan.items.length) plan.outcome = 'changed';
+    else if (!book.epub) plan.outcome = 'noepub';
     else if (yours.get(libraryId, book.uuid, field)) plan.outcome = 'yours';
     else if (repairedBefore(book.uuid, field, plan.items)) plan.outcome = 'done';
     else if (
