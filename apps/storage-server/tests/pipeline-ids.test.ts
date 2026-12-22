@@ -59,7 +59,7 @@ describe('one pipeline P1: the id cards’ rules carry a version', () => {
     2: '38915aa2087d2445',
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    3: 'cdfb54336f5b11c0',
+    3: '058e74b554177ba5',
   };
 
   it('Ids of another volume: its files are those of its version', () => {
