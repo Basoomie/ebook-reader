@@ -395,13 +395,22 @@ async function run() {
     const complete = ['spot', 'write', 'done'].includes(String(after.phase));
     const results: StepResults = {};
     for (const { u, row } of card.rows(db, lib)) (results[u] ??= []).push(row);
-    // --then-on (More direct links): switch the card On after its look, as the user would, and
-    // report what that did (a look that listed nothing needs no spot check; any other is refused).
+    // --then-on (every card): switch the card On after its look, as the user would, and report
+    // what that did (a look that left nothing to write and nothing waiting needs no spot check;
+    // any other is refused until its spot check passes).
     let thenOn: unknown;
-    if ((which === 'links' || which === 'shared-ids') && process.argv.includes('--then-on')) {
+    if (process.argv.includes('--then-on')) {
       const ld = pass as unknown as LinkDiscovery;
+      const prefix = {
+        links: 'link-discovery',
+        'shared-ids': 'shared-ids',
+        'series-links': 'series-links',
+        'rdb-series': 'rdb-series',
+        'wrong-volume': 'wrong-volume',
+        'bookmeter-links': 'bookmeter-listing',
+      }[which];
       const count = (sql: string) => (db.prepare(sql).get(lib) as { n: number }).n;
-      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE '${which === 'links' ? 'link-discovery' : 'shared-ids'}:%' AND state IN ('proposed','queued')`;
+      const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE '${prefix}:%' AND state IN ('proposed','queued')`;
       const emptyLook = ld.emptyLook();
       const was = { approved: ld.approvedRules(), open: count(open) };
       let refused: string | null = null;
