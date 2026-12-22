@@ -664,13 +664,23 @@ html.catalogue.eink .mdc-elevation--z24 button.border-current:not(:disabled):act
     container-type: inline-size;
   }
 
+  /* A collection's, series' or author's name under its cover: two lines, three at four a
+     row; an English word too long for the card is hyphenated (its `lang`, text-lang.ts). */
   .c-group-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
     font-size: 15px;
+    hyphens: auto;
   }
 
   @container (max-width: 6.25rem) {
     .c-group-title {
       font-size: 13px;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
     }
   }
 

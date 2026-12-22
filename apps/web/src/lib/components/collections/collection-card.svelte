@@ -8,6 +8,7 @@
   import { faEllipsisVertical } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
+  import { hyphenLang } from '$lib/functions/text-lang';
 
   export let id: string;
   export let name: string;
@@ -35,7 +36,10 @@
       <div class="c-cover aspect-[2/3] w-full overflow-hidden rounded-sm">
         <CoverCollage {tiles} />
       </div>
-      <div class="c-group-title mt-2 line-clamp-2 break-words font-mincho font-bold leading-snug">
+      <div
+        class="c-group-title mt-2 break-words font-mincho font-bold leading-snug"
+        lang={hyphenLang(name)}
+      >
         {name}
       </div>
     </a>
