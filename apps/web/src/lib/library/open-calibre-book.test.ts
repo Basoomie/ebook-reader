@@ -174,6 +174,67 @@ describe('openCalibreBook', () => {
     expect(downloads).toEqual(['a']);
   });
 
+  it('asks before storing a book whose file lacks pages, and stores nothing on no', async () => {
+    const damaged = async (file: File) => ({
+      ...(await load(file)),
+      missing: [
+        { href: 'style.css', kind: 'style' as const },
+        { href: 'x/p-014.xhtml', kind: 'page' as const }
+      ]
+    });
+    const no = deps(
+      { a: EPUB },
+      { loadEpub: damaged, confirmMissingPages: vi.fn(async () => false) }
+    );
+    expect(await openCalibreBook({ id: 'a', title: 'A' }, no.d, signal())).toEqual({
+      status: 'cancelled'
+    });
+    expect(no.d.confirmMissingPages).toHaveBeenCalledWith({
+      title: expect.any(String),
+      pages: ['x/p-014.xhtml']
+    });
+    expect(await allBooks()).toEqual([]);
+
+    // Nobody to ask: refused, naming the page.
+    const silent = deps({ a: EPUB }, { loadEpub: damaged });
+    expect(await openCalibreBook({ id: 'a', title: 'A' }, silent.d, signal())).toMatchObject({
+      status: 'refused',
+      message: expect.stringContaining('x/p-014.xhtml')
+    });
+    expect(await allBooks()).toEqual([]);
+
+    const yes = deps(
+      { a: EPUB },
+      { loadEpub: damaged, confirmMissingPages: vi.fn(async () => true) }
+    );
+    expect(await openCalibreBook({ id: 'a', title: 'A' }, yes.d, signal())).toMatchObject({
+      status: 'opened',
+      how: 'imported'
+    });
+    expect((await allBooks())[0]).not.toHaveProperty('missing');
+    // The copy is here now: opened without asking again.
+    await openCalibreBook({ id: 'a', title: 'A' }, yes.d, signal());
+    expect(yes.d.confirmMissingPages).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a book that lacks only a picture or a stylesheet without asking', async () => {
+    const confirmMissingPages = vi.fn(async () => false);
+    const { d } = deps(
+      { a: EPUB },
+      {
+        loadEpub: async (file) => ({
+          ...(await load(file)),
+          missing: [{ href: 'a.jpg', kind: 'picture' }]
+        }),
+        confirmMissingPages
+      }
+    );
+    expect(await openCalibreBook({ id: 'a', title: 'A' }, d, signal())).toMatchObject({
+      status: 'opened'
+    });
+    expect(confirmMissingPages).not.toHaveBeenCalled();
+  });
+
   it("Season 2: an imported copy remembers its file's hash; a copy this device had doesn't", async () => {
     const hashed = (d: OpenDeps): OpenDeps => ({
       ...d,

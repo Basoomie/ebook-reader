@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { isMissingPageNotice } from './missing-files';
 import { isOPFType, type EpubContent, type EpubOPFContent } from './types';
 import type { Section } from '../../../data/database/books-db/versions/v3/books-db-v3';
 import buildDummyBookImage from '../utils/build-dummy-book-image';
@@ -217,7 +218,13 @@ export default function generateEpubHtml(
       // A page that is the picture alone, named as a text page beside the picture would name it.
       itemIdRef = item['@_idref'];
       htmlHref = pictureHref;
-      contentToParse = `<html><body><img src="${escapeAttribute(path.basename(pictureHref))}" alt=""/></body></html>`;
+      // The notice of a missing picture is text (missing-files.ts); a picture is a Blob.
+      const notice = data[pictureHref];
+
+      contentToParse =
+        typeof notice === 'string'
+          ? notice
+          : `<html><body><img src="${escapeAttribute(path.basename(pictureHref))}" alt=""/></body></html>`;
     }
 
     for (const tagMatch of selfClosingContentTagsToFix) {
@@ -273,7 +280,8 @@ export default function generateEpubHtml(
 
     let innerHtml = body.innerHTML || '';
 
-    blobLocations.forEach((blobLocation) => {
+    // A notice names a file; another picture's name inside that name must stay text.
+    (isMissingPageNotice(contentToParse) ? [] : blobLocations).forEach((blobLocation) => {
       innerHtml = innerHtml.replaceAll(
         relative(contentsDirectory, blobLocation),
         buildDummyBookImage(blobLocation)

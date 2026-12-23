@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import type { LoadData } from '../types';
+import type { LoadedEpub } from '../types';
 import extractEpub from './extract-epub';
 import generateEpubHtml from './generate-epub-html';
 import generateEpubStyleSheet from './generate-epub-style-sheet';
@@ -15,12 +15,21 @@ import { importHTMLFixMode$, restrictImportFixToAnchor$ } from '$lib/data/store'
 import { countWords } from '$lib/functions/get-word-count';
 import { unitOfLanguage, wordCountLanguages$ } from '$lib/library/count-unit';
 
+/**
+ * A book for this device. A page its file lacks is a notice page and `missing` lists every
+ * missing file: whoever stores the book asks first (open-calibre-book.ts, file-updates.ts).
+ */
 export default async function loadEpub(
   file: File,
   document: Document,
   lastBookModified: number
-): Promise<LoadData> {
-  const { contents, result: data, contentsDirectory } = await extractEpub(file);
+): Promise<LoadedEpub> {
+  const {
+    contents,
+    result: data,
+    contentsDirectory,
+    missing
+  } = await extractEpub(file, { missingFiles: 'mark-pages' });
   const result = generateEpubHtml(data, contents, document, contentsDirectory, {
     importHTMLFixMode: importHTMLFixMode$.getValue(),
     restrictImportFixToAnchor: restrictImportFixToAnchor$.getValue()
@@ -96,6 +105,7 @@ export default async function loadEpub(
       : {}),
     sections: result.sections,
     lastBookModified,
-    lastBookOpen: 0
+    lastBookOpen: 0,
+    ...(missing.length ? { missing } : {})
   };
 }

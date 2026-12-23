@@ -154,6 +154,18 @@ describe('confirmation words', () => {
     expect(replace.message[1]).toContain('stays in the subtitle folder');
   });
 
+  it('names the pages a damaged book lacks, five at most', () => {
+    const one = copies.openDamagedBookCopy({ title: '本', pages: ['xhtml/p-014.xhtml'] });
+    expect(one.confirmLabel).toBe('Open anyway');
+    expect(one.message[0]).toContain('lacks a page: p-014.xhtml. It may be');
+    const many = copies.openDamagedBookCopy({
+      title: '本',
+      pages: ['1', '2', '3', '4', '5', '6', '7'].map((n) => `x/${n}.xhtml`)
+    });
+    expect(many.message[0]).toContain('lacks 7 pages: 1.xhtml,');
+    expect(many.message[0]).toContain('5.xhtml and 2 more. Each may be');
+  });
+
   it('never uses "OK" or "Confirm" and always asks a question', () => {
     const builders = Object.values(copies).filter((v) => typeof v === 'function') as ((
       ...args: never[]
@@ -161,7 +173,14 @@ describe('confirmation words', () => {
     const samples = builders.map((build) =>
       // Every builder takes plain arguments; sample ones are enough for the wording rules.
       (build as unknown as (...a: unknown[]) => { title: string; confirmLabel: string })(
-        { count: 2, source: 'browser', keepStatistics: true, collection: 'C', books: true },
+        {
+          count: 2,
+          source: 'browser',
+          keepStatistics: true,
+          collection: 'C',
+          books: true,
+          pages: ['p-014.xhtml']
+        },
         true
       )
     );

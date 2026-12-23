@@ -81,7 +81,8 @@ export async function bookScriptEpubBlob(
 ): Promise<BookScript> {
   const document = prepareNode(true);
   const { elementHtml, sections, characters } = await countEpub(epub, document, options, {
-    imageData: false
+    imageData: false,
+    missingFiles: 'skip-files'
   });
 
   return bookScriptFromHtml(elementHtml, sections, characters, document, scriptOptions);
@@ -89,7 +90,7 @@ export async function bookScriptEpubBlob(
 
 /**
  * Phase 6 stage 3: the book's counted text (book-text.ts), from the same import.
- * Image bytes are never read.
+ * Image bytes are never read. A file with anything missing is refused (missing-files.ts).
  */
 export async function bookTextEpubBlob(
   epub: Blob,
@@ -141,7 +142,9 @@ export async function illustrationsEpubBlob(
   options: EpubHtmlImportOptions = defaultEpubImportOptions
 ): Promise<ServerIllustrations> {
   const document = prepareNode(true);
-  const { contents, result, contentsDirectory } = await extractEpub(epub);
+  const { contents, result, contentsDirectory, entryNames } = await extractEpub(epub, {
+    missingFiles: 'skip-files'
+  });
   const { element } = generateEpubHtml(result, contents, document, contentsDirectory, options);
   const blobs = Object.fromEntries(
     Object.entries(result).filter((entry): entry is [string, Blob] => entry[1] instanceof Blob)
@@ -152,6 +155,9 @@ export async function illustrationsEpubBlob(
   return {
     version: ILLUSTRATIONS_RULE_VERSION,
     // The same path extract-epub opened the entry by.
-    items: items.map((item) => ({ ...item, entry: path.join(contentsDirectory, item.key) }))
+    items: items.map((item) => ({
+      ...item,
+      entry: entryNames[item.key] ?? path.join(contentsDirectory, item.key)
+    }))
   };
 }
