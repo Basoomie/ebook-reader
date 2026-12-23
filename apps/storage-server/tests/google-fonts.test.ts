@@ -25,6 +25,14 @@ import { testTtf, testWoff2 } from './helpers/font-files';
 import { serverEntry } from './helpers/test-build';
 import { makeTestApp } from './helpers/test-app';
 
+// The list is not read with fetch (get-whole.test.ts): here it comes from the same stand-in.
+vi.mock('../src/fonts/get-whole', () => ({
+  getWhole: async (url: string) => {
+    const res = await fetch(url);
+    return { status: res.status, text: await res.text() };
+  },
+}));
+
 const OFL = 'https://scripts.sil.org/OFL';
 
 function familyList(prefix = true) {

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { isReading, kanaInOrder } from './sort-readings';
+import { isReading, kanaInOrder, numbersAgree } from './sort-readings';
 
 /**
  * Wrong values already in Calibre (2026-12-22): a reviewed list of ids and publishers that
@@ -230,9 +230,12 @@ export function planRepairs(
       const reads =
         isReading(it.next) &&
         (field === 'sort'
-          ? kanaInOrder(held ?? '', it.next)
+          ? kanaInOrder(held ?? '', it.next) && numbersAgree(held ?? '', it.next)
           : (book.authors ?? []).length === it.next.split(' & ').length &&
-            (book.authors ?? []).every((a, i) => kanaInOrder(a, it.next.split(' & ')[i])));
+            (book.authors ?? []).every(
+              (a, i) =>
+                kanaInOrder(a, it.next.split(' & ')[i]) && numbersAgree(a, it.next.split(' & ')[i]),
+            ));
       (its.length === 1 && held === it.holds && now === it.value && reads
         ? plan.items
         : plan.stale
