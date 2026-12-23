@@ -3,6 +3,7 @@ paths:
   - 'apps/web/src/lib/components/book-reader/reading-place*.ts'
   - 'apps/web/src/lib/components/book-reader/on-screen.ts'
   - 'apps/web/src/lib/components/book-reader/relayout.ts'
+  - 'apps/web/src/lib/components/book-reader/late-fonts*.ts'
   - 'apps/web/src/lib/components/book-reader/book-reader-paginated/**'
   - 'apps/web/src/lib/components/book-reader/book-reader-continuous/**'
 ---
@@ -16,3 +17,13 @@ paths:
 - Scroll mode knows that page by where the place's line stands (`laidOut` in `book-reader-continuous.svelte`), to within half a line, not by the scroll position: PageDown then PageUp can end a pixel off. The count the layout started from is kept with it: turning pages replaces `prevIntendedCharCount`, and starting from the new one slid the page up a paragraph per change (measured 2026-12-22).
 - Pages mode shows the page holding the character. Scroll mode first goes where the count says and moves on only when the character isn't wholly on the screen, so places that were right before look the same.
 - `previousIntendedCount` taken while paging back into a section is the section's start (nothing is measured yet); `onContentDisplayChange` corrects it. A window resize uses it too.
+
+# A font that lands after the page was measured
+
+- `document.fonts.check('20px Noto Serif JP')` is true when a font of that name is installed on the device, also while the page's own file of that name is still loading (Chrome, proven with a two-line page, 2026-12-22). The reader then measures at once with the fallback font and registers no `loadingdone` listener. Without the installed font it shows the spinner until the font is there. Never take `check` as "the text is drawn with this font": look at each `FontFace.status`.
+- A bold file is only asked for once bold text is laid out, so it can land after the measuring even when the regular font was there.
+- `late-fonts.ts` (`LateFonts`) follows every font the text can use from the moment the page is measured (`measured()` right after every `updateParagraphPos`; `note()` after every move). It must be told both: a new place that measures or moves the page calls them too. The place is noted while the font LOADS, because once it has landed the old layout is gone and the browser has scrolled by itself.
+- When a font lands and `calculator.hasMoved()`, the reader holds the noted place and sends `fontLanded`; `routes/b/+page.svelte` lays out again through `relayoutInPlace(false)`, which doesn't wait for other fonts still loading. Nothing moved: nothing happens, so a font already there changes nothing.
+- Pages mode, no page turned since the book opened (or jumped) at a saved place: the page holding the SAVED count is shown, as when the font was there from the start, not the page holding the first character. Measured: one character slipping over the page edge took a vertical book a whole page back, off its saved place. After a page turn the first character is held.
+- It happens on any first opening, not only on slow networks: a 4.5 MB font from this PC's own server was already too late (Animal Farm 63820 for 55029, 2026-12-22).
+- Scroll mode ignores scroll events between a font landing and that relayout (`lateFonts.landing`, then `placeKeeper.holding`).

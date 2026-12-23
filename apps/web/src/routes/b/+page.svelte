@@ -22,6 +22,7 @@
     takeWhile,
     tap,
     timer,
+    Subject,
     type Observable
   } from 'rxjs';
   import { quintInOut } from 'svelte/easing';
@@ -1486,7 +1487,9 @@
 
   let showAppearance = false;
 
-  let bookReaderRef: { relayout(): Promise<void>; holdPlace(): void } | undefined;
+  let bookReaderRef:
+    | { relayout(waitForFonts?: boolean): Promise<void>; holdPlace(): void }
+    | undefined;
 
   /** Changes to remount the reader for; the view mode also formats the book again. */
   let readerKey = 0;
@@ -1968,10 +1971,12 @@
     statusGate?.noteSettling(now);
   }
 
+  const fontLanded$ = new Subject<void>();
+
   /** A look changed while the reader was reopening: it is laid out again afterwards. */
   let relayoutAfterRemount = false;
 
-  async function relayoutInPlace() {
+  async function relayoutInPlace(waitForFonts = true) {
     if (!bookReaderRef || remountTarget !== undefined) {
       relayoutAfterRemount = remountTarget !== undefined;
       return;
@@ -1989,7 +1994,7 @@
       readAloudFollow?.hold(true);
       noteLayoutSettling();
       clearSearchMark?.();
-      await bookReaderRef.relayout();
+      await bookReaderRef.relayout(waitForFonts);
       noteLayoutSettling();
     } catch (error) {
       logger.warn(`Appearance: ${(error as Error)?.message ?? error}`);
@@ -2133,10 +2138,12 @@
         filter(isFontInUse),
         tap(() => bookReaderRef?.holdPlace())
       ),
-      serverFonts.arrived$.pipe(filter(isFontInUse))
+      serverFonts.arrived$.pipe(filter(isFontInUse)),
+      // Any other font that landed late: the reader holds the place itself (late-fonts.ts).
+      fontLanded$
     )
       .pipe(debounceTime(350))
-      .subscribe(() => relayoutInPlace());
+      .subscribe(() => relayoutInPlace(false));
 
     const reopen = changes(
       viewMode$,
@@ -4230,6 +4237,7 @@
       bind:customReadingPointRange
       bind:showCustomReadingPoint
       on:bookmark={autoSavePlace}
+      on:fontLanded={() => fontLanded$.next()}
       on:trackerPause={() => pauseTracker(true)}
       on:positionRestored={onPositionRestored}
     />
