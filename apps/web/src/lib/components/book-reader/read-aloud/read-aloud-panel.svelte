@@ -15,7 +15,8 @@
   import { readerPanelSwipe, sheetSwipe } from '$lib/components/modal/sheet-swipe';
   import { createEventDispatcher, onMount } from 'svelte';
   import PcVoiceChoice from '$lib/components/audio/pc-voice-choice.svelte';
-  import { viewMode$, writingMode$ } from '$lib/data/store';
+  import { viewMode$ } from '$lib/data/store';
+  import { writingMode$ } from '$lib/reader-language/book-look';
   import { ViewMode } from '$lib/data/view-mode';
   import type { LibraryApi } from '$lib/library/api';
   import type { ReadAloudView } from '$lib/read-aloud/session';
