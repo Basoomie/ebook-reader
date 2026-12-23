@@ -161,17 +161,20 @@ export function mergeRanges(ranges: [number, number][]): [number, number][] {
   return out;
 }
 
-/** The passages of several spans, as text: one per merged range, chapters in order. */
+/**
+ * The passages of several spans, as text: one per merged range, chapters in order. `chars` before
+ * and after each span, or the span's own.
+ */
 export function passagesOf(
   book: CardBook,
-  spans: { chapter: number; start: number; end: number }[],
+  spans: { chapter: number; start: number; end: number; chars?: number }[],
   chars: number,
 ): string[] {
   const byChapter = new Map<number, [number, number][]>();
   for (const s of spans)
     byChapter.set(s.chapter, [
       ...(byChapter.get(s.chapter) ?? []),
-      book.passage(s.chapter, s.start, s.end, chars),
+      book.passage(s.chapter, s.start, s.end, s.chars ?? chars),
     ]);
   const out: string[] = [];
   for (const ch of [...byChapter.keys()].sort((a, b) => a - b))

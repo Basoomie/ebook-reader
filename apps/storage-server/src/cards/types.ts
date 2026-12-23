@@ -70,6 +70,9 @@ export interface Card {
   example: string;
   context: string;
   cites: string[];
+  /** Where names and numbers on the card stand that its cited passages don't hold: the checks read these places too. */
+  mentions: { chapter: number; start: number; end: number }[];
+  /** The book's words that show the answer: the judge's passage when it is in the book, else the writer's fact's. */
   quote: string;
   chapter: number;
   chapterTitle: string;

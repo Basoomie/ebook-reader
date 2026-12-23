@@ -4,12 +4,16 @@
  * 1. Every fact's quote is looked for in this book: a fact whose quote isn't there is left out
  *    and counted; a kept fact carries the book's own text of the quote.
  * 2. Chapters an answer left out are asked again alone.
- * 3. Two readers: facts both found (paired) are confirmed; a fact only one found goes to the
- *    other's support check with its passage. One reader: every fact goes to its own check.
- * 4. A written card must cite checked facts, and every number and name in it must stand in the
- *    passages of the facts it cites (or be the book's title or author).
+ * 3. Every fact is checked against its passage by a model that didn't write it (one reader: by
+ *    itself). A fact both readers found counts once; when the check refuses the first reader's
+ *    wording, the second reader's is checked. (Breath's first run passed facts both had found
+ *    unchecked: 5 of its 11 wrong cards came that way.)
+ * 4. A written card must cite checked facts. A number in it must stand in the chapters of the
+ *    facts it cites, a name in the book (or be its title or author); where that is outside the
+ *    cited passages, the place is added to what the checks read.
  * 5. A second reader answers the card's question from the passages alone and the card is judged
  *    against them; a card the passages show only partly is judged again against its chapter.
+ * 6. A kept card carries the book's words that show its answer.
  *
  * Whatever is left out is kept with its reason (LeftOut), never dropped silently.
  */
@@ -50,14 +54,20 @@ export interface CardOptions {
   minQuoteForm: number;
   /** Characters before and after a quote that the checks read. */
   passageChars: number;
+  /** Characters before and after a name's or number's place outside the cited passages. */
+  mentionChars: number;
   /** Facts per support request, cards per answer and judge request. */
   perRequest: number;
+  /** Facts per writing request at most (facts of one chapter and topic stay together). */
+  factsPerWrite: number;
 }
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
-  windowChars: 120_000,
+  windowChars: 60_000,
   minQuoteForm: 20,
   passageChars: 1500,
+  mentionChars: 300,
   perRequest: 30,
+  factsPerWrite: 60,
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -282,8 +292,12 @@ export function supportChapterParts(
 export interface CrossCheck {
   /** The facts the writer gets, in the book's order. */
   facts: Fact[];
+  /** Facts both readers found, and of those: kept in the first reader's wording, in the second's, left out. */
   confirmed: number;
-  /** Facts sent to the support check. */
+  confirmedFirst: number;
+  confirmedSecond: number;
+  confirmedOut: number;
+  /** Facts one reader found, and what the check said of them. */
   checked: number;
   supported: number;
   partly: number;
@@ -292,10 +306,21 @@ export interface CrossCheck {
   leftOut: LeftOut[];
 }
 
+/** Of the pairs, the second reader's facts whose first wording the check refused: checked next. */
+export function secondWordings(
+  b: Fact[],
+  pairs: { a: string; b: string }[],
+  verdicts: Map<string, Verdict>,
+): Fact[] {
+  const want = new Set(pairs.filter((p) => verdicts.get(p.a) !== 'supported').map((p) => p.b));
+  return b.filter((x) => want.has(x.id));
+}
+
 /**
- * The facts that pass. Two readers: each pair once (reader A's wording, the higher importance of
- * the two), plus single facts the other reader's check supported. One reader (b and pairs
- * empty): its facts its own check supported.
+ * The facts that pass. Two readers: each pair once (the first reader's wording when the check
+ * supports it, else the second's when it supports that one; the higher importance of the two),
+ * plus single facts the other reader's check supported. One reader (b and pairs empty): its facts
+ * its own check supported.
  */
 export function crossChecked(
   a: Fact[],
@@ -308,7 +333,10 @@ export function crossChecked(
   const pairedB = new Set(pairs.map((p) => p.b));
   const out: CrossCheck = {
     facts: [],
-    confirmed: pairs.length,
+    confirmed: 0,
+    confirmedFirst: 0,
+    confirmedSecond: 0,
+    confirmedOut: 0,
     checked: 0,
     supported: 0,
     partly: 0,
@@ -319,8 +347,24 @@ export function crossChecked(
   for (const x of a) {
     const other = pairOf.has(x.id) ? byB.get(pairOf.get(x.id)!) : undefined;
     if (!other) continue;
+    out.confirmed++;
     const importance = Math.max(x.importance, other.importance) as Importance;
-    out.facts.push({ ...x, importance });
+    if (verdicts.get(x.id) === 'supported') {
+      out.confirmedFirst++;
+      out.facts.push({ ...x, importance });
+    } else if (verdicts.get(other.id) === 'supported') {
+      out.confirmedSecond++;
+      out.facts.push({ ...other, importance });
+    } else {
+      out.confirmedOut++;
+      out.leftOut.push({
+        step: 'cross-check',
+        why: "both readers found it, and the check supported neither's wording",
+        text: x.text,
+        back: x.quote,
+        chapter: x.chapter,
+      });
+    }
   }
   const single = [...a.filter((x) => !pairOf.has(x.id)), ...b.filter((x) => !pairedB.has(x.id))];
   for (const x of single) {
@@ -371,6 +415,30 @@ export function writeEvidence(meta: BookMeta, book: CardBook, facts: Fact[]): Wr
   };
 }
 
+/**
+ * The facts in writing requests of at most `max` facts, in the book's order. The facts of one
+ * chapter and topic (a study, a procedure) are never split; more of them than `max` stand alone.
+ */
+export function writeGroups(facts: Fact[], max: number): Fact[][] {
+  const units = new Map<string, Fact[]>();
+  facts.forEach((f, i) => {
+    const k = f.topic ? `${f.chapter}|${f.topic.toLowerCase()}` : `${f.chapter}#${i}`;
+    units.set(k, [...(units.get(k) ?? []), f]);
+  });
+  const out: Fact[][] = [];
+  let cur: Fact[] = [];
+  for (const u of units.values()) {
+    if (cur.length && cur.length + u.length > max) {
+      out.push(cur);
+      cur = [];
+    }
+    cur.push(...u);
+  }
+  if (cur.length) out.push(cur);
+  const order = new Map(facts.map((f, i) => [f.id, i]));
+  return out.map((g) => g.sort((x, y) => order.get(x.id)! - order.get(y.id)!));
+}
+
 const NUMBER = /\d+(?:[.,]\d+)*/g;
 /** "1,000" and "1000" are the same number; a decimal point stays. */
 function numberForm(s: string): string {
@@ -417,6 +485,73 @@ export function notInSource(text: string, source: string): string[] {
   for (const n of numbersIn(text.replace(LIST_NUMBER, ''))) if (!numbers.has(n)) missing.add(n);
   for (const w of namesIn(text)) if (!form.includes(evidenceForm(w))) missing.add(w);
   return [...missing];
+}
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Where a word or number stands whole in a chapter, nearest to `near`; null when it doesn't. */
+function placeIn(
+  book: CardBook,
+  chapter: number,
+  token: string,
+  near: number,
+): { chapter: number; start: number; end: number } | null {
+  const text = book.chapters[chapter].text;
+  let best: { chapter: number; start: number; end: number } | null = null;
+  const take = (start: number, end: number) => {
+    if (!best || Math.abs(start - near) < Math.abs(best.start - near))
+      best = { chapter, start, end };
+  };
+  if (/^\d/.test(token)) {
+    for (const m of text.matchAll(NUMBER))
+      if (numberForm(m[0].normalize('NFKC')) === token) take(m.index, m.index + m[0].length);
+    return best;
+  }
+  const word = esc(token).replace(/['’]/g, "['’]");
+  for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'gu')))
+    take(m.index, m.index + m[0].length);
+  return best;
+}
+
+/**
+ * Where the numbers and names that the cited passages don't hold stand in the book: a number only
+ * in the cited facts' chapters (elsewhere the same digits are another number), a name there, else
+ * in the nearest chapter that has it. A compound with a hyphen ("Hof-trained") is found when each
+ * of its capitalised parts is. `missing` = what the book doesn't have.
+ */
+export function placesOf(
+  book: CardBook,
+  tokens: string[],
+  cited: Fact[],
+): { places: { chapter: number; start: number; end: number }[]; missing: string[] } {
+  const places: { chapter: number; start: number; end: number }[] = [];
+  const missing: string[] = [];
+  const own = [...new Set(cited.map((f) => f.chapter))];
+  const others = book.chapters
+    .map((c) => c.index)
+    .filter((c) => !own.includes(c))
+    .sort((a, b) => Math.abs(a - own[0]) - Math.abs(b - own[0]) || a - b);
+  const find = (token: string) => {
+    const number = /^\d/.test(token);
+    for (const ch of number ? own : [...own, ...others]) {
+      const near = cited.find((f) => f.chapter === ch)?.start ?? 0;
+      const at = placeIn(book, ch, token, near);
+      if (at) return at;
+    }
+    return null;
+  };
+  for (const token of tokens) {
+    const whole = find(token);
+    if (whole) {
+      places.push(whole);
+      continue;
+    }
+    const parts = token.includes('-') ? token.split('-').filter((x) => /^\p{Lu}/u.test(x)) : [];
+    const found = parts.map(find);
+    if (parts.length && found.every((x) => x !== null)) places.push(...found);
+    else missing.push(token);
+  }
+  return { places, missing };
 }
 
 export function cardId(cites: string[], front: string, back: string): string {
@@ -481,12 +616,13 @@ export function checkWritten(
       const source = [...passagesOf(book, cited, o.passageChars), meta.title, meta.author].join(
         '\n',
       );
-      const missing = notInSource(
-        [w.front, w.back, w.explanation, w.example, w.context].join('\n'),
-        source,
+      const { places, missing } = placesOf(
+        book,
+        notInSource([w.front, w.back, w.explanation, w.example, w.context].join('\n'), source),
+        cited,
       );
       if (missing.length) {
-        drop(`not in the passages it cites: ${missing.join(', ')}`);
+        drop(`not in the book where it cites it: ${missing.join(', ')}`);
         continue;
       }
       const key = evidenceForm(`${w.front}|${w.back}`);
@@ -507,6 +643,7 @@ export function checkWritten(
         // A card of facts without a topic has no shared whole to describe.
         context: topics.length ? w.context : '',
         cites,
+        mentions: places,
         quote: from.quote,
         chapter: from.chapter,
         chapterTitle: book.chapters[from.chapter].title,
@@ -529,11 +666,17 @@ function batches<T>(list: T[], size: number): T[][] {
   return out;
 }
 
-function cardPassages(book: CardBook, c: Card, byId: Map<string, Fact>, chars: number): string[] {
+function cardPassages(book: CardBook, c: Card, byId: Map<string, Fact>, o: CardOptions): string[] {
   return passagesOf(
     book,
-    c.cites.map((id) => byId.get(id)!),
-    chars,
+    [
+      ...c.cites.map((id) => {
+        const { chapter, start, end } = byId.get(id)!;
+        return { chapter, start, end };
+      }),
+      ...c.mentions.map((m) => ({ ...m, chars: o.mentionChars })),
+    ],
+    o.passageChars,
   );
 }
 
@@ -552,7 +695,7 @@ export function answerParts(
       questions: part.map((c) => ({
         id: c.id,
         front: c.front,
-        passages: cardPassages(book, c, byId, o.passageChars),
+        passages: cardPassages(book, c, byId, o),
       })),
     },
   }));
@@ -593,7 +736,7 @@ export function judgeParts(
       title,
       cards: part.map((c) => ({
         ...judgeCard(c, other),
-        passages: cardPassages(book, c, byId, o.passageChars),
+        passages: cardPassages(book, c, byId, o),
       })),
     },
   }));
@@ -609,6 +752,7 @@ export function needsChapter(
 ): boolean {
   if (!v) return false;
   if (v.answer === 'differs' || v.question !== 'ok') return false;
+  if (v.limits === 'changed' || v.speaker === 'changed') return false;
   return v.answer === 'beyond' || v.extras === 'beyond' || status === 'not_in_passage';
 }
 
@@ -646,10 +790,39 @@ export interface Decided {
 }
 
 /**
+ * The kept cards with the book's words that show their answer: the passage the judge copied, when
+ * it is in the book in a chapter the card rests on; else the quote of the fact the writer named.
+ */
+export function withShownQuotes(
+  book: CardBook,
+  cards: Card[],
+  facts: Fact[],
+  verdictOf: (id: string) => JudgeVerdict | undefined,
+  minQuoteForm: number,
+): { cards: Card[]; shown: number } {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  let shown = 0;
+  const out = cards.map((c) => {
+    const quote = verdictOf(c.id)?.shows ?? '';
+    const hit = quote ? book.find(quote, minQuoteForm, c.chapter) : null;
+    if (!hit || !c.cites.some((id) => byId.get(id)?.chapter === hit.chapter)) return c;
+    shown++;
+    return {
+      ...c,
+      quote: hit.text,
+      chapter: hit.chapter,
+      chapterTitle: book.chapters[hit.chapter].title,
+      position: hit.position,
+    };
+  });
+  return { cards: out, shown };
+}
+
+/**
  * Which cards stay. A card stays when the second reader could answer its question from the
  * passages and the judge found its answer the same as the book's, its extras within the book and
  * its question clear with one answer; or when the passages were too narrow and the whole chapter
- * shows all of that.
+ * shows all of that. A card that changes how far a claim goes, or whose it is, never stays.
  */
 export function decideCards(
   cards: Card[],
@@ -685,7 +858,10 @@ export function decideCards(
       drop('judge', "the chapter check gave no verdict (the passages didn't show it all)");
       continue;
     }
-    if (v.answer === 'differs') drop('judge', 'the book says otherwise');
+    const what = v.wrong ? `: ${v.wrong}` : '';
+    if (v.answer === 'differs') drop('judge', `the book says otherwise${what}`);
+    else if (v.limits === 'changed') drop('judge', `it goes further than the book${what}`);
+    else if (v.speaker === 'changed') drop('judge', `it names the wrong person${what}`);
     else if (v.answer === 'beyond') drop('judge', 'its answer says more than the book shows');
     else if (v.extras === 'beyond')
       drop('judge', 'its explanation, example or context says more than the book shows');

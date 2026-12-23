@@ -1,10 +1,11 @@
 /**
  * Anki cards from a book, the measuring step's engine: the book's text for English (spaces kept,
  * a quote carried in the book's own words), the code checks (a quote not in the book, a number or
- * a name not in the cited passages, a card citing nothing, the same card twice), and whole runs
- * through the shared AI layer with a stand-in provider: two readers and one, a chapter a reader
- * left out, a card its passages show only partly, a book with nothing worth a card, and a run
- * started again asking nothing twice.
+ * a name not in the book where the card cites it, a card citing nothing, the same card twice), and
+ * whole runs through the shared AI layer with a stand-in provider: two readers and one, a chapter
+ * a reader left out, a wording the check refuses, a card its passages show only partly, a card
+ * that drops the book's "some" or names the wrong person, answers cut off, a book with nothing
+ * worth a card, and a run started again asking nothing twice.
  */
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,9 +15,17 @@ import type { BookScript } from '../src/audio/book-script';
 import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
-import { namesIn, notInSource, numbersIn } from '../src/cards/pipeline';
+import {
+  namesIn,
+  notInSource,
+  numbersIn,
+  placesOf,
+  withShownQuotes,
+  writeGroups,
+} from '../src/cards/pipeline';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from '../src/cards/specs';
 import { cardsListing } from '../src/cards/test-run';
+import type { Card, Fact } from '../src/cards/types';
 import { isCountedChar } from '../src/summaries/book-text';
 import { askedMetrics, Pump } from '../src/summaries/engine';
 import { MODELS } from '../src/summaries/specs';
@@ -162,6 +171,74 @@ describe('numbers and names must stand in the cited passages', () => {
     // A step list's own numbering is not a number of the book.
     expect(notInSource('The steps:\n1. Breathe\n2) […]', source)).toEqual([]);
   });
+
+  it('a name or number outside the passages: found in the book it is shown to the checks, else missing', () => {
+    const book = new CardBook(
+      scriptOf([
+        { title: 'a', paragraphs: [['Anders Olsson swims. In 1968 he began, with 5,000 dives.']] },
+        { title: 'b', paragraphs: [['Olsson tested 12 people trained by Hof.']] },
+      ]),
+      'en',
+    );
+    const cited = [{ chapter: 1, start: 0 }] as Fact[];
+    const at = (tokens: string[], c = cited) => {
+      const r = placesOf(book, tokens, c);
+      return {
+        found: r.places.map((p) => book.chapters[p.chapter].text.slice(p.start, p.end)),
+        missing: r.missing,
+      };
+    };
+    // A first name from another chapter; a compound whose name the book has.
+    expect(at(['Anders', 'Hof-trained'])).toEqual({ found: ['Anders', 'Hof'], missing: [] });
+    // A number of another chapter is another number; part of a word ("swims") is no name.
+    expect(at(['1968', 'Swim', 'Huberman-style'])).toEqual({
+      found: [],
+      missing: ['1968', 'Swim', 'Huberman-style'],
+    });
+    // In its own chapter a number is found however it is written.
+    expect(at(['5000'], [{ chapter: 0, start: 0 }] as Fact[]).found).toEqual(['5,000']);
+  });
+});
+
+describe('writing requests and the quote on a card', () => {
+  const fact = (id: string, chapter: number, topic = '') => ({ id, chapter, topic }) as Fact;
+
+  it('writing requests hold at most so many facts, never split a study, and keep the book’s order', () => {
+    const facts = [
+      fact('a', 0),
+      fact('b', 0, 'the trial'),
+      fact('c', 0),
+      fact('d', 0, 'The trial'),
+      fact('e', 1, 'the trial'),
+    ];
+    expect(writeGroups(facts, 3).map((g) => g.map((x) => x.id))).toEqual([
+      ['a', 'b', 'd'],
+      ['c', 'e'],
+    ]);
+    // A study larger than the limit stands alone, whole.
+    expect(writeGroups(facts, 1).map((g) => g.map((x) => x.id))).toEqual([
+      ['a'],
+      ['b', 'd'],
+      ['c'],
+      ['e'],
+    ]);
+    expect(writeGroups([], 3)).toEqual([]);
+  });
+
+  it('the card carries the passage the check found the answer in, only when the book has it there', () => {
+    const book = new CardBook(SCRIPT, 'en');
+    const facts = [fact('f', 0)];
+    const card = { id: 'c', cites: ['f'], chapter: 0, quote: 'the writer’s' } as Card;
+    const shown = (shows: string) =>
+      withShownQuotes(book, [card], facts, () => ({ shows }) as never, 20);
+    expect(shown('his blood pressure rose by an average of 13 points')).toMatchObject({
+      shown: 1,
+      cards: [{ quote: 'His blood pressure rose by an average of 13 points', chapter: 0 }],
+    });
+    // Invented, or from a chapter the card doesn't rest on: the writer's quote stays.
+    for (const q of ['his blood pressure doubled within the ten days', FACTS.perfect.quote, ''])
+      expect(shown(q)).toEqual({ shown: 0, cards: [card] });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -230,11 +307,18 @@ const FACTS = {
   },
 };
 
+interface StandIn {
+  nothing?: boolean;
+  /** Sol's reading answer for chapters 1 and 2 together is cut off. */
+  cutOff?: boolean;
+  /** A writing answer for more than three facts is cut off. */
+  writeCutOff?: boolean;
+  /** The check refuses Sonnet's wording of the nose fact, which both readers found. */
+  badWording?: boolean;
+}
+
 /** Answers each step from the prompt, as a careful model would, with the slips the checks catch. */
-function standIn(
-  log: Log,
-  o: { nothing?: boolean; cutOff?: boolean } = {},
-): (p: 'anthropic' | 'openai') => ProviderClient {
+function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => ProviderClient {
   const solFacts: Record<number, unknown[]> = {
     0: [FACTS.nose, FACTS.pressure],
     1: [FACTS.perfect, FACTS.sit, FACTS.relax, FACTS.softly],
@@ -285,11 +369,13 @@ function standIn(
       return {
         verdicts: [...u.matchAll(/^CLAIM (\S+): (.*)$/gm)].map((m) => ({
           id: m[1],
-          verdict: m[2].includes('through the mouth')
-            ? 'not_supported'
-            : m[2].includes('plugged his nose') && !whole
-              ? 'partly'
-              : 'supported',
+          differs: '',
+          verdict:
+            m[2].includes('through the mouth') || (o.badWording && sol && m[2] === FACTS.nose.text)
+              ? 'not_supported'
+              : m[2].includes('plugged his nose') && !whole
+                ? 'partly'
+                : 'supported',
         })),
       };
     }
@@ -333,6 +419,10 @@ function standIn(
           card('A card that rests on nothing?', 'Yes.', ['made:up:1']),
           nose,
           card('What did he call it?', 'Miserable.', [id('13 points')]),
+          card('What did all people in the experiment do?', 'Plug the nose.', [id('13 points')]),
+          card('According to Olsson, what happened to blood pressure?', 'It rose.', [
+            id('13 points'),
+          ]),
         );
       }
       if (id('5.5') !== 'none')
@@ -371,6 +461,10 @@ function standIn(
       return {
         verdicts: [...u.matchAll(/^CARD (\S+)\nQUESTION: (.*)$/gm)].map((m) => ({
           id: m[1],
+          shows: m[2].includes('by how much') ? 'an average of 13 points' : '',
+          wrong: m[2].includes('all people') ? '"all people": the author' : '',
+          limits: m[2].includes('all people') ? 'changed' : 'kept',
+          speaker: m[2].includes('According to Olsson') ? 'changed' : 'kept',
           answer: m[2].includes('inhale of the perfect breath') && !whole ? 'differs' : 'same',
           extras: 'ok',
           question: m[2].includes('What did he call') ? 'unclear' : 'ok',
@@ -398,6 +492,17 @@ function standIn(
           text: '{"chapters":[',
           usage: { input: 2000, output: 64000, cacheRead: 0, cacheWrite: 0 },
         };
+      if (
+        o.writeCutOff &&
+        input.schema?.name === 'cards' &&
+        [...input.user.matchAll(/^FACT: /gm)].length > 3
+      )
+        return {
+          kind: 'invalid',
+          detail: 'length limit reached',
+          text: '{"cards":[',
+          usage: { input: 2000, output: 64000, cacheRead: 0, cacheWrite: 0 },
+        };
       const json = answer(input);
       return {
         kind: 'answered',
@@ -417,7 +522,7 @@ function standIn(
   });
 }
 
-function env(log: Log, o: { nothing?: boolean; cutOff?: boolean } = {}) {
+function env(log: Log, o: StandIn = {}) {
   const { core } = makeAiCore({ keys: { read: () => 'key' }, providers: standIn(log, o) });
   core.registerFeature('cards', 'Anki cards');
   core.updateSettings({
@@ -444,7 +549,7 @@ const INPUT: CardBookInput = {
   script: SCRIPT,
 };
 // Two reading requests per reader: chapter 0, then chapters 1 and 2.
-const OPTIONS = { windowChars: 300 };
+const OPTIONS = { windowChars: 300, minQuoteForm: 15 };
 
 let pumps: Pump[] = [];
 afterEach(() => {
@@ -485,11 +590,14 @@ describe('a run through the shared layer', () => {
       missedChapters: [],
       notContent: [2],
     });
-    // Three facts both found; four only one found: the plugged nose (its passage shows it partly,
+    // Three facts both found, each checked too; four only one found: the plugged nose (its passage shows it partly,
     // its chapter whole), two steps supported, and the step that says "mouth" where the book
     // says "nose".
     expect(r.cross).toMatchObject({
       confirmed: 3,
+      confirmedFirst: 3,
+      confirmedSecond: 0,
+      confirmedOut: 0,
       checked: 4,
       supported: 3,
       notSupported: 1,
@@ -498,8 +606,9 @@ describe('a run through the shared layer', () => {
     expect(run.facts.map((f) => f.text)).not.toContain(FACTS.softly.text);
     // A fact carries the book's own words, not the model's typing of them.
     expect(run.facts[0].quote).toBe('Breathing through the nose filters and warms the air');
-    expect(r.written).toMatchObject({ cards: 9, passedCode: 5 });
-    expect(r.checked).toMatchObject({ answered: 5, judged: 5, rechecked: 1, recheckedKept: 1 });
+    expect(r.written).toMatchObject({ requests: 1, unusable: 0, cards: 11, passedCode: 7 });
+    expect(r.checked).toMatchObject({ answered: 7, judged: 7, rechecked: 1, recheckedKept: 1 });
+    expect(r.quotesShown).toBe(1);
     expect(run.cards.map((c) => c.back)).toEqual([
       'It filters and warms it.',
       'By an average of 13 points.',
@@ -513,20 +622,22 @@ describe('a run through the shared layer', () => {
       importance: 2,
       topic: 'the Stanford experiment',
       context: 'The author plugged his nose for ten days.',
-      quote: 'His blood pressure rose by an average of 13 points',
+      quote: 'an average of 13 points',
     });
-    expect(study.position).toBe(new CardBook(SCRIPT, 'en').find(study.quote, 20)!.position);
+    expect(study.position).toBe(new CardBook(SCRIPT, 'en').find(study.quote, 15)!.position);
     expect(run.leftOut.map((l) => `${l.step}: ${l.why}`).sort()).toEqual([
       'code: it cites no checked fact',
-      'code: not in the passages it cites: 15',
-      'code: not in the passages it cites: Huberman',
+      'code: not in the book where it cites it: 15',
+      'code: not in the book where it cites it: Huberman',
       'code: the same card twice',
       "cross-check: the check found the book doesn't say it",
+      'judge: it goes further than the book: "all people": the author',
+      'judge: it names the wrong person',
       "judge: its question can't be understood without the book",
       'judge: the book says otherwise',
       "quote: its quote isn't in the book",
     ]);
-    expect(r.kept + r.leftOut).toBe(11);
+    expect(r.kept + r.leftOut).toBe(13);
     // The writer is Sonnet, the cards' checker Sol; costs come from the stored requests.
     expect(
       log.calls.filter((c) => c.schema === 'cards').every((c) => c.model === MODELS.sonnet),
@@ -551,6 +662,48 @@ describe('a run through the shared layer', () => {
     );
     expect(log.calls.length).toBe(calls);
     expect(again.cards).toEqual(run.cards);
+  });
+
+  it('a fact both readers found, in a wording the check refuses: the other wording is checked and used', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { badWording: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    expect(run.report.cross).toMatchObject({
+      confirmed: 3,
+      confirmedFirst: 2,
+      confirmedSecond: 1,
+      confirmedOut: 0,
+      facts: 6,
+    });
+    expect(run.facts.find((f) => f.text === FACTS.nose.text)?.id).toBe('sol:0:0');
+  });
+
+  it('a writing answer cut off at the length limit is asked again in halves, and the cards are the same', async () => {
+    const whole = env({ calls: [] });
+    const expected = await runCards(
+      { runner: whole.runner, pump: pumpOf(whole.runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { writeCutOff: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    expect(run.report.written).toMatchObject({ requests: 3, unusable: 1 });
+    expect(run.cards).toEqual(expected.cards);
   });
 
   it('one reader checks every one of its own facts', async () => {

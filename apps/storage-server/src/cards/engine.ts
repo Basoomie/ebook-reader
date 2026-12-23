@@ -5,7 +5,7 @@
  * again asks nothing twice), with the cards' own steps:
  *
  *   read (each reader, the book in windows of chapters) → the quote check → cross-check (pairs,
- *   then single facts against the book) → write (facts into cards) → the code checks → a second
+ *   then every fact against the book) → write (facts into cards) → the code checks → a second
  *   reader answers each question from the passages alone → the judge (and the whole chapter for
  *   cards the passages didn't show whole).
  *
@@ -31,8 +31,11 @@ import {
   readChapterEvidence,
   readEvidence,
   supportChapterParts,
+  secondWordings,
   supportParts,
+  withShownQuotes,
   writeEvidence,
+  writeGroups,
   type BookMeta,
   type CardOptions,
   type OtherAnswers,
@@ -125,6 +128,9 @@ export interface CardRunReport {
   >;
   cross: {
     confirmed: number;
+    confirmedFirst: number;
+    confirmedSecond: number;
+    confirmedOut: number;
     checked: number;
     supported: number;
     partly: number;
@@ -132,9 +138,19 @@ export interface CardRunReport {
     noVerdict: number;
     facts: number;
   };
-  written: { cards: number; noCard: number; unusedFacts: number; passedCode: number };
+  written: {
+    /** Writing requests, and those with no usable answer (asked again as two halves). */
+    requests: number;
+    unusable: number;
+    cards: number;
+    noCard: number;
+    unusedFacts: number;
+    passedCode: number;
+  };
   checked: { answered: number; judged: number; rechecked: number; recheckedKept: number };
   kept: number;
+  /** Kept cards whose quote is the passage the judge found the answer in. */
+  quotesShown: number;
   leftOut: number;
   refusals: { stage: string; model: string }[];
 }
@@ -367,20 +383,9 @@ export async function runCards(
         );
       }),
     );
-    const pa = new Set(pairs.map((p) => p.a));
     const pb = new Set(pairs.map((p) => p.b));
     const [va, vb] = await Promise.all([
-      support(
-        dd,
-        b,
-        book,
-        A.filter((x) => !pa.has(x.id)),
-        rb,
-        `${rb}-checks-${ra}`,
-        o,
-        refusals,
-        progress,
-      ),
+      support(dd, b, book, A, rb, `${rb}-checks-${ra}`, o, refusals, progress),
       support(
         dd,
         b,
@@ -393,7 +398,18 @@ export async function runCards(
         progress,
       ),
     ]);
-    cross = crossChecked(A, B, pairs, new Map([...va, ...vb]));
+    const vb2 = await support(
+      dd,
+      b,
+      book,
+      secondWordings(B, pairs, va),
+      ra,
+      `${ra}-checks-${rb}-again`,
+      o,
+      refusals,
+      progress,
+    );
+    cross = crossChecked(A, B, pairs, new Map([...va, ...vb, ...vb2]));
   } else {
     const [r] = roles;
     const A = read[r].facts;
@@ -407,33 +423,42 @@ export async function runCards(
   leftOut.push(...cross.leftOut);
   const facts = cross.facts;
 
-  // 3. Write: one request per window that has facts. A writer that is a reader that refused is
-  // replaced by the reader that is left.
+  // 3. Write: requests of at most `factsPerWrite` facts. An answer that can't be used (cut off at
+  // the length limit, …) is asked again as two halves; one fact or topic alone with no answer stops
+  // the run. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
     conf.read.includes(conf.writer) && !roles.includes(conf.writer) ? roles[0] : conf.writer;
-  const writeParts = windows
-    .map((w, i) => {
-      const inW = new Set(w);
-      return { i, facts: facts.filter((f) => inW.has(f.chapter)) };
-    })
-    .filter((p) => p.facts.length);
-  const written: WriteAnswer[] = new Array<WriteAnswer>(writeParts.length);
+  const writeParts = writeGroups(facts, o.factsPerWrite);
   let wrote = 0;
+  let writeRequests = 0;
+  let writeUnusable = 0;
+  const write = async (part: Fact[], key: string): Promise<WriteAnswer[]> => {
+    writeRequests++;
+    const a = await ask(
+      dd,
+      WRITE_SPEC,
+      writer,
+      `${b.key}|${tag}|${roles.join('+')}|${key}`,
+      writeEvidence(b, book, part),
+    );
+    if (a.state !== 'blocked' && (a.state !== 'answered' || !a.answer)) {
+      const halves = writeGroups(part, Math.ceil(part.length / 2));
+      if (halves.length > 1) {
+        writeUnusable++;
+        return (await Promise.all(halves.map((h, k) => write(h, `${key}.${k}`)))).flat();
+      }
+    }
+    return [usable(a, WRITE_SPEC.stage) as unknown as WriteAnswer];
+  };
   if (writeParts.length) progress(`writing cards (${writer})`, 0, writeParts.length);
-  await Promise.all(
+  const written = await Promise.all(
     writeParts.map(async (p, n) => {
-      const a = await ask(
-        dd,
-        WRITE_SPEC,
-        writer,
-        `${b.key}|${tag}|${roles.join('+')}|w${o.windowChars}.${p.i}`,
-        writeEvidence(b, book, p.facts),
-      );
+      const answers = await write(p, `f${o.factsPerWrite}.${n}`);
       progress(`writing cards (${writer})`, ++wrote, writeParts.length);
-      written[n] = usable(a, WRITE_SPEC.stage) as unknown as WriteAnswer;
+      return answers;
     }),
   );
-  const code = checkWritten(written, facts, book, b, o);
+  const code = checkWritten(written.flat(), facts, book, b, o);
   leftOut.push(...code.leftOut);
 
   // 4. The cards' checks, by the checker (the writer checks its own when the checker refused to read).
@@ -493,10 +518,17 @@ export async function runCards(
   );
   const decided = decideCards(code.cards, other, verdicts, chapterVerdicts);
   leftOut.push(...decided.leftOut);
+  const quoted = withShownQuotes(
+    book,
+    decided.kept,
+    facts,
+    (id) => chapterVerdicts.get(id) ?? verdicts.get(id),
+    o.minQuoteForm,
+  );
 
   return {
     facts,
-    cards: decided.kept,
+    cards: quoted.cards,
     leftOut,
     asked,
     report: {
@@ -522,6 +554,9 @@ export async function runCards(
       ),
       cross: {
         confirmed: cross.confirmed,
+        confirmedFirst: cross.confirmedFirst,
+        confirmedSecond: cross.confirmedSecond,
+        confirmedOut: cross.confirmedOut,
         checked: cross.checked,
         supported: cross.supported,
         partly: cross.partly,
@@ -530,6 +565,8 @@ export async function runCards(
         facts: facts.length,
       },
       written: {
+        requests: writeRequests,
+        unusable: writeUnusable,
         cards: code.written,
         noCard: code.noCard,
         unusedFacts: code.unused.length,
@@ -542,6 +579,7 @@ export async function runCards(
         recheckedKept: decided.recheckedKept,
       },
       kept: decided.kept.length,
+      quotesShown: quoted.shown,
       leftOut: leftOut.length,
       refusals,
     },

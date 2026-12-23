@@ -14,7 +14,7 @@ import type { AiEffort, AiStageSpec } from '../ai/types';
 import { MODELS, modelOfRole, type ModelRole } from '../summaries/specs';
 import { FACT_KINDS, type FactKind, type Importance } from './types';
 
-export const CARDS_PROMPT_VERSION = 'c1.0';
+export const CARDS_PROMPT_VERSION = 'c1.1';
 const EFFORT: AiEffort = 'high';
 
 /** A role's task is "cards.<role>" (the summaries' short names, or a model id). */
@@ -26,9 +26,13 @@ export function cardModelForTask(task: string): string {
 }
 export const CARD_MODELS: string[] = Object.values(MODELS);
 
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
 const NEVER_INVENT = `- Use only this book's text. Never add anything from other books, from general knowledge or of your own (no opinion, no judgment, no correction), even if you know the subject and even if the book is wrong or out of date: state what the book says.
 - Never make a claim stronger, weaker, more general or more exact than the book has it. Keep its numbers, units, names and conditions exactly as the book writes them. What the book presents as a guess, an anecdote or one person's experience stays that.
-- When the book attributes a claim to someone (a researcher, a doctor, a study), say whose it is.`;
+- Keep every word that limits a claim (some, many, most, often, sometimes, partly, may, can, about, up to, one of): "some patients improved" never becomes "patients improved", and "one reason" never becomes "the reason". What the book says of the people it describes is not said of everyone like them. Never add a condition the book doesn't give, and never join two of its statements into one it doesn't make.
+- When the book attributes a claim to someone (a researcher, a doctor, a study), say whose it is. Only what the book itself gives as that person's words, view or result is theirs: a sentence of the book's own next to a person's quote is the author's, not that person's. What someone did is not what they advised.
+- Write names as the book writes them; never shorten one to initials the book doesn't use.`;
 
 // ---------------------------------------------------------------------------------------------
 // Read: the book into facts
@@ -101,11 +105,11 @@ const READ_RULES = `Kinds:
 
 Rules:
 ${NEVER_INVENT}
-- Each item is one thing that can be asked and answered, and reads on its own: name what it is about; no "this", "it", "the study" or "he" pointing at something the item doesn't name.
-- Worth remembering only: ideas, results, explanations, techniques and advice. Not the story around them (scenes, travel, what people looked like, the author's day), not filler, not a point the book repeats (give it once, where the book makes it best). A chapter may have many items or none. There is no target number: never pad, and never leave out something worth remembering.
+- Each item states one thing, in one sentence as a rule: one result, one reason, one difference, one step, one piece of advice. Two things are two items, even when the book gives them in one sentence; a shared topic keeps them together. Each can be asked and answered, and reads on its own: name what it is about; no "this", "it", "the study" or "he" pointing at something the item doesn't name.
+- Worth remembering only: ideas, results, explanations, techniques and advice. Not the story around them (scenes, travel, what people looked like, the author's day), not filler, not a point the book repeats (give it once, where the book makes it best). A chapter may have many items or none. There is no target number: never pad, and never leave out something worth remembering. Go through the chapter from its first paragraph to its last. The chapter's own line of thought counts as much as its studies and numbers: what it says is wrong or misunderstood, what causes it, what it says helps and why, and what it concludes.
 - topic: a short label in the book's own words (2 to 6 words) for the study, procedure, comparison or model an item belongs to; items of the same one carry exactly the same label. "" for an item that stands alone.
 - importance: 3 = central to the book (its main ideas, and the advice it most wants followed); 2 = supports a main idea; 1 = a detail worth keeping.
-- quote: a passage copied exactly, character for character, from that chapter: one continuous passage of about 8 to 40 words, no ellipsis, no changes. It must show what the item says.
+- quote: a passage copied exactly, character for character, from that chapter: one continuous passage of about 8 to 40 words, no ellipsis, no changes. It must show everything the item says; an item whose parts no single passage shows is more than one item.
 - none: "" for a chapter with items; "nothing_worth_remembering" for a chapter of the book's content that holds nothing worth remembering; "not_content" for one that isn't the book's content (a contents page, a part title, acknowledgements, notes, an advertisement). Both without items.
 - Use the chapter numbers given in the text. Write the items in the book's language.`;
 
@@ -272,7 +276,7 @@ export const PAIR_SPEC: AiStageSpec<PairEvidence, ModelRole> = {
 export type Verdict = 'supported' | 'partly' | 'not_supported';
 const VERDICTS: Verdict[] = ['supported', 'partly', 'not_supported'];
 
-const VERDICT_RULES = `Check every detail: the numbers and units, the names, who found or said it, the conditions, and how strongly it is put (shows or suggests, always or sometimes, a study's result or one person's story). supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
+const VERDICT_RULES = `Check every detail: the numbers and units, the names, the conditions, and above all these two, which are easy to miss. Limits: compare the claim with the text word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like; a claim that drops one, adds one, or says of a whole group what the text says of some of it, is not supported. Speaker: whose statement or finding is it in the text? One the text makes in its own voice is not that of a person it quotes nearby, and what someone did is not what they advised; a claim that gives it to the wrong person is not supported. differs: the words of the claim that the text doesn't have that way, in a few words; "" when there are none. Fill it in before the verdict. supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
 
 const verdictSchema = {
   type: 'object',
@@ -284,8 +288,12 @@ const verdictSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'verdict'],
-        properties: { id: { type: 'string' }, verdict: { type: 'string', enum: VERDICTS } },
+        required: ['id', 'differs', 'verdict'],
+        properties: {
+          id: { type: 'string' },
+          differs: { type: 'string' },
+          verdict: { type: 'string', enum: VERDICTS },
+        },
       },
     },
   },
@@ -296,7 +304,7 @@ function parseVerdicts(raw: unknown): Record<string, unknown> | null {
   return {
     verdicts: (r.verdicts as Record<string, unknown>[])
       .filter((v) => v && typeof v.id === 'string' && VERDICTS.includes(v.verdict as Verdict))
-      .map((v) => ({ id: v.id as string, verdict: v.verdict as Verdict })),
+      .map((v) => ({ id: v.id as string, verdict: v.verdict as Verdict, differs: str(v.differs) })),
   };
 }
 
@@ -386,8 +394,6 @@ export interface WriteAnswer {
   no_card: { id: string; reason: string }[];
 }
 
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
-
 export const WRITE_SPEC: AiStageSpec<WriteEvidence, ModelRole> = {
   stage: 'cards.write',
   promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
@@ -395,13 +401,14 @@ export const WRITE_SPEC: AiStageSpec<WriteEvidence, ModelRole> = {
   system: `You turn checked facts from a non-fiction book into flashcards for spaced repetition. Each fact has an id, its chapter, kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
 
 Every card:
-- asks for one thing and has one right answer, which its cited facts state. A fact that holds two things gets two cards.
+- asks for one thing and has one right answer, which its cited facts state. A fact that holds two things gets two cards: everything a fact says that is worth remembering is asked by a card, never only mentioned in an explanation or a context.
 - front: a question or prompt that is understood without the book open, months later: it names its subject; never "the study", "the experiment in this chapter", "the author's friend" or "this technique" without saying which. It doesn't give the answer away and can't be answered with yes or no.
 - back: the answer alone, as short as it can be while complete (a few words to two sentences). It doesn't repeat the question.
 - uses only what its cited facts say.
 ${NEVER_INVENT}
-- A result, claim or study names its source in the front ("According to <the author>, …", or the researcher the fact names): the card states what the book says, and a book can be wrong.
-- cites: the ids of the facts the card rests on (at least one). quote_from: the one cited id whose quote best shows the answer.
+- A result, claim or study names its source in the front ("According to <the author>, …", or the researcher the fact names): the card states what the book says, and a book can be wrong. Name a person only for what the fact gives as theirs.
+- The front keeps the claim's limits too: a question about what "some" did doesn't ask what all did.
+- cites: the ids of the facts the card rests on (at least one), every fact whose content it uses, in any of its texts. quote_from: the one cited id whose quote best shows the answer.
 - explanation: the why or how, only when a cited fact gives it and the back doesn't already say it; else "".
 - example: the book's own example, only when a cited fact gives one; else "".
 - context: only for cards made from facts that share a topic: one or two sentences describing the whole (the study, the procedure, the comparison, the model), from those facts alone, the same text on every card of that topic; else "". It is shown folded away on the back, never with the question, so the front must still stand without it.
@@ -584,9 +591,11 @@ status: answered (the passages answer it); not_in_passage (they don't: leave the
 
 export type JudgeAnswer = 'same' | 'differs' | 'beyond';
 export type JudgeExtras = 'ok' | 'beyond';
+export type JudgeKept = 'kept' | 'changed';
 export type JudgeQuestion = 'ok' | 'unclear' | 'several' | 'gives_away';
 const JUDGE_ANSWER: JudgeAnswer[] = ['same', 'differs', 'beyond'];
 const JUDGE_EXTRAS: JudgeExtras[] = ['ok', 'beyond'];
+const JUDGE_KEPT: JudgeKept[] = ['kept', 'changed'];
 const JUDGE_QUESTION: JudgeQuestion[] = ['ok', 'unclear', 'several', 'gives_away'];
 
 export interface JudgeCard {
@@ -606,12 +615,23 @@ export interface JudgeEvidence {
 }
 export interface JudgeVerdict {
   id: string;
+  /** The book's sentence that states the card's answer, as the judge copied it ('' = none). */
+  shows: string;
+  /** What the card has differently from the book, in a few words ('' = nothing). */
+  wrong: string;
+  /** Whether the card keeps every word that limits the claim, and says rightly whose it is. */
+  limits: JudgeKept;
+  speaker: JudgeKept;
   answer: JudgeAnswer;
   extras: JudgeExtras;
   question: JudgeQuestion;
 }
 
-const JUDGE_RULES = `For each card judge three things, only from the book's text you got, never from what you know:
+const JUDGE_RULES = `For each card fill in these, in this order, only from the book's text you got, never from what you know:
+- shows: the one continuous passage of the text (up to about 40 words) that states the card's answer, copied exactly, character for character; "" when no passage does.
+- wrong: what any of the card's texts (question, answer, explanation, example, context) has differently from the book, in a few words; "" when nothing is.
+- limits: compare all of the card's texts with the book word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like, and for every condition (when, for whom, how long). kept: the card has them as the book does. changed: it drops one, adds one, or says of a whole group what the book says of some of it. A question that says "one reason" or "some" keeps the limit for its answer.
+- speaker: whose statement, finding or advice is it in the book? kept: the card gives it to the same person, or to the book or its author when the book says it in its own voice. changed: the card gives it to someone else, such as a person quoted nearby, or turns what someone did into what they advised.
 - answer: same (the text states the card's answer to this question, every detail as the card has it: numbers, units, names, who said or found it, conditions, how strongly it is put); differs (the text says otherwise about any detail); beyond (the card's answer says something the text doesn't show).
 - extras: ok (the explanation, example and context say only what the text shows, or are empty); beyond (any of them says something the text doesn't show, or says it differently).
 - question: ok; unclear (it can't be understood without the book open: it points at something it doesn't name); several (the text gives more than one different right answer to it; the other reader's answer shows what else fits); gives_away (its wording reveals the answer, or it can be answered with yes or no).`;
@@ -637,9 +657,13 @@ const judgeSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'answer', 'extras', 'question'],
+        required: ['id', 'shows', 'wrong', 'limits', 'speaker', 'answer', 'extras', 'question'],
         properties: {
           id: { type: 'string' },
+          shows: { type: 'string' },
+          wrong: { type: 'string' },
+          limits: { type: 'string', enum: JUDGE_KEPT },
+          speaker: { type: 'string', enum: JUDGE_KEPT },
           answer: { type: 'string', enum: JUDGE_ANSWER },
           extras: { type: 'string', enum: JUDGE_EXTRAS },
           question: { type: 'string', enum: JUDGE_QUESTION },
@@ -657,12 +681,18 @@ function parseJudge(raw: unknown): Record<string, unknown> | null {
         (v) =>
           v &&
           typeof v.id === 'string' &&
+          JUDGE_KEPT.includes(v.limits as JudgeKept) &&
+          JUDGE_KEPT.includes(v.speaker as JudgeKept) &&
           JUDGE_ANSWER.includes(v.answer as JudgeAnswer) &&
           JUDGE_EXTRAS.includes(v.extras as JudgeExtras) &&
           JUDGE_QUESTION.includes(v.question as JudgeQuestion),
       )
       .map((v) => ({
         id: v.id as string,
+        shows: str(v.shows),
+        wrong: str(v.wrong),
+        limits: v.limits as JudgeKept,
+        speaker: v.speaker as JudgeKept,
         answer: v.answer as JudgeAnswer,
         extras: v.extras as JudgeExtras,
         question: v.question as JudgeQuestion,
@@ -674,7 +704,7 @@ export const JUDGE_SPEC: AiStageSpec<JudgeEvidence, ModelRole> = {
   stage: 'cards.judge',
   promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book.
+  system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book (a short one may be there only to show who or what a name on the card is).
 ${JUDGE_RULES}`,
   userText: (e) =>
     `BOOK: ${e.title}\n\n${e.cards.map((c) => `${judgeCardBlock(c)}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,

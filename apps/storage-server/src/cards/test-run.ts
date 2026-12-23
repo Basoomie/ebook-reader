@@ -59,9 +59,10 @@ export function cardsListing(
       `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept; nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]${x.missedChapters.length ? `; chapters asked again alone [${x.missedChapters.join(', ')}]${x.windowsUnusable ? ` (${x.windowsUnusable} reading requests gave no usable answer)` : ''}` : ''}`,
     );
   lines.push(
-    `- cross-check: ${r.cross.confirmed} found by both, ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict): ${r.cross.facts} facts`,
-    `- written: ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
+    `- cross-check: ${r.cross.confirmed} found by both (${r.cross.confirmedFirst} kept in the first reader's wording, ${r.cross.confirmedSecond} in the second's, ${r.cross.confirmedOut} left out), ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict): ${r.cross.facts} facts`,
+    `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept)`,
+    `- quotes: ${r.quotesShown} of ${r.kept} kept cards carry the passage the check found their answer in`,
   );
   if (costs) {
     lines.push(
