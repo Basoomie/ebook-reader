@@ -84,6 +84,8 @@ export interface ClaimedJob {
   /** The audio length the server indexed; null while unknown. */
   audioSeconds?: number | null;
   epubSize: number | null;
+  /** SubPlz's `--language` for a book that is not Japanese; absent: the command as before. */
+  language?: string;
   /** WP17 kinds only (session 5: a speaker job sends its SpeakerClaim here). */
   tts?: TtsClaim & Partial<OcrClaim>;
   leaseSeconds: number;

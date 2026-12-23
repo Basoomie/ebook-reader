@@ -225,6 +225,19 @@ describe('sentence around a lookup', () => {
     expect(sentenceAt(inner, ...at(inner, '一つ'))!.text).toBe('一つ目。');
   });
 
+  it('cuts English at full stops, not at abbreviations, and leaves Japanese as it was', () => {
+    const index = indexOf(
+      '<p>It rained. “Mr. Hale paid 3.5 dollars, i.e. too much.” J. R. Reed left. He ran!</p>' +
+        '<p>彼はMr. Smithだ。</p>'
+    );
+    const of = (word: string) => sentenceAt(index, ...at(index, word))!.text;
+    expect(of('rained')).toBe('It rained.');
+    expect(of('dollars')).toBe('“Mr. Hale paid 3.5 dollars, i.e. too much.”');
+    expect(of('left')).toBe('J. R. Reed left.');
+    expect(of('ran!')).toBe('He ran!');
+    expect(of('Smith')).toBe('彼はMr. Smithだ。');
+  });
+
   it('caps very long sentences', () => {
     const index = indexOf(`<p>${'あ'.repeat(500)}猫${'い'.repeat(500)}。</p>`);
     const sentence = sentenceAt(index, ...at(index, '猫'))!;

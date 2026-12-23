@@ -402,7 +402,9 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   'ttu-whispersync-keybindings-enable-time-fallback': d('Boolean'),
   'ttu-whispersync-match-line-ignore-rp': d('Boolean'),
   'ttu-whispersync-match-line-similarity-threshold': d('Number'),
-  'ttu-whispersync-match-line-max-attempts': d('Number')
+  'ttu-whispersync-match-line-max-attempts': d('Number'),
+  'ttu-whispersync-match-words-found': d('Number'),
+  'ttu-whispersync-match-warn-below': d('Number')
 };
 
 export function settingScope(key: string): SettingScope {
