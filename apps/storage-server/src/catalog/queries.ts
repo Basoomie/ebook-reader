@@ -342,7 +342,9 @@ function attachLists(
     charCountEstimated: r.char_count_ocr === 1,
     wordCount: r.word_count ?? null,
     language: r.language,
-    countUnit: countsInWords(units, r.language, r.char_count_ocr === 1) ? 'words' : 'chars',
+    countUnit: countsInWords(units, r.language, r.char_count_ocr === 1, r.char_count)
+      ? 'words'
+      : 'chars',
     englishLibrary: englishLibraries.has(r.library_id),
     missing: r.missing === 1,
     source: r.source_kind,

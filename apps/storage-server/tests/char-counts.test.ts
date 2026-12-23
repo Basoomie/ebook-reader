@@ -269,6 +269,29 @@ describe('character counts', () => {
     expect(await apiBook(e, 'Bad')).toMatchObject({ charCount: 77, charCountStatus: 'counted' });
   });
 
+  it('keeps a count when reading the book again for its language fails', async () => {
+    const { e, lib, ids } = await indexed(
+      [{ title: 'Good', epub: Buffer.from('12') }],
+      {},
+      fakeCounter(),
+    );
+    await poll(e);
+    const id = bookId(e, 'Good');
+    // As the update leaves an English book counted before: its text not read for its language.
+    const unread = () =>
+      e.db.prepare('UPDATE char_counts SET text_language = NULL WHERE book_id = ?').run(id);
+    unread();
+    fs.writeFileSync(lib.epubFile(ids.get('Good')!), 'BAD');
+    await poll(e);
+    expect(await apiBook(e, 'Good')).toMatchObject({ charCount: 12, charCountStatus: 'counted' });
+    expect(getCountRecord(e.db, id)).toMatchObject({ status: 'ok', textLanguage: null });
+
+    // Not tried again on every poll.
+    fs.writeFileSync(lib.epubFile(ids.get('Good')!), '12');
+    await poll(e);
+    expect(getCountRecord(e.db, id)!.textLanguage).toBeNull();
+  });
+
   // 2026-11-28 live: the manga move re-binds a book's source to manga-library before that
   // library's index has its new folder, so the counter found no file at the old path; when the
   // index then gave the new path, the moved copy (made before the failure) was taken for "the

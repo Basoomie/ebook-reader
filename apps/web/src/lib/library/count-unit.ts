@@ -45,6 +45,17 @@ export function unitOfLanguage(
   return lang !== '' && wordLanguages.some((l) => primaryLanguage(l) === lang) ? 'words' : 'chars';
 }
 
+/**
+ * A book with fewer characters is pictures: nothing in it to count in words, so it stays in
+ * characters (the storage server's counts/word-units.ts has the same number and the why).
+ */
+export const MIN_WORD_BOOK_CHARS = 20;
+
+/** Whether a book's own count says it has next to no text; not while it isn't counted. */
+export function isTextless(chars: number | null | undefined): boolean {
+  return typeof chars === 'number' && chars < MIN_WORD_BOOK_CHARS;
+}
+
 /** The setting's value as primary subtags (an unreadable value is the default). */
 export function normalizeWordLanguages(value: unknown): string[] {
   if (!Array.isArray(value)) return ['en'];
