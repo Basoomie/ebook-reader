@@ -826,6 +826,175 @@ describe('stage 4: online sources (Preview)', () => {
     ).toMatchObject({ phase: 'done', books: 1 });
   });
 
+  it('asks Bookmeter again for a book whose stored search found no match, holds the first look’s match, and proposes it once the hold is off', async () => {
+    const fetchToken = createApplyToken(env.cleanupDb, 'fetch', Date.now(), 'fetch').token;
+    await request(env.app)
+      .put('/api/v1/cleanup/stages/4')
+      .set(auth(user))
+      .send({ mode: 'analyse' })
+      .expect(200);
+    const newFetcher = () =>
+      new TestFetcher(
+        {
+          serverUrl: url,
+          token: fetchToken,
+          serverTimeoutSeconds: 3600,
+          sudachiPython: 'stand-in',
+          sudachiScript: '',
+        },
+        () => {},
+        (input, init) => {
+          const u = String(input);
+          return u.startsWith(url) ? fetch(input, init) : Promise.resolve(internet(u, init));
+        },
+      );
+    const prog = () =>
+      getStage(env.cleanupDb, env.libraryId(), 4).progress as {
+        phase?: string;
+        bookmeterReask?: { phase: string; asked: number; held: number; applied: number };
+      };
+    // Answers taken in as they come (the default waits 10 minutes between batches).
+    await request(env.app)
+      .put('/api/v1/cleanup/settings')
+      .set(auth(user))
+      .send({ fetch: { ...getSettings(env.cleanupDb).fetch, bookmeterReaskAnswersMinutes: 0 } })
+      .expect(200);
+    let fetcher = newFetcher();
+    let running = fetcher.run();
+    while (prog().phase !== 'done') {
+      await env.service.tick();
+      await sleep(200);
+    }
+    // Every search was answered minutes ago: the first look asks nobody again.
+    while (prog().bookmeterReask?.phase !== 'done') {
+      await env.service.tick();
+      await sleep(100);
+    }
+    expect(prog().bookmeterReask).toMatchObject({ phase: 'done', asked: 0 });
+    fetcher.stop();
+    await running;
+
+    let uuidA = '';
+    env.lib.exec((db) => {
+      uuidA = (db.prepare('SELECT uuid FROM books WHERE id = ?').get(ids.A) as { uuid: string })
+        .uuid;
+    });
+    type Ev = {
+      bookmeter: {
+        accepted?: { id: string } | null;
+        hits?: unknown[];
+        reason?: string;
+        reask?: { phase: string; held?: boolean; applied?: boolean; oneOff: boolean };
+      };
+      requests: Record<string, number>;
+    };
+    const a4 = env.service.analysis4! as unknown as {
+      loadOnline: (l: string, u: string) => Ev | null;
+      saveEvidence: (l: string, u: string, kind: string, v: unknown) => void;
+    };
+    // Book A as an old stored search left it (no match, so no Bookmeter id), answered weeks ago.
+    const evA = a4.loadOnline(env.libraryId(), uuidA)!;
+    const searchId = evA.requests['bookmeter-search'];
+    env.cleanupDb
+      .prepare('UPDATE fetch_requests SET updated_at = ? WHERE id = ?')
+      .run(Date.now() - 30 * 86_400_000, searchId);
+    evA.bookmeter = { hits: [], accepted: null, reason: 'no results' };
+    a4.saveEvidence(env.libraryId(), uuidA, 'online', evA);
+    env.cleanupDb
+      .prepare(
+        "DELETE FROM proposed_changes WHERE stage = 4 AND calibre_id = ? AND field = 'identifiers'",
+      )
+      .run(ids.A);
+    const p0 = getStage(env.cleanupDb, env.libraryId(), 4).progress as Record<string, unknown>;
+    delete p0.bookmeterReask;
+    updateStage(env.cleanupDb, env.libraryId(), 4, { progress: p0 });
+    const identifiers = () =>
+      env.cleanupDb
+        .prepare(
+          "SELECT new_json FROM proposed_changes WHERE stage = 4 AND calibre_id = ? AND field = 'identifiers'",
+        )
+        .get(ids.A) as { new_json: string } | undefined;
+
+    // The first look after the update: A's search is asked again under its own key (the old
+    // answer stays), it matches, and the match is held.
+    const searches = () => seen.filter((u) => u.startsWith('https://bookmeter.com/search?')).length;
+    const before = searches();
+    fetcher = newFetcher();
+    running = fetcher.run();
+    while (a4.loadOnline(env.libraryId(), uuidA)!.bookmeter.reask?.phase !== 'done') {
+      await env.service.tick();
+      await sleep(200);
+    }
+    fetcher.stop();
+    await running;
+    expect(searches()).toBe(before + 1);
+    const asked = env.cleanupDb
+      .prepare(
+        "SELECT key, state, priority FROM fetch_requests WHERE site = 'bookmeter' AND key LIKE 'search-jp:魔法使いの旅 1%' ORDER BY id",
+      )
+      .all() as { key: string; state: string; priority: number }[];
+    // Behind every other lookup on the queue.
+    expect(asked[1].priority).toBe(-7);
+    expect(asked.map((r) => r.key)).toEqual([
+      'search-jp:魔法使いの旅 1',
+      `search-jp:魔法使いの旅 1\n@${new Date().toISOString().slice(0, 10)}`,
+    ]);
+    let ev = a4.loadOnline(env.libraryId(), uuidA)!;
+    expect(ev.bookmeter.reask).toMatchObject({ oneOff: true, held: true });
+    expect(ev.bookmeter.accepted).toBeNull();
+    expect(ev.requests['bookmeter-search']).toBe(searchId);
+    expect(identifiers()).toBeUndefined();
+    expect(prog().bookmeterReask).toMatchObject({ asked: 1, held: 1, applied: 0 });
+
+    // The hold switched off: the match becomes the book's and it is proposed again.
+    const setHold = async (on: boolean) => {
+      const s = getSettings(env.cleanupDb).fetch;
+      await request(env.app)
+        .put('/api/v1/cleanup/settings')
+        .set(auth(user))
+        .send({ fetch: { ...s, bookmeterReaskHold: on } })
+        .expect(200);
+      const r = () =>
+        prog().bookmeterReask as unknown as { holdSeen: boolean; phase: string } | undefined;
+      while (r()?.holdSeen !== on || r()?.phase === 'scan') {
+        await env.service.tick();
+        await sleep(200);
+      }
+    };
+    // Its store list adds an ISBN it does not prove the book's: switching the hold off does not
+    // write it; it waits for a review.
+    await setHold(false);
+    expect(identifiers()).toBeUndefined();
+    expect(a4.loadOnline(env.libraryId(), uuidA)!.bookmeter.reask).toMatchObject({
+      held: true,
+      unproven: true,
+    });
+    expect(prog().bookmeterReask).toMatchObject({ held: 1, unproven: 1, applied: 0 });
+    // A review marks it right; the look's next pass (here: the hold changing) writes it.
+    const marked = await request(env.app)
+      .post('/api/v1/cleanup/stages/4/bookmeter-reask/review')
+      .set(auth(user))
+      .send({ marks: [{ uuid: uuidA, right: true, why: 'its listing is the book' }] })
+      .expect(200);
+    expect(marked.body).toEqual({ marked: 1, notHeld: [] });
+    await setHold(true);
+    await setHold(false);
+    while (!identifiers()) {
+      await env.service.tick();
+      await sleep(200);
+    }
+    ev = a4.loadOnline(env.libraryId(), uuidA)!;
+    expect(ev.bookmeter.accepted).toMatchObject({ id: '778' });
+    expect(ev.bookmeter.reask).toMatchObject({ held: false, applied: true });
+    expect(JSON.parse(identifiers()!.new_json)).toMatchObject({
+      bookmeter: '778',
+      isbn: '9784000000001',
+    });
+    expect(prog().bookmeterReask).toMatchObject({ held: 0, unproven: 0, applied: 1 });
+    // Asked again by age only after the setting's days.
+    expect(searches()).toBe(before + 1);
+  });
+
   it("asks each site again as soon as its pace allows, and an answer runs no other stage's round", async () => {
     // Found live 2026-11-17: every site ran 1.3-2 s over its pace (a claim once a second, and a
     // whole cleanup round per answer that froze the server ~1.2 s on the NAS).

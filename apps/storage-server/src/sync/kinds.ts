@@ -565,6 +565,8 @@ const blurRuleKind: KindSpec = {
 // ---------------------------------------------------------------------------
 
 export const COLLECTION_TYPES = ['manual', 'smart'] as const;
+/** Where books added to a manual collection land. */
+export const COLLECTION_ADD_TO = ['top', 'bottom'] as const;
 export const MAX_COLLECTION_NAME = 200;
 /** Same as the search box (QUERY_LIMITS.maxLength in the parser). */
 export const MAX_COLLECTION_QUERY = 500;
@@ -576,7 +578,8 @@ const ORDER_KEY_RE = /^[0-9A-Za-z]+$/;
 export type QueryCheck = (query: string) => string | null;
 
 /**
- * kind "collection": id = a UUID, data { name, type, query? }, lww, deletable.
+ * kind "collection": id = a UUID, data { name, type, query?, addTo? }, lww, deletable.
+ * `addTo: 'top'` (2026-12-22, manual only): added books land at the top; left out = bottom.
  * Manual collections keep their books as "collection-item" records (one per book), so
  * adding, removing and moving books on two devices merge per book. Built-in
  * collections (Reading, Completed, ...) are not records.
@@ -598,7 +601,8 @@ function collectionKind(checkQuery: QueryCheck): KindSpec {
         if (obj.query !== undefined && obj.query !== null) {
           throw new RecordError('invalid_data', 'only a smart collection has a query');
         }
-        return { bookId: null, data: { name, type } };
+        const addTo = obj.addTo == null ? 'bottom' : oneOf(obj.addTo, COLLECTION_ADD_TO, 'addTo');
+        return { bookId: null, data: { name, type, ...(addTo === 'top' ? { addTo } : {}) } };
       }
       const query = typeof obj.query === 'string' ? obj.query.trim() : '';
       if (query === '' || query.length > MAX_COLLECTION_QUERY) {
@@ -1709,6 +1713,16 @@ export const DEFAULT_KINDS: KindRegistry = {
   'book-status': bookStatusKind,
   'book-favorite': perBookKind('favorite', (v) => bool(v, 'favorite')),
   'book-blur': perBookKind('blur', (v) => oneOf(v, BOOK_BLURS, 'blur')),
+  // Reading in several languages: the look of another language for one book, null = its own.
+  'book-show-with': perBookKind('language', (v) => {
+    if (v === null || (typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) return v;
+    throw new RecordError('invalid_data', 'language must be a language code or null');
+  }),
+  // Reading in several languages: the language the user marked the book with, null = none.
+  'book-language': perBookKind('language', (v) => {
+    if (v === null || (typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) return v;
+    throw new RecordError('invalid_data', 'language must be a language code or null');
+  }),
   'read-through': readThroughKind,
   'tag-blur': tagBlurKind,
   'blur-rule': blurRuleKind,

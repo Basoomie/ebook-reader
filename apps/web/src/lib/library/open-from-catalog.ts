@@ -5,13 +5,18 @@
  */
 
 import { confirmDestructive } from '$lib/confirm/confirm';
-import { openLibraryCopyCopy, openOwnCopyCopy } from '$lib/confirm/confirm-copy';
+import {
+  openDamagedBookCopy,
+  openLibraryCopyCopy,
+  openOwnCopyCopy
+} from '$lib/confirm/confirm-copy';
 import type { LibraryApi } from './api';
 import { browserOpenDeps } from './browser-open-deps';
 import type { LibraryStore } from './library-db';
 import {
   openCalibreBook,
   type ExistingBookQuestion,
+  type MissingPagesQuestion,
   type OpenOutcome,
   type OpenTarget,
   type OpenStage
@@ -36,6 +41,14 @@ export function askPlaceholderBook(question: ExistingBookQuestion): Promise<bool
   });
 }
 
+/** Before a book whose file lacks pages is stored on this device. */
+export function askMissingPages(question: MissingPagesQuestion): Promise<boolean> {
+  return confirmDestructive({
+    ...openDamagedBookCopy(question),
+    testid: 'open-damaged-book-dialog'
+  });
+}
+
 export function openCatalogBook(
   book: OpenTarget,
   api: LibraryApi,
@@ -49,7 +62,8 @@ export function openCatalogBook(
     store,
     async (libraryId) => libraries.find((l) => l.id === libraryId)?.calibreLibraryUuid ?? null,
     askExistingBook,
-    askPlaceholderBook
+    askPlaceholderBook,
+    askMissingPages
   );
   return openCalibreBook(book, deps, signal, onStage).then((outcome) => {
     // WP15e: a new copy on this device shows in "On this device" (also one stored before

@@ -47,6 +47,11 @@ export class CharacterStatsCalculator {
     this.charCount = exploredCharCount;
   }
 
+  /** False until the paragraphs were measured: positions and counts from them are 0. */
+  get isMeasured() {
+    return typeof this.paragraphPos[0] === 'number';
+  }
+
   get verticalMode() {
     return this.axis === 'vertical';
   }
@@ -61,8 +66,32 @@ export class CharacterStatsCalculator {
     });
   }
 
+  /** Whether the paragraphs are drawn elsewhere than where they were measured. */
+  hasMoved(scrollPos = 0) {
+    return this.measure(scrollPos).some((pos, i) => Math.abs(pos - this.paragraphPos[i]) > 1);
+  }
+
   updateParagraphPos(scrollPos = 0) {
     window.clearTimeout(this.forcedInitTimer);
+    const paragraphPosToIndices = new Map<number, number[]>();
+
+    this.measure(scrollPos).forEach((paragraphPos, i) => {
+      this.paragraphPos[i] = paragraphPos;
+
+      const indices = paragraphPosToIndices.get(paragraphPos) || [];
+      paragraphPosToIndices.set(paragraphPos, indices);
+      indices.push(i);
+    });
+
+    this.paragraphPosToAccCharCount = new Map(
+      Array.from(paragraphPosToIndices.entries()).map(([paragraphPos, indices]) => [
+        paragraphPos,
+        Math.max(...indices.map((i) => this.accumulatedCharCount[i]))
+      ])
+    );
+  }
+
+  private measure(scrollPos: number) {
     const scrollElRect = this.scrollEl.getBoundingClientRect();
     const scrollElRight = formatPos(
       this.verticalMode ? scrollElRect.right : scrollElRect.top,
@@ -74,7 +103,7 @@ export class CharacterStatsCalculator {
         ''
       )
     );
-    const paragraphPosToIndices = new Map<number, number[]>();
+    const positions: number[] = [];
     for (let i = 0; i < this.paragraphs.length; i += 1) {
       const node = this.paragraphs[i];
 
@@ -83,7 +112,7 @@ export class CharacterStatsCalculator {
       const getParagraphPos = () => {
         const paragraphSize = this.verticalMode ? nodeRect.width : nodeRect.height;
         if (paragraphSize <= 0) {
-          return this.paragraphPos[i - 1] || 0;
+          return positions[i - 1] || 0;
         }
         const nodeLeft = formatPos(
           this.verticalMode ? nodeRect.left : nodeRect.bottom,
@@ -92,20 +121,10 @@ export class CharacterStatsCalculator {
 
         return nodeLeft - scrollElRight - dimensionAdjustment + scrollPos;
       };
-      const paragraphPos = getParagraphPos();
-      this.paragraphPos[i] = paragraphPos;
-
-      const indices = paragraphPosToIndices.get(paragraphPos) || [];
-      paragraphPosToIndices.set(paragraphPos, indices);
-      indices.push(i);
+      positions.push(getParagraphPos());
     }
 
-    this.paragraphPosToAccCharCount = new Map(
-      Array.from(paragraphPosToIndices.entries()).map(([paragraphPos, indices]) => [
-        paragraphPos,
-        Math.max(...indices.map((i) => this.accumulatedCharCount[i]))
-      ])
-    );
+    return positions;
   }
 
   calcExploredCharCount(customReadingPointScrollOffset = 0) {

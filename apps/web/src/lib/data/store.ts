@@ -108,6 +108,25 @@ export const textMarginMode$ = writableStringLocalStorageSubject<TextMarginMode>
   'textMarginMode',
   'auto'
 );
+/**
+ * The look settings of the languages but Japanese, whose are the settings above
+ * (lib/reader-language/language-looks.ts): only what was changed is kept.
+ */
+export interface StoredLanguageLook {
+  own?: Record<string, unknown>;
+  /** Uses this language's settings instead. */
+  same?: string;
+}
+export const languageLooks$ = writableObjectLocalStorageSubject<
+  Record<string, StoredLanguageLook>
+>()('languageLooks', {});
+/** "Books with no known language": the language they are taken for. */
+export const unknownBookLanguage$ = writableStringLocalStorageSubject()(
+  'unknownBookLanguage',
+  'ja'
+);
+/** The note on the first book shown with another language's settings was shown here. */
+export const languageLookNoted$ = writableBooleanLocalStorageSubject()('languageLookNoted', false);
 export const enableReaderWakeLock$ = writableBooleanLocalStorageSubject()(
   'enableReaderWakeLock',
   false

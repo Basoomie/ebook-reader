@@ -395,6 +395,23 @@ export function openOwnCopyCopy(q: {
   };
 }
 
+/** Opening a library book whose file lacks some of its pages. */
+export function openDamagedBookCopy(q: { title: string; pages: readonly string[] }): ConfirmCopy {
+  const n = q.pages.length;
+  const names = q.pages.slice(0, 5).map((page) => page.split('/').pop() || page);
+  const more = n - names.length;
+
+  return {
+    title: 'Open a damaged book?',
+    message: [
+      `The library's file of "${q.title}" lacks ${n === 1 ? 'a page' : `${n} pages`}: ${names.join(', ')}${more ? ` and ${more} more` : ''}. ${n === 1 ? 'It' : 'Each'} may be a picture or a whole chapter.`,
+      'You can read the rest, with a notice at each gap. If the library has another copy of this book, open that one instead.'
+    ],
+    confirmLabel: 'Open anyway',
+    danger: false
+  };
+}
+
 /** WP7b: a migrated placeholder becomes the library copy with another count. */
 export function openLibraryCopyCopy(q: {
   title: string;
@@ -418,28 +435,6 @@ export function removeNoteCopy(): ConfirmCopy {
     message: ['The note is removed on every device. A highlight it belongs to stays.'],
     confirmLabel: 'Remove note',
     irreversible: true
-  };
-}
-
-export function copyLookCopy(device: string): ConfirmCopy {
-  return {
-    title: `Use the look of ${device}?`,
-    message: [
-      'The theme, fonts, sizes and page layout of this device are replaced by theirs. E-ink and Zen mode stay as they are.'
-    ],
-    confirmLabel: 'Copy look'
-  };
-}
-
-/** Settings > Data, "Copy settings from another device": all of that device's own settings. */
-export function copyAllSettingsCopy(device: string, savedWhen: string): ConfirmCopy {
-  return {
-    title: `Use all settings of ${device}?`,
-    message: [
-      `This device's own settings are replaced by ${device}'s, as saved there ${savedWhen}: the reader's look and behaviour, E-ink and Zen mode, the reading tracker, Library and Home, sync and Anki connection settings, and whispersync's settings.`,
-      "Not copied: the AnkiConnect key. Enter it again in Settings > Anki, and in whispersync's Anki settings if you use them. Settings shared by all devices are already the same here."
-    ],
-    confirmLabel: 'Copy all settings'
   };
 }
 

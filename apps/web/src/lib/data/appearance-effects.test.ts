@@ -35,10 +35,7 @@ function settings(overrides: Partial<Record<keyof AppearanceSettings, unknown>> 
     followSystemTheme: new BehaviorSubject(false),
     lightTheme: new BehaviorSubject(''),
     darkTheme: new BehaviorSubject(''),
-    einkMode: new BehaviorSubject(false),
-    fontFamilyGroupOne: new BehaviorSubject('Noto Serif JP'),
-    fontFamilyGroupTwo: new BehaviorSubject('Noto Sans JP'),
-    fontSize: new BehaviorSubject(20)
+    einkMode: new BehaviorSubject(false)
   };
   for (const [key, value] of Object.entries(overrides)) {
     (s as Record<string, BehaviorSubject<unknown>>)[key].next(value);
@@ -135,31 +132,6 @@ describe('startAppearanceEffects', () => {
     expect(s.theme.getValue()).toBe('light-theme');
     q.set(true);
     expect(s.theme.getValue()).toBe('black-theme');
-  });
-
-  it('applies a custom theme font and size when it becomes active, not on start', () => {
-    const s = settings({ theme: 'night', fontSize: 18 });
-    startAppearanceEffects(s, undefined, undefined);
-    expect(s.fontSize.getValue()).toBe(18); // not re-applied on page load
-    s.theme.next('light-theme');
-    s.fontSize.next(19);
-    s.theme.next('night');
-    expect(s.fontFamilyGroupOne.getValue()).toBe('Klee One');
-    expect(s.fontFamilyGroupTwo.getValue()).toBe('Noto Sans JP'); // not in the theme
-    expect(s.fontSize.getValue()).toBe(24);
-    s.fontSize.next(26); // changed afterwards: kept
-    s.theme.next('sepia'); // no font in the theme: nothing changes
-    expect(s.fontSize.getValue()).toBe(26);
-  });
-
-  it('applies the font of the theme the system switches to', () => {
-    const s = settings({ followSystemTheme: true, lightTheme: 'light-theme', darkTheme: 'night' });
-    const q = darkQuery(false);
-    startAppearanceEffects(s, q, undefined);
-    q.set(true);
-    expect(s.theme.getValue()).toBe('night');
-    expect(s.fontSize.getValue()).toBe(24);
-    expect(s.darkTheme.getValue()).toBe('night');
   });
 
   it('sets the eink class on the root element', () => {

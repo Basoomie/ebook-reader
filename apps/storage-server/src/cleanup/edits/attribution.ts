@@ -18,7 +18,7 @@
 import type Database from 'better-sqlite3';
 import { parseCalibreDate } from '../../calibre/ingest';
 import { markYours } from './yours';
-import type { UserFieldKey } from './fields';
+import { sameValue, type EditField, type UserFieldKey } from './fields';
 import { EDIT_STAGE } from '../field-stages';
 
 /** The proposal fields whose write also changes an index field. */
@@ -97,6 +97,15 @@ export function caseOnlyRenames(
   return out.length ? out : null;
 }
 
+/** Whether a written value (of `written`) is what the index held for `field`. */
+function holdsValue(field: string, written: string, value: unknown, held: unknown): boolean {
+  if (written === 'series' && (field === 'series' || field === 'series_index')) {
+    const s = value as { name?: string | null; index?: number | null } | null;
+    return ((field === 'series' ? s?.name : s?.index) ?? null) === (held ?? null);
+  }
+  return field === written && field !== 'cover' && sameValue(field as EditField, value, held);
+}
+
 export class ChangeAttribution {
   constructor(private readonly deps: { cleanup: Database.Database; main: Database.Database }) {}
 
@@ -140,20 +149,33 @@ export class ChangeAttribution {
     const hi = (c.last_modified ?? Number.POSITIVE_INFINITY) + 1000;
     const rows = this.db
       .prepare(
-        `SELECT f.last_modified_after, f.restored_last_modified, b.stage FROM field_undo f
+        `SELECT f.field, f.old_json, f.new_json, f.last_modified_after, f.restored_last_modified,
+                b.stage FROM field_undo f
          LEFT JOIN batches b ON b.id = f.batch_id
          WHERE f.library_id = ? AND f.calibre_uuid = ? AND f.field IN (${fields.map(() => '?').join(', ')})`,
       )
       .all(c.library_id, c.calibre_uuid, ...fields) as {
+      field: string;
+      old_json: string;
+      new_json: string;
       last_modified_after: string | null;
       restored_last_modified: string | null;
       stage: number | null;
     }[];
-    const inWindow = (t: number | null) => t !== null && t > lo && t <= hi;
+    // A write of the very value that changed is not the cause: without this, the first change in
+    // Calibre's own program after any write here was taken for that write and never became the
+    // user's (found 2026-12-23).
+    const before = JSON.parse(c.old_json) as unknown;
+    const caused = (at: string | null, field: string, value: string) => {
+      const t = parseCalibreDate(at);
+      return (
+        t !== null && t > lo && t <= hi && !holdsValue(c.field, field, JSON.parse(value), before)
+      );
+    };
     for (const r of rows) {
       if (cleanupOnly && r.stage === EDIT_STAGE) continue;
-      if (inWindow(parseCalibreDate(r.last_modified_after))) return true;
-      if (inWindow(parseCalibreDate(r.restored_last_modified))) return true;
+      if (caused(r.last_modified_after, r.field, r.new_json)) return true;
+      if (caused(r.restored_last_modified, r.field, r.old_json)) return true;
     }
     if (cleanupOnly) return false;
     if (c.field === 'tags') {

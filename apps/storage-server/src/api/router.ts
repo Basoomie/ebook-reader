@@ -84,6 +84,7 @@ import {
   createCleanupApplyRouter,
   createCleanupRouter,
 } from '../cleanup/routes';
+import { BookLanguageMarks } from '../reader-language/book-marks';
 import { createEditRouter } from '../cleanup/edits/edit-routes';
 
 export interface PairingOptions {
@@ -372,6 +373,13 @@ export function createApiRouter({
         console.error('Collections: could not create "Planned"', err);
       }
     }
+    const marks = new BookLanguageMarks({
+      main: db,
+      sync: syncStore,
+      cleanup: () => cleanup.service,
+      log: (m) => console.log(m),
+    });
+    cleanup.service?.setLanguageMarks(() => void marks.settle());
     router.use(
       createSyncRouter(db, syncStore, {
         frozenKinds: sync.frozenKinds ?? DEFAULT_SYNC.frozenKinds ?? [],
@@ -379,9 +387,19 @@ export function createApiRouter({
           ? (i) => notifications.syncRefused(i.deviceId, i.deviceName, i.refused)
           : undefined,
         // A book's first completion makes its summary (book summaries session 3).
-        onApplied: summaries ? (i) => summaries.onSyncApplied(i.userId, i.applied) : undefined,
+        onApplied: (i) => {
+          try {
+            summaries?.onSyncApplied(i.userId, i.applied);
+          } finally {
+            marks.onSyncApplied(i.applied);
+          }
+        },
       }),
     );
+    // Where a book's marked language stands (reading in several languages, step 5).
+    router.get('/books/:id/language-mark', (req, res) => {
+      res.json(marks.state(getAuth(res).user.id, req.params.id, cleanup.error));
+    });
     // Settings > Diagnostics (Season 2 §7): read-only.
     router.use(
       createDiagnosticsRouter(db, syncStore, { version, builtAt, audio, cleanup, notifications }),

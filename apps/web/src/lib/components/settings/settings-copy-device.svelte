@@ -1,16 +1,12 @@
 <script lang="ts">
   /**
-   * Settings > Data, "Copy settings from another device" (Season 2 §2): one tap brings over
-   * all of another device's own settings, including whispersync's, from what that device
-   * last synced (the local mirror, so it works offline). Not the AnkiConnect keys, which
-   * never leave a device; shared settings are the same everywhere already. Pull only.
-   * The reader's Aa panel keeps its own look-only copy (WP10e). E-ink plain.
+   * Settings › Data, "Copy settings from another device" (Season 2 §2; by group: the user,
+   * 2026-12-22): from what that device last synced (the local mirror, so it works offline).
+   * Not the AnkiConnect keys, which never leave a device; shared settings are the same
+   * everywhere already. Pull only. The reader's Appearance panel offers the look alone.
    */
-  import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
-  import { copyAllSettingsCopy } from '$lib/confirm/confirm-copy';
-  import { availableFontNames } from '$lib/data/fonts';
-  import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
-  import { planSettingsCopy, type DeviceSettings } from '$lib/sync/copy-device-settings';
+  import CopyGroups from '$lib/components/settings/copy-groups.svelte';
+  import type { DeviceSettings } from '$lib/sync/copy-device-settings';
   import { formatWhen } from '$lib/sync/position-prompt';
   import PagedList from '$lib/components/settings/paged-list.svelte';
   import { compareText, type ListSort } from '$lib/settings/paged-list';
@@ -23,13 +19,10 @@
 
   let devices: DeviceSettings[] | undefined;
   let loading = false;
-  let busy = false;
-  let confirming: DeviceSettings | undefined;
-  let message = '';
+  let from: DeviceSettings | undefined;
 
   async function loadDevices() {
     loading = true;
-    message = '';
     try {
       const { listOtherDevicesSettings } = await import('$lib/sync/sync-service');
       devices = await listOtherDevicesSettings();
@@ -46,27 +39,6 @@
 
   function savedWhen(device: DeviceSettings) {
     return formatWhen(device.updatedAt, Date.now());
-  }
-
-  async function copyFrom(device: DeviceSettings) {
-    if (busy) return;
-    busy = true;
-    try {
-      const { applyDeviceSettings } = await import('$lib/sync/apply-device-settings');
-      const plan = planSettingsCopy(device.values, availableFontNames($customFontNames$));
-      const changed = applyDeviceSettings(plan.apply);
-      message = changed.length
-        ? `Copied ${changed.length === 1 ? '1 setting' : `${changed.length} settings`} from ${deviceLabel(device)}. Enter the AnkiConnect key again in Settings > Anki.`
-        : `${deviceLabel(device)}'s settings are already the same here.`;
-      if (plan.missingFonts.length) {
-        message += ` Kept your font: ${plan.missingFonts.join(', ')} is not on this device.`;
-      }
-    } catch (error) {
-      message = `Could not copy: ${(error as Error)?.message ?? error}`;
-    } finally {
-      busy = false;
-      confirming = undefined;
-    }
   }
 </script>
 
@@ -107,14 +79,11 @@
               <div class="s-item-actions">
                 <button
                   class="c-btn c-btn-secondary c-btn-sm"
-                  disabled={busy}
+                  aria-pressed={from === device}
                   data-testid="copy-device-settings-copy"
-                  on:click={() => {
-                    message = '';
-                    confirming = device;
-                  }}
+                  on:click={() => (from = from === device ? undefined : device)}
                 >
-                  Copy…
+                  Choose
                 </button>
               </div>
             </li>
@@ -123,20 +92,13 @@
       </PagedList>
     </div>
   {/if}
-  {#if confirming}
-    <div class="w-full">
-      <InlineConfirm
-        {...copyAllSettingsCopy(deviceLabel(confirming), savedWhen(confirming))}
-        {busy}
-        testid="copy-device-settings-confirm"
-        confirmTestid="copy-device-settings-confirm-button"
-        on:confirm={() => confirming && copyFrom(confirming)}
-        on:cancel={() => (confirming = undefined)}
-      />
-    </div>
-  {/if}
-  {#if message}
-    <p role="status" data-testid="copy-device-settings-message">{message}</p>
+  {#if from}
+    {#key from}
+      <div class="w-full">
+        <h4 class="mb-1 font-medium">From {deviceLabel(from)}</h4>
+        <CopyGroups device={from} deviceName={deviceLabel(from)} everything />
+      </div>
+    {/key}
   {/if}
 </div>
 

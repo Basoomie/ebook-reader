@@ -25,6 +25,7 @@
     faArrowUpFromBracket,
     faCheck,
     faDownload,
+    faEllipsisVertical,
     faHeadphones,
     faStar
   } from '@fortawesome/free-solid-svg-icons';
@@ -50,6 +51,8 @@
   export let audioOnDevice = false;
   export let selectMode = false;
   export let selected = false;
+  /** Reordering a collection (2026-12-22): a tap or the ⋮ asks for the move menu, no links. */
+  export let reordering = false;
   /** Recently viewed (2026-11-24): the ⋮ menu offers Remove from Recently viewed. */
   export let forgettable = false;
   /** Next in your series (2026-11-25): the ⋮ menu offers Hide this series. */
@@ -66,6 +69,7 @@
     remove: CatalogBook;
     forget: CatalogBook;
     hideSeries: CatalogBook;
+    arrange: CatalogBook;
   }>();
 
   /** WP19a: where an author name leads (default: that author in the Library). */
@@ -89,13 +93,18 @@
   $: readLabel = progressFraction !== null ? 'Continue reading' : 'Read';
   $: ratingParts = cardRatingParts(book, sortKey);
 
-  /** The title: a link to the details, except in select mode (then it selects). */
+  /**
+   * The title: a link to the details, except while selecting or reordering. Never a <button>: it
+   * centres a one-line title in the two lines' height.
+   */
+  $: plainTitle = selectMode || reordering;
   function onTitleClick(ev: MouseEvent) {
-    if (selectMode) onClick(ev);
+    if (plainTitle) onClick(ev);
   }
 
   function onClick(ev: MouseEvent) {
-    if (selectMode) dispatch('toggle', { book, shift: ev.shiftKey });
+    if (reordering) dispatch('arrange', book);
+    else if (selectMode) dispatch('toggle', { book, shift: ev.shiftKey });
     else if (blurred) dispatch('reveal', book);
     else dispatch('open', book);
   }
@@ -105,7 +114,11 @@
   <button
     class="c-focus block w-full rounded-sm text-left"
     aria-pressed={selectMode ? selected : undefined}
-    aria-label={blurred && !selectMode ? `Show cover: ${book.title}` : book.title}
+    aria-label={reordering
+      ? `Move: ${book.title}`
+      : blurred && !selectMode
+        ? `Show cover: ${book.title}`
+        : book.title}
     on:click={onClick}
   >
     <div
@@ -196,7 +209,20 @@
       <div class="h-full bg-c-fill" style="width: {Math.round(progressFraction * 100)}%" />
     </div>
   {/if}
-  {#if !selectMode}
+  {#if reordering}
+    <div class="c-card-dots absolute right-2 top-2 z-10">
+      <button
+        type="button"
+        class="c-btn c-btn-secondary c-cover-dots h-9 min-h-0 w-9 rounded-full p-0"
+        title="Move or remove"
+        aria-label="Move or remove: {book.title}"
+        data-testid="reorder-more"
+        on:click={() => dispatch('arrange', book)}
+      >
+        <span class="flex items-center justify-center"><Fa icon={faEllipsisVertical} /></span>
+      </button>
+    </div>
+  {:else if !selectMode}
     <div class="c-card-dots absolute right-2 top-2 z-10" class:c-open={menuOpen}>
       <LibraryBookMenu
         title={book.title}
@@ -218,12 +244,13 @@
   <!-- WP19c: the title opens the book's details (in select mode it selects, as the cover). -->
   {#if $libraryTitleMode$ !== 'hide'}
     <svelte:element
-      this={selectMode ? 'button' : 'a'}
+      this={plainTitle ? 'div' : 'a'}
       class="c-focus c-title mt-1.5 block w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
       class:c-title-clamp={$libraryTitleMode$ === 'truncate'}
-      href={selectMode ? undefined : detailsHref}
-      tabindex={selectMode ? -1 : undefined}
-      role={selectMode ? 'button' : undefined}
+      class:select-none={plainTitle}
+      href={plainTitle ? undefined : detailsHref}
+      tabindex={plainTitle ? -1 : undefined}
+      role={plainTitle ? 'button' : undefined}
       data-testid="card-title"
       on:click={onTitleClick}
     >
@@ -245,9 +272,9 @@
           <span class="c-info-part c-info-authors"
             >{#each book.authors as author, i (i)}<a
                 class="c-link"
-                class:pointer-events-none={selectMode}
+                class:pointer-events-none={plainTitle}
                 href={authorLink(author.name)}
-                tabindex={selectMode ? -1 : undefined}
+                tabindex={plainTitle ? -1 : undefined}
                 data-testid="author-link">{author.name}</a
               >{i < book.authors.length - 1 ? ', ' : ''}{/each}</span
           >

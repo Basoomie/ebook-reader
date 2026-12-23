@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookLook$ } from '$lib/reader-language/book-look';
   import { keyboardMayBeOpen } from '$lib/functions/on-screen-keyboard';
   import { browser } from '$app/environment';
   import { nextChapter$ } from '$lib/components/book-reader/book-toc/book-toc';
@@ -6,6 +7,7 @@
   import type { BooksDbBookmarkData } from '$lib/data/database/books-db/versions/books-db';
   import { SECTION_CHANGE } from '$lib/data/events';
   import { reservedFontNames } from '$lib/data/fonts';
+  import { cssFontName } from '$lib/fonts/font-names';
   import { isServerFontPending, whenServerFontReady } from '$lib/fonts/server-fonts-browser';
   import { FuriganaStyle } from '$lib/data/furigana-style';
   import { logger } from '$lib/data/logger';
@@ -42,6 +44,16 @@
   import { PageManagerPaginated } from './page-manager-paginated';
   import { SectionCharacterStatsCalculator } from './section-character-stats-calculator';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { LateFonts, usesFont } from '../late-fonts';
+  import type { Geometry } from '../on-screen';
+  import {
+    boxOfPlace,
+    findPlace,
+    pagePosOf,
+    placeOfPoint,
+    ReadingPlaceKeeper,
+    type ReadingPlace
+  } from '../reading-place';
   import { layoutSettled } from '../relayout';
 
   export let htmlContent: string;
@@ -119,6 +131,8 @@
   const dispatch = createEventDispatcher<{
     bookmark: void;
     contentChange: HTMLElement;
+    /** A font landed after the page was measured and moved the text: lay it out again. */
+    fontLanded: void;
     trackerPause: void;
     /** The saved place was restored after the book loaded (also when there was none). */
     positionRestored: void;
@@ -145,6 +159,27 @@
   let skipFirstHtmlLoad = true;
 
   let previousIntendedCount = 0;
+
+  /** The page was turned into a section not measured yet: its count is still to come. */
+  let intendedCountUnmeasured = false;
+
+  /** What a font, size, line height or indentation change must keep on the screen. */
+  const placeKeeper = new ReadingPlaceKeeper();
+
+  /** The saved place is on the screen: before that there is nothing to keep. */
+  let placeRestored = false;
+
+  /** The page shows a saved place (or a jump's), and no page was turned since. */
+  let atSavedPlace = false;
+
+  /** The next relayout returns to that saved place, not to what the page began with. */
+  let returnToSavedPlace = false;
+
+  const lateFonts = new LateFonts<{ place: ReadingPlace | undefined }>({
+    uses: (family) => usesFont(family, fontFamilyGroupOne, fontFamilyGroupTwo),
+    look: lookAtScreen,
+    landed: onFontLanded
+  });
 
   let useExploredCharCount = false;
 
@@ -259,7 +294,12 @@
         concretePageManager,
         sectionReady$,
         sectionIndex$,
-        (c) => (previousIntendedCount = c)
+        (c) => {
+          previousIntendedCount = c;
+          atSavedPlace = true;
+          intendedCountUnmeasured = false;
+          placeKeeper.release();
+        }
       );
       bookmarkManager = concreteBookmarkManager;
     }
@@ -271,6 +311,16 @@
   }
 
   $: updateAfterCustomReadingPointUpdate(customReadingPointRange);
+
+  // Runs before the new look reaches the page, while the old layout can still be read.
+  $: holdPlaceBefore(
+    fontSize,
+    lineHeight,
+    fontFamilyGroupOne,
+    fontFamilyGroupTwo,
+    textIndentation,
+    textMarginValue
+  );
 
   /** Experimental Code - May be removed any time without warning */
   onMount(() => document.addEventListener('ttu-action', handleAction, false));
@@ -375,6 +425,7 @@
   /** Experimental Code - May be removed or changed any time without warning */
 
   onDestroy(() => {
+    lateFonts.destroy();
     stopServerFontWait?.();
     document.removeEventListener('ttu-action', handleAction, false);
 
@@ -419,11 +470,16 @@
 
     if (isUser) {
       previousIntendedCount = exploredCharCount;
+      atSavedPlace = false;
+      intendedCountUnmeasured = !calculator.isMeasured;
+      placeKeeper.release();
 
       if ($selectionToBookmarkEnabled$) {
         clearRange(window);
       }
     }
+
+    lateFonts.note();
 
     bookmarkData.then((data) => {
       useExploredCharCount = isUser || !!customReadingPointRange;
@@ -520,7 +576,9 @@
     let fontLoaded = false;
 
     try {
-      fontLoaded = document.fonts.check(`${fontSize}px ${fontFamilyGroupOne || 'Noto Serif JP'}`);
+      fontLoaded = document.fonts.check(
+        `${fontSize}px ${cssFontName(fontFamilyGroupOne || 'Noto Serif JP')}`
+      );
       // WP13: a server font not registered yet looks "loaded" to fonts.check.
       serverFontWait = isServerFontPending(fontFamilyGroupOne);
       fontLoaded = fontLoaded && !serverFontWait;
@@ -564,7 +622,15 @@
 
   function onContentDisplayChange(_calculator: SectionCharacterStatsCalculator) {
     _calculator.updateParagraphPos();
+    lateFonts.measured();
     exploredCharCount = _calculator.calcExploredCharCount(customReadingPointRange);
+
+    if (intendedCountUnmeasured) {
+      // Paging back into a section: the count taken on the way was the section's start.
+      intendedCountUnmeasured = false;
+      previousIntendedCount = exploredCharCount;
+    }
+
     sectionReady$.next(_calculator);
 
     if (scrollWhenReady) {
@@ -575,37 +641,123 @@
           exploredCharCount = data.exploredCharCount || 0;
           bookmarkManager.scrollToBookmark(data);
         })
-        .finally(() => dispatch('positionRestored'));
+        .finally(() => {
+          dispatch('positionRestored');
+          placeRestored = true;
+          lateFonts.note();
+        });
     } else {
       bookmarkData.then(updateBookmarkScreen);
     }
     allowDisplay = true;
+    lateFonts.note();
+  }
+
+  /** Names what the screen shows, so a place found on it can be used again. */
+  function shownPage() {
+    return [sectionIndex$.getValue(), virtualScrollPos$.getValue(), width, height].join('|');
+  }
+
+  function findShownPlace(root: Element) {
+    if (customReadingPointRange) {
+      const { startContainer, startOffset } = customReadingPointRange;
+      return placeOfPoint(root, startContainer, startOffset);
+    }
+
+    const geo: Geometry = {
+      box: root.getBoundingClientRect(),
+      axis: verticalMode ? 'y' : 'x',
+      sign: 1
+    };
+    return findPlace(root, geo);
+  }
+
+  function lookAtScreen() {
+    const root = scrollEl;
+
+    if (!root || !calculator?.isMeasured || !allowDisplay) return undefined;
+    if (!placeRestored || placeKeeper.holding) return undefined;
+
+    return {
+      place: placeKeeper.placeOn(customReadingPointRange ? '' : shownPage(), () =>
+        findShownPlace(root)
+      )
+    };
+  }
+
+  /** Lays the section out again around what the page showed, when the font moved the text. */
+  function onFontLanded(shown: ReturnType<typeof lookAtScreen>) {
+    // Not measured yet, or about to be laid out for a new look: that uses this font.
+    if (!calculator?.isMeasured || placeKeeper.holding) return;
+
+    if (!calculator.hasMoved()) {
+      lateFonts.measured();
+      lateFonts.note();
+      return;
+    }
+
+    // The page a book opens on begins wherever the wrong font broke it. Holding its first
+    // character could take the saved place off the screen, a page back at each opening.
+    returnToSavedPlace = atSavedPlace && !customReadingPointRange;
+    placeKeeper.hold('', () => shown?.place);
+    dispatch('fontLanded');
+  }
+
+  function holdPlaceBefore(..._look: unknown[]) {
+    holdPlace();
+  }
+
+  /** Remembers what the screen shows, before a new look or font changes the layout. */
+  export function holdPlace() {
+    const root = scrollEl;
+
+    if (!root || !calculator?.isMeasured || !allowDisplay) return;
+
+    placeKeeper.hold(customReadingPointRange ? '' : shownPage(), () => findShownPlace(root));
   }
 
   /**
    * WP10e: re-measures the current section after a style change (font, size, line height,
-   * indentation) and returns to the intended character, like a window resize does.
+   * indentation) and shows the page that holds the reading place. Without a place (nothing
+   * on the page) it returns to the intended character, like a window resize does.
    */
-  export async function relayout() {
+  export async function relayout(waitForFonts = true) {
     if (!calculator || !concretePageManager) return;
 
+    placeKeeper.settling();
     const target = previousIntendedCount || exploredCharCount;
-    await layoutSettled();
+    await layoutSettled(waitForFonts);
 
-    if (!calculator || !concretePageManager) return;
+    if (!calculator || !concretePageManager || !scrollEl) return;
+
+    const root = scrollEl;
+    let place = placeKeeper.take(customReadingPointRange ? '' : shownPage(), () =>
+      findShownPlace(root)
+    );
 
     isResizing = true;
     concretePageManager.scrollTo(0, false);
     calculator.updateParagraphPos();
+    lateFonts.measured();
 
-    const scrollPos = calculator.getScrollPosByCharCount(target);
+    const countPos = calculator.getScrollPosByCharCount(target);
+
+    if (returnToSavedPlace && atSavedPlace && countPos >= 0) place = undefined;
+    returnToSavedPlace = false;
+
+    const drawn = place && boxOfPlace(root, place);
+    const scrollPos = drawn
+      ? pagePosOf(drawn.box, root.getBoundingClientRect(), verticalMode, calculator.screenSize)
+      : countPos;
 
     if (scrollPos >= 0) {
       concretePageManager.scrollTo(scrollPos, false);
     }
 
-    previousIntendedCount = target;
+    previousIntendedCount = scrollPos === countPos ? target : exploredCharCount;
+    placeKeeper.shown(shownPage(), customReadingPointRange ? undefined : place);
     isResizing = false;
+    lateFonts.note();
     bookmarkData.then(updateBookmarkScreen);
   }
 
@@ -738,8 +890,8 @@
     : undefined}
   style:max-width={width ? `${width}px` : undefined}
   style:max-height={verticalMode && height ? `${height}px` : undefined}
-  style:--font-family-serif={fontFamilyGroupOne}
-  style:--font-family-sans-serif={fontFamilyGroupTwo}
+  style:--font-family-serif={cssFontName(fontFamilyGroupOne)}
+  style:--font-family-sans-serif={cssFontName(fontFamilyGroupTwo)}
   style:--book-content-hint-furigana-font-color={hintFuriganaFontColor}
   style:--book-content-hint-furigana-shadow-color={hintFuriganaShadowColor}
   style:--book-content-child-width="{width}px"
@@ -765,6 +917,7 @@
   class:ttu-apply-important={prioritizeReaderStyles}
   class:ttu-apply-justification={enableTextJustification}
   class:ttu-text-wrap-pretty={enableTextWrapPretty}
+  class:ttu-own-paragraphs={$bookLook$.language !== 'ja'}
   class="book-content m-auto"
   use:swipe={{ timeframe: 500, minSwipeDistance: $swipeThreshold$, touchAction: 'pan-y' }}
   on:swipe={onSwipe}

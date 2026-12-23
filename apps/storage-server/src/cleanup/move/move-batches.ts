@@ -46,7 +46,7 @@ import type {
 } from '../batches';
 import { BatchError, summarizeReasons } from '../batches';
 import { MOVE_STAGE } from '../field-stages';
-import { findCalibreSource, presentBookCount } from '../handoff';
+import { booksWithReaderData, findCalibreSource, presentBookCount } from '../handoff';
 import { getSettings } from '../settings';
 import { moveReaderSource, moveReaderSourceBack, type MoveHandoff } from './move-handoff';
 import { memoryOpener, readWhole, sameEpubContents, sha256Of } from './epub-same';
@@ -56,6 +56,8 @@ import {
   rekeyLanguageMoveBack,
   type BookIdentity,
 } from './rekey';
+import { markedLanguage } from '../edits/yours';
+import { ENGLISH_MARK, LANG_REASON_TEXT } from './language';
 import { moveKindOf, pauseMoveOf, type MoveKind } from './lang-state';
 
 /** What a move proposal (stage 11, field 'book') keeps as its evidence. */
@@ -126,6 +128,12 @@ export interface MoveItemNote {
   fixed?: string[];
   /** The formats calibre stored under their comic names (the server compared the bytes). */
   renamed?: FormatRename[];
+  /**
+   * apply: only the old record's removal is left (`added`: the copy an earlier batch added and
+   * checked; the old record has lost its EPUB file since). The copy keeps its own reader book and
+   * cleanup state; no Undo (it would bring back a record without its file).
+   */
+  finish?: boolean;
 }
 
 /** A move item as the sidecar gets it. */
@@ -138,6 +146,19 @@ export interface SidecarMoveItem extends SidecarItem {
     fieldsAtMove?: Record<string, unknown> | null;
   };
 }
+
+/** A copy an earlier batch added and checked in the new library (earlierCopies). */
+interface EarlierCopy {
+  added: { calibreId: number; uuid: string };
+  fields?: Record<string, unknown>;
+}
+
+/**
+ * The moves of a batch that Undo brings back: not a finished one (`finish`: its Undo would bring
+ * back the old record without its file and take out the copy that holds it).
+ */
+const UNDOABLE = `JOIN batch_items i ON i.batch_id = m.batch_id AND i.change_id = m.change_id
+  WHERE m.batch_id = ? AND m.state = 'moved' AND json_extract(i.move_json, '$.finish') IS NULL`;
 
 const APPLY_STEPS: Record<string, ItemState[]> = {
   pending: ['verified', 'skipped', 'failed'],
@@ -273,10 +294,21 @@ export class MoveBatches {
     const libDir = this.libraryDir(libraryId);
     const skipped: { id: number; reason: string }[] = [];
     const ok: number[] = [];
+    /** Books whose earlier move only has the old record's removal left (finishable). */
+    const finish = new Map<number, EarlierCopy>();
+    let earlier: Map<string, EarlierCopy> | undefined;
+    /** Marked with another language since the selection: no sign of a changed library. */
+    let marked = 0;
     for (const c of candidates) {
       if (shouldStop()) return { batch: null, reason: null };
       const ev = JSON.parse(c.evidence_json) as MoveEvidence;
       const b = live.get(c.calibre_uuid);
+      const yours = kind === 'language' ? markedLanguage(this.db, libraryId, c.calibre_uuid) : null;
+      if (yours && yours !== ENGLISH_MARK) {
+        skipped.push({ id: c.id, reason: LANG_REASON_TEXT.yours });
+        marked++;
+        continue;
+      }
       if (!b || b.id !== c.calibre_id) {
         skipped.push({ id: c.id, reason: 'The book is no longer in Calibre' });
         continue;
@@ -291,12 +323,18 @@ export class MoveBatches {
       }
       const st = await statFile(resolveInside(libDir, b.epub));
       if (!st) {
-        skipped.push({ id: c.id, reason: "The book's EPUB file can't be read" });
+        earlier ??= this.earlierCopies(libraryId, targetId);
+        const done = await this.finishable(libraryId, targetId, c.calibre_uuid, earlier);
+        if (done && 'copy' in done) {
+          finish.set(c.id, done.copy);
+          ok.push(c.id);
+        } else
+          skipped.push({ id: c.id, reason: done?.reason ?? "The book's EPUB file can't be read" });
         continue;
       }
       ok.push(c.id);
     }
-    const share = (100 * skipped.length) / Math.max(cap, candidates.length);
+    const share = (100 * (skipped.length - marked)) / Math.max(cap, candidates.length);
     if (skipped.length > 0 && share > settings.libraryChangedPausePercent) {
       pauseMoveOf(
         this.db,
@@ -324,7 +362,100 @@ export class MoveBatches {
       .prepare('UPDATE batches SET target_library_id = ?, move_kind = ? WHERE id = ?')
       .run(targetId, kind, batch.id);
     this.noteLeftovers(batch.id, libraryId, targetId);
+    this.noteFinishes(batch.id, finish);
     return { batch: this.batches.get(batch.id), reason: null };
+  }
+
+  /**
+   * The copies earlier batches added and checked in the new library (`added` is noted only with
+   * the tagged step) for books whose old copy then stayed (the item failed), by the book's UUID in
+   * the old library: the latest failed item wins.
+   */
+  private earlierCopies(
+    libraryId: string,
+    targetId: string,
+    exceptBatch = '',
+  ): Map<string, EarlierCopy> {
+    const left = this.db
+      .prepare(
+        `SELECT c.calibre_uuid AS uuid, i.move_json FROM batch_items i
+         JOIN batches b ON b.id = i.batch_id
+         JOIN proposed_changes c ON c.id = i.change_id
+         WHERE b.stage = ${MOVE_STAGE} AND b.kind = 'apply' AND b.id <> ? AND b.library_id = ?
+           AND b.target_library_id = ? AND i.state = 'failed'
+           AND json_extract(i.move_json, '$.added') IS NOT NULL
+         ORDER BY i.id`,
+      )
+      .all(exceptBatch, libraryId, targetId) as { uuid: string; move_json: string }[];
+    const byUuid = new Map<string, EarlierCopy>();
+    for (const r of left) {
+      const note = JSON.parse(r.move_json) as MoveItemNote;
+      if (note.added) byUuid.set(r.uuid, { added: note.added, fields: note.fields });
+    }
+    return byUuid;
+  }
+
+  /**
+   * A book whose old record lost its EPUB file after an earlier move added and checked its copy
+   * (live 2026-11-28: Calibre's remove deleted the files and kept the record) has only the old
+   * record's removal left: the copy, read from the new library's snapshot and disk, is the one
+   * noted, with its EPUB there. Never when the old record's reader book holds reading data or a
+   * field or mark of the user's is on the old record (that would be left behind): then the reason.
+   */
+  private async finishable(
+    libraryId: string,
+    targetId: string,
+    uuid: string,
+    earlier: Map<string, EarlierCopy>,
+  ): Promise<{ copy: EarlierCopy } | { reason: string } | null> {
+    const e = earlier.get(uuid);
+    if (!e) return null;
+    const sdb = openSourceDatabase(snapshotFile(this.deps.cacheDir, targetId));
+    let row: { id: number; path: string; name: string | null } | undefined;
+    try {
+      row = sdb
+        .prepare(
+          `SELECT b.id, b.path, d.name FROM books b
+           LEFT JOIN data d ON d.book = b.id AND d.format = 'EPUB' WHERE b.uuid = ?`,
+        )
+        .get(e.added.uuid) as typeof row;
+    } finally {
+      sdb.close();
+    }
+    if (!row || row.id !== e.added.calibreId || !row.name) return null;
+    const copyEpub = resolveInside(this.libraryDir(targetId), `${row.path}/${row.name}.epub`);
+    if (!(await statFile(copyEpub))) return null;
+    const src = findCalibreSource(this.deps.main, libraryId, uuid);
+    if (src && booksWithReaderData(this.deps.main, [src.bookId]).size > 0)
+      return {
+        reason: `The book's EPUB file is gone and its copy is already in ${getLibrary(this.deps.main, targetId)?.name ?? targetId} (id ${e.added.calibreId}), but the old record's reader book holds reading data: not removed`,
+      };
+    const yours = (table: string) =>
+      this.db
+        .prepare(`SELECT 1 FROM ${table} WHERE library_id = ? AND calibre_uuid = ? LIMIT 1`)
+        .get(libraryId, uuid) !== undefined;
+    if (yours('user_fields') || yours('calibre_marks'))
+      return {
+        reason: `The book's EPUB file is gone and its copy is already in ${getLibrary(this.deps.main, targetId)?.name ?? targetId} (id ${e.added.calibreId}), but the old record has fields or marks of yours: not removed`,
+      };
+    return { copy: e };
+  }
+
+  /** The finishable books' items start at tagged: the sidecar checks the copy, then removes. */
+  private noteFinishes(batchId: string, finish: Map<number, EarlierCopy>): void {
+    if (finish.size === 0) return;
+    const set = this.db.prepare(
+      `UPDATE batch_items SET state = 'tagged', move_json = ?, updated_at = ?
+       WHERE batch_id = ? AND change_id = ? AND state = 'pending'`,
+    );
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const [changeId, e] of finish) {
+        const note: MoveItemNote = { added: e.added, finish: true };
+        if (e.fields) note.fields = e.fields;
+        set.run(JSON.stringify(note), now, batchId, changeId);
+      }
+    })();
   }
 
   /**
@@ -336,23 +467,8 @@ export class MoveBatches {
    * added; one that is gone by now is added afresh (the sidecar looks).
    */
   private noteLeftovers(batchId: string, libraryId: string, targetId: string): void {
-    const left = this.db
-      .prepare(
-        `SELECT c.calibre_uuid AS uuid, i.move_json FROM batch_items i
-         JOIN batches b ON b.id = i.batch_id
-         JOIN proposed_changes c ON c.id = i.change_id
-         WHERE b.stage = ${MOVE_STAGE} AND b.kind = 'apply' AND b.id <> ? AND b.library_id = ?
-           AND b.target_library_id = ? AND i.state = 'failed'
-           AND json_extract(i.move_json, '$.added') IS NOT NULL
-         ORDER BY i.id`,
-      )
-      .all(batchId, libraryId, targetId) as { uuid: string; move_json: string }[];
-    if (left.length === 0) return;
-    const byUuid = new Map<string, { calibreId: number; uuid: string }>();
-    for (const r of left) {
-      const added = (JSON.parse(r.move_json) as MoveItemNote).added;
-      if (added) byUuid.set(r.uuid, added); // the latest failed item wins
-    }
+    const byUuid = this.earlierCopies(libraryId, targetId, batchId);
+    if (byUuid.size === 0) return;
     const items = this.db
       .prepare(
         `SELECT i.id, c.calibre_uuid AS uuid FROM batch_items i
@@ -362,7 +478,7 @@ export class MoveBatches {
     const set = this.db.prepare('UPDATE batch_items SET move_json = ? WHERE id = ?');
     this.db.transaction(() => {
       for (const it of items) {
-        const leftover = byUuid.get(it.uuid);
+        const leftover = byUuid.get(it.uuid)?.added;
         if (leftover) set.run(JSON.stringify({ leftover }), it.id);
       }
     })();
@@ -734,6 +850,22 @@ export class MoveBatches {
         now,
         now,
       );
+    if (note.finish) {
+      // Only the old record's removal was left: the copy has been in the new library since the
+      // earlier batch, with its own reader book and cleanup state, which stay as they are; the
+      // old record's reader book (no reading data: finishable) goes missing with it.
+      this.db
+        .prepare(
+          `UPDATE calibre_moves SET handoff_json = ?, rekey_json = '{}' WHERE batch_id = ? AND change_id = ?`,
+        )
+        .run(JSON.stringify({ kind: 'kept' }), batch.id, changeId);
+      this.db
+        .prepare(
+          `UPDATE proposed_changes SET state = 'applied', decided_at = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(now, now, changeId);
+      return;
+    }
     const rec = this.db
       .prepare('SELECT handoff_json FROM calibre_moves WHERE batch_id = ? AND change_id = ?')
       .get(batch.id, changeId) as { handoff_json: string };
@@ -852,7 +984,7 @@ export class MoveBatches {
   /** Undo of a move batch: every book it moved that hasn't come back yet. */
   undo(batch: BatchRow, now: number): BatchRow {
     const rows = this.db
-      .prepare(`SELECT change_id FROM calibre_moves WHERE batch_id = ? AND state = 'moved'`)
+      .prepare(`SELECT m.change_id FROM calibre_moves m ${UNDOABLE}`)
       .all(batch.id) as { change_id: number }[];
     if (rows.length === 0)
       throw new BatchError(409, 'nothing_to_undo', 'Nothing in this batch to move back');
@@ -873,9 +1005,9 @@ export class MoveBatches {
   /** Moves left to bring back from an apply batch (finish() marks it undone at 0). */
   leftToUndo(batchId: string): number {
     return (
-      this.db
-        .prepare(`SELECT COUNT(*) AS n FROM calibre_moves WHERE batch_id = ? AND state = 'moved'`)
-        .get(batchId) as { n: number }
+      this.db.prepare(`SELECT COUNT(*) AS n FROM calibre_moves m ${UNDOABLE}`).get(batchId) as {
+        n: number;
+      }
     ).n;
   }
 

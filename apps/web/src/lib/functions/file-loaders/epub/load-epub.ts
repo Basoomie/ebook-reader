@@ -4,7 +4,8 @@
  * All rights reserved.
  */
 
-import type { LoadData } from '../types';
+import { epubLanguage } from './epub-language';
+import type { LoadedEpub } from '../types';
 import extractEpub from './extract-epub';
 import generateEpubHtml from './generate-epub-html';
 import generateEpubStyleSheet from './generate-epub-style-sheet';
@@ -15,12 +16,21 @@ import { importHTMLFixMode$, restrictImportFixToAnchor$ } from '$lib/data/store'
 import { countWords } from '$lib/functions/get-word-count';
 import { unitOfLanguage, wordCountLanguages$ } from '$lib/library/count-unit';
 
+/**
+ * A book for this device. A page its file lacks is a notice page and `missing` lists every
+ * missing file: whoever stores the book asks first (open-calibre-book.ts, file-updates.ts).
+ */
 export default async function loadEpub(
   file: File,
   document: Document,
   lastBookModified: number
-): Promise<LoadData> {
-  const { contents, result: data, contentsDirectory } = await extractEpub(file);
+): Promise<LoadedEpub> {
+  const {
+    contents,
+    result: data,
+    contentsDirectory,
+    missing
+  } = await extractEpub(file, { missingFiles: 'mark-pages' });
   const result = generateEpubHtml(data, contents, document, contentsDirectory, {
     importHTMLFixMode: importHTMLFixMode$.getValue(),
     restrictImportFixToAnchor: restrictImportFixToAnchor$.getValue()
@@ -38,9 +48,6 @@ export default async function loadEpub(
     : contents.package.metadata;
 
   if (metadata) {
-    const languageValues = Array.isArray(metadata['dc:language'])
-      ? metadata['dc:language']
-      : [metadata['dc:language']];
     const titleValues = Array.isArray(metadata['dc:title'])
       ? metadata['dc:title']
       : [metadata['dc:title']];
@@ -55,23 +62,12 @@ export default async function loadEpub(
       }
     }
 
-    displayData.language =
-      languageValues.reduce((languages, dcLanguage) => {
-        try {
-          if (typeof dcLanguage === 'string') {
-            languages.push(...Intl.getCanonicalLocales(dcLanguage.trim()));
-          } else if (dcLanguage && dcLanguage['#text']) {
-            languages.push(...Intl.getCanonicalLocales(dcLanguage.trim()));
-          }
-        } catch (_) {
-          //no-op
-        }
-
-        return languages;
-      }, [])?.[0] || '';
+    displayData.language = epubLanguage(metadata['dc:language']);
   }
 
-  if (!displayData.language) {
+  const languageMissing = !displayData.language;
+
+  if (languageMissing) {
     displayData.language = 'ja';
     console.warn(`no language data found for ${file.name} - fallback to ja`);
   }
@@ -86,6 +82,7 @@ export default async function loadEpub(
 
   return {
     ...displayData,
+    ...(languageMissing ? { languageMissing } : {}),
     elementHtml: result.element.innerHTML,
     blobs: blobData,
     coverImage,
@@ -96,6 +93,7 @@ export default async function loadEpub(
       : {}),
     sections: result.sections,
     lastBookModified,
-    lastBookOpen: 0
+    lastBookOpen: 0,
+    ...(missing.length ? { missing } : {})
   };
 }

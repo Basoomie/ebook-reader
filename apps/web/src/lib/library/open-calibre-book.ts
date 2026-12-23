@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import type { LoadData } from '$lib/functions/file-loaders/types';
+import type { LoadData, LoadedEpub } from '$lib/functions/file-loaders/types';
 import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 import {
   decideAfterLoad,
@@ -27,19 +27,28 @@ export interface ExistingBookQuestion {
   calibreCharacters: number;
 }
 
+/** The book's file lacks pages its reading order names. */
+export interface MissingPagesQuestion {
+  title: string;
+  /** Their file names, in the file's order. */
+  pages: string[];
+}
+
 export interface OpenDeps {
   api: Pick<LibraryApi, 'book' | 'downloadFile'> & Partial<Pick<LibraryApi, 'fileHashes'>>;
   store: Pick<LibraryStore, 'getLink' | 'getLinksForLocalId' | 'putLink' | 'deleteLink'>;
   getLocalBook(id: number): Promise<LocalBookInfo | undefined>;
   getLocalBookByTitle(title: string): Promise<LocalBookInfo | undefined>;
   /** The existing EPUB loader (load-epub.ts) with this device's import settings. */
-  loadEpub(file: File): Promise<LoadData>;
+  loadEpub(file: File): Promise<LoadedEpub>;
   /** Saves a new book exactly like a manual import; returns its local id. */
   saveNewBook(content: LoadData, signal: AbortSignal): Promise<number>;
   /** Calibre's own library UUID for a server library id. */
   calibreLibraryUuid(libraryId: string): Promise<string | null>;
   /** Asked when a book with the same title but a different character count exists. */
   confirmExisting(question: ExistingBookQuestion): Promise<boolean>;
+  /** Asked before a book whose file lacks pages is stored here; without it such a book is refused. */
+  confirmMissingPages?(question: MissingPagesQuestion): Promise<boolean>;
   /** WP7b: the book the migration linked a local title to (null = none). */
   migratedBookId?(title: string): Promise<string | null>;
   /** WP7b: fills a migrated placeholder with the library copy; returns its local id. */
@@ -144,7 +153,7 @@ export async function openCalibreBook(
     );
     onStage({ stage: 'prepare' });
     const file = new File([blob], fileNameFor(detail.title), { type: 'application/epub+zip' });
-    const content = await deps.loadEpub(file);
+    const { missing, ...content } = await deps.loadEpub(file);
     if (signal.aborted) return { status: 'cancelled' };
 
     // 3. Decide against what is already stored under that title.
@@ -155,6 +164,24 @@ export async function openCalibreBook(
         ? await deps.migratedBookId(content.title)
         : null;
     const after = decideAfterLoad(book.id, content, existing, existingLinks, migrated);
+
+    // A file without some of its pages: only stored when the user says so. A copy already
+    // here opens as it is.
+    const missingPages = (missing ?? []).filter((f) => f.kind === 'page').map((f) => f.href);
+    const storesFile =
+      after.kind === 'save-new' ||
+      after.kind === 'ask-placeholder' ||
+      after.kind === 'fill-placeholder';
+    if (missingPages.length && storesFile) {
+      if (!deps.confirmMissingPages) {
+        return {
+          status: 'refused',
+          message: `This book's file is damaged: it lacks ${missingPages.join(', ')}.`
+        };
+      }
+      const ok = await deps.confirmMissingPages({ title: content.title, pages: missingPages });
+      if (!ok || signal.aborted) return { status: 'cancelled' };
+    }
 
     let localId: number;
     let how: CalibreLink['how'];
@@ -236,7 +263,8 @@ export async function openCalibreBook(
       fileSha256: copyFile,
       linkedAt: now(),
       how,
-      authors: authorNames(detail.authors) ?? []
+      authors: authorNames(detail.authors) ?? [],
+      ...(detail.languages ? { languages: detail.languages } : {})
     });
 
     // 5. Its audiobook data, so the first open shows the matched text without a reload.

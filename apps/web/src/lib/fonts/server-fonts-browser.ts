@@ -5,8 +5,7 @@
  */
 
 import { browser } from '$app/environment';
-import { map, type Observable } from 'rxjs';
-import { APPEARANCE_SETTINGS } from '$lib/components/book-reader/appearance-settings';
+import { map, Subject, type Observable } from 'rxjs';
 import { IdbFontCache } from '$lib/fonts/font-cache-db';
 import { customFontNames } from '$lib/fonts/font-names';
 import { OLD_USER_FONTS_KEY, planOldFontCleanup } from '$lib/fonts/old-browser-fonts';
@@ -16,10 +15,18 @@ import {
   type FaceRegistry,
   type FontRecordLike
 } from '$lib/fonts/server-fonts';
-import { fontFamilyGroupOne$, fontFamilyGroupTwo$ } from '$lib/data/store';
+import {
+  customThemes$,
+  languageLooks$,
+  fontFamilyGroupOne$,
+  fontFamilyGroupTwo$
+} from '$lib/data/store';
+import { looksWithoutFonts } from '$lib/reader-language/look-without-font';
+import { withoutFont } from '$lib/reader-language/theme-look';
 import { LibraryApi } from '$lib/library/api';
 import { getLibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
+import { LocalFont } from '$lib/data/fonts';
 import { logger } from '$lib/data/logger';
 
 /**
@@ -27,6 +34,12 @@ import { logger } from '$lib/data/logger';
  * this device's token, and the one ServerFonts instance of the app. Started from the
  * root layout; every failure is only logged.
  */
+
+/**
+ * A font is about to be swapped in, by its name: the last moment text drawn with another
+ * font still has its old layout (the reader keeps its place from it).
+ */
+export const fontSwapsIn$ = new Subject<string>();
 
 /**
  * Registers fonts with the FontFace API (works over plain http, unlike the Cache API
@@ -49,6 +62,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
     blob: Blob,
     others: readonly { weight: number; blob: Blob }[] = []
   ): Promise<void> {
+    if (this.faces.has(id)) fontSwapsIn$.next(name);
     this.unregister(id);
     const files: { weight: number | null; blob: Blob }[] = [{ weight: null, blob }, ...others];
     if (typeof FontFace === 'function' && typeof document.fonts?.add === 'function') {
@@ -61,6 +75,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
         faces.push(face);
       }
       // Added only once every file loaded, so a font never shows with half its files.
+      fontSwapsIn$.next(name);
       for (const face of faces) document.fonts.add(face);
       this.faces.set(id, { faces });
       return;
@@ -77,6 +92,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
           `src:url('${urls[i]}')}`
       )
       .join('');
+    fontSwapsIn$.next(name);
     document.head.appendChild(style);
     this.faces.set(id, { style, urls });
   }
@@ -113,17 +129,24 @@ export async function fontApi(): Promise<LibraryApi | null> {
   );
 }
 
-/** A deleted font this device uses: back to the bundled default, as the old dialog did. */
+/**
+ * A deleted font this device uses: back to the bundled default, as the old dialog did. The
+ * themes that name it no longer set a font.
+ */
 function resetDeletedFont(name: string): void {
   for (const [subject, fallback] of [
-    [fontFamilyGroupOne$, APPEARANCE_SETTINGS.fontFamilyGroupOne.defaultValue as string],
-    [fontFamilyGroupTwo$, APPEARANCE_SETTINGS.fontFamilyGroupTwo.defaultValue as string]
+    [fontFamilyGroupOne$, LocalFont.NOTOSERIFJP],
+    [fontFamilyGroupTwo$, LocalFont.NOTOSANSJP]
   ] as const) {
     if (subject.getValue() === name) {
       logger.warn(`Fonts: "${name}" was deleted; this device uses ${fallback} again`);
       subject.next(fallback);
     }
   }
+  const themes = withoutFont(customThemes$.getValue(), name);
+  if (themes) customThemes$.next(themes);
+  const looks = looksWithoutFonts(languageLooks$.getValue(), (font) => font === name);
+  if (looks) languageLooks$.next(looks);
 }
 
 export const serverFonts = new ServerFonts({
@@ -157,8 +180,8 @@ function cleanUpOldBrowserFonts(): void {
       raw,
       { groupOne: fontFamilyGroupOne$.getValue(), groupTwo: fontFamilyGroupTwo$.getValue() },
       {
-        groupOne: APPEARANCE_SETTINGS.fontFamilyGroupOne.defaultValue as string,
-        groupTwo: APPEARANCE_SETTINGS.fontFamilyGroupTwo.defaultValue as string
+        groupOne: LocalFont.NOTOSERIFJP,
+        groupTwo: LocalFont.NOTOSANSJP
       },
       serverFonts.names$.getValue()
     );

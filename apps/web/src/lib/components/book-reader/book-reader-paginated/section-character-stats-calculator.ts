@@ -59,9 +59,19 @@ export class SectionCharacterStatsCalculator {
     });
   }
 
+  /** False between entering a section and measuring it. */
+  get isMeasured() {
+    return !!this.calculator?.isMeasured;
+  }
+
   updateParagraphPos() {
     if (!this.calculator) return;
     this.calculator.updateParagraphPos(this.virtualScrollPos$.getValue());
+  }
+
+  /** Whether the section is drawn elsewhere than where it was measured. */
+  hasMoved() {
+    return !!this.calculator?.hasMoved(this.virtualScrollPos$.getValue());
   }
 
   calcExploredCharCount(customReadingPointRange: Range | undefined) {
@@ -171,7 +181,8 @@ export class SectionCharacterStatsCalculator {
     return this.sectionAccCharCounts[this.sectionIndex - 1] || 0;
   }
 
-  private get screenSize() {
+  /** Distance from one page to the next. */
+  get screenSize() {
     return (this.verticalMode ? this.getHeight() : this.getWidth()) + this.getPageGap();
   }
 

@@ -905,6 +905,12 @@ export interface FetchSettings {
   smallCoverPx: number;
   /** The most pages of an author's 読書メーター listings read (bookmeter-listings.md 8). */
   bookmeterAuthorPages?: number;
+  /** Ask Bookmeter again after (days) for books without a link (0 = never). */
+  bookmeterReaskDays?: number;
+  /** The first look's new Bookmeter links wait until this is switched off. */
+  bookmeterReaskHold?: boolean;
+  /** The asked-again searches' answers are taken in every (minutes). */
+  bookmeterReaskAnswersMinutes?: number;
   offlineSeconds: number;
 }
 

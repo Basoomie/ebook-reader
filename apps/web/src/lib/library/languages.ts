@@ -246,6 +246,18 @@ export function shortLangCode(code: string): string {
   return THREE_TO_TWO.get(code) ?? code;
 }
 
+/** Every language with a two-letter code, by its English name. */
+export function languageChoices(): { id: string; label: string }[] {
+  return (
+    Object.entries(TWO_TO_THREE)
+      .map(([id, code]) => ({ id, label: languageName(code) }))
+      .filter(({ id, label }) => label !== TWO_TO_THREE[id])
+      // The browser gives two codes one name (Twi is "Akan" too): it is offered once.
+      .filter(({ label }, i, all) => all.findIndex((l) => l.label === label) === i)
+      .sort((a, b) => a.label.localeCompare(b.label))
+  );
+}
+
 const NAMES: Readonly<Record<string, string>> = {
   jpn: 'Japanese',
   eng: 'English',

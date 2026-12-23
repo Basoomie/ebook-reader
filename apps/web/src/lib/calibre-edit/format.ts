@@ -6,6 +6,8 @@
 
 import { descriptionParagraphs } from '$lib/library/description';
 import { formatSeriesIndex } from '$lib/library/format';
+import { languageChoices, normalizeLangCode } from '$lib/library/languages';
+import { listedLanguages } from '$lib/reader-language/language-looks';
 import type { EditValues, HistoryEntry } from './types';
 
 /** Field names as the form and the history show them. */
@@ -29,13 +31,26 @@ export const FIELD_LABELS: Record<string, string> = {
 
 export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field;
 
-/** The languages the form offers (Calibre's codes); a book's own others are kept. */
-export const LANGUAGES: { code: string; label: string }[] = [
-  { code: 'jpn', label: 'Japanese (jpn)' },
-  { code: 'eng', label: 'English (eng)' },
-  { code: 'zho', label: 'Chinese (zho)' },
-  { code: 'kor', label: 'Korean (kor)' }
-];
+/** The languages the form offers by name, as Calibre stores them: this device's own first. */
+export function languageGroups(): {
+  title: string;
+  languages: { code: string; label: string }[];
+}[] {
+  const coded = ({ id, label }: { id: string; label: string }) => ({
+    code: normalizeLangCode(id) ?? id,
+    label
+  });
+  const here = listedLanguages();
+  return [
+    { title: 'On this device', languages: here.map(coded) },
+    {
+      title: 'Every language',
+      languages: languageChoices()
+        .filter(({ id }) => !here.some((l) => l.id === id))
+        .map(coded)
+    }
+  ];
+}
 
 /** "4.5" for 9, "No rating" for none. */
 export function ratingText(rating: number | null): string {

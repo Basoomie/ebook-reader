@@ -380,7 +380,7 @@ export abstract class BaseStorageHandler {
         | 'storageSource'
       >
     > = ['title', 'styleSheet', 'elementHtml', 'htmlBackup', 'sections'];
-    const staticData: Record<string, string | Section[] | undefined> = {};
+    const staticData: Record<string, string | boolean | Section[] | undefined> = {};
     const limiter = pLimit(1);
     const cover = bookdata.coverImage;
     const isBlobCover = cover instanceof Blob;

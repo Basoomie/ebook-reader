@@ -288,9 +288,14 @@ export class FontService {
     return { font, existing: false };
   }
 
-  /** Google's Japanese families, each with what adding it would do. */
-  async googleFamilies(userId: string): Promise<GoogleFamilyState[]> {
-    const families = await this.googleCall((google) => google.list());
+  /**
+   * Google's families, each with what adding it would do: the Japanese ones, or with `every`
+   * every language's (a reader from before 2026-12-23 shows all it gets as Japanese fonts).
+   */
+  async googleFamilies(userId: string, every = false): Promise<GoogleFamilyState[]> {
+    const families = (await this.googleCall((google) => google.list())).filter(
+      (f) => every || f.subsets.includes('japanese'),
+    );
     const live = this.liveFonts(userId);
     return families.map((f) => {
       const same = live.find((l) => l.name.toLowerCase() === f.family.toLowerCase());
@@ -315,7 +320,7 @@ export class FontService {
   /**
    * Adds a family from Google Fonts (Phase 10): its whole regular file, and bold where the
    * family has it, stored like an uploaded font, with the font's record written as the
-   * asking device. The family must be in Google's Japanese list now.
+   * asking device. The family must be in Google's list now.
    */
   async addGoogleFont(
     userId: string,
@@ -331,11 +336,7 @@ export class FontService {
       (f) => f.family === family,
     );
     if (!listed) {
-      throw new FontError(
-        404,
-        'not_a_google_font',
-        `Google Fonts has no Japanese font "${family}"`,
-      );
+      throw new FontError(404, 'not_a_google_font', `Google Fonts has no font "${family}"`);
     }
     const faces = await this.googleCall((google) => google.faces(family, listed.weights));
     const received: { weight: number; file: ReceivedFont }[] = [];

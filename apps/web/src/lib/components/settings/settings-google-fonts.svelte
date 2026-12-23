@@ -1,16 +1,28 @@
 <script lang="ts">
   /**
-   * Phase 10: add a font from Google Fonts. The library server reads Google's list of
-   * Japanese fonts and downloads the chosen one (regular, and bold where it has one); then
+   * Phase 10: add a font from Google Fonts. The library server reads Google's list and
+   * downloads the chosen one (regular, and bold where it has one); then
    * it is a custom font like an uploaded one: every device downloads it from the server
    * and keeps it for reading offline. Samples are drawn from Google directly while the list
    * is open. Plain for e-ink: no transitions, 48 px controls.
    */
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { googleCategory, weightsLabel } from '$lib/fonts/font-names';
-  import { GooglePreviews, PREVIEW_TEXT } from '$lib/fonts/google-preview';
+  import SettingChoice from '$lib/components/settings/setting-choice.svelte';
+  import { fontsFor, sampleOf } from '$lib/fonts/font-languages';
+  import { GooglePreviews } from '$lib/fonts/google-preview';
   import { fontApi } from '$lib/fonts/server-fonts-browser';
   import { LibraryApiError, type GoogleFontFamily } from '$lib/library/api';
+  import { languageLabel, listedLanguages } from '$lib/reader-language/language-looks';
+
+  /** The languages of Settings, Reader, Languages. */
+  const languages = listedLanguages();
+  /** The language to show fonts for. */
+  let language = 'ja';
+  type Kind = 'Serif' | 'Sans Serif' | 'other';
+  let kind: Kind = 'Serif';
+  const PAGE = 30;
+  let limit = PAGE;
 
   const dispatch = createEventDispatcher<{ added: string }>();
 
@@ -27,7 +39,15 @@
   /** Sample family names by Google family, once loaded. */
   let samples: Record<string, string> = {};
 
-  const previews = new GooglePreviews();
+  let previews = new GooglePreviews(undefined, 4, sampleOf(language));
+
+  /** Samples are written in the language, so each one has samples of its own. */
+  function setLanguage() {
+    previews.close();
+    previews = new GooglePreviews(undefined, 4, sampleOf(language));
+    samples = {};
+    limit = PAGE;
+  }
 
   onDestroy(() => {
     abort?.abort();
@@ -97,9 +117,10 @@
 
   /** Loads a row's sample once the row is on screen. */
   function sample(node: HTMLElement, family: string) {
+    const own = previews;
     const load = () =>
-      void previews.load(family).then((name) => {
-        if (name) samples = { ...samples, [family]: name };
+      void own.load(family).then((name) => {
+        if (name && own === previews) samples = { ...samples, [family]: name };
       });
     if (typeof IntersectionObserver !== 'function') {
       load();
@@ -115,9 +136,29 @@
     return { destroy: () => observer.disconnect() };
   }
 
-  $: shown = Array.isArray(families)
-    ? families.filter((f) => f.family.toLowerCase().includes(query.trim().toLowerCase()))
-    : [];
+  $: words = query.trim().toLowerCase();
+  $: inLanguage = Array.isArray(families) ? fontsFor(language, families) : [];
+  // A search looks through every kind: a name is typed without knowing its kind.
+  $: found = inLanguage.filter((f) =>
+    words ? f.family.toLowerCase().includes(words) : kindOf(f) === kind
+  );
+  $: shown = found.slice(0, limit);
+  $: kinds = (
+    language === 'ja'
+      ? [
+          { id: 'Serif', text: 'Mincho' },
+          { id: 'Sans Serif', text: 'Gothic' },
+          { id: 'other', text: 'Other' }
+        ]
+      : [
+          { id: 'Serif', text: 'Serif' },
+          { id: 'Sans Serif', text: 'Sans-serif' },
+          { id: 'other', text: 'Other' }
+        ]
+  ) as { id: Kind; text: string }[];
+
+  const kindOf = (f: GoogleFontFamily): Kind =>
+    f.category === 'Serif' || f.category === 'Sans Serif' ? f.category : 'other';
 
   const statusText: Record<Exclude<GoogleFontFamily['status'], 'available'>, string> = {
     added: 'Added',
@@ -139,7 +180,35 @@
       <button class={button} on:click={() => listAbort?.abort()}>Cancel</button>
     </div>
   {:else}
-    <label class="mb-1 block" for="google-font-search">Search</label>
+    <label class="mb-1 block" for="google-font-language">For books in</label>
+    <select
+      id="google-font-language"
+      class="c-input mb-1 w-full pr-10"
+      bind:value={language}
+      on:change={setLanguage}
+      data-testid="google-fonts-language"
+    >
+      {#each languages as l (l.id)}
+        <option value={l.id}>{l.label}</option>
+      {/each}
+    </select>
+    <p class="mb-3 text-sm text-c-muted">
+      Only fonts with its letters are shown, the most used first. For another language, add it under
+      Languages first.
+    </p>
+    <div class="mb-3">
+      <SettingChoice
+        options={kinds}
+        bind:value={kind}
+        label="Kind of font"
+        testid="google-fonts-kind"
+        on:change={() => {
+          limit = PAGE;
+          query = '';
+        }}
+      />
+    </div>
+    <label class="mb-1 block" for="google-font-search">Search every kind by name</label>
     <input
       id="google-font-search"
       type="search"
@@ -149,7 +218,7 @@
     />
     {#if shown.length}
       <ul class="mb-2" data-testid="google-font-list">
-        {#each shown as family (family.family)}
+        {#each shown as family (`${language} ${family.family}`)}
           <li class="c-modal-row" data-testid="google-font" data-family={family.family}>
             <div class="min-w-0 flex-1">
               <div class="c-modal-row-title">{family.family}</div>
@@ -162,10 +231,10 @@
                 data-testid="google-font-sample"
                 data-loaded={samples[family.family] ? 'true' : 'false'}
               >
-                {PREVIEW_TEXT}
+                {sampleOf(language)}
               </div>
               <div class="c-modal-row-meta">
-                {googleCategory(family.category)} · {weightsLabel(family.weights)}
+                {googleCategory(family.category, language)} · {weightsLabel(family.weights)}
               </div>
             </div>
             {#if family.status === 'available'}
@@ -203,8 +272,22 @@
           {/if}
         {/each}
       </ul>
+      {#if found.length > shown.length}
+        <button
+          type="button"
+          class="{button} mb-2"
+          on:click={() => (limit += PAGE)}
+          data-testid="google-fonts-more"
+        >
+          Show more ({(found.length - shown.length).toLocaleString()} left)
+        </button>
+      {/if}
     {:else}
-      <p class="mb-2">No Japanese Google font matches "{query.trim()}".</p>
+      <p class="mb-2">
+        {words
+          ? `No Google font for ${languageLabel(language)} matches “${query.trim()}”.`
+          : `Google has no fonts of this kind for ${languageLabel(language)}.`}
+      </p>
     {/if}
   {/if}
 

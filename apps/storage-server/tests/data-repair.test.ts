@@ -14,6 +14,7 @@ import type { SidecarConfig } from '../../cleanup-apply/src/config';
 import { Worker } from '../../cleanup-apply/src/worker';
 import {
   dataRepairAnalysisId,
+  REPAIR_NONE,
   openRepairAnalyses,
   parseRepairList,
   planRepairs,
@@ -23,6 +24,7 @@ import {
   writeNextRepair,
 } from '../src/cleanup/data-repair';
 import { updateStage } from '../src/cleanup/stages';
+import { TAKEN_OFF_REASON, putsBack, repairRemoved } from '../src/cleanup/taken-off';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { addStage2Tables, calibreRecord, makeMetaEpub } from './helpers/stage2-fixture';
@@ -242,6 +244,62 @@ describe('wrong values repaired', () => {
     expect(back.publisher).toBe('スクウェア・エニックス');
   });
 
+  it('adds an id the book holds none of, through stage 2, with Undo, never over one', async () => {
+    // 2026-12-22: a proven own 読書メーター listing that was never set (80626, 18082, 22194).
+    const add = () =>
+      parseRepairList(
+        list([['jl', String(id), '漫画の本 1', 'natively', REPAIR_NONE, 'abc123', 'its own page']]),
+        'jl',
+      );
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'natively', REPAIR_NONE, '', 'p']]), 'jl'),
+    ).toThrow(/added/);
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'publisher', REPAIR_NONE, 'A', 'p']]), 'jl'),
+    ).toThrow(/added/);
+    // A book that holds a value of that type already is never given another.
+    const holds = planRepairs(
+      env.cleanupDb,
+      env.libraryId(),
+      add(),
+      () => ({
+        uuid,
+        calibreId: id,
+        identifiers: { ...HELD, natively: 'zzz' },
+        publisher: null,
+        epub: true,
+      }),
+      AID,
+    );
+    expect(holds[0].outcome).toBe('changed');
+    const plans = planRepairs(env.cleanupDb, env.libraryId(), add(), bookOf, AID);
+    expect(plans.map((p) => [p.outcome, p.next])).toEqual([
+      ['proposed', { ...HELD, natively: 'abc123' }],
+    ]);
+    expect(proposeRepairs(env.cleanupDb, env.libraryId(), plans, AID)).toBe(1);
+    const first = await writeNextRepair(deps(), env.libraryId());
+    expect(first.batch).not.toBeNull();
+    await runBatch();
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual({ ...HELD, natively: 'abc123' });
+    await env.index();
+    // Written once: the same list again finds it held, and an earlier run's add is never repeated.
+    expect(planRepairs(env.cleanupDb, env.libraryId(), add(), bookOf, AID)[0].outcome).toBe(
+      'changed',
+    );
+    expect(
+      planRepairs(
+        env.cleanupDb,
+        env.libraryId(),
+        add(),
+        () => ({ uuid, calibreId: id, identifiers: HELD, publisher: null, epub: true }),
+        dataRepairAnalysisId(9),
+      )[0].outcome,
+    ).toBe('done');
+    await env.service.batches.undo(first.batch!);
+    await runBatch();
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual(HELD);
+  });
+
   it('a card proposal made on the wrong value is not written back over the repair', async () => {
     expect(propose()).toBe(2);
     // A stage-4 card proposed after the list was proposed, from Calibre's values then.
@@ -274,6 +332,110 @@ describe('wrong values repaired', () => {
       bookmeter: '111',
       amazon_jp: 'B0OK',
     });
+  });
+
+  it('no later pass writes a removed value back (taken-off.ts)', async () => {
+    expect(propose()).toBe(2);
+    expect((await writeNextRepair(deps(), env.libraryId())).batch).not.toBeNull();
+    await runBatch();
+    await env.index();
+    const now = { bookmeter: '111', amazon_jp: 'B0OK' };
+    const card = (n: Record<string, string>, evidence = '{}', aid = 'link-discovery:2') =>
+      Number(
+        env.cleanupDb
+          .prepare(
+            `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+               evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+             VALUES (4, ?, ?, ?, 'identifiers', ?, ?, 'x', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+          )
+          .run(
+            env.libraryId(),
+            id,
+            uuid,
+            JSON.stringify(now),
+            JSON.stringify(n),
+            evidence,
+            aid,
+            Date.now(),
+            Date.now(),
+          ).lastInsertRowid,
+      );
+    // Made from Calibre's values after the repair, adding the removed ISBN back: set aside.
+    const back = card({ ...now, isbn: WRONG_ISBN, natively: 'n1' });
+    // Even as a put-back other passes may make (a proven restore), never a repair's removal.
+    const restored = card({ ...now, isbn: WRONG_ISBN }, '{"restored":1}', 'wrong-volume:3');
+    const plan = await env.service.batches.stage4.plan(env.libraryId(), {
+      analysisId: 'link-discovery:2',
+    });
+    expect(plan.batch).toBeNull();
+    const state = (cid: number) =>
+      env.cleanupDb
+        .prepare('SELECT state, review_reason FROM proposed_changes WHERE id = ?')
+        .get(cid);
+    expect(state(back)).toEqual({ state: 'skipped', review_reason: TAKEN_OFF_REASON });
+    // A new id alone is written as before.
+    const fresh = card({ ...now, natively: 'n1' });
+    expect(
+      (await env.service.batches.stage4.plan(env.libraryId(), { analysisId: 'link-discovery:2' }))
+        .batch,
+    ).not.toBeNull();
+    await runBatch();
+    expect(state(fresh)).toMatchObject({ state: 'applied' });
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual({ ...now, natively: 'n1' });
+    // The restore row is another analysis: planned on its own, and set aside too.
+    await env.index();
+    expect(
+      (await env.service.batches.stage4.plan(env.libraryId(), { analysisId: 'wrong-volume:3' }))
+        .batch,
+    ).toBeNull();
+    expect(state(restored)).toMatchObject({ state: 'skipped' });
+    // Every card's "never again" check refuses it too.
+    expect(repairRemoved(env.cleanupDb, env.libraryId(), uuid)('isbn', WRONG_ISBN)).toBe(true);
+    expect(repairRemoved(env.cleanupDb, env.libraryId(), uuid)('natively', 'n1')).toBe(false);
+  });
+
+  it('a pass may put back what it took off itself, or a proven restore of another pass', () => {
+    const db = env.cleanupDb;
+    const lib = env.libraryId();
+    const row = (
+      o: object,
+      n: object,
+      aid: string,
+      state: string,
+      ev = '{}',
+      by: string | null = null,
+    ) =>
+      db
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+             evidence_json, class, review_reason, state, analysis_id, decided_by, created_at, updated_at)
+           VALUES (4, ?, 7, 'u7', 'identifiers', ?, ?, 'x', ?, 'auto', NULL, ?, ?, ?, 1, 1)`,
+        )
+        .run(lib, JSON.stringify(o), JSON.stringify(n), ev, state, aid, by);
+    row({ bookmeter: 'A' }, { bookmeter: 'B' }, 'bookmeter-listing:4', 'applied');
+    row({ isbn: 'I' }, {}, 'wrong-volume:2', 'applied');
+    const change = (n: object, aid: string, ev = '{}', by: string | null = null) => ({
+      library_id: lib,
+      calibre_uuid: 'u7',
+      old_json: JSON.stringify({ bookmeter: 'B' }),
+      new_json: JSON.stringify(n),
+      evidence_json: ev,
+      analysis_id: aid,
+      decided_by: by,
+    });
+    expect(putsBack(db, change({ bookmeter: 'A' }, 'bookmeter-listing:new:9'))).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'A' }, 'bookmeter-more:new:3'))).toBe(true);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'series-links:5'))).toBe(true);
+    expect(
+      putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'wrong-volume:3', '{"restored":1}')),
+    ).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'x', '{}', 'you'))).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'J' }, 'series-links:5'))).toBe(false);
+    // An undone removal no longer counts.
+    db.prepare(
+      `UPDATE proposed_changes SET state = 'undone' WHERE analysis_id = 'wrong-volume:2'`,
+    ).run();
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'series-links:5'))).toBe(false);
   });
 
   it("leaves a value no longer held, a book without an EPUB, the user's field, an open change and an earlier run's", () => {
@@ -326,6 +488,193 @@ describe('wrong values repaired', () => {
       )
       .run(env.libraryId(), uuid);
     expect(one(HELD)).toBe('yours');
+  });
+
+  // 2026-12-23: the title sort and author sort readings a stage-2/4 write replaced (D5).
+  const libSql = (sql: string, ...args: unknown[]) => {
+    const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+    try {
+      return db.prepare(sql).run(...args);
+    } finally {
+      db.close();
+    }
+  };
+  const sorts = (calibreId: number) => {
+    const db = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
+    try {
+      return db.prepare('SELECT sort, author_sort FROM books WHERE id = ?').get(calibreId);
+    } finally {
+      db.close();
+    }
+  };
+  const sortBook = (calibreId: number): RepairBook | null => {
+    const r = calibreRecord(env.lib, calibreId);
+    if (!r) return null;
+    const s = sorts(calibreId) as { sort: string; author_sort: string };
+    return {
+      uuid: calibreId === id ? uuid : 'other',
+      calibreId,
+      identifiers: r.identifiers,
+      publisher: r.publisher,
+      epub: true,
+      title: r.title,
+      titleSort: s.sort,
+      authors: r.authors,
+      authorSort: s.author_sort,
+    };
+  };
+
+  it('puts a lost title sort and author sort reading back through stage 2, with Undo', async () => {
+    // As stage 2 left it: the defaults in place of the publisher's readings.
+    libSql('UPDATE books SET sort = ?, author_sort = ? WHERE id = ?', '漫画の本 1', '作者', id);
+    await env.index();
+    const rows = () =>
+      parseRepairList(
+        list([
+          ['jl', String(id), '漫画の本 1', 'sort', '漫画の本 1', 'マンガノホン001', 'record'],
+          ['jl', String(id), '作者', 'author_sort', '作者', 'サクシャ', 'record'],
+        ]),
+        'jl',
+      );
+    const plans = planRepairs(env.cleanupDb, env.libraryId(), rows(), sortBook, AID);
+    expect(plans.map((p) => [p.field, p.outcome, p.old, p.next])).toEqual([
+      ['sort', 'proposed', '漫画の本 1', 'マンガノホン001'],
+      ['author_sort', 'proposed', '作者', 'サクシャ'],
+    ]);
+    expect(proposeRepairs(env.cleanupDb, env.libraryId(), plans, AID)).toBe(2);
+    const first = await writeNextRepair(deps(), env.libraryId());
+    expect(first.batch).not.toBeNull();
+    await runBatch();
+    expect(sorts(id)).toEqual({ sort: 'マンガノホン001', author_sort: 'サクシャ' });
+    expect(calibreRecord(env.lib, id)).toMatchObject({ title: '漫画の本 1', authors: ['作者'] });
+    expect(repairCounts(env.cleanupDb, env.libraryId(), AID)).toEqual({ applied: 2 });
+    await env.index();
+    expect(
+      planRepairs(env.cleanupDb, env.libraryId(), rows(), sortBook, AID).map((p) => p.outcome),
+    ).toEqual(['changed', 'changed']);
+    await env.service.batches.undo(first.batch!);
+    await runBatch();
+    expect(sorts(id)).toEqual({ sort: '漫画の本 1', author_sort: '作者' });
+  });
+
+  it('puts a reading back only for the title or authors it reads, over the default it replaced', async () => {
+    libSql('UPDATE books SET sort = ?, author_sort = ? WHERE id = ?', '漫画の本 1', '作者', id);
+    const one = (row: string[], book = sortBook) =>
+      planRepairs(env.cleanupDb, env.libraryId(), parseRepairList(list([row]), 'jl'), book, AID)[0]
+        .outcome;
+    const r = (holds: string, key: string, value: string, next: string) => [
+      'jl',
+      String(id),
+      holds,
+      key,
+      value,
+      next,
+      'p',
+    ];
+    expect(one(r('漫画の本 1', 'sort', '漫画の本 1', 'マンガノホン001'))).toBe('proposed');
+    // The title changed since (another book's reading now), or the sort is no longer the default.
+    expect(one(r('漫画の本 2', 'sort', '漫画の本 1', 'マンガノホン001'))).toBe('changed');
+    expect(one(r('漫画の本 1', 'sort', '別の値', 'マンガノホン001'))).toBe('changed');
+    // Not a reading, or one that doesn't read the title's kana.
+    expect(one(r('漫画の本 1', 'sort', '漫画の本 1', '漫画の本 (文庫)'))).toBe('changed');
+    libSql('UPDATE books SET title = ?, sort = ? WHERE id = ?', 'まんがの本 1', 'まんがの本 1', id);
+    expect(one(r('まんがの本 1', 'sort', 'まんがの本 1', 'ベツノホン001'))).toBe('changed');
+    expect(one(r('まんがの本 1', 'sort', 'まんがの本 1', 'マンガノホン001'))).toBe('proposed');
+    // Authors: one reading part per author, the same people.
+    expect(one(r('作者', 'author_sort', '作者', 'サクシャ & ベツジン'))).toBe('changed');
+    expect(one(r('別人', 'author_sort', '作者', 'サクシャ'))).toBe('changed');
+    // An open title change would rewrite the sort: held until it is decided.
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'title', '"まんがの本 1"', '"まんがの本 第1巻"', 'x', '{}', 'auto', NULL, 'proposed', 'a4', 1, 1)`,
+      )
+      .run(env.libraryId(), id, uuid);
+    expect(one(r('まんがの本 1', 'sort', 'まんがの本 1', 'マンガノホン001'))).toBe('held');
+    // The user's title is theirs, its sort with it.
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since, change_id)
+         VALUES (?, ?, 'title', '"まんがの本 1"', 'edit', 1, NULL)`,
+      )
+      .run(env.libraryId(), uuid);
+    expect(one(r('まんがの本 1', 'sort', 'まんがの本 1', 'マンガノホン001'))).toBe('yours');
+    expect(() => parseRepairList(list([['jl', '1', '', 'sort', 'a', 'アイ', 'p']]), 'jl')).toThrow(
+      /names the title/,
+    );
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'author_sort', 'a', '', 'p']]), 'jl'),
+    ).toThrow(/replaced/);
+  });
+
+  it("a stage's cosmetic title or authors write keeps the reading; a real change follows the default", async () => {
+    const W = String.fromCharCode(0x3000);
+    // A: ２ -> 2 and 作(full-width space)者 -> 作者 (the same work and person); B: a new title and new people.
+    const b = id + 1;
+    libSql(
+      'UPDATE books SET title = ?, sort = ?, author_sort = ? WHERE id = ?',
+      `漫画の本${W}１`,
+      'マンガノホン001',
+      'サクシャ',
+      id,
+    );
+    libSql(
+      'UPDATE books SET title = ?, sort = ?, author_sort = ? WHERE id = ?',
+      '棚の本 0',
+      'タナノホン000',
+      'タナノサクシャ',
+      b,
+    );
+    libSql("UPDATE authors SET name = ? WHERE name = '作者'", `作${W}者`);
+    await env.index();
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
+    const bUuid = (meta.prepare('SELECT uuid FROM books WHERE id = ?').get(b) as { uuid: string })
+      .uuid;
+    meta.close();
+    const ins = env.cleanupDb.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+         evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+       VALUES (2, ?, ?, ?, ?, ?, ?, 'file', ?, 'auto', NULL, 'proposed', 'a2', 1, 1)`,
+    );
+    const title = (cid: number, u: string, from: string, to: string, sort: string) =>
+      ins.run(
+        env.libraryId(),
+        cid,
+        u,
+        'title',
+        JSON.stringify(from),
+        JSON.stringify(to),
+        JSON.stringify({ extra: { sort: { old: sort, new: to } } }),
+      );
+    const authors = (cid: number, u: string, from: string[], to: string[], sort: string) =>
+      ins.run(
+        env.libraryId(),
+        cid,
+        u,
+        'authors',
+        JSON.stringify(from),
+        JSON.stringify(to),
+        JSON.stringify({ extra: { author_sort: { old: sort, new: '' } } }),
+      );
+    title(id, uuid, `漫画の本${W}１`, '漫画の本 1', 'マンガノホン001');
+    authors(id, uuid, [`作${W}者`], ['作者'], 'サクシャ');
+    title(b, bUuid, '棚の本 0', '別の題名', 'タナノホン000');
+    authors(b, bUuid, ['棚の作者'], ['別の作者'], 'タナノサクシャ');
+    const plan = await env.service.batches.stage2.plan(env.libraryId());
+    expect(plan.batch).not.toBeNull();
+    await runBatch();
+    expect(calibreRecord(env.lib, id)).toMatchObject({ title: '漫画の本 1', authors: ['作者'] });
+    // Before: sort 漫画の本 1 and author sort 作者 (the readings lost).
+    expect(sorts(id)).toEqual({ sort: 'マンガノホン001', author_sort: 'サクシャ' });
+    expect(calibreRecord(env.lib, b)).toMatchObject({ title: '別の題名', authors: ['別の作者'] });
+    expect(sorts(b)).toEqual({ sort: '別の題名', author_sort: '別の作者' });
+    // Undo puts back what Calibre had, the reading with the old title.
+    await env.service.batches.undo(plan.batch!.id);
+    await runBatch();
+    expect(calibreRecord(env.lib, id)).toMatchObject({ title: `漫画の本${W}１` });
+    expect(sorts(id)).toEqual({ sort: 'マンガノホン001', author_sort: 'サクシャ' });
+    expect(sorts(b)).toEqual({ sort: 'タナノホン000', author_sort: 'タナノサクシャ' });
   });
 
   it('reads only a list with its header and whole rows', () => {

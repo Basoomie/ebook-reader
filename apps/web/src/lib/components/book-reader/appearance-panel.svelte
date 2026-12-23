@@ -1,16 +1,16 @@
 <script lang="ts">
   /**
-   * WP10e: appearance over the book, applied live. Every value is this device's own setting
-   * (the same stores as Settings > Reader); the reader re-lays out or reopens itself in place
+   * WP10e: appearance over the book, applied live: the settings of the language the book is
+   * shown with, then those of every language. All are this device's own (as in Settings > Reader); the reader re-lays out or reopens itself in place
    * when one changes (routes/b/+page.svelte). Plain for e-ink: no transitions, 48 px bordered
    * controls, Esc or Close closes; reader keys are suspended while it is open.
    */
   import PanelDismiss from '$lib/components/modal/panel-dismiss.svelte';
   import { readerPanelSwipe, sheetSwipe } from '$lib/components/modal/sheet-swipe';
   import { createEventDispatcher, onMount } from 'svelte';
+  import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
   import ButtonToggleGroup from '$lib/components/button-toggle-group/button-toggle-group.svelte';
   import { optionsForToggle } from '$lib/components/button-toggle-group/toggle-option';
-  import { availableFontNames, LocalFont } from '$lib/data/fonts';
   import { FuriganaStyle } from '$lib/data/furigana-style';
   import {
     customThemes$,
@@ -22,6 +22,8 @@
     viewMode$
   } from '$lib/data/store';
   import {
+    bookLook$,
+    enableTextJustification$,
     firstDimensionMargin$,
     fontFamilyGroupOne$,
     fontFamilyGroupTwo$,
@@ -30,17 +32,27 @@
     hideFurigana$,
     lineHeight$,
     secondDimensionMaxValue$,
+    setByTheme$,
     textIndentation$,
+    textMarginMode$,
+    textMarginValue$,
     writingMode$
   } from '$lib/reader-language/book-look';
+  import { languageLabel, startingLook, usableShowWith } from '$lib/reader-language/language-looks';
+  import { languageFrom } from '$lib/reader-language/language-words';
+  import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
+  import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { availableThemes } from '$lib/data/theme-option';
   import { ViewMode } from '$lib/data/view-mode';
-  import { applyAppearanceValues } from './appearance-settings';
-  import { planAppearanceCopy, type DeviceAppearance } from '$lib/sync/copy-device-settings';
+  import CopyGroups from '$lib/components/settings/copy-groups.svelte';
+  import type { DeviceSettings } from '$lib/sync/copy-device-settings';
   import { formatAge } from '$lib/sync/position-prompt';
-  import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
-  import { copyLookCopy } from '$lib/confirm/confirm-copy';
+
+  /** The open book's language and how it was decided; none while that isn't known. */
+  export let opened: OpenedLanguage | undefined = undefined;
+  /** Opens the book's language window. */
+  export let changeLanguage: () => void = () => {};
 
   const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -56,6 +68,31 @@
   // the right, so the panel docks on the left there.
   $: dockLeft = $writingMode$ === 'vertical-rl';
 
+  // The font, second font and size the active theme sets: changed only in the theme.
+  $: locked = $setByTheme$?.keys ?? [];
+
+  // The settings shown are those of the language the book is shown with.
+  $: japanese = $bookLook$.language === 'ja';
+
+  const optionsForParagraphs = [
+    { id: 'indent', text: 'Indent' },
+    { id: 'space', text: 'Space' }
+  ];
+  const paragraphs$ = {
+    subscribe: (run: (kind: string) => void) => {
+      const watching = textMarginValue$.subscribe((v) => run(v > 0 ? 'space' : 'indent'));
+      return () => watching.unsubscribe();
+    },
+    set: setParagraphs
+  };
+
+  function setParagraphs(kind: string) {
+    if (kind === (textMarginValue$.getValue() > 0 ? 'space' : 'indent')) return;
+    textIndentation$.next(kind === 'indent' ? startingLook().textIndentation : 0);
+    textMarginMode$.next(kind === 'indent' ? 'auto' : 'manual');
+    textMarginValue$.next(kind === 'indent' ? 0 : 1);
+  }
+
   onMount(() => panelEl?.focus());
 
   $: optionsForTheme = [
@@ -69,30 +106,10 @@
   }));
 
   // Custom fonts: server-synced ones (WP13) and this browser's own.
-  $: fontsOne = [
-    LocalFont.NOTOSERIFJP,
-    LocalFont.KZUDMINCHO,
-    LocalFont.GENEI,
-    LocalFont.SHIPPORIMINCHO,
-    LocalFont.KLEEONE,
-    LocalFont.KLEEONESEMIBOLD,
-    LocalFont.SERIF,
-    ...$customFontNames$
-  ] as string[];
-  $: fontsTwo = [
-    LocalFont.NOTOSANSJP,
-    LocalFont.KZUDGOTHIC,
-    LocalFont.SANSSERIF,
-    ...$customFontNames$
-  ] as string[];
-  $: allFonts = availableFontNames($customFontNames$);
+  $: fonts = lookFonts($bookLook$.language, $customFontNames$);
 
-  $: fontChoicesOne = fontsOne.includes($fontFamilyGroupOne$)
-    ? fontsOne
-    : [$fontFamilyGroupOne$, ...fontsOne];
-  $: fontChoicesTwo = fontsTwo.includes($fontFamilyGroupTwo$)
-    ? fontsTwo
-    : [$fontFamilyGroupTwo$, ...fontsTwo];
+  $: fontChoicesOne = withCurrent(fonts.one, $fontFamilyGroupOne$);
+  $: fontChoicesTwo = withCurrent(fonts.two, $fontFamilyGroupTwo$);
 
   const optionsForWriting = [
     { id: 'vertical-rl', text: 'Vertical' },
@@ -132,17 +149,15 @@
   }
 
   // ---- Copy from another device
-  let devices: DeviceAppearance[] | undefined;
+  let devices: DeviceSettings[] | undefined;
   let loadingDevices = false;
-  let confirming: DeviceAppearance | undefined;
-  let copyMessage = '';
+  let from: DeviceSettings | undefined;
 
   async function loadDevices() {
     loadingDevices = true;
-    copyMessage = '';
     try {
-      const { listOtherDevicesAppearance } = await import('$lib/sync/sync-service');
-      devices = await listOtherDevicesAppearance();
+      const { listOtherDevicesSettings } = await import('$lib/sync/sync-service');
+      devices = await listOtherDevicesSettings();
     } catch {
       devices = [];
     } finally {
@@ -150,24 +165,8 @@
     }
   }
 
-  function deviceLabel(device: DeviceAppearance) {
+  function deviceLabel(device: DeviceSettings) {
     return device.name ?? 'Another device';
-  }
-
-  function copyFrom(device: DeviceAppearance) {
-    confirming = undefined;
-    try {
-      const plan = planAppearanceCopy(device.values, allFonts);
-      const changed = applyAppearanceValues(plan.apply);
-      copyMessage = changed.length
-        ? `Copied from ${deviceLabel(device)}.`
-        : `${deviceLabel(device)} already looks the same.`;
-      if (plan.missingFonts.length) {
-        copyMessage += ` Kept your font: ${plan.missingFonts.join(', ')} is not on this device.`;
-      }
-    } catch (error) {
-      copyMessage = `Could not copy: ${(error as Error)?.message ?? error}`;
-    }
   }
 </script>
 
@@ -193,34 +192,35 @@
     <button class={closeButton} on:click={() => dispatch('close')}>Close</button>
   </div>
 
-  <h3 class="mt-2 mb-1 font-medium">Theme</h3>
-  {#if $followSystemTheme$}
-    <p class="text-sm">When the device is light</p>
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$lightTheme$} />
-    <p class="mt-2 text-sm">When the device is dark</p>
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$darkTheme$} />
-  {:else}
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$theme$} />
-  {/if}
-  <div class="mt-3 grid grid-cols-[1fr_auto] items-center gap-2">
-    <span>Follow the device's light/dark</span>
-    <ButtonToggleGroup
-      archive
-      options={optionsForToggle}
-      bind:selectedOptionId={$followSystemTheme$}
-    />
-    <span>E-ink (black on white)</span>
-    <div data-testid="appearance-eink">
-      <ButtonToggleGroup archive options={optionsForToggle} bind:selectedOptionId={$einkMode$} />
+  {#if opened}
+    <div class="flex items-center justify-between gap-2" data-testid="appearance-language">
+      <span class="min-w-0">
+        <span class="block font-medium">This book: {languageLabel(opened.language)}</span>
+        <span class="block text-sm">
+          {usableShowWith(opened.showWith)
+            ? `shown with ${languageLabel(opened.showWith ?? '')} settings`
+            : languageFrom(opened)}
+        </span>
+      </span>
+      <button class="{button} c-btn-sm" on:click={changeLanguage}>Change</button>
     </div>
-  </div>
+  {/if}
 
-  <h3 class="mt-4 mb-1 font-medium">Text</h3>
+  <h3 class="mt-4 border-t border-c-line pt-3 text-lg font-medium">
+    For {languageLabel($bookLook$.language)} books
+  </h3>
+  <h3 class="mt-2 mb-1 font-medium">Text</h3>
+  {#if $setByTheme$}
+    <div class="mb-2">
+      <ThemeSetNote theme={$setByTheme$.theme} keys={locked} existingThemes={optionsForTheme} />
+    </div>
+  {/if}
   <label class="mb-2 block">
     <span class="block text-sm">Font</span>
     <select
       class="{box} w-full"
       bind:value={$fontFamilyGroupOne$}
+      disabled={locked.includes('fontFamilyGroupOne')}
       data-testid="appearance-font-one"
     >
       {#each fontChoicesOne as font (font)}
@@ -230,7 +230,12 @@
   </label>
   <label class="mb-2 block">
     <span class="block text-sm">Second font (headings, emphasis)</span>
-    <select class="{box} w-full" bind:value={$fontFamilyGroupTwo$}>
+    <select
+      class="{box} w-full"
+      bind:value={$fontFamilyGroupTwo$}
+      disabled={locked.includes('fontFamilyGroupTwo')}
+      data-testid="appearance-font-two"
+    >
       {#each fontChoicesTwo as font (font)}
         <option value={font}>{font}</option>
       {/each}
@@ -242,6 +247,7 @@
       class={stepButton}
       aria-label="Smaller"
       data-testid="appearance-size-down"
+      disabled={locked.includes('fontSize')}
       on:click={() => step(fontSize$, -1, 8, 80)}>−</button
     >
     <span class="text-center" data-testid="appearance-size">{$fontSize$}</span>
@@ -249,6 +255,7 @@
       class={stepButton}
       aria-label="Larger"
       data-testid="appearance-size-up"
+      disabled={locked.includes('fontSize')}
       on:click={() => step(fontSize$, 1, 8, 80)}>+</button
     >
     <span>Line height</span>
@@ -265,18 +272,39 @@
       on:click={() => step(lineHeight$, 0.05, 1, 4, 2)}>+</button
     >
   </div>
-  <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
-    <label for="appearance-indent">Indentation (rem)</label>
-    <input
-      id="appearance-indent"
-      class={box}
-      type="number"
-      step="0.5"
-      min="0"
-      value={$textIndentation$}
-      on:change={(e) => setNumber(textIndentation$, e, 0, 0)}
-    />
-  </div>
+  {#if japanese}
+    <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
+      <label for="appearance-indent">Indentation (rem)</label>
+      <input
+        id="appearance-indent"
+        class={box}
+        type="number"
+        step="0.5"
+        min="0"
+        value={$textIndentation$}
+        on:change={(e) => setNumber(textIndentation$, e, 0, 0)}
+      />
+    </div>
+  {:else}
+    <div class="mt-2 grid grid-cols-[1fr_auto] items-center gap-2">
+      <span>Paragraphs</span>
+      <div data-testid="appearance-paragraphs">
+        <ButtonToggleGroup
+          archive
+          options={optionsForParagraphs}
+          bind:selectedOptionId={$paragraphs$}
+        />
+      </div>
+      <span>Straight right edge</span>
+      <div data-testid="appearance-justify">
+        <ButtonToggleGroup
+          archive
+          options={optionsForToggle}
+          bind:selectedOptionId={$enableTextJustification$}
+        />
+      </div>
+    </div>
+  {/if}
 
   <h3 class="mt-4 mb-1 font-medium">Page</h3>
   <div class="grid grid-cols-[1fr_auto] items-center gap-2">
@@ -287,10 +315,6 @@
         options={optionsForWriting}
         bind:selectedOptionId={$writingMode$}
       />
-    </div>
-    <span>Reading</span>
-    <div data-testid="appearance-view">
-      <ButtonToggleGroup archive options={optionsForView} bind:selectedOptionId={$viewMode$} />
     </div>
   </div>
   <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
@@ -316,28 +340,60 @@
     />
   </div>
 
-  <h3 class="mt-4 mb-1 font-medium">Furigana</h3>
-  <div class="grid grid-cols-[1fr_auto] items-center gap-2">
-    <span>Hide furigana</span>
-    <div data-testid="appearance-furigana">
-      <ButtonToggleGroup
-        archive
-        options={optionsForToggle}
-        bind:selectedOptionId={$hideFurigana$}
-      />
+  {#if japanese}
+    <h3 class="mt-4 mb-1 font-medium">Furigana</h3>
+    <div class="grid grid-cols-[1fr_auto] items-center gap-2">
+      <span>Hide furigana</span>
+      <div data-testid="appearance-furigana">
+        <ButtonToggleGroup
+          archive
+          options={optionsForToggle}
+          bind:selectedOptionId={$hideFurigana$}
+        />
+      </div>
     </div>
-  </div>
-  {#if $hideFurigana$}
-    <div class="mt-2">
-      <ButtonToggleGroup
-        archive
-        options={optionsForFurigana}
-        bind:selectedOptionId={$furiganaStyle$}
-      />
-    </div>
+    {#if $hideFurigana$}
+      <div class="mt-2">
+        <ButtonToggleGroup
+          archive
+          options={optionsForFurigana}
+          bind:selectedOptionId={$furiganaStyle$}
+        />
+      </div>
+    {/if}
   {/if}
 
+  <h3 class="mt-6 border-t border-c-line pt-3 text-lg font-medium">For every language</h3>
+  <h3 class="mt-2 mb-1 font-medium">Theme</h3>
+  {#if $followSystemTheme$}
+    <p class="text-sm">When the device is light</p>
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$lightTheme$} />
+    <p class="mt-2 text-sm">When the device is dark</p>
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$darkTheme$} />
+  {:else}
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$theme$} />
+  {/if}
+  <div class="mt-3 grid grid-cols-[1fr_auto] items-center gap-2">
+    <span>Follow the device's light/dark</span>
+    <ButtonToggleGroup
+      archive
+      options={optionsForToggle}
+      bind:selectedOptionId={$followSystemTheme$}
+    />
+    <span>E-ink (black on white)</span>
+    <div data-testid="appearance-eink">
+      <ButtonToggleGroup archive options={optionsForToggle} bind:selectedOptionId={$einkMode$} />
+    </div>
+  </div>
+  <div class="mt-2 grid grid-cols-[1fr_auto] items-center gap-2">
+    <span>Reading</span>
+    <div data-testid="appearance-view">
+      <ButtonToggleGroup archive options={optionsForView} bind:selectedOptionId={$viewMode$} />
+    </div>
+  </div>
+
   <h3 class="mt-4 mb-1 font-medium">Copy from another device</h3>
+  <p class="mb-2 text-sm">Pick a device, then what to copy: a language on its own, or the theme.</p>
   {#if !devices}
     <button
       class={button}
@@ -355,32 +411,26 @@
   {:else}
     <ul>
       {#each devices as device (device.deviceId)}
-        <li
-          class="flex items-center justify-between gap-2 border-t border-c-line py-2"
-          data-testid="appearance-copy-device"
-        >
-          <span>
-            <span class="block font-medium">{deviceLabel(device)}</span>
-            <span class="block text-sm">changed {formatAge(Date.now() - device.updatedAt)}</span>
-          </span>
-          <button class="{button} c-btn-sm" on:click={() => (confirming = device)}>Copy</button>
+        <li class="border-t border-c-line py-2" data-testid="appearance-copy-device">
+          <div class="flex items-center justify-between gap-2">
+            <span>
+              <span class="block font-medium">{deviceLabel(device)}</span>
+              <span class="block text-sm">changed {formatAge(Date.now() - device.updatedAt)}</span>
+            </span>
+            <button
+              class="{button} c-btn-sm"
+              aria-expanded={from === device}
+              on:click={() => (from = from === device ? undefined : device)}
+            >
+              {from === device ? 'Close' : 'Choose'}
+            </button>
+          </div>
+          {#if from === device}
+            <CopyGroups {device} deviceName={deviceLabel(device)} />
+          {/if}
         </li>
       {/each}
     </ul>
   {/if}
-  {#if confirming}
-    <div class="mt-2">
-      <InlineConfirm
-        {...copyLookCopy(deviceLabel(confirming))}
-        testid="appearance-copy-confirm"
-        confirmTestid="appearance-copy-confirm-button"
-        on:confirm={() => confirming && copyFrom(confirming)}
-        on:cancel={() => (confirming = undefined)}
-      />
-    </div>
-  {/if}
-  {#if copyMessage}
-    <p class="mt-2" role="status" data-testid="appearance-copy-message">{copyMessage}</p>
-  {/if}
-  <p class="mt-4 text-sm">More options in Settings > Reader.</p>
+  <p class="mt-4 text-sm">More options, each explained, in Settings › Reader › Languages.</p>
 </section>

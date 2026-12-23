@@ -395,6 +395,11 @@
                 nativelyRereadDays: Number(settings.fetch.nativelyRereadDays),
                 smallCoverPx: Number(settings.fetch.smallCoverPx),
                 bookmeterAuthorPages: Number(settings.fetch.bookmeterAuthorPages ?? 8),
+                bookmeterReaskDays: Number(settings.fetch.bookmeterReaskDays ?? 60),
+                bookmeterReaskHold: settings.fetch.bookmeterReaskHold ?? true,
+                bookmeterReaskAnswersMinutes: Number(
+                  settings.fetch.bookmeterReaskAnswersMinutes ?? 10
+                ),
                 offlineSeconds: Number(settings.fetch.offlineSeconds)
               }
             }
@@ -1175,6 +1180,43 @@
             step="1"
             bind:value={settings.fetch.bookmeterAuthorPages}
           />
+        </label>
+        <label class={field}>
+          <span class={label}
+            >Ask 読書メーター again for books without a link after (days; 0 = never)</span
+          >
+          <input
+            class="c-input"
+            type="number"
+            min="0"
+            max="3650"
+            step="1"
+            bind:value={settings.fetch.bookmeterReaskDays}
+          />
+        </label>
+        <label class={field}>
+          <span class={label}>Take in their answers every (minutes; 0 = as they come)</span>
+          <input
+            class="c-input"
+            type="number"
+            min="0"
+            max="1440"
+            step="1"
+            bind:value={settings.fetch.bookmeterReaskAnswersMinutes}
+          />
+        </label>
+        <label class="flex items-start gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" class="mt-1" bind:checked={settings.fetch.bookmeterReaskHold} />
+          <span
+            >Hold the links the first look again finds
+            <span class="block text-c-muted"
+              >The first look asks again for every book whose stored search found no match; the
+              links it finds wait, unwritten, until this is switched off. A link is only ever
+              written on its own when it is proven the book's (its store list names the book's own
+              BOOK☆WALKER id, ISBN or Amazon id, or it has the book's title and author and adds
+              nothing but the 読書メーター link); any other waits for a review, on or off.</span
+            ></span
+          >
         </label>
       </fieldset>
     {/if}

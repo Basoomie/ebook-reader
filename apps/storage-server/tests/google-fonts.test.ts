@@ -25,6 +25,14 @@ import { testTtf, testWoff2 } from './helpers/font-files';
 import { serverEntry } from './helpers/test-build';
 import { makeTestApp } from './helpers/test-app';
 
+// The list is not read with fetch (get-whole.test.ts): here it comes from the same stand-in.
+vi.mock('../src/fonts/get-whole', () => ({
+  getWhole: async (url: string) => {
+    const res = await fetch(url);
+    return { status: res.status, text: await res.text() };
+  },
+}));
+
 const OFL = 'https://scripts.sil.org/OFL';
 
 function familyList(prefix = true) {
@@ -43,7 +51,13 @@ function familyList(prefix = true) {
         subsets: ['japanese'],
         fonts: { '400': {}, '700': {} },
       },
-      { family: 'Roboto', category: 'Sans Serif', subsets: ['latin'], fonts: { '400': {} } },
+      {
+        family: 'Roboto',
+        category: 'Sans Serif',
+        subsets: ['latin'],
+        fonts: { '400': {} },
+        popularity: 1,
+      },
     ],
   });
   return prefix ? `)]}'\n${json}` : json;
@@ -174,11 +188,36 @@ const fontsDir = (data: string) => path.join(data, '.uploads', 'fonts');
 describe('google fonts: list and CSS', () => {
   it('keeps the Japanese families with the weights to store', () => {
     expect(parseFamilyList(familyList())).toEqual([
-      { family: 'Hina Mincho', category: 'Serif', weights: [400] },
-      { family: 'Noto Sans JP', category: 'Sans Serif', weights: [400, 700] },
-      { family: 'Zen Old Mincho', category: 'Serif', weights: [400, 700] },
+      {
+        family: 'Hina Mincho',
+        category: 'Serif',
+        weights: [400],
+        subsets: ['japanese'],
+        popularity: null,
+      },
+      {
+        family: 'Noto Sans JP',
+        category: 'Sans Serif',
+        weights: [400, 700],
+        subsets: ['japanese'],
+        popularity: null,
+      },
+      {
+        family: 'Roboto',
+        category: 'Sans Serif',
+        weights: [400],
+        subsets: ['latin'],
+        popularity: 1,
+      },
+      {
+        family: 'Zen Old Mincho',
+        category: 'Serif',
+        weights: [400, 700],
+        subsets: ['japanese', 'latin'],
+        popularity: null,
+      },
     ]);
-    expect(parseFamilyList(familyList(false))).toHaveLength(3);
+    expect(parseFamilyList(familyList(false))).toHaveLength(4);
     expect(() => parseFamilyList('<html>')).toThrow(/not JSON/);
     expect(() => parseFamilyList('{}')).toThrow(/no families/);
   });
@@ -343,10 +382,40 @@ describe('google fonts: routes', () => {
     const res = await request(s.t.app).get('/api/v1/fonts/google').set(a.auth);
     expect(res.status).toBe(200);
     expect(res.body.families).toEqual([
-      { family: 'Hina Mincho', category: 'Serif', weights: [400], status: 'name_taken' },
-      { family: 'Noto Sans JP', category: 'Sans Serif', weights: [400, 700], status: 'built_in' },
-      { family: 'Zen Old Mincho', category: 'Serif', weights: [400, 700], status: 'added' },
+      {
+        family: 'Hina Mincho',
+        category: 'Serif',
+        weights: [400],
+        subsets: ['japanese'],
+        popularity: null,
+        status: 'name_taken',
+      },
+      {
+        family: 'Noto Sans JP',
+        category: 'Sans Serif',
+        weights: [400, 700],
+        subsets: ['japanese'],
+        popularity: null,
+        status: 'built_in',
+      },
+      {
+        family: 'Zen Old Mincho',
+        category: 'Serif',
+        weights: [400, 700],
+        subsets: ['japanese', 'latin'],
+        popularity: null,
+        status: 'added',
+      },
     ]);
+    const all = await request(s.t.app).get('/api/v1/fonts/google?languages=all').set(a.auth);
+    expect(all.body.families).toContainEqual({
+      family: 'Roboto',
+      category: 'Sans Serif',
+      weights: [400],
+      subsets: ['latin'],
+      popularity: 1,
+      status: 'available',
+    });
     expect((await request(s.t.app).get('/api/v1/fonts/google')).status).toBe(401);
   });
 

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { isReading, kanaInOrder, numbersAgree } from './sort-readings';
 
 /**
  * Wrong values already in Calibre (2026-12-22): a reviewed list of ids and publishers that
@@ -14,20 +15,44 @@ import type Database from 'better-sqlite3';
  *
  * Once applied, stage 4 never adds a removed id again (`Stage4Analysis.takenOff` reads every
  * applied identifiers change).
+ *
+ * Sort readings (2026-12-23, the user: "As recommended"): the same list also puts back a title
+ * sort (`sort`) or an author sort (`author_sort`) reading that a stage-2/4 title or authors
+ * write replaced with the default (decisions.md D5). Its row's `title` column holds the book's
+ * current title (sort) or its authors joined by " & " (author_sort), `value` the default Calibre
+ * holds now and `new` the reading; the book must still hold that title or those authors, and the
+ * reading must still read them (sort-readings.ts), else it is left as changed.
  */
+export const SORT_KEYS = ['sort', 'author_sort'] as const;
+export type RepairField = 'identifiers' | 'publisher' | 'sort' | 'author_sort';
+const fieldOfKey = (key: string): RepairField =>
+  key === 'publisher' || key === 'sort' || key === 'author_sort' ? key : 'identifiers';
+/** A scalar field: the value is the whole field (publisher, the sorts). */
+const scalar = (f: RepairField): boolean => f !== 'identifiers';
+/** The field a write of the other one rewrites too (fieldsWritten in stage2-batches.ts). */
+const PARTNER: Partial<Record<RepairField, string>> = { sort: 'title', author_sort: 'authors' };
 export const DATA_REPAIR_PREFIX = 'data-repair:';
 export const dataRepairAnalysisId = (run: number): string => `${DATA_REPAIR_PREFIX}${run}`;
 
-/** One value of the reviewed list: taken off the book, or `next` put in its place. */
+/**
+ * The list's value for an identifier the book does not hold (2026-12-22): `next` is added, only
+ * while the book holds no value of that type (never over one: a book that gained one since is
+ * left as `changed`).
+ */
+export const REPAIR_NONE = '-';
+
+/** One value of the reviewed list: taken off the book, `next` put in its place, or added. */
 export interface RepairItem {
   calibreId: number;
-  /** An identifier type (isbn, natively, bookwalker…) or 'publisher'. */
+  /** An identifier type (isbn, natively, bookwalker…), 'publisher', 'sort' or 'author_sort'. */
   key: string;
-  /** The value the book holds now and must lose. */
+  /** The value the book holds now and must lose; REPAIR_NONE: it holds none, `next` is added. */
   value: string;
   /** '' to remove; else the value put in its place. */
   next: string;
   proof: string;
+  /** Sorts: the title (sort) or the authors joined by " & " (author_sort) the book must hold. */
+  holds?: string;
 }
 
 /** A book as the reader's Calibre snapshot holds it now. */
@@ -38,6 +63,11 @@ export interface RepairBook {
   publisher: string | null;
   /** Calibre holds an EPUB of it (the write path writes no book without one). */
   epub: boolean;
+  /** For sort rows: the title, its sort, the authors in order and their sort. */
+  title?: string;
+  titleSort?: string | null;
+  authors?: string[];
+  authorSort?: string | null;
 }
 
 export type RepairOutcome =
@@ -65,7 +95,7 @@ export type RepairOutcome =
 export interface RepairPlan {
   calibreId: number;
   uuid: string | null;
-  field: 'identifiers' | 'publisher';
+  field: RepairField;
   outcome: RepairOutcome;
   /** Listed values the book no longer holds (left out of the change). */
   stale: RepairItem[];
@@ -91,8 +121,20 @@ export function parseRepairList(text: string, libKey: string): RepairItem[] {
     const calibreId = Number(c[1]);
     if (!Number.isInteger(calibreId) || calibreId <= 0) throw new Error(`Row ${n + 2}: no book id`);
     if (!c[3] || !c[4]) throw new Error(`Row ${n + 2}: no key or value`);
-    if (c[3] === 'publisher' && !c[5]) throw new Error(`Row ${n + 2}: a publisher is replaced`);
-    out.push({ calibreId, key: c[3], value: c[4], next: c[5] ?? '', proof: c[6] ?? '' });
+    const sortKey = (SORT_KEYS as readonly string[]).includes(c[3]);
+    if ((c[3] === 'publisher' || sortKey) && !c[5])
+      throw new Error(`Row ${n + 2}: a ${c[3]} is replaced`);
+    if (c[4] === REPAIR_NONE && (scalar(fieldOfKey(c[3])) || !c[5]))
+      throw new Error(`Row ${n + 2}: only an identifier is added, and it needs its value`);
+    if (sortKey && !c[2]) throw new Error(`Row ${n + 2}: a sort row names the title or authors`);
+    out.push({
+      calibreId,
+      key: c[3],
+      value: c[4],
+      next: c[5] ?? '',
+      proof: c[6] ?? '',
+      ...(sortKey ? { holds: c[2] } : {}),
+    });
   }
   return out;
 }
@@ -131,15 +173,18 @@ export function planRepairs(
       const o = JSON.parse(r.old_json ?? 'null') as unknown;
       const n = JSON.parse(r.new_json ?? 'null') as unknown;
       return its.some((it) =>
-        field === 'publisher'
+        scalar(field as RepairField)
           ? o === it.value && n !== it.value
-          : (o as Record<string, string> | null)?.[it.key] === it.value &&
-            (n as Record<string, string> | null)?.[it.key] !== it.value,
+          : it.value === REPAIR_NONE
+            ? (o as Record<string, string> | null)?.[it.key] === undefined &&
+              (n as Record<string, string> | null)?.[it.key] === it.next
+            : (o as Record<string, string> | null)?.[it.key] === it.value &&
+              (n as Record<string, string> | null)?.[it.key] !== it.value,
       );
     });
   const groups = new Map<string, RepairItem[]>();
   for (const it of items) {
-    const field = it.key === 'publisher' ? 'publisher' : 'identifiers';
+    const field = fieldOfKey(it.key);
     const k = `${it.calibreId}|${field}`;
     groups.set(k, [...(groups.get(k) ?? []), it]);
   }
@@ -166,7 +211,7 @@ export function planRepairs(
     if (field === 'identifiers') {
       const ids = { ...book.identifiers };
       for (const it of its) {
-        if (ids[it.key] !== it.value) {
+        if (it.value === REPAIR_NONE ? it.key in ids : ids[it.key] !== it.value) {
           plan.stale.push(it);
           continue;
         }
@@ -176,6 +221,27 @@ export function planRepairs(
       }
       plan.old = book.identifiers;
       plan.next = ids;
+    } else if (field === 'sort' || field === 'author_sort') {
+      // Only one row per book and field; the book must still hold the title or authors the
+      // reading was proven for, the default the restore replaces, and the reading must read them.
+      const it = its[0];
+      const held = field === 'sort' ? (book.title ?? null) : (book.authors ?? []).join(' & ');
+      const now = field === 'sort' ? (book.titleSort ?? null) : (book.authorSort ?? null);
+      const reads =
+        isReading(it.next) &&
+        (field === 'sort'
+          ? kanaInOrder(held ?? '', it.next) && numbersAgree(held ?? '', it.next)
+          : (book.authors ?? []).length === it.next.split(' & ').length &&
+            (book.authors ?? []).every(
+              (a, i) =>
+                kanaInOrder(a, it.next.split(' & ')[i]) && numbersAgree(a, it.next.split(' & ')[i]),
+            ));
+      (its.length === 1 && held === it.holds && now === it.value && reads
+        ? plan.items
+        : plan.stale
+      ).push(...its);
+      plan.old = now;
+      plan.next = plan.items[0]?.next ?? null;
     } else {
       for (const it of its) (book.publisher === it.value ? plan.items : plan.stale).push(it);
       plan.old = book.publisher;
@@ -183,11 +249,17 @@ export function planRepairs(
     }
     if (!plan.items.length) plan.outcome = 'changed';
     else if (!book.epub) plan.outcome = 'noepub';
-    else if (yours.get(libraryId, book.uuid, field)) plan.outcome = 'yours';
+    else if (
+      yours.get(libraryId, book.uuid, field) ||
+      (PARTNER[field] && yours.get(libraryId, book.uuid, PARTNER[field]))
+    )
+      plan.outcome = 'yours';
     else if (repairedBefore(book.uuid, field, plan.items)) plan.outcome = 'done';
     else if (
-      (open.all(libraryId, book.uuid, field) as { analysis_id: string | null }[]).some(
-        (r) => r.analysis_id !== analysisId,
+      [field, ...(PARTNER[field] ? [PARTNER[field]] : [])].some((f) =>
+        (open.all(libraryId, book.uuid, f) as { analysis_id: string | null }[]).some(
+          (r) => r.analysis_id !== analysisId,
+        ),
       )
     )
       plan.outcome = 'held';
@@ -249,6 +321,37 @@ export function proposeRepairs(
   return n;
 }
 
+/**
+ * The ids a written repair took off this book or replaced (any run, `data-repair:<n>`): the
+ * Bookmeter links card never proposes one of them again (2026-12-23: once the 「[N巻]」 rule read
+ * a listing's own page, the KADOKAWA listings data-repair:1 took off 22194 and 58754 came back
+ * as their best other candidate; their states were keep and unseen, so nothing was proposed).
+ * Read by the book's index; an Undo (state undone) frees the id again.
+ */
+export function repairTookOff(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+): (key: string, value: string) => boolean {
+  const gone = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT old_json, new_json, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers' AND state = 'applied'`,
+    )
+    .all(libraryId, uuid) as {
+    old_json: string | null;
+    new_json: string | null;
+    analysis_id: string | null;
+  }[]) {
+    if (!(r.analysis_id ?? '').startsWith(DATA_REPAIR_PREFIX)) continue;
+    const o = (r.old_json ? JSON.parse(r.old_json) : null) as Record<string, string> | null;
+    const n = (r.new_json ? JSON.parse(r.new_json) : null) as Record<string, string> | null;
+    for (const [k, v] of Object.entries(o ?? {})) if (v && n?.[k] !== v) gone.add(`${k}\n${v}`);
+  }
+  return (key, value) => gone.has(`${key}\n${value}`);
+}
+
 /** This analysis's proposals by state (what is left to write, written, undone). */
 export function repairCounts(
   db: Database.Database,
@@ -259,7 +362,8 @@ export function repairCounts(
   for (const r of db
     .prepare(
       `SELECT state, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-       WHERE stage = 2 AND library_id = ? AND field IN ('identifiers', 'publisher') AND analysis_id = ?
+       WHERE stage = 2 AND library_id = ? AND field IN ('identifiers', 'publisher', 'sort', 'author_sort')
+         AND analysis_id = ?
        GROUP BY state`,
     )
     .all(libraryId, analysisId) as { state: string; n: number }[])
@@ -289,7 +393,7 @@ export interface RepairWriteDeps {
  */
 export function openRepairAnalyses(db: Database.Database, libraryId: string): string[] {
   const out = new Set<string>();
-  for (const field of ['identifiers', 'publisher'])
+  for (const field of ['identifiers', 'publisher', ...SORT_KEYS])
     for (const r of db
       .prepare(
         `SELECT DISTINCT analysis_id FROM proposed_changes INDEXED BY proposed_changes_counts

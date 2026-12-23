@@ -352,6 +352,10 @@ describe('the quarantine trim: a whole round (server and sidecar)', () => {
     closers.push(() => p.stop());
     const lock = new DiskLock();
     const pace = new DiskPace({ settings: () => getSettings(db).disk, procDir: p.dir });
+    // The report doesn't wait for the pace's own note of it; the test does.
+    let noted: Promise<void> = Promise.resolve();
+    const end = pace.end.bind(pace);
+    pace.end = (owner, bytes) => (noted = end(owner, bytes));
     const trim = new QuarantineTrim({
       db,
       lock,
@@ -389,7 +393,7 @@ describe('the quarantine trim: a whole round (server and sidecar)', () => {
       if (!b) return null;
       const results = await worker.process(b as never);
       trim.report(b.id, results as never);
-      await new Promise((r) => setTimeout(r, 20));
+      await noted;
       return b;
     };
     const until = async (cond: () => boolean, n = 200) => {

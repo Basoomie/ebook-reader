@@ -13,7 +13,9 @@ export class BookmarkManagerContinuous implements BookmarkManager {
   constructor(
     private calculator: CharacterStatsCalculator,
     private window: Window,
-    private firstDimensionMargin: number
+    private firstDimensionMargin: number,
+    /** The count a jump goes to: a resize right after it must return there. */
+    private onJump?: (exploredCharCount: number) => void
   ) {}
 
   scrollToBookmark(bookmarkData: BooksDbBookmarkData, customReadingPointScrollOffset = 0) {
@@ -29,6 +31,7 @@ export class BookmarkManagerContinuous implements BookmarkManager {
       scrollToData.top -= customReadingPointScrollOffset;
     }
 
+    this.onJump?.(bookmarkData.exploredCharCount ?? 0);
     this.window.scrollTo(scrollToData);
   }
 
