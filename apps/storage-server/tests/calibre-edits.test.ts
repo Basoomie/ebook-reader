@@ -1289,5 +1289,15 @@ describe('the user’s edits through the apply sidecar', () => {
         'u',
       ),
     ).toMatch(/calibre_seen_changes_book/);
+    // Asked on every round: the marked languages (reader-language/book-marks.ts).
+    const marks = env.db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT COUNT(*), MAX(rev) FROM sync_records
+         WHERE user_id IN (SELECT id FROM users) AND kind = 'book-language'`,
+      )
+      .all() as { detail: string }[];
+    expect(marks.map((r) => r.detail).join(' | ')).toMatch(
+      /SEARCH sync_records USING .*\(user_id=\? AND kind=\?\)/,
+    );
   });
 });

@@ -86,7 +86,8 @@ export class BookLanguageMarks {
     if (!cleanup) return 0;
     const marks = this.deps.main
       .prepare(
-        `SELECT COUNT(*) AS n, MAX(rev) AS rev FROM sync_records WHERE kind = '${BOOK_LANGUAGE_KIND}'`,
+        `SELECT COUNT(*) AS n, MAX(rev) AS rev FROM sync_records
+         WHERE user_id IN (SELECT id FROM users) AND kind = '${BOOK_LANGUAGE_KIND}'`,
       )
       .get() as { n: number; rev: number | null };
     const yours = cleanup.db
@@ -118,7 +119,8 @@ export class BookLanguageMarks {
     return this.deps.main
       .prepare(
         `SELECT user_id, id, updated_at, received_at, json_extract(data, '$.language') AS language
-         FROM sync_records WHERE kind = '${BOOK_LANGUAGE_KIND}' AND deleted_at IS NULL
+         FROM sync_records
+         WHERE user_id IN (SELECT id FROM users) AND kind = '${BOOK_LANGUAGE_KIND}' AND deleted_at IS NULL
            ${bookId ? 'AND id = ?' : ''} ORDER BY updated_at`,
       )
       .all(...(bookId ? [bookId] : [])) as Mark[];

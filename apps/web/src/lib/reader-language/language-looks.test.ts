@@ -76,6 +76,9 @@ describe('the list of languages', () => {
     const offered = addableLanguages({ de: { same: 'en' } }).map((l) => l.id);
     expect(offered).toEqual(expect.arrayContaining(['fr', 'ko', 'zh']));
     for (const id of ['ja', 'en', 'de', 'ar', 'he']) expect(offered).not.toContain(id);
+    // Two codes the browser gives one name are one choice.
+    const names = addableLanguages({}).map((l) => l.label);
+    expect(names).toEqual([...new Set(names)]);
   });
 });
 
