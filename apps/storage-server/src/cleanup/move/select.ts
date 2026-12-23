@@ -44,15 +44,24 @@ export interface ReaderFacts {
   chars: number | null;
   /** Why there is no trusted count (null when there is one). */
   noCount: 'not_counted' | 'count_failed' | 'other_file' | null;
+  /** The counter's own words for a failed count (null otherwise). */
+  countError?: string | null;
   hasData: boolean;
 }
 
-export type HoldReason = 'real_text' | 'no_epub' | 'no_count' | 'too_long' | 'not_in_reader';
+export type HoldReason =
+  | 'real_text'
+  | 'no_epub'
+  | 'no_count'
+  | 'incomplete'
+  | 'too_long'
+  | 'not_in_reader';
 
 export const HOLD_TEXT: Record<HoldReason, string> = {
   real_text: 'Its character count shows real text',
   no_epub: 'It has no EPUB (the reader shows EPUB only)',
   no_count: "The reader hasn't counted this file's characters",
+  incomplete: 'Its file lacks files it lists (pages or pictures), so the reader could not count it',
   too_long: 'Its title or author would make a Calibre folder or file name the disk refuses',
   not_in_reader: "The reader's index doesn't have this book",
 };
@@ -79,6 +88,13 @@ export function decideMove(
   });
   if (!c.epubPath) return out('no_epub', `Formats: ${c.formats.join(', ') || 'none'}`);
   if (!reader) return out('not_in_reader');
+  if (reader.chars === null && reader.noCount === 'count_failed') {
+    // The counter names a file the EPUB lists but doesn't contain: the file itself is
+    // incomplete (2026-12-23: 26 such books, each missing 1 to 1,158 of its listed files, among
+    // them light novels holding only their illustrations). Moved, it would still be incomplete.
+    const missing = /^item (.+) not found$/.exec(reader.countError ?? '');
+    if (missing) return out('incomplete', `Missing: ${missing[1]}`);
+  }
   if (reader.chars === null)
     return out(
       'no_count',
@@ -225,13 +241,15 @@ export function readReaderFacts(
     status: string | null;
     characters: number | null;
     file_bytes: number | null;
+    error: string | null;
   }[] = [];
   for (let i = 0; i < uuids.length; i += 400) {
     const chunk = uuids.slice(i, i + 400);
     rows.push(
       ...(main
         .prepare(
-          `SELECT s.id, s.book_id, s.calibre_uuid, s.file_size, c.status, c.characters, c.file_bytes
+          `SELECT s.id, s.book_id, s.calibre_uuid, s.file_size, c.status, c.characters, c.file_bytes,
+             c.error
            FROM book_sources s LEFT JOIN char_counts c ON c.book_id = s.book_id
            WHERE s.library_id = ? AND s.kind = 'calibre' AND s.missing_at IS NULL
              AND s.calibre_uuid IN (${chunk.map(() => '?').join(',')})`,
@@ -254,6 +272,7 @@ export function readReaderFacts(
       bookId: r.book_id,
       chars,
       noCount,
+      countError: noCount === 'count_failed' ? r.error : null,
       hasData: data.has(r.book_id),
     });
   }

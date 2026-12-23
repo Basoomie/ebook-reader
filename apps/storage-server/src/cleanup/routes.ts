@@ -2457,9 +2457,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const p = service.move.state().progress;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
-    const reason = ['real_text', 'no_epub', 'no_count', 'too_long', 'not_in_reader'].includes(
-      q.reason ?? '',
-    )
+    const reason = [
+      'real_text',
+      'no_epub',
+      'no_count',
+      'incomplete',
+      'too_long',
+      'not_in_reader',
+    ].includes(q.reason ?? '')
       ? (q.reason as Parameters<typeof service.move.heldList>[4])
       : undefined;
     res.json(
