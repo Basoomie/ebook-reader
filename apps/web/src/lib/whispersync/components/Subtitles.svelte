@@ -1,6 +1,6 @@
 <script lang="ts">
 	// vendored from ttu-whispersync — MIT License — https://github.com/Renji-XD/ttu-whispersync
-	import { lookStorageKey } from '$lib/reader-language/book-look';
+	import { storedLook } from '$lib/reader-language/book-look';
 	import ActionButtonList from './ActionButtonList.svelte';
 	import { Action, executeAction } from '../lib/actions';
 	import type { MouseEventWithElement, PointerEventWithElement, Subtitle } from '../lib/general';
@@ -133,13 +133,13 @@
 		actionListOfSubtitles$,
 	} = settings$;
 	const font = $subtitlesCopyFontFamily$
-		? window.localStorage.getItem(lookStorageKey('fontFamilyGroupOne')) || 'Noto Serif JP'
+		? storedLook('fontFamilyGroupOne') || 'Noto Serif JP'
 		: $subtitlesFontFamily$;
 	const fontSize = $subtitlesCopyFontSize$
-		? Number.parseInt(window.localStorage.getItem(lookStorageKey('fontSize')) || '16', 10)
+		? Number.parseInt(storedLook('fontSize') || '16', 10)
 		: $subtitlesFontSize$;
 	const lineHeight = $subtitlesCopyLineHeight$
-		? Number.parseFloat(window.localStorage.getItem(lookStorageKey('lineHeight')) || '1.65')
+		? Number.parseFloat(storedLook('lineHeight') || '1.65')
 		: $subtitlesLineHeight$;
 
 	let virtualizer: Readable<SvelteVirtualizer<HTMLDivElement, HTMLDivElement>>;

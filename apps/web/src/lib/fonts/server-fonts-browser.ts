@@ -16,7 +16,8 @@ import {
   type FaceRegistry,
   type FontRecordLike
 } from '$lib/fonts/server-fonts';
-import { fontFamilyGroupOne$, fontFamilyGroupTwo$ } from '$lib/data/store';
+import { customThemes$, fontFamilyGroupOne$, fontFamilyGroupTwo$ } from '$lib/data/store';
+import { withoutFont } from '$lib/reader-language/theme-look';
 import { LibraryApi } from '$lib/library/api';
 import { getLibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
@@ -113,7 +114,10 @@ export async function fontApi(): Promise<LibraryApi | null> {
   );
 }
 
-/** A deleted font this device uses: back to the bundled default, as the old dialog did. */
+/**
+ * A deleted font this device uses: back to the bundled default, as the old dialog did. The
+ * themes that name it no longer set a font.
+ */
 function resetDeletedFont(name: string): void {
   for (const [subject, fallback] of [
     [fontFamilyGroupOne$, APPEARANCE_SETTINGS.fontFamilyGroupOne.defaultValue as string],
@@ -124,6 +128,8 @@ function resetDeletedFont(name: string): void {
       subject.next(fallback);
     }
   }
+  const themes = withoutFont(customThemes$.getValue(), name);
+  if (themes) customThemes$.next(themes);
 }
 
 export const serverFonts = new ServerFonts({

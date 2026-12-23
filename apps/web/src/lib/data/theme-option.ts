@@ -22,9 +22,9 @@ export interface ThemeOption {
 }
 
 /**
- * WP10d: a custom theme may also carry a font and a size. They are applied to the device's
- * own settings when the theme becomes the active one (by hand or by the system); after that
- * the settings can be changed freely. Built-in themes are colours only.
+ * A custom theme may also carry a font and a size for each language. They are laid over the
+ * device's own settings while the theme is the active one (lib/reader-language/theme-look.ts)
+ * and never written into them. Built-in themes are colours only.
  */
 export interface ThemeTypography {
   fontFamilyGroupOne?: string;
@@ -32,7 +32,9 @@ export interface ThemeTypography {
   fontSize?: number;
 }
 
-export type CustomTheme = ThemeOption & ThemeTypography;
+/** The theme's own font and size are Japanese's; the other languages' are in `languages`. */
+export type CustomTheme = ThemeOption &
+  ThemeTypography & { languages?: Record<string, ThemeTypography> };
 
 export const THEME_COLOR_KEYS: (keyof ThemeOption)[] = [
   'fontColor',

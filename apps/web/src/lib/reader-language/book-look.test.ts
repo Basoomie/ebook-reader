@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { BehaviorSubject, type Observable } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as store from '$lib/data/store';
 import * as bookLook from './book-look';
 
@@ -15,7 +15,7 @@ type Setting = {
   next(v: unknown): void;
   set(v: unknown): void;
 } & Observable<unknown>;
-const { BOOK_LOOK_KEYS, JAPANESE_LOOK, lookOfLanguage, lookStorageKey, useLook } = bookLook;
+const { BOOK_LOOK_KEYS, JAPANESE_LOOK, lookOfLanguage, useLook } = bookLook;
 const ofStore = (key: string) => (store as never as Record<string, Setting>)[`${key}$`];
 const ofBook = (key: string) => (bookLook as never as Record<string, Setting>)[`${key}$`];
 /** Another value of the setting's own type. */
@@ -41,7 +41,6 @@ describe('the open book’s look, with Japanese only', () => {
     expect(seen).toEqual([before, other(before), before, other(before)]);
     ofStore(key).next(before);
     sub.unsubscribe();
-    expect(lookStorageKey(key)).toBe(key);
   });
 
   it('gives every language Japanese’s look', () => {
@@ -59,6 +58,7 @@ describe('a look of another language', () => {
     const japanese = store.fontSize$.getValue();
 
     useLook({
+      language: 'en',
       settings: { ...JAPANESE_LOOK.settings, fontSize: size as never },
       storageKey: (key) => `en.${key}`
     });
@@ -66,12 +66,76 @@ describe('a look of another language', () => {
 
     expect(seen).toEqual([japanese, 18, 19]);
     expect(store.fontSize$.getValue()).toBe(japanese);
-    expect(lookStorageKey('fontSize')).toBe('en.fontSize');
 
     store.fontSize$.next(japanese + 1);
     expect(seen).toEqual([japanese, 18, 19]);
     store.fontSize$.next(japanese);
     sub.unsubscribe();
+  });
+});
+
+describe('a theme with a font or a size', () => {
+  const theme = (set: object) => set as never;
+
+  afterEach(() => {
+    store.theme$.next('light-theme');
+    store.customThemes$.next({});
+    vi.unstubAllGlobals();
+  });
+
+  it('is laid over the own values while it is on, and never written into them', () => {
+    const own = store.fontSize$.getValue();
+    const font = store.fontFamilyGroupOne$.getValue();
+    const second = store.fontFamilyGroupTwo$.getValue();
+    const seen: unknown[] = [];
+    const set: unknown[] = [];
+    const subs = [
+      bookLook.fontSize$.subscribe((v) => seen.push(v)),
+      bookLook.setByTheme$.subscribe((v) => set.push(v))
+    ];
+    store.customThemes$.next({
+      night: theme({ fontFamilyGroupOne: 'Klee One', fontSize: 31 }),
+      plain: theme({}),
+      english: theme({ languages: { en: { fontSize: 44 } } })
+    });
+    store.theme$.next('plain');
+    store.theme$.next('english');
+    expect(seen).toEqual([own]);
+
+    store.theme$.next('night');
+    expect(bookLook.fontSize$.getValue()).toBe(31);
+    expect(bookLook.fontFamilyGroupOne$.getValue()).toBe('Klee One');
+    expect(bookLook.fontFamilyGroupTwo$.getValue()).toBe(second);
+    expect(set.at(-1)).toEqual({ theme: 'night', keys: ['fontFamilyGroupOne', 'fontSize'] });
+
+    // Changed only in the theme (decision D).
+    bookLook.fontSize$.next(50);
+    expect(bookLook.fontSize$.getValue()).toBe(31);
+    expect(store.fontSize$.getValue()).toBe(own);
+    expect(store.fontFamilyGroupOne$.getValue()).toBe(font);
+    store.customThemes$.next({ night: theme({ fontSize: 33 }) });
+    expect(bookLook.fontFamilyGroupOne$.getValue()).toBe(font);
+
+    // E-ink mode sets the theme aside.
+    store.einkMode$.next(true);
+    expect(set.at(-1)).toBeNull();
+    store.einkMode$.next(false);
+
+    store.theme$.next('light-theme');
+    expect(seen).toEqual([own, 31, 33, own, 33, own]);
+    expect(set.at(-1)).toBeNull();
+    subs.forEach((sub) => sub.unsubscribe());
+  });
+
+  it('whispersync reads the theme’s value where it is set, else what is stored', () => {
+    const stored: Record<string, string> = { fontSize: '22', lineHeight: '1.8' };
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => stored[key] ?? null } });
+    store.customThemes$.next({ night: theme({ fontSize: 31 }) });
+    expect(bookLook.storedLook('fontSize')).toBe('22');
+    store.theme$.next('night');
+    expect(bookLook.storedLook('fontSize')).toBe('31');
+    expect(bookLook.storedLook('lineHeight')).toBe('1.8');
+    expect(bookLook.storedLook('fontFamilyGroupOne')).toBeNull();
   });
 });
 

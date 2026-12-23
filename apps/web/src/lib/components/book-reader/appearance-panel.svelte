@@ -8,6 +8,7 @@
   import PanelDismiss from '$lib/components/modal/panel-dismiss.svelte';
   import { readerPanelSwipe, sheetSwipe } from '$lib/components/modal/sheet-swipe';
   import { createEventDispatcher, onMount } from 'svelte';
+  import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
   import ButtonToggleGroup from '$lib/components/button-toggle-group/button-toggle-group.svelte';
   import { optionsForToggle } from '$lib/components/button-toggle-group/toggle-option';
   import { availableFontNames, LocalFont } from '$lib/data/fonts';
@@ -30,6 +31,7 @@
     hideFurigana$,
     lineHeight$,
     secondDimensionMaxValue$,
+    setByTheme$,
     textIndentation$,
     writingMode$
   } from '$lib/reader-language/book-look';
@@ -55,6 +57,9 @@
   // On wide screens the panel leaves the start of the page visible: vertical text starts on
   // the right, so the panel docks on the left there.
   $: dockLeft = $writingMode$ === 'vertical-rl';
+
+  // The font, second font and size the active theme sets: changed only in the theme.
+  $: locked = $setByTheme$?.keys ?? [];
 
   onMount(() => panelEl?.focus());
 
@@ -216,11 +221,17 @@
   </div>
 
   <h3 class="mt-4 mb-1 font-medium">Text</h3>
+  {#if $setByTheme$}
+    <div class="mb-2">
+      <ThemeSetNote theme={$setByTheme$.theme} keys={locked} existingThemes={optionsForTheme} />
+    </div>
+  {/if}
   <label class="mb-2 block">
     <span class="block text-sm">Font</span>
     <select
       class="{box} w-full"
       bind:value={$fontFamilyGroupOne$}
+      disabled={locked.includes('fontFamilyGroupOne')}
       data-testid="appearance-font-one"
     >
       {#each fontChoicesOne as font (font)}
@@ -230,7 +241,12 @@
   </label>
   <label class="mb-2 block">
     <span class="block text-sm">Second font (headings, emphasis)</span>
-    <select class="{box} w-full" bind:value={$fontFamilyGroupTwo$}>
+    <select
+      class="{box} w-full"
+      bind:value={$fontFamilyGroupTwo$}
+      disabled={locked.includes('fontFamilyGroupTwo')}
+      data-testid="appearance-font-two"
+    >
       {#each fontChoicesTwo as font (font)}
         <option value={font}>{font}</option>
       {/each}
@@ -242,6 +258,7 @@
       class={stepButton}
       aria-label="Smaller"
       data-testid="appearance-size-down"
+      disabled={locked.includes('fontSize')}
       on:click={() => step(fontSize$, -1, 8, 80)}>−</button
     >
     <span class="text-center" data-testid="appearance-size">{$fontSize$}</span>
@@ -249,6 +266,7 @@
       class={stepButton}
       aria-label="Larger"
       data-testid="appearance-size-up"
+      disabled={locked.includes('fontSize')}
       on:click={() => step(fontSize$, 1, 8, 80)}>+</button
     >
     <span>Line height</span>
