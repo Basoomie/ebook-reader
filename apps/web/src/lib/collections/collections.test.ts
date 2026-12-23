@@ -25,8 +25,10 @@ import {
   getCollectionsView,
   moveBookBy,
   moveBooks,
+  placeBook,
   removeBooks,
   renameCollection,
+  setCollectionAddTo,
   setCollectionQuery,
   viewFrom,
   type CollectionsDeps
@@ -234,6 +236,48 @@ describe('collections service', () => {
     // Added again: at the end, not at its old place.
     await addBooks(id, ['b1'], t.deps);
     expect(await t.order(id)).toEqual(['b2', 'b3', 'b4', 'b1']);
+  });
+
+  it('adds books at the top when the collection says so, in the order given', async () => {
+    const t = await setup();
+    const id = await createCollection({ name: 'Q', type: 'manual', addTo: 'top' }, t.deps);
+    await addBooks(id, ['b1', 'b2'], t.deps);
+    await addBooks(id, ['b3', 'b4', 'b1'], t.deps);
+    expect(await t.order(id)).toEqual(['b3', 'b4', 'b1', 'b2']);
+    // Renaming keeps the choice.
+    await renameCollection(id, 'R', t.deps);
+    expect((await getCollectionsView(t.deps)).collections[0]).toMatchObject({ addTo: 'top' });
+    await setCollectionAddTo(id, 'bottom', t.deps);
+    await addBooks(id, ['b5'], t.deps);
+    expect(await t.order(id)).toEqual(['b3', 'b4', 'b1', 'b2', 'b5']);
+    await setCollectionAddTo(id, 'top', t.deps);
+    expect(await t.order(id)).toEqual(['b3', 'b4', 'b1', 'b2', 'b5']);
+    await addBooks(id, ['b6'], t.deps);
+    expect((await t.order(id))[0]).toBe('b6');
+    const smart = await createCollection({ name: 'S', type: 'smart', query: 'x' }, t.deps);
+    await expect(setCollectionAddTo(smart, 'top', t.deps)).rejects.toThrow(CollectionError);
+  });
+
+  it('places a book between the ones on screen when others are not shown', async () => {
+    const t = await setup();
+    const id = await createCollection({ name: 'Q', type: 'manual' }, t.deps);
+    // gone1 and gone2 left the library: the screen shows b1 b2 b3 b4.
+    await addBooks(id, ['gone1', 'b1', 'gone2', 'b2', 'b3', 'b4'], t.deps);
+    const shown = new Set(['b1', 'b2', 'b3', 'b4']);
+    const onScreen = async () => (await t.order(id)).filter((b) => shown.has(b));
+    await placeBook(id, 'b4', { before: 'b1', after: 'b2' }, t.deps);
+    expect(await onScreen()).toEqual(['b1', 'b4', 'b2', 'b3']);
+    await placeBook(id, 'b3', { before: null, after: 'b1' }, t.deps);
+    expect(await onScreen()).toEqual(['b3', 'b1', 'b4', 'b2']);
+    await placeBook(id, 'b3', { before: 'b2', after: null }, t.deps);
+    expect(await onScreen()).toEqual(['b1', 'b4', 'b2', 'b3']);
+    // One step always passes a book that is shown.
+    await moveBookBy(id, 'b2', -1, t.deps, shown);
+    await moveBookBy(id, 'b2', -1, t.deps, shown);
+    expect(await onScreen()).toEqual(['b2', 'b1', 'b4', 'b3']);
+    await moveBookBy(id, 'b2', 1, t.deps, shown);
+    expect(await onScreen()).toEqual(['b1', 'b2', 'b4', 'b3']);
+    expect((await t.order(id)).length).toBe(6);
   });
 
   it('refuses books for a saved search and a deleted collection', async () => {

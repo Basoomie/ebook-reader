@@ -4,7 +4,12 @@
   import { formatBookCharCount } from '$lib/library/char-counts';
   import { authorHref, bookDetailsHref } from '$lib/library/format';
   import { STATUS_LABELS, finishedReadThroughs, type BookState } from '$lib/sync/book-state';
-  import { faDownload, faHeadphones, faStar } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faDownload,
+    faEllipsisVertical,
+    faHeadphones,
+    faStar
+  } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
   import CoverImage from './cover-image.svelte';
@@ -22,6 +27,8 @@
   /** Multi-select: a tap selects instead of opening. */
   export let selectMode = false;
   export let selected = false;
+  /** Reordering a collection (2026-12-22): a tap or the ⋮ asks for the move menu, no links. */
+  export let reordering = false;
   /** WP7a: the cover is hidden (blur rules) and not revealed yet. */
   export let blurred = false;
   /** WP7a: "42%", "Finished" or null. */
@@ -38,10 +45,12 @@
     state: CatalogBook;
     collect: CatalogBook;
     remove: CatalogBook;
+    arrange: CatalogBook;
   }>();
 
   function onClick(ev: MouseEvent) {
-    if (selectMode) dispatch('toggle', { book, shift: ev.shiftKey });
+    if (reordering) dispatch('arrange', book);
+    else if (selectMode) dispatch('toggle', { book, shift: ev.shiftKey });
     else if (blurred) dispatch('reveal', book);
     else dispatch('open', book);
   }
@@ -81,7 +90,11 @@
   <button
     class="c-focus absolute inset-0 h-full w-full text-left"
     aria-pressed={selectMode ? selected : undefined}
-    aria-label={blurred && !selectMode ? `Show cover: ${book.title}` : book.title}
+    aria-label={reordering
+      ? `Move: ${book.title}`
+      : blurred && !selectMode
+        ? `Show cover: ${book.title}`
+        : book.title}
     data-testid="row-open"
     on:click={onClick}
   />
@@ -114,9 +127,9 @@
         <div class="truncate text-sm">
           {#each book.authors as author, i (i)}<a
               class="c-link relative z-10"
-              class:pointer-events-none={selectMode}
+              class:pointer-events-none={selectMode || reordering}
               href={authorLink(author.name)}
-              tabindex={selectMode ? -1 : undefined}
+              tabindex={selectMode || reordering ? -1 : undefined}
               data-testid="author-link">{author.name}</a
             >{i < book.authors.length - 1 ? ', ' : ''}{/each}
         </div>
@@ -160,7 +173,20 @@
       {/if}
     {/if}
   </div>
-  {#if !selectMode}
+  {#if reordering}
+    <div class="relative z-10 shrink-0">
+      <button
+        type="button"
+        class="c-btn c-btn-ghost c-btn-icon"
+        title="Move or remove"
+        aria-label="Move or remove: {book.title}"
+        data-testid="reorder-more"
+        on:click={() => dispatch('arrange', book)}
+      >
+        <Fa icon={faEllipsisVertical} />
+      </button>
+    </div>
+  {:else if !selectMode}
     <div class="relative z-10 shrink-0">
       <LibraryBookMenu
         title={book.title}

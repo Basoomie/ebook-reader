@@ -403,9 +403,16 @@ describe('OfflineCatalog', () => {
       books: [s3, s1, s0, other, gone],
       states: new Map([['s1', state('s1', { status: 'completed' })]]),
       collections: [
-        { id: 'list1', name: 'L', type: 'manual', query: null, updatedAt: 1 },
-        { id: 'smart1', name: 'S', type: 'smart', query: 'status:completed', updatedAt: 1 },
-        { id: 'bad', name: 'B', type: 'smart', query: '/usr/bin', updatedAt: 1 }
+        { id: 'list1', name: 'L', type: 'manual', query: null, addTo: 'bottom', updatedAt: 1 },
+        {
+          id: 'smart1',
+          name: 'S',
+          type: 'smart',
+          query: 'status:completed',
+          addTo: 'bottom',
+          updatedAt: 1
+        },
+        { id: 'bad', name: 'B', type: 'smart', query: '/usr/bin', addTo: 'bottom', updatedAt: 1 }
       ],
       items
     })

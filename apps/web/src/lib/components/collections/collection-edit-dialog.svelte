@@ -1,10 +1,11 @@
 <script lang="ts" context="module">
-  import type { CollectionType } from '$lib/collections/collections';
+  import type { AddTo, CollectionType } from '$lib/collections/collections';
 
   export interface CollectionEditValues {
     name: string;
     type: CollectionType;
     query: string;
+    addTo: AddTo;
   }
 </script>
 
@@ -37,6 +38,8 @@
   const formId = `collection-edit-${Math.random().toString(36).slice(2, 10)}`;
   const initial = { name, type, query };
 
+  /** New manual collections: where added books land. */
+  let addTo: AddTo = 'bottom';
   let error = '';
   let busy = false;
   let done = false;
@@ -45,7 +48,8 @@
     !done &&
     (name.trim() !== initial.name.trim() ||
       query.trim() !== initial.query.trim() ||
-      type !== initial.type);
+      type !== initial.type ||
+      addTo !== 'bottom');
 
   function answer(id: string | undefined) {
     if (done) return;
@@ -66,7 +70,7 @@
     busy = true;
     error = '';
     try {
-      answer(await save({ name: name.trim(), type, query: query.trim() }));
+      answer(await save({ name: name.trim(), type, query: query.trim(), addTo }));
     } catch (e) {
       error = `Not saved: ${(e as Error)?.message ?? e}`;
     } finally {
@@ -125,6 +129,31 @@
             ? 'Books you add yourself, in your own order, like a reading queue. Add them from the Library or the reader.'
             : 'Always shows the books that match a search right now.'}
         </p>
+      </div>
+    {/if}
+    {#if mode === 'new' && type === 'manual'}
+      <div class="c-modal-field">
+        <span class="c-modal-label" id="{formId}-add-to">Add new books to the</span>
+        <div>
+          <div class="c-choice" role="group" aria-labelledby="{formId}-add-to">
+            <button
+              type="button"
+              aria-pressed={addTo === 'bottom'}
+              data-testid="collection-add-bottom"
+              on:click={() => (addTo = 'bottom')}
+            >
+              Bottom
+            </button>
+            <button
+              type="button"
+              aria-pressed={addTo === 'top'}
+              data-testid="collection-add-top"
+              on:click={() => (addTo = 'top')}
+            >
+              Top
+            </button>
+          </div>
+        </div>
       </div>
     {/if}
     {#if type === 'smart' && mode !== 'rename'}
