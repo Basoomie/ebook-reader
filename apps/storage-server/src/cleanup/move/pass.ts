@@ -271,8 +271,8 @@ export class MovePass {
     const targetFolder = settings.move.targetFolder;
     const sourceFolder = getLibrary(this.deps.main, lib)?.folder ?? lib;
     const rowsOf = this.db.prepare(
-      `SELECT id, class, state, decided_by, batch_id, source, analysis_id FROM proposed_changes
-       WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
+      `SELECT id, class, state, decided_by, batch_id, source, analysis_id, evidence_json
+       FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
          AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')`,
     );
     const undone = this.db.prepare(
@@ -315,7 +315,12 @@ export class MovePass {
           readerHasData: d.reader?.hasData ?? false,
           targetLibraryId: target,
         };
-        if (again)
+        const same =
+          again !== null &&
+          again.analysis_id === analysisId &&
+          again.class === (d.hold ? 'review' : 'auto') &&
+          again.evidence_json === JSON.stringify(ev);
+        if (again && !same)
           redecide.run(
             JSON.stringify(sourceFolder),
             JSON.stringify(targetFolder),
@@ -326,7 +331,7 @@ export class MovePass {
             now,
             again.id,
           );
-        else
+        else if (!again)
           insert.run(
             lib,
             c.calibreId,
@@ -711,6 +716,7 @@ interface OpenMoveRow {
   batch_id: string | null;
   source: string;
   analysis_id: string;
+  evidence_json?: string;
 }
 
 export const UNTAGGED_REASON = 'No longer tagged マンガ or 画像のみ in this library';

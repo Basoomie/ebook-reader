@@ -128,6 +128,15 @@ describe('held books of every run', () => {
     ]);
     const list = pass.heldList(lib, 2);
     expect(list.books.map((b) => b.uuid)).toEqual(['u2']);
+
+    // The same decision in a later round writes nothing.
+    const stamp = () =>
+      env.cleanupDb
+        .prepare('SELECT updated_at AS t FROM proposed_changes WHERE id = ?')
+        .get(row('u2')[0].id) as { t: number };
+    const t0 = stamp().t;
+    pass.propose(lib, target, 'move:2', [held('u2')], t0 + 60_000);
+    expect(stamp().t).toBe(t0);
   });
 
   it('never decides again a book that has another open or finished move row', () => {
