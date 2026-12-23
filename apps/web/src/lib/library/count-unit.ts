@@ -10,15 +10,16 @@ import { writableArrayLocalStorageSubject } from '$lib/data/internal/writable-ob
  * Which unit a book's length and reading are shown in (English library, part G;
  * english-library-plan.md section 5, the user's answers of 2026-12-03).
  *
- * - A library book counts in words when its library's language is one of `wordCountLanguages$`
- *   (a synced global setting, English by default); else in characters, as before.
- * - A book only on this device follows its own EPUB language tag (Q14c); characters when it has
- *   none or one not in the list.
+ * - A book counts in words when its own language is one of `wordCountLanguages$` (a synced global
+ *   setting, English by default); else in characters. The library it is in is never looked at
+ *   (docs/design/reader-languages.md section 18): the server decides it for the Library
+ *   (storage server counts/book-languages.ts), the reader by the same rule for the open book
+ *   (lib/reader-language/book-language.ts).
  * - Places, progress records and stored stats stay in characters for every book. Words read are
  *   characters read × the book's words ÷ its characters (Q14b).
  *
  * The server reads the same setting (`global:wordCountLanguages`, storage server
- * counts/word-units.ts): it counts words for the books of those libraries and answers `words:`.
+ * counts/word-units.ts): it counts words for the books in those languages and answers `words:`.
  */
 
 export type CountUnit = 'chars' | 'words';
@@ -35,7 +36,7 @@ export function primaryLanguage(tag: string | null | undefined): string {
   return tag.trim().split(/[-_]/)[0].toLowerCase();
 }
 
-/** The unit of a book whose language (its library's, or its own EPUB tag) is `language`. */
+/** The unit of a book whose language is `language`. */
 export function unitOfLanguage(
   language: string | null | undefined,
   wordLanguages: readonly string[]

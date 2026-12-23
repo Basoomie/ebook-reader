@@ -55,7 +55,7 @@ export interface MatchContext {
   figure?(book: CatalogBook, key: FigureKey): number | null;
   seriesTab?: boolean;
   /**
-   * English library part G: the unit the book counts in (its library's language and the
+   * English library part G: the unit the book counts in (its own language and the
    * wordCountLanguages setting). Absent: a book with a word count counts in words.
    */
   unitOf?(book: CatalogBook): CountUnit;

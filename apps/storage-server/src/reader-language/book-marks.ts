@@ -16,9 +16,10 @@ import { normalizeLangCode, shortLangCode } from '../catalog/tag-terms';
 import type { CleanupService } from '../cleanup/cleanup-service';
 import { bookOfUuid, bookRef, catalogValues, type BookRef } from '../cleanup/edits/catalog';
 import { EDIT_STAGE } from '../cleanup/field-stages';
+import { BOOK_LANGUAGE_MARK_KIND } from '../counts/book-languages';
 import type { SyncStore } from '../sync/store';
 
-export const BOOK_LANGUAGE_KIND = 'book-language';
+export const BOOK_LANGUAGE_KIND = BOOK_LANGUAGE_MARK_KIND;
 const DEVICE_SEED = 'book-language-device';
 /** A mark Calibre didn't take is tried again, this many times at most and this far apart. */
 const TRIES = 3;

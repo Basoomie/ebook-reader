@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: c19953646af7929c
+ * build: 6266e1f5e7e2a114
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -1202,7 +1202,7 @@ function Deflate() {
     let prevlen = -1;
     let curlen;
     let nextlen = tree[0 * 2 + 1];
-    let count = 0;
+    let count2 = 0;
     let max_count = 7;
     let min_count = 4;
     if (nextlen === 0) {
@@ -1213,20 +1213,20 @@ function Deflate() {
     for (let n = 0; n <= max_code; n++) {
       curlen = nextlen;
       nextlen = tree[(n + 1) * 2 + 1];
-      if (++count < max_count && curlen == nextlen) {
+      if (++count2 < max_count && curlen == nextlen) {
         continue;
-      } else if (count < min_count) {
-        bl_tree[curlen * 2] += count;
+      } else if (count2 < min_count) {
+        bl_tree[curlen * 2] += count2;
       } else if (curlen !== 0) {
         if (curlen != prevlen)
           bl_tree[curlen * 2]++;
         bl_tree[REP_3_6 * 2]++;
-      } else if (count <= 10) {
+      } else if (count2 <= 10) {
         bl_tree[REPZ_3_10 * 2]++;
       } else {
         bl_tree[REPZ_11_138 * 2]++;
       }
-      count = 0;
+      count2 = 0;
       prevlen = curlen;
       if (nextlen === 0) {
         max_count = 138;
@@ -1286,7 +1286,7 @@ function Deflate() {
     let prevlen = -1;
     let curlen;
     let nextlen = tree[0 * 2 + 1];
-    let count = 0;
+    let count2 = 0;
     let max_count = 7;
     let min_count = 4;
     if (nextlen === 0) {
@@ -1296,27 +1296,27 @@ function Deflate() {
     for (n = 0; n <= max_code; n++) {
       curlen = nextlen;
       nextlen = tree[(n + 1) * 2 + 1];
-      if (++count < max_count && curlen == nextlen) {
+      if (++count2 < max_count && curlen == nextlen) {
         continue;
-      } else if (count < min_count) {
+      } else if (count2 < min_count) {
         do {
           send_code(curlen, bl_tree);
-        } while (--count !== 0);
+        } while (--count2 !== 0);
       } else if (curlen !== 0) {
         if (curlen != prevlen) {
           send_code(curlen, bl_tree);
-          count--;
+          count2--;
         }
         send_code(REP_3_6, bl_tree);
-        send_bits(count - 3, 2);
-      } else if (count <= 10) {
+        send_bits(count2 - 3, 2);
+      } else if (count2 <= 10) {
         send_code(REPZ_3_10, bl_tree);
-        send_bits(count - 3, 3);
+        send_bits(count2 - 3, 3);
       } else {
         send_code(REPZ_11_138, bl_tree);
-        send_bits(count - 11, 7);
+        send_bits(count2 - 11, 7);
       }
-      count = 0;
+      count2 = 0;
       prevlen = curlen;
       if (nextlen === 0) {
         max_count = 138;
@@ -7101,9 +7101,9 @@ var misc = {
   importKey(password) {
     return new misc.hmacSha1(codec.bytes.toBits(password));
   },
-  pbkdf2(prf, salt, count, length) {
-    count = count || 1e4;
-    if (length < 0 || count < 0) {
+  pbkdf2(prf, salt, count2, length) {
+    count2 = count2 || 1e4;
+    if (length < 0 || count2 < 0) {
       throw new Error("invalid params to pbkdf2");
     }
     const byteLength = (length >> 5) + 1 << 2;
@@ -7115,7 +7115,7 @@ var misc = {
     salt = codec.bytes.toBits(salt);
     for (k = 1; outLength < (byteLength || 1); k++) {
       u = ui = prf.encrypt(b.concat(salt, [k]));
-      for (i = 1; i < count; i++) {
+      for (i = 1; i < count2; i++) {
         ui = prf.encrypt(ui);
         for (j = 0; j < ui.length; j++) {
           u[j] ^= ui[j];
@@ -8861,9 +8861,9 @@ function validateAmpersand(xmlData, i) {
     i++;
     return validateNumberAmpersand(xmlData, i);
   }
-  let count = 0;
-  for (; i < xmlData.length; i++, count++) {
-    if (xmlData[i].match(/\w/) && count < 20)
+  let count2 = 0;
+  for (; i < xmlData.length; i++, count2++) {
+    if (xmlData[i].match(/\w/) && count2 < 20)
       continue;
     if (xmlData[i] === ";")
       break;
@@ -11455,8 +11455,8 @@ var Matcher = class {
     const siblingKey = namespace ? `${namespace}:${tagName}` : tagName;
     const counter = siblings.get(siblingKey) || 0;
     let position = 0;
-    for (const count of siblings.values()) {
-      position += count;
+    for (const count2 of siblings.values()) {
+      position += count2;
     }
     siblings.set(siblingKey, counter + 1);
     const node = {
@@ -14850,6 +14850,13 @@ function countWordsInText(text) {
   while (WORD_RE.exec(text)) n++;
   return n;
 }
+function wordsInText(text) {
+  const out = [];
+  let m;
+  WORD_RE.lastIndex = 0;
+  while (m = WORD_RE.exec(text)) out.push(m[0]);
+  return out;
+}
 var BREAKS = /* @__PURE__ */ new Set([
   "ADDRESS",
   "ARTICLE",
@@ -14918,6 +14925,58 @@ function countWords(root) {
   return countWordsInText(wordText(root));
 }
 
+// src/lib/reader-language/text-language.ts
+var MIN_LETTERS = 5e3;
+var JAPANESE_SHARE = 0.5;
+var MIN_KANA_SHARE = 0.1;
+var ENGLISH_MAX_JAPANESE = 5e-3;
+var ENGLISH_COMMON_SHARE = 0.2;
+var COMMON_ENGLISH = new Set(
+  "the be to of and a in that have i it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new want because any these give day most us is was are were been has had did said".split(" ")
+);
+var KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+var KANJI = /\p{Script=Han}/gu;
+var LETTER = /\p{L}/gu;
+var LATIN_WORD = /^[\p{Script=Latin}\p{M}'’ʼ\-‐‑]+$/u;
+var count = (text, re) => {
+  let n = 0;
+  re.lastIndex = 0;
+  while (re.exec(text)) n += 1;
+  return n;
+};
+function countLetters(text) {
+  const kana = count(text, KANA);
+  const kanji = count(text, KANJI);
+  let latinWords = 0;
+  let commonWords = 0;
+  for (const word of wordsInText(text)) {
+    if (LATIN_WORD.test(word)) {
+      latinWords += 1;
+      if (COMMON_ENGLISH.has(word.toLowerCase())) commonWords += 1;
+    }
+  }
+  return {
+    kana,
+    kanji,
+    other: Math.max(0, count(text, LETTER) - kana - kanji),
+    latinWords,
+    commonWords
+  };
+}
+function provenLanguage(c) {
+  const japanese = c.kana + c.kanji;
+  const letters = japanese + c.other;
+  if (letters < MIN_LETTERS) return null;
+  if (japanese / letters >= JAPANESE_SHARE && c.kana / japanese >= MIN_KANA_SHARE) return "ja";
+  if (japanese / letters < ENGLISH_MAX_JAPANESE && c.latinWords > 0 && c.commonWords / c.latinWords >= ENGLISH_COMMON_SHARE) {
+    return "en";
+  }
+  return null;
+}
+function textLanguage(root) {
+  return provenLanguage(countLetters(wordText(root)));
+}
+
 // src/lib/functions/file-loaders/epub/count-epub.ts
 var EPUB_COUNT_VERSION = 1;
 async function countEpub(epub, document2, options, extractOptions = {}, countOptions = {}) {
@@ -14927,7 +14986,8 @@ async function countEpub(epub, document2, options, extractOptions = {}, countOpt
     characters: result.characters,
     sections: result.sections,
     elementHtml: result.element.innerHTML,
-    ...countOptions.words ? { words: countWords(result.element) } : {}
+    ...countOptions.words ? { words: countWords(result.element) } : {},
+    ...countOptions.language ? { textLanguage: textLanguage(result.element) ?? "" } : {}
   };
 }
 
@@ -15231,11 +15291,11 @@ function buildBookTextIndex(root, keepNodes = false) {
   const offsetAt = [];
   const normToDisplay = [];
   let norm = "";
-  let count = 0;
+  let count2 = 0;
   let lastBlock;
   const push = (ch, node, offset) => {
     display.push(ch);
-    countBefore.push(count);
+    countBefore.push(count2);
     nodeAt.push(keepNodes ? node : null);
     offsetAt.push(offset);
   };
@@ -15257,7 +15317,7 @@ function buildBookTextIndex(root, keepNodes = false) {
       push(GAIJI_MARK, node, 0);
       norm += "";
       normToDisplay.push(display.length - 1);
-      count += 1;
+      count2 += 1;
       continue;
     }
     const text = node.textContent ?? "";
@@ -15266,7 +15326,7 @@ function buildBookTextIndex(root, keepNodes = false) {
     for (const ch of Array.from(text)) {
       const counted = countedChar.test(ch);
       if (hidden) {
-        count += counted ? 1 : 0;
+        count2 += counted ? 1 : 0;
       } else if (/\s/u.test(ch)) {
         const last = display[display.length - 1];
         if (display.length && last !== " " && last !== BLOCK_BREAK) {
@@ -15279,12 +15339,12 @@ function buildBookTextIndex(root, keepNodes = false) {
           normToDisplay.push(display.length - 1);
         }
         norm += n;
-        count += counted ? 1 : 0;
+        count2 += counted ? 1 : 0;
       }
       offset += ch.length;
     }
   }
-  return { display, countBefore, nodeAt, offsetAt, norm, normToDisplay, total: count };
+  return { display, countBefore, nodeAt, offsetAt, norm, normToDisplay, total: count2 };
 }
 
 // src/lib/audio/book-script.ts
@@ -15840,13 +15900,18 @@ async function bookTextForServer(epub, options = defaultEpubImportOptions) {
   return bookTextEpubBlob(epub, options);
 }
 async function countEpubForServer(epub, options = defaultEpubImportOptions, countOptions = {}) {
-  const { characters, sections, words } = await countEpubBlob(
+  const { characters, sections, words, textLanguage: textLanguage2 } = await countEpubBlob(
     epub,
     options,
     { imageData: false, missingFiles: "skip-files" },
     countOptions
   );
-  return words === void 0 ? { characters, sections } : { characters, sections, words };
+  return {
+    characters,
+    sections,
+    ...words === void 0 ? {} : { words },
+    ...textLanguage2 === void 0 ? {} : { textLanguage: textLanguage2 }
+  };
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

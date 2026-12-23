@@ -19,9 +19,11 @@ import {
   wordRatio,
   wordsPerMinute
 } from './count-unit';
+import { offlineUnitOf, type OfflineData } from './offline/offline-catalog';
 import { bookComparator } from './offline/sort';
 import type { CatalogBook } from './types';
 import {
+  needsWords,
   noteBookUnit,
   readerWordsOf,
   resetWordBooksForTest,
@@ -86,18 +88,50 @@ describe('the device’s word books', () => {
     expect(wordRatioOf('a')).toBe(0.2);
   });
 
-  it('the reader shows words for a stored book in a word language, characters otherwise', () => {
-    expect(readerWordsOf({ words: 50, characters: 250, language: 'en' }, 'x', ['en'], 250)).toEqual(
-      { ratio: 0.2, total: 50 }
-    );
+  it('the reader follows the language the book was opened with, not the book’s tag', () => {
+    const book = { words: 50, characters: 250, language: 'ja' };
+    expect(readerWordsOf(book, 'x', 'en', ['en'], 250)).toEqual({ ratio: 0.2, total: 50 });
     expect(wordRatioOf('x')).toBe(0.2);
-    expect(readerWordsOf({ words: 50, characters: 250, language: 'ja' }, 'y', ['en'], 250)).toBe(
-      null
-    );
-    expect(readerWordsOf({ characters: 250, language: 'en' }, 'z', ['en'], 250)).toBeNull();
-    // A library book the catalog said counts in words, without a stored copy.
+    // Marked Japanese since: characters at once, and its reading leaves the word speed.
+    expect(readerWordsOf(book, 'x', 'ja', ['en'], 250)).toBeNull();
+    expect(wordRatioOf('x')).toBeNull();
+    // Not decided yet: nothing shown in words, nothing noted.
+    noteBookUnit('y', 'words', 50, 250);
+    expect(readerWordsOf(book, 'y', undefined, ['en'], 250)).toBeNull();
+    expect(wordRatioOf('y')).toBe(0.2);
+  });
+
+  it('a stored copy without words uses the catalog’s, else waits for its own count', () => {
+    const book = { characters: 1200 };
+    expect(readerWordsOf(book, 'lib', 'en', ['en'], 1200)).toBeNull();
     noteBookUnit('lib', 'words', 300, 1200);
-    expect(readerWordsOf(null, 'lib', ['en'], 1200)).toEqual({ ratio: 0.25, total: 300 });
+    expect(readerWordsOf(book, 'lib', 'en', ['en'], 1200)).toEqual({ ratio: 0.25, total: 300 });
+    expect(needsWords(book, 'en', ['en'])).toBe(true);
+    expect(needsWords({ ...book, words: 300 }, 'en', ['en'])).toBe(false);
+    expect(needsWords(book, 'ja', ['en'])).toBe(false);
+    expect(needsWords({ characters: 0 }, 'en', ['en'])).toBe(false);
+  });
+});
+
+describe('the offline Library’s unit', () => {
+  const unit = (book: Partial<CatalogBook>, data: Partial<OfflineData> = {}) =>
+    offlineUnitOf({ libraries: [{ id: 'l', language: 'ja' }], ...data } as OfflineData)({
+      libraryId: 'l',
+      ...book
+    } as CatalogBook);
+
+  it('follows the book’s own language, whatever library it is in', () => {
+    expect(unit({ language: 'en' })).toBe('words');
+    expect(unit({ language: 'ja' })).toBe('chars');
+    expect(unit({ language: 'en' }, { wordLanguages: [] })).toBe('chars');
+    expect(unit({ language: null })).toBe('chars');
+    expect(unit({ language: null }, { unknownLanguage: 'en' })).toBe('words');
+    expect(unit({ language: 'en', charCountEstimated: true })).toBe('chars');
+  });
+
+  it('keeps the stored unit of a copy from before languages were sent', () => {
+    expect(unit({ countUnit: 'words' })).toBe('words');
+    expect(unit({})).toBe('chars');
   });
 });
 

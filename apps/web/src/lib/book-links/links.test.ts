@@ -240,6 +240,15 @@ describe('English books part D: an English book’s own links', () => {
     expect(bookLinks(bare, LINKS_DEFAULT, false).buttons).toEqual([]);
   });
 
+  it('follows the library, not the unit the book counts in', () => {
+    const inJapanese = { ...en, englishLibrary: false };
+    expect(bookLinks(inJapanese, LINKS_DEFAULT, true)).toEqual(
+      bookLinks({ ...en, countUnit: 'chars' }, LINKS_DEFAULT, true)
+    );
+    const inEnglish = { ...en, countUnit: 'chars' as const, englishLibrary: true };
+    expect(bookLinks(inEnglish, LINKS_DEFAULT, true)).toEqual(bookLinks(en, LINKS_DEFAULT, true));
+  });
+
   it('never changes a Japanese library’s book, whatever its language', () => {
     const ja = { ...en, countUnit: 'chars' as const };
     expect(bookLinks(ja, LINKS_DEFAULT, true)).toEqual(
