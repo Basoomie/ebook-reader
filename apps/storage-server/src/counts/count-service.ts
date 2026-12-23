@@ -548,7 +548,7 @@ export class CharCountService {
           fileMtimeNs: missing ? null : (identity?.mtimeNs ?? null),
           words,
           wordSpec: askedWords && (outcome.ok ? words !== null : true) ? this.wordSpec : null,
-          text: outcome.ok ? (outcome.text ?? null) : null,
+          text: outcome.ok ? (outcome.text ?? '') : null,
         });
       // Manga part E (ocr/ocr-store.ts): an EPUB with (almost) no text takes its pages' OCR count, marked.
       this.db
