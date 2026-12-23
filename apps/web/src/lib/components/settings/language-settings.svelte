@@ -11,6 +11,7 @@
    */
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
+  import RemoveLanguageDialog from '$lib/components/settings/remove-language-dialog.svelte';
   import LanguageLookDialog from '$lib/components/settings/language-look-dialog.svelte';
   import type { ToggleOption } from '$lib/components/button-toggle-group/toggle-option';
   import { dialogManager } from '$lib/data/dialog-manager';
@@ -25,9 +26,9 @@
   import {
     addableLanguages,
     changeLanguage,
+    isAdded,
     languageLabel,
     listedLanguages,
-    lookLanguage,
     type ListedLanguage
   } from '$lib/reader-language/language-looks';
   import { themeLook } from '$lib/reader-language/theme-look';
@@ -47,13 +48,9 @@
     einkMode$
   ]).pipe(map(() => ({})));
 
-  $: languages = listedLanguages($languageLooks$);
-  $: addable = addableLanguages($languageLooks$);
+  $: languages = listedLanguages($languageLooks$, $unknownBookLanguage$);
+  $: addable = addableLanguages($languageLooks$, $unknownBookLanguage$);
   $: summaries = summariesOf(languages, $changed$);
-  // A language set on another device may not be in this device's list.
-  $: unknownChoices = languages.some((l) => l.id === $unknownBookLanguage$)
-    ? languages
-    : [...languages, { id: $unknownBookLanguage$, label: languageLabel($unknownBookLanguage$) }];
 
   const summariesOf = (list: ListedLanguage[], _changed: unknown) =>
     Object.fromEntries(list.map((l) => [l.id, summary(l)]));
@@ -74,6 +71,13 @@
   function edit(language: string) {
     dialogManager.dialogs$.next([
       { component: LanguageLookDialog, props: { language, existingThemes } }
+    ]);
+  }
+
+  /** Asks first, with what the language is used for. */
+  function remove(language: string) {
+    dialogManager.dialogs$.next([
+      { component: RemoveLanguageDialog, props: { language, summary: summaries[language] } }
     ]);
   }
 
@@ -131,12 +135,12 @@
             on:click={() => edit(language.id)}>Edit</button
           >
         {/if}
-        {#if language.id !== 'ja' && language.id !== 'en'}
+        {#if isAdded(language.id)}
           <button
             type="button"
             class="c-btn c-btn-ghost c-btn-sm"
             aria-label="Remove {language.label}"
-            on:click={() => changeLanguage(language.id, null)}>Remove</button
+            on:click={() => remove(language.id)}>Remove</button
           >
         {/if}
       </li>
@@ -183,10 +187,8 @@
     bind:value={$unknownBookLanguage$}
     data-testid="unknown-language"
   >
-    {#each unknownChoices as language (language.id)}
-      <option value={language.id}>
-        {language.label}{lookLanguage(language.id, $languageLooks$) ? '' : ' (not set up here)'}
-      </option>
+    {#each languages as language (language.id)}
+      <option value={language.id}>{language.label}</option>
     {/each}
   </select>
 </SettingRow>

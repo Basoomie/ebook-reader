@@ -296,7 +296,7 @@
   {#if server && server !== 'off' && server.google}
     <ModalSection
       title="From Google Fonts"
-      hint="Free Japanese fonts. The library server downloads the one you choose, then every device gets it."
+      hint="Free fonts for every language. The library server downloads the one you choose, then every device gets it."
     >
       <SettingsGoogleFonts on:added={() => void syncSoon()} />
     </ModalSection>

@@ -6,17 +6,21 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalFont } from '$lib/data/fonts';
-import { languageLooks$ } from '$lib/data/store';
-import { JAPANESE_LOOK, lookOf } from './book-look';
+import { languageLooks$, unknownBookLanguage$ } from '$lib/data/store';
+import { JAPANESE_LOOK, lookOf, lookOfBook } from './book-look';
 import {
   addableLanguages,
   changeLanguage,
   listedLanguages,
   lookLanguage,
+  removeLanguage,
   startingLook
 } from './language-looks';
 
-afterEach(() => languageLooks$.next({}));
+afterEach(() => {
+  languageLooks$.next({});
+  unknownBookLanguage$.next('ja');
+});
 
 describe('a language’s own settings', () => {
   it('start with English’s look, smaller and to the edges on a phone', () => {
@@ -72,5 +76,36 @@ describe('the list of languages', () => {
     const offered = addableLanguages({ de: { same: 'en' } }).map((l) => l.id);
     expect(offered).toEqual(expect.arrayContaining(['fr', 'ko', 'zh']));
     for (const id of ['ja', 'en', 'de', 'ar', 'he']) expect(offered).not.toContain(id);
+  });
+});
+
+describe('a language in use', () => {
+  it('that books with no known language are taken for always has settings', () => {
+    // Set on another device, or left behind by a removal: this device never added it.
+    unknownBookLanguage$.next('am');
+    expect(listedLanguages().map((l) => l.id)).toEqual(['ja', 'en', 'am']);
+    expect(addableLanguages({}).some((l) => l.id === 'am')).toBe(false);
+    expect(lookOfBook({ language: 'am', showWith: null }).settings.writingMode.getValue()).toBe(
+      'horizontal-tb'
+    );
+  });
+
+  it('is removed only with another one in its place', () => {
+    changeLanguage('de', { own: { fontSize: 22 } });
+    unknownBookLanguage$.next('de');
+    removeLanguage('de', 'de');
+    expect(lookLanguage('de')).toBe('de');
+    removeLanguage('de', 'en');
+    expect(unknownBookLanguage$.getValue()).toBe('en');
+    expect(listedLanguages().map((l) => l.id)).toEqual(['ja', 'en']);
+    removeLanguage('ja', 'en');
+    expect(lookLanguage('ja')).toBe('ja');
+  });
+
+  it('gives a book shown with it its own language’s settings once it is removed', () => {
+    changeLanguage('de', { own: {} });
+    expect(lookOfBook({ language: 'en', showWith: 'de' }).language).toBe('de');
+    removeLanguage('de', 'ja');
+    expect(lookOfBook({ language: 'en', showWith: 'de' }).language).toBe('en');
   });
 });

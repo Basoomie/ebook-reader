@@ -39,7 +39,7 @@
     textMarginValue$,
     writingMode$
   } from '$lib/reader-language/book-look';
-  import { languageLabel, startingLook } from '$lib/reader-language/language-looks';
+  import { languageLabel, startingLook, usableShowWith } from '$lib/reader-language/language-looks';
   import { languageFrom } from '$lib/reader-language/language-words';
   import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
@@ -219,8 +219,8 @@
       <span class="min-w-0">
         <span class="block font-medium">This book: {languageLabel(opened.language)}</span>
         <span class="block text-sm">
-          {opened.showWith
-            ? `shown with ${languageLabel(opened.showWith)} settings`
+          {usableShowWith(opened.showWith)
+            ? `shown with ${languageLabel(opened.showWith ?? '')} settings`
             : languageFrom(opened)}
         </span>
       </span>

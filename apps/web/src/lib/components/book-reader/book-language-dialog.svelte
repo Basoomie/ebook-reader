@@ -17,7 +17,8 @@
   import {
     languageLabel,
     listedLanguages,
-    lookLanguage
+    lookLanguage,
+    usableShowWith
   } from '$lib/reader-language/language-looks';
   import { languageReason } from '$lib/reader-language/language-words';
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
@@ -30,7 +31,7 @@
   const dispatch = createEventDispatcher<{ close: void }>();
   const OWN = '';
 
-  let showWith = opened.showWith ?? OWN;
+  let showWith = usableShowWith(opened.showWith) ?? OWN;
   let failed = '';
   let saving = false;
 
@@ -55,7 +56,7 @@
       opened = { ...opened, showWith: language || null };
     } catch (error) {
       failed = `Not saved: ${(error as Error)?.message ?? error}`;
-      showWith = opened.showWith ?? OWN;
+      showWith = usableShowWith(opened.showWith) ?? OWN;
     } finally {
       saving = false;
     }
@@ -81,7 +82,7 @@
   </ModalSection>
   <ModalSection
     title="Show with"
-    hint="Only how this book looks, on all your devices. Its language stays the same, and nothing is sent to Calibre."
+    hint="Only how this book looks, on every device that has the language. Its language stays the same, and nothing is sent to Calibre."
   >
     <SettingChoice
       {options}

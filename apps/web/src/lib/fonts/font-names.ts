@@ -61,6 +61,15 @@ export function fontNameProblem(name: string, taken: readonly string[] = []): st
   return null;
 }
 
+/**
+ * A font's name for a style. CSS takes "M PLUS 1p" and "Press Start 2P" only in quotes: a word
+ * of an unquoted name can't start with a digit. Other names, and lists typed by hand, stay as
+ * they are.
+ */
+export function cssFontName(name: string): string {
+  return /(?:^| )\d/.test(name) && !/["',]/.test(name) ? `'${name}'` : name;
+}
+
 /** The font file types the reader takes, by file name. */
 export function isFontFileName(fileName: string): boolean {
   return /\.(woff2|woff|ttf|otf)$/i.test(fileName);
@@ -93,13 +102,13 @@ export function licenseName(url: string | null | undefined): string | null {
   return url;
 }
 
-/** Google's font category in plain words for Japanese fonts. */
-export function googleCategory(category: string): string {
+/** Google's font category in plain words; Japanese books call the first two by their own. */
+export function googleCategory(category: string, language = 'ja'): string {
   switch (category) {
     case 'Serif':
-      return 'Mincho (serif)';
+      return language === 'ja' ? 'Mincho (serif)' : 'Serif';
     case 'Sans Serif':
-      return 'Gothic (sans-serif)';
+      return language === 'ja' ? 'Gothic (sans-serif)' : 'Sans-serif';
     case 'Handwriting':
       return 'Handwriting';
     case 'Display':
