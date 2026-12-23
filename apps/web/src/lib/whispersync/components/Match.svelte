@@ -19,11 +19,11 @@
   import {
     getTextNode,
     getTTUParent,
-    matchSubtitles,
     matchedRow,
     unmatchedListName,
     unmatchedListText
   } from '../lib/match';
+  import { matchBook } from '$lib/word-pairing/match-book';
   import MatchDiffDialog from './MatchDiffDialog.svelte';
   import { mdiFloppy, mdiHelpCircle, mdiInformation, mdiTarget, mdiTrashCan } from '@mdi/js';
   import Popover from './Popover.svelte';
@@ -105,7 +105,7 @@
     maxProgress = $currentSubtitles$.size;
 
     try {
-      const result = await matchSubtitles({
+      const result = await matchBook({
         elementHtml: $bookData$.elementHtml,
         subtitles: [...$currentSubtitles$.values()],
         subtitleFileName: () => $currentSubtitleFile$!.name,

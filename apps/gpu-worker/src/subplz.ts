@@ -14,6 +14,11 @@
  * is `--name ttsu-subplz-<job>`: stopping the docker client alone leaves the container
  * running, so a stop runs `docker kill` on that name. It never touches other containers
  * (e.g. the user's own manual runs).
+ *
+ * A book in another language (docs/design/audiobook-languages.md section 4g): SubPlz only
+ * writes down what it hears (`gen --language <code>`, the same model and defaults), within a
+ * memory limit; the server puts the book's words in. SubPlz's own matching of text and speech
+ * loses its place in English books and can need more memory than the PC has.
  */
 import { type ChildProcess, execFile, spawn } from 'child_process';
 
@@ -28,6 +33,7 @@ export function subplzArgs({
   cacheDir,
   image,
   language,
+  memoryGB,
 }: {
   jobId: number;
   jobDir: string;
@@ -35,7 +41,30 @@ export function subplzArgs({
   image: string;
   /** The book's language when it is not Japanese (the server sends it); absent: as before. */
   language?: string;
+  /** Memory SubPlz may use for such a book (GB), so it runs beside other programs. */
+  memoryGB?: number;
 }): string[] {
+  if (language && /^[a-z]{2,3}$/.test(language)) {
+    return [
+      'run',
+      '--rm',
+      '--gpus',
+      'all',
+      ...(memoryGB ? ['--memory', `${memoryGB}g`, '--memory-swap', `${memoryGB}g`] : []),
+      '--name',
+      containerName(jobId),
+      '-v',
+      `${jobDir}:/sync`,
+      '-v',
+      `${cacheDir}:/config`,
+      image,
+      'gen',
+      '-d',
+      '/sync/book',
+      '--language',
+      language,
+    ];
+  }
   return [
     'run',
     '--rm',
@@ -51,7 +80,6 @@ export function subplzArgs({
     'sync',
     '-d',
     '/sync/book',
-    ...(language && /^[a-z]{2,3}$/.test(language) ? ['--language', language] : []),
   ];
 }
 

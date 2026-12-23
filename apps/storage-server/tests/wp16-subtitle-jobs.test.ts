@@ -27,6 +27,7 @@ import {
   SRT,
 } from './helpers/worker-env';
 import type { IndexerEnv } from './helpers/indexer-env';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 const services: AudioScanService[] = [];
@@ -71,6 +72,92 @@ describe('pure parts', () => {
     for (const n of subtitleNameCandidates('あ'.repeat(200), id)) {
       expect(Buffer.byteLength(n)).toBeLessThanOrEqual(250);
     }
+  });
+});
+
+describe('a book in another language (audiobook-languages.md 4g)', () => {
+  type Read = NonNullable<ConstructorParameters<typeof SubtitleJobService>[0]['bookText']>['read'];
+  const english = async (read: Read) => {
+    const t = await sharedJobEnv(
+      { envs, services },
+      {},
+      {
+        read,
+        importOptions: {},
+        file: (id) => `/books/${id}.epub`,
+      },
+    );
+    t.e.db.prepare('UPDATE books SET languages = \'["eng"]\' WHERE id = ?').run(t.bookId(HITSUJI));
+    const id = await linkedAndQueued(t);
+    return { t, id };
+  };
+  const proves =
+    (language: string | null): Read =>
+    async (_file, { given }) => ({
+      language,
+      subtitles:
+        given && language === given.expected
+          ? { srt: given.srt.replace('テスト', 'The book’s words.'), lines: 2, inBook: 1 }
+          : null,
+    });
+  const claimed = async (t: Env) => {
+    // The first call starts reading the book; nothing is handed out until that is known.
+    expect(await t.claim()).toBeNull();
+    await until('the book to be read', () => t.jobs['proving'].size === 0);
+    return t.claim();
+  };
+  const savedText = (t: Env, rel: string) => fs.readFileSync(path.join(t.root, rel), 'utf8');
+
+  it('is recognised in its language and gets the words of the book', async () => {
+    const { t, id } = await english(proves('en'));
+    expect(await claimed(t)).toMatchObject({ id, language: 'en' });
+    const res = await t.upload(id, SRT);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const job = await t.latest(HITSUJI);
+    expect(job).toMatchObject({ state: 'done', linked: true });
+    expect(savedText(t, job.outputRelPath)).toBe(SRT.replace('テスト', 'The book’s words.'));
+  });
+
+  it('runs as every Japanese book does when only the tag says English', async () => {
+    for (const language of ['ja', null]) {
+      const { t, id } = await english(proves(language));
+      expect(await claimed(t)).not.toHaveProperty('language');
+      await t.upload(id, SRT);
+      expect(savedText(t, (await t.latest(HITSUJI)).outputRelPath)).toBe(SRT);
+    }
+  });
+
+  it('saves the subtitles as heard when the book cannot be read', async () => {
+    let broken = false;
+    const { t, id } = await english(async (...args) => {
+      if (broken) throw new Error('no such file');
+      return proves('en')(...args);
+    });
+    await claimed(t);
+    broken = true;
+    expect((await t.upload(id, SRT)).status).toBe(200);
+    expect(savedText(t, (await t.latest(HITSUJI)).outputRelPath)).toBe(SRT);
+    expect(t.logs.some((l) => l.includes('saved as heard'))).toBe(true);
+  });
+
+  it('never reads a book that is not tagged so', async () => {
+    let reads = 0;
+    const t = await sharedJobEnv(
+      { envs, services },
+      {},
+      {
+        read: async () => {
+          reads += 1;
+          return { language: 'en', subtitles: null };
+        },
+        importOptions: {},
+        file: () => '/x.epub',
+      },
+    );
+    const id = await linkedAndQueued(t);
+    expect(await t.claim()).not.toHaveProperty('language');
+    await t.upload(id, SRT);
+    expect(reads).toBe(0);
   });
 });
 
