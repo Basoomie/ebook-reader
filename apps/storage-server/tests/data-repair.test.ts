@@ -23,6 +23,7 @@ import {
   writeNextRepair,
 } from '../src/cleanup/data-repair';
 import { updateStage } from '../src/cleanup/stages';
+import { TAKEN_OFF_REASON, putsBack, repairRemoved } from '../src/cleanup/taken-off';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { addStage2Tables, calibreRecord, makeMetaEpub } from './helpers/stage2-fixture';
@@ -274,6 +275,110 @@ describe('wrong values repaired', () => {
       bookmeter: '111',
       amazon_jp: 'B0OK',
     });
+  });
+
+  it('no later pass writes a removed value back (taken-off.ts)', async () => {
+    expect(propose()).toBe(2);
+    expect((await writeNextRepair(deps(), env.libraryId())).batch).not.toBeNull();
+    await runBatch();
+    await env.index();
+    const now = { bookmeter: '111', amazon_jp: 'B0OK' };
+    const card = (n: Record<string, string>, evidence = '{}', aid = 'link-discovery:2') =>
+      Number(
+        env.cleanupDb
+          .prepare(
+            `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+               evidence_json, class, review_reason, state, analysis_id, created_at, updated_at)
+             VALUES (4, ?, ?, ?, 'identifiers', ?, ?, 'x', ?, 'auto', NULL, 'proposed', ?, ?, ?)`,
+          )
+          .run(
+            env.libraryId(),
+            id,
+            uuid,
+            JSON.stringify(now),
+            JSON.stringify(n),
+            evidence,
+            aid,
+            Date.now(),
+            Date.now(),
+          ).lastInsertRowid,
+      );
+    // Made from Calibre's values after the repair, adding the removed ISBN back: set aside.
+    const back = card({ ...now, isbn: WRONG_ISBN, natively: 'n1' });
+    // Even as a put-back other passes may make (a proven restore), never a repair's removal.
+    const restored = card({ ...now, isbn: WRONG_ISBN }, '{"restored":1}', 'wrong-volume:3');
+    const plan = await env.service.batches.stage4.plan(env.libraryId(), {
+      analysisId: 'link-discovery:2',
+    });
+    expect(plan.batch).toBeNull();
+    const state = (cid: number) =>
+      env.cleanupDb
+        .prepare('SELECT state, review_reason FROM proposed_changes WHERE id = ?')
+        .get(cid);
+    expect(state(back)).toEqual({ state: 'skipped', review_reason: TAKEN_OFF_REASON });
+    // A new id alone is written as before.
+    const fresh = card({ ...now, natively: 'n1' });
+    expect(
+      (await env.service.batches.stage4.plan(env.libraryId(), { analysisId: 'link-discovery:2' }))
+        .batch,
+    ).not.toBeNull();
+    await runBatch();
+    expect(state(fresh)).toMatchObject({ state: 'applied' });
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual({ ...now, natively: 'n1' });
+    // The restore row is another analysis: planned on its own, and set aside too.
+    await env.index();
+    expect(
+      (await env.service.batches.stage4.plan(env.libraryId(), { analysisId: 'wrong-volume:3' }))
+        .batch,
+    ).toBeNull();
+    expect(state(restored)).toMatchObject({ state: 'skipped' });
+    // Every card's "never again" check refuses it too.
+    expect(repairRemoved(env.cleanupDb, env.libraryId(), uuid)('isbn', WRONG_ISBN)).toBe(true);
+    expect(repairRemoved(env.cleanupDb, env.libraryId(), uuid)('natively', 'n1')).toBe(false);
+  });
+
+  it('a pass may put back what it took off itself, or a proven restore of another pass', () => {
+    const db = env.cleanupDb;
+    const lib = env.libraryId();
+    const row = (
+      o: object,
+      n: object,
+      aid: string,
+      state: string,
+      ev = '{}',
+      by: string | null = null,
+    ) =>
+      db
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+             evidence_json, class, review_reason, state, analysis_id, decided_by, created_at, updated_at)
+           VALUES (4, ?, 7, 'u7', 'identifiers', ?, ?, 'x', ?, 'auto', NULL, ?, ?, ?, 1, 1)`,
+        )
+        .run(lib, JSON.stringify(o), JSON.stringify(n), ev, state, aid, by);
+    row({ bookmeter: 'A' }, { bookmeter: 'B' }, 'bookmeter-listing:4', 'applied');
+    row({ isbn: 'I' }, {}, 'wrong-volume:2', 'applied');
+    const change = (n: object, aid: string, ev = '{}', by: string | null = null) => ({
+      library_id: lib,
+      calibre_uuid: 'u7',
+      old_json: JSON.stringify({ bookmeter: 'B' }),
+      new_json: JSON.stringify(n),
+      evidence_json: ev,
+      analysis_id: aid,
+      decided_by: by,
+    });
+    expect(putsBack(db, change({ bookmeter: 'A' }, 'bookmeter-listing:new:9'))).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'A' }, 'bookmeter-more:new:3'))).toBe(true);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'series-links:5'))).toBe(true);
+    expect(
+      putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'wrong-volume:3', '{"restored":1}')),
+    ).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'x', '{}', 'you'))).toBe(false);
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'J' }, 'series-links:5'))).toBe(false);
+    // An undone removal no longer counts.
+    db.prepare(
+      `UPDATE proposed_changes SET state = 'undone' WHERE analysis_id = 'wrong-volume:2'`,
+    ).run();
+    expect(putsBack(db, change({ bookmeter: 'B', isbn: 'I' }, 'series-links:5'))).toBe(false);
   });
 
   it("leaves a value no longer held, a book without an EPUB, the user's field, an open change and an earlier run's", () => {

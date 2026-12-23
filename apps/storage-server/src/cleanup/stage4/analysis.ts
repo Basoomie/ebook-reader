@@ -31,6 +31,7 @@ import {
   setMangaPause,
 } from '../format-gate';
 import type Database from 'better-sqlite3';
+import { repairRemoved } from '../taken-off';
 import { calibreAsFound, type Stage4Write } from './as-found';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -3330,7 +3331,14 @@ export class Stage4Analysis {
    */
   chosenAway(libraryId: string, uuid: string): (key: string, value: string) => boolean {
     const away = this.choicesAway(libraryId).get(uuid);
-    return (key, value) => !!away?.has(`${key}\n${value}`);
+    // And a value the repair step took off as proven wrong (taken-off.ts, 2026-12-22): read only
+    // when asked about, once per book.
+    let repaired: ((key: string, value: string) => boolean) | null = null;
+    return (key, value) => {
+      if (away?.has(`${key}\n${value}`)) return true;
+      repaired ??= repairRemoved(this.db, libraryId, uuid);
+      return repaired(key, value);
+    };
   }
 
   private choiceCache: { lib: string; stamp: string; map: Map<string, Set<string>> } | null = null;
