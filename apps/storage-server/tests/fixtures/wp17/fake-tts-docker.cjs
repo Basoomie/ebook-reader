@@ -9,6 +9,7 @@
  *       ok       every chapter: 0.5 s per sentence plus the chapter pause, as a real FLAC
  *                (ffmpeg), part-NNNN.flac + .json, "TTSU chapter-done"
  *       slow     the same with 1.5 s between chapters (pause and browser tests)
+ *       held     waits for the file "go" in the state folder, then as "hang"
  *       hang     the first chapter, then waits until `kill`
  *       fail     "TTSU error RuntimeError: CUDA out of memory", exit 1
  * A copy of each job.json is kept as $FAKE_DOCKER_STATE/job-<n>.json.
@@ -219,6 +220,10 @@ if (args[0] === 'run') {
   let i = 0;
   const next = () => {
     if (i >= chapters.length) process.exit(0);
+    if (mode === 'held' && !fs.existsSync(path.join(state, 'go'))) {
+      setTimeout(next, 20);
+      return;
+    }
     const ch = chapters[i];
     const count = ch.sentences.length;
     let spoken;
@@ -266,7 +271,7 @@ if (args[0] === 'run') {
     );
     say(`chapter-done ${JSON.stringify({ index: ch.index, durationMs })}`);
     i += 1;
-    if (mode === 'hang') {
+    if (mode === 'hang' || mode === 'held') {
       setInterval(() => undefined, 1000);
       return;
     }
