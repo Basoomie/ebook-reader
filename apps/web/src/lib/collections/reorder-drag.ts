@@ -16,6 +16,9 @@
 import type Sortable from 'sortablejs';
 import type { Neighbours } from './collections-service';
 
+/** sortablejs skips moves within 30 ms of the last one it took. */
+const REST_MS = 40;
+
 export interface ReorderDragOptions {
   enabled: boolean;
   onDrop(bookId: string, between: Neighbours): void;
@@ -48,6 +51,29 @@ export function reorderDrag(node: HTMLElement, options: ReorderDragOptions) {
     if (current.enabled && lastPointer !== 'mouse') ev.preventDefault();
   }
 
+  /**
+   * A book brought to the edge and held still must scroll: when sortablejs skipped the last
+   * move, it saw nothing at the edge. So the last place is told again once the pointer rests.
+   */
+  let restTimer: ReturnType<typeof setTimeout> | undefined;
+  function onMove(ev: PointerEvent) {
+    if (!ev.isTrusted) return;
+    clearTimeout(restTimer);
+    const { clientX, clientY, pointerId, pointerType } = ev;
+    restTimer = setTimeout(
+      () =>
+        document.dispatchEvent(
+          new PointerEvent('pointermove', { clientX, clientY, pointerId, pointerType })
+        ),
+      REST_MS
+    );
+  }
+
+  function endMoves() {
+    clearTimeout(restTimer);
+    document.removeEventListener('pointermove', onMove, true);
+  }
+
   async function start() {
     if (sortable || !current.enabled) return;
     const { default: SortableJs } = await import('sortablejs');
@@ -66,7 +92,9 @@ export function reorderDrag(node: HTMLElement, options: ReorderDragOptions) {
       touchStartThreshold: 6,
       ghostClass: 'c-reorder-ghost',
       fallbackClass: 'c-reorder-held',
+      onStart: () => document.addEventListener('pointermove', onMove, true),
       onEnd({ item, from, oldIndex }) {
+        endMoves();
         swallowClick = true;
         setTimeout(() => (swallowClick = false), 100);
         const id = idOf(item);
@@ -85,6 +113,7 @@ export function reorderDrag(node: HTMLElement, options: ReorderDragOptions) {
   }
 
   function stop() {
+    endMoves();
     sortable?.destroy();
     sortable = null;
   }
