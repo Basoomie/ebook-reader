@@ -20,6 +20,7 @@ import {
   COMIC_LABEL,
   adaptationListing,
   audioListing,
+  type ListingAudio,
   makeRules,
   novelListingForComic,
   type BookRow,
@@ -34,6 +35,8 @@ export interface SameBook {
   fmt: string | null | undefined;
   /** The book's own texts (titles from the file, Calibre, the store record). */
   own: string[];
+  /** A 「[N巻] …」 listing's own page (`BookmeterBook.listingAudio`); without it the title decides. */
+  audio?: ListingAudio;
 }
 
 export type SameFail =
@@ -280,7 +283,7 @@ export function sameBook(
   const set = SET_WORD.exec(H);
   if (set && !own.some((t) => t.includes(set[0]))) fails.push('set');
   // An audiobook's listing (「[9巻] …: TO Books.」) is never another listing of a book.
-  if (audioListing(hit)) fails.push('audio');
+  if (audioListing(hit, book.audio)) fails.push('audio');
   if (book.fmt === 'manga' && novelListingForComic(hit.title, [book.series ?? '', book.title]))
     fails.push('novel');
   if (book.fmt !== 'manga' && book.fmt !== 'image-only') {

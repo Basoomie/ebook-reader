@@ -11,14 +11,15 @@ const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 /**
  * WP10e: waits until a style change (font, size, line height, indentation) has been laid
  * out: the props are applied, a newly chosen font has loaded (feature-detected) and the
- * browser has drawn a frame, so paragraph positions can be measured again.
+ * browser has drawn a frame, so paragraph positions can be measured again. A font that has
+ * landed already (`waitForFonts` false) doesn't wait for others still on their way.
  */
-export async function layoutSettled() {
+export async function layoutSettled(waitForFonts = true) {
   await tick();
   await frame();
 
   try {
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
+    if (waitForFonts && typeof document !== 'undefined' && document.fonts?.ready) {
       await document.fonts.ready;
     }
   } catch {

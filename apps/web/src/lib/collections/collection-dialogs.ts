@@ -15,7 +15,7 @@ import type { CollectionsApi } from '$lib/sync/sync-service';
 import { isPinnedToHome, setPinnedToHome } from '$lib/home/pins';
 import { homeRows$ } from '$lib/home/settings';
 import type { BuiltinCollection } from './builtins';
-import type { Collection, CollectionType } from './collections';
+import type { AddTo, Collection, CollectionType } from './collections';
 
 /**
  * The dialog flows shared by the Collections page and a collection's own view (WP8b):
@@ -38,8 +38,13 @@ export function newCollection(
     type: preset.type ?? 'manual',
     query: preset.query ?? '',
     chooseType: preset.chooseType ?? true,
-    save: (v: { name: string; type: CollectionType; query: string }) =>
-      api.create({ name: v.name, type: v.type, query: v.type === 'smart' ? v.query : null })
+    save: (v: { name: string; type: CollectionType; query: string; addTo: AddTo }) =>
+      api.create({
+        name: v.name,
+        type: v.type,
+        query: v.type === 'smart' ? v.query : null,
+        addTo: v.addTo
+      })
   });
 }
 
@@ -78,6 +83,7 @@ export async function collectionMenu(
   const action = await ask<CollectionAction | undefined>(CollectionActionsDialog, {
     name: collection.name,
     type: collection.type,
+    addTo: collection.type === 'manual' ? collection.addTo : null,
     pinned: isPinnedToHome(homeRows$.getValue(), pin),
     blurred: cover ? cover.blurred : null
   });
@@ -85,6 +91,8 @@ export async function collectionMenu(
     setPinnedToHome(pin, action === 'pin');
   } else if ((action === 'blur' || action === 'unblur') && cover) {
     await cover.set(action === 'blur');
+  } else if (action === 'add-top' || action === 'add-bottom') {
+    await api.setAddTo(collection.id, action === 'add-top' ? 'top' : 'bottom');
   } else if (action === 'rename') {
     await ask(CollectionEditDialog, {
       mode: 'rename',

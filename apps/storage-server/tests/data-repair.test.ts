@@ -14,6 +14,7 @@ import type { SidecarConfig } from '../../cleanup-apply/src/config';
 import { Worker } from '../../cleanup-apply/src/worker';
 import {
   dataRepairAnalysisId,
+  REPAIR_NONE,
   openRepairAnalyses,
   parseRepairList,
   planRepairs,
@@ -240,6 +241,62 @@ describe('wrong values repaired', () => {
     const back = calibreRecord(env.lib, id)!;
     expect(back.identifiers).toEqual(HELD);
     expect(back.publisher).toBe('スクウェア・エニックス');
+  });
+
+  it('adds an id the book holds none of, through stage 2, with Undo, never over one', async () => {
+    // 2026-12-22: a proven own 読書メーター listing that was never set (80626, 18082, 22194).
+    const add = () =>
+      parseRepairList(
+        list([['jl', String(id), '漫画の本 1', 'natively', REPAIR_NONE, 'abc123', 'its own page']]),
+        'jl',
+      );
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'natively', REPAIR_NONE, '', 'p']]), 'jl'),
+    ).toThrow(/added/);
+    expect(() =>
+      parseRepairList(list([['jl', '1', 't', 'publisher', REPAIR_NONE, 'A', 'p']]), 'jl'),
+    ).toThrow(/added/);
+    // A book that holds a value of that type already is never given another.
+    const holds = planRepairs(
+      env.cleanupDb,
+      env.libraryId(),
+      add(),
+      () => ({
+        uuid,
+        calibreId: id,
+        identifiers: { ...HELD, natively: 'zzz' },
+        publisher: null,
+        epub: true,
+      }),
+      AID,
+    );
+    expect(holds[0].outcome).toBe('changed');
+    const plans = planRepairs(env.cleanupDb, env.libraryId(), add(), bookOf, AID);
+    expect(plans.map((p) => [p.outcome, p.next])).toEqual([
+      ['proposed', { ...HELD, natively: 'abc123' }],
+    ]);
+    expect(proposeRepairs(env.cleanupDb, env.libraryId(), plans, AID)).toBe(1);
+    const first = await writeNextRepair(deps(), env.libraryId());
+    expect(first.batch).not.toBeNull();
+    await runBatch();
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual({ ...HELD, natively: 'abc123' });
+    await env.index();
+    // Written once: the same list again finds it held, and an earlier run's add is never repeated.
+    expect(planRepairs(env.cleanupDb, env.libraryId(), add(), bookOf, AID)[0].outcome).toBe(
+      'changed',
+    );
+    expect(
+      planRepairs(
+        env.cleanupDb,
+        env.libraryId(),
+        add(),
+        () => ({ uuid, calibreId: id, identifiers: HELD, publisher: null, epub: true }),
+        dataRepairAnalysisId(9),
+      )[0].outcome,
+    ).toBe('done');
+    await env.service.batches.undo(first.batch!);
+    await runBatch();
+    expect(calibreRecord(env.lib, id)!.identifiers).toEqual(HELD);
   });
 
   it('a card proposal made on the wrong value is not written back over the repair', async () => {

@@ -33,6 +33,7 @@
  * Never: a book whose identifiers are the user's is touched, a change the user undid is proposed
  * again, an identifier other than `bookmeter` is added, changed or removed.
  */
+import { repairTookOff } from '../data-repair';
 import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
@@ -45,6 +46,8 @@ import { bookmeterAnswers, type BookmeterFacts, type Stage4Analysis } from './an
 import {
   COMIC_LABEL,
   audioListing,
+  listingPageAudio,
+  type ListingAudio,
   judge,
   mainTitle,
   novelListingForComic,
@@ -138,7 +141,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 6;
+export const BL_RULES_VERSION = 7;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 /** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
@@ -214,8 +217,16 @@ export function decideListing(
      * before a revised edition is put on its edition's listing whatever the counts.
      */
     sold?: (id: string) => boolean | null;
+    /**
+     * A 「[N巻] …」 listing's own page (`BookmeterListings.audioFor`, bookmeter-rules.ts
+     * `listingPageAudio`): KADOKAWA's, 小学館's and Kラノベブックス' own e-book listings are titled as
+     * Audible titles its audiobooks (2026-12-22). A listing whose page proves it a book's is judged
+     * like any other; one whose page is not read yet stays an audiobook's, as before.
+     */
+    audio?: ListingAudio;
   } = {},
 ): BlDecision {
+  if (opts.audio) book = { ...book, listingAudio: opts.audio };
   // A comic: Calibre's マンガ tag (stage 4 decides many tagged manga a picture book,
   // 'image-only', and the comic guards below it only know 'manga'), or stage 4's format unless
   // Calibre tags the book 画像のみ (an art book filed under a comics label: 三嶋くろね画集).
@@ -228,7 +239,9 @@ export function decideListing(
   // An audiobook's listing is one whatever its title agrees with: the saved one is told by its
   // own title, also where today's checks would not have taken it.
   const savedGuard: BookmeterGuard | null =
-    si >= 0 ? (j.guard[si] ?? (savedHit && audioListing(savedHit) ? 'audio' : null)) : null;
+    si >= 0
+      ? (j.guard[si] ?? (savedHit && audioListing(savedHit, book.listingAudio) ? 'audio' : null))
+      : null;
   // A translated book's saved listing names its imprint: a listing of another imprint, or of
   // none, may be another translation (夜間飛行 of 光文社古典新訳文庫 → PHP研究所's, 2026-12-20).
   const savedLabel =
@@ -237,7 +250,7 @@ export function decideListing(
     (l) =>
       l.hit.id === saved ||
       !(
-        audioListing(l.hit) ||
+        audioListing(l.hit, book.listingAudio) ||
         (comic && textListingForComic(l.hit, savedHit, book)) ||
         (l.via === 'reading' && latinBeforeNumber(l.hit.title, book.title)) ||
         (savedLabel !== '' && listingLabel(l.hit.title) !== savedLabel)
@@ -521,6 +534,7 @@ function kanjiNumberListings(
     series: book.chosen?.series ?? null,
     fmt: book.chosen ? book.chosen.fmt : undefined,
     own: own.map(kanjiParensAsDigits),
+    audio: book.listingAudio,
   };
   const label = listingLabel(savedHit.title);
   const sub = afterNumber(book.title);
@@ -575,6 +589,7 @@ function leadingTagListings(
     series: book.chosen?.series ?? null,
     fmt: book.chosen ? book.chosen.fmt : undefined,
     own: (book.own ?? [book.title]).filter((t): t is string => typeof t === 'string'),
+    audio: book.listingAudio,
   };
   const out: BookListing[] = [];
   hits.forEach((h, i) => {
@@ -1201,6 +1216,29 @@ export class BookmeterListings {
     };
   }
 
+  /**
+   * `decideListing`'s `audio`: what a 「[N巻] …」 listing's own page (`book:<id>`, the key the shared
+   * ids' records use) says it is (`listingPageAudio`). A page nobody asked for is asked for now and
+   * nobody waits for it: until it is read the listing stays an audiobook's, as before, and the
+   * next look reads the answer. Asked only for listings titled so (`audioListing` asks it last).
+   */
+  private readonly audioFor: ListingAudio = (id: string): boolean | null => {
+    if (!/^\d{1,10}$/.test(id)) return null;
+    const key = `book:${id}`;
+    const r = this.db
+      .prepare(`SELECT id, state FROM fetch_requests WHERE site = 'bookmeter' AND key = ?`)
+      .get(key) as { id: number; state: string } | undefined;
+    if (!r) {
+      this.deps.queue.enqueue(
+        { site: 'bookmeter', key, url: bookmeterUrl(id), priority: BL_PRIORITY - 1 },
+        null,
+      );
+      return null;
+    }
+    const body = r.state === 'done' ? this.deps.queue.readAnswer(r.id) : null;
+    return body ? listingPageAudio(body) : null;
+  };
+
   /** A stored Bookmeter answer by its queue key (null when never fetched or gone). */
   private stored(key: string): BookmeterHit[] | null {
     const r = this.db
@@ -1351,6 +1389,7 @@ export class BookmeterListings {
             ...mangaOf(f),
             held: heldListing(a, lib, b.uuid),
             sold: this.soldFor(f.book.identifiers, b.saved),
+            audio: this.audioFor,
           });
           this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
           return;
@@ -1552,6 +1591,7 @@ export class BookmeterListings {
             ...mangaOf(f),
             held: heldListing(a, lib, r.u),
             sold: this.soldFor(f.book.identifiers, saved),
+            audio: this.audioFor,
           });
           this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
           continue;
@@ -1662,6 +1702,7 @@ export class BookmeterListings {
         ...mangaOf(f),
         held: heldListing(this.deps.analysis, lib, r.calibre_uuid),
         sold: this.soldFor(f.book.identifiers, r.saved_id),
+        audio: this.audioFor,
       });
       this.putBook(lib, r.calibre_uuid, r.calibre_id, r.labeled === 1, r.saved_id, d.state, d);
       p.search.decided = (p.search.decided ?? 0) + 1;
@@ -1729,9 +1770,14 @@ export class BookmeterListings {
     // The saved id changed since the search (by you or another pass): nothing to replace. Nor
     // when the pick is a listing the user gave to another edition on the list of Ids on several
     // books (an edition's own listing is never swapped for the other edition's).
+    // Nor a listing a written repair took off the book (`repairTookOff`).
     const away = this.deps.analysis.chosenAway(lib, uuid);
+    const repaired = repairTookOff(db, lib, uuid);
     const gone =
-      !d.pick || book.identifiers.bookmeter !== row.saved_id || away('bookmeter', d.pick.id);
+      !d.pick ||
+      book.identifiers.bookmeter !== row.saved_id ||
+      away('bookmeter', d.pick.id) ||
+      repaired('bookmeter', d.pick.id);
     const now = Date.now();
     let out: 'proposed' | 'held' | 'yours' | 'gone' = 'proposed';
     db.transaction(() => {

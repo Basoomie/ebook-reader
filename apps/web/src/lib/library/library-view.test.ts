@@ -102,9 +102,16 @@ describe('cover blur', () => {
 
   it('blurs by collection rules: a list by its items, a smart or built-in one by its search', () => {
     const collections: Collection[] = [
-      { id: 'list', name: 'List', type: 'manual', query: null, updatedAt: 1 },
-      { id: 'smart', name: 'Short', type: 'smart', query: 'chars:<1000 tag:SF', updatedAt: 1 },
-      { id: 'broken', name: 'Broken', type: 'smart', query: 'tag:"', updatedAt: 1 }
+      { id: 'list', name: 'List', type: 'manual', query: null, addTo: 'bottom', updatedAt: 1 },
+      {
+        id: 'smart',
+        name: 'Short',
+        type: 'smart',
+        query: 'chars:<1000 tag:SF',
+        addTo: 'bottom',
+        updatedAt: 1
+      },
+      { id: 'broken', name: 'Broken', type: 'smart', query: 'tag:"', addTo: 'bottom', updatedAt: 1 }
     ];
     const items = new Map<string, CollectionItem[]>([
       ['list', [{ collectionId: 'list', bookId: A, key: 'a' } as CollectionItem]]

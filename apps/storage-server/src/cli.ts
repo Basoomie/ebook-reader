@@ -1209,8 +1209,10 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         const by: Record<string, number> = {};
         for (const p of plans) {
           by[p.outcome] = (by[p.outcome] ?? 0) + 1;
-          const what = p.items.map(
-            (i) => `${i.key} ${i.value}${i.next ? ` -> ${i.next}` : ' (off)'}`,
+          const what = p.items.map((i) =>
+            i.value === repair.REPAIR_NONE
+              ? `${i.key} + ${i.next} (added)`
+              : `${i.key} ${i.value}${i.next ? ` -> ${i.next}` : ' (off)'}`,
           );
           const gone = p.stale.map((i) => `${i.key} ${i.value}`);
           console.log(

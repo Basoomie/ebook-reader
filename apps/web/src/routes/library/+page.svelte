@@ -14,7 +14,8 @@
   import CollectionPickDialog, {
     type CollectionPick
   } from '$lib/components/collections/collection-pick-dialog.svelte';
-  import CollectionReorderList from '$lib/components/collections/collection-reorder-list.svelte';
+  import { reorderDrag } from '$lib/collections/reorder-drag';
+  import type { Neighbours } from '$lib/collections/collections-service';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
   import BulkEditDialog, { type BulkChange } from '$lib/components/library/bulk-edit-dialog.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
@@ -392,7 +393,8 @@
   /** Lists: how many of its book ids have been looked up so far. */
   let listConsumed = 0;
   let reorderMode = false;
-  let savingOrder = false;
+  /** Moves being saved. */
+  let savingOrder = 0;
   /** Sections (2026-11-24): the books under each heading (key: groupKey). */
   let sectionBooks = new Map<string, CatalogBook[] | 'loading' | 'error'>();
   let sectionsController: AbortController | undefined;
@@ -731,6 +733,7 @@
       if (destroyed) return;
       const wasList = isList;
       const filterBefore = JSON.stringify(collectionFilter());
+      const idsBefore = [...listIds].sort().join();
       await loadCollections();
       if (collectionId === null) return;
       // WP19a: a collection that arrived after the page opened (pulled from another
@@ -746,8 +749,11 @@
         void loadPage(true);
         return;
       }
-      if (wasList || isList) refreshList();
-      else if (!userCollection && !builtin) books = [];
+      if (wasList || isList) {
+        refreshList();
+        // Books added or removed: the tabs and chips count again (a move changes nothing).
+        if ([...listIds].sort().join() !== idsBefore) onStatesChangedForCounts();
+      } else if (!userCollection && !builtin) books = [];
     }, 50);
   }
 
@@ -1132,7 +1138,7 @@
 
   function onListDragStart(ev: DragEvent) {
     // No native image or link dragging while selecting (it would cancel the box).
-    if (selectMode) ev.preventDefault();
+    if (selectMode || reorderMode) ev.preventDefault();
   }
 
   function onWindowPointerMove(ev: PointerEvent) {
@@ -1338,45 +1344,94 @@
 
   // ---- reordering a list ---------------------------------------------------
 
-  async function saveOrder(action: () => Promise<string[]>) {
-    if (savingOrder) return;
-    savingOrder = true;
-    try {
-      const failed = await action();
-      if (failed.length) showMessage('Not saved', 'The new place could not be saved. Try again.');
-    } catch (error) {
-      showMessage('Not saved', (error as Error).message);
-    } finally {
-      savingOrder = false;
-    }
+  /** Moves are saved one after the other, each from the order the one before it left. */
+  let orderQueue: Promise<void> = Promise.resolve();
+
+  function saveOrder(action: () => Promise<string[]>) {
+    savingOrder += 1;
+    orderQueue = orderQueue.then(async () => {
+      try {
+        const failed = await action();
+        if (failed.length) throw new Error('The new place could not be saved. Try again.');
+      } catch (error) {
+        showMessage('Not saved', (error as Error).message);
+        // The screen may already show the move: back to the saved order.
+        onCollectionsChanged();
+      } finally {
+        savingOrder -= 1;
+      }
+    });
   }
 
   function moveInList(book: CatalogBook, delta: -1 | 1) {
     if (!collectionId) return;
     const id = collectionId;
-    void saveOrder(() => collections.moveBookBy(id, book.id, delta));
+    const shown = new Set(books.map((b) => b.id));
+    saveOrder(() => collections.moveBookBy(id, book.id, delta, shown));
   }
 
-  function dropInList(book: CatalogBook, index: number) {
-    if (!collectionId) return;
+  function dropInList(bookId: string, between: Neighbours) {
+    const book = books.find((b) => b.id === bookId);
+    if (!collectionId || !book) return;
     const id = collectionId;
-    void saveOrder(() => collections.moveBooks(id, [book.id], index));
+    // Shown at once: the saved order arrives a moment later.
+    const others = books.filter((b) => b.id !== bookId);
+    const at = between.before === null ? 0 : others.findIndex((b) => b.id === between.before) + 1;
+    books = [...others.slice(0, at), book, ...others.slice(at)];
+    saveOrder(() => collections.placeBook(id, bookId, between));
+  }
+
+  /**
+   * Alt+arrows move the focused book one place. Moving it in the page takes the focus away,
+   * so it is put back each time the list is redrawn, until something else gets the focus.
+   */
+  let refocusId: string | null = null;
+  $: if (books && refocusId) void restoreFocus(refocusId);
+
+  async function restoreFocus(id: string) {
+    await tick();
+    const el = listElement?.querySelector<HTMLElement>(`[data-book-id="${id}"] button`);
+    if (el && document.activeElement !== el) el.focus();
+  }
+
+  function onListFocusIn(ev: FocusEvent) {
+    const id = (ev.target as Element).closest<HTMLElement>('[data-book-id]')?.dataset.bookId;
+    if (refocusId && id !== refocusId) refocusId = null;
+  }
+
+  function onListKeydown(ev: KeyboardEvent) {
+    if (!reorderMode || !ev.altKey) return;
+    const back = ev.key === 'ArrowUp' || ev.key === 'ArrowLeft';
+    if (!back && ev.key !== 'ArrowDown' && ev.key !== 'ArrowRight') return;
+    const id = (ev.target as Element).closest<HTMLElement>('[data-book-id]')?.dataset.bookId;
+    const book = books.find((b) => b.id === id);
+    if (!book) return;
+    ev.preventDefault();
+    refocusId = book.id;
+    moveInList(book, back ? -1 : 1);
   }
 
   async function listBookMenu(book: CatalogBook) {
     if (!collectionId) return;
     const id = collectionId;
+    // Counted on screen, plus the books further down that aren't loaded yet.
+    const place = books.findIndex((b) => b.id === book.id) + 1;
+    const total = nextCursor ? Math.max(listIds.length, books.length + 1) : books.length;
     const action = await ask<CollectionBookAction | undefined>(CollectionBookActionsDialog, {
-      title: book.title
+      title: book.title,
+      place,
+      total
     });
-    if (action === 'top') void saveOrder(() => collections.moveBooks(id, [book.id], 0));
+    if (action === 'top') saveOrder(() => collections.moveBooks(id, [book.id], 0));
+    else if (action === 'earlier') moveInList(book, -1);
+    else if (action === 'later') moveInList(book, 1);
     else if (action === 'bottom') {
-      void saveOrder(() => collections.moveBooks(id, [book.id], Number.MAX_SAFE_INTEGER));
+      saveOrder(() => collections.moveBooks(id, [book.id], Number.MAX_SAFE_INTEGER));
     } else if (
       action === 'remove' &&
       (await confirmRemoveFromCollection([book], userCollection?.name ?? 'the collection'))
     ) {
-      void saveOrder(() => collections.removeBooks(id, [book.id]));
+      saveOrder(() => collections.removeBooks(id, [book.id]));
     }
   }
 
@@ -1775,8 +1830,11 @@
 
   function onStatesChangedForCounts() {
     clearTimeout(sideCountsTimer);
-    // After the sync has had a moment to send the change.
-    sideCountsTimer = setTimeout(() => {
+    // Once the server has the change: the sync itself sends it after about 5 s, so a count
+    // asked before that was still the old one (2026-12-22, "44 books" beside "All 45").
+    sideCountsTimer = setTimeout(async () => {
+      if (!offline) await view.sendPendingChanges(timeoutSeconds);
+      if (destroyed) return;
       tabCountsKey = null;
       chipCountsKey = null;
       void loadSideCounts();
@@ -2557,7 +2615,11 @@
                 {:else if userCollection?.type === 'smart'}
                   Smart · {userCollection.query}
                 {:else if isList}
-                  Manual · {plural(listIds.length, 'book', 'books')}
+                  {#if reorderMode}
+                    Drag a book to move it, or tap it for more
+                  {:else}
+                    Manual · {plural(listIds.length, 'book', 'books')}
+                  {/if}
                 {/if}
               </p>
               <!-- The collection's own actions (soft, like a series page's). Pin and Blur are toggles
@@ -2621,7 +2683,7 @@
                     class="c-btn c-btn-secondary c-btn-sm px-3 text-sm"
                     title={userCollection.type === 'smart'
                       ? 'Rename, change the search or delete'
-                      : 'Rename or delete'}
+                      : 'Rename, where new books go, or delete'}
                     data-testid="collection-header-menu"
                     on:click={editCollection}
                   >
@@ -3203,26 +3265,20 @@
         {:else if !loading && !loadError}
           <p class="py-8 text-c-muted">{emptyText}</p>
         {/if}
-      {:else if reorderMode && books.length}
-        <CollectionReorderList
-          {books}
-          busy={savingOrder}
-          thumbnailUrl={(book) => (book.thumbnail && api ? api.absolute(book.thumbnail) : '')}
-          blurred={(book) => bookBlurred(book, blurCtx, states, revealed)}
-          on:move={(ev) => moveInList(ev.detail.book, ev.detail.delta)}
-          on:drop={(ev) => dropInList(ev.detail.book, ev.detail.index)}
-          on:more={(ev) => listBookMenu(ev.detail)}
-        />
       {:else if books.length}
         <!-- svelte-ignore a11y-no-static-element-interactions -->
         <ul
           bind:this={listElement}
           class={grid ? gridLayout.classes : ''}
           style={grid && gridLayout.style ? gridLayout.style : undefined}
-          class:select-none={selectMode}
+          class:select-none={selectMode || reorderMode}
+          class:c-reordering={reorderMode}
           data-testid="book-list"
           on:pointerdown={onListPointerDown}
           on:dragstart={onListDragStart}
+          on:keydown={onListKeydown}
+          on:focusin={onListFocusIn}
+          use:reorderDrag={{ enabled: reorderMode, onDrop: dropInList }}
         >
           {#each books as book (book.id)}
             {#if grid}
@@ -3242,6 +3298,7 @@
                 onDevice={onDevice.has(book.id)}
                 audioOnDevice={audioOnDevice.has(book.id)}
                 {selectMode}
+                reordering={reorderMode}
                 selected={selected.has(book.id)}
                 {authorLink}
                 progressFraction={bookProgressFraction(
@@ -3256,6 +3313,7 @@
                 on:state={(ev) => openBookState(ev.detail)}
                 on:collect={(ev) => openAddToCollection(ev.detail)}
                 on:remove={(ev) => removeFromDevice(ev.detail)}
+                on:arrange={(ev) => listBookMenu(ev.detail)}
               />
             {:else}
               <LibraryBookRow
@@ -3273,6 +3331,7 @@
                 {infoLine}
                 blurred={bookBlurred(book, blurCtx, states, revealed)}
                 {selectMode}
+                reordering={reorderMode}
                 selected={selected.has(book.id)}
                 libraryName={enabledLibraries.length > 1
                   ? (libraryNames.get(book.libraryId) ?? '')
@@ -3290,6 +3349,7 @@
                 on:state={(ev) => openBookState(ev.detail)}
                 on:collect={(ev) => openAddToCollection(ev.detail)}
                 on:remove={(ev) => removeFromDevice(ev.detail)}
+                on:arrange={(ev) => listBookMenu(ev.detail)}
               />
             {/if}
           {/each}
@@ -3494,6 +3554,20 @@
     .c-card-notice {
       bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
     }
+  }
+  /* Reordering (2026-12-22): the same covers or rows, held to move. sortablejs sets the
+     classes on the gap a book leaves (ghost) and on the copy under the pointer (held). */
+  .c-reordering :global([data-book-id]),
+  .c-reordering :global([data-book-id] button) {
+    cursor: grab;
+    -webkit-touch-callout: none;
+  }
+  .c-reordering :global(.c-reorder-ghost) {
+    opacity: 0.35;
+  }
+  .c-reordering :global(.c-reorder-held) {
+    opacity: 0.95 !important;
+    cursor: grabbing;
   }
   .series-tools {
     display: flex;

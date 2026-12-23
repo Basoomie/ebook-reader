@@ -240,12 +240,15 @@ import {
   moveBookBy,
   moveBooks,
   onCollectionsChanged,
+  placeBook,
   removeBooks,
   renameCollection,
+  setCollectionAddTo,
   setCollectionQuery,
-  type CollectionsDeps
+  type CollectionsDeps,
+  type Neighbours
 } from '$lib/collections/collections-service';
-import type { CollectionType } from '$lib/collections/collections';
+import type { AddTo, CollectionType } from '$lib/collections/collections';
 
 /**
  * The app's record sync (WP4): one engine and one background runner per tab.
@@ -1082,18 +1085,21 @@ export function collectionsApi() {
         return new Set();
       }
     },
-    create: (input: { name: string; type: CollectionType; query?: string | null }) =>
+    create: (input: { name: string; type: CollectionType; query?: string | null; addTo?: AddTo }) =>
       createCollection(input, collectionsDeps),
     rename: (id: string, name: string) => renameCollection(id, name, collectionsDeps),
     setQuery: (id: string, query: string) => setCollectionQuery(id, query, collectionsDeps),
+    setAddTo: (id: string, addTo: AddTo) => setCollectionAddTo(id, addTo, collectionsDeps),
     remove: (id: string) => deleteCollection(id, collectionsDeps),
     addBooks: (id: string, bookIds: readonly string[]) => addBooks(id, bookIds, collectionsDeps),
     removeBooks: (id: string, bookIds: readonly string[]) =>
       removeBooks(id, bookIds, collectionsDeps),
     moveBooks: (id: string, bookIds: readonly string[], index: number) =>
       moveBooks(id, bookIds, index, collectionsDeps),
-    moveBookBy: (id: string, bookId: string, delta: -1 | 1) =>
-      moveBookBy(id, bookId, delta, collectionsDeps),
+    placeBook: (id: string, bookId: string, between: Neighbours) =>
+      placeBook(id, bookId, between, collectionsDeps),
+    moveBookBy: (id: string, bookId: string, delta: -1 | 1, shown?: ReadonlySet<string>) =>
+      moveBookBy(id, bookId, delta, collectionsDeps, shown),
     onChanged: (callback: () => void) => onCollectionsChanged(callback, collectionsDeps)
   };
 }

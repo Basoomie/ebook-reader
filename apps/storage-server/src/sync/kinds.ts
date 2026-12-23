@@ -565,6 +565,8 @@ const blurRuleKind: KindSpec = {
 // ---------------------------------------------------------------------------
 
 export const COLLECTION_TYPES = ['manual', 'smart'] as const;
+/** Where books added to a manual collection land. */
+export const COLLECTION_ADD_TO = ['top', 'bottom'] as const;
 export const MAX_COLLECTION_NAME = 200;
 /** Same as the search box (QUERY_LIMITS.maxLength in the parser). */
 export const MAX_COLLECTION_QUERY = 500;
@@ -576,7 +578,8 @@ const ORDER_KEY_RE = /^[0-9A-Za-z]+$/;
 export type QueryCheck = (query: string) => string | null;
 
 /**
- * kind "collection": id = a UUID, data { name, type, query? }, lww, deletable.
+ * kind "collection": id = a UUID, data { name, type, query?, addTo? }, lww, deletable.
+ * `addTo: 'top'` (2026-12-22, manual only): added books land at the top; left out = bottom.
  * Manual collections keep their books as "collection-item" records (one per book), so
  * adding, removing and moving books on two devices merge per book. Built-in
  * collections (Reading, Completed, ...) are not records.
@@ -598,7 +601,8 @@ function collectionKind(checkQuery: QueryCheck): KindSpec {
         if (obj.query !== undefined && obj.query !== null) {
           throw new RecordError('invalid_data', 'only a smart collection has a query');
         }
-        return { bookId: null, data: { name, type } };
+        const addTo = obj.addTo == null ? 'bottom' : oneOf(obj.addTo, COLLECTION_ADD_TO, 'addTo');
+        return { bookId: null, data: { name, type, ...(addTo === 'top' ? { addTo } : {}) } };
       }
       const query = typeof obj.query === 'string' ? obj.query.trim() : '';
       if (query === '' || query.length > MAX_COLLECTION_QUERY) {

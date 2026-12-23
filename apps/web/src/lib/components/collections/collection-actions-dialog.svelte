@@ -2,6 +2,8 @@
   export type CollectionAction =
     | 'rename'
     | 'search'
+    | 'add-top'
+    | 'add-bottom'
     | 'delete'
     | 'pin'
     | 'unpin'
@@ -17,7 +19,7 @@
    * Delete last in red; ✕, Esc or a click outside cancel (modal.svelte).
    */
   import Modal from '$lib/components/modal/modal.svelte';
-  import type { CollectionType } from '$lib/collections/collections';
+  import type { AddTo, CollectionType } from '$lib/collections/collections';
   import { createEventDispatcher } from 'svelte';
 
   export let name: string;
@@ -26,6 +28,8 @@
   export let pinned: boolean | null = null;
   /** Whether its covers are blurred by a rule (null: no blur action). */
   export let blurred: boolean | null = null;
+  /** Where added books land (null: not a manual collection). */
+  export let addTo: AddTo | null = null;
   export let resolver: (action: CollectionAction | undefined) => void;
 
   const dispatch = createEventDispatcher<{ close: void }>();
@@ -79,6 +83,25 @@
             {blurred
               ? 'Its books show their covers again, unless another rule blurs them.'
               : 'Blurs the covers of its books everywhere. A book’s own setting still wins.'}
+          </span>
+        </span>
+      </button>
+    {/if}
+    {#if addTo !== null}
+      <button
+        type="button"
+        class="c-modal-action"
+        data-testid="collection-add-to"
+        on:click={() => answer(addTo === 'top' ? 'add-bottom' : 'add-top')}
+      >
+        <span class="c-modal-action-text">
+          <span class="c-modal-action-label"
+            >{addTo === 'top' ? 'Add new books to the bottom' : 'Add new books to the top'}</span
+          >
+          <span class="c-modal-action-hint">
+            {addTo === 'top'
+              ? 'Now they go to the top. Books already here stay in place.'
+              : 'Now they go to the bottom. Books already here stay in place.'}
           </span>
         </span>
       </button>
