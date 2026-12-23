@@ -252,6 +252,13 @@ export class MovePass {
    * e2e at NAS scale: the pass, still On, selected the undone books again as soon as the reader's
    * snapshot showed them back, and moved them again). A book re-added from the quarantine by
    * that Undo has a new UUID: its move record names it (back_uuid). Returns the counts.
+   *
+   * A book held for review that nobody has decided yet is the exception (2026-12-23): its row,
+   * whatever run held it (the card's or a new-arrivals run's), is decided again from what the
+   * library and the reader say now and joins this run (`analysis_id`), so the card lists it and
+   * a book whose hold is gone (the reader counted it since) moves like any other. Before, a
+   * run's held books were never decided again nor listed: 472 tagged books of japanese-library
+   * sat under `move:arrivals:7` and `:10` with no button.
    */
   propose(
     lib: string,
@@ -263,12 +270,18 @@ export class MovePass {
     const settings = getSettings(this.db);
     const targetFolder = settings.move.targetFolder;
     const sourceFolder = getLibrary(this.deps.main, lib)?.folder ?? lib;
-    const has = this.db.prepare(
-      `SELECT 1 FROM proposed_changes WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
-         AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')
-       UNION ALL
-       SELECT 1 FROM calibre_moves WHERE from_library_id = @lib AND back_uuid = @uuid AND state = 'undone'
+    const rowsOf = this.db.prepare(
+      `SELECT id, class, state, decided_by, batch_id, source, analysis_id FROM proposed_changes
+       WHERE library_id = @lib AND calibre_uuid = @uuid AND stage = ${MOVE_STAGE}
+         AND state IN ('proposed', 'queued', 'applied', 'kept', 'undone')`,
+    );
+    const undone = this.db.prepare(
+      `SELECT 1 FROM calibre_moves WHERE from_library_id = @lib AND back_uuid = @uuid AND state = 'undone'
        LIMIT 1`,
+    );
+    const redecide = this.db.prepare(
+      `UPDATE proposed_changes SET old_json = ?, new_json = ?, evidence_json = ?, class = ?,
+         review_reason = ?, analysis_id = ?, updated_at = ? WHERE id = ?`,
     );
     const insert = this.db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
@@ -279,7 +292,9 @@ export class MovePass {
     this.db.transaction(() => {
       for (const d of decisions) {
         const c = d.candidate;
-        if (has.get({ lib, uuid: c.uuid })) {
+        const rows = rowsOf.all({ lib, uuid: c.uuid }) as OpenMoveRow[];
+        const again = rows.length === 1 && heldUndecided(rows[0]) ? rows[0] : null;
+        if ((rows.length > 0 && !again) || undone.get({ lib, uuid: c.uuid })) {
           out.already++;
           continue;
         }
@@ -300,19 +315,31 @@ export class MovePass {
           readerHasData: d.reader?.hasData ?? false,
           targetLibraryId: target,
         };
-        insert.run(
-          lib,
-          c.calibreId,
-          c.uuid,
-          JSON.stringify(sourceFolder),
-          JSON.stringify(targetFolder),
-          JSON.stringify(ev),
-          d.hold ? 'review' : 'auto',
-          d.hold ? HOLD_TEXT[d.hold] : null,
-          analysisId,
-          now,
-          now,
-        );
+        if (again)
+          redecide.run(
+            JSON.stringify(sourceFolder),
+            JSON.stringify(targetFolder),
+            JSON.stringify(ev),
+            d.hold ? 'review' : 'auto',
+            d.hold ? HOLD_TEXT[d.hold] : null,
+            analysisId,
+            now,
+            again.id,
+          );
+        else
+          insert.run(
+            lib,
+            c.calibreId,
+            c.uuid,
+            JSON.stringify(sourceFolder),
+            JSON.stringify(targetFolder),
+            JSON.stringify(ev),
+            d.hold ? 'review' : 'auto',
+            d.hold ? HOLD_TEXT[d.hold] : null,
+            analysisId,
+            now,
+            now,
+          );
         if (d.hold) out.held[d.hold] = (out.held[d.hold] ?? 0) + 1;
         else out.auto++;
         if (ev.readerHasData) out.withData++;
@@ -348,6 +375,7 @@ export class MovePass {
     for (const [k, n] of Object.entries(r.held)) p.counts.held[k] = (p.counts.held[k] ?? 0) + n;
     p.counts.withData += r.withData;
     if (s.at < s.decisions.length) return 'more';
+    this.setAsideUntagged(lib, new Set(s.decisions.map((d) => d.candidate.uuid)));
     // The counts are the run's books still open, read once the round is in: a book proposed
     // again in a later round (skipped because Calibre changed it, or failed) is counted once.
     p.counts = { ...p.counts, ...this.openCounts(lib, p.run) };
@@ -356,6 +384,35 @@ export class MovePass {
     this.selecting = null;
     this.next(p, 'spot');
     return 'more';
+  }
+
+  /**
+   * Held books nobody has decided whose book the library no longer has tagged (or no longer
+   * has): set aside, so the held list shows only books the move would take (2026-12-23: 39 held
+   * for real text had lost their tag since, 19 of them still counted in the card's "held").
+   * Never a book you decided, nor one in a batch. Tagged again, it is proposed again.
+   */
+  private setAsideUntagged(lib: string, tagged: Set<string>, now = Date.now()): number {
+    const rows = (
+      this.db
+        .prepare(
+          `SELECT id, calibre_uuid, class, state, decided_by, batch_id, source, analysis_id
+           FROM proposed_changes INDEXED BY proposed_changes_move
+           WHERE stage = ${MOVE_STAGE} AND library_id = ? AND class = 'review' AND state = 'proposed'`,
+        )
+        .all(lib) as (OpenMoveRow & { calibre_uuid: string })[]
+    ).filter((r) => heldUndecided(r) && !tagged.has(r.calibre_uuid));
+    if (rows.length === 0) return 0;
+    const put = this.db.prepare(
+      `UPDATE proposed_changes SET state = 'skipped', review_reason = ?, updated_at = ? WHERE id = ?`,
+    );
+    this.db.transaction(() => {
+      for (const r of rows) put.run(UNTAGGED_REASON, now, r.id);
+    })();
+    this.deps.log?.(
+      `Move to the manga library: ${rows.length} held books are no longer tagged; set aside`,
+    );
+    return rows.length;
   }
 
   private spotStep(p: MoveProgress, mode: MoveMode): MoveStep {
@@ -643,6 +700,31 @@ export class MovePass {
         .all(limit) as { id: string }[]
     ).map((r) => this.deps.batches.get(r.id)!);
   }
+}
+
+/** A book's open move row, as `propose` reads it. */
+interface OpenMoveRow {
+  id: number;
+  class: string;
+  state: string;
+  decided_by: string | null;
+  batch_id: string | null;
+  source: string;
+  analysis_id: string;
+}
+
+export const UNTAGGED_REASON = 'No longer tagged マンガ or 画像のみ in this library';
+
+/** A manga-move row held for review that nobody has decided (any run's), outside any batch. */
+function heldUndecided(r: OpenMoveRow): boolean {
+  return (
+    r.class === 'review' &&
+    r.state === 'proposed' &&
+    r.decided_by === null &&
+    r.batch_id === null &&
+    r.source === 'move' &&
+    r.analysis_id.startsWith('move:')
+  );
 }
 
 interface ProposalRow {
