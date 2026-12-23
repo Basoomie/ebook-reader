@@ -354,16 +354,16 @@ export class PageService {
       .prepare(
         `INSERT INTO book_page_facts
            (book_id, rule, source_key, bytes, mtime_ns, status, docs, single_docs, multi_docs,
-            text_docs, empty_docs, picture_pages, chars, pictures_in_file, direction, complete,
-            error, read_at)
+            text_docs, mixed_docs, empty_docs, picture_pages, chars, pictures_in_file, direction,
+            complete, error, read_at)
          VALUES (@bookId, @rule, @sourceKey, @bytes, @mtimeNs, @status, @docs, @singleDocs,
-            @multiDocs, @textDocs, @emptyDocs, @picturePages, @chars, @picturesInFile, @direction,
-            @complete, @error, @readAt)
+            @multiDocs, @textDocs, @mixedDocs, @emptyDocs, @picturePages, @chars, @picturesInFile,
+            @direction, @complete, @error, @readAt)
          ON CONFLICT(book_id) DO UPDATE SET rule = excluded.rule, source_key = excluded.source_key,
            bytes = excluded.bytes, mtime_ns = excluded.mtime_ns, status = excluded.status,
            docs = excluded.docs, single_docs = excluded.single_docs,
            multi_docs = excluded.multi_docs, text_docs = excluded.text_docs,
-           empty_docs = excluded.empty_docs, picture_pages = excluded.picture_pages,
+           mixed_docs = excluded.mixed_docs, empty_docs = excluded.empty_docs, picture_pages = excluded.picture_pages,
            chars = excluded.chars, pictures_in_file = excluded.pictures_in_file,
            direction = excluded.direction, complete = excluded.complete, error = excluded.error,
            read_at = excluded.read_at
@@ -385,6 +385,7 @@ export class PageService {
         singleDocs: f?.singleDocs ?? 0,
         multiDocs: f?.multiDocs ?? 0,
         textDocs: f?.textDocs ?? 0,
+        mixedDocs: f?.mixedDocs ?? 0,
         emptyDocs: f?.emptyDocs ?? 0,
         picturePages: f?.picturePages ?? 0,
         chars: f?.chars ?? 0,
@@ -400,8 +401,8 @@ export class PageService {
   facts(bookId: string): StoredFacts | null {
     const r = this.opts.db
       .prepare(
-        `SELECT status, docs, single_docs, multi_docs, text_docs, empty_docs, picture_pages, chars,
-                pictures_in_file, direction, complete, error, read_at
+        `SELECT status, docs, single_docs, multi_docs, text_docs, mixed_docs, empty_docs,
+                picture_pages, chars, pictures_in_file, direction, complete, error, read_at
            FROM book_page_facts WHERE book_id = ? AND rule = ?`,
       )
       .get(bookId, PAGE_RULE_VERSION) as
@@ -411,6 +412,7 @@ export class PageService {
           single_docs: number;
           multi_docs: number;
           text_docs: number;
+          mixed_docs: number;
           empty_docs: number;
           picture_pages: number;
           chars: number;
@@ -428,6 +430,7 @@ export class PageService {
       singleDocs: r.single_docs,
       multiDocs: r.multi_docs,
       textDocs: r.text_docs,
+      mixedDocs: r.mixed_docs,
       emptyDocs: r.empty_docs,
       picturePages: r.picture_pages,
       chars: r.chars,

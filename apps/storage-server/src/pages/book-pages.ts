@@ -6,8 +6,15 @@
  * in the document's order, several pictures in one document each a page of their own). Two shapes
  * that rule does not name are pages here too:
  *   - a spine entry that is itself a picture (no document around it);
- *   - a document that shows no picture but holds text: a text page, kept in its place.
+ *   - a document that holds text: a text page, kept in its place.
  * A document with neither picture nor text is no page (it is counted in the facts as empty).
+ *
+ * A document that holds text is a text page EVEN WHEN IT ALSO SHOWS PICTURES (rule 2): the page is
+ * then the document itself, picture and words together, and its pictures are no pages of their
+ * own. A picture page would show the picture alone and drop the words, and in the library some
+ * books are exactly that: a short story in one document under its illustration (4 of the 599
+ * untagged books rule 1 called picture books, 2026-12-23). So no page of pictures ever hides text,
+ * and the PC's page reading names more pictures than this list has picture pages in such a book.
  *
  * Only the ZIP's directory, the package file, the contents files and the spine documents are read,
  * never a picture: a picture is known by the CRC-32 and size the directory records for it, so a
@@ -23,7 +30,7 @@ import { inflateRawSync } from 'zlib';
 import type { ZipEntryInfo, ZipFile } from '../migration/zip-read';
 
 /** Bump when the same file would give other pages or facts (stored facts are then read again). */
-export const PAGE_RULE_VERSION = 1;
+export const PAGE_RULE_VERSION = 2;
 
 /** As pages.py: a spine document larger than this is not read. */
 export const MAX_DOC_BYTES = 32 * 1024 * 1024;
@@ -32,8 +39,9 @@ export const MAX_DOC_BYTES = 32 * 1024 * 1024;
 const IMAGE = /\.(jpe?g|png|gif|webp|bmp|avif|jxl|tiff?|svg)$/i;
 const IMG = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
 const SVG_IMAGE = /<(?:svg:)?image\b[^>]*?\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/gi;
-const ITEM = /<item\b[^>]*>/gi;
-const ITEMREF = /<itemref\b[^>]*>/gi;
+// The package file's tags with or without a prefix (<opf:item>: three manga of the library).
+const ITEM = /<(?:[\w-]+:)?item\b[^>]*>/gi;
+const ITEMREF = /<(?:[\w-]+:)?itemref\b[^>]*>/gi;
 const FULL_PATH = /full-path\s*=\s*["']([^"']+)["']/i;
 const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i');
 const ID = attr('id');
@@ -41,8 +49,8 @@ const HREF = attr('href');
 const IDREF = attr('idref');
 const PROPERTIES = attr('properties');
 const MEDIA_TYPE = attr('media-type');
-const DIRECTION = /<spine\b[^>]*\bpage-progression-direction\s*=\s*["'](rtl|ltr)["']/i;
-const SPINE_TOC = /<spine\b[^>]*\btoc\s*=\s*["']([^"']+)["']/i;
+const DIRECTION = /<(?:[\w-]+:)?spine\b[^>]*\bpage-progression-direction\s*=\s*["'](rtl|ltr)["']/i;
+const SPINE_TOC = /<(?:[\w-]+:)?spine\b[^>]*\btoc\s*=\s*["']([^"']+)["']/i;
 
 export type PageSpread = 'left' | 'right' | 'center';
 
@@ -63,6 +71,8 @@ export interface TextPage {
   doc: string;
   /** Characters of text in the document (no spaces; ruby readings left out). */
   chars: number;
+  /** The pictures the document shows beside its text, when it shows any. */
+  pictures?: number;
   spread?: PageSpread;
 }
 
@@ -71,17 +81,19 @@ export type BookPage = PicturePage | TextPage;
 export interface PageFacts {
   /** Spine documents found in the file. */
   docs: number;
-  /** Documents that show exactly one picture, and spine entries that are a picture. */
+  /** Documents that show exactly one picture and no text, and spine entries that are a picture. */
   singleDocs: number;
-  /** Documents that show several pictures. */
+  /** Documents that show several pictures and no text. */
   multiDocs: number;
-  /** Documents with text and no picture. */
+  /** Documents with text (text pages), with or without pictures. */
   textDocs: number;
+  /** Of the text documents, those that also show a picture. */
+  mixedDocs: number;
   /** Documents with neither (a blank page, or a picture only a stylesheet or script shows). */
   emptyDocs: number;
   /** Pictures shown (pages that are pictures). */
   picturePages: number;
-  /** Characters outside the single-picture documents' pictures: every document's text. */
+  /** Every document's text, in characters. */
   chars: number;
   /** Picture files in the EPUB. */
   picturesInFile: number;
@@ -381,6 +393,7 @@ export async function readBookPages(
     singleDocs: 0,
     multiDocs: 0,
     textDocs: 0,
+    mixedDocs: 0,
     emptyDocs: 0,
     picturePages: 0,
     chars: 0,
@@ -388,7 +401,28 @@ export async function readBookPages(
     direction,
     complete: true,
   };
-  for (const e of zip.entries) if (IMAGE.test(e.name)) facts.picturesInFile++;
+  /** Picture files by their path without the extension (for `pictureAt`). */
+  const byStem = new Map<string, ZipEntryInfo[]>();
+  for (const e of zip.entries) {
+    if (!IMAGE.test(e.name)) continue;
+    facts.picturesInFile++;
+    const stem = e.name.replace(/\.[^./]+$/, '');
+    const same = byStem.get(stem);
+    if (same) same.push(e);
+    else byStem.set(stem, [e]);
+  }
+  /**
+   * The picture a document names. When no file has that name but exactly one picture has it with
+   * another extension, that one: files whose pictures were converted (001.png named, 001.webp in
+   * the file) without rewriting the documents.
+   */
+  const pictureAt = (file: string): ZipEntryInfo | undefined => {
+    if (!IMAGE.test(file)) return undefined;
+    const exact = byName.get(file);
+    if (exact) return exact;
+    const others = byStem.get(file.replace(/\.[^./]+$/, ''));
+    return others?.length === 1 ? others[0] : undefined;
+  };
 
   const spine: { item: ManifestItem; entry: ZipEntryInfo; spread: PageSpread | undefined }[] = [];
   for (const m of opf.matchAll(ITEMREF)) {
@@ -442,16 +476,15 @@ export async function readBookPages(
     const markup = (ahead.get(entry.name) ?? (await zip.readBytes(entry, MAX_DOC_BYTES))).toString(
       'utf8',
     );
-    let shown = 0;
+    const shown: PicturePage[] = [];
     for (const ref of pictureRefs(markup)) {
       const file = resolveRef(item.path, ref);
-      const picture = IMAGE.test(file) ? byName.get(file) : undefined;
+      const picture = pictureAt(file);
       if (!picture) continue;
-      shown++;
-      pages.push({
+      shown.push({
         kind: 'picture',
         doc: item.path,
-        path: file,
+        path: picture.name,
         crc32: picture.crc32,
         bytes: picture.size,
         ...(spread ? { spread } : {}),
@@ -459,13 +492,24 @@ export async function readBookPages(
     }
     const chars = textChars(markup);
     facts.chars += chars;
-    facts.picturePages += shown;
-    if (shown === 1) facts.singleDocs++;
-    else if (shown > 1) facts.multiDocs++;
-    else if (chars > 0) {
+    if (chars > 0) {
+      // Words on the page: the document is the page, its pictures with it (see the top).
       facts.textDocs++;
-      pages.push({ kind: 'text', doc: item.path, chars, ...(spread ? { spread } : {}) });
-    } else facts.emptyDocs++;
+      if (shown.length) facts.mixedDocs++;
+      pages.push({
+        kind: 'text',
+        doc: item.path,
+        chars,
+        ...(shown.length ? { pictures: shown.length } : {}),
+        ...(spread ? { spread } : {}),
+      });
+      continue;
+    }
+    pages.push(...shown);
+    facts.picturePages += shown.length;
+    if (shown.length === 1) facts.singleDocs++;
+    else if (shown.length > 1) facts.multiDocs++;
+    else facts.emptyDocs++;
   }
 
   const contents: ContentsEntry[] = [];
@@ -496,7 +540,7 @@ export function pagesVersion(pages: readonly BookPage[], direction: string | nul
     hash.update(
       p.kind === 'picture'
         ? `\np|${p.path}|${p.crc32}|${p.bytes}|${p.spread ?? ''}`
-        : `\nt|${p.doc}|${p.chars}|${p.spread ?? ''}`,
+        : `\nt|${p.doc}|${p.chars}|${p.pictures ?? 0}|${p.spread ?? ''}`,
     );
   }
   return hash.digest('hex').slice(0, 16);

@@ -2265,6 +2265,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         single_docs       INTEGER NOT NULL DEFAULT 0,
         multi_docs        INTEGER NOT NULL DEFAULT 0,
         text_docs         INTEGER NOT NULL DEFAULT 0,
+        mixed_docs        INTEGER NOT NULL DEFAULT 0,
         empty_docs        INTEGER NOT NULL DEFAULT 0,
         picture_pages     INTEGER NOT NULL DEFAULT 0,
         chars             INTEGER NOT NULL DEFAULT 0,

@@ -91,7 +91,13 @@ export function createPageRouter(db: Database.Database, options: PageOptions): R
                 bytes: p.bytes,
                 ...(p.spread ? { spread: p.spread } : {}),
               }
-            : { n, kind: p.kind, chars: p.chars, ...(p.spread ? { spread: p.spread } : {}) },
+            : {
+                n,
+                kind: p.kind,
+                chars: p.chars,
+                ...(p.pictures ? { pictures: p.pictures } : {}),
+                ...(p.spread ? { spread: p.spread } : {}),
+              },
         ),
         contents: list.contents,
       });

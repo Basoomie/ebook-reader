@@ -48,6 +48,8 @@ interface BookShape {
   metadata?: string;
   /** Each document followed by the picture it shows, as many publishers' files are laid out. */
   interleave?: boolean;
+  /** Rewrites the package file (another spelling of the same book). */
+  opf?: (opf: string) => string;
 }
 
 const fileEntry = (href: string, data: Buffer | string): ZipInput => ({
@@ -89,7 +91,7 @@ function epub(shape: BookShape): Buffer {
       data: '<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
       deflate: true,
     },
-    { name: 'OEBPS/content.opf', data: opf, deflate: true },
+    { name: 'OEBPS/content.opf', data: shape.opf ? shape.opf(opf) : opf, deflate: true },
   ];
   const placed = new Set<string>();
   for (const [at, d] of shape.spine.entries()) {
@@ -220,6 +222,7 @@ describe('a book’s pages, read from its EPUB', () => {
       singleDocs: 4,
       multiDocs: 1,
       textDocs: 1,
+      mixedDocs: 0,
       emptyDocs: 2,
       picturePages: 6,
       chars: 6,
@@ -233,6 +236,97 @@ describe('a book’s pages, read from its EPUB', () => {
       { label: '第一話', page: 2 },
       { label: '白', page: 5 },
     ]);
+  });
+
+  it('keeps a page with words a text page even when it shows a picture: no picture page hides text', async () => {
+    // A short story in one document under its illustration, and a manga with one captioned page
+    // and a page of several pictures with words (both shapes are in the library).
+    const story = await pagesOf({
+      spine: [
+        { id: 's', href: 's.xhtml', body: img('img/1.jpg') + '<p>綾子さんは振り返った。</p>' },
+      ],
+      files: { 'img/1.jpg': image(1, 400) },
+    });
+    expect(story.pages).toEqual([{ kind: 'text', doc: 'OEBPS/s.xhtml', chars: 11, pictures: 1 }]);
+    expect(story.facts).toMatchObject({
+      docs: 1,
+      singleDocs: 0,
+      textDocs: 1,
+      mixedDocs: 1,
+      picturePages: 0,
+      chars: 11,
+    });
+    expect(isPictureBook(story.facts, DEFAULT_PICTURE_RULE)).toBe(false);
+
+    const shape = manga(20);
+    shape.spine[4].body += '<p>奥付</p>';
+    shape.spine.push({
+      id: 'ads',
+      href: 'ads.xhtml',
+      body: img('img/1.jpg') + img('img/2.jpg') + '<p>関連書籍のご紹介</p>',
+    });
+    const got = await pagesOf(shape);
+    expect(got.pages).toHaveLength(21);
+    expect(got.pages[4]).toEqual({
+      kind: 'text',
+      doc: 'OEBPS/text/p5.xhtml',
+      chars: 2,
+      pictures: 1,
+    });
+    expect(got.pages[20]).toMatchObject({ kind: 'text', chars: 8, pictures: 2 });
+    expect(got.facts).toMatchObject({
+      docs: 21,
+      singleDocs: 19,
+      multiDocs: 0,
+      textDocs: 2,
+      mixedDocs: 2,
+      picturePages: 19,
+      chars: 10,
+    });
+    // 19 of 21 pages are pictures alone: still a picture book, and its two pages with words stay.
+    expect(isPictureBook(got.facts, DEFAULT_PICTURE_RULE)).toBe(true);
+    // A picture's own label is not text (an SVG title, an alt).
+    const labelled = manga(3);
+    labelled.spine[0].body = `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><title>表紙</title><image xlink:href="../img/1.jpg"/></svg>`;
+    labelled.spine[1].body = '<p><img src="../img/2.jpg" alt="二ページ"/></p>';
+    expect((await pagesOf(labelled)).facts).toMatchObject({ singleDocs: 3, textDocs: 0, chars: 0 });
+  });
+
+  it('reads a package file whose tags carry a prefix, and a picture kept under another extension', async () => {
+    // Both shapes are manga of the library that an earlier reading found no page in.
+    const shape = manga(4);
+    const plain = await pagesOf(shape);
+    const prefixed = await pagesOf({
+      ...shape,
+      opf: (opf) =>
+        opf
+          .replace(/<(\/?)(package|metadata|manifest|spine|item|itemref)\b/g, '<$1opf:$2')
+          .replace(
+            'xmlns="http://www.idpf.org/2007/opf"',
+            'xmlns:opf="http://www.idpf.org/2007/opf"',
+          ),
+    });
+    expect(prefixed).toEqual(plain);
+    expect(prefixed.facts).toMatchObject({ docs: 4, singleDocs: 4, direction: 'rtl' });
+
+    const converted = manga(3);
+    converted.files = {
+      'img/1.webp': image(1, 301),
+      'img/2.webp': image(2, 302),
+      // Two files of one name: the document's own name decides, and a name with two others none.
+      'img/3.jpg': image(3, 303),
+      'img/3.webp': image(33, 333),
+    };
+    converted.spine.push({ id: 'p4', href: 'text/p4.xhtml', body: img('../img/9.jpg') });
+    converted.files['img/9.png'] = image(9, 309);
+    converted.files['img/9.webp'] = image(99, 399);
+    const got = await pagesOf(converted);
+    expect(got.pages.map((p) => (p.kind === 'picture' ? `${p.path}:${p.bytes}` : p.kind))).toEqual([
+      'OEBPS/img/1.webp:301',
+      'OEBPS/img/2.webp:302',
+      'OEBPS/img/3.jpg:303',
+    ]);
+    expect(got.facts).toMatchObject({ docs: 4, singleDocs: 3, emptyDocs: 1 });
   });
 
   it('reads the contents from the NCX when there is no nav file', async () => {
