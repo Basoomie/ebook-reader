@@ -41,6 +41,8 @@
     timer
   } from 'rxjs';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import type { Geometry } from '../on-screen';
+  import { boxOfPlace, findPlace, isWhollyOn, ReadingPlaceKeeper } from '../reading-place';
   import { layoutSettled } from '../relayout';
   import Fa from 'svelte-fa';
   import type { AutoScroller, BookmarkManager, PageManager } from '../types';
@@ -158,6 +160,9 @@
 
   let isResizeScroll = false;
 
+  /** What a font, size, line height or indentation change must keep on the screen. */
+  const placeKeeper = new ReadingPlaceKeeper();
+
   let bookmarkAdjustment = window.matchMedia('(min-width: 640px)').matches ? '0.5rem' : '0.25rem';
 
   let fontLoadingAdded = false;
@@ -261,6 +266,16 @@
     onScroll();
     updateSectionProgress();
   }
+
+  // Runs before the new look reaches the page, while the old layout can still be read.
+  $: holdPlaceBefore(
+    fontSize,
+    lineHeight,
+    fontFamilyGroupOne,
+    fontFamilyGroupTwo,
+    textIndentation,
+    textMarginValue
+  );
 
   /** Experimental Code - May be removed any time without warning */
   onMount(() => document.addEventListener('ttu-action', handleAction, false));
@@ -554,17 +569,87 @@
     }
   }
 
+  /** Names what the screen shows, so a place found on it can be used again. */
+  function shownPage() {
+    return [window.scrollX, window.scrollY, window.innerWidth, window.innerHeight]
+      .map(Math.round)
+      .join('|');
+  }
+
+  /** The text's part of the window, from the reading point on; `skip` leaves out its start. */
+  function screenGeometry(skipStart = 0): Geometry {
+    const start = (firstDimensionMargin || 0) + customReadingPointScrollOffset + skipStart;
+    const footer = verticalMode ? null : document.getElementById('ttu-page-footer');
+    const box = {
+      left: 0,
+      top: verticalMode ? 0 : start,
+      right: window.innerWidth - (verticalMode ? start : 0),
+      bottom: window.innerHeight - (footer?.offsetHeight ?? 0)
+    };
+    return { box, axis: verticalMode ? 'x' : 'y', sign: verticalMode ? -1 : 1 };
+  }
+
+  function holdPlaceBefore(..._look: unknown[]) {
+    holdPlace();
+  }
+
+  /** Remembers what the screen shows, before a new look or font changes the layout. */
+  export function holdPlace() {
+    const root = contentEl;
+
+    if (!root || !calculator?.isMeasured || !allowDisplay) return;
+
+    placeKeeper.hold(shownPage(), () => findShownPlace(root));
+  }
+
+  function findShownPlace(root: Element) {
+    // A line cut by more than half at the start of the screen isn't where it starts.
+    const fontSizeNow = parseFloat(getComputedStyle(root).fontSize) || 0;
+    return findPlace(root, screenGeometry(fontSizeNow / 2));
+  }
+
+  /** Scrolls the line of the place to the start of the screen, unless it shows already. */
+  function showPlace(root: Element, place: ReturnType<typeof findPlace>) {
+    const drawn = place && boxOfPlace(root, place);
+    const geo = screenGeometry();
+
+    if (!drawn || isWhollyOn(drawn.box, geo)) return false;
+
+    const { box, node } = drawn;
+    const parent = node.parentElement ?? root;
+    const style = getComputedStyle(parent);
+    const size = parseFloat(style.fontSize) || 0;
+    const glyph = verticalMode ? box.right - box.left : box.bottom - box.top;
+    const leading = Math.max(0, ((parseFloat(style.lineHeight) || glyph) - glyph) / 2);
+    // Readings stand above the line (beside it in vertical text).
+    const readings = parent.closest('p, div')?.querySelector('rt') ? size / 2 : 0;
+    const slack = leading + readings;
+
+    window.scrollBy(
+      verticalMode
+        ? { left: box.right + slack - geo.box.right, behavior: 'instant' }
+        : { top: box.top - slack - geo.box.top, behavior: 'instant' }
+    );
+    return true;
+  }
+
   /**
-   * WP10e: re-measures the book after a style change (font, size, line height, indentation)
-   * and returns to the intended character, like a window resize does.
+   * WP10e: re-measures the book after a style change (font, size, line height, indentation),
+   * returns to the intended character, like a window resize does, and from there to the
+   * reading place when that isn't on the screen.
    */
   export async function relayout() {
     if (!calculator || !pageManagerConcrete) return;
 
+    placeKeeper.settling();
     const target = prevIntendedCharCount || exploredCharCount;
     await layoutSettled();
 
-    if (!calculator || !pageManagerConcrete) return;
+    if (!calculator || !pageManagerConcrete || !contentEl) return;
+
+    const root = contentEl;
+    const place = placeKeeper.take(shownPage(), () => findShownPlace(root));
+    const before = shownPage();
 
     calculator.updateParagraphPos();
     updateCustomReadingPointPosition();
@@ -572,15 +657,22 @@
     const scrollPos =
       calculator.getScrollPosByCharCount(target) +
       (verticalMode ? customReadingPointScrollOffset : -customReadingPointScrollOffset);
-    isResizeScroll = true;
     pageManagerConcrete.scrollTo(scrollPos);
-    prevIntendedCharCount = target;
+    const moved = showPlace(root, place);
+
+    // No scroll event comes when the page didn't move.
+    isResizeScroll = shownPage() !== before;
+    exploredCharCount = calculator.calcExploredCharCount(customReadingPointScrollOffset);
+    prevIntendedCharCount = moved ? exploredCharCount : target;
+    placeKeeper.shown(shownPage(), place);
     contentReadyEvent = {};
   }
 
   function onScroll() {
     requestAnimationFrame(() => {
-      if (!calculator) return;
+      // Between a new look and its relayout the browser's own scrolling isn't reading, and
+      // the positions are the old layout's.
+      if (!calculator || placeKeeper.holding) return;
 
       exploredCharCount = calculator.calcExploredCharCount(customReadingPointScrollOffset);
 

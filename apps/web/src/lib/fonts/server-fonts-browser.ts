@@ -5,7 +5,7 @@
  */
 
 import { browser } from '$app/environment';
-import { map, type Observable } from 'rxjs';
+import { map, Subject, type Observable } from 'rxjs';
 import { APPEARANCE_SETTINGS } from '$lib/components/book-reader/appearance-settings';
 import { IdbFontCache } from '$lib/fonts/font-cache-db';
 import { customFontNames } from '$lib/fonts/font-names';
@@ -29,6 +29,12 @@ import { logger } from '$lib/data/logger';
  */
 
 /**
+ * A font is about to be swapped in, by its name: the last moment text drawn with another
+ * font still has its old layout (the reader keeps its place from it).
+ */
+export const fontSwapsIn$ = new Subject<string>();
+
+/**
  * Registers fonts with the FontFace API (works over plain http, unlike the Cache API
  * and service worker the removed per-browser fonts used). Without FontFace, an
  * @font-face rule with a blob: URL does the same.
@@ -49,6 +55,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
     blob: Blob,
     others: readonly { weight: number; blob: Blob }[] = []
   ): Promise<void> {
+    if (this.faces.has(id)) fontSwapsIn$.next(name);
     this.unregister(id);
     const files: { weight: number | null; blob: Blob }[] = [{ weight: null, blob }, ...others];
     if (typeof FontFace === 'function' && typeof document.fonts?.add === 'function') {
@@ -61,6 +68,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
         faces.push(face);
       }
       // Added only once every file loaded, so a font never shows with half its files.
+      fontSwapsIn$.next(name);
       for (const face of faces) document.fonts.add(face);
       this.faces.set(id, { faces });
       return;
@@ -77,6 +85,7 @@ export class BrowserFaceRegistry implements FaceRegistry {
           `src:url('${urls[i]}')}`
       )
       .join('');
+    fontSwapsIn$.next(name);
     document.head.appendChild(style);
     this.faces.set(id, { style, urls });
   }

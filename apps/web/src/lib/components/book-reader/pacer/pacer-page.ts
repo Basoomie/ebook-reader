@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { firstTrue, placeOf, type Box, type Geometry } from '../on-screen';
 import { charsRange, PacerText, type PacerChar } from './pacer-text';
 import { lineUnits, paragraphUnits, type LineBox } from './pacer-units';
 import { PAINT_CLASSES, type PaintClass, type Spans } from './pacer-plan';
@@ -48,79 +49,6 @@ export function pacerHighlightApi(win: Window): Highlights | undefined {
 export const PACER_HIGHLIGHT_PRIORITY = 100;
 
 const highlightName = (cls: PaintClass) => `ttu-pacer-${cls}`;
-
-interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-interface Geometry {
-  box: Box;
-  /** Page progression: along x or y, forwards (+1) or backwards (-1). */
-  axis: 'x' | 'y';
-  sign: 1 | -1;
-}
-
-/** -1 before the page, 0 on it, 1 after it; null without a box. */
-type Place = -1 | 0 | 1 | null;
-
-function span(rect: Box, geo: Geometry): [number, number] {
-  if (geo.axis === 'x') {
-    return geo.sign > 0 ? [rect.left, rect.right] : [-rect.right, -rect.left];
-  }
-
-  return geo.sign > 0 ? [rect.top, rect.bottom] : [-rect.bottom, -rect.top];
-}
-
-function placeOf(rects: Box[], geo: Geometry, extend = 0): Place {
-  const [b0, b1raw] = span(geo.box, geo);
-  const b1 = b1raw + extend * (b1raw - b0);
-  let before = false;
-  let after = false;
-  let any = false;
-
-  for (const r of rects) {
-    if (r.right - r.left <= 0 && r.bottom - r.top <= 0) continue;
-    any = true;
-    const [s, e] = span(r, geo);
-
-    if (e <= b0 + 0.5) before = true;
-    else if (s >= b1 - 0.5) after = true;
-    else return 0;
-  }
-
-  if (!any) return null;
-  if (before && after) return 0;
-  return before ? -1 : 1;
-}
-
-/**
- * The first index in [lo, hi) for which `test` is true, for a test that is false, then
- * true. A null test (no box: a collapsed space, hidden text) takes the next known answer.
- */
-function firstTrue(lo: number, hi: number, test: (i: number) => boolean | null) {
-  const resolve = (i: number) => {
-    for (let j = i; j < hi; j++) {
-      const t = test(j);
-      if (t !== null) return t;
-    }
-    return true;
-  };
-
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-
-    if (resolve(mid)) {
-      hi = mid;
-    } else {
-      lo = mid + 1;
-    }
-  }
-
-  return lo;
-}
 
 function parseRgb(color: string): [number, number, number, number] | undefined {
   const m = color.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?/i);

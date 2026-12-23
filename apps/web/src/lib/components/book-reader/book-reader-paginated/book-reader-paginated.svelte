@@ -42,6 +42,14 @@
   import { PageManagerPaginated } from './page-manager-paginated';
   import { SectionCharacterStatsCalculator } from './section-character-stats-calculator';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import type { Geometry } from '../on-screen';
+  import {
+    boxOfPlace,
+    findPlace,
+    pagePosOf,
+    placeOfPoint,
+    ReadingPlaceKeeper
+  } from '../reading-place';
   import { layoutSettled } from '../relayout';
 
   export let htmlContent: string;
@@ -145,6 +153,12 @@
   let skipFirstHtmlLoad = true;
 
   let previousIntendedCount = 0;
+
+  /** The page was turned into a section not measured yet: its count is still to come. */
+  let intendedCountUnmeasured = false;
+
+  /** What a font, size, line height or indentation change must keep on the screen. */
+  const placeKeeper = new ReadingPlaceKeeper();
 
   let useExploredCharCount = false;
 
@@ -259,7 +273,11 @@
         concretePageManager,
         sectionReady$,
         sectionIndex$,
-        (c) => (previousIntendedCount = c)
+        (c) => {
+          previousIntendedCount = c;
+          intendedCountUnmeasured = false;
+          placeKeeper.release();
+        }
       );
       bookmarkManager = concreteBookmarkManager;
     }
@@ -271,6 +289,16 @@
   }
 
   $: updateAfterCustomReadingPointUpdate(customReadingPointRange);
+
+  // Runs before the new look reaches the page, while the old layout can still be read.
+  $: holdPlaceBefore(
+    fontSize,
+    lineHeight,
+    fontFamilyGroupOne,
+    fontFamilyGroupTwo,
+    textIndentation,
+    textMarginValue
+  );
 
   /** Experimental Code - May be removed any time without warning */
   onMount(() => document.addEventListener('ttu-action', handleAction, false));
@@ -419,6 +447,8 @@
 
     if (isUser) {
       previousIntendedCount = exploredCharCount;
+      intendedCountUnmeasured = !calculator.isMeasured;
+      placeKeeper.release();
 
       if ($selectionToBookmarkEnabled$) {
         clearRange(window);
@@ -565,6 +595,13 @@
   function onContentDisplayChange(_calculator: SectionCharacterStatsCalculator) {
     _calculator.updateParagraphPos();
     exploredCharCount = _calculator.calcExploredCharCount(customReadingPointRange);
+
+    if (intendedCountUnmeasured) {
+      // Paging back into a section: the count taken on the way was the section's start.
+      intendedCountUnmeasured = false;
+      previousIntendedCount = exploredCharCount;
+    }
+
     sectionReady$.next(_calculator);
 
     if (scrollWhenReady) {
@@ -582,29 +619,73 @@
     allowDisplay = true;
   }
 
+  /** Names what the screen shows, so a place found on it can be used again. */
+  function shownPage() {
+    return [sectionIndex$.getValue(), virtualScrollPos$.getValue(), width, height].join('|');
+  }
+
+  function findShownPlace(root: Element) {
+    if (customReadingPointRange) {
+      const { startContainer, startOffset } = customReadingPointRange;
+      return placeOfPoint(root, startContainer, startOffset);
+    }
+
+    const geo: Geometry = {
+      box: root.getBoundingClientRect(),
+      axis: verticalMode ? 'y' : 'x',
+      sign: 1
+    };
+    return findPlace(root, geo);
+  }
+
+  function holdPlaceBefore(..._look: unknown[]) {
+    holdPlace();
+  }
+
+  /** Remembers what the screen shows, before a new look or font changes the layout. */
+  export function holdPlace() {
+    const root = scrollEl;
+
+    if (!root || !calculator?.isMeasured || !allowDisplay) return;
+
+    placeKeeper.hold(customReadingPointRange ? '' : shownPage(), () => findShownPlace(root));
+  }
+
   /**
    * WP10e: re-measures the current section after a style change (font, size, line height,
-   * indentation) and returns to the intended character, like a window resize does.
+   * indentation) and shows the page that holds the reading place. Without a place (nothing
+   * on the page) it returns to the intended character, like a window resize does.
    */
   export async function relayout() {
     if (!calculator || !concretePageManager) return;
 
+    placeKeeper.settling();
     const target = previousIntendedCount || exploredCharCount;
     await layoutSettled();
 
-    if (!calculator || !concretePageManager) return;
+    if (!calculator || !concretePageManager || !scrollEl) return;
+
+    const root = scrollEl;
+    const place = placeKeeper.take(customReadingPointRange ? '' : shownPage(), () =>
+      findShownPlace(root)
+    );
 
     isResizing = true;
     concretePageManager.scrollTo(0, false);
     calculator.updateParagraphPos();
 
-    const scrollPos = calculator.getScrollPosByCharCount(target);
+    const countPos = calculator.getScrollPosByCharCount(target);
+    const drawn = place && boxOfPlace(root, place);
+    const scrollPos = drawn
+      ? pagePosOf(drawn.box, root.getBoundingClientRect(), verticalMode, calculator.screenSize)
+      : countPos;
 
     if (scrollPos >= 0) {
       concretePageManager.scrollTo(scrollPos, false);
     }
 
-    previousIntendedCount = target;
+    previousIntendedCount = scrollPos === countPos ? target : exploredCharCount;
+    placeKeeper.shown(shownPage(), customReadingPointRange ? undefined : place);
     isResizing = false;
     bookmarkData.then(updateBookmarkScreen);
   }
