@@ -42,6 +42,8 @@ export async function setLanguageMark(
 export interface MarkStanding {
   state: 'in_calibre' | 'waiting' | 'not_written' | 'reader_only' | 'no_answer';
   reason: string | null;
+  /** not_written: the server tries again by itself. */
+  again?: boolean;
 }
 
 const ANSWER_WITHIN_SECONDS = 5;
@@ -65,12 +67,12 @@ export async function markStanding(bookId: string, language: string): Promise<Ma
 /** The standing in words. */
 export function standingWords(standing: MarkStanding | null): string {
   if (!standing) return 'Checking Calibre…';
-  const { state, reason } = standing;
+  const { state, reason, again } = standing;
   if (state === 'in_calibre') return 'Saved in Calibre.';
   if (state === 'reader_only') return 'This book isn’t in Calibre, so only the reader keeps it.';
   if (state === 'no_answer')
     return 'Kept on this device. It goes to Calibre once the server can be reached.';
   if (state === 'not_written')
-    return `Calibre didn’t take it${reason ? `: ${reason}` : ''}. The reader uses it all the same.`;
-  return reason ? `Not in Calibre yet: ${reason}.` : 'Being saved to Calibre…';
+    return `Not in Calibre${reason ? `: ${reason.replace(/\.$/, '')}` : ''}. The reader uses it all the same${again ? ', and it is tried again within the hour' : ''}.`;
+  return reason ? `Not in Calibre yet: ${reason.replace(/\.$/, '')}.` : 'Being saved to Calibre…';
 }

@@ -33,6 +33,8 @@ export interface MarkState {
    */
   state: 'in_calibre' | 'waiting' | 'not_written' | 'reader_only';
   reason: string | null;
+  /** not_written: it is tried again by itself. */
+  again?: boolean;
 }
 
 /** A language in the reader's short code ('ja', 'en', 'grc'); null when it is none. */
@@ -177,6 +179,18 @@ export class BookLanguageMarks {
       .get(ref.libraryId, ref.uuid) as LastEdit | undefined;
   }
 
+  /** How often a mark was written, or tried. */
+  private triesOf(db: Database.Database, ref: BookRef, mark: Mark): number {
+    const { n } = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = ${EDIT_STAGE}
+           AND field = 'languages' AND created_at >= ?`,
+      )
+      .get(ref.libraryId, ref.uuid, mark.received_at) as { n: number };
+    return n;
+  }
+
   /** Saves the mark as the user's edit unless that was done; true when an edit was made. */
   private handOver(
     mark: Mark,
@@ -189,14 +203,7 @@ export class BookLanguageMarks {
     const last = this.lastEdit(cleanup.db, ref);
     if (last && last.created_at >= mark.received_at) {
       if (last.state !== 'skipped') return false;
-      const { n } = cleanup.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_book
-           WHERE library_id = ? AND calibre_uuid = ? AND stage = ${EDIT_STAGE}
-             AND field = 'languages' AND created_at >= ?`,
-        )
-        .get(ref.libraryId, ref.uuid, mark.received_at) as { n: number };
-      if (n >= TRIES) return false;
+      if (this.triesOf(cleanup.db, ref, mark) >= TRIES) return false;
       if (now < last.created_at + RETRY_MS) {
         this.retryAt = Math.min(this.retryAt, last.created_at + RETRY_MS);
         return false;
@@ -263,12 +270,16 @@ export class BookLanguageMarks {
       };
     const refused = this.refused.get(bookId);
     if (refused && refused.at >= mark.received_at)
-      return { state: 'not_written', reason: refused.reason };
+      return { state: 'not_written', reason: refused.reason, again: refused.tries < TRIES };
     const last = this.lastEdit(cleanup.db, ref);
     if (last && last.created_at >= mark.received_at) {
       if (last.state === 'applied') return { state: 'in_calibre', reason: null };
       if (last.state === 'skipped' || last.state === 'undone')
-        return { state: 'not_written', reason: last.review_reason };
+        return {
+          state: 'not_written',
+          reason: last.review_reason,
+          again: last.state === 'skipped' && this.triesOf(cleanup.db, ref, mark) < TRIES,
+        };
     }
     return { state: 'waiting', reason: cleanup.edits.writer().wait };
   }

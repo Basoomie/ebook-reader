@@ -935,6 +935,7 @@ export class LibraryApi {
     language: string | null;
     state: 'in_calibre' | 'waiting' | 'not_written' | 'reader_only';
     reason: string | null;
+    again?: boolean;
   }> {
     return (await this.get(`/books/${encodeURIComponent(id)}/language-mark`)).json();
   }

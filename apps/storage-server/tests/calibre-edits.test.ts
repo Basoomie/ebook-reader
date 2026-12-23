@@ -621,7 +621,12 @@ describe('the user’s edits through the apply sidecar', () => {
       env.cleanupDb.prepare(`UPDATE batches SET state = 'applied' WHERE stage = ?`).run(EDIT_STAGE);
       env.cleanupDb.prepare(`DELETE FROM user_fields WHERE field = 'languages'`).run();
       await round();
-      expect(await standing(id)).toEqual({ language: 'en', state: 'not_written', reason: 'test' });
+      expect(await standing(id)).toEqual({
+        language: 'en',
+        state: 'not_written',
+        reason: 'test',
+        again: true,
+      });
       expect(await kept(id)).toBe('en');
       const real = Date.now;
       Date.now = () => real() + 61 * 60_000;
