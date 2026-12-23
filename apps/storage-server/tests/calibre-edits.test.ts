@@ -23,6 +23,7 @@ import { caseOnlyRenames } from '../src/cleanup/edits/attribution';
 import { checkNames, normalizeValue, userKeysOf } from '../src/cleanup/edits/fields';
 import { seriesPairsOf } from '../src/cleanup/edits/series';
 import { EDIT_STAGE } from '../src/cleanup/field-stages';
+import { keptAuthorSort, keptTitleSort } from '../src/cleanup/stage2-batches';
 import {
   STAGE5_SCHEMA,
   STAGE5_SPEC,
@@ -435,6 +436,55 @@ describe('the user’s edits through the apply sidecar', () => {
       n: 0,
     });
     expect(env.db.prepare('SELECT COUNT(*) n FROM calibre_field_changes').get()).toEqual({ n: 0 });
+  });
+
+  it('a title or authors edit keeps the reading the form showed; a default sort follows (live 2026-12-23)', async () => {
+    // A: readings of its own (the publisher's title reading, an author reading); C: Calibre's defaults.
+    const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+    db.prepare('UPDATE books SET sort = ?, author_sort = ? WHERE id = ?').run(
+      'フルイダイメイ001',
+      'フルイ, サクシャ',
+      ids.A,
+    );
+    db.close();
+    const sorts = (id: number) => libRow('SELECT sort, author_sort FROM books WHERE id = ?', id);
+    expect(sorts(ids.C)).toEqual({ sort: '別シリーズの本', author_sort: '別の作者' });
+    const save = (id: number, values: Record<string, unknown>) =>
+      request(env.app)
+        .post(`/api/v1/books/${book(id)}/calibre-edit`)
+        .set(auth(user))
+        .send({ values })
+        .expect(200);
+    await save(ids.A, { title: '正しい題名' });
+    await save(ids.C, { title: '正しい別の本' });
+    await runAll(worker());
+    await save(ids.A, { authors: ['正しい作者'] });
+    await save(ids.C, { authors: ['正しい別の作者'] });
+    await runAll(worker());
+    expect(calibreRecord(env.lib, ids.A)).toMatchObject({
+      title: '正しい題名',
+      authors: ['正しい作者'],
+    });
+    // Before the fix: sort 正しい題名 and author sort 正しい作者 (the readings lost).
+    expect(sorts(ids.A)).toEqual({ sort: 'フルイダイメイ001', author_sort: 'フルイ, サクシャ' });
+    expect(sorts(ids.C)).toEqual({ sort: '正しい別の本', author_sort: '正しい別の作者' });
+    // A sort the user changes with the title is still the user's.
+    await save(ids.A, { title: '三つ目の題名', sort: 'ミッツメ' });
+    await runAll(worker());
+    expect(sorts(ids.A)).toEqual({ sort: 'ミッツメ', author_sort: 'フルイ, サクシャ' });
+  });
+
+  it('keeps a reading, follows a default: the rules', () => {
+    expect(keptTitleSort('題名', 'ダイメイ')).toBe('ダイメイ');
+    expect(keptTitleSort('題名', '題名')).toBeNull();
+    expect(keptTitleSort('The Book', 'Book, The')).toBeNull();
+    expect(keptTitleSort('題名', '')).toBeNull();
+    const own = (n: string) => ({ 虚淵玄: 'ウロブチ, ゲン' })[n] ?? null;
+    expect(keptAuthorSort(['ロゴ'], 'ウロブチ, ゲン', own)).toBe('ウロブチ, ゲン');
+    expect(keptAuthorSort(['虚淵玄'], 'ウロブチ, ゲン', own)).toBe('');
+    expect(keptAuthorSort(['John Smith'], 'Smith, John', own)).toBe('');
+    expect(keptAuthorSort(['A', 'B'], 'A & B', own)).toBe('');
+    expect(keptAuthorSort(['A'], '', own)).toBe('');
   });
 
   it('a second save before the library shows the first starts from what the user saved', async () => {
