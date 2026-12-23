@@ -4,8 +4,17 @@
  * All rights reserved.
  */
 
-import { BehaviorSubject, Observable, map, switchMap } from 'rxjs';
+import {
+  BehaviorSubject,
+  Observable,
+  combineLatest,
+  distinctUntilChanged,
+  map,
+  of,
+  switchMap
+} from 'rxjs';
 import * as store from '$lib/data/store';
+import { isThemeLookKey, themeLook, THEME_LOOK_KEYS, type ThemeLookKey } from './theme-look';
 
 /**
  * How the open book looks (reading in several languages, docs/design/reader-languages.md
@@ -14,7 +23,10 @@ import * as store from '$lib/data/store';
  * language can have values of its own without the reader's code knowing.
  *
  * Only Japanese is registered: every book gets today's settings, under today's storage keys.
- * The Settings pages, theme fonts and copying between devices still use the store.
+ * The Settings pages and copying between devices still use the store: the device's own values.
+ *
+ * A theme's font, second font and size (theme-look.ts) are laid over the own values while it
+ * is the active theme (and E-ink mode is off): they are read in their place and the own ones are left as they are.
  */
 const JAPANESE = {
   fontFamilyGroupOne: store.fontFamilyGroupOne$,
@@ -45,11 +57,16 @@ export const BOOK_LOOK_KEYS = Object.keys(JAPANESE) as BookLookKey[];
 
 /** The look of each language with settings of its own; the storage key of one of its settings. */
 export interface LanguageLook {
+  language: string;
   settings: BookLook;
   storageKey: (key: BookLookKey) => string;
 }
 
-export const JAPANESE_LOOK: LanguageLook = { settings: JAPANESE, storageKey: (key) => key };
+export const JAPANESE_LOOK: LanguageLook = {
+  language: 'ja',
+  settings: JAPANESE,
+  storageKey: (key) => key
+};
 
 const looks: Readonly<Record<string, LanguageLook>> = { ja: JAPANESE_LOOK };
 
@@ -65,23 +82,66 @@ export function lookOfLanguage(language: string | undefined): LanguageLook {
   return looks[(language ?? '').split(/[-_]/)[0].toLowerCase()] ?? JAPANESE_LOOK;
 }
 
-/** Where the open book's look keeps a setting in localStorage (whispersync reads it there). */
-export function lookStorageKey(key: BookLookKey): string {
-  return look$.getValue().storageKey(key);
+/**
+ * What the active theme sets for the open book's language (empty: nothing). E-ink mode sets the
+ * theme aside, as Settings says: the own values are used.
+ */
+const activeThemeLook = () =>
+  store.einkMode$.getValue()
+    ? {}
+    : themeLook(store.customThemes$.getValue()[store.theme$.getValue()], look$.getValue().language);
+
+const themeLook$ = combineLatest([look$, store.theme$, store.customThemes$, store.einkMode$]).pipe(
+  map(activeThemeLook)
+);
+
+/** The active theme's name and what it sets for the open book, or null when it sets nothing. */
+export const setByTheme$: Observable<{ theme: string; keys: ThemeLookKey[] } | null> =
+  themeLook$.pipe(
+    map((set) => {
+      const keys = THEME_LOOK_KEYS.filter((key) => set[key] !== undefined);
+      return keys.length ? { theme: store.theme$.getValue(), keys } : null;
+    })
+  );
+
+/**
+ * One of the open book's look settings as localStorage keeps it, null when nothing is stored
+ * (whispersync reads its copies there). A value the theme sets is given as if it were stored.
+ */
+export function storedLook(key: BookLookKey): string | null {
+  const set = isThemeLookKey(key) ? activeThemeLook()[key] : undefined;
+  return set !== undefined
+    ? String(set)
+    : window.localStorage.getItem(look$.getValue().storageKey(key));
 }
 
-/** A stand-in for the open look's setting: the same emissions, reads and writes. */
+/**
+ * A stand-in for the open look's setting: the same emissions, reads and writes. While the
+ * theme sets it, it gives the theme's value and a write changes nothing (the user, 2026-12-22:
+ * what a theme sets is changed only in the theme).
+ */
 function follow<K extends BookLookKey>(key: K): BookLook[K] {
   type Value = ReturnType<BookLook[K]['getValue']>;
   type Setting = { next(v: Value): void; getValue(): Value } & Observable<Value>;
   const setting = (look: LanguageLook) => look.settings[key] as unknown as Setting;
   const current = () => setting(look$.getValue());
+  const ofTheme = () =>
+    (isThemeLookKey(key) ? activeThemeLook()[key] : undefined) as Value | undefined;
+  const write = (value: Value) => {
+    if (ofTheme() === undefined) current().next(value);
+  };
+  const own$ = look$.pipe(switchMap(setting));
 
-  return Object.assign(look$.pipe(switchMap(setting)), {
-    getValue: () => current().getValue(),
-    next: (value: Value) => current().next(value),
-    set: (value: Value) => current().next(value)
-  }) as unknown as BookLook[K];
+  return Object.assign(
+    isThemeLookKey(key)
+      ? themeLook$.pipe(
+          map(ofTheme),
+          distinctUntilChanged(),
+          switchMap((value) => (value === undefined ? own$ : of(value)))
+        )
+      : own$,
+    { getValue: () => ofTheme() ?? current().getValue(), next: write, set: write }
+  ) as unknown as BookLook[K];
 }
 
 export const fontFamilyGroupOne$ = follow('fontFamilyGroupOne');

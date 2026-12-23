@@ -24,9 +24,6 @@ export interface AppearanceSettings {
   lightTheme: SettingSubject<string>;
   darkTheme: SettingSubject<string>;
   einkMode: SettingSubject<boolean>;
-  fontFamilyGroupOne: SettingSubject<string>;
-  fontFamilyGroupTwo: SettingSubject<string>;
-  fontSize: SettingSubject<number>;
   /** WP19b: "Library Look" (catalogue-look.ts); absent = no catalogue light/dark class. */
   libraryLook?: SettingSubject<string>;
   /** Library themes (2026-11-24): your own themes and this device's light and dark picks. */
@@ -60,8 +57,6 @@ export function followedTheme(
  * WP10d, app-wide (started once from the root layout):
  * - follow the system light/dark setting: sets `theme` to the light or dark choice; choosing
  *   a theme by hand while following makes it the choice for the current mode;
- * - a custom theme's font and size are applied to the device settings whenever it becomes
- *   the active theme (not on page load, so later changes are kept);
  * - E-ink mode puts the `eink` class on the root element (see app.scss).
  * Every step is guarded: a failure here must never affect reading.
  */
@@ -83,31 +78,6 @@ export function startAppearanceEffects(
       warn(`Appearance (${what}): ${(error as Error)?.message ?? error}`);
     }
   };
-
-  // Theme fonts: only on a change of the active theme.
-  subscriptions.push(
-    s.theme.pipe(distinctUntilChanged(), skip(1)).subscribe((themeId) =>
-      guard('theme font', () => {
-        const theme = s.customThemes.getValue()[themeId];
-
-        if (!theme) {
-          return;
-        }
-
-        if (theme.fontFamilyGroupOne) {
-          s.fontFamilyGroupOne.next(theme.fontFamilyGroupOne);
-        }
-
-        if (theme.fontFamilyGroupTwo) {
-          s.fontFamilyGroupTwo.next(theme.fontFamilyGroupTwo);
-        }
-
-        if (typeof theme.fontSize === 'number' && theme.fontSize > 0) {
-          s.fontSize.next(theme.fontSize);
-        }
-      })
-    )
-  );
 
   const apply = () =>
     guard('follow system', () => {

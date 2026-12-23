@@ -11,6 +11,8 @@
   import { WEEKDAY_NAMES } from '$lib/stats/periods';
   import { ON_TRACK_RULES } from '$lib/stats/on-track';
   import SettingsCustomTheme from '$lib/components/settings/settings-custom-theme.svelte';
+  import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
+  import { themeLook } from '$lib/reader-language/theme-look';
   import LibraryThemeEditor from '$lib/components/settings/library-theme-editor.svelte';
   import {
     BUILT_IN_LIBRARY_THEMES,
@@ -361,6 +363,9 @@
     thickBorders: true,
     showIcons: true
   }));
+
+  // The fonts the active theme sets are changed only in the theme; these rows are Japanese's.
+  $: themeSets = $einkMode$ ? {} : themeLook($customThemes$[$theme$], 'ja');
 
   onDestroy(() => dialogManager.dialogs$.next([]));
 
@@ -811,48 +816,78 @@
 
     <SettingsGroup id="reader-fonts">
       <SettingRow id="font-main" let:labelId>
-        <div class="flex items-center gap-1">
+        <svelte:fragment slot="description">
+          {#if themeSets.fontFamilyGroupOne}
+            <ThemeSetNote theme={$theme$} existingThemes={optionsForTheme} />
+          {/if}
+        </svelte:fragment>
+        {#if themeSets.fontFamilyGroupOne}
           <input
             type="text"
-            class={textField}
-            placeholder="Noto Serif JP"
+            class="{textField} opacity-60"
             aria-labelledby={labelId}
-            bind:value={fontFamilyGroupOne}
+            value={themeSets.fontFamilyGroupOne}
+            disabled
           />
-          <SettingsFontSelector
-            availableFonts={[
-              LocalFont.NOTOSERIFJP,
-              LocalFont.KZUDMINCHO,
-              LocalFont.GENEI,
-              LocalFont.SHIPPORIMINCHO,
-              LocalFont.KLEEONE,
-              LocalFont.KLEEONESEMIBOLD,
-              LocalFont.SERIF,
-              ...$customFontNames$
-            ]}
-            bind:fontValue={fontFamilyGroupOne}
-          />
-        </div>
+        {:else}
+          <div class="flex items-center gap-1">
+            <input
+              type="text"
+              class={textField}
+              placeholder="Noto Serif JP"
+              aria-labelledby={labelId}
+              bind:value={fontFamilyGroupOne}
+            />
+            <SettingsFontSelector
+              availableFonts={[
+                LocalFont.NOTOSERIFJP,
+                LocalFont.KZUDMINCHO,
+                LocalFont.GENEI,
+                LocalFont.SHIPPORIMINCHO,
+                LocalFont.KLEEONE,
+                LocalFont.KLEEONESEMIBOLD,
+                LocalFont.SERIF,
+                ...$customFontNames$
+              ]}
+              bind:fontValue={fontFamilyGroupOne}
+            />
+          </div>
+        {/if}
       </SettingRow>
       <SettingRow id="font-sans" let:labelId>
-        <div class="flex items-center gap-1">
+        <svelte:fragment slot="description">
+          {#if themeSets.fontFamilyGroupTwo}
+            <ThemeSetNote theme={$theme$} existingThemes={optionsForTheme} />
+          {/if}
+        </svelte:fragment>
+        {#if themeSets.fontFamilyGroupTwo}
           <input
             type="text"
-            class={textField}
-            placeholder="Noto Sans JP"
+            class="{textField} opacity-60"
             aria-labelledby={labelId}
-            bind:value={fontFamilyGroupTwo}
+            value={themeSets.fontFamilyGroupTwo}
+            disabled
           />
-          <SettingsFontSelector
-            availableFonts={[
-              LocalFont.NOTOSANSJP,
-              LocalFont.KZUDGOTHIC,
-              LocalFont.SANSSERIF,
-              ...$customFontNames$
-            ]}
-            bind:fontValue={fontFamilyGroupTwo}
-          />
-        </div>
+        {:else}
+          <div class="flex items-center gap-1">
+            <input
+              type="text"
+              class={textField}
+              placeholder="Noto Sans JP"
+              aria-labelledby={labelId}
+              bind:value={fontFamilyGroupTwo}
+            />
+            <SettingsFontSelector
+              availableFonts={[
+                LocalFont.NOTOSANSJP,
+                LocalFont.KZUDGOTHIC,
+                LocalFont.SANSSERIF,
+                ...$customFontNames$
+              ]}
+              bind:fontValue={fontFamilyGroupTwo}
+            />
+          </div>
+        {/if}
       </SettingRow>
       <SettingRow id="custom-fonts" layout="inline">
         {#if browser}

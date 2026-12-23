@@ -9,14 +9,12 @@
   import DomainHint from '$lib/components/domain-hint.svelte';
   import { basePath, clearConsoleOnReload } from '$lib/data/env';
   import { dialogManager, type Dialog } from '$lib/data/dialog-manager';
+  import { fontFamilyGroupOne$ } from '$lib/reader-language/book-look';
   import {
     customThemes$,
     darkTheme$,
     einkMode$,
     followSystemTheme$,
-    fontFamilyGroupOne$,
-    fontFamilyGroupTwo$,
-    fontSize$,
     isOnline$,
     lightTheme$,
     theme$
@@ -58,7 +56,7 @@
     el.textContent = css;
   }
 
-  // WP10d: follow the system light/dark setting, theme fonts, E-ink mode. App-wide.
+  // WP10d: follow the system light/dark setting, E-ink mode. App-wide.
   onMount(() => {
     try {
       return startAppearanceEffects(
@@ -69,9 +67,6 @@
           lightTheme: lightTheme$,
           darkTheme: darkTheme$,
           einkMode: einkMode$,
-          fontFamilyGroupOne: fontFamilyGroupOne$,
-          fontFamilyGroupTwo: fontFamilyGroupTwo$,
-          fontSize: fontSize$,
           libraryLook: libraryLook$,
           libraryThemes: libraryThemes$,
           libraryLightTheme: libraryLightTheme$,
