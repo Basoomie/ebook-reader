@@ -453,13 +453,14 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     id: 'stage4:bookmeter-reask',
     name: 'Stage 4: 読書メーター asked again for books without a link',
     fixes:
-      'A stored title search that found no match is asked again (Bookmeter answers the same search differently over time); a match is proposed as a fresh lookup would.',
+      'A stored title search that found no match is asked again (Bookmeter answers the same search differently over time); a match proven the book’s (reaskProven) is proposed as a fresh lookup would, any other waits for a review (POST /cleanup/stages/4/bookmeter-reask/review).',
     files: ['stage4/bookmeter-reask.ts', 'stage4/analysis.ts'],
     daily: {
       kind: 'continuous',
       how: 'the library’s analysis looks at its proposed books once a day (reaskStep) and asks again each one without a Bookmeter id whose answer is fetch.bookmeterReaskDays old; books a run added and kept in its own analysis are not asked again (their search was asked when they arrived)',
     },
     whole: 'The first look after the deploy (every answer stored before it, held)',
+    cli: 'reask-review',
     checked: true,
   },
   {

@@ -1368,6 +1368,28 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ stage: getStage(service.db, libOf(service, req) ?? '', stage) });
   });
 
+  // Bookmeter asked again: review marks for its held matches (right: written at the look's next
+  // pass; wrong: ended). Body { library?, marks: [{ uuid, right, why }] }.
+  router.post('/cleanup/stages/4/bookmeter-reask/review', (req, res) => {
+    const service = serviceOr503(options);
+    const a4 = service.lp(libOf(service, req)).analysis4;
+    if (!a4) throw new ApiError(409, 'not_available', 'stage 4 has no analysis for this library');
+    const raw = (req.body as { marks?: unknown } | undefined)?.marks;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 5000)
+      throw new ApiError(400, 'bad_marks', 'marks: 1 to 5000 of { uuid, right, why }');
+    const marks = raw.map((m: unknown) => {
+      const o = (m ?? {}) as { uuid?: unknown; right?: unknown; why?: unknown };
+      if (typeof o.uuid !== 'string' || typeof o.right !== 'boolean' || typeof o.why !== 'string')
+        throw new ApiError(400, 'bad_marks', 'each mark needs uuid, right (true/false) and why');
+      return { uuid: o.uuid, right: o.right, why: o.why.slice(0, 300) };
+    });
+    try {
+      res.json(a4.reaskReview(marks));
+    } catch (err) {
+      throw new ApiError(409, 'busy', (err as Error).message);
+    }
+  });
+
   router.post('/cleanup/stages/:stage/analyse', (req, res) => {
     const service = serviceOr503(options);
     const stage = parseStage(req.params.stage);

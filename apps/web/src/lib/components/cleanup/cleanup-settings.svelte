@@ -1211,8 +1211,10 @@
             >Hold the links the first look again finds
             <span class="block text-c-muted"
               >The first look asks again for every book whose stored search found no match; the
-              links it finds wait, unwritten, until this is switched off. Later looks (after the
-              days above) follow stage 4's own rules.</span
+              links it finds wait, unwritten, until this is switched off. A link is only ever
+              written on its own when it is proven the book's (its store list names the book's own
+              BOOK☆WALKER id, ISBN or Amazon id, or it has the book's title and author and adds
+              nothing but the 読書メーター link); any other waits for a review, on or off.</span
             ></span
           >
         </label>
