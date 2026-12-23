@@ -4,6 +4,8 @@
  * All rights reserved.
  */
 
+import type { StoredLanguageLook } from '$lib/data/store';
+import { looksWithoutFonts } from '$lib/reader-language/look-without-font';
 import { keysWithScope } from '$lib/sync/settings-registry';
 import type { LocalRecord } from '$lib/sync/sync-db';
 
@@ -132,9 +134,26 @@ export function planAppearanceCopy(
 /** The same for the copy of all of a device's own settings (the font rule as above). */
 export function planSettingsCopy(
   values: Partial<Record<string, string | null>>,
-  availableFonts: string[]
+  availableFonts: string[],
+  ownLooks: Record<string, StoredLanguageLook> = {}
 ): CopyPlan<string> {
-  return planCopy(values, availableFonts, allDeviceSettingKeys());
+  const plan = planCopy(values, availableFonts, allDeviceSettingKeys());
+  const raw = plan.apply.languageLooks;
+  if (!raw) return plan;
+
+  // The font rule, for the fonts inside the other languages' settings.
+  try {
+    const missing = (font: string) => {
+      const gone = !availableFonts.includes(font);
+      if (gone && !plan.missingFonts.includes(font)) plan.missingFonts.push(font);
+      return gone;
+    };
+    const looks = looksWithoutFonts(JSON.parse(raw), missing, ownLooks);
+    if (looks) plan.apply.languageLooks = JSON.stringify(looks);
+  } catch {
+    delete plan.apply.languageLooks;
+  }
+  return plan;
 }
 
 function planCopy<K extends string>(

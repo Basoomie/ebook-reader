@@ -11,6 +11,7 @@
   import { WEEKDAY_NAMES } from '$lib/stats/periods';
   import { ON_TRACK_RULES } from '$lib/stats/on-track';
   import SettingsCustomTheme from '$lib/components/settings/settings-custom-theme.svelte';
+  import LanguageSettings from '$lib/components/settings/language-settings.svelte';
   import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
   import { themeLook } from '$lib/reader-language/theme-look';
   import LibraryThemeEditor from '$lib/components/settings/library-theme-editor.svelte';
@@ -811,6 +812,13 @@
         <SettingRow id="wake-lock" layout="inline" let:labelId>
           <SettingSwitch bind:checked={enableReaderWakeLock} labelledby={labelId} />
         </SettingRow>
+      {/if}
+    </SettingsGroup>
+
+    <!-- Reading in several languages: each language's look on this device. -->
+    <SettingsGroup id="reader-languages">
+      {#if browser}
+        <LanguageSettings existingThemes={optionsForTheme} />
       {/if}
     </SettingsGroup>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookLook$ } from '$lib/reader-language/book-look';
   import { keyboardMayBeOpen } from '$lib/functions/on-screen-keyboard';
   import { browser } from '$app/environment';
   import {
@@ -180,6 +181,9 @@
 
   /** A font landed before the saved place was restored. */
   let landedEarly = false;
+
+  /** A scroll wasn't counted, because a font was just landing. */
+  let scrollUncounted = false;
 
   const lateFonts = new LateFonts<{ place: ReadingPlace | undefined; count: number }>({
     uses: (family) => usesFont(family, fontFamilyGroupOne, fontFamilyGroupTwo),
@@ -654,10 +658,12 @@
 
     if (!calculator.hasMoved()) {
       lateFonts.measured();
-      lateFonts.note();
+      if (scrollUncounted) countScroll();
+      else lateFonts.note();
       return;
     }
 
+    scrollUncounted = false;
     placeKeeper.hold('', () => shown?.place);
     if (shown) prevIntendedCharCount = shown.count;
     // Just restored: the scroll that counts the place comes later, and is ignored until then.
@@ -772,16 +778,28 @@
     requestAnimationFrame(() => {
       // Between a new look and its relayout the browser's own scrolling isn't reading, and
       // the positions are the old layout's.
-      if (!calculator || placeKeeper.holding || lateFonts.landing) return;
+      if (!calculator || placeKeeper.holding) return;
 
-      exploredCharCount = calculator.calcExploredCharCount(customReadingPointScrollOffset);
-
-      if (!isResizeScroll && exploredCharCount) {
-        prevIntendedCharCount = exploredCharCount;
+      if (lateFonts.landing) {
+        scrollUncounted = true;
+        return;
       }
-      isResizeScroll = false;
-      lateFonts.note();
+
+      countScroll();
     });
+  }
+
+  function countScroll() {
+    if (!calculator) return;
+
+    scrollUncounted = false;
+    exploredCharCount = calculator.calcExploredCharCount(customReadingPointScrollOffset);
+
+    if (!isResizeScroll && exploredCharCount) {
+      prevIntendedCharCount = exploredCharCount;
+    }
+    isResizeScroll = false;
+    lateFonts.note();
   }
 
   function onHtmlLoad() {
@@ -933,6 +951,7 @@
   class:ttu-apply-important={prioritizeReaderStyles}
   class:ttu-apply-justification={enableTextJustification}
   class:ttu-text-wrap-pretty={enableTextWrapPretty}
+  class:ttu-own-paragraphs={$bookLook$.language !== 'ja'}
   class="book-content m-auto"
 >
   <HtmlRenderer html={htmlContent} on:load={onHtmlLoad} />

@@ -76,18 +76,29 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     description: 'How books look on this device.'
   },
   {
+    id: 'reader-languages',
+    tab: 'Reader',
+    jp: '言語',
+    title: 'Languages',
+    description:
+      'How books in each language look on this device. A book uses the settings of its own language by itself.',
+    keywords: 'english japanese horizontal vertical profile multiple languages'
+  },
+  {
     id: 'reader-fonts',
     tab: 'Reader',
     jp: '書体',
     title: 'Fonts',
-    description: 'Type a font’s name, or pick one with the A button.'
+    description:
+      'For Japanese books; other languages have theirs under Languages. Type a font’s name, or pick one with the A button.'
   },
   {
     id: 'reader-text',
     tab: 'Reader',
     jp: '組版',
     title: 'Text layout',
-    description: 'How text is set on the page. Some of these apply only in one reading mode.'
+    description:
+      'How text is set on the page in Japanese books; other languages have theirs under Languages. Some of these apply only in one reading mode.'
   },
   {
     id: 'reader-pages',
@@ -854,6 +865,30 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'Asks the browser to stop the screen from dimming or locking while a book is open.',
     keywords: 'wake lock sleep'
+  },
+  // Reader › Languages
+  {
+    id: 'book-languages',
+    section: 'reader-languages',
+    title: 'Your languages',
+    description:
+      'Fonts, size, line height, margins, writing direction and the other text settings of each.',
+    keywords: 'language english japanese font size direction margin'
+  },
+  {
+    id: 'add-language',
+    section: 'reader-languages',
+    title: 'Add a language',
+    description: 'For books in other languages that are read from left to right.',
+    keywords: 'new language german french spanish chinese korean'
+  },
+  {
+    id: 'unknown-language',
+    section: 'reader-languages',
+    title: 'Books with no known language',
+    description:
+      'What a book is taken for when it has no language tag and its text doesn’t show one, or when its language isn’t in the list above.',
+    keywords: 'unknown language missing tag default'
   },
   // Reader › Fonts
   {

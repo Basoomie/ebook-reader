@@ -1713,6 +1713,11 @@ export const DEFAULT_KINDS: KindRegistry = {
   'book-status': bookStatusKind,
   'book-favorite': perBookKind('favorite', (v) => bool(v, 'favorite')),
   'book-blur': perBookKind('blur', (v) => oneOf(v, BOOK_BLURS, 'blur')),
+  // Reading in several languages: the look of another language for one book, null = its own.
+  'book-show-with': perBookKind('language', (v) => {
+    if (v === null || (typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) return v;
+    throw new RecordError('invalid_data', 'language must be a language code or null');
+  }),
   'read-through': readThroughKind,
   'tag-blur': tagBlurKind,
   'blur-rule': blurRuleKind,

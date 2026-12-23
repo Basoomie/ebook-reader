@@ -24,7 +24,7 @@ const other = (v: unknown) =>
 
 afterEach(() => useLook(JAPANESE_LOOK));
 
-describe('the open book’s look, with Japanese only', () => {
+describe('the open book’s look', () => {
   it.each(BOOK_LOOK_KEYS)('%s is today’s setting: values, emissions, writes', (key) => {
     const before = ofStore(key).getValue();
     const seen: unknown[] = [];
@@ -43,10 +43,15 @@ describe('the open book’s look, with Japanese only', () => {
     sub.unsubscribe();
   });
 
-  it('gives every language Japanese’s look', () => {
-    for (const tag of ['ja', 'ja-JP', 'JA', 'en', 'en-US', 'zh', '', undefined]) {
+  it('is the language’s own, or that of books with no known language', () => {
+    const looks = (tags: (string | undefined)[]) => tags.map((t) => lookOfLanguage(t).language);
+    for (const tag of ['ja', 'ja-JP', 'JA', 'jpn', 'zh', '', undefined]) {
       expect(lookOfLanguage(tag)).toBe(JAPANESE_LOOK);
     }
+    expect(looks(['en', 'en-US', 'eng'])).toEqual(['en', 'en', 'en']);
+    store.unknownBookLanguage$.next('en');
+    expect(looks(['ja', 'zh', undefined])).toEqual(['ja', 'en', 'en']);
+    store.unknownBookLanguage$.next('ja');
   });
 });
 
@@ -60,7 +65,7 @@ describe('a look of another language', () => {
     useLook({
       language: 'en',
       settings: { ...JAPANESE_LOOK.settings, fontSize: size as never },
-      storageKey: (key) => `en.${key}`
+      stored: () => null
     });
     bookLook.fontSize$.next(19);
 
