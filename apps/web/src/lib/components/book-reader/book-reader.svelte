@@ -32,11 +32,16 @@
   import { onDestroy } from 'svelte';
 
   /** WP10e: the mounted mode (paginated or continuous), for relayout(). */
-  let modeReader: { relayout?: () => Promise<void> } | undefined;
+  let modeReader: { relayout?: () => Promise<void>; holdPlace?: () => void } | undefined;
 
   /** WP10e: re-measures the page after a style change and keeps the reading position. */
   export function relayout() {
     return modeReader?.relayout?.() ?? Promise.resolve();
+  }
+
+  /** Call before a font this book uses is swapped in: remembers what the screen shows. */
+  export function holdPlace() {
+    modeReader?.holdPlace?.();
   }
 
   export let htmlContent: string;

@@ -186,6 +186,12 @@ export class PageManagerPaginated implements PageManager {
   }
 
   private scrollToPos(pos: number, isUser: boolean) {
+    // The last page of a section may be shown by shifting the text (translateXToPos).
+    if (this.translateX) {
+      this.contentEl.style.removeProperty('transform');
+      this.translateX = 0;
+    }
+
     this.virtualScrollPos$.next(pos);
     this.scrollEl.scrollTo({ [this.verticalMode ? 'top' : 'left']: pos });
     this.pageChange$.next(isUser);
