@@ -69,6 +69,11 @@ export class SectionCharacterStatsCalculator {
     this.calculator.updateParagraphPos(this.virtualScrollPos$.getValue());
   }
 
+  /** Whether the section is drawn elsewhere than where it was measured. */
+  hasMoved() {
+    return !!this.calculator?.hasMoved(this.virtualScrollPos$.getValue());
+  }
+
   calcExploredCharCount(customReadingPointRange: Range | undefined) {
     if (dev && this.getPageGap() === 0) {
       // Scroll position must be beyond text size for character count increment

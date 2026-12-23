@@ -206,7 +206,7 @@ export class ReadingPlaceKeeper {
   /** `page` names what the screen shows (section, scroll position, size). */
   hold(page: string, find: () => ReadingPlace | undefined) {
     if (!this.holding) {
-      this.held = { place: this.place(page, find), until: this.now() + RELAYOUT_STARTS_MS };
+      this.held = { place: this.placeOn(page, find), until: this.now() + RELAYOUT_STARTS_MS };
     }
   }
 
@@ -224,7 +224,7 @@ export class ReadingPlaceKeeper {
 
   /** The place to show, once the new look is laid out. */
   take(page: string, find: () => ReadingPlace | undefined) {
-    const place = this.held && this.holding ? this.held.place : this.place(page, find);
+    const place = this.held && this.holding ? this.held.place : this.placeOn(page, find);
     this.held = undefined;
     return place;
   }
@@ -233,7 +233,8 @@ export class ReadingPlaceKeeper {
     this.last = place && { page, place };
   }
 
-  private place(page: string, find: () => ReadingPlace | undefined) {
+  /** The place on a page: the one the last change kept, while its page still shows. */
+  placeOn(page: string, find: () => ReadingPlace | undefined) {
     if (this.last?.page === page) {
       return this.last.place;
     }

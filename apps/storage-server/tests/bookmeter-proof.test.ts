@@ -158,7 +158,9 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
   const PINS: Record<number, string> = {
     1: '3f1cdb5f83d7c3af',
     2: '1239d6fac28890ba',
-    3: '74e1783e4a99fc64',
+    // Re-pinned 2026-12-22: audioListing takes an optional page check (a 「[N巻] …」 listing whose
+    // own page proves it a book's); the two-proof rule passes none, so no decision changes.
+    3: 'fd7c980e85dd016e',
   };
 
   it('its files are those of its version', () => {
