@@ -14,11 +14,18 @@ import {
  * WP14: the sentence around a looked-up word, from the reader's text index (ruby
  * readings left out, gaiji as 〓). Boundaries as in-book search uses them: a sentence end
  * (。！？!?．…) or a paragraph break; closing brackets right after the end stay with the
- * sentence. A bracket left unmatched at either edge is dropped (a sentence in the middle
+ * sentence. In a paragraph without any Japanese a full stop ends a sentence too. A bracket left unmatched at either edge is dropped (a sentence in the middle
  * of dialogue), so quotes stay balanced. At most MAX_SIDE characters each side.
  */
 
 export const MAX_SIDE = 200;
+/** The same where the paragraph has no Japanese: its sentences take more characters. */
+const MAX_SIDE_LATIN = 500;
+
+const JAPANESE = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+/** A full stop after one of these, or after a single initial, doesn't end the sentence. */
+const ABBREVIATION =
+  /(?:^|[^\p{L}.])(?:\p{Lu}|Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|cf|No|Vol|Fig|e\.g|i\.e|(?:\p{L}\.)+\p{L})$/u;
 
 const CLOSERS = /^[」』）)】〉》"'”’]$/u;
 const PAIRS: Record<string, string> = {
@@ -58,6 +65,26 @@ function isEnd(ch: string | undefined) {
   return ch === BLOCK_BREAK || (ch !== undefined && SENTENCE_END.has(ch));
 }
 
+/** Whether the paragraph around `at` has no Japanese in it. */
+function withoutJapanese(display: string[], at: number): boolean {
+  for (let i = at; i >= 0 && display[i] !== BLOCK_BREAK; i -= 1)
+    if (JAPANESE.test(display[i])) return false;
+  for (let i = at + 1; i < display.length && display[i] !== BLOCK_BREAK; i += 1)
+    if (JAPANESE.test(display[i])) return false;
+  return true;
+}
+
+/** Whether the full stop at `i` ends a sentence: a space and a new start after it. */
+function isFullStop(display: string[], i: number): boolean {
+  if (display[i] !== '.') return false;
+  let next = i + 1;
+  while (next < display.length && CLOSERS.test(display[next])) next += 1;
+  if (next >= display.length || display[next] === BLOCK_BREAK) return true;
+  if (!/\s/u.test(display[next])) return false;
+  if (/\p{Ll}/u.test(display[next + 1] ?? '')) return false;
+  return !ABBREVIATION.test(display.slice(Math.max(0, i - 8), i).join(''));
+}
+
 /**
  * The sentence containing display characters [wordStart, wordEnd) of `index`, whose
  * first character is at `base` (the section start in paginated mode). `boldWord` wraps
@@ -78,17 +105,20 @@ export function sentenceAt(
   const at = Math.max(0, Math.min(wordStart, display.length - 1));
   const to = Math.max(at + 1, Math.min(wordEnd, display.length));
 
+  const latin = withoutJapanese(display, at);
+  const side = latin ? MAX_SIDE_LATIN : MAX_SIDE;
+  const endsAt = (i: number) => isEnd(display[i]) || (latin && isFullStop(display, i));
   let start = at;
 
-  while (start > 0 && at - start < MAX_SIDE) {
+  while (start > 0 && at - start < side) {
     const prev = display[start - 1];
 
-    if (isEnd(prev)) {
+    if (endsAt(start - 1)) {
       break;
     }
 
     // 「…。」 then the next sentence: the closer belongs to the sentence before.
-    if (CLOSERS.test(prev) && start >= 2 && isEnd(display[start - 2])) {
+    if (CLOSERS.test(prev) && start >= 2 && endsAt(start - 2)) {
       break;
     }
 
@@ -97,7 +127,7 @@ export function sentenceAt(
 
   let end = to;
 
-  while (end < display.length && end - to < MAX_SIDE) {
+  while (end < display.length && end - to < side) {
     const ch = display[end];
 
     if (ch === BLOCK_BREAK) {
@@ -106,7 +136,7 @@ export function sentenceAt(
 
     end += 1;
 
-    if (SENTENCE_END.has(ch)) {
+    if (SENTENCE_END.has(ch) || (latin && isFullStop(display, end - 1))) {
       // Keep more sentence ends (！？, ……) and the closing brackets after them.
       while (end < display.length && SENTENCE_END.has(display[end])) {
         end += 1;

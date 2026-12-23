@@ -55,6 +55,8 @@ export interface WorkerSettings {
   dockerPrefixArgs: string[];
   /** SubPlz is stopped after this long (hours). */
   maxRunHours: number;
+  /** Memory SubPlz may use for a book that is not Japanese (GB). */
+  recognitionMemoryGB: number;
   /** Free space kept on the work folder's drive besides the job's files (GB). */
   minFreeGB: number;
   /** worker.log is rotated at this size (MB). */
@@ -131,6 +133,7 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   dockerPath: 'docker',
   dockerPrefixArgs: [],
   maxRunHours: 8,
+  recognitionMemoryGB: 6,
   minFreeGB: 5,
   logMaxMB: 5,
   reportSeconds: 10,
@@ -220,6 +223,7 @@ export function parseSettings(raw: unknown): WorkerSettings {
     dockerPath: str(r, 'dockerPath'),
     dockerPrefixArgs: (prefix as string[] | undefined) ?? [],
     maxRunHours: num(r, 'maxRunHours', 0.001),
+    recognitionMemoryGB: num(r, 'recognitionMemoryGB', 1),
     minFreeGB: num(r, 'minFreeGB', 0),
     logMaxMB: num(r, 'logMaxMB', 0.01),
     reportSeconds: num(r, 'reportSeconds', 0.05),

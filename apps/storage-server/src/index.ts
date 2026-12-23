@@ -1,7 +1,7 @@
 import type { CatalogOptions } from './api/catalog-routes';
 import { AiCore } from './ai/core';
 import { startSummaryTest } from './summaries/test-start';
-import { startSummaries } from './summaries/start';
+import { bookEpub, startSummaries } from './summaries/start';
 import { createApp } from './app';
 import { CalibreIndexer, snapshotFile } from './calibre/indexer';
 import { configureSnapshotCopy, configureSnapshotLockWarning } from './calibre/snapshot';
@@ -22,6 +22,7 @@ import { MergeService } from './audio/merge-service';
 import { MergeWorkdir } from './audio/merge-workdir';
 import { AudioScanService } from './audio/scan-service';
 import { SubtitleJobService } from './audio/subtitle-jobs';
+import { putBookWords, readBookText } from './audio/subtitle-text';
 import { TtsJobService } from './audio/tts-jobs';
 import { TtsModelService } from './audio/tts-models';
 import { SentenceAudioService } from './audio/sentence-audio';
@@ -629,7 +630,20 @@ if (database.ok && config.audio.dir) {
     config: config.audio.merge,
   });
   // WP16: the GPU worker's queue. Jobs wait in the database; the worker on the PC asks.
-  jobs = new SubtitleJobService({ db: database.db, scan, writer, config: config.audio.worker });
+  jobs = new SubtitleJobService({
+    db: database.db,
+    scan,
+    writer,
+    config: config.audio.worker,
+    bookText: {
+      read: readBookText,
+      put: putBookWords,
+      timeoutSeconds: config.audio.tts.scriptTimeoutSeconds,
+      importOptions: countImportOptions(config.counts),
+      file: (bookId) =>
+        bookEpub(database.db, { calibreDir: config.calibre.dir, uploads: uploadStore }, bookId),
+    },
+  });
   // WP17: generated audiobooks on the same queue; voice presets in DATA_DIR/.uploads/voices.
   ttsModels = new TtsModelService(database.db);
   try {

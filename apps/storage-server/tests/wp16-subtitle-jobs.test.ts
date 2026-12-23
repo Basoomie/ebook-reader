@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getSubtitleFileByRelPath } from '../src/audio/audio-index';
 import { AudioWriter, subtitleNameCandidates } from '../src/audio/audio-write';
 import type { AudioScanService } from '../src/audio/scan-service';
-import { checkSrt, SubtitleJobService } from '../src/audio/subtitle-jobs';
+import { checkSrt, SubtitleJobService, subtitleLanguage } from '../src/audio/subtitle-jobs';
 import { updateLibrary } from '../src/calibre/libraries';
 import { DEFAULT_WORKER, type WorkerConfig } from '../src/config';
 import { createToken } from '../src/db/tokens';
@@ -27,6 +27,7 @@ import {
   SRT,
 } from './helpers/worker-env';
 import type { IndexerEnv } from './helpers/indexer-env';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 const services: AudioScanService[] = [];
@@ -71,6 +72,125 @@ describe('pure parts', () => {
     for (const n of subtitleNameCandidates('あ'.repeat(200), id)) {
       expect(Buffer.byteLength(n)).toBeLessThanOrEqual(250);
     }
+  });
+});
+
+describe('a book in another language (audiobook-languages.md 4g)', () => {
+  type BookText = NonNullable<ConstructorParameters<typeof SubtitleJobService>[0]['bookText']>;
+  const put: BookText['put'] = async ({ text, srt }) => ({
+    srt: srt.replace('テスト', text),
+    lines: 2,
+    inBook: 1,
+  });
+  const make = async (over: Partial<BookText>) => {
+    const t = await sharedJobEnv(
+      { envs, services },
+      {},
+      {
+        read: async () => ({ language: 'en', text: 'The book’s words.' }),
+        put,
+        importOptions: {},
+        file: (id) => `/books/${id}.epub`,
+        timeoutSeconds: 3600,
+        ...over,
+      },
+    );
+    const id = await linkedAndQueued(t);
+    return { t, id };
+  };
+  const english = async (over: Partial<BookText> = {}) => {
+    const made = await make(over);
+    const { t } = made;
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]' WHERE id = ?`).run(t.bookId(HITSUJI));
+    return made;
+  };
+  /** The first call starts reading the book; nothing is handed out until it is read. */
+  const claimed = async (t: Env) => {
+    expect(await t.claim()).toBeNull();
+    await until('the book to be read', () => t.jobs['reading'] === null);
+    return t.claim();
+  };
+  const savedText = async (t: Env) =>
+    fs.readFileSync(path.join(t.root, (await t.latest(HITSUJI)).outputRelPath), 'utf8');
+
+  it('is recognised in its language and gets the words of the book, read once', async () => {
+    let reads = 0;
+    const { t, id } = await english({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'The book’s words.' };
+      },
+    });
+    expect(await claimed(t)).toMatchObject({ id, language: 'en' });
+    const res = await t.upload(id, SRT);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await t.latest(HITSUJI)).toMatchObject({ state: 'done', linked: true });
+    expect(await savedText(t)).toBe(SRT.replace('テスト', 'The book’s words.'));
+    expect(reads).toBe(1);
+  });
+
+  it('runs as every Japanese book does when only the tag says English', async () => {
+    for (const language of ['ja', null]) {
+      const { t, id } = await english({ read: async () => ({ language, text: 'x' }) });
+      expect(await claimed(t)).not.toHaveProperty('language');
+      await t.upload(id, SRT);
+      expect(await savedText(t)).toBe(SRT);
+    }
+  });
+
+  it('fails with the reason when the book cannot be read, and never runs as Japanese', async () => {
+    const { t } = await english({
+      read: async () => {
+        throw new Error('Reading the book took longer than 60 s');
+      },
+    });
+    expect(await claimed(t)).toBeNull();
+    expect(await t.latest(HITSUJI)).toMatchObject({
+      state: 'failed',
+      error: 'Reading the book took longer than 60 s',
+    });
+  });
+
+  it('saves the subtitles as heard when the words cannot be put in', async () => {
+    const { t, id } = await english({
+      put: async () => {
+        throw new Error('stopped');
+      },
+    });
+    await claimed(t);
+    expect((await t.upload(id, SRT)).status).toBe(200);
+    expect(await savedText(t)).toBe(SRT);
+    expect(t.logs.some((l) => l.includes('saved as heard'))).toBe(true);
+  });
+
+  it('reads one book at a time', async () => {
+    const open: (() => void)[] = [];
+    const { t } = await english({
+      read: () => new Promise((resolve) => open.push(() => resolve({ language: 'en', text: 'x' }))),
+    });
+    await t.linkAudio(SPY, 'japanese/_Unknown/スパイ教室/Vol 2 - スパイ教室02 《愛娘》のグレーテ');
+    expect((await t.queue(SPY, { force: true })).status).toBe(202);
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    await t.claim();
+    await t.claim();
+    expect(open).toHaveLength(1);
+    open[0]();
+    await until('the book to be read', () => t.jobs['reading'] === null);
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+  });
+
+  it('never reads a book that is not tagged so', async () => {
+    let reads = 0;
+    const { t, id } = await make({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'x' };
+      },
+    });
+    expect(await t.claim()).not.toHaveProperty('language');
+    await t.upload(id, SRT);
+    expect(await savedText(t)).toBe(SRT);
+    expect(reads).toBe(0);
   });
 });
 
@@ -171,6 +291,13 @@ describe('a job from start to finish', () => {
     });
     expect(job.audioSize).toBeGreaterThan(0);
     expect(job.audioSeconds).toBe(30_000); // the indexed length (whole-job progress)
+    // A Japanese book (or one with no language) gets the command as it always was.
+    expect(job).not.toHaveProperty('language');
+    expect(subtitleLanguage('["eng"]')).toEqual({ language: 'en' });
+    expect(subtitleLanguage('["eng","jpn"]')).toEqual({ language: 'en' });
+    for (const raw of ['["jpn"]', '["jpn","eng"]', '["fra"]', '[]', '', null, 'eng', '{']) {
+      expect(subtitleLanguage(raw), String(raw)).toEqual({});
+    }
     expect(await t.claim()).toBeNull(); // one at a time
     const s = await t.status();
     expect(s.online).toBe(true);

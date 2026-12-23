@@ -6,7 +6,7 @@
 import request from 'supertest';
 import { AudioWriter } from '../../src/audio/audio-write';
 import type { AudioScanService } from '../../src/audio/scan-service';
-import { SubtitleJobService } from '../../src/audio/subtitle-jobs';
+import { SubtitleJobService, type SubtitleJobOptions } from '../../src/audio/subtitle-jobs';
 import { DEFAULT_WORKER, type WorkerConfig } from '../../src/config';
 import { createToken } from '../../src/db/tokens';
 import { listUsers } from '../../src/db/users';
@@ -26,7 +26,11 @@ export const SPY = 'スパイ教室02 《愛娘》のグレーテ';
 export const GUIN = 'グイン・サーガ';
 export const HITSUJI_FOLDER = 'japanese/_Unknown/羊と鋼の森 (文春文庫)';
 
-export async function jobEnv(track: Track, config: Partial<WorkerConfig> = {}) {
+export async function jobEnv(
+  track: Track,
+  config: Partial<WorkerConfig> = {},
+  bookText?: SubtitleJobOptions['bookText'],
+) {
   const root = makeAudiobooksRoot();
   write(root, `${HITSUJI_FOLDER}/羊と鋼の森.m4b`, m4b(30_000));
   const env = await audioEnv(track, { root, books: [HITSUJI, SPY, GUIN] });
@@ -37,6 +41,7 @@ export async function jobEnv(track: Track, config: Partial<WorkerConfig> = {}) {
     scan: env.service,
     writer: new AudioWriter({ db: env.e.db, root, log: (m) => logs.push(m) }),
     config: { ...hangLimits(DEFAULT_WORKER), ...config },
+    bookText,
     now: () => clock,
     log: (m) => logs.push(m),
     logError: (m) => logs.push(`ERROR ${m}`),

@@ -16,8 +16,8 @@ import type { LibraryApi } from '$lib/library/api';
 import { getLibraryStore } from '$lib/library/library-db';
 import { getSyncEngine, getSyncRunner } from '$lib/sync/sync-service';
 import { persistedSubtitles, updateSubtitles } from '$lib/whispersync/lib/files';
-import { matchSubtitles } from '$lib/whispersync/lib/match';
 import { settings$ } from '$lib/whispersync/lib/stores';
+import { matchBook } from '$lib/word-pairing/match-book';
 import type { BookMatchDeps } from './whispersync-book-match';
 import { hasLiveMatch } from './whispersync-book-match';
 import { localStores, subtitleFileFor, syncDeps, withinRequestTime } from './whispersync-reader';
@@ -30,6 +30,8 @@ export async function bookMatchDeps(api: LibraryApi, bookId: string): Promise<Bo
     matchLineIgnoreRp$,
     matchLineSimilarityThreshold$,
     matchLineMaxAttempts$,
+    matchWordsFound$,
+    matchWarnBelow$,
     subtitlesGlobalStartPadding$,
     subtitlesGlobalEndPadding$,
     readerEnableFilesystemApi$
@@ -66,9 +68,11 @@ export async function bookMatchDeps(api: LibraryApi, bookId: string): Promise<Bo
     settings: {
       ignoreRp: () => matchLineIgnoreRp$.get(),
       similarityThreshold: () => matchLineSimilarityThreshold$.get(),
-      maxAttempts: () => matchLineMaxAttempts$.get()
+      maxAttempts: () => matchLineMaxAttempts$.get(),
+      wordsFound: () => matchWordsFound$.get(),
+      warnBelow: () => matchWarnBelow$.get()
     },
-    matcher: matchSubtitles,
+    matcher: matchBook,
     withinRequestTime: (promise, fallback) => withinRequestTime(promise, fallback),
     now: () => Date.now()
   };
