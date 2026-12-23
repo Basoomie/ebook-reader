@@ -323,6 +323,9 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         const writer = service.batches.writerOf(batchId);
         const current = listed(body.current);
         const kept = await writer.keepCurrentCover(batchId, calibreId, current);
+        // Calibre's title sort, read on the lookup thread (a sort change, a title that may keep
+        // its reading: sort-readings.ts).
+        const liveSort = await writer.liveSortFor(batchId, calibreId, current);
         res.json(
           writer.verify(
             batchId,
@@ -331,6 +334,7 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
             quarantinePath(body.oldCoverPath),
             Date.now(),
             kept,
+            liveSort,
           ),
         );
       } catch (err) {
@@ -340,23 +344,29 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
   );
 
   // Stage 2: what Calibre shows after the write.
-  router.post('/cleanup-apply/batches/:id/books/:book/written', (req, res) => {
-    const service = serviceOr503(options);
-    const { batchId, calibreId } = bookParams(req);
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const report: WrittenReport = {
-      current: listed(b.current),
-      error: typeof b.error === 'string' ? b.error.slice(0, 2000) : null,
-      final: b.final === true,
-      oldCoverPath: quarantinePath(b.oldCoverPath),
-      coverSkipped: typeof b.coverSkipped === 'string' ? b.coverSkipped.slice(0, 500) : null,
-    };
-    try {
-      res.json(service.batches.writerOf(batchId).writtenReport(batchId, calibreId, report));
-    } catch (err) {
-      rethrow(err);
-    }
-  });
+  router.post(
+    '/cleanup-apply/batches/:id/books/:book/written',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const { batchId, calibreId } = bookParams(req);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const report: WrittenReport = {
+        current: listed(b.current),
+        error: typeof b.error === 'string' ? b.error.slice(0, 2000) : null,
+        final: b.final === true,
+        oldCoverPath: quarantinePath(b.oldCoverPath),
+        coverSkipped: typeof b.coverSkipped === 'string' ? b.coverSkipped.slice(0, 500) : null,
+      };
+      try {
+        const writer = service.batches.writerOf(batchId);
+        // A sort change is checked against Calibre's live title sort (liveSortFor).
+        const liveSort = await writer.liveSortFor(batchId, calibreId, report.current, 'written');
+        res.json(writer.writtenReport(batchId, calibreId, report, Date.now(), liveSort));
+      } catch (err) {
+        rethrow(err);
+      }
+    }),
+  );
 
   // Stage 2: the EPUB's own cover, ready for calibredb (D1). Read-only; no file is written.
   router.get(
@@ -1366,6 +1376,28 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const stage = parseStage(req.params.stage);
     service.resumeStage(libOf(service, req) ?? '', stage);
     res.json({ stage: getStage(service.db, libOf(service, req) ?? '', stage) });
+  });
+
+  // Bookmeter asked again: review marks for its held matches (right: written at the look's next
+  // pass; wrong: ended). Body { library?, marks: [{ uuid, right, why }] }.
+  router.post('/cleanup/stages/4/bookmeter-reask/review', (req, res) => {
+    const service = serviceOr503(options);
+    const a4 = service.lp(libOf(service, req)).analysis4;
+    if (!a4) throw new ApiError(409, 'not_available', 'stage 4 has no analysis for this library');
+    const raw = (req.body as { marks?: unknown } | undefined)?.marks;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 5000)
+      throw new ApiError(400, 'bad_marks', 'marks: 1 to 5000 of { uuid, right, why }');
+    const marks = raw.map((m: unknown) => {
+      const o = (m ?? {}) as { uuid?: unknown; right?: unknown; why?: unknown };
+      if (typeof o.uuid !== 'string' || typeof o.right !== 'boolean' || typeof o.why !== 'string')
+        throw new ApiError(400, 'bad_marks', 'each mark needs uuid, right (true/false) and why');
+      return { uuid: o.uuid, right: o.right, why: o.why.slice(0, 300) };
+    });
+    try {
+      res.json(a4.reaskReview(marks));
+    } catch (err) {
+      throw new ApiError(409, 'busy', (err as Error).message);
+    }
   });
 
   router.post('/cleanup/stages/:stage/analyse', (req, res) => {
@@ -2425,9 +2457,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const p = service.move.state().progress;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
-    const reason = ['real_text', 'no_epub', 'no_count', 'too_long', 'not_in_reader'].includes(
-      q.reason ?? '',
-    )
+    const reason = [
+      'real_text',
+      'no_epub',
+      'no_count',
+      'incomplete',
+      'too_long',
+      'not_in_reader',
+    ].includes(q.reason ?? '')
       ? (q.reason as Parameters<typeof service.move.heldList>[4])
       : undefined;
     res.json(

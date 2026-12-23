@@ -114,10 +114,14 @@ import {
   REASK_SCAN_EVERY_MS,
   reaskDue,
   reaskNotTheBook,
+  reaskProven,
   reaskWaiterLibrary,
+  recordReaskReview,
+  type ReaskMark,
   type BookmeterReask,
   type ReaskProgress,
 } from './bookmeter-reask';
+import { compareIds, listingIds } from './bookmeter-proof';
 import { blankRefFile, convertedKindOf } from '../arrivals/converted-books';
 import {
   heldBySnapshot,
@@ -5213,7 +5217,7 @@ export class Stage4Analysis {
       if (!ev || !id || ev.bookmeter.accepted) continue;
       const prev = ev.bookmeter.reask;
       if (prev?.held) {
-        if (!hold) await this.reaskApply(p, ev, row.calibre_uuid, r);
+        await this.reaskRelease(p, ev, row.calibre_uuid, r, hold, book);
         continue;
       }
       const req = reqOf.get(id) as { state: string; updated_at: number } | undefined;
@@ -5390,20 +5394,65 @@ export class Stage4Analysis {
         else if (not) end(`not the book: ${not}`);
         else {
           x.stores = parseBookmeterStores(body);
+          x.proof = compareIds(book.identifiers, listingIds(body)).agree;
           end('matched');
           r.matched++;
           finished = true;
         }
       } else end(`unknown step ${wr.step}`);
       drop.run(wr.request_id, lib, uuid, wr.step);
-      if (finished && x.oneOff && hold) {
-        x.held = true;
-        r.held++;
+      if (finished) {
+        // Only a match proven the book's is written without a person looking; any other waits for
+        // a review whatever the hold (the first look's review, 2026-12-23: 10 of 222 wrong).
+        x.unproven = !reaskProven(x, book.identifiers, book.title, book.authors);
+        if (x.unproven) r.unproven = (r.unproven ?? 0) + 1;
+        if (x.unproven || (x.oneOff && hold)) {
+          x.held = true;
+          r.held++;
+        }
       }
       this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
       if (finished && !x.held) await this.reaskApply(p, ev, uuid, r);
     }
     return ready.length;
+  }
+
+  /**
+   * A held match on the look's pass: a review's mark decides it (right: written; wrong: ended);
+   * without one, a match proven the book's is written once the hold is off, and any other waits.
+   * Matches held before the proof existed are judged by it here (their store ids, no listing).
+   */
+  private async reaskRelease(
+    p: Stage4Progress,
+    ev: OnlineEvidence,
+    uuid: string,
+    r: ReaskProgress,
+    hold: boolean,
+    book: Stage2Book,
+  ): Promise<void> {
+    const x = ev.bookmeter.reask!;
+    if (x.unproven === undefined) {
+      x.unproven = !reaskProven(x, book.identifiers, book.title, book.authors);
+      if (x.unproven) r.unproven = (r.unproven ?? 0) + 1;
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+    }
+    if (x.reviewed && !x.reviewed.right) {
+      x.held = false;
+      r.held = Math.max(0, r.held - 1);
+      if (x.unproven) r.unproven = Math.max(0, (r.unproven ?? 1) - 1);
+      x.ended = `wrong in review: ${x.reviewed.why}`;
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      return;
+    }
+    if (x.reviewed?.right || (!hold && !x.unproven)) await this.reaskApply(p, ev, uuid, r);
+  }
+
+  /**
+   * Review marks for held matches (`POST /cleanup/stages/4/bookmeter-reask/review`; see
+   * recordReaskReview).
+   */
+  reaskReview(marks: ReaskMark[], now = Date.now()): { marked: number; notHeld: string[] } {
+    return recordReaskReview(this.db, this.deps.libraryId, marks, now);
   }
 
   /**
@@ -5422,6 +5471,7 @@ export class Stage4Analysis {
     if (x.held) {
       x.held = false;
       r.held = Math.max(0, r.held - 1);
+      if (x.unproven) r.unproven = Math.max(0, (r.unproven ?? 1) - 1);
     }
     const state = (
       this.db

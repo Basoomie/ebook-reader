@@ -10,6 +10,7 @@
   import { basePath, clearConsoleOnReload } from '$lib/data/env';
   import { dialogManager, type Dialog } from '$lib/data/dialog-manager';
   import { fontFamilyGroupOne$ } from '$lib/reader-language/book-look';
+  import { cssFontName } from '$lib/fonts/font-names';
   import {
     customThemes$,
     darkTheme$,
@@ -197,7 +198,7 @@
   {/if}
 {/each}
 
-<span style={`font-family: ${$fontFamilyGroupOne$ || 'Noto Serif JP'}`} />
+<span style={`font-family: ${cssFontName($fontFamilyGroupOne$ || 'Noto Serif JP')}`} />
 
 <DomainHint />
 

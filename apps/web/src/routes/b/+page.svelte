@@ -130,7 +130,7 @@
     enableFontVPAL$,
     verticalTextOrientation$,
     bookLook$,
-    lookOfLanguage,
+    lookOfBook,
     useLook
   } from '$lib/reader-language/book-look';
   import { languageLabel } from '$lib/reader-language/language-looks';
@@ -630,7 +630,7 @@
 
         // The look settings of the book's language, before anything of it is shown.
         bookLanguage = await openedLanguage;
-        useLook(lookOfLanguage(bookLanguage.showWith ?? bookLanguage.language));
+        useLook(lookOfBook(bookLanguage));
         document.documentElement.lang = bookLanguage.lang;
         layOutForBook();
       } catch (error: any) {
@@ -1579,7 +1579,7 @@
             await saveShowWith({ localId: book.id, bookId: bookLanguage.bookId }, language);
             bookLanguage = { ...bookLanguage, showWith: language };
             // The reader reopens in place with the other settings, as when one is changed.
-            useLook(lookOfLanguage(language ?? bookLanguage.language));
+            useLook(lookOfBook(bookLanguage));
           }
         }
       }

@@ -376,13 +376,17 @@ const USAGE = `Usage:
   cli cleanup revoke <token-id>              Revoke a cleanup sidecar token
   cli cleanup decide 3 <file>                Record the review's decisions on stage 3 pairs (marked as
                                              Claude's; your own decisions stay)
+  cli cleanup reask-review <file> [--library <id>]
+                                             Review marks for 読書メーター asked again's held
+                                             matches: [{ uuid, right, why }]
   cli cleanup arrivals-continue <run>        New arrivals: stages 4-5 and the move for a finished On
                                              run's books that stage 4 never read (a new run)
   cli cleanup stale-writes [--apply]         Writes made on a stale base (an older decision over a newer
                                              one) that still stand; --apply proposes their repair once
   cli cleanup data-repair --library <id> --key jl <list.tsv> [--run 1] [--propose]
                                              Wrong values in Calibre from a reviewed list (lib id
-                                             title key value new proof): a dry run, or --propose
+                                             title key value new proof): a dry run, or --propose;
+                                             keys sort/author_sort put back a lost sort reading
   cli cleanup resume 3                       Resume stage 3's failed analysis at the step that failed
                                              (keeps the books read and the pairs measured)
   cli cleanup audio-dryrun --stage 0|1|2 --out <folder>
@@ -1177,7 +1181,12 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         );
         let plans: import('./cleanup/data-repair').RepairPlan[];
         try {
-          const book = snap.prepare('SELECT id, uuid FROM books WHERE id = ?');
+          const book = snap.prepare(
+            'SELECT id, uuid, title, sort, author_sort FROM books WHERE id = ?',
+          );
+          const names = snap.prepare(
+            'SELECT a.name FROM books_authors_link l JOIN authors a ON a.id = l.author WHERE l.book = ? ORDER BY l.id',
+          );
           const ids = snap.prepare('SELECT type, val FROM identifiers WHERE book = ?');
           const pub = snap.prepare(
             'SELECT p.name FROM publishers p JOIN books_publishers_link l ON l.publisher = p.id WHERE l.book = ?',
@@ -1188,7 +1197,15 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
             libraryId,
             items,
             (id) => {
-              const b = book.get(id) as { id: number; uuid: string } | undefined;
+              const b = book.get(id) as
+                | {
+                    id: number;
+                    uuid: string;
+                    title: string;
+                    sort: string | null;
+                    author_sort: string | null;
+                  }
+                | undefined;
               if (!b) return null;
               const idents: Record<string, string> = {};
               for (const r of ids.all(id) as { type: string; val: string }[])
@@ -1199,6 +1216,10 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
                 identifiers: idents,
                 publisher: (pub.get(id) as { name: string } | undefined)?.name ?? null,
                 epub: epub.get(id) !== undefined,
+                title: b.title,
+                titleSort: b.sort,
+                authors: (names.all(id) as { name: string }[]).map((r) => r.name),
+                authorSort: b.author_sort,
               };
             },
             aid,
@@ -1248,6 +1269,33 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         const out = recordReviewDecisions(db, cliLibrary(db, rest), input);
         console.log(out.message);
         if (!out.ok) process.exitCode = 1;
+        break;
+      }
+      case 'reask-review': {
+        // 2026-12-23: review marks for Bookmeter asked again's held matches, from a file of
+        // [{ uuid, right, why }] (the same as POST /cleanup/stages/4/bookmeter-reask/review).
+        const [file] = rest;
+        if (!file) fail('cleanup reask-review needs a file: cleanup reask-review <marks.json>');
+        let input: unknown;
+        try {
+          input = JSON.parse(readFileSync(file, 'utf8'));
+        } catch (err) {
+          fail(`Can't read ${file}: ${(err as Error).message}`);
+        }
+        const ok = (m: unknown): m is { uuid: string; right: boolean; why: string } => {
+          const o = (m ?? {}) as Record<string, unknown>;
+          return (
+            typeof o.uuid === 'string' && typeof o.right === 'boolean' && typeof o.why === 'string'
+          );
+        };
+        if (!Array.isArray(input) || !input.every(ok))
+          fail('the file needs a list of { uuid, right (true/false), why }');
+        const { recordReaskReview } = lazy<typeof import('./cleanup/stage4/bookmeter-reask')>(
+          './cleanup/stage4/bookmeter-reask',
+        );
+        const out = recordReaskReview(db, cliLibrary(db, rest), input);
+        console.log(`Marked ${out.marked}; not held (left as they are): ${out.notHeld.length}`);
+        for (const u of out.notHeld) console.log(`  not held: ${u}`);
         break;
       }
       case 'audio-import-dryrun': {

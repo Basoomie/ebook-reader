@@ -6,7 +6,7 @@
 // Usage: node tools/push-main.mjs [more refspecs, e.g. HEAD:refs/heads/my-branch]
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { acquire, release } from './push-lock.mjs';
+import { acquire, fetchMain, release } from './push-lock.mjs';
 
 const remote = 'origin';
 const git = (args) =>
@@ -27,8 +27,7 @@ const SCRIPT_SHELL =
     : {};
 
 try {
-  git(['fetch', '--quiet', '--no-tags', remote, 'main']);
-  const main = git(['rev-parse', 'FETCH_HEAD']);
+  const main = fetchMain(remote);
   try {
     git(['merge-base', '--is-ancestor', main, 'HEAD']);
   } catch {

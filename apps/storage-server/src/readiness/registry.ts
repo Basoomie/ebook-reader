@@ -324,7 +324,7 @@ const CLEANUP: SettingEntry[] = [
     label: 'Hold the links the first look again finds',
     role: 'works',
     startsAs: 'On',
-    why: 'The first look after the update asks for about 13,000 books at once; its links are checked before any is written.',
+    why: 'The first look after the update asks for about 13,000 books at once; its links are checked before any is written. Links not proven the book’s wait for a review whether it is on or off.',
     href: cleanup('fetch'),
   },
   {

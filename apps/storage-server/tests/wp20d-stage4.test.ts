@@ -947,12 +947,38 @@ describe('stage 4: online sources (Preview)', () => {
     expect(prog().bookmeterReask).toMatchObject({ asked: 1, held: 1, applied: 0 });
 
     // The hold switched off: the match becomes the book's and it is proposed again.
-    const s = getSettings(env.cleanupDb).fetch;
-    await request(env.app)
-      .put('/api/v1/cleanup/settings')
+    const setHold = async (on: boolean) => {
+      const s = getSettings(env.cleanupDb).fetch;
+      await request(env.app)
+        .put('/api/v1/cleanup/settings')
+        .set(auth(user))
+        .send({ fetch: { ...s, bookmeterReaskHold: on } })
+        .expect(200);
+      const r = () =>
+        prog().bookmeterReask as unknown as { holdSeen: boolean; phase: string } | undefined;
+      while (r()?.holdSeen !== on || r()?.phase === 'scan') {
+        await env.service.tick();
+        await sleep(200);
+      }
+    };
+    // Its store list adds an ISBN it does not prove the book's: switching the hold off does not
+    // write it; it waits for a review.
+    await setHold(false);
+    expect(identifiers()).toBeUndefined();
+    expect(a4.loadOnline(env.libraryId(), uuidA)!.bookmeter.reask).toMatchObject({
+      held: true,
+      unproven: true,
+    });
+    expect(prog().bookmeterReask).toMatchObject({ held: 1, unproven: 1, applied: 0 });
+    // A review marks it right; the look's next pass (here: the hold changing) writes it.
+    const marked = await request(env.app)
+      .post('/api/v1/cleanup/stages/4/bookmeter-reask/review')
       .set(auth(user))
-      .send({ fetch: { ...s, bookmeterReaskHold: false } })
+      .send({ marks: [{ uuid: uuidA, right: true, why: 'its listing is the book' }] })
       .expect(200);
+    expect(marked.body).toEqual({ marked: 1, notHeld: [] });
+    await setHold(true);
+    await setHold(false);
     while (!identifiers()) {
       await env.service.tick();
       await sleep(200);
@@ -964,7 +990,7 @@ describe('stage 4: online sources (Preview)', () => {
       bookmeter: '778',
       isbn: '9784000000001',
     });
-    expect(prog().bookmeterReask).toMatchObject({ held: 0, applied: 1 });
+    expect(prog().bookmeterReask).toMatchObject({ held: 0, unproven: 0, applied: 1 });
     // Asked again by age only after the setting's days.
     expect(searches()).toBe(before + 1);
   });

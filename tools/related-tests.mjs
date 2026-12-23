@@ -103,7 +103,8 @@ const HELPERS = [
   'apps/gpu-worker',
   'apps/cleanup-apply',
   'apps/cleanup-link',
-  'apps/cleanup-fetch'
+  'apps/cleanup-fetch',
+  'tools/push-lock.mjs'
 ];
 const EVERYTHING =
   /(?:^|\/)(?:package\.json|package-lock\.json|vitest\.config\.[cm]?[jt]s|tsconfig\.json|svelte\.config\.js|vite\.config\.[jt]s)$/;
@@ -222,8 +223,8 @@ for (const app of APPS) {
       const reached = reach(worker);
       if (serverChanged.some((f) => reached.has(f))) related.push(starter.slice(SERVER.length + 1));
     }
-    // A helper program's change: the server tests that name its folder.
-    const helpers = HELPERS.filter((h) => files.some((f) => f.startsWith(h + '/')));
+    // A helper program's change: the server tests that name its folder (or file).
+    const helpers = HELPERS.filter((h) => files.some((f) => f === h || f.startsWith(h + '/')));
     if (helpers.length)
       related.push(
         ...naming(

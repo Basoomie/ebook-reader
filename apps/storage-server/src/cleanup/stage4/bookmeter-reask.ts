@@ -19,8 +19,10 @@
  *   (`fetch.bookmeterReaskHold`) until switched off: the user's choice, every one checked first.
  */
 import type Database from 'better-sqlite3';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { getStage } from '../stages';
 import { otherSplit } from '../series-links/natively-series';
-import { compareIds, listingIds } from './bookmeter-proof';
+import { compareIds, isbn13Of, listingIds } from './bookmeter-proof';
 import type { BookmeterHit, StoreIds } from './store-links';
 import { BOOKMETER_SEARCH_KEY } from './store-links';
 
@@ -61,8 +63,17 @@ export interface BookmeterReask {
   stores?: StoreIds;
   /** Why it ended without a match being used ('no match', 'gave up: …'). */
   ended?: string;
-  /** Matched in the one-time look and waiting for the hold to be switched off. */
+  /**
+   * Waiting, unwritten: matched in the one-time look while the hold is on, or a match not proven
+   * the book's (`reaskProven`, `unproven`) until a review marks it right.
+   */
   held?: boolean;
+  /** Held because it is not proven the book's: only a review's "right" writes it. */
+  unproven?: boolean;
+  /** The ids the listing's store list shares with the book (`compareIds`'s agree). */
+  proof?: string[];
+  /** A person's (or a reviewing session's) mark: right writes it, wrong ends it. */
+  reviewed?: { right: boolean; why: string; at: number };
   /** Its match is the book's (its evidence took the new answers). */
   applied?: boolean;
 }
@@ -94,6 +105,8 @@ export interface ReaskProgress {
   total: number;
   /** Requests queued at an earlier REASK_PRIORITY were lowered to the current one. */
   lowered?: number;
+  /** Of the held, those not proven the book's (they wait for a review whatever the hold). */
+  unproven?: number;
 }
 
 export function emptyReask(now: number, hold: boolean): ReaskProgress {
@@ -169,4 +182,100 @@ export function lowerReaskRequests(db: Database.Database, priority: number): num
          HAVING SUM(library_id NOT LIKE '%#reask') = 0)`,
     )
     .run(priority, priority).changes;
+}
+
+/** A title as the proof compares it: one trailing label in brackets set aside, nothing else. */
+export function plainTitle(t: string): string {
+  return t
+    .normalize('NFKC')
+    .replace(/\s*\([^()]*\)\s*$/, '')
+    .toLowerCase()
+    .replace(/[\s、。・:：/／\-‐―~〜～!?「」『』]/g, '');
+}
+
+const plainName = (a: string) => a.normalize('NFKC').replace(/\s/g, '');
+
+/**
+ * Whether a match found by asking again is proven the book's, so it may be written without a
+ * person looking (the review of the first look, 2026-12-23: 222 matches read, 10 wrong, every one
+ * outside these two): the listing's store list names the book's own BOOK☆WALKER id, ISBN or
+ * Amazon id; or it adds nothing but the Bookmeter id, and the listing's title (one trailing label
+ * in brackets set aside) and an author are the book's. Everything else waits for a review
+ * (読む世界遺産【法隆寺・西院】 → 【法隆寺・完全版】, a 合本版 → its first volume's ISBN, a free
+ * text of 邪宗門 → a print edition's ISBN, スタア: 今日から… → スタア 性転のへきれき).
+ */
+export function reaskProven(
+  x: BookmeterReask,
+  held: Record<string, string | undefined>,
+  bookTitle: string,
+  bookAuthors: string[],
+): boolean {
+  const stores = x.stores ?? {};
+  const proof =
+    x.proof ??
+    [
+      held.bookwalker && stores.bookwalker === held.bookwalker ? 'bookwalker' : null,
+      isbn13Of(held.isbn) && isbn13Of(stores.isbn) === isbn13Of(held.isbn) ? 'isbn' : null,
+    ].filter((k): k is string => !!k);
+  if (proof.length) return true;
+  const adds = Object.entries(stores).some(
+    ([k, v]) =>
+      v && held[k] !== v && !(k === 'isbn' && !!isbn13Of(v) && isbn13Of(held.isbn) === isbn13Of(v)),
+  );
+  if (adds) return false;
+  const id = x.accepted?.id;
+  const hit = [...(x.hits ?? []), ...(x.listing?.hits ?? [])].find((h) => h.id === id);
+  if (!hit || plainTitle(hit.title) !== plainTitle(bookTitle)) return false;
+  const names = new Set(hit.authors.map(plainName));
+  return bookAuthors.some((a) => names.has(plainName(a)));
+}
+
+export interface ReaskMark {
+  uuid: string;
+  right: boolean;
+  why: string;
+}
+
+/**
+ * Review marks for held matches, stored on each book's online evidence (`bookmeter.reask.reviewed`)
+ * and acted on at the look's next pass (daily, or at once when the hold changes): right writes the
+ * match, wrong ends it. Used by `POST /cleanup/stages/4/bookmeter-reask/review` and `cleanup
+ * reask-review <marks.json>`. Refused while a pass goes through the books, so a mark is never
+ * written over; a book that is not held is named back, untouched.
+ */
+export function recordReaskReview(
+  db: Database.Database,
+  libraryId: string,
+  marks: ReaskMark[],
+  now = Date.now(),
+): { marked: number; notHeld: string[] } {
+  const p = getStage(db, libraryId, 4).progress as { bookmeterReask?: ReaskProgress } | null;
+  if (p?.bookmeterReask?.phase === 'scan') throw new Error('the look is going through the books');
+  const get = db.prepare(
+    "SELECT data FROM evidence_records WHERE library_id = ? AND calibre_uuid = ? AND kind = 'online'",
+  );
+  const put = db.prepare(
+    "UPDATE evidence_records SET data = ? WHERE library_id = ? AND calibre_uuid = ? AND kind = 'online'",
+  );
+  const notHeld: string[] = [];
+  let marked = 0;
+  db.transaction(() => {
+    for (const m of marks) {
+      const row = get.get(libraryId, m.uuid) as { data: Buffer } | undefined;
+      const ev = row
+        ? (JSON.parse(gunzipSync(row.data).toString('utf8')) as {
+            bookmeter?: { reask?: BookmeterReask };
+          })
+        : null;
+      const x = ev?.bookmeter?.reask;
+      if (!ev || !x?.held) {
+        notHeld.push(m.uuid);
+        continue;
+      }
+      x.reviewed = { right: m.right, why: m.why.slice(0, 300), at: now };
+      put.run(gzipSync(Buffer.from(JSON.stringify(ev), 'utf8')), libraryId, m.uuid);
+      marked++;
+    }
+  })();
+  return { marked, notHeld };
 }

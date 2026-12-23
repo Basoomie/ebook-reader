@@ -12,6 +12,7 @@
 // another machine). A holder gives it back when it is done; a push through the pre-push hook
 // leaves it with git's own process, so it is held until that push has landed or failed.
 import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 
 export const LOCK_REF = 'refs/push-lock/main';
@@ -23,25 +24,50 @@ function git(args, opts = {}) {
   return execFileSync('git', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, LC_ALL: 'C' }, // git's messages in English: readLock reads them
     ...opts
   }).trim();
 }
 
-/** The lock's commit and what it says, or null when there is none. */
-export function readLock(remote, again = true) {
-  const line = git(['ls-remote', remote, LOCK_REF]);
-  if (!line) return null;
-  const sha = line.split(/\s+/)[0];
-  // The commit's message is read after fetching it (a few hundred bytes). The holder may release
-  // the lock between the two reads (2026-12-23: a waiting push stopped with "couldn't find remote
-  // ref"): then it is read again once (none means free; a new holder is read as such).
+/** A commit's message, or null when this PC does not have the commit. */
+function message(sha) {
   try {
-    git(['fetch', '--quiet', '--no-tags', remote, `+${LOCK_REF}:${LOCK_REF}`]);
+    return git(['log', '-1', '--format=%B', sha]);
   } catch (e) {
-    if (!again) throw e;
-    return readLock(remote, false);
+    if (/bad object/.test(e.stderr)) return null;
+    throw e;
   }
-  const msg = git(['log', '-1', '--format=%B', sha]);
+}
+
+/**
+ * The lock's commit and what it says, or null when there is none. Every worktree of this PC shares
+ * one set of refs, so a fetch that wrote the lock to a local ref failed for all but one of the
+ * sessions waiting when it changed hands ("cannot lock ref ... is at X but expected Y",
+ * 2026-12-22), and that push stopped. So this writes no ref: GitHub says which commit the lock is,
+ * and only the commit is fetched, when this PC does not have it yet.
+ */
+export function readLock(remote) {
+  let sha;
+  let msg = null;
+  while (msg === null) {
+    const line = git(['ls-remote', remote, LOCK_REF]);
+    if (!line) return null;
+    sha = line.split(/\s+/)[0];
+    msg = message(sha);
+    if (msg !== null) break;
+    let failed = null;
+    try {
+      git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote, LOCK_REF]);
+    } catch (e) {
+      failed = e;
+    }
+    // Another session here may have stored the same commit at the same moment (on Windows this
+    // fetch then fails, "unable to write file"): it is there all the same.
+    msg = message(sha);
+    // Still not here: the lock was given back or changed hands between the two reads, so look
+    // again. Any other failure stops the push.
+    if (msg === null && failed && !/couldn't find remote ref/.test(failed.stderr)) throw failed;
+  }
   const field = (k) => (msg.match(new RegExp(`^${k}: (.*)$`, 'm')) || [])[1] || '';
   return {
     sha,
@@ -62,11 +88,41 @@ function alive(pid) {
   }
 }
 
+/**
+ * Main's newest commit, fetched. A plain fetch of main also writes refs/remotes/<remote>/main,
+ * which every worktree shares, so sessions fetching at once failed like the lock's readers did.
+ * This fetch writes no ref; the shared one is then moved forward if no other session is at it.
+ */
+export function fetchMain(remote) {
+  const main = git(['ls-remote', '--exit-code', remote, 'refs/heads/main']).split(/\s+/)[0];
+  const args = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap='];
+  for (;;) {
+    try {
+      git([...args, remote, 'refs/heads/main']);
+      break;
+    } catch (e) {
+      // Another session stored the same file at the same moment (Windows): it is there, go on
+      // with the rest. Any other failure stops the push.
+      const file = (/unable to write file (.+): Permission denied/.exec(e.stderr) || [])[1];
+      if (!file || !fs.existsSync(file)) throw e;
+    }
+  }
+  try {
+    const shared = `refs/remotes/${remote}/main`;
+    const old = git(['rev-parse', '--verify', '--quiet', shared]);
+    git(['merge-base', '--is-ancestor', old, main]);
+    if (old !== main) git(['update-ref', shared, main, old]);
+  } catch {
+    // Another session is writing it, or has written a newer one: it only picks a new branch's
+    // starting point for the checks (push-gate.mjs).
+  }
+  return main;
+}
+
 function inMain(remote, sha) {
   if (!sha) return false;
   try {
-    git(['fetch', '--quiet', '--no-tags', remote, 'main']);
-    git(['merge-base', '--is-ancestor', sha, 'FETCH_HEAD']);
+    git(['merge-base', '--is-ancestor', sha, fetchMain(remote)]);
     return true;
   } catch {
     return false;
