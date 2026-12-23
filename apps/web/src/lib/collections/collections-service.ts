@@ -8,6 +8,7 @@ import { randomId } from '$lib/functions/secure-context';
 import type { LocalRecord } from '$lib/sync/sync-db';
 import type { SyncEngine } from '$lib/sync/sync-engine';
 import {
+  addToOf,
   checkName,
   checkQuery,
   COLLECTION_ITEM_KIND,
@@ -17,6 +18,7 @@ import {
   itemsByCollection,
   parseItemId,
   placeAt,
+  type AddTo,
   type Collection,
   type CollectionItem,
   type CollectionType,
@@ -118,7 +120,7 @@ async function writeKeys(
 // ---- collections ------------------------------------------------------------
 
 export async function createCollection(
-  input: { name: string; type: CollectionType; query?: string | null },
+  input: { name: string; type: CollectionType; query?: string | null; addTo?: AddTo },
   deps: CollectionsDeps
 ): Promise<string> {
   const problem =
@@ -128,6 +130,7 @@ export async function createCollection(
   const id = (deps.newId ?? randomId)();
   const data: Record<string, unknown> = { name: input.name.trim(), type: input.type };
   if (input.type === 'smart') data.query = (input.query ?? '').trim();
+  else if (input.addTo === 'top') data.addTo = 'top';
   if (!(await engine.put(COLLECTION_KIND, id, data, { bookId: null }))) {
     throw new CollectionError('Could not save the collection.');
   }
@@ -167,6 +170,19 @@ export function setCollectionQuery(id: string, query: string, deps: CollectionsD
   );
 }
 
+/** Where books added from now on land; the books already in it stay where they are. */
+export function setCollectionAddTo(id: string, addTo: AddTo, deps: CollectionsDeps) {
+  return updateCollection(
+    id,
+    (d) => {
+      if (d.type !== 'manual') throw new CollectionError('Only a manual collection has an order.');
+      if (addTo === 'top') d.addTo = 'top';
+      else delete d.addTo;
+    },
+    deps
+  );
+}
+
 /** Deletes the collection and takes its books out of it (the books themselves stay). */
 export async function deleteCollection(id: string, deps: CollectionsDeps): Promise<void> {
   const engine = await deps.getEngine();
@@ -182,15 +198,16 @@ export async function deleteCollection(id: string, deps: CollectionsDeps): Promi
 
 // ---- books in a manual collection --------------------------------------------
 
-async function manual(engine: SyncEngine, id: string): Promise<void> {
+async function manual(engine: SyncEngine, id: string): Promise<LocalRecord> {
   const record = await liveCollection(engine, id);
   if (record.data?.type !== 'manual') {
     throw new CollectionError('Books can only be added to a manual collection.');
   }
+  return record;
 }
 
 /**
- * Adds books at the end, in the given order. Books already in it keep their place.
+ * Adds books at the collection's own end (its bottom, or its top), in the given order. Books already in it keep their place.
  * Returns the ids that could not be saved.
  */
 export async function addBooks(
@@ -199,11 +216,12 @@ export async function addBooks(
   deps: CollectionsDeps
 ): Promise<string[]> {
   const engine = await deps.getEngine();
-  await manual(engine, collectionId);
+  const record = await manual(engine, collectionId);
   const items = await itemsOf(engine, collectionId);
   const present = new Set(items.map((i) => i.bookId));
   const fresh = [...new Set(bookIds)].filter((id) => !present.has(id));
-  return writeKeys(engine, collectionId, placeAt(items, fresh, items.length, deps.random), deps);
+  const at = addToOf(record.data) === 'top' ? 0 : items.length;
+  return writeKeys(engine, collectionId, placeAt(items, fresh, at, deps.random), deps);
 }
 
 /** Returns the ids that could not be saved. */
@@ -245,18 +263,50 @@ export async function moveBooks(
   return writeKeys(engine, collectionId, placeAt(others, wanted, index, deps.random), deps);
 }
 
-/** One step up (-1) or down (+1). Returns the ids that could not be saved. */
+/** The books a dropped book stands between on screen (null: none on that side). */
+export interface Neighbours {
+  before: string | null;
+  after: string | null;
+}
+
+/**
+ * Puts a book right after the one shown before it (or right before the one shown after it).
+ * Named by its neighbours, not a position: the collection can hold books that aren't on
+ * screen (gone from the library, or not loaded yet), so positions on screen don't match.
+ */
+export async function placeBook(
+  collectionId: string,
+  bookId: string,
+  { before, after }: Neighbours,
+  deps: CollectionsDeps
+): Promise<string[]> {
+  const engine = await deps.getEngine();
+  const others = (await itemsOf(engine, collectionId)).filter((i) => i.bookId !== bookId);
+  const prev = others.findIndex((i) => i.bookId === before);
+  const next = others.findIndex((i) => i.bookId === after);
+  if (prev === -1 && next === -1) return [];
+  return moveBooks(collectionId, [bookId], prev !== -1 ? prev + 1 : next, deps);
+}
+
+/**
+ * One step up (-1) or down (+1), past the next book in `shown` (books not on screen are
+ * stepped over with it, so every step can be seen). Returns the ids that could not be saved.
+ */
 export async function moveBookBy(
   collectionId: string,
   bookId: string,
   delta: -1 | 1,
-  deps: CollectionsDeps
+  deps: CollectionsDeps,
+  shown?: ReadonlySet<string>
 ): Promise<string[]> {
   const engine = await deps.getEngine();
   const items = await itemsOf(engine, collectionId);
   const from = items.findIndex((i) => i.bookId === bookId);
   if (from === -1) return [];
-  const to = from + delta;
+  let to = from + delta;
+  while (shown && items[to] && !shown.has(items[to].bookId)) to += delta;
+  // Nothing shown on that side (the rest isn't loaded yet): a plain step.
+  if (!items[to]) to = from + delta;
   if (to < 0 || to >= items.length) return [];
   return moveBooks(collectionId, [bookId], to, deps);
 }

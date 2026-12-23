@@ -18,12 +18,19 @@ import type Database from 'better-sqlite3';
 export const DATA_REPAIR_PREFIX = 'data-repair:';
 export const dataRepairAnalysisId = (run: number): string => `${DATA_REPAIR_PREFIX}${run}`;
 
-/** One value of the reviewed list: taken off the book, or `next` put in its place. */
+/**
+ * The list's value for an identifier the book does not hold (2026-12-22): `next` is added, only
+ * while the book holds no value of that type (never over one: a book that gained one since is
+ * left as `changed`).
+ */
+export const REPAIR_NONE = '-';
+
+/** One value of the reviewed list: taken off the book, `next` put in its place, or added. */
 export interface RepairItem {
   calibreId: number;
   /** An identifier type (isbn, natively, bookwalker…) or 'publisher'. */
   key: string;
-  /** The value the book holds now and must lose. */
+  /** The value the book holds now and must lose; REPAIR_NONE: it holds none, `next` is added. */
   value: string;
   /** '' to remove; else the value put in its place. */
   next: string;
@@ -92,6 +99,8 @@ export function parseRepairList(text: string, libKey: string): RepairItem[] {
     if (!Number.isInteger(calibreId) || calibreId <= 0) throw new Error(`Row ${n + 2}: no book id`);
     if (!c[3] || !c[4]) throw new Error(`Row ${n + 2}: no key or value`);
     if (c[3] === 'publisher' && !c[5]) throw new Error(`Row ${n + 2}: a publisher is replaced`);
+    if (c[4] === REPAIR_NONE && (c[3] === 'publisher' || !c[5]))
+      throw new Error(`Row ${n + 2}: only an identifier is added, and it needs its value`);
     out.push({ calibreId, key: c[3], value: c[4], next: c[5] ?? '', proof: c[6] ?? '' });
   }
   return out;
@@ -133,8 +142,11 @@ export function planRepairs(
       return its.some((it) =>
         field === 'publisher'
           ? o === it.value && n !== it.value
-          : (o as Record<string, string> | null)?.[it.key] === it.value &&
-            (n as Record<string, string> | null)?.[it.key] !== it.value,
+          : it.value === REPAIR_NONE
+            ? (o as Record<string, string> | null)?.[it.key] === undefined &&
+              (n as Record<string, string> | null)?.[it.key] === it.next
+            : (o as Record<string, string> | null)?.[it.key] === it.value &&
+              (n as Record<string, string> | null)?.[it.key] !== it.value,
       );
     });
   const groups = new Map<string, RepairItem[]>();
@@ -166,7 +178,7 @@ export function planRepairs(
     if (field === 'identifiers') {
       const ids = { ...book.identifiers };
       for (const it of its) {
-        if (ids[it.key] !== it.value) {
+        if (it.value === REPAIR_NONE ? it.key in ids : ids[it.key] !== it.value) {
           plan.stale.push(it);
           continue;
         }
@@ -247,6 +259,37 @@ export function proposeRepairs(
     }
   })();
   return n;
+}
+
+/**
+ * The ids a written repair took off this book or replaced (any run, `data-repair:<n>`): the
+ * Bookmeter links card never proposes one of them again (2026-12-23: once the 「[N巻]」 rule read
+ * a listing's own page, the KADOKAWA listings data-repair:1 took off 22194 and 58754 came back
+ * as their best other candidate; their states were keep and unseen, so nothing was proposed).
+ * Read by the book's index; an Undo (state undone) frees the id again.
+ */
+export function repairTookOff(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+): (key: string, value: string) => boolean {
+  const gone = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT old_json, new_json, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers' AND state = 'applied'`,
+    )
+    .all(libraryId, uuid) as {
+    old_json: string | null;
+    new_json: string | null;
+    analysis_id: string | null;
+  }[]) {
+    if (!(r.analysis_id ?? '').startsWith(DATA_REPAIR_PREFIX)) continue;
+    const o = (r.old_json ? JSON.parse(r.old_json) : null) as Record<string, string> | null;
+    const n = (r.new_json ? JSON.parse(r.new_json) : null) as Record<string, string> | null;
+    for (const [k, v] of Object.entries(o ?? {})) if (v && n?.[k] !== v) gone.add(`${k}\n${v}`);
+  }
+  return (key, value) => gone.has(`${key}\n${value}`);
 }
 
 /** This analysis's proposals by state (what is left to write, written, undone). */

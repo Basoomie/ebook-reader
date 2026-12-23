@@ -23,6 +23,7 @@ import {
   COMIC_LABEL,
   adaptationListing,
   audioListing,
+  type ListingAudio,
   chosenDecision,
   novelListingForComic,
   type ChosenBook,
@@ -308,6 +309,11 @@ export type BookmeterBook = {
    * its form, so an audiobook's listing of the book counts. Never set where a link is chosen.
    */
   anyForm?: boolean;
+  /**
+   * A 「[N巻] …」 listing's own page (bookmeter-rules.ts `listingPageAudio`): one whose page proves
+   * it a book's is no audiobook's. Without it (or for a page not read) the title decides, as before.
+   */
+  listingAudio?: ListingAudio;
 };
 
 /** Why a hit that is not this book's listing was set aside by a guard. */
@@ -354,7 +360,7 @@ export function judgeBookmeter(hits: BookmeterHit[], book: BookmeterBook): Bookm
   const comicBook = book.chosen !== undefined && fmt === 'manga';
   const guardOf = (h: BookmeterHit): BookmeterGuard | null => {
     // An audiobook's listing is never a book's link, text or comic (bookmeter-rules.ts).
-    if (!book.anyForm && audioListing(h)) return 'audio';
+    if (!book.anyForm && audioListing(h, book.listingAudio)) return 'audio';
     // A comic never takes the novel's listing (manga D2).
     if (comicBook)
       return novelListingForComic(h.listTitle ?? h.title, [book.title, ...own]) ||
@@ -439,6 +445,7 @@ export function bookListings(
     series: book.chosen?.series ?? null,
     fmt: book.chosen ? book.chosen.fmt : undefined,
     own: (book.own ?? [book.title]).filter((t): t is string => typeof t === 'string'),
+    audio: book.listingAudio,
   };
   hits.forEach((h, i) => {
     if (j.tier[i] !== null || j.guard[i] !== null) return;

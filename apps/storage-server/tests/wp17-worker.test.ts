@@ -139,6 +139,13 @@ async function workerEnv(
   const jobJson = (n: number) =>
     JSON.parse(fs.readFileSync(path.join(state, `job-${n}.json`), 'utf8'));
   const setMode = (m: string) => fs.writeFileSync(path.join(state, 'mode'), m);
+  /** Mode "held": the chapter is read once the worker knows it must stop after it. */
+  const goOncePaused = async () => {
+    await until('the worker told to pause', () =>
+      log.lines.some((l) => l.includes('paused; stopping after the current chapter')),
+    );
+    fs.writeFileSync(path.join(state, 'go'), '');
+  };
   // Season 2 Phase 12 session 3: what the voice kept loaded was asked (serve mode).
   const served = () =>
     fs.existsSync(path.join(state, 'serve.jsonl'))
@@ -149,7 +156,7 @@ async function workerEnv(
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : [];
   closers.push(async () => worker.engine.kill());
-  return { ...t, s, worker, log, calls, state, jobJson, setMode, modelsDir, served };
+  return { ...t, s, worker, log, calls, state, jobJson, setMode, goOncePaused, modelsDir, served };
 }
 
 /** Waits for `ok` (no deadline of its own: tests/helpers/wait.ts). */
@@ -268,7 +275,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
   });
 
   it('a running audiobook makes way for a sentence clip after its chapter', async () => {
-    const t = await workerEnv('slow');
+    const t = await workerEnv('held');
     // The voice is let go right after the clip (else the audiobook waits for the keep time).
     t.jobs.setKeepLoaded(0);
     const voice = await t.addVoice();
@@ -288,6 +295,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
         .set(t.auth)
         .send({ text: '最後の文。', position: 20 })
     ).body.clip.id as string;
+    await t.goOncePaused();
     await running;
     expect(t.jobs.get(book)).toMatchObject({
       state: 'queued',
@@ -307,7 +315,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
   });
 
   it('pauses after the current chapter and continues with the next one', async () => {
-    const t = await workerEnv('slow');
+    const t = await workerEnv('held');
     const voice = await t.addVoice();
     const id = (await t.startBook(HITSUJI, { voiceId: voice.id })).body.job.id as number;
     const running = t.worker.tick();
@@ -316,6 +324,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
       (j) => j.stage === 'generating',
     );
     t.jobs.setPaused(true);
+    await t.goOncePaused();
     await running;
     expect(await t.latestBook(HITSUJI)).toMatchObject({
       state: 'queued',
@@ -646,7 +655,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker reading aloud (Season 2 Phase 12 sessio
   });
 
   it('stops a running audiobook at once for read-aloud and continues it afterwards', async () => {
-    const t = await liveEnv('slow');
+    const t = await liveEnv('hang');
     const book = (await t.startBook(HITSUJI, { voiceId: t.voice.id })).body.job.id as number;
     const running = t.worker.tick();
     await waitFor(

@@ -96,6 +96,15 @@ function stageStep(
           : null;
       return { step: `AI check: ${String(ai.phase)}`, part: null, o: ai, wait };
     }
+    // Bookmeter asked again for books without a link (bookmeter-reask.ts): its look, then its answers.
+    const rk = p.bookmeterReask;
+    if (isObj(rk) && (rk.phase === 'scan' || rk.phase === 'answers'))
+      return {
+        step: 'Bookmeter asked again for books without a link',
+        part: str(rk.phase),
+        o: rk,
+        needs: ['fetch'],
+      };
     return null;
   }
   if (!running) return null;

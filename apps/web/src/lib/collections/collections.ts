@@ -10,7 +10,7 @@ import { evenKeys, isOrderKey, keyBetween, REBALANCE_LENGTH, type Random } from 
 
 /**
  * Collections (WP8b), as records:
- * - "collection": id = a UUID, data { name, type: 'manual' | 'smart', query? }.
+ * - "collection": id = a UUID, data { name, type: 'manual' | 'smart', query?, addTo?: 'top' }.
  * - "collection-item": id = <collectionId>:<bookId>, data { key }: one per book of a
  *   manual collection, ordered by `key` (order-key.ts), then by book id.
  * A smart collection is a search, evaluated by the server
@@ -21,6 +21,8 @@ export const COLLECTION_ITEM_KIND = 'collection-item';
 export const MAX_NAME_LENGTH = 200;
 
 export type CollectionType = 'manual' | 'smart';
+/** Where books added to a manual collection land (2026-12-22, the user: per collection). */
+export type AddTo = 'top' | 'bottom';
 
 export interface Collection {
   id: string;
@@ -28,6 +30,8 @@ export interface Collection {
   type: CollectionType;
   /** Smart collections only. */
   query: string | null;
+  /** Manual collections: where added books land (bottom unless set). */
+  addTo: AddTo;
   updatedAt: number;
 }
 
@@ -48,13 +52,18 @@ export function parseItemId(id: string): { collectionId: string; bookId: string 
     : null;
 }
 
+/** Only 'top' is stored; anything else is the bottom, as before the choice existed. */
+export function addToOf(data: Record<string, unknown> | null | undefined): AddTo {
+  return data?.type === 'manual' && data.addTo === 'top' ? 'top' : 'bottom';
+}
+
 function collectionFrom(r: LocalRecord): Collection | null {
   if (r.kind !== COLLECTION_KIND || r.deletedAt !== null) return null;
   const name = typeof r.data?.name === 'string' ? r.data.name : '';
   const type = r.data?.type === 'smart' ? 'smart' : r.data?.type === 'manual' ? 'manual' : null;
   if (!name || !type) return null;
   const query = type === 'smart' && typeof r.data?.query === 'string' ? r.data.query : null;
-  return { id: r.id, name, type, query, updatedAt: r.updatedAt };
+  return { id: r.id, name, type, query, addTo: addToOf(r.data), updatedAt: r.updatedAt };
 }
 
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
