@@ -1,12 +1,15 @@
 /**
  * Bookmeter asked again for books without a link (src/cleanup/stage4/bookmeter-reask.ts): when a
- * book is due. The pass itself runs in tests/wp20d-stage4.test.ts.
+ * book is due, and its requests' place on the queue. The pass itself runs in tests/wp20d-stage4.test.ts.
  */
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import {
   bookmeterReaskKey,
   DAY_MS,
   emptyReask,
+  lowerReaskRequests,
+  REASK_PRIORITY,
   reaskDue,
   reaskNotTheBook,
   type BookmeterReask,
@@ -71,5 +74,38 @@ describe('Bookmeter asked again', () => {
     );
     // A text book: the edition words decide nothing here.
     expect(reaskNotTheBook({}, list, false, '銀河 新装版', '銀河')).toBeNull();
+  });
+});
+
+describe('lowerReaskRequests', () => {
+  it('moves only queued requests that asked-again books alone wait on behind every other lookup', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE fetch_requests (id INTEGER PRIMARY KEY, state TEXT, priority INTEGER);
+      CREATE TABLE fetch_waiters (library_id TEXT, calibre_uuid TEXT, step TEXT, request_id INTEGER, ready INTEGER);`);
+    const req = db.prepare('INSERT INTO fetch_requests (id, state, priority) VALUES (?, ?, ?)');
+    const wait = db.prepare("INSERT INTO fetch_waiters VALUES (?, 'u', 's', ?, 0)");
+    req.run(1, 'queued', -1); // the look again's own search
+    wait.run('L#reask', 1);
+    req.run(2, 'queued', -1); // a store list another pass waits on too
+    wait.run('L#reask', 2);
+    wait.run('L', 2);
+    req.run(3, 'done', -1); // answered: left as it is
+    wait.run('L#reask', 3);
+    req.run(4, 'queued', -4); // another pass's alone
+    wait.run('L', 4);
+    req.run(5, 'queued', -1); // both libraries' looks again
+    wait.run('L#reask', 5);
+    wait.run('M#reask', 5);
+    expect(lowerReaskRequests(db, REASK_PRIORITY)).toBe(2);
+    const prio = (id: number) =>
+      (
+        db.prepare('SELECT priority FROM fetch_requests WHERE id = ?').get(id) as {
+          priority: number;
+        }
+      ).priority;
+    expect([1, 2, 3, 4, 5].map(prio)).toEqual([REASK_PRIORITY, -1, -1, -4, REASK_PRIORITY]);
+    // Below every other pass's priority.
+    expect(REASK_PRIORITY).toBeLessThan(-6);
+    expect(lowerReaskRequests(db, REASK_PRIORITY)).toBe(0);
   });
 });

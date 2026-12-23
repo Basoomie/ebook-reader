@@ -108,6 +108,7 @@ import {
   emptyReask,
   REASK_ANSWER_CHUNK,
   REASK_PRIORITY,
+  lowerReaskRequests,
   REASK_SCAN_CHUNK,
   REASK_SCAN_EVERY_MS,
   reaskDue,
@@ -5164,6 +5165,12 @@ export class Stage4Analysis {
       }
     }
     r.holdSeen = hold;
+    if (r.lowered !== REASK_PRIORITY) {
+      const n = lowerReaskRequests(this.db, REASK_PRIORITY);
+      if (n)
+        this.log(`stage 4: ${n} Bookmeter requests of the look again moved behind other lookups`);
+      r.lowered = REASK_PRIORITY;
+    }
     if (r.phase === 'scan') await this.reaskScan(p, r, days, hold, now);
     if ((await this.reaskAnswers(p, r, hold)) < REASK_ANSWER_CHUNK) r.answersAt = now;
     if (r.phase !== 'scan') r.phase = r.outstanding > 0 ? 'answers' : 'done';

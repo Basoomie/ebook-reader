@@ -18,6 +18,7 @@
  *   listing's store list) and the book is proposed again. The one-time look's matches are held
  *   (`fetch.bookmeterReaskHold`) until switched off: the user's choice, every one checked first.
  */
+import type Database from 'better-sqlite3';
 import { otherSplit } from '../series-links/natively-series';
 import { compareIds, listingIds } from './bookmeter-proof';
 import type { BookmeterHit, StoreIds } from './store-links';
@@ -30,8 +31,12 @@ export const REASK_SCAN_EVERY_MS = DAY_MS;
 export const REASK_SCAN_CHUNK = 200;
 /** Answers handled per step. */
 export const REASK_ANSWER_CHUNK = 100;
-/** Below every other stage-4 lookup (new books go first). */
-export const REASK_PRIORITY = -1;
+/**
+ * Below every other lookup on the queue (the lease takes the highest first): the daily passes
+ * (-3 to -6: series links, wrong volumes, routine Bookmeter, ratings, reviews, editions) and new
+ * books go first. -1 (the first deploy) put 12,000 searches ahead of them for hours.
+ */
+export const REASK_PRIORITY = -7;
 /** The waiters' library key: the analysis's own answer loop never takes them. */
 export const reaskWaiterLibrary = (libraryId: string) => `${libraryId}#reask`;
 
@@ -87,6 +92,8 @@ export interface ReaskProgress {
   /** The current look's books answered of those asked (the progress bar). */
   done: number;
   total: number;
+  /** Requests queued at an earlier REASK_PRIORITY were lowered to the current one. */
+  lowered?: number;
 }
 
 export function emptyReask(now: number, hold: boolean): ReaskProgress {
@@ -147,4 +154,19 @@ export function reaskDue(
   const last = reask?.at ?? lastAnswer;
   if (!reask && lastAnswer < oneOffBefore) return { due: true, oneOff: true };
   return { due: now - last >= days * DAY_MS, oneOff: false };
+}
+
+/**
+ * Lowers to `priority` every queued request that only asked-again books wait on (a request
+ * another pass also waits on keeps its place). Run once per priority change: one grouped pass
+ * over fetch_waiters (168 ms on the live queue of 2026-12-23: 9,079 waiters, 8,717 requests).
+ */
+export function lowerReaskRequests(db: Database.Database, priority: number): number {
+  return db
+    .prepare(
+      `UPDATE fetch_requests SET priority = ? WHERE state = 'queued' AND priority > ? AND id IN (
+         SELECT request_id FROM fetch_waiters GROUP BY request_id
+         HAVING SUM(library_id NOT LIKE '%#reask') = 0)`,
+    )
+    .run(priority, priority).changes;
 }
