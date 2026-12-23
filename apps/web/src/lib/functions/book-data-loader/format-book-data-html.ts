@@ -9,6 +9,7 @@ import type { BooksDbBookData } from '$lib/data/database/books-db/versions/books
 import { Observable } from 'rxjs';
 import { BaseStorageHandler } from '$lib/data/storage/handler/base-handler';
 import buildDummyBookImage from '$lib/functions/file-loaders/utils/build-dummy-book-image';
+import { markDivParagraphs } from '$lib/reader-language/own-paragraphs';
 import { isElementGaiji } from '$lib/functions/is-element-gaiji';
 import { map } from 'rxjs/operators';
 import {
@@ -32,6 +33,7 @@ export default function formatBookDataHtml(
       removeSvgDimensions(element);
       addSpoilerTags(element, document, blurMode);
       removeOldBrTagSolution(element);
+      markDivParagraphs(element);
 
       return element.innerHTML;
     })

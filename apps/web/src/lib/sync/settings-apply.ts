@@ -16,7 +16,8 @@ import {
   overwriteBookCompletion$,
   speedGoalMinMinutes$,
   startDayHoursForTracker$,
-  statsWeekStart$
+  statsWeekStart$,
+  unknownBookLanguage$
 } from '$lib/data/store';
 import {
   ankiAudioMatchThreshold$,
@@ -85,6 +86,7 @@ import { parseStoredValue, SETTINGS_REGISTRY } from '$lib/sync/settings-registry
  */
 export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void }> = {
   customThemes: customThemes$,
+  unknownBookLanguage: unknownBookLanguage$,
   libraryThemes: libraryThemes$,
   startDayHoursForTracker: startDayHoursForTracker$,
   statsWeekStart: statsWeekStart$,

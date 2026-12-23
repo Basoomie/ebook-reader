@@ -12,9 +12,6 @@ import type { CustomTheme, ThemeTypography } from '$lib/data/theme-option';
  * (book-look.ts), never written into them.
  */
 
-/** The languages with look settings of their own; the theme editor shows a set for each. */
-export const LOOK_LANGUAGES: { id: string; label: string }[] = [{ id: 'ja', label: 'Japanese' }];
-
 export const THEME_LOOK_KEYS = ['fontFamilyGroupOne', 'fontFamilyGroupTwo', 'fontSize'] as const;
 export type ThemeLookKey = (typeof THEME_LOOK_KEYS)[number];
 

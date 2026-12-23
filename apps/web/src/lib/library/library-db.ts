@@ -65,6 +65,11 @@ export interface CalibreLink {
    * the server is asked again; missing on older links.
    */
   authors?: string[];
+  /**
+   * Calibre's languages when the book was opened from the library, for the first opening; the
+   * offline Library's copy keeps them current.
+   */
+  languages?: string[];
 }
 
 interface LibraryDbSchema extends DBSchema {
