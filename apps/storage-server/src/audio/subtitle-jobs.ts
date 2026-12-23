@@ -48,7 +48,7 @@
 import type Database from 'better-sqlite3';
 import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
-import { type SubtitleTextReader } from './subtitle-text';
+import type { BookTextRead, BookWordsPut } from './subtitle-text';
 import type { WorkerConfig } from '../config';
 import { assertNotHeld, isHeld } from './audio-hold';
 import { getAudioFolderByRelPath, listSubtitleFiles, type AudioFolder } from './audio-index';
@@ -405,9 +405,6 @@ export function subtitleLanguage(raw: string | null | undefined): { language?: s
   }
 }
 
-/** Reading a book for its subtitles: inside the worker's own time limit for an answer (30 s). */
-const BOOK_TEXT_TIMEOUT_MS = 25_000;
-
 const MAX_TEXT = 2000;
 const MAX_LOG_TAIL = 8000;
 
@@ -439,10 +436,12 @@ export interface SubtitleJobOptions {
   config: WorkerConfig;
   /** Reads a book's own text for a language that is not Japanese; absent: no such jobs. */
   bookText?: {
-    read: SubtitleTextReader;
+    read: (book: { file: string; options: unknown }, timeoutMs: number) => Promise<BookTextRead>;
+    put: (given: { text: string; srt: string }, timeoutMs: number) => Promise<BookWordsPut>;
     importOptions: unknown;
     /** The book's EPUB on disk, or null. */
     file: (bookId: string) => string | null;
+    timeoutSeconds: number;
   };
   log?: (message: string) => void;
   logError?: (message: string, err?: unknown) => void;
@@ -460,10 +459,10 @@ export class SubtitleJobService {
   /** Results being saved (a second upload of the same job waits for none, it is refused). */
   private readonly saving = new Set<number>();
   private readonly bookText: SubtitleJobOptions['bookText'];
-  /** Queued jobs of books tagged with another language: what their text proves (null: not it). */
-  private readonly proven = new Map<number, string | null>();
-  /** Books being read for `proven`. */
-  private readonly proving = new Set<number>();
+  /** Books tagged with another language, read for their job (or why they can't be). */
+  private readonly read = new Map<number, BookTextRead | { error: string }>();
+  /** The job whose book is being read: one at a time. */
+  private reading: number | null = null;
   /** WP17: handlers of the other job kinds. */
   private readonly kinds = new Map<WorkerJobKind, WorkerKindHandler>();
   /** Read-aloud: whether a session needs the PC now (read-aloud.ts attaches it). */
@@ -1165,6 +1164,16 @@ export class SubtitleJobService {
         }
         const language = this.languageOf(row);
         if (language === 'reading') continue;
+        if (language !== null && typeof language === 'object') {
+          this.read.delete(row.id);
+          this.update(row.id, {
+            state: 'failed',
+            error: language.error,
+            finished_at: this.now(),
+          });
+          this.log(`GPU worker: job ${row.id} failed before it started: ${language.error}`);
+          continue;
+        }
         const now = this.now();
         this.update(row.id, {
           state: 'running',
@@ -1196,55 +1205,53 @@ export class SubtitleJobService {
   /**
    * The language to recognise for a job, null for the usual command. The book's tag has to name
    * it and the book's own text has to prove it: the first time a job is asked for, the book is
-   * read in the background ('reading') and the PC hears of the job when that is done.
+   * read in the background, one book at a time ('reading'), and the PC hears of the job when
+   * that is done. A book that can't be read is an error: the job never runs as something else.
    */
-  private languageOf(row: JobRow): string | null | 'reading' {
+  private languageOf(row: JobRow): string | null | 'reading' | { error: string } {
     const tagged = subtitleLanguage(row.book_languages).language;
     if (!tagged || !this.bookText) return null;
-    const known = this.proven.get(row.id);
-    if (known !== undefined) return known;
-    if (this.proving.has(row.id)) return 'reading';
-    this.proving.add(row.id);
-    void this.readText(row.book_id!)
-      .then((text) => text.language)
-      .catch((err) => {
-        this.logError(`GPU worker: job ${row.id}: ${this.plain((err as Error).message)}`);
-        return null;
-      })
-      .then((language) => {
-        this.proven.set(row.id, language === tagged ? tagged : null);
-        this.proving.delete(row.id);
+    const known = this.read.get(row.id);
+    if (known) return 'error' in known ? known : known.language === tagged ? tagged : null;
+    if (this.reading !== null) return 'reading';
+    this.reading = row.id;
+    void this.readBook(row.book_id!)
+      .catch((err) => ({ error: this.plain((err as Error).message) }))
+      .then((read) => {
+        this.read.set(row.id, read);
+        this.reading = null;
         this.notify();
       });
     return 'reading';
   }
 
-  /** The book's own text, read apart from the server; with `given`, its words in that file. */
-  private async readText(bookId: string, given?: { srt: string; expected: string }) {
-    const file = this.bookText!.file(bookId);
-    if (!file) throw new Error("The book's EPUB is no longer available");
-    return this.bookText!.read(file, {
-      importOptions: this.bookText!.importOptions,
-      timeoutMs: BOOK_TEXT_TIMEOUT_MS,
-      given,
-    });
+  private async readBook(bookId: string): Promise<BookTextRead> {
+    const { read, importOptions, file, timeoutSeconds } = this.bookText!;
+    const epub = file(bookId);
+    if (!epub) throw new Error("The book's EPUB is no longer available");
+    return read({ file: epub, options: importOptions }, timeoutSeconds * 1000);
   }
 
   /**
    * A finished file of a book in another language, with the book's own words in its lines. As
-   * it came for a Japanese book, and when the book can't be read (Match still works from it).
+   * it came for any other book, and when this fails (Match still works from it).
    */
   private async inBookWords(job: WorkerJob, srt: string): Promise<string> {
     const row = this.db.prepare(`${JOB_SELECT} WHERE j.id = ?`).get(job.id) as JobRow;
-    const expected = subtitleLanguage(row.book_languages).language;
-    if (!expected || !this.bookText) return srt;
+    const tagged = subtitleLanguage(row.book_languages).language;
+    if (!tagged || !this.bookText) return srt;
     try {
-      const { subtitles } = await this.readText(job.bookId!, { srt, expected });
-      if (!subtitles) return srt;
-      this.log(
-        `GPU worker: job ${job.id}: ${subtitles.inBook} of ${subtitles.lines} lines are in the book`,
-      );
-      return subtitles.srt;
+      // Kept since the job was handed out; read again only after a restart in between.
+      const kept = this.read.get(job.id);
+      const book = kept && !('error' in kept) ? kept : await this.readBook(job.bookId!);
+      if (book.language !== tagged) return srt;
+      const {
+        srt: inBook,
+        lines,
+        inBook: count,
+      } = await this.bookText.put({ text: book.text, srt }, this.bookText.timeoutSeconds * 1000);
+      this.log(`GPU worker: job ${job.id}: ${count} of ${lines} lines are in the book`);
+      return inBook;
     } catch (err) {
       this.logError(
         `GPU worker: job ${job.id}: saved as heard, without the book's words: ${this.plain((err as Error).message)}`,
@@ -1411,7 +1418,7 @@ export class SubtitleJobService {
         lease_expires_at: this.now() + this.config.leaseSeconds * 1000,
       });
       const srt = await this.inBookWords(job, checked.text);
-      this.proven.delete(id);
+      this.read.delete(id);
       const title = job.bookTitle ?? (job.audioFileName ?? 'subtitles').replace(/\.[^.]+$/, '');
       const [first, ...fallbackNames] = subtitleNameCandidates(title, job.bookId!);
       let saved: { name: string; relPath: string };

@@ -13,23 +13,22 @@ export const SUBTITLES_BUNDLE = path.resolve(__dirname, '..', '..', 'vendor', 'e
 const CHILD = ownCode(__filename, 'subtitle-text-child');
 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 
-export interface SubtitleText {
+export interface BookTextRead {
+  /** What the book's own text proves; null: nothing. */
   language: string | null;
-  subtitles: { srt: string; lines: number; inBook: number } | null;
+  text: string;
 }
 
-export type SubtitleTextReader = (
-  file: string,
-  options: {
-    importOptions: unknown;
-    timeoutMs: number;
-    /** A recognised file, for a book whose text has to prove `expected`. */
-    given?: { srt: string; expected: string };
-  },
-) => Promise<SubtitleText>;
+export interface BookWordsPut {
+  srt: string;
+  lines: number;
+  /** Lines that now read as the book does. */
+  inBook: number;
+}
 
-export const readSubtitleText: SubtitleTextReader = (file, { importOptions, timeoutMs, given }) =>
-  new Promise((resolve, reject) => {
+/** One request to a child process of its own, stopped after `timeoutMs`. */
+function ask<T>(request: unknown, timeoutMs: number): Promise<T> {
+  return new Promise((resolve, reject) => {
     const child = fork(CHILD.file, [SUBTITLES_BUNDLE], {
       cwd: SERVER_ROOT,
       execArgv: [...CHILD.execArgv, '--max-old-space-size=2048'],
@@ -45,7 +44,7 @@ export const readSubtitleText: SubtitleTextReader = (file, { importOptions, time
       stderr = (stderr + c.toString('utf8')).slice(-2000);
     });
     let settled = false;
-    const done = (err: Error | null, result?: SubtitleText) => {
+    const done = (err: Error | null, result?: T) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -57,7 +56,7 @@ export const readSubtitleText: SubtitleTextReader = (file, { importOptions, time
       () => done(new Error(`Reading the book took longer than ${Math.round(timeoutMs / 1000)} s`)),
       timeoutMs,
     );
-    child.on('message', (m: { ok: boolean; result?: SubtitleText; message?: string }) => {
+    child.on('message', (m: { ok: boolean; result?: T; message?: string }) => {
       if (m.ok && m.result) done(null, m.result);
       else done(new Error(`The book could not be read: ${m.message ?? 'unknown error'}`));
     });
@@ -66,5 +65,14 @@ export const readSubtitleText: SubtitleTextReader = (file, { importOptions, time
       const last = stderr.trim().split(/\r?\n/).pop();
       done(new Error(`The book could not be read (exit ${code}${last ? `: ${last}` : ''})`));
     });
-    child.send({ file, options: importOptions, given });
+    child.send(request as object);
   });
+}
+
+/** The book's own text and the language it proves. */
+export const readBookText = (book: { file: string; options: unknown }, timeoutMs: number) =>
+  ask<BookTextRead>({ read: book }, timeoutMs);
+
+/** The book's words in a recognised subtitle file. */
+export const putBookWords = (given: { text: string; srt: string }, timeoutMs: number) =>
+  ask<BookWordsPut>({ put: given }, timeoutMs);

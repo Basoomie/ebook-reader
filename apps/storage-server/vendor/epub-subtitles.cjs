@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server subtitle reader, bundled from the web app
  * EPUB import and word pairing (apps/web/src/lib/server/epub/server-subtitles.ts).
  * Rebuild with `pnpm build:server-subtitles` in apps/web after changing that code.
- * build: 4b3c01ba95ccc63e
+ * build: ee76801eddf3a3d4
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -445,7 +445,8 @@ var require_path_browserify = __commonJS({
 // src/lib/server/epub/server-subtitles.ts
 var server_subtitles_exports = {};
 __export(server_subtitles_exports, {
-  subtitlesForServer: () => subtitlesForServer
+  bookTextForServer: () => bookTextForServer,
+  putBookWordsIn: () => putBookWordsIn
 });
 module.exports = __toCommonJS(server_subtitles_exports);
 
@@ -14856,6 +14857,240 @@ function bookTextOf(root, startsAt) {
   return { text: parts.join(""), pieces };
 }
 
+// src/lib/server/epub/node-dom.ts
+var import_jsdom = require("jsdom");
+
+// src/lib/server/epub/prefixed-attribute-selectors.ts
+var XHTML_NS = "http://www.w3.org/1999/xhtml";
+function unescapeIdentifier(text) {
+  return text.replace(
+    /\\([0-9a-fA-F]{1,6})\s?|\\(.)/g,
+    (_, hex, char) => hex ? String.fromCodePoint(parseInt(hex, 16)) : char
+  );
+}
+function unquote(value) {
+  const quote = value[0];
+  if ((quote === '"' || quote === "'") && value.endsWith(quote)) {
+    return value.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  return unescapeIdentifier(value);
+}
+function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const char = selector[i];
+    if (char === "\\") {
+      i += 1;
+    } else if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(" || char === "[") {
+      depth += 1;
+    } else if (char === ")" || char === "]") {
+      depth -= 1;
+    } else if (char === "," && depth === 0) {
+      parts.push(selector.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selector.slice(start));
+  return parts.map((part) => part.trim());
+}
+var attributeRegex = /^\[\s*((?:\\[0-9a-fA-F]{1,6}\s?|\\.|[-\w\u0080-￿])+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:\\.|[-\w\u0080-￿])+)\s*([iIsS])?\s*)?\]$/;
+function prepareComplexSelector(selector) {
+  const groups = [];
+  let lastCombinatorEnd = 0;
+  let parenDepth = 0;
+  let quote = "";
+  for (let i = 0; i < selector.length; i += 1) {
+    const char = selector[i];
+    if (char === "\\") {
+      i += 1;
+    } else if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(") {
+      parenDepth += 1;
+    } else if (char === ")") {
+      parenDepth -= 1;
+    } else if (char === "[") {
+      let end = i + 1;
+      let innerQuote = "";
+      for (; end < selector.length; end += 1) {
+        const c = selector[end];
+        if (c === "\\") end += 1;
+        else if (innerQuote) {
+          if (c === innerQuote) innerQuote = "";
+        } else if (c === '"' || c === "'") innerQuote = c;
+        else if (c === "]") break;
+      }
+      if (parenDepth === 0) {
+        groups.push({ start: i, end: end + 1, text: selector.slice(i, end + 1) });
+      }
+      i = end;
+    } else if (parenDepth === 0 && /[\s>+~]/.test(char)) {
+      lastCombinatorEnd = i + 1;
+    }
+  }
+  const prefixed = groups.filter((group) => {
+    const match = group.text.match(attributeRegex);
+    return match ? unescapeIdentifier(match[1]).includes(":") : /^\[[^=\]]*\\(:|0*3[aA])/.test(group.text);
+  });
+  if (!prefixed.length) {
+    return void 0;
+  }
+  const conditions = [];
+  let reduced = selector;
+  for (const group of [...prefixed].reverse()) {
+    const match = group.text.match(attributeRegex);
+    if (!match || group.start < lastCombinatorEnd) {
+      throw new Error(
+        `Unsupported selector for the Node DOM (prefixed attribute must be on the selected element): ${selector}`
+      );
+    }
+    conditions.unshift({
+      name: unescapeIdentifier(match[1]),
+      operator: match[2],
+      value: match[3] === void 0 ? void 0 : unquote(match[3]),
+      caseInsensitive: match[4]?.toLowerCase() === "i"
+    });
+    reduced = reduced.slice(0, group.start) + reduced.slice(group.end);
+  }
+  const lastCompound = reduced.slice(lastCombinatorEnd).trim();
+  if (!lastCompound) {
+    reduced = `${reduced}*`;
+  }
+  return { reduced: reduced.trim(), conditions };
+}
+function attributeMatches(element, condition) {
+  const htmlRules = element.namespaceURI === XHTML_NS && element.ownerDocument.contentType === "text/html";
+  const attribute = Array.from(element.attributes).find(
+    (attr) => attr.namespaceURI === null && (htmlRules ? attr.localName.toLowerCase() === condition.name.toLowerCase() : attr.localName === condition.name)
+  );
+  if (!attribute) return false;
+  if (!condition.operator) return true;
+  const fold = (text) => condition.caseInsensitive ? text.toLowerCase() : text;
+  const actual = fold(attribute.value);
+  const expected = fold(condition.value ?? "");
+  switch (condition.operator) {
+    case "=":
+      return actual === expected;
+    case "~=":
+      return !!expected && !/\s/.test(expected) && actual.split(/[ \t\n\f\r]+/).includes(expected);
+    case "|=":
+      return actual === expected || actual.startsWith(`${expected}-`);
+    case "^=":
+      return !!expected && actual.startsWith(expected);
+    case "$=":
+      return !!expected && actual.endsWith(expected);
+    case "*=":
+      return !!expected && actual.includes(expected);
+    default:
+      return false;
+  }
+}
+function queryWithPrefixedAttributes(context, selector, originalQueryAll) {
+  const prepared = splitSelectorList(selector).map((part) => ({
+    part,
+    prepared: prepareComplexSelector(part)
+  }));
+  if (prepared.every((entry) => !entry.prepared)) {
+    return void 0;
+  }
+  const found = /* @__PURE__ */ new Set();
+  for (const { part, prepared: entry } of prepared) {
+    const candidates = originalQueryAll.call(context, entry ? entry.reduced : part);
+    for (const element of Array.from(candidates)) {
+      if (!entry || entry.conditions.every((condition) => attributeMatches(element, condition))) {
+        found.add(element);
+      }
+    }
+  }
+  return Array.from(found).sort(
+    (a, b) => a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1
+  );
+}
+function hasPrefixedAttributeBug(window2) {
+  const container = window2.document.createElement("div");
+  container.innerHTML = '<nav epub:type="toc"></nav>';
+  return !container.querySelector('nav[epub\\:type="toc"]');
+}
+function installPrefixedAttributeSelectorFix(window2) {
+  if (!hasPrefixedAttributeBug(window2)) {
+    return false;
+  }
+  for (const prototype of [
+    window2.Document.prototype,
+    window2.DocumentFragment.prototype,
+    window2.Element.prototype
+  ]) {
+    const originalQueryAll = prototype.querySelectorAll;
+    const originalQuery = prototype.querySelector;
+    Object.defineProperty(prototype, "querySelectorAll", {
+      configurable: true,
+      writable: true,
+      value(selectors) {
+        const result = queryWithPrefixedAttributes(this, String(selectors), originalQueryAll);
+        if (!result) {
+          return originalQueryAll.call(this, selectors);
+        }
+        return Object.assign(result, { item: (index) => result[index] ?? null });
+      }
+    });
+    Object.defineProperty(prototype, "querySelector", {
+      configurable: true,
+      writable: true,
+      value(selectors) {
+        const result = queryWithPrefixedAttributes(this, String(selectors), originalQueryAll);
+        return result ? result[0] ?? null : originalQuery.call(this, selectors);
+      }
+    });
+  }
+  return true;
+}
+
+// src/lib/server/epub/node-dom.ts
+var domGlobals = ["DOMParser", "Node", "Element", "HTMLElement", "HTMLImageElement"];
+var baseUrl = "http://localhost/manage";
+var nodeWindow;
+function renewNodeDom() {
+  const previous = nodeWindow;
+  const document2 = createNodeWindow(previous).document;
+  previous?.close();
+  return document2;
+}
+function createNodeWindow(previous) {
+  const window2 = new import_jsdom.JSDOM("<!DOCTYPE html><html><head></head><body></body></html>", {
+    url: baseUrl
+  }).window;
+  const target = globalThis;
+  for (const key of domGlobals) {
+    const current = target[key];
+    if (current !== void 0 && current !== window2[key] && current !== previous?.[key]) {
+      throw new Error(`Refusing to replace an existing global DOM implementation (${key})`);
+    }
+  }
+  for (const key of domGlobals) {
+    target[key] = window2[key];
+  }
+  if (!("innerText" in window2.HTMLElement.prototype)) {
+    Object.defineProperty(window2.HTMLElement.prototype, "innerText", {
+      configurable: true,
+      get() {
+        return this.textContent ?? "";
+      }
+    });
+  }
+  installPrefixedAttributeSelectorFix(window2);
+  nodeWindow = window2;
+  return window2;
+}
+
 // src/lib/word-pairing/pair-words.ts
 var RUNS = [5, 3, 2, 1];
 var MAX_CELLS = 2e6;
@@ -15149,242 +15384,8 @@ function putBookWordsIn(srt, bookText) {
   return { srt: rows.join("\n"), lines: cues.length, inBook };
 }
 
-// src/lib/server/epub/node-dom.ts
-var import_jsdom = require("jsdom");
-
-// src/lib/server/epub/prefixed-attribute-selectors.ts
-var XHTML_NS = "http://www.w3.org/1999/xhtml";
-function unescapeIdentifier(text) {
-  return text.replace(
-    /\\([0-9a-fA-F]{1,6})\s?|\\(.)/g,
-    (_, hex, char) => hex ? String.fromCodePoint(parseInt(hex, 16)) : char
-  );
-}
-function unquote(value) {
-  const quote = value[0];
-  if ((quote === '"' || quote === "'") && value.endsWith(quote)) {
-    return value.slice(1, -1).replace(/\\(.)/g, "$1");
-  }
-  return unescapeIdentifier(value);
-}
-function splitSelectorList(selector) {
-  const parts = [];
-  let depth = 0;
-  let quote = "";
-  let start = 0;
-  for (let i = 0; i < selector.length; i += 1) {
-    const char = selector[i];
-    if (char === "\\") {
-      i += 1;
-    } else if (quote) {
-      if (char === quote) quote = "";
-    } else if (char === '"' || char === "'") {
-      quote = char;
-    } else if (char === "(" || char === "[") {
-      depth += 1;
-    } else if (char === ")" || char === "]") {
-      depth -= 1;
-    } else if (char === "," && depth === 0) {
-      parts.push(selector.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(selector.slice(start));
-  return parts.map((part) => part.trim());
-}
-var attributeRegex = /^\[\s*((?:\\[0-9a-fA-F]{1,6}\s?|\\.|[-\w\u0080-￿])+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:\\.|[-\w\u0080-￿])+)\s*([iIsS])?\s*)?\]$/;
-function prepareComplexSelector(selector) {
-  const groups = [];
-  let lastCombinatorEnd = 0;
-  let parenDepth = 0;
-  let quote = "";
-  for (let i = 0; i < selector.length; i += 1) {
-    const char = selector[i];
-    if (char === "\\") {
-      i += 1;
-    } else if (quote) {
-      if (char === quote) quote = "";
-    } else if (char === '"' || char === "'") {
-      quote = char;
-    } else if (char === "(") {
-      parenDepth += 1;
-    } else if (char === ")") {
-      parenDepth -= 1;
-    } else if (char === "[") {
-      let end = i + 1;
-      let innerQuote = "";
-      for (; end < selector.length; end += 1) {
-        const c = selector[end];
-        if (c === "\\") end += 1;
-        else if (innerQuote) {
-          if (c === innerQuote) innerQuote = "";
-        } else if (c === '"' || c === "'") innerQuote = c;
-        else if (c === "]") break;
-      }
-      if (parenDepth === 0) {
-        groups.push({ start: i, end: end + 1, text: selector.slice(i, end + 1) });
-      }
-      i = end;
-    } else if (parenDepth === 0 && /[\s>+~]/.test(char)) {
-      lastCombinatorEnd = i + 1;
-    }
-  }
-  const prefixed = groups.filter((group) => {
-    const match = group.text.match(attributeRegex);
-    return match ? unescapeIdentifier(match[1]).includes(":") : /^\[[^=\]]*\\(:|0*3[aA])/.test(group.text);
-  });
-  if (!prefixed.length) {
-    return void 0;
-  }
-  const conditions = [];
-  let reduced = selector;
-  for (const group of [...prefixed].reverse()) {
-    const match = group.text.match(attributeRegex);
-    if (!match || group.start < lastCombinatorEnd) {
-      throw new Error(
-        `Unsupported selector for the Node DOM (prefixed attribute must be on the selected element): ${selector}`
-      );
-    }
-    conditions.unshift({
-      name: unescapeIdentifier(match[1]),
-      operator: match[2],
-      value: match[3] === void 0 ? void 0 : unquote(match[3]),
-      caseInsensitive: match[4]?.toLowerCase() === "i"
-    });
-    reduced = reduced.slice(0, group.start) + reduced.slice(group.end);
-  }
-  const lastCompound = reduced.slice(lastCombinatorEnd).trim();
-  if (!lastCompound) {
-    reduced = `${reduced}*`;
-  }
-  return { reduced: reduced.trim(), conditions };
-}
-function attributeMatches(element, condition) {
-  const htmlRules = element.namespaceURI === XHTML_NS && element.ownerDocument.contentType === "text/html";
-  const attribute = Array.from(element.attributes).find(
-    (attr) => attr.namespaceURI === null && (htmlRules ? attr.localName.toLowerCase() === condition.name.toLowerCase() : attr.localName === condition.name)
-  );
-  if (!attribute) return false;
-  if (!condition.operator) return true;
-  const fold = (text) => condition.caseInsensitive ? text.toLowerCase() : text;
-  const actual = fold(attribute.value);
-  const expected = fold(condition.value ?? "");
-  switch (condition.operator) {
-    case "=":
-      return actual === expected;
-    case "~=":
-      return !!expected && !/\s/.test(expected) && actual.split(/[ \t\n\f\r]+/).includes(expected);
-    case "|=":
-      return actual === expected || actual.startsWith(`${expected}-`);
-    case "^=":
-      return !!expected && actual.startsWith(expected);
-    case "$=":
-      return !!expected && actual.endsWith(expected);
-    case "*=":
-      return !!expected && actual.includes(expected);
-    default:
-      return false;
-  }
-}
-function queryWithPrefixedAttributes(context, selector, originalQueryAll) {
-  const prepared = splitSelectorList(selector).map((part) => ({
-    part,
-    prepared: prepareComplexSelector(part)
-  }));
-  if (prepared.every((entry) => !entry.prepared)) {
-    return void 0;
-  }
-  const found = /* @__PURE__ */ new Set();
-  for (const { part, prepared: entry } of prepared) {
-    const candidates = originalQueryAll.call(context, entry ? entry.reduced : part);
-    for (const element of Array.from(candidates)) {
-      if (!entry || entry.conditions.every((condition) => attributeMatches(element, condition))) {
-        found.add(element);
-      }
-    }
-  }
-  return Array.from(found).sort(
-    (a, b) => a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1
-  );
-}
-function hasPrefixedAttributeBug(window2) {
-  const container = window2.document.createElement("div");
-  container.innerHTML = '<nav epub:type="toc"></nav>';
-  return !container.querySelector('nav[epub\\:type="toc"]');
-}
-function installPrefixedAttributeSelectorFix(window2) {
-  if (!hasPrefixedAttributeBug(window2)) {
-    return false;
-  }
-  for (const prototype of [
-    window2.Document.prototype,
-    window2.DocumentFragment.prototype,
-    window2.Element.prototype
-  ]) {
-    const originalQueryAll = prototype.querySelectorAll;
-    const originalQuery = prototype.querySelector;
-    Object.defineProperty(prototype, "querySelectorAll", {
-      configurable: true,
-      writable: true,
-      value(selectors) {
-        const result = queryWithPrefixedAttributes(this, String(selectors), originalQueryAll);
-        if (!result) {
-          return originalQueryAll.call(this, selectors);
-        }
-        return Object.assign(result, { item: (index) => result[index] ?? null });
-      }
-    });
-    Object.defineProperty(prototype, "querySelector", {
-      configurable: true,
-      writable: true,
-      value(selectors) {
-        const result = queryWithPrefixedAttributes(this, String(selectors), originalQueryAll);
-        return result ? result[0] ?? null : originalQuery.call(this, selectors);
-      }
-    });
-  }
-  return true;
-}
-
-// src/lib/server/epub/node-dom.ts
-var domGlobals = ["DOMParser", "Node", "Element", "HTMLElement", "HTMLImageElement"];
-var baseUrl = "http://localhost/manage";
-var nodeWindow;
-function renewNodeDom() {
-  const previous = nodeWindow;
-  const document2 = createNodeWindow(previous).document;
-  previous?.close();
-  return document2;
-}
-function createNodeWindow(previous) {
-  const window2 = new import_jsdom.JSDOM("<!DOCTYPE html><html><head></head><body></body></html>", {
-    url: baseUrl
-  }).window;
-  const target = globalThis;
-  for (const key of domGlobals) {
-    const current = target[key];
-    if (current !== void 0 && current !== window2[key] && current !== previous?.[key]) {
-      throw new Error(`Refusing to replace an existing global DOM implementation (${key})`);
-    }
-  }
-  for (const key of domGlobals) {
-    target[key] = window2[key];
-  }
-  if (!("innerText" in window2.HTMLElement.prototype)) {
-    Object.defineProperty(window2.HTMLElement.prototype, "innerText", {
-      configurable: true,
-      get() {
-        return this.textContent ?? "";
-      }
-    });
-  }
-  installPrefixedAttributeSelectorFix(window2);
-  nodeWindow = window2;
-  return window2;
-}
-
 // src/lib/server/epub/server-subtitles.ts
-async function subtitlesForServer(epub, options, given) {
+async function bookTextForServer(epub, options) {
   const document2 = renewNodeDom();
   configure({ useWebWorkers: false });
   const {
@@ -15394,15 +15395,12 @@ async function subtitlesForServer(epub, options, given) {
   } = await extractEpub(epub, { imageData: false });
   const { element } = generateEpubHtml(data, contents, document2, contentsDirectory, options);
   const { text } = bookTextOf(element);
-  const language = provenLanguage(countLetters(text));
-  return {
-    language,
-    subtitles: given && language === given.expected ? putBookWordsIn(given.srt, text) : null
-  };
+  return { language: provenLanguage(countLetters(text)), text };
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  subtitlesForServer
+  bookTextForServer,
+  putBookWordsIn
 });
 /**
  * @license BSD-3-Clause

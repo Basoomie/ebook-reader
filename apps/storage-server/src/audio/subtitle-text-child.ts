@@ -1,19 +1,20 @@
 /**
  * Reads one book for the subtitles of a language that is not Japanese (subtitle-text.ts) in its
  * own short-lived process, like book-script-child.ts. Argument: the subtitle bundle. Message
- * in: { file, options, given? }. Message out: { ok: true, result } or { ok: false, message }.
- * The EPUB is opened read-only (calibre/source-fs).
+ * in: { read: { file, options } } (the book's text) or { put: { text, srt } } (its words in a
+ * recognised file). Message out: { ok: true, result } or { ok: false, message }. The EPUB is
+ * opened read-only (calibre/source-fs).
  */
 import { openSourceBlob } from '../calibre/source-fs';
 
 interface SubtitleModule {
-  subtitlesForServer(epub: unknown, options: unknown, given?: unknown): Promise<unknown>;
+  bookTextForServer(epub: unknown, options: unknown): Promise<unknown>;
+  putBookWordsIn(srt: string, text: string): unknown;
 }
 
 interface Request {
-  file: string;
-  options: unknown;
-  given?: { srt: string; expected: string };
+  read?: { file: string; options: unknown };
+  put?: { text: string; srt: string };
 }
 
 function reply(message: unknown): Promise<void> {
@@ -31,9 +32,13 @@ process.once('message', (req: Request) => {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const bundle = require(process.argv[2]) as SubtitleModule;
-      const source = await openSourceBlob(req.file);
+      if (req.put) {
+        await reply({ ok: true, result: bundle.putBookWordsIn(req.put.srt, req.put.text) });
+        return;
+      }
+      const source = await openSourceBlob(req.read!.file);
       close = source.close;
-      const result = await bundle.subtitlesForServer(source.blob, req.options, req.given);
+      const result = await bundle.bookTextForServer(source.blob, req.read!.options);
       await reply({ ok: true, result });
     } catch (err) {
       await reply({ ok: false, message: err instanceof Error ? err.message : String(err) });

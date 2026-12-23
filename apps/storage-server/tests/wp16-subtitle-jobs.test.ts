@@ -76,87 +76,120 @@ describe('pure parts', () => {
 });
 
 describe('a book in another language (audiobook-languages.md 4g)', () => {
-  type Read = NonNullable<ConstructorParameters<typeof SubtitleJobService>[0]['bookText']>['read'];
-  const english = async (read: Read) => {
+  type BookText = NonNullable<ConstructorParameters<typeof SubtitleJobService>[0]['bookText']>;
+  const put: BookText['put'] = async ({ text, srt }) => ({
+    srt: srt.replace('テスト', text),
+    lines: 2,
+    inBook: 1,
+  });
+  const make = async (over: Partial<BookText>) => {
     const t = await sharedJobEnv(
       { envs, services },
       {},
       {
-        read,
+        read: async () => ({ language: 'en', text: 'The book’s words.' }),
+        put,
         importOptions: {},
         file: (id) => `/books/${id}.epub`,
+        timeoutSeconds: 3600,
+        ...over,
       },
     );
-    t.e.db.prepare('UPDATE books SET languages = \'["eng"]\' WHERE id = ?').run(t.bookId(HITSUJI));
     const id = await linkedAndQueued(t);
     return { t, id };
   };
-  const proves =
-    (language: string | null): Read =>
-    async (_file, { given }) => ({
-      language,
-      subtitles:
-        given && language === given.expected
-          ? { srt: given.srt.replace('テスト', 'The book’s words.'), lines: 2, inBook: 1 }
-          : null,
-    });
+  const english = async (over: Partial<BookText> = {}) => {
+    const made = await make(over);
+    const { t } = made;
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]' WHERE id = ?`).run(t.bookId(HITSUJI));
+    return made;
+  };
+  /** The first call starts reading the book; nothing is handed out until it is read. */
   const claimed = async (t: Env) => {
-    // The first call starts reading the book; nothing is handed out until that is known.
     expect(await t.claim()).toBeNull();
-    await until('the book to be read', () => t.jobs['proving'].size === 0);
+    await until('the book to be read', () => t.jobs['reading'] === null);
     return t.claim();
   };
-  const savedText = (t: Env, rel: string) => fs.readFileSync(path.join(t.root, rel), 'utf8');
+  const savedText = async (t: Env) =>
+    fs.readFileSync(path.join(t.root, (await t.latest(HITSUJI)).outputRelPath), 'utf8');
 
-  it('is recognised in its language and gets the words of the book', async () => {
-    const { t, id } = await english(proves('en'));
+  it('is recognised in its language and gets the words of the book, read once', async () => {
+    let reads = 0;
+    const { t, id } = await english({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'The book’s words.' };
+      },
+    });
     expect(await claimed(t)).toMatchObject({ id, language: 'en' });
     const res = await t.upload(id, SRT);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    const job = await t.latest(HITSUJI);
-    expect(job).toMatchObject({ state: 'done', linked: true });
-    expect(savedText(t, job.outputRelPath)).toBe(SRT.replace('テスト', 'The book’s words.'));
+    expect(await t.latest(HITSUJI)).toMatchObject({ state: 'done', linked: true });
+    expect(await savedText(t)).toBe(SRT.replace('テスト', 'The book’s words.'));
+    expect(reads).toBe(1);
   });
 
   it('runs as every Japanese book does when only the tag says English', async () => {
     for (const language of ['ja', null]) {
-      const { t, id } = await english(proves(language));
+      const { t, id } = await english({ read: async () => ({ language, text: 'x' }) });
       expect(await claimed(t)).not.toHaveProperty('language');
       await t.upload(id, SRT);
-      expect(savedText(t, (await t.latest(HITSUJI)).outputRelPath)).toBe(SRT);
+      expect(await savedText(t)).toBe(SRT);
     }
   });
 
-  it('saves the subtitles as heard when the book cannot be read', async () => {
-    let broken = false;
-    const { t, id } = await english(async (...args) => {
-      if (broken) throw new Error('no such file');
-      return proves('en')(...args);
+  it('fails with the reason when the book cannot be read, and never runs as Japanese', async () => {
+    const { t } = await english({
+      read: async () => {
+        throw new Error('Reading the book took longer than 60 s');
+      },
+    });
+    expect(await claimed(t)).toBeNull();
+    expect(await t.latest(HITSUJI)).toMatchObject({
+      state: 'failed',
+      error: 'Reading the book took longer than 60 s',
+    });
+  });
+
+  it('saves the subtitles as heard when the words cannot be put in', async () => {
+    const { t, id } = await english({
+      put: async () => {
+        throw new Error('stopped');
+      },
     });
     await claimed(t);
-    broken = true;
     expect((await t.upload(id, SRT)).status).toBe(200);
-    expect(savedText(t, (await t.latest(HITSUJI)).outputRelPath)).toBe(SRT);
+    expect(await savedText(t)).toBe(SRT);
     expect(t.logs.some((l) => l.includes('saved as heard'))).toBe(true);
+  });
+
+  it('reads one book at a time', async () => {
+    const open: (() => void)[] = [];
+    const { t } = await english({
+      read: () => new Promise((resolve) => open.push(() => resolve({ language: 'en', text: 'x' }))),
+    });
+    await t.linkAudio(SPY, 'japanese/_Unknown/スパイ教室/Vol 2 - スパイ教室02 《愛娘》のグレーテ');
+    expect((await t.queue(SPY, { force: true })).status).toBe(202);
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    await t.claim();
+    await t.claim();
+    expect(open).toHaveLength(1);
+    open[0]();
+    await until('the book to be read', () => t.jobs['reading'] === null);
+    expect(await t.claim()).toMatchObject({ language: 'en' });
   });
 
   it('never reads a book that is not tagged so', async () => {
     let reads = 0;
-    const t = await sharedJobEnv(
-      { envs, services },
-      {},
-      {
-        read: async () => {
-          reads += 1;
-          return { language: 'en', subtitles: null };
-        },
-        importOptions: {},
-        file: () => '/x.epub',
+    const { t, id } = await make({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'x' };
       },
-    );
-    const id = await linkedAndQueued(t);
+    });
     expect(await t.claim()).not.toHaveProperty('language');
     await t.upload(id, SRT);
+    expect(await savedText(t)).toBe(SRT);
     expect(reads).toBe(0);
   });
 });

@@ -22,7 +22,7 @@ import { MergeService } from './audio/merge-service';
 import { MergeWorkdir } from './audio/merge-workdir';
 import { AudioScanService } from './audio/scan-service';
 import { SubtitleJobService } from './audio/subtitle-jobs';
-import { readSubtitleText } from './audio/subtitle-text';
+import { putBookWords, readBookText } from './audio/subtitle-text';
 import { TtsJobService } from './audio/tts-jobs';
 import { TtsModelService } from './audio/tts-models';
 import { SentenceAudioService } from './audio/sentence-audio';
@@ -636,7 +636,9 @@ if (database.ok && config.audio.dir) {
     writer,
     config: config.audio.worker,
     bookText: {
-      read: readSubtitleText,
+      read: readBookText,
+      put: putBookWords,
+      timeoutSeconds: config.audio.tts.scriptTimeoutSeconds,
       importOptions: countImportOptions(config.counts),
       file: (bookId) =>
         bookEpub(database.db, { calibreDir: config.calibre.dir, uploads: uploadStore }, bookId),
