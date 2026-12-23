@@ -42,7 +42,13 @@
   } from 'rxjs';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Geometry } from '../on-screen';
-  import { boxOfPlace, findPlace, isWhollyOn, ReadingPlaceKeeper } from '../reading-place';
+  import {
+    boxOfPlace,
+    findPlace,
+    isWhollyOn,
+    ReadingPlaceKeeper,
+    type ReadingPlace
+  } from '../reading-place';
   import { layoutSettled } from '../relayout';
   import Fa from 'svelte-fa';
   import type { AutoScroller, BookmarkManager, PageManager } from '../types';
@@ -162,6 +168,9 @@
 
   /** What a font, size, line height or indentation change must keep on the screen. */
   const placeKeeper = new ReadingPlaceKeeper();
+
+  /** The last relayout: the place it kept, where its line then stood, the count it began from. */
+  let laidOut: { page: string; place: ReadingPlace; start: number; target: number } | undefined;
 
   let bookmarkAdjustment = window.matchMedia('(min-width: 640px)').matches ? '0.5rem' : '0.25rem';
 
@@ -569,7 +578,7 @@
     }
   }
 
-  /** Names what the screen shows, so a place found on it can be used again. */
+  /** Where the window is scrolled to, and its size. */
   function shownPage() {
     return [window.scrollX, window.scrollY, window.innerWidth, window.innerHeight]
       .map(Math.round)
@@ -597,9 +606,33 @@
   export function holdPlace() {
     const root = contentEl;
 
-    if (!root || !calculator?.isMeasured || !allowDisplay) return;
+    if (!root || !calculator?.isMeasured || !allowDisplay || placeKeeper.holding) return;
 
-    placeKeeper.hold(shownPage(), () => findShownPlace(root));
+    // Turning away and back can end a pixel off, and counts the page anew: it is still the
+    // page the last change made, so the next one starts from the same place and count.
+    const back = laidOut && isBackAt(root, laidOut) ? laidOut : undefined;
+
+    placeKeeper.hold(back?.page ?? shownPage(), () => findShownPlace(root));
+
+    if (back) prevIntendedCharCount = back.target;
+  }
+
+  /** How far the place's line is from the start of the window. */
+  function startOfPlace(root: Element, place: ReadingPlace) {
+    const box = boxOfPlace(root, place)?.box;
+    return box && (verticalMode ? window.innerWidth - box.right : box.top);
+  }
+
+  /** Whether the screen shows what the last relayout made, to within half a line. */
+  function isBackAt(root: Element, { place, start }: { place: ReadingPlace; start: number }) {
+    try {
+      const now = startOfPlace(root, place);
+      const line = parseFloat(getComputedStyle(root).fontSize) || 0;
+      return now !== undefined && Math.abs(now - start) < line / 2;
+    } catch {
+      // As when the page was never laid out again: the place is looked up anew.
+      return false;
+    }
   }
 
   function findShownPlace(root: Element) {
@@ -665,6 +698,9 @@
     exploredCharCount = calculator.calcExploredCharCount(customReadingPointScrollOffset);
     prevIntendedCharCount = moved ? exploredCharCount : target;
     placeKeeper.shown(shownPage(), place);
+    const start = place && startOfPlace(root, place);
+    laidOut =
+      place && start !== undefined ? { page: shownPage(), place, start, target } : undefined;
     contentReadyEvent = {};
   }
 
