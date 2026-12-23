@@ -227,12 +227,45 @@ export const COMIC_LABEL = /コミックス|COMICS|Comics|コミック|ＣＯＭ
  * Bookmeter links card had met in japanese-library, 24 say so on their own page and 3 (KADOKAWA,
  * 0 pages, the same title form) do not say what they are; no listing of a book starts this way.
  * A search result has only its title to tell by.
+ *
+ * Not every such listing is Audible's (2026-12-22): KADOKAWA, 小学館 and Kラノベブックス title
+ * their own e-book listings the same way (21572285 「[7巻] 狼と香辛料VII Side Colors」, 11778989
+ * 「[3巻] 職業、商人 3」: 形式 ライトノベル, 出版社 KADOKAWA on their own pages). A caller that can
+ * read the listing's own page passes `form` (`listingPageAudio` over that page): such a listing is
+ * an audiobook's unless its page proves otherwise; a page not read yet (null) holds it as before.
  */
 const AUDIO_LISTING = /^\s*\[\s*\d+\s*巻\s*\]/u;
 
-/** A listing titled as Audible titles its products (「[N巻] …」). */
-export function audioListing(h: { title: string; listTitle?: string }): boolean {
-  return AUDIO_LISTING.test(nfkc(h.title)) || AUDIO_LISTING.test(nfkc(h.listTitle ?? ''));
+/**
+ * Whether a listing is an audiobook's by its own page (bookmeter.com/books/<id>): true when the
+ * publisher is Audible's (Audible Studios) or the format says audio; false only when the page
+ * names a format and a publisher, the format a book's (not 「その他」) and neither Audible's;
+ * null when the page does not say (or is not a listing's page).
+ */
+export function listingPageAudio(body: Buffer | string): boolean | null {
+  const h = typeof body === 'string' ? body : body.toString('utf8');
+  const form = /current-book-detail__binding-name">\s*形式：([^<]*)</u.exec(h)?.[1].trim() ?? '';
+  const pub = /current-book-detail__publisher">\s*出版社：([^<]*)</u.exec(h)?.[1].trim() ?? '';
+  const audio = /audible|オーディオ|朗読|audio/iu;
+  if (audio.test(pub) || audio.test(form)) return true;
+  if (!form || !pub || form === 'その他') return null;
+  return false;
+}
+
+/** What a listing's own page says it is (`listingPageAudio`), by its id; null: not known. */
+export type ListingAudio = (id: string) => boolean | null;
+
+/**
+ * A listing titled as Audible titles its products (「[N巻] …」), unless `form` (the listing's own
+ * page) proves it a book's.
+ */
+export function audioListing(
+  h: { id?: string; title: string; listTitle?: string },
+  form?: ListingAudio,
+): boolean {
+  if (!AUDIO_LISTING.test(nfkc(h.title)) && !AUDIO_LISTING.test(nfkc(h.listTitle ?? '')))
+    return false;
+  return !form || h.id === undefined || form(h.id) !== false;
 }
 
 /** A novel's label in a listing (「オーバーラップ文庫」, 「ヒーロー文庫」, 「HJ NOVELS」, 「カドカワBOOKS」). */

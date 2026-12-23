@@ -13,7 +13,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLEANUP_SCHEMA_VERSION, openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import type { BookmeterFacts, Stage4Analysis } from '../src/cleanup/stage4/analysis';
-import { adaptationListing } from '../src/cleanup/stage4/bookmeter-rules';
+import {
+  adaptationListing,
+  audioListing,
+  listingPageAudio,
+} from '../src/cleanup/stage4/bookmeter-rules';
 import {
   BL_SEARCH_VERSION,
   BL_RULES_VERSION,
@@ -807,6 +811,81 @@ describe('Bookmeter links: the pick', () => {
     // The reading log matches what the user logged, whatever its form.
     expect(judgeBookmeter([audio2], { ...plain, anyForm: true }).guard[0]).toBeNull();
     expect(judgeBookmeter([audio2], plain).guard[0]).toBe('audio');
+  });
+
+  it('reads a 「[N巻] …」 listing’s own page: KADOKAWA’s own e-book listing is no audiobook’s', () => {
+    // 2026-12-22: 21572285 「[7巻] 狼と香辛料VII Side Colors」 and 11778989 「[3巻] 職業、商人 3」 say
+    // 形式：ライトノベル, 出版社：KADOKAWA on their own pages; Audible's say 形式：その他, 出版社：Audible
+    // Studios (19622339, 19827188). Snippets as the pages print them.
+    const page = (form: string, pub: string) =>
+      `<div class="current-book-detail"><p class="current-book-detail__binding-name">形式：${form}</p>` +
+      `<p class="current-book-detail__publisher">出版社：${pub}</p></div>`;
+    expect(listingPageAudio(page('ライトノベル', 'KADOKAWA'))).toBe(false);
+    expect(listingPageAudio(page('Kindle版', '双葉社'))).toBe(false);
+    expect(listingPageAudio(page('その他', 'Audible Studios'))).toBe(true);
+    expect(listingPageAudio(page('ライトノベル', 'Audible Studios'))).toBe(true);
+    // A page that does not say, or says only その他 without Audible: not proven either way.
+    expect(listingPageAudio(page('その他', 'KADOKAWA'))).toBeNull();
+    expect(listingPageAudio('<html><title>読書メーター</title></html>')).toBeNull();
+
+    const book: BookmeterBook = {
+      title: '狼と香辛料VII Side Colors',
+      authors: ['支倉凍砂'],
+      chosen: {
+        series: '狼と香辛料',
+        ix: 7,
+        fmt: 'light novel',
+        calTitle: '狼と香辛料VII Side Colors',
+      },
+    };
+    const kadokawa = hit(
+      '21572285',
+      '[7巻] 狼と香辛料VII Side Colors: (KADOKAWA)',
+      ['支倉 凍砂'],
+      3,
+    );
+    const audible = hit('9', '[7巻] 狼と香辛料VII Side Colors: KADOKAWA', ['支倉 凍砂'], 50);
+    const pages: Record<string, boolean | null> = { '21572285': false, '9': true };
+    const audio = (id: string) => pages[id] ?? null;
+    // Titled so, it is an audiobook's until its page says otherwise (as before the page check).
+    expect(audioListing(kadokawa)).toBe(true);
+    expect(audioListing(kadokawa, () => null)).toBe(true);
+    expect(audioListing(kadokawa, audio)).toBe(false);
+    expect(audioListing(audible, audio)).toBe(true);
+    expect(audioListing(hit('2', '狼と香辛料VII', ['支倉 凍砂'], 1), () => true)).toBe(false);
+    // The only listing found: listed as an audiobook's before, kept once its page is read.
+    expect(decideListing('21572285', [kadokawa], book)).toMatchObject({
+      state: 'adaptation',
+      savedGuard: 'audio',
+    });
+    expect(decideListing('21572285', [kadokawa], book, { audio: () => null })).toMatchObject({
+      state: 'adaptation',
+      savedGuard: 'audio',
+    });
+    expect(decideListing('21572285', [kadokawa], book, { audio })).toMatchObject({
+      state: 'keep',
+      savedGuard: null,
+    });
+    // Audible's own listing stays one whatever its count, page read or not.
+    expect(decideListing('21572285', [kadokawa, audible], book, { audio })).toMatchObject({
+      state: 'keep',
+    });
+    // The same-book step takes it once its page is read, never Audible's.
+    expect(
+      bookListings(
+        [kadokawa, audible],
+        { ...book, listingAudio: audio },
+        undefined,
+        '21572285',
+      ).map((l) => l.hit.id),
+    ).not.toContain('9');
+    // The print listing readers log still wins on its count, as for any listing of the book.
+    const print = hit('574269', '狼と香辛料VII Side Colors (電撃文庫)', ['支倉 凍砂'], 2000);
+    expect(decideListing('21572285', [kadokawa, print], book, { audio })).toMatchObject({
+      state: 'change',
+      pick: { id: '574269' },
+      savedGuard: null,
+    });
   });
 
   it("merges the answers in order, each listing once, with the latest answer's count", () => {

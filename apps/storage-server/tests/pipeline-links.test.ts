@@ -56,7 +56,9 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // book with no format tag.
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    4: '69067eef44f5d13b',
+    // Re-pinned 2026-12-22 again: audioListing takes an optional page check that this card never
+    // passes; no decision changes.
+    4: '3781f5a5cf9b1672',
   };
 
   it('More direct links: its files are those of its version', () => {

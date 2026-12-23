@@ -53,6 +53,9 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     // (2026-12-22).
     5: '3e39e3c82fac1188',
     6: 'ce6e5396390079e4',
+    // A 「[N巻] …」 listing is an audiobook's only until its own page proves it a book's
+    // (format and publisher; KADOKAWA's own e-book listings, 2026-12-22).
+    7: 'cb28e0d726ce8bd0',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {
