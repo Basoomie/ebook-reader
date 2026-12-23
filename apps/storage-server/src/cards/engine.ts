@@ -5,8 +5,8 @@
  * again asks nothing twice), with the cards' own steps:
  *
  *   read (each reader, the book in windows of chapters) → the quote check → cross-check (pairs,
- *   then every fact against the book) → write (facts into cards) → the code checks → a second
- *   reader answers each question from the passages alone → the judge (and the whole chapter for
+ *   then every fact against the book; refused facts are worded again and checked again) → write
+ *   (facts into cards) → the code checks → a second reader answers each question from the passages alone → the judge (and the whole chapter for
  *   cards the passages didn't show whole).
  *
  * Test-only for now (docs/design/anki-cards.md "The measuring step").
@@ -25,11 +25,14 @@ import {
   decideCards,
   DEFAULT_CARD_OPTIONS,
   judgeChapterParts,
+  inBookOrder,
   judgeParts,
   needsChapter,
   pairEvidence,
   readChapterEvidence,
   readEvidence,
+  rewordedFacts,
+  rewordParts,
   supportChapterParts,
   secondWordings,
   supportParts,
@@ -49,6 +52,7 @@ import {
   PAIR_SPEC,
   READ_CHAPTER_SPEC,
   READ_SPEC,
+  REWORD_SPEC,
   SUPPORT_CHAPTER_SPEC,
   SUPPORT_SPEC,
   WRITE_SPEC,
@@ -57,17 +61,22 @@ import {
   type NoItems,
   type RawFact,
   type ReadAnswer,
+  type RewordAnswer,
   type Verdict,
   type WriteAnswer,
 } from './specs';
 import type { Card, Fact, LeftOut } from './types';
 
-/** The setups compared in the measuring step (the summaries' three). */
-export type CardSetup = 'two' | 'mixed' | 'opus';
+/** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
+export type CardSetup = 'two' | 'mixed' | 'opus' | 'best';
 export interface CardSetupConf {
   label: string;
   /** Who reads the book into facts (one or two). */
   read: ModelRole[];
+  /** Who checks a single reader's facts against the book (that reader when not given). */
+  factChecker?: ModelRole;
+  /** Characters per reading request, when not the options' (1 = every chapter alone). */
+  windowChars?: number;
   /** Who pairs the two readers' facts (null with one reader). */
   pairer: ModelRole | null;
   writer: ModelRole;
@@ -94,6 +103,17 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     read: ['opus'],
     pairer: null,
     writer: 'opus',
+    checker: 'opus',
+  },
+  // The best of the comparisons of 2026-12-23, each in its job, as measured: chapters read alone.
+  best: {
+    label:
+      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; GPT-6.1 Terra writes; Opus 5.5 checks the cards',
+    read: ['opus'],
+    factChecker: 'gpt-6-luna',
+    windowChars: 1,
+    pairer: null,
+    writer: 'gpt-6.1-terra',
     checker: 'opus',
   },
 };
@@ -139,6 +159,8 @@ export interface CardRunReport {
     noVerdict: number;
     facts: number;
   };
+  /** Refused facts worded again: how many, the new statements checked, those supported, and the facts saved by one. */
+  reworded: { refused: number; statements: number; supported: number; saved: number };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
     requests: number;
@@ -161,8 +183,19 @@ export interface CardRun {
   facts: Fact[];
   cards: Card[];
   leftOut: LeftOut[];
+  /** Every refused fact and new wording, with what the check said of it. */
+  rewordings: Rewording[];
   report: CardRunReport;
   asked: Asked[];
+}
+
+/** One wording a check refused, and what it became in the next round (nothing = no statement). */
+export interface Rewording {
+  id: string;
+  round: number;
+  text: string;
+  off: string;
+  became: { id: string; text: string; supported: boolean }[];
 }
 
 export type Progress = (step: string, done: number, total: number) => void;
@@ -281,14 +314,18 @@ export async function support(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  /** Filled with what the check found off, per fact not supported. */
+  reasons: Map<string, string> = new Map(),
 ): Promise<Map<string, Verdict>> {
   const out = new Map<string, Verdict>();
   const ids = facts.map((x) => x.id);
   const verdictsOf = (a: Record<string, unknown>) =>
-    (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts.flatMap((v) => {
-      const id = askedId(v.id, ids);
-      return id ? [{ id, verdict: v.verdict }] : [];
-    });
+    (a as { verdicts: { id: string; verdict: Verdict; differs: string }[] }).verdicts.flatMap(
+      (v) => {
+        const id = askedId(v.id, ids);
+        return id ? [{ id, verdict: v.verdict, differs: v.differs }] : [];
+      },
+    );
   const check = (list: Fact[], again: string) =>
     askAll(
       d,
@@ -306,7 +343,10 @@ export async function support(
       `checking facts${again ? ' again' : ''} (${checker})`,
       progress,
       (a) => {
-        for (const v of verdictsOf(a)) out.set(v.id, v.verdict);
+        for (const v of verdictsOf(a)) {
+          out.set(v.id, v.verdict);
+          if (v.verdict !== 'supported') reasons.set(v.id, v.differs);
+        }
       },
     );
   const refusedBefore = refusals.length;
@@ -335,10 +375,106 @@ export async function support(
     `checking facts against their chapter (${checker})`,
     progress,
     (a) => {
-      for (const v of verdictsOf(a))
-        if (out.get(v.id) === 'partly' && v.verdict === 'supported') out.set(v.id, 'supported');
+      for (const v of verdictsOf(a)) {
+        if (out.get(v.id) !== 'partly') continue;
+        if (v.verdict === 'supported') {
+          out.set(v.id, 'supported');
+          reasons.delete(v.id);
+        } else if (v.differs) reasons.set(v.id, v.differs);
+      }
     },
   );
+  return out;
+}
+
+/**
+ * Refused facts, worded again by `reader` from their passage and what the check found off, and
+ * checked again by the same `checker`; what it refuses again goes round again (`rewordRounds`).
+ * A new wording passes only the full check, and its quote must be in the book.
+ */
+export async function rewordRefused(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  refused: Fact[],
+  reasons: Map<string, string>,
+  reader: ModelRole,
+  checker: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ facts: Fact[]; rewordings: Rewording[]; saved: Set<string>; lost: Fact[] }> {
+  const out = {
+    facts: [] as Fact[],
+    rewordings: [] as Rewording[],
+    saved: new Set<string>(),
+    /** Statements refused to the end, of facts another statement saved. */
+    lost: [] as Fact[],
+  };
+  const origin = new Map(refused.map((x) => [x.id, x.id]));
+  let open = refused;
+  let off = reasons;
+  for (let round = 1; round <= o.rewordRounds && open.length; round++) {
+    const ids = open.map((x) => x.id);
+    const byId = new Map(open.map((x) => [x.id, x]));
+    const became = new Map<string, Fact[]>();
+    await askAll(
+      d,
+      REWORD_SPEC,
+      reader,
+      rewordParts(b, book, open, off, o).map((p) => ({
+        ...p,
+        key: `${b.key}|${label}|r${round}|${p.key}`,
+      })),
+      refusals,
+      `wording refused facts again, round ${round} (${reader})`,
+      progress,
+      (a) => {
+        for (const f of (a as unknown as RewordAnswer).facts) {
+          const id = askedId(f.id, ids);
+          if (id) became.set(id, rewordedFacts(book, byId.get(id)!, f.statements, o.minQuoteForm));
+        }
+      },
+    );
+    const next = [...became.values()].flat();
+    const nextOff = new Map<string, string>();
+    const verdicts = await support(
+      d,
+      b,
+      book,
+      next,
+      checker,
+      `${label}|r${round}`,
+      o,
+      refusals,
+      progress,
+      nextOff,
+    );
+    for (const x of open) {
+      const list = became.get(x.id) ?? [];
+      out.rewordings.push({
+        id: x.id,
+        round,
+        text: x.text,
+        off: off.get(x.id) ?? '',
+        became: list.map((y) => ({
+          id: y.id,
+          text: y.text,
+          supported: verdicts.get(y.id) === 'supported',
+        })),
+      });
+      for (const y of list) {
+        origin.set(y.id, origin.get(x.id)!);
+        if (verdicts.get(y.id) !== 'supported') continue;
+        out.facts.push(y);
+        out.saved.add(origin.get(x.id)!);
+      }
+    }
+    open = next.filter((y) => verdicts.has(y.id) && verdicts.get(y.id) !== 'supported');
+    off = nextOff;
+  }
+  if (o.rewordRounds) out.lost = open.filter((x) => out.saved.has(origin.get(x.id)!));
   return out;
 }
 
@@ -489,7 +625,9 @@ export async function runCards(
     },
   };
   const book = new CardBook(b.script, b.lang);
-  const windows = chapterWindows(book, o.windowChars);
+  const windows = chapterWindows(book, conf.windowChars ?? o.windowChars)
+    .map((w) => w.filter((c) => !o.onlyChapters || o.onlyChapters.includes(c)))
+    .filter((w) => w.length);
   const refusals: CardRunReport['refusals'] = [];
   const leftOut: LeftOut[] = [];
 
@@ -513,6 +651,9 @@ export async function runCards(
   for (const r of roles) leftOut.push(...read[r].leftOut);
 
   // 2. Cross-check.
+  const reasons = new Map<string, string>();
+  const checkerOf = (reader: ModelRole): ModelRole =>
+    roles.length === 2 ? roles.find((r) => r !== reader)! : (conf.factChecker ?? reader);
   let cross;
   if (roles.length === 2) {
     const [ra, rb] = roles;
@@ -546,7 +687,7 @@ export async function runCards(
     );
     const pb = new Set(pairs.map((p) => p.b));
     const [va, vb] = await Promise.all([
-      support(dd, b, book, A, rb, `${rb}-checks-${ra}`, o, refusals, progress),
+      support(dd, b, book, A, rb, `${rb}-checks-${ra}`, o, refusals, progress, reasons),
       support(
         dd,
         b,
@@ -557,6 +698,7 @@ export async function runCards(
         o,
         refusals,
         progress,
+        reasons,
       ),
     ]);
     const vb2 = await support(
@@ -578,11 +720,52 @@ export async function runCards(
       A,
       [],
       [],
-      await support(dd, b, book, A, r, `${r}-checks-${r}`, o, refusals, progress),
+      await support(
+        dd,
+        b,
+        book,
+        A,
+        checkerOf(r),
+        `${checkerOf(r)}-checks-${r}`,
+        o,
+        refusals,
+        progress,
+        reasons,
+      ),
     );
   }
-  leftOut.push(...cross.leftOut);
-  const facts = cross.facts;
+  // Refused facts are worded again by the reader that gave them, before they are left out.
+  const again = await Promise.all(
+    roles.map((r) => {
+      const mine = new Set(read[r].facts.map((x) => x.id));
+      return rewordRefused(
+        dd,
+        b,
+        book,
+        cross.refused.map((x) => x.fact).filter((x) => mine.has(x.id)),
+        reasons,
+        r,
+        checkerOf(r),
+        `${checkerOf(r)}-checks-${r}`,
+        o,
+        refusals,
+        progress,
+      );
+    }),
+  );
+  const rewordings = again.flatMap((x) => x.rewordings);
+  const saved = new Set(again.flatMap((x) => [...x.saved]));
+  const savedLines = new Set(cross.refused.filter((x) => saved.has(x.fact.id)).map((x) => x.left));
+  leftOut.push(...cross.leftOut.filter((l) => !savedLines.has(l)));
+  for (const x of again.flatMap((y) => y.lost))
+    leftOut.push({
+      step: 'cross-check',
+      why: "part of a refused fact: the check found the book doesn't say it, worded again too",
+      text: x.text,
+      back: x.quote,
+      chapter: x.chapter,
+    });
+  const facts = inBookOrder([...cross.facts, ...again.flatMap((x) => x.facts)]);
 
   // 3. Write. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
@@ -628,6 +811,7 @@ export async function runCards(
     facts,
     cards: quoted.cards,
     leftOut,
+    rewordings,
     asked,
     report: {
       setup: tag,
@@ -661,6 +845,12 @@ export async function runCards(
         notSupported: cross.notSupported,
         noVerdict: cross.noVerdict,
         facts: facts.length,
+      },
+      reworded: {
+        refused: cross.refused.length,
+        statements: rewordings.reduce((n, x) => n + x.became.length, 0),
+        supported: facts.length - cross.facts.length,
+        saved: saved.size,
       },
       written: {
         requests: written.requests,

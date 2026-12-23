@@ -317,6 +317,8 @@ interface StandIn {
   writeCutOff?: boolean;
   /** The check refuses Sonnet's wording of the nose fact, which both readers found. */
   badWording?: boolean;
+  /** The reader words the refused step 3 again: first still wrong, then right; one quote is made up. */
+  rewords?: boolean;
   shortIds?: boolean;
   leavesOut?: boolean;
 }
@@ -382,6 +384,31 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               : m[2].includes('plugged his nose') && !whole
                 ? 'partly'
                 : 'supported',
+        })),
+      };
+    }
+    if (name === 'reworded_facts') {
+      const list = [...u.matchAll(/^STATEMENT (\S+): (.*)\nOFF: (.*)$/gm)];
+      return {
+        facts: list.map((m) => ({
+          id: m[1],
+          statements:
+            !o.rewords || !m[2].includes('through the mouth')
+              ? []
+              : m[2].includes('worded again')
+                ? [
+                    {
+                      quote: FACTS.softly.quote,
+                      text: 'Practicing the perfect breath, step 3: breathe in softly through the nose.',
+                    },
+                  ]
+                : [
+                    {
+                      quote: FACTS.softly.quote,
+                      text: 'Practicing the perfect breath, worded again: softly through the mouth.',
+                    },
+                    { quote: 'breathe softly for at least an hour a day', text: 'An hour a day.' },
+                  ],
         })),
       };
     }
@@ -773,6 +800,38 @@ describe('a run through the shared layer', () => {
     expect(expected).toHaveLength(2);
     expect(await cards({ shortIds: true })).toEqual(expected);
     expect(await cards({ leavesOut: true })).toEqual(expected);
+  });
+
+  it('a refused fact is worded again and used only once the check supports it; a made-up quote never is', async () => {
+    const run = async (rewords: boolean, rewordRounds: number, onlyChapters: number[] | null) => {
+      const log: Log = { calls: [] };
+      const { runner } = env(log, { rewords });
+      return runCards(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        INPUT,
+        CARD_SETUPS.two,
+        'two',
+        { ...OPTIONS, rewordRounds, onlyChapters },
+      );
+    };
+    const mouth = (r: { leftOut: { text: string }[] }) =>
+      r.leftOut.filter((l) => l.text.includes('through the mouth')).length;
+    const none = await run(false, 2, null);
+    expect(mouth(none)).toBe(1);
+    // One round: still refused, so still left out.
+    const once = await run(true, 1, null);
+    expect(once.facts).toEqual(none.facts);
+    expect(mouth(once)).toBe(1);
+    const twice = await run(true, 2, null);
+    expect(
+      twice.facts.map((f) => f.text).filter((t) => !none.facts.some((f) => f.text === t)),
+    ).toEqual(['Practicing the perfect breath, step 3: breathe in softly through the nose.']);
+    expect(mouth(twice)).toBe(0);
+    expect(JSON.stringify(twice.facts)).not.toContain('An hour a day');
+    expect(twice.report.reworded).toMatchObject({ saved: 1, supported: 1 });
+    // Only the first chapter: nothing of the others is read.
+    const first = await run(false, 2, [0]);
+    expect(new Set(first.facts.map((f) => f.chapter))).toEqual(new Set([0]));
   });
 
   it('a book with nothing worth a card gives none, says so per chapter, and writes nothing', async () => {

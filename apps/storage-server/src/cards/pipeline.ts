@@ -37,6 +37,7 @@ import type {
   SupportEvidence,
   Verdict,
   WriteAnswer,
+  RewordEvidence,
   WriteEvidence,
 } from './specs';
 import type { Card, Fact, Importance, LeftOut } from './types';
@@ -60,6 +61,10 @@ export interface CardOptions {
   perRequest: number;
   /** Facts per writing request at most (facts of one chapter and topic stay together). */
   factsPerWrite: number;
+  /** How often a refused fact is worded again and checked again (0 = left out at once). */
+  rewordRounds: number;
+  /** Only these chapters (null = the whole book): the measuring step's samples. */
+  onlyChapters: number[] | null;
 }
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
   windowChars: 60_000,
@@ -68,6 +73,8 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   mentionChars: 300,
   perRequest: 30,
   factsPerWrite: 60,
+  rewordRounds: 2,
+  onlyChapters: null,
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -292,9 +299,65 @@ export function supportChapterParts(
     });
 }
 
+/** Refused facts to word again, grouped like the check's requests. */
+export function rewordParts(
+  meta: BookMeta,
+  book: CardBook,
+  refused: Fact[],
+  reasons: Map<string, string>,
+  o: CardOptions,
+): { key: string; evidence: RewordEvidence }[] {
+  return supportParts(meta.title, book, refused, o).map((p) => ({
+    key: p.key,
+    evidence: {
+      title: meta.title,
+      author: meta.author,
+      facts: p.evidence.claims.map((c) => ({
+        id: c.id,
+        text: c.text,
+        off: reasons.get(c.id) ?? '',
+        passage: c.passage,
+      })),
+    },
+  }));
+}
+
+/**
+ * The statements a refused fact became, as facts: "<id>.<n>", its kind, topic and importance, the
+ * book's own words at the new quote. One whose quote isn't in the book is no fact.
+ */
+export function rewordedFacts(
+  book: CardBook,
+  from: Fact,
+  statements: { quote: string; text: string }[],
+  minQuoteForm: number,
+): Fact[] {
+  return statements.flatMap((s, i) => {
+    const hit = book.find(s.quote, minQuoteForm, from.chapter);
+    if (!hit) return [];
+    return [
+      {
+        ...from,
+        id: `${from.id}.${i + 1}`,
+        chapter: hit.chapter,
+        text: s.text,
+        quote: hit.text,
+        position: hit.position,
+        start: hit.start,
+        end: hit.end,
+      },
+    ];
+  });
+}
+
+export const inBookOrder = (facts: Fact[]): Fact[] =>
+  [...facts].sort((x, y) => x.chapter - y.chapter || x.position - y.position || cmp(x.id, y.id));
+
 export interface CrossCheck {
   /** The facts the writer gets, in the book's order. */
   facts: Fact[];
+  /** The facts a check refused (a verdict was given), each with its line in `leftOut`. */
+  refused: { fact: Fact; left: LeftOut }[];
   /** Facts both readers found, and of those: kept in the first reader's wording, in the second's, left out. */
   confirmed: number;
   confirmedFirst: number;
@@ -336,6 +399,7 @@ export function crossChecked(
   const pairedB = new Set(pairs.map((p) => p.b));
   const out: CrossCheck = {
     facts: [],
+    refused: [],
     confirmed: 0,
     confirmedFirst: 0,
     confirmedSecond: 0,
@@ -360,13 +424,15 @@ export function crossChecked(
       out.facts.push({ ...other, importance });
     } else {
       out.confirmedOut++;
-      out.leftOut.push({
+      const left: LeftOut = {
         step: 'cross-check',
         why: "both readers found it, and the check supported neither's wording",
         text: x.text,
         back: x.quote,
         chapter: x.chapter,
-      });
+      };
+      out.leftOut.push(left);
+      if (verdicts.has(x.id)) out.refused.push({ fact: x, left });
     }
   }
   const single = [...a.filter((x) => !pairOf.has(x.id)), ...b.filter((x) => !pairedB.has(x.id))];
@@ -381,7 +447,7 @@ export function crossChecked(
     if (v === 'partly') out.partly++;
     else if (v === 'not_supported') out.notSupported++;
     else out.noVerdict++;
-    out.leftOut.push({
+    const left: LeftOut = {
       step: 'cross-check',
       why:
         v === 'partly'
@@ -392,9 +458,11 @@ export function crossChecked(
       text: x.text,
       back: x.quote,
       chapter: x.chapter,
-    });
+    };
+    out.leftOut.push(left);
+    if (v) out.refused.push({ fact: x, left });
   }
-  out.facts.sort((x, y) => x.chapter - y.chapter || x.position - y.position || cmp(x.id, y.id));
+  out.facts = inBookOrder(out.facts);
   return out;
 }
 

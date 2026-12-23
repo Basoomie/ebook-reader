@@ -375,6 +375,87 @@ export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole
 };
 
 // ---------------------------------------------------------------------------------------------
+// Reword: a refused fact worded again from its passage, with what the check found off
+
+export interface RewordEvidence {
+  title: string;
+  author: string;
+  facts: { id: string; text: string; off: string; passage: string }[];
+}
+export interface RewordAnswer {
+  facts: { id: string; statements: { quote: string; text: string }[] }[];
+}
+
+export const REWORD_SPEC: AiStageSpec<RewordEvidence, ModelRole> = {
+  stage: 'cards.reword',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Statements about what a non-fiction book says were compared with the book, and these were refused. For each you get the statement, what the check found off, and the passage of the book it was taken from. State again what the passage says about the same point, so that every word of it holds.
+Rules:
+${NEVER_INVENT}
+- First copy the words of the passage that say it (quote), then state what those words say (text). The text says nothing the quote doesn't: only the name of the person, study, group or technique it is about may come from elsewhere in the passage.
+- Correct what the check found off, and compare the rest with the passage word for word yourself: the check may not name everything. Where the book gives a sentence in its own voice, credit it to nobody.
+- Keep the point of the statement, and as much of it as the passage states. When it says two things, or links two things the passage doesn't link, give each as a statement of its own with its own quote. Add no point the statement didn't have.
+- Each statement is one sentence and reads on its own: name what it is about and whom it was seen in.
+- When the passage doesn't state the point at all, give no statements for it: leaving it out is right, a wording that only sounds safe is not.
+- quote: copied exactly, character for character, from the passage: one continuous piece of about 8 to 60 words, no ellipsis, no changes.
+- Give every id you got exactly once, as it is written. Write in the book's language.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.facts.map((f) => `STATEMENT ${f.id}: ${f.text}\nOFF: ${f.off || 'not said'}\nPASSAGE:\n${f.passage}`).join('\n\n---\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['facts'],
+    properties: {
+      facts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'statements'],
+          properties: {
+            id: { type: 'string' },
+            statements: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['quote', 'text'],
+                properties: { quote: { type: 'string' }, text: { type: 'string' } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'reworded_facts',
+  parseAnswer: (raw) => {
+    const r = raw as { facts?: unknown };
+    if (!r || !Array.isArray(r.facts)) return null;
+    return {
+      facts: (r.facts as Record<string, unknown>[])
+        .filter((f) => f && typeof f.id === 'string' && Array.isArray(f.statements))
+        .map((f) => ({
+          id: f.id as string,
+          statements: (f.statements as Record<string, unknown>[])
+            .map((s) => ({ quote: str(s?.quote), text: str(s?.text) }))
+            .filter((s) => s.quote && s.text),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
 // Write: checked facts into cards
 
 export interface WriteEvidence {
@@ -769,6 +850,7 @@ export const CARD_SPECS = [
   PAIR_SPEC,
   SUPPORT_SPEC,
   SUPPORT_CHAPTER_SPEC,
+  REWORD_SPEC,
   WRITE_SPEC,
   ANSWER_SPEC,
   JUDGE_SPEC,
