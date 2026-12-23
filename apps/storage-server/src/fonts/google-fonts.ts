@@ -12,6 +12,7 @@
  *   per weight, never `unicode-range` slices.
  * - Files come only from `https://fonts.gstatic.com/`.
  */
+import { getWhole } from './get-whole';
 import { Readable } from 'stream';
 import type { ReadableStream as WebReadableStream } from 'stream/web';
 
@@ -216,16 +217,26 @@ export class GoogleFonts {
     return res;
   }
 
+  private async getList(): Promise<{ status: number; text: string }> {
+    try {
+      if (!this.opts.fetch) return await getWhole(GOOGLE_LIST_URL, this.opts.timeoutSeconds);
+      const res = await this.get(GOOGLE_LIST_URL);
+      return { status: res.status, text: await res.text() };
+    } catch (err) {
+      if (err instanceof GoogleFontsError) throw err;
+      const e = err as Error;
+      throw unreachable(
+        (e?.cause as Error)?.name === 'TimeoutError'
+          ? `no answer within ${this.opts.timeoutSeconds} s`
+          : ((e?.cause as Error)?.message ?? e?.message ?? String(err)),
+      );
+    }
+  }
+
   /** The families Google lists now, every language's. */
   async list(): Promise<GoogleFamily[]> {
-    const res = await this.get(GOOGLE_LIST_URL);
-    if (!res.ok) throw unreachable(`the font list answered ${res.status}`);
-    let text: string;
-    try {
-      text = await res.text();
-    } catch (err) {
-      throw unreachable((err as Error)?.message ?? String(err));
-    }
+    const { status, text } = await this.getList();
+    if (status !== 200) throw unreachable(`the font list answered ${status}`);
     return parseFamilyList(text);
   }
 
