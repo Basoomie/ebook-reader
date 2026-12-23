@@ -33,6 +33,8 @@ import { SpeakerVoices } from './audio/speakers/speaker-voices';
 import { OcrJobService } from './ocr/ocr-jobs';
 import { OcrStore } from './ocr/ocr-store';
 import { OcrSettingsStore } from './ocr/ocr-settings';
+import { PageService } from './pages/page-service';
+import { setPagesProgress } from './progress/sources/pages';
 import { OcrBulk } from './ocr/ocr-bulk';
 import { ReadAloudService } from './audio/read-aloud';
 import { getBookFor } from './catalog/queries';
@@ -175,6 +177,7 @@ if (database.ok) {
 let indexer: CalibreIndexer | null = null;
 let thumbnails: ThumbnailService | null = null;
 let counts: CharCountService | null = null;
+let pages: PageService | null = null;
 const catalog: CatalogOptions = {
   thumbnails: null,
   counts: null,
@@ -507,6 +510,20 @@ if (database.ok && config.calibre.dir) {
     } catch (err) {
       console.error('Error: character counts are off, the counter is unavailable:', err);
     }
+    // The picture reader's pages (2026-12-23): a book's page list on request, and after each
+    // index a pass that looks at new and changed books, one at a time (never the counts).
+    pages = new PageService({
+      db: database.db,
+      cacheDir: config.calibre.cacheDir,
+      calibreDir: () => (catalog.indexer.enabled ? (catalog.calibreDir ?? null) : null),
+      uploads: uploadStore,
+      background: config.calibre.pagesBackground,
+      pauseMs: config.calibre.pagesPauseMs,
+      log: (m) => console.log(m),
+      logError: (m, err) => console.error(m, err),
+    });
+    setPagesProgress(() => pages?.progress() ?? null);
+    catalog.pages = pages;
     indexer = new CalibreIndexer({
       db: database.db,
       config: config.calibre,
@@ -514,6 +531,7 @@ if (database.ok && config.calibre.dir) {
       dataRoot: config.dataRoot,
       thumbnails,
       counts,
+      pages,
       natively,
       editions,
       ratings,
@@ -544,6 +562,7 @@ if (database.ok && config.calibre.dir) {
         onAdded: () => {
           thumbnails?.wake();
           counts?.wake();
+          pages?.wake();
         },
       });
       uploads.start();
@@ -958,6 +977,7 @@ function shutdown(signal: string): void {
   void cleanupOptions.audio?.stop();
   for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) void a.stop();
   void indexer?.stop();
+  void pages?.stop();
   void thumbnails?.stop();
   void counts?.stop();
   void merges?.stop();

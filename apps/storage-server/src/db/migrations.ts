@@ -2242,6 +2242,40 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 47,
+    name: 'book page facts',
+    // The picture reader, package 1 (2026-12-23, design picture-reader.md): what each book's EPUB
+    // holds as pages, learned by a pass of its own after each index (src/pages/). Never the
+    // character counts: this table decides only which reader a book opens in. source_key is what
+    // the index knew of the file when it was read (a book Calibre touched is looked at again),
+    // bytes and mtime_ns the file itself (the same file keeps its facts without a read).
+    // docs = spine documents; single_docs = those showing exactly one picture (or being one);
+    // chars = the text of every document read; complete 0 = reading stopped once the text
+    // passed the most the rule can allow.
+    sql: `
+      CREATE TABLE book_page_facts (
+        book_id           TEXT PRIMARY KEY REFERENCES books(id),
+        rule              INTEGER NOT NULL,
+        source_key        TEXT NOT NULL,
+        bytes             INTEGER,
+        mtime_ns          TEXT,
+        status            TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+        docs              INTEGER NOT NULL DEFAULT 0,
+        single_docs       INTEGER NOT NULL DEFAULT 0,
+        multi_docs        INTEGER NOT NULL DEFAULT 0,
+        text_docs         INTEGER NOT NULL DEFAULT 0,
+        empty_docs        INTEGER NOT NULL DEFAULT 0,
+        picture_pages     INTEGER NOT NULL DEFAULT 0,
+        chars             INTEGER NOT NULL DEFAULT 0,
+        pictures_in_file  INTEGER NOT NULL DEFAULT 0,
+        direction         TEXT,
+        complete          INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
+        error             TEXT,
+        read_at           INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

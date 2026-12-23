@@ -62,6 +62,8 @@ export interface IndexerOptions {
   editions?: { wake(): void } | null;
   /** Store ratings (2026-11-25): newly linked books get their cached figures. */
   ratings?: { wake(): void } | null;
+  /** The picture reader's page facts (2026-12-23): new and changed books are read after a poll. */
+  pages?: { wake(): void } | null;
   /**
    * WP20a: true while the library cleanup's sidecar is applying a batch to this library.
    * The indexer then leaves the library alone (no snapshot, no ingest) until the batch is
@@ -230,6 +232,7 @@ export class CalibreIndexer {
         this.opts.natively?.wake();
         this.opts.editions?.wake();
         this.opts.ratings?.wake();
+        this.opts.pages?.wake();
       }
     })();
     return this.ticking;

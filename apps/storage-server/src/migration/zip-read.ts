@@ -143,6 +143,15 @@ export class ZipFile {
     throw new ZipError(`Unsupported compression ${entry.method}: ${entry.name}`);
   }
 
+  /**
+   * Raw bytes of the file. For a reader that takes several small entries lying near each other
+   * in one read (pages/book-pages.ts): on a hard disk one long read is far quicker than a seek
+   * per entry.
+   */
+  readRaw(position: number, length: number): Promise<Buffer> {
+    return readAt(this.handle, position, length);
+  }
+
   async close(): Promise<void> {
     await this.handle.close();
   }

@@ -1,0 +1,522 @@
+/**
+ * Picture reader, package 1: the pages of a book, read from its EPUB (docs/design/picture-reader.md).
+ *
+ * The pages are the pictures the book's spine documents show, in the spine's order: the rule the
+ * PC's page reading uses (apps/gpu-worker/ocr/pages.py `main`: an <img src> or an SVG <image href>,
+ * in the document's order, several pictures in one document each a page of their own). Two shapes
+ * that rule does not name are pages here too:
+ *   - a spine entry that is itself a picture (no document around it);
+ *   - a document that shows no picture but holds text: a text page, kept in its place.
+ * A document with neither picture nor text is no page (it is counted in the facts as empty).
+ *
+ * Only the ZIP's directory, the package file, the contents files and the spine documents are read,
+ * never a picture: a picture is known by the CRC-32 and size the directory records for it, so a
+ * page stays the same page when Calibre rewrites the book's metadata.
+ *
+ * This is NOT the character counter and shares nothing with it (the import bundle, its version and
+ * EPUB_COUNT_VERSION stay as they are): the characters counted here only tell a page of text from a
+ * page of pictures.
+ */
+import { createHash } from 'crypto';
+import path from 'path';
+import { inflateRawSync } from 'zlib';
+import type { ZipEntryInfo, ZipFile } from '../migration/zip-read';
+
+/** Bump when the same file would give other pages or facts (stored facts are then read again). */
+export const PAGE_RULE_VERSION = 1;
+
+/** As pages.py: a spine document larger than this is not read. */
+export const MAX_DOC_BYTES = 32 * 1024 * 1024;
+
+// The same patterns as pages.py, so both name the same pictures.
+const IMAGE = /\.(jpe?g|png|gif|webp|bmp|avif|jxl|tiff?|svg)$/i;
+const IMG = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
+const SVG_IMAGE = /<(?:svg:)?image\b[^>]*?\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/gi;
+const ITEM = /<item\b[^>]*>/gi;
+const ITEMREF = /<itemref\b[^>]*>/gi;
+const FULL_PATH = /full-path\s*=\s*["']([^"']+)["']/i;
+const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i');
+const ID = attr('id');
+const HREF = attr('href');
+const IDREF = attr('idref');
+const PROPERTIES = attr('properties');
+const MEDIA_TYPE = attr('media-type');
+const DIRECTION = /<spine\b[^>]*\bpage-progression-direction\s*=\s*["'](rtl|ltr)["']/i;
+const SPINE_TOC = /<spine\b[^>]*\btoc\s*=\s*["']([^"']+)["']/i;
+
+export type PageSpread = 'left' | 'right' | 'center';
+
+export interface PicturePage {
+  kind: 'picture';
+  /** The document that shows it; null for a spine entry that is the picture itself. */
+  doc: string | null;
+  /** The picture's path inside the EPUB. */
+  path: string;
+  crc32: number;
+  /** The picture's size in bytes (unpacked). */
+  bytes: number;
+  spread?: PageSpread;
+}
+
+export interface TextPage {
+  kind: 'text';
+  doc: string;
+  /** Characters of text in the document (no spaces; ruby readings left out). */
+  chars: number;
+  spread?: PageSpread;
+}
+
+export type BookPage = PicturePage | TextPage;
+
+export interface PageFacts {
+  /** Spine documents found in the file. */
+  docs: number;
+  /** Documents that show exactly one picture, and spine entries that are a picture. */
+  singleDocs: number;
+  /** Documents that show several pictures. */
+  multiDocs: number;
+  /** Documents with text and no picture. */
+  textDocs: number;
+  /** Documents with neither (a blank page, or a picture only a stylesheet or script shows). */
+  emptyDocs: number;
+  /** Pictures shown (pages that are pictures). */
+  picturePages: number;
+  /** Characters outside the single-picture documents' pictures: every document's text. */
+  chars: number;
+  /** Picture files in the EPUB. */
+  picturesInFile: number;
+  direction: 'rtl' | 'ltr' | null;
+  /** False when reading stopped early because the text passed `stopAfterChars`. */
+  complete: boolean;
+}
+
+export interface ContentsEntry {
+  label: string;
+  /** Index into pages (0-based) of the first page at or after the entry's document. */
+  page: number;
+}
+
+export interface BookPages {
+  rule: number;
+  /** Changes when a page, its picture or the order changes; not when only metadata does. */
+  version: string;
+  direction: 'rtl' | 'ltr' | null;
+  pages: BookPage[];
+  contents: ContentsEntry[];
+  facts: PageFacts;
+}
+
+export class NotAnEpub extends Error {}
+
+/** Spine documents read ahead together. */
+const DOC_WINDOW = 64;
+/** Two wanted entries this near in the file are read in one go, through what lies between. */
+const READ_THROUGH_BYTES = 1024 * 1024;
+/** The most one such read takes. */
+const ONE_READ_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Several entries' bytes, with as few reads as their places in the file allow. In many picture
+ * books the documents and the pictures alternate, so reading 200 documents one by one is 200
+ * seeks on the library's disk (measured over the share: 8 s for one book, against well under a
+ * second when read through). An entry that cannot be taken from a shared read is read alone.
+ */
+async function readEntries(
+  zip: ZipFile,
+  wanted: readonly ZipEntryInfo[],
+  ends: Map<number, number>,
+): Promise<Map<string, Buffer>> {
+  const out = new Map<string, Buffer>();
+  const alone: ZipEntryInfo[] = [];
+  const near: { entry: ZipEntryInfo; start: number; end: number }[] = [];
+  for (const entry of wanted) {
+    if (out.has(entry.name)) continue;
+    const start = entry.localHeaderOffset;
+    const end = ends.get(start);
+    // The last entry of the file, an encrypted one, or one with more than a header and its
+    // bytes before the next entry: read alone (readBytes says what is wrong with it).
+    if (
+      end === undefined ||
+      entry.flags & 0x1 ||
+      (entry.method !== 0 && entry.method !== 8) ||
+      end - start > entry.compressedSize + 256 * 1024
+    ) {
+      alone.push(entry);
+    } else near.push({ entry, start, end });
+  }
+  near.sort((a, b) => a.start - b.start);
+  let run: typeof near = [];
+  const flush = async () => {
+    if (run.length === 0) return;
+    const from = run[0].start;
+    const buf = await zip.readRaw(from, run[run.length - 1].end - from);
+    for (const { entry, start } of run) {
+      const at = start - from;
+      const data =
+        buf.readUInt32LE(at) === 0x04034b50
+          ? at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28)
+          : -1;
+      if (data < 0 || data + entry.compressedSize > buf.length) {
+        alone.push(entry);
+        continue;
+      }
+      const raw = buf.subarray(data, data + entry.compressedSize);
+      out.set(
+        entry.name,
+        entry.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: MAX_DOC_BYTES }),
+      );
+    }
+    run = [];
+  };
+  for (const item of near) {
+    const first = run[0];
+    const last = run[run.length - 1];
+    if (
+      first &&
+      (item.start - last.end > READ_THROUGH_BYTES || item.end - first.start > ONE_READ_BYTES)
+    ) {
+      await flush();
+    }
+    run.push(item);
+  }
+  await flush();
+  for (const entry of alone) {
+    if (!out.has(entry.name)) out.set(entry.name, await zip.readBytes(entry, MAX_DOC_BYTES));
+  }
+  return out;
+}
+
+/** Python's urllib.parse.unquote(errors='strict'), the raw text when it is not UTF-8. */
+function unquote(ref: string): string {
+  if (!ref.includes('%')) return ref;
+  const bytes: number[] = [];
+  const enc = Buffer.from(ref, 'utf8');
+  const hex = (c: number) =>
+    c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+  for (let i = 0; i < enc.length; i++) {
+    if (enc[i] === 37 && i + 2 < enc.length && hex(enc[i + 1]) >= 0 && hex(enc[i + 2]) >= 0) {
+      bytes.push(hex(enc[i + 1]) * 16 + hex(enc[i + 2]));
+      i += 2;
+    } else {
+      bytes.push(enc[i]);
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes));
+  } catch {
+    return ref;
+  }
+}
+
+/** pages.py `resolve`: a reference in `from`, as a path inside the EPUB. */
+export function resolveRef(from: string, ref: string): string {
+  const p = path.posix.normalize(path.posix.join(path.posix.dirname(from), unquote(ref)));
+  return p.startsWith('./') ? p.slice(2) : p;
+}
+
+/** pages.py `picture_refs`: the pictures a document shows, in the document's order. */
+export function pictureRefs(markup: string): string[] {
+  const found: [number, string][] = [];
+  for (const m of markup.matchAll(IMG)) found.push([m.index ?? 0, m[1]]);
+  for (const m of markup.matchAll(SVG_IMAGE)) found.push([m.index ?? 0, m[1]]);
+  found.sort((a, b) => a[0] - b[0]);
+  const out: string[] = [];
+  for (const [, ref] of found) {
+    const bare = ref.trim().split('#')[0].split('?')[0];
+    if (IMAGE.test(bare)) out.push(bare);
+  }
+  return out;
+}
+
+const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function unescapeXml(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
+    if (body[0] === '#') {
+      const code =
+        body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : Number(body.slice(1));
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : whole;
+    }
+    return ENTITY[body.toLowerCase()] ?? (body.toLowerCase() === 'nbsp' ? ' ' : whole);
+  });
+}
+
+/** The characters of text a document shows: no markup, no spaces, no ruby readings. */
+export function textChars(markup: string): number {
+  const bodyAt = markup.search(/<body\b/i);
+  let text = bodyAt >= 0 ? markup.slice(bodyAt) : markup;
+  text = text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|rt|rp|svg|title)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<[^>]*>/g, '');
+  text = unescapeXml(text).replace(/[\s\u00a0\u3000\u200b-\u200d\ufeff]+/g, '');
+  // Code points: the second half of a surrogate pair is not a character of its own.
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0xdc00 || c > 0xdfff) n++;
+  }
+  return n;
+}
+
+function plainLabel(markup: string): string {
+  return unescapeXml(markup.replace(/<(rt|rp)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<[^>]*>/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function spreadOf(properties: string | undefined): PageSpread | undefined {
+  if (!properties) return undefined;
+  const m = /(?:^|\s)(?:rendition:)?page-spread-(left|right|center)(?:\s|$)/i.exec(properties);
+  return m ? (m[1].toLowerCase() as PageSpread) : undefined;
+}
+
+interface ManifestItem {
+  path: string;
+  properties: string;
+  mediaType: string;
+}
+
+/** The contents list of the book: (label, document) pairs in order, from the nav file or the NCX. */
+async function readContents(
+  zip: ZipFile,
+  byName: Map<string, ZipEntryInfo>,
+  items: Map<string, ManifestItem>,
+  opf: string,
+): Promise<{ label: string; doc: string }[]> {
+  const out: { label: string; doc: string }[] = [];
+  const text = async (file: string): Promise<string | null> => {
+    const entry = byName.get(file);
+    if (!entry || entry.size > MAX_DOC_BYTES) return null;
+    return (await zip.readBytes(entry, MAX_DOC_BYTES)).toString('utf8');
+  };
+  const nav = [...items.values()].find((i) => /(?:^|\s)nav(?:\s|$)/i.test(i.properties));
+  if (nav) {
+    const markup = await text(nav.path);
+    if (markup) {
+      const toc =
+        /<nav\b[^>]*\b(?:epub:)?type\s*=\s*["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav\s*>/i.exec(
+          markup,
+        );
+      const scope = toc ? toc[1] : markup;
+      for (const m of scope.matchAll(
+        /<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a\s*>/gi,
+      )) {
+        const label = plainLabel(m[2]);
+        const ref = unescapeXml(m[1]).split('#')[0];
+        if (label && ref) out.push({ label, doc: resolveRef(nav.path, ref) });
+      }
+      if (out.length) return out;
+    }
+  }
+  const tocId = SPINE_TOC.exec(opf)?.[1];
+  const ncx =
+    (tocId ? items.get(tocId) : undefined) ??
+    [...items.values()].find((i) => i.mediaType.toLowerCase() === 'application/x-dtbncx+xml');
+  if (ncx) {
+    const markup = await text(ncx.path);
+    if (markup) {
+      for (const m of markup.matchAll(
+        /<(?:ncx:)?navLabel\b[^>]*>\s*<(?:ncx:)?text\b[^>]*>([\s\S]*?)<\/(?:ncx:)?text\s*>[\s\S]*?<(?:ncx:)?content\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi,
+      )) {
+        const label = plainLabel(m[1]);
+        const ref = unescapeXml(m[2]).split('#')[0];
+        if (label && ref) out.push({ label, doc: resolveRef(ncx.path, ref) });
+      }
+    }
+  }
+  return out;
+}
+
+export interface ReadPagesOptions {
+  /**
+   * Stop reading documents once the text passes this many characters (the facts then say
+   * `complete: false`, and the pages are not a whole list). For the library-wide pass: a book with
+   * that much text is no picture book under any setting, and the rest of it need not be read.
+   */
+  stopAfterChars?: number;
+}
+
+/** A book's pages and facts. Throws NotAnEpub when the file has no package to read. */
+export async function readBookPages(
+  zip: ZipFile,
+  options: ReadPagesOptions = {},
+): Promise<BookPages> {
+  const byName = new Map<string, ZipEntryInfo>();
+  // The first entry of a name wins, as ZipFile.get.
+  for (const e of zip.entries) if (!byName.has(e.name)) byName.set(e.name, e);
+  const container = byName.get('META-INF/container.xml');
+  if (!container) throw new NotAnEpub('No META-INF/container.xml');
+  const opfPath = FULL_PATH.exec(await zip.readText(container))?.[1];
+  const opfEntry = opfPath ? byName.get(opfPath) : undefined;
+  if (!opfPath || !opfEntry) throw new NotAnEpub('No package file');
+  const opf = await zip.readText(opfEntry);
+
+  const items = new Map<string, ManifestItem>();
+  for (const m of opf.matchAll(ITEM)) {
+    const id = ID.exec(m[0])?.[1];
+    const href = HREF.exec(m[0])?.[1];
+    if (!id || !href) continue;
+    let file = resolveRef(opfPath, href);
+    // A reference written with XML entities (&amp;): the file's own name, when only that exists.
+    if (!byName.has(file) && href.includes('&')) {
+      const other = resolveRef(opfPath, unescapeXml(href));
+      if (byName.has(other)) file = other;
+    }
+    items.set(id, {
+      path: file,
+      properties: PROPERTIES.exec(m[0])?.[1] ?? '',
+      mediaType: MEDIA_TYPE.exec(m[0])?.[1] ?? '',
+    });
+  }
+  const direction = (DIRECTION.exec(opf)?.[1]?.toLowerCase() ?? null) as 'rtl' | 'ltr' | null;
+
+  const pages: BookPage[] = [];
+  /** The first page at or after each spine document (for the contents list). */
+  const firstPage = new Map<string, number>();
+  const facts: PageFacts = {
+    docs: 0,
+    singleDocs: 0,
+    multiDocs: 0,
+    textDocs: 0,
+    emptyDocs: 0,
+    picturePages: 0,
+    chars: 0,
+    picturesInFile: 0,
+    direction,
+    complete: true,
+  };
+  for (const e of zip.entries) if (IMAGE.test(e.name)) facts.picturesInFile++;
+
+  const spine: { item: ManifestItem; entry: ZipEntryInfo; spread: PageSpread | undefined }[] = [];
+  for (const m of opf.matchAll(ITEMREF)) {
+    const idref = IDREF.exec(m[0])?.[1];
+    const item = idref ? items.get(idref) : undefined;
+    const entry = item ? byName.get(item.path) : undefined;
+    if (item && entry) spine.push({ item, entry, spread: spreadOf(PROPERTIES.exec(m[0])?.[1]) });
+  }
+  // Where each entry ends in the file: where the next one starts.
+  const ends = new Map<number, number>();
+  const starts = zip.entries.map((e) => e.localHeaderOffset).sort((a, b) => a - b);
+  for (let i = 0; i + 1 < starts.length; i++) ends.set(starts[i], starts[i + 1]);
+  const isDoc = (s: (typeof spine)[number]) =>
+    !IMAGE.test(s.item.path) && s.entry.size <= MAX_DOC_BYTES;
+  let ahead = new Map<string, Buffer>();
+
+  for (let at = 0; at < spine.length; at++) {
+    const { item, entry, spread } = spine[at];
+    if (options.stopAfterChars !== undefined && facts.chars > options.stopAfterChars) {
+      facts.complete = false;
+      break;
+    }
+    if (at % DOC_WINDOW === 0) {
+      ahead = await readEntries(
+        zip,
+        spine
+          .slice(at, at + DOC_WINDOW)
+          .filter(isDoc)
+          .map((s) => s.entry),
+        ends,
+      );
+    }
+    if (!firstPage.has(item.path)) firstPage.set(item.path, pages.length);
+    // A spine entry that is the picture itself.
+    if (IMAGE.test(item.path)) {
+      facts.docs++;
+      facts.singleDocs++;
+      facts.picturePages++;
+      pages.push({
+        kind: 'picture',
+        doc: null,
+        path: item.path,
+        crc32: entry.crc32,
+        bytes: entry.size,
+        ...(spread ? { spread } : {}),
+      });
+      continue;
+    }
+    if (entry.size > MAX_DOC_BYTES) continue;
+    facts.docs++;
+    const markup = (ahead.get(entry.name) ?? (await zip.readBytes(entry, MAX_DOC_BYTES))).toString(
+      'utf8',
+    );
+    let shown = 0;
+    for (const ref of pictureRefs(markup)) {
+      const file = resolveRef(item.path, ref);
+      const picture = IMAGE.test(file) ? byName.get(file) : undefined;
+      if (!picture) continue;
+      shown++;
+      pages.push({
+        kind: 'picture',
+        doc: item.path,
+        path: file,
+        crc32: picture.crc32,
+        bytes: picture.size,
+        ...(spread ? { spread } : {}),
+      });
+    }
+    const chars = textChars(markup);
+    facts.chars += chars;
+    facts.picturePages += shown;
+    if (shown === 1) facts.singleDocs++;
+    else if (shown > 1) facts.multiDocs++;
+    else if (chars > 0) {
+      facts.textDocs++;
+      pages.push({ kind: 'text', doc: item.path, chars, ...(spread ? { spread } : {}) });
+    } else facts.emptyDocs++;
+  }
+
+  const contents: ContentsEntry[] = [];
+  if (facts.complete) {
+    for (const c of await readContents(zip, byName, items, opf)) {
+      const page = firstPage.get(c.doc);
+      if (page === undefined || page >= pages.length) continue;
+      const last = contents[contents.length - 1];
+      // Two entries on one page (a chapter and its first section): the first one names the page.
+      if (last && last.page === page) continue;
+      contents.push({ label: c.label, page });
+    }
+  }
+  return {
+    rule: PAGE_RULE_VERSION,
+    version: pagesVersion(pages, direction),
+    direction,
+    pages,
+    contents,
+    facts,
+  };
+}
+
+/** The list's version: its pages, their pictures and the direction; nothing else of the file. */
+export function pagesVersion(pages: readonly BookPage[], direction: string | null): string {
+  const hash = createHash('sha256').update(`${PAGE_RULE_VERSION}|${direction ?? ''}`);
+  for (const p of pages) {
+    hash.update(
+      p.kind === 'picture'
+        ? `\np|${p.path}|${p.crc32}|${p.bytes}|${p.spread ?? ''}`
+        : `\nt|${p.doc}|${p.chars}|${p.spread ?? ''}`,
+    );
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+/** The rule's two numbers (synced settings; picture-rule.ts reads them). */
+export interface PictureRule {
+  /** A picture book has at least this share of single-picture pages (percent). */
+  minSharePercent: number;
+  /** …and at most this many characters of text. */
+  maxChars: number;
+}
+
+export const DEFAULT_PICTURE_RULE: PictureRule = { minSharePercent: 90, maxChars: 2000 };
+/** The most characters the rule can be set to allow (the pass stops reading a book past it). */
+export const MAX_RULE_CHARS = 20000;
+
+/** Whether the rule calls the book a picture book. */
+export function isPictureBook(facts: PageFacts, rule: PictureRule): boolean {
+  if (facts.docs === 0 || facts.singleDocs === 0) return false;
+  if (!facts.complete || facts.chars > rule.maxChars) return false;
+  return facts.singleDocs * 100 >= rule.minSharePercent * facts.docs;
+}

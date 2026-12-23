@@ -49,6 +49,7 @@ describe('migrations', () => {
       'book_authors',
       'book_identifiers',
       'book_illustrators',
+      'book_page_facts',
       'book_sources',
       'book_tags',
       'bookmeter_arrivals',
