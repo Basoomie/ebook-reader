@@ -18,7 +18,13 @@ import { etaText } from './cleanup-text';
 
 export type MoveMode = 'off' | 'analyse' | 'on';
 export type MovePhase = 'select' | 'spot' | 'write' | 'done';
-export type MoveHold = 'real_text' | 'no_epub' | 'no_count' | 'too_long' | 'not_in_reader';
+export type MoveHold =
+  | 'real_text'
+  | 'no_epub'
+  | 'no_count'
+  | 'incomplete'
+  | 'too_long'
+  | 'not_in_reader';
 
 export interface MoveStatus {
   mode: MoveMode;
@@ -102,6 +108,7 @@ export const MOVE_HOLDS: { hold: MoveHold; label: string }[] = [
   { hold: 'real_text', label: 'Real text' },
   { hold: 'no_epub', label: 'No EPUB' },
   { hold: 'no_count', label: 'Not counted' },
+  { hold: 'incomplete', label: 'File incomplete' },
   { hold: 'too_long', label: 'Name too long' },
   { hold: 'not_in_reader', label: 'Not in the reader' }
 ];

@@ -70,6 +70,8 @@ export interface CharCountServiceOptions {
 }
 
 const BACKGROUND_BATCH = 200;
+/** The import's words for an EPUB whose reading order had no page it could read (before 2026-12-22). */
+export const PICTURE_SPINE_ERROR = 'Unable to find valid body content while parsing EPUB';
 const PROGRESS_LOG_EVERY = 1000;
 
 export class CharCountService {
@@ -93,6 +95,7 @@ export class CharCountService {
   private workers: CountWorker[] = [];
   private lastProblem: string | null = null;
   private repaired = false;
+  private repairedSpine = false;
   /** Books the background pass recorded since start (for logs and tests). */
   processed = 0;
 
@@ -297,9 +300,33 @@ export class CharCountService {
     }
   }
 
+  /**
+   * Once per process: forgets the failures "Unable to find valid body content" that an older
+   * counter build made. They are the publishers' picture-only EPUBs whose reading order lists
+   * the pictures themselves (epub-import.md "Books whose reading order is their pictures",
+   * 2026-12-22): the reader reads them since, but a failure is retried only when the file or the
+   * rules change, so 809 japanese-library books and 6 of manga-library kept "the count failed"
+   * and the manga move held them for good (2026-12-23). A failure the current build makes again
+   * is kept: it is never retried in a loop.
+   */
+  private repairPictureSpineFailures(): void {
+    if (this.repairedSpine) return;
+    this.repairedSpine = true;
+    const n = this.db
+      .prepare(`DELETE FROM char_counts WHERE status = 'error' AND error LIKE ? AND build IS NOT ?`)
+      .run(`${PICTURE_SPINE_ERROR}%`, this.counter.build).changes;
+    if (n > 0) {
+      noteFiguresWrite(this.db);
+      this.log(
+        `Character counts: ${n} picture-only books an older counter could not read will be counted again`,
+      );
+    }
+  }
+
   private async runBackground(): Promise<void> {
     const config = this.opts.config;
     this.repairMissingFailures();
+    this.repairPictureSpineFailures();
     const options = countImportOptions(config);
     this.workers = Array.from(
       { length: config.concurrency },
