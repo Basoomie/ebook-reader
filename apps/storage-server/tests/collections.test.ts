@@ -198,6 +198,41 @@ describe('collection kinds', () => {
     expect(stored?.bookId).toBeNull();
   });
 
+  it('keeps where new books go, on a manual collection only', async () => {
+    const t = makeTestApp();
+    const auth = await register(t.app, t.newUserToken('d'));
+    const now = Date.now();
+    const send = (data: unknown, id = randomUUID()) => ({
+      kind: 'collection',
+      id,
+      updatedAt: now,
+      data,
+    });
+    const [top, bottom] = [randomUUID(), randomUUID()];
+    const res = await request(t.app)
+      .post('/api/v1/sync')
+      .set(auth)
+      .send({
+        changes: [
+          send({ name: 'T', type: 'manual', addTo: 'top' }, top),
+          send({ name: 'B', type: 'manual', addTo: 'bottom' }, bottom),
+          send({ name: 'x', type: 'manual', addTo: 'middle' }),
+        ],
+      });
+    expect(
+      (res.body.results as { status: string; error?: { code: string } }[]).map(
+        (r) => r.error?.code ?? r.status,
+      ),
+    ).toEqual(['applied', 'applied', 'invalid_data']);
+    const pulled = (await request(t.app).get('/api/v1/sync').set(auth)).body.records as {
+      id: string;
+      data: unknown;
+    }[];
+    const data = (id: string) => pulled.find((r) => r.id === id)?.data;
+    expect(data(top)).toEqual({ name: 'T', type: 'manual', addTo: 'top' });
+    expect(data(bottom)).toEqual({ name: 'B', type: 'manual' });
+  });
+
   it('validates collection items, sets the book and revives a removed one', async () => {
     const c = await catalogEnv(BOOKS.slice(0, 2));
     const col = randomUUID();
