@@ -8,6 +8,7 @@ import {
   kanaInOrder,
   keptReadingForAuthors,
   keptReadingForTitle,
+  numbersAgree,
 } from '../src/cleanup/sort-readings';
 
 describe('sort readings', () => {
@@ -52,6 +53,29 @@ describe('sort readings', () => {
         'トナリノセキノモトアイドルワオレノプロデュースガナイトイキテイケナイ',
       ),
     ).toBe(true);
+  });
+
+  it("keeps a title's reading only when its numbers are the title's", () => {
+    // Live dry run, 2026-12-23: the series place in the reading, or no number at all.
+    const konosuba = 'この素晴らしい世界に祝福を！5 爆裂紅魔にレッツ＆ゴー!!';
+    expect(
+      keptReadingForTitle(
+        konosuba,
+        'コノスバラシイセカイニシュクフクヲ06バクレツコウマニレッツアンドゴー',
+        konosuba,
+      ),
+    ).toBeNull();
+    const killer = '殺し屋のはじめての殺意（5巻）';
+    expect(keptReadingForTitle(killer, 'コロシヤノハジメテノサツイ', killer)).toBeNull();
+    const angel = 'お隣の天使様にいつの間にか駄目人間にされていた件7';
+    expect(
+      keptReadingForTitle(
+        angel,
+        'オトナリノテンシサマニイツノマニカダメニンゲンニサレテイタケン007',
+        angel,
+      ),
+    ).toBe('オトナリノテンシサマニイツノマニカダメニンゲンニサレテイタケン007');
+    expect(numbersAgree('魔王学院の不適合者7', 'マオウガクインノフテキゴウシャ008')).toBe(false);
   });
 
   it('keeps an author reading for the same people in order', () => {

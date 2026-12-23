@@ -9,7 +9,9 @@
  * - it is a reading: after NFKC no hiragana or kanji, at least 60 % katakana (a file-name sort
  *   such as 「…の磨き方 (PHPビジネス新書) - 和田秀樹」 is not one and still follows the title);
  * - a title: the change is cosmetic (equal once width, spaces, brackets and punctuation are
- *   folded) and every kana run of the new title (2+ characters) appears in the reading in order;
+ *   folded), every kana run of the new title (2+ characters) appears in the reading in order,
+ *   and the reading's numbers are exactly the title's (live dry run of 2026-12-23: 580 readings
+ *   carried another number, such as the series place 「…06」 on このすば 5, or none);
  * - authors: the same people in the same order (names equal once folded), one reading part per
  *   author, each name's kana in its part.
  * Anything else follows the new value as before (a title that really changes, other people).
@@ -75,6 +77,16 @@ export function kanaInOrder(text: string, reading: string): boolean {
 }
 
 /**
+ * The numbers of `text` and of `reading` are the same (digit runs after NFKC, leading zeros
+ * dropped, in order): 「…7」 and 「…007」 agree, 「…7」 and 「…008」 or a reading with no number don't.
+ */
+export function numbersAgree(text: string, reading: string): boolean {
+  const nums = (s: string): string =>
+    (nf(s).match(/\d+/gu) ?? []).map((d) => String(Number(d))).join(',');
+  return nums(text) === nums(reading);
+}
+
+/**
  * The title sort a stage's title write keeps: Calibre's current sort when it is a reading proven
  * right for the new title (see above), else null (the default follows the new title).
  */
@@ -85,7 +97,9 @@ export function keptReadingForTitle(
 ): string | null {
   if (!isReading(currentSort)) return null;
   if (foldText(currentTitle) !== foldText(newTitle)) return null;
-  return kanaInOrder(newTitle, currentSort) ? currentSort : null;
+  return kanaInOrder(newTitle, currentSort) && numbersAgree(newTitle, currentSort)
+    ? currentSort
+    : null;
 }
 
 /**
@@ -102,5 +116,7 @@ export function keptReadingForAuthors(
   if (currentAuthors.some((a, i) => foldText(a) !== foldText(newAuthors[i]))) return null;
   const parts = currentAuthorSort.split(' & ');
   if (parts.length !== newAuthors.length) return null;
-  return newAuthors.every((n, i) => kanaInOrder(n, parts[i])) ? currentAuthorSort : null;
+  return newAuthors.every((n, i) => kanaInOrder(n, parts[i]) && numbersAgree(n, parts[i]))
+    ? currentAuthorSort
+    : null;
 }
