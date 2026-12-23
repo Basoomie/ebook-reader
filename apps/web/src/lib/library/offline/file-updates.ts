@@ -4,7 +4,8 @@
  * All rights reserved.
  */
 
-import type { LoadData } from '$lib/functions/file-loaders/types';
+import type { LoadData, LoadedEpub } from '$lib/functions/file-loaders/types';
+import { losesStoredParts } from '$lib/functions/file-loaders/epub/missing-files';
 import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 import type { CalibreLink } from '$lib/library/library-db';
 
@@ -27,6 +28,8 @@ import type { CalibreLink } from '$lib/library/library-db';
  *     (saved before Season 2) is reset first, so it can't be pulled over the new text;
  *   - a matched copy without a hash on its link whose text differs: left as it is (its
  *     backup may come from another device's import settings), the current hash adopted.
+ * A file that lacks something the copy here has (a page, a picture, the stylesheet, the
+ * chapters) never replaces it: the copy and its link stay, and the next check looks again.
  * Books open in the reader are skipped until the next check. Nothing is ever deleted; a
  * failure leaves the copy and the link as they were.
  */
@@ -35,6 +38,9 @@ export interface StoredRow {
   title: string;
   elementHtml: string;
   htmlBackup?: string;
+  blobs?: Record<string, unknown>;
+  styleSheet?: string;
+  sections?: { parentChapter?: string }[];
 }
 
 export interface FileUpdateDeps {
@@ -46,7 +52,7 @@ export interface FileUpdateDeps {
   /** The saved place (bookmark) of a local book, if any. */
   getPlace(localId: number): Promise<number | null>;
   /** The existing EPUB loader with this device's import settings. */
-  loadEpub(file: File): Promise<LoadData>;
+  loadEpub(file: File): Promise<LoadedEpub>;
   /** The saved place in the new text (place-remap.ts). */
   remapPlace(oldHtml: string, newHtml: string, position: number): number;
   replace(
@@ -149,7 +155,7 @@ async function updateOne(
   const row = await deps.getRow(link.localId);
   if (!row || !row.elementHtml) return 'skipped';
   const { blob, etag } = await deps.api.downloadFile(link.bookId, signal);
-  const content = await deps.loadEpub(
+  const { missing, ...content } = await deps.loadEpub(
     new File([blob], 'book.epub', { type: 'application/epub+zip' })
   );
   const matched = deps.isMatched(row.elementHtml);
@@ -157,6 +163,15 @@ async function updateOne(
   if (storedText === content.elementHtml) {
     await deps.putLink({ ...link, fileSha256: sha256, fileEtag: etag ?? link.fileEtag });
     return 'sameText';
+  }
+  if (
+    missing &&
+    losesStoredParts({ ...row, elementHtml: storedText || row.elementHtml }, content, missing)
+  ) {
+    deps.warn(
+      `"${link.calibreTitle}": the library's new file is incomplete (${missing.map((f) => f.href).join(', ')}); the copy here is kept`
+    );
+    return 'skipped';
   }
   if (matched && !link.fileSha256) {
     // Can't tell a changed file from another device's import settings: keep the copy.

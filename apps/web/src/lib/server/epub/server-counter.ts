@@ -89,7 +89,7 @@ export async function countEpubForServer(
   const { characters, sections, words } = await countEpubBlob(
     epub,
     options,
-    { imageData: false },
+    { imageData: false, missingFiles: 'skip-files' },
     countOptions
   );
 

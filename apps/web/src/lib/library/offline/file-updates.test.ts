@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { LoadData } from '$lib/functions/file-loaders/types';
+import type { LoadedEpub } from '$lib/functions/file-loaders/types';
 import { LibraryApiError } from '$lib/library/api';
 import type { CalibreLink } from '$lib/library/library-db';
 import { updateChangedFiles, type FileUpdateDeps, type StoredRow } from './file-updates';
@@ -34,7 +34,7 @@ function link(over: Partial<CalibreLink> = {}): CalibreLink {
   };
 }
 
-function content(html: string, characters = 120): LoadData {
+function content(html: string, characters = 120): LoadedEpub {
   return {
     title: 'New EPUB title',
     styleSheet: '',
@@ -45,14 +45,14 @@ function content(html: string, characters = 120): LoadData {
     characters,
     lastBookModified: 1,
     lastBookOpen: 0
-  } as LoadData;
+  } as LoadedEpub;
 }
 
 function setup(opts: {
   links?: CalibreLink[];
   server?: Record<string, { sha256: string | null; etag: string | null }>;
   row?: StoredRow;
-  file?: LoadData;
+  file?: LoadedEpub;
   place?: number | null;
   match?: { file: string | null } | null;
   open?: boolean;
@@ -121,6 +121,24 @@ describe('a library file that changed', () => {
     });
     expect((await updateChangedFiles(deps)).sameText).toBe(1);
     expect(calls.replaced).toEqual([]);
+  });
+
+  it('a new file that lacks a page never replaces the whole copy here', async () => {
+    const { deps, links, calls } = setup({
+      file: { ...content('<p>new text</p>'), missing: [{ href: 'p-014.xhtml', kind: 'page' }] }
+    });
+    expect((await updateChangedFiles(deps)).skipped).toBe(1);
+    expect(calls.replaced).toEqual([]);
+    expect(links.get('b1')?.fileSha256).toBe(H1);
+    expect(calls.warnings[0]).toContain('p-014.xhtml');
+  });
+
+  it('a new file that lacks only what the copy here lacks too replaces it', async () => {
+    const { deps, calls } = setup({
+      file: { ...content('<p>new text</p>'), missing: [{ href: 'a.jpg', kind: 'picture' }] }
+    });
+    expect((await updateChangedFiles(deps)).replaced).toBe(1);
+    expect(calls.replaced).toHaveLength(1);
   });
 
   it('different text: replaced in place with the place found again, link updated', async () => {

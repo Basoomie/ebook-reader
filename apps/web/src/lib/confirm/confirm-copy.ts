@@ -395,6 +395,23 @@ export function openOwnCopyCopy(q: {
   };
 }
 
+/** Opening a library book whose file lacks some of its pages. */
+export function openDamagedBookCopy(q: { title: string; pages: readonly string[] }): ConfirmCopy {
+  const n = q.pages.length;
+  const names = q.pages.slice(0, 5).map((page) => page.split('/').pop() || page);
+  const more = n - names.length;
+
+  return {
+    title: 'Open a damaged book?',
+    message: [
+      `The library's file of "${q.title}" lacks ${n === 1 ? 'a page' : `${n} pages`}: ${names.join(', ')}${more ? ` and ${more} more` : ''}. ${n === 1 ? 'It' : 'Each'} may be a picture or a whole chapter.`,
+      'You can read the rest, with a notice at each gap. If the library has another copy of this book, open that one instead.'
+    ],
+    confirmLabel: 'Open anyway',
+    danger: false
+  };
+}
+
 /** WP7b: a migrated placeholder becomes the library copy with another count. */
 export function openLibraryCopyCopy(q: {
   title: string;

@@ -6,6 +6,13 @@
 
 import { BlobReader, BlobWriter, TextWriter, ZipReader } from '@zip.js/zip.js';
 import { isOPFType, type EpubContent, type EpubOPFContent } from './types';
+import {
+  missingFileKind,
+  missingPageHtml,
+  readingOrderHrefs,
+  type MissingEpubFile,
+  type MissingFilesMode
+} from './missing-files';
 
 import type { Entry } from '@zip.js/zip.js';
 import { XMLParser } from 'fast-xml-parser';
@@ -21,15 +28,30 @@ export interface ExtractEpubOptions {
    * The reader's import never sets this.
    */
   imageData?: boolean;
+  /** What to do about files the book lists but doesn't contain (missing-files.ts). */
+  missingFiles?: MissingFilesMode;
+}
+
+/** A listed name in web-address form ("a%20b.html"), as the file's own name ("a b.html"). */
+function decodeHref(href: string) {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
 }
 
 export default async function extractEpub(blob: Blob, options: ExtractEpubOptions = {}) {
   const skipImageData = options.imageData === false;
+  const missingFiles = options.missingFiles ?? 'refuse';
   const reader = new ZipReader(new BlobReader(blob));
   // get all entries from the zip
   const entries = await reader.getEntries();
 
   const result: Record<string, string | Blob> = {};
+  const missing: MissingEpubFile[] = [];
+  /** The file's own name of an entry whose listed name is not it (by listed name). */
+  const entryNames: Record<string, string> = {};
   let contentsDirectory = '';
   let contents!: EpubContent | EpubOPFContent;
   if (entries.length) {
@@ -55,16 +77,35 @@ export default async function extractEpub(blob: Blob, options: ExtractEpubOption
 
     contents = parser.parse(contentsXml);
 
+    let pages: Set<string> | undefined;
+
     await Promise.all(
       (isOPFType(contents)
         ? contents['opf:package']['opf:manifest']['opf:item']
         : contents.package.manifest.item
       ).map(async (item) => {
         const fileRelativePath = item['@_href'];
-        const entry = fileMap[path.join(contentsDirectory, fileRelativePath)];
+        let entry = fileMap[path.join(contentsDirectory, fileRelativePath)];
 
         if (!entry) {
-          throw new Error(`item ${fileRelativePath} not found`);
+          const entryName = path.join(contentsDirectory, decodeHref(fileRelativePath));
+
+          entry = fileMap[entryName];
+          if (entry) entryNames[fileRelativePath] = entryName;
+        }
+
+        if (!entry) {
+          pages ??= readingOrderHrefs(contents);
+
+          const kind = missingFileKind(fileRelativePath, item['@_media-type'], pages);
+
+          if (missingFiles === 'refuse' || (kind === 'page' && missingFiles !== 'mark-pages')) {
+            throw new Error(`item ${fileRelativePath} not found`);
+          }
+
+          missing.push({ href: fileRelativePath, kind });
+          if (kind === 'page') result[fileRelativePath] = missingPageHtml(fileRelativePath);
+          return;
         }
 
         if (entry.getData && !entry.directory) {
@@ -87,6 +128,8 @@ export default async function extractEpub(blob: Blob, options: ExtractEpubOption
   return {
     contentsDirectory,
     contents,
-    result
+    result,
+    missing,
+    entryNames
   };
 }

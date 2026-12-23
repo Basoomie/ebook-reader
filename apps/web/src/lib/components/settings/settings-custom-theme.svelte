@@ -11,9 +11,11 @@
   import SettingsCustomThemeInput from '$lib/components/settings/settings-custom-theme-input.svelte';
   import {
     customThemes$,
+    darkTheme$,
     fontFamilyGroupOne$,
     fontFamilyGroupTwo$,
     fontSize$,
+    lightTheme$,
     theme$
   } from '$lib/data/store';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
@@ -23,12 +25,16 @@
     THEME_COLOR_KEYS,
     type CustomTheme,
     type CustomThemeValue,
-    type ThemeOption
+    type ThemeOption,
+    type ThemeTypography
   } from '$lib/data/theme-option';
+  import { LOOK_LANGUAGES, themeLook, withThemeLook } from '$lib/reader-language/theme-look';
   import { createEventDispatcher, onMount } from 'svelte';
 
   export let selectedTheme: string;
   export let existingThemes: ToggleOption<string>[] = [];
+  /** Above the reader's Appearance panel, when opened from it. */
+  export let zIndex: number | undefined = undefined;
 
   const dispatch = createEventDispatcher<{
     close: void;
@@ -75,12 +81,26 @@
   let themeName = '';
   let themeNameElm: HTMLInputElement;
 
-  // WP10d: a theme may carry a font and a size, applied when it becomes the active theme.
-  let includeFont = false;
-  let fontOne = $fontFamilyGroupOne$;
-  let fontTwo = $fontFamilyGroupTwo$;
-  let includeSize = false;
-  let size = $fontSize$;
+  // The font and size the theme sets for each language, used while it is the active theme.
+  // What isn't set starts from this device's own values.
+  interface LookForm {
+    includeFont: boolean;
+    fontOne: string;
+    fontTwo: string;
+    includeSize: boolean;
+    size: number;
+  }
+  const lookForm = (set: ThemeTypography): LookForm => ({
+    includeFont: !!(set.fontFamilyGroupOne || set.fontFamilyGroupTwo),
+    fontOne: set.fontFamilyGroupOne ?? $fontFamilyGroupOne$,
+    fontTwo: set.fontFamilyGroupTwo ?? $fontFamilyGroupTwo$,
+    includeSize: set.fontSize !== undefined,
+    size: set.fontSize ?? $fontSize$
+  });
+  const lookForms = (theme?: CustomTheme): Record<string, LookForm> =>
+    Object.fromEntries(LOOK_LANGUAGES.map(({ id }) => [id, lookForm(themeLook(theme, id))]));
+
+  let looks = lookForms();
 
   // Custom fonts: the server-synced ones (WP13).
   $: userFontNames = $customFontNames$;
@@ -96,29 +116,18 @@
   ];
   $: fontsTwo = [LocalFont.NOTOSANSJP, LocalFont.KZUDGOTHIC, LocalFont.SANSSERIF, ...userFontNames];
 
-  $: fontChoicesOne = fontsOne.includes(fontOne) ? fontsOne : [fontOne, ...fontsOne];
-  $: fontChoicesTwo = fontsTwo.includes(fontTwo) ? fontsTwo : [fontTwo, ...fontsTwo];
+  /** The fonts to choose from, with the one in use even when it isn't among them. */
+  const choices = (fonts: string[], current: string) =>
+    fonts.includes(current) ? fonts : [current, ...fonts];
 
   /** What the form holds, to tell whether anything was changed since it opened. */
   function snapshot() {
-    return JSON.stringify([
-      customTheme,
-      themeName,
-      includeFont,
-      fontOne,
-      fontTwo,
-      includeSize,
-      size
-    ]);
+    return JSON.stringify([customTheme, themeName, looks]);
   }
 
   let initial = '';
   let saved = false;
-  $: dirty =
-    !saved &&
-    !!initial &&
-    initial !==
-      JSON.stringify([customTheme, themeName, includeFont, fontOne, fontTwo, includeSize, size]);
+  $: dirty = !saved && !!initial && initial !== JSON.stringify([customTheme, themeName, looks]);
 
   $: themeStyle = `color: ${customTheme.fontColor.rgbaExpression}; background-color: ${customTheme.backgroundColor.rgbaExpression}`;
 
@@ -133,22 +142,13 @@
     customTheme = getThemeData(existingThemeObject);
     themeName = selectedTheme;
 
-    if (existingThemeObject.fontFamilyGroupOne || existingThemeObject.fontFamilyGroupTwo) {
-      includeFont = true;
-      fontOne = existingThemeObject.fontFamilyGroupOne || fontOne;
-      fontTwo = existingThemeObject.fontFamilyGroupTwo || fontTwo;
-    }
-
-    if (typeof existingThemeObject.fontSize === 'number') {
-      includeSize = true;
-      size = existingThemeObject.fontSize;
-    }
+    looks = lookForms(existingThemeObject);
     initial = snapshot();
   });
 
   function getThemeData(referenceObject: ThemeOption): Record<keyof ThemeOption, CustomThemeValue> {
     const result: any = {};
-    // Colours only: a WP10d theme can also hold a font and a size.
+    // Colours only: a theme can also hold a font and a size.
     const entries = THEME_COLOR_KEYS.map((key) => [key, referenceObject[key]] as const);
 
     for (let index = 0, { length } = entries; index < length; index += 1) {
@@ -224,45 +224,42 @@
       return;
     }
 
-    const newTheme: any = {};
+    const colors: any = {};
     const entries = [...Object.entries(customTheme)];
 
     for (let index = 0, { length } = entries; index < length; index += 1) {
       const [key, value] = entries[index];
 
-      newTheme[key] = value.rgbaExpression;
+      colors[key] = value.rgbaExpression;
     }
 
-    if (includeFont) {
-      newTheme.fontFamilyGroupOne = fontOne;
-      newTheme.fontFamilyGroupTwo = fontTwo;
+    const { languages } = $customThemes$[selectedTheme] ?? {};
+    let newTheme: CustomTheme = languages ? { ...colors, languages } : colors;
+
+    for (const { id: language } of LOOK_LANGUAGES) {
+      const form = looks[language];
+
+      newTheme = withThemeLook(newTheme, language, {
+        ...(form.includeFont
+          ? { fontFamilyGroupOne: form.fontOne, fontFamilyGroupTwo: form.fontTwo }
+          : {}),
+        ...(form.includeSize && Number(form.size) > 0 ? { fontSize: Number(form.size) } : {})
+      });
     }
 
-    if (includeSize && Number(size) > 0) {
-      newTheme.fontSize = Number(size);
-    }
-
-    if (selectedTheme && selectedTheme !== themeName) {
-      delete $customThemes$[selectedTheme];
-    }
-
-    const wasActive = $theme$ === themeName;
-
-    $customThemes$ = { ...$customThemes$, ...{ [themeName]: newTheme as CustomTheme } };
+    $customThemes$ = { ...$customThemes$, [themeName]: newTheme };
     $theme$ = themeName;
 
-    // Switching applies a theme's font and size (appearance-effects.ts); the theme that is
-    // already active is not switched to, so apply them here.
-    if (wasActive) {
-      if (includeFont) {
-        $fontFamilyGroupOne$ = fontOne;
-        $fontFamilyGroupTwo$ = fontTwo;
-      }
+    // A renamed theme: the old name goes once the new one is in use, so the page never shows
+    // without a theme in between.
+    if (selectedTheme && selectedTheme !== themeName) {
+      if ($lightTheme$ === selectedTheme) $lightTheme$ = themeName;
+      if ($darkTheme$ === selectedTheme) $darkTheme$ = themeName;
 
-      if (includeSize && Number(size) > 0) {
-        $fontSize$ = Number(size);
-      }
+      const { [selectedTheme]: _old, ...others } = $customThemes$;
+      $customThemes$ = others;
     }
+
     saved = true;
     dispatch('close');
   }
@@ -299,6 +296,7 @@
   subtitle={editing ? selectedTheme : ''}
   size="md"
   {dirty}
+  {zIndex}
   testid="custom-theme-dialog"
   on:close={() => dispatch('close')}
 >
@@ -364,57 +362,77 @@
     </div>
   </ModalSection>
 
-  <ModalSection title="Font" hint="Applied when you switch to this theme.">
+  <ModalSection
+    title="Font"
+    hint="Used while this theme is on. Your own font and size come back with another theme."
+  >
     <div>
-      <div class="c-modal-row">
-        <div class="c-modal-row-main c-modal-row-title" id="{id}-font">Include a font</div>
-        <SettingSwitch
-          bind:checked={includeFont}
-          labelledby="{id}-font"
-          testid="theme-include-font"
-        />
-      </div>
-      {#if includeFont}
-        <div class="grid gap-2 pb-3 sm:grid-cols-2">
-          <label class="c-modal-field">
-            <span class="c-modal-label">Font (Group 1)</span>
-            <select class="c-input w-full pr-10" bind:value={fontOne} data-testid="theme-font-one">
-              {#each fontChoicesOne as font (font)}
-                <option value={font}>{font}</option>
-              {/each}
-            </select>
-          </label>
-          <label class="c-modal-field">
-            <span class="c-modal-label">Font (Group 2)</span>
-            <select class="c-input w-full pr-10" bind:value={fontTwo} data-testid="theme-font-two">
-              {#each fontChoicesTwo as font (font)}
-                <option value={font}>{font}</option>
-              {/each}
-            </select>
-          </label>
-        </div>
-      {/if}
-      <div class="c-modal-row">
-        <div class="c-modal-row-main c-modal-row-title" id="{id}-size">Include a font size</div>
-        <SettingSwitch
-          bind:checked={includeSize}
-          labelledby="{id}-size"
-          testid="theme-include-size"
-        />
-      </div>
-      {#if includeSize}
-        <label class="c-modal-field pb-1">
-          <span class="c-modal-label">Font size</span>
-          <input
-            class="c-input w-32"
-            type="number"
-            min="1"
-            step="1"
-            bind:value={size}
-            data-testid="theme-font-size"
+      {#each LOOK_LANGUAGES as language (language.id)}
+        {#if LOOK_LANGUAGES.length > 1}
+          <div class="c-modal-label pt-2">{language.label}</div>
+        {/if}
+        <div class="c-modal-row">
+          <div class="c-modal-row-main c-modal-row-title" id="{id}-font-{language.id}">
+            Include a font
+          </div>
+          <SettingSwitch
+            bind:checked={looks[language.id].includeFont}
+            labelledby="{id}-font-{language.id}"
+            testid="theme-include-font"
           />
-        </label>
-      {/if}
+        </div>
+        {#if looks[language.id].includeFont}
+          <div class="grid gap-2 pb-3 sm:grid-cols-2">
+            <label class="c-modal-field">
+              <span class="c-modal-label">Font (Group 1)</span>
+              <select
+                class="c-input w-full pr-10"
+                bind:value={looks[language.id].fontOne}
+                data-testid="theme-font-one"
+              >
+                {#each choices(fontsOne, looks[language.id].fontOne) as font (font)}
+                  <option value={font}>{font}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="c-modal-field">
+              <span class="c-modal-label">Font (Group 2)</span>
+              <select
+                class="c-input w-full pr-10"
+                bind:value={looks[language.id].fontTwo}
+                data-testid="theme-font-two"
+              >
+                {#each choices(fontsTwo, looks[language.id].fontTwo) as font (font)}
+                  <option value={font}>{font}</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+        {/if}
+        <div class="c-modal-row">
+          <div class="c-modal-row-main c-modal-row-title" id="{id}-size-{language.id}">
+            Include a font size
+          </div>
+          <SettingSwitch
+            bind:checked={looks[language.id].includeSize}
+            labelledby="{id}-size-{language.id}"
+            testid="theme-include-size"
+          />
+        </div>
+        {#if looks[language.id].includeSize}
+          <label class="c-modal-field pb-1">
+            <span class="c-modal-label">Font size</span>
+            <input
+              class="c-input w-32"
+              type="number"
+              min="1"
+              step="1"
+              bind:value={looks[language.id].size}
+              data-testid="theme-font-size"
+            />
+          </label>
+        {/if}
+      {/each}
     </div>
   </ModalSection>
 
