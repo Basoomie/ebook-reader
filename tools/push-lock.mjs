@@ -12,6 +12,7 @@
 // another machine). A holder gives it back when it is done; a push through the pre-push hook
 // leaves it with git's own process, so it is held until that push has landed or failed.
 import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 
 export const LOCK_REF = 'refs/push-lock/main';
@@ -87,11 +88,41 @@ function alive(pid) {
   }
 }
 
+/**
+ * Main's newest commit, fetched. A plain fetch of main also writes refs/remotes/<remote>/main,
+ * which every worktree shares, so sessions fetching at once failed like the lock's readers did.
+ * This fetch writes no ref; the shared one is then moved forward if no other session is at it.
+ */
+export function fetchMain(remote) {
+  const main = git(['ls-remote', '--exit-code', remote, 'refs/heads/main']).split(/\s+/)[0];
+  const args = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap='];
+  for (;;) {
+    try {
+      git([...args, remote, 'refs/heads/main']);
+      break;
+    } catch (e) {
+      // Another session stored the same file at the same moment (Windows): it is there, go on
+      // with the rest. Any other failure stops the push.
+      const file = (/unable to write file (.+): Permission denied/.exec(e.stderr) || [])[1];
+      if (!file || !fs.existsSync(file)) throw e;
+    }
+  }
+  try {
+    const shared = `refs/remotes/${remote}/main`;
+    const old = git(['rev-parse', '--verify', '--quiet', shared]);
+    git(['merge-base', '--is-ancestor', old, main]);
+    if (old !== main) git(['update-ref', shared, main, old]);
+  } catch {
+    // Another session is writing it, or has written a newer one: it only picks a new branch's
+    // starting point for the checks (push-gate.mjs).
+  }
+  return main;
+}
+
 function inMain(remote, sha) {
   if (!sha) return false;
   try {
-    git(['fetch', '--quiet', '--no-tags', remote, 'main']);
-    git(['merge-base', '--is-ancestor', sha, 'FETCH_HEAD']);
+    git(['merge-base', '--is-ancestor', sha, fetchMain(remote)]);
     return true;
   } catch {
     return false;
