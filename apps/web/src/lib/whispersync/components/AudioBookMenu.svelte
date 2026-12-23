@@ -1,5 +1,6 @@
 <script lang="ts">
   // vendored from ttu-whispersync — MIT License — https://github.com/Renji-XD/ttu-whispersync
+  import { lookStorageKey } from '$lib/reader-language/book-look';
   import PanelDismiss from '$lib/components/modal/panel-dismiss.svelte';
   import ActionButtonList from './ActionButtonList.svelte';
   import Audiobook from './Audiobook.svelte';
@@ -108,9 +109,9 @@
   const sideMenuWidthKey = 'ttu-whispersync-side-menu-width';
   const supportsFileSystem = 'showOpenFilePicker' in window;
   const isVertical =
-    (window.localStorage.getItem('writingMode') || 'vertical-rl') === 'vertical-rl';
+    (window.localStorage.getItem(lookStorageKey('writingMode')) || 'vertical-rl') === 'vertical-rl';
   const isPaginated = (window.localStorage.getItem('viewMode') || 'paginated') === 'paginated';
-  const firstDimensionMargin = `-${window.localStorage.getItem('firstDimensionMargin') || 0}px`;
+  const firstDimensionMargin = `-${window.localStorage.getItem(lookStorageKey('firstDimensionMargin')) || 0}px`;
   const readerIntersectionObserver: IntersectionObserver | undefined = isPaginated
     ? undefined
     : new IntersectionObserver(onIntersection, {

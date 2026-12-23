@@ -56,31 +56,15 @@
     bookReaderKeybindMap$,
     database,
     enableTapEdgeToFlip$,
-    enableTextJustification$,
-    enableTextWrapPretty$,
-    firstDimensionMargin$,
-    fontFamilyGroupOne$,
-    fontFamilyGroupTwo$,
-    fontSize$,
-    furiganaStyle$,
-    hideFurigana$,
     hideSpoilerImage$,
     multiplier$,
-    pageColumns$,
-    prioritizeReaderStyles$,
-    secondDimensionMaxValue$,
     showFooterChapterCharacterCounter$,
     showFooterChapterPercentage$,
-    textIndentation$,
-    textMarginValue$,
     theme$,
     trackerAutostartTime$,
     trackerLongPressTime$,
-    verticalMode$,
-    writingMode$,
     viewMode$,
     selectionToBookmarkEnabled$,
-    lineHeight$,
     skipKeyDownListener$,
     confirmClose$,
     verticalCustomReadingPosition$,
@@ -103,9 +87,6 @@
     statsWeekStart$,
     speedGoalMinMinutes$,
     showPercentage$,
-    enableVerticalFontKerning$,
-    enableFontVPAL$,
-    verticalTextOrientation$,
     zenMode$,
     mouseDragPageTurn$,
     mouseDragThreshold$,
@@ -126,6 +107,29 @@
     pacerIdleMinutes$,
     pacerTextlessPageSeconds$
   } from '$lib/data/store';
+  import {
+    enableTextJustification$,
+    enableTextWrapPretty$,
+    firstDimensionMargin$,
+    fontFamilyGroupOne$,
+    fontFamilyGroupTwo$,
+    fontSize$,
+    furiganaStyle$,
+    hideFurigana$,
+    pageColumns$,
+    prioritizeReaderStyles$,
+    secondDimensionMaxValue$,
+    textIndentation$,
+    textMarginValue$,
+    verticalMode$,
+    writingMode$,
+    lineHeight$,
+    enableVerticalFontKerning$,
+    enableFontVPAL$,
+    verticalTextOrientation$,
+    lookOfLanguage,
+    useLook
+  } from '$lib/reader-language/book-look';
   import HighlightBar from '$lib/components/book-reader/highlight-bar.svelte';
   import NotesPanel from '$lib/components/book-reader/notes-panel.svelte';
   import NoteEditorDialog from '$lib/components/book-reader/note-editor-dialog.svelte';
@@ -585,6 +589,9 @@
         await localStorageHandler.updateLastRead(bookData);
         // WP7b: remember the book for "Opening the app: Last book", whatever page opened it.
         database.putLastItem(bookData.id).catch(() => {});
+
+        // The look settings of the book's language (Japanese's for every book until another has its own).
+        useLook(lookOfLanguage(bookData.language));
 
         if (bookData.language) {
           document.documentElement.lang = bookData.language;

@@ -16,21 +16,23 @@
     customThemes$,
     darkTheme$,
     einkMode$,
-    firstDimensionMargin$,
     followSystemTheme$,
+    lightTheme$,
+    theme$,
+    viewMode$
+  } from '$lib/data/store';
+  import {
+    firstDimensionMargin$,
     fontFamilyGroupOne$,
     fontFamilyGroupTwo$,
     fontSize$,
     furiganaStyle$,
     hideFurigana$,
-    lightTheme$,
     lineHeight$,
     secondDimensionMaxValue$,
     textIndentation$,
-    theme$,
-    viewMode$,
     writingMode$
-  } from '$lib/data/store';
+  } from '$lib/reader-language/book-look';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { availableThemes } from '$lib/data/theme-option';
   import { ViewMode } from '$lib/data/view-mode';

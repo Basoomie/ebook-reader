@@ -11,11 +11,11 @@
   import { logger } from '$lib/data/logger';
   import {
     disableWheelNavigation$,
-    firstDimensionMargin$,
     selectionToBookmarkEnabled$,
     skipKeyDownListener$,
     swipeThreshold$
   } from '$lib/data/store';
+  import { firstDimensionMargin$ } from '$lib/reader-language/book-look';
   import { clearRange, createRange, pulseElement } from '$lib/functions/range-util';
   import { iffBrowser } from '$lib/functions/rxjs/iff-browser';
   import { getExternalTargetElement, isMobile$ } from '$lib/functions/utils';
