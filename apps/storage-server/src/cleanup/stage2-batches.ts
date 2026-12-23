@@ -24,6 +24,8 @@ import path from 'path';
 import { snapshotFile } from '../calibre/indexer';
 import { parseCalibreDate } from '../calibre/ingest';
 import { currentCalibreEpub, liveTitleSort } from '../calibre/live-lookup';
+import { lookupLiveBook } from '../calibre/live-book';
+import { foldText, keptReadingForAuthors, keptReadingForTitle } from './sort-readings';
 import { getLibrary } from '../calibre/libraries';
 import { readSourceFile, resolveInside, statFile } from '../calibre/source-fs';
 import { BatchError, type BatchRow, type BatchService, type ItemState } from './batches';
@@ -1168,6 +1170,9 @@ export class Stage2Batches {
       illustrators: book.illustrators ?? [],
       hasCover: book.hasCover,
       lastModified: book.lastModified,
+      // A title sort change (the sort readings' restore, data-repair.ts): its base as the reader's
+      // copy of Calibre holds it; the write checks it again against the live metadata.db.
+      ...(r.field === 'sort' && book.titleSort !== null ? { titleSort: book.titleSort } : {}),
     };
     if (r.field === 'cover' && this.stage === 4) {
       // The store's picture: Calibre's cover as the analysis saw it (has one or not, untouched).
@@ -1365,10 +1370,17 @@ export class Stage2Batches {
    * since calibredb can't list it through the content server (calibre 9.18 refuses --template
    * for a remote library; found in the real-calibre e2e).
    */
-  private withLiveSort(batch: BatchRow, current: Current, rows: ItemRow[]): Current {
+  private withLiveSort(
+    batch: BatchRow,
+    current: Current,
+    rows: ItemRow[],
+    /** Read on the lookup thread by the route (liveSortFor); undefined: not read there. */
+    live?: string | null,
+  ): Current {
+    if (!rows.some((r) => r.field === 'sort' || r.field === 'title')) return current;
+    if (live !== undefined) return live === null ? current : { ...current, titleSort: live };
     // Also for a title edit: a reading kept beside a new title is read here (keptTitleSort).
-    if (this.stage !== EDIT_STAGE || !rows.some((r) => r.field === 'sort' || r.field === 'title'))
-      return current;
+    if (this.stage !== EDIT_STAGE) return current;
     if (!current.uuid) return current;
     let dir: string;
     try {
@@ -1378,6 +1390,53 @@ export class Stage2Batches {
     }
     const sort = liveTitleSort(dir, current.uuid, rows[0]?.calibre_id);
     return sort === null ? current : { ...current, titleSort: sort };
+  }
+
+  /**
+   * Calibre's title sort for the book's verify or written step, read from the live metadata.db
+   * on the lookup thread (live-book.ts; calibredb can't list it through the content server):
+   * needed for a sort change (its base and its result) and for a title change that may keep
+   * its reading (sort-readings.ts: a cosmetic change; any title edit). undefined: not needed;
+   * null: needed but unread. A stage's write that needs it and can't read it is answered 503,
+   * so the sidecar asks again (the reading is never lost to a failed read).
+   */
+  async liveSortFor(
+    batchId: string,
+    calibreId: number,
+    listed: ListedBook | null,
+    /** 'written': only a sort change's result is checked (a title's sort was sent already). */
+    step: 'verify' | 'written' = 'verify',
+  ): Promise<string | null | undefined> {
+    const { batch, rows } = this.requireBook(batchId, calibreId);
+    if (!listed) return undefined;
+    const cur = parseListed(listed);
+    if (!cur.uuid) return undefined;
+    const edit = this.stage === EDIT_STAGE;
+    const done: ItemState[] = ['written', 'failed', 'skipped', 'restored'];
+    const needed = rows.some(
+      (r) =>
+        !done.includes(r.state) &&
+        r.calibre_uuid === cur.uuid &&
+        (r.field === 'sort' ||
+          (r.field === 'title' &&
+            step === 'verify' &&
+            batch.kind === 'apply' &&
+            (edit || foldText(cur.title) === foldText(JSON.parse(r.new_json) as string)))),
+    );
+    if (!needed) return undefined;
+    let sort: string | null = null;
+    try {
+      const book = await lookupLiveBook(path.join(this.libDir(batch.libraryId), 'metadata.db'), {
+        uuid: cur.uuid,
+        calibreId,
+      });
+      sort = book ? book.sort : null;
+    } catch {
+      sort = null;
+    }
+    if (sort === null && !edit)
+      throw new BatchError(503, 'sort_unread', "Calibre's title sort couldn't be read; try again");
+    return sort;
   }
 
   /**
@@ -1427,9 +1486,10 @@ export class Stage2Batches {
     oldCoverPath: string | null = null,
     now = Date.now(),
     coverKept: CoverKept = { kept: null, error: null },
+    liveSort?: string | null,
   ): VerifyAnswer {
     const { batch, rows } = this.requireBook(batchId, calibreId);
-    const current = listed ? this.withLiveSort(batch, parseListed(listed), rows) : null;
+    const current = listed ? this.withLiveSort(batch, parseListed(listed), rows, liveSort) : null;
     const answer: VerifyAnswer = {
       action: 'none',
       fields: [],
@@ -1612,6 +1672,24 @@ export class Stage2Batches {
         }
       }
     }
+    const kept: {
+      sort?: { old: string; new: string };
+      author_sort?: { old: string; new: string };
+    } = {};
+    if (!edit && r.field === 'title' && !open('sort')) {
+      // A stage's title write keeps a reading proven right for the new title (sort-readings.ts;
+      // D5 sent the plain title: 3,356 publisher readings lost, measured 2026-12-23). A sort the
+      // stage chose itself (not the default) is sent as before.
+      const chosen = typeof extra.sort === 'string' && extra.sort !== titleSort(newV as string);
+      if (!chosen && cur.titleSort !== undefined) {
+        const reading = keptReadingForTitle(cur.title, cur.titleSort, newV as string);
+        if (reading !== null) extra.sort = reading;
+        kept.sort = {
+          old: cur.titleSort,
+          new: reading ?? (typeof extra.sort === 'string' ? extra.sort : titleSort(newV as string)),
+        };
+      }
+    }
     if (this.stage === 4 || edit) {
       // calibredb takes a field once per write: the reading goes with the authors (sent empty
       // without one, so Calibre computes its own instead of keeping a stale sort: lessons 2).
@@ -1631,10 +1709,28 @@ export class Stage2Batches {
             : '';
       }
     }
+    if (!edit && r.field === 'authors' && !open('author_sort')) {
+      // A stage's authors write keeps the reading of the same people (sort-readings.ts); else
+      // sent empty as before, so Calibre computes one for the new authors.
+      const sent = typeof extra.author_sort === 'string' ? extra.author_sort : '';
+      if (sent === '') {
+        const reading = keptReadingForAuthors(cur.authors, cur.authorSort ?? '', newV as string[]);
+        if (reading !== null) {
+          extra.author_sort = reading;
+          kept.author_sort = { old: cur.authorSort ?? '', new: reading };
+        }
+      }
+    }
     answer.fields.push(
       ...fieldArgs(r.field, newV, extra, this.illustratorSeparator(batch.libraryId)),
     );
-    this.setItem(r.item_id, 'verified', null, { ...seen, oldValue: matched.value }, now);
+    this.setItem(
+      r.item_id,
+      'verified',
+      null,
+      { ...seen, oldValue: matched.value, ...(kept.sort || kept.author_sort ? { kept } : {}) },
+      now,
+    );
     push('verified', null);
   }
 
@@ -1773,10 +1869,16 @@ export class Stage2Batches {
   }
 
   /** After the write: what Calibre shows decides each field. */
-  writtenReport(batchId: string, calibreId: number, report: WrittenReport, now = Date.now()) {
+  writtenReport(
+    batchId: string,
+    calibreId: number,
+    report: WrittenReport,
+    now = Date.now(),
+    liveSort?: string | null,
+  ) {
     const { batch, rows } = this.requireBook(batchId, calibreId);
     const current = report.current
-      ? this.withLiveSort(batch, parseListed(report.current), rows)
+      ? this.withLiveSort(batch, parseListed(report.current), rows, liveSort)
       : null;
     const pending: string[] = [];
     const out: { itemId: number; field: string; state: ItemState }[] = [];
@@ -1863,7 +1965,14 @@ export class Stage2Batches {
     if (this.stage === EDIT_STAGE) return this.writtenEdit(batch, r, current, oldCoverPath, now);
     const ev = JSON.parse(r.evidence_json) as Evidence2;
     // The value Calibre had when the sidecar verified the book (normally the analysed one).
-    const seen = JSON.parse(r.stage2_json ?? '{}') as { oldValue?: unknown; final?: string[] };
+    const seen = JSON.parse(r.stage2_json ?? '{}') as {
+      oldValue?: unknown;
+      final?: string[];
+      kept?: Record<string, { old: string; new: string }>;
+    };
+    // The sorts sent beside the value as the write saw them (Calibre's live title sort, a kept
+    // reading): Undo puts back what Calibre really had.
+    const undoExtra = { ...(ev.extra ?? {}), ...(seen.kept ?? {}) };
     const oldJson = 'oldValue' in seen ? JSON.stringify(seen.oldValue ?? null) : r.old_json;
     // Stage 5: the undo record is exactly what this write added and removed, and the applied
     // value every tag the cleanup has added to the book (one gone later was removed by the user).
@@ -1906,7 +2015,7 @@ export class Stage2Batches {
         r.field,
         oldJson,
         undoNew,
-        JSON.stringify(ev.extra ?? {}),
+        JSON.stringify(undoExtra),
         current.lastModified,
         r.field === 'cover' ? oldCoverPath : null,
         now,
