@@ -27,7 +27,7 @@
   import RatingStars from './rating-stars.svelte';
   import { CalibreEditApi, EditApiError, editUnreachable } from '$lib/calibre-edit/api';
   import {
-    LANGUAGES,
+    languageGroups,
     changedFields,
     dateInputValue,
     descriptionText,
@@ -71,6 +71,8 @@
     saved: { values: Partial<EditValues>; cover: string | null };
     series: void;
   }>();
+
+  const languageChoices = languageGroups();
 
   let form: EditForm | null = null;
   let loadError = '';
@@ -920,8 +922,13 @@
               })}
           >
             <option value="">(none)</option>
-            {#each LANGUAGES as l (l.code)}<option value={l.code}>{l.label}</option>{/each}
-            {#each (start?.languages ?? []).filter((c) => !LANGUAGES.some((l) => l.code === c)) as c (c)}
+            {#each languageChoices as group (group.title)}
+              <optgroup label={group.title}>
+                {#each group.languages as l (l.code)}<option value={l.code}>{l.label}</option
+                  >{/each}
+              </optgroup>
+            {/each}
+            {#each (start?.languages ?? []).filter((c) => !languageChoices.some( (g) => g.languages.some((l) => l.code === c) )) as c (c)}
               <option value={c}>{c}</option>
             {/each}
           </select>

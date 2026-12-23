@@ -86,6 +86,30 @@ describe('book-show-with', () => {
   });
 });
 
+describe('book-language', () => {
+  it('keeps a language code or none, for a book of the server', async () => {
+    const t = setup();
+    const a = await t.device('A');
+    const book = insertBook(t.db);
+    const change = (language: unknown, id = book) => ({
+      kind: 'book-language',
+      id,
+      updatedAt: Date.now(),
+      data: { language },
+    });
+    const results = await t.push(a.auth, [
+      change('grc'),
+      change('en-US'),
+      change('en', randomUUID()),
+    ]);
+    expect(results.map((r) => r.error?.code ?? r.status)).toEqual([
+      'applied',
+      'invalid_data',
+      'unknown_book',
+    ]);
+  });
+});
+
 describe('book-status, book-favorite, book-blur', () => {
   it('validates ids and payloads', async () => {
     const t = setup();

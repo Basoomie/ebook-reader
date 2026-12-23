@@ -73,6 +73,22 @@ describe('japaneseText and fileJapaneseIsbn', () => {
 });
 
 describe("another language's edition", () => {
+  it('a language the user set is no sign of one: nothing else is taken from it (2026-12-23)', () => {
+    const marked = (o: Partial<CalibreFacts> = {}) =>
+      cal({
+        languages: ['eng'],
+        publisher: 'Kodansha',
+        identifiers: { isbn: '9781975383169' },
+        ...o,
+      });
+    const names = (c: CalibreFacts) => proposeStage2(c, file()).map((p) => p.field);
+    for (const f of ['languages', 'publisher']) expect(names(marked())).toContain(f);
+    for (const f of ['languages', 'publisher', 'identifiers'])
+      expect(names(marked({ languageYours: true }))).not.toContain(f);
+    // A Chinese edition's ISBN still is one, whoever set the language.
+    expect(names(cal({ languages: ['eng'], languageYours: true }))).toContain('publisher');
+  });
+
   it("a Chinese edition's ISBN and publisher on a Japanese book give way to the file's", () => {
     const f = file({ identifiers: ['urn:isbn:9784062836029'] });
     expect(field(cal(), f, 'identifiers')).toMatchObject({

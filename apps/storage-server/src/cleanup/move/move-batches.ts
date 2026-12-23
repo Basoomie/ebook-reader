@@ -56,6 +56,8 @@ import {
   rekeyLanguageMoveBack,
   type BookIdentity,
 } from './rekey';
+import { markedLanguage } from '../edits/yours';
+import { ENGLISH_MARK, LANG_REASON_TEXT } from './language';
 import { moveKindOf, pauseMoveOf, type MoveKind } from './lang-state';
 
 /** What a move proposal (stage 11, field 'book') keeps as its evidence. */
@@ -273,10 +275,18 @@ export class MoveBatches {
     const libDir = this.libraryDir(libraryId);
     const skipped: { id: number; reason: string }[] = [];
     const ok: number[] = [];
+    /** Marked with another language since the selection: no sign of a changed library. */
+    let marked = 0;
     for (const c of candidates) {
       if (shouldStop()) return { batch: null, reason: null };
       const ev = JSON.parse(c.evidence_json) as MoveEvidence;
       const b = live.get(c.calibre_uuid);
+      const yours = kind === 'language' ? markedLanguage(this.db, libraryId, c.calibre_uuid) : null;
+      if (yours && yours !== ENGLISH_MARK) {
+        skipped.push({ id: c.id, reason: LANG_REASON_TEXT.yours });
+        marked++;
+        continue;
+      }
       if (!b || b.id !== c.calibre_id) {
         skipped.push({ id: c.id, reason: 'The book is no longer in Calibre' });
         continue;
@@ -296,7 +306,7 @@ export class MoveBatches {
       }
       ok.push(c.id);
     }
-    const share = (100 * skipped.length) / Math.max(cap, candidates.length);
+    const share = (100 * (skipped.length - marked)) / Math.max(cap, candidates.length);
     if (skipped.length > 0 && share > settings.libraryChangedPausePercent) {
       pauseMoveOf(
         this.db,

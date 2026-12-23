@@ -930,6 +930,15 @@ export class LibraryApi {
     return body.count;
   }
 
+  /** The language the user marked a book with, and where it stands in Calibre. */
+  async languageMark(id: string): Promise<{
+    language: string | null;
+    state: 'in_calibre' | 'waiting' | 'not_written' | 'reader_only';
+    reason: string | null;
+  }> {
+    return (await this.get(`/books/${encodeURIComponent(id)}/language-mark`)).json();
+  }
+
   /** Every book id of a list (select mode's Select All: also the books not loaded yet). */
   async bookIds(query: BookListQuery, options?: RequestOptions): Promise<string[]> {
     const qs = listParams(query).toString();

@@ -54,6 +54,7 @@ interface TermsBundle {
   isTagLabelMode(value: unknown): value is TagLabelMode;
   DEFAULT_TAG_LABEL_MODE: TagLabelMode;
   normalizeLangCode(code: string): string | null;
+  shortLangCode(code: string): string;
   bookLanguages(codes: readonly string[] | null | undefined): string[];
   languageName(code: string): string;
 }
@@ -72,6 +73,7 @@ export const bookTags = bundle.bookTags;
 export const isTagLabelMode = bundle.isTagLabelMode;
 export const DEFAULT_TAG_LABEL_MODE = bundle.DEFAULT_TAG_LABEL_MODE;
 export const normalizeLangCode = bundle.normalizeLangCode;
+export const shortLangCode = bundle.shortLangCode;
 export const bookLanguages = bundle.bookLanguages;
 export const languageName = bundle.languageName;
 export const labelGuard = bundle.labelGuard;

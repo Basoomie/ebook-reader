@@ -341,7 +341,9 @@ export class EditService {
       rows.push({ field: 'cover', base: ref.hasCover, value: { quarantine: extra.coverFrom } });
     }
     const confirm = (input.confirm ?? []).filter((f) =>
-      (['title', 'authors', 'illustrator', 'series', 'series_index'] as string[]).includes(f),
+      (
+        ['title', 'authors', 'illustrator', 'series', 'series_index', 'languages'] as string[]
+      ).includes(f),
     ) as UserFieldKey[];
     // Calibre rebuilds the folder and file names on every write (lessons 2), so the check runs
     // for any save, with the title and first author the book will have.

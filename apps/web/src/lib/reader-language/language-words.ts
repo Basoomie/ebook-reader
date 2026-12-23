@@ -10,6 +10,7 @@ import { languageLabel } from './language-looks';
 /** How a book's language was decided, in a few words (beside it in the Appearance panel). */
 export function languageFrom({ from }: BookLanguage): string {
   return {
+    mark: 'set by you',
     calibre: 'from Calibre',
     file: 'from the book’s file',
     text: 'from the text',
@@ -20,6 +21,7 @@ export function languageFrom({ from }: BookLanguage): string {
 /** The same as a sentence (the book's language window). */
 export function languageReason({ language, from, overruled }: BookLanguage): string {
   const name = languageLabel(language);
+  if (from === 'mark') return 'Set by you.';
   if (from === 'calibre') return 'Calibre says so.';
   if (from === 'file') return 'The book’s own file says so.';
   if (from === 'setting') {

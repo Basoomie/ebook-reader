@@ -10,6 +10,7 @@ import { getLibraryStore } from '$lib/library/library-db';
 import { getOfflineStore } from '$lib/library/offline/offline-db';
 import { bookIdForLocalBook, getSyncEngine } from '$lib/sync/sync-service';
 import { BookLanguageStore } from './book-language-db';
+import { getLanguageMark, setLanguageMark } from './language-mark';
 import { openedLanguage, type LanguageBook, type OpenedLanguage } from './opened-language';
 import { getShowWith, setShowWith } from './show-with';
 
@@ -31,6 +32,8 @@ export function openBookLanguage(book: LanguageBook): Promise<OpenedLanguage> {
     notes,
     bookId: bookIdForLocalBook,
     calibreLanguages,
+    mark: async (bookId) => getLanguageMark(await getSyncEngine(), bookId),
+    saveMark: async (bookId, language) => setLanguageMark(await getSyncEngine(), bookId, language),
     showWith: async (bookId) => getShowWith(await getSyncEngine(), bookId),
     unknown: () => unknownBookLanguage$.getValue(),
     parse: (html) => {
@@ -50,4 +53,13 @@ export async function saveShowWith(
 ): Promise<void> {
   if (book.bookId) await setShowWith(await getSyncEngine(), book.bookId, language);
   else await notes.note(book.localId, { showWith: language });
+}
+
+/** Marks the book's language; the server saves it to Calibre. Throws when not saved. */
+export async function saveLanguageMark(
+  book: { localId: number; bookId: string | null },
+  language: string
+): Promise<void> {
+  if (book.bookId) await setLanguageMark(await getSyncEngine(), book.bookId, language);
+  else await notes.note(book.localId, { mark: language });
 }

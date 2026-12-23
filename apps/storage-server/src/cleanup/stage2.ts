@@ -55,6 +55,7 @@ import {
 } from './stage2-snapshot';
 import { getStage, updateStage } from './stages';
 import { attachMarks } from './marks';
+import { markedLanguage } from './edits/yours';
 import { JA_STAGE2, type Stage2Lang } from './stage2-lang';
 import {
   englishLabelsFile,
@@ -370,6 +371,7 @@ export class Stage2Analysis {
     return {
       ...calibreFactsOf(book, ev.cover?.facts ?? null),
       owned: this.ownedFields(libraryId, book),
+      languageYours: markedLanguage(this.deps.cleanup, libraryId, book.uuid) !== undefined,
       ...(this.lang.importFacts ? { wroteHere: this.wroteHere(libraryId, book) } : {}),
     };
   }

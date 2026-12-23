@@ -1478,6 +1478,22 @@ export class CleanupService {
     await this.arriving;
   }
 
+  /** The languages the user marks books with (reader-language/book-marks.ts), on every round. */
+  setLanguageMarks(settle: () => void): void {
+    this.settleMarks = settle;
+  }
+
+  private settleMarks: (() => void) | null = null;
+
+  private marksRound(): void {
+    if (this.stopped) return;
+    try {
+      this.settleMarks?.();
+    } catch (err) {
+      this.logError('Cleanup: the book languages failed:', err);
+    }
+  }
+
   /** WP20g: the audiobook cleanup tells whether the linking sidecar is seen. */
   setLinkSidecarSeen(seen: () => boolean): void {
     this.linkSeen = seen;
@@ -2070,7 +2086,7 @@ export class CleanupService {
   private async round(): Promise<void> {
     this.batches.expireLeases();
     this.batches.checkIngested();
-    void this.sortChanges();
+    void this.sortChanges().then(() => this.marksRound());
     // Manga part B: every library the cleanup works on, the primary one first.
     for (const target of this.cleanupLibraries()) {
       if (this.stopped) return;

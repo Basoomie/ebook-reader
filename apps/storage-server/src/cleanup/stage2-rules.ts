@@ -120,6 +120,8 @@ export interface CalibreFacts {
    * "Calibre's own".
    */
   wroteHere?: readonly Stage2Field[];
+  /** The languages are the user's own (user_fields): they say nothing about the other values. */
+  languageYours?: boolean;
 }
 
 /** Calibre's value of this field came from a later cleanup stage and is still there. */
@@ -585,7 +587,8 @@ export function fileJapaneseIsbn(file: FileFacts): string | null {
  */
 function otherLanguageEdition(cal: CalibreFacts, file: FileFacts): 'language' | 'isbn' | null {
   if (!japaneseText(file)) return null;
-  if (cal.languages.length > 0 && !cal.languages.includes('jpn')) return 'language';
+  if (!cal.languageYours && cal.languages.length > 0 && !cal.languages.includes('jpn'))
+    return 'language';
   const isbn = cal.identifiers.isbn;
   if (isbn && ZH_KO_ISBN.test(isbn.replace(/[-\s]/g, ''))) return 'isbn';
   return null;

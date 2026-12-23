@@ -41,6 +41,7 @@ import { calibreNameBytes, NAME_MAX_BYTES } from '../calibre-names';
 import { MOVE_STAGE } from '../field-stages';
 import { getSettings } from '../settings';
 import { Pacer } from '../stage1';
+import { markedLanguage } from '../edits/yours';
 import {
   factsCurrent,
   langFactsOf,
@@ -642,6 +643,7 @@ export class LangMovePass {
       {
         counts: facts,
         marked: b.languages,
+        yours: markedLanguage(this.db, lib, b.uuid),
         pictureBook: this.pictureBook(b),
         hasTarget: target !== null && target !== lib,
         sameTitleInTarget: !!titles && titles.has(titleKey(b.title)),

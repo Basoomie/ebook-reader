@@ -134,7 +134,12 @@
     useLook
   } from '$lib/reader-language/book-look';
   import { languageLabel } from '$lib/reader-language/language-looks';
-  import { openBookLanguage, saveShowWith } from '$lib/reader-language/open-book-language';
+  import { pageLang } from '$lib/reader-language/book-language';
+  import {
+    openBookLanguage,
+    saveLanguageMark,
+    saveShowWith
+  } from '$lib/reader-language/open-book-language';
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import BookLanguageDialog from '$lib/components/book-reader/book-language-dialog.svelte';
   import HighlightBar from '$lib/components/book-reader/highlight-bar.svelte';
@@ -1574,6 +1579,16 @@
         props: {
           title: book.title,
           opened: bookLanguage,
+          onMark: async (language: string) => {
+            if (!bookLanguage) throw new Error('The book was closed');
+            await saveLanguageMark({ localId: book.id, bookId: bookLanguage.bookId }, language);
+            const file = book.languageMissing ? undefined : book.language;
+            const { overruled: _, ...before } = bookLanguage;
+            bookLanguage = { ...before, language, from: 'mark', lang: pageLang(language, file) };
+            document.documentElement.lang = bookLanguage.lang;
+            useLook(lookOfBook(bookLanguage));
+            return bookLanguage;
+          },
           onShowWith: async (language: string | null) => {
             if (!bookLanguage) return;
             await saveShowWith({ localId: book.id, bookId: bookLanguage.bookId }, language);
