@@ -446,6 +446,8 @@ describe('an English library with an audiobook folder and no subtitle folder', (
       metaAbridged: null,
     });
 
+    // Their own language, never the library's: one that says none follows the user's setting.
+    e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
     const auth = { Authorization: `Bearer ${e.token()}` };
     const bookId = (title: string) =>
       (e.db.prepare('SELECT id FROM books WHERE title = ?').get(title) as { id: string }).id;
@@ -459,7 +461,7 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     );
     expect(habits.status).toBe(200);
     expect(habits.body.libraryHasAudio).toBe(true);
-    expect(habits.body.libraryHasSubtitles).toBe(false);
+    expect(habits.body.libraryHasSubtitles).toBe(true);
     expect(
       habits.body.audio.map((a: { relPath: string; tier: string }) => [a.relPath, a.tier]),
     ).toEqual([

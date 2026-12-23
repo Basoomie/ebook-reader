@@ -292,6 +292,7 @@ export class ReadAloudService implements ReadAloudGate {
     if (bookId !== null && !this.bookExists(userId, bookId)) {
       throw new JobRequestError(404, 'not_found', 'No such book');
     }
+    if (bookId !== null) this.tts.assertReadable(userId, bookId);
     const choice = bookId
       ? this.choices.resolve(userId, bookId)
       : this.choices.resolveGlobal(userId);

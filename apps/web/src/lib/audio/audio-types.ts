@@ -52,6 +52,7 @@ export interface AudioCandidates {
     seriesIndex: number | null;
     libraryId: string;
   };
+  /** The book's language has folders of its own on the server. */
   libraryHasAudio: boolean;
   libraryHasSubtitles: boolean;
   audio: Ranked<AudioFolderSummary>[];

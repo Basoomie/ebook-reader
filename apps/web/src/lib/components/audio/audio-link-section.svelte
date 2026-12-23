@@ -24,9 +24,10 @@
    * problems show only in here. `link` is bindable so the page's Download menu follows every
    * change made here.
    */
-  import { tick, onDestroy } from 'svelte';
+  import { createEventDispatcher, tick, onDestroy } from 'svelte';
   import AudioChooser from '$lib/components/audio/audio-chooser.svelte';
   import AudioFilesStep from '$lib/components/audio/audio-files-step.svelte';
+  import SetBookLanguage from '$lib/components/audio/set-book-language.svelte';
   import SubtitleJobPanel from '$lib/components/audio/subtitle-job-panel.svelte';
   import AudiobookJobPanel from '$lib/components/audio/audiobook-job-panel.svelte';
   import BookPronunciationPanel from '$lib/components/audio/book-pronunciation-panel.svelte';
@@ -102,6 +103,8 @@
    * section for books in these libraries or with these tags" (2026-12-04). null: never hidden.
    */
   export let hideAs: HideBook | null = null;
+  /** Edit details can be opened for this book now (`editLanguage`). */
+  export let canEditLanguage = false;
   /** Bound up (read-only for the parent): the book page's Download menu uses it. */
   export let link: AudioLink | null = null;
 
@@ -132,9 +135,14 @@
   let mergeTimer: ReturnType<typeof setTimeout> | undefined;
   /** The book's TTS voice; null = text-to-speech isn't set up (the row is left out). */
   let voiceChoices: BookVoiceChoices | null = null;
+  $: noSubtitles = voiceChoices?.language?.noSubtitles ?? null;
+  $: noTts = voiceChoices?.language?.noTts ?? null;
+  $: if (noTts) canMakeAudiobook = false;
+  $: languageOfBook = voiceChoices?.language?.name ?? 'this language';
   let jobPanel: AudiobookJobPanel | undefined;
   /** The PC can make an audiobook (bound up from the job panel). */
   let canMakeAudiobook = false;
+  const dispatch = createEventDispatcher<{ editLanguage: void }>();
   let characterCount: number | null = null;
   let fixCount: number | null = null;
 
@@ -251,6 +259,12 @@
     loaded = true;
     // The section starts closed (user, 2026-11-23); the next step still opens by itself after
     // a choice made here (openNext from save and a finished merge).
+  }
+
+  /** The book's language was changed: what the PC can do for it, and the suggestions. */
+  export function languageChanged() {
+    candidates = null;
+    void loadVoiceChoices(bookId);
   }
 
   /** The book's TTS voice, for the Text-to-speech row (absent: the row is left out). */
@@ -685,7 +699,7 @@
                 suggestionsError={candidatesError}
                 suggestionsTitle="Suggested for this book"
                 noSuggestionsText={candidates?.libraryHasAudio === false
-                  ? "This book's library has no audiobooks folder."
+                  ? `No suggestions: the server has no audiobooks folder for books in ${languageOfBook}.`
                   : 'No suggestions for this book.'}
                 searchLabel="Search all audiobooks"
                 noun="audiobook"
@@ -819,7 +833,7 @@
                 suggestionsError={candidatesError}
                 suggestionsTitle="Suggested for this audiobook"
                 noSuggestionsText={candidates?.libraryHasSubtitles === false
-                  ? "This book's library has no subtitle folder."
+                  ? `No suggestions: the server has no subtitle folder for books in ${languageOfBook}.`
                   : 'No suggestions.'}
                 searchLabel="Search all subtitle files"
                 noun="subtitle file"
@@ -851,9 +865,17 @@
                 {audioEnabled}
                 compact={open !== 'subs'}
                 busy={busy || merging}
+                notPossible={noSubtitles}
                 on:linked={onMade}
                 on:chooseSubtitle={(ev) => chooseSubtitle(ev.detail)}
-              />
+              >
+                <SetBookLanguage
+                  slot="language"
+                  language={languageOfBook}
+                  canEdit={canEditLanguage}
+                  on:edit={() => dispatch('editLanguage')}
+                />
+              </SubtitleJobPanel>
             {/if}
           </div>
         {/if}
@@ -868,7 +890,16 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <h3 class="text-xs text-c-muted">Text-to-speech</h3>
-                {#if open !== 'tts'}
+                {#if noTts}
+                  <div class="text-sm" data-testid="audio-tts-language">
+                    <p>{noTts}</p>
+                    <SetBookLanguage
+                      language={languageOfBook}
+                      canEdit={canEditLanguage}
+                      on:edit={() => dispatch('editLanguage')}
+                    />
+                  </div>
+                {:else if open !== 'tts'}
                   <p class="break-words text-sm" data-testid="audio-tts-voice">
                     {ttsVoiceText(voiceChoices)}
                   </p>
@@ -884,46 +915,50 @@
                   </p>
                 {/if}
               </div>
-              <button
-                class="c-btn c-btn-secondary shrink-0"
-                aria-expanded={open === 'tts'}
-                data-testid="audio-row-tts-toggle"
-                on:click={() => toggle('tts')}
-              >
-                {open === 'tts' ? 'Close' : 'Open'}
-              </button>
+              {#if !noTts}
+                <button
+                  class="c-btn c-btn-secondary shrink-0"
+                  aria-expanded={open === 'tts'}
+                  data-testid="audio-row-tts-toggle"
+                  on:click={() => toggle('tts')}
+                >
+                  {open === 'tts' ? 'Close' : 'Open'}
+                </button>
+              {/if}
             </div>
 
-            {#if open === 'tts'}
-              <BookVoiceChoice {api} {bookId} on:changed={(e) => (voiceChoices = e.detail)} />
+            {#if !noTts}
+              {#if open === 'tts'}
+                <BookVoiceChoice {api} {bookId} on:changed={(e) => (voiceChoices = e.detail)} />
+              {/if}
+              <!-- WP17: an audiobook made on the PC with the book's TTS voice -->
+              <AudiobookJobPanel
+                bind:this={jobPanel}
+                bind:available={canMakeAudiobook}
+                {api}
+                {bookId}
+                {link}
+                {audioEnabled}
+                choice={voiceChoices.effective}
+                compact={open !== 'tts'}
+                busy={busy || merging}
+                on:linked={onMade}
+              />
+              <!-- Session 5: who speaks each quote, and each character's voice -->
+              <BookSpeakersPanel
+                {api}
+                {bookId}
+                compact={open !== 'tts'}
+                bind:count={characterCount}
+              />
+              <BookPronunciationPanel
+                {api}
+                {bookId}
+                {link}
+                compact={open !== 'tts'}
+                bind:count={fixCount}
+              />
             {/if}
-            <!-- WP17: an audiobook made on the PC with the book's TTS voice -->
-            <AudiobookJobPanel
-              bind:this={jobPanel}
-              bind:available={canMakeAudiobook}
-              {api}
-              {bookId}
-              {link}
-              {audioEnabled}
-              choice={voiceChoices.effective}
-              compact={open !== 'tts'}
-              busy={busy || merging}
-              on:linked={onMade}
-            />
-            <!-- Session 5: who speaks each quote, and each character's voice -->
-            <BookSpeakersPanel
-              {api}
-              {bookId}
-              compact={open !== 'tts'}
-              bind:count={characterCount}
-            />
-            <BookPronunciationPanel
-              {api}
-              {bookId}
-              {link}
-              compact={open !== 'tts'}
-              bind:count={fixCount}
-            />
           </div>
         {/if}
       </div>

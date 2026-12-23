@@ -15,6 +15,7 @@
  * through audio-fs.ts; never writes. (WP15f: the only writer is audio-write.ts; after a
  * merge, rescanFolder re-indexes that one folder.)
  */
+import { subtitleDir } from './book-language';
 import type Database from 'better-sqlite3';
 import path from 'path';
 import { listLibraries, type Library } from '../calibre/libraries';
@@ -270,8 +271,14 @@ export class AudioScanService {
       const previousFolders = countPresentOf(this.db, 'audio_folders', lib.id, false);
       const previousSubtitles = countPresentOf(this.db, 'subtitle_files', lib.id, false);
       if (lib.audioDir) await this.scanAudio(lib, lib.audioDir, started, counts, previousFolders);
-      if (lib.srtArchivePath) {
-        await this.scanSubtitles(lib, lib.srtArchivePath, started, counts, previousSubtitles);
+      const srt = subtitleDir(lib);
+      // One nobody set (`<audio folder>-srt`) isn't there before its first file.
+      const noSrtYet =
+        !lib.srtArchivePath &&
+        previousSubtitles === 0 &&
+        (srt === null || !(await isFolder(resolveInsideAudio(this.root, srt))));
+      if (srt && !noSrtYet) {
+        await this.scanSubtitles(lib, srt, started, counts, previousSubtitles);
       } else {
         markUnseenMissing(this.db, 'subtitle_files', lib.id, started, this.now());
       }
@@ -516,8 +523,9 @@ export class AudioScanService {
     const abs = resolveInsideAudio(this.root, relPath);
     // The subtitle folder, or (WP17) the generated audiobooks' folder.
     const roots: { start: string; generated: boolean }[] = [];
-    if (lib.srtArchivePath) {
-      roots.push({ start: resolveInsideAudio(this.root, lib.srtArchivePath), generated: false });
+    const srt = subtitleDir(lib);
+    if (srt) {
+      roots.push({ start: resolveInsideAudio(this.root, srt), generated: false });
     }
     const gen = generatedAudioDir(lib);
     if (gen) roots.push({ start: resolveInsideAudio(this.root, gen), generated: true });

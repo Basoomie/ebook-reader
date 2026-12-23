@@ -27,11 +27,11 @@
  * when a job is queued, and the job records which ones it used (`params.fixes`); the PC
  * reads the fixed readings and converts what is left to kana as before.
  */
+import { audioFolderLibrary, audioLanguage, languageLabel, whyNot } from './book-language';
 import type Database from 'better-sqlite3';
 import { createHash, randomInt } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
-import { getLibrary } from '../calibre/libraries';
 import { resolveInside, statFile } from '../calibre/source-fs';
 import { getBookFileFor } from '../catalog/queries';
 import type { AudioMergeConfig, TtsConfig } from '../config';
@@ -674,6 +674,12 @@ export class TtsJobService {
 
   // ---------------------------------------------------------------- starting jobs
 
+  /** Throws for a book in a language no voice reads yet: it is never read as Japanese. */
+  assertReadable(userId: string, bookId: string): void {
+    const why = whyNot(audioLanguage(this.db, userId, bookId), 'tts');
+    if (why) throw new JobRequestError(409, 'language_not_supported', why);
+  }
+
   private chooseModel(modelId: unknown): TtsModel {
     const model =
       typeof modelId === 'number' ? this.models.get(modelId) : this.models.defaultModel();
@@ -819,13 +825,14 @@ export class TtsJobService {
     if (!this.scan.status.enabled) {
       throw new JobRequestError(503, 'audio_off', "The server's audiobooks folder isn't available");
     }
-    const libraryId = this.bookLibrary(bookId);
-    const lib = libraryId ? getLibrary(this.db, libraryId) : null;
+    this.assertReadable(userId, bookId);
+    const language = audioLanguage(this.db, userId, bookId);
+    const lib = audioFolderLibrary(this.db, language, bookId);
     if (!lib || !this.writer.generatedRoots(lib.id).audio) {
       throw new JobRequestError(
         409,
         'no_audio_dir',
-        "This book's library has no audiobooks folder on the server",
+        `The server has no audiobooks folder for books in ${languageLabel(language)}`,
       );
     }
     const model = this.chooseModel(input.modelId);
@@ -884,6 +891,7 @@ export class TtsJobService {
       chapterIndex?: unknown;
     },
   ): Promise<WorkerJob> {
+    this.assertReadable(userId, bookId);
     const model = this.chooseModel(input.modelId);
     const voice = this.chooseVoice(userId, input.voiceId, model);
     const dialogue = this.chooseDialogueVoice(userId, input.dialogueVoiceId);

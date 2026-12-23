@@ -17,6 +17,8 @@ import { getLibraryStore } from '$lib/library/library-db';
 import { getSyncEngine, getSyncRunner } from '$lib/sync/sync-service';
 import { persistedSubtitles, updateSubtitles } from '$lib/whispersync/lib/files';
 import { settings$ } from '$lib/whispersync/lib/stores';
+import { openBookLanguage } from '$lib/reader-language/open-book-language';
+import type { LanguageBook } from '$lib/reader-language/opened-language';
 import { matchBook } from '$lib/word-pairing/match-book';
 import type { BookMatchDeps } from './whispersync-book-match';
 import { hasLiveMatch } from './whispersync-book-match';
@@ -72,7 +74,8 @@ export async function bookMatchDeps(api: LibraryApi, bookId: string): Promise<Bo
       wordsFound: () => matchWordsFound$.get(),
       warnBelow: () => matchWarnBelow$.get()
     },
-    matcher: matchBook,
+    matcher: async (input, row) =>
+      matchBook(input, (await openBookLanguage(row as LanguageBook)).language),
     withinRequestTime: (promise, fallback) => withinRequestTime(promise, fallback),
     now: () => Date.now()
   };

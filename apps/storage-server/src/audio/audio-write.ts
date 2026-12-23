@@ -26,6 +26,7 @@
  * - At start, recover() removes the partial files of writes that were interrupted, using
  *   only the paths recorded in audio_writes.
  */
+import { subtitleDir } from './book-language';
 import type Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import fs, { type FileHandle } from 'fs/promises';
@@ -198,8 +199,9 @@ export class AudioWriter {
   /** Root-relative paths of a library's two folders for generated files (WP16/WP17). */
   generatedRoots(libraryId: string): { subtitles: string | null; audio: string | null } {
     const lib = getLibrary(this.db, libraryId);
+    const srt = lib ? subtitleDir(lib) : null;
     return {
-      subtitles: lib?.srtArchivePath ? toRel(lib.srtArchivePath, '_generated') : null,
+      subtitles: srt ? toRel(srt, '_generated') : null,
       audio: lib?.audioDir ? `${lib.audioDir.replace(/\/+$/, '')}-generated` : null,
     };
   }
@@ -359,7 +361,11 @@ export class AudioWriter {
     } catch {
       throw new WriteRefused(`Not inside the audiobooks folder: ${genRel}`);
     }
-    // The generated root's parent must already exist (the library's folder, or the root).
+    // The generated root's parent must already exist (the library's folder, or the root), but
+    // for a subtitle folder nobody set: `<audio folder>-srt` is made with its first file.
+    if (area === 'subtitles' && !getLibrary(this.db, libraryId)?.srtArchivePath) {
+      await this.makeFolder(path.dirname(genAbs), this.root);
+    }
     await this.realInside(path.dirname(genAbs));
     await this.makeFolder(genAbs, path.dirname(genAbs));
     let dirAbs = genAbs;

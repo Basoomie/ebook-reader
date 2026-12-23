@@ -343,6 +343,30 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
     expect((await t.queue(SPY, { text: LOOKUP })).body.error.code).toBe('voice_choice_off');
   });
 
+  it('never reads a book in a language no voice reads yet, wherever it is started', async () => {
+    const t = await setup();
+    await t.choose({ voiceId: t.voice.id, modelId: DEFAULT_MODEL });
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    const post = (url: string, body: object) =>
+      request(t.app).post(`/api/v1${url}`).set(t.auth).send(body);
+    const book = `/books/${t.bookId(HITSUJI)}`;
+    const voiceId = t.voice.id;
+    for (const [url, body] of [
+      [`${book}/sentence-audio`, { text: LOOKUP }],
+      [`${book}/audiobook-job`, { voiceId }],
+      [`${book}/audiobook-preview`, { voiceId }],
+      [`${book}/speakers/run`, {}],
+      ['/read-aloud/sessions', { bookId: t.bookId(HITSUJI) }],
+    ] as const) {
+      const res = await post(url, body);
+      expect(res.body.error, url).toMatchObject({
+        code: 'language_not_supported',
+        message: "Text-to-speech can't read books in English yet.",
+      });
+    }
+    expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
+  });
+
   it("uses the book's own choice over the one for every book", async () => {
     const t = await setup();
     const other = await t.addVoice('Book voice');
@@ -351,6 +375,7 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
       book: null,
       global: null,
       effective: null,
+      language: { name: 'Japanese', noSubtitles: null, noTts: null },
     });
     await t.choose({ voiceId: t.voice.id, modelId: DEFAULT_MODEL });
     const set = await request(t.app)

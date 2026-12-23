@@ -194,14 +194,14 @@ describe('matchByWords', () => {
 describe('matchBook', () => {
   const strip = (html: string) => html.replace(/matched-on="\d+"/, '');
 
-  it('gives a Japanese book, and a text that proves nothing, exactly what whispersync gives', async () => {
+  it('gives a book in any other language exactly what whispersync gives', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const japanese = `<div id="ttu-1">${'<p>今日は晴れでした。昨日は雨が降っていました。</p>'.repeat(300)}</div>`;
     for (const [html, lines] of [
       [japanese, ['今日は晴れでした。', '昨日は雨が降っていました。']],
       [BOOK, ['The harbour was quiet that morning.', 'Old Zeland counted']]
     ] as [string, string[]][]) {
-      const ours = await matchBook(input(html, lines));
+      const ours = await matchBook(input(html, lines), html === japanese ? 'ja' : 'fr');
       const theirs = await matchSubtitles(input(html, lines));
       expect(strip(ours.bookHTML.innerHTML)).toBe(strip(theirs.bookHTML.innerHTML));
       expect(ours.lineMatchRate).toBe(theirs.lineMatchRate);
@@ -221,14 +221,13 @@ describe('matchBook', () => {
     expect(shown(r.bookHTML)).toBe(shown(plain));
   });
 
-  it('matches a book whose text proves English by words', async () => {
-    const filler = Array.from(
-      { length: 400 },
-      (_, i) => `He was at the pier for ${i} of the days.`
-    );
-    const html = `<div id="ttu-1"><p>${filler.join(' ')}</p><p>${TEXT}</p></div>`;
+  it('matches an English book by words, however little text it has', async () => {
     const r = await matchBook(
-      input(html, ['he was at the pier for 37 of the days', 'you are late said the woman'])
+      input(`<div id="ttu-1"><p>${TEXT}</p></div>`, [
+        'the harbour was quiet that morning',
+        'you are late said the woman on the pier'
+      ]),
+      'en'
     );
     expect(r.matchedSubtitles).toBe(2);
   });

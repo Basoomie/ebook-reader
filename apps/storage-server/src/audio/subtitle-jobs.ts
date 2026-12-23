@@ -45,6 +45,14 @@
  * makes way for sentence clips after its current request, like an audiobook; it continues
  * from the answers it has.
  */
+import {
+  AUDIO_LANGUAGES,
+  audioLanguage,
+  LANGUAGE_WORKER_VERSION,
+  languageLabel,
+  whyNot,
+} from './book-language';
+import { languageSettled } from '../counts/book-languages';
 import type Database from 'better-sqlite3';
 import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
@@ -154,8 +162,6 @@ interface JobRow {
   user_id: string;
   book_id: string | null;
   book_title: string | null;
-  /** books.languages (a JSON list of Calibre codes). */
-  book_languages: string | null;
   kind: WorkerJobKind;
   library_id: string | null;
   audio_folder_rel_path: string | null;
@@ -203,7 +209,7 @@ function mangaOcr(row: { kind: WorkerJobKind; params: string | null }): boolean 
   }
 }
 
-const JOB_SELECT = `SELECT j.*, b.title AS book_title, b.languages AS book_languages FROM worker_jobs j
+const JOB_SELECT = `SELECT j.*, b.title AS book_title FROM worker_jobs j
   LEFT JOIN books b ON b.id = j.book_id`;
 
 function toJob(r: JobRow): WorkerJob {
@@ -379,30 +385,14 @@ export interface ClaimedJob {
   audioSeconds?: number | null;
   epubSize?: number | null;
   /**
-   * The language to recognise (SubPlz's `gen`), for a book whose tag and whose own text both say
-   * it. Absent for every other book: the command is exactly as before.
+   * The language to recognise (SubPlz's `gen`), when the book is in a language that is made that
+   * way. Absent for Japanese: the command is exactly as before.
    */
   language?: string;
   /** WP17 kinds: what the TTS run needs (tts-jobs.ts). */
   tts?: unknown;
   /** Report at least this often (seconds), or the job goes back to the queue. */
   leaseSeconds: number;
-}
-
-/** Calibre's code of a book's first language as SubPlz's `--language`, for the languages measured. */
-const SUBPLZ_LANGUAGE: Record<string, string> = { eng: 'en' };
-
-/** `{ language }` for a book whose first language has an entry; nothing otherwise (as before). */
-export function subtitleLanguage(raw: string | null | undefined): { language?: string } {
-  if (!raw) return {};
-  try {
-    const list = JSON.parse(raw) as unknown;
-    const first = Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null;
-    const language = first ? SUBPLZ_LANGUAGE[first] : undefined;
-    return language ? { language } : {};
-  } catch {
-    return {};
-  }
 }
 
 const MAX_TEXT = 2000;
@@ -580,6 +570,12 @@ export class SubtitleJobService {
   /** Whether the PC's program can read aloud (worker 1.2.0+). */
   supportsLive(): boolean {
     return versionAtLeast(this.workerVersion(), LIVE_WORKER_VERSION);
+  }
+
+  /** Whether the PC's program is told a book's language (an older one runs Japanese's command). */
+  private knowsLanguages(): boolean {
+    const version = this.workerVersion();
+    return version === null || versionAtLeast(version, LANGUAGE_WORKER_VERSION);
   }
 
   /** A read-aloud session needs the PC now (and the PC can serve it, and isn't paused). */
@@ -838,8 +834,17 @@ export class SubtitleJobService {
       );
     }
     const folder = getAudioFolderByRelPath(this.db, link.folderRelPath) as AudioFolder;
+    const language = audioLanguage(this.db, userId, bookId);
+    const why = whyNot(language, 'subtitles');
+    if (why) throw new JobRequestError(409, 'language_not_supported', why);
+    if (AUDIO_LANGUAGES[language].subtitles!.language && !this.knowsLanguages())
+      throw new JobRequestError(
+        409,
+        'pc_too_old',
+        `Update the program on your PC first: it can't make subtitles for books in ${languageLabel(language)} yet (it needs version ${LANGUAGE_WORKER_VERSION})`,
+      );
     const lib = getLibrary(this.db, folder.libraryId);
-    if (!lib?.srtArchivePath || !this.writer.generatedRoots(lib.id).subtitles) {
+    if (!lib || !this.writer.generatedRoots(lib.id).subtitles) {
       throw new JobRequestError(
         409,
         'no_subtitle_dir',
@@ -1164,6 +1169,8 @@ export class SubtitleJobService {
         }
         const language = this.languageOf(row);
         if (language === 'reading') continue;
+        // It would run Japanese's command: the job waits for the PC's update.
+        if (typeof language === 'string' && !this.knowsLanguages()) continue;
         if (language !== null && typeof language === 'object') {
           this.read.delete(row.id);
           this.update(row.id, {
@@ -1203,26 +1210,41 @@ export class SubtitleJobService {
   }
 
   /**
-   * The language to recognise for a job, null for the usual command. The book's tag has to name
-   * it and the book's own text has to prove it: the first time a job is asked for, the book is
-   * read in the background, one book at a time ('reading'), and the PC hears of the job when
-   * that is done. A book that can't be read is an error: the job never runs as something else.
+   * The language to recognise for a job, null for the usual command (Japanese's). It is the
+   * book's own (book-language.ts): the user's mark, else the tag and the text. Where the tag
+   * isn't Japanese and the text wasn't read yet, the book is read first, in the background, one
+   * book at a time ('reading'), and the PC hears of the job when that is done. A book tagged
+   * with another language that can't be read, or whose language has no subtitles yet, is an
+   * error: the job never runs as something else.
    */
   private languageOf(row: JobRow): string | null | 'reading' | { error: string } {
-    const tagged = subtitleLanguage(row.book_languages).language;
-    if (!tagged || !this.bookText) return null;
+    const { language, unread } = this.jobLanguage(row);
+    if (unread && this.bookText) {
+      if (this.reading !== null) return 'reading';
+      this.reading = row.id;
+      void this.readBook(row.book_id!)
+        .catch((err) => ({ error: this.plain((err as Error).message) }))
+        .then((read) => {
+          this.read.set(row.id, read);
+          this.reading = null;
+          this.notify();
+        });
+      return 'reading';
+    }
     const known = this.read.get(row.id);
-    if (known) return 'error' in known ? known : known.language === tagged ? tagged : null;
-    if (this.reading !== null) return 'reading';
-    this.reading = row.id;
-    void this.readBook(row.book_id!)
-      .catch((err) => ({ error: this.plain((err as Error).message) }))
-      .then((read) => {
-        this.read.set(row.id, read);
-        this.reading = null;
-        this.notify();
-      });
-    return 'reading';
+    if (known && 'error' in known && AUDIO_LANGUAGES[language]?.subtitles?.language) return known;
+    const why = whyNot(language, 'subtitles');
+    return why ? { error: why } : AUDIO_LANGUAGES[language].subtitles!.language;
+  }
+
+  /** `unread`: the book's text could still say another language and wasn't read. */
+  private jobLanguage(row: JobRow): { language: string; unread: boolean } {
+    const language = audioLanguage(this.db, row.user_id, row.book_id!);
+    if (language === 'ja' || languageSettled(this.db, row.book_id!))
+      return { language, unread: false };
+    const read = this.read.get(row.id);
+    const proven = read && !('error' in read) ? read.language : null;
+    return { language: proven ?? language, unread: read === undefined };
   }
 
   private async readBook(bookId: string): Promise<BookTextRead> {
@@ -1238,13 +1260,12 @@ export class SubtitleJobService {
    */
   private async inBookWords(job: WorkerJob, srt: string): Promise<string> {
     const row = this.db.prepare(`${JOB_SELECT} WHERE j.id = ?`).get(job.id) as JobRow;
-    const tagged = subtitleLanguage(row.book_languages).language;
-    if (!tagged || !this.bookText) return srt;
+    const { language } = this.jobLanguage(row);
+    if (!AUDIO_LANGUAGES[language]?.subtitles?.language || !this.bookText) return srt;
     try {
       // Kept since the job was handed out; read again only after a restart in between.
       const kept = this.read.get(job.id);
       const book = kept && !('error' in kept) ? kept : await this.readBook(job.bookId!);
-      if (book.language !== tagged) return srt;
       const {
         srt: inBook,
         lines,
