@@ -95,8 +95,8 @@ export function audioLibraries(
 /**
  * What is suggested for a book: `rank` over its language's folders, by its language's rules.
  * - Where the language has no folder, or the book's text could still prove its tag wrong (not
- *   read yet), every folder is looked in by the general rules (`by` null), but only for this very
- *   title or volume, so a wrong tag hides nothing.
+ *   read yet), the other folders are looked in too, but only for this very title or volume, so a
+ *   wrong tag hides nothing.
  * - A picture-only book gets only this very title or volume too: a scanned novel finds its
  *   recording, an art book of a series doesn't get the series' novels.
  */
@@ -104,7 +104,7 @@ export function suggestions<T extends { score: number; tier: string }>(
   db: Database.Database,
   language: string,
   bookId: string,
-  rank: (libraries: Library[], by: string | null) => T[],
+  rank: (libraries: Library[], by: string) => T[],
 ): T[] {
   const pictures = picturesOnly(db, bookId);
   if (pictures === 'manga') return [];
@@ -119,8 +119,12 @@ export function suggestions<T extends { score: number; tier: string }>(
   const found = matched ? rank(libraries, language) : [];
   if (found.length > 0 || (matched && languageSettled(db, bookId)))
     return pictures ? same(found) : found;
-  const all = listLibraries(db).filter((l) => l.audioDir || l.srtArchivePath);
-  return same(rank(all, null));
+  // Each folder by the rules of its own recordings' language (English: also the author).
+  const seen = new Set(matched ? libraries.map((l) => l.id) : []);
+  const others = listLibraries(db)
+    .filter((l) => (l.audioDir || l.srtArchivePath) && !seen.has(l.id))
+    .flatMap((l) => rank([l], primaryLanguage(l.language)));
+  return same(others).sort((a, b) => b.score - a.score);
 }
 
 /** match.ts: the title itself; its scores 80 and 70 are a title or series whose volume agrees. */
