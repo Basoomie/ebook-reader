@@ -17,9 +17,9 @@
     pacerSpeed$,
     pacerWordsPerMinute$,
     pacerTurnPages$,
-    viewMode$,
-    writingMode$
+    viewMode$
   } from '$lib/data/store';
+  import { writingMode$ } from '$lib/reader-language/book-look';
   import { ViewMode } from '$lib/data/view-mode';
   import type { SpeedEstimate } from '$lib/stats/time-left';
   import { clampSpeed, clampWpm, stepSpeed, stepWpm } from './pacer-clock';

@@ -10,6 +10,7 @@
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
   import CoverCollage from './cover-collage.svelte';
+  import { hyphenLang } from '$lib/functions/text-lang';
 
   export let group: CatalogGroup;
   export let href: string;
@@ -40,6 +41,7 @@
   $: hidden = tiles.some((t) => t.blurred);
   /** A tag named by both labels: the second one as a muted subtitle (as in the mock). */
   $: termParts = group.by === 'tag' ? termNameParts(group.name) : null;
+  $: titleText = termParts ? termParts[0] : groupTitle(group);
   $: isSeries = group.by === 'series' && group.name !== null;
   $: details = [
     kindLabel ?? '',
@@ -96,8 +98,11 @@
           >
         {/if}
       </div>
-      <div class="c-group-title mt-2 line-clamp-2 break-words font-mincho font-bold leading-snug">
-        {termParts ? termParts[0] : groupTitle(group)}
+      <div
+        class="c-group-title mt-2 break-words font-mincho font-bold leading-snug"
+        lang={hyphenLang(titleText)}
+      >
+        {titleText}
       </div>
       {#if termParts}
         <div class="line-clamp-2 text-xs leading-snug text-c-muted" data-testid="group-title-alt">
