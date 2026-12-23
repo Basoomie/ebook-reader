@@ -626,7 +626,7 @@ describe('wrong values repaired', () => {
       'タナノサクシャ',
       b,
     );
-    libSql("UPDATE authors SET name = `作${W}者` WHERE name = '作者'");
+    libSql("UPDATE authors SET name = ? WHERE name = '作者'", `作${W}者`);
     await env.index();
     const meta = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
     const bUuid = (meta.prepare('SELECT uuid FROM books WHERE id = ?').get(b) as { uuid: string })
