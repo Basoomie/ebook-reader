@@ -29,7 +29,7 @@ import {
   listSubtitleFiles,
   requestAudioScan,
 } from './audio-index';
-import { audioLanguage, audioLibraries, subtitleDir } from './book-language';
+import { audioLanguage, audioLibraries, subtitleDir, suggestions } from './book-language';
 import { looksLikeCopies, rankEntries, rankForLanguage, searchMatches } from './match';
 import type { ClipService } from './clip-service';
 import type { MergeService } from './merge-service';
@@ -458,16 +458,20 @@ export function createAudioRouter(db: Database.Database, options: AudioOptions):
       const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
       // English part H1: the book's language picks the folders and the rules (English: title and
       // author, never a dramatized or abridged recording); every other one rankEntries, unchanged.
-      const audio = rankForLanguage(
-        language,
-        forMatch,
-        libs.filter((l) => l.audioDir).flatMap((l) => listAudioFolders(db, l.id)),
-        limit,
+      const audio = suggestions(db, language, book.id, (from, by) =>
+        rankForLanguage(
+          by,
+          forMatch,
+          from.filter((l) => l.audioDir).flatMap((l) => listAudioFolders(db, l.id)),
+          limit,
+        ),
       ).map((s) => ({ ...folderSummary(s.entry), score: s.score, tier: s.tier }));
-      const subtitles = rankEntries(
-        forMatch,
-        libs.flatMap((l) => listSubtitleFiles(db, l.id)).map((s) => ({ ...s, fileCount: 1 })),
-        limit,
+      const subtitles = suggestions(db, language, book.id, (from) =>
+        rankEntries(
+          forMatch,
+          from.flatMap((l) => listSubtitleFiles(db, l.id)).map((s) => ({ ...s, fileCount: 1 })),
+          limit,
+        ),
       ).map((s) => ({ ...subtitleSummary(s.entry), score: s.score, tier: s.tier }));
       res.json({
         book: {

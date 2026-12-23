@@ -478,6 +478,13 @@ describe('an English library with an audiobook folder and no subtitle folder', (
       'english/Brandon Sanderson/The Mistborn Saga/Vol 1 - The Final Empire',
     ]);
 
+    // A manga of the same title has no text to follow: nothing is suggested.
+    const manga = e.db.prepare(`INSERT INTO tags (name) VALUES ('マンガ')`).run().lastInsertRowid;
+    e.db
+      .prepare('INSERT INTO book_tags (book_id, tag_id) VALUES (?, ?)')
+      .run(bookId('The Final Empire'), manga);
+    expect((await get('The Final Empire')).body.audio).toEqual([]);
+
     // Discworld's Eric (Terry Pratchett) is another book than Eric Metaxas' Eric.
     expect((await get('Eric')).body.audio).toEqual([]);
 

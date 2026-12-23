@@ -10,7 +10,7 @@
  */
 import type Database from 'better-sqlite3';
 import { getLibrary, listLibraries, type Library } from '../calibre/libraries';
-import { bookLanguageNow } from '../counts/book-languages';
+import { bookLanguageNow, languageSettled } from '../counts/book-languages';
 import {
   DEFAULT_UNKNOWN_LANGUAGE,
   primaryLanguage,
@@ -71,8 +71,7 @@ export function whyNot(language: string, feature: AudioFeature): string | null {
 
 /**
  * The libraries whose folders hold recordings in `language`, the book's own library first when it
- * is one of them. Without any: every library with folders (`matched` false), so a recording can
- * still be suggested.
+ * is one of them. Without any: every library with folders (`matched` false).
  */
 export function audioLibraries(
   db: Database.Database,
@@ -91,6 +90,61 @@ export function audioLibraries(
   return inLanguage.length > 0
     ? { libraries: inLanguage, matched: true }
     : { libraries: all, matched: false };
+}
+
+/**
+ * What is suggested for a book: `rank` over its language's folders, by its language's rules.
+ * - Where the language has no folder, or the book's text could still prove its tag wrong (not
+ *   read yet), every folder is looked in by the general rules (`by` null), but only for this very
+ *   title or volume, so a wrong tag hides nothing.
+ * - A picture-only book gets only this very title or volume too: a scanned novel finds its
+ *   recording, an art book of a series doesn't get the series' novels.
+ */
+export function suggestions<T extends { score: number; tier: string }>(
+  db: Database.Database,
+  language: string,
+  bookId: string,
+  rank: (libraries: Library[], by: string | null) => T[],
+): T[] {
+  const pictures = picturesOnly(db, bookId);
+  if (pictures === 'manga') return [];
+  const { title } = db.prepare('SELECT title FROM books WHERE id = ?').get(bookId) as {
+    title: string;
+  };
+  // An art book of a series has its title too, but no volume of its own.
+  const byVolume = !pictures || /[0-9０-９]/.test(title);
+  const same = (list: T[]) =>
+    list.filter((s) => SAME_BOOK.has(s.tier) || (byVolume && (s.score === 80 || s.score === 70)));
+  const { libraries, matched } = audioLibraries(db, language, bookId);
+  const found = matched ? rank(libraries, language) : [];
+  if (found.length > 0 || (matched && languageSettled(db, bookId)))
+    return pictures ? same(found) : found;
+  const all = listLibraries(db).filter((l) => l.audioDir || l.srtArchivePath);
+  return same(rank(all, null));
+}
+
+/** match.ts: the title itself; its scores 80 and 70 are a title or series whose volume agrees. */
+const SAME_BOOK: ReadonlySet<string> = new Set(['exact', 'loose']);
+
+/** Under this many letters of its own a book tagged as pictures has no text to follow. */
+const TEXT_LETTERS = 5000;
+
+/**
+ * 'manga': no text a recording could follow, and a novel's recording with its title is another
+ * work. 'images': tagged '画像のみ' (a scanned novel, an art book). null: a book of text, also
+ * one tagged wrongly whose file holds a book's worth of it (char_count_ocr: read off pages).
+ */
+export function picturesOnly(db: Database.Database, bookId: string): 'manga' | 'images' | null {
+  const tags = db
+    .prepare(
+      `SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id JOIN books b ON b.id = bt.book_id
+        WHERE bt.book_id = ? AND t.name IN ('マンガ', 'Manga', '画像のみ', 'Image only')
+          AND (IFNULL(b.char_count, 0) < ${TEXT_LETTERS} OR b.char_count_ocr = 1)`,
+    )
+    .pluck()
+    .all(bookId) as string[];
+  if (tags.length === 0) return null;
+  return tags.some((t) => t === 'マンガ' || t === 'Manga') ? 'manga' : 'images';
 }
 
 /** Where an audiobook made for a book in `language` goes: that language's own folder only. */
