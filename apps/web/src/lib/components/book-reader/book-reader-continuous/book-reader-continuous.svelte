@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookLook$ } from '$lib/reader-language/book-look';
   import { keyboardMayBeOpen } from '$lib/functions/on-screen-keyboard';
   import { browser } from '$app/environment';
   import {
@@ -950,6 +951,7 @@
   class:ttu-apply-important={prioritizeReaderStyles}
   class:ttu-apply-justification={enableTextJustification}
   class:ttu-text-wrap-pretty={enableTextWrapPretty}
+  class:ttu-own-paragraphs={$bookLook$.language !== 'ja'}
   class="book-content m-auto"
 >
   <HtmlRenderer html={htmlContent} on:load={onHtmlLoad} />

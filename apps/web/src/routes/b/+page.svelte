@@ -50,6 +50,7 @@
   import MessageDialog from '$lib/components/message-dialog.svelte';
   import StyleSheetRenderer from '$lib/components/style-sheet-renderer.svelte';
   import {
+    languageLookNoted$,
     autoBookmark$,
     autoBookmarkTime$,
     autoPositionOnResize$,
@@ -128,9 +129,14 @@
     enableVerticalFontKerning$,
     enableFontVPAL$,
     verticalTextOrientation$,
+    bookLook$,
     lookOfLanguage,
     useLook
   } from '$lib/reader-language/book-look';
+  import { languageLabel } from '$lib/reader-language/language-looks';
+  import { openBookLanguage, saveShowWith } from '$lib/reader-language/open-book-language';
+  import type { OpenedLanguage } from '$lib/reader-language/opened-language';
+  import BookLanguageDialog from '$lib/components/book-reader/book-language-dialog.svelte';
   import HighlightBar from '$lib/components/book-reader/highlight-bar.svelte';
   import NotesPanel from '$lib/components/book-reader/notes-panel.svelte';
   import NoteEditorDialog from '$lib/components/book-reader/note-editor-dialog.svelte';
@@ -549,6 +555,35 @@
 
   $: verticalTextOrientation = readerVertical ? readerLayout.verticalTextOrientation : '';
 
+  /** The open book's language, how it was decided and what it is shown with. */
+  let bookLanguage: OpenedLanguage | undefined;
+
+  /** The text settings the page is laid out with. */
+  const currentText = () =>
+    JSON.stringify(
+      [
+        fontSize$,
+        lineHeight$,
+        fontFamilyGroupOne$,
+        fontFamilyGroupTwo$,
+        textIndentation$,
+        textMarginValue$
+      ].map((setting) => setting.getValue())
+    );
+  let laidOutText = currentText();
+
+  /** The reader starts with the settings of the book's language, known only once it is read. */
+  function layOutForBook() {
+    laidOutText = currentText();
+
+    const next = currentLayout();
+
+    if (JSON.stringify(next) === JSON.stringify(readerLayout)) return;
+
+    readerLayout = next;
+    readerWritingMode$.next(next.writingMode);
+  }
+
   const bookId$ = iffBrowser(() => readableToObservable(page)).pipe(
     map((pageObj) => Number(pageObj.url.searchParams.get('id'))),
     shareReplay({ refCount: true, bufferSize: 1 })
@@ -587,16 +622,17 @@
 
         bookData.lastBookOpen = new Date().getTime();
 
+        // Worked out while the date is saved (it never rejects), so opening doesn't wait for it.
+        const openedLanguage = openBookLanguage(bookData);
         await localStorageHandler.updateLastRead(bookData);
         // WP7b: remember the book for "Opening the app: Last book", whatever page opened it.
         database.putLastItem(bookData.id).catch(() => {});
 
-        // The look settings of the book's language (Japanese's for every book until another has its own).
-        useLook(lookOfLanguage(bookData.language));
-
-        if (bookData.language) {
-          document.documentElement.lang = bookData.language;
-        }
+        // The look settings of the book's language, before anything of it is shown.
+        bookLanguage = await openedLanguage;
+        useLook(lookOfLanguage(bookLanguage.showWith ?? bookLanguage.language));
+        document.documentElement.lang = bookLanguage.lang;
+        layOutForBook();
       } catch (error: any) {
         const message = `Error loading book: ${error.message}`;
 
@@ -1527,6 +1563,37 @@
     restoreAppearanceKeys?.();
   }
 
+  /** The book's language window, over the Appearance panel it is opened from. */
+  function openBookLanguageDialog() {
+    const book = $rawBookData$;
+    if (!bookLanguage || !book) return;
+
+    dialogManager.dialogs$.next([
+      {
+        component: BookLanguageDialog,
+        props: {
+          title: book.title,
+          opened: bookLanguage,
+          onShowWith: async (language: string | null) => {
+            if (!bookLanguage) return;
+            await saveShowWith({ localId: book.id, bookId: bookLanguage.bookId }, language);
+            bookLanguage = { ...bookLanguage, showWith: language };
+            // The reader reopens in place with the other settings, as when one is changed.
+            useLook(lookOfLanguage(language ?? bookLanguage.language));
+          }
+        }
+      }
+    ]);
+  }
+
+  // The first book shown with other settings than Japanese's on this device: said once.
+  let languageNote = '';
+
+  $: if ($bookData$ && $bookLook$.language !== 'ja' && !languageLookNoted$.getValue()) {
+    languageLookNoted$.next(true);
+    languageNote = `Shown with ${languageLabel($bookLook$.language)} settings. Change them under Aa.`;
+  }
+
   // -------------------------------------------------------------------------
   // Season 2 pacer (lib/components/book-reader/pacer). Off by default; its code is loaded
   // only when it is started, and nothing listens or paints until then. Painted with the
@@ -2125,7 +2192,12 @@
       fontFamilyGroupTwo$,
       textIndentation$,
       textMarginValue$
-    ).subscribe(() => relayoutInPlace());
+    ).subscribe(() => {
+      if (currentText() === laidOutText) return;
+      laidOutText = currentText();
+      // A changed page layout as well (another language's settings): it reopens with both.
+      if (JSON.stringify(currentLayout()) === JSON.stringify(readerLayout)) void relayoutInPlace();
+    });
 
     // WP13: a server font this book uses arrived after the page was laid out (its first
     // download on this device): lay out again in place, like a font change.
@@ -4253,7 +4325,11 @@
 {/if}
 
 {#if showAppearance}
-  <AppearancePanel on:close={closeAppearance} />
+  <AppearancePanel
+    opened={bookLanguage}
+    changeLanguage={openBookLanguageDialog}
+    on:close={closeAppearance}
+  />
 {/if}
 
 {#if showPacerPanel}
@@ -4301,6 +4377,24 @@
     on:undo={() => readerHighlights?.chooseUndo()}
     on:close={() => readerHighlights?.close()}
   />
+{/if}
+
+{#if languageNote && !showAppearance}
+  <div
+    class="c-reader-notice writing-horizontal-tb fixed inset-x-4 bottom-10 z-20 mx-auto flex max-w-md flex-wrap items-center justify-between gap-2 p-3"
+    role="status"
+    data-testid="language-note"
+  >
+    <span class="min-w-0 flex-1">{languageNote}</span>
+    <button
+      class="c-btn c-btn-secondary c-btn-sm"
+      on:click={() => {
+        languageNote = '';
+        openAppearance();
+      }}>Open Aa</button
+    >
+    <button class="c-btn c-btn-ghost c-btn-sm" on:click={() => (languageNote = '')}>OK</button>
+  </div>
 {/if}
 
 {#if startOverNotice}

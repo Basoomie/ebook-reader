@@ -6,6 +6,7 @@
    * never leave a device; shared settings are the same everywhere already. Pull only.
    * The reader's Aa panel keeps its own look-only copy (WP10e). E-ink plain.
    */
+  import { languageLooks$ } from '$lib/data/store';
   import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
   import { copyAllSettingsCopy } from '$lib/confirm/confirm-copy';
   import { availableFontNames } from '$lib/data/fonts';
@@ -53,7 +54,11 @@
     busy = true;
     try {
       const { applyDeviceSettings } = await import('$lib/sync/apply-device-settings');
-      const plan = planSettingsCopy(device.values, availableFontNames($customFontNames$));
+      const plan = planSettingsCopy(
+        device.values,
+        availableFontNames($customFontNames$),
+        languageLooks$.getValue()
+      );
       const changed = applyDeviceSettings(plan.apply);
       message = changed.length
         ? `Copied ${changed.length === 1 ? '1 setting' : `${changed.length} settings`} from ${deviceLabel(device)}. Enter the AnkiConnect key again in Settings > Anki.`

@@ -63,6 +63,10 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   enableTextJustification: d('Boolean'),
   enableTextWrapPretty: d('Boolean'),
   textMarginMode: d('String'),
+  languageLooks: d('Object'),
+  // Which language a book is in is the same on every device.
+  unknownBookLanguage: g('String'),
+  languageLookNoted: l('Boolean'),
   enableReaderWakeLock: d('Boolean'),
   showCharacterCounter: d('Boolean'),
   showPercentage: d('Boolean'),

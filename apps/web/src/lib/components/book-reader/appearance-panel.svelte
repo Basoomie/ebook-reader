@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * WP10e: appearance over the book, applied live. Every value is this device's own setting
-   * (the same stores as Settings > Reader); the reader re-lays out or reopens itself in place
+   * WP10e: appearance over the book, applied live: the settings of the language the book is
+   * shown with, then those of every language. All are this device's own (as in Settings > Reader); the reader re-lays out or reopens itself in place
    * when one changes (routes/b/+page.svelte). Plain for e-ink: no transitions, 48 px bordered
    * controls, Esc or Close closes; reader keys are suspended while it is open.
    */
@@ -11,7 +11,7 @@
   import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
   import ButtonToggleGroup from '$lib/components/button-toggle-group/button-toggle-group.svelte';
   import { optionsForToggle } from '$lib/components/button-toggle-group/toggle-option';
-  import { availableFontNames, LocalFont } from '$lib/data/fonts';
+  import { availableFontNames } from '$lib/data/fonts';
   import { FuriganaStyle } from '$lib/data/furigana-style';
   import {
     customThemes$,
@@ -23,6 +23,8 @@
     viewMode$
   } from '$lib/data/store';
   import {
+    bookLook$,
+    enableTextJustification$,
     firstDimensionMargin$,
     fontFamilyGroupOne$,
     fontFamilyGroupTwo$,
@@ -33,8 +35,14 @@
     secondDimensionMaxValue$,
     setByTheme$,
     textIndentation$,
+    textMarginMode$,
+    textMarginValue$,
     writingMode$
   } from '$lib/reader-language/book-look';
+  import { languageLabel, startingLook } from '$lib/reader-language/language-looks';
+  import { languageFrom } from '$lib/reader-language/language-words';
+  import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
+  import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { availableThemes } from '$lib/data/theme-option';
   import { ViewMode } from '$lib/data/view-mode';
@@ -43,6 +51,11 @@
   import { formatAge } from '$lib/sync/position-prompt';
   import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
   import { copyLookCopy } from '$lib/confirm/confirm-copy';
+
+  /** The open book's language and how it was decided; none while that isn't known. */
+  export let opened: OpenedLanguage | undefined = undefined;
+  /** Opens the book's language window. */
+  export let changeLanguage: () => void = () => {};
 
   const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -61,6 +74,28 @@
   // The font, second font and size the active theme sets: changed only in the theme.
   $: locked = $setByTheme$?.keys ?? [];
 
+  // The settings shown are those of the language the book is shown with.
+  $: japanese = $bookLook$.language === 'ja';
+
+  const optionsForParagraphs = [
+    { id: 'indent', text: 'Indent' },
+    { id: 'space', text: 'Space' }
+  ];
+  const paragraphs$ = {
+    subscribe: (run: (kind: string) => void) => {
+      const watching = textMarginValue$.subscribe((v) => run(v > 0 ? 'space' : 'indent'));
+      return () => watching.unsubscribe();
+    },
+    set: setParagraphs
+  };
+
+  function setParagraphs(kind: string) {
+    if (kind === (textMarginValue$.getValue() > 0 ? 'space' : 'indent')) return;
+    textIndentation$.next(kind === 'indent' ? startingLook().textIndentation : 0);
+    textMarginMode$.next(kind === 'indent' ? 'auto' : 'manual');
+    textMarginValue$.next(kind === 'indent' ? 0 : 1);
+  }
+
   onMount(() => panelEl?.focus());
 
   $: optionsForTheme = [
@@ -74,30 +109,11 @@
   }));
 
   // Custom fonts: server-synced ones (WP13) and this browser's own.
-  $: fontsOne = [
-    LocalFont.NOTOSERIFJP,
-    LocalFont.KZUDMINCHO,
-    LocalFont.GENEI,
-    LocalFont.SHIPPORIMINCHO,
-    LocalFont.KLEEONE,
-    LocalFont.KLEEONESEMIBOLD,
-    LocalFont.SERIF,
-    ...$customFontNames$
-  ] as string[];
-  $: fontsTwo = [
-    LocalFont.NOTOSANSJP,
-    LocalFont.KZUDGOTHIC,
-    LocalFont.SANSSERIF,
-    ...$customFontNames$
-  ] as string[];
+  $: fonts = lookFonts($bookLook$.language, $customFontNames$);
   $: allFonts = availableFontNames($customFontNames$);
 
-  $: fontChoicesOne = fontsOne.includes($fontFamilyGroupOne$)
-    ? fontsOne
-    : [$fontFamilyGroupOne$, ...fontsOne];
-  $: fontChoicesTwo = fontsTwo.includes($fontFamilyGroupTwo$)
-    ? fontsTwo
-    : [$fontFamilyGroupTwo$, ...fontsTwo];
+  $: fontChoicesOne = withCurrent(fonts.one, $fontFamilyGroupOne$);
+  $: fontChoicesTwo = withCurrent(fonts.two, $fontFamilyGroupTwo$);
 
   const optionsForWriting = [
     { id: 'vertical-rl', text: 'Vertical' },
@@ -198,29 +214,24 @@
     <button class={closeButton} on:click={() => dispatch('close')}>Close</button>
   </div>
 
-  <h3 class="mt-2 mb-1 font-medium">Theme</h3>
-  {#if $followSystemTheme$}
-    <p class="text-sm">When the device is light</p>
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$lightTheme$} />
-    <p class="mt-2 text-sm">When the device is dark</p>
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$darkTheme$} />
-  {:else}
-    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$theme$} />
-  {/if}
-  <div class="mt-3 grid grid-cols-[1fr_auto] items-center gap-2">
-    <span>Follow the device's light/dark</span>
-    <ButtonToggleGroup
-      archive
-      options={optionsForToggle}
-      bind:selectedOptionId={$followSystemTheme$}
-    />
-    <span>E-ink (black on white)</span>
-    <div data-testid="appearance-eink">
-      <ButtonToggleGroup archive options={optionsForToggle} bind:selectedOptionId={$einkMode$} />
+  {#if opened}
+    <div class="flex items-center justify-between gap-2" data-testid="appearance-language">
+      <span class="min-w-0">
+        <span class="block font-medium">This book: {languageLabel(opened.language)}</span>
+        <span class="block text-sm">
+          {opened.showWith
+            ? `shown with ${languageLabel(opened.showWith)} settings`
+            : languageFrom(opened)}
+        </span>
+      </span>
+      <button class="{button} c-btn-sm" on:click={changeLanguage}>Change</button>
     </div>
-  </div>
+  {/if}
 
-  <h3 class="mt-4 mb-1 font-medium">Text</h3>
+  <h3 class="mt-4 border-t border-c-line pt-3 text-lg font-medium">
+    For {languageLabel($bookLook$.language)} books
+  </h3>
+  <h3 class="mt-2 mb-1 font-medium">Text</h3>
   {#if $setByTheme$}
     <div class="mb-2">
       <ThemeSetNote theme={$setByTheme$.theme} keys={locked} existingThemes={optionsForTheme} />
@@ -283,18 +294,39 @@
       on:click={() => step(lineHeight$, 0.05, 1, 4, 2)}>+</button
     >
   </div>
-  <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
-    <label for="appearance-indent">Indentation (rem)</label>
-    <input
-      id="appearance-indent"
-      class={box}
-      type="number"
-      step="0.5"
-      min="0"
-      value={$textIndentation$}
-      on:change={(e) => setNumber(textIndentation$, e, 0, 0)}
-    />
-  </div>
+  {#if japanese}
+    <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
+      <label for="appearance-indent">Indentation (rem)</label>
+      <input
+        id="appearance-indent"
+        class={box}
+        type="number"
+        step="0.5"
+        min="0"
+        value={$textIndentation$}
+        on:change={(e) => setNumber(textIndentation$, e, 0, 0)}
+      />
+    </div>
+  {:else}
+    <div class="mt-2 grid grid-cols-[1fr_auto] items-center gap-2">
+      <span>Paragraphs</span>
+      <div data-testid="appearance-paragraphs">
+        <ButtonToggleGroup
+          archive
+          options={optionsForParagraphs}
+          bind:selectedOptionId={$paragraphs$}
+        />
+      </div>
+      <span>Straight right edge</span>
+      <div data-testid="appearance-justify">
+        <ButtonToggleGroup
+          archive
+          options={optionsForToggle}
+          bind:selectedOptionId={$enableTextJustification$}
+        />
+      </div>
+    </div>
+  {/if}
 
   <h3 class="mt-4 mb-1 font-medium">Page</h3>
   <div class="grid grid-cols-[1fr_auto] items-center gap-2">
@@ -305,10 +337,6 @@
         options={optionsForWriting}
         bind:selectedOptionId={$writingMode$}
       />
-    </div>
-    <span>Reading</span>
-    <div data-testid="appearance-view">
-      <ButtonToggleGroup archive options={optionsForView} bind:selectedOptionId={$viewMode$} />
     </div>
   </div>
   <div class="mt-2 grid grid-cols-[1fr_6rem] items-center gap-2">
@@ -334,28 +362,60 @@
     />
   </div>
 
-  <h3 class="mt-4 mb-1 font-medium">Furigana</h3>
-  <div class="grid grid-cols-[1fr_auto] items-center gap-2">
-    <span>Hide furigana</span>
-    <div data-testid="appearance-furigana">
-      <ButtonToggleGroup
-        archive
-        options={optionsForToggle}
-        bind:selectedOptionId={$hideFurigana$}
-      />
+  {#if japanese}
+    <h3 class="mt-4 mb-1 font-medium">Furigana</h3>
+    <div class="grid grid-cols-[1fr_auto] items-center gap-2">
+      <span>Hide furigana</span>
+      <div data-testid="appearance-furigana">
+        <ButtonToggleGroup
+          archive
+          options={optionsForToggle}
+          bind:selectedOptionId={$hideFurigana$}
+        />
+      </div>
     </div>
-  </div>
-  {#if $hideFurigana$}
-    <div class="mt-2">
-      <ButtonToggleGroup
-        archive
-        options={optionsForFurigana}
-        bind:selectedOptionId={$furiganaStyle$}
-      />
-    </div>
+    {#if $hideFurigana$}
+      <div class="mt-2">
+        <ButtonToggleGroup
+          archive
+          options={optionsForFurigana}
+          bind:selectedOptionId={$furiganaStyle$}
+        />
+      </div>
+    {/if}
   {/if}
 
+  <h3 class="mt-6 border-t border-c-line pt-3 text-lg font-medium">For every language</h3>
+  <h3 class="mt-2 mb-1 font-medium">Theme</h3>
+  {#if $followSystemTheme$}
+    <p class="text-sm">When the device is light</p>
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$lightTheme$} />
+    <p class="mt-2 text-sm">When the device is dark</p>
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$darkTheme$} />
+  {:else}
+    <ButtonToggleGroup archive options={optionsForTheme} bind:selectedOptionId={$theme$} />
+  {/if}
+  <div class="mt-3 grid grid-cols-[1fr_auto] items-center gap-2">
+    <span>Follow the device's light/dark</span>
+    <ButtonToggleGroup
+      archive
+      options={optionsForToggle}
+      bind:selectedOptionId={$followSystemTheme$}
+    />
+    <span>E-ink (black on white)</span>
+    <div data-testid="appearance-eink">
+      <ButtonToggleGroup archive options={optionsForToggle} bind:selectedOptionId={$einkMode$} />
+    </div>
+  </div>
+  <div class="mt-2 grid grid-cols-[1fr_auto] items-center gap-2">
+    <span>Reading</span>
+    <div data-testid="appearance-view">
+      <ButtonToggleGroup archive options={optionsForView} bind:selectedOptionId={$viewMode$} />
+    </div>
+  </div>
+
   <h3 class="mt-4 mb-1 font-medium">Copy from another device</h3>
+  <p class="mb-2 text-sm">Copies the theme and the settings of Japanese books.</p>
   {#if !devices}
     <button
       class={button}

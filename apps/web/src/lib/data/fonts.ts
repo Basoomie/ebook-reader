@@ -13,6 +13,8 @@ export enum LocalFont {
   NOTOSANSJP = 'Noto Sans JP',
   NOTOSERIFJP = 'Noto Serif JP',
   SHIPPORIMINCHO = 'Shippori Mincho',
+  /** Source Serif 4. Font names are written unquoted, and one can't end in a lone number. */
+  SOURCESERIF = 'Source Serif',
   SERIF = 'Serif',
   SANSSERIF = 'Sans-Serif'
 }
@@ -26,6 +28,7 @@ export const reservedFontNames = new Set([
   'Noto Sans JP',
   'Noto Serif JP',
   'Shippori Mincho',
+  'Source Serif',
   'Serif',
   'Sans-Serif'
 ]);

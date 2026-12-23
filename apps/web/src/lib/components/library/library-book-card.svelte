@@ -93,7 +93,10 @@
   $: readLabel = progressFraction !== null ? 'Continue reading' : 'Read';
   $: ratingParts = cardRatingParts(book, sortKey);
 
-  /** The title: a link to the details, except while selecting or reordering. */
+  /**
+   * The title: a link to the details, except while selecting or reordering. Never a <button>: it
+   * centres a one-line title in the two lines' height.
+   */
   $: plainTitle = selectMode || reordering;
   function onTitleClick(ev: MouseEvent) {
     if (plainTitle) onClick(ev);
@@ -241,9 +244,10 @@
   <!-- WP19c: the title opens the book's details (in select mode it selects, as the cover). -->
   {#if $libraryTitleMode$ !== 'hide'}
     <svelte:element
-      this={plainTitle ? 'button' : 'a'}
+      this={plainTitle ? 'div' : 'a'}
       class="c-focus c-title mt-1.5 block w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
       class:c-title-clamp={$libraryTitleMode$ === 'truncate'}
+      class:select-none={plainTitle}
       href={plainTitle ? undefined : detailsHref}
       tabindex={plainTitle ? -1 : undefined}
       role={plainTitle ? 'button' : undefined}

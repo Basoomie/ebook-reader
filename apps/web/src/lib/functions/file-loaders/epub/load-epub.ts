@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { epubLanguage } from './epub-language';
 import type { LoadedEpub } from '../types';
 import extractEpub from './extract-epub';
 import generateEpubHtml from './generate-epub-html';
@@ -47,9 +48,6 @@ export default async function loadEpub(
     : contents.package.metadata;
 
   if (metadata) {
-    const languageValues = Array.isArray(metadata['dc:language'])
-      ? metadata['dc:language']
-      : [metadata['dc:language']];
     const titleValues = Array.isArray(metadata['dc:title'])
       ? metadata['dc:title']
       : [metadata['dc:title']];
@@ -64,23 +62,12 @@ export default async function loadEpub(
       }
     }
 
-    displayData.language =
-      languageValues.reduce((languages, dcLanguage) => {
-        try {
-          if (typeof dcLanguage === 'string') {
-            languages.push(...Intl.getCanonicalLocales(dcLanguage.trim()));
-          } else if (dcLanguage && dcLanguage['#text']) {
-            languages.push(...Intl.getCanonicalLocales(dcLanguage.trim()));
-          }
-        } catch (_) {
-          //no-op
-        }
-
-        return languages;
-      }, [])?.[0] || '';
+    displayData.language = epubLanguage(metadata['dc:language']);
   }
 
-  if (!displayData.language) {
+  const languageMissing = !displayData.language;
+
+  if (languageMissing) {
     displayData.language = 'ja';
     console.warn(`no language data found for ${file.name} - fallback to ja`);
   }
@@ -95,6 +82,7 @@ export default async function loadEpub(
 
   return {
     ...displayData,
+    ...(languageMissing ? { languageMissing } : {}),
     elementHtml: result.element.innerHTML,
     blobs: blobData,
     coverImage,
