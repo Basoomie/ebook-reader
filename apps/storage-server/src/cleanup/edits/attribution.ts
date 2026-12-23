@@ -97,13 +97,29 @@ export function caseOnlyRenames(
   return out.length ? out : null;
 }
 
-/** Whether a written value (of `written`) is what the index held for `field`. */
-function holdsValue(field: string, written: string, value: unknown, held: unknown): boolean {
+/**
+ * Whether a written value (of `written`) is what the index held for `field`. A cleanup batch's
+ * tag write keeps only what it changed (`{ added, removed }`, stage2-batches.ts), not the list:
+ * it holds the value when every tag it added is there and none it removed (2026-12-23: the list
+ * comparison threw on it and stopped every queued change of every library from being sorted out).
+ */
+export function holdsValue(field: string, written: string, value: unknown, held: unknown): boolean {
   if (written === 'series' && (field === 'series' || field === 'series_index')) {
     const s = value as { name?: string | null; index?: number | null } | null;
     return ((field === 'series' ? s?.name : s?.index) ?? null) === (held ?? null);
   }
-  return field === written && field !== 'cover' && sameValue(field as EditField, value, held);
+  if (field !== written || field === 'cover') return false;
+  if (field === 'tags' && !Array.isArray(value)) {
+    if (value === null || typeof value !== 'object') return false;
+    const d = value as { added?: unknown; removed?: unknown };
+    const have = new Set(asList(held).map((t) => t.toLowerCase()));
+    return (
+      asList(d.added).every((t) => have.has(t.toLowerCase())) &&
+      !asList(d.removed).some((t) => have.has(t.toLowerCase()))
+    );
+  }
+  if (field === 'tags' && !Array.isArray(held)) return false;
+  return sameValue(field as EditField, value, held);
 }
 
 export class ChangeAttribution {

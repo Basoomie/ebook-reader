@@ -19,7 +19,7 @@ import type { SidecarConfig } from '../../cleanup-apply/src/config';
 import { Worker } from '../../cleanup-apply/src/worker';
 import { importCovers } from '../../cleanup-apply/src/import-covers';
 import { diffBook, metaHash, type CalibreBook } from '../src/calibre/ingest';
-import { caseOnlyRenames } from '../src/cleanup/edits/attribution';
+import { caseOnlyRenames, holdsValue } from '../src/cleanup/edits/attribution';
 import { checkNames, normalizeValue, userKeysOf } from '../src/cleanup/edits/fields';
 import { seriesPairsOf } from '../src/cleanup/edits/series';
 import { EDIT_STAGE } from '../src/cleanup/field-stages';
@@ -207,6 +207,16 @@ describe('pure parts', () => {
       { from: 'abc def', to: 'Abc Def' },
     ]);
     expect(caseOnlyRenames(['abc'], ['abd'])).toBeNull();
+  });
+
+  it('a cleanup tag write (only what it added and removed) is compared without throwing', () => {
+    const write = { added: ['画像のみ'], removed: ['マンガ'] };
+    expect(holdsValue('tags', 'tags', write, ['画像のみ', 'X'])).toBe(true);
+    expect(holdsValue('tags', 'tags', write, ['マンガ', 'X'])).toBe(false);
+    expect(holdsValue('tags', 'tags', write, ['X'])).toBe(false);
+    expect(holdsValue('tags', 'tags', ['A', 'b'], ['B', 'a'])).toBe(true);
+    expect(holdsValue('tags', 'tags', ['A'], null)).toBe(false);
+    expect(holdsValue('tags', 'tags', 'A', ['A'])).toBe(false);
   });
 });
 
