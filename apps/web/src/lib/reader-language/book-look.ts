@@ -26,7 +26,7 @@ import { isThemeLookKey, themeLook, THEME_LOOK_KEYS, type ThemeLookKey } from '.
  *
  * Japanese's are the device's own settings, under their own storage keys; the other languages'
  * are language-looks.ts's.
- * The Settings pages and copying between devices still use the store: the device's own values.
+ * The Settings pages and copying between devices use the store: the device's own values.
  *
  * A theme's font, second font and size (theme-look.ts) are laid over the own values while it
  * is the active theme (and E-ink mode is off): they are read in their place and the own ones are left as they are.

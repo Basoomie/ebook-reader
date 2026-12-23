@@ -16,6 +16,7 @@ paths:
 - `ReadingPlaceKeeper` keeps the same place for as long as the page the last change made is showing, also after turning away and back. That is what stops drift; taking the new page's start each time moves back up to a page per change.
 - Scroll mode knows that page by where the place's line stands (`laidOut` in `book-reader-continuous.svelte`), to within half a line, not by the scroll position: PageDown then PageUp can end a pixel off. The count the layout started from is kept with it: turning pages replaces `prevIntendedCharCount`, and starting from the new one slid the page up a paragraph per change (measured 2026-12-22).
 - Pages mode shows the page holding the character. Scroll mode first goes where the count says and moves on only when the character isn't wholly on the screen, so places that were right before look the same.
+- A jump in scroll mode sets `prevIntendedCharCount` at once (`onJump` of `BookmarkManagerContinuous`). The reader's own resize handler fires a few ms after a reopened reader is measured and scrolls to that count: at 0 it undid the return after a direction or margin change, and the net in `finishRemount` only catches 3,000 characters or more (a place in a book's first pages was lost, 2026-12-23).
 - `previousIntendedCount` taken while paging back into a section is the section's start (nothing is measured yet); `onContentDisplayChange` corrects it. A window resize uses it too.
 
 # A font that lands after the page was measured

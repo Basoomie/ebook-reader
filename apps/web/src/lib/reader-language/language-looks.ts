@@ -22,7 +22,7 @@ import type { BookLook, BookLookKey } from './book-look';
 export type LookValues = { [K in BookLookKey]: ReturnType<BookLook[K]['getValue']> };
 
 /** The languages every device has; the others are added by the user. */
-const BUILT_IN = ['ja', 'en'];
+export const BUILT_IN = ['ja', 'en'];
 
 /** Written right to left: the reader can't turn their pages the right way yet. */
 const RIGHT_TO_LEFT = new Set(['ar', 'dv', 'fa', 'he', 'ks', 'ps', 'sd', 'ug', 'ur', 'yi']);
@@ -110,7 +110,7 @@ export const usableShowWith = (language: string | null): string | null =>
   language && lookLanguage(language) ? language : null;
 
 /** The setting as stored now: another tab may have written it since this one read it. */
-function stored(): Record<string, StoredLanguageLook> {
+export function storedLooks(): Record<string, StoredLanguageLook> {
   try {
     const looks = JSON.parse(localStorage.getItem('languageLooks') || 'null');
     if (looks && typeof looks === 'object' && !Array.isArray(looks)) return looks;
@@ -137,7 +137,7 @@ export function removeLanguage(language: string, unknown: string) {
 }
 
 export function changeLanguage(language: string, look: StoredLanguageLook | null) {
-  const { [language]: _old, ...looks } = stored();
+  const { [language]: _old, ...looks } = storedLooks();
   languageLooks$.next(look ? { ...looks, [language]: look } : looks);
 }
 
@@ -152,7 +152,7 @@ function setting<K extends BookLookKey>(language: string, key: K): BookLook[K] {
   const getValue = () => valueOf(language, key);
   const next = (value: LookValues[K]) => {
     if (value === undefined || value === getValue()) return;
-    const entry = stored()[language];
+    const entry = storedLooks()[language];
     changeLanguage(language, { ...entry, own: { ...entry?.own, [key]: value } });
   };
   return Object.assign(languageLooks$.pipe(map(getValue), distinctUntilChanged()), {

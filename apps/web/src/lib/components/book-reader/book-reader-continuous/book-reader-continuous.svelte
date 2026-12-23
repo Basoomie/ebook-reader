@@ -268,7 +268,9 @@
       bookmarkManagerConcrete =
         browser &&
         calculator &&
-        new BookmarkManagerContinuous(calculator, window, firstDimensionMargin || 0);
+        new BookmarkManagerContinuous(calculator, window, firstDimensionMargin || 0, (count) => {
+          prevIntendedCharCount = count;
+        });
       bookmarkManager = bookmarkManagerConcrete;
     }
   }

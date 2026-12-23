@@ -8,6 +8,8 @@ paths:
   - 'apps/web/src/lib/data/appearance-effects.ts'
   - 'apps/web/src/lib/components/settings/language-*.svelte'
   - 'apps/web/src/lib/components/settings/font-choice.svelte'
+  - 'apps/web/src/lib/components/settings/copy-groups.svelte'
+  - 'apps/web/src/lib/sync/copy-*'
   - 'apps/web/src/lib/components/book-reader/book-language-dialog.svelte'
   - 'apps/web/src/lib/components/book-reader/language-picker.svelte'
   - 'apps/storage-server/src/reader-language/**'
@@ -17,7 +19,7 @@ paths:
 
 # Reading in several languages
 
-Built in steps (steps 1-5 of 7: Japanese, English and any language the user adds have settings of their own; the user marks a book's language).
+Built in steps (steps 1-6 of 7: Japanese, English and any language the user adds have settings of their own; the user marks a book's language).
 
 - **The reader takes its look settings from `lib/reader-language/book-look.ts`, never from the store** (a test fails otherwise). Each one follows the open book's language. The Settings pages and copying between devices use the store: the device's own values.
 - **A theme's font, second font and size are laid over the own values while it is the active theme, and never written into them** (`theme-look.ts`; the user, 2026-12-22: "Colours, plus an optional font and size per language, used only while the theme is on"). They are changed only in the theme: the Appearance panel and Settings lock exactly those and show "Set by theme X" with Edit theme. E-ink mode sets the theme aside, font and size too.
@@ -37,3 +39,5 @@ Built in steps (steps 1-5 of 7: Japanese, English and any language the user adds
 - Only Japanese and English are built in; nothing else about a language is written in code. Google fonts are matched to a language by its writing system, and the sample is the language's name and a date, both from the browser (`lib/fonts/font-languages.ts`). `/fonts/google` answers Japanese fonts only without `?languages=all`, for readers from before 2026-12-23.
 - A font name goes into a style through `cssFontName`: one with a word starting with a digit ("M PLUS 1p") needs quotes.
 - **Settings › Reader › Languages is the only place in Settings for what is set per language** (the user, 2026-12-23: option A, after 11 settings stood twice and the Edit windows explained nothing). Pick a language (`language-section.ts`), its rows are below (`language-look-rows.svelte`), then what every language shares. Every row once, each with an explanation: `language-section.test.ts` fails otherwise. A row only some languages have is named in `hasLanguageRow`, so Search settings can turn to one that has it.
+- **Copying from another device is by group** (`lib/sync/copy-groups.ts`, one component `copy-groups.svelte` in the Appearance panel and Settings › Data; the user, 2026-12-22: "copy only the english to my ereader and phone without resetting my other settings or japanese settings"): each language, the theme, and in Data all other settings. A new per-device setting lands in "All other settings" by itself; one that changes a language's look goes in `BOOK_LOOK_KEYS`, one that fits a screen also in `SCREEN_KEYS`. Size, page margin, text limit and columns are copied only with their own tick. A language only this device has is never touched. A device that never synced `languageLooks` (undefined, not null) offers Japanese only and the panel says why.
+- A page margin that leaves the text less than a third of this device's page is left out and named: 420 px from the PC left a phone's page blank, without a way to reach the settings (2026-12-23).

@@ -1345,7 +1345,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'data-device',
     title: 'Copy settings from another device',
     description:
-      'Brings over all of another device’s own settings in one step, for example when this device starts using a new address.'
+      'Pick a device, then what to copy: the settings of one language’s books, the theme, or everything.'
   },
   {
     id: 'export-data',
