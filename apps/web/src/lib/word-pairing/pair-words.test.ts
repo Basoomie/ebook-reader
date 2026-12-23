@@ -8,13 +8,21 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Subtitle } from '$lib/whispersync/lib/general';
 import { matchSubtitles, resetRow, type MatchInput } from '$lib/whispersync/lib/match';
+import { buildBookTextIndex } from '$lib/components/book-reader/book-search';
 import { bookTextOf } from './book-text';
 import { matchBook } from './match-book';
 import { matchByWords } from './match-by-words';
 import { placeLines } from './pair-words';
 import { putBookWordsIn } from './subtitle-text';
 
-const GLOBALS = ['DOMParser', 'Node', 'NodeFilter', 'HTMLElement', 'HTMLSpanElement'] as const;
+const GLOBALS = [
+  'DOMParser',
+  'Node',
+  'NodeFilter',
+  'HTMLElement',
+  'HTMLImageElement',
+  'HTMLSpanElement'
+] as const;
 const saved: Record<string, unknown> = {};
 let doc: Document;
 
@@ -201,6 +209,18 @@ describe('matchBook', () => {
     vi.restoreAllMocks();
   });
 
+  it('leaves no text of only spaces between lines, so the reader keeps its words apart', async () => {
+    const html = `<div id="ttu-1"><p>${TEXT}</p></div>`;
+    const shown = (root: Node) => buildBookTextIndex(root).display.join('');
+    const plain = doc.createElement('div');
+    plain.innerHTML = html;
+    const r = await matchByWords(
+      input(html, ['the harbour was quiet that morning', 'old zeland counted his nets twice'])
+    );
+    expect(r.matchedSubtitles).toBe(2);
+    expect(shown(r.bookHTML)).toBe(shown(plain));
+  });
+
   it('matches a book whose text proves English by words', async () => {
     const filler = Array.from(
       { length: 400 },
@@ -239,6 +259,15 @@ describe('Words found % and the warning for a recording that does not fit', () =
     const lines = [right[0], ...wrong];
     expect((await matchByWords(input(html, lines))).poorFit).toBe(25);
     expect((await matchByWords({ ...input(html, lines), ...settings(100) })).poorFit).toBe(25);
+  });
+
+  it('warns below the share that is set, and never at 0', async () => {
+    const at = async (warnBelow: number) => {
+      const given = input(html, [right[0], ...wrong]);
+      const own = { ...given.settings, warnBelow: () => warnBelow };
+      return (await matchByWords({ ...given, settings: own })).poorFit;
+    };
+    expect([await at(0), await at(25), await at(30)]).toEqual([undefined, undefined, 25]);
   });
 
   it('says nothing about a recording that fits, also with a late start point', async () => {

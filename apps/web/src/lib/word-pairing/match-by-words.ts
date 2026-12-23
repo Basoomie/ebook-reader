@@ -27,7 +27,7 @@ import { bookTextOf, type TextPiece } from './book-text';
 import { MIN_FOUND, placeLines } from './pair-words';
 
 /**
- * Below this share of lines the recording doesn't read this book's text. Measured 2026-12-23, 11
+ * The setting's default: below this share of lines the recording doesn't read this book's text. Measured 2026-12-23, 11
  * recordings against 11 books: right pairs 82 % and up, another translation or a book that
  * shares passages 35 % and less, another book 3 % and less.
  */
@@ -112,11 +112,15 @@ export async function matchByWords(input: MatchInput): Promise<MatchResult> {
     subtitlesForDownload,
     subtitleDiffDetails,
     unmatchedSubtitles,
-    ...(fit < FITS_FROM ? { poorFit: Math.round(fit) } : {})
+    ...(fit < (input.settings.warnBelow?.() ?? FITS_FROM) ? { poorFit: Math.round(fit) } : {})
   };
 }
 
-/** Puts each placed line in spans of its own id, one per piece of text it covers. */
+/**
+ * Puts each placed line in spans of its own id, one per piece of text it covers. Spaces between
+ * two lines go inside a span: the reader's text index skips text that is only spaces, so the
+ * words on either side would run together in search, notes and Enrich.
+ */
 function wrap(
   doc: Document,
   pieces: TextPiece[],
@@ -131,18 +135,26 @@ function wrap(
     if (placed[first].start >= stop || !/\S/.test(text)) continue;
     const parts = doc.createDocumentFragment();
     let from = 0;
+    let span: HTMLSpanElement | null = null;
     for (let n = first; n < placed.length && placed[n].start < stop; n += 1) {
       const start = Math.max(0, placed[n].start - at);
       const end = Math.min(text.length, placed[n].end - at);
       if (!/\S/.test(text.slice(start, end))) continue;
-      if (start > from) parts.append(doc.createTextNode(text.slice(from, start)));
-      const span = doc.createElement('span');
+      const gap = text.slice(from, start);
+      const spaces = !/\S/.test(gap);
+      if (gap && spaces && span) span.append(gap);
+      else if (gap && !spaces) parts.append(doc.createTextNode(gap));
+      const lead: string = gap && spaces && !span ? gap : '';
+      span = doc.createElement('span');
       span.classList.add(getBaseLineCSSSelectorForId(placed[n].id));
-      span.append(doc.createTextNode(text.slice(start, end)));
+      span.append(doc.createTextNode(lead + text.slice(start, end)));
       parts.append(span);
       from = end;
     }
-    if (from < text.length) parts.append(doc.createTextNode(text.slice(from)));
+    const rest = text.slice(from);
+    if (rest && span && !/\S/.test(rest)) span.append(rest);
+    else if (rest) parts.append(doc.createTextNode(rest));
+    for (const el of Array.from(parts.children)) el.normalize();
     node.replaceWith(parts);
   }
 }

@@ -30,6 +30,8 @@ export interface MatchSettings {
 	maxAttempts(): number;
 	/** ttsu: matchWordsFound$, in %; only for books matched by words (lib/word-pairing). */
 	wordsFound?(): number;
+	/** ttsu: matchWarnBelow$, in % of lines found (0: never); only for books matched by words. */
+	warnBelow?(): number;
 }
 
 /** The reader-only start point: the tapped text and its ttu parent's id. */

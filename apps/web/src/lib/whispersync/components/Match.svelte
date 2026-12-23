@@ -38,7 +38,8 @@
     matchLineIgnoreRp$,
     matchLineSimilarityThreshold$,
     matchLineMaxAttempts$,
-    matchWordsFound$
+    matchWordsFound$,
+    matchWarnBelow$
   } = settings$;
   const dispatch = createEventDispatcher<{ selectHint: void; hintSelected: void }>();
 
@@ -132,7 +133,8 @@
           ignoreRp: () => $matchLineIgnoreRp$,
           similarityThreshold: () => $matchLineSimilarityThreshold$,
           maxAttempts: () => $matchLineMaxAttempts$,
-          wordsFound: () => $matchWordsFound$
+          wordsFound: () => $matchWordsFound$,
+          warnBelow: () => $matchWarnBelow$
         },
         hint: () =>
           hasHint
@@ -275,6 +277,14 @@
       max={100}
       step={5}
       targetStore$={matchWordsFound$}
+    />
+    <SettingsNumberInput
+      label="Warn below %"
+      helpText="Warns before saving when fewer lines than this are found in the book: the recording is then probably of another translation, edition or book. 0 never warns"
+      min={0}
+      max={100}
+      step={5}
+      targetStore$={matchWarnBelow$}
     />
     {:else}
     <SettingsCheckbox

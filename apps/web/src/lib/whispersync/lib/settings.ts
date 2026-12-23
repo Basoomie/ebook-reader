@@ -160,6 +160,7 @@ export type Settings = {
 	'ttu-whispersync-match-line-similarity-threshold': number;
 	'ttu-whispersync-match-line-max-attempts': number;
 	'ttu-whispersync-match-words-found': number;
+	'ttu-whispersync-match-warn-below': number;
 };
 
 export enum SettingsMenu {
@@ -323,6 +324,7 @@ export function getDefaultSettings(): Settings {
 		'ttu-whispersync-match-line-similarity-threshold': 0.9,
 		'ttu-whispersync-match-line-max-attempts': 50,
 		'ttu-whispersync-match-words-found': 60,
+		'ttu-whispersync-match-warn-below': 60,
 	};
 }
 

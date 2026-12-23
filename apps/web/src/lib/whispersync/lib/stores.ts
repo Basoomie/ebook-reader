@@ -232,4 +232,5 @@ export const settings$ = {
 	matchLineSimilarityThreshold$: writableNumberStore()('ttu-whispersync-match-line-similarity-threshold'),
 	matchLineMaxAttempts$: writableNumberStore()('ttu-whispersync-match-line-max-attempts'),
 	matchWordsFound$: writableNumberStore()('ttu-whispersync-match-words-found'),
+	matchWarnBelow$: writableNumberStore()('ttu-whispersync-match-warn-below'),
 };

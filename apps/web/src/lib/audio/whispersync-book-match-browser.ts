@@ -31,6 +31,7 @@ export async function bookMatchDeps(api: LibraryApi, bookId: string): Promise<Bo
     matchLineSimilarityThreshold$,
     matchLineMaxAttempts$,
     matchWordsFound$,
+    matchWarnBelow$,
     subtitlesGlobalStartPadding$,
     subtitlesGlobalEndPadding$,
     readerEnableFilesystemApi$
@@ -68,7 +69,8 @@ export async function bookMatchDeps(api: LibraryApi, bookId: string): Promise<Bo
       ignoreRp: () => matchLineIgnoreRp$.get(),
       similarityThreshold: () => matchLineSimilarityThreshold$.get(),
       maxAttempts: () => matchLineMaxAttempts$.get(),
-      wordsFound: () => matchWordsFound$.get()
+      wordsFound: () => matchWordsFound$.get(),
+      warnBelow: () => matchWarnBelow$.get()
     },
     matcher: matchBook,
     withinRequestTime: (promise, fallback) => withinRequestTime(promise, fallback),
