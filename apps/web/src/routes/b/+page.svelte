@@ -40,7 +40,7 @@
     faVolumeHigh
   } from '@fortawesome/free-solid-svg-icons';
   import BookReader from '$lib/components/book-reader/book-reader.svelte';
-  import { serverFonts } from '$lib/fonts/server-fonts-browser';
+  import { fontSwapsIn$, serverFonts } from '$lib/fonts/server-fonts-browser';
   import type {
     AutoScroller,
     BookmarkManager,
@@ -1522,7 +1522,7 @@
 
   let showAppearance = false;
 
-  let bookReaderRef: { relayout(): Promise<void> } | undefined;
+  let bookReaderRef: { relayout(): Promise<void>; holdPlace(): void } | undefined;
 
   /** Changes to remount the reader for; the view mode also formats the book again. */
   let readerKey = 0;
@@ -2035,8 +2035,12 @@
     statusGate?.noteSettling(now);
   }
 
+  /** A look changed while the reader was reopening: it is laid out again afterwards. */
+  let relayoutAfterRemount = false;
+
   async function relayoutInPlace() {
     if (!bookReaderRef || remountTarget !== undefined) {
+      relayoutAfterRemount = remountTarget !== undefined;
       return;
     }
 
@@ -2159,9 +2163,14 @@
     pacer?.setPaused('layout', false);
     readAloudFollow?.hold(false);
 
+    const relayoutToo = relayoutAfterRemount;
+    relayoutAfterRemount = false;
+
     // Changed again while reopening: reopen once more for the latest settings.
     if (JSON.stringify(currentLayout()) !== JSON.stringify(readerLayout)) {
       setTimeout(remountReader, 500);
+    } else if (relayoutToo) {
+      void relayoutInPlace();
     }
   }
 
@@ -2187,15 +2196,18 @@
 
     // WP13: a server font this book uses arrived after the page was laid out (its first
     // download on this device): lay out again in place, like a font change.
-    const fontArrived = serverFonts.arrived$
-      .pipe(
-        filter(
-          (name) =>
-            firstPositionRestored &&
-            (name === fontFamilyGroupOne$.getValue() || name === fontFamilyGroupTwo$.getValue())
-        ),
-        debounceTime(350)
-      )
+    const isFontInUse = (name: string) =>
+      firstPositionRestored &&
+      (name === fontFamilyGroupOne$.getValue() || name === fontFamilyGroupTwo$.getValue());
+    // The place is taken just before the font changes the page.
+    const fontArrived = merge(
+      fontSwapsIn$.pipe(
+        filter(isFontInUse),
+        tap(() => bookReaderRef?.holdPlace())
+      ),
+      serverFonts.arrived$.pipe(filter(isFontInUse))
+    )
+      .pipe(debounceTime(350))
       .subscribe(() => relayoutInPlace());
 
     const reopen = changes(

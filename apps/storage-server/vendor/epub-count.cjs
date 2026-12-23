@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: cad33b9ba962303b
+ * build: c19953646af7929c
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -8518,6 +8518,40 @@ function isOPFType(contents) {
   return contents["opf:package"] !== void 0;
 }
 
+// src/lib/functions/file-loaders/epub/missing-files.ts
+function readingOrderHrefs(contents) {
+  const items = isOPFType(contents) ? contents["opf:package"]["opf:manifest"]["opf:item"] : contents.package.manifest.item;
+  const refs = isOPFType(contents) ? contents["opf:package"]["opf:spine"]["opf:itemref"] : contents.package.spine.itemref;
+  const byId = new Map(items.map((item) => [item["@_id"], item]));
+  const pageHref = (id) => {
+    const item = id ? byId.get(id) : void 0;
+    const type = item?.["@_media-type"];
+    return type === "application/xhtml+xml" || type === "text/html" ? item?.["@_href"] : void 0;
+  };
+  const hrefs = /* @__PURE__ */ new Set();
+  for (const ref of Array.isArray(refs) ? refs : [refs]) {
+    const item = byId.get(ref["@_idref"]);
+    const href = pageHref(ref["@_idref"]) ?? pageHref(item?.["@_fallback"]) ?? item?.["@_href"];
+    if (href) hrefs.add(href);
+  }
+  return hrefs;
+}
+function missingFileKind(href, mediaType, pages) {
+  if (pages.has(href)) return "page";
+  if (mediaType?.startsWith("image/")) return "picture";
+  return mediaType === "text/css" ? "style" : "other";
+}
+var missingPageAttribute = "data-ttu-missing-page";
+var isMissingPageNotice = (html) => html.includes(`${missingPageAttribute}="`);
+function missingPageMark(href) {
+  return `${missingPageAttribute}="${encodeURIComponent(href).replace(/'/g, "%27")}"`;
+}
+var escapeText = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function missingPageHtml(href) {
+  const text = `This page is not in the file of the book (${escapeText(href)}). It may be a picture or a whole chapter.`;
+  return `<html><body><div ${missingPageMark(href)} role="note" aria-label="Missing page. ${text}"><div aria-hidden="true"><p><strong>Missing page</strong></p><p>${text}</p></div></div></body></html>`;
+}
+
 // ../../node_modules/.pnpm/fast-xml-parser@5.8.0/node_modules/fast-xml-parser/src/util.js
 var nameStartChar = ":A-Za-z_\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD";
 var nameChar = nameStartChar + "\\-.\\d\\u00B7\\u0300-\\u036F\\u203F-\\u2040";
@@ -14340,11 +14374,21 @@ function isKiwiBrowser() {
 // src/lib/functions/file-loaders/epub/extract-epub.ts
 var import_path_browserify = __toESM(require_path_browserify(), 1);
 initZipSettings();
+function decodeHref(href) {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
 async function extractEpub(blob, options = {}) {
   const skipImageData = options.imageData === false;
+  const missingFiles = options.missingFiles ?? "refuse";
   const reader = new ZipReader(new BlobReader(blob));
   const entries = await reader.getEntries();
   const result = {};
+  const missing = [];
+  const entryNames = {};
   let contentsDirectory = "";
   let contents;
   if (entries.length) {
@@ -14364,12 +14408,25 @@ async function extractEpub(blob, options = {}) {
     result[contentOpfFilename] = contentsXml;
     contentsDirectory = import_path_browserify.default.dirname(contentOpfFilename);
     contents = parser.parse(contentsXml);
+    let pages;
     await Promise.all(
       (isOPFType(contents) ? contents["opf:package"]["opf:manifest"]["opf:item"] : contents.package.manifest.item).map(async (item) => {
         const fileRelativePath = item["@_href"];
-        const entry = fileMap[import_path_browserify.default.join(contentsDirectory, fileRelativePath)];
+        let entry = fileMap[import_path_browserify.default.join(contentsDirectory, fileRelativePath)];
         if (!entry) {
-          throw new Error(`item ${fileRelativePath} not found`);
+          const entryName = import_path_browserify.default.join(contentsDirectory, decodeHref(fileRelativePath));
+          entry = fileMap[entryName];
+          if (entry) entryNames[fileRelativePath] = entryName;
+        }
+        if (!entry) {
+          pages ??= readingOrderHrefs(contents);
+          const kind = missingFileKind(fileRelativePath, item["@_media-type"], pages);
+          if (missingFiles === "refuse" || kind === "page" && missingFiles !== "mark-pages") {
+            throw new Error(`item ${fileRelativePath} not found`);
+          }
+          missing.push({ href: fileRelativePath, kind });
+          if (kind === "page") result[fileRelativePath] = missingPageHtml(fileRelativePath);
+          return;
         }
         if (entry.getData && !entry.directory) {
           let value;
@@ -14388,7 +14445,9 @@ async function extractEpub(blob, options = {}) {
   return {
     contentsDirectory,
     contents,
-    result
+    result,
+    missing,
+    entryNames
   };
 }
 
@@ -14640,7 +14699,8 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
     if (pictureHref) {
       itemIdRef = item["@_idref"];
       htmlHref = pictureHref;
-      contentToParse = `<html><body><img src="${escapeAttribute(import_path_browserify2.default.basename(pictureHref))}" alt=""/></body></html>`;
+      const notice = data[pictureHref];
+      contentToParse = typeof notice === "string" ? notice : `<html><body><img src="${escapeAttribute(import_path_browserify2.default.basename(pictureHref))}" alt=""/></body></html>`;
     }
     for (const tagMatch of selfClosingContentTagsToFix) {
       const matches = contentToParse.match(new RegExp(`<${tagMatch}[^>]+?>`, "gim")) || [];
@@ -14675,7 +14735,7 @@ function generateEpubHtml(data, contents, document2, contentsDirectory, { import
       }
     }
     let innerHtml = body.innerHTML || "";
-    blobLocations.forEach((blobLocation) => {
+    (isMissingPageNotice(contentToParse) ? [] : blobLocations).forEach((blobLocation) => {
       innerHtml = innerHtml.replaceAll(
         relative(contentsDirectory, blobLocation),
         buildDummyBookImage(blobLocation)
@@ -15725,7 +15785,8 @@ async function countEpubBlob(epub, options = defaultEpubImportOptions, extractOp
 async function bookScriptEpubBlob(epub, options = defaultEpubImportOptions, scriptOptions = {}) {
   const document2 = prepareNode(true);
   const { elementHtml, sections, characters } = await countEpub(epub, document2, options, {
-    imageData: false
+    imageData: false,
+    missingFiles: "skip-files"
   });
   return bookScriptFromHtml(elementHtml, sections, characters, document2, scriptOptions);
 }
@@ -15749,7 +15810,9 @@ async function bookTextEpubBlob(epub, options = defaultEpubImportOptions) {
 }
 async function illustrationsEpubBlob(epub, options = defaultEpubImportOptions) {
   const document2 = prepareNode(true);
-  const { contents, result, contentsDirectory } = await extractEpub(epub);
+  const { contents, result, contentsDirectory, entryNames } = await extractEpub(epub, {
+    missingFiles: "skip-files"
+  });
   const { element } = generateEpubHtml(result, contents, document2, contentsDirectory, options);
   const blobs = Object.fromEntries(
     Object.entries(result).filter((entry) => entry[1] instanceof Blob)
@@ -15759,7 +15822,10 @@ async function illustrationsEpubBlob(epub, options = defaultEpubImportOptions) {
   return {
     version: ILLUSTRATIONS_RULE_VERSION,
     // The same path extract-epub opened the entry by.
-    items: items.map((item) => ({ ...item, entry: import_path_browserify3.default.join(contentsDirectory, item.key) }))
+    items: items.map((item) => ({
+      ...item,
+      entry: entryNames[item.key] ?? import_path_browserify3.default.join(contentsDirectory, item.key)
+    }))
   };
 }
 
@@ -15777,7 +15843,7 @@ async function countEpubForServer(epub, options = defaultEpubImportOptions, coun
   const { characters, sections, words } = await countEpubBlob(
     epub,
     options,
-    { imageData: false },
+    { imageData: false, missingFiles: "skip-files" },
     countOptions
   );
   return words === void 0 ? { characters, sections } : { characters, sections, words };

@@ -14,7 +14,11 @@ import type { LoadData } from '$lib/functions/file-loaders/types';
 import type { LibraryApi } from '$lib/library/api';
 import type { LocalBookInfo } from '$lib/library/decide-open';
 import type { LibraryStore } from '$lib/library/library-db';
-import type { ExistingBookQuestion, OpenDeps } from '$lib/library/open-calibre-book';
+import type {
+  ExistingBookQuestion,
+  MissingPagesQuestion,
+  OpenDeps
+} from '$lib/library/open-calibre-book';
 import { legacyBookIdForTitle } from '$lib/sync/book-ids';
 
 function toInfo(book: BooksDbBookData | undefined): LocalBookInfo | undefined {
@@ -57,7 +61,8 @@ export function browserOpenDeps(
   store: LibraryStore,
   calibreLibraryUuid: (libraryId: string) => Promise<string | null>,
   confirmExisting: (question: ExistingBookQuestion) => Promise<boolean>,
-  confirmPlaceholder: (question: ExistingBookQuestion) => Promise<boolean> = async () => false
+  confirmPlaceholder: (question: ExistingBookQuestion) => Promise<boolean> = async () => false,
+  confirmMissingPages?: (question: MissingPagesQuestion) => Promise<boolean>
 ): OpenDeps {
   return {
     api,
@@ -82,6 +87,7 @@ export function browserOpenDeps(
     fillPlaceholder: (content, signal) =>
       saveLikeManualImport(content, signal, ReplicationSaveBehavior.Overwrite),
     confirmPlaceholder,
+    confirmMissingPages,
     // Its whispersync data before the reader opens (no "Newer audiobook data" reload).
     prepareCopy: async (copy, signal) => {
       try {
