@@ -317,6 +317,8 @@ interface StandIn {
   writeCutOff?: boolean;
   /** The check refuses Sonnet's wording of the nose fact, which both readers found. */
   badWording?: boolean;
+  shortIds?: boolean;
+  leavesOut?: boolean;
 }
 
 /** Answers each step from the prompt, as a careful model would, with the slips the checks catch. */
@@ -368,9 +370,11 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     }
     if (name === 'verdicts') {
       const whole = u.includes('\nCLAIMS:\n');
+      const claims = [...u.matchAll(/^CLAIM (\S+): (.*)$/gm)];
       return {
-        verdicts: [...u.matchAll(/^CLAIM (\S+): (.*)$/gm)].map((m) => ({
-          id: m[1],
+        // Luna answered "11:30" for "claude-opus-5-5:11:30"; a model can also leave claims out.
+        verdicts: claims.slice(o.leavesOut && claims.length > 1 ? 1 : 0).map((m) => ({
+          id: o.shortIds ? m[1].slice(m[1].indexOf(':') + 1) : m[1],
           differs: '',
           verdict:
             m[2].includes('through the mouth') || (o.badWording && sol && m[2] === FACTS.nose.text)
@@ -750,6 +754,25 @@ describe('a run through the shared layer', () => {
       'It filters and warms it.',
       'By an average of 13 points.',
     ]);
+  });
+
+  it('verdicts under shortened ids count, and facts an answer leaves out are asked again: no fact is lost', async () => {
+    const cards = async (o: Parameters<typeof env>[1]) => {
+      const log: Log = { calls: [] };
+      const { runner } = env(log, o);
+      const run = await runCards(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        INPUT,
+        CARD_SETUPS.opus,
+        'opus',
+        OPTIONS,
+      );
+      return run.cards.map((c) => c.back);
+    };
+    const expected = await cards({});
+    expect(expected).toHaveLength(2);
+    expect(await cards({ shortIds: true })).toEqual(expected);
+    expect(await cards({ leavesOut: true })).toEqual(expected);
   });
 
   it('a book with nothing worth a card gives none, says so per chapter, and writes nothing', async () => {

@@ -259,7 +259,18 @@ export async function readBook(
   return { ...checked, windowsUnusable };
 }
 
-/** The support check of `facts` by `checker`: the passage, then the whole chapter for "partly". */
+/** The asked id an answer means: the id itself, or the only one it is the end of ("11:30" of "x:11:30"). */
+export function askedId(id: string, asked: string[]): string | null {
+  if (asked.includes(id)) return id;
+  const ends = asked.filter((x) => x.endsWith(`:${id}`));
+  return ends.length === 1 ? ends[0] : null;
+}
+
+/**
+ * The support check of `facts` by `checker`: the passage, then the whole chapter for "partly".
+ * Facts an answer leaves out are asked again once; one still without a verdict stops the run, so
+ * none is lost unseen.
+ */
 export async function support(
   d: EngineDeps,
   b: CardBookInput,
@@ -272,20 +283,45 @@ export async function support(
   progress: Progress,
 ): Promise<Map<string, Verdict>> {
   const out = new Map<string, Verdict>();
-  const take = (a: Record<string, unknown>) => {
-    for (const v of (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts)
-      out.set(v.id, v.verdict);
-  };
-  await askAll(
-    d,
-    SUPPORT_SPEC,
-    checker,
-    supportParts(b.title, book, facts, o).map((p) => ({ ...p, key: `${b.key}|${label}|${p.key}` })),
-    refusals,
-    `checking facts (${checker})`,
-    progress,
-    take,
-  );
+  const ids = facts.map((x) => x.id);
+  const verdictsOf = (a: Record<string, unknown>) =>
+    (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts.flatMap((v) => {
+      const id = askedId(v.id, ids);
+      return id ? [{ id, verdict: v.verdict }] : [];
+    });
+  const check = (list: Fact[], again: string) =>
+    askAll(
+      d,
+      SUPPORT_SPEC,
+      checker,
+      // In halves the second time: an answer can also be missing because it was cut off.
+      supportParts(b.title, book, list, {
+        ...o,
+        perRequest: again ? Math.ceil(o.perRequest / 2) : o.perRequest,
+      }).map((p) => ({
+        ...p,
+        key: `${b.key}|${label}|${p.key}${again}`,
+      })),
+      refusals,
+      `checking facts${again ? ' again' : ''} (${checker})`,
+      progress,
+      (a) => {
+        for (const v of verdictsOf(a)) out.set(v.id, v.verdict);
+      },
+    );
+  const refusedBefore = refusals.length;
+  await check(facts, '');
+  // A refused request has no verdicts either; it is reported as refused, not asked again.
+  if (refusals.length === refusedBefore) {
+    const open = () => facts.filter((x) => !out.has(x.id));
+    if (open().length) await check(open(), '|again');
+    if (refusals.length === refusedBefore && open().length)
+      throw new Unusable(
+        SUPPORT_SPEC.stage,
+        modelOfRole(checker),
+        `no verdict for ${open().length} facts`,
+      );
+  }
   const partly = facts.filter((x) => out.get(x.id) === 'partly');
   await askAll(
     d,
@@ -299,7 +335,7 @@ export async function support(
     `checking facts against their chapter (${checker})`,
     progress,
     (a) => {
-      for (const v of (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts)
+      for (const v of verdictsOf(a))
         if (out.get(v.id) === 'partly' && v.verdict === 'supported') out.set(v.id, 'supported');
     },
   );
