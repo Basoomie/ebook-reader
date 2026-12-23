@@ -103,6 +103,35 @@ describe('another publisher’s edition: the link stays, its store ids are not a
     expect(same.link).toBeNull();
     expect(same.ids).toContain('河出書房新社');
   });
+
+  it('knows a translator in old and new kanji, and past an afterword', () => {
+    // O嬢の物語: 澁澤龍彦 in both editions, 渋沢, 竜彦 in openBD's record.
+    const o = judge(
+      book({
+        titles: ['O嬢の物語'],
+        authors: ['ポーリーヌ・レアージュ', '澁澤龍彦'],
+        text: '発行所　株式会社角川書店　http://www.kadokawa.co.jp/',
+      }),
+      'O嬢の物語 (河出文庫 レ 1-1)',
+      { isbn: '9784309461052' },
+      { isbnCredits: ['Réage, Pauline, 1907-1998', '渋沢, 竜彦, 1928-1987'] },
+    );
+    expect(o.link).toBeNull();
+    expect(o.ids).toContain('河出書房新社');
+    // 未来のイヴ: 高野優's translation, whose afterword names 斎藤磯雄's.
+    const eve = judge(
+      book({
+        titles: ['未来のイヴ'],
+        authors: ['ヴィリエ・ド・リラダン'],
+        publishers: ['光文社'],
+        text: '渡辺一夫、齋藤磯雄両氏による既訳を原作と対照させながら読むといい。\nヴィリエ・ド・リラダン／高野優［訳］\n',
+      }),
+      '未来のイヴ (創元ライブラリ)',
+      { isbn: '9784488070045' },
+      { isbnCredits: ["Villiers de L'Isle-Adam, Auguste, 1838-1889", '斎藤, 磯雄, 1912-1985'] },
+    );
+    expect(eve.link).toContain('another translator');
+  });
 });
 
 describe('another edition by its words', () => {
@@ -177,6 +206,15 @@ describe('collected editions, previews and free texts', () => {
         bookwalker,
       }),
     ).toEqual(NONE);
+  });
+
+  it('上下合本版: the whole work’s one-volume listing keeps the link, one part’s does not', () => {
+    const b = book({ titles: ['白鳥異伝 【上下合本版】'], publishers: ['徳間書店'] });
+    const e = judge(b, '白鳥異伝', { isbn: '9784198605407' });
+    expect(e.link).toBeNull();
+    expect(e.ids).toContain('whole work');
+    expect(judge(b, '白鳥異伝 上 (徳間文庫)', { isbn: '9784198605407' }).link).not.toBeNull();
+    expect(judge(b, '白鳥異伝(上)', { isbn: '9784198605407' }).link).not.toBeNull();
   });
 
   it('nor another 合本版’s (【合本版 1-3】 → 【全7巻 合本版】)', () => {

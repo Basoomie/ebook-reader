@@ -243,20 +243,33 @@ function otherPages(pictures: number | null, pages: number | null): boolean {
   return r < 0.95 || r > 1.12;
 }
 
+/** A name for comparing: brackets go first (a folded name loses what stands in them), old kanji as new. */
+const nameOf = (n: string) =>
+  foldName(nfkc(n).replace(/[()]/gu, ' ').replace(/澁/gu, '渋').replace(/彥/gu, '彦'));
+
 /**
  * The listing's ISBN is another translator's text: its record names Japanese people, none of whom
- * the book's authors or its own pages name (東方見聞録: 長澤和俊's translation, 青木富太郎's ISBN).
+ * the book credits (東方見聞録: 長澤和俊's translation, 青木富太郎's ISBN). Where neither the authors nor a
+ * printed 「…訳」 line name anybody Japanese its own pages are asked; otherwise not, since an afterword names the earlier
+ * translators (未来のイヴ). A shared family or given name is no proof (澁澤龍彦 / 渋沢, 竜彦).
  */
 function otherTranslator(book: ListingEditionBook, credits: string[] | null): boolean {
   if (!credits || !book.authors.length || !translatedBook({ authors: [book.authors[0]] }))
     return false;
-  const japanese = creditNames(credits).filter((n) =>
-    /[\p{Script=Han}\p{Script=Hiragana}]/u.test(n),
-  );
-  if (!japanese.length) return false;
-  // Brackets go first: a folded name loses what stands in them (「（高野優[訳]）」).
-  const own = foldName(nfkc([...book.authors, book.text].join('\n')).replace(/[()]/gu, ' '));
-  return !japanese.some((n) => own.includes(foldName(n)));
+  const isJapanese = (n: string) => /[\p{Script=Han}\p{Script=Hiragana}]/u.test(n);
+  const theirs = creditNames(credits).filter(isJapanese).map(nameOf);
+  if (!theirs.length) return false;
+  // The translator the file prints on a line of its own: 「高野優訳」, 「…／高野優［訳］」.
+  const printed = [
+    ...nfkc(book.text).matchAll(/(?:^|\/)\s*([^\s/、。「」()[\]]{2,10})\s*[[(]?訳[\])]?\s*$/gmu),
+  ];
+  const mine = [...book.authors, ...printed.map((m) => m[1])].filter(isJapanese).map(nameOf);
+  if (mine.length)
+    return !theirs.some((t) =>
+      mine.some((m) => m.slice(0, 2) === t.slice(0, 2) || m.slice(-2) === t.slice(-2)),
+    );
+  const own = nameOf(book.text);
+  return !theirs.some((t) => own.includes(t));
 }
 
 /**
@@ -320,8 +333,16 @@ export function listingEdition(
   const theirs = collected(title);
   if (mine && theirs && mine !== theirs)
     return link('The 読書メーター listing collects other volumes');
-  if (mine !== null && theirs === null && (isbn || stores.bookwalker))
+  if (mine !== null && theirs === null && (isbn || stores.bookwalker)) {
+    // 上下合本版: a listing that names no part is the whole work (白鳥異伝, 598 pages in one volume).
+    const parts = /上[・、]?(?:中[・、]?)?下/u;
+    if (
+      parts.test(own) &&
+      !/[上中下]\s*(?:巻|\)|$)/u.test(title.replace(/\([^)]*(?:文庫|ノベルス)[^)]*\)/gu, '').trim())
+    )
+      return ids('The 読書メーター listing is the whole work in one volume, the book its 合本版');
     return link('The book is a collected edition, the 読書メーター listing one volume');
+  }
 
   // A revised edition keeps its own listing, never the earlier edition's (the user, 2026-12-22).
   const revised = revisedEdition(own);
