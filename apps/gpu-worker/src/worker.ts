@@ -497,6 +497,7 @@ export class Worker {
           jobDir,
           cacheDir: this.s.cacheDir,
           image: this.s.image,
+          language: job.language,
         }),
         jobId: job.id,
         maxRunMs: this.s.maxRunHours * 3600 * 1000,

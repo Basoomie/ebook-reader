@@ -107,6 +107,20 @@ describe('worker settings and helpers', () => {
     ]);
   });
 
+  it('tells SubPlz the language only for a book that is not Japanese', () => {
+    const base = {
+      jobId: 12,
+      jobDir: 'C:\\ttsu-worker\\work\\job-12',
+      cacheDir: 'C:\\Data\\Japanese\\Books\\SyncCache',
+      image: PINNED_IMAGE,
+    };
+    const japanese = subplzArgs(base);
+    expect(subplzArgs({ ...base, language: 'en' })).toEqual([...japanese, '--language', 'en']);
+    // Anything that is not a plain language code never reaches the command line.
+    expect(subplzArgs({ ...base, language: 'en --model large' })).toEqual(japanese);
+    expect(subplzArgs({ ...base, language: '' })).toEqual(japanese);
+  });
+
   it('turns SubPlz lines into one progress for the whole run', () => {
     // Lines as the pinned image prints them (from a real run, 2026-11-12).
     const at = (msg: string, level = 'TQDM') =>

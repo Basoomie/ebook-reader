@@ -27,11 +27,14 @@ export function subplzArgs({
   jobDir,
   cacheDir,
   image,
+  language,
 }: {
   jobId: number;
   jobDir: string;
   cacheDir: string;
   image: string;
+  /** The book's language when it is not Japanese (the server sends it); absent: as before. */
+  language?: string;
 }): string[] {
   return [
     'run',
@@ -48,6 +51,7 @@ export function subplzArgs({
     'sync',
     '-d',
     '/sync/book',
+    ...(language && /^[a-z]{2,3}$/.test(language) ? ['--language', language] : []),
   ];
 }
 

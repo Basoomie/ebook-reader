@@ -153,6 +153,8 @@ interface JobRow {
   user_id: string;
   book_id: string | null;
   book_title: string | null;
+  /** books.languages (a JSON list of Calibre codes). */
+  book_languages: string | null;
   kind: WorkerJobKind;
   library_id: string | null;
   audio_folder_rel_path: string | null;
@@ -200,7 +202,7 @@ function mangaOcr(row: { kind: WorkerJobKind; params: string | null }): boolean 
   }
 }
 
-const JOB_SELECT = `SELECT j.*, b.title AS book_title FROM worker_jobs j
+const JOB_SELECT = `SELECT j.*, b.title AS book_title, b.languages AS book_languages FROM worker_jobs j
   LEFT JOIN books b ON b.id = j.book_id`;
 
 function toJob(r: JobRow): WorkerJob {
@@ -375,10 +377,31 @@ export interface ClaimedJob {
   /** The audio's length as indexed (null while unknown): the worker's whole-job progress. */
   audioSeconds?: number | null;
   epubSize?: number | null;
+  /**
+   * The language SubPlz is told (`--language`), for a book whose first language is not Japanese.
+   * Absent for a Japanese book or one with no language: the command is exactly as before.
+   */
+  language?: string;
   /** WP17 kinds: what the TTS run needs (tts-jobs.ts). */
   tts?: unknown;
   /** Report at least this often (seconds), or the job goes back to the queue. */
   leaseSeconds: number;
+}
+
+/** Calibre's code of a book's first language as SubPlz's `--language`, for the languages measured. */
+const SUBPLZ_LANGUAGE: Record<string, string> = { eng: 'en' };
+
+/** `{ language }` for a book whose first language has an entry; nothing otherwise (as before). */
+export function subtitleLanguage(raw: string | null | undefined): { language?: string } {
+  if (!raw) return {};
+  try {
+    const list = JSON.parse(raw) as unknown;
+    const first = Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null;
+    const language = first ? SUBPLZ_LANGUAGE[first] : undefined;
+    return language ? { language } : {};
+  } catch {
+    return {};
+  }
 }
 
 const MAX_TEXT = 2000;
@@ -1143,6 +1166,7 @@ export class SubtitleJobService {
           audioSize: files.audio.size,
           audioSeconds: files.audio.durationSeconds,
           epubSize: files.epubSize,
+          ...subtitleLanguage(row.book_languages),
           leaseSeconds: this.config.leaseSeconds,
         };
       }

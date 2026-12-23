@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getSubtitleFileByRelPath } from '../src/audio/audio-index';
 import { AudioWriter, subtitleNameCandidates } from '../src/audio/audio-write';
 import type { AudioScanService } from '../src/audio/scan-service';
-import { checkSrt, SubtitleJobService } from '../src/audio/subtitle-jobs';
+import { checkSrt, SubtitleJobService, subtitleLanguage } from '../src/audio/subtitle-jobs';
 import { updateLibrary } from '../src/calibre/libraries';
 import { DEFAULT_WORKER, type WorkerConfig } from '../src/config';
 import { createToken } from '../src/db/tokens';
@@ -171,6 +171,13 @@ describe('a job from start to finish', () => {
     });
     expect(job.audioSize).toBeGreaterThan(0);
     expect(job.audioSeconds).toBe(30_000); // the indexed length (whole-job progress)
+    // A Japanese book (or one with no language) gets the command as it always was.
+    expect(job).not.toHaveProperty('language');
+    expect(subtitleLanguage('["eng"]')).toEqual({ language: 'en' });
+    expect(subtitleLanguage('["eng","jpn"]')).toEqual({ language: 'en' });
+    for (const raw of ['["jpn"]', '["jpn","eng"]', '["fra"]', '[]', '', null, 'eng', '{']) {
+      expect(subtitleLanguage(raw), String(raw)).toEqual({});
+    }
     expect(await t.claim()).toBeNull(); // one at a time
     const s = await t.status();
     expect(s.online).toBe(true);
