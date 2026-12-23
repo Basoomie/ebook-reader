@@ -1,0 +1,572 @@
+/**
+ * Anki cards from a book, the measuring step's engine: the book's text for English (spaces kept,
+ * a quote carried in the book's own words), the code checks (a quote not in the book, a number or
+ * a name not in the cited passages, a card citing nothing, the same card twice), and whole runs
+ * through the shared AI layer with a stand-in provider: two readers and one, a chapter a reader
+ * left out, a card its passages show only partly, a book with nothing worth a card, and a run
+ * started again asking nothing twice.
+ */
+import path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CallInput, CallResult, ProviderClient } from '../src/ai/providers';
+import { AiRunner } from '../src/ai/runner';
+import type { BookScript } from '../src/audio/book-script';
+import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
+import { openCardsDb } from '../src/cards/cards-db';
+import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
+import { namesIn, notInSource, numbersIn } from '../src/cards/pipeline';
+import { CARD_MODELS, cardModelForTask, CARD_SPECS } from '../src/cards/specs';
+import { cardsListing } from '../src/cards/test-run';
+import { isCountedChar } from '../src/summaries/book-text';
+import { askedMetrics, Pump } from '../src/summaries/engine';
+import { MODELS } from '../src/summaries/specs';
+import { makeAiCore } from './helpers/ai-env';
+import { makeTempDir } from './helpers/spawn-server';
+
+/** A book script as the reader's import gives it: trimmed pieces, positions in counted characters. */
+function scriptOf(chapters: { title: string; paragraphs: string[][] }[]): BookScript {
+  let pos = 0;
+  const out: BookScript = { version: 3, characters: 0, chapters: [] };
+  chapters.forEach((c, i) => {
+    const start = pos;
+    const sentences = [];
+    for (const p of c.paragraphs)
+      for (let k = 0; k < p.length; k++) {
+        sentences.push({
+          text: p[k],
+          reading: p[k],
+          position: pos,
+          paragraphEnd: k === p.length - 1,
+        });
+        for (const ch of p[k]) if (isCountedChar(ch)) pos++;
+      }
+    out.chapters.push({
+      index: i,
+      title: c.title,
+      startCharacter: start,
+      characters: pos - start,
+      sentences,
+    });
+  });
+  out.characters = pos;
+  return out;
+}
+
+const SCRIPT = scriptOf([
+  {
+    title: 'One: Nose',
+    paragraphs: [
+      [
+        'Breathing through the nose filters and warms the air!',
+        'In the Stanford experiment, the author plugged his nose for ten days. His blood pressure rose by an average of 13 points.',
+      ],
+      ['Olsson called it “miserable.”'],
+    ],
+  },
+  {
+    title: 'Two: Slow',
+    paragraphs: [
+      ['The perfect breath is 5.5 seconds in and 5.5 seconds out.'],
+      [
+        'To practice it, sit up straight in a quiet room, every morning?',
+        'Then relax the shoulders and let the belly go soft.',
+        'Then breathe in softly through the nose, never the mouth.',
+      ],
+    ],
+  },
+  { title: 'Acknowledgments', paragraphs: [['Thanks to everyone who held their breath for me.']] },
+]);
+
+describe('the book text for the cards', () => {
+  const book = new CardBook(SCRIPT, 'en');
+
+  it('keeps the spaces between a paragraph’s pieces, and paragraphs on their own lines', () => {
+    expect(book.chapters[0].text).toBe(
+      'Breathing through the nose filters and warms the air! In the Stanford experiment, the author plugged his nose for ten days. His blood pressure rose by an average of 13 points.\nOlsson called it “miserable.”',
+    );
+    // A language written without spaces is joined as it is.
+    const ja = new CardBook(
+      scriptOf([{ title: 'a', paragraphs: [['一つ目。', '二つ目。']] }]),
+      'ja',
+    );
+    expect(ja.chapters[0].text).toBe('一つ目。二つ目。');
+  });
+
+  it('finds a quote whole and gives the book’s own words and reader position for it', () => {
+    // The model's typing differs in capitals and punctuation; the card carries the book's.
+    const hit = book.find('breathing through the nose filters and warms the air', 20)!;
+    expect(hit).toMatchObject({ chapter: 0, start: 0, position: 0 });
+    expect(hit.text).toBe('Breathing through the nose filters and warms the air');
+    // Across the pieces of a paragraph, at the reader's position of its first character.
+    const across = book.find('warms the air. in the stanford experiment', 20)!;
+    expect(across.text).toBe('warms the air! In the Stanford experiment');
+    expect(across.position).toBe(SCRIPT.chapters[0].sentences[1].position - 'warmstheair'.length);
+    // Not in the book; too short to be evidence; never across two chapters.
+    expect(book.find('mouthbreathing lowers IQ by twenty points', 20)).toBeNull();
+    expect(book.find('the nose', 20)).toBeNull();
+    expect(book.find('called it miserable. The perfect breath is 5.5 seconds', 20)).toBeNull();
+    // The chapter the model named wins when a quote is in two.
+    const twice = new CardBook(
+      scriptOf([
+        { title: 'a', paragraphs: [['The same words stand here twice.']] },
+        { title: 'b', paragraphs: [['The same words stand here twice.']] },
+      ]),
+      'en',
+    );
+    expect(twice.find('the same words stand here twice', 20, 1)?.chapter).toBe(1);
+    expect(twice.find('the same words stand here twice', 20)?.chapter).toBe(0);
+  });
+
+  it('a passage is whole words around the quote; windows hold chapters in order', () => {
+    const hit = book.find('His blood pressure rose by an average of 13 points', 20)!;
+    const [a, b] = book.passage(0, hit.start, hit.end, 12);
+    expect(book.chapters[0].text.slice(a, b)).toBe(
+      'for ten days. His blood pressure rose by an average of 13 points.\nOlsson called',
+    );
+    expect(
+      mergeRanges([
+        [5, 9],
+        [0, 6],
+        [20, 30],
+      ]),
+    ).toEqual([
+      [0, 9],
+      [20, 30],
+    ]);
+    expect(chapterWindows(book, 300)).toEqual([[0], [1, 2]]);
+    expect(chapterWindows(book, 100_000)).toEqual([[0, 1, 2]]);
+  });
+});
+
+describe('numbers and names must stand in the cited passages', () => {
+  it('reads numbers and the names capitals show, not a sentence’s first word', () => {
+    expect(numbersIn('1,000 people, 5.5 seconds, 13 points, in 1968.')).toEqual([
+      '1000',
+      '5.5',
+      '13',
+      '1968',
+    ]);
+    expect(
+      namesIn('According to James Nestor, what did Dr. Kling’s study at Stanford find? I agree.'),
+    ).toEqual(['James', 'Nestor', 'Dr', 'Kling', 'Stanford']);
+    // A step list: each line starts a sentence, and so does what follows the blank.
+    expect(namesIn('The perfect breath:\n1. Sit up straight\n2. […] Then breathe')).toEqual([]);
+  });
+
+  it('names what is missing, and nothing when all of it is there', () => {
+    const source = 'His blood pressure rose by an average of 13 points at Stanford.\nJames Nestor';
+    expect(
+      notInSource('According to James Nestor, it rose 13 points at Stanford.', source),
+    ).toEqual([]);
+    expect(notInSource('It rose 15 points, said Huberman.', source)).toEqual(['15', 'Huberman']);
+    // A step list's own numbering is not a number of the book.
+    expect(notInSource('The steps:\n1. Breathe\n2) […]', source)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// whole runs with a stand-in provider
+
+interface Log {
+  calls: { model: string; schema: string; user: string }[];
+}
+
+const FACTS = {
+  nose: {
+    kind: 'finding',
+    topic: '',
+    importance: 3,
+    text: 'Breathing through the nose filters and warms the air.',
+    quote: 'breathing through the nose filters and warms the air',
+  },
+  plugged: {
+    kind: 'study',
+    topic: 'the Stanford experiment',
+    importance: 2,
+    text: 'In the Stanford experiment the author plugged his nose for ten days.',
+    quote: 'the author plugged his nose for ten days',
+  },
+  pressure: {
+    kind: 'study',
+    topic: 'the Stanford experiment',
+    importance: 2,
+    text: 'In the Stanford experiment the author’s blood pressure rose by an average of 13 points.',
+    quote: 'His blood pressure rose by an average of 13 points',
+  },
+  invented: {
+    kind: 'finding',
+    topic: '',
+    importance: 1,
+    text: 'Mouthbreathing lowers IQ.',
+    quote: 'Mouthbreathing lowers IQ by twenty points in children',
+  },
+  perfect: {
+    kind: 'finding',
+    topic: '',
+    importance: 3,
+    text: 'The perfect breath is 5.5 seconds in and 5.5 seconds out.',
+    quote: 'The perfect breath is 5.5 seconds in and 5.5 seconds out',
+  },
+  sit: {
+    kind: 'step',
+    topic: 'practicing the perfect breath',
+    importance: 2,
+    text: 'Practicing the perfect breath, step 1: sit up straight.',
+    quote: 'To practice it, sit up straight in a quiet room',
+  },
+  relax: {
+    kind: 'step',
+    topic: 'practicing the perfect breath',
+    importance: 2,
+    text: 'Practicing the perfect breath, step 2: relax the shoulders.',
+    quote: 'Then relax the shoulders and let the belly go soft',
+  },
+  softly: {
+    kind: 'step',
+    topic: 'practicing the perfect breath',
+    importance: 1,
+    text: 'Practicing the perfect breath, step 3: breathe in softly through the mouth.',
+    quote: 'Then breathe in softly through the nose, never the mouth',
+  },
+};
+
+/** Answers each step from the prompt, as a careful model would, with the slips the checks catch. */
+function standIn(
+  log: Log,
+  o: { nothing?: boolean } = {},
+): (p: 'anthropic' | 'openai') => ProviderClient {
+  const answer = (input: CallInput): unknown => {
+    const name = input.schema?.name ?? '';
+    const u = input.user;
+    const sol = input.model === MODELS.sol;
+    if (name === 'chapter_facts' && u.includes('READ THIS:'))
+      return { none: 'not_content', items: [] };
+    if (name === 'chapter_facts') {
+      const given = [...u.matchAll(/^=== Chapter (\d+):/gm)].map((m) => Number(m[1]));
+      if (o.nothing)
+        return {
+          chapters: given.map((chapter) => ({
+            chapter,
+            none: chapter === 2 ? 'not_content' : 'nothing_worth_remembering',
+            items: [],
+          })),
+        };
+      const per: Record<number, unknown[]> = sol
+        ? {
+            0: [FACTS.nose, FACTS.pressure],
+            1: [FACTS.perfect, FACTS.sit, FACTS.relax, FACTS.softly],
+          }
+        : { 0: [FACTS.nose, FACTS.plugged, FACTS.pressure, FACTS.invented], 1: [FACTS.perfect] };
+      // Sol covers the acknowledgments; Sonnet (and Opus) leave them out and are asked again.
+      return {
+        chapters: given
+          .filter((ch) => per[ch] || sol)
+          .map((ch) => ({ chapter: ch, none: per[ch] ? '' : 'not_content', items: per[ch] ?? [] })),
+      };
+    }
+    if (name === 'pairs') {
+      const list = (s: string) => [...s.matchAll(/^(\S+) \[ch \d+\] (.*)$/gm)];
+      const [a, b] = u.split('LIST B:').map(list);
+      return {
+        pairs: a.flatMap((x) => {
+          const y = b.find((z) => z[2] === x[2]);
+          return y ? [{ a: x[1], b: y[1] }] : [];
+        }),
+      };
+    }
+    if (name === 'verdicts') {
+      const whole = u.includes('\nCLAIMS:\n');
+      return {
+        verdicts: [...u.matchAll(/^CLAIM (\S+): (.*)$/gm)].map((m) => ({
+          id: m[1],
+          verdict: m[2].includes('through the mouth')
+            ? 'not_supported'
+            : m[2].includes('plugged his nose') && !whole
+              ? 'partly'
+              : 'supported',
+        })),
+      };
+    }
+    if (name === 'cards') {
+      const ids = [...u.matchAll(/^(\S+) \[ch \d+\] \[\w+\].*\nFACT: (.*)$/gm)];
+      const id = (part: string) => ids.find((m) => m[2].includes(part))?.[1] ?? 'none';
+      const card = (front: string, back: string, cites: string[], extra: object = {}) => ({
+        kind: 'finding',
+        front,
+        back,
+        cites,
+        quote_from: cites[0],
+        explanation: '',
+        example: '',
+        context: '',
+        ...extra,
+      });
+      const cards = [];
+      if (id('filters') !== 'none') {
+        const nose = card(
+          'According to James Nestor, what does breathing through the nose do to the air?',
+          'It filters and warms it.',
+          [id('filters')],
+        );
+        cards.push(
+          nose,
+          card(
+            'In the Stanford experiment, by how much did the author’s blood pressure rise after he plugged his nose?',
+            'By an average of 13 points.',
+            [id('13 points'), id('plugged')].filter((x) => x !== 'none'),
+            { kind: 'study', context: 'The author plugged his nose for ten days.' },
+          ),
+          card(
+            'In the Stanford experiment, by how much did blood pressure rise?',
+            'By 15 points.',
+            [id('13 points')],
+          ),
+          card('What did Huberman say about the Stanford experiment?', 'Nothing.', [
+            id('13 points'),
+          ]),
+          card('A card that rests on nothing?', 'Yes.', ['made:up:1']),
+          nose,
+          card('What did he call it?', 'Miserable.', [id('13 points')]),
+        );
+      }
+      if (id('5.5') !== 'none')
+        cards.push(
+          card(
+            'According to James Nestor, how long is the inhale of the perfect breath?',
+            '5.5 seconds.',
+            [id('5.5')],
+          ),
+        );
+      if (id('step 2') !== 'none')
+        cards.push(
+          card(
+            'Practicing the perfect breath:\n1. Sit up straight\n2. […]',
+            'Relax the shoulders.',
+            [id('step 2'), id('step 1')],
+            { kind: 'step' },
+          ),
+        );
+      return { cards, no_card: [] };
+    }
+    if (name === 'answers')
+      return {
+        answers: [...u.matchAll(/^QUESTION (\S+): (.*)$/gm)].map((m) => ({
+          id: m[1],
+          status: m[2].includes('What did he call')
+            ? 'unclear_question'
+            : m[2].startsWith('Practicing')
+              ? 'not_in_passage'
+              : 'answered',
+          answer: m[2].startsWith('Practicing') ? '' : 'an answer',
+        })),
+      };
+    if (name === 'card_verdicts') {
+      const whole = u.includes('\nCARDS:\n');
+      return {
+        verdicts: [...u.matchAll(/^CARD (\S+)\nQUESTION: (.*)$/gm)].map((m) => ({
+          id: m[1],
+          answer: m[2].includes('inhale of the perfect breath') && !whole ? 'differs' : 'same',
+          extras: 'ok',
+          question: m[2].includes('What did he call') ? 'unclear' : 'ok',
+        })),
+      };
+    }
+    throw new Error(`unexpected ${name}`);
+  };
+  return (provider) => ({
+    provider,
+    listModels: async () => CARD_MODELS,
+    call: async (input): Promise<CallResult> => {
+      log.calls.push({ model: input.model, schema: input.schema?.name ?? '', user: input.user });
+      const json = answer(input);
+      return {
+        kind: 'answered',
+        text: JSON.stringify(json),
+        json,
+        usage: { input: 2000, output: 500, cacheRead: 0, cacheWrite: 0 },
+      };
+    },
+    submitBatch: async () => {
+      throw new Error('no batches');
+    },
+    batchStatus: async () => {
+      throw new Error('no batches');
+    },
+    batchResults: async () => [],
+    cancelBatch: async () => {},
+  });
+}
+
+function env(log: Log, o: { nothing?: boolean } = {}) {
+  const { core } = makeAiCore({ keys: { read: () => 'key' }, providers: standIn(log, o) });
+  core.registerFeature('cards', 'Anki cards');
+  core.updateSettings({
+    spendLimitUsd: 30,
+    modes: Object.fromEntries(CARD_MODELS.map((m) => [m, 'direct'])),
+  });
+  const db = openCardsDb(path.join(makeTempDir('cards-db'), 'cards.db'));
+  const runner = new AiRunner({
+    db,
+    core,
+    source: 'cards',
+    featureOf: () => 'cards',
+    modelFor: cardModelForTask,
+    sleep: async () => {},
+  });
+  return { db, runner };
+}
+
+const INPUT: CardBookInput = {
+  key: 'breath',
+  title: 'Breath',
+  author: 'James Nestor',
+  lang: 'en',
+  script: SCRIPT,
+};
+// Two reading requests per reader: chapter 0, then chapters 1 and 2.
+const OPTIONS = { windowChars: 300 };
+
+let pumps: Pump[] = [];
+afterEach(() => {
+  for (const p of pumps) p.stop();
+  pumps = [];
+});
+function pumpOf(runner: AiRunner) {
+  const p = new Pump(runner, 'r1', CARD_SPECS, 5);
+  pumps.push(p);
+  p.start();
+  return p;
+}
+
+describe('a run through the shared layer', () => {
+  it('two readers: only what the book says, checked twice, becomes a card; the rest is left out with its reason', async () => {
+    const log: Log = { calls: [] };
+    const { db, runner } = env(log);
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    const r = run.report;
+    expect(r.windows).toBe(2);
+    // Sonnet's invented quote is gone; it left the acknowledgments out and was asked again.
+    expect(r.read.sonnet).toMatchObject({
+      extracted: 5,
+      quoteNotFound: 1,
+      facts: 4,
+      missedChapters: [2],
+      notContent: [2],
+    });
+    expect(r.read.sol).toMatchObject({
+      extracted: 6,
+      facts: 6,
+      missedChapters: [],
+      notContent: [2],
+    });
+    // Three facts both found; four only one found: the plugged nose (its passage shows it partly,
+    // its chapter whole), two steps supported, and the step that says "mouth" where the book
+    // says "nose".
+    expect(r.cross).toMatchObject({
+      confirmed: 3,
+      checked: 4,
+      supported: 3,
+      notSupported: 1,
+      facts: 6,
+    });
+    expect(run.facts.map((f) => f.text)).not.toContain(FACTS.softly.text);
+    // A fact carries the book's own words, not the model's typing of them.
+    expect(run.facts[0].quote).toBe('Breathing through the nose filters and warms the air');
+    expect(r.written).toMatchObject({ cards: 9, passedCode: 5 });
+    expect(r.checked).toMatchObject({ answered: 5, judged: 5, rechecked: 1, recheckedKept: 1 });
+    expect(run.cards.map((c) => c.back)).toEqual([
+      'It filters and warms it.',
+      'By an average of 13 points.',
+      'Relax the shoulders.',
+    ]);
+    const study = run.cards[1];
+    expect(study).toMatchObject({
+      kind: 'study',
+      chapter: 0,
+      chapterTitle: 'One: Nose',
+      importance: 2,
+      topic: 'the Stanford experiment',
+      context: 'The author plugged his nose for ten days.',
+      quote: 'His blood pressure rose by an average of 13 points',
+    });
+    expect(study.position).toBe(new CardBook(SCRIPT, 'en').find(study.quote, 20)!.position);
+    expect(run.leftOut.map((l) => `${l.step}: ${l.why}`).sort()).toEqual([
+      'code: it cites no checked fact',
+      'code: not in the passages it cites: 15',
+      'code: not in the passages it cites: Huberman',
+      'code: the same card twice',
+      "cross-check: the check found the book doesn't say it",
+      "judge: its question can't be understood without the book",
+      'judge: the book says otherwise',
+      "quote: its quote isn't in the book",
+    ]);
+    expect(r.kept + r.leftOut).toBe(11);
+    // The writer is Sonnet, the cards' checker Sol; costs come from the stored requests.
+    expect(
+      log.calls.filter((c) => c.schema === 'cards').every((c) => c.model === MODELS.sonnet),
+    ).toBe(true);
+    expect(
+      log.calls.filter((c) => c.schema === 'answers').every((c) => c.model === MODELS.sol),
+    ).toBe(true);
+    const costs = askedMetrics(db, run.asked);
+    expect(costs.requests).toBe(log.calls.length);
+    expect(cardsListing('Breath', 'two', run, costs)).toContain(
+      '**A:** By an average of 13 points.',
+    );
+
+    // Started again: the same cards, and no model is asked anything.
+    const calls = log.calls.length;
+    const again = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    expect(log.calls.length).toBe(calls);
+    expect(again.cards).toEqual(run.cards);
+  });
+
+  it('one reader checks every one of its own facts', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.opus,
+      'opus',
+      OPTIONS,
+    );
+    expect(run.report.cross).toMatchObject({ confirmed: 0, checked: 4, supported: 4, facts: 4 });
+    expect(new Set(log.calls.map((c) => c.model))).toEqual(new Set([MODELS.opus]));
+    expect(run.cards.map((c) => c.back)).toEqual([
+      'It filters and warms it.',
+      'By an average of 13 points.',
+    ]);
+  });
+
+  it('a book with nothing worth a card gives none, says so per chapter, and writes nothing', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { nothing: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    expect(run.cards).toEqual([]);
+    expect(run.report.read.sonnet).toMatchObject({
+      extracted: 0,
+      nothing: [0, 1],
+      notContent: [2],
+    });
+    expect(log.calls.every((c) => c.schema === 'chapter_facts')).toBe(true);
+  });
+});

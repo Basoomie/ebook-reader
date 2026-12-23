@@ -1,0 +1,279 @@
+/**
+ * Anki cards from a book, the measuring step: `cli cards test-run` (docs/design/anki-cards.md).
+ * One setup on one book file, through the cards' own engine and the shared AI layer, on a test
+ * copy's DB_DIR. It is the only thing that runs the cards' code: the server never does.
+ *
+ *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
+ *                      [--lang en] [--setup two|mixed|opus] [--budget <usd>] [--look]
+ *
+ * --look reads the book and prints its chapters and windows; it asks no model and needs no key.
+ * Asking the models needs CARDS_TEST=1 and --budget: the most this copy may have spent in all
+ * (every feature, every month). The copy's monthly limit is kept at what is left of it, so the
+ * shared layer itself sends nothing past it; the run then stops and says so. Never run it on a
+ * live DB_DIR: it changes that copy's monthly limit and the three models' modes.
+ */
+import { createHash } from 'crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import path from 'path';
+import { AiCore } from '../ai/core';
+import { spentTotal } from '../ai/ledger';
+import { providerOf } from '../ai/providers';
+import { AiRunner } from '../ai/runner';
+import { waitIsNote, waitText } from '../ai/waits';
+import { readBookScript } from '../audio/book-script';
+import { parseCountsConfig } from '../config';
+import { countImportOptions } from '../counts/counter-bundle';
+import { initDatabase } from '../db/database';
+import { askedMetrics, Pump } from '../summaries/engine';
+import { modelOfRole } from '../summaries/specs';
+import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
+import { cardsDbPath, openCardsDb } from './cards-db';
+import { CARD_SETUPS, runCards, type CardRun, type CardSetup } from './engine';
+import { DEFAULT_CARD_OPTIONS } from './pipeline';
+import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
+
+export const CARDS_FEATURE = 'cards';
+
+function option(rest: string[], name: string): string | null {
+  const at = rest.indexOf(name);
+  return at >= 0 && rest[at + 1] !== undefined ? rest[at + 1] : null;
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+const clock = () => new Date().toLocaleTimeString('en-GB');
+
+/** The cards as a page to read and check: by chapter, then what was left out and why. */
+export function cardsListing(
+  title: string,
+  setup: string,
+  run: CardRun,
+  costs: ReturnType<typeof askedMetrics> | null,
+): string {
+  const lines: string[] = [`# ${title}: cards (${setup})`, ''];
+  const r = run.report;
+  lines.push(
+    `${r.kept} cards kept, ${r.leftOut} facts and cards left out. ${r.chapters} chapters, ${r.characters} characters, ${r.windows} reading requests per reader.`,
+  );
+  for (const [role, x] of Object.entries(r.read))
+    lines.push(
+      `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept; nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]`,
+    );
+  lines.push(
+    `- cross-check: ${r.cross.confirmed} found by both, ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict): ${r.cross.facts} facts`,
+    `- written: ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
+    `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept)`,
+  );
+  if (costs) {
+    lines.push(
+      `- cost ${usd(costs.costUsd)} in ${costs.requests} requests (${costs.inputTokens} tokens in, ${costs.outputTokens} out), ${Math.round(costs.busySeconds)} s at the models`,
+    );
+    for (const [stage, s] of Object.entries(costs.byStage))
+      lines.push(`  - ${stage}: ${usd(s.costUsd)}, ${s.requests} requests`);
+  }
+  let chapter = -1;
+  const cards = [...run.cards].sort((a, b) => a.chapter - b.chapter || a.position - b.position);
+  cards.forEach((c, i) => {
+    if (c.chapter !== chapter) {
+      chapter = c.chapter;
+      lines.push('', `## ${c.chapter}: ${c.chapterTitle}`);
+    }
+    lines.push(
+      '',
+      `### ${i + 1}. [${c.kind}, importance ${c.importance}${c.topic ? `, ${c.topic}` : ''}] ${c.id}`,
+      `**Q:** ${c.front.replace(/\n/g, '  \n')}`,
+      '',
+      `**A:** ${c.back}`,
+    );
+    if (c.explanation) lines.push('', `Explanation: ${c.explanation}`);
+    if (c.example) lines.push('', `Example: ${c.example}`);
+    if (c.context) lines.push('', `Context: ${c.context}`);
+    lines.push(
+      '',
+      `> ${c.quote.replace(/\s+/g, ' ')}`,
+      '',
+      `(pos ${c.position}; cites ${c.cites.join(', ')})`,
+    );
+  });
+  lines.push('', '## Left out', '');
+  for (const l of run.leftOut)
+    lines.push(
+      `- [${l.step}] ${l.why}${l.chapter !== undefined ? ` (ch ${l.chapter})` : ''}: ${l.text.replace(/\n/g, ' / ')}${l.back ? ` → ${l.back.replace(/\s+/g, ' ')}` : ''}`,
+    );
+  return lines.join('\n') + '\n';
+}
+
+export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  const file = rest[0] && !rest[0].startsWith('--') ? path.resolve(rest[0]) : null;
+  const title = option(rest, '--title');
+  const author = option(rest, '--author');
+  const out = option(rest, '--out');
+  const lang = option(rest, '--lang') ?? 'en';
+  const setup = (option(rest, '--setup') ?? 'two') as CardSetup;
+  const look = rest.includes('--look');
+  if (!file || !title || !author) {
+    console.error('Needs a book file, --title and --author.');
+    return 1;
+  }
+  if (!CARD_SETUPS[setup]) {
+    console.error(`No setup "${setup}": ${Object.keys(CARD_SETUPS).join(', ')}.`);
+    return 1;
+  }
+  const o = DEFAULT_CARD_OPTIONS;
+  const warnings: string[] = [];
+  const script = await readBookScript(file, {
+    importOptions: countImportOptions(parseCountsConfig(env, warnings)),
+    maxSentence: CARD_SCRIPT_MAX_SENTENCE,
+    timeoutMs: 300_000,
+  });
+  const book = new CardBook(script, lang);
+  const windows = chapterWindows(book, o.windowChars);
+  console.log(
+    `${title} (${author}): ${book.chapters.length} chapters, ${book.characters} characters, ${windows.length} reading requests per reader (at most ${o.windowChars} characters each).`,
+  );
+  if (look) {
+    for (const c of book.chapters)
+      console.log(`  ${c.index}: ${c.title} (${c.text.length} characters)`);
+    windows.forEach((w, i) => console.log(`  request ${i + 1}: chapters ${w.join(', ')}`));
+    return 0;
+  }
+
+  // From here on the models are asked.
+  const budget = Number(option(rest, '--budget'));
+  if (env.CARDS_TEST !== '1') {
+    console.error(
+      'Not started: this asks the models. It runs only on a test copy, with CARDS_TEST=1.',
+    );
+    return 1;
+  }
+  if (!out) {
+    console.error('Not started: --out <folder> says where the cards are written.');
+    return 1;
+  }
+  if (!Number.isFinite(budget) || budget <= 0) {
+    console.error('Not started: --budget <usd> is the most this test copy may have spent in all.');
+    return 1;
+  }
+  const dbDir = path.resolve(env.DB_DIR ?? '/db');
+  const state = initDatabase(dbDir, path.resolve(env.DATA_DIR ?? '/data'));
+  if (!state.ok) {
+    console.error(`Database unavailable: ${state.error}`);
+    return 1;
+  }
+  const cdb = openCardsDb(cardsDbPath(dbDir));
+  try {
+    const core = new AiCore({ db: state.db, dbDir });
+    const conf = CARD_SETUPS[setup];
+    const models = [
+      ...new Set([...conf.read, conf.writer, conf.checker, ...(conf.pairer ? [conf.pairer] : [])]),
+    ].map((r) => modelOfRole(r));
+    const missing = [...new Set(models.map((m) => providerOf(m)))].filter((p) => !core.key(p));
+    if (missing.length) {
+      console.error(
+        `Not started: no API key for ${missing.join(' and ')} in this copy (${dbDir}). Save it in the copy's Settings › AI.`,
+      );
+      return 1;
+    }
+    core.registerFeature(CARDS_FEATURE, 'Anki cards (the measuring step)');
+    core.registerModelUse((m) =>
+      CARD_MODELS.includes(m) ? ['Anki cards (the measuring step)'] : [],
+    );
+    // The budget is a total, not a monthly limit: the copy's monthly limit is what is left of it.
+    const keepCap = (): number => {
+      const total = spentTotal(state.db).usd;
+      const thisMonth = core.room().spentUsd;
+      const cap = Math.max(0, Math.round((budget - (total - thisMonth)) * 10000) / 10000);
+      if (core.settings().spendLimitUsd !== cap) core.updateSettings({ spendLimitUsd: cap });
+      return total;
+    };
+    const before = keepCap();
+    core.updateSettings({
+      modes: { ...core.settings().modes, ...Object.fromEntries(models.map((m) => [m, 'direct'])) },
+    });
+    if (before >= budget) {
+      console.error(`Not started: this copy has spent ${usd(before)} of its ${usd(budget)}.`);
+      return 1;
+    }
+    const runner = new AiRunner({
+      db: cdb,
+      core,
+      source: CARDS_FEATURE,
+      featureOf: () => CARDS_FEATURE,
+      modelFor: cardModelForTask,
+      log: (m) => console.log(`[${clock()}] ${m}`),
+    });
+    const key = `${path.basename(file)}@${createHash('sha1').update(readFileSync(file)).digest('hex').slice(0, 12)}`;
+    const runId = `${key}|${setup}`;
+    const pump = new Pump(runner, runId, CARD_SPECS);
+    cdb
+      .prepare(
+        `INSERT INTO test_runs (id, book_key, title, setup, state, started_at) VALUES (?, ?, ?, ?, 'running', ?)
+         ON CONFLICT (id) DO UPDATE SET state = 'running', error = NULL, started_at = excluded.started_at, ended_at = NULL`,
+      )
+      .run(runId, key, title, setup, Date.now());
+    const end = (s: 'done' | 'stopped' | 'failed', error: string | null, json: string | null) =>
+      cdb
+        .prepare(
+          'UPDATE test_runs SET state = ?, error = ?, result_json = COALESCE(?, result_json), ended_at = ? WHERE id = ?',
+        )
+        .run(s, error, json, Date.now(), runId);
+    console.log(
+      `[${clock()}] ${conf.label}. Spent so far ${usd(before)} of ${usd(budget)}. Stored answers are reused: nothing is asked twice.`,
+    );
+    pump.start();
+    // A wait the run can't get past by itself (the cap, a key, a model) stops it with the reason.
+    let stopped: string | null = null;
+    const watch = setInterval(() => {
+      keepCap();
+      const w = pump.lastWait;
+      if (!w || waitIsNote(w) || w.kind === 'provider_busy') return;
+      stopped = waitText(w);
+      pump.stop();
+    }, 3000);
+    try {
+      const run = await runCards(
+        { runner, pump, runId },
+        { key, title, author, lang, script },
+        conf,
+        setup,
+        o,
+        (step, done, total) =>
+          console.log(
+            `[${clock()}] ${step}: ${done} of ${total} · spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}`,
+          ),
+      );
+      const costs = askedMetrics(cdb, run.asked);
+      mkdirSync(out, { recursive: true });
+      const base = path.join(out, `${path.basename(file).replace(/\.[^.]+$/, '')}-${setup}`);
+      const json = JSON.stringify(
+        { title, author, setup, run: { ...run, asked: undefined }, costs },
+        null,
+        1,
+      );
+      writeFileSync(`${base}.json`, json);
+      writeFileSync(`${base}.md`, cardsListing(title, setup, run, costs));
+      end('done', null, json);
+      console.log(
+        `[${clock()}] Done: ${run.report.kept} cards kept, ${run.report.leftOut} left out. This run's questions cost ${usd(costs.costUsd)} (stored answers included); the copy has spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}.\n${base}.md`,
+      );
+      return 0;
+    } catch (err) {
+      const spent = usd(spentTotal(state.db).usd);
+      if (stopped) {
+        end('stopped', stopped, null);
+        console.error(
+          `[${clock()}] Stopped: ${stopped} The copy has spent ${spent} of ${usd(budget)}. Every answer so far is stored; the same command goes on from here.`,
+        );
+        return 2;
+      }
+      end('failed', (err as Error).message, null);
+      console.error(`[${clock()}] Failed: ${(err as Error).message}. The copy has spent ${spent}.`);
+      return 1;
+    } finally {
+      clearInterval(watch);
+      pump.stop();
+    }
+  } finally {
+    cdb.close();
+    state.db.close();
+  }
+}

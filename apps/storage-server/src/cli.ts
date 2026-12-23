@@ -365,6 +365,12 @@ const USAGE = `Usage:
   cli audio links                            The audiobooks linked to books, and whether they are still there
   cli ai flex-test <model>                   One tiny request with OpenAI's Flex processing: the tier
                                              OpenAI reports and its cost (counted as Settings' own)
+  cli cards test-run <epub> --title <t> --author <a> --out <folder> [--lang en]
+                    [--setup two|mixed|opus] [--budget <usd>] [--look]
+                                             Anki cards, the measuring step: one setup on one book
+                                             file. --look only lists its chapters (no model asked).
+                                             Asking needs CARDS_TEST=1 and --budget, on a test
+                                             copy's DB_DIR only (it sets that copy's monthly limit)
   cli summaries import <file> [--apply]      Book summaries: the accuracy test's summaries, matched to
                                              the library's books (a dry run without --apply)
   cli summaries label [--apply]              Book summaries: relationships written before labels
@@ -1392,6 +1398,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
     'cleanup',
     'summaries',
     'ai',
+    'cards',
   ];
   if (!groups.includes(group) || !command) {
     fail(USAGE);
@@ -1403,6 +1410,19 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
       (code) => process.exit(code),
       (err) => {
         console.error(`Flex test failed: ${(err as Error).message ?? err}`);
+        process.exit(1);
+      },
+    );
+    return;
+  }
+  // Anki cards from a book, the measuring step (test copies only; the server never runs it).
+  if (group === 'cards') {
+    if (command !== 'test-run') fail(USAGE);
+    const { cardsTestRunCommand } = lazy<typeof import('./cards/test-run')>('./cards/test-run');
+    void cardsTestRunCommand(rest, env).then(
+      (code) => process.exit(code),
+      (err) => {
+        console.error(`Cards test run failed: ${(err as Error).message ?? err}`);
         process.exit(1);
       },
     );

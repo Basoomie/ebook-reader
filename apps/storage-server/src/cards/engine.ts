@@ -1,0 +1,523 @@
+/**
+ * Anki cards from a book: one setup on one book, step by step, through the shared AI layer's
+ * queue. Built like the summaries' engine and on its `ask` (every question's evidence is stored,
+ * asking again with the same evidence is answered from the store, so a stopped run that starts
+ * again asks nothing twice), with the cards' own steps:
+ *
+ *   read (each reader, the book in windows of chapters) → the quote check → cross-check (pairs,
+ *   then single facts against the book) → write (facts into cards) → the code checks → a second
+ *   reader answers each question from the passages alone → the judge (and the whole chapter for
+ *   cards the passages didn't show whole).
+ *
+ * Test-only for now (docs/design/anki-cards.md "The measuring step").
+ */
+import type { AiStageSpec, StoredAnswer } from '../ai/types';
+import type { BookScript } from '../audio/book-script';
+import { ask, Refused, Unusable, type Asked, type EngineDeps } from '../summaries/engine';
+import { modelOfRole, type ModelRole } from '../summaries/specs';
+import { CardBook, chapterWindows } from './book';
+import {
+  answerParts,
+  checkRead,
+  checkWritten,
+  cleanPairs,
+  crossChecked,
+  decideCards,
+  DEFAULT_CARD_OPTIONS,
+  judgeChapterParts,
+  judgeParts,
+  needsChapter,
+  pairEvidence,
+  readChapterEvidence,
+  readEvidence,
+  supportChapterParts,
+  supportParts,
+  writeEvidence,
+  type BookMeta,
+  type CardOptions,
+  type OtherAnswers,
+  type ReadCheck,
+} from './pipeline';
+import {
+  ANSWER_SPEC,
+  JUDGE_CHAPTER_SPEC,
+  JUDGE_SPEC,
+  PAIR_SPEC,
+  READ_CHAPTER_SPEC,
+  READ_SPEC,
+  SUPPORT_CHAPTER_SPEC,
+  SUPPORT_SPEC,
+  WRITE_SPEC,
+  type AnswerStatus,
+  type JudgeVerdict,
+  type NoItems,
+  type RawFact,
+  type ReadAnswer,
+  type Verdict,
+  type WriteAnswer,
+} from './specs';
+import type { Card, Fact, LeftOut } from './types';
+
+/** The setups compared in the measuring step (the summaries' three). */
+export type CardSetup = 'two' | 'mixed' | 'opus';
+export interface CardSetupConf {
+  label: string;
+  /** Who reads the book into facts (one or two). */
+  read: ModelRole[];
+  /** Who pairs the two readers' facts (null with one reader). */
+  pairer: ModelRole | null;
+  writer: ModelRole;
+  /** Who answers the cards' questions from the passages and judges the cards. */
+  checker: ModelRole;
+}
+export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
+  two: {
+    label: 'Sonnet 5.5 + GPT-6.1 Sol read; Sonnet writes; Sol checks the cards',
+    read: ['sonnet', 'sol'],
+    pairer: 'sonnet',
+    writer: 'sonnet',
+    checker: 'sol',
+  },
+  mixed: {
+    label: 'Sonnet 5.5 + GPT-6.1 Sol read; Opus 5.5 writes; Sol checks the cards',
+    read: ['sonnet', 'sol'],
+    pairer: 'sonnet',
+    writer: 'opus',
+    checker: 'sol',
+  },
+  opus: {
+    label: 'Opus 5.5 alone',
+    read: ['opus'],
+    pairer: null,
+    writer: 'opus',
+    checker: 'opus',
+  },
+};
+
+export interface CardBookInput extends BookMeta {
+  /** The book's key in the questions' keys (stable per book file). */
+  key: string;
+  lang: string;
+  /** The reader's script, read with CARD_SCRIPT_MAX_SENTENCE. */
+  script: BookScript;
+}
+
+export interface CardRunReport {
+  setup: string;
+  options: CardOptions;
+  chapters: number;
+  characters: number;
+  windows: number;
+  /** Per reader: what it gave and what the quote check left. */
+  read: Record<
+    string,
+    {
+      model: string;
+      extracted: number;
+      quoteNotFound: number;
+      facts: number;
+      missedChapters: number[];
+      nothing: number[];
+      notContent: number[];
+    }
+  >;
+  cross: {
+    confirmed: number;
+    checked: number;
+    supported: number;
+    partly: number;
+    notSupported: number;
+    noVerdict: number;
+    facts: number;
+  };
+  written: { cards: number; noCard: number; unusedFacts: number; passedCode: number };
+  checked: { answered: number; judged: number; rechecked: number; recheckedKept: number };
+  kept: number;
+  leftOut: number;
+  refusals: { stage: string; model: string }[];
+}
+
+export interface CardRun {
+  /** The checked facts the cards were written from (the stored base of later steps). */
+  facts: Fact[];
+  cards: Card[];
+  leftOut: LeftOut[];
+  report: CardRunReport;
+  asked: Asked[];
+}
+
+export type Progress = (step: string, done: number, total: number) => void;
+
+function usable(a: StoredAnswer, stage: string): Record<string, unknown> {
+  if (a.state === 'blocked') throw new Refused(stage, a.model);
+  if (a.state !== 'answered' || !a.answer) throw new Unusable(stage, a.model, a.state);
+  return a.answer;
+}
+
+/** Asks every part side by side; `each` gets an answered part, a refusal is recorded. */
+async function askAll<E>(
+  d: EngineDeps,
+  spec: AiStageSpec<E, ModelRole>,
+  role: ModelRole,
+  parts: { key: string; evidence: E }[],
+  refusals: CardRunReport['refusals'],
+  step: string,
+  progress: Progress,
+  each: (answer: Record<string, unknown>) => void,
+): Promise<void> {
+  let done = 0;
+  if (parts.length) progress(step, 0, parts.length);
+  await Promise.all(
+    parts.map(async (p) => {
+      const a = await ask(d, spec, role, p.key, p.evidence);
+      progress(step, ++done, parts.length);
+      if (a.state === 'blocked') refusals.push({ stage: spec.stage, model: a.model });
+      else if (a.state === 'answered' && a.answer) each(a.answer);
+    }),
+  );
+}
+
+/** One reader: the windows, the chapters it left out, the quote check. */
+async function readBook(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  windows: number[][],
+  role: ModelRole,
+  o: CardOptions,
+  progress: Progress,
+): Promise<ReadCheck> {
+  let done = 0;
+  const step = `reading (${role})`;
+  progress(step, 0, windows.length);
+  const answers = await Promise.all(
+    windows.map(async (w, i) => {
+      const a = await ask(
+        d,
+        READ_SPEC,
+        role,
+        `${b.key}|w${o.windowChars}.${i}`,
+        readEvidence(b, book, w),
+      );
+      progress(step, ++done, windows.length);
+      return usable(a, READ_SPEC.stage) as unknown as ReadAnswer;
+    }),
+  );
+  const first = checkRead(role, modelOfRole(role), book, answers, new Map(), o.minQuoteForm);
+  const follow = new Map<number, { none: NoItems; items: RawFact[] }>();
+  await Promise.all(
+    first.missedChapters.map(async (ch) => {
+      const a = await ask(
+        d,
+        READ_CHAPTER_SPEC,
+        role,
+        `${b.key}#${ch}`,
+        readChapterEvidence(b, book, ch),
+      );
+      if (a.state === 'answered' && a.answer)
+        follow.set(ch, a.answer as unknown as { none: NoItems; items: RawFact[] });
+    }),
+  );
+  return checkRead(role, modelOfRole(role), book, answers, follow, o.minQuoteForm);
+}
+
+/** The support check of `facts` by `checker`: the passage, then the whole chapter for "partly". */
+async function support(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  facts: Fact[],
+  checker: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<Map<string, Verdict>> {
+  const out = new Map<string, Verdict>();
+  const take = (a: Record<string, unknown>) => {
+    for (const v of (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts)
+      out.set(v.id, v.verdict);
+  };
+  await askAll(
+    d,
+    SUPPORT_SPEC,
+    checker,
+    supportParts(b.title, book, facts, o).map((p) => ({ ...p, key: `${b.key}|${label}|${p.key}` })),
+    refusals,
+    `checking facts (${checker})`,
+    progress,
+    take,
+  );
+  const partly = facts.filter((x) => out.get(x.id) === 'partly');
+  await askAll(
+    d,
+    SUPPORT_CHAPTER_SPEC,
+    checker,
+    supportChapterParts(b.title, book, partly).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `checking facts against their chapter (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts)
+        if (out.get(v.id) === 'partly' && v.verdict === 'supported') out.set(v.id, 'supported');
+    },
+  );
+  return out;
+}
+
+/** One setup on one book. */
+export async function runCards(
+  d: EngineDeps,
+  b: CardBookInput,
+  conf: CardSetupConf,
+  tag: string,
+  options: Partial<CardOptions> = {},
+  progress: Progress = () => {},
+): Promise<CardRun> {
+  const o = { ...DEFAULT_CARD_OPTIONS, ...options };
+  const asked: Asked[] = [];
+  const dd: EngineDeps = {
+    ...d,
+    onAsk: (a) => {
+      asked.push(a);
+      d.onAsk?.(a);
+    },
+  };
+  const book = new CardBook(b.script, b.lang);
+  const windows = chapterWindows(book, o.windowChars);
+  const refusals: CardRunReport['refusals'] = [];
+  const leftOut: LeftOut[] = [];
+
+  // 1. Read: every reader, side by side. A reader that refuses is out for the whole book.
+  const read: Record<string, ReadCheck> = {};
+  const roles: ModelRole[] = [];
+  await Promise.all(
+    conf.read.map(async (role) => {
+      try {
+        read[role] = await readBook(dd, b, book, windows, role, o, progress);
+        roles.push(role);
+      } catch (e) {
+        if (e instanceof Refused) refusals.push({ stage: e.stage, model: e.model });
+        else throw e;
+      }
+    }),
+  );
+  if (!roles.length)
+    throw new Refused(READ_SPEC.stage, conf.read.map((r) => modelOfRole(r)).join(', '));
+  roles.sort((x, y) => conf.read.indexOf(x) - conf.read.indexOf(y));
+  for (const r of roles) leftOut.push(...read[r].leftOut);
+
+  // 2. Cross-check.
+  let cross;
+  if (roles.length === 2) {
+    const [ra, rb] = roles;
+    const A = read[ra].facts;
+    const B = read[rb].facts;
+    const pairs: { a: string; b: string }[] = [];
+    const parts = windows
+      .map((w, i) => {
+        const inW = new Set(w);
+        return {
+          key: `${b.key}|${ra}+${rb}|w${o.windowChars}.${i}`,
+          a: A.filter((x) => inW.has(x.chapter)),
+          b: B.filter((x) => inW.has(x.chapter)),
+        };
+      })
+      .filter((p) => p.a.length && p.b.length);
+    let done = 0;
+    if (parts.length) progress('pairing the two readers’ facts', 0, parts.length);
+    await Promise.all(
+      parts.map(async (p) => {
+        const m = await ask(dd, PAIR_SPEC, conf.pairer!, p.key, pairEvidence(b.title, p.a, p.b));
+        progress('pairing the two readers’ facts', ++done, parts.length);
+        pairs.push(
+          ...cleanPairs(
+            (usable(m, PAIR_SPEC.stage) as { pairs: { a: string; b: string }[] }).pairs,
+            p.a,
+            p.b,
+          ),
+        );
+      }),
+    );
+    const pa = new Set(pairs.map((p) => p.a));
+    const pb = new Set(pairs.map((p) => p.b));
+    const [va, vb] = await Promise.all([
+      support(
+        dd,
+        b,
+        book,
+        A.filter((x) => !pa.has(x.id)),
+        rb,
+        `${rb}-checks-${ra}`,
+        o,
+        refusals,
+        progress,
+      ),
+      support(
+        dd,
+        b,
+        book,
+        B.filter((x) => !pb.has(x.id)),
+        ra,
+        `${ra}-checks-${rb}`,
+        o,
+        refusals,
+        progress,
+      ),
+    ]);
+    cross = crossChecked(A, B, pairs, new Map([...va, ...vb]));
+  } else {
+    const [r] = roles;
+    const A = read[r].facts;
+    cross = crossChecked(
+      A,
+      [],
+      [],
+      await support(dd, b, book, A, r, `${r}-checks-${r}`, o, refusals, progress),
+    );
+  }
+  leftOut.push(...cross.leftOut);
+  const facts = cross.facts;
+
+  // 3. Write: one request per window that has facts. A writer that is a reader that refused is
+  // replaced by the reader that is left.
+  const writer =
+    conf.read.includes(conf.writer) && !roles.includes(conf.writer) ? roles[0] : conf.writer;
+  const writeParts = windows
+    .map((w, i) => {
+      const inW = new Set(w);
+      return { i, facts: facts.filter((f) => inW.has(f.chapter)) };
+    })
+    .filter((p) => p.facts.length);
+  const written: WriteAnswer[] = new Array<WriteAnswer>(writeParts.length);
+  let wrote = 0;
+  if (writeParts.length) progress(`writing cards (${writer})`, 0, writeParts.length);
+  await Promise.all(
+    writeParts.map(async (p, n) => {
+      const a = await ask(
+        dd,
+        WRITE_SPEC,
+        writer,
+        `${b.key}|${tag}|${roles.join('+')}|w${o.windowChars}.${p.i}`,
+        writeEvidence(b, book, p.facts),
+      );
+      progress(`writing cards (${writer})`, ++wrote, writeParts.length);
+      written[n] = usable(a, WRITE_SPEC.stage) as unknown as WriteAnswer;
+    }),
+  );
+  const code = checkWritten(written, facts, book, b, o);
+  leftOut.push(...code.leftOut);
+
+  // 4. The cards' checks, by the checker (the writer checks its own when the checker refused to read).
+  const checker =
+    conf.read.includes(conf.checker) && !roles.includes(conf.checker) ? roles[0] : conf.checker;
+  const label = `${tag}|${roles.join('+')}|${checker}`;
+  const other: OtherAnswers = new Map();
+  await askAll(
+    dd,
+    ANSWER_SPEC,
+    checker,
+    answerParts(b.title, book, code.cards, facts, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `answering the questions from the book alone (${checker})`,
+    progress,
+    (a) => {
+      for (const x of (a as { answers: { id: string; status: AnswerStatus; answer: string }[] })
+        .answers)
+        other.set(x.id, { status: x.status, answer: x.answer });
+    },
+  );
+  const verdicts = new Map<string, JudgeVerdict>();
+  await askAll(
+    dd,
+    JUDGE_SPEC,
+    checker,
+    judgeParts(b.title, book, code.cards, facts, other, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `checking the cards (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) verdicts.set(v.id, v);
+    },
+  );
+  const again = code.cards.filter((c) => needsChapter(verdicts.get(c.id), other.get(c.id)?.status));
+  const chapterVerdicts = new Map<string, JudgeVerdict>();
+  await askAll(
+    dd,
+    JUDGE_CHAPTER_SPEC,
+    checker,
+    judgeChapterParts(b.title, book, again, other).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `checking cards against their chapter (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) chapterVerdicts.set(v.id, v);
+    },
+  );
+  const decided = decideCards(code.cards, other, verdicts, chapterVerdicts);
+  leftOut.push(...decided.leftOut);
+
+  return {
+    facts,
+    cards: decided.kept,
+    leftOut,
+    asked,
+    report: {
+      setup: tag,
+      options: o,
+      chapters: book.chapters.length,
+      characters: book.characters,
+      windows: windows.length,
+      read: Object.fromEntries(
+        roles.map((r) => [
+          r,
+          {
+            model: modelOfRole(r),
+            extracted: read[r].extracted,
+            quoteNotFound: read[r].quoteNotFound,
+            facts: read[r].facts.length,
+            missedChapters: read[r].missedChapters,
+            nothing: read[r].nothing,
+            notContent: read[r].notContent,
+          },
+        ]),
+      ),
+      cross: {
+        confirmed: cross.confirmed,
+        checked: cross.checked,
+        supported: cross.supported,
+        partly: cross.partly,
+        notSupported: cross.notSupported,
+        noVerdict: cross.noVerdict,
+        facts: facts.length,
+      },
+      written: {
+        cards: code.written,
+        noCard: code.noCard,
+        unusedFacts: code.unused.length,
+        passedCode: code.cards.length,
+      },
+      checked: {
+        answered: other.size,
+        judged: verdicts.size,
+        rechecked: decided.rechecked,
+        recheckedKept: decided.recheckedKept,
+      },
+      kept: decided.kept.length,
+      leftOut: leftOut.length,
+      refusals,
+    },
+  };
+}

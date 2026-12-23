@@ -1,0 +1,734 @@
+/**
+ * Anki cards from a book: how each step asks the models (the shared AI layer's `AiStageSpec`).
+ * The measuring step's instructions (docs/design/anki-cards.md "The measuring step"); they are
+ * adjusted from what the measuring shows, and every change raises `CARDS_PROMPT_VERSION`.
+ *
+ * Every step's evidence is built only from the book and from answers already stored, in a fixed
+ * order, so the same step always asks the same question and is answered from the store.
+ *
+ * The rules every prompt follows (the user, 2026-12-23): nothing that isn't in this book, no
+ * opinion, nothing stronger or weaker than the book has it; no fluff, no target numbers; a
+ * book or chapter with nothing worth a card says so.
+ */
+import type { AiEffort, AiStageSpec } from '../ai/types';
+import { MODELS, modelOfRole, type ModelRole } from '../summaries/specs';
+import { FACT_KINDS, type FactKind, type Importance } from './types';
+
+export const CARDS_PROMPT_VERSION = 'c1.0';
+const EFFORT: AiEffort = 'high';
+
+/** A role's task is "cards.<role>" (the summaries' short names, or a model id). */
+export const CARD_TASKS: Record<ModelRole, string> = new Proxy({} as Record<ModelRole, string>, {
+  get: (_t, role) => (typeof role === 'string' ? `cards.${role}` : undefined),
+});
+export function cardModelForTask(task: string): string {
+  return task.startsWith('cards.') ? modelOfRole(task.slice('cards.'.length)) : '';
+}
+export const CARD_MODELS: string[] = Object.values(MODELS);
+
+const NEVER_INVENT = `- Use only this book's text. Never add anything from other books, from general knowledge or of your own (no opinion, no judgment, no correction), even if you know the subject and even if the book is wrong or out of date: state what the book says.
+- Never make a claim stronger, weaker, more general or more exact than the book has it. Keep its numbers, units, names and conditions exactly as the book writes them. What the book presents as a guess, an anecdote or one person's experience stays that.
+- When the book attributes a claim to someone (a researcher, a doctor, a study), say whose it is.`;
+
+// ---------------------------------------------------------------------------------------------
+// Read: the book into facts
+
+export interface ReadEvidence {
+  title: string;
+  author: string;
+  /** Every chapter of the book (the window's and the others), so the model knows where it is. */
+  contents: { index: number; title: string }[];
+  /** The chapters to read now. */
+  chapters: { index: number; title: string; text: string }[];
+}
+
+export type NoItems = '' | 'nothing_worth_remembering' | 'not_content';
+const NO_ITEMS: NoItems[] = ['', 'nothing_worth_remembering', 'not_content'];
+
+export interface RawFact {
+  kind: FactKind;
+  topic: string;
+  importance: Importance;
+  text: string;
+  quote: string;
+}
+export interface ReadAnswer {
+  chapters: { chapter: number; none: NoItems; items: RawFact[] }[];
+}
+
+const factSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['kind', 'topic', 'importance', 'text', 'quote'],
+  properties: {
+    kind: { type: 'string', enum: FACT_KINDS },
+    topic: { type: 'string' },
+    importance: { type: 'integer', enum: [1, 2, 3] },
+    text: { type: 'string' },
+    quote: { type: 'string' },
+  },
+};
+
+function parseFacts(raw: unknown): RawFact[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RawFact[] = [];
+  for (const x of raw as Record<string, unknown>[]) {
+    if (!x || typeof x !== 'object') continue;
+    if (!FACT_KINDS.includes(x.kind as FactKind)) continue;
+    if (typeof x.text !== 'string' || typeof x.quote !== 'string') continue;
+    if (!x.text.trim() || !x.quote.trim()) continue;
+    const imp = x.importance === 3 || x.importance === 2 ? x.importance : 1;
+    out.push({
+      kind: x.kind as FactKind,
+      topic: typeof x.topic === 'string' ? x.topic.trim() : '',
+      importance: imp,
+      text: x.text.trim(),
+      quote: x.quote.trim(),
+    });
+  }
+  return out;
+}
+
+const READ_RULES = `Kinds:
+- concept: a named idea or term the book defines or explains (what it is, as the book puts it).
+- finding: a result, figure or factual claim the book states.
+- study: a study, experiment or case the book describes. Give its parts as separate items of kind study: what was done; what was found; what the author concludes from it (as far as the book gives each).
+- mechanism: why or how something happens (cause and effect), as the book explains it.
+- comparison: a difference between two things the book tells apart. One item per difference.
+- step: one step of an ordered procedure or technique the book teaches. One item per step, in the book's order.
+- action: something the book tells the reader to do, with the situation or goal it is for.
+- model: a framework or principle with parts. One item for what it says as a whole, one per part.
+
+Rules:
+${NEVER_INVENT}
+- Each item is one thing that can be asked and answered, and reads on its own: name what it is about; no "this", "it", "the study" or "he" pointing at something the item doesn't name.
+- Worth remembering only: ideas, results, explanations, techniques and advice. Not the story around them (scenes, travel, what people looked like, the author's day), not filler, not a point the book repeats (give it once, where the book makes it best). A chapter may have many items or none. There is no target number: never pad, and never leave out something worth remembering.
+- topic: a short label in the book's own words (2 to 6 words) for the study, procedure, comparison or model an item belongs to; items of the same one carry exactly the same label. "" for an item that stands alone.
+- importance: 3 = central to the book (its main ideas, and the advice it most wants followed); 2 = supports a main idea; 1 = a detail worth keeping.
+- quote: a passage copied exactly, character for character, from that chapter: one continuous passage of about 8 to 40 words, no ellipsis, no changes. It must show what the item says.
+- none: "" for a chapter with items; "nothing_worth_remembering" for a chapter of the book's content that holds nothing worth remembering; "not_content" for one that isn't the book's content (a contents page, a part title, acknowledgements, notes, an advertisement). Both without items.
+- Use the chapter numbers given in the text. Write the items in the book's language.`;
+
+function contentsBlock(contents: ReadEvidence['contents']): string {
+  return contents.map((c) => `${c.index}: ${c.title}`).join('\n');
+}
+function chapterBlocks(chapters: ReadEvidence['chapters']): string {
+  return chapters.map((c) => `=== Chapter ${c.index}: ${c.title} ===\n${c.text}`).join('\n\n');
+}
+
+export const READ_SPEC: AiStageSpec<ReadEvidence, ModelRole> = {
+  stage: 'cards.read',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You read chapters of a non-fiction book and list, chapter by chapter, what in them is worth remembering for good: what a reader would want to still know, or still do, a year after finishing the book. The list is used to make flashcards for spaced repetition.
+${READ_RULES}
+- Cover every chapter you are given, each once.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nTHE BOOK'S CHAPTERS:\n${contentsBlock(e.contents)}\n\nREAD THESE:\n\n${chapterBlocks(e.chapters)}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['chapters'],
+    properties: {
+      chapters: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['chapter', 'none', 'items'],
+          properties: {
+            chapter: { type: 'integer' },
+            none: { type: 'string', enum: NO_ITEMS },
+            items: { type: 'array', items: factSchema },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'chapter_facts',
+  parseAnswer: (raw) => {
+    const r = raw as { chapters?: unknown };
+    if (!r || !Array.isArray(r.chapters)) return null;
+    const chapters: ReadAnswer['chapters'] = [];
+    for (const c of r.chapters as Record<string, unknown>[]) {
+      if (!c || typeof c.chapter !== 'number') continue;
+      chapters.push({
+        chapter: c.chapter,
+        none: NO_ITEMS.includes(c.none as NoItems) ? (c.none as NoItems) : '',
+        items: parseFacts(c.items),
+      });
+    }
+    return { chapters };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 64_000,
+    timeoutSeconds: 1800,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 12_000,
+  },
+};
+
+/** A chapter the first answer left out: asked again alone. */
+export interface ReadChapterEvidence {
+  title: string;
+  author: string;
+  contents: { index: number; title: string }[];
+  chapter: { index: number; title: string; text: string };
+}
+
+export const READ_CHAPTER_SPEC: AiStageSpec<ReadChapterEvidence, ModelRole> = {
+  stage: 'cards.read-chapter',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You read one chapter of a non-fiction book and list what in it is worth remembering for good: what a reader would want to still know, or still do, a year after finishing the book. The list is used to make flashcards for spaced repetition.
+${READ_RULES}`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nTHE BOOK'S CHAPTERS:\n${contentsBlock(e.contents)}\n\nREAD THIS:\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['none', 'items'],
+    properties: {
+      none: { type: 'string', enum: NO_ITEMS },
+      items: { type: 'array', items: factSchema },
+    },
+  },
+  schemaName: 'chapter_facts',
+  parseAnswer: (raw) => {
+    const r = raw as { none?: unknown; items?: unknown };
+    if (!r || typeof r !== 'object') return null;
+    return {
+      none: NO_ITEMS.includes(r.none as NoItems) ? (r.none as NoItems) : '',
+      items: parseFacts(r.items),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Cross-check: pair the two readers' facts, check the single ones against the book
+
+export interface PairEvidence {
+  title: string;
+  a: { id: string; chapter: number; text: string }[];
+  b: { id: string; chapter: number; text: string }[];
+}
+
+export const PAIR_SPEC: AiStageSpec<PairEvidence, ModelRole> = {
+  stage: 'cards.pair',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Two readers each listed facts from the same chapters of a non-fiction book. Pair every fact of list A with the fact of list B that states the same thing: the same claim, result, step or definition with the same details, perhaps worded differently. A fact pairs with at most one fact of the other list. Facts that only share a subject, that overlap only partly, or that differ in a number, a name or a condition are not a pair. Return only the pairs.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\nLIST A:\n${e.a.map((x) => `${x.id} [ch ${x.chapter}] ${x.text}`).join('\n')}\n\nLIST B:\n${e.b.map((x) => `${x.id} [ch ${x.chapter}] ${x.text}`).join('\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['pairs'],
+    properties: {
+      pairs: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['a', 'b'],
+          properties: { a: { type: 'string' }, b: { type: 'string' } },
+        },
+      },
+    },
+  },
+  schemaName: 'pairs',
+  parseAnswer: (raw) => {
+    const r = raw as { pairs?: unknown };
+    if (!r || !Array.isArray(r.pairs)) return null;
+    return {
+      pairs: (r.pairs as Record<string, unknown>[])
+        .filter((p) => p && typeof p.a === 'string' && typeof p.b === 'string')
+        .map((p) => ({ a: p.a as string, b: p.b as string })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 64_000,
+    timeoutSeconds: 1800,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 8_000,
+  },
+};
+
+export type Verdict = 'supported' | 'partly' | 'not_supported';
+const VERDICTS: Verdict[] = ['supported', 'partly', 'not_supported'];
+
+const VERDICT_RULES = `Check every detail: the numbers and units, the names, who found or said it, the conditions, and how strongly it is put (shows or suggests, always or sometimes, a study's result or one person's story). supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
+
+const verdictSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdicts'],
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'verdict'],
+        properties: { id: { type: 'string' }, verdict: { type: 'string', enum: VERDICTS } },
+      },
+    },
+  },
+};
+function parseVerdicts(raw: unknown): Record<string, unknown> | null {
+  const r = raw as { verdicts?: unknown };
+  if (!r || !Array.isArray(r.verdicts)) return null;
+  return {
+    verdicts: (r.verdicts as Record<string, unknown>[])
+      .filter((v) => v && typeof v.id === 'string' && VERDICTS.includes(v.verdict as Verdict))
+      .map((v) => ({ id: v.id as string, verdict: v.verdict as Verdict })),
+  };
+}
+
+export interface SupportEvidence {
+  title: string;
+  claims: { id: string; text: string; passage: string }[];
+}
+
+export const SUPPORT_SPEC: AiStageSpec<SupportEvidence, ModelRole> = {
+  stage: 'cards.support',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `For each claim about what a non-fiction book says, you get a passage from that book. Does the passage support the claim? ${VERDICT_RULES}`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}\nPASSAGE:\n${c.passage}`).join('\n\n---\n\n')}`,
+  schema: verdictSchema,
+  schemaName: 'verdicts',
+  parseAnswer: parseVerdicts,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+/** Claims a passage showed only partly: checked again against their whole chapter. */
+export interface SupportChapterEvidence {
+  title: string;
+  chapter: { index: number; title: string; text: string };
+  claims: { id: string; text: string }[];
+}
+
+export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole> = {
+  stage: 'cards.support-chapter',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You get one whole chapter of a non-fiction book and claims about what it says. Does the chapter support each claim? What a claim says may be spread over the chapter. ${VERDICT_RULES}`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nCLAIMS:\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}`).join('\n')}`,
+  schema: verdictSchema,
+  schemaName: 'verdicts',
+  parseAnswer: parseVerdicts,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Write: checked facts into cards
+
+export interface WriteEvidence {
+  title: string;
+  author: string;
+  chapters: { index: number; title: string }[];
+  facts: {
+    id: string;
+    chapter: number;
+    kind: FactKind;
+    topic: string;
+    importance: Importance;
+    text: string;
+    quote: string;
+  }[];
+}
+
+export interface WriteAnswer {
+  cards: {
+    kind: FactKind;
+    front: string;
+    back: string;
+    cites: string[];
+    quote_from: string;
+    explanation: string;
+    example: string;
+    context: string;
+  }[];
+  no_card: { id: string; reason: string }[];
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+export const WRITE_SPEC: AiStageSpec<WriteEvidence, ModelRole> = {
+  stage: 'cards.write',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You turn checked facts from a non-fiction book into flashcards for spaced repetition. Each fact has an id, its chapter, kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
+
+Every card:
+- asks for one thing and has one right answer, which its cited facts state. A fact that holds two things gets two cards.
+- front: a question or prompt that is understood without the book open, months later: it names its subject; never "the study", "the experiment in this chapter", "the author's friend" or "this technique" without saying which. It doesn't give the answer away and can't be answered with yes or no.
+- back: the answer alone, as short as it can be while complete (a few words to two sentences). It doesn't repeat the question.
+- uses only what its cited facts say.
+${NEVER_INVENT}
+- A result, claim or study names its source in the front ("According to <the author>, …", or the researcher the fact names): the card states what the book says, and a book can be wrong.
+- cites: the ids of the facts the card rests on (at least one). quote_from: the one cited id whose quote best shows the answer.
+- explanation: the why or how, only when a cited fact gives it and the back doesn't already say it; else "".
+- example: the book's own example, only when a cited fact gives one; else "".
+- context: only for cards made from facts that share a topic: one or two sentences describing the whole (the study, the procedure, the comparison, the model), from those facts alone, the same text on every card of that topic; else "". It is shown folded away on the back, never with the question, so the front must still stand without it.
+
+The shape follows the kind of the facts:
+- concept: "What is X?" with the book's definition. Add the reverse (the description, asking for the name) only when recalling the name itself is useful.
+- finding: one exact question with one short answer.
+- study: separate cards for what was done, what was found, and what the author concludes from it, as far as the facts give them.
+- mechanism: "Why does X lead to Y?" or "How does X happen?" with the book's explanation.
+- comparison: one card per difference.
+- step: for a procedure with ordered steps, one card per step: the front names the procedure and lists its steps in order, one per line, with that one step replaced by "[…]"; the back is that step. Never ask for the whole list on one card.
+- action: the front is the situation or goal; the back is what the book says to do.
+- model: one card for what the model says as a whole, and one per part (what the part is or does).
+
+Not every fact needs a card of its own. Facts that say the same thing make one card. A fact that can't be asked with one clear answer makes none: list its id under no_card with the reason in a few words. Never make a card just to use a fact up, and never drop a fact worth remembering.
+Write in the book's language. Plain text: no line breaks except between the lines of a step list, no ids or brackets with ids in the text.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCHAPTERS:\n${e.chapters.map((c) => `${c.index}: ${c.title}`).join('\n')}\n\nFACTS:\n${e.facts
+      .map(
+        (f) =>
+          `${f.id} [ch ${f.chapter}] [${f.kind}] [topic: ${f.topic || '-'}] [importance ${f.importance}]\nFACT: ${f.text}\nQUOTE: ${f.quote.replace(/\s+/g, ' ')}`,
+      )
+      .join('\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['cards', 'no_card'],
+    properties: {
+      cards: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: [
+            'kind',
+            'front',
+            'back',
+            'cites',
+            'quote_from',
+            'explanation',
+            'example',
+            'context',
+          ],
+          properties: {
+            kind: { type: 'string', enum: FACT_KINDS },
+            front: { type: 'string' },
+            back: { type: 'string' },
+            cites: { type: 'array', items: { type: 'string' } },
+            quote_from: { type: 'string' },
+            explanation: { type: 'string' },
+            example: { type: 'string' },
+            context: { type: 'string' },
+          },
+        },
+      },
+      no_card: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'reason'],
+          properties: { id: { type: 'string' }, reason: { type: 'string' } },
+        },
+      },
+    },
+  },
+  schemaName: 'cards',
+  parseAnswer: (raw) => {
+    const r = raw as { cards?: unknown; no_card?: unknown };
+    if (!r || !Array.isArray(r.cards)) return null;
+    const cards: WriteAnswer['cards'] = [];
+    for (const c of r.cards as Record<string, unknown>[]) {
+      if (!c || typeof c !== 'object' || !FACT_KINDS.includes(c.kind as FactKind)) continue;
+      cards.push({
+        kind: c.kind as FactKind,
+        front: str(c.front),
+        back: str(c.back),
+        cites: Array.isArray(c.cites)
+          ? (c.cites.filter((x) => typeof x === 'string') as string[])
+          : [],
+        quote_from: str(c.quote_from),
+        explanation: str(c.explanation),
+        example: str(c.example),
+        context: str(c.context),
+      });
+    }
+    const no_card = Array.isArray(r.no_card)
+      ? (r.no_card as Record<string, unknown>[])
+          .filter((x) => x && typeof x.id === 'string')
+          .map((x) => ({ id: x.id as string, reason: str(x.reason) }))
+      : [];
+    return { cards, no_card };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 64_000,
+    timeoutSeconds: 1800,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 12_000,
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// The cards' checks: a second reader answers from the passages alone, then the card is judged
+
+export interface AnswerEvidence {
+  title: string;
+  questions: { id: string; front: string; passages: string[] }[];
+}
+
+export type AnswerStatus = 'answered' | 'not_in_passage' | 'unclear_question' | 'several_answers';
+const ANSWER_STATUSES: AnswerStatus[] = [
+  'answered',
+  'not_in_passage',
+  'unclear_question',
+  'several_answers',
+];
+
+function passageBlock(passages: string[]): string {
+  return passages.map((p, i) => `PASSAGE ${i + 1}:\n${p}`).join('\n\n');
+}
+
+export const ANSWER_SPEC: AiStageSpec<AnswerEvidence, ModelRole> = {
+  stage: 'cards.answer',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You get questions about a non-fiction book, each with passages from the book. Answer each question from its passages alone, as briefly as the passages allow, in the book's language. Use nothing you know from elsewhere, even when you know the answer.
+status: answered (the passages answer it); not_in_passage (they don't: leave the answer empty); unclear_question (the question can't be understood on its own: it points at something it doesn't name); several_answers (the passages give several different right answers to it: give them all).`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.questions.map((q) => `QUESTION ${q.id}: ${q.front}\n${passageBlock(q.passages)}`).join('\n\n---\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['answers'],
+    properties: {
+      answers: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'status', 'answer'],
+          properties: {
+            id: { type: 'string' },
+            status: { type: 'string', enum: ANSWER_STATUSES },
+            answer: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'answers',
+  parseAnswer: (raw) => {
+    const r = raw as { answers?: unknown };
+    if (!r || !Array.isArray(r.answers)) return null;
+    return {
+      answers: (r.answers as Record<string, unknown>[])
+        .filter(
+          (a) =>
+            a && typeof a.id === 'string' && ANSWER_STATUSES.includes(a.status as AnswerStatus),
+        )
+        .map((a) => ({
+          id: a.id as string,
+          status: a.status as AnswerStatus,
+          answer: str(a.answer),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+export type JudgeAnswer = 'same' | 'differs' | 'beyond';
+export type JudgeExtras = 'ok' | 'beyond';
+export type JudgeQuestion = 'ok' | 'unclear' | 'several' | 'gives_away';
+const JUDGE_ANSWER: JudgeAnswer[] = ['same', 'differs', 'beyond'];
+const JUDGE_EXTRAS: JudgeExtras[] = ['ok', 'beyond'];
+const JUDGE_QUESTION: JudgeQuestion[] = ['ok', 'unclear', 'several', 'gives_away'];
+
+export interface JudgeCard {
+  id: string;
+  front: string;
+  back: string;
+  explanation: string;
+  example: string;
+  context: string;
+  /** The second reader's answer from the passages alone, and its status. */
+  other: string;
+  otherStatus: AnswerStatus;
+}
+export interface JudgeEvidence {
+  title: string;
+  cards: (JudgeCard & { passages: string[] })[];
+}
+export interface JudgeVerdict {
+  id: string;
+  answer: JudgeAnswer;
+  extras: JudgeExtras;
+  question: JudgeQuestion;
+}
+
+const JUDGE_RULES = `For each card judge three things, only from the book's text you got, never from what you know:
+- answer: same (the text states the card's answer to this question, every detail as the card has it: numbers, units, names, who said or found it, conditions, how strongly it is put); differs (the text says otherwise about any detail); beyond (the card's answer says something the text doesn't show).
+- extras: ok (the explanation, example and context say only what the text shows, or are empty); beyond (any of them says something the text doesn't show, or says it differently).
+- question: ok; unclear (it can't be understood without the book open: it points at something it doesn't name); several (the text gives more than one different right answer to it; the other reader's answer shows what else fits); gives_away (its wording reveals the answer, or it can be answered with yes or no).`;
+
+function judgeCardBlock(c: JudgeCard): string {
+  const extra = [
+    c.explanation ? `EXPLANATION: ${c.explanation}` : '',
+    c.example ? `EXAMPLE: ${c.example}` : '',
+    c.context ? `CONTEXT: ${c.context}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extra ? `\n${extra}` : ''}\nOTHER READER (${c.otherStatus}): ${c.other || '-'}`;
+}
+
+const judgeSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdicts'],
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'answer', 'extras', 'question'],
+        properties: {
+          id: { type: 'string' },
+          answer: { type: 'string', enum: JUDGE_ANSWER },
+          extras: { type: 'string', enum: JUDGE_EXTRAS },
+          question: { type: 'string', enum: JUDGE_QUESTION },
+        },
+      },
+    },
+  },
+};
+function parseJudge(raw: unknown): Record<string, unknown> | null {
+  const r = raw as { verdicts?: unknown };
+  if (!r || !Array.isArray(r.verdicts)) return null;
+  return {
+    verdicts: (r.verdicts as Record<string, unknown>[])
+      .filter(
+        (v) =>
+          v &&
+          typeof v.id === 'string' &&
+          JUDGE_ANSWER.includes(v.answer as JudgeAnswer) &&
+          JUDGE_EXTRAS.includes(v.extras as JudgeExtras) &&
+          JUDGE_QUESTION.includes(v.question as JudgeQuestion),
+      )
+      .map((v) => ({
+        id: v.id as string,
+        answer: v.answer as JudgeAnswer,
+        extras: v.extras as JudgeExtras,
+        question: v.question as JudgeQuestion,
+      })),
+  };
+}
+
+export const JUDGE_SPEC: AiStageSpec<JudgeEvidence, ModelRole> = {
+  stage: 'cards.judge',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book.
+${JUDGE_RULES}`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.cards.map((c) => `${judgeCardBlock(c)}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
+  schema: judgeSchema,
+  schemaName: 'card_verdicts',
+  parseAnswer: parseJudge,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+/** Cards whose passages didn't show everything: judged again against their whole chapter. */
+export interface JudgeChapterEvidence {
+  title: string;
+  chapter: { index: number; title: string; text: string };
+  cards: JudgeCard[];
+}
+
+export const JUDGE_CHAPTER_SPEC: AiStageSpec<JudgeChapterEvidence, ModelRole> = {
+  stage: 'cards.judge-chapter',
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You check flashcards made from one chapter of a non-fiction book. You get the whole chapter and, for each card, its question, its answer, its extra texts and the answer another reader gave from short passages alone. What a card says may be spread over the chapter.
+${JUDGE_RULES}`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nCARDS:\n\n${e.cards.map(judgeCardBlock).join('\n\n')}`,
+  schema: judgeSchema,
+  schemaName: 'card_verdicts',
+  parseAnswer: parseJudge,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+export const CARD_SPECS = [
+  READ_SPEC,
+  READ_CHAPTER_SPEC,
+  PAIR_SPEC,
+  SUPPORT_SPEC,
+  SUPPORT_CHAPTER_SPEC,
+  WRITE_SPEC,
+  ANSWER_SPEC,
+  JUDGE_SPEC,
+  JUDGE_CHAPTER_SPEC,
+] as AiStageSpec<unknown, ModelRole>[];

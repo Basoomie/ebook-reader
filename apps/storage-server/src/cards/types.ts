@@ -1,0 +1,90 @@
+/**
+ * Anki cards from a book (the measuring step; docs/design/anki-cards.md): the shapes the steps
+ * pass along. Test-only for now: nothing here runs in the server (`cli cards test-run`).
+ */
+
+/** What a fact is; each kind has its own card shape (the writer's instructions, specs.ts). */
+export type FactKind =
+  | 'concept'
+  | 'finding'
+  | 'study'
+  | 'mechanism'
+  | 'comparison'
+  | 'step'
+  | 'action'
+  | 'model';
+export const FACT_KINDS: FactKind[] = [
+  'concept',
+  'finding',
+  'study',
+  'mechanism',
+  'comparison',
+  'step',
+  'action',
+  'model',
+];
+
+/** 3 = central to the book, 2 = supports a main idea, 1 = a detail worth keeping. */
+export type Importance = 1 | 2 | 3;
+
+/** One thing the book says, after the quote check. */
+export interface Fact {
+  /** "<role>:<chapter>:<n>", stable for the same answer. */
+  id: string;
+  model: string;
+  chapter: number;
+  kind: FactKind;
+  /** The study, procedure, comparison or model it belongs to ('' = stands alone). */
+  topic: string;
+  importance: Importance;
+  text: string;
+  /** The book's own text at the place the model's quote was found (never the model's typing). */
+  quote: string;
+  /** Reader position of the quote's first character (`/open?book=…&pos=…`). */
+  position: number;
+  /** Where the quote is in its chapter's text (UTF-16 offsets). */
+  start: number;
+  end: number;
+}
+
+/** A card as the writer gave it, before the checks. */
+export interface RawCard {
+  kind: FactKind;
+  front: string;
+  back: string;
+  cites: string[];
+  quote_from: string;
+  explanation: string;
+  example: string;
+  context: string;
+}
+
+/** A card that passed the code checks, with what travels into Anki. */
+export interface Card {
+  /** Stable for the same facts and wording: a hash of the cited ids, front and back. */
+  id: string;
+  kind: FactKind;
+  front: string;
+  back: string;
+  explanation: string;
+  example: string;
+  context: string;
+  cites: string[];
+  quote: string;
+  chapter: number;
+  chapterTitle: string;
+  position: number;
+  importance: Importance;
+  topic: string;
+}
+
+/** A card or fact that was left out, with the reason (nothing disappears silently). */
+export interface LeftOut {
+  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge';
+  why: string;
+  /** What was left out: a fact's text, or a card's front and back. */
+  text: string;
+  back?: string;
+  cites?: string[];
+  chapter?: number;
+}
