@@ -104,6 +104,19 @@ import {
 } from './proposals';
 import { storedAiValues, type Stage4AiValues } from './ai-decide';
 import { FetchQueue, LABELED_PRIORITY } from './queue';
+import {
+  bookmeterReaskKey,
+  emptyReask,
+  REASK_ANSWER_CHUNK,
+  REASK_PRIORITY,
+  REASK_SCAN_CHUNK,
+  REASK_SCAN_EVERY_MS,
+  reaskDue,
+  reaskNotTheBook,
+  reaskWaiterLibrary,
+  type BookmeterReask,
+  type ReaskProgress,
+} from './bookmeter-reask';
 import { blankRefFile, convertedKindOf } from '../arrivals/converted-books';
 import {
   heldBySnapshot,
@@ -251,6 +264,8 @@ export interface Stage4Progress {
   bookmeterRedo?: { phase: 'queued' | 'books' | 'done'; cursor: string; books: number };
   /** BookWalker asked once more for books its search found nothing for (bookwalkerRetryStep). */
   bookwalkerRetry?: { phase: 'books' | 'done'; cursor: string; books: number };
+  /** Bookmeter asked again for books without a link (bookmeter-reask.ts), daily. */
+  bookmeterReask?: ReaskProgress;
   /**
    * WP20e: Bookmeter's edition check (acceptBookmeter) applied once to an analysis that
    * accepted its matches before it existed, from the stored answers (nothing is asked again
@@ -458,6 +473,8 @@ export interface OnlineEvidence {
      * failed.
      */
     listing?: { hits?: BookmeterHit[]; failed?: string; pages?: number };
+    /** Asked again for a book without a link (bookmeter-reask.ts). */
+    reask?: BookmeterReask;
   };
   cover: {
     url: string;
@@ -1242,7 +1259,9 @@ export class Stage4Analysis {
     this.invalidate();
     // Lookups of an earlier analysis are kept (their answers are cached); the books start over.
     // Manga part B: this library's waiters only (another library's analysis keeps its own).
-    this.db.prepare('DELETE FROM fetch_waiters WHERE library_id = ?').run(libraryId);
+    this.db
+      .prepare('DELETE FROM fetch_waiters WHERE library_id IN (?, ?)')
+      .run(libraryId, reaskWaiterLibrary(libraryId));
     this.db.prepare('DELETE FROM stage4_books WHERE library_id = ?').run(libraryId);
     this.save(p, 'analysing');
     return p;
@@ -1406,6 +1425,11 @@ export class Stage4Analysis {
     if (p && p.phase === 'done' && !p.error && this.adoptRunBooks(p)) {
       this.save(p, 'analysing');
       return false;
+    }
+    if (p && p.phase === 'done' && !p.error && this.reaskPending(p)) {
+      await this.reaskStep(p);
+      this.save(p, 'ready');
+      return !this.reaskPending(p);
     }
     if (!p || p.phase === 'done') return true;
     try {
@@ -5102,6 +5126,320 @@ export class Stage4Analysis {
       p.finishedAt = null;
     }
     addTime(p, 'relook', performance.now() - t);
+  }
+
+  // ------------------------------------------------------------ Bookmeter asked again
+
+  /**
+   * Bookmeter asked again for books without a link (bookmeter-reask.ts): true while there is
+   * work that needs no answer from the fetcher (a look due or under way, answers in, the hold
+   * switched). Never while only waiting on Bookmeter, so stage 4 On is never held up by it.
+   */
+  reaskPending(p: Stage4Progress, now = Date.now()): boolean {
+    if (p.phase !== 'done' || p.error || !oneTimePassesDone(p)) return false;
+    const f = getSettings(this.db).fetch;
+    if ((f.bookmeterReaskDays ?? 60) <= 0) return false;
+    const r = p.bookmeterReask;
+    if (!r || r.phase === 'scan') return true;
+    if (r.holdSeen !== (f.bookmeterReaskHold ?? true)) return true;
+    if (r.lastScanAt === null || now - r.lastScanAt >= REASK_SCAN_EVERY_MS) return true;
+    // Answers are taken in a few times an hour, all at once: Bookmeter answers every second,
+    // and a round that always found one would never get to stage 4 On's writes.
+    const every = (f.bookmeterReaskAnswersMinutes ?? 10) * 60_000;
+    if (r.answersAt && now - r.answersAt < every) return false;
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM fetch_waiters INDEXED BY fetch_waiters_ready WHERE ready = 1 AND library_id = ? LIMIT 1`,
+      )
+      .get(reaskWaiterLibrary(p.libraryId));
+  }
+
+  private async reaskStep(p: Stage4Progress, now = Date.now()): Promise<void> {
+    const f = getSettings(this.db).fetch;
+    const days = f.bookmeterReaskDays ?? 60;
+    const hold = f.bookmeterReaskHold ?? true;
+    const r = (p.bookmeterReask ??= emptyReask(now, hold));
+    const t = performance.now();
+    this.loadSnapshot(p.libraryId);
+    if (r.phase !== 'scan') {
+      const due =
+        r.holdSeen !== hold || r.lastScanAt === null || now - r.lastScanAt >= REASK_SCAN_EVERY_MS;
+      if (due) {
+        r.phase = 'scan';
+        r.cursor = '';
+        r.total = r.outstanding;
+        r.done = 0;
+      }
+    }
+    r.holdSeen = hold;
+    if (r.phase === 'scan') await this.reaskScan(p, r, days, hold, now);
+    if ((await this.reaskAnswers(p, r, hold)) < REASK_ANSWER_CHUNK) r.answersAt = now;
+    if (r.phase !== 'scan') r.phase = r.outstanding > 0 ? 'answers' : 'done';
+    addTime(p, 'bookmeter reask', performance.now() - t);
+  }
+
+  /** One chunk of a look: books due are asked again, held matches applied once the hold is off. */
+  private async reaskScan(
+    p: Stage4Progress,
+    r: ReaskProgress,
+    days: number,
+    hold: boolean,
+    now: number,
+  ): Promise<void> {
+    const db = this.db;
+    const rows = db
+      .prepare(
+        `SELECT calibre_uuid FROM stage4_books
+         WHERE analysis_id = ? AND state = 'proposed' AND calibre_uuid > ? ORDER BY calibre_uuid LIMIT ?`,
+      )
+      .all(p.analysisId, r.cursor, REASK_SCAN_CHUNK) as { calibre_uuid: string }[];
+    const reqOf = db.prepare('SELECT state, updated_at FROM fetch_requests WHERE id = ?');
+    const slicer = new Slicer(p);
+    for (const row of rows) {
+      await slicer.maybeYield();
+      r.cursor = row.calibre_uuid;
+      const book = this.book(row.calibre_uuid);
+      // A book with a link is never asked again (only the snapshot is read for it).
+      if (!book || book.identifiers.bookmeter) continue;
+      const ev = this.loadOnline(p.libraryId, row.calibre_uuid);
+      const id = ev?.requests['bookmeter-search'];
+      if (!ev || !id || ev.bookmeter.accepted) continue;
+      const prev = ev.bookmeter.reask;
+      if (prev?.held) {
+        if (!hold) await this.reaskApply(p, ev, row.calibre_uuid, r);
+        continue;
+      }
+      const req = reqOf.get(id) as { state: string; updated_at: number } | undefined;
+      if (!req || req.state !== 'done') continue;
+      if (relookOpen(db, p.libraryId, row.calibre_uuid)) continue;
+      const due = reaskDue(req.updated_at, prev, r.oneOffBefore, days, now);
+      if (!due.due) continue;
+      const title = ev.query.title;
+      const asked = this.deps.queue.enqueue(
+        {
+          site: 'bookmeter',
+          key: bookmeterReaskKey(title, now),
+          url: bookmeterSearchUrl(title),
+          accept: 'text/html, */*; q=0.01',
+          priority: REASK_PRIORITY,
+        },
+        {
+          libraryId: reaskWaiterLibrary(p.libraryId),
+          uuid: row.calibre_uuid,
+          step: 'reask-search',
+        },
+      );
+      ev.bookmeter.reask = { at: now, oneOff: due.oneOff, phase: 'search', request: asked.id };
+      this.saveEvidence(p.libraryId, row.calibre_uuid, ONLINE_KIND, ev);
+      r.asked++;
+      r.outstanding++;
+      r.total++;
+    }
+    if (rows.length < REASK_SCAN_CHUNK) {
+      r.phase = r.outstanding > 0 ? 'answers' : 'done';
+      r.lastScanAt = now;
+      this.log(
+        `Stage 4: Bookmeter asked again for books without a link (${r.total} waiting, ${r.held} held, ${r.applied} applied so far)`,
+      );
+    }
+  }
+
+  /** Answers to the books asked again: the same steps as stage 4's own lookups. */
+  private async reaskAnswers(p: Stage4Progress, r: ReaskProgress, hold: boolean): Promise<number> {
+    const db = this.db;
+    const q = this.deps.queue;
+    const lib = reaskWaiterLibrary(p.libraryId);
+    const ready = db
+      .prepare(
+        `SELECT request_id, calibre_uuid, step FROM fetch_waiters INDEXED BY fetch_waiters_ready
+         WHERE ready = 1 AND library_id = ? LIMIT ?`,
+      )
+      .all(lib, REASK_ANSWER_CHUNK) as { request_id: number; calibre_uuid: string; step: string }[];
+    const drop = db.prepare(
+      'DELETE FROM fetch_waiters WHERE request_id = ? AND library_id = ? AND calibre_uuid = ? AND step = ?',
+    );
+    const reqOf = db.prepare('SELECT state, error, status FROM fetch_requests WHERE id = ?');
+    const w = (uuid: string, step: string) => ({ libraryId: lib, uuid, step });
+    const slicer = new Slicer(p);
+    for (const wr of ready) {
+      await slicer.maybeYield();
+      const uuid = wr.calibre_uuid;
+      const book = this.book(uuid);
+      const ref = book ? this.loadRef(p.libraryId, uuid)?.file : null;
+      const ev = book && ref ? this.loadOnline(p.libraryId, uuid) : null;
+      const x = ev?.bookmeter.reask;
+      const end = (why: string) => {
+        x!.phase = 'done';
+        x!.ended = why;
+        r.outstanding = Math.max(0, r.outstanding - 1);
+        r.answered++;
+        r.done++;
+      };
+      if (!book || !ref || !ev || !x || x.phase === 'done') {
+        if (x && x.phase !== 'done' && ev) {
+          end('gone');
+          this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+        } else if (!x || x.phase !== 'done') r.outstanding = Math.max(0, r.outstanding - 1);
+        drop.run(wr.request_id, lib, uuid, wr.step);
+        continue;
+      }
+      const req = reqOf.get(wr.request_id) as {
+        state: string;
+        error: string | null;
+        status: number | null;
+      };
+      const body = req.state === 'done' ? q.readAnswer(wr.request_id) : null;
+      const failed = body
+        ? null
+        : req.state === 'failed'
+          ? `gave up: ${req.error ?? `HTTP ${req.status}`}`
+          : req.state;
+      const rec = this.record(book, ref, ev);
+      const d = decideStage4(rec);
+      const input = bookmeterBook(book, ref, d, rec.amazon?.product?.title);
+      const stores = (id: string) => {
+        x.phase = 'stores';
+        q.enqueue(
+          {
+            site: 'bookmeter',
+            key: `stores:${id}`,
+            url: bookmeterStoresUrl(id),
+            accept: 'application/json, text/javascript, */*; q=0.01',
+            priority: REASK_PRIORITY,
+          },
+          w(uuid, 'reask-stores'),
+        );
+      };
+      let finished = false;
+      if (wr.step === 'reask-search') {
+        if (!body) end(failed ?? 'no answer');
+        else {
+          x.hits = parseBookmeterSearch(body);
+          const acc = acceptBookmeter(x.hits, input);
+          x.accepted = acc.hit ? { id: acc.hit.id, reason: acc.reason } : null;
+          if (!acc.hit) end('no match');
+          else {
+            const au = bookmeterAuthor(d.values.au);
+            if (au) {
+              x.phase = 'listing';
+              q.enqueue(
+                { site: 'bookmeter', ...bookmeterAuthorPage(au, 1), priority: REASK_PRIORITY },
+                w(uuid, 'reask-listing'),
+              );
+            } else stores(acc.hit.id);
+          }
+        }
+      } else if (wr.step === 'reask-listing') {
+        // As stage 4's own 'bookmeter-listing' step: page by page, then the pick over both.
+        const prev = x.listing?.hits ?? [];
+        const key = this.requestKey(wr.request_id) ?? '';
+        const page = Number(key.slice(key.lastIndexOf('\n') + 1)) || 1;
+        let more = false;
+        if (!body) x.listing = { hits: prev, pages: page - 1 };
+        else {
+          const pageHits = parseBookmeterSearch(body);
+          x.listing = { hits: mergeHits(prev, pageHits), pages: page };
+          const au = bookmeterAuthor(
+            key.startsWith(BOOKMETER_AUTHOR_LIST_KEY)
+              ? [key.slice(BOOKMETER_AUTHOR_LIST_KEY.length, key.lastIndexOf('\n'))]
+              : [],
+          );
+          const answers = bookmeterAnswers({ bookmeter: { hits: x.hits, listing: x.listing } });
+          const matched = x.accepted ? answers.find((h) => h.id === x.accepted!.id) : null;
+          const stop =
+            typeof matched?.registrations === 'number' ? Math.max(0, matched.registrations) : 0;
+          const cap = getSettings(db).fetch.bookmeterAuthorPages ?? 8;
+          if (au && authorWalkGoesOn(pageHits, page, stop, cap)) {
+            q.enqueue(
+              { site: 'bookmeter', ...bookmeterAuthorPage(au, page + 1), priority: REASK_PRIORITY },
+              w(uuid, 'reask-listing'),
+            );
+            more = true;
+          }
+        }
+        if (!more) {
+          const acc = acceptBookmeter(
+            bookmeterAnswers({ bookmeter: { hits: x.hits, listing: x.listing } }),
+            input,
+          );
+          if (acc.hit) x.accepted = { id: acc.hit.id, reason: acc.reason };
+          stores(x.accepted!.id);
+        }
+      } else if (wr.step === 'reask-stores') {
+        const hit = bookmeterAnswers({ bookmeter: { hits: x.hits, listing: x.listing } }).find(
+          (h) => h.id === x.accepted?.id,
+        );
+        const comic = book.tags.includes('マンガ') || d.values.fmt === 'manga';
+        const not = body
+          ? reaskNotTheBook(
+              book.identifiers,
+              body,
+              comic,
+              `${book.title} ${d.values.t ?? ''}`,
+              hit?.title ?? '',
+            )
+          : null;
+        if (!body) end(`stores: ${failed ?? 'no answer'}`);
+        else if (not) end(`not the book: ${not}`);
+        else {
+          x.stores = parseBookmeterStores(body);
+          end('matched');
+          r.matched++;
+          finished = true;
+        }
+      } else end(`unknown step ${wr.step}`);
+      drop.run(wr.request_id, lib, uuid, wr.step);
+      if (finished && x.oneOff && hold) {
+        x.held = true;
+        r.held++;
+      }
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      if (finished && !x.held) await this.reaskApply(p, ev, uuid, r);
+    }
+    return ready.length;
+  }
+
+  /**
+   * A match found by asking again becomes the book's: its evidence takes the new answers (as a
+   * fresh lookup would have stored them) and the book is proposed again. Only while the book is
+   * still proposed in this analysis and Calibre still has no Bookmeter link.
+   */
+  private async reaskApply(
+    p: Stage4Progress,
+    ev: OnlineEvidence,
+    uuid: string,
+    r: ReaskProgress,
+  ): Promise<void> {
+    const x = ev.bookmeter.reask;
+    if (!x?.accepted || x.applied) return;
+    if (x.held) {
+      x.held = false;
+      r.held = Math.max(0, r.held - 1);
+    }
+    const state = (
+      this.db
+        .prepare('SELECT state FROM stage4_books WHERE analysis_id = ? AND calibre_uuid = ?')
+        .get(p.analysisId, uuid) as { state: string } | undefined
+    )?.state;
+    if (state !== 'proposed' || this.book(uuid)?.identifiers.bookmeter || ev.bookmeter.accepted) {
+      x.ended = 'not applied: the book changed since it was asked';
+      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      return;
+    }
+    ev.bookmeter = {
+      ...ev.bookmeter,
+      hits: x.hits,
+      listing: x.listing,
+      accepted: x.accepted,
+      reason: x.accepted.reason,
+      stores: x.stores,
+    };
+    delete ev.bookmeter.failed;
+    if (x.request) ev.requests['bookmeter-search'] = x.request;
+    x.applied = true;
+    r.applied++;
+    this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+    await this.proposeBook(p, uuid);
   }
 
   /** The failed reads' pass on the stage-4 card while it runs (the re-read pass's bar). */

@@ -47,6 +47,11 @@ export class CharacterStatsCalculator {
     this.charCount = exploredCharCount;
   }
 
+  /** False until the paragraphs were measured: positions and counts from them are 0. */
+  get isMeasured() {
+    return typeof this.paragraphPos[0] === 'number';
+  }
+
   get verticalMode() {
     return this.axis === 'vertical';
   }

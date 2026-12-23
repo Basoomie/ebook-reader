@@ -246,6 +246,43 @@ export function fieldEquals(
   }
 }
 
+const SORT_UNREAD =
+  "Calibre's title sort couldn't be read, so the title wasn't written; save again";
+
+/**
+ * The title sort a title edit keeps (the user didn't change the sort): Calibre's sort when it is
+ * a reading of its own (anything but Calibre's default for the current title), else null (the
+ * default follows the new title, as before).
+ */
+export function keptTitleSort(title: string, sort: string): string | null {
+  return sort !== '' && sort !== titleSort(title) ? sort : null;
+}
+
+/**
+ * The author sort an authors edit sends (the user didn't change the author sort): Calibre's
+ * author sort when it is a reading of its own; '' (Calibre computes one for the new authors)
+ * when it is what Calibre computes for the current authors: empty, the names themselves, the
+ * authors' own sorts, or a "Last, First" of names with a space.
+ */
+export function keptAuthorSort(
+  authors: string[],
+  authorSort: string,
+  ownSort: (name: string) => string | null,
+): string {
+  if (authorSort.trim() === '') return '';
+  const invert = (n: string) => {
+    const parts = n.trim().split(/\s+/u);
+    return parts.length > 1 ? `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}` : n;
+  };
+  const computed = new Set([
+    authors.join(' & '),
+    authors.map((n) => ownSort(n) ?? n).join(' & '),
+    authors.map((n) => ownSort(n) ?? invert(n)).join(' & '),
+    authors.map(invert).join(' & '),
+  ]);
+  return computed.has(authorSort) ? '' : authorSort;
+}
+
 /** The `--field` arguments that set a field to `value` (extra: the sort written alongside). */
 export function fieldArgs(
   field: string,
@@ -1315,13 +1352,23 @@ export class Stage2Batches {
     return { batch, rows };
   }
 
+  /** An author's own sort as the reader's index last read it from Calibre (null: unknown). */
+  private authorSortOf(name: string): string | null {
+    const r = this.deps.main.prepare('SELECT sort FROM authors WHERE name = ?').get(name) as
+      | { sort: string | null }
+      | undefined;
+    return r?.sort ?? null;
+  }
+
   /**
    * The user's edit of the title sort: Calibre's sort read from its live metadata.db (read only),
    * since calibredb can't list it through the content server (calibre 9.18 refuses --template
    * for a remote library; found in the real-calibre e2e).
    */
   private withLiveSort(batch: BatchRow, current: Current, rows: ItemRow[]): Current {
-    if (this.stage !== EDIT_STAGE || !rows.some((r) => r.field === 'sort')) return current;
+    // Also for a title edit: a reading kept beside a new title is read here (keptTitleSort).
+    if (this.stage !== EDIT_STAGE || !rows.some((r) => r.field === 'sort' || r.field === 'title'))
+      return current;
     if (!current.uuid) return current;
     let dir: string;
     try {
@@ -1552,6 +1599,17 @@ export class Stage2Batches {
       if (r.field === 'title') {
         const s = open('sort');
         if (s) extra.sort = JSON.parse(s.new_json) as string;
+        else {
+          // The form showed Calibre's title sort and the user left it: a reading stays with the
+          // new title (it was replaced by the plain title, live 2026-12-23: 80942).
+          if (cur.titleSort === undefined) {
+            this.setItem(r.item_id, 'skipped', SORT_UNREAD, null, now);
+            this.skipChange(r.change_id, SORT_UNREAD, now);
+            return push('skipped', SORT_UNREAD);
+          }
+          const kept = keptTitleSort(cur.title, cur.titleSort);
+          if (kept !== null) extra.sort = kept;
+        }
       }
     }
     if (this.stage === 4 || edit) {
@@ -1563,7 +1621,14 @@ export class Stage2Batches {
       }
       if (r.field === 'authors') {
         const s = open('author_sort');
-        extra.author_sort = s ? (JSON.parse(s.new_json) as string) : '';
+        extra.author_sort = s
+          ? (JSON.parse(s.new_json) as string)
+          : edit
+            ? // The user left the reading the form showed: it stays with the new authors
+              // (Calibre computed the plain name instead, live 2026-12-23: 81166). Only a sort
+              // Calibre computed itself for the old authors is sent empty, to follow them.
+              keptAuthorSort(cur.authors, cur.authorSort ?? '', (n) => this.authorSortOf(n))
+            : '';
       }
     }
     answer.fields.push(

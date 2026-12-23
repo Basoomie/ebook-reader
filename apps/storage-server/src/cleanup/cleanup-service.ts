@@ -3994,6 +3994,7 @@ export class CleanupService {
         P.analysis4.runBooksPending(target) ||
         P.analysis4.failedReadsMoved(p) ||
         P.analysis4.cutRunBooksPending(p) ||
+        P.analysis4.reaskPending(p) ||
         P.stage4Ai?.needsWork()
       ) {
         P.waiting4 = null;
