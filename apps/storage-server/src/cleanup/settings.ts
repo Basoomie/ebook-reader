@@ -449,6 +449,15 @@ export interface FetchSettings {
    * most registered first) when looking for a listing with more readers (bookmeter-listings.md 8).
    */
   bookmeterAuthorPages: number;
+  /**
+   * A book with no Bookmeter link whose stored title search found no match asks Bookmeter again
+   * once its answer is this old (days; 0 = never, also no one-time look; bookmeter-reask.ts).
+   */
+  bookmeterReaskDays: number;
+  /** The first look's matches (answers stored before the deploy) wait until this is switched off. */
+  bookmeterReaskHold: boolean;
+  /** The answers to those asks are taken in at most this often (minutes; 0 = as they come). */
+  bookmeterReaskAnswersMinutes: number;
   /** The fetcher counts as offline after this long without a heartbeat (s). */
   offlineSeconds: number;
 }
@@ -1153,6 +1162,9 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     nativelyRereadDays: 30,
     smallCoverPx: 800,
     bookmeterAuthorPages: 8,
+    bookmeterReaskDays: 60,
+    bookmeterReaskHold: true,
+    bookmeterReaskAnswersMinutes: 10,
     offlineSeconds: 90,
   },
   backup: {
@@ -2062,6 +2074,24 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           v.bookmeterAuthorPages ?? 8,
           1,
           50,
+          true,
+        ),
+        bookmeterReaskDays: num(
+          'Ask Bookmeter again after (days)',
+          v.bookmeterReaskDays ?? 60,
+          0,
+          3650,
+          true,
+        ),
+        bookmeterReaskHold: bool(
+          "Hold the first look's new Bookmeter links",
+          v.bookmeterReaskHold ?? true,
+        ),
+        bookmeterReaskAnswersMinutes: num(
+          "Take in the asked-again searches' answers every (minutes)",
+          v.bookmeterReaskAnswersMinutes ?? 10,
+          0,
+          1440,
           true,
         ),
         offlineSeconds: num('Fetcher offline after (s)', v.offlineSeconds, 30, 3600, true),
