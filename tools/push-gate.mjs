@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquire, heldHere, release } from './push-lock.mjs';
+import { acquire, fetchMain, heldHere, release } from './push-lock.mjs';
 
 // The gate's own folder: the main checkout's tools (the hook runs this copy for every session,
 // so a branch made before a change to the gate is checked by the gate main has now).
@@ -115,8 +115,7 @@ if (toMain) {
   if (ownLock) {
     lock = await acquire(remote, { forSha: toMain.localSha, pid: gitPid() });
   }
-  git(['fetch', '--quiet', '--no-tags', remote, 'main']);
-  const main = git(['rev-parse', 'FETCH_HEAD']);
+  const main = fetchMain(remote);
   try {
     git(['merge-base', '--is-ancestor', main, toMain.localSha]);
   } catch {
