@@ -33,6 +33,7 @@
  * Never: a book whose identifiers are the user's is touched, a change the user undid is proposed
  * again, an identifier other than `bookmeter` is added, changed or removed.
  */
+import { repairTookOff } from '../data-repair';
 import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
@@ -1769,9 +1770,14 @@ export class BookmeterListings {
     // The saved id changed since the search (by you or another pass): nothing to replace. Nor
     // when the pick is a listing the user gave to another edition on the list of Ids on several
     // books (an edition's own listing is never swapped for the other edition's).
+    // Nor a listing a written repair took off the book (`repairTookOff`).
     const away = this.deps.analysis.chosenAway(lib, uuid);
+    const repaired = repairTookOff(db, lib, uuid);
     const gone =
-      !d.pick || book.identifiers.bookmeter !== row.saved_id || away('bookmeter', d.pick.id);
+      !d.pick ||
+      book.identifiers.bookmeter !== row.saved_id ||
+      away('bookmeter', d.pick.id) ||
+      repaired('bookmeter', d.pick.id);
     const now = Date.now();
     let out: 'proposed' | 'held' | 'yours' | 'gone' = 'proposed';
     db.transaction(() => {

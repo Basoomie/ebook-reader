@@ -261,6 +261,37 @@ export function proposeRepairs(
   return n;
 }
 
+/**
+ * The ids a written repair took off this book or replaced (any run, `data-repair:<n>`): the
+ * Bookmeter links card never proposes one of them again (2026-12-23: once the 「[N巻]」 rule read
+ * a listing's own page, the KADOKAWA listings data-repair:1 took off 22194 and 58754 came back
+ * as their best other candidate; their states were keep and unseen, so nothing was proposed).
+ * Read by the book's index; an Undo (state undone) frees the id again.
+ */
+export function repairTookOff(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+): (key: string, value: string) => boolean {
+  const gone = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT old_json, new_json, analysis_id FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers' AND state = 'applied'`,
+    )
+    .all(libraryId, uuid) as {
+    old_json: string | null;
+    new_json: string | null;
+    analysis_id: string | null;
+  }[]) {
+    if (!(r.analysis_id ?? '').startsWith(DATA_REPAIR_PREFIX)) continue;
+    const o = (r.old_json ? JSON.parse(r.old_json) : null) as Record<string, string> | null;
+    const n = (r.new_json ? JSON.parse(r.new_json) : null) as Record<string, string> | null;
+    for (const [k, v] of Object.entries(o ?? {})) if (v && n?.[k] !== v) gone.add(`${k}\n${v}`);
+  }
+  return (key, value) => gone.has(`${key}\n${value}`);
+}
+
 /** This analysis's proposals by state (what is left to write, written, undone). */
 export function repairCounts(
   db: Database.Database,

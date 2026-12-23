@@ -821,7 +821,9 @@ describe('Bookmeter links: the pick', () => {
       `<div class="current-book-detail"><p class="current-book-detail__binding-name">形式：${form}</p>` +
       `<p class="current-book-detail__publisher">出版社：${pub}</p></div>`;
     expect(listingPageAudio(page('ライトノベル', 'KADOKAWA'))).toBe(false);
-    expect(listingPageAudio(page('Kindle版', '双葉社'))).toBe(false);
+    expect(listingPageAudio(page('Kindle版', '双葉社'))).toBeNull();
+    // Korean imports titled 「[N巻] …」 (The Book Company) stay held.
+    expect(listingPageAudio(page('単行本（ソフトカバー）', 'The Book Company'))).toBeNull();
     expect(listingPageAudio(page('その他', 'Audible Studios'))).toBe(true);
     expect(listingPageAudio(page('ライトノベル', 'Audible Studios'))).toBe(true);
     // A page that does not say, or says only その他 without Audible: not proven either way.
@@ -1425,6 +1427,22 @@ describe('Bookmeter links: the pass', () => {
     books.get('a')!.ids = { ...books.get('a')!.ids, bookmeter: '1' };
     expect(p.proposeOne(LIB, 1, 'a')).toBe('gone');
     books.get('a')!.ids = { ...books.get('a')!.ids, bookmeter: '6542818', honto: '5' };
+    // 2026-12-23: a listing a written repair took off the book is never proposed again (another
+    // card's applied change, or a repair's Undo, does not count).
+    const repairRow = (aid: string, state: string) =>
+      db
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, created_at, updated_at)
+           VALUES (2, ?, 1, 'a', 'identifiers', '{"bookmeter":"7000001"}', '{}', 'data-repair', 'auto', ?, ?, 0, 0)`,
+        )
+        .run(LIB, state, aid);
+    repairRow('data-repair:1', 'applied');
+    expect(p.proposeOne(LIB, 1, 'a')).toBe('gone');
+    db.prepare(`DELETE FROM proposed_changes`).run();
+    repairRow('data-repair:1', 'undone');
+    repairRow('series-links:1', 'applied');
+    expect(p.proposeOne(LIB, 1, 'a')).toBe('proposed');
+    db.prepare(`DELETE FROM proposed_changes`).run();
     expect(p.proposeOne(LIB, 1, 'a')).toBe('proposed');
     // Made from Calibre's identifiers now: the id added meanwhile stays.
     expect(JSON.parse(proposals()[0].new_json)).toMatchObject({ bookmeter: '7000001', honto: '5' });

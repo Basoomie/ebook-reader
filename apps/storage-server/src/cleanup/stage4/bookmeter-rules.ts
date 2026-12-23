@@ -239,8 +239,10 @@ const AUDIO_LISTING = /^\s*\[\s*\d+\s*巻\s*\]/u;
 /**
  * Whether a listing is an audiobook's by its own page (bookmeter.com/books/<id>): true when the
  * publisher is Audible's (Audible Studios) or the format says audio; false only when the page
- * names a format and a publisher, the format a book's (not 「その他」) and neither Audible's;
- * null when the page does not say (or is not a listing's page).
+ * names a publisher and the format 「ライトノベル」 (the publishers' own e-book listings: KADOKAWA,
+ * TOブックス), neither Audible's; null otherwise (the page does not say, 「その他」, or another
+ * format: the 「[N巻]」 listings of other formats are Korean imports, The Book Company's
+ * 韓国語版 薬屋のひとりごと / チェンソーマン, held as before).
  */
 export function listingPageAudio(body: Buffer | string): boolean | null {
   const h = typeof body === 'string' ? body : body.toString('utf8');
@@ -248,7 +250,7 @@ export function listingPageAudio(body: Buffer | string): boolean | null {
   const pub = /current-book-detail__publisher">\s*出版社：([^<]*)</u.exec(h)?.[1].trim() ?? '';
   const audio = /audible|オーディオ|朗読|audio/iu;
   if (audio.test(pub) || audio.test(form)) return true;
-  if (!form || !pub || form === 'その他') return null;
+  if (!pub || form !== 'ライトノベル') return null;
   return false;
 }
 
