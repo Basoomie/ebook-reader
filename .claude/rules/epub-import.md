@@ -22,7 +22,7 @@ One import code serves three readers: the reader opening a book, the server's ch
 - Tests: `apps/web/src/lib/server/epub/picture-spine.test.ts` (a file of that shape: pages in order, empty text, no chapters from the bare nav, chapters from a nav that names pictures, a text page among pictures, the fallback case).
 - A picture whose file name holds `&` is not matched after the page is written out again; that was so before for any picture and is left alone.
 
-**Files an EPUB lists but doesn't contain** (branch `claude/confident-sinoussi-ece9b9`, 2026-12-22; the user: "A. Warn, then open" for a missing page, "A. Everything except pages" for what may be skipped). The import used to stop with `item … not found` whenever a manifest href had no zip entry. Two causes: the href is in web-address form and the entry is not (`Orwell%20-%201984…`), or the file really is missing.
+**Files an EPUB lists but doesn't contain** (branch `claude/confident-sinoussi-ece9b9`, merged and deployed 2026-12-22; the user: "A. Warn, then open" for a missing page, "A. Everything except pages" for what may be skipped). The import used to stop with `item … not found` whenever a manifest href had no zip entry. Two causes: the href is in web-address form and the entry is not (`Orwell%20-%201984…`), or the file really is missing.
 
 - **Names:** the exact name first, as before; only when it is not there, the decoded one (`decodeHref`). `extractEpub` gives such an entry's own name in `entryNames` (the server serves a book page's illustration by it).
 - **`missingFiles`** (`missing-files.ts`), chosen by who imports. `refuse` is the default: any missing file stops the import. `skip-files`: only a missing page does. `mark-pages`: a missing page becomes a notice page. A page is what the reading order names, resolved as `generate-epub-html.ts` does.
@@ -31,6 +31,6 @@ One import code serves three readers: the reader opening a book, the server's ch
   - The server's counter, audiobook script and illustrations: `skip-files`. A book with a missing page stays "failed", never counted on partial text.
   - The cleanup's text readers (`bookTextForServer`, `bookWordsForServer`: stage 3, new arrivals, the check of converted books): `refuse`, so an incomplete file can never win against a whole copy.
 - The notice's words are `aria-hidden`, which every character and word count leaves out. No apostrophes in it: vertical text puts a gap after them.
-- **`EPUB_COUNT_VERSION` stays 1:** no book that was counted counts differently. Books that failed for this are recounted only on `cli counts retry` or a new file.
+- **`EPUB_COUNT_VERSION` stays 1:** no book that was counted counts differently. A book that failed for this is recounted only for a new file or on `cli counts rebuild --book <id>` (done for the five countable ones at the deploy, 2026-12-22). Not `counts retry`: it resets every failed count, the 809 held-back picture books above included.
 - Seen, not changed: `Steve McConnell/Code Complete (60)` opens in Chrome, but the server's counter runs out of memory on it (jsdom), so it has no count.
 - Tests: `apps/web/src/lib/server/epub/missing-files.test.ts`, `open-calibre-book.test.ts`, `offline/file-updates.test.ts`.
