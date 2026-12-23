@@ -16,7 +16,7 @@ import {
   type SyncDeps
 } from '$lib/audio/whispersync-sync';
 import { logger } from '$lib/data/logger';
-import { database, highlightRefindChars$ } from '$lib/data/store';
+import { database, highlightRefindChars$, unknownBookLanguage$ } from '$lib/data/store';
 import loadEpub from '$lib/functions/file-loaders/epub/load-epub';
 import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 import { existingLocalIds } from '$lib/library/browser-open-deps';
@@ -41,6 +41,7 @@ import { OfflineCatalog, type OfflineData } from './offline-catalog';
 import { firstServerAnswer, serverReachability, type FirstAnswer } from './reachability';
 import { serverCheckSeconds } from '$lib/library/settings';
 import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series-settings';
+import { tagLanguage } from '$lib/reader-language/book-language';
 import { normalizeWordLanguages, wordCountLanguages$ } from '$lib/library/count-unit';
 import { listsByBook, wishRankByBook } from '$lib/bookmeter/plan';
 import { listsByBook as hardcoverListsByBook } from '$lib/hardcover/plan';
@@ -382,7 +383,7 @@ export async function loadOfflineData(): Promise<OfflineData> {
         const book = bookFromLink(link, await localCover(link.localId));
         // lang: on a book only on this device: its EPUB's own language.
         const own = normalizeLangCode(localLanguages.get(link.localId) ?? '');
-        return own ? { ...book, languages: [own] } : book;
+        return { ...book, ...(own ? { languages: [own] } : {}), language: tagLanguage(own) };
       })
     )
   ).filter((b): b is CatalogBookDetail => b !== null);
@@ -403,7 +404,8 @@ export async function loadOfflineData(): Promise<OfflineData> {
     bookmeterLists: listsByBook(bm.entries),
     bookmeterWishRank: wishRankByBook(bm.entries),
     hardcoverLists: hardcoverListsByBook(hc.entries),
-    wordLanguages: normalizeWordLanguages(wordCountLanguages$.getValue())
+    wordLanguages: normalizeWordLanguages(wordCountLanguages$.getValue()),
+    unknownLanguage: unknownBookLanguage$.getValue()
   };
 }
 
@@ -425,6 +427,7 @@ export function offlineCatalog(): OfflineCatalog {
     nextInSeriesBonus$.subscribe(invalidate);
     // English library part G: which languages count in words.
     wordCountLanguages$.subscribe(invalidate);
+    unknownBookLanguage$.subscribe(invalidate);
     // Bookmeter sync: the lists changed (a pull, or a change applied here).
     bookmeterApi().view.subscribe(invalidate);
     // Hardcover shelf sync: the shelves changed.

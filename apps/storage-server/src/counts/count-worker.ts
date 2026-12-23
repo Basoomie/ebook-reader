@@ -32,13 +32,22 @@ export type ChildMessage =
       characters: number;
       /** Only when the request asked for words. */
       words?: number;
+      /** What the text proves about its language ('ja', 'en', '' nothing). */
+      text?: string;
       bytesRead: number;
       durationMs: number;
     }
   | { type: 'result'; id: number; ok: false; code: CountErrorCode; message: string };
 
 export type CountOutcome =
-  | { ok: true; characters: number; words?: number; bytesRead: number; durationMs: number }
+  | {
+      ok: true;
+      characters: number;
+      words?: number;
+      text?: string;
+      bytesRead: number;
+      durationMs: number;
+    }
   | { ok: false; code: CountErrorCode; message: string; durationMs: number }
   /** The worker was closed while counting (server shutting down): record nothing. */
   | { ok: false; code: 'stopped'; message: string; durationMs: number };
@@ -198,6 +207,7 @@ export class CountWorker {
               ok: true,
               characters: message.characters,
               ...(typeof message.words === 'number' ? { words: message.words } : {}),
+              ...(typeof message.text === 'string' ? { text: message.text } : {}),
               bytesRead: message.bytesRead,
               durationMs: message.durationMs,
             });

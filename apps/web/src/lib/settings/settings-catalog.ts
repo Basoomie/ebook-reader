@@ -671,7 +671,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-word-counts',
     title: 'Languages counted in words',
     description:
-      'Language codes, separated by commas (en, fr). A library book follows its library’s language, a book only on this device its own. Places and stored statistics stay in characters.',
+      'Language codes, separated by commas (en, fr). Each book follows its own language, whichever library it is in. Places and stored statistics stay in characters.',
     keywords: 'words word count english language codes'
   },
   {

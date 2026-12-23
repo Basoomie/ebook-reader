@@ -17,6 +17,7 @@ import { createIllustrationRouter, illustrationImageRoute } from './illustration
 import { seedPlannedCollections } from '../collections/seed';
 import { createMigrationRouter } from '../migration/routes';
 import { MigrationService } from '../migration/service';
+import { decidesLanguage } from '../counts/book-languages';
 import { createSyncRouter, SYNC_BODY_LIMIT } from '../sync/routes';
 import { createExportRouter } from '../export/routes';
 import { createLogsRouter } from '../logs/routes';
@@ -392,6 +393,7 @@ export function createApiRouter({
             summaries?.onSyncApplied(i.userId, i.applied);
           } finally {
             marks.onSyncApplied(i.applied);
+            if (i.applied.some(decidesLanguage)) catalog.counts?.languagesChanged();
           }
         },
       }),

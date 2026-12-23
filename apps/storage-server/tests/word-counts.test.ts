@@ -1,8 +1,8 @@
 /**
- * Word counts (English library part G, english-library-plan.md section 5): the books of a library
- * whose language is in the users' wordCountLanguages (English by default) get books.word_count
- * from the same counter bundle under its own word spec; every other book counts exactly as
- * before. Length sort keeps the units apart (characters first, then words, both directions) and
+ * Word counts (English library part G, english-library-plan.md section 5; by the book's own
+ * language since reader-languages.md section 18): the books whose language is in the users'
+ * wordCountLanguages (English by default) get books.word_count from the same counter bundle under
+ * its own word spec; every other book counts exactly as before. Length sort keeps the units apart (characters first, then words, both directions) and
  * chars:/words: each match only their own unit's books. Real counter bundle.
  */
 import fs from 'fs';
@@ -88,7 +88,19 @@ async function setup() {
   const jaId = enableLibrary(e.db, 'ja', 'ja');
   const enId = enableLibrary(e.db, 'en', 'en-GB');
   await e.indexer.tick();
-  await e.counts.idle();
+  // As Calibre tags them (the fixture's libraries have no languages).
+  const tag = (title: string, languages: string[]) =>
+    e.db
+      .prepare('UPDATE books SET languages = ?, updated_at = updated_at + 1 WHERE title = ?')
+      .run(JSON.stringify(languages), title);
+  const count = async () => {
+    e.counts.wake();
+    await e.counts.idle();
+  };
+  tag('日本語の本', ['jpn']);
+  tag('Short', ['eng']);
+  tag('Long', ['eng']);
+  await count();
   const id = (title: string) =>
     (e.db.prepare('SELECT id FROM books WHERE title = ?').get(title) as { id: string }).id;
   const auth = { Authorization: `Bearer ${e.token()}` };
@@ -100,17 +112,65 @@ async function setup() {
   const user = listUsers(e.db)[0];
   let rev = 1;
   const setWordLanguages = (value: string[]) =>
+    setSetting('wordCountLanguages', JSON.stringify(value));
+  const setSetting = (key: string, value: string) =>
     e.db
       .prepare(
         `INSERT OR REPLACE INTO sync_records (user_id, kind, id, book_id, device_id, updated_at, deleted_at, rev, data, received_at)
-         VALUES (?, 'setting', 'global:wordCountLanguages', NULL, 'dev', ?, NULL, ?, ?, 0)`,
+         VALUES (?, 'setting', ?, NULL, 'dev', ?, NULL, ?, ?, 0)`,
       )
-      .run(user.id, Date.now() + rev, rev++, JSON.stringify({ value: JSON.stringify(value) }));
-  return { e, jaId, enId, id, titles, auth, setWordLanguages };
+      .run(user.id, `global:${key}`, Date.now() + rev, rev++, JSON.stringify({ value }));
+  const mark = async (title: string, language: string | null) => {
+    await request(e.app)
+      .post('/api/v1/devices/register')
+      .set(auth)
+      .send({ deviceId: '3f1c9a52-6d0e-4a7b-9b1e-2f7a5c8d9e10' });
+    const now = Date.now() + rev++;
+    const res = await request(e.app)
+      .post('/api/v1/sync')
+      .set(auth)
+      .send({
+        changes: [
+          {
+            kind: 'book-language',
+            id: id(title),
+            bookId: id(title),
+            updatedAt: now,
+            deletedAt: null,
+            data: { language },
+          },
+        ],
+      });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await e.counts.idle();
+  };
+  const book = async (title: string) =>
+    (
+      await request(e.app)
+        .get(`/api/v1/books/${id(title)}`)
+        .set(auth)
+    ).body;
+  return {
+    tag,
+    count,
+    mark,
+    book,
+    setSetting,
+    root,
+    ja,
+    en,
+    e,
+    jaId,
+    enId,
+    id,
+    titles,
+    auth,
+    setWordLanguages,
+  };
 }
 
 describe('word counts (English library part G)', () => {
-  it('counts words for the English library only, and leaves the Japanese counts as they were', async () => {
+  it('counts words for the English books only, and leaves the Japanese counts as they were', async () => {
     const { e, id } = await setup();
     const info = readCounterInfo();
     expect(info.version).toBe(1);
@@ -194,6 +254,98 @@ describe('word counts (English library part G)', () => {
         }
       ).word_count,
     ).toBe(10);
+  });
+});
+
+describe('a book’s own language decides its unit', () => {
+  const LONG_ENGLISH = englishEpub('Proof', [
+    '<p>One</p>',
+    `<p>${'The quick brown fox jumps over the lazy dog. '.repeat(200)}</p>`,
+  ]);
+  const LONG_JAPANESE = englishEpub('Proof', [
+    '<p>一</p>',
+    `<p>${'吾輩は猫である名前はまだ無い。'.repeat(500)}</p>`,
+  ]);
+
+  it('is the tag, unless the text proves another, whatever library the book is in', async () => {
+    const s = await setup();
+    const add = (lib: typeof s.ja, title: string, epub: Buffer) =>
+      lib.addBook({ title, cover: 'none', epub });
+    await add(s.ja, 'English in the Japanese library', SHORT);
+    await add(s.ja, 'English tagged Dutch', LONG_ENGLISH);
+    await add(s.en, 'Japanese tagged English', LONG_JAPANESE);
+    await add(s.en, 'Too short to tell, tagged Dutch', SHORT);
+    await add(s.en, 'Too short to tell, no tag', SHORT);
+    await s.e.indexer.tick();
+    s.tag('English in the Japanese library', ['eng']);
+    s.tag('English tagged Dutch', ['nld']);
+    s.tag('Japanese tagged English', ['eng', 'jpn']);
+    s.tag('Too short to tell, tagged Dutch', ['nld']);
+    await s.count();
+
+    expect(await s.book('English in the Japanese library')).toMatchObject({
+      language: 'en',
+      countUnit: 'words',
+      wordCount: 10,
+      englishLibrary: false,
+    });
+    expect(await s.book('English tagged Dutch')).toMatchObject({
+      language: 'en',
+      countUnit: 'words',
+      wordCount: 1801,
+    });
+    expect(await s.book('Japanese tagged English')).toMatchObject({
+      language: 'ja',
+      countUnit: 'chars',
+      wordCount: null,
+      englishLibrary: true,
+    });
+    expect(await s.book('Too short to tell, tagged Dutch')).toMatchObject({
+      language: 'nl',
+      countUnit: 'chars',
+      wordCount: null,
+    });
+    expect(await s.book('Too short to tell, no tag')).toMatchObject({
+      language: null,
+      countUnit: 'chars',
+      wordCount: null,
+    });
+
+    // Books with no known language: the user's setting, in the answers at once, counted after.
+    s.setSetting('unknownBookLanguage', 'en');
+    expect((await s.book('Too short to tell, no tag')).countUnit).toBe('words');
+    await s.count();
+    expect((await s.titles({ q: 'words:<11' })).sort()).toEqual([
+      'English in the Japanese library',
+      'Short',
+      'Too short to tell, no tag',
+    ]);
+  });
+
+  it('follows the user’s mark as soon as it is synced, and back', async () => {
+    const s = await setup();
+    await s.mark('日本語の本', 'en');
+    expect(await s.book('日本語の本')).toMatchObject({ language: 'en', countUnit: 'words' });
+    expect((await s.book('日本語の本')).wordCount).toBeGreaterThan(0);
+    expect((await s.book('日本語の本')).charCount).toBe(JA_CHARS);
+    await s.mark('日本語の本', 'ja');
+    expect(await s.book('日本語の本')).toMatchObject({
+      language: 'ja',
+      countUnit: 'chars',
+      wordCount: null,
+      charCount: JA_CHARS,
+    });
+  });
+
+  it('keeps a word book as it is until its text has been read (the update)', async () => {
+    const s = await setup();
+    // As migration 47 leaves a book of the English library whose tag is wrong.
+    s.tag('Long', ['nld']);
+    s.e.db.prepare('UPDATE char_counts SET text_language = NULL').run();
+    const { BookLanguages } = await import('../src/counts/book-languages');
+    await new BookLanguages(s.e.db, s.e.counts.wordSpec).refresh();
+    expect(await s.book('Long')).toMatchObject({ language: 'en', wordCount: 15 });
+    expect(await s.book('日本語の本')).toMatchObject({ language: 'ja', countUnit: 'chars' });
   });
 });
 

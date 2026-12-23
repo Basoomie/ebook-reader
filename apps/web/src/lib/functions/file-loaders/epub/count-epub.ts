@@ -10,6 +10,7 @@ import generateEpubHtml, { type EpubHtmlImportOptions } from './generate-epub-ht
 import { getCharacterCount } from '$lib/functions/get-character-count';
 import { getParagraphNodes } from '$lib/components/book-reader/get-paragraph-nodes';
 import { countWords } from '$lib/functions/get-word-count';
+import { textLanguage } from '$lib/reader-language/text-language';
 
 /**
  * Version of the counting rules. The server stores it with every count and recounts
@@ -28,6 +29,8 @@ export interface EpubCountResult {
   elementHtml: string;
   /** Words in the same HTML (get-word-count.ts), only when asked for (`{ words: true }`). */
   words?: number;
+  /** What the text proves about its language ('' nothing), only when asked for. */
+  textLanguage?: 'ja' | 'en' | '';
 }
 
 /**
@@ -40,7 +43,7 @@ export async function countEpub(
   document: Document,
   options: EpubHtmlImportOptions,
   extractOptions: ExtractEpubOptions = {},
-  countOptions: { words?: boolean } = {}
+  countOptions: { words?: boolean; language?: boolean } = {}
 ): Promise<EpubCountResult> {
   const { contents, result: data, contentsDirectory } = await extractEpub(epub, extractOptions);
   const result = generateEpubHtml(data, contents, document, contentsDirectory, options);
@@ -49,7 +52,8 @@ export async function countEpub(
     characters: result.characters,
     sections: result.sections,
     elementHtml: result.element.innerHTML,
-    ...(countOptions.words ? { words: countWords(result.element) } : {})
+    ...(countOptions.words ? { words: countWords(result.element) } : {}),
+    ...(countOptions.language ? { textLanguage: textLanguage(result.element) ?? '' } : {})
   };
 }
 

@@ -34,16 +34,25 @@ export function formatGroupChars(chars: GroupChars, unit: 'chars' | 'words' = 'c
 
 /**
  * A group's length (English library part G): its character books' characters and its word books'
- * words, each on its own ("84,000 chars · 12,000 words" for a group with both).
+ * words, each on its own ("84,000 chars · 12,000 words" for a group with both). Books without a
+ * length (picture books, files that can't be read) never add a unit of their own: they are named
+ * with the other books' ("84,000+ chars · 1 couldn't be counted").
  */
 export function formatGroupLength(group: Pick<CatalogGroup, 'chars' | 'words'>): string {
   const { chars, words } = group;
-  const hasChars = chars.counted + chars.pending + chars.failed > 0 || chars.total > 0;
-  const parts = [
-    hasChars || !words ? formatGroupChars(chars) : '',
-    words ? formatGroupChars(words, 'words') : ''
-  ].filter(Boolean);
-  return parts.join(' · ');
+  if (!words) return formatGroupChars(chars);
+
+  const empty = (c: GroupChars) => c.total === 0 && c.pending === 0;
+  const together = {
+    total: chars.total + words.total,
+    counted: chars.counted + words.counted,
+    pending: chars.pending + words.pending,
+    failed: chars.failed + words.failed
+  };
+  if (empty(chars)) return formatGroupChars(together, 'words');
+  if (empty(words)) return formatGroupChars(together);
+
+  return [formatGroupChars(chars), formatGroupChars(words, 'words')].filter(Boolean).join(' · ');
 }
 
 export function groupTitle(group: Pick<CatalogGroup, 'by' | 'name'>): string {
