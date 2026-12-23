@@ -12,8 +12,6 @@
   import { ON_TRACK_RULES } from '$lib/stats/on-track';
   import SettingsCustomTheme from '$lib/components/settings/settings-custom-theme.svelte';
   import LanguageSettings from '$lib/components/settings/language-settings.svelte';
-  import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
-  import { themeLook } from '$lib/reader-language/theme-look';
   import LibraryThemeEditor from '$lib/components/settings/library-theme-editor.svelte';
   import {
     BUILT_IN_LIBRARY_THEMES,
@@ -21,7 +19,6 @@
     libraryThemeName,
     normalizeTheme
   } from '$lib/library-theme/library-themes';
-  import SettingsFontSelector from '$lib/components/settings/settings-font-selector.svelte';
   import {
     bottomBarTimeLeft$,
     onTrackDot$,
@@ -60,7 +57,6 @@
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import ThemePicker from '$lib/components/settings/theme-picker.svelte';
   import AnkiSettings from '$lib/components/anki/anki-settings.svelte';
-  import SettingsServerFontsDialog from '$lib/components/settings/settings-server-fonts-dialog.svelte';
   import SettingsExportData from '$lib/components/settings/settings-export-data.svelte';
   import SettingsCopyDevice from '$lib/components/settings/settings-copy-device.svelte';
   import LibraryConnectionSettings from '$lib/components/library/library-connection-settings.svelte';
@@ -99,7 +95,6 @@
   import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
   import { ratingSortAcrossLanguages$ } from '$lib/library/rating-sort-settings';
   import { readAloudAheadSeconds$, readAloudLookupResume$ } from '$lib/read-aloud/settings';
-  import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { BlurMode } from '$lib/data/blur-mode';
   import { dialogManager } from '$lib/data/dialog-manager';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -164,8 +159,6 @@
     KEEP_DAYS_MIN,
     clampSetting
   } from '$lib/recently-viewed/recently-viewed';
-  import { LocalFont } from '$lib/data/fonts';
-  import type { FuriganaStyle } from '$lib/data/furigana-style';
   import { ImportHTMLFixMode } from '$lib/data/import-html-fix-mode';
   import {
     customThemes$,
@@ -174,16 +167,10 @@
     followSystemTheme$,
     lightTheme$,
     horizontalCustomReadingPosition$,
-    textMarginMode$,
-    textMarginValue$,
     theme$,
     verticalCustomReadingPosition$
   } from '$lib/data/store';
-  import type { TextMarginMode } from '$lib/data/text-margin-mode';
   import { availableThemes as availableThemesMap } from '$lib/data/theme-option';
-  import type { VerticalTextOrientation } from '$lib/data/vertical-text-orientation';
-  import type { ViewMode } from '$lib/data/view-mode';
-  import type { WritingMode } from '$lib/data/writing-mode';
   import { secondsToMinutes } from '$lib/functions/statistic-util';
   import Fa from 'svelte-fa';
   import { onDestroy } from 'svelte';
@@ -221,37 +208,11 @@
 
   export let selectedTheme: string;
 
-  export let viewMode: ViewMode;
-
-  export let fontFamilyGroupOne: string;
-
-  export let fontFamilyGroupTwo: string;
-
-  export let textMarginValue: number;
-
   export let blurImage: boolean;
 
   export let blurImageMode: string;
 
   // The Aa panel inside a book sets furigana; kept for the page's bindings.
-  export let furiganaStyle: FuriganaStyle;
-
-  export let writingMode: WritingMode;
-
-  export let enableFontKerning: boolean;
-
-  export let enableFontVPAL: boolean;
-
-  export let verticalTextOrientation: VerticalTextOrientation;
-
-  export let prioritizeReaderStyles: boolean;
-
-  export let enableTextJustification: boolean;
-
-  export let enableTextWrapPretty: boolean;
-
-  export let textMarginMode: TextMarginMode;
-
   export let enableReaderWakeLock: boolean;
 
   export let showCharacterCounter: boolean;
@@ -277,8 +238,6 @@
   export let selectionToBookmarkEnabled: boolean;
 
   export let enableTapEdgeToFlip: boolean;
-
-  export let pageColumns: number;
 
   export let storageQuota: string;
 
@@ -364,9 +323,6 @@
     thickBorders: true,
     showIcons: true
   }));
-
-  // The fonts the active theme sets are changed only in the theme; these rows are Japanese's.
-  $: themeSets = $einkMode$ ? {} : themeLook($customThemes$[$theme$], 'ja');
 
   onDestroy(() => dialogManager.dialogs$.next([]));
 
@@ -611,28 +567,6 @@
     { id: 'show', text: 'Show “No rating”' }
   ];
 
-  const optionsForVerticalTextOrientation: ToggleOption<VerticalTextOrientation>[] = [
-    {
-      id: 'mixed',
-      text: 'Sideways'
-    },
-    {
-      id: 'upright',
-      text: 'Upright'
-    }
-  ];
-
-  const optionsForTextMarginMode: ToggleOption<TextMarginMode>[] = [
-    {
-      id: 'auto',
-      text: 'Auto'
-    },
-    {
-      id: 'manual',
-      text: 'Manual'
-    }
-  ];
-
   const optionsForBlurMode: ToggleOption<BlurMode>[] = [
     {
       id: BlurMode.ALL,
@@ -689,21 +623,7 @@
   let importHTMLFixModeTooltip = '';
   let trackerAutoPauseTooltip = '';
 
-  $: if ($textMarginMode$ === 'auto') {
-    $textMarginValue$ = 0;
-  }
-
-  $: verticalTextOrientationTooltip =
-    verticalTextOrientation === 'mixed'
-      ? 'Sideways: they are turned 90° clockwise and run with the line.'
-      : 'Upright: they stand up like Japanese characters.';
   $: wakeLockSupported = browser && 'wakeLock' in navigator;
-  // Settings for one reading mode (pages or scrolling, vertical or horizontal text) are
-  // always listed with a tag; they apply when a book is read that way. writingMode and
-  // viewMode stay bound for the page.
-  $: void writingMode;
-  $: void viewMode;
-  $: void furiganaStyle;
   $: persistentStorageTooltip = persistentStorage
     ? 'On: the browser keeps this device’s books and data even when space runs low.'
     : 'Off: the browser may clear this device’s books and data when space runs low. Turning it on may need the bookmark or notification permission.';
@@ -752,9 +672,9 @@
     {/if}
   {:else if activeSettings === 'Reader'}
     <p class="s-callout" data-testid="settings-appearance-note">
-      Font size, line height, page margins, writing direction, pages or scrolling and furigana are
-      set inside a book: open the menu at the top and tap Aa. They apply at once. The settings here
-      are saved on this device, except those marked All devices.
+      The settings here are saved on this device, except those marked All devices. With a book open,
+      tap Aa in the menu at the top to change the look of books in its language and see it at once;
+      reading in pages or by scrolling is chosen there too.
     </p>
 
     <SettingsGroup id="reader-theme">
@@ -816,172 +736,16 @@
     </SettingsGroup>
 
     <!-- Reading in several languages: each language's look on this device. -->
-    <SettingsGroup id="reader-languages">
+    <SettingsGroup id="reader-languages" card={false}>
       {#if browser}
         <LanguageSettings existingThemes={optionsForTheme} />
       {/if}
     </SettingsGroup>
 
-    <SettingsGroup id="reader-fonts">
-      <SettingRow id="font-main" let:labelId>
-        <svelte:fragment slot="description">
-          {#if themeSets.fontFamilyGroupOne}
-            <ThemeSetNote theme={$theme$} existingThemes={optionsForTheme} />
-          {/if}
-        </svelte:fragment>
-        {#if themeSets.fontFamilyGroupOne}
-          <input
-            type="text"
-            class="{textField} opacity-60"
-            aria-labelledby={labelId}
-            value={themeSets.fontFamilyGroupOne}
-            disabled
-          />
-        {:else}
-          <div class="flex items-center gap-1">
-            <input
-              type="text"
-              class={textField}
-              placeholder="Noto Serif JP"
-              aria-labelledby={labelId}
-              bind:value={fontFamilyGroupOne}
-            />
-            <SettingsFontSelector
-              availableFonts={[
-                LocalFont.NOTOSERIFJP,
-                LocalFont.KZUDMINCHO,
-                LocalFont.GENEI,
-                LocalFont.SHIPPORIMINCHO,
-                LocalFont.KLEEONE,
-                LocalFont.KLEEONESEMIBOLD,
-                LocalFont.SERIF,
-                ...$customFontNames$
-              ]}
-              bind:fontValue={fontFamilyGroupOne}
-            />
-          </div>
-        {/if}
-      </SettingRow>
-      <SettingRow id="font-sans" let:labelId>
-        <svelte:fragment slot="description">
-          {#if themeSets.fontFamilyGroupTwo}
-            <ThemeSetNote theme={$theme$} existingThemes={optionsForTheme} />
-          {/if}
-        </svelte:fragment>
-        {#if themeSets.fontFamilyGroupTwo}
-          <input
-            type="text"
-            class="{textField} opacity-60"
-            aria-labelledby={labelId}
-            value={themeSets.fontFamilyGroupTwo}
-            disabled
-          />
-        {:else}
-          <div class="flex items-center gap-1">
-            <input
-              type="text"
-              class={textField}
-              placeholder="Noto Sans JP"
-              aria-labelledby={labelId}
-              bind:value={fontFamilyGroupTwo}
-            />
-            <SettingsFontSelector
-              availableFonts={[
-                LocalFont.NOTOSANSJP,
-                LocalFont.KZUDGOTHIC,
-                LocalFont.SANSSERIF,
-                ...$customFontNames$
-              ]}
-              bind:fontValue={fontFamilyGroupTwo}
-            />
-          </div>
-        {/if}
-      </SettingRow>
-      <SettingRow id="custom-fonts" layout="inline">
-        {#if browser}
-          <button
-            class="c-btn c-btn-secondary"
-            data-testid="open-server-fonts"
-            on:click={() => dialogManager.dialogs$.next([{ component: SettingsServerFontsDialog }])}
-          >
-            Manage fonts
-          </button>
-        {/if}
-      </SettingRow>
-    </SettingsGroup>
-
-    <SettingsGroup id="reader-text">
-      <SettingRow id="justify" layout="inline" let:labelId>
-        <SettingSwitch bind:checked={enableTextJustification} labelledby={labelId} />
-      </SettingRow>
-      <SettingRow id="pretty-wrap" layout="inline" let:labelId>
-        <SettingSwitch bind:checked={enableTextWrapPretty} labelledby={labelId} />
-      </SettingRow>
-      <SettingRow id="prioritize-styles" layout="inline" let:labelId>
-        <SettingSwitch bind:checked={prioritizeReaderStyles} labelledby={labelId} />
-      </SettingRow>
-      <SettingRow id="paragraph-spacing" let:labelId>
-        <SettingChoice
-          options={optionsForTextMarginMode}
-          bind:value={textMarginMode}
-          labelledby={labelId}
-        />
-      </SettingRow>
-      {#if textMarginMode === 'manual'}
-        <SettingRow id="paragraph-margins" child let:labelId>
-          <SettingField unit="rem">
-            <input
-              type="number"
-              step=".5"
-              min="0"
-              aria-labelledby={labelId}
-              bind:value={textMarginValue}
-              on:blur={() => {
-                const newValue = Number.parseFloat(`${textMarginValue ?? 0}`);
-
-                if (isNaN(newValue) || newValue < 1) {
-                  textMarginValue = 0;
-                }
-              }}
-            />
-          </SettingField>
-        </SettingRow>
-      {/if}
-      <SettingRow id="page-columns" tags={['pages', 'horizontal']} let:labelId>
-        <SettingField unit="columns">
-          <input
-            type="number"
-            step="1"
-            min="0"
-            aria-labelledby={labelId}
-            bind:value={pageColumns}
-          />
-        </SettingField>
-      </SettingRow>
+    <SettingsGroup id="reader-pages">
       <SettingRow id="avoid-page-break" layout="inline" tags={['pages']} let:labelId>
         <SettingSwitch bind:checked={avoidPageBreak} labelledby={labelId} />
       </SettingRow>
-      <SettingRow id="font-kerning" layout="inline" tags={['vertical']} let:labelId>
-        <SettingSwitch bind:checked={enableFontKerning} labelledby={labelId} />
-      </SettingRow>
-      <SettingRow id="font-vpal" layout="inline" tags={['vertical']} let:labelId>
-        <SettingSwitch bind:checked={enableFontVPAL} labelledby={labelId} />
-      </SettingRow>
-      <SettingRow
-        id="text-orientation"
-        tags={['vertical']}
-        description={verticalTextOrientationTooltip}
-        let:labelId
-      >
-        <SettingChoice
-          options={optionsForVerticalTextOrientation}
-          bind:value={verticalTextOrientation}
-          labelledby={labelId}
-        />
-      </SettingRow>
-    </SettingsGroup>
-
-    <SettingsGroup id="reader-pages">
       <SettingRow id="tap-to-flip" layout="inline" tags={['pages']} let:labelId>
         <SettingSwitch bind:checked={enableTapEdgeToFlip} labelledby={labelId} />
       </SettingRow>

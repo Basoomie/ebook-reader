@@ -7,6 +7,7 @@ paths:
   - 'apps/web/src/lib/data/theme-option.ts'
   - 'apps/web/src/lib/data/appearance-effects.ts'
   - 'apps/web/src/lib/components/settings/language-*.svelte'
+  - 'apps/web/src/lib/components/settings/font-choice.svelte'
   - 'apps/web/src/lib/components/book-reader/book-language-dialog.svelte'
   - 'apps/web/src/lib/functions/book-data-loader/**'
   - 'apps/web/src/lib/functions/file-loaders/epub/epub-language.ts'
@@ -30,3 +31,4 @@ Built in steps (steps 1-4 of 7: Japanese, English and any language the user adds
 - **A language in use always has settings** (the user, 2026-12-23: a removed language in use broke books). `listedLanguages` always holds the one of "Books with no known language": that setting is shared, the list is per device. Remove goes only through `remove-language-dialog.svelte` (asks, says what uses it, another language picked for unknown books) and `removeLanguage`. "Show with" a language this device lacks gives the book its own language's settings (`usableShowWith`, `lookOfBook`).
 - Only Japanese and English are built in; nothing else about a language is written in code. Google fonts are matched to a language by its writing system, and the sample is the language's name and a date, both from the browser (`lib/fonts/font-languages.ts`). `/fonts/google` answers Japanese fonts only without `?languages=all`, for readers from before 2026-12-23.
 - A font name goes into a style through `cssFontName`: one with a word starting with a digit ("M PLUS 1p") needs quotes.
+- **Settings › Reader › Languages is the only place in Settings for what is set per language** (the user, 2026-12-23: option A, after 11 settings stood twice and the Edit windows explained nothing). Pick a language (`language-section.ts`), its rows are below (`language-look-rows.svelte`), then what every language shares. Every row once, each with an explanation: `language-section.test.ts` fails otherwise. A row only some languages have is named in `hasLanguageRow`, so Search settings can turn to one that has it.

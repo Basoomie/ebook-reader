@@ -460,5 +460,5 @@
   {#if copyMessage}
     <p class="mt-2" role="status" data-testid="appearance-copy-message">{copyMessage}</p>
   {/if}
-  <p class="mt-4 text-sm">More options in Settings > Reader.</p>
+  <p class="mt-4 text-sm">More options, each explained, in Settings › Reader › Languages.</p>
 </section>
