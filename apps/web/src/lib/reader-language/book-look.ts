@@ -14,6 +14,8 @@ import {
   switchMap
 } from 'rxjs';
 import * as store from '$lib/data/store';
+import { tagLanguage } from './book-language';
+import { languageSettings, lookLanguage } from './language-looks';
 import { isThemeLookKey, themeLook, THEME_LOOK_KEYS, type ThemeLookKey } from './theme-look';
 
 /**
@@ -22,7 +24,8 @@ import { isThemeLookKey, themeLook, THEME_LOOK_KEYS, type ThemeLookKey } from '.
  * passes reads and writes straight to the setting of the open book's language, so another
  * language can have values of its own without the reader's code knowing.
  *
- * Only Japanese is registered: every book gets today's settings, under today's storage keys.
+ * Japanese's are the device's own settings, under their own storage keys; the other languages'
+ * are language-looks.ts's.
  * The Settings pages and copying between devices still use the store: the device's own values.
  *
  * A theme's font, second font and size (theme-look.ts) are laid over the own values while it
@@ -55,31 +58,52 @@ export type BookLookKey = keyof BookLook;
 
 export const BOOK_LOOK_KEYS = Object.keys(JAPANESE) as BookLookKey[];
 
-/** The look of each language with settings of its own; the storage key of one of its settings. */
+/** A language's look settings; one of them as localStorage has it (null: nothing stored). */
 export interface LanguageLook {
   language: string;
   settings: BookLook;
-  storageKey: (key: BookLookKey) => string;
+  stored: (key: BookLookKey) => string | null;
 }
 
 export const JAPANESE_LOOK: LanguageLook = {
   language: 'ja',
   settings: JAPANESE,
-  storageKey: (key) => key
+  stored: (key) => window.localStorage.getItem(key)
 };
 
-const looks: Readonly<Record<string, LanguageLook>> = { ja: JAPANESE_LOOK };
+const looks = new Map([['ja', JAPANESE_LOOK]]);
+
+/** The look of a language of the list in Settings. */
+export function lookOf(language: string): LanguageLook {
+  let look = looks.get(language);
+  if (!look) {
+    const settings = languageSettings(language);
+    look = { language, settings, stored: (key) => String(settings[key].getValue()) };
+    looks.set(language, look);
+  }
+  return look;
+}
 
 const look$ = new BehaviorSubject<LanguageLook>(JAPANESE_LOOK);
+
+/** The look in use: which language's settings the reader shows and changes. */
+export const bookLook$: Observable<LanguageLook> = look$.asObservable();
 
 /** Shows books with this look (nothing happens when it is the one in use). */
 export function useLook(look: LanguageLook) {
   if (look$.getValue() !== look) look$.next(look);
 }
 
-/** The look for a book in `language` (its EPUB tag). A language without its own gets Japanese's. */
+/**
+ * The look for a book in `language` (a language or a tag). One that isn't in the list gets the
+ * look of "Books with no known language".
+ */
 export function lookOfLanguage(language: string | undefined): LanguageLook {
-  return looks[(language ?? '').split(/[-_]/)[0].toLowerCase()] ?? JAPANESE_LOOK;
+  return lookOf(
+    lookLanguage(tagLanguage(language) ?? '') ??
+      lookLanguage(store.unknownBookLanguage$.getValue()) ??
+      'ja'
+  );
 }
 
 /**
@@ -110,9 +134,7 @@ export const setByTheme$: Observable<{ theme: string; keys: ThemeLookKey[] } | n
  */
 export function storedLook(key: BookLookKey): string | null {
   const set = isThemeLookKey(key) ? activeThemeLook()[key] : undefined;
-  return set !== undefined
-    ? String(set)
-    : window.localStorage.getItem(look$.getValue().storageKey(key));
+  return set !== undefined ? String(set) : look$.getValue().stored(key);
 }
 
 /**

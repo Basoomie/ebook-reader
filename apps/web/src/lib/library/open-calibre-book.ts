@@ -263,7 +263,8 @@ export async function openCalibreBook(
       fileSha256: copyFile,
       linkedAt: now(),
       how,
-      authors: authorNames(detail.authors) ?? []
+      authors: authorNames(detail.authors) ?? [],
+      ...(detail.languages ? { languages: detail.languages } : {})
     });
 
     // 5. Its audiobook data, so the first open shows the matched text without a reload.

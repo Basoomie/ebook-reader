@@ -1,6 +1,8 @@
 ---
 paths:
   - 'apps/web/src/lib/library/**'
+  - 'apps/web/src/lib/collections/**'
+  - 'apps/web/src/lib/components/collections/**'
   - 'apps/web/src/lib/tier-lists/**'
   - 'apps/web/src/lib/search-history/**'
   - 'apps/web/src/lib/search-palette/**'
@@ -25,6 +27,8 @@ paths:
 # Library features: word counts, tier lists, search, collections, themes, recently viewed, series, editions, tags, covers
 
 Moved word for word from CLAUDE.md (2026-12-12). Standing rules stay in CLAUDE.md; this file loads when you work on matching files.
+
+**Reordering a collection on its normal covers, and where new books go** (branch `claude/reorder-screen-ui-793ca1`, the user's "Build it" 2026-12-22 with both recommended answers; no migration): Reorder keeps the page's own list (covers or rows, every Display setting); `lib/collections/reorder-drag.ts` is a `use:` action on that same `<ul>` (sortablejs, own drag instead of the browser's, 180 ms hold on touch) and the cards and rows take `reordering` (a tap or the ⋮ opens the move menu; no links). There is no separate reorder list any more. A drop is saved by its neighbours (`placeBook`) and a step skips books not on screen (`moveBookBy`'s `shown`), never by a position on screen: a collection can hold books gone from the library or not loaded yet. Moves are saved one after the other (`orderQueue`). A manual collection's record has `addTo: 'top'` when added books land at the top (left out = bottom); chosen in Edit and New collection. The tab and chip counts are asked again when a collection's books change, after `sendPendingChanges`: the sync sends a change only after about 5 s. sortablejs skips moves within 30 ms of each other, so `reorder-drag.ts` repeats the last place once the pointer rests (else a book held still at the edge doesn't scroll). The card's title is never a `<button>` (it centres one-line titles).
 
 **English books, part G: word counts** (branch `english-library-g-word-counts`, plan `docs/design/english-library-plan.md` section 5 with the user's answers 2026-12-03; stop 1 `docs/design/english-library-g-stop1.md`; merged and deployed on the user's "Merge and deploy"; ttsu.db 40): books of a library whose language is in the synced global `wordCountLanguages` (default `en`, Settings › Library › Count in words; the server reads it, `counts/word-units.ts`) count in words; a book only on a device follows its own EPUB language (counted at import and once from stored text, `lib/library/device-word-counts.ts`, never while reading). The same counter bundle under its own version (`word-count-version: 1`; word spec = character spec + `|w1`; rule `get-word-count.ts`); EPUB_COUNT_VERSION and Japanese counts unchanged. `books.word_count` (word books only), `countUnit` on every book the server returns, the per-device `wordBooks` ratios (`lib/library/word-books.ts`). Words on cards, the length sort (character books first, then word books, both directions), book/series pages, `words:` (and `chars:` only character books), the reader (words per minute; the pacer's own `pacerWordsPerMinute`), Stats (units side by side, Words figures only when there is word reading; goals Words / Words per minute) and the stats messages. Words read = characters read × words ÷ characters; places and records stay in characters. Checked on part B's 240 labeled books: 233 of 236 within 1 % of an independent count. Tests `tests/word-counts.test.ts`, web `lib/library/word-counts.test.ts`, `lib/functions/get-word-count.test.ts`. Decisions: `decisions.md` "English library part G: word counts".
 

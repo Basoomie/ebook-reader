@@ -16,7 +16,13 @@ import {
   type FaceRegistry,
   type FontRecordLike
 } from '$lib/fonts/server-fonts';
-import { customThemes$, fontFamilyGroupOne$, fontFamilyGroupTwo$ } from '$lib/data/store';
+import {
+  customThemes$,
+  languageLooks$,
+  fontFamilyGroupOne$,
+  fontFamilyGroupTwo$
+} from '$lib/data/store';
+import { looksWithoutFonts } from '$lib/reader-language/look-without-font';
 import { withoutFont } from '$lib/reader-language/theme-look';
 import { LibraryApi } from '$lib/library/api';
 import { getLibraryStore } from '$lib/library/library-db';
@@ -139,6 +145,8 @@ function resetDeletedFont(name: string): void {
   }
   const themes = withoutFont(customThemes$.getValue(), name);
   if (themes) customThemes$.next(themes);
+  const looks = looksWithoutFonts(languageLooks$.getValue(), (font) => font === name);
+  if (looks) languageLooks$.next(looks);
 }
 
 export const serverFonts = new ServerFonts({

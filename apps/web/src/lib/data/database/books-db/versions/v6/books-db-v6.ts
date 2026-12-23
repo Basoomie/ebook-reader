@@ -34,6 +34,8 @@ interface BooksDbV6BookData {
   id: number;
   title: string;
   language?: string;
+  /** The file has no usable language tag; `language` is then only the old stand-in, 'ja'. */
+  languageMissing?: boolean;
   styleSheet: string;
   elementHtml: string;
   blobs: Record<string, Blob>;

@@ -54,6 +54,38 @@ const readThrough = (number: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+describe('book-show-with', () => {
+  it('keeps a language code or none, and reaches another device', async () => {
+    const t = setup();
+    const a = await t.device('A');
+    const book = insertBook(t.db);
+    const at = Date.now();
+    const change = (language: unknown, updatedAt = at) => ({
+      kind: 'book-show-with',
+      id: book,
+      updatedAt,
+      data: { language },
+    });
+    const results = await t.push(a.auth, [
+      change('en'),
+      change('English'),
+      change(5),
+      { ...change('en'), id: randomUUID() },
+    ]);
+    expect(results.map((r) => r.error?.code ?? r.status)).toEqual([
+      'applied',
+      'invalid_data',
+      'invalid_data',
+      'unknown_book',
+    ]);
+    const kept = async () =>
+      (await t.pull(a.auth)).filter((r) => r.kind === 'book-show-with').map((r) => r.data);
+    expect(await kept()).toEqual([{ language: 'en' }]);
+    await t.push(a.auth, [change(null, at + 1)]);
+    expect(await kept()).toEqual([{ language: null }]);
+  });
+});
+
 describe('book-status, book-favorite, book-blur', () => {
   it('validates ids and payloads', async () => {
     const t = setup();

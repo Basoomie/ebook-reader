@@ -376,6 +376,10 @@ describe("Calibre's trash emptied at disk1's pace (server and sidecar)", () => {
     ).run(Date.now() + 3600_000);
     const lock = new DiskLock();
     const pace = new DiskPace({ settings: () => getSettings(db).disk, procDir: p.dir });
+    // The report doesn't wait for the pace's own note of it; the test does.
+    let noted: Promise<void> = Promise.resolve();
+    const end = pace.end.bind(pace);
+    pace.end = (owner, bytes) => (noted = end(owner, bytes));
     const trash = new CalibreTrash({
       db,
       libraries: () => ['lib1'],
@@ -414,7 +418,7 @@ describe("Calibre's trash emptied at disk1's pace (server and sidecar)", () => {
       const results = await worker.process(b as never);
       trash.report(b.id, results as never);
       // The pace notes the pool's open group after the report (it reads /proc).
-      await new Promise((r) => setTimeout(r, 20));
+      await noted;
       return { batch: b, results };
     };
     const until = async (cond: () => boolean, n = 200) => {

@@ -930,9 +930,11 @@ describe('stage 4: online sources (Preview)', () => {
     expect(searches()).toBe(before + 1);
     const asked = env.cleanupDb
       .prepare(
-        "SELECT key, state FROM fetch_requests WHERE site = 'bookmeter' AND key LIKE 'search-jp:魔法使いの旅 1%' ORDER BY id",
+        "SELECT key, state, priority FROM fetch_requests WHERE site = 'bookmeter' AND key LIKE 'search-jp:魔法使いの旅 1%' ORDER BY id",
       )
-      .all() as { key: string; state: string }[];
+      .all() as { key: string; state: string; priority: number }[];
+    // Behind every other lookup on the queue.
+    expect(asked[1].priority).toBe(-7);
     expect(asked.map((r) => r.key)).toEqual([
       'search-jp:魔法使いの旅 1',
       `search-jp:魔法使いの旅 1\n@${new Date().toISOString().slice(0, 10)}`,

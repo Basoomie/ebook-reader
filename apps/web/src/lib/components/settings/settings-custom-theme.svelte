@@ -9,17 +9,8 @@
   import ModalSection from '$lib/components/modal/modal-section.svelte';
   import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
   import SettingsCustomThemeInput from '$lib/components/settings/settings-custom-theme-input.svelte';
-  import {
-    customThemes$,
-    darkTheme$,
-    fontFamilyGroupOne$,
-    fontFamilyGroupTwo$,
-    fontSize$,
-    lightTheme$,
-    theme$
-  } from '$lib/data/store';
+  import { customThemes$, darkTheme$, lightTheme$, theme$ } from '$lib/data/store';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
-  import { LocalFont } from '$lib/data/fonts';
   import {
     availableThemes,
     THEME_COLOR_KEYS,
@@ -28,7 +19,10 @@
     type ThemeOption,
     type ThemeTypography
   } from '$lib/data/theme-option';
-  import { LOOK_LANGUAGES, themeLook, withThemeLook } from '$lib/reader-language/theme-look';
+  import { lookOf } from '$lib/reader-language/book-look';
+  import { listedLanguages } from '$lib/reader-language/language-looks';
+  import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
+  import { themeLook, withThemeLook } from '$lib/reader-language/theme-look';
   import { createEventDispatcher, onMount } from 'svelte';
 
   export let selectedTheme: string;
@@ -90,35 +84,23 @@
     includeSize: boolean;
     size: number;
   }
-  const lookForm = (set: ThemeTypography): LookForm => ({
+  // The languages with settings of their own here; what a theme sets for others is kept.
+  const languages = listedLanguages().filter((l) => !l.same);
+  const own = (language: string) => lookOf(language).settings;
+  const lookForm = (language: string, set: ThemeTypography): LookForm => ({
     includeFont: !!(set.fontFamilyGroupOne || set.fontFamilyGroupTwo),
-    fontOne: set.fontFamilyGroupOne ?? $fontFamilyGroupOne$,
-    fontTwo: set.fontFamilyGroupTwo ?? $fontFamilyGroupTwo$,
+    fontOne: set.fontFamilyGroupOne ?? own(language).fontFamilyGroupOne.getValue(),
+    fontTwo: set.fontFamilyGroupTwo ?? own(language).fontFamilyGroupTwo.getValue(),
     includeSize: set.fontSize !== undefined,
-    size: set.fontSize ?? $fontSize$
+    size: set.fontSize ?? own(language).fontSize.getValue()
   });
   const lookForms = (theme?: CustomTheme): Record<string, LookForm> =>
-    Object.fromEntries(LOOK_LANGUAGES.map(({ id }) => [id, lookForm(themeLook(theme, id))]));
+    Object.fromEntries(languages.map(({ id }) => [id, lookForm(id, themeLook(theme, id))]));
 
   let looks = lookForms();
 
   // Custom fonts: the server-synced ones (WP13).
-  $: userFontNames = $customFontNames$;
-  $: fontsOne = [
-    LocalFont.NOTOSERIFJP,
-    LocalFont.KZUDMINCHO,
-    LocalFont.GENEI,
-    LocalFont.SHIPPORIMINCHO,
-    LocalFont.KLEEONE,
-    LocalFont.KLEEONESEMIBOLD,
-    LocalFont.SERIF,
-    ...userFontNames
-  ];
-  $: fontsTwo = [LocalFont.NOTOSANSJP, LocalFont.KZUDGOTHIC, LocalFont.SANSSERIF, ...userFontNames];
-
-  /** The fonts to choose from, with the one in use even when it isn't among them. */
-  const choices = (fonts: string[], current: string) =>
-    fonts.includes(current) ? fonts : [current, ...fonts];
+  $: fonts = Object.fromEntries(languages.map(({ id }) => [id, lookFonts(id, $customFontNames$)]));
 
   /** What the form holds, to tell whether anything was changed since it opened. */
   function snapshot() {
@@ -233,10 +215,10 @@
       colors[key] = value.rgbaExpression;
     }
 
-    const { languages } = $customThemes$[selectedTheme] ?? {};
-    let newTheme: CustomTheme = languages ? { ...colors, languages } : colors;
+    const kept = $customThemes$[selectedTheme]?.languages;
+    let newTheme: CustomTheme = kept ? { ...colors, languages: kept } : colors;
 
-    for (const { id: language } of LOOK_LANGUAGES) {
+    for (const { id: language } of languages) {
       const form = looks[language];
 
       newTheme = withThemeLook(newTheme, language, {
@@ -367,10 +349,8 @@
     hint="Used while this theme is on. Your own font and size come back with another theme."
   >
     <div>
-      {#each LOOK_LANGUAGES as language (language.id)}
-        {#if LOOK_LANGUAGES.length > 1}
-          <div class="c-modal-label pt-2">{language.label}</div>
-        {/if}
+      {#each languages as language (language.id)}
+        <div class="pt-3 font-medium">{language.label} books</div>
         <div class="c-modal-row">
           <div class="c-modal-row-main c-modal-row-title" id="{id}-font-{language.id}">
             Include a font
@@ -378,7 +358,7 @@
           <SettingSwitch
             bind:checked={looks[language.id].includeFont}
             labelledby="{id}-font-{language.id}"
-            testid="theme-include-font"
+            testid="theme-include-font-{language.id}"
           />
         </div>
         {#if looks[language.id].includeFont}
@@ -388,9 +368,9 @@
               <select
                 class="c-input w-full pr-10"
                 bind:value={looks[language.id].fontOne}
-                data-testid="theme-font-one"
+                data-testid="theme-font-one-{language.id}"
               >
-                {#each choices(fontsOne, looks[language.id].fontOne) as font (font)}
+                {#each withCurrent(fonts[language.id].one, looks[language.id].fontOne) as font (font)}
                   <option value={font}>{font}</option>
                 {/each}
               </select>
@@ -400,9 +380,9 @@
               <select
                 class="c-input w-full pr-10"
                 bind:value={looks[language.id].fontTwo}
-                data-testid="theme-font-two"
+                data-testid="theme-font-two-{language.id}"
               >
-                {#each choices(fontsTwo, looks[language.id].fontTwo) as font (font)}
+                {#each withCurrent(fonts[language.id].two, looks[language.id].fontTwo) as font (font)}
                   <option value={font}>{font}</option>
                 {/each}
               </select>
@@ -416,7 +396,7 @@
           <SettingSwitch
             bind:checked={looks[language.id].includeSize}
             labelledby="{id}-size-{language.id}"
-            testid="theme-include-size"
+            testid="theme-include-size-{language.id}"
           />
         </div>
         {#if looks[language.id].includeSize}
@@ -428,7 +408,7 @@
               min="1"
               step="1"
               bind:value={looks[language.id].size}
-              data-testid="theme-font-size"
+              data-testid="theme-font-size-{language.id}"
             />
           </label>
         {/if}
