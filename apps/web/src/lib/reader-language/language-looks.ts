@@ -7,7 +7,7 @@
 import { distinctUntilChanged, map, type Observable } from 'rxjs';
 import { FuriganaStyle } from '$lib/data/furigana-style';
 import { LocalFont } from '$lib/data/fonts';
-import { languageLooks$, type StoredLanguageLook } from '$lib/data/store';
+import { languageLooks$, unknownBookLanguage$, type StoredLanguageLook } from '$lib/data/store';
 import { localStorage } from '$lib/data/window/local-storage';
 import { languageChoices, languageName, normalizeLangCode } from '$lib/library/languages';
 import type { BookLook, BookLookKey } from './book-look';
@@ -65,12 +65,17 @@ export function languageLabel(language: string): string {
   return languageName(normalizeLangCode(language) ?? language);
 }
 
-/** The languages in Settings, Reader, Languages, in order. */
+/**
+ * The languages in Settings, Reader, Languages, in order. The one books with no known language
+ * are taken for is always among them: that setting is shared by all devices, the list is this
+ * device's, and a book must never be taken for a language without settings.
+ */
 export function listedLanguages(
-  looks: Record<string, StoredLanguageLook> = languageLooks$.getValue()
+  looks: Record<string, StoredLanguageLook> = languageLooks$.getValue(),
+  unknown = unknownBookLanguage$.getValue()
 ): ListedLanguage[] {
-  const added = Object.keys(looks).filter((id) => !BUILT_IN.includes(id));
-  return [...BUILT_IN, ...added].map((id) => ({
+  const ids = new Set([...BUILT_IN, ...Object.keys(looks), ...(unknown ? [unknown] : [])]);
+  return [...ids].map((id) => ({
     id,
     label: languageLabel(id),
     ...(looks[id]?.same && !BUILT_IN.includes(id) ? { same: looks[id].same } : {})
@@ -78,8 +83,11 @@ export function listedLanguages(
 }
 
 /** The languages that can still be added, by name. */
-export function addableLanguages(looks: Record<string, StoredLanguageLook>) {
-  const listed = new Set(listedLanguages(looks).map(({ id }) => id));
+export function addableLanguages(
+  looks: Record<string, StoredLanguageLook>,
+  unknown = unknownBookLanguage$.getValue()
+) {
+  const listed = new Set(listedLanguages(looks, unknown).map(({ id }) => id));
   return languageChoices().filter(({ id }) => !listed.has(id) && !RIGHT_TO_LEFT.has(id));
 }
 
@@ -94,6 +102,13 @@ export function lookLanguage(
   return entry.same && BUILT_IN.includes(entry.same) ? entry.same : entry.id;
 }
 
+/**
+ * "Show with" as it can be used here: null for a language this device doesn't have (it was
+ * removed, or added only on another device), so the book gets its own language's settings.
+ */
+export const usableShowWith = (language: string | null): string | null =>
+  language && lookLanguage(language) ? language : null;
+
 /** The setting as stored now: another tab may have written it since this one read it. */
 function stored(): Record<string, StoredLanguageLook> {
   try {
@@ -103,6 +118,22 @@ function stored(): Record<string, StoredLanguageLook> {
     // Unreadable: what this tab has.
   }
   return languageLooks$.getValue();
+}
+
+/** Whether the user added it here, so it can be removed. */
+export const isAdded = (language: string) => !BUILT_IN.includes(language);
+
+/**
+ * Takes a language off this device's list. When books with no known language are taken for it,
+ * they are taken for `unknown` instead, which is set first: they never have no language.
+ */
+export function removeLanguage(language: string, unknown: string) {
+  if (!isAdded(language)) return;
+  if (unknownBookLanguage$.getValue() === language) {
+    if (unknown === language) return;
+    unknownBookLanguage$.next(unknown);
+  }
+  changeLanguage(language, null);
 }
 
 export function changeLanguage(language: string, look: StoredLanguageLook | null) {

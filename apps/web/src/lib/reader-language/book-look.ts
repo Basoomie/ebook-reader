@@ -15,7 +15,7 @@ import {
 } from 'rxjs';
 import * as store from '$lib/data/store';
 import { tagLanguage } from './book-language';
-import { languageSettings, lookLanguage } from './language-looks';
+import { languageSettings, lookLanguage, usableShowWith } from './language-looks';
 import { isThemeLookKey, themeLook, THEME_LOOK_KEYS, type ThemeLookKey } from './theme-look';
 
 /**
@@ -105,6 +105,10 @@ export function lookOfLanguage(language: string | undefined): LanguageLook {
       'ja'
   );
 }
+
+/** The look for an open book: "Show with" where this device has it, else its own language's. */
+export const lookOfBook = (book: { language: string; showWith: string | null }): LanguageLook =>
+  lookOfLanguage(usableShowWith(book.showWith) ?? book.language);
 
 /**
  * What the active theme sets for the open book's language (empty: nothing). E-ink mode sets the

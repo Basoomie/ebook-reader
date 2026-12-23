@@ -43,6 +43,10 @@ export interface GoogleFamily {
   category: string;
   /** The weights the reader stores, regular first. */
   weights: number[];
+  /** The letters it has, as Google names them: latin, latin-ext, cyrillic, japanese… */
+  subsets: string[];
+  /** Its place among Google's most used, 1 the most; null when Google doesn't say. */
+  popularity: number | null;
 }
 
 export interface GoogleFace {
@@ -87,7 +91,7 @@ export function storedWeights(listed: readonly number[]): number[] {
     : [regular];
 }
 
-/** The Japanese families from Google's site list (which may start with `)]}'`). */
+/** The families from Google's site list (which may start with `)]}'`). */
 export function parseFamilyList(text: string): GoogleFamily[] {
   let json: unknown;
   try {
@@ -99,9 +103,12 @@ export function parseFamilyList(text: string): GoogleFamily[] {
   if (!Array.isArray(list)) throw unexpected('the font list has no families');
   const out: GoogleFamily[] = [];
   for (const entry of list) {
-    const { family, category, subsets, fonts } = (entry ?? {}) as Record<string, unknown>;
+    const { family, category, subsets, fonts, popularity } = (entry ?? {}) as Record<
+      string,
+      unknown
+    >;
     if (typeof family !== 'string' || !family) continue;
-    if (!Array.isArray(subsets) || !subsets.includes('japanese')) continue;
+    if (!Array.isArray(subsets)) continue;
     const listed =
       fonts && typeof fonts === 'object'
         ? Object.keys(fonts)
@@ -111,7 +118,13 @@ export function parseFamilyList(text: string): GoogleFamily[] {
         : [];
     const weights = storedWeights(listed);
     if (!weights.length) continue;
-    out.push({ family, category: typeof category === 'string' ? category : '', weights });
+    out.push({
+      family,
+      category: typeof category === 'string' ? category : '',
+      weights,
+      subsets: subsets.filter((x): x is string => typeof x === 'string' && x !== 'menu'),
+      popularity: typeof popularity === 'number' ? popularity : null,
+    });
   }
   return out.sort((a, b) => a.family.localeCompare(b.family));
 }
@@ -203,7 +216,7 @@ export class GoogleFonts {
     return res;
   }
 
-  /** The Japanese families Google lists now. */
+  /** The families Google lists now, every language's. */
   async list(): Promise<GoogleFamily[]> {
     const res = await this.get(GOOGLE_LIST_URL);
     if (!res.ok) throw unreachable(`the font list answered ${res.status}`);

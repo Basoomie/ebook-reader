@@ -75,13 +75,15 @@ export function createFontRouter(fonts: FontService): Router {
     });
   });
 
-  // Phase 10: Google's Japanese families, fetched from Google on each call.
+  // Phase 10: Google's families, fetched from Google on each call: the Japanese ones, or
+  // every language's with ?languages=all (2026-12-23).
   router.get(
     '/fonts/google',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
       const { user } = getAuth(res);
       try {
-        res.json({ families: await fonts.googleFamilies(user.id) });
+        const every = req.query.languages === 'all';
+        res.json({ families: await fonts.googleFamilies(user.id, every) });
       } catch (err) {
         apiError(err);
       }

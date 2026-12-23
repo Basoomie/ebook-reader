@@ -7,6 +7,7 @@
   import type { BooksDbBookmarkData } from '$lib/data/database/books-db/versions/books-db';
   import { SECTION_CHANGE } from '$lib/data/events';
   import { reservedFontNames } from '$lib/data/fonts';
+  import { cssFontName } from '$lib/fonts/font-names';
   import { isServerFontPending, whenServerFontReady } from '$lib/fonts/server-fonts-browser';
   import { FuriganaStyle } from '$lib/data/furigana-style';
   import { logger } from '$lib/data/logger';
@@ -575,7 +576,9 @@
     let fontLoaded = false;
 
     try {
-      fontLoaded = document.fonts.check(`${fontSize}px ${fontFamilyGroupOne || 'Noto Serif JP'}`);
+      fontLoaded = document.fonts.check(
+        `${fontSize}px ${cssFontName(fontFamilyGroupOne || 'Noto Serif JP')}`
+      );
       // WP13: a server font not registered yet looks "loaded" to fonts.check.
       serverFontWait = isServerFontPending(fontFamilyGroupOne);
       fontLoaded = fontLoaded && !serverFontWait;
@@ -887,8 +890,8 @@
     : undefined}
   style:max-width={width ? `${width}px` : undefined}
   style:max-height={verticalMode && height ? `${height}px` : undefined}
-  style:--font-family-serif={fontFamilyGroupOne}
-  style:--font-family-sans-serif={fontFamilyGroupTwo}
+  style:--font-family-serif={cssFontName(fontFamilyGroupOne)}
+  style:--font-family-sans-serif={cssFontName(fontFamilyGroupTwo)}
   style:--book-content-hint-furigana-font-color={hintFuriganaFontColor}
   style:--book-content-hint-furigana-shadow-color={hintFuriganaShadowColor}
   style:--book-content-child-width="{width}px"

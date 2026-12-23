@@ -147,8 +147,22 @@ describe('Google fonts between devices (real server, stand-in Google)', () => {
   it('lists the Japanese families and adds one on A', async () => {
     expect((await apiA.fontInfo())?.google).toBe(true);
     expect(await apiA.googleFonts()).toEqual([
-      { family: 'BIZ UDGothic', category: 'Sans Serif', weights: [400, 700], status: 'available' },
-      { family: 'Noto Sans JP', category: 'Sans Serif', weights: [400, 700], status: 'built_in' }
+      {
+        family: 'BIZ UDGothic',
+        category: 'Sans Serif',
+        weights: [400, 700],
+        subsets: ['japanese', 'latin'],
+        popularity: null,
+        status: 'available'
+      },
+      {
+        family: 'Noto Sans JP',
+        category: 'Sans Serif',
+        weights: [400, 700],
+        subsets: ['japanese'],
+        popularity: null,
+        status: 'built_in'
+      }
     ]);
     font = await apiA.addGoogleFont('BIZ UDGothic');
     expect(font).toMatchObject({
