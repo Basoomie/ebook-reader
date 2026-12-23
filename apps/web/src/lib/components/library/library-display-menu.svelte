@@ -23,7 +23,9 @@
     libraryCoverBlur$,
     libraryCoverSize$,
     libraryInfoLine$,
-    libraryView$
+    libraryTitleMode$,
+    libraryView$,
+    type LibraryTitleMode
   } from '$lib/library/settings';
   import { faChevronDown, faTableCellsLarge } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
@@ -53,6 +55,12 @@
     { value: 'rules', label: 'By rules' },
     { value: 'all', label: 'Blur all' },
     { value: 'none', label: 'Show all' }
+  ];
+
+  const TITLE_CHOICES: { value: LibraryTitleMode; label: string }[] = [
+    { value: 'show', label: 'Show' },
+    { value: 'truncate', label: 'Truncate' },
+    { value: 'hide', label: 'Hide' }
   ];
 
   function onSlider(ev: Event) {
@@ -189,6 +197,26 @@
       </p>
     </div>
     {#if details}
+      <div>
+        <span class="text-sm font-medium" id="library-title-mode">Titles under covers</span>
+        <div class="mt-1 grid grid-cols-3 gap-1" role="group" aria-labelledby="library-title-mode">
+          {#each TITLE_CHOICES as choice (choice.value)}
+            <button
+              type="button"
+              class="c-btn c-btn-secondary px-2 text-sm"
+              aria-pressed={($libraryTitleMode$ || 'show') === choice.value}
+              disabled={!grid}
+              data-testid="title-mode-{choice.value}"
+              on:click={() => ($libraryTitleMode$ = choice.value)}
+            >
+              {choice.label}
+            </button>
+          {/each}
+        </div>
+        <p class="mt-1 text-xs text-c-muted">
+          Truncate cuts long titles to two lines so every row is even.
+        </p>
+      </div>
       <label class="flex min-h-[3rem] items-center gap-3 text-sm">
         <input
           class="h-5 w-5 rounded"

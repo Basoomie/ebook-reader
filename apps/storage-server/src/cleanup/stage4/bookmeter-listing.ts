@@ -50,6 +50,8 @@ import {
   novelListingForComic,
   type Gold,
 } from './bookmeter-rules';
+import { otherSplit } from '../series-links/natively-series';
+import { compareIds, listingIds } from './bookmeter-proof';
 import { listingText, sameBook } from './bookmeter-same';
 import { nfkc } from './ref-text';
 import type { FetchQueue } from './queue';
@@ -62,6 +64,7 @@ import {
   bookmeterAuthor,
   bookmeterAuthorPage,
   bookmeterListingSearch,
+  bookmeterStoresUrl,
   judgeBookmeter,
   mostRegistered,
   parseBookmeterSearch,
@@ -135,7 +138,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 4;
+export const BL_RULES_VERSION = 6;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 /** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
@@ -203,6 +206,14 @@ export function decideListing(
      * with editions aside), as stage 4, More Bookmeter matches and store links already refuse it.
      */
     held?: (id: string) => boolean;
+    /**
+     * Whether a listing is proven the edition's own by its stored store list
+     * (`BookmeterListings.soldFor`): true when a store sells it and it names no id against the
+     * book's own, false when it names no store (a listing a reader made, 読書メーター's
+     * 「オリジナル本」) or another book's id, null when a list it needs was never read. Asked only
+     * before a revised edition is put on its edition's listing whatever the counts.
+     */
+    sold?: (id: string) => boolean | null;
   } = {},
 ): BlDecision {
   // A comic: Calibre's マンガ tag (stage 4 decides many tagged manga a picture book,
@@ -251,7 +262,26 @@ export function decideListing(
           (savedLabel === '' || listingLabel(l.hit.title) === savedLabel),
       ),
     );
-  const taken = listings.map((l) => l.hit);
+  // A revised edition keeps its own listing (the user, 2026-12-22: "it keeps its own listing,
+  // not another books listing"): for a book whose own title names one (改訂版, 新版, 完全版 …),
+  // only the listings that name that edition are the book; with none of them among the
+  // listings the book keeps its saved one. A saved listing that lacks the word (the card moved
+  // 25 such books to the earlier edition's on 2026-11-26 and 12-20) goes back to the edition's.
+  // The book's own titles are stage 4's decided one and Calibre's: the decided title may drop an
+  // edition word Calibre's keeps (美少女戦士セーラームーン 完全版（4） was decided without it and
+  // offered 新装版's volume 4, manga-library's look of 2026-12-22).
+  const titles = `${book.title} ${book.chosen?.calTitle ?? ''}`;
+  // A comic never moves to an edition cut into other volumes (the same look: 【愛蔵版】新世紀
+  // エヴァンゲリオン（6） of 7 to the ordinary volume 6 of 14, 新装版 2001夜物語 to the first
+  // edition's): the same number of two such editions is not the same book. Holds only.
+  const own = comic
+    ? listings.filter((l) => l.hit.id === saved || !otherSplit(titles, l.hit.title))
+    : listings;
+  const edition = revisedEdition(titles);
+  const named = edition.length > 0 ? own.filter((l) => namesEdition(l.hit.title, edition)) : [];
+  const pool = edition.length > 0 && named.length > 0 ? named : own;
+  const offEdition = named.length > 0 && !!savedHit && !namesEdition(savedHit.title, edition);
+  const taken = pool.map((l) => l.hit);
   const best = mostRegistered(taken);
   const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
     state,
@@ -268,6 +298,26 @@ export function decideListing(
   // library's own 三国志（二） of that 8-volume edition holds: an edition split another way prints
   // the same number). Held only: the book keeps its saved listing, nothing else is picked.
   if (opts.held?.(best.id)) return out('keep', savedHit);
+  // No listing names the book's revised edition: never another edition's in its place.
+  if (edition.length > 0 && named.length === 0 && savedHit && savedGuard === null)
+    return out('keep', savedHit);
+  // Whatever the counts, so only to a listing its store list proves: one a reader made up may be
+  // titled anything (新版 放浪記 and 新版 遠野物語's, 26 and 6 registered, 2026-12-22), one that
+  // names another Kindle id or ISBN than the book's may be a later revision (改訂第２版), and one
+  // whose list was never read is not proven either. The most registered of the edition's that
+  // passes; else the book stays where it is.
+  if (offEdition) {
+    let rest = taken;
+    for (let pick: BookmeterHit | null = best; pick; pick = mostRegistered(rest)) {
+      const at = pick;
+      if (opts.held?.(at.id)) break;
+      const sold = opts.sold ? opts.sold(at.id) : true;
+      if (sold === true) return out('change', at);
+      if (sold === null) break;
+      rest = rest.filter((h) => h !== at);
+    }
+    return out('keep', savedHit);
+  }
   // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
   // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
   // imprint too) is left for a listing that credits one of the book's authors it does not (the
@@ -276,6 +326,41 @@ export function decideListing(
     return out('change', best);
   if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
   return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+}
+
+/**
+ * The words that say a book is a revised edition: other content than the edition before it. A
+ * 新装版, 文庫版, 特装版 or 電子版 is the same text in another dress and stays one book with its
+ * work (decision 1).
+ */
+/**
+ * A listing's store list read for whether a store sells it: true with at least one store named,
+ * false with none, null when the answer is not a store list.
+ */
+export function storeListSold(body: Buffer | string): boolean | null {
+  try {
+    const res = (
+      JSON.parse(typeof body === 'string' ? body : body.toString('utf8')) as {
+        resources?: unknown;
+      }
+    )?.resources;
+    return Array.isArray(res) ? res.length > 0 : null;
+  } catch {
+    return null;
+  }
+}
+
+const REVISED_WORDS = /新装改訂版|増補改訂版|改訂新版|改訂版|増補版|改版|新版|完全版|決定版/gu;
+
+/** The revised-edition words a title names (the longest first: 新装改訂版 is not 改訂版). */
+export function revisedEdition(title: string): string[] {
+  return [...new Set(nfkc(title).match(REVISED_WORDS) ?? [])].sort();
+}
+
+/** The listing names every revised-edition word of the book's title. */
+function namesEdition(listing: string, edition: string[]): boolean {
+  const has = revisedEdition(listing);
+  return edition.every((w) => has.includes(w));
 }
 
 /** A listing's authors as one key (「糸杉柾宏,まじかり」; spaces and ・ aside). */
@@ -1068,6 +1153,54 @@ export class BookmeterListings {
       .get(lib, uuid);
   }
 
+  /**
+   * A listing's stored store list (`stores:<id>`, the key stage 4, More Bookmeter matches and
+   * store links share); null when it was never read. A list nobody asked for is asked for now
+   * and nobody waits for it: the book keeps its listing and the next look reads the answer.
+   */
+  private storeList(id: string): Buffer | null {
+    const key = `stores:${id}`;
+    const r = this.db
+      .prepare(`SELECT id, state FROM fetch_requests WHERE site = 'bookmeter' AND key = ?`)
+      .get(key) as { id: number; state: string } | undefined;
+    if (!r) {
+      this.deps.queue.enqueue(
+        {
+          site: 'bookmeter',
+          key,
+          url: bookmeterStoresUrl(id),
+          accept: 'application/json, text/javascript, */*; q=0.01',
+          priority: BL_PRIORITY - 1,
+        },
+        null,
+      );
+      return null;
+    }
+    return r.state === 'done' ? this.deps.queue.readAnswer(r.id) : null;
+  }
+
+  /**
+   * `decideListing`'s `sold` for one book: a listing a store sells (`storeListSold`) that names
+   * no BOOK☆WALKER id, ISBN or Kindle id other than the book's (the two-proof rule's reading,
+   * `compareIds`). An id that differs is no word against the listing when the listing the book
+   * leaves names that very id: it came to the book with that listing (総理の夫 新版 held the
+   * first edition's listing and its ISBN).
+   */
+  private soldFor(ids: Record<string, string | undefined>, saved: string) {
+    return (id: string): boolean | null => {
+      const body = this.storeList(id);
+      if (!body) return null;
+      const sold = storeListSold(body);
+      if (sold !== true) return sold;
+      const { differ } = compareIds(ids, listingIds(body));
+      if (!differ.length) return true;
+      const left = this.storeList(saved);
+      if (!left) return null;
+      const came = compareIds(ids, listingIds(left)).agree;
+      return differ.every((k) => came.includes(k));
+    };
+  }
+
   /** A stored Bookmeter answer by its queue key (null when never fetched or gone). */
   private stored(key: string): BookmeterHit[] | null {
     const r = this.db
@@ -1217,6 +1350,7 @@ export class BookmeterListings {
           const d = decideListing(b.saved, stored, f.input, {
             ...mangaOf(f),
             held: heldListing(a, lib, b.uuid),
+            sold: this.soldFor(f.book.identifiers, b.saved),
           });
           this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
           return;
@@ -1417,6 +1551,7 @@ export class BookmeterListings {
           const d = decideListing(saved, stored, f.input, {
             ...mangaOf(f),
             held: heldListing(a, lib, r.u),
+            sold: this.soldFor(f.book.identifiers, saved),
           });
           this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
           continue;
@@ -1526,6 +1661,7 @@ export class BookmeterListings {
       const d = decideListing(r.saved_id, mergeAnswers([this.answersOf(f, null), ah]), f.input, {
         ...mangaOf(f),
         held: heldListing(this.deps.analysis, lib, r.calibre_uuid),
+        sold: this.soldFor(f.book.identifiers, r.saved_id),
       });
       this.putBook(lib, r.calibre_uuid, r.calibre_id, r.labeled === 1, r.saved_id, d.state, d);
       p.search.decided = (p.search.decided ?? 0) + 1;

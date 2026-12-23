@@ -161,6 +161,7 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   libraryFilter: d('String'),
   libraryView: d('String'),
   libraryInfoLine: d('Boolean'),
+  libraryTitleMode: d('String'),
   librarySort: d('String'),
   libraryGroupSort: d('String'),
   collectionGroupsAs: d('String'),

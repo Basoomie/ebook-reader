@@ -21,13 +21,20 @@
     seriesNumber
   } from '$lib/library/format';
   import { STATUS_LABELS, type BookState } from '$lib/sync/book-state';
-  import { faCheck, faDownload, faHeadphones, faStar } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faArrowUpFromBracket,
+    faCheck,
+    faDownload,
+    faHeadphones,
+    faStar
+  } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
   import CoverImage from './cover-image.svelte';
   import LibraryBookMenu from './library-book-menu.svelte';
   import NativelyLevelTag from './natively-level.svelte';
-  import { cardRatingText } from '$lib/library/store-ratings';
+  import { cardRatingParts } from '$lib/library/store-ratings';
+  import { libraryTitleMode$ } from '$lib/library/settings';
 
   export let book: CatalogBook;
   export let thumbnailUrl: string;
@@ -80,7 +87,7 @@
       ? formatSeriesIndex(book.series.index)
       : '';
   $: readLabel = progressFraction !== null ? 'Continue reading' : 'Read';
-  $: ratingText = cardRatingText(book, sortKey);
+  $: ratingParts = cardRatingParts(book, sortKey);
 
   /** The title: a link to the details, except in select mode (then it selects). */
   function onTitleClick(ev: MouseEvent) {
@@ -117,24 +124,28 @@
           {#if selected}<Fa icon={faCheck} />{/if}
         </span>
       {/if}
-      <!-- One row for the bottom badges, so they never overlap: when both don't fit, the
-           "on this device" mark moves up above the other (2026-12-22). -->
+      <!-- One row for the bottom badges (2026-12-22, the user: "they should remain on one
+           row, without overlapping, and without being so small that I cant read them"). -->
       <div class="c-cover-badges">
         {#if book.source === 'upload'}
+          <!-- c-fold-more: left out whole on narrow covers (styles below). -->
           <span
-            class="c-badge px-2"
+            class="c-badge c-fold px-2"
             class:hidden={selectMode}
             title="Uploaded (not in Calibre)"
             data-testid="uploaded-badge"
+            ><span class="c-fold-main" aria-hidden="true"><Fa icon={faArrowUpFromBracket} /></span
+            ><span class="c-fold-more">Uploaded</span></span
           >
-            Uploaded
-          </span>
-        {:else if ratingText}
+        {:else if ratingParts}
           <!-- Store ratings (2026-11-25): only while sorted by one of their sorts. -->
           <span
-            class="c-badge px-2 text-[0.7rem]"
+            class="c-badge c-fold px-2 text-[0.7rem]"
             class:hidden={selectMode}
-            data-testid="card-store-rating">{ratingText}</span
+            data-testid="card-store-rating"
+            ><span class="c-fold-main">{ratingParts.main}</span><span class="c-fold-more"
+              >{ratingParts.extra.trimStart()}</span
+            ></span
           >
         {:else if book.nativelyLevel}
           <!-- The Natively level (2026-11-24), bottom left as "on this device" is bottom right. -->
@@ -156,9 +167,11 @@
             title={audioOnDevice ? 'Saved on this device, with its audio' : 'Saved on this device'}
             data-testid="on-device-badge"
           >
-            <Fa icon={faDownload} />
+            <span class="c-dev-book"><Fa icon={faDownload} /></span>
             {#if audioOnDevice}
-              <span data-testid="audio-on-device-badge"><Fa icon={faHeadphones} /></span>
+              <span class="c-dev-audio" data-testid="audio-on-device-badge"
+                ><Fa icon={faHeadphones} /></span
+              >
             {/if}
             <span class="sr-only"
               >{audioOnDevice
@@ -203,25 +216,28 @@
     </div>
   {/if}
   <!-- WP19c: the title opens the book's details (in select mode it selects, as the cover). -->
-  <svelte:element
-    this={selectMode ? 'button' : 'a'}
-    class="c-focus mt-1.5 line-clamp-2 block min-h-[2.75rem] w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
-    href={selectMode ? undefined : detailsHref}
-    tabindex={selectMode ? -1 : undefined}
-    role={selectMode ? 'button' : undefined}
-    data-testid="card-title"
-    on:click={onTitleClick}
-  >
-    {#if state?.favorite}
-      <span
-        class="mr-0.5 inline-block align-[-1px] text-c-seal"
-        title="Favorite"
-        data-testid="favorite-mark"
-      >
-        <Fa icon={faStar} size="xs" />
-      </span>
-    {/if}{book.title}
-  </svelte:element>
+  {#if $libraryTitleMode$ !== 'hide'}
+    <svelte:element
+      this={selectMode ? 'button' : 'a'}
+      class="c-focus c-title mt-1.5 block w-full py-0.5 text-left font-mincho text-[15px] font-bold leading-snug hover:underline"
+      class:c-title-clamp={$libraryTitleMode$ === 'truncate'}
+      href={selectMode ? undefined : detailsHref}
+      tabindex={selectMode ? -1 : undefined}
+      role={selectMode ? 'button' : undefined}
+      data-testid="card-title"
+      on:click={onTitleClick}
+    >
+      {#if state?.favorite}
+        <span
+          class="mr-0.5 inline-block align-[-1px] text-c-seal"
+          title="Favorite"
+          data-testid="favorite-mark"
+        >
+          <Fa icon={faStar} size="xs" />
+        </span>
+      {/if}{book.title}
+    </svelte:element>
+  {/if}
   {#if infoLine && info}
     <div class="c-info mt-0.5 text-xs leading-relaxed text-c-muted" data-testid="card-info">
       <div class="c-info-row">
@@ -243,6 +259,17 @@
 </li>
 
 <style>
+  /* Truncate: two lines at most and always the height of two, so every card's title is even.
+     (Tailwind's line-clamp can't be used: its display is overridden by `block`.) */
+  .c-title-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    height: calc(2 * 1.375em + 0.25rem);
+  }
+
   .c-ribbon {
     position: absolute;
     top: 0;
@@ -264,29 +291,50 @@
     container-type: inline-size;
   }
 
+  /* Both badges on one row, never wrapped, shrunk or overlapping; the text stays at least
+     11 px. Narrower covers leave out the least needed part first (measured 2026-12-22 with
+     the worst case "Level 30??" + download + headphones): "Level" -> "Lv" under 108 px,
+     the headphones under 96 px (the download mark still says "on this device"), "Lv" under
+     72 px (only desktop grids of the smallest covers). */
   .c-cover-badges {
     position: absolute;
     right: 0.5rem;
     bottom: 0.5rem;
     left: 0.5rem;
     display: flex;
-    flex-wrap: wrap-reverse;
+    flex-wrap: nowrap;
     align-items: flex-end;
     gap: 0.25rem;
   }
 
+  .c-cover-badges > :global(.c-badge) {
+    flex-shrink: 0;
+  }
+
+  /* A badge with an optional second part ("12,345 ratings", "⬆ Uploaded"): the second
+     part is left out whole on narrow covers (below), never cut. */
+  .c-fold-more {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+  }
+
   @container (max-width: 8.5rem) {
+    /* Four a row on a phone: a title a step smaller, so fewer words break onto new lines. */
     .c-cover-badges {
-      right: 0.3rem;
-      bottom: 0.3rem;
-      left: 0.3rem;
+      right: 0.25rem;
+      bottom: 0.25rem;
+      left: 0.25rem;
+      gap: 0.1875rem;
     }
 
     .c-cover-badges :global(.c-badge) {
-      height: 1.25rem;
+      height: 1.375rem;
+      min-width: 1.375rem;
       gap: 0.25rem;
-      padding-inline: 0.375rem;
-      font-size: 0.625rem;
+      padding-inline: 0.3125rem;
+      font-size: 0.6875rem;
     }
 
     .c-ribbon {
@@ -299,7 +347,25 @@
     }
   }
 
-  @container (max-width: 6.5rem) {
+  @container (max-width: 9.5rem) {
+    /* "12,345", "★4.2", the upload mark: the sort already says what the number is. */
+    .c-fold-more {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
+  @container (max-width: 6.25rem) {
+    /* Four a row on a phone: a title a step smaller, so fewer words break onto new lines. */
+    .c-title {
+      font-size: 13px;
+    }
+  }
+
+  @container (max-width: 6.75rem) {
     /* "Lv 25" instead of "Level 25". */
     .c-cover-badges :global(.c-nlevel-word) {
       font-size: 0;
@@ -307,7 +373,33 @@
 
     .c-cover-badges :global(.c-nlevel-word)::before {
       content: attr(data-short);
-      font-size: 0.625rem;
+      font-size: 0.6875rem;
+    }
+  }
+
+  @container (max-width: 6rem) {
+    .c-cover-badges {
+      right: 0.125rem;
+      left: 0.125rem;
+    }
+
+    .c-cover-badges :global(.c-badge) {
+      padding-inline: 0.25rem;
+    }
+
+    .c-dev-audio {
+      display: none;
+    }
+  }
+
+  @container (max-width: 4.5rem) {
+    .c-cover-badges :global(.c-nlevel-word)::before {
+      content: none;
+    }
+
+    /* The smallest desktop covers: no room for a store figure beside "on this device". */
+    .c-fold:not([data-testid='uploaded-badge']) {
+      display: none;
     }
   }
 

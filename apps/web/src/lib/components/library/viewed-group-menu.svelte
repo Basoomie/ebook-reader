@@ -20,7 +20,7 @@
 </script>
 
 <DropdownMenu
-  buttonClass="c-btn c-btn-ghost -mr-2 c-btn-icon c-btn-sm"
+  buttonClass="c-btn c-btn-secondary c-cover-dots h-9 min-h-0 w-9 rounded-full p-0"
   align="right"
   label="More: {title}"
   testid="group-menu"

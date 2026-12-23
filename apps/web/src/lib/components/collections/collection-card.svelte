@@ -8,6 +8,7 @@
   import { faEllipsisVertical } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher } from 'svelte';
   import Fa from 'svelte-fa';
+  import { hyphenLang } from '$lib/functions/text-lang';
 
   export let id: string;
   export let name: string;
@@ -30,31 +31,36 @@
 </script>
 
 {#if layout === 'grid'}
-  <li class="c-card min-w-0" data-testid="collection-card" data-collection={id}>
+  <li class="c-card c-card-q relative min-w-0" data-testid="collection-card" data-collection={id}>
     <a class="c-focus block rounded-sm" {href} on:click={onClick}>
       <div class="c-cover aspect-[2/3] w-full overflow-hidden rounded-sm">
         <CoverCollage {tiles} />
       </div>
-      <div class="mt-2 line-clamp-2 break-words font-mincho text-[15px] font-bold leading-snug">
+      <div
+        class="c-group-title mt-2 break-words font-mincho font-bold leading-snug"
+        lang={hyphenLang(name)}
+      >
         {name}
       </div>
     </a>
-    <div class="flex items-start">
-      <div class="min-w-0 grow text-xs leading-relaxed text-c-muted" data-testid="collection-info">
-        {#each details as line}<div class="truncate">{line}</div>{/each}
-      </div>
-      {#if menu}
+    <!-- The details get the card's whole width; ⋮ sits on the cover's corner as on book
+         cards (2026-12-22: beside the details it left "2 bo…" on a phone). -->
+    <div class="text-xs leading-relaxed text-c-muted" data-testid="collection-info">
+      {#each details as line}<div>{line}</div>{/each}
+    </div>
+    {#if menu}
+      <div class="c-card-dots absolute right-2 top-2 z-10">
         <button
-          class="c-btn c-btn-ghost -mr-2 c-btn-icon"
+          class="c-btn c-btn-secondary c-cover-dots h-9 min-h-0 w-9 rounded-full p-0"
           title="Rename or delete"
           aria-label="More: {name}"
           data-testid="collection-menu"
           on:click={() => dispatch('menu', id)}
         >
-          <Fa icon={faEllipsisVertical} />
+          <span class="flex items-center justify-center"><Fa icon={faEllipsisVertical} /></span>
         </button>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </li>
 {:else}
   <li
