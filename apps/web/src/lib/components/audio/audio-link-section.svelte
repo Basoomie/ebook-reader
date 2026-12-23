@@ -807,6 +807,9 @@
                 {libraries}
                 bind:state={matchState}
                 on:stored={() => (bookOnDevice = true)}
+                on:chooseAudio={() => {
+                  if (open !== 'audio' && !busy && !changesOff) void toggle('audio');
+                }}
               />
             {/if}
 

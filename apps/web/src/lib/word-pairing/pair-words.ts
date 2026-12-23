@@ -228,7 +228,13 @@ interface Range {
 }
 
 /** The largest group of a line's found words that sits together in the book, or null. */
-function rangeOf(line: string[], places: Int32Array, from: number, book: string[]): Range | null {
+function rangeOf(
+  line: string[],
+  places: Int32Array,
+  from: number,
+  book: string[],
+  minFound: number
+): Range | null {
   const n = line.length;
   const room = Math.ceil(n * 1.5) + 3;
   let best: { score: number; i: number; k: number } | null = null;
@@ -247,7 +253,7 @@ function rangeOf(line: string[], places: Int32Array, from: number, book: string[
     if (!best || score > best.score) best = { score, i, k: last };
     if (score >= n - i - 1) break;
   }
-  if (!best || best.score < MIN_FOUND * n) return null;
+  if (!best || best.score < minFound * n) return null;
   return {
     first: places[from + best.i],
     last: places[from + best.k],
@@ -256,8 +262,11 @@ function rangeOf(line: string[], places: Int32Array, from: number, book: string[
   };
 }
 
-/** Each line's place in `text`, or null for a line that isn't in it. In order, never overlapping. */
-export function placeLines(lines: string[], text: string): (Place | null)[] {
+/**
+ * Each line's place in `text`, or null for a line that isn't in it. In order, never overlapping.
+ * `minFound`: the share of a line's words that must sit together in the book.
+ */
+export function placeLines(lines: string[], text: string, minFound = MIN_FOUND): (Place | null)[] {
   const book = wordsOf(text);
   const bookKeys = book.map((w) => w.key);
   const lineKeys = lines.map((l) => wordsOf(l).map((w) => w.key));
@@ -268,7 +277,7 @@ export function placeLines(lines: string[], text: string): (Place | null)[] {
   let from = 0;
   let reached = -1;
   for (const keys of lineKeys) {
-    const range = keys.length ? rangeOf(keys, to, from, bookKeys) : null;
+    const range = keys.length ? rangeOf(keys, to, from, bookKeys, minFound) : null;
     from += keys.length;
     if (range && range.first > reached) {
       ranges.push(range);

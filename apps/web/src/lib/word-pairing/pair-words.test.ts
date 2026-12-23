@@ -214,6 +214,45 @@ describe('matchBook', () => {
   });
 });
 
+describe('Words found % and the warning for a recording that does not fit', () => {
+  const html = `<div id="ttu-1"><p>${TEXT}</p></div>`;
+  const right = ['the harbour was quiet that morning', 'you are late said the woman on the pier'];
+  const wrong = ['a different tale entirely', 'about ships of glass', 'and seven lost kings'];
+  const settings = (wordsFound: number) => ({
+    settings: {
+      ignoreRp: () => false,
+      similarityThreshold: () => 0.9,
+      maxAttempts: () => 50,
+      wordsFound: () => wordsFound
+    }
+  });
+
+  it('places a line once enough of its words are found', async () => {
+    // Four of its eight words are in the book, together.
+    const half = ['the harbour was quiet when seven kings came', right[1]];
+    const at = async (n: number) =>
+      (await matchByWords({ ...input(html, half), ...settings(n) })).matchedSubtitles;
+    expect([await at(40), await at(60)]).toEqual([2, 1]);
+  });
+
+  it('warns with the share found, whatever the setting', async () => {
+    const lines = [right[0], ...wrong];
+    expect((await matchByWords(input(html, lines))).poorFit).toBe(25);
+    expect((await matchByWords({ ...input(html, lines), ...settings(100) })).poorFit).toBe(25);
+  });
+
+  it('says nothing about a recording that fits, also with a late start point', async () => {
+    expect(await matchByWords(input(html, right))).not.toHaveProperty('poorFit');
+    const two = `<div id="ttu-1"><p>${TEXT}</p></div><div id="ttu-2"><p>The end of it.</p></div>`;
+    const late = await matchByWords({
+      ...input(two, right),
+      hint: () => ({ nodeContent: 'The end of it.', parentId: 'ttu-2' })
+    });
+    expect(late.matchedSubtitles).toBe(0);
+    expect(late).not.toHaveProperty('poorFit');
+  });
+});
+
 describe('putBookWordsIn', () => {
   it("puts the book's words in, keeps the times and what is not in the book", () => {
     const srt =

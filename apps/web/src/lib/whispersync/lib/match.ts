@@ -28,6 +28,8 @@ export interface MatchSettings {
 	similarityThreshold(): number;
 	/** matchLineMaxAttempts$ */
 	maxAttempts(): number;
+	/** ttsu: matchWordsFound$, in %; only for books matched by words (lib/word-pairing). */
+	wordsFound?(): number;
 }
 
 /** The reader-only start point: the tapped text and its ttu parent's id. */
@@ -63,6 +65,8 @@ export interface MatchResult {
 	subtitlesForDownload: Subtitle[];
 	subtitleDiffDetails: DiffDetail[];
 	unmatchedSubtitles: Subtitle[];
+	/** ttsu: only for books matched by words, when the recording doesn't fit: % of lines found. */
+	poorFit?: number;
 }
 
 /**

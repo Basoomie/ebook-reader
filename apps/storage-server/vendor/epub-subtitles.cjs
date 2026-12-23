@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server subtitle reader, bundled from the web app
  * EPUB import and word pairing (apps/web/src/lib/server/epub/server-subtitles.ts).
  * Rebuild with `pnpm build:server-subtitles` in apps/web after changing that code.
- * build: ee76801eddf3a3d4
+ * build: e495cacab0ab45cf
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -15244,7 +15244,7 @@ function wordByWord(spoken, book, s0, s1, b0, b1, to) {
     else j -= 1;
   }
 }
-function rangeOf(line, places, from, book) {
+function rangeOf(line, places, from, book, minFound) {
   const n = line.length;
   const room = Math.ceil(n * 1.5) + 3;
   let best = null;
@@ -15263,7 +15263,7 @@ function rangeOf(line, places, from, book) {
     if (!best || score > best.score) best = { score, i, k: last };
     if (score >= n - i - 1) break;
   }
-  if (!best || best.score < MIN_FOUND * n) return null;
+  if (!best || best.score < minFound * n) return null;
   return {
     first: places[from + best.i],
     last: places[from + best.k],
@@ -15271,7 +15271,7 @@ function rangeOf(line, places, from, book) {
     after: n - 1 - best.k
   };
 }
-function placeLines(lines, text) {
+function placeLines(lines, text, minFound = MIN_FOUND) {
   const book = wordsOf(text);
   const bookKeys = book.map((w) => w.key);
   const lineKeys = lines.map((l) => wordsOf(l).map((w) => w.key));
@@ -15281,7 +15281,7 @@ function placeLines(lines, text) {
   let from = 0;
   let reached = -1;
   for (const keys of lineKeys) {
-    const range = keys.length ? rangeOf(keys, to, from, bookKeys) : null;
+    const range = keys.length ? rangeOf(keys, to, from, bookKeys, minFound) : null;
     from += keys.length;
     if (range && range.first > reached) {
       ranges.push(range);

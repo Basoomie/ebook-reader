@@ -37,6 +37,7 @@
     timeLeftText,
     type BookMatch
   } from '$lib/audio/whispersync-book-match';
+  import { poorFitText } from '$lib/word-pairing/poor-fit';
   import type { BookRef } from '$lib/audio/whispersync-sync';
   import { downloadFile } from '$lib/whispersync/lib/util';
   import { unmatchedListName, unmatchedListText } from '$lib/whispersync/lib/match';
@@ -49,7 +50,7 @@
   /** Bound up: the saved match on the server (null while it is read). */
   export let state: 'matched' | 'not-matched' | 'pending' | null = null;
 
-  const dispatch = createEventDispatcher<{ stored: void }>();
+  const dispatch = createEventDispatcher<{ stored: void; chooseAudio: void }>();
 
   type Phase = 'idle' | 'download' | 'prepare' | 'matching' | 'results' | 'saving' | 'resetting';
   let phase: Phase = 'idle';
@@ -203,6 +204,11 @@
       return;
     }
     controller?.abort();
+  }
+
+  function chooseAudio() {
+    cancel();
+    dispatch('chooseAudio');
   }
 
   async function save() {
@@ -373,15 +379,34 @@
       </dd>
     </dl>
     <span class="hidden" data-testid="ws-match-total" data-value={`${match.lineCount}`} />
+    {#if match.result.poorFit !== undefined}
+      <p class="c-notice mt-2" role="alert" data-testid="ws-match-poor-fit">
+        {poorFitText(match.result.poorFit)}
+      </p>
+    {/if}
     <p class="mt-2 text-sm text-c-muted" data-testid="ws-match-start-note">{START_POINT_NOTE}</p>
     <div class="mt-3 flex flex-wrap gap-2">
+      {#if match.result.poorFit !== undefined}
+        <button
+          class="c-btn c-btn-primary"
+          data-testid="ws-match-choose-audio"
+          disabled={phase === 'saving'}
+          on:click={chooseAudio}
+        >
+          Choose another recording
+        </button>
+      {/if}
       <button
-        class="c-btn c-btn-primary"
+        class="c-btn {match.result.poorFit === undefined ? 'c-btn-primary' : 'c-btn-secondary'}"
         data-testid="ws-match-save"
         disabled={phase === 'saving'}
         on:click={save}
       >
-        {phase === 'saving' ? 'Saving…' : 'Save'}
+        {phase === 'saving'
+          ? 'Saving…'
+          : match.result.poorFit === undefined
+            ? 'Save'
+            : 'Save anyway'}
       </button>
       <button
         class="c-btn c-btn-secondary"

@@ -24,7 +24,14 @@ import {
   throwIfAborted
 } from '$lib/whispersync/lib/util';
 import { bookTextOf, type TextPiece } from './book-text';
-import { placeLines } from './pair-words';
+import { MIN_FOUND, placeLines } from './pair-words';
+
+/**
+ * Below this share of lines the recording doesn't read this book's text. Measured 2026-12-23, 11
+ * recordings against 11 books: right pairs 82 % and up, another translation or a book that
+ * shares passages 35 % and less, another book 3 % and less.
+ */
+export const FITS_FROM = 60;
 
 const yieldOnce = () => new Promise((resolve) => setTimeout(resolve));
 
@@ -42,6 +49,7 @@ export async function matchByWords(input: MatchInput): Promise<MatchResult> {
   const bookHTML = parseHTML(new DOMParser(), input.elementHtml);
   const before = bookHTML.textContent ?? '';
   const hint = input.hint?.();
+  const whole = hint ? bookTextOf(bookHTML).text : '';
   const { text, pieces } = bookTextOf(
     bookHTML,
     hint &&
@@ -54,10 +62,13 @@ export async function matchByWords(input: MatchInput): Promise<MatchResult> {
       })
   );
   await report(20);
-  const places = placeLines(
-    subtitles.map((s) => s.text),
-    text
-  );
+  const lines = subtitles.map((s) => s.text);
+  const minFound = (input.settings.wordsFound?.() ?? MIN_FOUND * 100) / 100;
+  const places = placeLines(lines, text, minFound);
+  await report(50);
+  // Judged on the whole book at the measured share, whatever the setting or the start point.
+  const usual = hint || minFound !== MIN_FOUND ? placeLines(lines, whole || text) : places;
+  const fit = lines.length ? (100 * usual.filter(Boolean).length) / lines.length : 100;
   await report(70);
 
   const subtitlesForDownload: Subtitle[] = [];
@@ -100,7 +111,8 @@ export async function matchByWords(input: MatchInput): Promise<MatchResult> {
     bookSubtitleDiffRate: rate(subtitleDiffDetails.length, placed.length),
     subtitlesForDownload,
     subtitleDiffDetails,
-    unmatchedSubtitles
+    unmatchedSubtitles,
+    ...(fit < FITS_FROM ? { poorFit: Math.round(fit) } : {})
   };
 }
 

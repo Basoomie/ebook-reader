@@ -23,7 +23,8 @@
     unmatchedListName,
     unmatchedListText
   } from '../lib/match';
-  import { matchBook } from '$lib/word-pairing/match-book';
+  import { matchBook, matchedByWords } from '$lib/word-pairing/match-book';
+  import { poorFitText } from '$lib/word-pairing/poor-fit';
   import MatchDiffDialog from './MatchDiffDialog.svelte';
   import { mdiFloppy, mdiHelpCircle, mdiInformation, mdiTarget, mdiTrashCan } from '@mdi/js';
   import Popover from './Popover.svelte';
@@ -33,7 +34,12 @@
   import { createEventDispatcher, getContext } from 'svelte';
 
   const { isIOS } = getContext<Context>('context');
-  const { matchLineIgnoreRp$, matchLineSimilarityThreshold$, matchLineMaxAttempts$ } = settings$;
+  const {
+    matchLineIgnoreRp$,
+    matchLineSimilarityThreshold$,
+    matchLineMaxAttempts$,
+    matchWordsFound$
+  } = settings$;
   const dispatch = createEventDispatcher<{ selectHint: void; hintSelected: void }>();
 
   let bookHTML: HTMLElement | undefined;
@@ -46,10 +52,22 @@
   let subtitlesForDownload: Subtitle[] = [];
   let subtitleDiffDetails: DiffDetail[] = [];
   let unmatchedSubtitles: Subtitle[] = [];
+  let poorFit: number | undefined;
   let startHintNodeContent: string | undefined;
   let startHintParentId: string | undefined;
 
+  // English books are matched by words: whispersync's three options don't apply to them.
+  $: byWords = isByWords($bookData$?.elementHtml);
+
   $: hasHint = startHintNodeContent !== undefined && startHintParentId !== undefined;
+
+  function isByWords(elementHtml: string | undefined) {
+    try {
+      return !!elementHtml && matchedByWords(elementHtml);
+    } catch {
+      return false;
+    }
+  }
 
   async function onTriggerSelectStartHint() {
     document.addEventListener('click', onSelectHintElement, { once: true, capture: false });
@@ -102,6 +120,7 @@
     subtitlesForDownload = [];
     subtitleDiffDetails = [];
     unmatchedSubtitles = [];
+    poorFit = undefined;
     maxProgress = $currentSubtitles$.size;
 
     try {
@@ -112,7 +131,8 @@
         settings: {
           ignoreRp: () => $matchLineIgnoreRp$,
           similarityThreshold: () => $matchLineSimilarityThreshold$,
-          maxAttempts: () => $matchLineMaxAttempts$
+          maxAttempts: () => $matchLineMaxAttempts$,
+          wordsFound: () => $matchWordsFound$
         },
         hint: () =>
           hasHint
@@ -123,6 +143,7 @@
       });
 
       bookHTML = result.bookHTML;
+      poorFit = result.poorFit;
       subtitlesForDownload = result.subtitlesForDownload;
       subtitleDiffDetails = result.subtitleDiffDetails;
       unmatchedSubtitles = result.unmatchedSubtitles;
@@ -246,6 +267,16 @@
       <div></div>
       <div></div>
     {/if}
+    {#if byWords}
+    <SettingsNumberInput
+      label="Words found %"
+      helpText="How many of a line's words have to be found together in the book for the line to be matched. Lower matches more lines, but more of them in the wrong place"
+      min={40}
+      max={100}
+      step={5}
+      targetStore$={matchWordsFound$}
+    />
+    {:else}
     <SettingsCheckbox
       label="Ignore rp elements"
       helpText="If enabled the content of rp elements will be ignored for the similiarity check"
@@ -266,8 +297,12 @@
       step={1}
       targetStore$={matchLineMaxAttempts$}
     />
+    {/if}
   </div>
 </div>
+{#if poorFit !== undefined && bookHTML && !maxProgress}
+  <p class="c-notice mt-4" role="alert" data-testid="ws-match-poor-fit">{poorFitText(poorFit)}</p>
+{/if}
 <div class="flex justify-end match-btns">
   {#if maxProgress}
     <button class="btn m-r-s" disabled={cancelSignal.aborted} on:click={onCancelMatch}
@@ -281,7 +316,7 @@
       title={$exportCancelController$ ? 'Export in progress' : null}
       on:click={onSaveMatch}
     >
-      Save & reload page
+      {poorFit === undefined ? 'Save & reload page' : 'Save anyway & reload page'}
     </button>
   {/if}
   {#if !maxProgress && subtitleDiffDetails.length}
