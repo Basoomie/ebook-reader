@@ -148,6 +148,9 @@ import { sameTitle, type PoolEntry, type SeriesBook, type ValueFrom } from './se
 import { cleanDescription } from './desc';
 import { pageAuthor, pageForm, pageOtherForm, type PageForm } from '../wrong-volume/author';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
+import { MANGA_FORMATS } from '../format-gate';
+import { listingEdition, type ListingEdition } from './listing-edition';
+import { isbn13Of } from './bookmeter-proof';
 import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
 import { amazonKind, type KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
@@ -499,6 +502,22 @@ export interface OnlineEvidence {
   /** Steps still open: amazon, ranobedb, bookwalker, bookmeter, stores, cover, ndl. */
   open: string[];
 }
+
+/** The identifiers a 読書メーター listing's store list gives (proposals.ts evidenceStoreIds). */
+const LISTING_STORE_KEYS = new Set([
+  'isbn',
+  'rakuten',
+  'honto',
+  'ebookjapan',
+  'unext',
+  'bookwalker',
+]);
+const storeIdMap = (stores: StoreIds | null | undefined): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(stores ?? {}).filter(
+      (e): e is [string, string] => LISTING_STORE_KEYS.has(e[0]) && !!e[1],
+    ),
+  );
 
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -2951,7 +2970,10 @@ export class Stage4Analysis {
             url: ev.cover.url,
           }
         : null;
-    const accepted = ev.bookmeter.accepted;
+    // Another edition's listing gives no store id, and one that is not the book no link either.
+    const edition = this.listingEdition(p.libraryId, book, ref.file, ev, record, decision);
+    const accepted = edition.link ? null : ev.bookmeter.accepted;
+    const stores = edition.ids ? {} : (ev.bookmeter.stores ?? {});
     const asin =
       (decision.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
       book.identifiers.amazon_jp ??
@@ -2959,14 +2981,23 @@ export class Stage4Analysis {
     // Never an ISBN whose own record (openBD, read by Ids of another volume) is another volume of
     // the book's series, nor the Natively page found by it.
     const otherVolume = this.refusesId(p.libraryId, book);
-    const storeIsbn = ev.bookmeter.stores?.isbn ?? null;
+    const storeIsbn = stores.isbn ?? null;
     const isbn = storeIsbn && !otherVolume('isbn', storeIsbn) ? storeIsbn : null;
     const proposals = proposeStage4({
       book,
       extras: this.extras?.get(book.calibreId) ?? null,
       record,
       decision,
-      bookmeter: accepted ? { id: accepted.id, stores: ev.bookmeter.stores ?? {} } : null,
+      bookmeter: accepted ? { id: accepted.id, stores } : null,
+      heldListing: edition.ids
+        ? {
+            why: edition.ids,
+            ids: {
+              ...(edition.link ? { bookmeter: ev.bookmeter.accepted!.id } : {}),
+              ...storeIdMap(ev.bookmeter.stores),
+            },
+          }
+        : null,
       natively: this.nativelyFor(asin, isbn),
       readings,
       cover,
@@ -2991,6 +3022,81 @@ export class Stage4Analysis {
       smallCoverPx: settings.fetch.smallCoverPx,
     });
     return { proposals, decision };
+  }
+
+  /** The accepted 読書メーター listing against the book's edition (listing-edition.ts; holds only). */
+  private listingEdition(
+    libraryId: string,
+    book: Stage2Book,
+    file: NonNullable<RefEvidence['file']>,
+    ev: OnlineEvidence,
+    record: ReturnType<Stage4Analysis['record']>,
+    decision: ReturnType<typeof decideStage4>,
+  ): ListingEdition {
+    const id = ev.bookmeter.accepted?.id;
+    // A match asked again was proven, or marked right by a review (bookmeter-reask.ts).
+    if (!id || ev.bookmeter.reask?.applied) return { link: null, ids: null };
+    const hit = bookmeterAnswers(ev).find((h) => h.id === id);
+    if (!hit) return { link: null, ids: null };
+    const stores = ev.bookmeter.stores ?? {};
+    const own = Object.fromEntries(
+      evidenceStoreIds(
+        decision,
+        record,
+        { t: decision.values.t, se: decision.values.se },
+        null,
+        null,
+      ).filter((e): e is [string, string] => !!e[1] && e[0] !== 'bookwalker'),
+    );
+    const isbn = isbn13Of(stores.isbn);
+    const str = (v: unknown): string[] =>
+      (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string' && x !== '');
+    return listingEdition(
+      {
+        titles: [book.title, ...str(file.opf_title)],
+        authors: book.authors,
+        publishers: [...str(book.publisher), ...str(file.publishers)],
+        amazonTitle: decision.trace.amazonIdentified
+          ? ((ev.amazon.product?.title as string | null | undefined) ?? null)
+          : null,
+        identifiers: { ...own, ...book.identifiers },
+        comic: MANGA_FORMATS.has(decision.values.fmt) || book.tags.includes('マンガ'),
+        text: [...str(file.front_text), ...str(file.colophon_text)].join('\n'),
+        pictures: this.filePictures(libraryId, book.uuid),
+      },
+      {
+        title: hit.title,
+        pages: hit.pages ?? null,
+        isbnCredits: isbn ? (openbdRecord(this.db, isbn)?.credits ?? null) : null,
+      },
+      stores,
+    );
+  }
+
+  /** The pictures in the book's file when it is pictures only (stage 3's count), or null. */
+  private filePictures(libraryId: string, uuid: string): number | null {
+    const r = this.db
+      .prepare(
+        `SELECT image_entries AS n FROM text_facts
+         WHERE library_id = ? AND calibre_uuid = ? AND error IS NULL AND image_only = 1`,
+      )
+      .get(libraryId, uuid) as { n: number | null } | undefined;
+    return r?.n ?? null;
+  }
+
+  /**
+   * The store ids of the book's first 読書メーター listing when it is another edition's: every card
+   * asks before it adds an id (heldElsewhere), so none adds from the same store list what stage 4
+   * held (Store links in a series: ミニスカ宇宙海賊's 朝日ノベルズ ISBNs).
+   */
+  private otherEditionIds(libraryId: string, uuid: string): Record<string, string> {
+    const book = this.book(uuid);
+    const ref = this.loadRef(libraryId, uuid);
+    const ev = this.loadOnline(libraryId, uuid);
+    if (!book || !ref?.file || !ev?.bookmeter.accepted) return {};
+    const record = this.record(book, ref.file, ev);
+    const e = this.listingEdition(libraryId, book, ref.file, ev, record, decideStage4(record));
+    return e.ids ? storeIdMap(ev.bookmeter.stores) : {};
   }
 
   private creditsCache: {
@@ -3410,8 +3516,13 @@ export class Stage4Analysis {
 
   heldElsewhere(libraryId: string, uuid: string): (key: string, value: string) => boolean {
     const away = this.chosenAway(libraryId, uuid);
+    let edition: Record<string, string> | null = null;
     return (key, value) => {
       if (away(key, value)) return true;
+      if (LISTING_STORE_KEYS.has(key)) {
+        edition ??= this.otherEditionIds(libraryId, uuid);
+        if (edition[key] === value) return true;
+      }
       const others = this.holdersOf(libraryId, key, value).filter((u) => u !== uuid);
       if (!others.length) return false;
       const me = this.sidBook(libraryId, uuid);
