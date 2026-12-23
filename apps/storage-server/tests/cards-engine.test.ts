@@ -14,8 +14,10 @@ import { AiRunner } from '../src/ai/runner';
 import type { BookScript } from '../src/audio/book-script';
 import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
+import { compareModels } from '../src/cards/compare';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
 import {
+  DEFAULT_CARD_OPTIONS,
   namesIn,
   notInSource,
   numbersIn,
@@ -704,6 +706,32 @@ describe('a run through the shared layer', () => {
     );
     expect(run.report.written).toMatchObject({ requests: 3, unusable: 1 });
     expect(run.cards).toEqual(expected.cards);
+  });
+
+  it('comparing models: each is asked the same job through the engine’s own steps, on the given chapters only', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const deps = { runner, pump: pumpOf(runner), runId: 'r1' };
+    const o = { ...DEFAULT_CARD_OPTIONS, ...OPTIONS };
+    const models = [MODELS.sonnet, MODELS.sol];
+    const read = await compareModels(deps, INPUT, 'read', models, { chapters: [0] }, o);
+    expect(read.map((r) => [r.model, (r.result as { facts: Fact[] }).facts.length])).toEqual([
+      [MODELS.sonnet, 3],
+      [MODELS.sol, 2],
+    ]);
+    // Chapter 0 only: the others are neither sent nor counted as left out.
+    expect(log.calls.length).toBe(2);
+    expect(log.calls[0].user).not.toContain('=== Chapter 1:');
+    const { facts } = read[0].result as { facts: Fact[] };
+    const written = await compareModels(deps, INPUT, 'write', models, { facts }, o);
+    const { cards } = written[0].result as { cards: Card[] };
+    expect(cards.length).toBeGreaterThan(0);
+    const [a, b] = await compareModels(deps, INPUT, 'check', models, { facts, cards }, o);
+    expect(a.result).toEqual(b.result);
+    expect((a.result as { kept: string[] }).kept.length).toBe(2);
+    expect(a.asked.every((x) => x.model === MODELS.sonnet)).toBe(true);
+    const verdicts = await compareModels(deps, INPUT, 'facts', models, { facts }, o);
+    expect(Object.values(verdicts[1].result as object)).toEqual(facts.map(() => 'supported'));
   });
 
   it('one reader checks every one of its own facts', async () => {

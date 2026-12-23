@@ -38,6 +38,7 @@ import {
   writeGroups,
   type BookMeta,
   type CardOptions,
+  type Decided,
   type OtherAnswers,
   type ReadCheck,
 } from './pipeline';
@@ -201,7 +202,7 @@ async function askAll<E>(
  * asked alone, like the chapters an answer left out. A chapter with no answer even alone stops the
  * run: cards are never made from a book a reader has only partly read.
  */
-async function readBook(
+export async function readBook(
   d: EngineDeps,
   b: CardBookInput,
   book: CardBook,
@@ -215,14 +216,8 @@ async function readBook(
   const step = `reading (${role})`;
   progress(step, 0, windows.length);
   const answers = await Promise.all(
-    windows.map(async (w, i) => {
-      const a = await ask(
-        d,
-        READ_SPEC,
-        role,
-        `${b.key}|w${o.windowChars}.${i}`,
-        readEvidence(b, book, w),
-      );
+    windows.map(async (w) => {
+      const a = await ask(d, READ_SPEC, role, `${b.key}|w${w.join('-')}`, readEvidence(b, book, w));
       progress(step, ++done, windows.length);
       if (a.state === 'blocked') throw new Refused(READ_SPEC.stage, a.model);
       if (a.state !== 'answered' || !a.answer) {
@@ -232,7 +227,9 @@ async function readBook(
       return a.answer as unknown as ReadAnswer;
     }),
   );
-  const first = checkRead(role, modelOfRole(role), book, answers, new Map(), o.minQuoteForm);
+  const given = windows.flat();
+  const model = modelOfRole(role);
+  const first = checkRead(role, model, book, answers, new Map(), o.minQuoteForm, given);
   const follow = new Map<number, { none: NoItems; items: RawFact[] }>();
   let alone = 0;
   if (first.missedChapters.length)
@@ -252,18 +249,18 @@ async function readBook(
         follow.set(ch, a.answer as unknown as { none: NoItems; items: RawFact[] });
     }),
   );
-  const checked = checkRead(role, modelOfRole(role), book, answers, follow, o.minQuoteForm);
+  const checked = checkRead(role, model, book, answers, follow, o.minQuoteForm, given);
   if (checked.unread.length)
     throw new Unusable(
       READ_CHAPTER_SPEC.stage,
-      modelOfRole(role),
+      model,
       `chapters ${checked.unread.join(', ')} unread`,
     );
   return { ...checked, windowsUnusable };
 }
 
 /** The support check of `facts` by `checker`: the passage, then the whole chapter for "partly". */
-async function support(
+export async function support(
   d: EngineDeps,
   b: CardBookInput,
   book: CardBook,
@@ -307,6 +304,134 @@ async function support(
     },
   );
   return out;
+}
+
+/**
+ * Facts into cards, before the code checks: requests of at most `factsPerWrite` facts. An answer
+ * that can't be used (cut off at the length limit, …) is asked again as two halves; one fact or
+ * topic alone with no answer stops the run.
+ */
+export async function writeFacts(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  facts: Fact[],
+  writer: ModelRole,
+  label: string,
+  o: CardOptions,
+  progress: Progress,
+): Promise<{ answers: WriteAnswer[]; requests: number; unusable: number }> {
+  const parts = writeGroups(facts, o.factsPerWrite);
+  const out = { answers: [] as WriteAnswer[], requests: 0, unusable: 0 };
+  let done = 0;
+  const write = async (part: Fact[], key: string): Promise<WriteAnswer[]> => {
+    out.requests++;
+    const a = await ask(
+      d,
+      WRITE_SPEC,
+      writer,
+      `${b.key}|${label}|${key}`,
+      writeEvidence(b, book, part),
+    );
+    if (a.state !== 'blocked' && (a.state !== 'answered' || !a.answer)) {
+      const halves = writeGroups(part, Math.ceil(part.length / 2));
+      if (halves.length > 1) {
+        out.unusable++;
+        return (await Promise.all(halves.map((h, k) => write(h, `${key}.${k}`)))).flat();
+      }
+    }
+    return [usable(a, WRITE_SPEC.stage) as unknown as WriteAnswer];
+  };
+  if (parts.length) progress(`writing cards (${writer})`, 0, parts.length);
+  const written = await Promise.all(
+    parts.map(async (p, n) => {
+      const answers = await write(p, `f${o.factsPerWrite}.${n}`);
+      progress(`writing cards (${writer})`, ++done, parts.length);
+      return answers;
+    }),
+  );
+  out.answers = written.flat();
+  return out;
+}
+
+/**
+ * The cards' checks by `checker`: it answers each question from the passages alone, judges each
+ * card, and judges again against the chapter the cards their passages don't show whole.
+ */
+export async function checkCards(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  facts: Fact[],
+  checker: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{
+  decided: Decided;
+  other: OtherAnswers;
+  verdicts: Map<string, JudgeVerdict>;
+  chapterVerdicts: Map<string, JudgeVerdict>;
+}> {
+  const other: OtherAnswers = new Map();
+  await askAll(
+    d,
+    ANSWER_SPEC,
+    checker,
+    answerParts(b.title, book, cards, facts, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `answering the questions from the book alone (${checker})`,
+    progress,
+    (a) => {
+      for (const x of (a as { answers: { id: string; status: AnswerStatus; answer: string }[] })
+        .answers)
+        other.set(x.id, { status: x.status, answer: x.answer });
+    },
+  );
+  const verdicts = new Map<string, JudgeVerdict>();
+  await askAll(
+    d,
+    JUDGE_SPEC,
+    checker,
+    judgeParts(b.title, book, cards, facts, other, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `checking the cards (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) verdicts.set(v.id, v);
+    },
+  );
+  const again = cards.filter((c) => needsChapter(verdicts.get(c.id), other.get(c.id)?.status));
+  const chapterVerdicts = new Map<string, JudgeVerdict>();
+  await askAll(
+    d,
+    JUDGE_CHAPTER_SPEC,
+    checker,
+    judgeChapterParts(b.title, book, again, other).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `checking cards against their chapter (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) chapterVerdicts.set(v.id, v);
+    },
+  );
+  return {
+    decided: decideCards(cards, other, verdicts, chapterVerdicts),
+    other,
+    verdicts,
+    chapterVerdicts,
+  };
 }
 
 /** One setup on one book. */
@@ -423,100 +548,37 @@ export async function runCards(
   leftOut.push(...cross.leftOut);
   const facts = cross.facts;
 
-  // 3. Write: requests of at most `factsPerWrite` facts. An answer that can't be used (cut off at
-  // the length limit, …) is asked again as two halves; one fact or topic alone with no answer stops
-  // the run. A writer that is a reader that refused is replaced by the reader that is left.
+  // 3. Write. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
     conf.read.includes(conf.writer) && !roles.includes(conf.writer) ? roles[0] : conf.writer;
-  const writeParts = writeGroups(facts, o.factsPerWrite);
-  let wrote = 0;
-  let writeRequests = 0;
-  let writeUnusable = 0;
-  const write = async (part: Fact[], key: string): Promise<WriteAnswer[]> => {
-    writeRequests++;
-    const a = await ask(
-      dd,
-      WRITE_SPEC,
-      writer,
-      `${b.key}|${tag}|${roles.join('+')}|${key}`,
-      writeEvidence(b, book, part),
-    );
-    if (a.state !== 'blocked' && (a.state !== 'answered' || !a.answer)) {
-      const halves = writeGroups(part, Math.ceil(part.length / 2));
-      if (halves.length > 1) {
-        writeUnusable++;
-        return (await Promise.all(halves.map((h, k) => write(h, `${key}.${k}`)))).flat();
-      }
-    }
-    return [usable(a, WRITE_SPEC.stage) as unknown as WriteAnswer];
-  };
-  if (writeParts.length) progress(`writing cards (${writer})`, 0, writeParts.length);
-  const written = await Promise.all(
-    writeParts.map(async (p, n) => {
-      const answers = await write(p, `f${o.factsPerWrite}.${n}`);
-      progress(`writing cards (${writer})`, ++wrote, writeParts.length);
-      return answers;
-    }),
+  const written = await writeFacts(
+    dd,
+    b,
+    book,
+    facts,
+    writer,
+    `${tag}|${roles.join('+')}`,
+    o,
+    progress,
   );
-  const code = checkWritten(written.flat(), facts, book, b, o);
+  const code = checkWritten(written.answers, facts, book, b, o);
   leftOut.push(...code.leftOut);
 
   // 4. The cards' checks, by the checker (the writer checks its own when the checker refused to read).
   const checker =
     conf.read.includes(conf.checker) && !roles.includes(conf.checker) ? roles[0] : conf.checker;
-  const label = `${tag}|${roles.join('+')}|${checker}`;
-  const other: OtherAnswers = new Map();
-  await askAll(
+  const { decided, other, verdicts, chapterVerdicts } = await checkCards(
     dd,
-    ANSWER_SPEC,
+    b,
+    book,
+    code.cards,
+    facts,
     checker,
-    answerParts(b.title, book, code.cards, facts, o).map((p) => ({
-      ...p,
-      key: `${b.key}|${label}|${p.key}`,
-    })),
+    `${tag}|${roles.join('+')}|${checker}`,
+    o,
     refusals,
-    `answering the questions from the book alone (${checker})`,
     progress,
-    (a) => {
-      for (const x of (a as { answers: { id: string; status: AnswerStatus; answer: string }[] })
-        .answers)
-        other.set(x.id, { status: x.status, answer: x.answer });
-    },
   );
-  const verdicts = new Map<string, JudgeVerdict>();
-  await askAll(
-    dd,
-    JUDGE_SPEC,
-    checker,
-    judgeParts(b.title, book, code.cards, facts, other, o).map((p) => ({
-      ...p,
-      key: `${b.key}|${label}|${p.key}`,
-    })),
-    refusals,
-    `checking the cards (${checker})`,
-    progress,
-    (a) => {
-      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) verdicts.set(v.id, v);
-    },
-  );
-  const again = code.cards.filter((c) => needsChapter(verdicts.get(c.id), other.get(c.id)?.status));
-  const chapterVerdicts = new Map<string, JudgeVerdict>();
-  await askAll(
-    dd,
-    JUDGE_CHAPTER_SPEC,
-    checker,
-    judgeChapterParts(b.title, book, again, other).map((p) => ({
-      ...p,
-      key: `${b.key}|${label}|${p.key}`,
-    })),
-    refusals,
-    `checking cards against their chapter (${checker})`,
-    progress,
-    (a) => {
-      for (const v of (a as { verdicts: JudgeVerdict[] }).verdicts) chapterVerdicts.set(v.id, v);
-    },
-  );
-  const decided = decideCards(code.cards, other, verdicts, chapterVerdicts);
   leftOut.push(...decided.leftOut);
   const quoted = withShownQuotes(
     book,
@@ -565,8 +627,8 @@ export async function runCards(
         facts: facts.length,
       },
       written: {
-        requests: writeRequests,
-        unusable: writeUnusable,
+        requests: written.requests,
+        unusable: written.unusable,
         cards: code.written,
         noCard: code.noCard,
         unusedFacts: code.unused.length,

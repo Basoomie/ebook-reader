@@ -367,10 +367,13 @@ const USAGE = `Usage:
                                              OpenAI reports and its cost (counted as Settings' own)
   cli cards test-run <epub> --title <t> --author <a> --out <folder> [--lang en]
                     [--setup two|mixed|opus] [--budget <usd>] [--look]
+                    [--compare read|facts|check|write --models <a,b> [--chapters 2,4]
+                    [--input <json>]]
                                              Anki cards, the measuring step: one setup on one book
                                              file. --look only lists its chapters (no model asked).
                                              Asking needs CARDS_TEST=1 and --budget, on a test
-                                             copy's DB_DIR only (it sets that copy's monthly limit)
+                                             copy's DB_DIR only (it sets that copy's monthly limit).
+                                             --compare: each model on the same one job
   cli summaries import <file> [--apply]      Book summaries: the accuracy test's summaries, matched to
                                              the library's books (a dry run without --apply)
   cli summaries label [--apply]              Book summaries: relationships written before labels

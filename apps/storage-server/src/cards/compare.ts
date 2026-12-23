@@ -1,0 +1,137 @@
+/**
+ * Anki cards from a book, comparing models on one job at a time (docs/design/anki-cards.md
+ * "Comparing the models"): each model gets the same input and is asked through the engine's own
+ * steps, so what is compared is what a full run would do with that model in that job.
+ *
+ *   read   the given chapters into facts (the quote check included)
+ *   facts  checks given facts against the book (passage, then chapter)
+ *   check  checks given cards (answers, judges, judges again against the chapter)
+ *   write  given facts into cards (the code checks included)
+ *
+ * Test-only: `cli cards test-run <epub> --compare <job> --models a,b,…`.
+ */
+import type { ModelRole } from '../summaries/specs';
+import type { Asked, EngineDeps } from '../summaries/engine';
+import { CardBook } from './book';
+import {
+  checkCards,
+  readBook,
+  support,
+  writeFacts,
+  type CardBookInput,
+  type CardRunReport,
+  type Progress,
+} from './engine';
+import { checkWritten, type CardOptions } from './pipeline';
+import type { Card, Fact } from './types';
+
+export type CompareJob = 'read' | 'facts' | 'check' | 'write';
+export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write'];
+
+export interface CompareInput {
+  /** read: the chapters, each asked on its own. */
+  chapters?: number[];
+  /** facts, write: the facts; check: the facts the cards cite. */
+  facts?: Fact[];
+  /** check: the cards. */
+  cards?: Card[];
+}
+
+export interface Compared {
+  model: string;
+  /** Why the model gave no result (a refusal, no usable answer). */
+  error: string | null;
+  result: unknown;
+  refusals: CardRunReport['refusals'];
+  asked: Asked[];
+}
+
+async function one(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  job: CompareJob,
+  model: ModelRole,
+  input: CompareInput,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<unknown> {
+  const label = `compare|${model}`;
+  const facts = input.facts ?? [];
+  if (job === 'read')
+    return readBook(
+      d,
+      b,
+      book,
+      (input.chapters ?? []).map((c) => [c]),
+      model,
+      o,
+      progress,
+    );
+  if (job === 'facts')
+    return Object.fromEntries(
+      await support(d, b, book, facts, model, label, o, refusals, progress),
+    );
+  if (job === 'check') {
+    const r = await checkCards(
+      d,
+      b,
+      book,
+      input.cards ?? [],
+      facts,
+      model,
+      label,
+      o,
+      refusals,
+      progress,
+    );
+    return {
+      kept: r.decided.kept.map((c) => c.id),
+      leftOut: r.decided.leftOut,
+      other: Object.fromEntries(r.other),
+      verdicts: Object.fromEntries(r.verdicts),
+      chapterVerdicts: Object.fromEntries(r.chapterVerdicts),
+    };
+  }
+  const w = await writeFacts(d, b, book, facts, model, label, o, progress);
+  return {
+    requests: w.requests,
+    unusable: w.unusable,
+    ...checkWritten(w.answers, facts, book, b, o),
+  };
+}
+
+/** Every model on the same job and input, side by side; one that fails doesn't stop the others. */
+export async function compareModels(
+  d: EngineDeps,
+  b: CardBookInput,
+  job: CompareJob,
+  models: ModelRole[],
+  input: CompareInput,
+  o: CardOptions,
+  progress: Progress = () => {},
+): Promise<Compared[]> {
+  const book = new CardBook(b.script, b.lang);
+  return Promise.all(
+    models.map(async (model) => {
+      const asked: Asked[] = [];
+      const refusals: CardRunReport['refusals'] = [];
+      const own: EngineDeps = {
+        ...d,
+        onAsk: (a) => {
+          asked.push(a);
+          d.onAsk?.(a);
+        },
+      };
+      try {
+        const result = await one(own, b, book, job, model, input, o, refusals, progress);
+        return { model, error: null, result, refusals, asked };
+      } catch (e) {
+        // A run stopped from outside (the budget) stops them all.
+        if (!['Refused', 'Unusable'].includes((e as Error).constructor.name)) throw e;
+        return { model, error: (e as Error).message, result: null, refusals, asked };
+      }
+    }),
+  );
+}

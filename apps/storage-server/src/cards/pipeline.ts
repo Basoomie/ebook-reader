@@ -118,12 +118,14 @@ export interface ReadCheck {
   leftOut: LeftOut[];
 }
 
-/** Chapters no answer covers: neither facts nor a "none" reason. */
-export function missedChapters(book: CardBook, answers: ReadAnswer[]): number[] {
+/** Chapters no answer covers: neither facts nor a "none" reason (of `given`, else of the book). */
+export function missedChapters(book: CardBook, answers: ReadAnswer[], given?: number[]): number[] {
   const seen = new Set<number>();
   for (const a of answers)
     for (const c of a.chapters) if (c.items.length || c.none !== '') seen.add(c.chapter);
-  return book.chapters.filter((c) => !seen.has(c.index)).map((c) => c.index);
+  return book.chapters
+    .map((c) => c.index)
+    .filter((c) => !seen.has(c) && (!given || given.includes(c)));
 }
 
 /**
@@ -137,8 +139,9 @@ export function checkRead(
   answers: ReadAnswer[],
   followUps: Map<number, { none: NoItems; items: RawFact[] }>,
   minQuoteForm: number,
+  given?: number[],
 ): ReadCheck {
-  const missed = missedChapters(book, answers);
+  const missed = missedChapters(book, answers, given);
   const perChapter = new Map<number, RawFact[]>();
   const none = new Map<number, NoItems>();
   for (const a of answers)

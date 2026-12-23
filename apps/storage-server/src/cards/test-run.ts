@@ -5,7 +5,11 @@
  *
  *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
  *                      [--lang en] [--setup two|mixed|opus] [--budget <usd>] [--look]
+ *   … --compare read|facts|check|write --models <a,b,…> [--chapters 2,4] [--input <json>]
  *
+ * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
+ * its { facts, cards }.
+
  * --look reads the book and prints its chapters and windows; it asks no model and needs no key.
  * Asking the models needs CARDS_TEST=1 and --budget: the most this copy may have spent in all
  * (every feature, every month). The copy's monthly limit is kept at what is left of it, so the
@@ -28,19 +32,20 @@ import { askedMetrics, Pump } from '../summaries/engine';
 import { modelOfRole } from '../summaries/specs';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
+import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
 import { CARD_SETUPS, runCards, type CardRun, type CardSetup } from './engine';
 import { DEFAULT_CARD_OPTIONS } from './pipeline';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
 
 export const CARDS_FEATURE = 'cards';
 
-function option(rest: string[], name: string): string | null {
+export function option(rest: string[], name: string): string | null {
   const at = rest.indexOf(name);
   return at >= 0 && rest[at + 1] !== undefined ? rest[at + 1] : null;
 }
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
-const clock = () => new Date().toLocaleTimeString('en-GB');
+export const usd = (n: number) => `$${n.toFixed(2)}`;
+export const clock = () => new Date().toLocaleTimeString('en-GB');
 
 /** The cards as a page to read and check: by chapter, then what was left out and why. */
 export function cardsListing(
@@ -111,12 +116,30 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   const lang = option(rest, '--lang') ?? 'en';
   const setup = (option(rest, '--setup') ?? 'two') as CardSetup;
   const look = rest.includes('--look');
+  const job = option(rest, '--compare') as CompareJob | null;
+  const compared = (option(rest, '--models') ?? '').split(',').filter(Boolean);
   if (!file || !title || !author) {
     console.error('Needs a book file, --title and --author.');
     return 1;
   }
   if (!CARD_SETUPS[setup]) {
     console.error(`No setup "${setup}": ${Object.keys(CARD_SETUPS).join(', ')}.`);
+    return 1;
+  }
+  if (job && (!COMPARE_JOBS.includes(job) || !compared.length)) {
+    console.error(`--compare needs a job (${COMPARE_JOBS.join(', ')}) and --models <a,b,…>.`);
+    return 1;
+  }
+  const inputFile = option(rest, '--input');
+  const input: CompareInput = {
+    ...(inputFile ? (JSON.parse(readFileSync(inputFile, 'utf8')) as CompareInput) : {}),
+    chapters: (option(rest, '--chapters') ?? '').split(',').filter(Boolean).map(Number),
+  };
+  if (
+    job &&
+    !(job === 'read' ? input.chapters : job === 'check' ? input.cards : input.facts)?.length
+  ) {
+    console.error('--compare read needs --chapters; the other jobs need --input <json>.');
     return 1;
   }
   const o = DEFAULT_CARD_OPTIONS;
@@ -164,9 +187,19 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   try {
     const core = new AiCore({ db: state.db, dbDir });
     const conf = CARD_SETUPS[setup];
-    const models = [
-      ...new Set([...conf.read, conf.writer, conf.checker, ...(conf.pairer ? [conf.pairer] : [])]),
-    ].map((r) => modelOfRole(r));
+    const models = (
+      job
+        ? compared
+        : [
+            ...new Set([
+              ...conf.read,
+              conf.writer,
+              conf.checker,
+              ...(conf.pairer ? [conf.pairer] : []),
+            ]),
+          ]
+    ).map((r) => modelOfRole(r));
+    const what = job ? `compare-${job}` : setup;
     const missing = [...new Set(models.map((m) => providerOf(m)))].filter((p) => !core.key(p));
     if (missing.length) {
       console.error(
@@ -176,7 +209,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     }
     core.registerFeature(CARDS_FEATURE, 'Anki cards (the measuring step)');
     core.registerModelUse((m) =>
-      CARD_MODELS.includes(m) ? ['Anki cards (the measuring step)'] : [],
+      CARD_MODELS.includes(m) || models.includes(m) ? ['Anki cards (the measuring step)'] : [],
     );
     // The budget is a total, not a monthly limit: the copy's monthly limit is what is left of it.
     const keepCap = (): number => {
@@ -203,14 +236,14 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       log: (m) => console.log(`[${clock()}] ${m}`),
     });
     const key = `${path.basename(file)}@${createHash('sha1').update(readFileSync(file)).digest('hex').slice(0, 12)}`;
-    const runId = `${key}|${setup}`;
+    const runId = `${key}|${what}`;
     const pump = new Pump(runner, runId, CARD_SPECS);
     cdb
       .prepare(
         `INSERT INTO test_runs (id, book_key, title, setup, state, started_at) VALUES (?, ?, ?, ?, 'running', ?)
          ON CONFLICT (id) DO UPDATE SET state = 'running', error = NULL, started_at = excluded.started_at, ended_at = NULL`,
       )
-      .run(runId, key, title, setup, Date.now());
+      .run(runId, key, title, what, Date.now());
     const end = (s: 'done' | 'stopped' | 'failed', error: string | null, json: string | null) =>
       cdb
         .prepare(
@@ -218,7 +251,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
         )
         .run(s, error, json, Date.now(), runId);
     console.log(
-      `[${clock()}] ${conf.label}. Spent so far ${usd(before)} of ${usd(budget)}. Stored answers are reused: nothing is asked twice.`,
+      `[${clock()}] ${job ? `Comparing ${job}: ${models.join(', ')}` : conf.label}. Spent so far ${usd(before)} of ${usd(budget)}. Stored answers are reused: nothing is asked twice.`,
     );
     pump.start();
     // A wait the run can't get past by itself (the cap, a key, a model) stops it with the reason.
@@ -230,21 +263,33 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       stopped = waitText(w);
       pump.stop();
     }, 3000);
-    try {
-      const run = await runCards(
-        { runner, pump, runId },
-        { key, title, author, lang, script },
-        conf,
-        setup,
-        o,
-        (step, done, total) =>
-          console.log(
-            `[${clock()}] ${step}: ${done} of ${total} · spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}`,
-          ),
+    const deps = { runner, pump, runId };
+    const theBook = { key, title, author, lang, script };
+    const progress = (step: string, done: number, total: number) =>
+      console.log(
+        `[${clock()}] ${step}: ${done} of ${total} · spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}`,
       );
+    const base = path.join(out, `${path.basename(file).replace(/\.[^.]+$/, '')}-${what}`);
+    mkdirSync(out, { recursive: true });
+    try {
+      if (job) {
+        const results = (await compareModels(deps, theBook, job, models, input, o, progress)).map(
+          ({ asked, ...r }) => ({ ...r, costs: askedMetrics(cdb, asked) }),
+        );
+        const text = JSON.stringify({ title, job, options: o, input, results }, null, 1);
+        writeFileSync(`${base}.json`, text);
+        end('done', null, text);
+        for (const r of results)
+          console.log(
+            `[${clock()}] ${r.model}: ${r.error ?? 'done'}, $${r.costs.costUsd.toFixed(4)}, ${r.costs.requests} requests, ${Math.round(r.costs.busySeconds)} s`,
+          );
+        console.log(
+          `[${clock()}] Done: the copy has spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}.\n${base}.json`,
+        );
+        return 0;
+      }
+      const run = await runCards(deps, theBook, conf, setup, o, progress);
       const costs = askedMetrics(cdb, run.asked);
-      mkdirSync(out, { recursive: true });
-      const base = path.join(out, `${path.basename(file).replace(/\.[^.]+$/, '')}-${setup}`);
       const json = JSON.stringify(
         { title, author, setup, run: { ...run, asked: undefined }, costs },
         null,
