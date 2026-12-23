@@ -39,6 +39,7 @@ import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
 import { readStage4ExtrasAsync, type Stage4Extras } from './stage4/snapshot4';
 import { crossBookHolds } from './stage4/rules28';
+import { TAKEN_OFF_REASON, putsBack } from './taken-off';
 import { LONG_AUTHOR_REASON, NAME_MAX_BYTES, calibreNameBytes } from './stage2-rules';
 import { fitTitle } from './title-fit';
 import { CALIBRE_AUTHOR_WORDS } from './calibre-names';
@@ -700,7 +701,8 @@ export class Stage2Batches {
           : null;
     let rows = this.db
       .prepare(
-        `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, evidence_json, created_at FROM proposed_changes
+        `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, evidence_json, created_at,
+                analysis_id, decided_by FROM proposed_changes
          WHERE stage = ${this.stage} AND library_id = ? AND state = 'proposed' AND class = 'auto'
            AND ${opts.analysisId ? 'analysis_id = ?' : '(analysis_id = ? OR decided_by IS NOT NULL)'}${
              // Stage 4: only the fields it writes (format and edition wait for stage 5), so a stage
@@ -722,6 +724,8 @@ export class Stage2Batches {
       new_json: string;
       evidence_json: string;
       created_at?: number;
+      analysis_id: string | null;
+      decided_by: string | null;
     }[];
     // Rules 28: one store record never goes to two books, also when a book was proposed again
     // after the series step's own hold (new arrivals).
@@ -838,6 +842,15 @@ export class Stage2Batches {
         // own program after the analysis is what it always was here: "changed in Calibre since
         // the analysis", counted for the pause (a mass change under a stage pauses it, lessons
         // 1); after a new analysis it is set aside as theirs when proposed.
+        // A store id a written change of another pass took off is never put back (taken-off.ts;
+        // read here, for the batch's books only: the plan runs every round).
+        if (
+          r.field === 'identifiers' &&
+          putsBack(this.db, { ...r, library_id: libraryId, calibre_uuid: uuid })
+        ) {
+          skip.push({ id: r.id, reason: TAKEN_OFF_REASON });
+          continue;
+        }
         const yours = yoursRow(this.db, libraryId, uuid, r.field);
         if (yours) {
           const sinceAnalysis = yours.source === 'calibre' && yours.since >= (r.created_at ?? 0);
