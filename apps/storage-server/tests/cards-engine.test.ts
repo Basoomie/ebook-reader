@@ -233,14 +233,23 @@ const FACTS = {
 /** Answers each step from the prompt, as a careful model would, with the slips the checks catch. */
 function standIn(
   log: Log,
-  o: { nothing?: boolean } = {},
+  o: { nothing?: boolean; cutOff?: boolean } = {},
 ): (p: 'anthropic' | 'openai') => ProviderClient {
+  const solFacts: Record<number, unknown[]> = {
+    0: [FACTS.nose, FACTS.pressure],
+    1: [FACTS.perfect, FACTS.sit, FACTS.relax, FACTS.softly],
+  };
   const answer = (input: CallInput): unknown => {
     const name = input.schema?.name ?? '';
     const u = input.user;
     const sol = input.model === MODELS.sol;
-    if (name === 'chapter_facts' && u.includes('READ THIS:'))
-      return { none: 'not_content', items: [] };
+    if (name === 'chapter_facts' && u.includes('READ THIS:')) {
+      // A chapter asked alone. Sol's are the chapters of its cut-off answer.
+      const ch = Number(/^=== Chapter (\d+):/m.exec(u)?.[1]);
+      return sol && solFacts[ch]
+        ? { none: '', items: solFacts[ch] }
+        : { none: 'not_content', items: [] };
+    }
     if (name === 'chapter_facts') {
       const given = [...u.matchAll(/^=== Chapter (\d+):/gm)].map((m) => Number(m[1]));
       if (o.nothing)
@@ -252,10 +261,7 @@ function standIn(
           })),
         };
       const per: Record<number, unknown[]> = sol
-        ? {
-            0: [FACTS.nose, FACTS.pressure],
-            1: [FACTS.perfect, FACTS.sit, FACTS.relax, FACTS.softly],
-          }
+        ? solFacts
         : { 0: [FACTS.nose, FACTS.plugged, FACTS.pressure, FACTS.invented], 1: [FACTS.perfect] };
       // Sol covers the acknowledgments; Sonnet (and Opus) leave them out and are asked again.
       return {
@@ -378,6 +384,20 @@ function standIn(
     listModels: async () => CARD_MODELS,
     call: async (input): Promise<CallResult> => {
       log.calls.push({ model: input.model, schema: input.schema?.name ?? '', user: input.user });
+      // Sol's answer for chapters 1 and 2 together is too long: cut off at the length limit.
+      if (
+        o.cutOff &&
+        input.model === MODELS.sol &&
+        input.schema?.name === 'chapter_facts' &&
+        input.user.includes('=== Chapter 1:') &&
+        !input.user.includes('READ THIS:')
+      )
+        return {
+          kind: 'invalid',
+          detail: 'length limit reached',
+          text: '{"chapters":[',
+          usage: { input: 2000, output: 64000, cacheRead: 0, cacheWrite: 0 },
+        };
       const json = answer(input);
       return {
         kind: 'answered',
@@ -397,7 +417,7 @@ function standIn(
   });
 }
 
-function env(log: Log, o: { nothing?: boolean } = {}) {
+function env(log: Log, o: { nothing?: boolean; cutOff?: boolean } = {}) {
   const { core } = makeAiCore({ keys: { read: () => 'key' }, providers: standIn(log, o) });
   core.registerFeature('cards', 'Anki cards');
   core.updateSettings({
@@ -568,5 +588,39 @@ describe('a run through the shared layer', () => {
       notContent: [2],
     });
     expect(log.calls.every((c) => c.schema === 'chapter_facts')).toBe(true);
+  });
+
+  it('a reading answer cut off at the length limit: its chapters are read alone, and the cards are the same', async () => {
+    const whole = env({ calls: [] });
+    const expected = await runCards(
+      { runner: whole.runner, pump: pumpOf(whole.runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { cutOff: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.two,
+      'two',
+      OPTIONS,
+    );
+    expect(run.report.read.sol).toMatchObject({
+      extracted: 6,
+      facts: 6,
+      missedChapters: [1, 2],
+      windowsUnusable: 1,
+      notContent: [2],
+    });
+    expect(run.report.read.sonnet).toMatchObject({ missedChapters: [2], windowsUnusable: 0 });
+    expect(run.facts).toEqual(expected.facts);
+    expect(run.cards).toEqual(expected.cards);
+    // The cut-off answer was asked once; Sol then read chapters 1 and 2 alone.
+    const sol = log.calls.filter((c) => c.model === MODELS.sol && c.schema === 'chapter_facts');
+    expect(sol.filter((c) => c.user.includes('READ THIS:')).length).toBe(2);
+    expect(sol.length).toBe(4);
   });
 });

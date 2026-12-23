@@ -100,6 +100,8 @@ export interface ReadCheck {
   quoteNotFound: number;
   /** Chapters the window answers left out (asked again alone). */
   missedChapters: number[];
+  /** Of those, the chapters with no answer even alone: the reader has not read them. */
+  unread: number[];
   /** Chapters the reader called "nothing worth remembering" / "not content". */
   nothing: number[];
   notContent: number[];
@@ -147,6 +149,7 @@ export function checkRead(
     extracted: 0,
     quoteNotFound: 0,
     missedChapters: missed,
+    unread: missed.filter((ch) => !followUps.has(ch)),
     nothing: [...none].filter(([, v]) => v === 'nothing_worth_remembering').map(([k]) => k),
     notContent: [...none].filter(([, v]) => v === 'not_content').map(([k]) => k),
     leftOut: [],

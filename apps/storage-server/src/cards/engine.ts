@@ -117,6 +117,8 @@ export interface CardRunReport {
       quoteNotFound: number;
       facts: number;
       missedChapters: number[];
+      /** Reading requests with no usable answer (cut off at the length limit, …): their chapters were asked alone. */
+      windowsUnusable: number;
       nothing: number[];
       notContent: number[];
     }
@@ -177,7 +179,12 @@ async function askAll<E>(
   );
 }
 
-/** One reader: the windows, the chapters it left out, the quote check. */
+/**
+ * One reader: the windows, the chapters it left out, the quote check. A window with no usable
+ * answer (a long one can be cut off at the model's length limit) is not the end: its chapters are
+ * asked alone, like the chapters an answer left out. A chapter with no answer even alone stops the
+ * run: cards are never made from a book a reader has only partly read.
+ */
 async function readBook(
   d: EngineDeps,
   b: CardBookInput,
@@ -186,8 +193,9 @@ async function readBook(
   role: ModelRole,
   o: CardOptions,
   progress: Progress,
-): Promise<ReadCheck> {
+): Promise<ReadCheck & { windowsUnusable: number }> {
   let done = 0;
+  let windowsUnusable = 0;
   const step = `reading (${role})`;
   progress(step, 0, windows.length);
   const answers = await Promise.all(
@@ -200,11 +208,19 @@ async function readBook(
         readEvidence(b, book, w),
       );
       progress(step, ++done, windows.length);
-      return usable(a, READ_SPEC.stage) as unknown as ReadAnswer;
+      if (a.state === 'blocked') throw new Refused(READ_SPEC.stage, a.model);
+      if (a.state !== 'answered' || !a.answer) {
+        windowsUnusable++;
+        return { chapters: [] } as ReadAnswer;
+      }
+      return a.answer as unknown as ReadAnswer;
     }),
   );
   const first = checkRead(role, modelOfRole(role), book, answers, new Map(), o.minQuoteForm);
   const follow = new Map<number, { none: NoItems; items: RawFact[] }>();
+  let alone = 0;
+  if (first.missedChapters.length)
+    progress(`${step}, chapters alone`, 0, first.missedChapters.length);
   await Promise.all(
     first.missedChapters.map(async (ch) => {
       const a = await ask(
@@ -214,11 +230,20 @@ async function readBook(
         `${b.key}#${ch}`,
         readChapterEvidence(b, book, ch),
       );
+      progress(`${step}, chapters alone`, ++alone, first.missedChapters.length);
+      if (a.state === 'blocked') throw new Refused(READ_CHAPTER_SPEC.stage, a.model);
       if (a.state === 'answered' && a.answer)
         follow.set(ch, a.answer as unknown as { none: NoItems; items: RawFact[] });
     }),
   );
-  return checkRead(role, modelOfRole(role), book, answers, follow, o.minQuoteForm);
+  const checked = checkRead(role, modelOfRole(role), book, answers, follow, o.minQuoteForm);
+  if (checked.unread.length)
+    throw new Unusable(
+      READ_CHAPTER_SPEC.stage,
+      modelOfRole(role),
+      `chapters ${checked.unread.join(', ')} unread`,
+    );
+  return { ...checked, windowsUnusable };
 }
 
 /** The support check of `facts` by `checker`: the passage, then the whole chapter for "partly". */
@@ -292,7 +317,7 @@ export async function runCards(
   const leftOut: LeftOut[] = [];
 
   // 1. Read: every reader, side by side. A reader that refuses is out for the whole book.
-  const read: Record<string, ReadCheck> = {};
+  const read: Record<string, ReadCheck & { windowsUnusable: number }> = {};
   const roles: ModelRole[] = [];
   await Promise.all(
     conf.read.map(async (role) => {
@@ -489,6 +514,7 @@ export async function runCards(
             quoteNotFound: read[r].quoteNotFound,
             facts: read[r].facts.length,
             missedChapters: read[r].missedChapters,
+            windowsUnusable: read[r].windowsUnusable,
             nothing: read[r].nothing,
             notContent: read[r].notContent,
           },

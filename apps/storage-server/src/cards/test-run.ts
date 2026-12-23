@@ -56,7 +56,7 @@ export function cardsListing(
   );
   for (const [role, x] of Object.entries(r.read))
     lines.push(
-      `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept; nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]`,
+      `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept; nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]${x.missedChapters.length ? `; chapters asked again alone [${x.missedChapters.join(', ')}]${x.windowsUnusable ? ` (${x.windowsUnusable} reading requests gave no usable answer)` : ''}` : ''}`,
     );
   lines.push(
     `- cross-check: ${r.cross.confirmed} found by both, ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict): ${r.cross.facts} facts`,
