@@ -30,7 +30,8 @@ export interface MoveTarget {
 }
 
 export interface MoveHandoff {
-  kind: 'rebound' | 'swapped' | 'no-source';
+  /** kept: a finished earlier move (move-batches.ts `finish`): both reader books stay as they are. */
+  kind: 'rebound' | 'swapped' | 'no-source' | 'kept';
   /** The Calibre source row that moved (rebound) or that held the data before the swap. */
   sourceId?: string;
   /** The reader book with the user's data (it stays the same book). */
