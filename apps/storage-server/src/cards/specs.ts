@@ -14,7 +14,7 @@ import type { AiEffort, AiStageSpec } from '../ai/types';
 import { MODELS, modelOfRole, type ModelRole } from '../summaries/specs';
 import { FACT_KINDS, type FactKind, type Importance } from './types';
 
-export const CARDS_PROMPT_VERSION = 'c1.1';
+export const CARDS_PROMPT_VERSION = 'c1.2';
 const EFFORT: AiEffort = 'high';
 
 /** A role's task is "cards.<role>" (the summaries' short names, or a model id). */
@@ -63,13 +63,14 @@ export interface ReadAnswer {
 const factSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['kind', 'topic', 'importance', 'text', 'quote'],
+  // The quote comes before the text: the passage is copied first, then only what it says is stated.
+  required: ['kind', 'topic', 'importance', 'quote', 'text'],
   properties: {
     kind: { type: 'string', enum: FACT_KINDS },
     topic: { type: 'string' },
     importance: { type: 'integer', enum: [1, 2, 3] },
-    text: { type: 'string' },
     quote: { type: 'string' },
+    text: { type: 'string' },
   },
 };
 
@@ -99,17 +100,19 @@ const READ_RULES = `Kinds:
 - study: a study, experiment or case the book describes. Give its parts as separate items of kind study: what was done; what was found; what the author concludes from it (as far as the book gives each).
 - mechanism: why or how something happens (cause and effect), as the book explains it.
 - comparison: a difference between two things the book tells apart. One item per difference.
-- step: one step of an ordered procedure or technique the book teaches. One item per step, in the book's order.
+- step: one step of an ordered procedure or technique the book teaches. One item per step, in the book's order. Name the procedure; number a step only when the book does.
 - action: something the book tells the reader to do, with the situation or goal it is for.
 - model: a framework or principle with parts. One item for what it says as a whole, one per part.
 
 Rules:
 ${NEVER_INVENT}
-- Each item states one thing, in one sentence as a rule: one result, one reason, one difference, one step, one piece of advice. Two things are two items, even when the book gives them in one sentence; a shared topic keeps them together. Each can be asked and answered, and reads on its own: name what it is about; no "this", "it", "the study" or "he" pointing at something the item doesn't name.
+- Work item by item: first copy the passage (quote), then state what that passage says (text). The text says nothing the quote doesn't: only the name of the person, study, group or technique it is about may come from elsewhere in the chapter. When you want to say more, that is another item with a quote of its own.
+- Each item states one thing, in one sentence: one result, one reason, one difference, one step, one piece of advice. Two things are two items, even when the book gives them in one sentence; a shared topic keeps them together. Never sum up a paragraph in one item, and never link two statements with "so", "because", "which", "after" or "like" unless the quote links them that way. Each can be asked and answered, and reads on its own: name what it is about and whom it was seen in; no "this", "it", "the study" or "he" pointing at something the item doesn't name.
+- Before you go on to the next item, compare the text with the quote once more: every "most", "some", "many", "often", "may", "seemed", "about" and "up to" of the quote is still there, and nobody is credited with a sentence that is the author's.
 - Worth remembering only: ideas, results, explanations, techniques and advice. Not the story around them (scenes, travel, what people looked like, the author's day), not filler, not a point the book repeats (give it once, where the book makes it best). A chapter may have many items or none. There is no target number: never pad, and never leave out something worth remembering. Go through the chapter from its first paragraph to its last. The chapter's own line of thought counts as much as its studies and numbers: what it says is wrong or misunderstood, what causes it, what it says helps and why, and what it concludes.
 - topic: a short label in the book's own words (2 to 6 words) for the study, procedure, comparison or model an item belongs to; items of the same one carry exactly the same label. "" for an item that stands alone.
 - importance: 3 = central to the book (its main ideas, and the advice it most wants followed); 2 = supports a main idea; 1 = a detail worth keeping.
-- quote: a passage copied exactly, character for character, from that chapter: one continuous passage of about 8 to 40 words, no ellipsis, no changes. It must show everything the item says; an item whose parts no single passage shows is more than one item.
+- quote: a passage copied exactly, character for character, from that chapter: one continuous passage of about 8 to 60 words, no ellipsis, no changes, whole sentences where you can.
 - none: "" for a chapter with items; "nothing_worth_remembering" for a chapter of the book's content that holds nothing worth remembering; "not_content" for one that isn't the book's content (a contents page, a part title, acknowledgements, notes, an advertisement). Both without items.
 - Use the chapter numbers given in the text. Write the items in the book's language.`;
 
@@ -276,7 +279,7 @@ export const PAIR_SPEC: AiStageSpec<PairEvidence, ModelRole> = {
 export type Verdict = 'supported' | 'partly' | 'not_supported';
 const VERDICTS: Verdict[] = ['supported', 'partly', 'not_supported'];
 
-const VERDICT_RULES = `Check every detail: the numbers and units, the names, the conditions, and above all these two, which are easy to miss. Limits: compare the claim with the text word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like; a claim that drops one, adds one, or says of a whole group what the text says of some of it, is not supported. Speaker: whose statement or finding is it in the text? One the text makes in its own voice is not that of a person it quotes nearby, and what someone did is not what they advised; a claim that gives it to the wrong person is not supported. differs: the words of the claim that the text doesn't have that way, in a few words; "" when there are none. Fill it in before the verdict. supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
+const VERDICT_RULES = `Check every detail: the numbers and units, the names, the conditions, and above all these two, which are easy to miss. Limits: compare the claim with the text word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like; a claim that drops one, adds one, or says of a whole group what the text says of some of it, is not supported. Speaker: whose statement or finding is it in the text? One the text makes in its own voice is not that of a person it quotes nearby, and what someone did is not what they advised; a claim that gives it to the wrong person is not supported. parts: before anything else take the claim apart into every separate thing it says (who; what; of whom or how many of them; how often or how surely; when, in what order and for how long; why, or what leads to what) and give for each the words of the text that state it, copied exactly (book), or "" when no words do. Whenever the claim joins two things ("so", "because", "which", "after", "like", a list), the link is a part of its own: the text must link the same two things the same way. differs: the parts whose words in the text say less, more or something else than the claim does, in a few words; "" when there are none. Fill it in before the verdict; when it isn't empty the verdict isn't supported. supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
 
 const verdictSchema = {
   type: 'object',
@@ -288,9 +291,18 @@ const verdictSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'differs', 'verdict'],
+        required: ['id', 'parts', 'differs', 'verdict'],
         properties: {
           id: { type: 'string' },
+          parts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['says', 'book'],
+              properties: { says: { type: 'string' }, book: { type: 'string' } },
+            },
+          },
           differs: { type: 'string' },
           verdict: { type: 'string', enum: VERDICTS },
         },
