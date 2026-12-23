@@ -28,12 +28,19 @@ function git(args, opts = {}) {
 }
 
 /** The lock's commit and what it says, or null when there is none. */
-export function readLock(remote) {
+export function readLock(remote, again = true) {
   const line = git(['ls-remote', remote, LOCK_REF]);
   if (!line) return null;
   const sha = line.split(/\s+/)[0];
-  // The commit's message is read after fetching it (a few hundred bytes).
-  git(['fetch', '--quiet', '--no-tags', remote, `+${LOCK_REF}:${LOCK_REF}`]);
+  // The commit's message is read after fetching it (a few hundred bytes). The holder may release
+  // the lock between the two reads (2026-12-23: a waiting push stopped with "couldn't find remote
+  // ref"): then it is read again once (none means free; a new holder is read as such).
+  try {
+    git(['fetch', '--quiet', '--no-tags', remote, `+${LOCK_REF}:${LOCK_REF}`]);
+  } catch (e) {
+    if (!again) throw e;
+    return readLock(remote, false);
+  }
   const msg = git(['log', '-1', '--format=%B', sha]);
   const field = (k) => (msg.match(new RegExp(`^${k}: (.*)$`, 'm')) || [])[1] || '';
   return {
