@@ -62,6 +62,11 @@ export interface StatsSummary {
   wordSpeed?: number;
   manualWords?: number;
   wordSeconds?: number;
+  /** Picture reader: only when the period has sessions read there (counted in pages). */
+  pages?: number;
+  pageSpeed?: number;
+  pageSeconds?: number;
+  pageChars?: number;
 }
 
 export type SummaryKey =
@@ -72,7 +77,9 @@ export type SummaryKey =
   | 'lookups'
   | 'daysRead'
   | 'words'
-  | 'wordSpeed';
+  | 'wordSpeed'
+  | 'pages'
+  | 'pageSpeed';
 
 interface StatsBundle {
   statEntriesFromRecords(records: StatsRecord[]): StatEntry[];

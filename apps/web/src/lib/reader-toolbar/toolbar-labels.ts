@@ -133,7 +133,12 @@ export const TOP_LABELS: Record<TopId, ToolbarLabel> = {
     name: 'Zen mode',
     description: 'Hides or shows the bottom bar. Key Z, or a two-finger tap.'
   },
-  library: { name: 'Library', description: 'Opens the Library.' }
+  library: { name: 'Library', description: 'Opens the Library.' },
+  otherReader: {
+    name: 'Open in the other reader',
+    description:
+      'Opens the book in the picture reader, or back in the text reader, and remembers it for that book. Library books only; in the text reader, books with pictures.'
+  }
 };
 
 export const BOTTOM_LABELS: Record<BottomId, ToolbarLabel> = {

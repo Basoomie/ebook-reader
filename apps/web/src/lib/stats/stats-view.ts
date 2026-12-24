@@ -69,6 +69,37 @@ export function wordSpeed(totals: WordTotals): number {
   return totals.speedSeconds > 0 ? Math.round((60 * totals.speedWords) / totals.speedSeconds) : 0;
 }
 
+/**
+ * Picture reader (docs/design/picture-reader.md section 7): reading counted in pages, kept
+ * apart from characters and words. `chars` is the text of those pages, where a book has any.
+ */
+export interface PageTotals {
+  pages: number;
+  chars: number;
+  /** Time and pages the pages an hour are computed from (no completions). */
+  speedSeconds: number;
+  speedPages: number;
+}
+
+export function emptyPageTotals(): PageTotals {
+  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0 };
+}
+
+/** Pages an hour (rounded); 0 without time. */
+export function pageSpeed(totals: PageTotals): number {
+  return totals.speedSeconds > 0 ? Math.round((3600 * totals.speedPages) / totals.speedSeconds) : 0;
+}
+
+function addPages(totals: PageTotals, entry: StatEntry): void {
+  if (entry.excluded || entry.pages === undefined) return;
+  totals.pages += entry.pages;
+  totals.chars += entry.chars;
+  if (entry.source !== 'completion') {
+    totals.speedSeconds += entry.seconds;
+    totals.speedPages += entry.pages;
+  }
+}
+
 export interface StatsFilter {
   device: string | null;
   library: string | null;
@@ -102,6 +133,15 @@ export interface StatsSummary {
   manualWords?: number;
   /** The word books' reading time (seconds; part of `seconds`). */
   wordSeconds?: number;
+  /**
+   * Picture reader: only when the filtered reading has sessions read there. Their pages,
+   * pages an hour, reading time (seconds; part of `seconds`) and the characters of their
+   * pages' text (never part of `chars` or `speed`).
+   */
+  pages?: number;
+  pageSpeed?: number;
+  pageSeconds?: number;
+  pageChars?: number;
 }
 
 export interface StatsBookRow {
@@ -119,6 +159,10 @@ export interface StatsBookRow {
   /** English library part G: a book counted in words: its words read and words per minute. */
   words?: number;
   wordSpeed?: number;
+  /** Picture reader: a book read there: its pages, pages an hour and page-text characters. */
+  pages?: number;
+  pageSpeed?: number;
+  pageChars?: number;
 }
 
 export interface StatsDayRow {
@@ -126,6 +170,8 @@ export interface StatsDayRow {
   totals: StatTotals;
   /** English library part G: the day's words, only when a book counted in words was read. */
   words?: WordTotals;
+  /** Picture reader: the day's pages, only when something was read there. */
+  pages?: PageTotals;
   /** Every entry of the day (excluded sessions too, so they can be restored), in time order. */
   entries: StatEntry[];
 }
@@ -137,6 +183,8 @@ export interface HeatmapRow {
   charactersRead: number;
   /** English library part G: a book counted in words (then charactersRead stays 0). */
   wordsRead?: number;
+  /** Picture reader: pages read there (their time is in readingTime, no characters). */
+  pagesRead?: number;
 }
 
 export interface StatsView {
@@ -147,6 +195,8 @@ export interface StatsView {
   heatmapDays: Map<string, StatTotals>;
   /** English library part G: per-day words over all time, only days with word reading. */
   heatmapWords: Map<string, WordTotals>;
+  /** Picture reader: per-day pages over all time, only days with reading there. */
+  heatmapPages: Map<string, PageTotals>;
   /** The heatmap's input: one row per book and day (filters applied, all time), by date. */
   heatmapRows: HeatmapRow[];
 }
@@ -206,7 +256,8 @@ function addCounted(
 ): void {
   if (entry.excluded) return;
   const e = inManualCompletion(entry, readThroughs) ? { ...entry, chars: 0 } : entry;
-  if (ratio === null) {
+  // A picture reader session counts in pages whatever its book's unit (aggregate.ts).
+  if (ratio === null || e.pages !== undefined) {
     addToTotals(totals, e);
     return;
   }
@@ -232,7 +283,13 @@ export function buildStatsView(input: StatsViewInput): StatsView {
   const heatmapDays = new Map<string, StatTotals>();
   const heatmapRowMap = new Map<string, HeatmapRow>();
   const dayMap = new Map<string, StatsDayRow>();
-  const bookMap = new Map<string, StatsBookRow & { totals: StatTotals; wordTotals: WordTotals }>();
+  const bookMap = new Map<
+    string,
+    StatsBookRow & { totals: StatTotals; wordTotals: WordTotals; pageTotals: PageTotals | null }
+  >();
+  // Picture reader: pages, apart (only shown when there are any).
+  const heatmapPages = new Map<string, PageTotals>();
+  let pageSummary: PageTotals | null = null;
   const summary = emptyTotals();
   // English library part G: books counted in words, apart (only shown when there are any).
   const heatmapWords = new Map<string, WordTotals>();
@@ -263,7 +320,8 @@ export function buildStatsView(input: StatsViewInput): StatsView {
         completed: false,
         manual: false,
         totals: emptyTotals(),
-        wordTotals: emptyWordTotals()
+        wordTotals: emptyWordTotals(),
+        pageTotals: null
       };
       bookMap.set(bookId, row);
     }
@@ -275,6 +333,12 @@ export function buildStatsView(input: StatsViewInput): StatsView {
     let heat = heatmapDays.get(entry.day);
     if (!heat) heatmapDays.set(entry.day, (heat = emptyTotals()));
     addCounted(heat, entry, readThroughs, ratio, () => heatWordsOf(entry.day));
+    const paged = entry.pages !== undefined && !entry.excluded;
+    if (paged) {
+      let heatPages = heatmapPages.get(entry.day);
+      if (!heatPages) heatmapPages.set(entry.day, (heatPages = emptyPageTotals()));
+      addPages(heatPages, entry);
+    }
     if (!entry.excluded) {
       const key = `${entry.bookId}|${entry.day}`;
       let row = heatmapRowMap.get(key);
@@ -288,7 +352,9 @@ export function buildStatsView(input: StatsViewInput): StatsView {
         heatmapRowMap.set(key, row);
       }
       if (entry.source !== 'completion') row.readingTime += entry.seconds;
-      if (!inManualCompletion(entry, readThroughs)) {
+      if (entry.pages !== undefined) {
+        row.pagesRead = (row.pagesRead ?? 0) + entry.pages;
+      } else if (!inManualCompletion(entry, readThroughs)) {
         if (ratio === null) row.charactersRead += entry.chars;
         else row.wordsRead = (row.wordsRead ?? 0) + entry.chars * ratio;
       }
@@ -301,9 +367,14 @@ export function buildStatsView(input: StatsViewInput): StatsView {
     const dayRow = day;
     addCounted(day.totals, entry, readThroughs, ratio, () => (dayRow.words ??= emptyWordTotals()));
     addCounted(summary, entry, readThroughs, ratio, summaryWords);
+    if (paged) {
+      addPages((dayRow.pages ??= emptyPageTotals()), entry);
+      addPages((pageSummary ??= emptyPageTotals()), entry);
+    }
     if (!entry.excluded) {
       const row = bookRow(entry.bookId);
       addCounted(row.totals, entry, readThroughs, ratio, () => row.wordTotals);
+      if (paged) addPages((row.pageTotals ??= emptyPageTotals()), entry);
     }
   }
 
@@ -389,11 +460,11 @@ export function buildStatsView(input: StatsViewInput): StatsView {
     .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   // A day counts as read when something was tracked (a manual completion alone isn't reading).
   const daysRead = days.filter((d) =>
-    d.entries.some((e) => !e.excluded && (e.seconds > 0 || e.chars > 0))
+    d.entries.some((e) => !e.excluded && (e.seconds > 0 || e.chars > 0 || (e.pages ?? 0) > 0))
   ).length;
 
   const bookRows = [...bookMap.values()]
-    .map(({ totals, wordTotals, ...row }) => ({
+    .map(({ totals, wordTotals, pageTotals, ...row }) => ({
       ...row,
       seconds: totals.seconds,
       chars: totals.chars,
@@ -401,10 +472,23 @@ export function buildStatsView(input: StatsViewInput): StatsView {
       lookups: totals.lookups,
       ...(ratioOf(books, row.bookId) !== null
         ? { words: Math.round(wordTotals.words), wordSpeed: wordSpeed(wordTotals) }
+        : {}),
+      ...(pageTotals
+        ? {
+            pages: pageTotals.pages,
+            pageSpeed: pageSpeed(pageTotals),
+            pageChars: pageTotals.chars
+          }
         : {})
     }))
     .filter(
-      (row) => row.seconds > 0 || row.chars > 0 || !!row.words || row.completed || row.lookups > 0
+      (row) =>
+        row.seconds > 0 ||
+        row.chars > 0 ||
+        !!row.words ||
+        !!row.pages ||
+        row.completed ||
+        row.lookups > 0
     )
     .sort((a, b) => b.seconds - a.seconds || b.chars - a.chars || a.title.localeCompare(b.title));
 
@@ -424,15 +508,29 @@ export function buildStatsView(input: StatsViewInput): StatsView {
             manualWords: Math.round(manualWords),
             wordSeconds: wordSummary.speedSeconds
           }
-        : {})
+        : {}),
+      ...pageSummaryFields(pageSummary)
     },
     books: bookRows,
     days,
     heatmapDays,
     heatmapWords,
+    heatmapPages,
     heatmapRows: [...heatmapRowMap.values()].sort((a, b) =>
       a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0
     )
+  };
+}
+
+function pageSummaryFields(
+  totals: PageTotals | null
+): Pick<StatsSummary, 'pages' | 'pageSpeed' | 'pageSeconds' | 'pageChars'> {
+  if (!totals) return {};
+  return {
+    pages: totals.pages,
+    pageSpeed: pageSpeed(totals),
+    pageSeconds: totals.speedSeconds,
+    pageChars: totals.chars
   };
 }
 

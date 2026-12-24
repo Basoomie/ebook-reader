@@ -26,7 +26,7 @@
   /** Saves a correction; false when it couldn't be saved. */
   export let correct: (
     entry: StatEntry,
-    value: { seconds: number; chars: number }
+    value: { seconds: number; chars: number; pages?: number }
   ) => Promise<boolean>;
   export let exclude: (entry: StatEntry) => void;
   export let clearFix: (entry: StatEntry) => void;
@@ -38,7 +38,14 @@
 
   let page = 1;
   let open = new Set<string>(days[0] ? [days[0].day] : []);
-  let editing: { id: string; minutes: string; chars: string; error: string } | null = null;
+  let editing: {
+    id: string;
+    minutes: string;
+    chars: string;
+    /** Picture reader sessions: their pages are corrected, not their characters. */
+    pages: string;
+    error: string;
+  } | null = null;
   let root: HTMLElement;
 
   $: pages = Math.max(1, Math.ceil(days.length / PER_PAGE));
@@ -68,6 +75,17 @@
     return `${n} session${n === 1 ? '' : 's'}`;
   }
 
+  function pageCount(n: number): string {
+    return `${formatNumber(n)} page${n === 1 ? '' : 's'}`;
+  }
+
+  /** A session's numbers: time and characters, or time and pages when read in the picture reader. */
+  function figures(seconds: number, chars: number, pages: number | undefined): string {
+    return pages !== undefined
+      ? `${formatDuration(seconds)} · ${pageCount(pages)}`
+      : `${formatDuration(seconds)} · ${formatNumber(chars)}`;
+  }
+
   function lookups(n: number): string {
     return `${formatNumber(n)} lookup${n === 1 ? '' : 's'}`;
   }
@@ -77,6 +95,7 @@
       id: entry.id,
       minutes: String(Math.round((entry.seconds / 60) * 10) / 10),
       chars: String(entry.chars),
+      pages: String(entry.pages ?? 0),
       error: ''
     };
   }
@@ -84,13 +103,19 @@
   async function saveEdit(entry: StatEntry) {
     if (!editing) return;
     const minutes = Number(editing.minutes.trim().replace(',', '.'));
-    const chars = parseCount(editing.chars);
-    if (!Number.isFinite(minutes) || minutes < 0 || chars === null) {
-      editing = { ...editing, error: 'Enter minutes and characters as numbers of 0 or more.' };
+    const paged = entry.pages !== undefined;
+    const chars = paged ? entry.chars : parseCount(editing.chars);
+    const pages = paged ? parseCount(editing.pages) : null;
+    if (!Number.isFinite(minutes) || minutes < 0 || chars === null || (paged && pages === null)) {
+      editing = {
+        ...editing,
+        error: `Enter minutes and ${paged ? 'pages' : 'characters'} as numbers of 0 or more.`
+      };
       return;
     }
     const seconds = entry.source === 'completion' ? 0 : Math.round(minutes * 60);
-    if (await correct(entry, { seconds, chars })) editing = null;
+    const value = { seconds, chars, ...(paged && pages !== null ? { pages } : {}) };
+    if (await correct(entry, value)) editing = null;
   }
 
   function cancelOnEscape(ev: KeyboardEvent) {
@@ -121,9 +146,12 @@
       >
         <h3 class="c-day-date">{formatDay(day.day, currentYear)}</h3>
         <span class="c-day-sum">
-          <b>{formatDuration(day.totals.seconds)}</b> ·
-          <b>{formatNumber(day.totals.chars)}</b> characters{#if day.totals.lookups}
-            · {lookups(day.totals.lookups)}{/if} · {sessionCount(day)}
+          <b>{formatDuration(day.totals.seconds)}</b>{#if day.totals.chars || !day.pages}{' · '}<b
+              >{formatNumber(day.totals.chars)}</b
+            > characters{/if}{#if day.pages}{' · '}<b>{formatNumber(day.pages.pages)}</b>
+            pages{/if}{#if day.totals.lookups}{' · '}{lookups(day.totals.lookups)}{/if} · {sessionCount(
+            day
+          )}
         </span>
         <span class="c-chev" aria-hidden="true">›</span>
       </button>
@@ -147,15 +175,17 @@
               </div>
               <div class="c-figures" data-testid="stats-entry-numbers">
                 <span class:line-through={entry.excluded}>
-                  {formatDuration(entry.seconds)} · {formatNumber(entry.chars)}
+                  {figures(entry.seconds, entry.chars, entry.pages)}
                 </span>
                 {#if entry.lookups}
                   <span class="block text-xs text-c-muted">{lookups(entry.lookups)}</span>
                 {/if}
                 {#if entry.recorded}
                   <span class="block text-xs text-c-muted" data-testid="stats-entry-corrected">
-                    Corrected (recorded {formatDuration(entry.recorded.seconds)} · {formatNumber(
-                      entry.recorded.chars
+                    Corrected (recorded {figures(
+                      entry.recorded.seconds,
+                      entry.recorded.chars,
+                      entry.recorded.pages
                     )})
                   </span>
                 {/if}
@@ -245,16 +275,29 @@
                       />
                     </label>
                   {/if}
-                  <label class="flex flex-col gap-1 text-sm text-c-muted">
-                    Characters
-                    <input
-                      class="c-input w-36"
-                      inputmode="numeric"
-                      bind:value={editing.chars}
-                      on:keydown={cancelOnEscape}
-                      data-testid="stats-correct-chars"
-                    />
-                  </label>
+                  {#if entry.pages !== undefined}
+                    <label class="flex flex-col gap-1 text-sm text-c-muted">
+                      Pages
+                      <input
+                        class="c-input w-36"
+                        inputmode="numeric"
+                        bind:value={editing.pages}
+                        on:keydown={cancelOnEscape}
+                        data-testid="stats-correct-pages"
+                      />
+                    </label>
+                  {:else}
+                    <label class="flex flex-col gap-1 text-sm text-c-muted">
+                      Characters
+                      <input
+                        class="c-input w-36"
+                        inputmode="numeric"
+                        bind:value={editing.chars}
+                        on:keydown={cancelOnEscape}
+                        data-testid="stats-correct-chars"
+                      />
+                    </label>
+                  {/if}
                   <button class="c-btn c-btn-primary px-4" type="submit">Save</button>
                   <button
                     class="c-btn c-btn-secondary px-4"

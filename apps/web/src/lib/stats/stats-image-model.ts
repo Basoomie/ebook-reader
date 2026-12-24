@@ -105,7 +105,9 @@ export function chartFor(view: StatsView, period: StatsPeriod, today: string) {
     for (const day of view.days) {
       if (day.day !== period.from) continue;
       for (const e of day.entries) {
+        // Picture reader sessions count in pages: their page text is no part of it either.
         if (e.excluded || e.startedAt === null || wordBooks.has(e.bookId)) continue;
+        if (e.pages !== undefined) continue;
         values[new Date(e.startedAt).getHours()] += e.chars;
       }
     }
@@ -242,7 +244,7 @@ export function buildStatsImageModel(input: StatsImageInput): StatsImageModel {
     if (elapsed > 0) daysRead = `${s.daysRead} / ${elapsed}`;
   }
   const completedBooks = view.books.filter((b) => b.completed);
-  const booksRead = view.books.filter((b) => b.seconds > 0 || b.chars > 0).length;
+  const booksRead = view.books.filter((b) => b.seconds > 0 || b.chars > 0 || !!b.pages).length;
   return {
     header: 'ッツ READER',
     period: periodLabel(period),
