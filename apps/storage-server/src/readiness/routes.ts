@@ -3,6 +3,7 @@ import { DEFAULT_AI_SETTINGS } from '../ai/settings';
 import { getAuth } from '../api/auth';
 import { DEFAULT_BOOKMETER_SETTINGS } from '../bookmeter/settings';
 import { DEFAULT_SETTINGS as DEFAULT_CLEANUP_SETTINGS } from '../cleanup/settings';
+import { DEFAULT_DISCORD_STATUS_SETTINGS } from '../discord-status/settings';
 import { DEFAULT_HARDCOVER_SETTINGS } from '../hardcover/settings';
 import { DEFAULT_NATIVELY_SETTINGS } from '../natively/settings';
 import { defaultSettings as defaultNotificationSettings } from '../notifications/settings';
@@ -32,6 +33,7 @@ export function storeDefaults(): Record<StoreId, unknown> {
     ocr: DEFAULT_OCR_SETTINGS,
     summaries: DEFAULT_SUMMARY_SETTINGS,
     notifications: defaultNotificationSettings(),
+    discordStatus: DEFAULT_DISCORD_STATUS_SETTINGS,
   };
 }
 

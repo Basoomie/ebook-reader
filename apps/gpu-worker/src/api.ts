@@ -169,6 +169,15 @@ export interface ServerApiOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface DiscordAnswer {
+  rev: string;
+  applicationId: string;
+  activity: { details: string; state?: string; startedAt: number } | null;
+  serverNow: number;
+  expireSeconds: number;
+  check: { id: string; applicationId: string } | null;
+}
+
 export class ServerApi {
   private readonly base: string;
   private readonly token: string;
@@ -256,6 +265,23 @@ export class ServerApi {
    * The next job of one of `kinds` (WP17: the kinds this PC can run now). `lane` 'cpu' (1.5.4):
    * a book of text pages to read beside the manga being read.
    */
+  /** The Discord status (1.7.0): what to show now, held open until it changes. */
+  async discordNext(input: {
+    known: string | null;
+    state: string;
+    wait: number;
+  }): Promise<DiscordAnswer> {
+    return (await (
+      await this.request('POST', '/worker/discord/next', input, {
+        timeoutMs: this.timeoutMs + input.wait * 1000,
+      })
+    ).json()) as DiscordAnswer;
+  }
+
+  async discordChecked(id: string, result: string): Promise<void> {
+    await this.request('POST', '/worker/discord/check', { id, result });
+  }
+
   async claim(
     kinds?: JobKind[],
     engine?: EngineReport | null,
