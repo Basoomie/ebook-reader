@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server copy of the Stats page code, bundled
  * from the web app (apps/web/src/lib/stats/server-entry.ts).
  * Rebuild with `pnpm build:server-stats` in apps/web after changing that code.
- * build: eae8f99de9450958
+ * build: a6e1048b03a02015
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -142,6 +142,9 @@ function parseStatSessionId(id) {
 
 // src/lib/stats/aggregate.ts
 var BEFORE_DEVICE_TRACKING = "before-device-tracking";
+function isPageEntry(entry) {
+  return entry.pages !== void 0;
+}
 function count(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
@@ -163,7 +166,10 @@ function statEntriesFromRecords(records) {
       const chars = count(d.chars);
       const fix = fixes.get(r.id);
       if (fix?.deleted === true) continue;
-      const corrected = !!fix && (typeof fix.seconds === "number" || typeof fix.chars === "number");
+      const paged = typeof d.pages === "number";
+      const pages = paged ? count(d.pages) : 0;
+      const pagesFixed = paged && !!fix && typeof fix.pages === "number";
+      const corrected = !!fix && (typeof fix.seconds === "number" || typeof fix.chars === "number") || pagesFixed;
       out.push({
         id: r.id,
         bookId: parsed.bookId,
@@ -178,7 +184,8 @@ function statEntriesFromRecords(records) {
         endedAt: typeof d.endedAt === "number" ? d.endedAt : null,
         closed: d.closed === true,
         excluded: fix?.excluded === true,
-        recorded: corrected ? { seconds, chars } : null
+        recorded: corrected ? { seconds, chars, ...paged ? { pages } : {} } : null,
+        ...paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {}
       });
     } else if (r.kind === STAT_DAY_KIND) {
       const [bookPart, day] = r.id.split(":");
@@ -210,8 +217,12 @@ function emptyTotals() {
 function addToTotals(totals, entry) {
   if (entry.excluded) return totals;
   totals.entries += 1;
-  totals.chars += entry.chars;
   totals.lookups += entry.lookups;
+  if (isPageEntry(entry)) {
+    if (entry.source !== "completion") totals.seconds += entry.seconds;
+    return totals;
+  }
+  totals.chars += entry.chars;
   if (entry.source !== "completion") {
     totals.seconds += entry.seconds;
     totals.speedSeconds += entry.seconds;
@@ -354,6 +365,21 @@ function emptyWordTotals() {
 function wordSpeed(totals) {
   return totals.speedSeconds > 0 ? Math.round(60 * totals.speedWords / totals.speedSeconds) : 0;
 }
+function emptyPageTotals() {
+  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0 };
+}
+function pageSpeed(totals) {
+  return totals.speedSeconds > 0 ? Math.round(3600 * totals.speedPages / totals.speedSeconds) : 0;
+}
+function addPages(totals, entry) {
+  if (entry.excluded || entry.pages === void 0) return;
+  totals.pages += entry.pages;
+  totals.chars += entry.chars;
+  if (entry.source !== "completion") {
+    totals.speedSeconds += entry.seconds;
+    totals.speedPages += entry.pages;
+  }
+}
 function unknownBookTitle(bookId) {
   return `Unknown book (${bookId.slice(0, 8)})`;
 }
@@ -388,7 +414,7 @@ function ratioOf(books, bookId) {
 function addCounted(totals, entry, readThroughs, ratio = null, words) {
   if (entry.excluded) return;
   const e = inManualCompletion(entry, readThroughs) ? { ...entry, chars: 0 } : entry;
-  if (ratio === null) {
+  if (ratio === null || e.pages !== void 0) {
     addToTotals(totals, e);
     return;
   }
@@ -412,6 +438,8 @@ function buildStatsView(input) {
   const heatmapRowMap = /* @__PURE__ */ new Map();
   const dayMap = /* @__PURE__ */ new Map();
   const bookMap = /* @__PURE__ */ new Map();
+  const heatmapPages = /* @__PURE__ */ new Map();
+  let pageSummary = null;
   const summary = emptyTotals();
   const heatmapWords = /* @__PURE__ */ new Map();
   const heatWordsOf = (day) => {
@@ -440,7 +468,8 @@ function buildStatsView(input) {
         completed: false,
         manual: false,
         totals: emptyTotals(),
-        wordTotals: emptyWordTotals()
+        wordTotals: emptyWordTotals(),
+        pageTotals: null
       };
       bookMap.set(bookId, row);
     }
@@ -451,6 +480,12 @@ function buildStatsView(input) {
     let heat = heatmapDays.get(entry.day);
     if (!heat) heatmapDays.set(entry.day, heat = emptyTotals());
     addCounted(heat, entry, readThroughs, ratio, () => heatWordsOf(entry.day));
+    const paged = entry.pages !== void 0 && !entry.excluded;
+    if (paged) {
+      let heatPages = heatmapPages.get(entry.day);
+      if (!heatPages) heatmapPages.set(entry.day, heatPages = emptyPageTotals());
+      addPages(heatPages, entry);
+    }
     if (!entry.excluded) {
       const key = `${entry.bookId}|${entry.day}`;
       let row = heatmapRowMap.get(key);
@@ -464,7 +499,9 @@ function buildStatsView(input) {
         heatmapRowMap.set(key, row);
       }
       if (entry.source !== "completion") row.readingTime += entry.seconds;
-      if (!inManualCompletion(entry, readThroughs)) {
+      if (entry.pages !== void 0) {
+        row.pagesRead = (row.pagesRead ?? 0) + entry.pages;
+      } else if (!inManualCompletion(entry, readThroughs)) {
         if (ratio === null) row.charactersRead += entry.chars;
         else row.wordsRead = (row.wordsRead ?? 0) + entry.chars * ratio;
       }
@@ -476,9 +513,14 @@ function buildStatsView(input) {
     const dayRow = day;
     addCounted(day.totals, entry, readThroughs, ratio, () => dayRow.words ??= emptyWordTotals());
     addCounted(summary, entry, readThroughs, ratio, summaryWords);
+    if (paged) {
+      addPages(dayRow.pages ??= emptyPageTotals(), entry);
+      addPages(pageSummary ??= emptyPageTotals(), entry);
+    }
     if (!entry.excluded) {
       const row = bookRow(entry.bookId);
       addCounted(row.totals, entry, readThroughs, ratio, () => row.wordTotals);
+      if (paged) addPages(row.pageTotals ??= emptyPageTotals(), entry);
     }
   }
   let booksCompleted = 0;
@@ -556,17 +598,22 @@ function buildStatsView(input) {
   }
   const days = [...dayMap.values()].map((d) => ({ ...d, entries: d.entries.sort(byTime) })).sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : 0);
   const daysRead = days.filter(
-    (d) => d.entries.some((e) => !e.excluded && (e.seconds > 0 || e.chars > 0))
+    (d) => d.entries.some((e) => !e.excluded && (e.seconds > 0 || e.chars > 0 || (e.pages ?? 0) > 0))
   ).length;
-  const bookRows = [...bookMap.values()].map(({ totals, wordTotals, ...row }) => ({
+  const bookRows = [...bookMap.values()].map(({ totals, wordTotals, pageTotals, ...row }) => ({
     ...row,
     seconds: totals.seconds,
     chars: totals.chars,
     speed: readingSpeed(totals),
     lookups: totals.lookups,
-    ...ratioOf(books, row.bookId) !== null ? { words: Math.round(wordTotals.words), wordSpeed: wordSpeed(wordTotals) } : {}
+    ...ratioOf(books, row.bookId) !== null ? { words: Math.round(wordTotals.words), wordSpeed: wordSpeed(wordTotals) } : {},
+    ...pageTotals ? {
+      pages: pageTotals.pages,
+      pageSpeed: pageSpeed(pageTotals),
+      pageChars: pageTotals.chars
+    } : {}
   })).filter(
-    (row) => row.seconds > 0 || row.chars > 0 || !!row.words || row.completed || row.lookups > 0
+    (row) => row.seconds > 0 || row.chars > 0 || !!row.words || !!row.pages || row.completed || row.lookups > 0
   ).sort((a, b) => b.seconds - a.seconds || b.chars - a.chars || a.title.localeCompare(b.title));
   return {
     summary: {
@@ -582,15 +629,26 @@ function buildStatsView(input) {
         wordSpeed: wordSpeed(wordSummary),
         manualWords: Math.round(manualWords),
         wordSeconds: wordSummary.speedSeconds
-      } : {}
+      } : {},
+      ...pageSummaryFields(pageSummary)
     },
     books: bookRows,
     days,
     heatmapDays,
     heatmapWords,
+    heatmapPages,
     heatmapRows: [...heatmapRowMap.values()].sort(
       (a, b) => a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0
     )
+  };
+}
+function pageSummaryFields(totals) {
+  if (!totals) return {};
+  return {
+    pages: totals.pages,
+    pageSpeed: pageSpeed(totals),
+    pageSeconds: totals.speedSeconds,
+    pageChars: totals.chars
   };
 }
 
@@ -612,6 +670,7 @@ function formatSummaryValue(key, value) {
   if (key === "seconds") return formatDuration(value);
   if (key === "speed") return value ? `${formatNumber(value)} / h` : "–";
   if (key === "wordSpeed") return value ? `${formatNumber(value)} wpm` : "–";
+  if (key === "pageSpeed") return value ? `${formatNumber(value)} pages / h` : "–";
   return formatNumber(value);
 }
 function summaryValue(summary, key) {
@@ -621,13 +680,13 @@ var MINUS = "−";
 function changeLine(key, current, previous, against) {
   const cur = summaryValue(current, key);
   const prev = summaryValue(previous, key);
-  if ((key === "speed" || key === "wordSpeed") && (!cur || !prev)) {
+  if ((key === "speed" || key === "wordSpeed" || key === "pageSpeed") && (!cur || !prev)) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
   if (diff === 0) return `No change vs ${against}`;
   const sign = diff > 0 ? "+" : MINUS;
-  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" ? `${formatNumber(Math.abs(diff))} / h` : key === "wordSpeed" ? `${formatNumber(Math.abs(diff))} wpm` : formatNumber(Math.abs(diff));
+  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" ? `${formatNumber(Math.abs(diff))} / h` : key === "wordSpeed" ? `${formatNumber(Math.abs(diff))} wpm` : key === "pageSpeed" ? `${formatNumber(Math.abs(diff))} pages / h` : formatNumber(Math.abs(diff));
   if (!prev) return `${sign}${amount} vs ${against} (none then)`;
   const percent = Math.abs(diff) / prev * 100;
   const pct = percent < 1 ? "<1" : String(Math.round(percent));

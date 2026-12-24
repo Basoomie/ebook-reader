@@ -2,6 +2,7 @@
   import {
     bucketReadout,
     CHART_MEASURES,
+    PAGE_CHART_MEASURES,
     WORD_CHART_MEASURES,
     formatMeasure,
     runningReadout,
@@ -26,7 +27,13 @@
   export let today: string;
   /** English library part G: the reading shown has books counted in words. */
   export let hasWords = false;
-  $: measures = hasWords ? [...CHART_MEASURES, ...WORD_CHART_MEASURES] : CHART_MEASURES;
+  /** Picture reader: the reading shown has pages read there. */
+  export let hasPages = false;
+  $: measures = [
+    ...CHART_MEASURES,
+    ...(hasWords ? WORD_CHART_MEASURES : []),
+    ...(hasPages ? PAGE_CHART_MEASURES : [])
+  ];
 
   const dispatch = createEventDispatcher<{ measure: ChartMeasure }>();
   const UNIT = { week: 'week', month: 'month', year: 'year' } as const;

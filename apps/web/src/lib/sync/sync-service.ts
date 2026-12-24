@@ -1565,10 +1565,12 @@ export function statsApi() {
       return putFix(sessionId, { deleted: true });
     },
     /** Replaces a session's numbers (undo: clearFix). */
-    correctSession(sessionId: string, numbers: { seconds: number; chars: number }) {
+    correctSession(sessionId: string, numbers: { seconds: number; chars: number; pages?: number }) {
       return putFix(sessionId, {
         seconds: Math.max(0, Math.round(numbers.seconds)),
-        chars: Math.max(0, Math.round(numbers.chars))
+        chars: Math.max(0, Math.round(numbers.chars)),
+        // Picture reader sessions only.
+        ...(numbers.pages === undefined ? {} : { pages: Math.max(0, Math.round(numbers.pages)) })
       });
     },
     /** Removes a session's correction or exclusion. */

@@ -157,6 +157,72 @@ describe('stat-session kind', () => {
     ).toEqual(['invalid_id', 'unknown_book', 'applied', 'applied']);
   });
 
+  it('keeps the pages of a picture reader session, and stores any other session as before', async () => {
+    const t = await setup();
+    const book = insertBook(t.db);
+    const a = await t.device('A');
+    const sid = () => `${book}:${a.id}:${randomUUID()}`;
+    const stored = (id: string) =>
+      JSON.parse(
+        (
+          t.db
+            .prepare(`SELECT data FROM sync_records WHERE kind = 'stat-session' AND id = ?`)
+            .get(id) as { data: string }
+        ).data,
+      );
+    const [paged, text, completion] = [sid(), sid(), sid()];
+    expect(
+      codes(
+        await a.push([
+          { kind: 'stat-session', id: paged, updatedAt: 1, data: session({ chars: 0, pages: 42 }) },
+          { kind: 'stat-session', id: text, updatedAt: 1, data: session() },
+          {
+            kind: 'stat-session',
+            id: completion,
+            updatedAt: 1,
+            data: session({ source: 'completion', seconds: 0, lookups: 0, chars: 0, pages: 12 }),
+          },
+        ]),
+      ),
+    ).toEqual(['applied', 'applied', 'applied']);
+    expect(stored(paged)).toEqual({ ...session({ chars: 0 }), pages: 42 });
+    // A session without pages is stored field for field as it always was.
+    expect(stored(text)).toEqual(session());
+    expect('pages' in stored(text)).toBe(false);
+    expect(stored(completion)).toMatchObject({ source: 'completion', pages: 12 });
+    const bad = [
+      session({ pages: -1 }),
+      session({ pages: 1.5 }),
+      session({ pages: '3' }),
+      session({ pages: null }),
+      session({ pages: 1_000_001 }),
+    ];
+    expect(
+      codes(
+        await a.push(bad.map((data) => ({ kind: 'stat-session', id: sid(), updatedAt: 1, data }))),
+      ),
+    ).toEqual(bad.map(() => 'invalid_data'));
+    // A correction of the pages, from any device.
+    const b = await t.device('B');
+    expect(
+      codes(
+        await b.push([
+          { kind: 'stat-session-fix', id: paged, updatedAt: 2, data: { seconds: 60, pages: 40 } },
+          { kind: 'stat-session-fix', id: text, updatedAt: 2, data: { pages: -4 } },
+        ]),
+      ),
+    ).toEqual(['applied', 'invalid_data']);
+    expect(
+      JSON.parse(
+        (
+          t.db
+            .prepare(`SELECT data FROM sync_records WHERE kind = 'stat-session-fix' AND id = ?`)
+            .get(paged) as { data: string }
+        ).data,
+      ),
+    ).toEqual({ seconds: 60, pages: 40 });
+  });
+
   it('keeps sessions of a book that left the catalog view (missing in Calibre)', async () => {
     const t = await setup();
     const book = insertBook(t.db);

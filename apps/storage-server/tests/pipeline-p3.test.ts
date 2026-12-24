@@ -34,6 +34,9 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     'stage4/bookmeter-same.ts',
     'stage4/bookmeter-rules.ts',
     'stage4/store-links.ts',
+    'stage4/listing-publisher.ts',
+    'stage4/listing-edition.ts',
+    'stage4/imprint.ts',
   ];
   const RDB_PINS: Record<number, string> = {
     1: '655ecdf9f94baf0d',
@@ -56,6 +59,9 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     // A 「[N巻] …」 listing is an audiobook's only until its own page proves it a book's
     // (format and publisher; KADOKAWA's own e-book listings, 2026-12-22).
     7: 'f31d4f0aa36bba7c',
+    // A link never moves to another publisher's edition (listing-publisher.ts, 2026-12-24); the
+    // publisher rules' files are pinned from here on.
+    8: 'a9e280689d219ac5',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {
