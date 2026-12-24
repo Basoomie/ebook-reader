@@ -12,6 +12,7 @@
  * dialogue (`dialogueVoiceId`; null = the same voice reads everything). Audiobooks (as where
  * the panel starts), read-aloud and Enrich's clips all use it.
  */
+import { audioLanguage, languageLabel, whyNot } from './book-language';
 import type Database from 'better-sqlite3';
 import type { VoiceService, Voice } from '../voices/voice-service';
 import { JobRequestError } from './subtitle-jobs';
@@ -39,6 +40,8 @@ export interface BookChoices {
   global: ChoiceView | null;
   /** The one the PC uses for this book (the book's, else the global one), or null = off. */
   effective: (ChoiceView & { from: 'book' | 'global' }) | null;
+  /** The book's language, and why the PC can't make subtitles or read it (null: it can). */
+  language: { name: string; noSubtitles: string | null; noTts: string | null };
 }
 
 export class VoiceChoiceService {
@@ -105,7 +108,13 @@ export class VoiceChoiceService {
       : global
         ? { ...global, from: 'global' as const }
         : null;
-    return { book, global, effective };
+    const code = audioLanguage(this.db, userId, bookId);
+    const language = {
+      name: languageLabel(code),
+      noSubtitles: whyNot(code, 'subtitles'),
+      noTts: whyNot(code, 'tts'),
+    };
+    return { book, global, effective, language };
   }
 
   /** The chosen voices as presets (the dialogue one null when it is the same voice). */

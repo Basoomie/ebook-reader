@@ -165,6 +165,7 @@ export class SentenceAudioService implements SentenceJobHooks {
         'Sentence audio from the PC is off: choose a voice in Settings > Anki',
       );
     }
+    this.tts.assertReadable(userId, bookId);
     const script = await this.tts.bookScript(userId, bookId);
     const found = clipText(
       script.chapters.flatMap((c) => c.sentences),

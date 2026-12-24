@@ -446,6 +446,8 @@ describe('an English library with an audiobook folder and no subtitle folder', (
       metaAbridged: null,
     });
 
+    // Their own language, never the library's: one that says none follows the user's setting.
+    e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
     const auth = { Authorization: `Bearer ${e.token()}` };
     const bookId = (title: string) =>
       (e.db.prepare('SELECT id FROM books WHERE title = ?').get(title) as { id: string }).id;
@@ -459,7 +461,7 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     );
     expect(habits.status).toBe(200);
     expect(habits.body.libraryHasAudio).toBe(true);
-    expect(habits.body.libraryHasSubtitles).toBe(false);
+    expect(habits.body.libraryHasSubtitles).toBe(true);
     expect(
       habits.body.audio.map((a: { relPath: string; tier: string }) => [a.relPath, a.tier]),
     ).toEqual([
@@ -475,6 +477,13 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     expect(empire.body.audio.map((a: { relPath: string }) => a.relPath)).toEqual([
       'english/Brandon Sanderson/The Mistborn Saga/Vol 1 - The Final Empire',
     ]);
+
+    // A manga of the same title has no text to follow: nothing is suggested.
+    const manga = e.db.prepare(`INSERT INTO tags (name) VALUES ('マンガ')`).run().lastInsertRowid;
+    e.db
+      .prepare('INSERT INTO book_tags (book_id, tag_id) VALUES (?, ?)')
+      .run(bookId('The Final Empire'), manga);
+    expect((await get('The Final Empire')).body.audio).toEqual([]);
 
     // Discworld's Eric (Terry Pratchett) is another book than Eric Metaxas' Eric.
     expect((await get('Eric')).body.audio).toEqual([]);
@@ -494,6 +503,33 @@ describe('an English library with an audiobook folder and no subtitle folder', (
     expect((e.db.prepare('SELECT COUNT(*) AS n FROM audio_links').get() as { n: number }).n).toBe(
       0,
     );
+
+    // A wrong tag hides no recording: the tag's language has a folder of its own (here an empty
+    // one), but only the text or a mark rules out the very same title elsewhere.
+    const mine = e.db
+      .prepare('SELECT * FROM libraries WHERE audio_dir IS NOT NULL')
+      .get() as Record<string, unknown>;
+    const other = {
+      ...mine,
+      id: 'other-library',
+      calibre_library_uuid: 'other-uuid',
+      folder: 'other-library',
+      audio_dir: 'other',
+    };
+    const columns = Object.keys(other);
+    e.db.prepare(`UPDATE libraries SET language = 'ja' WHERE id = ?`).run(mine.id);
+    e.db
+      .prepare(`INSERT INTO libraries (${columns}) VALUES (${columns.map((c) => `@${c}`)})`)
+      .run(other);
+    const proves = e.db.prepare(
+      `INSERT INTO char_counts (book_id, status, source_key, spec, characters, counted_at, text_language) VALUES (?, 'ok', '', '', 0, 0, ?)
+         ON CONFLICT (book_id) DO UPDATE SET text_language = excluded.text_language`,
+    );
+    const title = 'Atomic Habits: An Easy & Proven Way to Build Good Habits & Break Bad Ones';
+    proves.run(bookId(title), '');
+    expect((await get(title)).body.audio).toHaveLength(1);
+    proves.run(bookId(title), 'en');
+    expect((await get(title)).body.audio).toEqual([]);
   });
 });
 

@@ -23,6 +23,7 @@
     unmatchedListName,
     unmatchedListText
   } from '../lib/match';
+  import { openBookLanguage } from '$lib/reader-language/open-book-language';
   import { matchBook, matchedByWords } from '$lib/word-pairing/match-book';
   import { poorFitText } from '$lib/word-pairing/poor-fit';
   import MatchDiffDialog from './MatchDiffDialog.svelte';
@@ -58,16 +59,18 @@
   let startHintParentId: string | undefined;
 
   // English books are matched by words: whispersync's three options don't apply to them.
-  $: byWords = isByWords($bookData$?.elementHtml);
+  let byWords = false;
+  $: void readLanguage($bookData$);
 
   $: hasHint = startHintNodeContent !== undefined && startHintParentId !== undefined;
 
-  function isByWords(elementHtml: string | undefined) {
-    try {
-      return !!elementHtml && matchedByWords(elementHtml);
-    } catch {
-      return false;
+  async function readLanguage(book: typeof $bookData$ | undefined) {
+    if (!book?.elementHtml) {
+      byWords = false;
+      return;
     }
+    const { language } = await openBookLanguage(book);
+    if (book === $bookData$) byWords = matchedByWords(language);
   }
 
   async function onTriggerSelectStartHint() {
@@ -125,7 +128,9 @@
     maxProgress = $currentSubtitles$.size;
 
     try {
-      const result = await matchBook({
+      const { language } = await openBookLanguage($bookData$);
+      const result = await matchBook(
+        {
         elementHtml: $bookData$.elementHtml,
         subtitles: [...$currentSubtitles$.values()],
         subtitleFileName: () => $currentSubtitleFile$!.name,
@@ -142,7 +147,7 @@
             : undefined,
         signal: cancelSignal,
         onProgress: (progress) => (currentProgress = progress)
-      });
+      }, language);
 
       bookHTML = result.bookHTML;
       poorFit = result.poorFit;

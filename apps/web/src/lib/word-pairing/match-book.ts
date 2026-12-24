@@ -5,24 +5,19 @@
  */
 
 /**
- * The Match the book page and the reader run: by words when the book's own text proves a
- * language that is matched that way, else whispersync's matcher exactly as before (Japanese,
- * and any text that proves nothing). A new language is added here once it is measured
- * (docs/design/audiobook-languages.md).
+ * The Match the book page and the reader run: by words when the book is in a language that is
+ * matched that way, else whispersync's matcher exactly as before. The language is the reader's
+ * own answer (reader-language/open-book-language.ts: the user's mark, the tag and the text), so
+ * a marked book is matched as marked. A new language is added here once it is measured
+ * (docs/design/adding-an-audiobook-language.md).
  */
-import { countLetters, provenLanguage } from '$lib/reader-language/text-language';
 import { matchSubtitles, type MatchInput, type MatchResult } from '$lib/whispersync/lib/match';
-import { parseHTML } from '$lib/whispersync/lib/util';
-import { bookTextOf } from './book-text';
 import { matchByWords } from './match-by-words';
 
 const BY_WORDS: ReadonlySet<string> = new Set(['en']);
 
-export function matchedByWords(elementHtml: string): boolean {
-  const { text } = bookTextOf(parseHTML(new DOMParser(), elementHtml));
-  return BY_WORDS.has(provenLanguage(countLetters(text)) ?? '');
-}
+export const matchedByWords = (language: string): boolean => BY_WORDS.has(language);
 
-export function matchBook(input: MatchInput): Promise<MatchResult> {
-  return matchedByWords(input.elementHtml) ? matchByWords(input) : matchSubtitles(input);
+export function matchBook(input: MatchInput, language: string): Promise<MatchResult> {
+  return matchedByWords(language) ? matchByWords(input) : matchSubtitles(input);
 }

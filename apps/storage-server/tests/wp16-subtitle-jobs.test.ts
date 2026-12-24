@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getSubtitleFileByRelPath } from '../src/audio/audio-index';
 import { AudioWriter, subtitleNameCandidates } from '../src/audio/audio-write';
 import type { AudioScanService } from '../src/audio/scan-service';
-import { checkSrt, SubtitleJobService, subtitleLanguage } from '../src/audio/subtitle-jobs';
+import { checkSrt, SubtitleJobService } from '../src/audio/subtitle-jobs';
 import { updateLibrary } from '../src/calibre/libraries';
 import { DEFAULT_WORKER, type WorkerConfig } from '../src/config';
 import { createToken } from '../src/db/tokens';
@@ -129,13 +129,91 @@ describe('a book in another language (audiobook-languages.md 4g)', () => {
     expect(reads).toBe(1);
   });
 
-  it('runs as every Japanese book does when only the tag says English', async () => {
-    for (const language of ['ja', null]) {
-      const { t, id } = await english({ read: async () => ({ language, text: 'x' }) });
-      expect(await claimed(t)).not.toHaveProperty('language');
-      await t.upload(id, SRT);
-      expect(await savedText(t)).toBe(SRT);
-    }
+  it('runs as every Japanese book does when the text proves the tag wrong', async () => {
+    const { t, id } = await english({ read: async () => ({ language: 'ja', text: 'x' }) });
+    expect(await claimed(t)).not.toHaveProperty('language');
+    await t.upload(id, SRT);
+    expect(await savedText(t)).toBe(SRT);
+  });
+
+  it('follows the tag when the text proves nothing (a short book)', async () => {
+    const { t } = await english({ read: async () => ({ language: null, text: 'x' }) });
+    expect(await claimed(t)).toMatchObject({ language: 'en' });
+  });
+
+  const mark = async (t: Env, language: string) => {
+    await request(t.app)
+      .post('/api/v1/devices/register')
+      .set(t.auth)
+      .send({ deviceId: '3f1c9a52-6d0e-4a7b-9b1e-2f7a5c8d9e10' });
+    const id = t.bookId(HITSUJI);
+    const res = await request(t.app)
+      .post('/api/v1/sync')
+      .set(t.auth)
+      .send({
+        changes: [
+          {
+            kind: 'book-language',
+            id,
+            bookId: id,
+            updatedAt: Date.now(),
+            deletedAt: null,
+            data: { language },
+          },
+        ],
+      });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  it('follows the user’s mark over the tag and the text', async () => {
+    let reads = 0;
+    const read = async () => {
+      reads += 1;
+      return { language: 'ja', text: 'x' };
+    };
+    const { t } = await make({ read });
+    await mark(t, 'en');
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+    const other = await english({ read });
+    await mark(other.t, 'ja');
+    expect(await other.t.claim()).not.toHaveProperty('language');
+    expect(reads).toBe(0);
+  });
+
+  it('refuses a language that was not measured, by name, before and after queuing', async () => {
+    const { t } = await make({ read: async () => ({ language: null, text: 'x' }) });
+    t.e.db.prepare(`UPDATE books SET languages = '["fra"]'`).run();
+    expect(await claimed(t)).toBeNull();
+    expect((await t.latest(HITSUJI)).error).toContain('French');
+    const res = await t.queue(HITSUJI);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('language_not_supported');
+    expect(res.body.error.message).toContain('French');
+  });
+
+  it('is never handed to a PC program that would run it as Japanese', async () => {
+    const { t } = await english();
+    const version = (v: string) =>
+      t.e.db.prepare('UPDATE worker_status SET worker_version = ? WHERE id = 1').run(v);
+    await claimed(t); // the PC was seen
+    t.e.db.prepare(`UPDATE worker_jobs SET state = 'failed'`).run();
+    version('1.5.4');
+    const res = await t.queue(HITSUJI, { force: true });
+    expect(res.body.error.code).toBe('pc_too_old');
+    t.e.db.prepare(`UPDATE worker_jobs SET state = 'queued'`).run();
+    expect(await t.claim()).toBeNull();
+    version('1.6.0');
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+  });
+
+  it('makes the subtitle folder nobody set, beside the audio folder, and scans it', async () => {
+    const { t, id } = await english();
+    updateLibrary(t.e.db, t.libId, { subtitleDir: null });
+    fs.renameSync(path.join(t.root, 'japanese-srt'), path.join(t.root, 'elsewhere'));
+    await claimed(t);
+    expect((await t.upload(id, SRT)).status).toBe(200);
+    expect((await t.latest(HITSUJI)).outputRelPath).toMatch(/^japanese-srt\/_generated\//);
+    expect(await t.latest(HITSUJI)).toMatchObject({ state: 'done', linked: true });
   });
 
   it('fails with the reason when the book cannot be read, and never runs as Japanese', async () => {
@@ -253,9 +331,9 @@ describe('queuing', () => {
     res = await t.queue(SPY, { force: true });
     expect(res.body.error.code).toBe('busy');
 
-    // No subtitle folder for the library.
+    // A subtitle folder nobody set is made beside the audio folder; without either: refused.
     expect((await t.linkAudio(HITSUJI, HITSUJI_FOLDER)).status).toBe(200);
-    updateLibrary(t.e.db, t.libId, { subtitleDir: null });
+    updateLibrary(t.e.db, t.libId, { subtitleDir: null, audioDir: null });
     res = await t.queue(HITSUJI);
     expect(res.body.error.code).toBe('no_subtitle_dir');
     // Unknown book.
@@ -293,11 +371,6 @@ describe('a job from start to finish', () => {
     expect(job.audioSeconds).toBe(30_000); // the indexed length (whole-job progress)
     // A Japanese book (or one with no language) gets the command as it always was.
     expect(job).not.toHaveProperty('language');
-    expect(subtitleLanguage('["eng"]')).toEqual({ language: 'en' });
-    expect(subtitleLanguage('["eng","jpn"]')).toEqual({ language: 'en' });
-    for (const raw of ['["jpn"]', '["jpn","eng"]', '["fra"]', '[]', '', null, 'eng', '{']) {
-      expect(subtitleLanguage(raw), String(raw)).toEqual({});
-    }
     expect(await t.claim()).toBeNull(); // one at a time
     const s = await t.status();
     expect(s.online).toBe(true);

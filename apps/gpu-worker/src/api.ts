@@ -491,7 +491,11 @@ export class ServerApi {
     data: Buffer,
   ): Promise<{ state: string; outputName: string | null; linked: boolean; error: string | null }> {
     return (await (
-      await this.request('PUT', `/worker/jobs/${id}/result`, undefined, { raw: data })
+      await this.request('PUT', `/worker/jobs/${id}/result`, undefined, {
+        raw: data,
+        // The server answers once it has put the book's words in and saved the file.
+        timeoutMs: Math.max(this.timeoutMs, 330_000),
+      })
     ).json()) as {
       state: string;
       outputName: string | null;

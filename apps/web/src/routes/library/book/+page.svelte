@@ -126,6 +126,7 @@
     bookStateApi,
     collectionsApi,
     getSyncEngine,
+    getSyncRunner,
     libraryViewApi,
     notesApi,
     recentlyViewedApi
@@ -212,6 +213,7 @@
   /** Calibre metadata editing (tier 3 item 2): the client, the open panels, a saved edit. */
   let editApi: CalibreEditApi | undefined;
   let editing = false;
+  let audioSection: AudioLinkSection | undefined;
   let historyOpen = false;
   // Book reviews (2026-12-02, docs/design/book-reviews.md): kept on the server, read on open.
   let reviews: BookReviewsAnswer | null = null;
@@ -723,6 +725,8 @@
       const language = first ? tagLanguage(first) : null;
       getSyncEngine()
         .then((engine) => setLanguageMark(engine, bookId as string, language))
+        .then(() => getSyncRunner()?.syncNow())
+        .then(() => audioSection?.languageChanged())
         .catch((error) => logger.warn(`Book language: ${error?.message ?? error}`));
     }
     if (cover) {
@@ -1188,6 +1192,9 @@
 
     {#if api}
       <AudioLinkSection
+        bind:this={audioSection}
+        canEditLanguage={!!editApi && !editOffline}
+        on:editLanguage={() => (editing = true)}
         {api}
         bookId={book.id}
         {book}
