@@ -1450,6 +1450,8 @@ async function wordTerms(
               ...t,
               sources: t.sources.filter((s) => s.title === m.sourceTitle),
               meaning: m.meaning,
+              // Asked again, a refused meaning must not pass unchanged by luck.
+              ...(off.get(t.id)?.startsWith(REFUSED) ? { objection: off.get(t.id) } : {}),
             },
           ]
         : [];
@@ -1473,13 +1475,15 @@ async function wordTerms(
         off: !m
           ? (checked.dropped.get(id) ?? 'no answer for it')
           : v
-            ? `its meaning failed the check: ${v.wrong || 'another sense'}`
+            ? `${REFUSED} ${v.wrong || 'another sense'}`
             : 'no verdict on it',
         meaning: m?.meaning ?? '',
       });
   });
   return { terms: out, open };
 }
+
+const REFUSED = 'its meaning failed the check:';
 
 /** How often a term without a meaning is tried again, each time with what was wrong. */
 const TERM_TRIES = 3;

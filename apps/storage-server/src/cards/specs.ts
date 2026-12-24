@@ -1732,7 +1732,11 @@ These terms are tried a second time: OFF says what was wrong the first time, and
 
 export interface DefineCheckEvidence {
   title: string;
-  terms: (DefineEvidence['terms'][number] & { meaning: string })[];
+  terms: (DefineEvidence['terms'][number] & {
+    meaning: string;
+    /** What was wrong with an earlier wording. */
+    objection?: string;
+  })[];
 }
 export interface DefineVerdict {
   id: string;
@@ -1750,7 +1754,7 @@ export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
 - sense: same (the meaning is the term as the cards and the book use it); other (it explains another sense, or a wider or narrower thing without saying so).
 - verdict: right only when wrong is "" and sense is same; else wrong. Plainer words for the same thing are right, and so is leaving out what isn't needed to know what it is.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}\nMEANING: ${t.meaning}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}\nMEANING: ${t.meaning}${t.objection ? `\nAn earlier wording was refused for this; right only when this wording is free of it: ${t.objection}` : ''}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,

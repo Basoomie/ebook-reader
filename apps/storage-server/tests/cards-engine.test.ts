@@ -1033,6 +1033,10 @@ describe('a run through the shared layer', () => {
     expect(log.calls.filter((c) => c.schema === 'term_meanings')[1].user).toContain(
       'OFF: its meaning failed the check: that is another thing',
     );
+    // The checker of the new wording is told what was wrong with the first.
+    const checks = log.calls.filter((c) => c.schema === 'term_verdicts').map((c) => c.user);
+    expect(checks[0]).not.toContain('An earlier wording was refused');
+    expect(checks[1]).toContain('free of it: its meaning failed the check: that is another thing');
     expect(run.report.terms).toEqual({
       listed: 4,
       taught: 0,
