@@ -24,7 +24,12 @@ EXPOSE 3001
 # File lookups on the NAS's share layer wait ~0.3 s each; stage 2 checks 16 books' files at once
 # (cleanup pacing checkFilesAtOnce), more than Node's default 4 threads would let through.
 ENV UV_THREADPOOL_SIZE=24
-# Unhealthy when the database is unavailable (the legacy endpoints still work then).
+# The health check asks the server's health answerer (src/health/answerer.ts), a thread of its own
+# on this port, reachable only inside the container. Unhealthy when the database is unavailable
+# (the legacy endpoints still work then) or the main thread has not moved for
+# HEALTH_STALL_SECONDS (600). A server that is slow to start or too busy to answer within 5 s is
+# healthy: restarting it only starts the slow part again (autoheal did, 46 times in five days).
+ENV HEALTH_PORT=3002
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3001}/api/v1/health" || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${HEALTH_PORT}/health" || exit 1
 CMD ["node", "dist/index.js"]
