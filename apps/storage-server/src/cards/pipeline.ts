@@ -30,8 +30,12 @@ import type {
   NoItems,
   PairEvidence,
   RawFact,
+  CoverEvidence,
+  MoreEvidence,
   ReadAgainEvidence,
   ReadAnswer,
+  ReadPartEvidence,
+  StandEvidence,
   ReadChapterEvidence,
   ReadEvidence,
   SupportChapterEvidence,
@@ -67,6 +71,10 @@ export interface CardOptions {
   rewordRounds: number;
   /** Whether the reader looks at each chapter a second time, for what its list misses. */
   readAgain: boolean;
+  /** Characters of a chapter the second look goes through per request (0 = the whole chapter at once). */
+  readAgainChars: number;
+  /** Facts per request of the second check (each request holds the whole chapter). */
+  standPerRequest: number;
   /** How often a refused card is written again and checked again (0 = left out at once). */
   rewriteRounds: number;
   /** Stop after this step (the measuring step tries steps alone); null = the whole run. */
@@ -83,6 +91,8 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   factsPerWrite: 60,
   rewordRounds: 2,
   readAgain: true,
+  readAgainChars: 12_000,
+  standPerRequest: 50,
   rewriteRounds: 2,
   until: null,
   onlyChapters: null,
@@ -133,11 +143,49 @@ export function readAgainEvidence(
   };
 }
 
+/** A chapter's text in consecutive parts of at most `max` characters, cut at paragraph ends. */
+export function chapterParts(text: string, max: number): string[] {
+  if (max <= 0 || text.length <= max) return [text];
+  const count = Math.ceil(text.length / max);
+  const size = Math.ceil(text.length / count);
+  const out: string[] = [];
+  let from = 0;
+  while (from < text.length) {
+    let to = Math.min(text.length, from + size);
+    if (to < text.length) {
+      const cut = text.lastIndexOf('\n', to);
+      to = cut > from + size / 2 ? cut + 1 : to;
+    }
+    out.push(text.slice(from, to));
+    from = to;
+  }
+  return out;
+}
+
+/** The second look at each part of a chapter (one request when the chapter is one part). */
+export function readPartEvidence(
+  meta: BookMeta,
+  book: CardBook,
+  chapter: number,
+  facts: Fact[],
+  max: number,
+): ReadPartEvidence[] {
+  const base = readAgainEvidence(meta, book, chapter, facts);
+  const parts = chapterParts(base.chapter.text, max);
+  return parts.map((text, i) => ({ ...base, part: { n: i + 1, of: parts.length, text } }));
+}
+
 /** The second look's facts beside the first's: their own ids ("<role>:<ch>:b<n>"; Luna dropped the "+" of ":+<n>"), none twice. */
 export function addSecondLook(first: ReadCheck, second: ReadCheck): ReadCheck {
   const seen = new Set(first.facts.map((f) => evidenceForm(f.text)));
   const more = second.facts
-    .filter((f) => !seen.has(evidenceForm(f.text)))
+    // Nothing twice: not what the first reading has, and not what two parts of a chapter both gave.
+    .filter((f) => {
+      const form = evidenceForm(f.text);
+      if (seen.has(form)) return false;
+      seen.add(form);
+      return true;
+    })
     .map((f) => ({ ...f, id: f.id.replace(/:(\d+)$/, ':b$1') }));
   return {
     ...first,
@@ -335,6 +383,35 @@ export function supportChapterParts(
         },
       };
     });
+}
+
+/** Facts for the second check, by chapter, at most `standPerRequest` per request. */
+export function standParts(
+  meta: BookMeta,
+  book: CardBook,
+  facts: Fact[],
+  o: CardOptions,
+): { key: string; evidence: StandEvidence }[] {
+  const byChapter = new Map<number, Fact[]>();
+  for (const x of facts) byChapter.set(x.chapter, [...(byChapter.get(x.chapter) ?? []), x]);
+  const out: { key: string; evidence: StandEvidence }[] = [];
+  for (const ch of [...byChapter.keys()].sort((a, b) => a - b)) {
+    const list = inBookOrder(byChapter.get(ch)!);
+    const c = book.chapters[ch];
+    const n = Math.ceil(list.length / o.standPerRequest);
+    const per = Math.ceil(list.length / n);
+    for (let i = 0; i < n; i++)
+      out.push({
+        key: `s${ch}.${i}`,
+        evidence: {
+          title: meta.title,
+          author: meta.author,
+          chapter: { index: c.index, title: c.title, text: c.text },
+          claims: list.slice(i * per, (i + 1) * per).map((x) => ({ id: x.id, text: x.text })),
+        },
+      });
+  }
+  return out;
 }
 
 /** Refused facts to word again, each with its whole chapter, grouped like the check's requests. */
@@ -864,12 +941,73 @@ export interface RefusedCard {
   off: string;
 }
 
-/** Refused cards to write again, with the facts they rest on. */
+const factOf = (f: Fact): WriteEvidence['facts'][number] => ({
+  id: f.id,
+  chapter: f.chapter,
+  kind: f.kind,
+  topic: f.topic,
+  importance: f.importance,
+  text: f.text,
+  quote: f.quote,
+});
+
+/** Every fact that has a card, with its cards, for the cover check. */
+export function coverParts(
+  title: string,
+  cards: Card[],
+  facts: Fact[],
+  o: CardOptions,
+): { key: string; evidence: CoverEvidence }[] {
+  const withCards = facts
+    .map((f) => ({ f, cards: cards.filter((c) => c.cites.includes(f.id)) }))
+    .filter((x) => x.cards.length);
+  return batches(withCards, o.perRequest).map((part, i) => ({
+    key: `v${i}`,
+    evidence: {
+      title,
+      facts: part.map(({ f, cards: own }) => ({
+        id: f.id,
+        text: f.text,
+        cards: own.map((c) => ({ front: c.front, back: c.back })),
+      })),
+    },
+  }));
+}
+
+/** The facts with something no card asks, for the writer. */
+export function moreParts(
+  meta: BookMeta,
+  missing: Map<string, string[]>,
+  cards: Card[],
+  facts: Fact[],
+  o: CardOptions,
+): { key: string; evidence: MoreEvidence }[] {
+  return batches(
+    facts.filter((f) => missing.get(f.id)?.length),
+    o.perRequest,
+  ).map((part, i) => ({
+    key: `m${i}`,
+    evidence: {
+      title: meta.title,
+      author: meta.author,
+      facts: part.map((f) => ({
+        fact: factOf(f),
+        asked: cards
+          .filter((c) => c.cites.includes(f.id))
+          .map((c) => ({ front: c.front, back: c.back })),
+        missing: missing.get(f.id)!,
+      })),
+    },
+  }));
+}
+
+/** Refused cards to write again, with the facts they rest on and the other cards of those facts. */
 export function rewriteParts(
   meta: BookMeta,
   refused: RefusedCard[],
   facts: Fact[],
   o: CardOptions,
+  existing: Card[] = [],
 ): { key: string; evidence: RewriteEvidence }[] {
   const byId = new Map(facts.map((f) => [f.id, f]));
   return batches(refused, o.perRequest).map((part, i) => ({
@@ -885,18 +1023,10 @@ export function rewriteParts(
         example: c.example,
         context: c.context,
         off,
-        facts: c.cites.map((id) => {
-          const f = byId.get(id)!;
-          return {
-            id: f.id,
-            chapter: f.chapter,
-            kind: f.kind,
-            topic: f.topic,
-            importance: f.importance,
-            text: f.text,
-            quote: f.quote,
-          };
-        }),
+        facts: c.cites.map((id) => factOf(byId.get(id)!)),
+        asked: existing
+          .filter((x) => x.id !== c.id && x.cites.some((id) => c.cites.includes(id)))
+          .map((x) => ({ front: x.front, back: x.back })),
       })),
     },
   }));

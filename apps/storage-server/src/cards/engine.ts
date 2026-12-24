@@ -24,6 +24,10 @@ import {
   checkRead,
   checkWritten,
   cleanPairs,
+  coverParts,
+  moreParts,
+  readPartEvidence,
+  standParts,
   crossChecked,
   decideCards,
   DEFAULT_CARD_OPTIONS,
@@ -53,6 +57,13 @@ import {
 } from './pipeline';
 import {
   ANSWER_SPEC,
+  COVER_SPEC,
+  MORE_SPEC,
+  READ_PART_SPEC,
+  STAND_SPEC,
+  SUPPORT_STANDING_SPEC,
+  type CoverAnswer,
+  type StandVerdict,
   JUDGE_CHAPTER_SPEC,
   JUDGE_SPEC,
   PAIR_SPEC,
@@ -84,6 +95,10 @@ export interface CardSetupConf {
   read: ModelRole[];
   /** Who checks a single reader's facts against the book (that reader when not given). */
   factChecker?: ModelRole;
+  /** Who checks every checked fact a second time against its whole chapter (none when not given). */
+  standing?: ModelRole;
+  /** Who looks for what a fact says that no card asks (none when not given). */
+  cover?: ModelRole;
   /** Characters per reading request, when not the options' (1 = every chapter alone). */
   windowChars?: number;
   /** Who pairs the two readers' facts (null with one reader). */
@@ -120,6 +135,8 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
       'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; GPT-6.1 Terra writes; Opus 5.5 checks the cards',
     read: ['opus'],
     factChecker: 'gpt-6-luna',
+    standing: 'opus',
+    cover: 'gpt-6-luna',
     windowChars: 1,
     pairer: null,
     writer: 'gpt-6.1-terra',
@@ -172,6 +189,10 @@ export interface CardRunReport {
   };
   /** Refused facts worded again: how many, the new statements checked, those supported, and the facts saved by one. */
   reworded: { refused: number; statements: number; supported: number; saved: number };
+  /** The second check: facts checked, found off, the new statements, those kept, and the facts saved by one. */
+  standing: { checked: number; off: number; statements: number; kept: number; saved: number };
+  /** The cover check: facts looked at, those with something no card asks, and the cards added. */
+  cover: { facts: number; missing: number; cards: number };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
     requests: number;
@@ -323,6 +344,27 @@ export async function readBook(
   progress(`${step}, second look`, 0, chapters.length);
   const more = await Promise.all(
     chapters.map(async (ch) => {
+      // A long chapter is looked at part by part: read in one go, it is skimmed.
+      const parts =
+        o.readAgainChars > 0 ? readPartEvidence(b, book, ch, checked.facts, o.readAgainChars) : [];
+      if (parts.length > 1) {
+        const answers = await Promise.all(
+          parts.map(async (e) => {
+            const a = await ask(
+              d,
+              READ_PART_SPEC,
+              role,
+              `${b.key}#${ch}.p${e.part.n}of${e.part.of}`,
+              e,
+            );
+            return usable(a, READ_PART_SPEC.stage) as unknown as { items: RawFact[] };
+          }),
+        );
+        progress(`${step}, second look`, ++looked, chapters.length);
+        const items = answers.flatMap((x) => x.items);
+        const none: NoItems = items.length ? '' : 'nothing_worth_remembering';
+        return { chapter: ch, none, items };
+      }
       const a = await ask(
         d,
         READ_AGAIN_SPEC,
@@ -551,6 +593,259 @@ export async function rewordRefused(
 }
 
 /**
+ * The second check of checked facts by `role`, each against its whole chapter: whose statement it
+ * is, whether the chapter stands by it, and whether the chapter makes its links. Gives what is off,
+ * per fact found off. A fact without a verdict is asked again once; one still without stops the
+ * run, so none passes unseen.
+ */
+export async function stand(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  facts: Fact[],
+  role: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<Map<string, string>> {
+  const ids = facts.map((x) => x.id);
+  const seen = new Map<string, StandVerdict>();
+  const check = (list: Fact[], again: string) =>
+    askAll(
+      d,
+      STAND_SPEC,
+      role,
+      standParts(b, book, list, o).map((p) => ({
+        ...p,
+        key: `${b.key}|${label}|${p.key}${again}`,
+      })),
+      refusals,
+      `second check of the facts${again ? ' again' : ''} (${role})`,
+      progress,
+      (a) => {
+        const all = (a as { verdicts: StandVerdict[] }).verdicts.flatMap((v) => {
+          const id = askedId(v.id, ids);
+          return id ? [{ ...v, id }] : [];
+        });
+        for (const v of all) if (all.filter((x) => x.id === v.id).length === 1) seen.set(v.id, v);
+      },
+    );
+  const open = () => facts.filter((x) => !seen.has(x.id));
+  if (facts.length) await check(facts, '');
+  if (open().length) await check(open(), '|again');
+  if (open().length)
+    throw new Unusable(
+      STAND_SPEC.stage,
+      modelOfRole(role),
+      `no verdict for ${open().length} facts`,
+    );
+  const off = new Map<string, string>();
+  for (const v of seen.values())
+    if (v.off) off.set(v.id, v.later ? `${v.off} Elsewhere the chapter says: "${v.later}"` : v.off);
+  return off;
+}
+
+/**
+ * The second check and what follows from it: a fact found off is worded again by `reader` from
+ * its whole chapter, and the new wording must pass both `checker` (against the whole chapter)
+ * and the second check; else the fact is left out.
+ */
+export async function checkStanding(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  facts: Fact[],
+  reader: ModelRole,
+  role: ModelRole,
+  checker: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{
+  facts: Fact[];
+  rewordings: Rewording[];
+  leftOut: LeftOut[];
+  counts: CardRunReport['standing'];
+}> {
+  const off = await stand(d, b, book, facts, role, label, o, refusals, progress);
+  const flagged = facts.filter((f) => off.has(f.id));
+  const ids = flagged.map((x) => x.id);
+  const byId = new Map(flagged.map((x) => [x.id, x]));
+  const became = new Map<string, Fact[]>();
+  await askAll(
+    d,
+    REWORD_SPEC,
+    reader,
+    rewordParts(b, book, flagged, off, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|st|${p.key}`,
+    })),
+    refusals,
+    `wording facts again after the second check (${reader})`,
+    progress,
+    (a) => {
+      for (const f of (a as unknown as RewordAnswer).facts) {
+        const id = askedId(f.id, ids);
+        if (id) became.set(id, rewordedFacts(book, byId.get(id)!, f.statements, o.minQuoteForm));
+      }
+    },
+  );
+  const next = [...became.values()].flat();
+  const nextIds = next.map((x) => x.id);
+  const supported = new Set<string>();
+  await askAll(
+    d,
+    SUPPORT_STANDING_SPEC,
+    checker,
+    supportChapterParts(b.title, book, next).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|st|${p.key}`,
+    })),
+    refusals,
+    `checking the new wordings against their chapter (${checker})`,
+    progress,
+    (a) => {
+      const all = (a as { verdicts: { id: string; verdict: Verdict }[] }).verdicts.flatMap((v) => {
+        const id = askedId(v.id, nextIds);
+        return id ? [{ id, verdict: v.verdict }] : [];
+      });
+      for (const v of all)
+        if (v.verdict === 'supported' && all.filter((x) => x.id === v.id).length === 1)
+          supported.add(v.id);
+    },
+  );
+  const passed = next.filter((y) => supported.has(y.id));
+  const off2 = passed.length
+    ? await stand(d, b, book, passed, role, `${label}|st`, o, refusals, progress)
+    : new Map<string, string>();
+  const good = new Set(passed.filter((y) => !off2.has(y.id)).map((y) => y.id));
+  const saved = flagged.filter((x) => (became.get(x.id) ?? []).some((y) => good.has(y.id)));
+  const savedIds = new Set(saved.map((x) => x.id));
+  return {
+    facts: inBookOrder([
+      ...facts.filter((f) => !off.has(f.id)),
+      ...next.filter((y) => good.has(y.id)),
+    ]),
+    rewordings: flagged.map((x) => ({
+      id: x.id,
+      round: 0,
+      text: x.text,
+      off: `second check: ${off.get(x.id)}`,
+      became: (became.get(x.id) ?? []).map((y) => ({
+        id: y.id,
+        text: y.text,
+        supported: good.has(y.id),
+      })),
+    })),
+    leftOut: flagged
+      .filter((x) => !savedIds.has(x.id))
+      .map((x) => ({
+        step: 'cross-check' as const,
+        why: `the second check found it off, worded again too: ${off.get(x.id)}`,
+        text: x.text,
+        back: x.quote,
+        chapter: x.chapter,
+      })),
+    counts: {
+      checked: facts.length,
+      off: flagged.length,
+      statements: next.length,
+      kept: good.size,
+      saved: saved.length,
+    },
+  };
+}
+
+/**
+ * The cover check: `checker` names what each fact says that none of its cards asks, and
+ * `writer` writes cards for only that. The new cards go through the code checks, and then
+ * through the card check like any other.
+ */
+export async function coverFacts(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  facts: Fact[],
+  checker: ModelRole,
+  writer: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{
+  cards: Card[];
+  leftOut: LeftOut[];
+  missing: Record<string, string[]>;
+  counts: CardRunReport['cover'];
+}> {
+  const ids = facts.map((f) => f.id);
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  const missing = new Map<string, string[]>();
+  const parts = coverParts(b.title, cards, facts, o);
+  await askAll(
+    d,
+    COVER_SPEC,
+    checker,
+    parts.map((p) => ({ ...p, key: `${b.key}|${label}|${p.key}` })),
+    refusals,
+    `looking for what no card asks (${checker})`,
+    progress,
+    (a) => {
+      for (const f of (a as unknown as CoverAnswer).facts) {
+        const id = askedId(f.id, ids);
+        if (id && f.missing.length) missing.set(id, f.missing);
+      }
+    },
+  );
+  const have = new Set(cards.map((c) => c.id));
+  const out = { cards: [] as Card[], leftOut: [] as LeftOut[] };
+  await askAll(
+    d,
+    MORE_SPEC,
+    writer,
+    moreParts(b, missing, cards, facts, o).map((p) => ({
+      ...p,
+      key: `${b.key}|${label}|${p.key}`,
+    })),
+    refusals,
+    `writing cards for what no card asks (${writer})`,
+    progress,
+    (a) => {
+      for (const x of (a as unknown as RewriteAnswer).cards) {
+        const id = askedId(x.id, ids);
+        if (!id || !missing.has(id)) continue;
+        const f = byId.get(id)!;
+        const code = checkWritten(
+          [{ cards: x.cards.map((c) => ({ ...c, cites: [f.id], quote_from: f.id })), no_card: [] }],
+          [f],
+          book,
+          b,
+          o,
+        );
+        out.leftOut.push(...code.leftOut);
+        for (const c of code.cards) {
+          if (have.has(c.id)) continue;
+          have.add(c.id);
+          out.cards.push(c);
+        }
+      }
+    },
+  );
+  return {
+    ...out,
+    missing: Object.fromEntries(missing),
+    counts: {
+      facts: parts.reduce((n, p) => n + p.evidence.facts.length, 0),
+      missing: missing.size,
+      cards: out.cards.length,
+    },
+  };
+}
+
+/**
  * Facts into cards, before the code checks: requests of at most `factsPerWrite` facts. An answer
  * that can't be used (cut off at the length limit, …) is asked again as two halves; one fact or
  * topic alone with no answer stops the run.
@@ -725,7 +1020,7 @@ export async function rewriteRefused(
       d,
       REWRITE_SPEC,
       writer,
-      rewriteParts(b, open, facts, o).map((p) => ({
+      rewriteParts(b, open, facts, o, [...kept, ...out.cards]).map((p) => ({
         ...p,
         key: `${b.key}|${label}|r${round}|${p.key}`,
       })),
@@ -760,7 +1055,8 @@ export async function rewriteRefused(
       d,
       b,
       book,
-      next,
+      // The measuring step can stop before the card check: the new cards are only written.
+      o.until === 'cards' ? [] : next,
       facts,
       checker,
       `${label}|r${round}`,
@@ -958,7 +1254,36 @@ export async function runCards(
       back: x.quote,
       chapter: x.chapter,
     });
-  const facts = inBookOrder([...cross.facts, ...again.flatMap((x) => x.facts)]);
+  let facts = inBookOrder([...cross.facts, ...again.flatMap((x) => x.facts)]);
+  const lunaFacts = facts.length;
+
+  // 2b. The second check: every checked fact against its whole chapter.
+  let standing: CardRunReport['standing'] = {
+    checked: 0,
+    off: 0,
+    statements: 0,
+    kept: 0,
+    saved: 0,
+  };
+  if (conf.standing && facts.length) {
+    const r = await checkStanding(
+      dd,
+      b,
+      book,
+      facts,
+      roles[0],
+      roles.includes(conf.standing) ? conf.standing : roles[0],
+      checkerOf(roles[0]),
+      `${checkerOf(roles[0])}-checks-${roles[0]}`,
+      o,
+      refusals,
+      progress,
+    );
+    facts = r.facts;
+    standing = r.counts;
+    rewordings.push(...r.rewordings);
+    leftOut.push(...r.leftOut);
+  }
 
   // 3. Write. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
@@ -975,6 +1300,27 @@ export async function runCards(
   );
   const code = checkWritten(written.answers, facts, book, b, o);
   leftOut.push(...code.leftOut);
+
+  // 3b. What a fact says that no card asks gets its cards.
+  let cover: CardRunReport['cover'] = { facts: 0, missing: 0, cards: 0 };
+  if (conf.cover && code.cards.length) {
+    const more = await coverFacts(
+      dd,
+      b,
+      book,
+      code.cards,
+      facts,
+      conf.cover,
+      writer,
+      `${tag}|${roles.join('+')}`,
+      o,
+      refusals,
+      progress,
+    );
+    code.cards.push(...more.cards);
+    leftOut.push(...more.leftOut);
+    cover = more.counts;
+  }
 
   // 4. The cards' checks, by the checker (the writer checks its own when the checker refused to read).
   const checker =
@@ -1068,9 +1414,11 @@ export async function runCards(
       reworded: {
         refused: cross.refused.length,
         statements: rewordings.reduce((n, x) => n + x.became.length, 0),
-        supported: facts.length - cross.facts.length,
+        supported: lunaFacts - cross.facts.length,
         saved: saved.size,
       },
+      standing,
+      cover,
       written: {
         requests: written.requests,
         unusable: written.unusable,

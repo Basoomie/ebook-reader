@@ -8,7 +8,8 @@
  *   check  checks given cards (answers, judges, judges again against the chapter)
  *   write  given facts into cards (the code checks included)
  *   reword  given refused facts again (`off`: what was off), checked by the setup "best"'s fact checker
- *   rewrite  given refused cards again (`off`: what was off), checked by the setup "best"'s checker
+ *   rewrite  given refused cards again (`off`: what was off; `kept`: the cards that exist), checked by the setup "best"'s checker
+ *   cover  what the given facts say that none of the given cards asks, and the setup "best"'s writer's cards for it
  *
  * Test-only: `cli cards test-run <epub> --compare <job> --models a,b,…`.
  */
@@ -19,6 +20,7 @@ import {
   CARD_SETUPS,
   checkCards,
   readBook,
+  coverFacts,
   rewordRefused,
   rewriteRefused,
   support,
@@ -30,8 +32,16 @@ import {
 import { checkWritten, type CardOptions } from './pipeline';
 import type { Card, Fact } from './types';
 
-export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'reword' | 'rewrite';
-export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write', 'reword', 'rewrite'];
+export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'reword' | 'rewrite' | 'cover';
+export const COMPARE_JOBS: CompareJob[] = [
+  'read',
+  'facts',
+  'check',
+  'write',
+  'reword',
+  'rewrite',
+  'cover',
+];
 
 export interface CompareInput {
   /** read: the chapters, each asked on its own. */
@@ -40,6 +50,10 @@ export interface CompareInput {
   facts?: Fact[];
   /** check, rewrite: the cards. */
   cards?: Card[];
+  /** rewrite: the cards that exist beside the refused ones. */
+  kept?: Card[];
+  /** rewrite: stop before the card check (the new cards are only written and code-checked). */
+  noCheck?: boolean;
   /** reword, rewrite: per fact or card id, what the check found off. */
   off?: Record<string, string>;
 }
@@ -127,17 +141,31 @@ async function one(
         const off = input.off?.[card.id] ?? '';
         return { card, off, left: { step: 'judge', why: off, text: card.front } };
       }),
-      [],
+      input.kept ?? [],
       facts,
       model,
       CARD_SETUPS.best.checker,
       label,
-      o,
+      input.noCheck ? { ...o, rewriteRounds: 1, until: 'cards' } : o,
       refusals,
       progress,
     );
     return { cards: r.cards, rewrites: r.rewrites, saved: [...r.saved] };
   }
+  if (job === 'cover')
+    return coverFacts(
+      d,
+      b,
+      book,
+      input.cards ?? [],
+      facts,
+      model,
+      CARD_SETUPS.best.writer,
+      label,
+      o,
+      refusals,
+      progress,
+    );
   const w = await writeFacts(d, b, book, facts, model, label, o, progress);
   return {
     requests: w.requests,

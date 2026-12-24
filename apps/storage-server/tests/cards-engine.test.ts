@@ -17,6 +17,7 @@ import { openCardsDb } from '../src/cards/cards-db';
 import { compareModels } from '../src/cards/compare';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
 import {
+  chapterParts,
   DEFAULT_CARD_OPTIONS,
   namesIn,
   notInSource,
@@ -344,6 +345,10 @@ interface StandIn {
   rewrites?: boolean;
   shortIds?: boolean;
   leavesOut?: boolean;
+  /** The second check finds the nose fact and the plugged-nose fact off; only the first is worded right. */
+  standing?: boolean;
+  /** The cover check finds that no card asks for the exhale. */
+  cover?: boolean;
 }
 
 /** Answers each step from the prompt, as a careful model would, with the slips the checks catch. */
@@ -450,6 +455,63 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               : m[2].includes('plugged his nose') && !whole
                 ? 'partly'
                 : 'supported',
+        })),
+      };
+    }
+    if (name === 'standing')
+      return {
+        verdicts: [...u.matchAll(/^STATEMENT (\S+): (.*)$/gm)].map((m) => {
+          const held = o.standing && m[2] === FACTS.nose.text;
+          const all = o.standing && m[2].includes('plugged his nose');
+          return {
+            id: m[1],
+            voice: held ? 'held' : 'book',
+            later: held ? 'Olsson called it “miserable.”' : '',
+            link: 'none',
+            off: held ? 'It gives as true what was only held.' : all ? 'One man, not all.' : '',
+          };
+        }),
+      };
+    if (name === 'cover')
+      return {
+        facts: [...u.matchAll(/^STATEMENT (\S+): (.*)$/gm)].map((m) => ({
+          id: m[1],
+          parts: [],
+          missing:
+            o.cover && m[2].includes('5.5 seconds out')
+              ? ['The perfect breath is 5.5 seconds out.']
+              : [],
+        })),
+      };
+    if (name === 'more_cards')
+      return {
+        cards: [...u.matchAll(/^(\S+) \[ch \d+\] \[\w+\]/gm)].map((m) => ({
+          id: m[1],
+          cards: ['inhale', 'exhale'].map((which) => ({
+            kind: 'finding',
+            front: `According to James Nestor, how long is the ${which} of the perfect breath?`,
+            back: '5.5 seconds.',
+            cites: ['made:up:9'],
+            quote_from: '',
+            explanation: '',
+            example: '',
+            context: '',
+          })),
+        })),
+      };
+    if (name === 'reworded_facts' && o.standing) {
+      const list = [...u.matchAll(/^STATEMENT (\S+): (.*)\nOFF: (.*)$/gm)];
+      return {
+        facts: list.map((m) => ({
+          id: m[1],
+          statements: m[3].includes('only held')
+            ? [
+                {
+                  quote: FACTS.nose.quote,
+                  text: 'It was held that breathing through the nose filters and warms the air.',
+                },
+              ]
+            : [{ quote: FACTS.plugged.quote, text: 'Everyone plugged his nose for ten days.' }],
         })),
       };
     }
@@ -942,6 +1004,99 @@ describe('a run through the shared layer', () => {
     const looks = log.calls.filter((c) => c.schema === 'missed_facts');
     expect(looks).toHaveLength(2);
     expect(looks.some((c) => c.user.includes(`- ${FACTS.perfect.text}`))).toBe(true);
+  });
+
+  it('the second look goes through a long chapter part by part, with the whole chapter beside each part', async () => {
+    const text = 'One line of a paragraph.\n'.repeat(9);
+    const parts = chapterParts(text, 60);
+    expect(parts.join('')).toBe(text);
+    expect(parts.length).toBeGreaterThan(3);
+    expect(parts.every((p) => p.endsWith('\n') && p.length <= 75)).toBe(true);
+    expect(chapterParts(text, 0)).toEqual([text]);
+
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { secondLook: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.opus,
+      'opus',
+      { ...OPTIONS, readAgain: true, readAgainChars: 120 },
+    );
+    const looks = log.calls.filter(
+      (c) => c.schema === 'missed_facts' && c.user.includes('=== Chapter 1:'),
+    );
+    expect(looks.length).toBeGreaterThan(1);
+    for (const c of looks) {
+      expect(c.user).toContain('THE PART TO LOOK AT NOW (part ');
+      expect(c.user).toContain('The perfect breath is 5.5 seconds in and 5.5 seconds out.');
+    }
+    // Every part gave the same two steps: each is a fact once.
+    const texts = run.facts.filter((f) => f.chapter === 1).map((f) => f.text);
+    expect(texts).toEqual([FACTS.perfect.text, FACTS.sit.text, FACTS.relax.text]);
+  });
+
+  it('the second check: a fact found off is worded again and kept only when both checks pass it', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { standing: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      { ...CARD_SETUPS.opus, standing: 'opus' },
+      'opus',
+      OPTIONS,
+    );
+    const texts = run.facts.map((f) => f.text);
+    expect(texts).toContain(
+      'It was held that breathing through the nose filters and warms the air.',
+    );
+    expect(texts).not.toContain(FACTS.nose.text);
+    // The plugged-nose fact was worded again, and the second check found the new wording off too.
+    expect(texts.some((t) => t.includes('plugged his nose'))).toBe(false);
+    expect(run.report.standing).toEqual({ checked: 4, off: 2, statements: 2, kept: 1, saved: 1 });
+    const left = run.leftOut.filter((l) => l.why.includes('second check'));
+    expect(left.map((l) => l.text)).toEqual([FACTS.plugged.text]);
+    // The chapter's own words that take the point back go to the rewording.
+    const reword = log.calls.find((c) => c.schema === 'reworded_facts')!;
+    expect(reword.user).toContain('Elsewhere the chapter says: "Olsson called it “miserable.”"');
+    // The new wording is checked against the whole chapter, and by the second check again.
+    expect(log.calls.filter((c) => c.schema === 'standing')).toHaveLength(3);
+    expect(run.cards.map((c) => c.back)).toContain('It filters and warms it.');
+  });
+
+  it('the cover check: what a fact says that no card asks gets a card, and nothing is asked twice', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { cover: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      { ...CARD_SETUPS.opus, cover: 'opus' },
+      'opus',
+      OPTIONS,
+    );
+    expect(run.report.cover).toMatchObject({ missing: 1, cards: 1 });
+    const more = log.calls.find((c) => c.schema === 'more_cards')!;
+    expect(more.user).toContain(
+      'ALREADY ASKED:\n- According to James Nestor, how long is the inhale',
+    );
+    expect(more.user).toContain('NOT ASKED:\n- The perfect breath is 5.5 seconds out.');
+    const exhale = run.cards.filter((c) => c.front.includes('exhale'));
+    expect(exhale).toHaveLength(1);
+    // The new card rests on the fact it was written for, whatever the writer cited.
+    expect(run.facts.find((f) => f.id === exhale[0].cites[0])?.text).toBe(FACTS.perfect.text);
+  });
+
+  it('a refused card written again is told which cards exist for the same fact', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { rewrites: true });
+    await runCards({ runner, pump: pumpOf(runner), runId: 'r1' }, INPUT, CARD_SETUPS.two, 'two', {
+      ...OPTIONS,
+      rewriteRounds: 1,
+    });
+    const again = log.calls.find((c) => c.schema === 'rewritten_cards')!;
+    expect(again.user).toContain(
+      'ALREADY ASKED:\n- In the Stanford experiment, by how much did the author’s blood pressure rise after he plugged his nose? → By an average of 13 points.',
+    );
   });
 
   it('a refused card is written again and kept only once the whole check passes it', async () => {

@@ -252,6 +252,28 @@ The second look:
   request: READ_CHAPTER_SPEC.request,
 };
 
+/** The second look at one part of a chapter: a long chapter read in one go is skimmed. */
+export interface ReadPartEvidence extends ReadAgainEvidence {
+  part: { n: number; of: number; text: string };
+}
+
+export const READ_PART_SPEC: AiStageSpec<ReadPartEvidence, ModelRole> = {
+  stage: 'cards.read-part',
+  promptVersion: `c1.5.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `${READ_AGAIN_SPEC.system}
+- This time you look at one PART of the chapter only. Go through that part sentence by sentence, from its first to its last. The whole chapter is given so that you know who and what the part speaks of, and whether the book takes back later what the part says; the list covers the whole chapter. Every quote comes from the part.
+- What the book tells as what was taught, believed, assumed or claimed, and what it goes on to correct, is stated as that ("he had been taught that …", "it was held that …"), never as what the book holds.`,
+  userText: (e) =>
+    `${READ_AGAIN_SPEC.userText(e)}\n\nTHE PART TO LOOK AT NOW (part ${e.part.n} of ${e.part.of} of chapter ${e.chapter.index}):\n\n${e.part.text}`,
+  schema: READ_CHAPTER_SPEC.schema,
+  schemaName: 'missed_facts',
+  parseAnswer: READ_CHAPTER_SPEC.parseAnswer,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: READ_CHAPTER_SPEC.request,
+};
+
 // ---------------------------------------------------------------------------------------------
 // Cross-check: pair the two readers' facts, check the single ones against the book
 
@@ -400,6 +422,101 @@ export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole
     effort: EFFORT,
     stream: true,
     expectedOutputTokens: 4_000,
+  },
+};
+
+/**
+ * The whole-chapter check of wordings made after the second check: they may tell a point as what
+ * was taught or believed, which the plain check refused (it compared the caution with one passage).
+ */
+export const SUPPORT_STANDING_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole> = {
+  ...SUPPORT_CHAPTER_SPEC,
+  stage: 'cards.support-standing',
+  promptVersion: `c1.5.${EFFORT}`,
+  system: `${SUPPORT_CHAPTER_SPEC.system} Standing: a claim may tell something as what a person was taught, believed, assumed or claimed, or as what was held until the book corrects it. That is supported when the chapter tells it that way, in those words or by going on to reject or correct it; the words that do so are the book's words for that part. A claim that states as true, or as the book's own view, what the chapter tells as someone's teaching or belief, or goes on to reject, is not supported.`,
+};
+
+// ---------------------------------------------------------------------------------------------
+// The second check of the facts: each against its whole chapter, for what a passage can't show
+
+export interface StandEvidence {
+  title: string;
+  author: string;
+  chapter: { index: number; title: string; text: string };
+  claims: { id: string; text: string }[];
+}
+export type StandVoice = 'book' | 'person' | 'held';
+const STAND_VOICES: StandVoice[] = ['book', 'person', 'held'];
+export interface StandVerdict {
+  id: string;
+  voice: StandVoice;
+  later: string;
+  link: string;
+  off: string;
+}
+
+export const STAND_SPEC: AiStageSpec<StandEvidence, ModelRole> = {
+  stage: 'cards.stand',
+  promptVersion: `c1.5.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You get one whole chapter of a non-fiction book and statements about what it says. Each was already compared with the passage it was taken from. You check what a single passage can't show: whose statement it is, whether the chapter stands by it, and whether the chapter makes the links the statement makes. The statements become flashcards that the reader learns as what the book says, so one that gives a rejected teaching as the book's view, or a reason the book never gives, teaches something wrong.
+For each statement fill in these, in this order, only from the chapter, never from what you know:
+- voice: how the chapter tells it. book: in the book's own voice, as something it holds. person: as what a named person, group or study says, found or did, and the statement says whose it is. held: as what someone was taught, believed, assumed or claimed, or as the common or older view: the chapter reports it without holding it itself ("the doctor had been taught that …", "for decades it was thought that …"). Sentences that follow such an opening and spell the teaching out belong to it, even when they no longer repeat "he was taught".
+- later: the words anywhere else in the chapter that take the point back, reject it, correct it or limit it ("That turned out to be wrong.", "none of it was true", "but only in …"), copied exactly, at most about 30 words; "" when the chapter has none.
+- link: when the statement joins two things (a reason or cause: "because", "so", "which makes", "therefore", "in order to"; a comparison; an order in time), the chapter's words that join the same two things the same way, copied exactly; "none" when the statement joins nothing; "" when the chapter states both things but doesn't join them that way.
+- off: what the statement has differently from the chapter, in one sentence; "" when nothing. It is off when: voice is held, or later isn't empty, and the statement still gives the point as true or as the book's or its author's own view, without saying that it was taught or believed or that the book corrects or limits it; it gives the point to another person than the chapter does, or to a person what the book says itself; link is ""; or it drops or adds a limit ("some", "often", "may", "about") or a condition against the chapter's words.
+A statement that already tells the point the way the chapter does ("She had been taught that …", "In the conventional view, …") is not off. Don't call a statement off for leaving out something: only for saying something the chapter doesn't.
+Give every id you got exactly once, as it is written.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nSTATEMENTS:\n${e.claims.map((c) => `STATEMENT ${c.id}: ${c.text}`).join('\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['verdicts'],
+    properties: {
+      verdicts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'voice', 'later', 'link', 'off'],
+          properties: {
+            id: { type: 'string' },
+            voice: { type: 'string', enum: STAND_VOICES },
+            later: { type: 'string' },
+            link: { type: 'string' },
+            off: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'standing',
+  parseAnswer: (raw) => {
+    const r = raw as { verdicts?: unknown };
+    if (!r || !Array.isArray(r.verdicts)) return null;
+    return {
+      verdicts: (r.verdicts as Record<string, unknown>[])
+        .filter(
+          (v) => v && typeof v.id === 'string' && STAND_VOICES.includes(v.voice as StandVoice),
+        )
+        .map((v) => ({
+          id: v.id as string,
+          voice: v.voice as StandVoice,
+          later: str(v.later),
+          link: str(v.link),
+          off: str(v.off),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 6_000,
   },
 };
 
@@ -560,6 +677,7 @@ const CARD_RULES = `Every card:
 - front: a question or prompt that is understood without the book open, months later: it names its subject; never "the study", "the experiment in this chapter", "the author's friend" or "this technique" without saying which. It doesn't give the answer away and can't be answered with yes or no.
 - back: the answer alone, as short as it can be while complete (a few words to two sentences). It doesn't repeat the question.
 - uses only what its cited facts say.
+- never asks where something stands in a list (which was named first, what was listed after X), unless the facts give the order as the steps of a procedure.
 ${NEVER_INVENT}
 - A result, claim or study names its source in the front ("According to <the author>, …", or the researcher the fact names): the card states what the book says, and a book can be wrong. Name a person only for what the fact gives as theirs.
 - The front keeps the claim's limits too: a question about what "some" did doesn't ask what all did.
@@ -584,7 +702,7 @@ function factBlock(f: WriteEvidence['facts'][number]): string {
 
 export const WRITE_SPEC: AiStageSpec<WriteEvidence, ModelRole> = {
   stage: 'cards.write',
-  promptVersion: `${CHANGED_VERSION}.${EFFORT}`,
+  promptVersion: `c1.5.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You turn checked facts from a non-fiction book into flashcards for spaced repetition. Each fact has an id, its chapter, kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
 
@@ -649,6 +767,8 @@ export interface RewriteEvidence {
     context: string;
     off: string;
     facts: WriteEvidence['facts'];
+    /** The other cards that exist for the same facts: never asked again. */
+    asked: { front: string; back: string }[];
   }[];
 }
 export interface RewriteAnswer {
@@ -657,7 +777,7 @@ export interface RewriteAnswer {
 
 export const REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   stage: 'cards.rewrite',
-  promptVersion: `${CHANGED_VERSION}.${EFFORT}`,
+  promptVersion: `c1.5.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked against the book, and these were refused. For each you get the card, what the check found off, and the checked facts it rests on, with the book's own words (the quote). Write each again so that nothing is off any more and it still asks for what the refused card asked for. You have only these facts, not the book.
 
@@ -667,6 +787,7 @@ What to do about it:
 - The question has several right answers: name in the question what sets the asked one apart (the measure, the moment, the group, the condition).
 - The question can't be understood on its own: name what it points at.
 - When one card asked for two things, give two. When the facts can't carry a card with one clear answer, give none for it: leaving it out is right, a card that only looks safe is not.
+- Write only what the refused card asked for, not the other things its facts say: other cards ask those. ALREADY ASKED lists the cards that exist for the same facts. Never ask again what one of them asks, in other words either; when the refused card, set right, would ask the same as one of them, give no card for it.
 
 ${CARD_RULES}
 
@@ -675,7 +796,7 @@ A card cites only the facts given with it. Give every refused card's id exactly 
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.cards
       .map(
         (c) =>
-          `REFUSED ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}\nOFF: ${c.off}\nFACTS:\n${c.facts.map(factBlock).join('\n\n')}`,
+          `REFUSED ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}\nOFF: ${c.off}\nFACTS:\n${c.facts.map(factBlock).join('\n\n')}\nALREADY ASKED:\n${c.asked.map((x) => `- ${x.front} → ${x.back}`).join('\n') || '(nothing)'}`,
       )
       .join('\n\n---\n\n')}`,
   schema: {
@@ -713,6 +834,119 @@ A card cites only the facts given with it. Give every refused card's id exactly 
     stream: true,
     expectedOutputTokens: 4_000,
   },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Cover: what a fact says that none of its cards asks, and cards for only that
+
+export interface CoverEvidence {
+  title: string;
+  facts: { id: string; text: string; cards: { front: string; back: string }[] }[];
+}
+export interface CoverAnswer {
+  facts: { id: string; missing: string[] }[];
+}
+
+export const COVER_SPEC: AiStageSpec<CoverEvidence, ModelRole> = {
+  stage: 'cards.cover',
+  promptVersion: `c1.5.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Statements from a non-fiction book were turned into flashcards. For each statement you get its cards (question → answer), numbered. Find what the statement says that no card asks.
+For each statement fill in, in this order:
+- parts: take the statement apart into every separate thing it says that could be asked and answered on its own: each result, each number, each reason, each condition or limit, each item of a list, each thing it denies ("not because of …"). For each part: says (the part, in the statement's words) and card (the number of the card whose ANSWER gives this part, or whose question asks for it; 0 when no card does). A part that only stands in a question as background, while the answer is about something else, still counts as asked when another reader would have to know it to answer; a part no card's question or answer contains at all is 0. Who said it is not a part.
+- missing: the parts with card 0, each as one full sentence that reads on its own (name what it is about), saying only what the statement says; an empty list when every part is asked.
+Give every id you got exactly once, as it is written.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.facts
+      .map(
+        (f) =>
+          `STATEMENT ${f.id}: ${f.text}\nCARDS:\n${f.cards.map((c, i) => `${i + 1}. ${c.front} → ${c.back}`).join('\n')}`,
+      )
+      .join('\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['facts'],
+    properties: {
+      facts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'parts', 'missing'],
+          properties: {
+            id: { type: 'string' },
+            parts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['says', 'card'],
+                properties: { says: { type: 'string' }, card: { type: 'integer' } },
+              },
+            },
+            missing: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'cover',
+  parseAnswer: (raw) => {
+    const r = raw as { facts?: unknown };
+    if (!r || !Array.isArray(r.facts)) return null;
+    return {
+      facts: (r.facts as Record<string, unknown>[])
+        .filter((f) => f && typeof f.id === 'string' && Array.isArray(f.missing))
+        .map((f) => ({
+          id: f.id as string,
+          missing: (f.missing as unknown[]).map(str).filter(Boolean),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 4_000,
+  },
+};
+
+export interface MoreEvidence {
+  title: string;
+  author: string;
+  facts: {
+    fact: WriteEvidence['facts'][number];
+    asked: { front: string; back: string }[];
+    missing: string[];
+  }[];
+}
+
+export const MORE_SPEC: AiStageSpec<MoreEvidence, ModelRole> = {
+  stage: 'cards.write-more',
+  promptVersion: `c1.5.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Checked facts from a non-fiction book were turned into flashcards for spaced repetition, and part of what some facts say is asked by no card. For each such fact you get the fact with the book's own words (the quote), the cards that exist for it (ALREADY ASKED) and what no card asks (NOT ASKED). Write cards for exactly what is not asked: one card per thing. Never ask again what an existing card asks, and give no card for a thing that isn't worth remembering on its own or can't be asked with one clear answer. You have only these facts, not the book.
+
+${CARD_RULES}
+
+A card cites only the fact given with it. Give every fact's id exactly once, as it is written, with its new cards (an empty list when none is right). Write in the book's language. Plain text: no line breaks except between the lines of a step list, no ids or brackets with ids in the text.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.facts
+      .map(
+        (f) =>
+          `${factBlock(f.fact)}\nALREADY ASKED:\n${f.asked.map((x) => `- ${x.front} → ${x.back}`).join('\n')}\nNOT ASKED:\n${f.missing.map((x) => `- ${x}`).join('\n')}`,
+      )
+      .join('\n\n---\n\n')}`,
+  schema: REWRITE_SPEC.schema,
+  schemaName: 'more_cards',
+  parseAnswer: REWRITE_SPEC.parseAnswer,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: REWRITE_SPEC.request,
 };
 
 function extraTexts(c: { explanation: string; example: string; context: string }): string {
@@ -958,11 +1192,16 @@ export const CARD_SPECS = [
   READ_SPEC,
   READ_CHAPTER_SPEC,
   READ_AGAIN_SPEC,
+  READ_PART_SPEC,
   PAIR_SPEC,
   SUPPORT_SPEC,
   SUPPORT_CHAPTER_SPEC,
+  SUPPORT_STANDING_SPEC,
+  STAND_SPEC,
   REWORD_SPEC,
   WRITE_SPEC,
+  COVER_SPEC,
+  MORE_SPEC,
   ANSWER_SPEC,
   JUDGE_SPEC,
   JUDGE_CHAPTER_SPEC,

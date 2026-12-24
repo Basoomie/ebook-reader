@@ -77,6 +77,8 @@ export function cardsListing(
   lines.push(
     `- cross-check: ${r.cross.confirmed} found by both (${r.cross.confirmedFirst} kept in the first reader's wording, ${r.cross.confirmedSecond} in the second's, ${r.cross.confirmedOut} left out), ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict)`,
     `- refused facts worded again: ${r.reworded.refused} facts, ${r.reworded.statements} new statements checked, ${r.reworded.supported} supported (${r.reworded.saved} facts saved): ${r.cross.facts} facts for the writer`,
+    `- second check: ${r.standing.checked} facts checked against their chapter, ${r.standing.off} found off, ${r.standing.statements} new statements, ${r.standing.kept} kept (${r.standing.saved} facts saved)`,
+    `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept)`,
@@ -125,6 +127,7 @@ export function cardsListing(
 const CHECKED_BY: Partial<Record<CompareJob, string[]>> = {
   reword: [CARD_SETUPS.best.factChecker!],
   rewrite: [CARD_SETUPS.best.checker],
+  cover: [CARD_SETUPS.best.writer],
 };
 
 export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -171,7 +174,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     !(
       job === 'read'
         ? input.chapters
-        : job === 'check' || job === 'rewrite'
+        : job === 'check' || job === 'rewrite' || job === 'cover'
           ? input.cards
           : input.facts
     )?.length
@@ -179,7 +182,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     console.error('--compare read needs --chapters; the other jobs need --input <json>.');
     return 1;
   }
-  const o = DEFAULT_CARD_OPTIONS;
+  // --again-chars 0: the second look at the whole chapter at once, as before (stored answers).
+  const againChars = option(rest, '--again-chars');
+  const o: CardOptions =
+    againChars === null
+      ? DEFAULT_CARD_OPTIONS
+      : { ...DEFAULT_CARD_OPTIONS, readAgainChars: Number(againChars) };
   const warnings: string[] = [];
   const script = await readBookScript(file, {
     importOptions: countImportOptions(parseCountsConfig(env, warnings)),
@@ -231,6 +239,8 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
             ...new Set([
               ...conf.read,
               ...(conf.factChecker ? [conf.factChecker] : []),
+              ...(conf.standing ? [conf.standing] : []),
+              ...(conf.cover ? [conf.cover] : []),
               conf.writer,
               conf.checker,
               ...(conf.pairer ? [conf.pairer] : []),
