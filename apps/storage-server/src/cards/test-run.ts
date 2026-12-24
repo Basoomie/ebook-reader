@@ -41,6 +41,7 @@ import { initDatabase } from '../db/database';
 import { askedMetrics, Pump } from '../summaries/engine';
 import { modelOfRole } from '../summaries/specs';
 import { healthEvidence } from './health-sources';
+import { wiktionaryEntry } from './dictionary';
 import { wikipediaLookup } from './wikipedia';
 import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
@@ -82,9 +83,9 @@ export function cardsListing(
     `- refused facts worded again: ${r.reworded.refused} facts, ${r.reworded.statements} new statements checked, ${r.reworded.supported} supported (${r.reworded.saved} facts saved): ${r.cross.facts} facts for the writer`,
     `- second check: ${r.standing.checked} facts checked against their chapter, ${r.standing.off} found off, ${r.standing.statements} new statements, ${r.standing.kept} kept (${r.standing.saved} facts saved); ${r.standing.unnamed} facts where the chapter's clause names nobody and more than one fits`,
     `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
-    `- worth check: ${r.worth.judged} cards read alone, ${r.worth.removed} removed (${r.worth.noVerdict} without a verdict); terms used and not explained: ${r.worth.terms.join(', ') || 'none'}`,
+    `- worth check: ${r.worth.judged} cards read alone (mended ones again), ${r.worth.removed} left out (${r.worth.repeats} repeats, ${r.worth.noVerdict} without a verdict), ${r.worth.cleared} contexts beside the point taken off; ${r.worth.faulted} cards with a fault that can be mended, ${r.worth.mended} mended`,
     `- how-to facts from the whole book: ${r.apply.given} given, ${r.apply.quoted} with a quote from the book, ${r.apply.kept} kept by both checks`,
-    `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card, ${r.terms.same} the same article as another term); without a meaning: ${r.terms.missing.join(', ') || 'none'}`,
+    `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card, ${r.terms.same} the same article as another term); without a meaning: ${r.terms.missing.join(', ') || 'none'}; not explained because most readers know them (of 100): ${r.terms.common.join(', ') || 'none'}`,
     `- evidence from outside the book: ${r.evidence.topics} topics looked up, ${r.evidence.sourced} with guidance or a review; ${r.evidence.given} lines given, ${r.evidence.quoted} with a sentence of their source, ${r.evidence.right} passed the check; ${r.evidence.cards} cards have one`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks (${r.written.examplesCleared} kept without an example line that wasn't the book's own words)`,
@@ -430,7 +431,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
         setup,
         { ...o, until, onlyChapters: input.chapters?.length ? input.chapters : null },
         progress,
-        conf.terms ? wikipediaLookup(lang, path.join(out, 'articles.json')) : null,
+        conf.terms
+          ? {
+              ...wikipediaLookup(lang, path.join(out, 'articles.json')),
+              entry: wiktionaryEntry(lang, path.join(out, 'dictionary.json')),
+            }
+          : null,
         conf.evidence ? healthEvidence(path.join(out, 'evidence.json')) : null,
       );
       const costs = askedMetrics(cdb, run.asked);

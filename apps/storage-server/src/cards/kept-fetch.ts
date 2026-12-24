@@ -31,7 +31,10 @@ export class KeptFetch<T> {
     return this.cache[key] as V;
   }
 
-  async get(site: string, what: string, url: string): Promise<Response> {
+  /** The site's answer; with `mayMiss`, null when it says there is no such page. */
+  async get(site: string, what: string, url: string): Promise<Response>;
+  async get(site: string, what: string, url: string, mayMiss: true): Promise<Response | null>;
+  async get(site: string, what: string, url: string, mayMiss = false): Promise<Response | null> {
     const { pauseMs = 1500, tries = 5, fetchImpl = fetch } = this.o;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     let why = '';
@@ -46,6 +49,7 @@ export class KeptFetch<T> {
       });
       if (!res) continue;
       if (res.ok) return res;
+      if (mayMiss && res.status === 404) return null;
       why = `status ${res.status}`;
       await wait(Math.min(60, Number(res.headers.get('retry-after')) || 0) * 1000);
     }

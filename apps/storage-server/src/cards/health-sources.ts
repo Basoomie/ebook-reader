@@ -6,34 +6,12 @@
  */
 import type { EvidenceLookup, EvidencePage } from './evidence';
 import { KeptFetch, type KeptFetchOptions } from './kept-fetch';
+import { decoded, plain } from './plain-text';
 
 const REVIEWS =
   '(systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR guideline[pt]) AND english[la] AND hasabstract NOT retracted publication[pt]';
 const TOPICS = 2;
 const RECORDS = 5;
-
-const NAMED: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
-function decoded(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, e: string) =>
-    e[0] === '#'
-      ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1)))
-      : (NAMED[e] ?? all),
-  );
-}
-/** Text without its tags; blocks and list items stay apart. */
-const plain = (s: string) =>
-  s
-    .replace(/<\/?(p|li|ul|ol|br|h\d|div)\b[^>]*>/gi, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 
 export function medlinePages(xml: string): EvidencePage[] {
   return [...xml.matchAll(/<document\b[^>]*\burl="([^"]+)"[^>]*>([\s\S]*?)<\/document>/g)].flatMap(

@@ -16,7 +16,7 @@ export function wikipediaLookup(
   lang: string,
   cacheFile: string,
   o: KeptFetchOptions = {},
-): TermLookup {
+): Pick<TermLookup, 'pages' | 'search'> {
   const web = new KeptFetch<SourcePage | null | string[]>(cacheFile, o);
   const ask = async (what: string, params: Record<string, string>): Promise<Answer> => {
     const url = `https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({

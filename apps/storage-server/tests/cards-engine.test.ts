@@ -30,13 +30,21 @@ import {
   withShownQuotes,
   writeGroups,
 } from '../src/cards/pipeline';
-import { CARD_MODELS, cardModelForTask, CARD_SPECS, type JudgeVerdict } from '../src/cards/specs';
+import {
+  CARD_MODELS,
+  cardModelForTask,
+  CARD_SPECS,
+  type JudgeVerdict,
+  type WorthVerdict,
+} from '../src/cards/specs';
 import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
 import { healthEvidence, medlinePages, pubmedPages } from '../src/cards/health-sources';
-import { titleNote } from '../src/cards/terms';
+import { entryText, wiktionaryEntry } from '../src/cards/dictionary';
+import { bookSentence, titleNote } from '../src/cards/terms';
 import { wikipediaLookup } from '../src/cards/wikipedia';
+import { planWorth, settleMended } from '../src/cards/worth';
 import { isCountedChar } from '../src/summaries/book-text';
 import { askedMetrics, Pump } from '../src/summaries/engine';
 import { MODELS } from '../src/summaries/specs';
@@ -516,6 +524,25 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
       return {
         cards: [...u.matchAll(/^REFUSED (\S+)\nQUESTION: (.*)\n[^]*?^FACTS:\n(\S+) /gm)].map(
           (m) => {
+            if (m[2].includes('the book say'))
+              return {
+                id: m[1],
+                cards: [
+                  {
+                    kind: 'finding',
+                    front: 'What does breathing through the nose do to the air?',
+                    back: 'It filters and warms it.',
+                    cites: [m[3]],
+                    quote_from: m[3],
+                    explanation: '',
+                    example: '',
+                    context: '',
+                    action: '',
+                    references: '',
+                    reverse: '',
+                  },
+                ],
+              };
             const again = m[2].includes('once more');
             const front = again
               ? 'In the Stanford experiment, by what average did blood pressure rise?'
@@ -783,7 +810,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         cards: [
           {
             ...extra,
-            front: 'What does breathing through the nose do to the air?',
+            front: u.includes('BOOK: Mending')
+              ? 'What does the book say breathing through the nose does to the air?'
+              : 'What does breathing through the nose do to the air?',
             back: 'It filters and warms it.',
             cites: [id('filters'), id('step 1')],
             quote_from: id('filters'),
@@ -809,14 +838,18 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           terms: [
             {
               term: 'nasal breathing',
+              could_say: 20,
+              asked: false,
               titles: ['Nasal breathing'],
               cards: [ids[0]],
               taught: ids[0],
             },
           ],
         };
-      const term = (t: string, titles: string[]) => ({
+      const term = (t: string, titles: string[], could_say = 20, asked = false) => ({
         term: t,
+        could_say,
+        asked,
         titles,
         cards: [ids[0], 'made up'],
         taught: '',
@@ -827,7 +860,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           term('Nasal cavity', ['Nose']),
           term('miasma', ['Miasma']),
           term('turbinate', ['Turbinate']),
-          term('sinus', ['Sinus']),
+          // Known to most, but asked for by the reader.
+          term('sinus', ['Sinus'], 80, true),
+          term('lungs', ['Lung'], 95),
         ],
       };
     }
@@ -907,14 +942,17 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
       };
     if (name === 'card_worth')
       return {
-        verdicts: [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => ({
+        verdicts: [...u.matchAll(/^CARD (\S+)\nQUESTION: (.*)$/gm)].map((m) => ({
           id: m[1],
           about: 'general',
           stranger: '',
+          names: m[2].includes('the book say') ? 'the book' : '',
+          ideas: ['one'],
           learns: 'something',
           gaps: '',
+          context: 'none',
+          same_as: '',
           obvious: false,
-          terms: [],
           keep: true,
           reason: '',
         })),
@@ -1023,6 +1061,7 @@ describe('a run through the shared layer', () => {
       text: `The ${title} is an air-filled space.\n\n== More ==\nOther text.`,
     });
     const asked: string[][] = [];
+    const looked: string[] = [];
     const run = await runCards(
       { runner, pump: pumpOf(runner), runId: 'r1' },
       INPUT,
@@ -1036,6 +1075,10 @@ describe('a run through the shared layer', () => {
           return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
         },
         search: async (t) => (t === 'sinus' ? ['Paranasal sinuses'] : []),
+        entry: async (t) => {
+          looked.push(t);
+          return null;
+        },
       },
       {
         guidance: async (w) =>
@@ -1122,7 +1165,10 @@ describe('a run through the shared layer', () => {
       same: 0,
       cards: 2,
       missing: ['miasma', 'turbinate'],
+      common: ['lungs (95)'],
     });
+    // The dictionary is asked first, and the term's card carries the book's own sentence.
+    expect([...new Set(looked)]).toEqual(['nasal cavity', 'miasma', 'turbinate', 'sinus']);
   });
 
   it('a definition the book gives that the article calls wrong gives way to the standard one', async () => {
@@ -1143,6 +1189,7 @@ describe('a run through the shared layer', () => {
             ]),
           ),
         search: async () => [],
+        entry: async () => null,
       },
       { guidance: async () => [], reviews: async () => [] },
     );
@@ -1153,6 +1200,122 @@ describe('a run through the shared layer', () => {
       text: 'What does breathing through the nose do to the air?',
       why: expect.stringContaining('that is what it does'),
     });
+  });
+
+  it('a question that leans on a source is asked again as the thing itself, and judged again', async () => {
+    const { runner } = env({ calls: [] });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'mend', title: 'Mending' },
+      { ...CARD_SETUPS.ideas, factChecker: 'opus', apply: undefined, terms: undefined },
+      'ideas',
+      { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
+      () => {},
+      null,
+      { guidance: async () => [], reviews: async () => [] },
+    );
+    expect(run.cards.map((c) => c.front)).toEqual([
+      'What does breathing through the nose do to the air?',
+    ]);
+    expect(run.report.worth).toMatchObject({ judged: 2, faulted: 1, mended: 1, removed: 0 });
+  });
+
+  it('the worth check: what stays, what is mended, what goes', () => {
+    const card = (id: string, context = '') => ({ id, front: id, back: id, context }) as Card;
+    const fine: WorthVerdict = {
+      id: '',
+      about: 'general',
+      stranger: '',
+      names: '',
+      ideas: ['one'],
+      learns: 'something',
+      gaps: '',
+      context: 'none',
+      same_as: '',
+      obvious: false,
+      keep: true,
+      reason: '',
+    };
+    const said: Record<string, Partial<WorthVerdict>> = {
+      beside: { context: 'beside' },
+      // Each names the other: one of the two stays.
+      twinA: { same_as: 'twinB' },
+      twinB: { same_as: 'twinA' },
+      two: { ideas: ['one', 'two'] },
+      gap: { keep: false, gaps: 'how much?' },
+      dull: { keep: false, learns: '', reason: 'nothing to learn' },
+      known: { same_as: 'standing' },
+    };
+    const cards = [
+      card('beside', 'x'),
+      ...Object.keys(said)
+        .slice(1)
+        .map((id) => card(id)),
+    ];
+    const plan = planWorth(
+      [...cards, card('silent')],
+      new Map(Object.entries(said).map(([id, v]) => [id, { ...fine, id, ...v }])),
+      [card('standing')],
+    );
+    expect(plan.stay.map((c) => [c.id, c.context])).toEqual([
+      ['beside', ''],
+      ['twinB', ''],
+    ]);
+    expect(plan.mend.map((m) => [m.card.id, m.worthy, m.ideas])).toEqual([
+      ['two', true, 2],
+      ['gap', false, 1],
+    ]);
+    expect(plan.out.map((l) => l.text)).toEqual(['twinA', 'dull', 'known', 'silent']);
+
+    const wrote = (id: string, ...to: string[]) => ({
+      id,
+      round: 1,
+      front: '',
+      back: '',
+      off: '',
+      became: to.map((x) => ({ id: x, front: '', back: '', kept: true, why: '' })),
+    });
+    const settle = (good: string[], repeats: string[] = []) => {
+      const r = settleMended(
+        plan.mend,
+        [wrote('two', 'two1', 'two2'), wrote('two2', 'two2b'), wrote('gap', 'gap1')],
+        good.map((id) => card(id)),
+        new Set(repeats),
+      );
+      return [r.cards.map((c) => c.id), r.out.length];
+    };
+    // One half refused: the card that was worth keeping stays. A second try counts for its card.
+    expect(settle(['two1'])).toEqual([['two'], 1]);
+    expect(settle(['two1', 'two2b', 'gap1'])).toEqual([['two1', 'two2b', 'gap1'], 0]);
+    // The other half is on another card already.
+    expect(settle(['two1'], ['two2'])).toEqual([['two1'], 1]);
+  });
+
+  it('the dictionary: numbered senses, a pointer to another entry is no meaning, a missing word is none', async () => {
+    const sense = (definition: string) => ({ definition });
+    expect(
+      entryText([
+        {
+          partOfSpeech: 'Noun',
+          definitions: [
+            sense('<span></span> An <a href="/x">antidiuretic</a> hormone &amp; more.'),
+            sense('Alternative form of <b>vasotocin</b>'),
+            sense(''),
+          ],
+        },
+      ]),
+    ).toBe('1. (noun) An antidiuretic hormone & more.');
+    const entry = wiktionaryEntry('en', path.join(makeTempDir('dictionary'), 'd.json'), {
+      pauseMs: 0,
+      fetchImpl: (async () => new Response('', { status: 404 })) as unknown as typeof fetch,
+    });
+    expect(await entry('blood oxygen')).toBeNull();
+  });
+
+  it('a term gets the book’s own sentence as its example, from its own chapter first', () => {
+    const book = new CardBook(SCRIPT, 'en');
+    expect(bookSentence(book, 'blood pressure', 0)).toMatch(/blood pressure rose/);
+    expect(bookSentence(book, 'ressure', 0)).toBe('');
   });
 
   it('the checker is told when an article is not titled like the term', () => {

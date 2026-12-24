@@ -84,8 +84,10 @@ export interface CardOptions {
   onlyChapters: number[] | null;
   /** Ideas first: one card per thing worth knowing, a chapter's facts in one request (the setup sets it). */
   ideas: boolean;
-  /** What the reader said about earlier cards: the writer and the worth check get them. */
+  /** What the reader said about earlier cards: the writer, the worth check and the term step get them. */
   remarks: Remark[];
+  /** A term is explained when fewer than this many of 100 ordinary adult readers could say what it means. */
+  explainBelow: number;
 }
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
   windowChars: 60_000,
@@ -103,6 +105,7 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   onlyChapters: null,
   ideas: false,
   remarks: [],
+  explainBelow: 50,
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

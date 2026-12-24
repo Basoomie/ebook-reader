@@ -60,15 +60,18 @@ import {
   cleanTerms,
   checkDefined,
   BOOK_SOURCE,
+  bookSentence,
   bookSource,
   defineEvidence,
   type OpenTerm,
   type SourcePage,
+  sourcePages,
   termCard,
   termsLine,
   titleNote,
   type TermLookup,
 } from './terms';
+import { planWorth, settleMended } from './worth';
 import {
   checkLines,
   cleanTopics,
@@ -119,6 +122,7 @@ import {
   IDEA_WRITE_SPEC,
   WORTH_SPEC,
   type WorthCard,
+  type WorthEvidence,
   type WorthVerdict,
   type AnswerStatus,
   type JudgeVerdict,
@@ -201,7 +205,7 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
   // thing worth knowing, with its context and terms, and a check of each finished card alone.
   ideas: {
     label:
-      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; Opus 5.5 picks the ideas, writes one card each, checks the cards and whether each is worth knowing, and words the terms from Wikipedia; GPT-6.1 Sol checks the terms',
+      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; Opus 5.5 picks the ideas, writes one card each, checks the cards and whether each is worth knowing, mends those with a fault, and words the terms from a dictionary or Wikipedia; GPT-6.1 Sol checks the terms',
     read: ['opus'],
     factChecker: 'gpt-6-luna',
     standing: 'opus',
@@ -274,8 +278,19 @@ export interface CardRunReport {
   };
   /** The cover check: facts looked at, those with something no card asks, and the cards added. */
   cover: { facts: number; missing: number; cards: number };
-  /** The worth check: cards read alone, those removed, and the terms cards use without explaining. */
-  worth: { judged: number; removed: number; noVerdict: number; terms: string[] };
+  /**
+   * The worth check: cards read alone, those removed, repeats among them, contexts taken off, the
+   * cards with a fault that can be mended and those mended.
+   */
+  worth: {
+    judged: number;
+    removed: number;
+    noVerdict: number;
+    repeats: number;
+    cleared: number;
+    faulted: number;
+    mended: number;
+  };
   /** How-to facts found elsewhere in the book: given, with a quote from the book, kept by the checks. */
   apply: { given: number; quoted: number; kept: number };
   /** Terms on the cards: listed, already asked by a card, explained, own cards made, left without a meaning. */
@@ -287,6 +302,8 @@ export interface CardRunReport {
     same: number;
     cards: number;
     missing: string[];
+    /** Words not explained because most people know them, with how many of 100. */
+    common: string[];
   };
   /** Evidence lines: topics looked up, those with a source, lines given, in their source, right; cards with one. */
   evidence: {
@@ -1242,28 +1259,29 @@ export async function judgeWorth(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  /** Cards that stay already, so a repeat of one is seen. */
+  standing: WorthCard[] = [],
 ): Promise<Map<string, WorthVerdict>> {
   const out = new Map<string, WorthVerdict>();
   const ids = new Set(cards.map((c) => c.id));
+  const brief = (c: WorthCard) => ({ id: c.id, front: c.front, back: c.back });
   const parts: {
     key: string;
-    evidence: {
-      title: string;
-      author: string;
-      cards: WorthCard[];
-      remarks: CardOptions['remarks'];
-    };
+    evidence: WorthEvidence;
   }[] = [];
-  for (let i = 0; i < cards.length; i += o.perRequest)
+  for (let i = 0; i < cards.length; i += o.perRequest) {
+    const others = [...standing, ...cards.slice(0, i), ...cards.slice(i + o.perRequest)];
     parts.push({
       key: `${b.key}|${label}|worth${o.perRequest}.${i / o.perRequest}`,
       evidence: {
         title: b.title,
         author: b.author,
         cards: cards.slice(i, i + o.perRequest),
+        ...(others.length ? { others: others.map(brief) } : {}),
         remarks: o.remarks,
       },
     });
+  }
   await askAll(
     d,
     WORTH_SPEC,
@@ -1277,6 +1295,126 @@ export async function judgeWorth(
         if (ids.has(v.id)) out.set(v.id, v);
     },
   );
+  return out;
+}
+
+const worthCard = (c: Card): WorthCard => ({
+  id: c.id,
+  front: c.front,
+  back: c.back,
+  explanation: c.explanation,
+  example: c.example,
+  context: c.context,
+  terms: c.terms ?? '',
+  action: c.action ?? '',
+  references: c.references ?? '',
+});
+
+interface Judged {
+  cards: Card[];
+  leftOut: LeftOut[];
+  rewrites: Rewrite[];
+  /** The book check's verdicts on the cards written again. */
+  verdicts: Map<string, JudgeVerdict>;
+  repeats: Set<string>;
+}
+
+/**
+ * The worth check with its mending: a card whose idea is worth knowing but which has a fault is
+ * written again from its facts, checked against the book, and judged again, at most
+ * `o.rewriteRounds` times.
+ */
+async function worthKnowing(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  /** Cards that stay already. */
+  standing: Card[],
+  facts: Fact[],
+  roles: { judge: ModelRole; writer: ModelRole; checker: ModelRole },
+  label: string,
+  o: CardOptions,
+  counts: CardRunReport['worth'],
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+  round = 1,
+): Promise<Judged> {
+  const at = `${label}${round === 1 ? '' : `|mended${round}`}`;
+  const said = await judgeWorth(
+    d,
+    b,
+    cards.map(worthCard),
+    roles.judge,
+    at,
+    o,
+    refusals,
+    progress,
+    standing.map(worthCard),
+  );
+  const plan = planWorth(cards, said, standing);
+  counts.judged += cards.length - plan.noVerdict;
+  counts.noVerdict += plan.noVerdict;
+  counts.repeats += plan.repeats.size;
+  counts.cleared += plan.cleared;
+  const out: Judged = {
+    cards: [...plan.stay],
+    leftOut: [...plan.out],
+    rewrites: [],
+    verdicts: new Map(),
+    repeats: plan.repeats,
+  };
+  if (round === 1) counts.faulted = plan.mend.length;
+  if (!plan.mend.length) return out;
+  if (round > o.rewriteRounds) {
+    out.cards.push(...plan.mend.filter((m) => m.worthy).map((m) => m.card));
+    out.leftOut.push(...plan.mend.filter((m) => !m.worthy).map((m) => m.left));
+    return out;
+  }
+  const stay = [...standing, ...plan.stay];
+  const again = await rewriteRefused(
+    d,
+    b,
+    book,
+    plan.mend,
+    stay,
+    facts,
+    roles.writer,
+    roles.checker,
+    `${at}|mend`,
+    o,
+    refusals,
+    progress,
+  );
+  out.rewrites.push(...again.rewrites);
+  out.verdicts = again.verdicts;
+  const next = again.cards.length
+    ? await worthKnowing(
+        d,
+        b,
+        book,
+        again.cards,
+        stay,
+        facts,
+        roles,
+        label,
+        o,
+        counts,
+        refusals,
+        progress,
+        round + 1,
+      )
+    : null;
+  if (next) {
+    out.rewrites.push(...next.rewrites);
+    out.leftOut.push(...next.leftOut);
+    for (const [id, v] of next.verdicts) out.verdicts.set(id, v);
+    for (const id of next.repeats) out.repeats.add(id);
+  }
+  const settled = settleMended(plan.mend, out.rewrites, next?.cards ?? [], out.repeats);
+  if (round === 1) counts.mended = settled.mended;
+  out.cards.push(...settled.cards);
+  out.leftOut.push(...settled.out);
   return out;
 }
 
@@ -1377,6 +1515,7 @@ export async function explainTerms(
   terms: Explained[];
   open: OpenTerm[];
   listed: number;
+  common: string[];
 }> {
   const found: FoundTerm[] = [];
   await askAll(
@@ -1396,6 +1535,7 @@ export async function explainTerms(
             context: c.context,
             action: c.action ?? '',
           })),
+          remarks: o.remarks,
         },
       },
     ],
@@ -1404,11 +1544,11 @@ export async function explainTerms(
     progress,
     (a) => found.push(...(a as unknown as { terms: FoundTerm[] }).terms),
   );
-  const terms = cleanTerms(found, cards);
+  const { terms, common } = cleanTerms(found, cards, o.explainBelow);
   const titles = [...new Set(terms.flatMap((t) => t.titles))];
-  progress('looking the terms up (Wikipedia)', 0, titles.length);
-  const pages = await lookup.pages(titles);
-  progress('looking the terms up (Wikipedia)', titles.length, titles.length);
+  progress('looking the terms up (dictionary, Wikipedia)', 0, titles.length);
+  const pages = await sourcePages(lookup, titles);
+  progress('looking the terms up (dictionary, Wikipedia)', titles.length, titles.length);
   const evidence = defineEvidence(b.title, book, cards, terms, pages);
   const r = await wordTerms(
     d,
@@ -1423,7 +1563,7 @@ export async function explainTerms(
     refusals,
     progress,
   );
-  return { ...r, listed: terms.length };
+  return { ...r, listed: terms.length, common };
 }
 
 type Explained = { term: CardTerm; cards: string[]; taught: string; again?: boolean };
@@ -1550,7 +1690,7 @@ export async function explainAgain(
         ]),
       ],
     });
-  const pages = await lookup.pages([...new Set(terms.flatMap((t) => t.titles))]);
+  const pages = await sourcePages(lookup, [...new Set(terms.flatMap((t) => t.titles))]);
   progress('looking terms up again (Wikipedia)', open.length, open.length);
   const evidence = defineEvidence(b.title, book, cards, terms, pages);
   const all: (SourcePage | null)[] = [...pages.values()];
@@ -2087,9 +2227,52 @@ export async function runCards(
     (x, y) => x.chapter - y.chapter || x.position - y.position,
   );
 
-  // 5b. The terms the cards use, each explained from an article.
-  let explained: Awaited<ReturnType<typeof explainTerms>> = { terms: [], open: [], listed: 0 };
-  if (conf.terms && lookup && kept.length) {
+  // 6. The worth check: each kept card read alone; one with a fault is written again. A card with
+  // no verdict is not kept.
+  const worth: CardRunReport['worth'] = {
+    judged: 0,
+    removed: 0,
+    noVerdict: 0,
+    repeats: 0,
+    cleared: 0,
+    faulted: 0,
+    mended: 0,
+  };
+  let mended: Judged = {
+    cards: kept,
+    leftOut: [],
+    rewrites: [],
+    verdicts: new Map(),
+    repeats: new Set(),
+  };
+  if (conf.worth && kept.length) {
+    mended = await worthKnowing(
+      dd,
+      b,
+      book,
+      kept,
+      [],
+      facts,
+      { judge: conf.worth, writer, checker },
+      `${tag}|${roles.join('+')}`,
+      o,
+      worth,
+      refusals,
+      progress,
+    );
+    worth.removed = mended.leftOut.length;
+    leftOut.push(...mended.leftOut);
+    kept = [...mended.cards].sort((x, y) => x.chapter - y.chapter || x.position - y.position);
+  }
+
+  // 6a. The terms the finished cards use, each explained from a dictionary or an article.
+  let explained: Awaited<ReturnType<typeof explainTerms>> = {
+    terms: [],
+    open: [],
+    listed: 0,
+    common: [],
+  };
+  if (conf.terms && lookup && kept.length)
     explained = await explainTerms(
       dd,
       b,
@@ -2102,93 +2285,14 @@ export async function runCards(
       refusals,
       progress,
     );
-    kept = withTerms(kept, explained.terms);
-  }
-
-  // 6. The worth check: each kept card read alone. A card with no verdict is not kept.
-  const worth: CardRunReport['worth'] = { judged: 0, removed: 0, noVerdict: 0, terms: [] };
-  if (conf.worth && kept.length) {
-    const verdicts6 = await judgeWorth(
-      dd,
-      b,
-      kept.map((c) => ({
-        id: c.id,
-        front: c.front,
-        back: c.back,
-        explanation: c.explanation,
-        example: c.example,
-        context: c.context,
-        terms: c.terms ?? '',
-        action: c.action ?? '',
-        references: c.references ?? '',
-      })),
-      conf.worth,
-      `${tag}|${roles.join('+')}`,
-      o,
-      refusals,
-      progress,
-    );
-    const stay: Card[] = [];
-    const terms = new Set<string>();
-    for (const c of kept) {
-      const v = verdicts6.get(c.id);
-      if (v) worth.judged++;
-      else worth.noVerdict++;
-      if (v?.keep) {
-        stay.push(c);
-        for (const t of v.terms) terms.add(t);
-        continue;
-      }
-      worth.removed++;
-      leftOut.push({
-        step: 'worth',
-        why: v
-          ? `not worth a card: ${v.reason || v.gaps || 'no reason given'}`
-          : 'the worth check gave no verdict',
-        text: c.front,
-        back: c.back,
-        cites: c.cites,
-        chapter: c.chapter,
-      });
-    }
-    kept = stay;
-    worth.terms = [...terms].sort();
-  }
-  // 6b. A term of a kept card still without a meaning is tried again, and so is one the reading
-  // of the cards alone found unexplained.
+  // 6b. A term still without a meaning is tried again.
   let missing: OpenTerm[] = [];
   /** The book's definition cards a term's own card stands in for. */
   const replaced = new Map<string, Card>();
   if (conf.terms && lookup && kept.length) {
-    const on = (term: string) =>
-      kept
-        .filter((c) =>
-          evidenceForm([c.front, c.back, c.context, c.action ?? ''].join(' ')).includes(
-            evidenceForm(term),
-          ),
-        )
-        .map((c) => c.id);
-    const have = new Set(explained.terms.map((t) => evidenceForm(t.term.term)));
     const ids = new Set(kept.map((c) => c.id));
-    const open = explained.open
-      .map((x) => ({
-        ...x,
-        found: { ...x.found, cards: x.found.cards.filter((id) => ids.has(id)) },
-      }))
-      // A kept card that asks what the term is explains it.
-      .filter((x) => x.found.cards.length && !ids.has(x.found.taught));
-    const listed = new Set(open.map((x) => evidenceForm(x.found.term)));
-    for (const term of worth.terms) {
-      const form = evidenceForm(term);
-      if (!form || have.has(form) || listed.has(form) || !on(term).length) continue;
-      listed.add(form);
-      open.push({
-        found: { term, titles: [], cards: on(term), taught: '' },
-        off: 'nothing on the card explains it',
-        meaning: '',
-      });
-    }
-    missing = open;
+    // A kept card that asks what the term is explains it.
+    missing = explained.open.filter((x) => !ids.has(x.found.taught));
     for (let round = 1; round <= TERM_TRIES && missing.length; round++) {
       const more = await explainAgain(
         dd,
@@ -2216,13 +2320,18 @@ export async function runCards(
       return c && t.term.sourceTitle !== BOOK_SOURCE ? [{ t, c }] : [];
     });
     if (defines.length) {
-      const pages = await lookup.pages(defines.map((x) => x.t.term.sourceTitle));
+      const pages = await sourcePages(
+        lookup,
+        defines.map((x) => x.t.term.sourceTitle),
+      );
       const evidence = defineEvidence(
         b.title,
         book,
         kept,
         defines.map(({ t, c }) => ({
           term: t.term.term,
+          could_say: 0,
+          asked: false,
           titles: [t.term.sourceTitle],
           cards: [c.id],
           taught: '',
@@ -2296,13 +2405,17 @@ export async function runCards(
     if (keptById.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
     else if (!t.again && own.some((c) => c.outside!.url === t.term.url)) same++;
-    else own.push(termCard(t.term, on));
+    else own.push(termCard(t.term, on, bookSentence(book, t.term.term, on.chapter)));
   }
   const quoted = withShownQuotes(
     book,
     kept,
     facts,
-    (id) => second.verdicts.get(id) ?? chapterVerdicts.get(id) ?? verdicts.get(id),
+    (id) =>
+      mended.verdicts.get(id) ??
+      second.verdicts.get(id) ??
+      chapterVerdicts.get(id) ??
+      verdicts.get(id),
     o.minQuoteForm,
   );
 
@@ -2311,7 +2424,7 @@ export async function runCards(
     cards: o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
     leftOut,
     rewordings,
-    rewrites: second.rewrites,
+    rewrites: [...second.rewrites, ...mended.rewrites],
     asked,
     report: {
       setup: tag,
@@ -2364,6 +2477,7 @@ export async function runCards(
         same,
         cards: own.length,
         missing: missing.map((x) => x.found.term),
+        common: explained.common,
       },
       evidence: outside.counts,
       written: {

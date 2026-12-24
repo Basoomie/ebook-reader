@@ -1,9 +1,10 @@
 /**
  * The terms cards use, each with what it means (docs/design/anki-cards.md, the user 2026-12-24:
  * "the card may include info not in the book only when it is a verifiable fact, such as a
- * definition"). A meaning is never a model's memory: it is worded from an encyclopedia article
- * the program fetched, with the article's sentence it rests on, which the program finds in the
- * article itself; a second model then checks it. What fails is not shown.
+ * definition"). A meaning is never a model's memory: it is worded from a dictionary's entry, or
+ * an encyclopedia article where the dictionary has none, both fetched by the program, with the
+ * sentence it rests on, which the program finds in the source itself; a second model then checks
+ * it. What fails is not shown.
  */
 import { evidenceForm } from '../ai/evidence-check';
 import type { CardBook } from './book';
@@ -23,6 +24,23 @@ export interface TermLookup {
   pages(titles: string[]): Promise<Map<string, SourcePage | null>>;
   /** Titles of the articles a search for the term finds, best first. */
   search(term: string): Promise<string[]>;
+  /** The dictionary's entry for the term, titled entryTitle(term); null = it has none. */
+  entry(term: string): Promise<SourcePage | null>;
+}
+
+const ENTRY = ' (dictionary)';
+/** What a term's dictionary entry is called among its sources. */
+export const entryTitle = (term: string): string => `${term}${ENTRY}`;
+
+/** The sources by title: dictionary entries and articles. */
+export async function sourcePages(
+  lookup: TermLookup,
+  titles: string[],
+): Promise<Map<string, SourcePage | null>> {
+  const isEntry = (t: string) => t.endsWith(ENTRY);
+  const out = await lookup.pages(titles.filter((t) => !isEntry(t)));
+  for (const t of titles.filter(isEntry)) out.set(t, await lookup.entry(t.slice(0, -ENTRY.length)));
+  return out;
 }
 
 /** The book as a source of a term's meaning, for a term no article explains. */
@@ -68,6 +86,23 @@ export function bookLines(
   return out;
 }
 
+/** The book's first sentence with the term, its own chapter first: the example on the term's card. */
+export function bookSentence(book: CardBook, term: string, chapter: number): string {
+  const word = new RegExp(
+    `(?<![\\p{L}\\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]")}`,
+    'iu',
+  );
+  const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
+  for (const c of order)
+    for (const line of book.chapters[c]?.text.split('\n') ?? []) {
+      if (!word.test(line)) continue;
+      const parts = [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(line)];
+      const at = parts.find((p) => word.test(p.segment));
+      if (at) return at.segment.replace(/\s+/g, ' ').trim();
+    }
+  return '';
+}
+
 /** The book's own lines on a term, from the whole book, as a source. */
 export function bookSource(book: CardBook, term: string, chapter: number): SourcePage | null {
   const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
@@ -97,8 +132,15 @@ export interface OpenTerm {
   meaning: string;
 }
 
-/** One entry per term (whatever its case), only with cards that exist. */
-export function cleanTerms(found: FoundTerm[], cards: Card[]): FoundTerm[] {
+/**
+ * One entry per term (whatever its case), only with cards that exist, its dictionary entry first
+ * among its sources; `common` = the words that enough people know (`explainBelow` of 100 or more).
+ */
+export function cleanTerms(
+  found: FoundTerm[],
+  cards: Card[],
+  explainBelow: number,
+): { terms: FoundTerm[]; common: string[] } {
   const ids = new Set(cards.map((c) => c.id));
   const out = new Map<string, FoundTerm>();
   for (const t of found) {
@@ -107,14 +149,26 @@ export function cleanTerms(found: FoundTerm[], cards: Card[]): FoundTerm[] {
     if (!key || !on.length) continue;
     const had = out.get(key);
     if (!had)
-      out.set(key, { ...t, cards: [...new Set(on)], taught: ids.has(t.taught) ? t.taught : '' });
+      out.set(key, {
+        ...t,
+        titles: [entryTitle(t.term), ...t.titles],
+        cards: [...new Set(on)],
+        taught: ids.has(t.taught) ? t.taught : '',
+      });
     else {
       had.cards = [...new Set([...had.cards, ...on])];
       had.titles = [...new Set([...had.titles, ...t.titles])];
+      had.could_say = Math.min(had.could_say, t.could_say);
+      had.asked ||= t.asked;
       if (!had.taught && ids.has(t.taught)) had.taught = t.taught;
     }
   }
-  return [...out.values()];
+  const all = [...out.values()];
+  const rare = (t: FoundTerm) => t.asked || t.could_say < explainBelow;
+  return {
+    terms: all.filter(rare),
+    common: all.filter((t) => !rare(t)).map((t) => `${t.term} (${t.could_say})`),
+  };
 }
 
 export function defineEvidence(
@@ -196,8 +250,8 @@ export function checkDefined(
 export const termsLine = (terms: CardTerm[]): string =>
   terms.map((t) => `${t.term}: ${t.meaning.replace(/[.\s]+$/, '')}`).join('; ');
 
-/** A term's own card, placed where the first card that uses it stands. */
-export function termCard(t: CardTerm, on: Card): Card {
+/** A term's own card, placed where the first card that uses it stands, with the book's sentence. */
+export function termCard(t: CardTerm, on: Card, example: string): Card {
   const front = t.question || `What does “${t.term}” mean?`;
   return {
     id: cardId([t.url], front, t.meaning),
@@ -205,7 +259,7 @@ export function termCard(t: CardTerm, on: Card): Card {
     front,
     back: t.meaning,
     explanation: '',
-    example: '',
+    example,
     context: '',
     terms: '',
     glossary: [],
