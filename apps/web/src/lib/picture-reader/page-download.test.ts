@@ -167,6 +167,8 @@ function setup(server: PageServer, over: Partial<PageDownloadDeps> = {}) {
     fetch: server.fetch,
     stallSeconds: () => 0,
     estimate: async () => null,
+    roomWaitSeconds: () => 30,
+    wait: async () => undefined,
     persist: async () => undefined,
     finished: async (book) => {
       finished.push(book.bookId);
@@ -510,6 +512,63 @@ describe('a picture book’s pages on this device', () => {
     // The page being read still shows from the server.
     const shown = (await t.downloads.part(BOOK, book.pages[0].part)) as Blob;
     expect(shown.size).toBe(book.pages[0].part.bytes);
+  });
+
+  it('after room was made, keeps trying by itself while the browser still gives none', async () => {
+    const server = new PageServer(manga(4));
+    const waits: number[] = [];
+    const t = setup(server, {
+      wait: async (ms) => {
+        waits.push(ms);
+      }
+    });
+    await t.open(0);
+    const real = t.store.putPart.bind(t.store);
+    // The device is full; the room a removal made comes back two tries late.
+    let full = true;
+    let refused = 0;
+    t.store.putPart = async (...args) => {
+      if (full) {
+        refused += 1;
+        if (refused === 3) full = false;
+        throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+      }
+      return real(...args);
+    };
+    await t.downloads.start(BOOK);
+    expect((await t.store.get(BOOK))!).toMatchObject({ error: 'space', complete: false });
+
+    await t.downloads.startAfterRoom(BOOK);
+    expect((await t.store.get(BOOK))!).toMatchObject({ complete: true, error: null });
+    expect(await t.store.partCount(BOOK)).toBe(4);
+    expect(waits).toEqual([500, 1000]);
+    expect(t.finished).toEqual([BOOK]);
+  });
+
+  it('after room was made, stops trying once the request time has passed; nothing is removed', async () => {
+    const server = new PageServer(manga(4));
+    const waits: number[] = [];
+    let clock = 0;
+    const t = setup(server, {
+      now: () => clock,
+      roomWaitSeconds: () => 5,
+      wait: async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      }
+    });
+    await t.open(0);
+    t.store.putPart = async () => {
+      throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+    };
+    await t.downloads.startAfterRoom(BOOK);
+    // 0.5 + 1 + 2 s waited; the next pause (4 s) would pass the 5 s.
+    expect(waits).toEqual([500, 1000, 2000]);
+    expect((await t.store.get(BOOK))!).toMatchObject({
+      error: 'space',
+      stoppedBy: 'error',
+      complete: false
+    });
   });
 
   it('stops when the device fills up while writing; the page still shows and nothing is removed', async () => {

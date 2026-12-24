@@ -90,6 +90,8 @@ export function getPageDownloads(): PageDownloads {
     absolute: async (url) => (await libraryApi()).absolute(url),
     fetch: (input, init) => fetch(input, init),
     stallSeconds: timeoutSeconds,
+    // "Never give up on a request" (0) still ends the tries after a removal.
+    roomWaitSeconds: () => timeoutSeconds() || 30,
     estimate: async () => {
       if (!canEstimateStorage()) return null;
       const { quota, usage } = await navigator.storage.estimate();

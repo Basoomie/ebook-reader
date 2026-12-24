@@ -46,6 +46,14 @@ export interface PageDownloadDeps {
   stallSeconds(): number;
   /** Free room as the browser says, or null when it can't say (then writing finds out). */
   estimate(): Promise<{ quota: number; usage: number } | null>;
+  /**
+   * After room was made on the device, how long a download that still finds none keeps
+   * trying by itself (the library request time; a browser may give room back a moment
+   * after a removal, and on a plain http address it cannot be asked).
+   */
+  roomWaitSeconds(): number;
+  /** Waits between those tries (the tests wait for nothing). */
+  wait?(ms: number): Promise<void>;
   /** Asks for persistent storage (the user's setting decides; never throws). */
   persist(): Promise<void>;
   /** After every part of a book arrived (never throws). */
@@ -194,6 +202,28 @@ export class PageDownloads {
     } finally {
       this.runs.delete(bookId);
       await this.refresh(bookId).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Room was just made on this device (a book removed from it): the waiting download goes
+   * on by itself. While it still stops for lack of room it is tried again, at growing
+   * pauses, for `roomWaitSeconds`; after that it waits for "Try again" or the book's next
+   * opening, as before.
+   */
+  async startAfterRoom(bookId: string): Promise<void> {
+    const until = this.deps.now() + Math.max(0, this.deps.roomWaitSeconds()) * 1000;
+    const wait = this.deps.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    let pause = 0;
+    for (;;) {
+      await this.start(bookId);
+      // Another start of this book may be the one running.
+      await this.waitFor(bookId);
+      const book = await this.deps.store.get(bookId);
+      if (!book || book.complete || book.error !== 'space') return;
+      pause = pause ? Math.min(pause * 2, 8000) : 500;
+      if (this.deps.now() + pause > until) return;
+      await wait(pause);
     }
   }
 

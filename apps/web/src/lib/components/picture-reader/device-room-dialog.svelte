@@ -153,7 +153,7 @@
       confirming = null;
       await load();
       // Room again: the book that was waiting goes on by itself.
-      if (row.bookId !== bookId && copy && !copy.complete) void downloads.start(bookId);
+      if (row.bookId !== bookId && copy && !copy.complete) void downloads.startAfterRoom(bookId);
     } catch (error) {
       message = `Not removed: ${(error as Error)?.message ?? error}`;
     } finally {
