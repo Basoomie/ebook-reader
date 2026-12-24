@@ -212,7 +212,12 @@
   <h3 class="mt-2 mb-1 font-medium">Text</h3>
   {#if $setByTheme$}
     <div class="mb-2">
-      <ThemeSetNote theme={$setByTheme$.theme} keys={locked} existingThemes={optionsForTheme} />
+      <ThemeSetNote
+        theme={$setByTheme$.theme}
+        keys={locked}
+        existingThemes={optionsForTheme}
+        language={$bookLook$.language}
+      />
     </div>
   {/if}
   <label class="mb-2 block">

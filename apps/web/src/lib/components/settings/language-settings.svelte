@@ -138,6 +138,24 @@
         {/if}
       </div>
     </SettingRow>
+  {:else}
+    <!-- At the top, in red: under all of its settings it was not found (the user, 2026-12-23). -->
+    <SettingRow
+      title={picked.label}
+      description={isAdded(picked.id)
+        ? 'You added this language.'
+        : 'Built in, so it can’t be removed.'}
+      layout="inline"
+      testid="language-picked"
+    >
+      <button
+        type="button"
+        class="c-btn c-btn-danger-line"
+        class:invisible={!isAdded(picked.id)}
+        data-testid="language-remove"
+        on:click={() => remove(picked.id)}>Remove {picked.label}…</button
+      >
+    </SettingRow>
   {/if}
 </div>
 
@@ -162,21 +180,6 @@
       {#key picked.id}
         <LanguageLookRows language={picked.id} {existingThemes} />
       {/key}
-    {/if}
-    {#if isAdded(picked.id)}
-      <SettingRow
-        title="Remove {picked.label}"
-        description="Takes it off this device’s list. You are asked first. No books are deleted."
-        layout="inline"
-      >
-        <button
-          type="button"
-          class="c-btn c-btn-secondary"
-          aria-label="Remove {picked.label}"
-          data-testid="language-remove"
-          on:click={() => remove(picked.id)}>Remove…</button
-        >
-      </SettingRow>
     {/if}
   </div>
 {/if}

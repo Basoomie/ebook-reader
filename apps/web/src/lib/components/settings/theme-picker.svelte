@@ -116,7 +116,7 @@
       </button>
       <button
         type="button"
-        class="c-btn c-btn-secondary c-btn-sm"
+        class="c-btn c-btn-danger-line c-btn-sm"
         data-testid="theme-delete"
         on:click={() => picked && dispatch('delete', picked.id)}
       >

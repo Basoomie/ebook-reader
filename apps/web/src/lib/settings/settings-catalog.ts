@@ -855,8 +855,8 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     id: 'book-languages',
     section: 'reader-languages',
     title: 'Your languages',
-    description: 'Pick one to see and change its settings.',
-    keywords: 'language english japanese'
+    description: 'Pick one to see and change its settings, or to remove one you added.',
+    keywords: 'language english japanese remove delete'
   },
   {
     id: 'add-language',
