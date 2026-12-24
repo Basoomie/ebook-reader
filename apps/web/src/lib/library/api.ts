@@ -30,6 +30,7 @@ import type {
 } from '$lib/audio/speakers/speaker-types';
 import type { ServerIllustrationList } from '$lib/library/illustrations/types';
 import type { ServerPageList } from '$lib/picture-reader/page-list';
+import type { PagesPassStatus } from '$lib/picture-reader/rule-status';
 import type {
   AudioCandidates,
   AudioFolderDetail,
@@ -1389,6 +1390,11 @@ export class LibraryApi {
    */
   async pages(id: string, options?: RequestOptions): Promise<ServerPageList> {
     return (await this.get(`/books/${encodeURIComponent(id)}/pages`, options)).json();
+  }
+
+  /** Picture reader: how far the server is with looking at the library's books' pages. */
+  async pagesStatus(options?: RequestOptions): Promise<PagesPassStatus> {
+    return (await this.get('/pages/status', options)).json();
   }
 
   /** The book's full-size cover image as stored (not the thumbnail), for the Download menu. */

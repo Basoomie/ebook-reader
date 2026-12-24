@@ -11,7 +11,7 @@ import type { OpenOutcome, OpenStage, OpenTarget } from '$lib/library/open-calib
 import { placeAfterReturn, type LastPlace } from './last-place';
 import { pageAtFraction, pageFraction, storedPages } from './page-list';
 import { countParts, type PictureBook, type PictureStore } from './picture-db';
-import { opensInPictureReader, type BookReader } from './reader-choice';
+import { readerFor, type BookReader, type ReaderDecision } from './reader-choice';
 
 /**
  * Opening a library book in the picture reader (docs/design/picture-reader.md 5.3), and
@@ -28,6 +28,10 @@ import { opensInPictureReader, type BookReader } from './reader-choice';
 export interface PictureOpenDeps {
   /** The book's own "This book opens in" ('auto' when it has none). */
   reader(bookId: string): Promise<BookReader>;
+  /** The rule's switch: whether "Automatic" follows the server's word on a book's pages. */
+  ruleOn(): boolean;
+  /** Whether the book has notes or highlights (asked only for a book the rule would move). */
+  hasNotes(bookId: string): Promise<boolean>;
   pictures: Pick<PictureStore, 'get' | 'put'>;
   /** Removes the book's pages and their record (stops a running download first). */
   removePages(bookId: string): Promise<void>;
@@ -84,8 +88,42 @@ function refused(message: string): PictureOpenAnswer {
 }
 
 /**
- * Null: this book has nothing to do with the picture reader (every book but those set to it,
- * or once read in it on this device); the caller goes on exactly as before.
+ * Where the book opens, with what is known now (reader-choice.ts `readerFor`). A text book
+ * costs one local read of its own choice and, on "Automatic", the switch: its notes are read
+ * only when the rule would send it to the picture reader. Never rejects: what can't be read
+ * makes the answer 'unknown'.
+ */
+export async function decideReader(
+  book: OpenTarget,
+  deps: Pick<PictureOpenDeps, 'reader' | 'ruleOn' | 'hasNotes'>
+): Promise<ReaderDecision> {
+  let choice: BookReader;
+  try {
+    choice = await deps.reader(book.id);
+  } catch {
+    return 'unknown';
+  }
+  if (choice !== 'auto') return choice;
+  let ruleOn: boolean | null;
+  try {
+    ruleOn = deps.ruleOn();
+  } catch {
+    ruleOn = null;
+  }
+  let hasNotes: boolean | null = false;
+  if (ruleOn === true && book.pictureBook === true) {
+    try {
+      hasNotes = await deps.hasNotes(book.id);
+    } catch {
+      hasNotes = null;
+    }
+  }
+  return readerFor(choice, { ruleOn, pictureBook: book.pictureBook, hasNotes });
+}
+
+/**
+ * Null: this book has nothing to do with the picture reader (every book that neither opens
+ * there now nor was read in it on this device); the caller goes on exactly as before.
  */
 export async function openInPictureReader(
   book: OpenTarget,
@@ -94,19 +132,12 @@ export async function openInPictureReader(
   onStage: (stage: OpenStage) => void = () => {}
 ): Promise<PictureOpenAnswer | null> {
   const here = await deps.pictures.get(book.id);
-  let choice: BookReader;
-  try {
-    choice = await deps.reader(book.id);
-  } catch {
-    // The book's switch could not be read. Nothing is ever removed on a guess: a book whose
-    // pages are here opens there as it did last time, any other book as it always did.
-    if (!here) return null;
-    choice = 'pictures';
-  }
-  if (!opensInPictureReader(choice)) {
-    if (!here) return null;
-    return leavePictureReader(book.id, here, deps);
-  }
+  const decision = await decideReader(book, deps);
+  // 'unknown' (the book's switch could not be read, or "Automatic" has no word on its pages
+  // yet): nothing is ever removed or fetched on a guess. A book whose pages are here opens
+  // there as it did last time, any other book as it always did.
+  if (!here && decision !== 'pictures') return null;
+  if (here && decision === 'text') return leavePictureReader(book.id, here, deps);
 
   if (here) {
     const entry = await deps.getLocalBook(here.localId);

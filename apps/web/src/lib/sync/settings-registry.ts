@@ -236,6 +236,11 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   pictureReaderDirection: d('String'),
   pictureReaderFit: d('String'),
   pictureReaderPagesAhead: d('Number'),
+  // The rule (picture reader stop 3; every device): "Automatic" follows it when the switch is
+  // on; the server reads the two numbers (pages/picture-rule.ts).
+  pictureBooksAutomatic: g('Boolean'),
+  pictureBookMinSharePercent: g('Number'),
+  pictureBookMaxChars: g('Number'),
   // lib/library/rating-sort-settings.ts: the Rating sort within each language or by the stars
   // (every device; the server reads it).
   ratingSortAcrossLanguages: g('String'),

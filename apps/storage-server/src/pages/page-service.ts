@@ -85,6 +85,8 @@ export interface PassStatus {
   /** Books whose file could not be read as an EPUB. */
   failed: number;
   running: boolean;
+  /** Whether the pass runs by itself after every index (PAGES_BACKGROUND). */
+  background: boolean;
 }
 
 export interface PageServiceOptions {
@@ -472,6 +474,11 @@ export class PageService {
       });
   }
 
+  /** Whether the pass runs by itself after every index (PAGES_BACKGROUND). */
+  get backgroundOn(): boolean {
+    return this.opts.background === true;
+  }
+
   /** What the pass (or a list) learned of a book; null when it has not been read. */
   facts(bookId: string): StoredFacts | null {
     const r = this.opts.db
@@ -700,7 +707,13 @@ export class PageService {
         ];
       }),
     );
-    const out: PassStatus = { total: 0, read: 0, failed: 0, running: this.running };
+    const out: PassStatus = {
+      total: 0,
+      read: 0,
+      failed: 0,
+      running: this.running,
+      background: this.backgroundOn,
+    };
     for (const p of parts) {
       out.total += p.total;
       out.read += p.read ?? 0;

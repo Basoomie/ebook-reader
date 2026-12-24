@@ -7,20 +7,40 @@
   import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import Modal from '$lib/components/modal/modal.svelte';
   import { logger } from '$lib/data/logger';
+  import { automaticFacts } from '$lib/picture-reader/picture-books';
   import {
+    automaticHint,
     BOOK_READERS,
     BOOK_READER_HINTS,
     BOOK_READER_LABELS,
     getBookReader,
     setBookReader,
+    type AutomaticFacts,
     type BookReader
   } from '$lib/picture-reader/reader-choice';
+  import { pictureBooksAutomatic$ } from '$lib/picture-reader/settings';
   import { createEventDispatcher, onMount } from 'svelte';
   import Fa from 'svelte-fa';
 
   export let bookId: string;
   export let title = '';
+  /** The server's word on the book's pages (CatalogBook.pictureBook), for "Automatic". */
+  export let pictureBook: boolean | undefined = undefined;
+  /** What the menu row already knows of the book, so the line under Automatic does not change after opening. */
+  export let known: AutomaticFacts | null = null;
   export let resolver: (arg0: BookReader | undefined) => void;
+
+  // What "Automatic" does for this book; follows the switch if it changes while this is open.
+  let facts: AutomaticFacts = known ?? {
+    ruleOn: $pictureBooksAutomatic$,
+    pictureBook,
+    hasNotes: false
+  };
+  $: void automaticFacts({ id: bookId, pictureBook }).then(
+    (now) => (facts = { ...now, ruleOn: $pictureBooksAutomatic$ })
+  );
+  const hintOf = (reader: BookReader, known: AutomaticFacts) =>
+    reader === 'auto' ? automaticHint(known) : BOOK_READER_HINTS[reader];
 
   let choice: BookReader | null = null;
   let busy: BookReader | null = null;
@@ -91,8 +111,11 @@
         </span>
         <span class="min-w-0 flex-1">
           <span class="block font-medium">{BOOK_READER_LABELS[reader]}</span>
-          <span class="block whitespace-normal text-sm font-normal text-c-muted">
-            {BOOK_READER_HINTS[reader]}
+          <span
+            class="block whitespace-normal text-sm font-normal text-c-muted"
+            data-testid="reader-choice-hint-{reader}"
+          >
+            {hintOf(reader, facts)}
           </span>
         </span>
       </button>

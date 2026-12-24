@@ -104,6 +104,8 @@ function fileNameFor(title: string): string {
 /** The book to open; with its authors (when the caller has them) the link keeps them current. */
 export type OpenTarget = Pick<CatalogBook, 'id' | 'title'> & {
   authors?: readonly { name: string }[];
+  /** The server's word on the book's pages (CatalogBook.pictureBook); only "Automatic" reads it. */
+  pictureBook?: boolean;
 };
 
 const authorNames = (authors: readonly { name: string }[] | undefined) =>

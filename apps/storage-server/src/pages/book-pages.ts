@@ -713,7 +713,10 @@ export const DEFAULT_PICTURE_RULE: PictureRule = { minSharePercent: 90, maxChars
 export const MAX_RULE_CHARS = 20000;
 
 /** Whether the rule calls the book a picture book. */
-export function isPictureBook(facts: PageFacts, rule: PictureRule): boolean {
+export function isPictureBook(
+  facts: Pick<PageFacts, 'docs' | 'singleDocs' | 'chars' | 'complete'>,
+  rule: PictureRule,
+): boolean {
   if (facts.docs === 0 || facts.singleDocs === 0) return false;
   if (!facts.complete || facts.chars > rule.maxChars) return false;
   return facts.singleDocs * 100 >= rule.minSharePercent * facts.docs;

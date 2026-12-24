@@ -96,5 +96,12 @@ export const GLOBAL_SETUP: GlobalSetupEntry[] = [
     startsAs: 'Off',
     why: 'Bonus books (3.1) are usually short extras, so Next in your series passes over them unless you want them.',
     href: row('library', 'next-in-series-bonus')
+  },
+  {
+    key: 'pictureBooksAutomatic',
+    label: 'Open picture books in the picture reader',
+    startsAs: 'Off',
+    why: 'Until it is on, a book left on "Automatic" opens in the text reader, as every book did before, so no book changes reader until you say so. A book set to "Picture reader" itself opens there either way.',
+    href: row('reader', 'picture-automatic')
   }
 ];

@@ -1064,7 +1064,12 @@
                 {/if}
                 {#if !book.missing}
                   <!-- Picture reader (decision 16): which reader this book opens in. -->
-                  <ReaderChoiceItem bookId={book.id} title={book.title} {close} />
+                  <ReaderChoiceItem
+                    bookId={book.id}
+                    title={book.title}
+                    pictureBook={book.pictureBook}
+                    {close}
+                  />
                 {/if}
                 {#if onDeviceHere}
                   <button

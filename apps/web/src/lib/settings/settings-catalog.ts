@@ -145,7 +145,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '漫画',
     title: 'Picture books',
     description:
-      'For manga and other books made of pictures, read in the picture reader. A book opens there when it is set to: “Opens in” in the ⋯ menu on the book’s page, or “Open in the picture reader” in the reader’s menu.',
+      'For manga and other books made of pictures, read in the picture reader. A book opens there when it is set to (“Opens in” in the ⋯ menu on the book’s page, or “Open in the picture reader” in the reader’s menu), or by itself once the first switch here is on.',
     keywords: 'manga comic picture image pages picture reader'
   },
   // Library (calibre-metadata-display.md): Look, Book page, Links, Downloading books.
@@ -1305,6 +1305,30 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
   },
 
   // Reader › Picture books (picture reader package 1)
+  {
+    id: 'picture-automatic',
+    section: 'reader-pictures',
+    title: 'Open picture books in the picture reader',
+    description:
+      'On: a book left on “Automatic” opens in the picture reader when its own pages are pictures (the two numbers below say when). A book with notes or highlights stays in the text reader, and so does a book the server has not looked at yet. Off: Automatic opens every book in the text reader. A book set to “Picture reader” or “Text reader” itself always opens there.',
+    keywords: 'manga comic automatic rule picture reader text reader switch'
+  },
+  {
+    id: 'picture-rule-share',
+    section: 'reader-pictures',
+    title: 'A picture book has at least this share of picture pages',
+    description:
+      'Of the book’s pages, how many must be one picture and nothing else. 90 % leaves room for a title page, a table of contents and an afterword.',
+    keywords: 'rule share percent picture pages manga'
+  },
+  {
+    id: 'picture-rule-chars',
+    section: 'reader-pictures',
+    title: 'A picture book has at most this much text',
+    description:
+      'The most characters of text a book may have on its other pages and still count as a picture book. A light novel with many illustrations has far more and stays in the text reader.',
+    keywords: 'rule characters text limit manga light novel'
+  },
   {
     id: 'picture-direction',
     section: 'reader-pictures',

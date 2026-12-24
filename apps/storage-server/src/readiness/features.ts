@@ -69,6 +69,7 @@ export const FEATURE_IDS = [
   'pc',
   'cleanup',
   'audiobook-cleanup',
+  'pictures',
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
@@ -721,6 +722,44 @@ function audiobookCleanup(d: ReadinessDeps): FeatureReadiness {
   });
 }
 
+/**
+ * Picture books opening in the picture reader by themselves (picture reader stop 3). The switch
+ * is a synced setting; "Automatic" can only follow the rule for a book whose pages the server
+ * has read, and it reads the library's books only while its background pass is on.
+ */
+function pictures(d: ReadinessDeps): FeatureReadiness {
+  const on = globalBoolean(d.db, d.userId, 'pictureBooksAutomatic', false);
+  const passOn = d.catalog.pages?.backgroundOn === true;
+  return feature({
+    id: 'pictures',
+    name: 'Picture books in the picture reader',
+    what: 'A book left on "Automatic" opens in the picture reader when its own pages are pictures.',
+    href: '/settings?tab=reader#s-reader-pictures',
+    inUse: on,
+    needed:
+      on && !passOn
+        ? [
+            {
+              id: 'pictures-pass',
+              text:
+                'The server is not looking at the library’s books: its pages pass is off ' +
+                '(PAGES_BACKGROUND=true in the server’s container settings switches it on). ' +
+                'Until it has looked at a book, that book stays in the text reader.',
+            },
+          ]
+        : [],
+    optional: on
+      ? []
+      : [
+          {
+            id: 'pictures-automatic',
+            text: 'Open picture books in the picture reader is off.',
+            href: '/settings?tab=reader#setting-picture-automatic',
+          },
+        ],
+  });
+}
+
 /** Every feature's readiness, in the order Setup shows them. */
 export function readiness(d: ReadinessDeps): FeatureReadiness[] {
   const all: Record<FeatureId, (d: ReadinessDeps) => FeatureReadiness> = {
@@ -737,6 +776,7 @@ export function readiness(d: ReadinessDeps): FeatureReadiness[] {
     pc,
     cleanup: cleanupFeature,
     'audiobook-cleanup': audiobookCleanup,
+    pictures,
   };
   return FEATURE_IDS.map((id) => {
     try {

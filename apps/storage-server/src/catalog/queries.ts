@@ -29,6 +29,7 @@ import {
   ratingSortFor,
 } from './sort';
 import { globalSetting } from '../sync/global-setting';
+import { pictureBookAnswers } from '../pages/picture-rule';
 
 export interface CatalogUser {
   id: string;
@@ -108,6 +109,12 @@ export interface BookSummary {
   language: string | null;
   /** The library's books get the English stores' links. */
   englishLibrary: boolean;
+  /**
+   * The picture reader, stop 3: whether the book's own pages make it a picture book by this
+   * user's rule (pages/picture-rule.ts). Only on a book whose pages the server has read; left
+   * out of every other row, which stays as it was.
+   */
+  pictureBook?: boolean;
   missing: boolean;
   /** Where the book comes from: a Calibre library, or an upload (WP7b, "Uploaded" badge). */
   source: 'calibre' | 'upload';
@@ -296,6 +303,7 @@ function attachLists(
     illustrators.set(i.book_id, list);
   }
   const key = getOrCreateSecret(db, THUMBNAIL_URL_SECRET);
+  const pictureBooks = pictureBookAnswers(db, user.id, ids);
   const units = wordUnitsOf(db, user.id);
   // Store links only: an English library's books get the English stores (book-links/links.ts).
   const englishLibraries = new Set(
@@ -346,6 +354,7 @@ function attachLists(
       ? 'words'
       : 'chars',
     englishLibrary: englishLibraries.has(r.library_id),
+    ...(pictureBooks.has(r.id) ? { pictureBook: pictureBooks.get(r.id) === true } : {}),
     missing: r.missing === 1,
     source: r.source_kind,
     thumbnail: r.has_cover
