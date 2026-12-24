@@ -2324,8 +2324,8 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE tts_models DROP COLUMN is_default;
       INSERT INTO tts_models (source, revision, label, note, supports_description, supports_clip, added_at, engine, languages, default_for) VALUES
         ('audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Qwen3 TTS 1.7B', 'Recommended. Made the fewest mistakes. Free to use for anything.', 0, 1, 0, 'audiocpp', '["en"]', '["en"]'),
-        ('audio-cpp/audio.cpp-gguf/OmniVoice-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'OmniVoice', 'The fastest, with a few more mistakes. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]'),
-        ('audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Higgs Audio v3', 'The largest, and the slowest to load. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]');
+        ('audio-cpp/audio.cpp-gguf/OmniVoice-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'OmniVoice', 'The fastest. Makes more mistakes, mostly in notes and indexes. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]'),
+        ('audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Higgs Audio v3', 'The slowest, and needs the most graphics memory. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]');
 
       ALTER TABLE tts_voices ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
       ALTER TABLE tts_voices ADD COLUMN words TEXT;
