@@ -57,7 +57,9 @@ describe('top bar defaults', () => {
       'bookStatus:hidden',
       'addToCollection:hidden',
       'zen:hidden',
-      'library:hidden'
+      'library:hidden',
+      // Picture reader, decision 16: the one later button that is a menu entry.
+      'otherReader:menu'
     ]);
   });
 
@@ -67,11 +69,18 @@ describe('top bar defaults', () => {
     }
   });
 
-  it('show no menu button with the defaults (nothing is set to the menu)', () => {
+  it('show the menu button with the defaults only for "Open in the other reader"', () => {
+    // Where that entry is not available (a book that is not from the library, a text book
+    // without pictures) the defaults show no menu button, as before it existed.
+    const without = visibleTopBar(resolveTopBar(undefined), (id) => id !== 'otherReader');
+    expect(without.menu).toEqual([]);
+    expect(without.bar).not.toContain('menu');
+    expect(without.bar.at(-1)).toBe('home');
+
     const { bar, menu } = visibleTopBar(resolveTopBar(undefined), () => true);
-    expect(menu).toEqual([]);
-    expect(bar).not.toContain('menu');
-    expect(bar.at(-1)).toBe('home');
+    expect(menu).toEqual(['otherReader']);
+    expect(bar.at(-1)).toBe('menu');
+    expect(bar.filter((id) => id !== 'menu')).toEqual(without.bar);
   });
 });
 
@@ -133,7 +142,22 @@ describe('resolving a stored top bar', () => {
     ]);
     const rest = resolved.slice(2);
     expect(rest.map(({ id }) => id)).toEqual(TOP_IDS.filter((id) => id !== 'home' && id !== 'toc'));
-    expect(rest.every(({ place }) => place === 'hidden')).toBe(true);
+    expect(rest.filter(({ id }) => id !== 'otherReader').every((e) => e.place === 'hidden')).toBe(
+      true
+    );
+  });
+
+  it('adds "Open in the other reader" to the menu of a list stored before it (decision 16)', () => {
+    const before = TOP_DEFAULT.filter(({ id }) => id !== 'otherReader');
+    const resolved = resolveTopBar(before);
+    expect(resolved.slice(0, -1)).toEqual(before);
+    expect(resolved.at(-1)).toEqual({ id: 'otherReader', place: 'menu' });
+    // A device that hid it keeps it hidden.
+    const hidden = [...before, { id: 'otherReader', place: 'hidden' }];
+    expect(resolveTopBar(hidden).at(-1)).toEqual({ id: 'otherReader', place: 'hidden' });
+    // The menu button shows for it only where the entry is available.
+    expect(visibleTopBar(resolved, () => true).menu).toEqual(['otherReader']);
+    expect(visibleTopBar(resolved, (id) => id !== 'otherReader').bar).not.toContain('menu');
   });
 
   it('never makes the menu button, the speed readout or the gap a menu entry', () => {
@@ -178,7 +202,7 @@ describe('which top-bar entries show', () => {
   ]);
 
   it('lists menu entries in order, and only those whose condition holds', () => {
-    const { bar, menu } = visibleTopBar(list, (id) => id !== 'images');
+    const { bar, menu } = visibleTopBar(list, (id) => id !== 'images' && id !== 'otherReader');
     expect(menu).toEqual(['statistics', 'zen']);
     expect(bar).toEqual(['toc', 'menu', 'home']);
   });

@@ -10,6 +10,10 @@
    * this device's copy of the book, or downloads it from the library first, then the
    * reader jumps to the passage the way "Open in book" does (recorded, not saved; the
    * return marker leads back). The address is replaced, so Back doesn't come here again.
+   *
+   * Picture reader (decision 16): `&reader=pictures|text` is the readers' own "Open in the
+   * picture reader" / "Open in the text reader": the book's reader is set, then the book is
+   * opened as from the Library, at the place it was left (no jump).
    */
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
@@ -25,6 +29,7 @@
   import { openCatalogBook } from '$lib/library/open-from-catalog';
   import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
   import { setPendingJump } from '$lib/notes/pending-jump';
+  import { setBookReader } from '$lib/picture-reader/reader-choice';
   import { onDestroy, onMount } from 'svelte';
 
   let message = '';
@@ -35,14 +40,20 @@
 
   /** Picture reader: the page the link names (from 0), for a book read there. */
   let linkPage: number | undefined;
+  /** A change of reader: the book opens where it was left, with no jump. */
+  let switching = false;
+  /** This device's copy, to go back to when the reader could not be changed. */
+  let backTo: number | null = null;
 
   async function go(bookId: string, position: number, localId: number) {
-    setPendingJump({
-      bookId,
-      highlightId: null,
-      position,
-      ...(linkPage !== undefined ? { page: linkPage } : {})
-    });
+    if (!switching) {
+      setPendingJump({
+        bookId,
+        highlightId: null,
+        position,
+        ...(linkPage !== undefined ? { page: linkPage } : {})
+      });
+    }
     await goto(`${pagePath}/b?id=${localId}`, { replaceState: true });
   }
 
@@ -56,6 +67,14 @@
     return (err as Error)?.message ?? String(err);
   }
 
+  function describeSwitch(err: unknown): string {
+    if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
+      return 'The library server cannot be reached (offline, or the server is down).';
+    }
+    const text = (err as Error)?.message ?? String(err);
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  }
+
   onMount(async () => {
     const target = parseReaderLink($page.url.searchParams);
 
@@ -65,11 +84,20 @@
     }
 
     linkPage = target.page;
+    switching = !!target.reader;
 
     try {
       const store = getLibraryStore();
       const link = await store.getLink(target.bookId);
       const connection = await store.getConnection();
+
+      if (link && (await existingLocalIds()).has(link.localId)) backTo = link.localId;
+
+      if (switching && !connection) {
+        message =
+          'This device is not connected to a library server, which is needed to change the reader a book opens in. Nothing was changed.';
+        return;
+      }
 
       // On this device and no server to ask: open the copy as it is.
       if (link && !connection && (await existingLocalIds()).has(link.localId)) {
@@ -91,6 +119,11 @@
       try {
         book = await api.book(target.bookId, { signal: controller.signal });
       } catch (err) {
+        if (switching) {
+          if (err instanceof LibraryApiError && err.kind === 'aborted') return;
+          message = `${describeSwitch(err)} Nothing was changed.`;
+          return;
+        }
         // Offline but the copy is here: open it.
         if (link && (await existingLocalIds()).has(link.localId)) {
           await go(target.bookId, target.position, link.localId);
@@ -100,6 +133,28 @@
       }
 
       title = book.title;
+
+      if (target.reader) {
+        // Nothing is set before it is known that the book can open there.
+        if (target.reader === 'pictures') {
+          let pages = 0;
+          try {
+            pages = (await api.pages(book.id, { signal: controller.signal })).pages.length;
+          } catch (err) {
+            if (err instanceof LibraryApiError && err.kind === 'aborted') return;
+            message = `The picture reader can't open this book: ${describeSwitch(err)} Nothing was changed.`;
+            return;
+          }
+          if (!pages) {
+            message =
+              'This book’s file has no pages the picture reader can show. Nothing was changed.';
+            return;
+          }
+        }
+        const { getSyncEngine } = await import('$lib/sync/sync-service');
+        await setBookReader(await getSyncEngine(), book.id, target.reader);
+      }
+
       opening = true;
       const libraries = await api
         .libraries({ signal: controller.signal })
@@ -140,6 +195,16 @@
 <main class="mx-auto max-w-xl p-6 sm:p-8" data-testid="open-link-page">
   {#if message}
     <p class="mb-4" role="status" data-testid="open-link-message">{message}</p>
+    {#if switching && backTo !== null}
+      <a
+        class="c-btn c-btn-primary"
+        href="{pagePath}/b?id={backTo}"
+        data-sveltekit-replacestate
+        data-testid="open-link-back"
+      >
+        Back to the book
+      </a>
+    {/if}
     <a class="c-btn c-btn-secondary" href="{pagePath}/library">Go to the Library</a>
   {:else}
     <p class="text-c-muted" role="status">Opening the book…</p>

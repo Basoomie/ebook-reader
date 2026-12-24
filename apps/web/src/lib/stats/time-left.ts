@@ -25,8 +25,9 @@ export interface SpeedEstimate {
   seconds: number;
 }
 
+/** Picture reader sessions are counted in pages: never part of a characters-an-hour speed. */
 function tracked(e: StatEntry): boolean {
-  return !e.excluded && e.source !== 'completion' && e.seconds > 0;
+  return !e.excluded && e.source !== 'completion' && e.seconds > 0 && e.pages === undefined;
 }
 
 /** Newest first: by day, then by end time (frozen days have none and come last in a day). */

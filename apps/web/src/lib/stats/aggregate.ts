@@ -27,6 +27,10 @@ import {
  *   characters but no time, so it never raises the speed.
  * - Per book, a manually completed read-through counts the book's character count
  *   instead of the tracked characters that belong to it (WP8a rule), and no time.
+ * - A session read in the picture reader (it has `pages`; docs/design/picture-reader.md
+ *   section 7) adds its time and lookups only: its characters are the text of its pages,
+ *   kept apart, and never part of the characters or the characters an hour of text books.
+ *   Its pages are summed where pages are shown (stats-view.ts).
  */
 
 export const BEFORE_DEVICE_TRACKING = 'before-device-tracking';
@@ -54,7 +58,17 @@ export interface StatEntry {
   closed: boolean;
   excluded: boolean;
   /** The numbers as recorded, when a correction replaced them. */
-  recorded: { seconds: number; chars: number } | null;
+  recorded: { seconds: number; chars: number; pages?: number } | null;
+  /**
+   * Picture reader: the pages turned. Only on a session read there, which then counts in
+   * pages (see the rules above).
+   */
+  pages?: number;
+}
+
+/** Whether the entry was read in the picture reader (counted in pages). */
+export function isPageEntry(entry: Pick<StatEntry, 'pages'>): boolean {
+  return entry.pages !== undefined;
 }
 
 function count(value: unknown): number {
@@ -82,7 +96,11 @@ export function statEntriesFromRecords(records: LocalRecord[]): StatEntry[] {
       const fix = fixes.get(r.id);
       // Deleted on the Stats page: the session stays stored but is shown and counted nowhere.
       if (fix?.deleted === true) continue;
-      const corrected = !!fix && (typeof fix.seconds === 'number' || typeof fix.chars === 'number');
+      const paged = typeof d.pages === 'number';
+      const pages = paged ? count(d.pages) : 0;
+      const pagesFixed = paged && !!fix && typeof fix.pages === 'number';
+      const corrected =
+        (!!fix && (typeof fix.seconds === 'number' || typeof fix.chars === 'number')) || pagesFixed;
       out.push({
         id: r.id,
         bookId: parsed.bookId,
@@ -97,7 +115,8 @@ export function statEntriesFromRecords(records: LocalRecord[]): StatEntry[] {
         endedAt: typeof d.endedAt === 'number' ? d.endedAt : null,
         closed: d.closed === true,
         excluded: fix?.excluded === true,
-        recorded: corrected ? { seconds, chars } : null
+        recorded: corrected ? { seconds, chars, ...(paged ? { pages } : {}) } : null,
+        ...(paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {})
       });
     } else if (r.kind === STAT_DAY_KIND) {
       const [bookPart, day] = r.id.split(':');
@@ -144,8 +163,13 @@ export function emptyTotals(): StatTotals {
 export function addToTotals(totals: StatTotals, entry: StatEntry): StatTotals {
   if (entry.excluded) return totals;
   totals.entries += 1;
-  totals.chars += entry.chars;
   totals.lookups += entry.lookups;
+  if (isPageEntry(entry)) {
+    // Picture reader: time and lookups only (its pages and page text are counted apart).
+    if (entry.source !== 'completion') totals.seconds += entry.seconds;
+    return totals;
+  }
+  totals.chars += entry.chars;
   if (entry.source !== 'completion') {
     totals.seconds += entry.seconds;
     totals.speedSeconds += entry.seconds;

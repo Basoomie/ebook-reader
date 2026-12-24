@@ -393,4 +393,39 @@ describe('stats messages with books counted in words', () => {
       '- **Words per minute:** 200 wpm',
     );
   });
+
+  it('adds the Pages lines only when the period has reading in the picture reader', async () => {
+    const { lineKeys, reportLine, noReading } = await import('../src/notifications/stats-report');
+    const base = {
+      seconds: 3600,
+      chars: 12_000,
+      speed: 20_000,
+      lookups: 3,
+      booksCompleted: 0,
+      daysRead: 1,
+      manualChars: 0,
+    };
+    const withPages = { ...base, pages: 180, pageSpeed: 240, pageSeconds: 2700, pageChars: 0 };
+    expect(lineKeys(withPages)).toEqual([
+      'chars',
+      'seconds',
+      'speed',
+      'pages',
+      'pageSpeed',
+      'lookups',
+    ]);
+    expect(
+      lineKeys({ ...withPages, words: 4000, wordSpeed: 200, manualWords: 0, wordSeconds: 600 }),
+    ).toEqual(['chars', 'seconds', 'speed', 'words', 'wordSpeed', 'pages', 'pageSpeed', 'lookups']);
+    expect(reportLine('pages', withPages, base, 'plain')).toBe('• Pages: 180 (+180, none then)');
+    expect(reportLine('pageSpeed', withPages, null, 'markdown')).toBe(
+      '- **Pages an hour:** 240 pages / h',
+    );
+    // A period with only a "Complete book" in the picture reader is not "no reading".
+    const empty = { ...base, seconds: 0, chars: 0, speed: 0, lookups: 0, daysRead: 0 };
+    expect(noReading(empty)).toBe(true);
+    expect(noReading({ ...empty, pages: 30, pageSpeed: 0, pageSeconds: 0, pageChars: 0 })).toBe(
+      false,
+    );
+  });
 });

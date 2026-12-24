@@ -14,7 +14,7 @@
   import { fly } from 'svelte/transition';
   import { swipe } from 'svelte-gestures';
   import Fa from 'svelte-fa';
-  import { faSpinner } from '@fortawesome/free-solid-svg-icons';
+  import { faPause, faPlay, faSpinner } from '@fortawesome/free-solid-svg-icons';
   import { goto } from '$app/navigation';
   import BookCompletionConfetti from '$lib/components/book-reader/book-completion-confetti/book-completion-confetti.svelte';
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
@@ -28,6 +28,8 @@
   import { fullscreenManager } from '$lib/data/fullscreen-manager';
   import { logger } from '$lib/data/logger';
   import {
+    addCharactersOnCompletion$,
+    adjustStatisticsAfterIdleTime$,
     autoBookmark$,
     autoBookmarkTime$,
     bookReaderKeybindMap$,
@@ -37,19 +39,35 @@
     disableWheelNavigation$,
     einkMode$,
     manualBookmark$,
+    readerBottomBar$,
     showCharacterCounter$,
     showPercentage$,
     skipKeyDownListener$,
+    startDayHoursForTracker$,
+    statisticsEnabled$,
     swipeThreshold$,
     theme$,
+    trackerAutoPause$,
+    trackerAutostartTime$,
+    trackerIdleTime$,
+    trackerLongPressTime$,
     zenMode$
   } from '$lib/data/store';
+  import { TrackerAutoPause } from '$lib/components/book-reader/book-reading-tracker/book-reading-tracker';
+  import { AutoStartGate } from '$lib/components/book-reader/book-reading-tracker/tracker-auto';
+  import { longPressHandler } from '$lib/functions/long-press-handler';
+  import { randomId } from '$lib/functions/secure-context';
+  import { getDateKey } from '$lib/functions/statistic-util';
+  import { PageTimer, pagesLeft, turnCount } from '$lib/picture-reader/page-timer';
+  import { resolveBottomBar } from '$lib/reader-toolbar/toolbar-layout';
+  import { lazyRecorderDeps, SessionRecorder } from '$lib/stats/session-recorder';
   import { availableThemes, EINK_THEME_OPTION, themeColors } from '$lib/data/theme-option';
   import { formatPageTitle } from '$lib/functions/format-page-title';
   import { clickOutside } from '$lib/functions/use-click-outside';
   import { dummyFn } from '$lib/functions/utils';
   import { leavingForgetsLastBook } from '$lib/home/open-target';
   import { setOpenInReader } from '$lib/library/offline/open-in-reader';
+  import { readerSwitchPath } from '$lib/anki/reader-link';
   import { takePendingJump } from '$lib/notes/pending-jump';
   import { PageListChanged, PartError } from '$lib/picture-reader/page-download';
   import {
@@ -105,6 +123,8 @@
   import ContentsDialog from './contents-dialog.svelte';
   import DeviceRoomDialog from './device-room-dialog.svelte';
   import PageJumpDialog from './page-jump-dialog.svelte';
+  import PageOverviewDialog from './page-overview-dialog.svelte';
+  import PageTimerDialog from './page-timer-dialog.svelte';
   import PictureReaderHeader from './picture-reader-header.svelte';
 
   /** The book's entry in the `books` store (`/b?id=`). */
@@ -325,11 +345,17 @@
   // Turning
   // ---------------------------------------------------------------------------
 
-  function go(target: number) {
+  /**
+   * `byItself`: the reader moves the page (a Start over, another device's place, Complete
+   * book), not the person reading: the timer counts no page for it and does not start on it.
+   */
+  function go(target: number, byItself = false) {
     if (!pages.length) return;
     const next = clampPage(target, pages.length);
     if (next === page && shown?.page === next && !problem) return;
+    const from = page;
     page = next;
+    if (next !== from) notePageChange(from, next, byItself);
     notice = '';
     downloads.focus(bookId, page);
     void show(page);
@@ -452,7 +478,7 @@
       direction === 'rtl',
       changeChapter,
       dummyFn,
-      dummyFn,
+      toggleTimer,
       dummyFn,
       toggleZen
     );
@@ -539,7 +565,7 @@
       if (destroyed) return;
       const startedOver = await sync.readerPendingStartOver(bookId, page);
       if (startedOver && !destroyed) {
-        go(0);
+        go(0, true);
         await savePlace(false);
         notice = `Started over${
           startedOver.startedOn ? ` on ${startedOver.startedOn}` : ''
@@ -583,11 +609,232 @@
       skipKeyDownListener$.next(keysWereSkipped);
       await store.update(bookId, (b) => ({ ...b, offeredAt: offer.at }));
       if (yes && !destroyed) {
-        go(offer.page);
+        go(offer.page, true);
         await savePlace(false);
       }
     } finally {
       offering = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // The reading timer (docs/design/picture-reader.md section 7; lib/picture-reader/
+  // page-timer.ts holds its rules). It uses the text reader's own settings: Track reading
+  // time, the auto start, the idle time, the auto pause and the day boundary. Nothing here
+  // may ever block or break reading: every step is caught.
+  // ---------------------------------------------------------------------------
+
+  let recorder: SessionRecorder | null = null;
+  let timer: PageTimer | null = null;
+  let timerPaused = true;
+  let timerIdle = false;
+  let autoStart: AutoStartGate | undefined;
+  let timerInterval: ReturnType<typeof setInterval> | undefined;
+  /** Paused by the auto pause (the page hidden or out of focus), not by hand. */
+  let pausedByAutoPause = false;
+  let lastTimerSave = 0;
+  let lastTimerActivity = 0;
+  /** "Complete book" added the pages left in this visit already. */
+  let completionCounted = false;
+
+  $: timerShown =
+    !!timer && !!resolveBottomBar($readerBottomBar$).find((e) => e.id === 'tracker')?.shown;
+
+  function timerWarn(error: unknown) {
+    logger.warn(`Stats: ${(error as Error)?.message ?? error}`);
+  }
+
+  const dayKeyAt = (at: number) => getDateKey(startDayHoursForTracker$.getValue(), new Date(at));
+
+  /** The text of a page, where it has any (a page of pictures has none in this package). */
+  function charsOfPage(index: number): number {
+    const entry = pages[index];
+    return entry?.kind === 'text' ? entry.chars : 0;
+  }
+
+  function startTimer() {
+    if (timer || !statisticsEnabled$.getValue()) return;
+    try {
+      const entryTitle = title;
+      const rec = new SessionRecorder(
+        lazyRecorderDeps(
+          async () =>
+            (await import('$lib/sync/sync-service')).statsRecorderDeps(localId, entryTitle),
+          randomId,
+          (message) => logger.warn(message)
+        )
+      );
+      const made: PageTimer = new PageTimer({
+        now: () => Date.now(),
+        dayKey: dayKeyAt,
+        idleSeconds: () => Number(trackerIdleTime$.getValue()) || 0,
+        rollBackIdle: () => !!adjustStatisticsAfterIdleTime$.getValue(),
+        add: (day, seconds, chars, at, turned) => rec.add(day, seconds, chars, at, turned),
+        seal: (at) => void rec.seal(at),
+        changed: () => {
+          timerPaused = made.paused;
+          timerIdle = made.pausedByIdle;
+          if (made.paused) void rec.flush();
+        }
+      });
+      recorder = rec;
+      timer = made;
+      const guard = Number(trackerAutostartTime$.getValue()) || 0;
+      autoStart = guard > 0 ? new AutoStartGate(guard * 1000) : undefined;
+      // The page the book opens at is no page turn: the settle time starts here.
+      autoStart?.onPageChange(Date.now(), true);
+      timerInterval = setInterval(onTimerTick, 1000);
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  function onTimerTick() {
+    if (!timer || !recorder) return;
+    try {
+      timer.tick();
+      const now = Date.now();
+      if (!timer.paused && now - lastTimerSave > 10_000) {
+        lastTimerSave = now;
+        void recorder.flush();
+      }
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  function notePageChange(from: number, to: number, byItself: boolean) {
+    if (!timer) return;
+    try {
+      const now = Date.now();
+      if (byItself) {
+        // This very change is the one to settle from: noted and taken at once, so the next
+        // page turn is a page turn.
+        autoStart?.noteSettling(now);
+        autoStart?.onPageChange(now, true);
+        // Not a page turn, but someone is there; it wakes an idle timer as any change does.
+        timer.moved(0, 0);
+        return;
+      }
+      if (timer.paused && !timer.pausedByIdle) {
+        // The first page turn once the book has settled starts the timer (Settings ›
+        // Statistics: the auto start), as in the text reader. That turn counts no page.
+        if (autoStart?.onPageChange(now, true)) timer.start();
+        return;
+      }
+      const { pages: turned, chars } = turnCount(from, to, charsOfPage);
+      timer.moved(turned, chars);
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  /** Pause or resume by hand (the bottom bar's button, the key). Never resumes by itself. */
+  function toggleTimer() {
+    if (!timer) return;
+    try {
+      autoStart?.cancel();
+      pausedByAutoPause = false;
+      if (timer.paused) timer.start();
+      else timer.pause();
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  function onTimerActivity() {
+    const now = Date.now();
+    if (!timer || now - lastTimerActivity < 1000) return;
+    lastTimerActivity = now;
+    try {
+      timer.activity();
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  function autoPause(off: boolean) {
+    if (!timer) return;
+    try {
+      if (off && !timer.paused) {
+        pausedByAutoPause = true;
+        timer.pause();
+      } else if (!off && timer.paused && pausedByAutoPause) {
+        pausedByAutoPause = false;
+        timer.start();
+      }
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  function onTimerVisibility() {
+    const hidden = document.visibilityState === 'hidden';
+    if (trackerAutoPause$.getValue() === TrackerAutoPause.MODERATE) autoPause(hidden);
+    // A hidden page ends the session, as in the text reader (it may never come back).
+    if (hidden) void sealTimerSession();
+  }
+
+  function onTimerBlur() {
+    if (trackerAutoPause$.getValue() === TrackerAutoPause.STRICT) autoPause(true);
+  }
+
+  function onTimerFocus() {
+    if (trackerAutoPause$.getValue() === TrackerAutoPause.STRICT) autoPause(false);
+  }
+
+  async function sealTimerSession(): Promise<void> {
+    if (!recorder) return;
+    try {
+      await recorder.seal();
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  /** Leaving the book: what was counted is written and the session ends. */
+  async function endTimer(): Promise<void> {
+    try {
+      pausedByAutoPause = false;
+      timer?.pause();
+    } catch (error) {
+      timerWarn(error);
+    }
+    await sealTimerSession();
+  }
+
+  /**
+   * "Complete book": the pages not read yet count as read today (Settings › Statistics,
+   * "Add characters on completion"), never as time or speed. Once per visit.
+   */
+  async function countCompletion() {
+    if (!recorder || completionCounted) return;
+    if (!statisticsEnabled$.getValue() || !addCharactersOnCompletion$.getValue()) return;
+    try {
+      completionCounted = true;
+      const left = pagesLeft(page, pages.length, charsOfPage);
+      const now = Date.now();
+      await recorder.addCompletion(dayKeyAt(now), left.chars, now, left.pages);
+    } catch (error) {
+      timerWarn(error);
+    }
+  }
+
+  async function openTimerDialog() {
+    if (!timer || !recorder) return;
+    const wasRunning = !timer.paused;
+    try {
+      // As in the text reader: the timer rests while its numbers are looked at.
+      if (wasRunning) timer.pause();
+      await recorder.flush();
+    } catch (error) {
+      timerWarn(error);
+    }
+    await ask<void>(PageTimerDialog, { bookId, title, today: dayKeyAt(Date.now()) });
+    try {
+      if (wasRunning && timer.paused && !destroyed) timer.start();
+    } catch (error) {
+      timerWarn(error);
     }
   }
 
@@ -696,6 +943,30 @@
     if (typeof target === 'number') go(target - 1);
   }
 
+  /**
+   * The picture overview: every page small, in reading order; a tap goes to the page. A page
+   * not on this device yet is fetched for its small picture, as when it is read.
+   */
+  async function openOverview() {
+    const forBook = bookId;
+    const list = pages;
+    const target = await ask<number>(PageOverviewDialog, {
+      pageCount: list.length,
+      current: page,
+      direction,
+      blurred,
+      kindOf: (n: number) => list[n]?.kind ?? 'picture',
+      load: async (n: number): Promise<Blob | null> => {
+        const entry = list[n];
+        const part = entry?.kind === 'text' ? entry.shows[0] : entry?.part;
+        if (!part || destroyed) return null;
+        const value = await downloads.part(forBook, part);
+        return value instanceof Blob ? value : null;
+      }
+    });
+    if (typeof target === 'number') go(target);
+  }
+
   async function openBookState() {
     try {
       const { bookStateApi } = await import('$lib/sync/sync-service');
@@ -707,7 +978,7 @@
         inReader: true
       });
       if (result === 'start-over') {
-        go(0);
+        go(0, true);
         await savePlace(false);
       }
     } catch (error) {
@@ -732,7 +1003,8 @@
     skipKeyDownListener$.next(keysWereSkipped);
     if (!confirmed || destroyed) return;
     try {
-      go(pages.length - 1);
+      await countCompletion();
+      go(pages.length - 1, true);
       await savePlace(false);
       const { noteReaderBookCompleted } = await import('$lib/sync/sync-service');
       await noteReaderBookCompleted(localId, title).catch(() => undefined);
@@ -774,6 +1046,7 @@
     try {
       if (forgetLast) await database.deleteLastItem();
       if (!$manualBookmark$) await savePlace(false);
+      await endTimer();
     } catch (error) {
       logger.warn(`Picture reader: ${(error as Error)?.message ?? error}`);
     }
@@ -795,6 +1068,7 @@
 
   const actions: Partial<Record<HeaderEvent, () => void>> = {
     tocClick: () => void openContents(),
+    readerImageGalleryClick: () => void openOverview(),
     addBookmarkClick: () => void addBookmarkHere(),
     jumpClick: () => void openJump(),
     bookStateClick: () => void openBookState(),
@@ -812,7 +1086,10 @@
     domainHintClick: onDomainHintClick,
     homeClick: () => void leaveReader(mergeEntries.HOME.routeId),
     libraryClick: () => void leaveReader(mergeEntries.LIBRARY.routeId),
-    zenClick: toggleZen
+    zenClick: toggleZen,
+    // Decision 16: the book opens in the text reader from now on. The place is saved first,
+    // and nothing is removed here before the text reader has its copy (open-picture-book.ts).
+    otherReaderClick: () => void leaveReader(readerSwitchPath(bookId, 'text'), false)
   };
 
   function run(event: HeaderEvent) {
@@ -895,6 +1172,7 @@
     if (destroyed) return;
 
     page = clampPage(start ?? 0, pages.length);
+    startTimer();
     void downloads.refresh(bookId);
     void loadBookmarks();
     if (!record.complete && record.stoppedBy !== 'user') void downloads.start(bookId, page);
@@ -937,7 +1215,7 @@
           if (!ids.has(bookId) || destroyed) return;
           void sync.readerPendingStartOver(bookId, page).then((startedOver) => {
             if (!startedOver || destroyed) return;
-            go(0);
+            go(0, true);
             void savePlace(false);
             notice = 'Started over: reading again from the beginning.';
           });
@@ -954,11 +1232,25 @@
   onMount(() => {
     void open();
     document.addEventListener('visibilitychange', onHidden);
-    return () => document.removeEventListener('visibilitychange', onHidden);
+    document.addEventListener('visibilitychange', onTimerVisibility);
+    document.addEventListener('selectionchange', onTimerActivity);
+    window.addEventListener('pointermove', onTimerActivity, { passive: true });
+    window.addEventListener('blur', onTimerBlur);
+    window.addEventListener('focus', onTimerFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      document.removeEventListener('visibilitychange', onTimerVisibility);
+      document.removeEventListener('selectionchange', onTimerActivity);
+      window.removeEventListener('pointermove', onTimerActivity);
+      window.removeEventListener('blur', onTimerBlur);
+      window.removeEventListener('focus', onTimerFocus);
+    };
   });
 
   onDestroy(() => {
     destroyed = true;
+    clearInterval(timerInterval);
+    void endTimer();
     clearTimeout(autoSaveTimer);
     setOpenInReader(null);
     stopStateWatch?.();
@@ -981,7 +1273,13 @@
   <title>{formatPageTitle(title)}</title>
 </svelte:head>
 
-<svelte:window on:keydown={onKeydown} on:pagehide={onHidden} />
+<svelte:window
+  on:keydown={onKeydown}
+  on:pagehide={() => {
+    onHidden();
+    void sealTimerSession();
+  }}
+/>
 
 <div
   class="picture-reader writing-horizontal-tb fixed inset-0"
@@ -1109,7 +1407,9 @@
       isBookmarkScreen={savedPage === page}
       hasBookmarkData={savedPage !== null}
       hasBookState={!!bookId}
+      hasPages={pageCount > 0}
       on:tocClick={() => run('tocClick')}
+      on:readerImageGalleryClick={() => run('readerImageGalleryClick')}
       on:jumpClick={() => run('jumpClick')}
       on:bookStateClick={() => run('bookStateClick')}
       on:addToCollectionClick={() => run('addToCollectionClick')}
@@ -1123,6 +1423,7 @@
       on:homeClick={() => run('homeClick')}
       on:libraryClick={() => run('libraryClick')}
       on:zenClick={() => run('zenClick')}
+      on:otherReaderClick={() => run('otherReaderClick')}
     />
     {#if pageCount > 1}
       <div class="slider-row bg-gray-700 text-white" data-testid="picture-slider-row">
@@ -1157,6 +1458,28 @@
   on:keyup={dummyFn}
 >
   <div class="flex h-full items-center">
+    {#if timerShown}
+      <div
+        role="button"
+        title={timerPaused
+          ? timerIdle
+            ? 'Reading timer paused (no page turned for a while): the next page turn starts it. Tap to start it now, long-press for its numbers.'
+            : 'Reading timer paused: tap to start it, long-press for its numbers.'
+          : 'Reading timer running: tap to pause it, long-press for its numbers.'}
+        aria-label={timerPaused ? 'Start the reading timer' : 'Pause the reading timer'}
+        class="-ml-2 flex h-full w-8 items-center justify-center text-sm sm:text-lg"
+        class:text-red-500={timerPaused}
+        data-testid="footer-tracker"
+        data-paused={timerPaused ? '1' : '0'}
+        use:longPressHandler={{
+          onTap: toggleTimer,
+          onLongPress: () => void openTimerDialog(),
+          getDuration: () => $trackerLongPressTime$
+        }}
+      >
+        <Fa icon={timerPaused ? faPlay : faPause} />
+      </div>
+    {/if}
     {#if copyText}
       {#if copy?.error === 'space'}
         <button

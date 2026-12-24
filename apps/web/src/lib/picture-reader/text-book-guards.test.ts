@@ -8,7 +8,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { database } from '$lib/data/store';
 import type { BooksDbBookData } from '$lib/data/database/books-db/versions/books-db';
-import { parseReaderLink, pageLinkPath } from '$lib/anki/reader-link';
+import { parseReaderLink, pageLinkPath, readerSwitchPath } from '$lib/anki/reader-link';
 import { decideBeforeDownload } from '$lib/library/decide-open';
 import { needsWordCount } from '$lib/library/device-word-counts';
 import { localGallery } from '$lib/library/illustrations/local-illustrations';
@@ -139,6 +139,19 @@ describe('small rules of the picture reader', () => {
     expect(savedPercent({ size: 1000, bytesDone: 1000, complete: true })).toBe(100);
     expect(savedPercent({ size: 0, bytesDone: 0, complete: false })).toBe(0);
     expect(savedPercent({ size: 1000, bytesDone: 160, complete: false })).toBe(16);
+  });
+
+  it('names the reader to change to only in the readers’ own switch address', () => {
+    expect(readerSwitchPath('a1b2', 'pictures')).toBe('/open?book=a1b2&reader=pictures');
+    expect(parseReaderLink('?book=a1b2&reader=text')).toEqual({
+      bookId: 'a1b2',
+      position: 0,
+      reader: 'text'
+    });
+    // Anything else changes no book's reader: today's links read exactly as before.
+    expect('reader' in parseReaderLink('?book=a1b2&pos=1235')!).toBe(false);
+    expect('reader' in parseReaderLink('?book=a1b2&reader=auto')!).toBe(false);
+    expect('reader' in parseReaderLink('?book=a1b2&reader=')!).toBe(false);
   });
 
   it('lets an "open at" link name a page, counted from 1; today’s links read as before', () => {

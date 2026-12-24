@@ -26,6 +26,13 @@ export const BOOK_READER_LABELS: Record<BookReader, string> = {
   text: 'Text reader'
 };
 
+/** What each choice does, in the choice dialog. */
+export const BOOK_READER_HINTS: Record<BookReader, string> = {
+  auto: 'Automatic opens it in the text reader.',
+  pictures: 'One page at a time, for manga and picture books. Its pages are saved on this device.',
+  text: 'The text reader, as every book opened before.'
+};
+
 export function bookReaderOf(value: unknown): BookReader {
   return BOOK_READERS.includes(value as BookReader) ? (value as BookReader) : 'auto';
 }

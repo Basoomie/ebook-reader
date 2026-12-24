@@ -37,6 +37,13 @@ export interface StatSessionData {
   readThroughId: string | null;
   source: StatSessionSource;
   closed: boolean;
+  /**
+   * Picture reader (docs/design/picture-reader.md section 7): pages turned. Only a session
+   * read in the picture reader has it; it is then counted in pages, never in the characters
+   * or the characters an hour of text books. `chars` is then the text of those pages, where
+   * the book has any.
+   */
+  pages?: number;
 }
 
 export interface StatSessionFixData {
@@ -45,6 +52,8 @@ export interface StatSessionFixData {
   deleted?: true;
   seconds?: number;
   chars?: number;
+  /** A picture reader session's pages, corrected. */
+  pages?: number;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
