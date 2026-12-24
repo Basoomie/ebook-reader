@@ -88,7 +88,7 @@
 <SettingRow id="font-main" let:labelId>
   <svelte:fragment slot="description">
     {#if set.fontFamilyGroupOne}
-      <ThemeSetNote theme={$theme$} {existingThemes} />
+      <ThemeSetNote theme={$theme$} {existingThemes} {language} />
     {/if}
   </svelte:fragment>
   <FontChoice
@@ -103,7 +103,7 @@
 <SettingRow id="font-sans" let:labelId>
   <svelte:fragment slot="description">
     {#if set.fontFamilyGroupTwo}
-      <ThemeSetNote theme={$theme$} {existingThemes} />
+      <ThemeSetNote theme={$theme$} {existingThemes} {language} />
     {/if}
   </svelte:fragment>
   <FontChoice
@@ -118,7 +118,7 @@
 <SettingRow id="font-size" let:labelId>
   <svelte:fragment slot="description">
     {#if set.fontSize !== undefined}
-      <ThemeSetNote theme={$theme$} {existingThemes} />
+      <ThemeSetNote theme={$theme$} {existingThemes} {language} />
     {/if}
   </svelte:fragment>
   <SettingField unit="px">
