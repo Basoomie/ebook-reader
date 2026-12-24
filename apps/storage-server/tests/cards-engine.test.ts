@@ -34,6 +34,7 @@ import { CARD_MODELS, cardModelForTask, CARD_SPECS, type JudgeVerdict } from '..
 import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
+import { wikipediaLookup } from '../src/cards/wikipedia';
 import { isCountedChar } from '../src/summaries/book-text';
 import { askedMetrics, Pump } from '../src/summaries/engine';
 import { MODELS } from '../src/summaries/specs';
@@ -349,6 +350,8 @@ describe('writing requests and the quote on a card', () => {
       shows: '',
       wrong: '',
       limits: 'kept',
+      said_of: '',
+      scope: 'kept',
       speaker: 'kept',
       answer: 'same',
       extras,
@@ -750,6 +753,8 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           shows: m[2].includes('by how much') ? 'an average of 13 points' : '',
           wrong: m[2].includes('all people') ? '"all people": the author' : '',
           limits: m[2].includes('all people') ? 'changed' : 'kept',
+          said_of: 'of the author',
+          scope: m[2].includes('Why does plugging') ? 'changed' : 'kept',
           speaker: m[2].includes('According to Olsson') ? 'changed' : 'kept',
           answer: m[2].includes('inhale of the perfect breath') && !whole ? 'differs' : 'same',
           extras: 'ok',
@@ -757,6 +762,101 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         })),
       };
     }
+    if (name === 'apply_facts')
+      return {
+        chapters: [{ chapter: 1, none: '', items: [FACTS.sit, FACTS.softly, FACTS.invented] }],
+      };
+    if (name === 'idea_cards') {
+      const ids = [...u.matchAll(/^(\S+) \[ch \d+\] \[\w+\].*\nFACT: (.*)$/gm)];
+      const id = (part: string) => ids.find((m) => m[2].includes(part))?.[1] ?? 'none';
+      const extra = {
+        kind: 'finding',
+        explanation: '',
+        example: '',
+        context: '',
+        references: '',
+        reverse: '',
+      };
+      return {
+        cards: [
+          {
+            ...extra,
+            front: 'What does breathing through the nose do to the air?',
+            back: 'It filters and warms it.',
+            cites: [id('filters'), id('step 1')],
+            quote_from: id('filters'),
+            action: 'Sit up straight in a quiet room.',
+            reverse: 'nasal breathing',
+          },
+          {
+            ...extra,
+            front: 'Why does plugging the nose raise blood pressure?',
+            back: 'narrowed: because the experiment lasted.',
+            cites: [id('13 points')],
+            quote_from: id('13 points'),
+            action: '',
+          },
+        ],
+        no_card: [],
+      };
+    }
+    if (name === 'card_terms') {
+      const ids = [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => m[1]);
+      const term = (t: string, titles: string[]) => ({
+        term: t,
+        titles,
+        cards: [ids[0], 'made up'],
+        taught: '',
+      });
+      return {
+        terms: [
+          term('nasal cavity', ['Nasal cavity']),
+          term('Nasal cavity', ['Nose']),
+          term('miasma', ['Miasma']),
+          term('turbinate', ['Turbinate']),
+          term('sinus', ['Sinus']),
+        ],
+      };
+    }
+    if (name === 'term_meanings') {
+      const list = [...u.matchAll(/^TERM (\S+): (.*)$/gm)];
+      return {
+        terms: list.map((m) => ({
+          id: m[1],
+          page:
+            { 'nasal cavity': 'Nasal cavity', turbinate: 'Turbinate', sinus: 'Sinus' }[m[2]] ?? '',
+          quote:
+            m[2] === 'turbinate'
+              ? 'a sentence the article does not have'
+              : 'is an air-filled space',
+          meaning: `What a ${m[2]} is, in plain words.`,
+          question: `What is a ${m[2]}?`,
+        })),
+      };
+    }
+    if (name === 'term_verdicts')
+      return {
+        verdicts: [...u.matchAll(/^TERM (\S+): (.*)$/gm)].map((m) => ({
+          id: m[1],
+          wrong: m[2] === 'sinus' ? 'that is another thing' : '',
+          sense: 'same',
+          verdict: m[2] === 'sinus' ? 'wrong' : 'right',
+        })),
+      };
+    if (name === 'card_worth')
+      return {
+        verdicts: [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => ({
+          id: m[1],
+          about: 'general',
+          stranger: '',
+          learns: 'something',
+          gaps: '',
+          obvious: false,
+          terms: [],
+          keep: true,
+          reason: '',
+        })),
+      };
     throw new Error(`unexpected ${name}`);
   };
   return (provider) => ({
@@ -851,6 +951,88 @@ function pumpOf(runner: AiRunner) {
 }
 
 describe('a run through the shared layer', () => {
+  it('ideas first: how-to facts from the whole book, the narrowing check, and terms only from their article', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const page = (title: string) => ({
+      site: 'Wikipedia',
+      title,
+      url: `https://en.wikipedia.org/wiki/${title}`,
+      text: `The ${title} is an air-filled space.\n\n== More ==\nOther text.`,
+    });
+    const asked: string[] = [];
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      { ...CARD_SETUPS.ideas, factChecker: 'opus' },
+      'ideas',
+      { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
+      () => {},
+      async (titles) => {
+        asked.push(...titles);
+        return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
+      },
+    );
+    // A made-up quote and a wrong step never reach the writer; the right step does.
+    expect(run.report.apply).toEqual({ given: 3, quoted: 2, kept: 1 });
+    expect(run.cards.map((c) => c.front)).toEqual([
+      'What does breathing through the nose do to the air?',
+      'What is a nasal cavity?',
+    ]);
+    const [idea, own] = run.cards;
+    expect(idea).toMatchObject({
+      action: 'Sit up straight in a quiet room.',
+      reverse: 'nasal breathing',
+      terms: 'nasal cavity: What a nasal cavity is, in plain words',
+    });
+    expect(idea.outside).toBeUndefined();
+    // The term's own card says where its answer comes from; its answer names it, so no reverse.
+    expect(own).toMatchObject({
+      back: 'What a nasal cavity is, in plain words.',
+      reverse: '',
+      outside: { source: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Nasal cavity' },
+    });
+    // The narrowed card is out, and written again before it is.
+    expect(run.leftOut.find((l) => l.text.startsWith('Why does plugging'))?.why).toContain(
+      'it says of one case what the book says of another or of more',
+    );
+    expect(log.calls.some((c) => c.schema === 'rewritten_cards')).toBe(true);
+    // No article, a sentence not in the article, a refused meaning: none is shown, each is named.
+    expect(asked).toEqual(['Nasal cavity', 'Nose', 'Miasma', 'Turbinate', 'Sinus']);
+    expect(run.report.terms).toEqual({
+      listed: 4,
+      taught: 0,
+      explained: 1,
+      cards: 1,
+      missing: ['miasma', 'turbinate', 'sinus'],
+    });
+  });
+
+  it('a term lookup that is refused is asked again, and is never "no such article"', async () => {
+    const file = path.join(makeTempDir('articles'), 'articles.json');
+    let n = 0;
+    const answers = [
+      () => new Response('too many requests', { status: 429 }),
+      () => Response.json({ query: { pages: [{ title: 'Sleep apnea', extract: 'A disorder.' }] } }),
+      () =>
+        Response.json({
+          query: { pages: [{ title: 'Rhesus', extract: 'x', pageprops: { disambiguation: '' } }] },
+        }),
+    ];
+    const fetchImpl = (async () => (answers[n++] ?? answers[0])()) as unknown as typeof fetch;
+    const look = wikipediaLookup('en', file, { pauseMs: 0, tries: 2, fetchImpl });
+    const got = await look(['Sleep apnea', 'Rhesus']);
+    expect(got.get('Sleep apnea')).toMatchObject({
+      url: 'https://en.wikipedia.org/wiki/Sleep_apnea',
+      text: 'A disorder.',
+    });
+    expect(got.get('Rhesus')).toBeNull();
+    // Kept: nothing is asked twice. Refused to the end: an error, not a missing article.
+    await wikipediaLookup('en', file, { pauseMs: 0, tries: 2, fetchImpl })(['Sleep apnea']);
+    expect(n).toBe(3);
+    await expect(look(['Dental arch'])).rejects.toThrow('did not answer');
+  });
+
   it('two readers: only what the book says, checked twice, becomes a card; the rest is left out with its reason', async () => {
     const log: Log = { calls: [] };
     const { db, runner } = env(log);

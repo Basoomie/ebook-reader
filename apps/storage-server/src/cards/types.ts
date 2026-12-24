@@ -58,6 +58,21 @@ export interface RawCard {
   example: string;
   context: string;
   terms?: string;
+  action?: string;
+  references?: string;
+  reverse?: string;
+}
+
+/** What a term means, from a source outside the book, with the source's sentence it rests on. */
+export interface CardTerm {
+  term: string;
+  meaning: string;
+  /** The question of the term's own card. */
+  question: string;
+  quote: string;
+  source: string;
+  sourceTitle: string;
+  url: string;
 }
 
 /** A card that passed the code checks, with what travels into Anki. */
@@ -72,6 +87,16 @@ export interface Card {
   context: string;
   /** Ideas-first cards only: the terms the card uses, each with what it means. */
   terms?: string;
+  /** The terms line's meanings, each with its source. */
+  glossary?: CardTerm[];
+  /** How to apply the idea, from the book. */
+  action?: string;
+  /** The studies, books and people the card's passages name. */
+  references?: string;
+  /** The name this card can also be asked for from its answer ('' = one direction only). */
+  reverse?: string;
+  /** A term's own card: its answer comes from this source, not from the book. */
+  outside?: CardTerm;
   cites: string[];
   /** Where names and numbers on the card stand that its cited passages don't hold: the checks read these places too. */
   mentions: { chapter: number; start: number; end: number }[];
@@ -86,7 +111,7 @@ export interface Card {
 
 /** A card or fact that was left out, with the reason (nothing disappears silently). */
 export interface LeftOut {
-  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge' | 'worth';
+  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge' | 'worth' | 'term';
   why: string;
   /** What was left out: a fact's text, or a card's front and back. */
   text: string;

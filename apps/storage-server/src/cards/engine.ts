@@ -15,6 +15,7 @@
  */
 import type { AiStageSpec, StoredAnswer } from '../ai/types';
 import type { BookScript } from '../audio/book-script';
+import { evidenceForm } from '../ai/evidence-check';
 import { ask, Refused, Unusable, type Asked, type EngineDeps } from '../summaries/engine';
 import { modelOfRole, type ModelRole } from '../summaries/specs';
 import { CardBook, chapterWindows } from './book';
@@ -56,6 +57,23 @@ import {
   type RefusedCard,
 } from './pipeline';
 import {
+  cleanTerms,
+  checkDefined,
+  defineEvidence,
+  termCard,
+  termsLine,
+  type TermLookup,
+} from './terms';
+import {
+  APPLY_SPEC,
+  DEFINE_CHECK_SPEC,
+  DEFINE_SPEC,
+  IDEA_REWRITE_SPEC,
+  TERMS_SPEC,
+  type DefineAnswer,
+  type DefineCheckEvidence,
+  type DefineVerdict,
+  type FoundTerm,
   ANSWER_SPEC,
   COVER_SPEC,
   MORE_SPEC,
@@ -89,7 +107,7 @@ import {
   type Verdict,
   type WriteAnswer,
 } from './specs';
-import type { Card, Fact, LeftOut } from './types';
+import type { Card, Fact, LeftOut, CardTerm } from './types';
 
 /** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
 export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas';
@@ -114,6 +132,10 @@ export interface CardSetupConf {
   ideas?: boolean;
   /** Who reads each finished card alone and decides whether it is worth studying (none when not given). */
   worth?: ModelRole;
+  /** Who looks through the whole book for how to apply a chapter's ideas (none when not given). */
+  apply?: ModelRole;
+  /** Who finds the terms and words their meanings from an article, and who checks those. */
+  terms?: { definer: ModelRole; checker: ModelRole };
 }
 export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
   two: {
@@ -154,7 +176,7 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
   // thing worth knowing, with its context and terms, and a check of each finished card alone.
   ideas: {
     label:
-      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; Opus 5.5 picks the ideas, writes one card each, checks the cards and whether each is worth knowing',
+      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; Opus 5.5 picks the ideas, writes one card each, checks the cards and whether each is worth knowing, and words the terms from Wikipedia; GPT-6.1 Sol checks the terms',
     read: ['opus'],
     factChecker: 'gpt-6-luna',
     standing: 'opus',
@@ -164,6 +186,8 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     checker: 'opus',
     ideas: true,
     worth: 'opus',
+    apply: 'opus',
+    terms: { definer: 'opus', checker: 'sol' },
   },
 };
 
@@ -226,6 +250,10 @@ export interface CardRunReport {
   cover: { facts: number; missing: number; cards: number };
   /** The worth check: cards read alone, those removed, and the terms cards use without explaining. */
   worth: { judged: number; removed: number; noVerdict: number; terms: string[] };
+  /** How-to facts found elsewhere in the book: given, with a quote from the book, kept by the checks. */
+  apply: { given: number; quoted: number; kept: number };
+  /** Terms on the cards: listed, already asked by a card, explained, own cards made, left without a meaning. */
+  terms: { listed: number; taught: number; explained: number; cards: number; missing: string[] };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
     requests: number;
@@ -900,6 +928,17 @@ export async function coverFacts(
   };
 }
 
+/** A chapter's own facts, each with the how-to facts found for it (all of them, as they come). */
+function ideaParts(facts: Fact[]): Fact[][] {
+  const applied = facts.filter((f) => f.id.startsWith('apply'));
+  const own = facts.filter((f) => !f.id.startsWith('apply'));
+  const chapters = [...new Set(own.map((f) => f.chapter))];
+  return chapters.map((c) => [
+    ...own.filter((f) => f.chapter === c),
+    ...applied.filter((f) => f.id.startsWith(`apply${c}:`)),
+  ]);
+}
+
 /**
  * Facts into cards, before the code checks: requests of at most `factsPerWrite` facts. An answer
  * that can't be used (cut off at the length limit, …) is asked again as two halves; one fact or
@@ -916,9 +955,7 @@ export async function writeFacts(
   progress: Progress,
 ): Promise<{ answers: WriteAnswer[]; requests: number; unusable: number }> {
   // Ideas first: a chapter's facts stay together, so an idea meets its evidence and is carded once.
-  const parts = o.ideas
-    ? [...new Set(facts.map((f) => f.chapter))].map((c) => facts.filter((f) => f.chapter === c))
-    : writeGroups(facts, o.factsPerWrite);
+  const parts = o.ideas ? ideaParts(facts) : writeGroups(facts, o.factsPerWrite);
   const out = { answers: [] as WriteAnswer[], requests: 0, unusable: 0 };
   let done = 0;
   const write = async (part: Fact[], key: string): Promise<WriteAnswer[]> => {
@@ -1011,7 +1048,7 @@ export async function checkCards(
     d,
     JUDGE_CHAPTER_SPEC,
     checker,
-    judgeChapterParts(b.title, book, again, other).map((p) => ({
+    judgeChapterParts(b.title, book, again, other, facts).map((p) => ({
       ...p,
       key: `${b.key}|${label}|${p.key}`,
     })),
@@ -1075,7 +1112,7 @@ export async function rewriteRefused(
     const next: Card[] = [];
     await askAll(
       d,
-      REWRITE_SPEC,
+      o.ideas ? IDEA_REWRITE_SPEC : REWRITE_SPEC,
       writer,
       rewriteParts(b, open, facts, o, [...kept, ...out.cards]).map((p) => ({
         ...p,
@@ -1200,6 +1237,227 @@ export async function judgeWorth(
   return out;
 }
 
+/** How a chapter's ideas are applied: passages from the whole book, as facts still to be checked. */
+export async function findApplied(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  facts: Fact[],
+  role: ModelRole,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<ReadCheck> {
+  const have = new Set(facts.map((f) => evidenceForm(f.text)));
+  const all = new Map<number, ReadCheck>();
+  const chapters = [...new Set(facts.map((f) => f.chapter))];
+  await Promise.all(
+    chapters.map((ch) =>
+      askAll(
+        d,
+        APPLY_SPEC,
+        role,
+        [
+          {
+            key: `${b.key}|apply${ch}`,
+            evidence: {
+              title: b.title,
+              author: b.author,
+              chapter: { index: ch, title: book.chapters[ch].title },
+              facts: facts.filter((f) => f.chapter === ch).map((f) => ({ id: f.id, text: f.text })),
+              chapters: book.chapters.map((c) => ({
+                index: c.index,
+                title: c.title,
+                text: c.text,
+              })),
+            },
+          },
+        ],
+        refusals,
+        `looking through the book for how to apply chapter ${ch} (${role})`,
+        progress,
+        (a) =>
+          all.set(
+            ch,
+            checkRead(
+              'apply',
+              modelOfRole(role),
+              book,
+              [a as unknown as ReadAnswer],
+              new Map(),
+              o.minQuoteForm,
+              [],
+            ),
+          ),
+      ),
+    ),
+  );
+  const out: ReadCheck = {
+    facts: [],
+    extracted: 0,
+    quoteNotFound: 0,
+    missedChapters: [],
+    unread: [],
+    nothing: [],
+    notContent: [],
+    leftOut: [],
+  };
+  for (const ch of chapters) {
+    const r = all.get(ch);
+    if (!r) continue;
+    out.extracted += r.extracted;
+    out.quoteNotFound += r.quoteNotFound;
+    out.leftOut.push(...r.leftOut);
+    for (const f of r.facts) {
+      const form = evidenceForm(f.text);
+      if (have.has(form)) continue;
+      have.add(form);
+      out.facts.push({ ...f, id: f.id.replace(/^apply/, `apply${ch}`) });
+    }
+  }
+  return out;
+}
+
+/** What every term on the cards means: found, looked up, worded from the article, checked. */
+export async function explainTerms(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  roles: { definer: ModelRole; checker: ModelRole },
+  lookup: TermLookup,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{
+  terms: { term: CardTerm; cards: string[]; taught: string }[];
+  leftOut: LeftOut[];
+  listed: number;
+}> {
+  const found: FoundTerm[] = [];
+  await askAll(
+    d,
+    TERMS_SPEC,
+    roles.definer,
+    [
+      {
+        key: `${b.key}|${label}|terms`,
+        evidence: {
+          title: b.title,
+          author: b.author,
+          cards: cards.map((c) => ({
+            id: c.id,
+            front: c.front,
+            back: c.back,
+            context: c.context,
+            action: c.action ?? '',
+          })),
+        },
+      },
+    ],
+    refusals,
+    `finding the terms on the cards (${roles.definer})`,
+    progress,
+    (a) => found.push(...(a as unknown as { terms: FoundTerm[] }).terms),
+  );
+  const terms = cleanTerms(found, cards);
+  const titles = [...new Set(terms.flatMap((t) => t.titles))];
+  progress('looking the terms up (Wikipedia)', 0, titles.length);
+  const pages = await lookup(titles);
+  progress('looking the terms up (Wikipedia)', titles.length, titles.length);
+  const evidence = defineEvidence(b.title, book, cards, terms, pages);
+  const answers: DefineAnswer['terms'] = [];
+  const PER = 10;
+  const parts = [];
+  for (let i = 0; i < evidence.terms.length; i += PER)
+    parts.push({
+      key: `${b.key}|${label}|define${i / PER}`,
+      evidence: { title: b.title, terms: evidence.terms.slice(i, i + PER) },
+    });
+  await askAll(
+    d,
+    DEFINE_SPEC,
+    roles.definer,
+    parts,
+    refusals,
+    `wording the terms from their articles (${roles.definer})`,
+    progress,
+    (a) => answers.push(...(a as unknown as DefineAnswer).terms),
+  );
+  const checked = checkDefined(evidence, answers, pages, o.minQuoteForm);
+  const verdicts = await checkMeanings(
+    d,
+    b,
+    evidence.terms.flatMap((t) => {
+      const m = checked.terms.get(t.id);
+      return m
+        ? [
+            {
+              ...t,
+              sources: t.sources.filter((s) => s.title === m.sourceTitle),
+              meaning: m.meaning,
+            },
+          ]
+        : [];
+    }),
+    roles.checker,
+    label,
+    refusals,
+    progress,
+  );
+  const leftOut = [...checked.leftOut];
+  const out: { term: CardTerm; cards: string[]; taught: string }[] = [];
+  terms.forEach((t, i) => {
+    const m = checked.terms.get(`t${i}`);
+    if (!m) return;
+    const v = verdicts.get(`t${i}`);
+    if (v?.verdict === 'right' && v.sense === 'same')
+      out.push({ term: m, cards: t.cards, taught: t.taught });
+    else
+      leftOut.push({
+        step: 'term',
+        why: v ? `its meaning failed the check: ${v.wrong || 'another sense'}` : 'no verdict on it',
+        text: t.term,
+        back: m.meaning,
+      });
+  });
+  return { terms: out, leftOut, listed: terms.length };
+}
+
+/** The check of the terms' meanings against their articles. */
+export async function checkMeanings(
+  d: EngineDeps,
+  b: CardBookInput,
+  terms: DefineCheckEvidence['terms'],
+  checker: ModelRole,
+  label: string,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<Map<string, DefineVerdict>> {
+  const out = new Map<string, DefineVerdict>();
+  const PER = 10;
+  const parts = [];
+  for (let i = 0; i < terms.length; i += PER)
+    parts.push({
+      key: `${b.key}|${label}|defcheck${i / PER}`,
+      evidence: { title: b.title, terms: terms.slice(i, i + PER) },
+    });
+  await askAll(
+    d,
+    DEFINE_CHECK_SPEC,
+    checker,
+    parts,
+    refusals,
+    `checking the terms' meanings (${checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as unknown as { verdicts: DefineVerdict[] }).verdicts) out.set(v.id, v);
+    },
+  );
+  return out;
+}
+
 /** One setup on one book. */
 export async function runCards(
   d: EngineDeps,
@@ -1208,8 +1466,12 @@ export async function runCards(
   tag: string,
   options: Partial<CardOptions> = {},
   progress: Progress = () => {},
+  lookup: TermLookup | null = null,
 ): Promise<CardRun> {
+  if (conf.terms && !lookup) throw new Error('this setup explains terms: it needs a term lookup');
   const o = { ...DEFAULT_CARD_OPTIONS, ...options, ideas: !!conf.ideas };
+  // Ideas first: a refused card is written again once.
+  if (conf.ideas) o.rewriteRounds = Math.min(1, o.rewriteRounds);
   const asked: Asked[] = [];
   const dd: EngineDeps = {
     ...d,
@@ -1391,6 +1653,49 @@ export async function runCards(
     leftOut.push(...r.leftOut);
   }
 
+  // 2c. How to apply the chapters' ideas, from the whole book, through the same two checks.
+  const apply: CardRunReport['apply'] = { given: 0, quoted: 0, kept: 0 };
+  if (conf.apply && facts.length) {
+    const found = await findApplied(dd, b, book, facts, conf.apply, o, refusals, progress);
+    apply.given = found.extracted;
+    apply.quoted = found.facts.length;
+    leftOut.push(...found.leftOut);
+    const checker2 = checkerOf(roles[0]);
+    const label = `${checker2}-checks-apply`;
+    const why = new Map<string, string>();
+    const v = await support(dd, b, book, found.facts, checker2, label, o, refusals, progress, why);
+    let good = found.facts.filter((f) => v.get(f.id) === 'supported');
+    for (const f of found.facts)
+      if (!good.includes(f))
+        leftOut.push({
+          step: 'cross-check',
+          why: `a how-to fact the check refused: ${why.get(f.id) ?? 'no reason given'}`,
+          text: f.text,
+          back: f.quote,
+          chapter: f.chapter,
+        });
+    if (conf.standing && good.length) {
+      const r = await checkStanding(
+        dd,
+        b,
+        book,
+        good,
+        conf.apply,
+        conf.standing,
+        checker2,
+        label,
+        o,
+        refusals,
+        progress,
+      );
+      good = r.facts;
+      rewordings.push(...r.rewordings);
+      leftOut.push(...r.leftOut);
+    }
+    apply.kept = good.length;
+    facts = [...facts, ...good];
+  }
+
   // 3. Write. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
     conf.read.includes(conf.writer) && !roles.includes(conf.writer) ? roles[0] : conf.writer;
@@ -1446,12 +1751,11 @@ export async function runCards(
   );
 
   // 5. Refused cards are written again before they are left out.
-  // Ideas first: a refused card is left out (the rewriter follows the earlier card rules).
   const second = await rewriteRefused(
     dd,
     b,
     book,
-    conf.ideas ? [] : decided.refused,
+    decided.refused,
     decided.kept,
     facts,
     writer,
@@ -1470,6 +1774,31 @@ export async function runCards(
     (x, y) => x.chapter - y.chapter || x.position - y.position,
   );
 
+  // 5b. The terms the cards use, each explained from an article.
+  let explained: Awaited<ReturnType<typeof explainTerms>> = { terms: [], leftOut: [], listed: 0 };
+  if (conf.terms && lookup && kept.length) {
+    explained = await explainTerms(
+      dd,
+      b,
+      book,
+      kept,
+      conf.terms,
+      lookup,
+      `${tag}|${roles.join('+')}`,
+      o,
+      refusals,
+      progress,
+    );
+    leftOut.push(...explained.leftOut);
+    kept = kept.map((c) => {
+      // A card that asks what the term is doesn't explain it a second time.
+      const glossary = explained.terms
+        .filter((t) => t.cards.includes(c.id) && t.taught !== c.id)
+        .map((t) => t.term);
+      return { ...c, glossary, terms: termsLine(glossary) };
+    });
+  }
+
   // 6. The worth check: each kept card read alone. A card with no verdict is not kept.
   const worth: CardRunReport['worth'] = { judged: 0, removed: 0, noVerdict: 0, terms: [] };
   if (conf.worth && kept.length) {
@@ -1484,6 +1813,8 @@ export async function runCards(
         example: c.example,
         context: c.context,
         terms: c.terms ?? '',
+        action: c.action ?? '',
+        references: c.references ?? '',
       })),
       conf.worth,
       `${tag}|${roles.join('+')}`,
@@ -1517,6 +1848,16 @@ export async function runCards(
     kept = stay;
     worth.terms = [...terms].sort();
   }
+  // 6b. Every explained term gets a card of its own, once, unless a kept card already asks it.
+  const own: Card[] = [];
+  const keptById = new Map(kept.map((c) => [c.id, c]));
+  let taught = 0;
+  for (const t of explained.terms) {
+    const on = t.cards.map((id) => keptById.get(id)).find((c) => !!c);
+    if (!on) continue;
+    if (keptById.has(t.taught)) taught++;
+    else own.push(termCard(t.term, on));
+  }
   const quoted = withShownQuotes(
     book,
     kept,
@@ -1527,7 +1868,7 @@ export async function runCards(
 
   return {
     facts,
-    cards: o.until === 'cards' ? code.cards : quoted.cards,
+    cards: o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
     leftOut,
     rewordings,
     rewrites: second.rewrites,
@@ -1575,6 +1916,14 @@ export async function runCards(
       standing,
       cover,
       worth,
+      apply,
+      terms: {
+        listed: explained.listed,
+        taught,
+        explained: explained.terms.length,
+        cards: own.length,
+        missing: explained.leftOut.map((l) => l.text),
+      },
       written: {
         requests: written.requests,
         unusable: written.unusable,
@@ -1597,7 +1946,7 @@ export async function runCards(
         kept: second.cards.length,
         saved: second.saved.size,
       },
-      kept: kept.length,
+      kept: kept.length + own.length,
       quotesShown: quoted.shown,
       leftOut: leftOut.length,
       refusals,

@@ -855,6 +855,12 @@ export function placesOf(
   return { places, missing };
 }
 
+/** The name a card can also ask for from its description; '' when the description says it. */
+export function reverseName(name: string, back: string): string {
+  const form = evidenceForm(name);
+  return form && name.split(/\s+/).length <= 6 && !evidenceForm(back).includes(form) ? name : '';
+}
+
 export function cardId(cites: string[], front: string, back: string): string {
   return createHash('sha1')
     .update(JSON.stringify([[...cites].sort(), front, back]))
@@ -931,9 +937,14 @@ export function checkWritten(
       const { places, missing } = placesOf(
         book,
         notInSource(
-          [w.front, w.back, w.explanation, example, w.context, o.ideas ? (w.terms ?? '') : '']
-            .join('\n')
-            .replace(/: \?(;|$)/gm, '$1'),
+          [
+            w.front,
+            w.back,
+            w.explanation,
+            example,
+            w.context,
+            ...(o.ideas ? [w.action ?? '', w.references ?? ''] : []),
+          ].join('\n'),
           source,
         ),
         cited,
@@ -960,7 +971,15 @@ export function checkWritten(
         example,
         // A card of facts without a topic has no shared whole to describe.
         context: topics.length || o.ideas ? w.context : '',
-        ...(o.ideas ? { terms: w.terms ?? '' } : {}),
+        ...(o.ideas
+          ? {
+              terms: '',
+              glossary: [],
+              action: w.action ?? '',
+              references: w.references ?? '',
+              reverse: reverseName(w.reverse ?? '', w.back),
+            }
+          : {}),
         cites,
         mentions: places,
         quote: from.quote,
@@ -1030,8 +1049,9 @@ function judgeCard(c: Card, other: OtherAnswers): JudgeCard {
     back: c.back,
     explanation: c.explanation,
     example: c.example,
-    // The judge reads the terms line with the context: every statement of it is found in the book.
-    context: c.terms ? `${c.context}\nTERMS: ${c.terms}`.trim() : c.context,
+    context: c.context,
+    ...(c.action ? { action: c.action } : {}),
+    ...(c.references ? { references: c.references } : {}),
     other: a.answer,
     otherStatus: a.status,
   };
@@ -1170,7 +1190,7 @@ export function needsChapter(
 ): boolean {
   if (!v) return false;
   if (v.answer === 'differs' || v.question !== 'ok') return false;
-  if (v.limits === 'changed' || v.speaker === 'changed') return false;
+  if (v.limits === 'changed' || v.scope === 'changed' || v.speaker === 'changed') return false;
   return v.answer === 'beyond' || v.extras === 'beyond' || status === 'not_in_passage';
 }
 
@@ -1179,7 +1199,19 @@ export function judgeChapterParts(
   book: CardBook,
   cards: Card[],
   other: OtherAnswers,
+  facts: Fact[] = [],
 ): { key: string; evidence: JudgeChapterEvidence }[] {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  // A card may also rest on another chapter (how to apply the idea): those passages come along.
+  const elsewhere = (ch: number): string => {
+    const cited = [...new Set(cards.filter((c) => c.chapter === ch).flatMap((c) => c.cites))]
+      .flatMap((id) => byId.get(id) ?? [])
+      .filter((f) => f.chapter !== ch);
+    const texts = passagesOf(book, cited, DEFAULT_CARD_OPTIONS.passageChars);
+    return texts.length
+      ? `\n\nPASSAGES FROM OTHER CHAPTERS OF THE BOOK:\n${texts.join('\n\n')}`
+      : '';
+  };
   const byChapter = new Map<number, Card[]>();
   for (const c of cards) byChapter.set(c.chapter, [...(byChapter.get(c.chapter) ?? []), c]);
   return [...byChapter.keys()]
@@ -1190,7 +1222,7 @@ export function judgeChapterParts(
         key: `jc${ch}`,
         evidence: {
           title,
-          chapter: { index: c.index, title: c.title, text: c.text },
+          chapter: { index: c.index, title: c.title, text: `${c.text}${elsewhere(ch)}` },
           cards: [...byChapter.get(ch)!]
             .sort((x, y) => cmp(x.id, y.id))
             .map((x) => judgeCard(x, other)),
@@ -1295,6 +1327,11 @@ export function decideCards(
     const what = v.wrong ? `: ${v.wrong}` : '';
     if (v.answer === 'differs') drop('judge', `the book says otherwise${what}`);
     else if (v.limits === 'changed') drop('judge', `it goes further than the book${what}`);
+    else if (v.scope === 'changed')
+      drop(
+        'judge',
+        `it says of one case what the book says of another or of more (the book: ${v.said_of || '?'})${what}`,
+      );
     else if (v.speaker === 'changed') drop('judge', `it names the wrong person${what}`);
     else if (v.answer === 'beyond')
       drop('judge', `its answer says more than the book shows${what}`);
@@ -1317,7 +1354,7 @@ export function decideCards(
           explanation: '',
           example: '',
           context: '',
-          ...(c.terms === undefined ? {} : { terms: '' }),
+          ...(c.action === undefined ? {} : { action: '', references: '' }),
         });
       } else out.kept.push(c);
     }

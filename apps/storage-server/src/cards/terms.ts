@@ -1,0 +1,183 @@
+/**
+ * The terms cards use, each with what it means (docs/design/anki-cards.md, the user 2026-12-24:
+ * "the card may include info not in the book only when it is a verifiable fact, such as a
+ * definition"). A meaning is never a model's memory: it is worded from an encyclopedia article
+ * the program fetched, with the article's sentence it rests on, which the program finds in the
+ * article itself; a second model then checks it. What fails is not shown.
+ */
+import { evidenceForm } from '../ai/evidence-check';
+import type { CardBook } from './book';
+import { cardId, notInSource, reverseName } from './pipeline';
+import type { DefineAnswer, DefineEvidence, FoundTerm } from './specs';
+import type { Card, CardTerm, LeftOut } from './types';
+
+export interface SourcePage {
+  /** The site's name as the card shows it. */
+  site: string;
+  title: string;
+  url: string;
+  text: string;
+}
+/** Fetches articles by title; null = no such article, or a page that only lists meanings. */
+export type TermLookup = (titles: string[]) => Promise<Map<string, SourcePage | null>>;
+
+const INTRO_CHARS = 2500;
+const MORE_CHARS = 3000;
+
+/** What the definer reads of an article: its introduction, and later paragraphs that name the term. */
+export function sourceText(page: SourcePage, term: string): string {
+  const at = page.text.search(/\n==/);
+  const intro = (at < 0 ? page.text : page.text.slice(0, at)).trim().slice(0, INTRO_CHARS);
+  const form = evidenceForm(term);
+  let more = '';
+  if (at >= 0 && form)
+    for (const p of page.text.slice(at).split('\n')) {
+      if (!evidenceForm(p).includes(form) || p.startsWith('==')) continue;
+      if (more.length + p.length > MORE_CHARS) break;
+      more += `\n${p.trim()}`;
+    }
+  return `${intro}${more}`;
+}
+
+/** The book's lines around the term's first places, so the meaning fits the sense used. */
+export function bookLines(book: CardBook, term: string, chapter: number, most = 3): string[] {
+  const text = book.chapters[chapter]?.text ?? '';
+  const word = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");
+  const out: string[] = [];
+  let end = -1;
+  for (const m of text.matchAll(new RegExp(word, 'giu'))) {
+    if (m.index < end) continue;
+    const [a, b] = book.passage(chapter, m.index, m.index + m[0].length, 200);
+    out.push(text.slice(a, b).replace(/\s+/g, ' '));
+    end = b;
+    if (out.length >= most) break;
+  }
+  return out;
+}
+
+/** One entry per term (whatever its case), only with cards that exist. */
+export function cleanTerms(found: FoundTerm[], cards: Card[]): FoundTerm[] {
+  const ids = new Set(cards.map((c) => c.id));
+  const out = new Map<string, FoundTerm>();
+  for (const t of found) {
+    const key = evidenceForm(t.term);
+    const on = t.cards.filter((c) => ids.has(c));
+    if (!key || !on.length) continue;
+    const had = out.get(key);
+    if (!had)
+      out.set(key, { ...t, cards: [...new Set(on)], taught: ids.has(t.taught) ? t.taught : '' });
+    else {
+      had.cards = [...new Set([...had.cards, ...on])];
+      had.titles = [...new Set([...had.titles, ...t.titles])];
+      if (!had.taught && ids.has(t.taught)) had.taught = t.taught;
+    }
+  }
+  return [...out.values()];
+}
+
+export function defineEvidence(
+  title: string,
+  book: CardBook,
+  cards: Card[],
+  terms: FoundTerm[],
+  pages: Map<string, SourcePage | null>,
+): DefineEvidence {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  return {
+    title,
+    terms: terms.map((t, i) => ({
+      id: `t${i}`,
+      term: t.term,
+      uses: t.cards.slice(0, 2).map((id) => `${byId.get(id)!.front} → ${byId.get(id)!.back}`),
+      book: bookLines(book, t.term, byId.get(t.cards[0])!.chapter),
+      sources: t.titles.flatMap((x) => {
+        const p = pages.get(x);
+        return p ? [{ title: p.title, text: sourceText(p, t.term) }] : [];
+      }),
+    })),
+  };
+}
+
+export interface CheckedTerms {
+  /** Meanings that rest on a sentence of their source, by the evidence's term id. */
+  terms: Map<string, CardTerm>;
+  leftOut: LeftOut[];
+}
+
+/** The program's own check: the sentence is in the article, and the meaning's numbers are too. */
+export function checkDefined(
+  e: DefineEvidence,
+  answers: DefineAnswer['terms'],
+  pages: Map<string, SourcePage | null>,
+  minForm: number,
+): CheckedTerms {
+  const out: CheckedTerms = { terms: new Map(), leftOut: [] };
+  const byTitle = new Map([...pages.values()].flatMap((p) => (p ? [[p.title, p] as const] : [])));
+  for (const t of e.terms) {
+    const a = answers.find((x) => x.id === t.id);
+    const drop = (why: string) =>
+      out.leftOut.push({ step: 'term', why, text: t.term, back: a?.meaning ?? '' });
+    if (!t.sources.length) {
+      drop('no article found for it');
+      continue;
+    }
+    if (!a || !a.meaning) {
+      drop(a ? "its article doesn't say what it means" : 'no answer for it');
+      continue;
+    }
+    const source = t.sources.find((s) => s.title === a.page);
+    const page = byTitle.get(a.page);
+    const quote = evidenceForm(a.quote);
+    if (!source || !page || quote.length < minForm || !evidenceForm(source.text).includes(quote)) {
+      drop("the sentence its meaning rests on isn't in the article");
+      continue;
+    }
+    const missing = notInSource(a.meaning, source.text).filter((x) => /^\d/.test(x));
+    if (missing.length) {
+      drop(`numbers not in the article: ${missing.join(', ')}`);
+      continue;
+    }
+    out.terms.set(t.id, {
+      term: t.term,
+      meaning: a.meaning,
+      question: a.question,
+      quote: a.quote,
+      source: page.site,
+      sourceTitle: page.title,
+      url: page.url,
+    });
+  }
+  return out;
+}
+
+/** "term: meaning; …": the card's terms line. */
+export const termsLine = (terms: CardTerm[]): string =>
+  terms.map((t) => `${t.term}: ${t.meaning.replace(/[.\s]+$/, '')}`).join('; ');
+
+/** A term's own card, placed where the first card that uses it stands. */
+export function termCard(t: CardTerm, on: Card): Card {
+  const front = t.question || `What does “${t.term}” mean?`;
+  return {
+    id: cardId([t.url], front, t.meaning),
+    kind: 'concept',
+    front,
+    back: t.meaning,
+    explanation: '',
+    example: '',
+    context: '',
+    terms: '',
+    glossary: [],
+    action: '',
+    references: '',
+    reverse: reverseName(t.term, t.meaning),
+    outside: t,
+    cites: [],
+    mentions: [],
+    quote: t.quote,
+    chapter: on.chapter,
+    chapterTitle: on.chapterTitle,
+    position: on.position,
+    importance: 1,
+    topic: '',
+  };
+}
