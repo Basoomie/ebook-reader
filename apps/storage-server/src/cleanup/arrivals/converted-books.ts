@@ -27,6 +27,8 @@
  */
 import type Database from 'better-sqlite3';
 import type { FileFacts } from '../stage2-rules';
+import { novelListingForComic } from '../stage4/bookmeter-rules';
+import { COMIC, nums, pickByVolume } from '../stage4/pick';
 import type { RefFile } from '../stage4/ref-epub';
 
 /** How often the set is checked for new add batches, conversions or moves (a few numbers). */
@@ -146,6 +148,85 @@ export function convertedKindOf(db: Database.Database, uuid: string): ConvertedK
 
 export function isConvertedBook(db: Database.Database, uuid: string): boolean {
   return convertedKinds(db).has(uuid);
+}
+
+/** The titles calibre's converter writes: the name of the file it was given (in.cbz, book.txt). */
+const CONVERTER_TITLES = new Set(['in', 'book']);
+
+/**
+ * Whether stage 4's stored lookups of a converted book were made under the converter's
+ * placeholder title ("in" found 「In These Words 4」 for all 226 of them, 2026-12-01), not under
+ * the book's own: the records in them, and the models' answers about those, are another book's.
+ */
+export function placeholderLookups(ev: { query?: { title?: string | null } } | null): boolean {
+  return CONVERTER_TITLES.has((ev?.query?.title ?? '').trim().toLowerCase());
+}
+
+/** Stage 4's best guesses, one model's or the rules': the fields and sources an import never takes. */
+const GUESSED_FIELDS = new Set(['title', 'authors', 'series']);
+const GUESS_SOURCES = new Set(['ai:secondary_guess', 'ai:rules_guess']);
+
+/**
+ * Whether a stage-4 proposal is an unconfirmed guess at an imported picture book's title, people
+ * or series. Its own were identified by its pages against a store's record before it was added
+ * (identify-pictures.ts), so a guess is never offered in their place: decided again, they were
+ * 「To LOVEる -とらぶる- 3」 without its artist and ダークネス 15 as カラー版 19 (2026-12-24). The runs
+ * withdrew them once per book (run.ts withdrawPlaceholderProposals); what both models or a
+ * record's own rules say is proposed as for any book.
+ */
+export function importGuess(x: { field: string; class: string; source: string }): boolean {
+  return x.class === 'review' && GUESSED_FIELDS.has(x.field) && GUESS_SOURCES.has(x.source);
+}
+
+/**
+ * The Amazon result an imported picture book takes. Pages show a comic, so where the pick is the
+ * novel's volume and the results list the comic's of the same number, the comic's is the book
+ * (「とらドラ5！ とらドラ！ (電撃文庫)」 before 「とらドラ！(5) (電撃コミックス)」: the manga とらドラ！ 5 and 6
+ * were given the novel's Amazon page, listing and ISBN, 2026-12-24).
+ */
+export function importPick(
+  title: string,
+  cands: [string, string][],
+  textBook: boolean,
+): [string, string] | null {
+  const pick = pickByVolume(title, cands, textBook);
+  if (!pick || !novelListingForComic(pick[1], [title])) return pick;
+  const comic = pickByVolume(
+    title,
+    cands.filter((c) => COMIC.test(c[1])),
+    textBook,
+  );
+  const numbers = (t: string) => [...nums(t)].sort().join(',');
+  return comic && numbers(comic[1]) === numbers(title) ? comic : pick;
+}
+
+/** What a light novel's Amazon record still leaves an imported picture book: its form. */
+const OF_THE_FILE = new Set(['format', 'kind']);
+
+/** Whether a stage-4 proposal of an import rests on a light novel's Amazon record. */
+export function novelRecordOnImport(
+  field: string,
+  breadcrumbs: readonly string[] | null | undefined,
+): boolean {
+  return !OF_THE_FILE.has(field) && (breadcrumbs ?? []).join(' ').includes('ライトノベル');
+}
+
+const SPECIAL_EDITION = /特装版|限定版|特別版|小冊子付|同梱/gu;
+
+/**
+ * Whether a listing is a special edition's that an imported picture book's title doesn't name:
+ * its ISBN is another product's (「ゆるゆり 10」 was given the 特装版's 9784758072526; the volume's
+ * own is 9784758072519). A listing that names an id the book holds is its own.
+ */
+export function specialEditionListing(
+  listing: string,
+  stores: object,
+  book: { title: string; identifiers: Record<string, string | undefined> },
+): boolean {
+  if (Object.entries(stores).some(([k, v]) => v && book.identifiers[k] === v)) return false;
+  return (listing.normalize('NFKC').match(SPECIAL_EDITION) ?? []).some(
+    (w) => !book.title.normalize('NFKC').includes(w),
+  );
 }
 
 /** Stage 2's file facts of a converted book: its placeholder metadata left out. */

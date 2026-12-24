@@ -79,7 +79,7 @@ describe('the store-id gate by kind', () => {
 });
 
 describe('the decide step reaches the books new-arrivals runs added (rules 29)', () => {
-  it("decides the runs' books with the analysis's, never a converted book a run added", () => {
+  it("decides the runs' books and converted books with the analysis's, never on lookups made under the converter's title", () => {
     const s = initCleanupDatabase(makeTempDir('r29-arrivals'));
     const db = s.db;
     const book = db.prepare(
@@ -91,8 +91,12 @@ describe('the decide step reaches the books new-arrivals runs added (rules 29)',
     book.run('lib', 'conv', 2, 'arrivals:23', 'proposed');
     book.run('lib', 'err', 4, 'arrivals:7', 'error');
     book.run('other', 'else', 5, 'arrivals:7', 'proposed');
-    // A converted book under the analysis itself stays (looked up again by the relook).
     book.run('lib', 'conv2', 6, 'an1', 'proposed');
+    // Looked up as "in": held out until it is looked up again under its own title.
+    book.run('lib', 'conv-in', 7, 'arrivals:23', 'proposed');
+    // Moved here from another library, still under that library's analysis.
+    book.run('lib', 'conv-moved', 8, 'an-other', 'proposed');
+    book.run('lib', 'moved', 9, 'an-other', 'proposed');
     const batch = Number(
       db
         .prepare(
@@ -101,7 +105,7 @@ describe('the decide step reaches the books new-arrivals runs added (rules 29)',
         )
         .run().lastInsertRowid,
     );
-    for (const [n, uuid] of ['conv', 'conv2'].entries()) {
+    for (const [n, uuid] of ['conv', 'conv2', 'conv-in', 'conv-moved'].entries()) {
       const unit = Number(
         db
           .prepare(
@@ -127,7 +131,11 @@ describe('the decide step reaches the books new-arrivals runs added (rules 29)',
       db,
       libraryId: 'lib',
       runner: cleanupRunner(db, makeAiCore().core),
-      analysis: {} as never,
+      analysis: {
+        loadOnline: (_lib: string, uuid: string) => ({
+          query: { title: uuid === 'conv-in' ? 'in' : '本' },
+        }),
+      } as never,
     });
     const p = { analysisId: 'an1', libraryId: 'lib', finishedAt: 1 };
     const books = (withArrivals: boolean) =>
@@ -139,6 +147,6 @@ describe('the decide step reaches the books new-arrivals runs added (rules 29)',
         .books(p, 0, 100, withArrivals)
         .map((r) => r.calibre_uuid);
     expect(books(false)).toEqual(['own', 'conv2']);
-    expect(books(true)).toEqual(['arr', 'own', 'conv2']);
+    expect(books(true)).toEqual(['arr', 'conv', 'own', 'conv2', 'conv-moved']);
   });
 });

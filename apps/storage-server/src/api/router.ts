@@ -77,6 +77,8 @@ import { createBookmeterRouter } from '../bookmeter/routes';
 import type { BookmeterSync } from '../bookmeter/service';
 import { createHardcoverRouter } from '../hardcover/routes';
 import { createReadinessRouter } from '../readiness/routes';
+import { createDiscordStatusRouter, createDiscordWorkerRouter } from '../discord-status/routes';
+import { DiscordStatus } from '../discord-status/service';
 import type { HardcoverSync } from '../hardcover/service';
 import type { AiCore } from '../ai/core';
 import { createNotificationsRouter } from '../notifications/routes';
@@ -278,6 +280,9 @@ export function createApiRouter({
     router.use(bulkDownloadFileRoute(bulkDownloads));
     // The GPU worker (WP16): its own token, only /worker/*, only its job's files.
     // WP17's worker routes first (the WP16 router answers 404 for any other /worker path).
+    // The Discord status (2026-12-24): the PC worker's side of it.
+    const discordStatus = new DiscordStatus(db);
+    router.use(createDiscordWorkerRouter(db, discordStatus));
     router.use(createTtsWorkerRouter(db, audio));
     router.use(createReadAloudWorkerRouter(db, audio));
     router.use(createSpeakerWorkerRouter(db, audio));
@@ -323,6 +328,8 @@ export function createApiRouter({
     router.use(createEditRouter(cleanup));
     // Settings > Notifications (N1).
     router.use(createNotificationsRouter(notifications));
+    // Settings > Notifications > Discord status, and what the readers report.
+    router.use(createDiscordStatusRouter(discordStatus));
     // Settings > AI: the shared AI layer (works without cleanup.db).
     router.use(createAiRouter(ai === undefined ? (cleanup.service?.aiCore ?? null) : ai));
     // Book summaries session 2: the accuracy test (only with SUMMARIES_TEST=1).
@@ -391,6 +398,7 @@ export function createApiRouter({
         onRefused: notifications
           ? (i) => notifications.syncRefused(i.deviceId, i.deviceName, i.refused)
           : undefined,
+        discordStatusOn: (userId) => discordStatus.wants(userId),
         // A book's first completion makes its summary (book summaries session 3).
         onApplied: (i) => {
           try {

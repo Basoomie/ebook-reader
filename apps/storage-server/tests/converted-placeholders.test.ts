@@ -29,11 +29,17 @@ import {
   convertedKinds,
   convertedUuids,
   formatPlaceholder,
+  importGuess,
+  importPick,
+  novelRecordOnImport,
+  placeholderLookups,
+  specialEditionListing,
 } from '../src/cleanup/arrivals/converted-books';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { imageFacts } from '../src/cleanup/file-metadata';
 import {
   emptyStage4Progress,
+  oneTimePassesDone,
   Stage4Analysis,
   type Stage4Progress,
 } from '../src/cleanup/stage4/analysis';
@@ -46,6 +52,7 @@ import type { FileFacts } from '../src/cleanup/stage2-rules';
 import type { RefFile } from '../src/cleanup/stage4/ref-epub';
 import {
   heldBySnapshot,
+  CONVERTED_LOOKUPS_REASON,
   relookOpen,
   relookWaitsFor,
   withdrawOwnOpen,
@@ -668,5 +675,154 @@ describe('stage 4 looks the listed books up again (stage4/relook.ts)', () => {
     expect(db.prepare(`SELECT COUNT(*) AS n FROM stage4_books WHERE state = 'read'`).get()).toEqual(
       { n: 29 },
     );
+  });
+
+  it('lists the converted books looked up under the converter’s title once, their proposals withdrawn', async () => {
+    dir = makeTempDir('stage4-conv-lookups-');
+    const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
+    open = db;
+    const batch = Number(
+      db
+        .prepare(
+          `INSERT INTO calibre_arrival_batches (library_id, kind, state, item_count, created_at, updated_at)
+           VALUES (?, 'add', 'done', 3, 1, 1)`,
+        )
+        .run(LIB).lastInsertRowid,
+    );
+    const titles: Record<string, string> = { tainted: 'in', sound: '狼と香辛料 15', plain: 'in' };
+    for (const [n, uuid] of Object.keys(titles).entries()) {
+      db.prepare(
+        `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, pending, updated_at)
+         VALUES (?, ?, ?, 'arrivals:23', 0, 'proposed', 0, 1)`,
+      ).run(LIB, uuid, n + 1);
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+           source, evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'title', '"本"', '"In These Words 4"', 'ai:rules_guess', '{}', 'review', 'proposed', 'lib-analysis', 1, 1)`,
+      ).run(LIB, n + 1, uuid);
+      // "plain" was not converted: a book really titled "in" is not this pass's.
+      if (uuid === 'plain') continue;
+      const unit = Number(
+        db
+          .prepare(
+            `INSERT INTO calibre_arrival_units (pair_key, kind, rel_path, signature, first_seen_at, changed_at, seen_at, state, identify_json, created_at, updated_at)
+             VALUES ('p', 'folder', ?, 's', 1, 1, 1, 'converted', '{}', 1, 1)`,
+          )
+          .run(`u${n}`).lastInsertRowid,
+      );
+      const f = Number(
+        db
+          .prepare(
+            `INSERT INTO calibre_arrival_files (pair_key, rel_path, size, mtime_ms, first_seen_at, seen_at, kind, unit_id)
+             VALUES ('p', ?, 1, 1, 1, 1, 'epub', ?)`,
+          )
+          .run(`f${n}`, unit).lastInsertRowid,
+      );
+      db.prepare(
+        `INSERT INTO calibre_arrival_batch_items (batch_id, file_id, position, state, calibre_id, calibre_uuid, updated_at)
+         VALUES (?, ?, ?, 'added', ?, ?, 1)`,
+      ).run(batch, f, n, n + 1, uuid);
+    }
+    const analysis = new Stage4Analysis({
+      libraryId: LIB,
+      cleanup: db,
+      main: null as never,
+      calibreDir: '',
+      cacheDir: dir,
+      dbDir: null,
+      queue: null as never,
+    });
+    Object.assign(analysis, {
+      loadOnline: (_l: string, u: string) => ({ query: { title: titles[u] } }),
+    });
+    // The rest of a finished analysis is done: only this pass is left of its one-time passes.
+    const p = {
+      ...emptyStage4Progress(LIB),
+      analysisId: 'lib-analysis',
+      phase: 'done',
+      finishedAt: 9,
+      convertedLookups: undefined,
+    } as unknown as Stage4Progress;
+    const a = analysis as unknown as {
+      progress: () => Stage4Progress;
+      save: () => void;
+    };
+    a.progress = () => p;
+    a.save = () => undefined;
+    expect(oneTimePassesDone(p)).toBe(false);
+    await analysis.step(() => false);
+    expect(oneTimePassesDone(p)).toBe(true);
+    expect(p.convertedLookups?.listed).toBe(1);
+    expect(db.prepare('SELECT calibre_uuid AS u, reason FROM stage4_relook').all()).toEqual([
+      { u: 'tainted', reason: CONVERTED_LOOKUPS_REASON },
+    ]);
+    // Nothing of a placeholder's guess is left on offer.
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid AS u FROM proposed_changes WHERE state = 'proposed' ORDER BY u`,
+        )
+        .all(),
+    ).toEqual([{ u: 'plain' }, { u: 'sound' }]);
+    // No write to wait for: it is looked up again at the next step.
+    expect(relookWaitsFor(db, LIB, 'tainted', CONVERTED_LOOKUPS_REASON).done).toBe(true);
+    expect(analysis.relookPending(LIB)).toBe(true);
+  });
+});
+
+describe('stage 4 on an imported picture book', () => {
+  it('knows lookups made under the converter’s title', () => {
+    const q = (title: string) => placeholderLookups({ query: { title } } as never);
+    expect(q('in')).toBe(true);
+    expect(q('book')).toBe(true);
+    expect(q('In These Words 4')).toBe(false);
+    expect(placeholderLookups(null)).toBe(false);
+  });
+
+  it('an unconfirmed guess never stands against what its pages proved; anything else is as for any book', () => {
+    const x = (field: string, cls: string, source: string) =>
+      importGuess({ field, class: cls, source });
+    for (const f of ['title', 'authors', 'series']) {
+      expect(x(f, 'review', 'ai:secondary_guess')).toBe(true);
+      expect(x(f, 'review', 'ai:rules_guess')).toBe(true);
+      expect(x(f, 'review', 'ai:both_models')).toBe(false);
+      expect(x(f, 'auto', 'ai:rules_guess')).toBe(false);
+    }
+    expect(x('identifiers', 'review', 'ai:rules_guess')).toBe(false);
+  });
+});
+
+describe('an imported comic never takes the novel or a special edition (2026-12-24)', () => {
+  // The real answers of Amazon's search for the manga とらドラ！5.
+  const five: [string, string][] = [
+    ['B00GOO61V8', 'とらドラ5！ とらドラ！ (電撃文庫)'],
+    ['B00FMI2UPI', 'とらドラ！(5) (電撃コミックス)'],
+    ['B0GWYSNXKB', 'とらドラ！(12) (電撃コミックス)'],
+    ['B00GOO62CQ', 'とらドラ！ (電撃文庫)'],
+  ];
+  it('picks the comic volume of the same number over the novel', () => {
+    expect(importPick('とらドラ！5', five, false)?.[0]).toBe('B00FMI2UPI');
+    // Without that comic volume in the results the pick stands, and its record is held.
+    expect(importPick('とらドラ！5', [five[0], five[2]], false)?.[0]).toBe('B00GOO61V8');
+    expect(
+      importPick('のんのんびより 1', [['A', 'のんのんびより 1 (MFコミックス)']], false)?.[0],
+    ).toBe('A');
+  });
+  it('holds what rests on a light novel record, never the form', () => {
+    const novel = ['本', 'コミック・ラノベ・BL', 'ライトノベル'];
+    for (const f of ['identifiers', 'authors', 'description', 'series', 'cover'])
+      expect(novelRecordOnImport(f, novel)).toBe(true);
+    for (const f of ['format', 'kind']) expect(novelRecordOnImport(f, novel)).toBe(false);
+    expect(novelRecordOnImport('identifiers', ['Kindle本', 'マンガ'])).toBe(false);
+    expect(novelRecordOnImport('identifiers', null)).toBe(false);
+  });
+  it('holds a special edition listing the title does not name, unless its ids are the book’s', () => {
+    const listing = 'ゆるゆり (10) 特装版 (IDコミックス 百合姫コミックス)';
+    const stores = { isbn: '9784758072526' };
+    const book = (title: string, identifiers = {}) => ({ title, identifiers });
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10'))).toBe(true);
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10 特装版'))).toBe(false);
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10', stores))).toBe(false);
+    expect(specialEditionListing('ゆるゆり 11', stores, book('ゆるゆり 11'))).toBe(false);
   });
 });

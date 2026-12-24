@@ -122,8 +122,19 @@ import {
   type ReaskProgress,
 } from './bookmeter-reask';
 import { compareIds, listingIds } from './bookmeter-proof';
-import { blankRefFile, convertedKindOf } from '../arrivals/converted-books';
 import {
+  blankRefFile,
+  convertedKindOf,
+  convertedKinds,
+  importGuess,
+  importPick,
+  novelRecordOnImport,
+  specialEditionListing,
+  placeholderLookups,
+} from '../arrivals/converted-books';
+import {
+  askRelook,
+  CONVERTED_LOOKUPS_REASON,
   heldBySnapshot,
   markRelook,
   relookDue,
@@ -354,6 +365,8 @@ export interface Stage4Progress {
    * textPagesStep): set aside, the book proposed again without them.
    */
   textPages?: TextPagesState;
+  /** The converted books looked up under the converter's title, listed to look up again. */
+  convertedLookups?: { phase: 'done'; version: number; listed: number };
   /** Books listed to look up again (stage4/relook.ts) read so far, before their lookups start. */
   relookOpened?: number;
   /** Books the final pass has proposed again (for its time left). */
@@ -617,6 +630,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     ndlRoles: { phase: 'done', version: NDL_ROLES_VERSION, cursor: '', asked: 0 },
     errorRead: doneErrorRead(),
     textPages: doneTextPages(),
+    convertedLookups: doneConvertedLookups(),
   };
 }
 
@@ -729,9 +743,20 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     p.errorRead?.phase === 'done' &&
     (p.errorRead.version ?? 0) >= ERROR_READ_VERSION &&
     p.textPages?.phase === 'done' &&
-    (p.textPages.version ?? 0) >= TEXT_PAGES_VERSION
+    (p.textPages.version ?? 0) >= TEXT_PAGES_VERSION &&
+    (p.convertedLookups?.version ?? 0) >= CONVERTED_LOOKUPS_VERSION
   );
 }
+
+/**
+ * The converted books' one-time pass (convertedLookupsStep). 1 (2026-12-24, the user's "Yes, fix
+ * the cause"): run 23 looked 226 imported picture books up under the converter's title "in" before
+ * the lookups used Calibre's (2026-12-01), and every one held 「In These Words 4」's records since.
+ */
+export const CONVERTED_LOOKUPS_VERSION = 1;
+
+const doneConvertedLookups = (listed = 0) =>
+  ({ phase: 'done', version: CONVERTED_LOOKUPS_VERSION, listed }) as const;
 
 /**
  * Text books' BOOK☆WALKER pages that are another book (textPagesStep). 1 (cleanup leftovers,
@@ -1113,6 +1138,7 @@ export class Stage4Analysis {
       reread: { phase: 'done', version: REREAD_VERSION, cursor: '', read: 0, changed: 0 },
       errorRead: doneErrorRead(),
       textPages: doneTextPages(),
+      convertedLookups: doneConvertedLookups(),
     } as Stage4Progress;
   }
 
@@ -1431,7 +1457,9 @@ export class Stage4Analysis {
       else if ((p.ndlRoles?.version ?? 0) < NDL_ROLES_VERSION) await this.ndlRolesStep(p);
       else if (p.errorRead?.phase !== 'done' || (p.errorRead.version ?? 0) < ERROR_READ_VERSION)
         await this.errorReadStep(p);
-      else await this.textPagesStep(p);
+      else if (p.textPages?.phase !== 'done' || (p.textPages.version ?? 0) < TEXT_PAGES_VERSION)
+        await this.textPagesStep(p);
+      else this.convertedLookupsStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
@@ -2177,7 +2205,7 @@ export class Stage4Analysis {
         }
         const cands = parseAmazonSearch(body);
         ev.amazon.search_candidates = cands;
-        const pick = pickByVolume(ev.query.title, cands.slice(0, 6), tb);
+        const pick = this.amazonPick(book.uuid, ev, cands.slice(0, 6));
         if (!pick) {
           close('amazon');
           break;
@@ -2201,7 +2229,7 @@ export class Stage4Analysis {
         // An empty page (another format: 「ハリー・ポッターと炎のゴブレット」 bare, no title read):
         // the next search result instead.
         if (body && !ev.amazon.product?.title && ev.amazon.picked_from_search) {
-          const next = this.nextAmazon(ev, this.requestKey(requestId));
+          const next = this.nextAmazon(book.uuid, ev, this.requestKey(requestId));
           if (next) {
             delete ev.amazon.product;
             ev.requests['amazon-dp'] = q.enqueue(
@@ -3017,7 +3045,17 @@ export class Stage4Analysis {
       sameDistance: settings.covers.sameDistance,
       smallCoverPx: settings.fetch.smallCoverPx,
     });
-    return { proposals, decision };
+    return {
+      proposals:
+        convertedKindOf(this.db, uuid) === 'import'
+          ? proposals.filter(
+              (x) =>
+                !importGuess(x) &&
+                !novelRecordOnImport(x.field, record.amazon?.product?.breadcrumbs),
+            )
+          : proposals,
+      decision,
+    };
   }
 
   /** The accepted 読書メーター listing against the book's edition (listing-edition.ts; holds only). */
@@ -3036,6 +3074,11 @@ export class Stage4Analysis {
     const hit = bookmeterAnswers(ev).find((h) => h.id === id);
     if (!hit) return null;
     const stores = ev.bookmeter.stores ?? {};
+    if (
+      convertedKindOf(this.db, book.uuid) === 'import' &&
+      specialEditionListing(hit.title, stores, book)
+    )
+      return 'The 読書メーター listing is a special edition the book’s title does not name';
     const own = Object.fromEntries(
       evidenceStoreIds(
         decision,
@@ -5180,6 +5223,35 @@ export class Stage4Analysis {
     return true;
   }
 
+  /**
+   * Lists the library's converted books whose stored lookups were made under the converter's title
+   * (placeholderLookups) to be looked up again from the start (relookStep): their own open
+   * proposals, made from those lookups, are withdrawn at once.
+   */
+  private convertedLookupsStep(p: Stage4Progress): void {
+    const t = performance.now();
+    const held = this.db.prepare(
+      'SELECT 1 FROM stage4_books WHERE library_id = ? AND calibre_uuid = ?',
+    );
+    let listed = 0;
+    this.db.transaction(() => {
+      for (const uuid of convertedKinds(this.db).keys()) {
+        if (!held.get(p.libraryId, uuid)) continue;
+        if (relookOpen(this.db, p.libraryId, uuid)) continue;
+        if (!placeholderLookups(this.loadOnline(p.libraryId, uuid))) continue;
+        askRelook(this.db, p.libraryId, uuid, CONVERTED_LOOKUPS_REASON);
+        withdrawOwnOpen(this.db, p.libraryId, uuid, p.analysisId);
+        listed++;
+      }
+    })();
+    p.convertedLookups = doneConvertedLookups(listed);
+    if (listed)
+      this.log(
+        `Stage 4: ${listed} converted books were looked up under the converter's title: looked up again under their own`,
+      );
+    addTime(p, 'converted lookups', performance.now() - t);
+  }
+
   /** Whether books listed to look up again are due a look (stage4/relook.ts). */
   relookPending(libraryId: string, now = Date.now()): boolean {
     return relookDue(this.db, libraryId, now, 1).length > 0;
@@ -5762,12 +5834,26 @@ ${f?.colophon_text ?? ''}`,
   }
 
   /** The next Amazon search result after an empty product page (AMAZON_EMPTY_TRIES at most). */
-  private nextAmazon(ev: OnlineEvidence, emptyAsin: string | null): [string, string] | null {
+  private nextAmazon(
+    uuid: string,
+    ev: OnlineEvidence,
+    emptyAsin: string | null,
+  ): [string, string] | null {
     if (emptyAsin) ev.amazon.empty = [...(ev.amazon.empty ?? []), emptyAsin];
     const empty = new Set(ev.amazon.empty ?? []);
     if (empty.size >= AMAZON_EMPTY_TRIES) return null;
     const cands = (ev.amazon.search_candidates ?? []).slice(0, 6).filter((c) => !empty.has(c[0]));
-    return pickByVolume(ev.query.title, cands, ev.query.text_book);
+    return this.amazonPick(uuid, ev, cands);
+  }
+
+  /** The Amazon search result that is the book. */
+  private amazonPick(
+    uuid: string,
+    ev: OnlineEvidence,
+    cands: [string, string][],
+  ): [string, string] | null {
+    const pick = convertedKindOf(this.db, uuid) === 'import' ? importPick : pickByVolume;
+    return pick(ev.query.title, cands, ev.query.text_book);
   }
 
   /**
@@ -6002,8 +6088,8 @@ ${f?.colophon_text ?? ''}`,
         // The page the book has is empty (the bare-titled result of another format): the next.
         const pick =
           cur && !cur.title && old
-            ? this.nextAmazon(ev, old)
-            : pickByVolume(qt, ev.amazon.search_candidates.slice(0, 6), tb);
+            ? this.nextAmazon(r.calibre_uuid, ev, old)
+            : this.amazonPick(r.calibre_uuid, ev, ev.amazon.search_candidates.slice(0, 6));
         if (
           pick &&
           pick[0] !== old &&

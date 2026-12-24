@@ -1,7 +1,8 @@
 /**
  * Stage 4's books to look up again from the start (cleanup.db 63 `stage4_relook`): a pass that
  * finds stage 4 looked a book up under wrong facts puts it here (placeholders/pass.ts: the
- * converted books searched under calibre's placeholder title "in").
+ * converted books searched under calibre's placeholder title "in"; analysis.ts
+ * convertedLookupsStep: the imports a run searched under it, 2026-12-24).
  *
  * - From the moment a book is listed until it is looked up again, stage 4 proposes nothing for it
  *   and withdraws its own open proposals (they were made from those lookups).
@@ -23,6 +24,37 @@ const PLACEHOLDER_ANALYSIS = 'placeholders';
 export interface RelookRow {
   calibre_uuid: string;
   reason: string;
+}
+
+/** The relook of a book whose stored lookups were made under the converter's title. */
+export const CONVERTED_LOOKUPS_REASON = 'converted-lookups';
+
+/**
+ * A library's converted books looked up again because of the converter's title. Stage 5 goes on
+ * deciding them as the pictures a run converted (the catalogs alone), never asking the models.
+ */
+export function convertedRelooked(db: Database.Database, libraryId: string): Set<string> {
+  return new Set(
+    db
+      .prepare('SELECT calibre_uuid FROM stage4_relook WHERE library_id = ? AND reason = ?')
+      .pluck()
+      .all(libraryId, CONVERTED_LOOKUPS_REASON) as string[],
+  );
+}
+
+/** Lists a book to be looked up again from the start (again, when it was before). */
+export function askRelook(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+  reason: string,
+  now = Date.now(),
+): void {
+  db.prepare(
+    `INSERT INTO stage4_relook (library_id, calibre_uuid, reason, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (library_id, calibre_uuid) DO UPDATE SET reason = excluded.reason,
+       created_at = excluded.created_at, checked_at = NULL, done_at = NULL, outcome = NULL`,
+  ).run(libraryId, uuid, reason, now);
 }
 
 /** Whether the book waits for (or is in) a look again: stage 4 proposes nothing for it. */

@@ -21,6 +21,7 @@ import fs from 'fs';
 import path from 'path';
 import { ServerApi } from './api';
 import { ConfigError, configPath, loadSettings, type WorkerSettings } from './config';
+import { DiscordPresence } from './discord';
 import { fileLogger } from './log';
 import { runDocker } from './subplz';
 import { Worker, WORKER_VERSION } from './worker';
@@ -390,6 +391,8 @@ async function main(): Promise<void> {
     process.exit(0);
   }
   const worker = new Worker({ settings, api: new ServerApi(settings), log });
+  // The Discord status: its own loop, so a job of hours doesn't hold it and it can't hold a job.
+  const discord = new DiscordPresence({ api: new ServerApi(settings), log });
   const release = () => {
     try {
       if (fs.readFileSync(lock, 'utf8').trim() === String(process.pid)) fs.rmSync(lock);
@@ -401,12 +404,14 @@ async function main(): Promise<void> {
     process.on(sig, () => {
       log.info(`${sig}: stopping after the current step`);
       worker.stop();
+      discord.stop();
       release();
       // A job in progress is left to its lease on the server; SubPlz is not killed here.
       setTimeout(() => process.exit(0), 2000).unref();
     });
   }
   process.on('exit', release);
+  void discord.run().catch((err) => log.error(`Discord status: ${(err as Error).message}`));
   await worker.run();
 }
 

@@ -154,6 +154,8 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   readingGoal: l('Object'),
   lastReadingGoalsModified: l('Number'),
   domainHintSeen: l('Boolean'),
+  // --- local: lib/discord-status/settings.ts, the server's answer kept (every sync refreshes it) ---
+  discordStatusOn: l('Boolean'),
 
   // --- remembered choices (per device: copied with the device's other settings) ---
   lastBlurredTrackerItems: d('Set'),

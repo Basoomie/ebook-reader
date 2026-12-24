@@ -464,19 +464,17 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     checked: true,
   },
   {
-    id: 'gap:converted-redecide',
+    id: 'one-time:converted-lookups',
     name: 'Stage 4: converted books a run added, after a rules change',
-    fixes: 'A rules deploy decides them again like other books.',
-    files: ['stage4/ai-step.ts'],
+    fixes:
+      'A rules deploy decides them again like other books; one looked up under the converter’s title ("in") is looked up again under its own first.',
+    files: ['stage4/analysis.ts', 'stage4/ai-step.ts', 'arrivals/converted-books.ts'],
+    oneTime: 'convertedLookups',
     daily: {
-      kind: 'gap',
-      package: 'P4',
-      // Stays a gap by the user's choice (2026-12-21, "Yes, A on all three": "Leave them
-      // excluded, as you decided before; no cost."): deciding them again brought back withdrawn
-      // placeholder guesses (284 manga changes, rules 29's measurement).
-      missing: 'books(withArrivals) leaves every converted book out, the sound imports too',
+      kind: 'in-step',
+      how: 'a run looks a converted book up under Calibre’s title (blankRefFile leaves the converter’s out), and books(withArrivals) decides it again with every other book (placeholderLookups holds one out until it is looked up again)',
     },
-    whole: null,
+    whole: 'CONVERTED_LOOKUPS_VERSION',
     checked: true,
   },
   {
