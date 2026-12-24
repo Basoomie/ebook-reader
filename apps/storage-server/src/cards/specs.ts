@@ -1736,6 +1736,8 @@ export interface DefineCheckEvidence {
     meaning: string;
     /** What was wrong with an earlier wording. */
     objection?: string;
+    /** How the article's title stands to the term, when it isn't the term. */
+    note?: string;
   })[];
 }
 export interface DefineVerdict {
@@ -1754,7 +1756,7 @@ export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
 - sense: same (the meaning is the term as the cards and the book use it); other (it explains another sense, or a wider or narrower thing without saying so).
 - verdict: right only when wrong is "" and sense is same; else wrong. Plainer words for the same thing are right, and so is leaving out what isn't needed to know what it is.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}\nMEANING: ${t.meaning}${t.objection ? `\nAn earlier wording was refused for this; right only when this wording is free of it: ${t.objection}` : ''}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}${t.note ? `\nNOTE: ${t.note}` : ''}\nMEANING: ${t.meaning}${t.objection ? `\nAn earlier wording was refused for this; right only when this wording is free of it: ${t.objection}` : ''}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -1796,6 +1798,228 @@ export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
   request: WORTH_SPEC.request,
 };
 
+// ---------------------------------------------------------------------------------------------
+// Evidence from outside the book: what to look for, the lines, and their check
+
+export interface FoundTopic {
+  topic: string;
+  cards: string[];
+  /** Search words for official health guidance. */
+  guidance: string[];
+  /** Search words for guidelines and reviews of many studies. */
+  reviews: string[];
+}
+
+export const EVIDENCE_TOPICS_SPEC: AiStageSpec<TermsEvidence, ModelRole> = {
+  stage: 'cards.evidence-topics',
+  promptVersion: `e1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You get flashcards made from a non-fiction book. Next to what the book says, a card may carry a separate line with what official guidance, or a review that combines many studies, says a person can do about it, or whether the studies bear the book's advice out. You decide what to look for; a program then searches with your words.
+List the topics worth looking up: things on the cards a reader could act on (reduce, avoid, treat, train, test, notice), and advice or remedies of the book whose worth or safety matters. Not plain facts nothing can be done with, history, one person's story, or definitions. A book on a subject such research doesn't cover may have none: an empty list is then right.
+- topic: the question a reader would ask, in a few words ("how to snore less", "is it safe and useful to tape the mouth at night").
+- cards: the ids of the cards it belongs to. A card may be under two topics.
+- guidance: one or two names of a health topic as a public health site titles it, each one to three words ("snoring", "sleep apnea"); empty when it isn't a health matter.
+- reviews: one to three searches of a database of medical and scientific papers, each two to five plain English words that must all occur ("mouth taping sleep", "positional therapy sleep apnea"); the program adds "review" itself. Make them different from each other, the broader one last.
+Cards about the same question go under one topic, each topic once.`,
+  userText: TERMS_SPEC.userText,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['topics'],
+    properties: {
+      topics: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['topic', 'cards', 'guidance', 'reviews'],
+          properties: {
+            topic: { type: 'string' },
+            cards: { type: 'array', items: { type: 'string' } },
+            guidance: { type: 'array', items: { type: 'string' } },
+            reviews: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'evidence_topics',
+  parseAnswer: (raw) => {
+    const r = raw as { topics?: unknown };
+    if (!r || !Array.isArray(r.topics)) return null;
+    const strings = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()) : [];
+    return {
+      topics: (r.topics as Record<string, unknown>[])
+        .filter((t) => t && str(t.topic))
+        .map((t) => ({
+          topic: str(t.topic),
+          cards: strings(t.cards),
+          guidance: strings(t.guidance).slice(0, 2),
+          reviews: strings(t.reviews).slice(0, 3),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
+export interface EvidenceEvidence {
+  title: string;
+  topic: string;
+  cards: { id: string; front: string; back: string; context: string; action: string }[];
+  sources: { id: string; about: string; title: string; text: string }[];
+}
+export interface EvidenceLine {
+  card: string;
+  source: string;
+  quote: string;
+  text: string;
+  stance: 'adds' | 'agrees' | 'disagrees';
+}
+const STANCES = ['adds', 'agrees', 'disagrees'] as const;
+
+export const EVIDENCE_SPEC: AiStageSpec<EvidenceEvidence, ModelRole> = {
+  stage: 'cards.evidence',
+  promptVersion: `e1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Flashcards were made from a non-fiction book. You write the Evidence line some of them get: what a source outside the book says that helps a reader act on the card, or know how far to trust its advice. The line is shown apart from the book's text, with the name of the source. You get one topic, its cards and the sources (SOURCE: official health guidance, guidelines, reviews of many studies; of papers, the abstract). Use only the sources' texts, never your memory.
+- Write a line only when a source speaks to the very thing the card is about. A source on something near it, or on other people than a general reader or the people the card is about (patients of another disease, premature babies), is no use: then no line. No lines at all is a right answer.
+- card: the id of the one card it fits best. Never the same statement on two cards, at most two lines on a card.
+- source: the id of the source.
+- quote: the sentence, or part of one, of that source the line rests on, copied exactly, character for character.
+- text: one or two short sentences in plain words, no technical word unexplained: what to do and what it does, or what the studies found. Nothing the source doesn't say. As strongly as it says it: "may", "low certainty", "small studies", "in adults with …" stay. A number only with what it counts. When the studies are mixed, say so with both sides. When it names a danger or who should not do it, say that. Don't name the source, and never say "the book".
+- stance: agrees (the source bears out what the card says), disagrees (it finds otherwise, or warns of it), adds (it says something more).
+When sources differ, prefer official guidance and guidelines, then the newest and largest review. A source that disagrees with the book's advice, or warns of it, always gets a line: the reader must not learn the advice without it.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nTOPIC: ${e.topic}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts({ ...c, explanation: '', example: '' })}`).join('\n\n')}\n\n${e.sources.map(sourceBlock).join('\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['lines'],
+    properties: {
+      lines: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['card', 'source', 'quote', 'text', 'stance'],
+          properties: {
+            card: { type: 'string' },
+            source: { type: 'string' },
+            quote: { type: 'string' },
+            text: { type: 'string' },
+            stance: { type: 'string', enum: [...STANCES] },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'evidence_lines',
+  parseAnswer: (raw) => {
+    const r = raw as { lines?: unknown };
+    if (!r || !Array.isArray(r.lines)) return null;
+    return {
+      lines: (r.lines as Record<string, unknown>[])
+        .filter((l) => l && str(l.text) && STANCES.includes(l.stance as EvidenceLine['stance']))
+        .map((l) => ({
+          card: str(l.card),
+          source: str(l.source),
+          quote: str(l.quote),
+          text: str(l.text),
+          stance: l.stance as EvidenceLine['stance'],
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
+function sourceBlock(s: EvidenceEvidence['sources'][number]): string {
+  return `SOURCE ${s.id} (${s.about}): "${s.title}"\n${s.text}`;
+}
+
+export interface EvidenceCheckEvidence {
+  title: string;
+  lines: {
+    id: string;
+    front: string;
+    back: string;
+    action: string;
+    text: string;
+    stance: string;
+    source: EvidenceEvidence['sources'][number];
+  }[];
+}
+export interface EvidenceVerdict {
+  id: string;
+  wrong: string;
+  strength: 'same' | 'changed';
+  people: 'same' | 'changed';
+  stance: 'right' | 'wrong';
+  fits: boolean;
+}
+
+export const EVIDENCE_CHECK_SPEC: AiStageSpec<EvidenceCheckEvidence, ModelRole> = {
+  stage: 'cards.evidence-check',
+  promptVersion: `e1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You check lines of evidence on flashcards. Each LINE says what one source, outside the book, found or advises; a reader may act on it for years. You get the card, the LINE with its stance, and the whole text of its source. Read every word of the line against the source.
+- wrong: what the line says that the source doesn't, says differently, or leaves out so that a reader is misled: a danger, a condition, the other half of mixed results. "" when nothing.
+- strength: changed when the line is surer or less sure than the source (a possibility told as a fact, "low certainty" or "small studies" dropped where it matters), else same.
+- people: changed when the line speaks of other people, or of more people, than the source, else same.
+- stance: right when "agrees", "disagrees" or "adds" is what the source does next to the card's own statement, else wrong.
+- fits: false when the source is about something else than the card, or the line can't be understood or used by a reader without training.
+Plainer words for the same thing are right.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.lines.map((l) => `LINE ${l.id}: ${l.text}\nSTANCE: ${l.stance}\nON THE CARD: ${l.front} → ${l.back}${l.action ? `\nTHE CARD'S ACTION: ${l.action}` : ''}\n${sourceBlock(l.source)}`).join('\n\n---\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['verdicts'],
+    properties: {
+      verdicts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'wrong', 'strength', 'people', 'stance', 'fits'],
+          properties: {
+            id: { type: 'string' },
+            wrong: { type: 'string' },
+            strength: { type: 'string', enum: ['same', 'changed'] },
+            people: { type: 'string', enum: ['same', 'changed'] },
+            stance: { type: 'string', enum: ['right', 'wrong'] },
+            fits: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'evidence_verdicts',
+  parseAnswer: (raw) => {
+    const r = raw as { verdicts?: unknown };
+    if (!r || !Array.isArray(r.verdicts)) return null;
+    return {
+      verdicts: (r.verdicts as Record<string, unknown>[])
+        .filter((v) => v && typeof v.id === 'string')
+        .map((v) => ({
+          id: v.id as string,
+          wrong: str(v.wrong),
+          strength: v.strength === 'same' ? 'same' : 'changed',
+          people: v.people === 'same' ? 'same' : 'changed',
+          stance: v.stance === 'right' ? 'right' : 'wrong',
+          fits: v.fits === true,
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
 export const CARD_SPECS = [
   READ_SPEC,
   READ_CHAPTER_SPEC,
@@ -1822,4 +2046,7 @@ export const CARD_SPECS = [
   DEFINE_SPEC,
   DEFINE_AGAIN_SPEC,
   DEFINE_CHECK_SPEC,
+  EVIDENCE_TOPICS_SPEC,
+  EVIDENCE_SPEC,
+  EVIDENCE_CHECK_SPEC,
 ] as AiStageSpec<unknown, ModelRole>[];

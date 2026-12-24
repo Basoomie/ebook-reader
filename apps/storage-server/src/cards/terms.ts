@@ -47,14 +47,20 @@ export function sourceText(page: SourcePage, term: string): string {
 }
 
 /** The book's lines around the term's first places, so the meaning fits the sense used. */
-export function bookLines(book: CardBook, term: string, chapter: number, most = 3): string[] {
+export function bookLines(
+  book: CardBook,
+  term: string,
+  chapter: number,
+  most = 3,
+  around = 200,
+): string[] {
   const text = book.chapters[chapter]?.text ?? '';
   const word = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");
   const out: string[] = [];
   let end = -1;
   for (const m of text.matchAll(new RegExp(word, 'giu'))) {
     if (m.index < end) continue;
-    const [a, b] = book.passage(chapter, m.index, m.index + m[0].length, 200);
+    const [a, b] = book.passage(chapter, m.index, m.index + m[0].length, around);
     out.push(text.slice(a, b).replace(/\s+/g, ' '));
     end = b;
     if (out.length >= most) break;
@@ -65,10 +71,23 @@ export function bookLines(book: CardBook, term: string, chapter: number, most = 
 /** The book's own lines on a term, from the whole book, as a source. */
 export function bookSource(book: CardBook, term: string, chapter: number): SourcePage | null {
   const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
-  const lines = order.flatMap((c) => bookLines(book, term, c)).slice(0, 5);
+  const lines = order.flatMap((c) => bookLines(book, term, c, 3, 500)).slice(0, 5);
   return lines.length
     ? { site: 'The book', title: BOOK_SOURCE, url: '', text: lines.join(' … ') }
     : null;
+}
+
+/**
+ * What the checker is told when the article isn't titled like the term: a neighbouring thing's
+ * article once explained a scale it never named. '' = the article is the term's own.
+ */
+export function titleNote(term: string, page: SourcePage): string {
+  if (page.title === BOOK_SOURCE) return '';
+  const form = (s: string) => evidenceForm(s).replace(/s$/, '');
+  if (form(page.title.replace(/ \([^)]*\)$/, '')) === form(term)) return '';
+  return evidenceForm(page.text).includes(form(term))
+    ? `the article is titled "${page.title}", not "${term}": sense is other when the meaning is of a wider or narrower thing than "${term}" names by itself and doesn't say so.`
+    : `the article is titled "${page.title}" and never uses "${term}": right only when that is certainly another name of the very same thing; a neighbouring, similar, wider or narrower thing is other.`;
 }
 
 /** A term still without a meaning: what was tried, and what was wrong with it. */

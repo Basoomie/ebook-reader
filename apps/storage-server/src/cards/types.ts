@@ -75,6 +75,19 @@ export interface CardTerm {
   url: string;
 }
 
+/** What official guidance or a review of many studies says about what a card teaches: never the book's. */
+export interface CardEvidence {
+  text: string;
+  /** Next to what the card says: more than it, the same, or against it. */
+  stance: 'adds' | 'agrees' | 'disagrees';
+  quote: string;
+  source: string;
+  kind: string;
+  sourceTitle: string;
+  year: string;
+  url: string;
+}
+
 /** A card that passed the code checks, with what travels into Anki. */
 export interface Card {
   /** Stable for the same facts and wording: a hash of the cited ids, front and back. */
@@ -91,6 +104,8 @@ export interface Card {
   glossary?: CardTerm[];
   /** How to apply the idea, from the book. */
   action?: string;
+  /** What evidence outside the book says, labelled as that. */
+  evidence?: CardEvidence[];
   /** The studies, books and people the card's passages name. */
   references?: string;
   /** The name this card can also be asked for from its answer ('' = one direction only). */
@@ -111,7 +126,16 @@ export interface Card {
 
 /** A card or fact that was left out, with the reason (nothing disappears silently). */
 export interface LeftOut {
-  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge' | 'worth' | 'term';
+  step:
+    | 'quote'
+    | 'cross-check'
+    | 'writer'
+    | 'code'
+    | 'answer'
+    | 'judge'
+    | 'worth'
+    | 'term'
+    | 'evidence';
   why: string;
   /** What was left out: a fact's text, or a card's front and back. */
   text: string;

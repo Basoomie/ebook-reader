@@ -66,9 +66,26 @@ import {
   type SourcePage,
   termCard,
   termsLine,
+  titleNote,
   type TermLookup,
 } from './terms';
 import {
+  checkLines,
+  cleanTopics,
+  evidenceOf,
+  topicPages,
+  withEvidence,
+  type EvidenceLookup,
+  type EvidencePage,
+} from './evidence';
+import {
+  EVIDENCE_CHECK_SPEC,
+  EVIDENCE_SPEC,
+  EVIDENCE_TOPICS_SPEC,
+  type EvidenceEvidence,
+  type EvidenceLine,
+  type EvidenceVerdict,
+  type FoundTopic,
   APPLY_SPEC,
   DEFINE_CHECK_SPEC,
   DEFINE_AGAIN_SPEC,
@@ -142,6 +159,8 @@ export interface CardSetupConf {
   apply?: ModelRole;
   /** Who finds the terms and words their meanings from an article, and who checks those. */
   terms?: { definer: ModelRole; checker: ModelRole };
+  /** Who looks for evidence outside the book and words it, and who checks that. */
+  evidence?: { writer: ModelRole; checker: ModelRole };
 }
 export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
   two: {
@@ -194,6 +213,7 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     worth: 'opus',
     apply: 'opus',
     terms: { definer: 'opus', checker: 'sol' },
+    evidence: { writer: 'opus', checker: 'sol' },
   },
 };
 
@@ -267,6 +287,15 @@ export interface CardRunReport {
     same: number;
     cards: number;
     missing: string[];
+  };
+  /** Evidence lines: topics looked up, those with a source, lines given, in their source, right; cards with one. */
+  evidence: {
+    topics: number;
+    sourced: number;
+    given: number;
+    quoted: number;
+    right: number;
+    cards: number;
   };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
@@ -1450,6 +1479,7 @@ async function wordTerms(
               ...t,
               sources: t.sources.filter((s) => s.title === m.sourceTitle),
               meaning: m.meaning,
+              ...noted(t.term, pages, m.sourceTitle),
               // Asked again, a refused meaning must not pass unchanged by luck.
               ...(off.get(t.id)?.startsWith(REFUSED) ? { objection: off.get(t.id) } : {}),
             },
@@ -1546,6 +1576,13 @@ export async function explainAgain(
   return wordTerms(d, b, terms, evidence, all, off, roles, label, o, refusals, progress);
 }
 
+/** The checker's note on an article that isn't titled like the term. */
+function noted(term: string, pages: (SourcePage | null)[], title: string): { note?: string } {
+  const page = pages.find((p) => p?.title === title);
+  const note = page ? titleNote(term, page) : '';
+  return note ? { note } : {};
+}
+
 /** The check of the terms' meanings against their articles. */
 export async function checkMeanings(
   d: EngineDeps,
@@ -1579,6 +1616,148 @@ export async function checkMeanings(
   return out;
 }
 
+/** The evidence lines for the kept cards: topics, search, wording, the program's check, the second model's. */
+export async function findEvidence(
+  d: EngineDeps,
+  b: CardBookInput,
+  cards: Card[],
+  roles: { writer: ModelRole; checker: ModelRole } | null,
+  lookup: EvidenceLookup | null,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ cards: Card[]; leftOut: LeftOut[]; counts: CardRunReport['evidence'] }> {
+  const counts = { topics: 0, sourced: 0, given: 0, quoted: 0, right: 0, cards: 0 };
+  const leftOut: LeftOut[] = [];
+  if (!roles || !lookup || !cards.length) return { cards, leftOut, counts };
+  const found: FoundTopic[] = [];
+  await askAll(
+    d,
+    EVIDENCE_TOPICS_SPEC,
+    roles.writer,
+    [
+      {
+        key: `${b.key}|${label}|evidence-topics`,
+        evidence: {
+          title: b.title,
+          author: b.author,
+          cards: cards.map((c) => ({
+            id: c.id,
+            front: c.front,
+            back: c.back,
+            context: c.context,
+            action: c.action ?? '',
+          })),
+        },
+      },
+    ],
+    refusals,
+    `finding what evidence to look up (${roles.writer})`,
+    progress,
+    (a) => found.push(...(a as unknown as { topics: FoundTopic[] }).topics),
+  );
+  const topics = cleanTopics(found, cards);
+  counts.topics = topics.length;
+  const parts: { evidence: EvidenceEvidence; pages: EvidencePage[] }[] = [];
+  for (const [i, t] of topics.entries()) {
+    progress('looking up guidance and reviews (MedlinePlus, PubMed)', i, topics.length);
+    const pages = await topicPages(t, lookup);
+    if (pages.length) parts.push({ evidence: evidenceOf(b.title, t, cards, pages), pages });
+    else
+      leftOut.push({ step: 'evidence', why: 'no guidance or review found on it', text: t.topic });
+  }
+  counts.sourced = parts.length;
+  const written = await Promise.all(
+    parts.map(async (p, i) => {
+      const lines: EvidenceLine[] = [];
+      await askAll(
+        d,
+        EVIDENCE_SPEC,
+        roles.writer,
+        [{ key: `${b.key}|${label}|evidence${i}`, evidence: p.evidence }],
+        refusals,
+        `wording the evidence (${roles.writer}), topic ${i + 1} of ${parts.length}`,
+        progress,
+        (a) => lines.push(...(a as unknown as { lines: EvidenceLine[] }).lines),
+      );
+      counts.given += lines.length;
+      return checkLines(p.evidence, p.pages, lines, o.minQuoteForm);
+    }),
+  );
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  for (const x of written.flatMap((w) => w.dropped))
+    leftOut.push({
+      step: 'evidence',
+      why: x.why,
+      text: byId.get(x.card)?.front ?? '',
+      back: x.text,
+    });
+  const lines = written.flatMap((w) => w.lines);
+  counts.quoted = lines.length;
+  const verdicts = new Map<string, EvidenceVerdict>();
+  const PER = 6;
+  const checks = [];
+  for (let i = 0; i < lines.length; i += PER)
+    checks.push({
+      key: `${b.key}|${label}|evidence-check${i / PER}`,
+      evidence: {
+        title: b.title,
+        lines: lines.slice(i, i + PER).map((l, k) => {
+          const c = byId.get(l.card)!;
+          return {
+            id: `l${i + k}`,
+            front: c.front,
+            back: c.back,
+            action: c.action ?? '',
+            text: l.line.text,
+            stance: l.line.stance,
+            source: l.source,
+          };
+        }),
+      },
+    });
+  await askAll(
+    d,
+    EVIDENCE_CHECK_SPEC,
+    roles.checker,
+    checks,
+    refusals,
+    `checking the evidence against its sources (${roles.checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as unknown as { verdicts: EvidenceVerdict[] }).verdicts)
+        verdicts.set(v.id, v);
+    },
+  );
+  const right = lines.filter((l, i) => {
+    const v = verdicts.get(`l${i}`);
+    const off = !v
+      ? 'no verdict on it'
+      : [
+          v.wrong,
+          v.strength === 'changed' ? 'surer or less sure than its source' : '',
+          v.people === 'changed' ? 'of other people than its source' : '',
+          v.stance === 'wrong' ? `"${l.line.stance}" is not what the source does` : '',
+          v.fits ? '' : "it doesn't fit the card",
+        ]
+          .filter(Boolean)
+          .join('; ');
+    if (off)
+      leftOut.push({
+        step: 'evidence',
+        why: `the evidence line failed the check: ${off}`,
+        text: byId.get(l.card)!.front,
+        back: l.line.text,
+      });
+    return !off;
+  });
+  counts.right = right.length;
+  const out = withEvidence(cards, right);
+  counts.cards = out.filter((c) => c.evidence?.length).length;
+  return { cards: out, leftOut, counts };
+}
+
 /** The cards with their terms' meanings; a card that asks what a term is doesn't explain it again. */
 function withTerms(cards: Card[], terms: Explained[]): Card[] {
   return cards.map((c) => {
@@ -1598,8 +1777,11 @@ export async function runCards(
   options: Partial<CardOptions> = {},
   progress: Progress = () => {},
   lookup: TermLookup | null = null,
+  evidence: EvidenceLookup | null = null,
 ): Promise<CardRun> {
   if (conf.terms && !lookup) throw new Error('this setup explains terms: it needs a term lookup');
+  if (conf.evidence && !evidence)
+    throw new Error('this setup gives evidence from outside the book: it needs its lookup');
   const o = { ...DEFAULT_CARD_OPTIONS, ...options, ideas: !!conf.ideas };
   // Ideas first: a refused card is written again once.
   if (conf.ideas) o.rewriteRounds = Math.min(1, o.rewriteRounds);
@@ -2050,7 +2232,11 @@ export async function runCards(
       const verdicts = await checkMeanings(
         dd,
         b,
-        evidence.terms.map((t, i) => ({ ...t, meaning: defines[i].c.back })),
+        evidence.terms.map((t, i) => ({
+          ...t,
+          meaning: defines[i].c.back,
+          ...noted(t.term, [...pages.values()], defines[i].t.term.sourceTitle),
+        })),
         conf.terms.checker,
         `${tag}|${roles.join('+')}|own`,
         refusals,
@@ -2084,7 +2270,22 @@ export async function runCards(
     );
   }
 
-  // 6c. Every explained term gets a card of its own, once, unless a kept card already asks it.
+  // 6c. What official guidance and reviews of many studies say, on lines of their own.
+  const outside = await findEvidence(
+    dd,
+    b,
+    kept,
+    conf.evidence ?? null,
+    evidence,
+    `${tag}|${roles.join('+')}`,
+    o,
+    refusals,
+    progress,
+  );
+  kept = outside.cards;
+  leftOut.push(...outside.leftOut);
+
+  // 6d. Every explained term gets a card of its own, once, unless a kept card already asks it.
   const own: Card[] = [];
   const keptById = new Map(kept.map((c) => [c.id, c]));
   let taught = 0;
@@ -2164,6 +2365,7 @@ export async function runCards(
         cards: own.length,
         missing: missing.map((x) => x.found.term),
       },
+      evidence: outside.counts,
       written: {
         requests: written.requests,
         unusable: written.unusable,

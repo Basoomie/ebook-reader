@@ -40,6 +40,7 @@ import { countImportOptions } from '../counts/counter-bundle';
 import { initDatabase } from '../db/database';
 import { askedMetrics, Pump } from '../summaries/engine';
 import { modelOfRole } from '../summaries/specs';
+import { healthEvidence } from './health-sources';
 import { wikipediaLookup } from './wikipedia';
 import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
@@ -84,6 +85,7 @@ export function cardsListing(
     `- worth check: ${r.worth.judged} cards read alone, ${r.worth.removed} removed (${r.worth.noVerdict} without a verdict); terms used and not explained: ${r.worth.terms.join(', ') || 'none'}`,
     `- how-to facts from the whole book: ${r.apply.given} given, ${r.apply.quoted} with a quote from the book, ${r.apply.kept} kept by both checks`,
     `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card, ${r.terms.same} the same article as another term); without a meaning: ${r.terms.missing.join(', ') || 'none'}`,
+    `- evidence from outside the book: ${r.evidence.topics} topics looked up, ${r.evidence.sourced} with guidance or a review; ${r.evidence.given} lines given, ${r.evidence.quoted} with a sentence of their source, ${r.evidence.right} passed the check; ${r.evidence.cards} cards have one`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks (${r.written.examplesCleared} kept without an example line that wasn't the book's own words)`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept), ${r.checked.extrasCleared} kept without their extra lines`,
@@ -114,6 +116,11 @@ export function cardsListing(
     if (c.example) lines.push('', `Example: ${c.example}`);
     if (c.context) lines.push('', `Context: ${c.context}`);
     if (c.action) lines.push('', `Action: ${c.action}`);
+    for (const x of c.evidence ?? [])
+      lines.push(
+        '',
+        `Evidence (not from the book; ${x.stance}): ${x.text} [${x.source}, ${x.kind}${x.year ? `, ${x.year}` : ''}: ${x.sourceTitle}, ${x.url}; "${x.quote}"]`,
+      );
     if (c.terms) lines.push('', `Terms: ${c.terms}`);
     if (c.references) lines.push('', `References: ${c.references}`);
     if (c.reverse) lines.push('', `Also asked in reverse, answer: ${c.reverse}`);
@@ -259,6 +266,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
               ...(conf.worth ? [conf.worth] : []),
               ...(conf.apply ? [conf.apply] : []),
               ...(conf.terms ? [conf.terms.definer, conf.terms.checker] : []),
+              ...(conf.evidence ? [conf.evidence.writer, conf.evidence.checker] : []),
               conf.writer,
               conf.checker,
               ...(conf.pairer ? [conf.pairer] : []),
@@ -423,6 +431,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
         { ...o, until, onlyChapters: input.chapters?.length ? input.chapters : null },
         progress,
         conf.terms ? wikipediaLookup(lang, path.join(out, 'articles.json')) : null,
+        conf.evidence ? healthEvidence(path.join(out, 'evidence.json')) : null,
       );
       const costs = askedMetrics(cdb, run.asked);
       const json = JSON.stringify(

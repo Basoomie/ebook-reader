@@ -34,6 +34,8 @@ import { CARD_MODELS, cardModelForTask, CARD_SPECS, type JudgeVerdict } from '..
 import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
+import { healthEvidence, medlinePages, pubmedPages } from '../src/cards/health-sources';
+import { titleNote } from '../src/cards/terms';
 import { wikipediaLookup } from '../src/cards/wikipedia';
 import { isCountedChar } from '../src/summaries/book-text';
 import { askedMetrics, Pump } from '../src/summaries/engine';
@@ -863,6 +865,46 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           verdict: m[2] === 'sinus' && !u.includes('"Paranasal') ? 'wrong' : 'right',
         })),
       };
+    if (name === 'evidence_topics') {
+      const id = /^CARD (\S+)$/m.exec(u)![1];
+      const topic = (t: string, words: string) => ({
+        topic: t,
+        cards: [id, 'made up'],
+        guidance: [words],
+        reviews: [words],
+      });
+      return { topics: [topic('how to snore less', 'snoring'), topic('nothing on it', 'mewing')] };
+    }
+    if (name === 'evidence_lines') {
+      const line = (text: string, quote = 'Do not sleep flat on your back') => ({
+        card: /^CARD (\S+)$/m.exec(u)![1],
+        source: 's0',
+        quote,
+        text,
+        stance: 'adds',
+      });
+      return {
+        lines: [
+          line('Sleep on your side.'),
+          line('Sleep on your side, said again.'),
+          line('It helps 80 percent of people.'),
+          line('Tape the mouth shut.', 'Taping the mouth is best'),
+          line('It cures snoring.', 'may lower snoring in some adults'),
+          { ...line('A line for no card.'), card: 'made up' },
+        ],
+      };
+    }
+    if (name === 'evidence_verdicts')
+      return {
+        verdicts: [...u.matchAll(/^LINE (\S+): (.*)$/gm)].map((m) => ({
+          id: m[1],
+          wrong: '',
+          strength: m[2].includes('cures') ? 'changed' : 'same',
+          people: 'same',
+          stance: 'right',
+          fits: true,
+        })),
+      };
     if (name === 'card_worth')
       return {
         verdicts: [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => ({
@@ -995,6 +1037,22 @@ describe('a run through the shared layer', () => {
         },
         search: async (t) => (t === 'sinus' ? ['Paranasal sinuses'] : []),
       },
+      {
+        guidance: async (w) =>
+          w === 'snoring'
+            ? [
+                {
+                  site: 'MedlinePlus',
+                  kind: 'official health guidance',
+                  title: 'Snoring',
+                  year: '',
+                  url: 'https://medlineplus.gov/snoring.html',
+                  text: 'To reduce snoring: Do not sleep flat on your back. This may lower snoring in some adults.',
+                },
+              ]
+            : [],
+        reviews: async () => [],
+      },
     );
     // A made-up quote and a wrong step never reach the writer; the right step does.
     expect(run.report.apply).toEqual({ given: 3, quoted: 2, kept: 1 });
@@ -1011,6 +1069,26 @@ describe('a run through the shared layer', () => {
         'nasal cavity: What a nasal cavity is, in plain words; sinus: What a sinus is, in plain words',
     });
     expect(idea.outside).toBeUndefined();
+    // Evidence: once per sentence of a source, never with a made-up sentence or number, never
+    // surer than the source; it stays apart from the book's own Action.
+    expect(idea.evidence?.map((x) => [x.text, x.source])).toEqual([
+      ['Sleep on your side.', 'MedlinePlus'],
+    ]);
+    expect(run.report.evidence).toEqual({
+      topics: 2,
+      sourced: 1,
+      given: 6,
+      quoted: 3,
+      right: 2,
+      cards: 1,
+    });
+    expect(run.leftOut.filter((l) => l.step === 'evidence').map((l) => l.why)).toEqual([
+      'no guidance or review found on it',
+      'numbers not in the source: 80',
+      "the sentence it rests on isn't in the source",
+      'it names a card that was not given',
+      'the evidence line failed the check: surer or less sure than its source',
+    ]);
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
     expect(own).toMatchObject({
       back: 'What a nasal cavity is, in plain words.',
@@ -1066,6 +1144,7 @@ describe('a run through the shared layer', () => {
           ),
         search: async () => [],
       },
+      { guidance: async () => [], reviews: async () => [] },
     );
     expect(run.cards.map((c) => [c.front, c.back])).toEqual([
       ['What is a nasal breathing?', 'What a nasal breathing is, in plain words.'],
@@ -1074,6 +1153,63 @@ describe('a run through the shared layer', () => {
       text: 'What does breathing through the nose do to the air?',
       why: expect.stringContaining('that is what it does'),
     });
+  });
+
+  it('the checker is told when an article is not titled like the term', () => {
+    const page = (title: string, text: string) => ({ site: 'Wikipedia', title, url: '', text });
+    expect(titleNote('sleep apnea', page('Sleep apnea', ''))).toBe('');
+    expect(titleNote('molars', page('Molar (tooth)', ''))).toBe('');
+    expect(titleNote('steroid', page('Corticosteroid', 'a class of steroid hormones'))).toContain(
+      'wider or narrower',
+    );
+    expect(titleNote('Friedman scale', page('Mallampati score', 'a score'))).toContain(
+      'never uses',
+    );
+  });
+
+  it('health sources: a summary and an abstract as plain text, only guidelines and reviews', () => {
+    const medline = medlinePages(
+      '<list><document rank="0" url="https://medlineplus.gov/snoring.html"><content name="title">&lt;span class="qt0"&gt;Snoring&lt;/span&gt;</content><content name="FullSummary">&lt;p&gt;It&amp;#39;s common.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Lose weight&lt;/li&gt;&lt;li&gt;Avoid alcohol&lt;/li&gt;&lt;/ul&gt;</content></document></list>',
+    );
+    expect(medline).toMatchObject([
+      { title: 'Snoring', text: "It's common. Lose weight Avoid alcohol" },
+    ]);
+    const record = (id: number, types: string[]) =>
+      `<PubmedArticle><PMID Version="1">${id}</PMID><PubDate><Year>2025</Year></PubDate><ArticleTitle>Mouth <i>taping</i>.</ArticleTitle><Abstract><AbstractText Label="RESULTS">AHI &lt; 5 in 10 studies.</AbstractText><AbstractText>More.</AbstractText></Abstract>${types.map((t) => `<PublicationType UI="D1">${t}</PublicationType>`).join('')}</PubmedArticle>`;
+    expect(
+      pubmedPages(
+        [
+          record(1, ['Journal Article', 'Systematic Review']),
+          record(2, ['Journal Article']),
+          record(3, ['Meta-Analysis', 'Retracted Publication']),
+        ].join('\n'),
+      ),
+    ).toEqual([
+      {
+        site: 'PubMed',
+        kind: 'systematic review',
+        title: 'Mouth taping',
+        year: '2025',
+        url: 'https://pubmed.ncbi.nlm.nih.gov/1/',
+        text: 'RESULTS: AHI < 5 in 10 studies.\nMore.',
+      },
+    ]);
+  });
+
+  it('health sources: a search with a word PubMed does not know finds nothing', async () => {
+    const asked: string[] = [];
+    const look = healthEvidence(path.join(makeTempDir('evidence'), 'evidence.json'), {
+      pauseMs: 0,
+      fetchImpl: (async (url: string) => {
+        asked.push(String(url));
+        return Response.json({
+          esearchresult: { idlist: ['1'], errorlist: { phrasesnotfound: ['zzqx'] } },
+        });
+      }) as typeof fetch,
+    });
+    expect(await look.reviews('nonsense zzqx')).toEqual([]);
+    expect(await look.reviews('nonsense zzqx')).toEqual([]);
+    expect(asked).toHaveLength(1);
   });
 
   it('a term lookup that is refused is asked again, and is never "no such article"', async () => {
