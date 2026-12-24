@@ -92,6 +92,8 @@ interface Book {
   /** The search's query (stage 4's: the file's title); the decided title when not given. */
   query?: string;
   accepted?: { id: string; reason: string } | null;
+  /** What stage 4's asking again found (bookmeter-reask.ts). */
+  reask?: unknown;
   search: number | null;
   labeled?: boolean;
 }
@@ -124,7 +126,7 @@ function standIn(books: Map<string, Book>): Stage4Analysis {
       },
       kind: b.kind ?? 'full',
       queryTitle: b.query ?? b.title,
-      bookmeter: { hits: b.hits, accepted: b.accepted ?? null },
+      bookmeter: { hits: b.hits, accepted: b.accepted ?? null, reask: b.reask } as never,
       searchRequest: b.search,
       storeTitles: b.storeTitles ?? [],
       asin: null,
@@ -1585,6 +1587,184 @@ describe('More Bookmeter coverage: the pass', () => {
     expect(planned).toEqual([bookmeterAnalysisId(1)]);
     expect(p.state().progress.phase).toBe('done');
     expect(() => p.setVerdict(spot[0].calibre_uuid, 'right')).not.toThrow();
+  });
+
+  // ---- "Look again from the start" (2026-12-23)
+
+  const BW = '0f3c1d2e-1111-4222-8333-944455556666';
+  /** A book whose stored search has one result that fails one check (a near miss). */
+  const near = (
+    uuid: string,
+    id: number,
+    o: Partial<Book> & { listing: string; by: string; more?: string },
+  ) => {
+    const page = searchPage([
+      {
+        id: o.listing,
+        whole: `${o.title ?? `竜の本 ${id}`}${o.more ?? ''} (MF文庫J)`,
+        authors: [o.by],
+      },
+    ]);
+    add({
+      uuid,
+      id,
+      title: o.title ?? `竜の本 ${id}`,
+      authors: o.authors ?? ['伊上円'],
+      ids: o.ids,
+      tags: o.tags,
+      reask: o.reask,
+      hits: parseBookmeterSearch(page),
+      page,
+    });
+  };
+  const finish = async (p: BookmeterMore, bw = '') => {
+    for (let i = 0; i < 40; i++) {
+      await runUntil(p, (ph) => ph === 'done');
+      if (['spot', 'done'].includes(p.state().progress.phase)) {
+        await p.step();
+        return;
+      }
+      fetchAll((url) =>
+        url.includes('external_book_stores')
+          ? bw && url.includes('/71/')
+            ? JSON.stringify({
+                resources: [{ alphabet_name: 'bookwalker', url: `https://bookwalker.jp/de${bw}/` }],
+              })
+            : storesJson('9784000000002')
+          : searchPage([]),
+      );
+    }
+  };
+  const written = (uuid: string, id: number, state: string, analysis: string) =>
+    db
+      .prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, ?, ?, 'identifiers', '{}', '{"bookmeter":"9"}', 'bookmeter', 'auto', ?, ?, 0, 0)`,
+      )
+      .run(LIB, id, uuid, state, analysis);
+  const openRows = () =>
+    db
+      .prepare(
+        `SELECT calibre_uuid AS u, new_json AS n FROM proposed_changes WHERE state = 'proposed' ORDER BY calibre_uuid`,
+      )
+      .all() as { u: string; n: string }[];
+
+  it('a look again proposes only what is proven or of the same title; the rest is listed, undone and written books left alone', async () => {
+    const same = (uuid: string, id: number, more: Partial<Book> = {}) => {
+      const page = searchPage([
+        { id: String(id + 500), whole: `剣の本 ${id} (MF文庫J)`, authors: ['伊上 円'] },
+      ]);
+      add({
+        uuid,
+        id,
+        title: `剣の本 ${id}`,
+        authors: ['伊上円'],
+        tags: ['ライトノベル'],
+        hits: parseBookmeterSearch(page),
+        page,
+        ...more,
+      });
+    };
+    // k: proven by its listing's own store list; m: accepted by the AI check only.
+    near('k', 30, { listing: '71', by: '伊上 円', more: ' 竜の血', ids: { bookwalker: BW } });
+    near('m', 31, { listing: '72', by: '永嶋 恵美' });
+    runner.answers.set(`${LIB}:m`, { primary: 'yes', secondary: 'yes' });
+    // s: the book's own title, number and author; the same for the others, which must not be written:
+    // u undone in an earlier run, v undone in the daily pass, x a listing a review found wrong,
+    // y one waiting for its review, z a book whose store links the user edited.
+    same('s', 40);
+    same('u', 41);
+    same('v', 42);
+    same('x', 43, {
+      reask: { accepted: { id: '543' }, held: false, reviewed: { right: false, why: 'w', at: 1 } },
+    });
+    same('y', 44, { reask: { accepted: { id: '544' }, held: true } });
+    same('z', 45);
+    written('u', 41, 'undone', bookmeterAnalysisId(1));
+    written('v', 42, 'undone', bookmeterNewRunId(1));
+    db.prepare(
+      `INSERT INTO user_fields (library_id, calibre_uuid, field, value_json, source, since) VALUES (?, 'z', 'identifiers', '{}', 'edit', 0)`,
+    ).run(LIB);
+    // The daily pass's rows stay; its open change goes (this look covers its books).
+    db.prepare(
+      `INSERT INTO bookmeter_more_books (library_id, calibre_uuid, calibre_id, labeled, state, updated_at) VALUES (?, 's', 40, 0, 'none', 0)`,
+    ).run(`${LIB}#new`);
+    written('s', 40, 'proposed', bookmeterNewRunId(1));
+
+    const p = pass();
+    p.again();
+    expect(p.state()).toMatchObject({ mode: 'analyse', progress: { run: 2, again: true } });
+    expect(openRows()).toEqual([]);
+    expect(rowsOf(`${LIB}#new`)).toHaveLength(1);
+    await finish(p, BW);
+
+    expect(openRows().map((r) => r.u)).toEqual(['k', 's']);
+    expect(JSON.parse(openRows()[0].n)).toMatchObject({ bookwalker: BW, bookmeter: '71' });
+    expect(JSON.parse(openRows()[1].n)).toMatchObject({ bookmeter: '540' });
+    const pr = p.state().progress;
+    expect(pr.counts.earlier).toBe(2); // u and v: never looked at again
+    expect(rowsOf(LIB).map((r) => r.u)).not.toContain('u');
+    expect(rowsOf(LIB).map((r) => r.u)).not.toContain('v');
+    expect(pr.propose).toMatchObject({ proposed: 2, reviewed: 2 });
+    // Listed for the reader, with what it would add, and never proposed.
+    const m = p.listMatches(LIB, pr.run, 'ai', 0, 50).items.find((x) => x.uuid === 'm');
+    expect(m?.proposal?.state).toBe('listed');
+    expect(m?.proposal?.added.bookmeter).toBe('72');
+    expect(runner.evidence.has(`${LIB}:k`)).toBe(false);
+
+    // Its spot check allows no wrong one, and On writes under this run's own id.
+    expect(p.spotCounts().size).toBe(2);
+    p.setVerdict('k', 'right');
+    p.setVerdict('s', 'wrong');
+    expect(p.spotPassed()).toBe(false);
+    expect(() => p.setMode('on')).toThrow(/none wrong/);
+    p.setVerdict('s', 'right');
+    p.setMode('on');
+    for (let i = 0; i < 40 && p.state().progress.phase !== 'done'; i++) await p.step();
+    expect(planned).toEqual([bookmeterAnalysisId(2)]);
+    expect(
+      db
+        .prepare(
+          `SELECT calibre_uuid AS u FROM proposed_changes WHERE state = 'applied' ORDER BY calibre_uuid`,
+        )
+        .all(),
+    ).toEqual([{ u: 'k' }, { u: 's' }]);
+
+    // A second look finds nothing new to write: it ends without a spot check, and stays On.
+    p.again();
+    expect(p.state().mode).toBe('on');
+    await finish(p, BW);
+    expect(p.state().progress).toMatchObject({ phase: 'done', propose: { proposed: 0 } });
+    expect(openRows()).toEqual([]);
+    expect(p.spotCounts().size).toBe(0);
+    expect(p.emptyLook()).toBe(true);
+    expect(planned).toHaveLength(1);
+  });
+
+  it('is refused while its matches are being written, and on the daily pass', () => {
+    const p = pass();
+    const st = { ...p.state().progress, libraryId: LIB, phase: 'write' };
+    db.prepare('UPDATE bookmeter_more_state SET progress_json = ? WHERE library_id = ?').run(
+      JSON.stringify(st),
+      LIB,
+    );
+    expect(() => p.again()).toThrow(/being written/);
+    expect(p.state().progress.run).toBe(1);
+    expect(() => pass(true).again()).toThrow(/daily pass/);
+  });
+
+  it("the store lists of a look again's proof have a bar, timed at Bookmeter's pace", () => {
+    const p = { ...emptyBmProgress(2, LIB), phase: 'proof' as const, again: true as const };
+    p.proof = { enqueued: true, asked: 300, answered: 0, failed: 0, proven: 0 };
+    const zero = { queued: 0, sent: 0, answered: 0, blocked: 0, invalid: 0, failed: 0 };
+    const x = { ai: zero, openSearches: 0, openQ1: 0, openStores: 100, intervalSeconds: 5 };
+    expect(bookmeterBar(p, 0, x)).toEqual({
+      phase: 'proof',
+      done: 200,
+      total: 300,
+      leftMs: 500_000,
+      measured: false,
+    });
   });
 
   it("marks the pass's waiters ready when the queue gets the answer or gives up", () => {

@@ -27,6 +27,9 @@
  * without the AI check, and only those are written (phase write, while the card is On and the
  * rule's version is the approved one); every other match is listed.
  *
+ * "Look again from the start" (`again()`, 2026-12-23): the whole library, the daily pass's way
+ * (phase proof, and only what the daily pass would write is proposed), then its own spot check.
+ *
  * The pass's requests go in at priority -1 (the daily new arrivals' searches never wait behind
  * them) and at Bookmeter's own pace (the queue's site settings). Its waiters are its own
  * (bookmeter_more_waiters; stage 4's lookups take every ready row of fetch_waiters). Work is done
@@ -44,6 +47,8 @@ import { loadGold, mapLabeledIds } from '../stage2-gate';
 import type { Stage2Batches } from '../stage2-batches';
 import { getStage } from '../stages';
 import { nfkc } from '../title-rules';
+import type { Stage2Book } from '../stage2-snapshot';
+import { isEmptyLook } from '../pipeline/empty-look';
 import { oneTimePassesDone, type BookmeterFacts, type Stage4Analysis } from './analysis';
 import {
   BM_PROOF_APPROVED_VERSION,
@@ -263,13 +268,24 @@ const MULTI = 'several';
 export const DAILY_WRITE_RULES = 2;
 
 /** What proposing one match came to (`cut`: another edition's volume, bookmeter-pages.ts). */
-export type ProposeOutcome = 'proposed' | 'held' | 'nothing' | 'yours' | 'gone' | 'written' | 'cut';
+export type ProposeOutcome =
+  | 'proposed'
+  | 'held'
+  | 'nothing'
+  | 'yours'
+  | 'gone'
+  | 'written'
+  | 'cut'
+  | 'listed'
+  | 'reviewed';
 
 function tally(p: BmProgress, o: ProposeOutcome): void {
   if (o === 'proposed' || o === 'held' || o === 'nothing' || o === 'yours') p.propose[o]++;
   else if (o === 'cut') p.propose.otherCut = (p.propose.otherCut ?? 0) + 1;
+  else if (o === 'listed') p.propose.listed = (p.propose.listed ?? 0) + 1;
+  else if (o === 'reviewed') p.propose.reviewed = (p.propose.reviewed ?? 0) + 1;
 }
-/** A match the daily pass writes by itself: proven twice, or by the same-title rule. */
+/** A match the daily pass and a look again write: proven twice, or by the same-title rule. */
 const SELF_WRITING = `(json_extract(hit_json, '$.proof') IS NOT NULL OR json_extract(hit_json, '$.plain') IS NOT NULL)`;
 /** The same-title rule's matches (never one proven twice). */
 const PLAIN_ONLY = `(json_extract(hit_json, '$.proof') IS NULL AND json_extract(hit_json, '$.plain') IS NOT NULL)`;
@@ -308,6 +324,13 @@ interface Rate {
 export interface BmProgress {
   run: number;
   libraryId: string | null;
+  /**
+   * The card's "Look again from the start" (`again()`). The whole library is looked at with the
+   * daily pass's bar, not the first run's (1 wrong in 50): only a match proven twice or by the
+   * same-title rule is proposed and written, every other one is listed; none of its spot check
+   * may be wrong.
+   */
+  again?: true;
   phase: BmPhase;
   cursor: string;
   startedAt: number | null;
@@ -320,6 +343,8 @@ export interface BmProgress {
     before: number;
     yours: number;
     hasId: number;
+    /** A look again: books an earlier run or the daily pass wrote a match to (or it was undone). */
+    earlier?: number;
     notSearched: number;
     /** Books without results left out of the second search (bonus stories, omnibus editions). */
     leftOut: number;
@@ -341,9 +366,19 @@ export interface BmProgress {
   stores: { asked: number; answered: number; failed: number; rate: Rate | null; enqueued: boolean };
   /**
    * `otherCut`: matches not listed because the listing is another edition's volume by its page
-   * count (bookmeter-pages.ts).
+   * count (bookmeter-pages.ts). `listed`: a look again's matches that are listed, not written.
+   * `reviewed`: stage 4 asked again and a review found that very listing not the book's, or has
+   * not judged it yet (bookmeter-reask.ts).
    */
-  propose: { proposed: number; held: number; nothing: number; yours: number; otherCut?: number };
+  propose: {
+    proposed: number;
+    held: number;
+    nothing: number;
+    yours: number;
+    otherCut?: number;
+    listed?: number;
+    reviewed?: number;
+  };
   spot: { drawnAt: number | null; size: number; notified: boolean };
   write: {
     rebuilt: boolean;
@@ -373,8 +408,18 @@ export interface BmProgress {
   seeded?: boolean;
   /** The daily pass: its AI spending over every pass so far. */
   spentUsd?: number;
-  /** The daily pass's proof phase: store lists asked and answered, near misses it proved. */
-  proof?: { enqueued: boolean; asked: number; answered: number; failed: number; proven: number };
+  /**
+   * The proof phase (the daily pass, a look again): store lists asked and answered, near misses
+   * it proved.
+   */
+  proof?: {
+    enqueued: boolean;
+    asked: number;
+    answered: number;
+    failed: number;
+    proven: number;
+    rate?: Rate | null;
+  };
 }
 
 export function emptyBmProgress(run = 1, libraryId: string | null = null): BmProgress {
@@ -570,8 +615,10 @@ export class BookmeterMore {
   }
 
   /** The AI check's run id (the daily pass's questions are counted apart from the card's). */
-  private runId(run: number): string {
-    return this.scoped ? bookmeterNewRunId(run) : bookmeterAnalysisId(run);
+  aiRunId(p: BmProgress = this.state().progress): string {
+    if (this.scoped) return bookmeterNewRunId(p.run);
+    // A look again's questions are counted per library (two libraries may look at once).
+    return p.again ? `${bookmeterAnalysisId(p.run)}:${this.lib()}` : bookmeterAnalysisId(p.run);
   }
 
   state(): BmState {
@@ -581,9 +628,10 @@ export class BookmeterMore {
   /** Off / Preview / On. On only after the spot check passed. */
   setMode(mode: BmMode): void {
     if (this.scoped) throw new Error('The daily pass follows its card');
-    if (mode === 'on' && !this.spotPassed()) {
+    if (mode === 'on' && !this.spotPassed() && !this.emptyLook()) {
+      const max = this.maxWrong();
       throw new Error(
-        `On needs the spot check first: every one of the ${SPOT_SIZE} books marked, at most ${SPOT_MAX_WRONG} wrong`,
+        `On needs the spot check first: every one of the ${SPOT_SIZE} books marked, ${max ? `at most ${max}` : 'none'} wrong`,
       );
     }
     this.db
@@ -593,6 +641,68 @@ export class BookmeterMore {
       .prepare('UPDATE bookmeter_more_state SET mode = ?, updated_at = ? WHERE library_id = ?')
       .run(mode, Date.now(), this.lib());
     this.deps.log?.(`More Bookmeter matches: ${mode === 'analyse' ? 'Preview' : mode}`);
+  }
+
+  /**
+   * A look again that ended with nothing to write and nothing waiting behind another open change:
+   * there is nothing to check, so it stands in for the spot check (pipeline/empty-look.ts).
+   */
+  emptyLook(): boolean {
+    if (this.scoped) return false;
+    const p = this.state().progress;
+    return (
+      p.again === true &&
+      isEmptyLook(
+        { phase: p.phase, rules: p.listRules, propose: p.propose },
+        LIST_RULES,
+        this.spotCounts().size,
+      )
+    );
+  }
+
+  /**
+   * Looks at the whole library again, the books added since included. Refused while a run's
+   * matches are being written. What was written stays; open proposals never written are removed
+   * (the daily pass's too: this look covers its books). A book any earlier run or daily pass
+   * wrote a match to, or whose match was undone, is left alone; the AI check's stored answers
+   * are used again, only a question never answered is asked. See `BmProgress.again`.
+   */
+  again(): void {
+    if (this.scoped) throw new Error('The daily pass runs with each new-arrivals run');
+    const p = this.state().progress;
+    if (p.phase === 'write') throw new Error('The links are being written: wait for that to end');
+    const lib = this.lib();
+    const fresh = emptyBmProgress(p.run + 1, lib || null);
+    fresh.again = true;
+    const db = this.db;
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM proposed_changes WHERE stage = 4 AND field = 'identifiers' AND library_id = ?
+           AND analysis_id LIKE 'bookmeter-more:%' AND state = 'proposed' AND batch_id IS NULL`,
+      ).run(lib);
+      db.prepare('DELETE FROM bookmeter_more_books WHERE library_id = ?').run(lib);
+      db.prepare('DELETE FROM bookmeter_more_waiters WHERE library_id = ?').run(lib);
+      db.prepare('DELETE FROM bookmeter_more_spot WHERE library_id = ?').run(lib);
+      saveProgress(db, lib, fresh);
+      // A pause of the earlier run's AI check says nothing about this one.
+      if (this.state().pausedReason === 'ai') setPause(db, lib, null, null);
+    })();
+    this.farCache.clear();
+    this.deps.log?.('More Bookmeter matches: looking again from the start');
+  }
+
+  /**
+   * Any earlier run of the card, or its daily pass, wrote the book's match, is writing it, or it
+   * was undone: the book is never proposed for again.
+   */
+  private wroteBefore(lib: string, uuid: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+         WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers'
+           AND state IN ('applied', 'queued', 'undone') AND analysis_id LIKE 'bookmeter-more:%' LIMIT 1`,
+      )
+      .get(lib, uuid);
   }
 
   /** One step of the pass; 'idle' when there is nothing to do now. Never throws. */
@@ -729,7 +839,7 @@ export class BookmeterMore {
           labeled: number | null;
         }[]);
     if (!rows.length) {
-      this.next(p, this.scoped ? 'proof' : 'ai');
+      this.next(p, this.scoped || p.again ? 'proof' : 'ai');
       return 'more';
     }
     const yours = db.prepare(
@@ -778,6 +888,10 @@ export class BookmeterMore {
       }
       if (yours.get(lib, r.calibre_uuid)) {
         p.counts.yours++;
+        continue;
+      }
+      if (p.again && this.wroteBefore(lib, r.calibre_uuid)) {
+        p.counts.earlier = (p.counts.earlier ?? 0) + 1;
         continue;
       }
       const d = decideStored(f, this.deps.queue);
@@ -845,7 +959,7 @@ export class BookmeterMore {
   private async aiStep(p: BmProgress, lib: string, shouldStop: () => boolean): Promise<BmStep> {
     const db = this.db;
     const runner = this.deps.runner;
-    const runId = this.runId(p.run);
+    const runId = this.aiRunId(p);
     const key = this.aiKey();
     const rowsKey = this.lib();
     if (p.ai.askKey !== key) {
@@ -1341,8 +1455,9 @@ export class BookmeterMore {
    * The book's identifiers proposal under the pass's analysis id, from the reader's current
    * snapshot: stage 4's add-only keys (proposals.ts; never an id Calibre already has). Its earlier
    * open row is replaced. Held when another pass's identifiers change of the book is open.
+   * `selfOnly` (a look again): a match the daily pass would only list is listed here too.
    */
-  proposeOne(lib: string, run: number, uuid: string): ProposeOutcome {
+  proposeOne(lib: string, run: number, uuid: string, selfOnly = false): ProposeOutcome {
     const db = this.db;
     const row = db
       .prepare(
@@ -1368,9 +1483,8 @@ export class BookmeterMore {
       state: string;
       analysis_id: string;
     }[];
-    // Written, being written, or undone by the user (never proposed again).
-    if (mine.some((m) => m.state === 'applied' || m.state === 'queued' || m.state === 'undone'))
-      return 'written';
+    // Written, being written, or undone by the user, in any run or daily pass (never again).
+    if (this.wroteBefore(lib, uuid)) return 'written';
     const other = db
       .prepare(
         `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
@@ -1400,7 +1514,9 @@ export class BookmeterMore {
     // Never a listing that is another edition's volume by its page count (bookmeter-pages.ts).
     const cut = this.otherCut(lib, uuid, book.calibreId, hit.pages);
     const now = Date.now();
-    let out: 'proposed' | 'held' | 'nothing' | 'yours' | 'cut' = 'proposed';
+    // Never a listing stage 4's asking again holds for a review, or a review found wrong.
+    const reviewed = this.reviewHolds(lib, uuid, hit.id);
+    let out: Exclude<ProposeOutcome, 'gone' | 'written'> = 'proposed';
     db.transaction(() => {
       // The earlier open row is replaced; a set-aside row stays (a batch may point at it).
       for (const m of mine)
@@ -1409,6 +1525,8 @@ export class BookmeterMore {
             'DELETE FROM proposed_changes WHERE id = ? AND state = ? AND batch_id IS NULL',
           ).run(m.id, 'proposed');
       if (yours) out = 'yours';
+      else if (reviewed) out = 'reviewed';
+      else if (selfOnly && !hit.proof && !hit.plain) out = 'listed';
       else if (cut) out = 'cut';
       else if (!Object.keys(added).length) out = 'nothing';
       else if (other) out = 'held';
@@ -1441,6 +1559,15 @@ export class BookmeterMore {
     return out;
   }
 
+  /**
+   * Stage 4 asked Bookmeter again for the book, found this very listing, and it waits for a
+   * review or a review marked it wrong (bookmeter-reask.ts): it is not this pass's to write.
+   */
+  private reviewHolds(lib: string, uuid: string, listing: string): boolean {
+    const x = this.deps.analysis.bookmeterFacts(lib, uuid)?.bookmeter?.reask;
+    return x?.accepted?.id === listing && (x.held === true || x.reviewed?.right === false);
+  }
+
   /** What stage 3 read from the book's file; null when it has not read it (or could not). */
   private filePictures(lib: string, uuid: string): FilePictures | null {
     const r = this.db
@@ -1469,8 +1596,17 @@ export class BookmeterMore {
       `SELECT json_extract(hit_json, '$.pages') AS pages FROM bookmeter_more_books
        WHERE library_id = ? AND calibre_uuid = ? AND state = 'ready' AND hit_json IS NOT NULL`,
     );
+    // A written match's page count (its book holds the id now, so a look again has no row of it).
+    const wrote = this.db.prepare(
+      `SELECT json_extract(evidence_json, '$.bookmeter.hit.pages') AS pages
+       FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers'
+         AND state = 'applied' AND analysis_id LIKE 'bookmeter-more:%'`,
+    );
     let far = false;
     for (const u of a.seriesMates(lib, calibreId)) {
+      for (const m of wrote.all(lib, u) as { pages: number | null }[])
+        if (pagesFar(this.filePictures(lib, u), m.pages)) far = true;
       for (const k of [lib, `${lib}${BM_NEW_KEY}`]) {
         const m = match.get(k, u) as { pages: number | null } | undefined;
         if (m && pagesFar(this.filePictures(lib, u), m.pages)) far = true;
@@ -1500,6 +1636,8 @@ export class BookmeterMore {
   }
 
   private proposeStep(p: BmProgress, lib: string): BmStep {
+    // A look again: the listed matches are judged by the same-title rule first.
+    if (p.again && this.plainChunk(p, lib)) return 'more';
     const rows = this.db
       .prepare(
         `SELECT calibre_uuid FROM bookmeter_more_books
@@ -1513,7 +1651,8 @@ export class BookmeterMore {
     }
     if (!rows.length) {
       this.labeledLine(p, lib);
-      this.next(p, 'spot');
+      // A look again that proposes nothing has nothing to check or write.
+      this.next(p, p.again && !p.propose.proposed ? 'done' : 'spot');
       return 'more';
     }
     this.deps.analysis.loadSnapshot(lib);
@@ -1521,7 +1660,7 @@ export class BookmeterMore {
     for (const r of rows) {
       if (performance.now() - t0 > SLICE_MS) break;
       p.cursor = r.calibre_uuid;
-      const o = this.proposeOne(lib, p.run, r.calibre_uuid);
+      const o = this.proposeOne(lib, p.run, r.calibre_uuid, p.again === true);
       tally(p, o);
     }
     return 'more';
@@ -1575,6 +1714,8 @@ export class BookmeterMore {
       return 'more';
     }
     if (st.mode === 'on' && this.spotPassed()) {
+      // Judged by the same-title rule again on Calibre's values of today before it writes.
+      if (p.again) p.write.plain = undefined;
       this.next(p, 'write');
       return 'more';
     }
@@ -1633,10 +1774,15 @@ export class BookmeterMore {
     return { size, right: n('right'), wrong: n('wrong'), open: n(null) };
   }
 
-  /** Every book of the spot check marked, at most SPOT_MAX_WRONG wrong. */
+  /** Wrong marks the spot check allows: none in a look again. */
+  maxWrong(): number {
+    return this.state().progress.again ? 0 : SPOT_MAX_WRONG;
+  }
+
+  /** Every book of the spot check marked, at most `maxWrong` wrong. */
   spotPassed(): boolean {
     const c = this.spotCounts();
-    return c.size > 0 && c.open === 0 && c.wrong <= SPOT_MAX_WRONG;
+    return c.size > 0 && c.open === 0 && c.wrong <= this.maxWrong();
   }
 
   setVerdict(uuid: string, verdict: 'right' | 'wrong' | null): void {
@@ -1654,6 +1800,7 @@ export class BookmeterMore {
   private async writeStep(st: BmState, p: BmProgress, lib: string): Promise<BmStep> {
     if (st.mode !== 'on') return 'idle';
     if (!p.write.rebuilt) {
+      if (p.again && this.plainChunk(p, lib)) return 'more';
       // Made again from the reader's current snapshot: a book changed since the Preview gets
       // its old value as Calibre has it now (the planner skips a row whose old differs).
       const rows = this.db
@@ -1673,7 +1820,7 @@ export class BookmeterMore {
       for (const r of rows) {
         if (performance.now() - t0 > SLICE_MS) break;
         p.cursor = r.calibre_uuid;
-        const o = this.proposeOne(lib, p.run, r.calibre_uuid);
+        const o = this.proposeOne(lib, p.run, r.calibre_uuid, p.again === true);
         tally(p, o);
       }
       return 'more';
@@ -1703,7 +1850,7 @@ export class BookmeterMore {
   // ------------------------------------------------------------ the daily pass's proof
 
   /**
-   * The daily pass only (bookmeter-proof.ts): the store list of every candidate listing of each
+   * The daily pass and a look again (bookmeter-proof.ts): the store list of every candidate listing of each
    * near miss that holds an id to compare (its BOOK☆WALKER id, ISBN or Amazon id), then the
    * two-proof rule. A proven near miss is a match ('ready' with that list: the stores phase has
    * nothing left to read for it) and is not asked about by the AI check; the rest go on as before.
@@ -1724,6 +1871,8 @@ export class BookmeterMore {
         .all(key, p.cursor) as { calibre_uuid: string; labeled: number; hit_json: string }[];
       if (!rows.length) {
         pr.enqueued = true;
+        // The pace is measured over the lists that had to be asked for (stored ones are at once).
+        pr.rate = { at: Date.now(), done: pr.asked - this.openRequests(['stores']) };
         p.cursor = '';
         return 'more';
       }
@@ -1849,7 +1998,7 @@ export class BookmeterMore {
   }
 
   /**
-   * The daily pass: every listed match not proven twice is judged by the same-title rule
+   * The daily pass and a look again: every listed match not proven twice is judged by the same-title rule
    * (bookmeter-plain.ts) on the book as the reader's snapshot holds it now, and marked in its hit
    * (unmarked again when the book's title, authors, tags or ids no longer agree). A listing two
    * listed books match is left listed for both: the batch planner gives one store record to one
@@ -1874,7 +2023,7 @@ export class BookmeterMore {
     const written = this.db.prepare(
       `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND stage = 4 AND field = 'identifiers'
-         AND state IN ('applied', 'queued') AND analysis_id LIKE 'bookmeter-more:new:%' LIMIT 1`,
+         AND state IN ('applied', 'queued') AND analysis_id LIKE 'bookmeter-more:%' LIMIT 1`,
     );
     const rows = this.db
       .prepare(
@@ -2140,6 +2289,25 @@ export class BookmeterMore {
     };
   }
 
+  /** What a write of the match would add today, by the card's own guards (nothing is proposed). */
+  private wouldAdd(
+    lib: string,
+    book: Stage2Book,
+    hit: BmHit,
+    storesJson: string | null,
+  ): Record<string, string> {
+    const a = this.deps.analysis;
+    const held = a.heldElsewhere(lib, book.uuid);
+    const refused = a.refusesId(lib, book);
+    return addedIds(
+      book.identifiers,
+      hit.id,
+      (storesJson ? JSON.parse(storesJson) : {}) as StoreIds,
+      (isbn) => a.nativelyId(hit.asin ?? null, isbn),
+      (k, v) => held(k, v) || refused(k, v),
+    ).added;
+  }
+
   /** The daily pass's listed matches, a page at a time, each with what it would add. */
   listDaily(
     source: BmSource | 'proof' | 'plain' | null,
@@ -2210,16 +2378,7 @@ export class BookmeterMore {
             ];
         }
         // What a write would add today, by the card's own guards (nothing is proposed).
-        const stores = (r.stores_json ? JSON.parse(r.stores_json) : {}) as StoreIds;
-        const held = a.heldElsewhere(lib, r.calibre_uuid);
-        const refused = a.refusesId(lib, book);
-        const { added } = addedIds(
-          book.identifiers,
-          hit.id,
-          stores,
-          (isbn) => a.nativelyId(hit.asin ?? null, isbn),
-          (k, v) => held(k, v) || refused(k, v),
-        );
+        const added = this.wouldAdd(lib, book, hit, r.stores_json);
         return [
           {
             ...m,
@@ -2299,6 +2458,8 @@ export class BookmeterMore {
           review_reason: string | null;
         }
       | undefined;
+    // A look again lists the matches it does not write, as the daily pass does.
+    const again = !this.scoped && this.state().progress.again === true;
     const added = prop?.evidence_json
       ? ((JSON.parse(prop.evidence_json) as { added?: Record<string, string> }).added ?? {})
       : {};
@@ -2306,7 +2467,7 @@ export class BookmeterMore {
       uuid,
       calibreId: row.calibre_id,
       labeled: row.labeled === 1,
-      source: row.source,
+      source: again ? (hit.proof ? 'proof' : hit.plain ? 'plain' : row.source) : row.source,
       book: {
         calibreTitle: (cal ?? f?.book)?.title ?? null,
         calibreAuthors: (cal ?? f?.book)?.authors ?? [],
@@ -2328,7 +2489,11 @@ export class BookmeterMore {
       reason: hit.reason ?? null,
       ai,
       storesFailed: row.stores_failed === 1,
-      proposal: prop ? { state: prop.state, added, reason: prop.review_reason } : null,
+      proposal: prop
+        ? { state: prop.state, added, reason: prop.review_reason }
+        : again && cal && row.state === 'ready' && !hit.proof && !hit.plain
+          ? { state: 'listed', added: this.wouldAdd(lib, cal, hit, row.stores_json), reason: null }
+          : null,
     };
   }
 
@@ -2430,9 +2595,9 @@ export class BookmeterMore {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM bookmeter_more_waiters WHERE ready = 0 AND step IN (${inList})`,
+          `SELECT COUNT(*) AS n FROM bookmeter_more_waiters WHERE library_id = ? AND ready = 0 AND step IN (${inList})`,
         )
-        .get(...steps) as { n: number }
+        .get(this.lib(), ...steps) as { n: number }
     ).n;
   }
 
@@ -2441,9 +2606,9 @@ export class BookmeterMore {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM bookmeter_more_waiters WHERE ready = 1 AND step IN (${inList})`,
+          `SELECT COUNT(*) AS n FROM bookmeter_more_waiters WHERE library_id = ? AND ready = 1 AND step IN (${inList})`,
         )
-        .get(...steps) as { n: number }
+        .get(this.lib(), ...steps) as { n: number }
     ).n;
   }
 
@@ -2757,6 +2922,19 @@ export function bookmeterBar(
         measured: sp.measured,
       };
     }
+    case 'proof': {
+      const pr = p.proof;
+      if (!pr) return null;
+      const done = Math.max(0, pr.asked - x.openStores);
+      const sp = pace(pr.rate ?? null, done);
+      return {
+        phase: 'proof',
+        done,
+        total: pr.asked,
+        leftMs: pr.enqueued ? x.openStores * sp.ms : null,
+        measured: sp.measured,
+      };
+    }
     case 'stores': {
       const sp = pace(p.stores.rate, p.stores.answered);
       return {
@@ -2787,7 +2965,9 @@ export function bookmeterBar(
           p.propose.held +
           p.propose.nothing +
           p.propose.yours +
-          (p.propose.otherCut ?? 0),
+          (p.propose.otherCut ?? 0) +
+          (p.propose.listed ?? 0) +
+          (p.propose.reviewed ?? 0),
         total: null,
         leftMs: null,
         measured: false,

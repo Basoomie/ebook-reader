@@ -31,6 +31,8 @@ export interface BookmeterStatus {
   stage4Done: boolean;
   progress: {
     run: number;
+    /** A "Look again from the start": only proven and same-title matches are written. */
+    again?: boolean;
     phase: BookmeterPhase;
     books: number;
     counts: {
@@ -38,6 +40,8 @@ export interface BookmeterStatus {
       before: number;
       yours: number;
       hasId: number;
+      /** A look again: books this card wrote a match to before, or whose match was undone. */
+      earlier?: number;
       notSearched: number;
       leftOut: number;
       rules: number;
@@ -61,6 +65,10 @@ export interface BookmeterStatus {
       yours: number;
       /** Not listed: the listing is another edition's volume by its page count. */
       otherCut?: number;
+      /** A look again: matches listed, not written (neither proven nor of the same title). */
+      listed?: number;
+      /** Not written: a review found that listing wrong, or has not judged it yet. */
+      reviewed?: number;
     };
     spot: { drawnAt: number | null; size: number };
     write: { waiting: string | null; batches: string[]; finishedAt: number | null };
@@ -78,6 +86,10 @@ export interface BookmeterStatus {
   proposals: Record<string, number>;
   spot: { size: number; right: number; wrong: number; open: number };
   spotPassed: boolean;
+  /** Wrong marks the spot check allows (missing on an older server: 1). */
+  spotMaxWrong?: number;
+  /** A look again that listed nothing to write: On needs no spot check. */
+  emptyLook?: boolean;
   /** Why Bookmeter can't be asked now (paused, backing off), else null. */
   siteWait: string | null;
   /** The AI check's batches still at a provider (missing on an older server). */
@@ -192,7 +204,9 @@ export const SOURCE_LABELS: Record<BookmeterSource, string> = {
 export function bookmeterBar(s: BookmeterStatus | null): ProgressBar | null {
   const b = s?.bar;
   if (!s || !b || s.mode === 'off') return null;
-  const order: BookmeterPhase[] = ['match', 'ai', 'second', 'stores', 'propose'];
+  const order: BookmeterPhase[] = s.progress.again
+    ? ['match', 'proof', 'ai', 'second', 'stores', 'propose']
+    : ['match', 'ai', 'second', 'stores', 'propose'];
   const step = order.indexOf(b.phase);
   // The write (On) is no step of the Preview: its own bar.
   const label =
@@ -227,6 +241,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
   const left = [
     c.yours ? `${n(c.yours)} with store links you edited` : null,
     c.hasId ? `${n(c.hasId)} with a Bookmeter id already` : null,
+    c.earlier ? `${n(c.earlier)} this card wrote a match to before (or you undid it)` : null,
     c.leftOut ? `${n(c.leftOut)} bonus stories or omnibus editions (not searched again)` : null,
     c.notSearched ? `${n(c.notSearched)} never searched` : null
   ].filter((x): x is string => x !== null);
@@ -258,6 +273,14 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
   if (p.propose.otherCut)
     out.push(
       `${n(p.propose.otherCut)} not listed: the listing's page count is far from the book's file (another edition's volume), or it gives none in a series where that happened.`
+    );
+  if (p.propose.listed)
+    out.push(
+      `${n(p.propose.listed)} listed, not written: a look again writes only a match proven twice or of the book's own title, number and author.`
+    );
+  if (p.propose.reviewed)
+    out.push(
+      `${n(p.propose.reviewed)} not written: a review found that listing wrong for the book, or has not judged it yet.`
     );
   if (p.labeled)
     out.push(
@@ -291,15 +314,21 @@ export function aiBatchLines(s: BookmeterStatus | null, now = Date.now()): strin
   });
 }
 
+/** "at most 1", or "none" for a look again. */
+export function spotMaxText(s: BookmeterStatus | null): string {
+  const max = s?.spotMaxWrong ?? 1;
+  return max ? `at most ${max}` : 'none';
+}
+
 /** The spot check's line. */
 export function spotLine(s: BookmeterStatus | null): string {
   if (!s || s.spot.size === 0) return '';
   const marked = s.spot.size - s.spot.open;
   const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
-  if (s.spot.open > 0) return `${base} On needs every book marked and at most 1 wrong.`;
+  if (s.spot.open > 0) return `${base} On needs every book marked and ${spotMaxText(s)} wrong.`;
   return s.spotPassed
     ? `${base} Passed: On can be switched on.`
-    : `${base} More than 1 wrong: On stays off (the rules are looked at again).`;
+    : `${base} ${s.spotMaxWrong === 0 ? 'One was wrong' : 'More than 1 wrong'}: On stays off (the rules are looked at again).`;
 }
 
 const count = (c: number, one: string, many: string) =>

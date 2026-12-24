@@ -287,9 +287,9 @@ export const PIPELINE_STEPS: PipelineStep[] = [
       kind: 'gap',
       package: 'P2',
       missing:
-        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) and a listed match of the book’s own title, number, author and form (bookmeter-plain.ts, measured none wrong) are written while the card is On; every other match is listed, not written (the card’s own bar allows 1 wrong in 50). The card has no "Look again"',
+        'the daily run hands its books to the card’s daily pass: a near miss its listing’s own store list proves (bookmeter-proof.ts, measured none wrong) and a listed match of the book’s own title, number, author and form (bookmeter-plain.ts, measured none wrong) are written while the card is On; every other match is listed, not written (the card’s first run allowed 1 wrong in 50; its "Look again from the start" writes only what the daily pass would)',
     },
-    whole: null,
+    whole: 'Look again from the start',
     checked: true,
   },
   {

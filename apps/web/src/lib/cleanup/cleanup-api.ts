@@ -2917,6 +2917,10 @@ export class CleanupApi {
     return this.request('PUT', '/cleanup/bookmeter/mode', { mode }) as Promise<BookmeterStatus>;
   }
 
+  bookmeterAgain(): Promise<BookmeterStatus> {
+    return this.request('POST', '/cleanup/bookmeter/again', {}) as Promise<BookmeterStatus>;
+  }
+
   bookmeterMatches(
     source: BookmeterSource | null,
     offset = 0,

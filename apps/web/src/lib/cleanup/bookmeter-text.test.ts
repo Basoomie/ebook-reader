@@ -219,6 +219,23 @@ describe('More Bookmeter matches: the card text', () => {
     );
   });
 
+  it('a look again: its steps, what it leaves alone and lists, and a spot check without a wrong one', () => {
+    const s = status({ spotMaxWrong: 0, spot: { size: 50, right: 0, wrong: 0, open: 50 } });
+    s.progress.again = true;
+    s.progress.counts.earlier = 12;
+    s.progress.propose = { proposed: 3, held: 0, nothing: 0, yours: 0, listed: 40, reviewed: 5 };
+    s.bar = { phase: 'proof', done: 10, total: 20, leftMs: null, measured: false };
+    expect(bookmeterBar(s)?.label).toMatch(/^Step 2 of 6: .*\(10 of 20\)$/);
+    const lines = bookmeterLines(s).join('\n');
+    expect(lines).toContain('12 this card wrote a match to before (or you undid it)');
+    expect(lines).toContain('40 listed, not written');
+    expect(lines).toContain('5 not written: a review found');
+    expect(spotLine(s)).toContain('every book marked and none wrong');
+    expect(spotLine({ ...s, spot: { size: 50, right: 49, wrong: 1, open: 0 } })).toContain(
+      'One was wrong: On stays off'
+    );
+  });
+
   it("says the spot check's state and when On can be switched on", () => {
     expect(spotLine(status())).toBe('');
     expect(spotLine(status({ spot: { size: 50, right: 40, wrong: 1, open: 9 } }))).toBe(

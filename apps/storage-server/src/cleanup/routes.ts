@@ -1649,6 +1649,17 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.bookmeterStatus(libOf(service, req)));
   });
 
+  router.post('/cleanup/bookmeter/again', (req, res) => {
+    const { service, pass, lib } = bookmeterOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.bookmeterChanged(lib);
+    res.json(service.bookmeterStatus(lib));
+  });
+
   router.get('/cleanup/bookmeter/matches', (req, res) => {
     const { service, pass } = bookmeterOr503(req);
     const lib = libOf(service, req);
