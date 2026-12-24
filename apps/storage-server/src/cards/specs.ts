@@ -259,11 +259,12 @@ export interface ReadPartEvidence extends ReadAgainEvidence {
 
 export const READ_PART_SPEC: AiStageSpec<ReadPartEvidence, ModelRole> = {
   stage: 'cards.read-part',
-  promptVersion: `c1.5.${EFFORT}`,
+  promptVersion: `c1.6.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `${READ_AGAIN_SPEC.system}
 - This time you look at one PART of the chapter only. Go through that part sentence by sentence, from its first to its last. The whole chapter is given so that you know who and what the part speaks of, and whether the book takes back later what the part says; the list covers the whole chapter. Every quote comes from the part.
-- What the book tells as what was taught, believed, assumed or claimed, and what it goes on to correct, is stated as that ("he had been taught that …", "it was held that …"), never as what the book holds.`,
+- What the book tells as what was taught, believed, assumed or claimed, and what it goes on to correct, is stated as that ("he had been taught that …", "it was held that …"), never as what the book holds.
+- Easy to miss, so look for each: what the part says is not the case ("the fault is not in the muscle itself"); the aim or target of a step ("at least half of …", "until the lungs are empty"); and the caveat that limits a point the list already states ("… helps little unless …").`,
   userText: (e) =>
     `${READ_AGAIN_SPEC.userText(e)}\n\nTHE PART TO LOOK AT NOW (part ${e.part.n} of ${e.part.of} of chapter ${e.chapter.index}):\n\n${e.part.text}`,
   schema: READ_CHAPTER_SPEC.schema,
@@ -432,8 +433,8 @@ export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole
 export const SUPPORT_STANDING_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole> = {
   ...SUPPORT_CHAPTER_SPEC,
   stage: 'cards.support-standing',
-  promptVersion: `c1.5.${EFFORT}`,
-  system: `${SUPPORT_CHAPTER_SPEC.system} Standing: a claim may tell something as what a person was taught, believed, assumed or claimed, or as what was held until the book corrects it. That is supported when the chapter tells it that way, in those words or by going on to reject or correct it; the words that do so are the book's words for that part. A claim that states as true, or as the book's own view, what the chapter tells as someone's teaching or belief, or goes on to reject, is not supported.`,
+  promptVersion: `c1.6.${EFFORT}`,
+  system: `${SUPPORT_CHAPTER_SPEC.system} Standing: a claim may tell something as what a person was taught, believed, assumed or claimed, or as what was held until the book corrects it. That is supported when the chapter tells it that way, in those words or by going on to reject or correct it; the words that do so are the book's words for that part. A claim that states as true, or as the book's own view, what the chapter tells as someone's teaching or belief, or goes on to reject, is not supported. Whose words: the book's "I" and "me" are its author, and a claim may name the author for them. Where the chapter reports what a person said and goes on in the same thought without quotation marks ("…, she told me. …", "both agreed. …"), a claim may give those sentences to that person or to the chapter: neither is a reason to refuse it. Refuse for whose words they are only when the chapter clearly gives the point to someone else than the claim does.`,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -777,7 +778,7 @@ export interface RewriteAnswer {
 
 export const REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   stage: 'cards.rewrite',
-  promptVersion: `c1.5.${EFFORT}`,
+  promptVersion: `c1.6.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked against the book, and these were refused. For each you get the card, what the check found off, and the checked facts it rests on, with the book's own words (the quote). Write each again so that nothing is off any more and it still asks for what the refused card asked for. You have only these facts, not the book.
 
@@ -785,6 +786,7 @@ What to do about it:
 - The card says more than the book, drops a limit or names the wrong person: go back to the fact and its quote, and say exactly that. Compare every word with the quote yourself: the check may not name everything.
 - The question gives the answer away: take the answer's words out of the question, or ask from the other side (what is it called, what did it do, what follows from it).
 - The question has several right answers: name in the question what sets the asked one apart (the measure, the moment, the group, the condition).
+- The answer left out part of what the book names together (the check shows the fuller answer: "X, Y and also Z"): keep it one card and give all of it as the answer, as the quote has it. Never make one card per item with the other items named in the question ("which symptom other than X and Y…", "… in addition to X").
 - The question can't be understood on its own: name what it points at.
 - When one card asked for two things, give two. When the facts can't carry a card with one clear answer, give none for it: leaving it out is right, a card that only looks safe is not.
 - Write only what the refused card asked for, not the other things its facts say: other cards ask those. ALREADY ASKED lists the cards that exist for the same facts. Never ask again what one of them asks, in other words either; when the refused card, set right, would ask the same as one of them, give no card for it.
@@ -849,12 +851,12 @@ export interface CoverAnswer {
 
 export const COVER_SPEC: AiStageSpec<CoverEvidence, ModelRole> = {
   stage: 'cards.cover',
-  promptVersion: `c1.5.${EFFORT}`,
+  promptVersion: `c1.6.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `Statements from a non-fiction book were turned into flashcards. For each statement you get its cards (question → answer), numbered. Find what the statement says that no card asks.
+  system: `Statements from a non-fiction book were turned into flashcards. For each statement you get its cards (question → answer), numbered. Find what the statement says that no card asks, as far as it matters: a learner who knows every card should know what the statement teaches.
 For each statement fill in, in this order:
-- parts: take the statement apart into every separate thing it says that could be asked and answered on its own: each result, each number, each reason, each condition or limit, each item of a list, each thing it denies ("not because of …"). For each part: says (the part, in the statement's words) and card (the number of the card whose ANSWER gives this part, or whose question asks for it; 0 when no card does). A part that only stands in a question as background, while the answer is about something else, still counts as asked when another reader would have to know it to answer; a part no card's question or answer contains at all is 0. Who said it is not a part.
-- missing: the parts with card 0, each as one full sentence that reads on its own (name what it is about), saying only what the statement says; an empty list when every part is asked.
+- parts: the separate things the statement teaches. A part is: a result or figure; a reason or cause; what the statement denies or rules out ("not genetics, diet or exercise", "not just the inhale"); a caution, limit or condition ("but that doesn't mean it is good for us", "he warns it is only a theory"); a step or piece of advice; where or when, if that is the point. A list ("such as A, B and C", "A, B and C") is ONE part, all its items together. These are no parts: who said it; the name, place, job, year or number that only says who or what the statement is about; an example that only illustrates ("such as …") a point a card already asks; a describing word; anything the cards' questions already contain. For each part: says (the part, in the statement's words) and card (the number of the card whose answer gives it or whose question contains it; 0 when no card does).
+- missing: the parts with card 0, each as one full sentence that reads on its own (it names what it is about) and says only what the statement says; a list stays one sentence with all its items. An empty list when every part is asked: for most statements that is the right answer.
 Give every id you got exactly once, as it is written.`,
   userText: (e) =>
     `BOOK: ${e.title}\n\n${e.facts
@@ -927,9 +929,9 @@ export interface MoreEvidence {
 
 export const MORE_SPEC: AiStageSpec<MoreEvidence, ModelRole> = {
   stage: 'cards.write-more',
-  promptVersion: `c1.5.${EFFORT}`,
+  promptVersion: `c1.6.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `Checked facts from a non-fiction book were turned into flashcards for spaced repetition, and part of what some facts say is asked by no card. For each such fact you get the fact with the book's own words (the quote), the cards that exist for it (ALREADY ASKED) and what no card asks (NOT ASKED). Write cards for exactly what is not asked: one card per thing. Never ask again what an existing card asks, and give no card for a thing that isn't worth remembering on its own or can't be asked with one clear answer. You have only these facts, not the book.
+  system: `Checked facts from a non-fiction book were turned into flashcards for spaced repetition, and part of what some facts say is asked by no card. For each such fact you get the fact with the book's own words (the quote), the cards that exist for it (ALREADY ASKED) and what no card asks (NOT ASKED). Write one card for each NOT ASKED line: its answer is what that line says and no existing card asks. A line with a list is one card whose answer names the items together ("Genetics, diet and the amount of daily exercise."); what a fact rules out is asked as that ("Which three things did … find mattered less than …?"); a caution is asked as that ("What does … warn about …?"). Never ask again what an existing card asks. Give no card only when the line can't be asked with one clear answer. You have only these facts, not the book.
 
 ${CARD_RULES}
 
