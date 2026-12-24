@@ -148,6 +148,34 @@ export function isConvertedBook(db: Database.Database, uuid: string): boolean {
   return convertedKinds(db).has(uuid);
 }
 
+/** The titles calibre's converter writes: the name of the file it was given (in.cbz, book.txt). */
+const CONVERTER_TITLES = new Set(['in', 'book']);
+
+/**
+ * Whether stage 4's stored lookups of a converted book were made under the converter's
+ * placeholder title ("in" found 「In These Words 4」 for all 226 of them, 2026-12-01), not under
+ * the book's own: the records in them, and the models' answers about those, are another book's.
+ */
+export function placeholderLookups(ev: { query?: { title?: string | null } } | null): boolean {
+  return CONVERTER_TITLES.has((ev?.query?.title ?? '').trim().toLowerCase());
+}
+
+/** Stage 4's best guesses, one model's or the rules': the fields and sources an import never takes. */
+const GUESSED_FIELDS = new Set(['title', 'authors', 'series']);
+const GUESS_SOURCES = new Set(['ai:secondary_guess', 'ai:rules_guess']);
+
+/**
+ * Whether a stage-4 proposal is an unconfirmed guess at an imported picture book's title, people
+ * or series. Its own were identified by its pages against a store's record before it was added
+ * (identify-pictures.ts), so a guess is never offered in their place: decided again, they were
+ * 「To LOVEる -とらぶる- 3」 without its artist and ダークネス 15 as カラー版 19 (2026-12-24). The runs
+ * withdrew them once per book (run.ts withdrawPlaceholderProposals); what both models or a
+ * record's own rules say is proposed as for any book.
+ */
+export function importGuess(x: { field: string; class: string; source: string }): boolean {
+  return x.class === 'review' && GUESSED_FIELDS.has(x.field) && GUESS_SOURCES.has(x.source);
+}
+
 /** Stage 2's file facts of a converted book: its placeholder metadata left out. */
 export function blankFileFacts(f: FileFacts, kind: ConvertedKind = 'import'): FileFacts {
   const out: FileFacts = {
