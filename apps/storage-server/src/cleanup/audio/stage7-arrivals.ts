@@ -2634,7 +2634,7 @@ export class AudioStage7 {
 
   /**
    * Puts back the library changes of a run that stopped half-way (`LibraryChanges.undo`), then
-   * lets the run finish: `cli cleanup audio-undo-changes`.
+   * lets the run finish: `POST /cleanup/audio/arrivals/undo-changes`.
    */
   undoChanges(): { run: number; metadata: number; renames: number; moves: number } {
     const p = this.current();
