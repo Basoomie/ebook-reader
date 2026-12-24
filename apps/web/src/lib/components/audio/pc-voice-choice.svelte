@@ -8,22 +8,28 @@
   /**
    * Season 2 Phase 12: the voice and model the PC reads a book's sentences with, for Enrich
    * when the book has no audiobook (decided with the user, 2026-11-14/15). One choice for
-   * every book (Settings > Anki; Off by default) and, on a book's page, one for that book
+   * every book (Settings > Audiobooks; Off by default) and, on a book's page, one for that book
    * ("Same as in Settings" by default); "Make an audiobook on the PC" starts from it. Stored
    * on the server, so every device has the same; a change is saved at once.
    *
    * Session 4 (decided with the user, 2026-11-16): a "Dialogue voice" beside it ("Same as
    * the voice" by default): quotes in 「」 are read with it in audiobooks made on the PC,
    * read-aloud and Anki's sentence audio.
+   *
+   * Languages (the user, 2026-12-22: "Go with your recommendation for all of them"): one
+   * choice per language in Settings > Audiobooks; only models that read the language are
+   * offered, and its own voices, the others behind "Show voices in other languages".
    */
   import { createEventDispatcher, onMount } from 'svelte';
-  import { modelsForVoices } from '$lib/audio/tts-text';
+  import { languageName, modelsForVoices, quoteMarks, voiceLanguage } from '$lib/audio/tts-text';
   import type { BookVoiceChoices, TtsModel, VoiceChoice, VoicePreset } from '$lib/audio/tts-types';
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 
   export let api: LibraryApi;
-  /** null: the choice for every book (Settings > Anki). */
+  /** null: the choice for every book in `language` (Settings > Audiobooks). */
   export let bookId: string | null = null;
+  /** What is read; a book's own comes with its choice. */
+  export let language = 'ja';
   export let testid = 'pc-voice-choice';
 
   const dispatch = createEventDispatcher<{ changed: BookVoiceChoices | null }>();
@@ -44,13 +50,29 @@
   let dialogueVoiceId = '';
   let modelId: number | null = null;
 
-  $: usable = modelsForVoices(models);
+  let showOthers = false;
+
+  $: usable = modelsForVoices(models, language);
   $: problem = own?.problem ?? null;
+  $: ownVoices = voices.filter((v) => voiceLanguage(v) === language);
+  $: otherVoices = voices.filter((v) => voiceLanguage(v) !== language);
+  // One that is chosen always shows.
+  $: othersShown =
+    showOthers || otherVoices.some((v) => v.id === voiceId || v.id === dialogueVoiceId);
+  $: groups = othersShown
+    ? [...new Set(otherVoices.map(voiceLanguage))].map((code) => ({
+        name: languageName(code),
+        voices: otherVoices.filter((v) => voiceLanguage(v) === code)
+      }))
+    : [];
+  // The clips of other languages' voices need their words before they can be copied.
+  $: chosen = voices.filter((v) => v.id === voiceId || v.id === dialogueVoiceId);
+  $: wordless = language === 'ja' ? undefined : chosen.find((v) => !v.words);
   $: sameText = global
-    ? `Same as in Settings > Anki (${global.voiceName ?? 'a deleted voice'}${
+    ? `Same as in Settings > Audiobooks (${global.voiceName ?? 'a deleted voice'}${
         global.dialogueVoiceId ? `, dialogue ${global.dialogueVoiceName ?? 'a deleted voice'}` : ''
       }, ${global.modelLabel ?? 'a removed model'})`
-    : 'Same as in Settings > Anki (off)';
+    : 'Same as in Settings > Audiobooks (off)';
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
@@ -63,7 +85,7 @@
     own = choice;
     voiceId = choice?.voiceId ?? '';
     dialogueVoiceId = choice?.dialogueVoiceId ?? '';
-    modelId = choice?.modelId ?? modelsForVoices(models)[0]?.id ?? null;
+    modelId = choice?.modelId ?? modelsForVoices(models, language)[0]?.id ?? null;
   }
 
   async function load() {
@@ -78,9 +100,11 @@
       if (bookId) {
         const choices = await api.bookVoiceChoice(bookId);
         global = choices.global;
+        language = choices.language?.code ?? language;
         show(choices.book);
       } else {
-        show(await api.voiceChoice());
+        const all = await api.languageVoices();
+        show(all.find((l) => l.language === language)?.choice ?? null);
       }
       error = '';
     } catch (err) {
@@ -114,10 +138,12 @@
         show(choices.book);
         dispatch('changed', choices);
       } else {
-        show(await api.setVoiceChoice(choice));
+        show(await api.setVoiceChoice(language, choice));
         dispatch('changed', null);
       }
       saved = 'Saved.';
+      // Choosing a clip without words has the PC write them down.
+      if (wordless) voices = (await api.voices()).voices;
     } catch (err) {
       error = describe(err);
     } finally {
@@ -127,7 +153,7 @@
 
   function onVoice(event: Event) {
     voiceId = (event.currentTarget as HTMLSelectElement).value;
-    const list = modelsForVoices(models);
+    const list = modelsForVoices(models, language);
     if (voiceId && (modelId === null || !list.some((m) => m.id === modelId))) {
       modelId = list[0]?.id ?? null;
     }
@@ -165,14 +191,31 @@
         on:change={onVoice}
       >
         <option value="">{bookId ? sameText : 'Off'}</option>
-        {#each voices as v (v.id)}
+        {#each ownVoices as v (v.id)}
           <option value={v.id}>{v.name}</option>
+        {/each}
+        {#each groups as g (g.name)}
+          <optgroup label="{g.name} voices">
+            {#each g.voices as v (v.id)}
+              <option value={v.id}>{v.name}</option>
+            {/each}
+          </optgroup>
         {/each}
         {#if own && !voices.some((v) => v.id === own?.voiceId)}
           <option value={own.voiceId}>A deleted voice</option>
         {/if}
       </select>
     </label>
+    {#if otherVoices.length && (showOthers || !othersShown)}
+      <button
+        class="c-link min-h-[2.75rem] text-sm"
+        data-testid="{testid}-others"
+        aria-pressed={othersShown}
+        on:click={() => (showOthers = !showOthers)}
+      >
+        {othersShown ? 'Hide voices in other languages' : 'Show voices in other languages'}
+      </button>
+    {/if}
     {#if voiceId}
       <label class="mt-3 block text-sm text-c-muted">
         Dialogue voice
@@ -184,14 +227,21 @@
           on:change={onDialogue}
         >
           <option value="">Same as the voice</option>
-          {#each voices.filter((v) => v.id !== voiceId) as v (v.id)}
+          {#each ownVoices.filter((v) => v.id !== voiceId) as v (v.id)}
             <option value={v.id}>{v.name}</option>
+          {/each}
+          {#each groups as g (g.name)}
+            <optgroup label="{g.name} voices">
+              {#each g.voices.filter((v) => v.id !== voiceId) as v (v.id)}
+                <option value={v.id}>{v.name}</option>
+              {/each}
+            </optgroup>
           {/each}
           {#if own?.dialogueVoiceId && !voices.some((v) => v.id === own?.dialogueVoiceId)}
             <option value={own.dialogueVoiceId}>A deleted voice</option>
           {/if}
         </select>
-        <span class="mt-1 block text-xs">Reads quotes in 「」.</span>
+        <span class="mt-1 block text-xs">Reads quotes in {quoteMarks(language)}.</span>
       </label>
       <label class="mt-3 block text-sm text-c-muted">
         Model
@@ -213,7 +263,20 @@
     {/if}
     {#if !voices.length}
       <p class="mt-2 text-sm text-c-muted" data-testid="{testid}-no-voices">
-        No voices yet: make one in Settings > Audiobooks ("Describe a voice" or your own clip).
+        No voices yet: make one in Settings > Audiobooks ({language === 'ja'
+          ? '"Describe a voice" or your own clip'
+          : 'your own clip'}).
+      </p>
+    {:else if !ownVoices.length}
+      <p class="mt-2 text-sm text-c-muted" data-testid="{testid}-no-voices">
+        No {languageName(language)} voices yet: add a recording in Settings > Audiobooks.
+      </p>
+    {/if}
+    {#if wordless}
+      <p class="mt-2 text-sm" role="status" data-testid="{testid}-words">
+        {wordless.wordsError
+          ? `The PC couldn't write down what is said in “${wordless.name}”: type it in Settings > Audiobooks > Voices.`
+          : `The PC still has to write down what is said in “${wordless.name}”. It does that by itself when it is on and free; then it can read with it.`}
       </p>
     {/if}
     {#if problem}

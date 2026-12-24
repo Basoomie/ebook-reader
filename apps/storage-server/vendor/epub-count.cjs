@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: 6266e1f5e7e2a114
+ * build: 7cade3fade3237bd
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -15347,10 +15347,144 @@ function buildBookTextIndex(root, keepNodes = false) {
   return { display, countBefore, nodeAt, offsetAt, norm, normToDisplay, total: count2 };
 }
 
+// src/lib/anki/sentence.ts
+var ABBREVIATION = /(?:^|[^\p{L}.])(?:\p{Lu}|Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|cf|No|Vol|Fig|e\.g|i\.e|(?:\p{L}\.)+\p{L})$/u;
+var CLOSERS = /^[」』）)】〉》"'”’]$/u;
+var PAIRS = {
+  "「": "」",
+  "『": "』",
+  "（": "）",
+  "(": ")",
+  "【": "】",
+  "〈": "〉",
+  "《": "》",
+  "“": "”",
+  "‘": "’"
+};
+var OPENERS = new Set(Object.keys(PAIRS));
+var CLOSER_OF = new Set(Object.values(PAIRS));
+function isFullStop(display, i) {
+  if (display[i] !== ".") return false;
+  let next = i + 1;
+  while (next < display.length && CLOSERS.test(display[next])) next += 1;
+  if (next >= display.length || display[next] === BLOCK_BREAK) return true;
+  if (!/\s/u.test(display[next])) return false;
+  if (/\p{Ll}/u.test(display[next + 1] ?? "")) return false;
+  return !ABBREVIATION.test(display.slice(Math.max(0, i - 8), i).join(""));
+}
+
+// src/lib/audio/spaced-script.ts
+var CLOSERS2 = /^[)\]"'”’»]$/u;
+var SPACE = /\s/u;
+function endAt(display, i) {
+  const mark2 = SENTENCE_END.has(display[i]);
+  if (!mark2 && !isFullStop(display, i)) return -1;
+  let j = i + 1;
+  while (j < display.length && (SENTENCE_END.has(display[j]) || display[j] === ".")) j += 1;
+  while (j < display.length && CLOSERS2.test(display[j])) j += 1;
+  if (j >= display.length || display[j] === BLOCK_BREAK) return j;
+  if (!SPACE.test(display[j])) return -1;
+  let next = j;
+  while (next < display.length && SPACE.test(display[next])) next += 1;
+  return mark2 && /\p{Ll}/u.test(display[next] ?? "") ? -1 : j;
+}
+function cutLong(range, display, max) {
+  const out = [];
+  let a = range.start;
+  while (range.end - a > max) {
+    let pause = -1;
+    let space = -1;
+    for (let k = a + max - 1; k > a + Math.floor(max / 3) && pause < 0; k -= 1) {
+      if (!SPACE.test(display[k])) continue;
+      if (space < 0) space = k + 1;
+      if (/[,;:—–]/u.test(display[k - 1])) pause = k + 1;
+    }
+    const cut = pause > 0 ? pause : space > 0 ? space : a + max;
+    out.push({ start: a, end: cut, paragraphEnd: false });
+    a = cut;
+  }
+  out.push({ start: a, end: range.end, paragraphEnd: range.paragraphEnd });
+  return out;
+}
+function spacedRanges(display, max) {
+  const out = [];
+  let start = 0;
+  let i = 0;
+  while (i < display.length) {
+    if (display[i] === BLOCK_BREAK) {
+      out.push(...cutLong({ start, end: i, paragraphEnd: true }, display, max));
+      i += 1;
+      start = i;
+      continue;
+    }
+    const end = endAt(display, i);
+    if (end < 0) {
+      i += 1;
+      continue;
+    }
+    const last = end >= display.length || display[end] === BLOCK_BREAK;
+    out.push(...cutLong({ start, end, paragraphEnd: last }, display, max));
+    i = last ? end + 1 : end;
+    start = i;
+  }
+  if (start < display.length) {
+    out.push(...cutLong({ start, end: display.length, paragraphEnd: true }, display, max));
+  }
+  return out;
+}
+var ENDS_SPEECH = /[.,!?…—–\-;:]/u;
+var BEFORE_SPEECH = /[.,!?…—–\-;:)”"’]/u;
+function paragraphQuotes(display, p0, p1) {
+  const out = [];
+  let curly = false;
+  let straight = false;
+  for (let k2 = p0; k2 < p1; k2 += 1) {
+    if (display[k2] === "“") curly = true;
+    else if (display[k2] === '"') straight = true;
+  }
+  const open = curly ? "“" : straight ? '"' : "‘";
+  const close = curly ? "”" : straight ? '"' : "’";
+  let k = p0;
+  while (k < p1) {
+    if (display[k] !== open) {
+      k += 1;
+      continue;
+    }
+    let c = k + 1;
+    while (c < p1 && !(display[c] === close && (open !== "‘" || ENDS_SPEECH.test(display[c - 1] ?? "")))) {
+      c += 1;
+    }
+    const closed = c < p1;
+    if (!closed && open === "‘") {
+      k += 1;
+      continue;
+    }
+    let b = k - 1;
+    while (b >= p0 && SPACE.test(display[b])) b -= 1;
+    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1]))) {
+      out.push({ start: k, end: closed ? c + 1 : p1 });
+    }
+    k = c + 1;
+  }
+  return out;
+}
+function spacedDialogue(display) {
+  const out = [];
+  let p0 = 0;
+  for (let i = 0; i <= display.length; i += 1) {
+    if (i === display.length || display[i] === BLOCK_BREAK) {
+      out.push(...paragraphQuotes(display, p0, i));
+      p0 = i + 1;
+    }
+  }
+  return out;
+}
+
 // src/lib/audio/book-script.ts
 var BOOK_SCRIPT_VERSION = 3;
 var DEFAULT_MAX_SENTENCE = 120;
-var CLOSERS = /^[」』）)】〉》"'”’]$/u;
+var DEFAULT_MAX_SPACED_SENTENCE = 400;
+var CLOSERS3 = /^[」』）)】〉》"'”’]$/u;
 var PAUSE_AFTER = /* @__PURE__ */ new Set(["、", "，", ",", "　", " "]);
 var GAIJI_MARK2 = "〓";
 var SPEAKABLE = /[\p{L}\p{N}]/u;
@@ -15402,7 +15536,7 @@ function sentenceRanges(display) {
     if (SENTENCE_END.has(ch)) {
       let j = i + 1;
       while (j < display.length && SENTENCE_END.has(display[j])) j += 1;
-      while (j < display.length && CLOSERS.test(display[j])) j += 1;
+      while (j < display.length && CLOSERS3.test(display[j])) j += 1;
       out.push({
         start,
         end: j,
@@ -15451,7 +15585,7 @@ function opensSentence(display, p0, k) {
   while (j >= p0 && isSpace(display[j])) j -= 1;
   if (j < p0) return true;
   if (display[j] === "」" || display[j] === "』") return true;
-  while (j >= p0 && CLOSERS.test(display[j])) j -= 1;
+  while (j >= p0 && CLOSERS3.test(display[j])) j -= 1;
   return j >= p0 && SENTENCE_END.has(display[j]);
 }
 function paragraphDialogue(display, p0, p1) {
@@ -15541,68 +15675,72 @@ function sentenceParts(display, a, b, spans, quoteOf) {
   }));
   return parts.length ? parts : void 0;
 }
-function elementSentences(element, offset, maxSentence, quotes) {
+function elementSentences(element, offset, maxSentence, quotes, spaced) {
   const index = buildBookTextIndex(element, true);
   const { display, countBefore, nodeAt } = index;
   const sentences = [];
-  const spans = dialogueSpans(display);
+  const spans = spaced ? spacedDialogue(display) : dialogueSpans(display);
   const firstQuote = quotes.next;
   quotes.next += spans.length;
-  for (const sentence of sentenceRanges(display)) {
-    for (const range of splitLong(sentence, display, maxSentence)) {
-      let a = range.start;
-      let b = range.end;
-      while (a < b && /\s/u.test(display[a])) a += 1;
-      while (b > a && /\s/u.test(display[b - 1])) b -= 1;
-      if (a >= b) continue;
-      const text = display.slice(a, b).join("");
-      if (!SPEAKABLE.test(text.replace(new RegExp(GAIJI_MARK2, "gu"), ""))) {
-        if (range.paragraphEnd && sentences.length) {
-          sentences[sentences.length - 1].paragraphEnd = true;
-        }
+  const ranges = spaced ? spacedRanges(display, maxSentence) : sentenceRanges(display).flatMap((s) => splitLong(s, display, maxSentence));
+  for (const range of ranges) {
+    let a = range.start;
+    let b = range.end;
+    while (a < b && /\s/u.test(display[a])) a += 1;
+    while (b > a && /\s/u.test(display[b - 1])) b -= 1;
+    if (a >= b) continue;
+    const text = display.slice(a, b).join("");
+    if (!SPEAKABLE.test(text.replace(new RegExp(GAIJI_MARK2, "gu"), ""))) {
+      if (range.paragraphEnd && sentences.length) {
+        sentences[sentences.length - 1].paragraphEnd = true;
+      }
+      continue;
+    }
+    let reading = "";
+    let lastRuby = null;
+    const runs = [];
+    let at = 0;
+    for (let k = a; k < b; k++) {
+      const ch = display[k];
+      const from = at;
+      at += ch.length;
+      if (ch === GAIJI_MARK2) {
+        lastRuby = null;
         continue;
       }
-      let reading = "";
-      let lastRuby = null;
-      const runs = [];
-      let at = 0;
-      for (let k = a; k < b; k++) {
-        const ch = display[k];
-        const from = at;
-        at += ch.length;
-        if (ch === GAIJI_MARK2) {
-          lastRuby = null;
-          continue;
-        }
-        const ruby = rubyOf(nodeAt[k], element);
-        const rt = ruby ? rubyReading(ruby) : "";
-        if (ruby && rt) {
-          if (ruby !== lastRuby) {
-            reading += rt;
-            runs.push({ start: from, end: at, rt });
-          } else {
-            runs[runs.length - 1].end = at;
-          }
-          lastRuby = ruby;
+      const ruby = rubyOf(nodeAt[k], element);
+      const rt = ruby ? rubyReading(ruby) : "";
+      if (ruby && rt) {
+        if (ruby !== lastRuby) {
+          reading += rt;
+          runs.push({ start: from, end: at, rt });
         } else {
-          reading += ch;
-          lastRuby = null;
+          runs[runs.length - 1].end = at;
         }
+        lastRuby = ruby;
+      } else {
+        reading += ch;
+        lastRuby = null;
       }
-      const parts = sentenceParts(display, a, b, spans, (i) => firstQuote + i);
-      sentences.push({
-        text,
-        reading,
-        ruby: runs,
-        position: offset + countBefore[a],
-        paragraphEnd: range.paragraphEnd,
-        ...parts ? { parts } : {}
-      });
     }
+    const parts = sentenceParts(display, a, b, spans, (i) => firstQuote + i);
+    sentences.push({
+      text,
+      reading,
+      ruby: runs,
+      position: offset + countBefore[a],
+      paragraphEnd: range.paragraphEnd,
+      ...parts ? { parts } : {}
+    });
   }
   return { sentences, total: index.total };
 }
-function bookScriptFromHtml(elementHtml, sections, characters, document2, { maxSentence = DEFAULT_MAX_SENTENCE } = {}) {
+function bookScriptFromHtml(elementHtml, sections, characters, document2, {
+  language,
+  maxSentence
+} = {}) {
+  const spaced = language !== void 0 && language !== "ja";
+  const longest = maxSentence ?? (spaced ? DEFAULT_MAX_SPACED_SENTENCE : DEFAULT_MAX_SENTENCE);
   const container = document2.createElement("div");
   container.innerHTML = elementHtml;
   const sectionOf = new Map(sections.map((s) => [s.reference, s]));
@@ -15622,7 +15760,7 @@ function bookScriptFromHtml(elementHtml, sections, characters, document2, { maxS
     const startCharacter = offset;
     const sentences = [];
     for (const part of chapter.parts) {
-      const result = elementSentences(part, offset, maxSentence, quotes);
+      const result = elementSentences(part, offset, longest, quotes, spaced);
       sentences.push(...result.sentences);
       offset += result.total;
     }

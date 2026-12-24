@@ -49,6 +49,7 @@ import {
   AUDIO_LANGUAGES,
   audioLanguage,
   LANGUAGE_WORKER_VERSION,
+  VOICE_LANGUAGE_WORKER_VERSION,
   languageLabel,
   whyNot,
 } from './book-language';
@@ -302,6 +303,8 @@ export interface HeartbeatInput {
   currentJobIds?: unknown;
   /** Read-aloud (worker 1.2.0+): its voice process, or null when none is loaded. */
   engine?: unknown;
+  /** 1.7.0: the voice programs on the PC ('irodori', 'audiocpp'). */
+  voiceEngines?: unknown;
 }
 
 /** The PC's voice process as it reports it (worker 1.2.0+). */
@@ -578,6 +581,32 @@ export class SubtitleJobService {
     return version === null || versionAtLeast(version, LANGUAGE_WORKER_VERSION);
   }
 
+  /**
+   * Why the PC can't run a voice program now ('audiocpp': other languages' voices, 1.7.0; none:
+   * Irodori's), or null. A PC never seen, or one that doesn't say (before 1.7.0): Irodori only.
+   */
+  voiceWait(engine: 'audiocpp' | undefined, language = 'ja'): string | null {
+    const raw = this.db
+      .prepare('SELECT voice_engines FROM worker_status WHERE id = 1')
+      .pluck()
+      .get();
+    const has = typeof raw === 'string' ? (JSON.parse(raw) as string[]) : ['irodori'];
+    if (has.includes(engine ?? 'irodori')) return null;
+    if (!engine) return 'Waiting for the TTS program on the PC (build-tts)';
+    const name = languageLabel(language);
+    return versionAtLeast(this.workerVersion(), VOICE_LANGUAGE_WORKER_VERSION)
+      ? `Waiting for the ${name} voices on the PC: run "node main.js build-voices" there once`
+      : `Waiting for the program on the PC to be updated: ${name} voices need version ${VOICE_LANGUAGE_WORKER_VERSION}`;
+  }
+
+  /** The voice programs the PC says it has (1.7.0; an older one says nothing). */
+  private recordVoiceEngines(raw: unknown): void {
+    const known = Array.isArray(raw)
+      ? JSON.stringify(raw.filter((e) => e === 'irodori' || e === 'audiocpp'))
+      : null;
+    this.db.prepare('UPDATE worker_status SET voice_engines = ? WHERE id = 1').run(known);
+  }
+
   /** A read-aloud session needs the PC now (and the PC can serve it, and isn't paused). */
   live(): boolean {
     return !!this.readAloud?.needsPc() && this.supportsLive() && !this.isPaused();
@@ -739,11 +768,14 @@ export class SubtitleJobService {
   /** Sentence audio waits and the PC can read it: a running audiobook makes way. */
   private clipsWaiting(): boolean {
     if (this.readsSentenceAudio() !== true) return false;
-    return !!this.db
+    const engines = this.db
       .prepare(
-        "SELECT 1 FROM worker_jobs WHERE kind = 'sentence_audio' AND state = 'queued' LIMIT 1",
+        `SELECT DISTINCT json_extract(params, '$.model.engine') FROM worker_jobs
+          WHERE kind = 'sentence_audio' AND state = 'queued'`,
       )
-      .get();
+      .pluck()
+      .all() as ('audiocpp' | null)[];
+    return engines.some((e) => !this.voiceWait(e ?? undefined));
   }
 
   status(userId: string): WorkerStatus {
@@ -1044,6 +1076,7 @@ export class SubtitleJobService {
         now,
       );
     this.recordEngine(input.engine);
+    this.recordVoiceEngines(input.voiceEngines);
     // A worker that says it is idle has lost any job it was holding (the PC restarted).
     const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
     const held = new Set<number>(

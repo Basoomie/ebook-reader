@@ -56,16 +56,43 @@ export interface SpeakerRequest {
   think?: boolean;
 }
 
+/**
+ * A voice model. `engine` (1.7.0): the program that runs it; absent: Irodori (Japanese), as
+ * before. 'audiocpp': the voices of other languages (voices/ttsu_voices.py).
+ */
+export interface VoiceModel {
+  source: string;
+  revision: string;
+  engine?: 'audiocpp';
+}
+
+/** A voice's clip and seed; `words` (1.7.0, engine 'audiocpp' only): what is said in the clip. */
+export interface VoiceClip {
+  sha256: string;
+  seed: number;
+  words?: string;
+}
+
+/** 1.7.0: a voice whose clip's words are not written down yet. */
+export interface WordlessVoice {
+  id: string;
+  name: string;
+  sha256: string;
+  language: string;
+}
+
 /** WP17: what a TTS job needs (the server's TtsClaim). */
 export interface TtsClaim {
   kind: JobKind;
-  model: { source: string; revision: string };
-  voice: { sha256: string; seconds: number } | null;
+  model: VoiceModel;
+  /** 1.7.0: the book's language (engine 'audiocpp' only). */
+  language?: string;
+  voice: { sha256: string; seconds: number; words?: string } | null;
   /**
    * Session 4 (server 23+): every voice the job reads with, by key, with its seed. A
    * sentence's segments name these keys.
    */
-  voices?: Record<string, { sha256: string; seed: number }>;
+  voices?: Record<string, VoiceClip>;
   caption: string | null;
   seed: number;
   pauses: { sentenceMs: number; paragraphMs: number; chapterMs: number; dialogueMs?: number };
@@ -139,11 +166,13 @@ export interface HeartbeatAnswer {
 export interface LiveAssignment {
   session: {
     id: string;
-    model: { source: string; revision: string };
-    voice: { sha256: string };
+    model: VoiceModel;
+    /** 1.7.0 (engine 'audiocpp' only). */
+    language?: string;
+    voice: { sha256: string; words?: string };
     seed: number;
     /** Session 4 (server 23+): every voice by key; segments name these keys. */
-    voices?: Record<string, { sha256: string; seed: number }>;
+    voices?: Record<string, VoiceClip>;
     pauses: { sentenceMs: number; paragraphMs: number; chapterMs: number; dialogueMs?: number };
   };
   batch: {
@@ -238,6 +267,8 @@ export class ServerApi {
     version: string;
     image: string;
     ttsImage?: string;
+    /** 1.7.0: the voice programs on this PC ('irodori', 'audiocpp'). */
+    voiceEngines?: string[];
     problem: string | null;
     currentJobId: number | null;
     /** 1.5.4: every job the worker is working on (a manga and a book read beside it). */
@@ -444,6 +475,35 @@ export class ServerApi {
       models: ModelEntry[];
       removed: ModelEntry[];
     };
+  }
+
+  /** 1.7.0: voices whose clips have no words yet (an older server: none). */
+  async wordlessVoices(): Promise<WordlessVoice[]> {
+    try {
+      return (
+        (await (await this.request('GET', '/worker/voices/wordless')).json()) as {
+          voices: WordlessVoice[];
+        }
+      ).voices;
+    } catch (err) {
+      if (err instanceof ServerError && err.status === 404) return [];
+      throw err;
+    }
+  }
+
+  /** The clip of one of them, saved to `dest` (a new file). */
+  async wordlessClip(id: string, dest: string): Promise<void> {
+    const res = await this.fetchImpl(`${this.base}/worker/voices/${id}/clip`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      signal: AbortSignal.timeout(this.timeoutMs * 4),
+    });
+    if (!res.ok || !res.body) await this.raise(res, 'Download of the voice clip');
+    const source = Readable.fromWeb(res.body as import('stream/web').ReadableStream<Uint8Array>);
+    await pipeline(source, fs.createWriteStream(dest, { flags: 'wx' }));
+  }
+
+  async sendVoiceWords(id: string, body: { words: string } | { error: string }): Promise<void> {
+    await this.request('POST', `/worker/voices/${id}/words`, body);
   }
 
   async capabilities(input: {

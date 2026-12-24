@@ -23,18 +23,18 @@ import path from 'path';
 import type { WorkerSettings } from './config';
 import type { Logger } from './log';
 import { runDocker, Tail } from './subplz';
-import { parseTtsLine } from './tts';
+import type { VoiceClip, VoiceModel } from './api';
+import { parseTtsLine, voicesArgs } from './tts';
 
 export const ENGINE_CONTAINER = 'ttsu-tts-live';
 
-export interface EngineModel {
-  source: string;
-  revision: string;
-}
+export type EngineModel = VoiceModel;
 
 /** What the worker reports to the server about the process (null: none). */
-export interface EngineReport extends EngineModel {
+export interface EngineReport {
   state: 'loading' | 'ready';
+  source: string;
+  revision: string;
 }
 
 export interface ReadRequest {
@@ -46,11 +46,14 @@ export interface ReadRequest {
   }[];
   /** The voice clip's sha256 (its file must be in voices\, see voiceFile), or null. */
   voiceSha: string | null;
+  /** 1.7.0 (engine 'audiocpp'): what is said in that clip, and the language read. */
+  words?: string;
+  language?: string;
   /**
    * Session 4: every voice a sentence's segments may name, by key: its clip's sha256 (file
    * in voices\) and seed.
    */
-  voices?: Record<string, { sha256: string; seed: number }>;
+  voices?: Record<string, VoiceClip>;
   caption: string | null;
   seed: number;
   pauses: { sentenceMs: number; paragraphMs: number; chapterMs?: number; dialogueMs?: number };
@@ -135,7 +138,8 @@ export class VoiceEngine {
   /** What to tell the server (null: no process, or it isn't loading or loaded). */
   report(): EngineReport | null {
     if (!this.child || !this.model || !this.loadedState) return null;
-    return { state: this.loadedState, ...this.model };
+    const { source, revision } = this.model;
+    return { state: this.loadedState, source, revision };
   }
 
   /** Loaded and ready with `model`. */
@@ -176,7 +180,11 @@ export class VoiceEngine {
     }
   }
 
-  private async start(): Promise<void> {
+  /** The program the process runs: Irodori's, or the one for other languages (1.7.0). */
+  private program: VoiceModel['engine'] = undefined;
+
+  private async start(program: VoiceModel['engine']): Promise<void> {
+    this.program = program;
     // A container left by a worker that stopped without letting it go.
     await this.docker(['rm', '-f', ENGINE_CONTAINER]).catch(() => undefined);
     await fsp.rm(this.liveDir, { recursive: true, force: true });
@@ -189,11 +197,20 @@ export class VoiceEngine {
       this.s.dockerPath,
       [
         ...this.s.dockerPrefixArgs,
-        ...engineArgs({
-          liveDir: this.liveDir,
-          modelsDir: this.s.ttsModelsDir,
-          image: this.s.ttsImage,
-        }),
+        ...(program === 'audiocpp'
+          ? voicesArgs({
+              name: ENGINE_CONTAINER,
+              workDir: this.liveDir,
+              modelsDir: this.s.ttsModelsDir,
+              fastVolume: this.s.voicesFastVolume,
+              image: this.s.voicesImage,
+              command: ['serve'],
+            })
+          : engineArgs({
+              liveDir: this.liveDir,
+              modelsDir: this.s.ttsModelsDir,
+              image: this.s.ttsImage,
+            })),
       ],
       { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
     );
@@ -313,13 +330,15 @@ export class VoiceEngine {
   /** Starts the process if needed and loads `model` (another model replaces the one loaded). */
   async ensure(model: EngineModel): Promise<void> {
     if (this.readyWith(model)) return;
-    if (!this.child) await this.start();
+    if (this.child && this.program !== model.engine)
+      await this.quit('the next voice needs the other program');
+    if (!this.child) await this.start(model.engine);
     this.model = { ...model };
     this.loadedState = 'loading';
     this.log.info(`Loading the voice model ${model.source}`);
     try {
       const caps = await this.request<Record<string, unknown>>('load', {
-        model,
+        model: { source: model.source, revision: model.revision },
         precision: this.s.ttsPrecision,
         modelsDir: '/models',
       });
@@ -352,7 +371,11 @@ export class VoiceEngine {
           ? Object.fromEntries(
               Object.entries(req.voices).map(([key, v]) => [
                 key,
-                { voice: `/work/voices/${this.checkedSha(v.sha256)}.wav`, seed: v.seed },
+                {
+                  voice: `/work/voices/${this.checkedSha(v.sha256)}.wav`,
+                  seed: v.seed,
+                  ...(v.words !== undefined ? { words: v.words } : {}),
+                },
               ]),
             )
           : null,
@@ -364,6 +387,9 @@ export class VoiceEngine {
         lastGapMs: req.lastGapMs,
         out: '/work/out',
         name: req.name,
+        ...(this.program === 'audiocpp'
+          ? { language: req.language, words: req.words ?? null }
+          : {}),
       },
       onProgress,
     );

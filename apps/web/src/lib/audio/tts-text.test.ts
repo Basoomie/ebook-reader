@@ -11,6 +11,7 @@ import {
   durationText,
   jobVoices,
   jobVoicesText,
+  languagesInUse,
   modelsForDescriptions,
   modelsForVoices,
   ttsJobActive,
@@ -246,5 +247,36 @@ describe('audiobook texts', () => {
       'the 3 chapters read so far are thrown away'
     );
     expect(replaceAudiobookWithMadeCopy('x').danger).toBe(false);
+  });
+});
+
+describe('voices and models by language', () => {
+  const model = (id: number, languages?: string[], defaultFor?: string[]) =>
+    ({ id, languages, defaultFor, isDefault: !!defaultFor?.length, supportsClip: true }) as never;
+
+  it('offers a book only models that read its language, its default first', () => {
+    const models = [model(1, ['ja'], ['ja']), model(2, ['en'], []), model(3, ['en'], ['en'])];
+    expect(modelsForVoices(models).map((m) => m.id)).toEqual([1]);
+    expect(modelsForVoices(models, 'en').map((m) => m.id)).toEqual([3, 2]);
+    // An older server names no languages: its models are Japanese.
+    expect(modelsForVoices([model(4)]).map((m) => m.id)).toEqual([4]);
+    expect(modelsForVoices([model(4)], 'en')).toEqual([]);
+  });
+
+  it('speaks of a language only once it has a voice or a default voice', () => {
+    const all = [
+      { language: 'ja', name: 'Japanese', choice: null },
+      { language: 'en', name: 'English', choice: null }
+    ];
+    const names = (voices: unknown[]) =>
+      languagesInUse(all, voices as never).map((l) => l.language);
+    expect(names([])).toEqual([]);
+    expect(names([{}])).toEqual(['ja']);
+    expect(names([{ language: 'ja' }, { language: 'en' }])).toEqual(['ja', 'en']);
+  });
+
+  it('counts the length of an English book at its own speed', () => {
+    expect(audioLengthText(50_400)).toBe('about 2 h 55 min of audio');
+    expect(audioLengthText(50_400, 'en')).toBe('about 1 h of audio');
   });
 });

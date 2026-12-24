@@ -176,7 +176,7 @@ export class SpeakerJobService {
 
   /** Queues a run over the user's book with the chosen model (default: the list's default). */
   async enqueue(userId: string, bookId: string, modelId?: unknown): Promise<WorkerJob> {
-    this.tts.assertReadable(userId, bookId);
+    this.tts.assertReadable(userId, bookId, 'speakers');
     const model =
       modelId === undefined || modelId === null
         ? this.models.defaultModel()

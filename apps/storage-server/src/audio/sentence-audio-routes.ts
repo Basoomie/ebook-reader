@@ -18,6 +18,7 @@ import { ApiError, asyncHandler } from '../api/errors';
 import { getBookFor } from '../catalog/queries';
 import type { AudioOptions } from './routes';
 import type { SentenceAudioService } from './sentence-audio';
+import { canDo } from './book-language';
 import { JobRequestError } from './subtitle-jobs';
 import type { VoiceChoiceService } from './tts-voice-choice';
 
@@ -116,27 +117,39 @@ export function createSentenceAudioRouter(db: Database.Database, options: AudioO
 
   // ------------------------------------------------------------ voice choices
 
-  router.get('/tts/voice-choice', (_req, res) => {
+  // One choice per language (`language`; none given: Japanese). `languages`: all of them.
+  const languageOf = (raw: unknown): string => {
+    if (raw === undefined) return 'ja';
+    if (typeof raw === 'string' && canDo(raw, 'tts')) return raw;
+    throw new ApiError(400, 'invalid_language', 'No voice reads this language');
+  };
+
+  router.get('/tts/voice-choice', (req, res) => {
     const choices = choicesOr503(options);
     const { user } = getAuth(res);
-    res.json({ choice: choices.global(user.id) });
+    const language = languageOf(req.query.language);
+    res.json({
+      choice: choices.global(user.id, language),
+      languages: choices.globals(user.id),
+    });
   });
 
   router.put('/tts/voice-choice', (req, res) => {
     const choices = choicesOr503(options);
     const { user } = getAuth(res);
+    const language = languageOf(body(req).language);
     try {
-      choices.set(user.id, null, body(req));
+      choices.set(user.id, null, body(req), language);
     } catch (err) {
       rethrow(err);
     }
-    res.json({ choice: choices.global(user.id) });
+    res.json({ choice: choices.global(user.id, language) });
   });
 
-  router.delete('/tts/voice-choice', (_req, res) => {
+  router.delete('/tts/voice-choice', (req, res) => {
     const choices = choicesOr503(options);
     const { user } = getAuth(res);
-    choices.clear(user.id, null);
+    choices.clear(user.id, null, languageOf(req.query.language));
     res.status(204).end();
   });
 

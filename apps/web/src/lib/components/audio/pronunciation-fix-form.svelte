@@ -19,10 +19,17 @@
   export let busy = false;
   export let error = '';
   export let cancellable = false;
+  /** What the fixed words are written in. */
+  export let language = 'ja';
   export let testid = 'pron-fix-form';
 
   const dispatch = createEventDispatcher<{ submit: FixInput; cancel: void }>();
   const id = `pron-fix-${Math.random().toString(36).slice(2, 10)}`;
+
+  $: example =
+    language === 'ja'
+      ? { word: '椎名', wordRead: 'しいな', pattern: '日本(?!橋)', patternRead: 'にっぽん' }
+      : { word: 'Siobhan', wordRead: 'Shivawn', pattern: 'St\\. (?=[A-Z])', patternRead: 'Saint ' };
 
   let kind: FixKind = initial.kind;
   let match = initial.match;
@@ -56,9 +63,9 @@
       <span class="text-c-muted">{kind === 'pattern' ? 'Pattern' : 'Word as written'}</span>
       <input
         class="c-input block w-full min-w-0 text-base"
-        lang="ja"
+        lang={language}
         maxlength={matchMax}
-        placeholder={kind === 'pattern' ? '日本(?!橋)' : '椎名'}
+        placeholder={kind === 'pattern' ? example.pattern : example.word}
         bind:value={match}
         aria-describedby={error ? `${id}-error` : undefined}
         data-testid="{testid}-match"
@@ -68,9 +75,9 @@
       <span class="text-c-muted">Read as</span>
       <input
         class="c-input block w-full min-w-0 text-base"
-        lang="ja"
+        lang={language}
         maxlength={limits?.readingMax || undefined}
-        placeholder={kind === 'pattern' ? 'にっぽん' : 'しいな'}
+        placeholder={kind === 'pattern' ? example.patternRead : example.wordRead}
         bind:value={reading}
         aria-describedby={error ? `${id}-error` : undefined}
         data-testid="{testid}-reading"

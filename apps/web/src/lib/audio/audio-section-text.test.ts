@@ -72,7 +72,7 @@ describe('ttsVoiceText', () => {
       global: choice,
       effective: { ...choice, voiceName: null, from: 'global' }
     };
-    expect(ttsVoiceText(c)).toBe('TTS voice: a deleted voice (from Settings > Anki)');
+    expect(ttsVoiceText(c)).toBe('TTS voice: a deleted voice (from Settings > Audiobooks)');
   });
 });
 

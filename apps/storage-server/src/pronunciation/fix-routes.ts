@@ -2,7 +2,8 @@
  * Season 2 Phase 12 routes (behind requireUser): the pronunciation fix lists and the text
  * check on a book's page.
  *
- * - GET    /pronunciation-fixes[?bookId=]  the book's list, or the global one
+ * - GET    /pronunciation-fixes[?bookId=|?language=]  the book's list, or a language's for every
+ *          book (Japanese when none is given; also in POST)
  * - POST   /pronunciation-fixes            {bookId?, kind: 'word'|'pattern', match, reading}
  * - PATCH  /pronunciation-fixes/:id        {kind?, match?, reading?}
  * - DELETE /pronunciation-fixes/:id
@@ -15,6 +16,7 @@ import type Database from 'better-sqlite3';
 import express, { type Request, Router } from 'express';
 import { getAuth } from '../api/auth';
 import { ApiError, asyncHandler } from '../api/errors';
+import { canDo } from '../audio/book-language';
 import type { AudioOptions } from '../audio/routes';
 import { JobRequestError } from '../audio/subtitle-jobs';
 import { getBookFor } from '../catalog/queries';
@@ -47,6 +49,13 @@ const id = (value: string): number => {
   if (!Number.isInteger(n) || n < 1) throw new ApiError(404, 'not_found', 'No such fix');
   return n;
 };
+
+/** The language of a list for every book; none given: Japanese. */
+function voiceLanguage(raw: unknown): string {
+  if (raw === undefined) return 'ja';
+  if (typeof raw === 'string' && canDo(raw, 'tts')) return raw;
+  throw new ApiError(400, 'invalid_language', 'No voice reads this language');
+}
 
 export function createPronunciationRouter(db: Database.Database, options: AudioOptions): Router {
   const router = express.Router();
@@ -81,10 +90,11 @@ export function createPronunciationRouter(db: Database.Database, options: AudioO
     const bookId =
       typeof req.query.bookId === 'string' && req.query.bookId ? req.query.bookId : null;
     if (bookId) bookOr404(user.id, bookId);
+    const language = voiceLanguage(req.query.language);
     const available = Boolean(options.fixes && options.tts);
     res.json({
       available,
-      entries: available ? options.fixes!.list(user.id, bookId) : [],
+      entries: available ? options.fixes!.list(user.id, bookId, language) : [],
       limits: { ...FIX_LIMITS, timeoutSeconds: options.fixes?.timeoutSeconds ?? null },
     });
   });
@@ -101,7 +111,9 @@ export function createPronunciationRouter(db: Database.Database, options: AudioO
         fixes.check({ kind: b.kind, match: b.match, reading: b.reading }),
       );
       await trial(user.id, { id: 0, bookId, createdAt: Number.MAX_SAFE_INTEGER, ...checked });
-      const entry = await attempt(() => fixes.add(user.id, bookId, checked));
+      const entry = await attempt(() =>
+        fixes.add(user.id, bookId, checked, voiceLanguage(b.language)),
+      );
       res.status(201).json({ entry });
     }),
   );

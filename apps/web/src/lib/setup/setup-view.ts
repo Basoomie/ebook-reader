@@ -106,6 +106,12 @@ const CARD_KINDS: CardKind[] = [
     ids: /^pc-/,
     title: 'Connect the PC helper',
     why: 'The PC makes subtitles and audiobooks and reads picture books’ text.'
+  },
+  {
+    key: 'voices',
+    ids: /^voices-/,
+    title: 'Finish setting up the voices',
+    why: 'The PC reads books aloud with them.'
   }
 ];
 

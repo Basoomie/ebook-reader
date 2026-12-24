@@ -2299,6 +2299,52 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 49,
+    name: 'voices in other languages',
+    // English text-to-speech (the user, 2026-12-24; design audiobook-languages.md 7b). Everything
+    // there before is Japanese and stays as it was.
+    // tts_models: the program that runs a model ('irodori', or 'audiocpp' for other languages),
+    //   the languages it reads (JSON), and those it is the default for (JSON, was is_default).
+    // tts_voices: the language spoken in the clip, and its words (the voices of other languages
+    //   copy a clip only together with them). words_wanted 1: the PC writes them down when it is
+    //   idle; words_error: why it couldn't (the user types them then).
+    // tts_voice_choices, pronunciation_fixes: the choice and the fixes for every book are one per
+    //   language (a book's own row: its language says nothing, the book does).
+    // worker_status.voice_engines: the voice programs the PC has (JSON; NULL: before 1.7.0,
+    //   Irodori only).
+    sql: `
+      ALTER TABLE tts_models ADD COLUMN engine TEXT NOT NULL DEFAULT 'irodori'
+        CHECK (engine IN ('irodori', 'audiocpp'));
+      ALTER TABLE tts_models ADD COLUMN languages TEXT NOT NULL DEFAULT '["ja"]'
+        CHECK (json_valid(languages));
+      ALTER TABLE tts_models ADD COLUMN default_for TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(default_for));
+      UPDATE tts_models SET default_for = '["ja"]' WHERE is_default = 1;
+      ALTER TABLE tts_models DROP COLUMN is_default;
+      INSERT INTO tts_models (source, revision, label, note, supports_description, supports_clip, added_at, engine, languages, default_for) VALUES
+        ('audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Qwen3 TTS 1.7B', 'Recommended. Made the fewest mistakes. Free to use for anything.', 0, 1, 0, 'audiocpp', '["en"]', '["en"]'),
+        ('audio-cpp/audio.cpp-gguf/OmniVoice-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'OmniVoice', 'The fastest, with a few more mistakes. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]'),
+        ('audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Higgs Audio v3', 'The largest, and the slowest to load. Its licence allows personal use only.', 0, 1, 0, 'audiocpp', '["en"]', '[]');
+
+      ALTER TABLE tts_voices ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+      ALTER TABLE tts_voices ADD COLUMN words TEXT;
+      ALTER TABLE tts_voices ADD COLUMN words_wanted INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tts_voices ADD COLUMN words_error TEXT;
+
+      ALTER TABLE tts_voice_choices ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+      DROP INDEX tts_voice_choices_global;
+      CREATE UNIQUE INDEX tts_voice_choices_global
+        ON tts_voice_choices (user_id, language) WHERE book_id IS NULL;
+
+      ALTER TABLE pronunciation_fixes ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+      DROP INDEX pronunciation_fixes_global;
+      CREATE UNIQUE INDEX pronunciation_fixes_global
+        ON pronunciation_fixes (user_id, language, kind, match) WHERE book_id IS NULL;
+
+      ALTER TABLE worker_status ADD COLUMN voice_engines TEXT;
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

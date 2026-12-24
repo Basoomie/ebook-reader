@@ -39,6 +39,7 @@ import { VoiceEngine } from './engine';
 import { LiveReader } from './live';
 import { isStopped, removeDeletedModels, runClipsWithEngine, runTtsJob } from './tts';
 import { OcrStopped, runOcrJob } from './ocr';
+import { writeVoiceWords } from './voice-words';
 import { removeDeletedSpeakerModels, runSpeakerJob } from './speakers';
 
 const TTS_KINDS: JobKind[] = [
@@ -56,8 +57,10 @@ const TTS_KINDS: JobKind[] = [
  * each read with its own voice (TTS image 3). The server gives two-voice work only to 1.3.0+.
  * 1.4.0: Season 2 Phase 12 session 5, per-character voices: speaker jobs ('attribute_speakers',
  * speakers.ts) with llama.cpp's server (its image pulled by `main.js pull-speakers`).
+ * 1.7.0: voices of other languages (voices/, image built by `main.js build-voices`), and the
+ * words of their clips written down while idle (voice-words.ts).
  */
-export const WORKER_VERSION = '1.6.0';
+export const WORKER_VERSION = '1.7.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -161,13 +164,13 @@ export class Worker {
    * Which job kinds this PC can run now (WP17), and what is missing. Docker down: none.
    * A missing image only keeps its own kind of job waiting.
    */
-  async readiness(): Promise<{ kinds: JobKind[]; problem: string | null }> {
+  async readiness(): Promise<{ kinds: JobKind[]; problem: string | null; engines: string[] }> {
     const docker = (args: string[]) =>
       runDocker(this.s.dockerPath, [...this.s.dockerPrefixArgs, ...args], 60_000);
     try {
       await docker(['info', '--format', '{{.ServerVersion}}']);
     } catch {
-      return { kinds: [], problem: 'Docker Desktop is not running on the PC' };
+      return { kinds: [], problem: 'Docker Desktop is not running on the PC', engines: [] };
     }
     const has = async (image: string) => {
       try {
@@ -179,12 +182,14 @@ export class Worker {
     };
     const subplz = await has(this.s.image);
     const tts = await has(this.s.ttsImage);
+    // 1.7.0: told to the server, which keeps other languages' voices waiting without it.
+    const voices = await has(this.s.voicesImage);
     const speakers = await has(this.s.speakerImage);
     // Manga part E: both OCR images (pages.py runs in NDLOCR's).
     const ocr = (await has(this.s.ocrImage)) && (await has(this.s.ndlocrImage));
     const kinds: JobKind[] = [
       ...(subplz ? (['sync_subtitles'] as JobKind[]) : []),
-      ...(tts ? TTS_KINDS : []),
+      ...(tts || voices ? TTS_KINDS : []),
       ...(speakers ? (['attribute_speakers'] as JobKind[]) : []),
       ...(ocr ? (['ocr_book'] as JobKind[]) : []),
     ];
@@ -194,7 +199,8 @@ export class Worker {
       ...(speakers ? [] : [`The speaker program is not on the PC (node main.js pull-speakers)`]),
       ...(ocr ? [] : [`The page reading program is not on the PC (node main.js build-ocr)`]),
     ];
-    return { kinds, problem: missing.length ? missing.join('; ') : null };
+    const engines = [...(tts ? ['irodori'] : []), ...(voices ? ['audiocpp'] : [])];
+    return { kinds, problem: missing.length ? missing.join('; ') : null, engines };
   }
 
   /** Empties the work folder of jobs left by an earlier run (the PC was switched off). */
@@ -213,8 +219,9 @@ export class Worker {
     const started = Date.now();
     let problem: string | null;
     let kinds: JobKind[] = [];
+    let engines: string[] = [];
     try {
-      ({ problem, kinds } = await this.readiness());
+      ({ problem, kinds, engines } = await this.readiness());
     } catch (err) {
       problem = (err as Error).message;
     }
@@ -228,6 +235,7 @@ export class Worker {
       version: WORKER_VERSION,
       image: this.s.image,
       ttsImage: this.s.ttsImage,
+      voiceEngines: engines,
       problem,
       currentJobId: this.currentJobId ?? this.sideJobId,
       currentJobIds: [this.currentJobId, this.sideJobId].filter((id): id is number => id !== null),
@@ -257,13 +265,25 @@ export class Worker {
       return 0;
     }
     const job = await this.api.claim(kinds, this.engine.report());
-    if (!job) return again();
+    if (!job) {
+      return kinds.includes('sync_subtitles') && (await this.nameWords()) ? 0 : again();
+    }
     // Any other job needs the GPU's memory: the voice is let go first.
     if (job.kind !== 'sentence_audio' && this.engine.running) {
       await this.engine.quit('another job needs the GPU');
     }
     await this.runJob(job);
     return 0;
+  }
+
+  /** 1.7.0: writes down the words of one voice clip that has none; false: there was none. */
+  private async nameWords(): Promise<boolean> {
+    const [voice] = await this.api.wordlessVoices();
+    if (!voice) return false;
+    // It needs the GPU's memory, like any other job.
+    if (this.engine.running) await this.engine.quit('the words of a voice are written down');
+    await writeVoiceWords({ voice, s: this.s, api: this.api, log: this.log });
+    return true;
   }
 
   /** Runs until stop(). Network errors are logged and retried. */

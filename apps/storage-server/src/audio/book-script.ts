@@ -51,11 +51,20 @@ const SERVER_ROOT = path.resolve(__dirname, '..', '..');
 
 export type ScriptReader = (
   file: string,
-  options: { importOptions: unknown; maxSentence: number; timeoutMs: number },
+  options: {
+    importOptions: unknown;
+    maxSentence: number;
+    timeoutMs: number;
+    /** The book's language when it is not Japanese. */
+    language?: string;
+  },
 ) => Promise<BookScript>;
 
 /** Reads a book's script with the counter bundle in a child process. */
-export const readBookScript: ScriptReader = (file, { importOptions, maxSentence, timeoutMs }) =>
+export const readBookScript: ScriptReader = (
+  file,
+  { importOptions, maxSentence, timeoutMs, language },
+) =>
   new Promise((resolve, reject) => {
     const child = fork(CHILD.file, [COUNTER_BUNDLE], {
       cwd: SERVER_ROOT,
@@ -93,7 +102,7 @@ export const readBookScript: ScriptReader = (file, { importOptions, maxSentence,
       const last = stderr.trim().split(/\r?\n/).pop();
       done(new Error(`The book could not be read (exit ${code}${last ? `: ${last}` : ''})`));
     });
-    child.send({ file, options: importOptions, maxSentence });
+    child.send({ file, options: importOptions, maxSentence, language });
   });
 
 /** The sentences of a chapter for a preview: about `seconds` of speech from its start. */
