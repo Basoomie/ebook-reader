@@ -395,6 +395,44 @@ describe('Bookmeter links: the pick', () => {
     });
   });
 
+  it('never moves a link to another publisher’s edition: the next listing of its own, else its own', () => {
+    // japanese-library 63087, 2026-12-24: 角川文庫's Kindle edition, offered 講談社's hardcover.
+    const book: BookmeterBook = { title: '青春の源流　（一）　源流篇', authors: ['森村誠一'] };
+    const au = ['森村 誠一'];
+    const own = hit('10988536', '青春の源流　（一）　源流篇 (角川文庫)', au, 3);
+    const hard = hit('257515', '青春の源流〈1〉源流篇', au, 20);
+    const print = hit('1', '青春の源流 (1) 源流篇 (角川文庫)', au, 7);
+    const by =
+      (m: Record<string, boolean | null>) =>
+      (p: { id: string }): boolean | null =>
+        m[p.id] ?? null;
+    const all = [own, hard, print];
+    expect(decideListing('10988536', all, book)).toMatchObject({ pick: { id: '257515' } });
+    expect(
+      decideListing('10988536', [own, hard], book, { publisher: by({ 257515: false }) }),
+    ).toMatchObject({
+      state: 'keep',
+      pick: { id: '10988536' },
+      otherPublisher: { id: '257515' },
+    });
+    expect(
+      decideListing('10988536', all, book, { publisher: by({ 257515: false, 1: true }) }),
+    ).toMatchObject({ state: 'change', pick: { id: '1' }, otherPublisher: { id: '257515' } });
+    // A page not read yet decides nothing: the link stays.
+    expect(decideListing('10988536', all, book, { publisher: by({ 1: true }) })).toMatchObject({
+      state: 'keep',
+      pick: { id: '10988536' },
+    });
+    // Already on its publisher's most registered listing: never asked.
+    expect(
+      decideListing('257515', all, book, {
+        publisher: () => {
+          throw new Error('asked');
+        },
+      }).state,
+    ).toBe('keep');
+  });
+
   it('takes the print listing behind a store’s tag before the title (【小説2巻】), never another volume’s', () => {
     // japanese-library 7030, 2026-12-21: off its audiobook listing to a reader-made duplicate of
     // 13 registrations, because the print listing readers log reads as another title.
@@ -1063,6 +1101,7 @@ describe('Bookmeter links: the pass', () => {
         title: b.title,
         authors: b.authors,
         identifiers: b.ids,
+        publisher: '講談社',
       } as never,
       input: {
         title: b.title,
@@ -1193,7 +1232,14 @@ describe('Bookmeter links: the pass', () => {
   const asked: string[] = [];
   /** Each listing's store list, by its id (a listing not named here is sold by one store). */
   const storeLists: Record<string, string> = {};
+  /** Each listing's own page: the publisher it names, by its id (講談社 when not named here). */
+  const publishers: Record<string, string> = {};
   const byUrl = (url: string) => {
+    const own = /books\/(\d+)$/.exec(url);
+    if (own) {
+      asked.push(`page:${own[1]}`);
+      return `<div class="current-book-detail__publisher">出版社：${publishers[own[1]] ?? '講談社'}</div>`;
+    }
     const list = /books\/(\d+)\/external_book_stores/.exec(url);
     if (list) return storeLists[list[1]] ?? '{"resources":[{"id":1,"alphabet_name":"amazon"}]}';
     const au = decodeURIComponent(/author=([^&]*)/.exec(url)?.[1] ?? '');
@@ -1218,6 +1264,7 @@ describe('Bookmeter links: the pass', () => {
     stamp = 1;
     for (const k of Object.keys(live)) delete live[k];
     for (const k of Object.keys(storeLists)) delete storeLists[k];
+    for (const k of Object.keys(publishers)) delete publishers[k];
     asked.length = 0;
     const au = ['七月 隆文'];
     // a: saved the Kindle listing; only the author's listings show the paperback (page 2).
@@ -1331,7 +1378,9 @@ describe('Bookmeter links: the pass', () => {
     await drive(p);
     expect(p.openSearches(LIB)).toBe(0);
     // 七月隆文: page 2's last listing (3) is under the lowest saved count (18): no page 3.
-    expect(asked.sort()).toEqual(['七月隆文#1', '七月隆文#2', '作者#1', 'むらさきゆきや#1'].sort());
+    expect(asked.filter((x) => !x.startsWith('page:')).sort()).toEqual(
+      ['七月隆文#1', '七月隆文#2', '作者#1', 'むらさきゆきや#1'].sort(),
+    );
     expect(p.state().progress.search).toMatchObject({ authors: 3, walked: 3, pages: 4 });
     expect(rows()).toEqual([
       { u: 'a', state: 'change' },
@@ -1760,6 +1809,68 @@ describe('Bookmeter links: the pass', () => {
     });
   });
 
+  it('leaves a book on its own publisher’s listing, and waits for the listings’ pages before deciding', async () => {
+    // a: the paperback is another publisher's edition; the author has nothing else for the book.
+    publishers['6542818'] = 'KADOKAWA';
+    publishers['7000001'] = '講談社';
+    const p = pass();
+    p.setMode('analyse');
+    // The author's pages read, the listings' own pages not yet: the book stays open.
+    for (let i = 0; i < 20 && !asked.includes('七月隆文#2'); i++) {
+      await runUntil(p, (ph) => ph !== 'search');
+      if (!asked.includes('七月隆文#2')) fetchAll(byUrl);
+    }
+    await drive(p);
+    expect(asked).toEqual(expect.arrayContaining(['page:6542818', 'page:7000001']));
+    expect(rows().find((r) => r.u === 'a')?.state).toBe('keep');
+    expect(proposals().map((r) => r.u)).not.toContain('a');
+    const d = JSON.parse(
+      (
+        db
+          .prepare(
+            `SELECT decision_json AS d FROM bookmeter_listing_books WHERE calibre_uuid = 'a'`,
+          )
+          .get() as { d: string }
+      ).d,
+    );
+    expect(d.otherPublisher).toMatchObject({ id: '7000001' });
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM bookmeter_listing_waiters').get() as { n: number }).n,
+    ).toBe(0);
+  });
+
+  it('asks a refused page again and decides the book only from its answer', async () => {
+    const p = pass();
+    p.setMode('analyse');
+    let refused = 0;
+    for (let i = 0; i < 40 && p.state().progress.phase === 'search'; i++) {
+      await runUntil(p, (ph) => ph !== 'search');
+      for (let k = 0; k < 20; k++) {
+        const got = q.claim(tick()).requests;
+        if (!got.length) break;
+        for (const c of got) {
+          if (/books\/7000001$/.test(c.url) && refused === 0) {
+            refused++;
+            db.prepare(
+              `UPDATE fetch_requests SET state = 'failed', lease_token = NULL WHERE id = ?`,
+            ).run(c.id);
+            db.prepare('UPDATE bookmeter_listing_waiters SET ready = 1 WHERE request_id = ?').run(
+              c.id,
+            );
+          } else q.report(c.id, c.leaseToken, answer(byUrl(c.url)), clock);
+        }
+      }
+      if (refused === 1) {
+        await runUntil(p, (ph) => ph !== 'search');
+        expect(rows().find((r) => r.u === 'a')?.state).toBe('search');
+        db.prepare(`UPDATE fetch_requests SET next_at = 0 WHERE state = 'queued'`).run();
+        refused++;
+      }
+    }
+    expect(refused).toBe(2);
+    expect(rows().find((r) => r.u === 'a')?.state).toBe('change');
+  });
+
   it('looks again from the start: a new run, its unwritten proposals gone, written ones kept', async () => {
     const p = pass();
     p.setMode('analyse');
@@ -1836,8 +1947,9 @@ describe('Bookmeter links: the pass', () => {
         const r = await p.step();
         if (r === 'idle' || r === 'wait') break;
       }
-      if (!q.claim(tick()).requests.length && (await p.step()) === 'idle') return;
+      const before = asked.length;
       fetchAll(byUrl);
+      if (asked.length === before && (await p.step()) === 'idle') return;
     }
   };
   const decisions = (key: string) =>

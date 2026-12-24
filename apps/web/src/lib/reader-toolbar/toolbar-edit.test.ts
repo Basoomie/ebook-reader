@@ -25,7 +25,7 @@ const topIds = (list: { id: string }[]) => list.map(({ id }) => id);
 describe('toolbar edits: moving', () => {
   it('up at the top and down at the bottom change nothing', () => {
     expect(moveTop(undefined, 'toc', -1)).toEqual(TOP_DEFAULT);
-    expect(moveTop(undefined, 'library', 1)).toEqual(TOP_DEFAULT);
+    expect(moveTop(undefined, 'otherReader', 1)).toEqual(TOP_DEFAULT);
     expect(moveBottom(undefined, 'tracker', -1)).toEqual(BOTTOM_DEFAULT);
     expect(moveBottom(undefined, 'returnMarker', 1)).toEqual(BOTTOM_DEFAULT);
   });
@@ -51,7 +51,7 @@ describe('toolbar edits: moving', () => {
   it('a drop moves to the exact index, both ways; out of range changes nothing', () => {
     const last = TOP_IDS.length - 1;
     expect(topIds(moveTopTo(undefined, 0, last)).at(-1)).toBe('toc');
-    expect(topIds(moveTopTo(undefined, last, 0))[0]).toBe('library');
+    expect(topIds(moveTopTo(undefined, last, 0))[0]).toBe('otherReader');
     expect(topIds(moveBottomTo(undefined, 5, 1))).toEqual([
       'tracker',
       'returnMarker',
@@ -93,7 +93,10 @@ describe('toolbar edits: places', () => {
 
   it('the menu-button hint: entries in the menu while the button is hidden', () => {
     expect(menuButtonHiddenWithEntries(undefined)).toBe(false);
-    const hidden = setTopPlace(undefined, 'menu', 'hidden');
+    // "Open in the other reader" is a menu entry from the start (picture reader, decision 16).
+    const withEntry = setTopPlace(undefined, 'menu', 'hidden');
+    expect(menuButtonHiddenWithEntries(withEntry)).toBe(true);
+    const hidden = setTopPlace(withEntry, 'otherReader', 'hidden');
     expect(menuButtonHiddenWithEntries(hidden)).toBe(false);
     expect(menuButtonHiddenWithEntries(setTopPlace(hidden, 'zen', 'menu'))).toBe(true);
     expect(menuButtonHiddenWithEntries(setTopPlace(undefined, 'zen', 'menu'))).toBe(false);

@@ -8,6 +8,7 @@ import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 import type { LocalBookInfo } from '$lib/library/decide-open';
 import type { LibraryStore } from '$lib/library/library-db';
 import type { OpenOutcome, OpenStage, OpenTarget } from '$lib/library/open-calibre-book';
+import { placeAfterReturn, type LastPlace } from './last-place';
 import { pageAtFraction, pageFraction, storedPages } from './page-list';
 import { countParts, type PictureBook, type PictureStore } from './picture-db';
 import { opensInPictureReader, type BookReader } from './reader-choice';
@@ -49,6 +50,11 @@ export interface PictureOpenDeps {
   calibreLibraryUuid(libraryId: string): Promise<string | null>;
   /** The door's list (picture-door.ts). */
   noteDoor(localId: number, here: boolean): void;
+  /** The page a book left the picture reader at on this device (last-place.ts). */
+  lastPlace: {
+    get(bookId: string): LastPlace | null;
+    set(bookId: string, place: LastPlace | null): void;
+  };
   now(): number;
 }
 
@@ -71,7 +77,7 @@ export interface PictureOpenAnswer {
 }
 
 const SWITCH_HINT =
-  'On its page, set "This book opens in" to Automatic or Text reader to read it as before.';
+  'To read it as before: on its page, open the ⋯ menu and set "Opens in" to Text reader.';
 
 function refused(message: string): PictureOpenAnswer {
   return { outcome: { status: 'refused', message } };
@@ -142,6 +148,7 @@ export async function openInPictureReader(
   let title: string;
   let carried: { fraction: number; savedAt: number } | null = null;
   let textCopy = false;
+  const last = deps.lastPlace.get(book.id);
   if (link && linked && linked.title === link.title) {
     // A copy from today's reader: it stays as it is until every page has arrived
     // (dropTextCopy, when the download finishes), and its saved place is carried over.
@@ -201,15 +208,19 @@ export async function openInPictureReader(
     error: null,
     bytesNeeded: null,
     ...(textCopy ? { textCopy } : {}),
+    // The page it left this reader at, while the text reader's place has not moved since;
+    // else that place, by how far it is into the book.
     place:
-      carried && carried.fraction > 0
+      placeAfterReturn(last, carried, pages.length) ??
+      (carried && carried.fraction > 0
         ? { page: pageAtFraction(carried.fraction, pages.length), savedAt: carried.savedAt }
-        : null,
+        : null),
     startedAt: now,
     completedAt: null,
     listAt: now
   };
   await deps.pictures.put(record);
+  if (last) deps.lastPlace.set(book.id, null);
   deps.noteDoor(localId, true);
   deps.startDownload(book.id);
   return { outcome: { status: 'opened', localId, how: 'imported' } };
@@ -235,11 +246,24 @@ async function leavePictureReader(
   return {
     ...(entry?.isPlaceholder ? { fillEntry: here.localId } : {}),
     async afterText(localId) {
-      if (place && fraction > 0) {
+      let last: LastPlace | null = null;
+      if (place) {
         const own = await deps.textPlace(localId);
-        if (!own || own.savedAt < place.savedAt) await deps.setTextPlace(localId, fraction);
+        if (!own || own.savedAt < place.savedAt) {
+          if (fraction > 0) await deps.setTextPlace(localId, fraction);
+          // The text reader can't hold a page (it counts characters): the page is
+          // remembered here, for when the book comes back with that place unmoved.
+          const put = await deps.textPlace(localId);
+          last = {
+            page: place.page,
+            pageCount: here.pages.length,
+            savedAt: place.savedAt,
+            textFraction: put ? put.fraction : null
+          };
+        }
       }
       await deps.removePages(bookId);
+      deps.lastPlace.set(bookId, last);
       deps.noteDoor(here.localId, false);
       if (localId !== here.localId && entry?.isPlaceholder) {
         // The copy got an entry of its own (the file's title is not the library's): the

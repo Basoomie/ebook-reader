@@ -15,6 +15,7 @@ import { getLibraryStore, type LibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
 import type { PictureOpenDeps } from './open-picture-book';
 import { PageDownloads } from './page-download';
+import { readLastPlace, writeLastPlace } from './last-place';
 import { doorIds, noteDoor } from './picture-door';
 import { getPictureStore, type PictureBook } from './picture-db';
 import { getBookReader, type BookReader } from './reader-choice';
@@ -140,6 +141,8 @@ export async function storedPictureBook(bookId: string): Promise<PictureBook | n
 
 /** Removes the book's pages from this device (stops a running download first). Never throws. */
 export async function removePictureBook(bookId: string): Promise<void> {
+  // "Remove from this device" forgets the page the book left the picture reader at too.
+  writeLastPlace(doorStorage(), bookId, null);
   try {
     const here = await getPictureStore().get(bookId);
     if (!here) return;
@@ -248,6 +251,10 @@ export function browserPictureDeps(
     },
     calibreLibraryUuid,
     noteDoor: (localId, here) => noteDoor(doorStorage(), localId, here),
+    lastPlace: {
+      get: (bookId) => readLastPlace(doorStorage(), bookId),
+      set: (bookId, place) => writeLastPlace(doorStorage(), bookId, place)
+    },
     now: () => Date.now()
   };
 }

@@ -47,7 +47,8 @@
   import { libraryFilter$ } from '$lib/library/settings';
   import BookIllustrations from '$lib/components/library/book-illustrations.svelte';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
-  import PictureBookSection from '$lib/components/picture-reader/picture-book-section.svelte';
+  import PagesCopyLine from '$lib/components/picture-reader/pages-copy-line.svelte';
+  import ReaderChoiceItem from '$lib/components/picture-reader/reader-choice-item.svelte';
   import CoverImage from '$lib/components/library/cover-image.svelte';
   import DropdownMenu from '$lib/components/dropdown-menu.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
@@ -1030,7 +1031,7 @@
                 <span class="c-count c-dtile-count" aria-hidden="true">{highlights}</span>
               </a>
             {/if}
-            {#if onDeviceHere || canEdit}
+            {#if onDeviceHere || canEdit || !book.missing}
               <DropdownMenu
                 buttonClass="c-btn c-btn-secondary c-dtile c-dmore"
                 rootClass="c-dtile-wrap"
@@ -1061,6 +1062,10 @@
                     History of changes
                   </button>
                 {/if}
+                {#if !book.missing}
+                  <!-- Picture reader (decision 16): which reader this book opens in. -->
+                  <ReaderChoiceItem bookId={book.id} title={book.title} {close} />
+                {/if}
                 {#if onDeviceHere}
                   <button
                     type="button"
@@ -1079,6 +1084,9 @@
             {/if}
           </div>
         </div>
+        <!-- Picture reader (decision 16): one line while a picture book's pages are being saved
+             on this device, or when saving stopped. Nothing once they are all here. -->
+        <PagesCopyLine bookId={book.id} />
         {#if linksAt === 'buttons'}
           <BookLinks {book} variant="buttons" nativelyLevel={shown?.nativelyLevel} />
         {/if}
@@ -1206,9 +1214,6 @@
         bind:link={audioLink}
       />
     {/if}
-
-    <!-- Picture reader: which reader the book opens in, and its pages on this device. -->
-    <PictureBookSection bookId={book.id} />
 
     <!-- Manga part E: the text read off a picture book's pages. -->
     {#if api && !offline && (book.tags.includes('マンガ') || book.tags.includes('画像のみ') || book.charCountEstimated)}

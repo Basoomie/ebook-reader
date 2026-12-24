@@ -12,6 +12,7 @@ import type { CalibreLink } from '$lib/library/library-db';
 import { openCalibreBook, type OpenDeps } from '$lib/library/open-calibre-book';
 import type { CatalogBookDetail } from '$lib/library/types';
 import { openInPictureReader, type PictureOpenDeps } from './open-picture-book';
+import { LAST_PLACES_KEY, readLastPlace, writeLastPlace } from './last-place';
 import type { ServerPageList } from './page-list';
 import { pageOfPosition } from './page-place';
 import { doorIds, noteDoor, PICTURE_DOOR_KEY, readDoor } from './picture-door';
@@ -105,6 +106,10 @@ function setup(choice: BookReader, pageCount = 10) {
     },
     calibreLibraryUuid: async () => 'lib-uuid',
     noteDoor: (id, here) => noteDoor(storage, id, here),
+    lastPlace: {
+      get: (bookId) => readLastPlace(storage, bookId),
+      set: (bookId, place) => writeLastPlace(storage, bookId, place)
+    },
     now: () => 5000
   };
   // The door's list exists on this device (written once by the door itself).
@@ -194,7 +199,9 @@ describe('opening a book in the picture reader', () => {
     broken.state.list = new LibraryApiError('server', 'This book has no file', 404);
     const answer = await broken.open();
     expect(answer?.outcome).toMatchObject({ status: 'refused' });
-    expect((answer!.outcome as { message: string }).message).toContain('This book opens in');
+    expect((answer!.outcome as { message: string }).message).toContain(
+      'set "Opens in" to Text reader'
+    );
 
     // No connection is the caller's to show, as for any book.
     const offline = setup('pictures');
@@ -250,6 +257,74 @@ describe('opening a book in the picture reader', () => {
     expect(await t.pictures.get(BOOK)).toBeUndefined();
     expect([...readDoor(t.storage)!]).toEqual([]);
     expect(t.local.has(41)).toBe(true);
+  });
+
+  it('set back and opened here again: the same page, while the text reader’s place has not moved', async () => {
+    // A book without words: the text reader can hold no place for it.
+    const t = setup('pictures', 1001);
+    await t.open();
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 257, savedAt: 900 } }));
+    t.state.choice = 'text';
+    const back = await t.open();
+    t.local.set(41, { id: 41, title: TARGET.title, characters: 0, isPlaceholder: false });
+    await back!.afterText!(41);
+    expect(readLastPlace(t.storage, BOOK)).toEqual({
+      page: 257,
+      pageCount: 1001,
+      savedAt: 900,
+      textFraction: null
+    });
+    t.state.choice = 'pictures';
+    expect((await t.open())?.outcome).toMatchObject({ status: 'opened', localId: 41 });
+    expect((await t.pictures.get(BOOK))?.place).toEqual({ page: 257, savedAt: 900 });
+    // Used once: the place is the picture reader's own again.
+    expect(readLastPlace(t.storage, BOOK)).toBeNull();
+
+    // A book with some words: the text reader saved the place it was given again (the same
+    // place, a little off by its own counting). Still the same page, not one worked out
+    // from the characters.
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 257, savedAt: 1900 } }));
+    t.textPlaces.set(41, { fraction: 0.257, savedAt: 100 });
+    t.state.choice = 'text';
+    await (await t.open())!.afterText!(41);
+    expect(readLastPlace(t.storage, BOOK)?.textFraction).toBe(0.257);
+    t.textPlaces.set(41, { fraction: 0.2604, savedAt: 3000 });
+    t.state.choice = 'pictures';
+    await t.open();
+    expect((await t.pictures.get(BOOK))?.place).toEqual({ page: 257, savedAt: 1900 });
+  });
+
+  it('set back, read on in the text reader, opened here again: the text reader’s place wins', async () => {
+    const t = setup('pictures', 1001);
+    await t.open();
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 257, savedAt: 900 } }));
+    t.state.choice = 'text';
+    const back = await t.open();
+    t.local.set(41, { id: 41, title: TARGET.title, characters: 9000, isPlaceholder: false });
+    await back!.afterText!(41);
+    t.textPlaces.set(41, { fraction: 0.6, savedAt: 4000 });
+    t.state.choice = 'pictures';
+    await t.open();
+    expect((await t.pictures.get(BOOK))?.place).toEqual({ page: 600, savedAt: 4000 });
+    expect(readLastPlace(t.storage, BOOK)).toBeNull();
+  });
+
+  it('set back while the text copy holds a newer place: no page is remembered', async () => {
+    const t = setup('pictures', 101);
+    await t.open();
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 25, savedAt: 900 } }));
+    t.textPlaces.set(41, { fraction: 0.8, savedAt: 2000 });
+    t.storage.setItem(
+      LAST_PLACES_KEY,
+      JSON.stringify({ [BOOK]: { page: 3, pageCount: 101, savedAt: 1, textFraction: null } })
+    );
+    t.state.choice = 'text';
+    const back = await t.open();
+    t.local.set(41, { id: 41, title: TARGET.title, characters: 9000, isPlaceholder: false });
+    t.calls.length = 0;
+    await back!.afterText!(41);
+    expect(t.calls).toEqual(['removePages']);
+    expect(readLastPlace(t.storage, BOOK)).toBeNull();
   });
 
   it('set back, and the copy got an entry of its own: the one without text goes', async () => {

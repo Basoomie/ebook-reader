@@ -8,10 +8,14 @@
  *
  * Snapshot failures are logged and never affect the server.
  */
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import fs from 'fs/promises';
 import path from 'path';
 import type { SnapshotTime } from './config';
+import { ownCode, startOwnWorker } from './own-code';
+import type { SnapshotCheckReply } from './snapshot-check-worker';
+
+const CHECK_WORKER = ownCode(__filename, 'snapshot-check-worker');
 
 export const SNAPSHOT_DIRNAME = 'snapshots';
 /** ttsu-YYYYMMDD-HHMMSSZ.db, timestamp in UTC. Pruning only ever touches names like this. */
@@ -88,6 +92,29 @@ export async function pruneSnapshots(
 }
 
 /**
+ * Makes the finished copy a plain single-file database and checks it with quick_check, on a
+ * thread of its own (2026-12-24): reading a whole copy through never holds the server.
+ */
+function checkCopy(file: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const worker = startOwnWorker(CHECK_WORKER, { workerData: { snapshotCheck: file } });
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
+    worker.once('message', (reply: SnapshotCheckReply) =>
+      finish(() => (reply.ok ? resolve() : reject(new Error(reply.message)))),
+    );
+    worker.once('error', (err) => finish(() => reject(err)));
+    worker.once('exit', (code) =>
+      finish(() => reject(new Error(`the snapshot's check stopped (exit code ${code})`))),
+    );
+  });
+}
+
+/**
  * Writes a verified copy of `db` to `finalPath`: written to a .tmp file,
  * checked with quick_check, then renamed into place.
  */
@@ -96,16 +123,7 @@ export async function writeVerifiedCopy(db: Database.Database, finalPath: string
   const tmpPath = `${finalPath}.tmp`;
   try {
     await db.backup(tmpPath);
-    const copy = new Database(tmpPath, { fileMustExist: true });
-    try {
-      // The copy inherits WAL mode; switch it to a plain single-file database
-      // so a snapshot is one self-contained file with no -wal/-shm companions.
-      copy.pragma('journal_mode = DELETE');
-      const result = copy.pragma('quick_check', { simple: true });
-      if (result !== 'ok') throw new Error(`snapshot failed quick_check: ${String(result)}`);
-    } finally {
-      copy.close();
-    }
+    await checkCopy(tmpPath);
     await fs.rename(tmpPath, finalPath);
   } catch (err) {
     for (const suffix of ['', '-wal', '-shm', '-journal']) {
