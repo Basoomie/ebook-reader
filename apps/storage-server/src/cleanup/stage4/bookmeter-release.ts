@@ -17,7 +17,8 @@ const FORMS: [string, RegExp][] = [
   ['a single chapter', /単話|話売|[第#]\s*\d+\s*話|\d+話(?!題)/u],
   ['a split edition', /分冊/u],
   ['a collected edition', /合本|合冊|全\s*\d+\s*巻/u],
-  ['the colour edition', /カラー版|フルカラー/u],
+  // カラー版, パートカラー版, カラーページ増量版: the e-book coloured more pages than the print.
+  ['the colour edition', /カラー[^\s()【】[\]]*版|フルカラー/u],
 ];
 
 /** The title's letters, a trailing label in brackets and its numbers set aside. */

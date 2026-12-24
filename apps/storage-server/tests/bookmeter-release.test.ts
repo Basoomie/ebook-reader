@@ -21,6 +21,12 @@ describe('a listing that is another release than the book', () => {
       'To LOVEる―とらぶる― ダークネス 6 (ジャンプコミックス)',
       /colour/,
     ],
+    // More pages coloured than in print.
+    [
+      'うちの会社の小さい先輩の話【カラーページ増量版】 (1)',
+      'うちの会社の小さい先輩の話 (1) (バンブー・コミックス)',
+      /colour/,
+    ],
     // The pocket edition (「キングノベルスレーベルからの文庫化」) with the first edition's ISBN.
     [
       '落ち目の貴族に転生したので伯爵令嬢とやりまくってハーレム復興 ～愛妻お嬢様たちと子作り計画～',
@@ -43,6 +49,10 @@ describe('a listing that is another release than the book', () => {
       'タクティカル・ジャッジメント 2 (富士見ミステリー文庫 47-2)',
     ],
     ['バカとテストと召喚獣11 電子DX版', 'バカとテストと召喚獣11 (ファミ通文庫)'],
+    [
+      'ぬらりひょんの棲む家: フルカラー',
+      'ぬらりひょんの棲む家: 【縦書き版】フルカラー (peep Books)',
+    ],
     // The same words in another order, or one word written otherwise.
     [
       'ヒロインが最後に死ぬラブコメ～夢の彼女編～ 1',
