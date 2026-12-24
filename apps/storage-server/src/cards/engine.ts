@@ -383,13 +383,17 @@ export async function support(
 ): Promise<Map<string, Verdict>> {
   const out = new Map<string, Verdict>();
   const ids = facts.map((x) => x.id);
-  const verdictsOf = (a: Record<string, unknown>) =>
-    (a as { verdicts: { id: string; verdict: Verdict; differs: string }[] }).verdicts.flatMap(
-      (v) => {
-        const id = askedId(v.id, ids);
-        return id ? [{ id, verdict: v.verdict, differs: v.differs }] : [];
-      },
-    );
+  // An id given twice in one answer names the wrong claim once: neither verdict counts, and both
+  // claims are asked again like any left out.
+  const verdictsOf = (a: Record<string, unknown>) => {
+    const all = (
+      a as { verdicts: { id: string; verdict: Verdict; differs: string }[] }
+    ).verdicts.flatMap((v) => {
+      const id = askedId(v.id, ids);
+      return id ? [{ id, verdict: v.verdict, differs: v.differs }] : [];
+    });
+    return all.filter((v) => all.filter((x) => x.id === v.id).length === 1);
+  };
   const check = (list: Fact[], again: string) =>
     askAll(
       d,

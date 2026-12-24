@@ -336,6 +336,8 @@ interface StandIn {
   badWording?: boolean;
   /** The reader words the refused step 3 again: first still wrong, then right; one quote is made up. */
   rewords?: boolean;
+  /** The last of three or more verdicts comes under the first claim's id, and refuses. */
+  wrongId?: boolean;
   /** The second look at chapter 1 finds two steps, repeats a listed fact and makes one up. */
   secondLook?: boolean;
   /** The refused "all people" card is written again: first still so, then right. */
@@ -432,11 +434,18 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
       const claims = [...u.matchAll(/^CLAIM (\S+): (.*)$/gm)];
       return {
         // Luna answered "11:30" for "claude-opus-5-5:11:30"; a model can also leave claims out.
-        verdicts: claims.slice(o.leavesOut && claims.length > 1 ? 1 : 0).map((m) => ({
-          id: o.shortIds ? m[1].slice(m[1].indexOf(':') + 1) : m[1],
+        verdicts: claims.slice(o.leavesOut && claims.length > 1 ? 1 : 0).map((m, i) => ({
+          id:
+            o.wrongId && i > 1 && i === claims.length - 1
+              ? claims[0][1]
+              : o.shortIds
+                ? m[1].slice(m[1].indexOf(':') + 1)
+                : m[1],
           differs: '',
           verdict:
-            m[2].includes('through the mouth') || (o.badWording && sol && m[2] === FACTS.nose.text)
+            (o.wrongId && i > 1 && i === claims.length - 1) ||
+            m[2].includes('through the mouth') ||
+            (o.badWording && sol && m[2] === FACTS.nose.text)
               ? 'not_supported'
               : m[2].includes('plugged his nose') && !whole
                 ? 'partly'
@@ -858,6 +867,22 @@ describe('a run through the shared layer', () => {
     expect(expected).toHaveLength(2);
     expect(await cards({ shortIds: true })).toEqual(expected);
     expect(await cards({ leavesOut: true })).toEqual(expected);
+  });
+
+  it('a verdict under another claim’s id counts for neither: both are asked again', async () => {
+    const run = async (wrongId: boolean) => {
+      const { runner } = env({ calls: [] }, { wrongId, secondLook: true });
+      return runCards(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        INPUT,
+        CARD_SETUPS.opus,
+        'opus',
+        { ...OPTIONS, readAgain: true },
+      );
+    };
+    const right = await run(false);
+    expect(right.facts.filter((f) => f.chapter === 1)).toHaveLength(3);
+    expect((await run(true)).facts).toEqual(right.facts);
   });
 
   it('a refused fact is worded again and used only once the check supports it; a made-up quote never is', async () => {

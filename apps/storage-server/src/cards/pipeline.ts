@@ -133,12 +133,12 @@ export function readAgainEvidence(
   };
 }
 
-/** The second look's facts beside the first's: their own ids ("<role>:<ch>:+<n>"), none twice. */
+/** The second look's facts beside the first's: their own ids ("<role>:<ch>:b<n>"; Luna dropped the "+" of ":+<n>"), none twice. */
 export function addSecondLook(first: ReadCheck, second: ReadCheck): ReadCheck {
   const seen = new Set(first.facts.map((f) => evidenceForm(f.text)));
   const more = second.facts
     .filter((f) => !seen.has(evidenceForm(f.text)))
-    .map((f) => ({ ...f, id: f.id.replace(/:(\d+)$/, ':+$1') }));
+    .map((f) => ({ ...f, id: f.id.replace(/:(\d+)$/, ':b$1') }));
   return {
     ...first,
     facts: inBookOrder([...first.facts, ...more]),
