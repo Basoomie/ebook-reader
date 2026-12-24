@@ -21,18 +21,19 @@
     type DiscordStatusView
   } from '$lib/discord-status/discord-status-api';
   import { noteDiscordStatus } from '$lib/discord-status/settings';
+  import {
+    STATUS_NUMBERS,
+    allowedRange,
+    whyNotSaved,
+    type StatusNumber,
+    type StatusNumberKey
+  } from '$lib/discord-status/status-numbers';
   import type { LibraryConnection } from '$lib/library/library-db';
   import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
   import { describeError } from '$lib/notifications/notifications-text';
   import { onMount } from 'svelte';
 
   export let connection: LibraryConnection;
-
-  type NumberKey =
-    | 'speedAfterMinutes'
-    | 'hideAfterPauseMinutes'
-    | 'updateSeconds'
-    | 'expireSeconds';
 
   const api = new DiscordStatusApi(
     connection.serverUrl,
@@ -46,11 +47,24 @@
   ];
 
   let view: DiscordStatusView | null = null;
+  // What the controls show: the server's values, or what was picked while it is being saved.
+  let enabled = false;
+  let title: DiscordStatusSettings['title'] = 'unblurred';
+  let showSpeed = true;
   let applicationId = '';
+  /** Typed numbers that aren't saved (they stay in their box), and why. */
+  let unsaved: Partial<Record<StatusNumberKey, { typed: string; why: string }>> = {};
+  let savedNumbers: StatusNumberKey[] = [];
   let error = '';
   let saved = false;
   let checking = false;
   let checkResult: { ok: boolean; message: string } | null = null;
+
+  $: numbers = STATUS_NUMBERS.map((n) => ({
+    n,
+    range: view ? allowedRange(n, view.settings) : n,
+    refused: unsaved[n.key]
+  }));
 
   $: helperText = !view
     ? ''
@@ -70,7 +84,7 @@
 
   function adopt(next: DiscordStatusView) {
     view = next;
-    applicationId = next.settings.applicationId;
+    ({ enabled, title, showSpeed, applicationId } = next.settings);
     noteDiscordStatus(next.settings.enabled);
   }
 
@@ -82,33 +96,56 @@
     }
   });
 
-  async function save(patch: Partial<DiscordStatusSettings>) {
+  /** Saves; '' or why the server refused. The controls then show what the server has. */
+  async function send(patch: Partial<DiscordStatusSettings>): Promise<string> {
     error = '';
     saved = false;
     try {
       adopt(await api.update(patch));
-      saved = true;
+      return '';
     } catch (err) {
-      error = describeError(err);
-      try {
-        // Show what the server has, not what was picked.
-        view = null;
-        adopt(await api.get());
-      } catch {
-        // The first error says enough.
-      }
+      if (view) adopt(view);
+      await api.get().then(adopt, () => undefined);
+      return describeError(err);
     }
   }
 
-  function saveId() {
-    checkResult = null;
-    void save({ applicationId: applicationId.trim() });
+  async function save(patch: Partial<DiscordStatusSettings>) {
+    savedNumbers = [];
+    error = await send(patch);
+    saved = !error;
   }
 
-  async function setNumber(key: NumberKey, input: HTMLInputElement) {
-    const n = Number(input.value);
-    if (input.value.trim() && Number.isInteger(n)) await save({ [key]: n });
-    if (view) input.value = String(view.settings[key]);
+  async function saveId() {
+    const typed = applicationId.trim();
+    checkResult = null;
+    await save({ applicationId: typed });
+    // A refused ID stays, to be corrected.
+    if (error) applicationId = typed;
+  }
+
+  function onNumber(n: StatusNumber, typed: string) {
+    savedNumbers = [];
+    void setNumber(n, typed);
+  }
+
+  async function setNumber(n: StatusNumber, typed: string) {
+    if (!view) return;
+    let why = whyNotSaved(n, typed, view.settings);
+    if (!why) why = await send({ [n.key]: Number(typed) });
+    if (why) {
+      unsaved = { ...unsaved, [n.key]: { typed, why } };
+      return;
+    }
+    const { [n.key]: _done, ...rest } = unsaved;
+    unsaved = rest;
+    savedNumbers = [...savedNumbers, n.key];
+    // A number that waited for this one is saved now; one that still can't be says why anew.
+    for (const other of STATUS_NUMBERS) {
+      const waiting = unsaved[other.key];
+      if (waiting && waiting.why !== whyNotSaved(other, waiting.typed, view.settings))
+        await setNumber(other, waiting.typed);
+    }
   }
 
   async function check() {
@@ -122,13 +159,6 @@
       checking = false;
     }
   }
-
-  const NUMBERS: { id: string; key: NumberKey; unit: string; min: number; max: number }[] = [
-    { id: 'speed-after', key: 'speedAfterMinutes', unit: 'minutes', min: 0, max: 60 },
-    { id: 'pause', key: 'hideAfterPauseMinutes', unit: 'minutes', min: 1, max: 60 },
-    { id: 'update', key: 'updateSeconds', unit: 'seconds', min: 15, max: 600 },
-    { id: 'expire', key: 'expireSeconds', unit: 'seconds', min: 30, max: 3600 }
-  ];
 </script>
 
 <SettingsGroup id="discord-status" testid="discord-status">
@@ -142,7 +172,7 @@
       </p>
     </svelte:fragment>
     <SettingSwitch
-      checked={view?.settings.enabled ?? false}
+      bind:checked={enabled}
       disabled={!view}
       labelledby={labelId}
       testid="discord-status-on"
@@ -194,7 +224,7 @@
     <SettingRow id="discord-status-title" shared let:labelId>
       <SettingChoice
         options={TITLES}
-        value={view.settings.title}
+        bind:value={title}
         labelledby={labelId}
         testid="discord-status-title"
         on:change={(e) => save({ title: e.detail })}
@@ -202,27 +232,62 @@
     </SettingRow>
     <SettingRow id="discord-status-speed" layout="inline" shared let:labelId>
       <SettingSwitch
-        checked={view.settings.showSpeed}
+        bind:checked={showSpeed}
         labelledby={labelId}
         testid="discord-status-speed"
         on:change={(e) => save({ showSpeed: e.detail })}
       />
     </SettingRow>
-    {#each NUMBERS as n (n.key)}
+    {#each numbers as { n, range, refused } (n.key)}
       <SettingRow id="discord-status-{n.id}" shared let:labelId>
-        <SettingField unit={n.unit}>
-          <input
-            type="number"
-            min={n.min}
-            max={n.max}
-            step="1"
-            aria-labelledby={labelId}
-            value={view.settings[n.key]}
-            on:change={(e) => setNumber(n.key, e.currentTarget)}
-            data-testid="discord-status-{n.id}"
-          />
-        </SettingField>
+        <div class="flex items-center gap-3 sm:flex-row-reverse">
+          <SettingField unit={n.unit}>
+            <input
+              type="number"
+              min={range.min}
+              max={range.max}
+              step="1"
+              aria-labelledby={labelId}
+              aria-invalid={refused ? 'true' : undefined}
+              aria-describedby={refused ? `discord-status-${n.id}-why` : undefined}
+              value={refused?.typed ?? view.settings[n.key]}
+              on:change={(e) => onNumber(n, e.currentTarget.value)}
+              data-testid="discord-status-{n.id}"
+            />
+          </SettingField>
+          <span class="text-sm" role="status" data-testid="discord-status-{n.id}-saved"
+            >{savedNumbers.includes(n.key) ? 'Saved' : ''}</span
+          >
+        </div>
       </SettingRow>
+      {#if refused}
+        <!-- Under the row, so the box being typed in stays where it is. -->
+        <p
+          class="s-why"
+          role="alert"
+          id="discord-status-{n.id}-why"
+          data-testid="discord-status-{n.id}-why"
+        >
+          {refused.why}
+        </p>
+      {/if}
     {/each}
   {/if}
 </SettingsGroup>
+
+<style>
+  /* Part of the row above it: no line between them (the card draws one between its children). */
+  :global(.s-row) + .s-why.s-why {
+    padding: 0 1rem 0.875rem;
+    border-top: 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.45;
+  }
+
+  @media (min-width: 640px) {
+    :global(.s-row) + .s-why.s-why {
+      padding: 0 1.25rem 0.875rem;
+    }
+  }
+</style>

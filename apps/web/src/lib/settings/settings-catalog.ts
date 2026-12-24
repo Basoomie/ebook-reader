@@ -2217,13 +2217,16 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
   {
     id: 'discord-status-update',
     section: 'discord-status',
-    title: 'Update every'
+    title: 'Update every',
+    description:
+      'How often a device reports while you read. At most half of “Forget a silent device after”.'
   },
   {
     id: 'discord-status-expire',
     section: 'discord-status',
     title: 'Forget a silent device after',
-    description: 'When a book closes without a word, or an e-reader goes to sleep.'
+    description:
+      'When a book closes without a word, or an e-reader goes to sleep. At least twice “Update every”.'
   },
 
   // Diagnostics
