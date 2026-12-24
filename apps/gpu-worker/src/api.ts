@@ -404,9 +404,15 @@ export class ServerApi {
     idx: number,
     meta: { durationMs: number; cues: number[][]; spoken: string[] },
   ): Promise<{ state: string; chaptersDone: number }> {
-    return (await (
-      await this.request('POST', `/worker/jobs/${id}/chapters/${idx}/done`, meta)
-    ).json()) as { state: string; chaptersDone: number };
+    return (
+      (await // The server checks the audio with ffprobe first: over 30 s on a PC or NAS with a full
+      // processor (measured 2026-12-24), and a late answer here failed the whole audiobook.
+      (
+        await this.request('POST', `/worker/jobs/${id}/chapters/${idx}/done`, meta, {
+          timeoutMs: this.timeoutMs * 4,
+        })
+      ).json()) as { state: string; chaptersDone: number }
+    );
   }
 
   /** Paused between chapters: the job goes back to the queue. */
