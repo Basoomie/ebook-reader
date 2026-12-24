@@ -52,6 +52,8 @@
   import { onDestroy } from 'svelte';
 
   export let api: LibraryApi;
+  /** Bound up: the languages with a voice or a default voice (the fixes have a list for each). */
+  export let inUse: LanguageVoice[] = [];
 
   const POLL_MS = 2000;
   const WORDS_POLL_MS = 5000;
@@ -161,6 +163,11 @@
     }
   }
 
+  /** The default voices as they are now (one was chosen, or its voice deleted). */
+  async function loadDefaults() {
+    languages = await api.languageVoices().catch(() => languages);
+  }
+
   /** Asks again while the PC writes a clip's words down. */
   function watchWords() {
     clearTimeout(wordsTimer);
@@ -260,6 +267,7 @@
       await api.deleteVoice(v.id);
       if (playingId === v.id) playingId = '';
       list = await api.voices();
+      await loadDefaults();
     } catch (err) {
       error = describe(err);
     }
@@ -413,6 +421,9 @@
                         bind:value={wordsText}
                         data-testid="voice-words-text"
                       />
+                      <span class="text-c-muted"
+                        >Every word of it: with a part missing, the voice rambles or skips text.</span
+                      >
                     </label>
                     {#if wordsError}
                       <p class="c-notice mt-2" role="alert" data-testid="voice-words-error">
@@ -659,7 +670,12 @@
       <SettingRow title={l.name} layout="stack" shared testid="default-voice-{l.language}">
         <!-- A voice added or deleted, or its words written down: the lists are read again. -->
         {#key voicesKey}
-          <PcVoiceChoice {api} language={l.language} testid="default-voice-choice-{l.language}" />
+          <PcVoiceChoice
+            {api}
+            language={l.language}
+            testid="default-voice-choice-{l.language}"
+            on:changed={loadDefaults}
+          />
         {/key}
       </SettingRow>
     {/each}

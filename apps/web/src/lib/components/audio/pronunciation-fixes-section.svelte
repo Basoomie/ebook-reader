@@ -15,7 +15,6 @@
   import PagedList from '$lib/components/settings/paged-list.svelte';
   import PronunciationFixList from '$lib/components/audio/pronunciation-fix-list.svelte';
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
-  import { languagesInUse } from '$lib/audio/tts-text';
   import type { LanguageVoice } from '$lib/audio/tts-types';
   import type { FixList, PronunciationFix } from '$lib/audio/pronunciation/fix-types';
   import { compareText, type ListSort } from '$lib/settings/paged-list';
@@ -29,27 +28,26 @@
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 
   export let api: LibraryApi;
+  /** The languages with a voice or a default voice. */
+  export let inUse: LanguageVoice[] = [];
 
   let list: FixList | null = null;
   let error = '';
   let started = false;
   let language = 'ja';
-  let languages: LanguageVoice[] = [];
 
+  // Japanese is always there; the choice shows with a second language.
+  $: languages = [
+    { language: 'ja', name: 'Japanese' },
+    ...inUse.filter((l) => l.language !== 'ja')
+  ];
+  $: if (!languages.some((l) => l.language === language)) {
+    language = 'ja';
+    if (started) void load();
+  }
   $: if (api && !started) {
     started = true;
     void load();
-    void loadLanguages();
-  }
-
-  async function loadLanguages() {
-    try {
-      const [all, voices] = await Promise.all([api.languageVoices(), api.voices()]);
-      const used = languagesInUse(all, voices.voices);
-      languages = all.filter((l) => l.language === 'ja' || used.includes(l));
-    } catch {
-      // No voices on this server: the Japanese list alone, as before.
-    }
   }
 
   async function load() {

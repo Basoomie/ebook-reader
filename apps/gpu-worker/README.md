@@ -9,6 +9,8 @@ A small program for the PC with the GPU. It asks the reader's server for jobs an
 - **Narration and dialogue voices** (Season 2 Phase 12 session 4, worker 1.3.0, TTS image 3): when a book's PC voice has a dialogue voice, the server sends a sentence with dialogue in runs, each naming its voice; the TTS program reads each run with that voice's clip and seed (both voices in the same batches, the model loaded once) and joins a sentence's runs with a short pause, keeping one timing per sentence. The server gives two-voice work only to 1.3.0 or later; an older worker keeps reading one-voice work. Updating needs `install-local` and `build-tts` (step 8) in each Windows account.
 - **Per-character voices** (Season 2 Phase 12 session 5, worker 1.4.0): "Find who speaks each quote" on a book's page runs a speaker model (a GGUF file from the reader's list in **Settings > Audiobooks**; Gemma 4 26B A4B to start) in llama.cpp's server, in Docker with the GPU, listening on 127.0.0.1 only. The server sends the requests one at a time and keeps each answer, so a job that makes way (Pause, read-aloud, sentence audio) continues later where it was. Updating needs `install-local` and `pull-speakers` (step 10) in each Windows account; an older worker never asks for speaker jobs.
 
+- **Voices for other languages** (worker 1.7.0): books in English are read by a second program (audio.cpp, image `ttsu-voices:1`; see [Voices for other languages](#voices-for-other-languages-170)); Japanese books keep the program above, unchanged. The server gives a book in another language only to 1.7.0 or later. It also writes down what is said in a new voice clip in such a language (SubPlz's recognition).
+
 The worker only asks for the kinds of job whose program is on this PC: without the TTS program it still makes subtitles, and the other way round.
 
 SubPlz runs like a manual run:
@@ -95,6 +97,21 @@ After a worker update that changes `tts\` (the image tag in `TTS_IMAGE` changes,
 
 Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster than real time, so a 10-hour audiobook takes about an hour and a half; the first chapter of a job waits 1–2 minutes while the model loads. The desktop's other programs share the GPU's memory; a model call that runs out of memory is retried in smaller batches (`ttsBatchSize`).
 
+## Voices for other languages (1.7.0)
+
+Qwen3 TTS 1.7B, OmniVoice and Higgs Audio v3 read English. They run in an image built on this PC from `app\voices\` (audio.cpp 0.9.9, pinned by digest), in **each** Windows account (an 8 GB download the first time):
+
+```
+node C:\ttsu-worker\app\main.js build-voices
+```
+
+Then `check` should also say `OK  Other languages' voices on the PC`. It takes the same commands and files as the Japanese program (`run`, `serve`, `check`), so everything about jobs, the voice kept loaded, Pause and Stop is the same. What differs:
+
+- A model is one file, downloaded into `ttsModelsDir` the first time it is used and copied into the Docker volume `ttsu-voice-models`: from a Windows folder it loaded in 70 to 306 s, from the volume in seconds.
+- A voice is always a clip with its words (**Settings > Audiobooks > Voices**). With a part of the words missing a model speaks on without end or skips text.
+- So every sentence's length is checked: too long or too short for its letters is read again with another seed, and after 3 tries the job stops and names the sentence.
+- After an update that changes `voices\` (the tag in `VOICES_IMAGE`), run `build-voices` again in each account.
+
 ## Using it
 
 - Use **Settings > Audiobooks > Subtitles made on the PC** in the reader to see whether the worker is online, any problem it reports (for example "Docker Desktop is not running"), and the waiting and running jobs. The **Pause** switch is also there. A paused worker takes no new job; a running subtitle job finishes unless you stop it, and an audiobook stops after its current chapter and continues later with the next one.
@@ -132,6 +149,8 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 | ttsImage                 | `ttsu-irodori:3`                          | The TTS program's image (built by `build-tts`)                   |
 | ttsModelsDir             | `C:\Data\LLM\Models\ttsu-reader-tts`      | TTS models, shared by every Windows account                      |
 | ttsBatchSize             | 8                                         | Sentences per model call (more is faster, needs more GPU memory) |
+| voicesImage              | `ttsu-voices:1`                           | The program for other languages' voices (`build-voices`)         |
+| voicesFastVolume         | `ttsu-voice-models`                       | Docker volume with those models' copies                          |
 | ocrModelsDir             | `C:\Data\LLM\Models\ttsu-reader-ocr`      | Page reading models, shared by every Windows account             |
 | ocrFastVolume            | `ttsu-ocr-models`                         | Docker volume with the models' copies (`ocr-models`)             |
 | ocrStepMaxMinutes        | 60                                        | A page reading step that shows no progress for this long stops   |
@@ -151,4 +170,4 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 
 - `npx -y pnpm@9.15.9 --filter ttsu-gpu-worker build` compiles `src/` to `dist/` (Node 22 built-ins only, no dependencies).
 - The tests are in the storage server, because they run the worker against a real server: `apps/storage-server/tests/wp16-worker.test.ts` and `wp17-worker.test.ts`. They use a fake `docker` (`tests/fixtures/wp16/fake-docker.cjs`, `tests/fixtures/wp17/fake-tts-docker.cjs`).
-- `tts/`: the TTS program (`Dockerfile`, `ttsu_tts.py`, `kana.py`). `ttsu_tts.py sample --spec` made the model-choice samples (step A); `run --job` is what the worker runs for a job; `serve` is the voice kept loaded (requests on stdin, see `cmd_serve`).
+- `tts/`: the TTS program (`Dockerfile`, `ttsu_tts.py`, `kana.py`). `ttsu_tts.py sample --spec` made the model-choice samples (step A); `run --job` is what the worker runs for a job; `serve` is the voice kept loaded (requests on stdin, see `cmd_serve`). `voices/`: the same for other languages (`ttsu_voices.py`).

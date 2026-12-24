@@ -69,10 +69,10 @@
   $: chosen = voices.filter((v) => v.id === voiceId || v.id === dialogueVoiceId);
   $: wordless = language === 'ja' ? undefined : chosen.find((v) => !v.words);
   $: sameText = global
-    ? `Same as in Settings > Audiobooks (${global.voiceName ?? 'a deleted voice'}${
+    ? `From Settings: ${global.voiceName ?? 'a deleted voice'}${
         global.dialogueVoiceId ? `, dialogue ${global.dialogueVoiceName ?? 'a deleted voice'}` : ''
-      }, ${global.modelLabel ?? 'a removed model'})`
-    : 'Same as in Settings > Audiobooks (off)';
+      }, ${global.modelLabel ?? 'a removed model'}`
+    : 'From Settings: off';
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {

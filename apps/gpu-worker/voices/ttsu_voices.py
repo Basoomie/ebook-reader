@@ -46,15 +46,32 @@ PORT = int(os.environ.get("TTSU_AUDIOCPP_PORT", "8971"))
 OUT_RATE = 48000
 FAST = Path(os.environ.get("TTSU_FAST", "/fast"))
 
-# source -> audio.cpp's family and task, the file, and whether it takes a language.
+# source -> audio.cpp's family and task, the file, whether it takes a language, and its sound
+# steps per second (what "max_tokens" counts; None: the model sets the length itself).
 MODELS = {
     "audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF": (
-        "qwen3_tts", "tts", "qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", True),
+        "qwen3_tts", "tts", "qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", True, 12.5),
     "audio-cpp/audio.cpp-gguf/OmniVoice-GGUF": (
-        "omnivoice", "clon", "omnivoice-q8_0.gguf", True),
+        "omnivoice", "clon", "omnivoice-q8_0.gguf", True, None),
     "audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF": (
-        "higgs_audio_tts", "clon", "higgs-audio-v3-tts-4b-q8_0.gguf", False),
+        "higgs_audio_tts", "clon", "higgs-audio-v3-tts-4b-q8_0.gguf", False, 25.0),
 }
+
+# A sentence whose sound can't be right is read again with the next seed. In 3,311 sentences read
+# by these models none took longer than 3 s + letters / 8, and none was faster than 20 letters a
+# second except one that was skipped. A model does go wrong this way when the clip's words are not
+# what the clip says: it speaks on without end, or skips the sentence (measured 2026-12-24).
+# Letters of an alphabet: a language written in syllables or words needs limits of its own.
+TRIES = 3
+
+
+def longest_seconds(text: str) -> float:
+    return 6 + len(text) / 6
+
+
+def shortest_seconds(text: str) -> float:
+    letters = sum(ch.isalnum() for ch in text)
+    return letters / 30 if letters >= 12 else 0.0
 
 
 def log(msg: str) -> None:
@@ -156,6 +173,7 @@ class Voices:
         self.child: subprocess.Popen | None = None
         self.key: tuple[str, str] | None = None
         self.takes_language = False
+        self.steps: float | None = None
         self.language = "en"
 
     def stop(self) -> None:
@@ -177,7 +195,7 @@ class Voices:
         t1 = time.monotonic()
         log("stage loading")
         file = fast_copy(file, models_dir)
-        family, task, _, self.takes_language = MODELS[source]
+        family, task, _, self.takes_language, self.steps = MODELS[source]
         config = {
             "host": "127.0.0.1", "port": PORT, "backend": "cuda", "lazy_load": False,
             "max_loaded_models": 1, "ui": False,
@@ -211,15 +229,32 @@ class Voices:
 
     def say(self, text: str, clip: str, words: str, seed: int) -> tuple[array.array, int]:
         """One sentence: its samples (16-bit, one channel) and their rate."""
+        for n in range(TRIES):
+            got = self.ask(text, clip, words, seed + n)
+            if got is not None:
+                seconds = len(got[0]) / got[1]
+                if shortest_seconds(text) <= seconds < longest_seconds(text) - 0.2:
+                    return got
+            print(f"length wrong, try {n + 1}: {'no end' if got is None else round(seconds, 1)} "
+                  f"for {len(text)} letters", file=sys.stderr, flush=True)
+        raise RuntimeError(
+            f"The voice could not read “{text[:60]}{'…' if len(text) > 60 else ''}” in {TRIES} "
+            "tries. Check that its words (Settings > Audiobooks > Voices) are everything said in "
+            "its clip")
+
+    def ask(self, text: str, clip: str, words: str, seed: int) -> tuple[array.array, int] | None:
+        """One try; None: the model reached the longest length without an end."""
         body = {"model": "voice", "input": text, "seed": seed,
                 "voice_ref": {"type": "path", "path": clip}, "reference_text": words}
         if self.takes_language:
             body["language"] = self.language
+        if self.steps:
+            body["max_tokens"] = int(longest_seconds(text) * self.steps)
         req = urllib.request.Request(
             f"http://127.0.0.1:{PORT}/v1/audio/speech", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=600) as res:
+            with urllib.request.urlopen(req, timeout=300) as res:
                 data = res.read()
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", "replace")
@@ -227,6 +262,8 @@ class Voices:
                 raw = json.loads(raw)["error"]["message"]
             except (ValueError, KeyError, TypeError):
                 pass
+            if "max_tokens" in str(raw):
+                return None
             raise RuntimeError(f"The voice model refused a sentence: {str(raw)[:300]}") from None
         except (urllib.error.URLError, OSError):
             if self.child is None or self.child.poll() is not None:
