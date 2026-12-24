@@ -413,7 +413,10 @@ export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'
   thumbPerSecond: 8,
   thumbBackground: true,
   illustrationsTimeoutSeconds: 120,
-  pagesBackground: true,
+  // Off until its cost on the NAS is known (2026-12-24: the first deploy had the live server
+  // stopped for failing its health check twice within minutes of starting; the pass was running
+  // the first time). A book set to the picture reader gets its page list when it is opened.
+  pagesBackground: false,
   pagesPauseMs: 50,
 };
 
