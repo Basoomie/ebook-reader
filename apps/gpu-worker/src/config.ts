@@ -23,6 +23,13 @@ export const PINNED_IMAGE =
 export const TTS_IMAGE = 'ttsu-irodori:3';
 
 /**
+ * The voices of languages other than Japanese (audio.cpp, pinned by digest in its Dockerfile),
+ * built on this PC from apps/gpu-worker/voices (main.js build-voices). Bump the tag whenever that
+ * folder changes.
+ */
+export const VOICES_IMAGE = 'ttsu-voices:1';
+
+/**
  * Season 2 Phase 12 session 5: the speaker model's runtime, llama.cpp's server with CUDA,
  * pinned by digest (ghcr.io/ggml-org/llama.cpp:server-cuda as published 2026-11-16, build
  * 12429, the one measured in step A). Pulled once per Windows account (main.js pull-speakers).
@@ -67,6 +74,10 @@ export interface WorkerSettings {
   requestTimeoutSeconds: number;
   /** WP17: the TTS program's image (built by `main.js build-tts`). */
   ttsImage: string;
+  /** The image of the voices for other languages (built by `main.js build-voices`). */
+  voicesImage: string;
+  /** The Docker volume with its models' fast copies (made by the program itself). */
+  voicesFastVolume: string;
   /** WP17: TTS models, shared by every Windows account (one folder per model and version). */
   ttsModelsDir: string;
   /** WP17: sentences per model call (more is faster but needs more GPU memory). */
@@ -139,6 +150,8 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   reportSeconds: 10,
   requestTimeoutSeconds: 30,
   ttsImage: TTS_IMAGE,
+  voicesImage: VOICES_IMAGE,
+  voicesFastVolume: 'ttsu-voice-models',
   ttsModelsDir: 'C:\\Data\\LLM\\Models\\ttsu-reader-tts',
   ttsBatchSize: 8,
   ttsChapterMaxMinutes: 120,
@@ -229,6 +242,8 @@ export function parseSettings(raw: unknown): WorkerSettings {
     reportSeconds: num(r, 'reportSeconds', 0.05),
     requestTimeoutSeconds: num(r, 'requestTimeoutSeconds', 1),
     ttsImage: str(r, 'ttsImage'),
+    voicesImage: str(r, 'voicesImage'),
+    voicesFastVolume: str(r, 'voicesFastVolume'),
     ttsModelsDir: str(r, 'ttsModelsDir'),
     ttsBatchSize: Math.max(1, Math.round(num(r, 'ttsBatchSize', 1))),
     ttsChapterMaxMinutes: num(r, 'ttsChapterMaxMinutes', 0.01),

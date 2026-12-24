@@ -1920,8 +1920,14 @@
         const created = new ReadAloudController({
           api: () => readAloudApi,
           bookId: () => readAloudBookId,
-          script: async () =>
-            ReadAloudScript.build(book.elementHtml, book.sections ?? [], book.characters ?? 0),
+          language: () => bookLanguage?.language ?? 'ja',
+          script: async (language) =>
+            ReadAloudScript.build(
+              book.elementHtml,
+              book.sections ?? [],
+              book.characters ?? 0,
+              language
+            ),
           pauses: () => currentPauses(),
           speed: () => usableSpeed($readAloudSpeed$),
           aheadSeconds: () => Math.max(10, Number($readAloudAheadSeconds$) || 60),

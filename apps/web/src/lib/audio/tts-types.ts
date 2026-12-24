@@ -113,6 +113,9 @@ export interface TtsModel {
   supportsDescription: boolean | null;
   supportsClip: boolean | null;
   isDefault: boolean;
+  /** The languages it reads, and those it is chosen first for (absent: an older server, Japanese). */
+  languages?: string[];
+  defaultFor?: string[];
   addedAt: number;
 }
 
@@ -125,6 +128,14 @@ export interface VoicePreset {
   modelSource: string | null;
   clipSeconds: number;
   createdAt: number;
+  /** What is spoken in the clip (absent: an older server, Japanese). */
+  language?: string;
+  /** The clip's words: a voice for another language than Japanese is copied together with them. */
+  words?: string | null;
+  /** The PC still has to write them down. */
+  wordsWaiting?: boolean;
+  /** Why it couldn't. */
+  wordsError?: string | null;
 }
 
 export interface VoiceList {
@@ -139,7 +150,7 @@ export interface BookChapters {
 }
 
 /**
- * Season 2 Phase 12: the voice and model the PC reads with, for every book (Settings > Anki)
+ * Season 2 Phase 12: the voice and model the PC reads with, for every book of a language (Settings > Audiobooks)
  * or for one book (its page), as the server shows it.
  */
 export interface VoiceChoice {
@@ -155,13 +166,27 @@ export interface VoiceChoice {
   problem: string | null;
 }
 
+/** The voice for every book in one language (Settings > Audiobooks, "Default voice per language"). */
+export interface LanguageVoice {
+  /** A short code ('ja', 'en') and its name. */
+  language: string;
+  name: string;
+  choice: VoiceChoice | null;
+}
+
 export interface BookVoiceChoices {
   book: VoiceChoice | null;
   global: VoiceChoice | null;
   /** The one used for this book (the book's, else the global one); null = off. */
   effective: (VoiceChoice & { from: 'book' | 'global' }) | null;
   /** The book's language, and why the PC can't do these for it (null: it can). Absent: an older server. */
-  language?: { name: string; noSubtitles: string | null; noTts: string | null };
+  language?: {
+    code?: string;
+    name: string;
+    noSubtitles: string | null;
+    noTts: string | null;
+    noSpeakers?: string | null;
+  };
 }
 
 /** Season 2 Phase 12: a sentence clip the PC reads for Enrich. */

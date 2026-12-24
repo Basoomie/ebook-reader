@@ -71,6 +71,41 @@ export function ttsArgs({
   ];
 }
 
+/** The `docker` arguments of a program for other languages' voices: `run` or `serve`. */
+export function voicesArgs({
+  name,
+  workDir,
+  modelsDir,
+  fastVolume,
+  image,
+  command,
+}: {
+  name: string;
+  workDir: string;
+  modelsDir: string;
+  fastVolume: string;
+  image: string;
+  command: string[];
+}): string[] {
+  return [
+    'run',
+    '--rm',
+    ...(command[0] === 'serve' ? ['-i'] : []),
+    '--gpus',
+    'all',
+    '--name',
+    name,
+    '-v',
+    `${workDir}:/work`,
+    '-v',
+    `${modelsDir}:/models`,
+    '-v',
+    `${fastVolume}:/fast`,
+    image,
+    ...command,
+  ];
+}
+
 /** One "TTSU <kind> <rest>" line of the TTS program. */
 export function parseTtsLine(line: string): { kind: string; rest: string; json: unknown } | null {
   const m = /^TTSU (\S+)\s?(.*)$/.exec(line.trim());
@@ -262,7 +297,7 @@ export async function runTtsJob({
       await api.download(job.id, 'voice', voice, () => undefined);
     }
     // Session 4: the other voices the sentences' segments name (the narration's is voice.wav).
-    const voices: Record<string, { voice: string; seed: number }> = {};
+    const voices: Record<string, { voice: string; seed: number; words?: string }> = {};
     for (const [key, v] of Object.entries(tts.voices ?? {})) {
       if (!/^[a-f0-9]{64}$/.test(v.sha256)) throw new Error('Bad voice id');
       let file = 'voice.wav';
@@ -277,8 +312,14 @@ export async function runTtsJob({
           v.sha256,
         );
       }
-      voices[key] = { voice: `/work/${file}`, seed: v.seed };
+      voices[key] = {
+        voice: `/work/${file}`,
+        seed: v.seed,
+        ...(v.words !== undefined ? { words: v.words } : {}),
+      };
     }
+    // 1.8.0: another language's voice has its own program and is told the language and the words.
+    const other = tts.model.engine === 'audiocpp';
     await fsp.mkdir(s.ttsModelsDir, { recursive: true });
     await fsp.writeFile(
       path.join(jobDir, 'job.json'),
@@ -294,6 +335,7 @@ export async function runTtsJob({
         whole: tts.whole,
         batch: s.ttsBatchSize,
         out: '/work/out',
+        ...(other ? { language: tts.language, words: tts.voice?.words ?? null } : {}),
         chapters: script.chapters satisfies ScriptChapter[],
       }),
       'utf8',
@@ -333,7 +375,16 @@ export async function runTtsJob({
     run = new TtsRun(
       s,
       job.id,
-      ttsArgs({ jobId: job.id, jobDir, modelsDir: s.ttsModelsDir, image: s.ttsImage }),
+      other
+        ? voicesArgs({
+            name: ttsContainerName(job.id),
+            workDir: jobDir,
+            modelsDir: s.ttsModelsDir,
+            fastVolume: s.voicesFastVolume,
+            image: s.voicesImage,
+            command: ['run', '--job', '/work/job.json'],
+          })
+        : ttsArgs({ jobId: job.id, jobDir, modelsDir: s.ttsModelsDir, image: s.ttsImage }),
       (line) => {
         const p = parseTtsLine(line);
         if (!p) return;
@@ -501,6 +552,8 @@ export async function runClipsWithEngine({
       const result = await engine.read({
         sentences: chapter.sentences,
         voiceSha: tts.voice?.sha256 ?? null,
+        words: tts.voice?.words,
+        language: tts.language,
         voices: tts.voices,
         caption: tts.caption,
         seed: tts.seed,

@@ -6,6 +6,8 @@
  *   node C:\ttsu-worker\app\main.js build-tts  build the TTS program's image (WP17), once per
  *                                            Windows account and after each worker update
  *                                            that changes it
+ *   node C:\ttsu-worker\app\main.js build-voices  build the program for other languages' voices
+ *                                            (1.8.0), once per Windows account
  *   node C:\ttsu-worker\app\main.js build-ocr  build the page reading program's images (manga
  *                                            part E), once per Windows account
  *   node C:\ttsu-worker\app\main.js ocr-models  copy the page readers' models into the fast
@@ -181,6 +183,20 @@ async function check(s: WorkerSettings): Promise<boolean> {
       line(false, 'GPU visible to the TTS program', (err as Error).message);
     }
   }
+  // 1.8.0: the program for other languages' voices.
+  if (dockerOk) {
+    try {
+      await docker(['image', 'inspect', '--format', '{{.Id}}', s.voicesImage]);
+      line(true, "Other languages' voices on the PC", s.voicesImage);
+      const out = await docker(
+        ['run', '--rm', '--gpus', 'all', s.voicesImage, 'check'],
+        10 * 60_000,
+      );
+      line(/"cuda": true/.test(out), 'GPU visible to that program', out.trim().split('\n').pop());
+    } catch {
+      line(false, "Other languages' voices on the PC", 'run: node main.js build-voices');
+    }
+  }
   try {
     fs.mkdirSync(s.ttsModelsDir, { recursive: true });
     const probe = path.join(s.ttsModelsDir, `.write-test-${process.pid}`);
@@ -231,18 +247,16 @@ async function check(s: WorkerSettings): Promise<boolean> {
   return ok;
 }
 
-/** WP17: builds the TTS program's image from the tts folder next to the app (docker build). */
-function buildTts(s: WorkerSettings): Promise<number> {
-  const context = path.join(__dirname, 'tts');
+/** Builds an image from a folder next to the app (docker build). */
+function buildImage(s: WorkerSettings, folder: string, image: string, note: string) {
+  const context = path.join(__dirname, folder);
   if (!fs.existsSync(path.join(context, 'Dockerfile'))) {
-    console.error(`No TTS program folder at ${context} (reinstall the worker)`);
+    console.error(`No program folder at ${context} (reinstall the worker)`);
     return Promise.resolve(2);
   }
-  console.log(
-    `Building ${s.ttsImage} from ${context} (about 10 minutes and 9-10 GB the first time)...`,
-  );
-  return new Promise((resolve) => {
-    const child = spawn(s.dockerPath, [...s.dockerPrefixArgs, 'build', '-t', s.ttsImage, context], {
+  console.log(`Building ${image} from ${context} (${note})...`);
+  return new Promise<number>((resolve) => {
+    const child = spawn(s.dockerPath, [...s.dockerPrefixArgs, 'build', '-t', image, context], {
       stdio: 'inherit',
       windowsHide: true,
     });
@@ -252,12 +266,20 @@ function buildTts(s: WorkerSettings): Promise<number> {
     });
     child.on('close', (code) => {
       console.log(
-        code === 0 ? `Built ${s.ttsImage}. Check it with: node main.js check` : 'The build failed.',
+        code === 0 ? `Built ${image}. Check it with: node main.js check` : 'The build failed.',
       );
       resolve(code ?? 1);
     });
   });
 }
+
+/** WP17: the TTS program (Japanese). */
+const buildTts = (s: WorkerSettings) =>
+  buildImage(s, 'tts', s.ttsImage, 'about 10 minutes and 9-10 GB the first time');
+
+/** 1.8.0: the program for other languages' voices. */
+const buildVoices = (s: WorkerSettings) =>
+  buildImage(s, 'voices', s.voicesImage, 'an 8 GB download the first time');
 
 /**
  * Manga part E: builds the page reading program's images from the ocr folder next to the app:
@@ -367,6 +389,9 @@ async function main(): Promise<void> {
   if (command === 'check') {
     process.exit((await check(settings)) ? 0 : 1);
   }
+  if (command === 'build-voices') {
+    process.exit(await buildVoices(settings));
+  }
   if (command === 'build-tts') {
     process.exit(await buildTts(settings));
   }
@@ -380,7 +405,9 @@ async function main(): Promise<void> {
     process.exit(await pullSpeakers(settings));
   }
   if (command !== 'run') {
-    console.error('Usage: node main.js [run|check|build-tts|build-ocr|ocr-models|pull-speakers]');
+    console.error(
+      'Usage: node main.js [run|check|build-tts|build-voices|build-ocr|ocr-models|pull-speakers]',
+    );
     process.exit(2);
   }
   const log = fileLogger(settings.logDir, settings.logMaxMB);

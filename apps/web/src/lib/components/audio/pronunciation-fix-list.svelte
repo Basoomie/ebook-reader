@@ -28,6 +28,8 @@
   export let api: LibraryApi;
   /** null = the global list. */
   export let bookId: string | null;
+  /** What the books of the list are written in. */
+  export let language = 'ja';
   export let entries: PronunciationFix[] = [];
   export let limits: FixLimits | null = null;
   export let checks: Map<number, FixCheck> | null = null;
@@ -60,7 +62,7 @@
     adding = true;
     addError = '';
     try {
-      await api.addPronunciationFix(bookId, ev.detail);
+      await api.addPronunciationFix(bookId, ev.detail, language);
       addForm?.reset();
       dispatch('changed');
     } catch (err) {
@@ -126,6 +128,7 @@
               <PronunciationFixForm
                 initial={{ kind: fix.kind, match: fix.match, reading: fix.reading }}
                 {limits}
+                {language}
                 submitLabel="Save"
                 busy={saving}
                 error={editError}
@@ -138,10 +141,11 @@
               <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <div class="min-w-0 grow basis-60">
                   <div class="break-words text-[15px]">
-                    <span class="font-bold" lang="ja" data-testid="pron-fix-match">{fix.match}</span
+                    <span class="font-bold" lang={language} data-testid="pron-fix-match"
+                      >{fix.match}</span
                     >
                     <span aria-hidden="true">→</span><span class="sr-only">read as</span>
-                    <span lang="ja" data-testid="pron-fix-reading">{fix.reading}</span>
+                    <span lang={language} data-testid="pron-fix-reading">{fix.reading}</span>
                   </div>
                   <div class="text-xs text-c-muted">{kindText(fix)}</div>
                   {#if checks}
@@ -176,7 +180,7 @@
                   </summary>
                   <ul class="grid gap-2 pb-1">
                     {#each checks.get(fix.id)?.examples ?? [] as ex}
-                      <li lang="ja" class="break-words">
+                      <li lang={language} class="break-words">
                         <div>{ex.text}</div>
                         <div class="text-c-muted">→ {ex.reading}</div>
                       </li>
@@ -207,6 +211,7 @@
       <PronunciationFixForm
         bind:this={addForm}
         {limits}
+        {language}
         busy={adding}
         error={addError}
         testid="pron-fix-add"

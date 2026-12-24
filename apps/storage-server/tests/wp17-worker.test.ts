@@ -18,7 +18,7 @@ import {
   type WorkerSettings,
 } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
-import { overallProgress, parseTtsLine, ttsArgs } from '../../gpu-worker/src/tts';
+import { overallProgress, parseTtsLine, ttsArgs, voicesArgs } from '../../gpu-worker/src/tts';
 import { engineArgs } from '../../gpu-worker/src/engine';
 import { Worker } from '../../gpu-worker/src/worker';
 import type { BookScript } from '../src/audio/book-script';
@@ -388,6 +388,44 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
     const status = (await request(t.app).get('/api/v1/gpu-worker').set(t.auth)).body;
     expect(status.problem).toBe('The TTS program is not on the PC (node main.js build-tts)');
     expect(status.ttsImage).toBe(TTS_IMAGE);
+  });
+
+  it('reads an English book with the other program, told the language and the clip’s words', async () => {
+    const t = await workerEnv('no-tts-image');
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    t.e.db.prepare(`UPDATE libraries SET language = 'en'`).run();
+    const voice = await t.addVoice();
+    await request(t.app)
+      .patch(`/api/v1/voices/${voice.id}`)
+      .set(t.auth)
+      .send({ words: 'Good evening.' });
+    const qwen = t.models.defaultModel('en')!;
+    const started = await t.startBook(HITSUJI, { voiceId: voice.id, modelId: qwen.id });
+    expect(started.status, JSON.stringify(started.body)).toBe(202);
+    const id = started.body.job.id as number;
+    // The Japanese program is missing: this job needs only its own.
+    await t.worker.tick();
+    await t.tts.idle();
+    expect(await t.latestBook(HITSUJI), JSON.stringify(t.log.lines)).toMatchObject({
+      state: 'done',
+      linked: true,
+    });
+    expect(t.calls().find((c) => c[0] === 'run')).toEqual(
+      voicesArgs({
+        name: `ttsu-tts-${id}`,
+        workDir: path.join(t.s.workDir, `job-${id}`),
+        modelsDir: t.modelsDir,
+        fastVolume: 'ttsu-voice-models',
+        image: 'ttsu-voices:1',
+        command: ['run', '--job', '/work/job.json'],
+      }),
+    );
+    expect(t.jobJson(1)).toMatchObject({
+      model: { source: qwen.source, revision: qwen.revision },
+      language: 'en',
+      words: 'Good evening.',
+      voices: { narration: { words: 'Good evening.' } },
+    });
   });
 
   it('deletes the files of models removed from the list, and nothing else', async () => {

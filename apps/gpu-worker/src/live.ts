@@ -145,6 +145,8 @@ export class LiveReader {
       const reading = engine.read({
         sentences: batch.sentences,
         voiceSha: a.session.voice.sha256,
+        words: a.session.voice.words,
+        language: a.session.language,
         voices: a.session.voices,
         caption: null,
         seed: a.session.seed,

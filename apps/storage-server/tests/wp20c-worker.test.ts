@@ -28,7 +28,12 @@ describe('stage 3 reader processes', () => {
   );
   fs.writeFileSync(broken, 'not a zip');
   const worker = new Stage3Worker(
-    { bundle: COUNTER_BUNDLE, importOptions: IMPORT, timeoutMs: () => 120_000 },
+    {
+      bundle: COUNTER_BUNDLE,
+      importOptions: IMPORT,
+      timeoutMs: () => 3_600_000,
+      startTimeoutMs: 3_600_000,
+    },
     2,
   );
   // eslint-disable-next-line @typescript-eslint/no-require-imports

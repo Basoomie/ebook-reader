@@ -59,7 +59,7 @@ export function startSummaryTest(o: {
       },
       scriptOf: (readerId) => {
         if (!owner) throw new Error('no user');
-        return o.tts.bookScript(owner, readerId);
+        return o.tts.bookScript(owner, readerId, 'ja');
       },
       log: (m) => console.log(m),
     });

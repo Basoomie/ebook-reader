@@ -29,6 +29,8 @@ export interface FixEntry {
   match: string;
   reading: string;
   createdAt: number;
+  /** A book in a language with spaces: a word is matched whole, also with a capital. */
+  whole?: boolean;
 }
 
 export interface RubyRun {
@@ -79,7 +81,14 @@ export class FixRuleError extends Error {
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The entry's regex (global, Unicode). */
-export function entryRegExp(entry: Pick<FixEntry, 'kind' | 'match'>): RegExp {
+export function entryRegExp(entry: Pick<FixEntry, 'kind' | 'match' | 'whole'>): RegExp {
+  if (entry.kind === 'word' && entry.whole) {
+    // "lead" also fixes "Lead" and "LEAD"; a word typed with a capital fixes only itself.
+    const any = entry.match === entry.match.toLowerCase();
+    const before = /^[\p{L}\p{N}]/u.test(entry.match) ? '(?<![\\p{L}\\p{N}])' : '';
+    const after = /[\p{L}\p{N}]$/u.test(entry.match) ? '(?![\\p{L}\\p{N}])' : '';
+    return new RegExp(`${before}${escapeRegExp(entry.match)}${after}`, any ? 'giu' : 'gu');
+  }
   return new RegExp(entry.kind === 'word' ? escapeRegExp(entry.match) : entry.match, 'gu');
 }
 

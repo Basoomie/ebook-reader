@@ -295,9 +295,11 @@ describe('the worker against the server', () => {
         image: PINNED_IMAGE,
       }),
     );
-    // WP17: image checks (SubPlz, then the TTS program; session 5: the speaker program).
+    // WP17: image checks (SubPlz, then the TTS program; session 5: the speaker program;
+    // 1.7.0: other languages' voices).
     expect(t.calls().map((c) => c[0])).toEqual([
       'info',
+      'image',
       'image',
       'image',
       'image',

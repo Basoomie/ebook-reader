@@ -32,6 +32,13 @@ fs.mkdirSync(ttsTarget);
 for (const name of ['Dockerfile', 'ttsu_tts.py', 'kana.py']) {
   fs.copyFileSync(path.join(here, 'tts', name), path.join(ttsTarget, name));
 }
+// 1.7.0: the program for other languages' voices, for build-voices.
+const voicesTarget = path.join(app, 'voices');
+fs.rmSync(voicesTarget, { recursive: true, force: true });
+fs.mkdirSync(voicesTarget);
+for (const name of ['Dockerfile', 'ttsu_voices.py']) {
+  fs.copyFileSync(path.join(here, 'voices', name), path.join(voicesTarget, name));
+}
 // Manga part E: the page reading program's build folder, for build-ocr.
 const ocrTarget = path.join(app, 'ocr');
 fs.rmSync(ocrTarget, { recursive: true, force: true });

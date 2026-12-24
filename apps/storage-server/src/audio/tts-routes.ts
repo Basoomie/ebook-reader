@@ -87,7 +87,9 @@ const modelView = (m: TtsModel) => ({
   note: m.note,
   supportsDescription: m.supportsDescription,
   supportsClip: m.supportsClip,
-  isDefault: m.isDefault,
+  isDefault: m.defaultFor.length > 0,
+  languages: m.languages,
+  defaultFor: m.defaultFor,
   addedAt: m.addedAt,
 });
 
@@ -99,6 +101,11 @@ const voiceView = (v: Voice) => ({
   modelSource: v.modelSource,
   clipSeconds: v.clipSeconds,
   createdAt: v.createdAt,
+  language: v.language,
+  words: v.words,
+  /** The PC still has to write the words down, or couldn't. */
+  wordsWaiting: v.wordsWanted && !v.words && !v.wordsError,
+  wordsError: v.wordsError,
 });
 
 async function sendFile(res: express.Response, file: string, type: string): Promise<void> {
@@ -125,6 +132,7 @@ export function createTtsWorkerRouter(db: Database.Database, options: TtsOptions
   router.use('/worker/jobs/:id/chapters', requireWorker(db));
   router.use('/worker/jobs/:id/release', requireWorker(db));
   router.use('/worker/models', requireWorker(db));
+  router.use('/worker/voices', requireWorker(db));
 
   router.get(
     '/worker/jobs/:id/script',
@@ -197,6 +205,39 @@ export function createTtsWorkerRouter(db: Database.Database, options: TtsOptions
         dir: modelDirName(m.source, m.revision),
       })),
     });
+  });
+
+  // 1.8.0: clips whose words the PC writes down while it is idle.
+  router.get('/worker/voices/wordless', (_req, res) => {
+    res.json({
+      voices: (options.voices?.wordless() ?? []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        sha256: v.sha256,
+        language: v.language,
+      })),
+    });
+  });
+
+  router.get(
+    '/worker/voices/:id/clip',
+    asyncHandler(async (req, res) => {
+      const voices = voicesOr503(options);
+      const voice = voices.wordless().find((v) => v.id === req.params.id);
+      const rel = voice ? voices.clipRelative(voice.id) : null;
+      const st = rel ? await voices.store.stat(rel) : null;
+      if (!rel || !st) throw new ApiError(404, 'not_found', 'No such clip');
+      res.set('Content-Length', String(st.size));
+      await sendFile(res, voices.store.resolve(rel), 'audio/wav');
+    }),
+  );
+
+  router.post('/worker/voices/:id/words', (req, res) => {
+    const saved = voicesOr503(options).heard(
+      req.params.id,
+      (req.body ?? {}) as Record<string, unknown>,
+    );
+    res.json({ ok: saved });
   });
 
   router.post('/worker/models/capabilities', (req, res) => {
@@ -326,8 +367,10 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
         voices.addClip(user.id, tmp, {
           name: typeof req.query.name === 'string' ? req.query.name : undefined,
           consent: req.query.consent === '1' || req.query.consent === 'true',
+          language: req.query.language,
         }),
       );
+      if (voice.wordsWanted) options.tts?.wake();
       res.status(201).json({ voice: voiceView(voice) });
     }),
   );
@@ -346,6 +389,23 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
       await sendFile(res, voices.store.resolve(rel), 'audio/wav');
     }),
   );
+
+  /** Corrects the words of a clip ({ words }), or asks the PC again ({ words: null }). */
+  router.patch('/voices/:id', (req, res) => {
+    const voices = voicesOr503(options);
+    const { user } = getAuth(res);
+    const { words } = body(req);
+    if (words === undefined) throw new ApiError(400, 'invalid_words', 'Type what is said');
+    let voice: Voice | null;
+    try {
+      voice = voices.setWords(user.id, req.params.id, words);
+    } catch (err) {
+      rethrow(err);
+    }
+    if (!voice) throw new ApiError(404, 'not_found', 'No such voice');
+    if (voice.wordsWanted) options.tts?.wake();
+    res.json({ voice: voiceView(voice) });
+  });
 
   router.delete(
     '/voices/:id',

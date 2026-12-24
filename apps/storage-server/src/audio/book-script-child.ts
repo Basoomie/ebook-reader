@@ -2,7 +2,7 @@
  * WP17: reads one book's text for a generated audiobook (book-script.ts) in its own
  * short-lived process, like the character counter (jsdom's globals and memory stay away
  * from the server). Argument: the counter bundle. Message in: { file, options,
- * maxSentence }. Message out: { ok: true, script } or { ok: false, message }. Exits after.
+ * maxSentence, language? }. Message out: { ok: true, script } or { ok: false, message }. Exits after.
  * The EPUB is opened read-only (calibre/source-fs).
  */
 import { openSourceBlob } from '../calibre/source-fs';
@@ -11,7 +11,7 @@ interface ScriptModule {
   bookScriptForServer(
     epub: unknown,
     options: unknown,
-    scriptOptions: { maxSentence?: number },
+    scriptOptions: { maxSentence?: number; language?: string },
   ): Promise<unknown>;
 }
 
@@ -19,6 +19,7 @@ interface Request {
   file: string;
   options: unknown;
   maxSentence: number;
+  language?: string;
 }
 
 function reply(message: unknown): Promise<void> {
@@ -40,6 +41,7 @@ process.once('message', (req: Request) => {
       close = source.close;
       const script = await bundle.bookScriptForServer(source.blob, req.options, {
         maxSentence: req.maxSentence,
+        ...(req.language ? { language: req.language } : {}),
       });
       await reply({ ok: true, script });
     } catch (err) {
