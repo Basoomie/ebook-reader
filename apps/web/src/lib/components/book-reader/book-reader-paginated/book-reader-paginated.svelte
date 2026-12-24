@@ -13,6 +13,10 @@
   import { logger } from '$lib/data/logger';
   import {
     disableWheelNavigation$,
+    einkMode$,
+    mouseDragPageTurn$,
+    pageCurlDuration$,
+    pageTurnAnimation$,
     selectionToBookmarkEnabled$,
     skipKeyDownListener$,
     swipeThreshold$
@@ -55,6 +59,10 @@
     type ReadingPlace
   } from '../reading-place';
   import { layoutSettled } from '../relayout';
+  import { isPointOverText } from '../mouse-drag';
+  import { dragProgress, dragTurnsPage } from '../page-curl/drag';
+  import { PageCurl, type TurnStep } from '../page-curl/page-curl';
+  import { clampPageCurlDuration } from '$lib/data/page-turn-animation';
 
   export let htmlContent: string;
 
@@ -222,6 +230,40 @@
 
   const destroy$ = new Subject<void>();
 
+  const pageCurl = new PageCurl({
+    text: () => scrollEl,
+    enabled: () =>
+      curlOn && allowDisplay && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    verticalMode: () => verticalMode,
+    duration: () => clampPageCurlDuration($pageCurlDuration$),
+    colors: () => ({ paper: backgroundColor, ink: fontColor }),
+    canPeek: (step) => !!concretePageManager?.canPeek(step),
+    peek: (step) => concretePageManager?.peek(step),
+    endPeek: () => concretePageManager?.endPeek(),
+    turn: (step) => concretePageManager?.flipPage(step)
+  });
+
+  /** A finger (or the mouse) that may take the page for the page curl. */
+  let pageDrag:
+    | {
+        id: number;
+        x: number;
+        y: number;
+        at: number;
+        lastX: number;
+        lastAt: number;
+        speed: number;
+        step: TurnStep | 0;
+      }
+    | undefined;
+
+  /** The page curl took the last drag: the swipe and mouse-drag turns leave it alone. */
+  let dragTaken = false;
+
+  let swallowClickUntil = 0;
+
+  let pageSurround: Element | undefined;
+
   $: bookmarkData.then((data) => {
     useExploredCharCount = false;
     updateBookmarkScreen(data);
@@ -230,6 +272,13 @@
   $: if (width) width$.next(width);
 
   $: if (height) height$.next(height);
+
+  // Off is the reader as it always was: nothing of the curl runs or listens.
+  $: curlOn = $pageTurnAnimation$ === 'curl' && !$einkMode$;
+
+  $: markPageHeld(scrollEl?.parentElement, curlOn);
+
+  $: stopCurlBefore(width, height, verticalMode, htmlContent, curlOn);
 
   $: columnCount = verticalMode ? 1 : pageColumns || Math.ceil(width / 1000);
 
@@ -263,6 +312,9 @@
         pageChange$,
         sectionRenderComplete$
       );
+      concretePageManager.turnByUser = (step, y) => pageCurl.turn(step, y);
+      concretePageManager.dragTaken = () => dragTaken;
+      concretePageManager.beforeMove = () => pageCurl.interrupt();
       pageManager = concretePageManager;
     }
   }
@@ -425,6 +477,8 @@
   /** Experimental Code - May be removed or changed any time without warning */
 
   onDestroy(() => {
+    pageCurl.destroy();
+    pageSurround?.classList.remove('ttu-page-held');
     lateFonts.destroy();
     stopServerFontWait?.();
     document.removeEventListener('ttu-action', handleAction, false);
@@ -527,7 +581,7 @@
       if (!ev.deltaX) {
         multiplier = ev.deltaY < 0 ? -1 : 1;
       }
-      concretePageManager?.flipPage(multiplier as -1 | 1);
+      pageCurl.turn(multiplier as TurnStep);
     });
 
   function updateAfterCustomReadingPointUpdate(updatedCustomReadingPosition: Range | undefined) {
@@ -687,6 +741,8 @@
 
   /** Lays the section out again around what the page showed, when the font moved the text. */
   function onFontLanded(shown: ReturnType<typeof lookAtScreen>) {
+    pageCurl.interrupt();
+
     // Not measured yet, or about to be laid out for a new look: that uses this font.
     if (!calculator?.isMeasured || placeKeeper.holding) return;
 
@@ -709,6 +765,8 @@
 
   /** Remembers what the screen shows, before a new look or font changes the layout. */
   export function holdPlace() {
+    pageCurl.interrupt();
+
     const root = scrollEl;
 
     if (!root || !calculator?.isMeasured || !allowDisplay) return;
@@ -724,6 +782,7 @@
   export async function relayout(waitForFonts = true) {
     if (!calculator || !concretePageManager) return;
 
+    pageCurl.interrupt();
     placeKeeper.settling();
     const target = previousIntendedCount || exploredCharCount;
     await layoutSettled(waitForFonts);
@@ -821,12 +880,144 @@
     }
   }
 
+  /** The blank space around the text belongs to the page too; scroll mode shares its element. */
+  function markPageHeld(parent: Element | null | undefined, held: boolean) {
+    if (!parent) return;
+    pageSurround = parent;
+    parent.classList.toggle('ttu-page-held', held);
+  }
+
+  function stopCurlBefore(..._layout: unknown[]) {
+    pageCurl.interrupt();
+  }
+
+  /** The book's page: its text, the blank space around it, and the strips at its edges. */
+  function isPage(target: EventTarget | null) {
+    return (
+      target instanceof Element &&
+      (target === document.body ||
+        target === document.documentElement ||
+        target === scrollEl?.parentElement ||
+        !!target.closest('.book-content, [data-ttu-page-edge]'))
+    );
+  }
+
+  function onPointerDown(ev: PointerEvent) {
+    const second = pageDrag && ev.pointerId !== pageDrag.id;
+
+    if (second || !ev.isPrimary) {
+      // A second finger: not a page turn.
+      if (pageDrag?.step) pageCurl.release(false);
+      pageDrag = undefined;
+      return;
+    }
+
+    dragTaken = false;
+    pageDrag = undefined;
+
+    if (!curlOn || $skipKeyDownListener$ || !isPage(ev.target)) return;
+
+    // The mouse selects text: it takes the page only from blank space, as mouse-drag turns do.
+    if (
+      ev.pointerType === 'mouse' &&
+      (ev.button !== 0 ||
+        ev.altKey ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.shiftKey ||
+        !$mouseDragPageTurn$ ||
+        isPointOverText(document, ev.clientX, ev.clientY))
+    ) {
+      return;
+    }
+
+    pageDrag = {
+      id: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      at: ev.timeStamp,
+      lastX: ev.clientX,
+      lastAt: ev.timeStamp,
+      speed: 0,
+      step: 0
+    };
+  }
+
+  function onPointerMove(ev: PointerEvent) {
+    const drag = pageDrag;
+    if (!drag || ev.pointerId !== drag.id) return;
+
+    const dx = ev.clientX - drag.x;
+    const dy = ev.clientY - drag.y;
+
+    if (ev.timeStamp > drag.lastAt) {
+      drag.speed = (ev.clientX - drag.lastX) / (ev.timeStamp - drag.lastAt);
+      drag.lastX = ev.clientX;
+      drag.lastAt = ev.timeStamp;
+    }
+
+    // Vertical text goes on to the right, horizontal text to the left.
+    const onwards = verticalMode ? 1 : -1;
+
+    if (!drag.step) {
+      if (Math.abs(dx) <= Math.max(10, $swipeThreshold$) || Math.abs(dx) <= Math.abs(dy)) return;
+
+      const selection = window.getSelection();
+      const step: TurnStep = dx * onwards > 0 ? 1 : -1;
+
+      // Text being selected, or a chapter's first or last page: the usual swipe decides.
+      if ((selection && !selection.isCollapsed) || !pageCurl.hold(step, drag.y)) {
+        pageDrag = undefined;
+        return;
+      }
+
+      drag.step = step;
+      dragTaken = true;
+    }
+
+    const way = onwards * drag.step;
+    pageCurl.drag(dragProgress(dx * way, drag.step, window.innerWidth), dy);
+  }
+
+  function onPointerEnd(ev: PointerEvent) {
+    const drag = pageDrag;
+    if (!drag || ev.pointerId !== drag.id) return;
+
+    pageDrag = undefined;
+    if (!drag.step) return;
+
+    const way = (verticalMode ? 1 : -1) * drag.step;
+    const dx = (ev.clientX - drag.x) * way;
+
+    swallowClickUntil = performance.now() + 400;
+    pageCurl.release(
+      ev.type === 'pointerup' &&
+        dragTurnsPage({
+          dx,
+          dy: ev.clientY - drag.y,
+          speed: drag.speed * way,
+          progress: dragProgress(dx, drag.step, window.innerWidth),
+          durationMs: ev.timeStamp - drag.at,
+          swipeThreshold: $swipeThreshold$
+        })
+    );
+  }
+
+  /** Letting go of the page isn't a tap on what lies under the finger. */
+  function onClickCapture(ev: MouseEvent) {
+    if (performance.now() >= swallowClickUntil) return;
+
+    swallowClickUntil = 0;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
   function onSwipe(ev: CustomEvent<{ direction: 'top' | 'right' | 'left' | 'bottom' }>) {
-    if (!concretePageManager || $skipKeyDownListener$) return;
+    if (!concretePageManager || $skipKeyDownListener$ || dragTaken) return;
     if (ev.detail.direction !== 'left' && ev.detail.direction !== 'right') return;
     const swipeLeft = ev.detail.direction === 'left';
     const nextPage = verticalMode ? !swipeLeft : swipeLeft;
-    concretePageManager.flipPage(nextPage ? 1 : -1);
+    pageCurl.turn(nextPage ? 1 : -1);
   }
 
   function onKeydown(ev: KeyboardEvent) {
@@ -843,17 +1034,17 @@
     switch (ev.code) {
       case 'ArrowLeft':
       case 'KeyA':
-        concretePageManager[verticalMode ? 'nextPage' : 'prevPage']();
+        pageCurl.turn(verticalMode ? 1 : -1);
         break;
       case 'ArrowRight':
       case 'KeyD':
-        concretePageManager[verticalMode ? 'prevPage' : 'nextPage']();
+        pageCurl.turn(verticalMode ? -1 : 1);
         break;
       case 'ArrowUp':
-        concretePageManager.prevPage();
+        pageCurl.turn(-1);
         break;
       case 'ArrowDown':
-        concretePageManager.nextPage();
+        pageCurl.turn(1);
         break;
       default:
     }
@@ -918,6 +1109,7 @@
   class:ttu-apply-justification={enableTextJustification}
   class:ttu-text-wrap-pretty={enableTextWrapPretty}
   class:ttu-own-paragraphs={$bookLook$.language !== 'ja'}
+  class:ttu-page-held={curlOn}
   class="book-content m-auto"
   use:swipe={{ timeframe: 500, minSwipeDistance: $swipeThreshold$, touchAction: 'pan-y' }}
   on:swipe={onSwipe}
@@ -952,6 +1144,11 @@
 <!-- The on-screen keyboard's resize isn't one: the page keeps its size (on-screen-keyboard.ts). -->
 <svelte:window
   on:keydown={onKeydown}
+  on:pointerdown={onPointerDown}
+  on:pointermove={onPointerMove}
+  on:pointerup={onPointerEnd}
+  on:pointercancel={onPointerEnd}
+  on:click|capture={onClickCapture}
   on:resize={() => {
     if (!keyboardMayBeOpen(window)) isResizing = true;
   }}

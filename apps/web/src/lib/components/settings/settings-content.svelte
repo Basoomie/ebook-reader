@@ -105,6 +105,13 @@
     pictureReaderPagesAhead$,
     type PictureFit
   } from '$lib/picture-reader/settings';
+  import {
+    PAGE_CURL_DURATION,
+    clampPageCurlDuration,
+    pageCurlBlock,
+    type PageTurnAnimation
+  } from '$lib/data/page-turn-animation';
+  import { supportsPageCurl } from '$lib/components/book-reader/page-curl/page-curl';
   import type { PageDirection } from '$lib/picture-reader/page-list';
   import { BlurMode } from '$lib/data/blur-mode';
   import { dialogManager } from '$lib/data/dialog-manager';
@@ -271,6 +278,10 @@
   export let mouseDragPageTurn: boolean;
 
   export let mouseDragThreshold: number;
+
+  export let pageTurnAnimation: PageTurnAnimation;
+
+  export let pageCurlDuration: number;
 
   export let jumpHistoryLimit: number;
   export let highlightRefindChars: number;
@@ -469,6 +480,20 @@
     { id: 'rtl', text: 'Right to left' },
     { id: 'ltr', text: 'Left to right' }
   ];
+  const optionsForPageTurnAnimation: ToggleOption<PageTurnAnimation>[] = [
+    { id: 'off', text: 'Off' },
+    { id: 'curl', text: 'Page curl' }
+  ];
+
+  // Why pages still turn at once on this device although the page curl is on.
+  $: pageCurlBlockedBy = !browser
+    ? ''
+    : pageCurlBlock({
+        supported: supportsPageCurl(),
+        eink: $einkMode$,
+        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      });
+
   const optionsForPictureFit: ToggleOption<PictureFit>[] = PICTURE_FITS.map((id) => ({
     id,
     text: PICTURE_FIT_LABELS[id]
@@ -770,6 +795,36 @@
       <SettingRow id="tap-to-flip" layout="inline" tags={['pages']} let:labelId>
         <SettingSwitch bind:checked={enableTapEdgeToFlip} labelledby={labelId} />
       </SettingRow>
+      <SettingRow id="page-turn-animation" tags={['pages']} let:labelId>
+        <SettingChoice
+          options={optionsForPageTurnAnimation}
+          bind:value={pageTurnAnimation}
+          labelledby={labelId}
+          testid="settings-page-turn-animation"
+        />
+        <svelte:fragment slot="description">
+          {#if pageTurnAnimation === 'curl' && pageCurlBlockedBy}
+            <p class="mt-1 text-sm font-medium" data-testid="settings-page-curl-blocked">
+              {pageCurlBlockedBy}
+            </p>
+          {/if}
+        </svelte:fragment>
+      </SettingRow>
+      {#if pageTurnAnimation === 'curl'}
+        <SettingRow id="page-curl-duration" child tags={['pages']} let:labelId>
+          <SettingField unit="ms">
+            <input
+              type="number"
+              step="50"
+              min={PAGE_CURL_DURATION.min}
+              max={PAGE_CURL_DURATION.max}
+              aria-labelledby={labelId}
+              bind:value={pageCurlDuration}
+              on:blur={() => (pageCurlDuration = clampPageCurlDuration(pageCurlDuration))}
+            />
+          </SettingField>
+        </SettingRow>
+      {/if}
       <SettingRow id="swipe-threshold" let:labelId>
         <SettingField unit="px">
           <input
