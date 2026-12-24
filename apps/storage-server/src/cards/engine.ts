@@ -75,6 +75,10 @@ import {
   SUPPORT_CHAPTER_SPEC,
   SUPPORT_SPEC,
   WRITE_SPEC,
+  IDEA_WRITE_SPEC,
+  WORTH_SPEC,
+  type WorthCard,
+  type WorthVerdict,
   type AnswerStatus,
   type JudgeVerdict,
   type NoItems,
@@ -88,7 +92,7 @@ import {
 import type { Card, Fact, LeftOut } from './types';
 
 /** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
-export type CardSetup = 'two' | 'mixed' | 'opus' | 'best';
+export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas';
 export interface CardSetupConf {
   label: string;
   /** Who reads the book into facts (one or two). */
@@ -106,6 +110,10 @@ export interface CardSetupConf {
   writer: ModelRole;
   /** Who answers the cards' questions from the passages and judges the cards. */
   checker: ModelRole;
+  /** Ideas first: the writer picks what is worth knowing and writes one card per idea. */
+  ideas?: boolean;
+  /** Who reads each finished card alone and decides whether it is worth studying (none when not given). */
+  worth?: ModelRole;
 }
 export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
   two: {
@@ -141,6 +149,21 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     pairer: null,
     writer: 'gpt-6.1-terra',
     checker: 'opus',
+  },
+  // The user's card rules of 2026-12-24: the facts and their checks as in "best"; then one card per
+  // thing worth knowing, with its context and terms, and a check of each finished card alone.
+  ideas: {
+    label:
+      'Opus 5.5 reads and rewords; GPT-6 Luna checks the facts; Opus 5.5 picks the ideas, writes one card each, checks the cards and whether each is worth knowing',
+    read: ['opus'],
+    factChecker: 'gpt-6-luna',
+    standing: 'opus',
+    windowChars: 1,
+    pairer: null,
+    writer: 'opus',
+    checker: 'opus',
+    ideas: true,
+    worth: 'opus',
   },
 };
 
@@ -201,6 +224,8 @@ export interface CardRunReport {
   };
   /** The cover check: facts looked at, those with something no card asks, and the cards added. */
   cover: { facts: number; missing: number; cards: number };
+  /** The worth check: cards read alone, those removed, and the terms cards use without explaining. */
+  worth: { judged: number; removed: number; noVerdict: number; terms: string[] };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
     requests: number;
@@ -890,18 +915,20 @@ export async function writeFacts(
   o: CardOptions,
   progress: Progress,
 ): Promise<{ answers: WriteAnswer[]; requests: number; unusable: number }> {
-  const parts = writeGroups(facts, o.factsPerWrite);
+  // Ideas first: a chapter's facts stay together, so an idea meets its evidence and is carded once.
+  const parts = o.ideas
+    ? [...new Set(facts.map((f) => f.chapter))].map((c) => facts.filter((f) => f.chapter === c))
+    : writeGroups(facts, o.factsPerWrite);
   const out = { answers: [] as WriteAnswer[], requests: 0, unusable: 0 };
   let done = 0;
   const write = async (part: Fact[], key: string): Promise<WriteAnswer[]> => {
     out.requests++;
-    const a = await ask(
-      d,
-      WRITE_SPEC,
-      writer,
-      `${b.key}|${label}|${key}`,
-      writeEvidence(b, book, part),
-    );
+    const a = o.ideas
+      ? await ask(d, IDEA_WRITE_SPEC, writer, `${b.key}|${label}|${key}`, {
+          ...writeEvidence(b, book, part),
+          remarks: o.remarks,
+        })
+      : await ask(d, WRITE_SPEC, writer, `${b.key}|${label}|${key}`, writeEvidence(b, book, part));
     if (a.state !== 'blocked' && (a.state !== 'answered' || !a.answer)) {
       const halves = writeGroups(part, Math.ceil(part.length / 2));
       if (halves.length > 1) {
@@ -1125,6 +1152,54 @@ export async function rewriteRefused(
   return out;
 }
 
+/** The worth check: `role` reads each card alone, as the reader will, and says whether it is worth studying. */
+export async function judgeWorth(
+  d: EngineDeps,
+  b: CardBookInput,
+  cards: WorthCard[],
+  role: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<Map<string, WorthVerdict>> {
+  const out = new Map<string, WorthVerdict>();
+  const ids = new Set(cards.map((c) => c.id));
+  const parts: {
+    key: string;
+    evidence: {
+      title: string;
+      author: string;
+      cards: WorthCard[];
+      remarks: CardOptions['remarks'];
+    };
+  }[] = [];
+  for (let i = 0; i < cards.length; i += o.perRequest)
+    parts.push({
+      key: `${b.key}|${label}|worth${o.perRequest}.${i / o.perRequest}`,
+      evidence: {
+        title: b.title,
+        author: b.author,
+        cards: cards.slice(i, i + o.perRequest),
+        remarks: o.remarks,
+      },
+    });
+  await askAll(
+    d,
+    WORTH_SPEC,
+    role,
+    parts,
+    refusals,
+    `reading each card alone: is it worth knowing (${role})`,
+    progress,
+    (a) => {
+      for (const v of (a as unknown as { verdicts: WorthVerdict[] }).verdicts)
+        if (ids.has(v.id)) out.set(v.id, v);
+    },
+  );
+  return out;
+}
+
 /** One setup on one book. */
 export async function runCards(
   d: EngineDeps,
@@ -1134,7 +1209,7 @@ export async function runCards(
   options: Partial<CardOptions> = {},
   progress: Progress = () => {},
 ): Promise<CardRun> {
-  const o = { ...DEFAULT_CARD_OPTIONS, ...options };
+  const o = { ...DEFAULT_CARD_OPTIONS, ...options, ideas: !!conf.ideas };
   const asked: Asked[] = [];
   const dd: EngineDeps = {
     ...d,
@@ -1371,11 +1446,12 @@ export async function runCards(
   );
 
   // 5. Refused cards are written again before they are left out.
+  // Ideas first: a refused card is left out (the rewriter follows the earlier card rules).
   const second = await rewriteRefused(
     dd,
     b,
     book,
-    decided.refused,
+    conf.ideas ? [] : decided.refused,
     decided.kept,
     facts,
     writer,
@@ -1390,9 +1466,57 @@ export async function runCards(
   );
   leftOut.push(...decided.leftOut.filter((l) => !savedCards.has(l)));
   leftOut.push(...second.lost.map((x) => x.left));
-  const kept = [...decided.kept, ...second.cards].sort(
+  let kept = [...decided.kept, ...second.cards].sort(
     (x, y) => x.chapter - y.chapter || x.position - y.position,
   );
+
+  // 6. The worth check: each kept card read alone. A card with no verdict is not kept.
+  const worth: CardRunReport['worth'] = { judged: 0, removed: 0, noVerdict: 0, terms: [] };
+  if (conf.worth && kept.length) {
+    const verdicts6 = await judgeWorth(
+      dd,
+      b,
+      kept.map((c) => ({
+        id: c.id,
+        front: c.front,
+        back: c.back,
+        explanation: c.explanation,
+        example: c.example,
+        context: c.context,
+        terms: c.terms ?? '',
+      })),
+      conf.worth,
+      `${tag}|${roles.join('+')}`,
+      o,
+      refusals,
+      progress,
+    );
+    const stay: Card[] = [];
+    const terms = new Set<string>();
+    for (const c of kept) {
+      const v = verdicts6.get(c.id);
+      if (v) worth.judged++;
+      else worth.noVerdict++;
+      if (v?.keep) {
+        stay.push(c);
+        for (const t of v.terms) terms.add(t);
+        continue;
+      }
+      worth.removed++;
+      leftOut.push({
+        step: 'worth',
+        why: v
+          ? `not worth a card: ${v.reason || v.gaps || 'no reason given'}`
+          : 'the worth check gave no verdict',
+        text: c.front,
+        back: c.back,
+        cites: c.cites,
+        chapter: c.chapter,
+      });
+    }
+    kept = stay;
+    worth.terms = [...terms].sort();
+  }
   const quoted = withShownQuotes(
     book,
     kept,
@@ -1450,6 +1574,7 @@ export async function runCards(
       },
       standing,
       cover,
+      worth,
       written: {
         requests: written.requests,
         unusable: written.unusable,

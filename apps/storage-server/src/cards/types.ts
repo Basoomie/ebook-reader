@@ -57,6 +57,7 @@ export interface RawCard {
   explanation: string;
   example: string;
   context: string;
+  terms?: string;
 }
 
 /** A card that passed the code checks, with what travels into Anki. */
@@ -69,6 +70,8 @@ export interface Card {
   explanation: string;
   example: string;
   context: string;
+  /** Ideas-first cards only: the terms the card uses, each with what it means. */
+  terms?: string;
   cites: string[];
   /** Where names and numbers on the card stand that its cited passages don't hold: the checks read these places too. */
   mentions: { chapter: number; start: number; end: number }[];
@@ -83,7 +86,7 @@ export interface Card {
 
 /** A card or fact that was left out, with the reason (nothing disappears silently). */
 export interface LeftOut {
-  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge';
+  step: 'quote' | 'cross-check' | 'writer' | 'code' | 'answer' | 'judge' | 'worth';
   why: string;
   /** What was left out: a fact's text, or a card's front and back. */
   text: string;

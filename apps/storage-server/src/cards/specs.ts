@@ -670,6 +670,8 @@ export interface WriteAnswer {
     explanation: string;
     example: string;
     context: string;
+    /** Ideas-first cards only: the terms the card uses, each with what it means. */
+    terms?: string;
   }[];
   no_card: { id: string; reason: string }[];
 }
@@ -705,6 +707,7 @@ function parseCards(raw: unknown[]): WriteAnswer['cards'] {
       explanation: str(c.explanation),
       example: str(c.example),
       context: str(c.context),
+      ...(typeof c.terms === 'string' ? { terms: c.terms.trim() } : {}),
     });
   }
   return cards;
@@ -1227,6 +1230,226 @@ ${JUDGE_RULES}`,
   },
 };
 
+// ---------------------------------------------------------------------------------------------
+// Ideas first (the user, 2026-12-24, after marking 30 cards): a card exists only for something
+// worth knowing, asks the point itself, and is complete alone. The writer picks the ideas among
+// a chapter's checked facts and writes one card per idea; the worth check reads each finished
+// card as the reader will, without the book.
+
+/** What the reader said about an earlier card (kept or removed, in their own words). */
+export interface Remark {
+  front: string;
+  back: string;
+  kept: boolean;
+  remark: string;
+}
+
+function remarksBlock(remarks: Remark[]): string {
+  if (!remarks.length) return '';
+  const line = (r: Remark) =>
+    `- ${r.kept ? 'KEPT' : 'REMOVED'}: ${r.front} → ${r.back}${r.remark ? `\n  The reader: ${r.remark.replace(/\s+/g, ' ')}` : ''}`;
+  return `\n\nTHE READER'S REMARKS on earlier cards of theirs: what they kept and what they removed, with their own words. They show what this reader finds worth knowing and what a card needs for them. Cards from an earlier version began with "According to <the author>": the reader does not want that.\n${remarks.map(line).join('\n')}`;
+}
+
+const WORTH_KNOWING = `What is worth a card. The reader studies these cards for years, to keep what the book taught them: how something works, what is true, what causes what, what a term means, what to do and what it brings. Every card costs them time on every review, so a card must earn it:
+- Worth knowing. Ask of every card: what does the reader understand, or can do, after learning it that they couldn't before? If the honest answer is "what happened to somebody in the book", "how a study or test was arranged", "what somebody planned or did next" or "that somebody once said so", it is not worth a card. A person, a study or a story is worth a card of its own only when it is itself worth knowing: one the book treats as a landmark, that a reader will meet again elsewhere. Then the card says what it was and what it showed.
+- The point. The card asks the claim itself, in general terms, not who said it, not the episode it was seen in and not a detail beside it. When a patient's recovery shows that a treatment works, the card asks what the treatment does, and the patient is at most a clause of the context.
+- Complete alone. Months later, without the book, the reader must understand the question, and the answer must tell them something they can use: a link between two things says in which direction (more or less, better or worse) and, as far as the book gives it, how much and why; a number says what it measures and what it means; no vague word ("proper", "plenty", "a defined zone") stands where the book says what is meant. What the book doesn't give is never filled in: a card that can't be made complete from the book is not made.
+- One idea per card.
+- Names. A card never begins with "According to <the author>": every card is what this book says. A person, study or source is named in the question only when the idea is that person's own view, or when the name itself is worth knowing. Otherwise whose finding it is stands in the context.
+- Each idea and each definition once.
+- Nothing obvious: no answer that follows from the question itself or that anybody would guess.`;
+
+export interface IdeaWriteEvidence extends WriteEvidence {
+  remarks: Remark[];
+}
+
+const ideaCardSchema = {
+  ...cardSchema,
+  required: [...cardSchema.required, 'terms'],
+  properties: { ...cardSchema.properties, terms: { type: 'string' } },
+};
+
+export const IDEA_WRITE_SPEC: AiStageSpec<IdeaWriteEvidence, ModelRole> = {
+  stage: 'cards.write-ideas',
+  promptVersion: `i1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You make flashcards for spaced repetition from the checked facts of one chapter of a non-fiction book. Each fact has an id, its kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
+
+First find the ideas: the things in these facts that are worth knowing. Most facts are not ideas of their own. They are the evidence, the story, the people and the study details around an idea: they go on that idea's card as its context, or nowhere. Then write one card per idea.
+
+${WORTH_KNOWING}
+
+Every card:
+- front: the question, understood without the book: it names its subject in plain words, gives the condition the answer depends on, doesn't give the answer away and can't be answered with yes or no.
+- back: the answer alone, as short as it can be while complete (a few words to two sentences).
+- context: one to three sentences that make the card understood and remembered, only from the cited facts: why or how it happens, what it was seen in (the study or case in a clause: who, what was done, what came of it, how much), and whose finding it is when a fact gives it as somebody's. What the book gives as one person's experience, a guess or an anecdote is called that here. "" only when the question and answer need nothing more.
+- terms: every technical or uncommon term the front, back or context uses, each as "term: what it means", in the words of the facts, separated by "; ". A term no fact explains: say the thing in plainer words when a fact has them; when the term has to stay, list it as "term: ?" and nothing else about it. "" when there is none. A term the book defines that is worth knowing also gets a card of its own ("What is X?").
+- example: the book's own example in the book's own words, only when a cited fact's QUOTE gives one: copied from that QUOTE exactly, nothing added (join two parts with "…"); else "".
+- explanation: always "" (the context carries it).
+- cites: the ids of every fact whose content the card uses in any of its texts (at least one). quote_from: the one cited id whose quote best shows the answer.
+- kind: the idea's kind.
+- uses only what its cited facts say, and settles nothing they leave open: when a fact doesn't say whose, who, how many, how long, when or where, no text of the card says it either.
+${NEVER_INVENT}
+- The question keeps the claim's limits: a question about what "some" did doesn't ask what all did, and a result seen in one study or one person is not asked as a law.
+
+no_card: every fact that no card cites, with the reason in a few words (story, a person, a study detail, obvious, said already, can't be made complete, not worth knowing). There is no target number: a chapter may give many cards, few or none. Never make a card to use a fact up, and never leave out an idea worth knowing.
+Write in the book's language. Plain text: no line breaks, no ids in the text.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCHAPTERS:\n${e.chapters.map((c) => `${c.index}: ${c.title}`).join('\n')}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${remarksBlock(e.remarks)}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['cards', 'no_card'],
+    properties: {
+      cards: { type: 'array', items: ideaCardSchema },
+      no_card: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'reason'],
+          properties: { id: { type: 'string' }, reason: { type: 'string' } },
+        },
+      },
+    },
+  },
+  schemaName: 'idea_cards',
+  parseAnswer: WRITE_SPEC.parseAnswer,
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WRITE_SPEC.request,
+};
+
+export interface WorthCard {
+  id: string;
+  front: string;
+  back: string;
+  explanation: string;
+  example: string;
+  context: string;
+  terms: string;
+}
+export interface WorthEvidence {
+  title: string;
+  author: string;
+  cards: WorthCard[];
+  remarks: Remark[];
+}
+export type WorthAbout = 'general' | 'episode' | 'setup' | 'saying';
+const WORTH_ABOUT: WorthAbout[] = ['general', 'episode', 'setup', 'saying'];
+export interface WorthVerdict {
+  id: string;
+  about: WorthAbout;
+  /** Somebody the question depends on whom the reader wouldn't know and the card doesn't introduce ('' = nobody). */
+  stranger: string;
+  /** What the reader understands or can do after learning the card ('' = nothing). */
+  learns: string;
+  /** What the reader would have to ask back to make sense of it ('' = nothing). */
+  gaps: string;
+  obvious: boolean;
+  /** Terms the card uses and doesn't explain. */
+  terms: string[];
+  keep: boolean;
+  reason: string;
+}
+
+export const WORTH_SPEC: AiStageSpec<WorthEvidence, ModelRole> = {
+  stage: 'cards.worth',
+  promptVersion: `w1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `You decide whether flashcards made from a non-fiction book are worth a reader's time. You see each card exactly as the reader will, months after reading, without the book: the question, the answer and the card's extra lines. You do not have the book; whether the card is true to it is checked elsewhere. Judge only whether it is worth studying and can be understood alone.
+
+${WORTH_KNOWING}
+
+"According to <the book's author>, …" at the start of a question is only a source tag on older cards: ignore it when you judge; it is not a reason to remove a card, and the author is not a stranger.
+
+For each card fill in these, in this order:
+- about: what the question asks for. general: how something works, what is true in general, what causes what, what a term means, a figure about the world, what to do. episode: what happened to, or was done or felt by, a particular person, patient, animal or group, the author included. setup: how a study, test or story was arranged, or what somebody planned or did next. saying: that a person or an old text said, warned or advised something.
+- stranger: a person or group the question is about, or that the reader must know to understand it, whom a reader wouldn't know and the card doesn't introduce; "" when there is none. A name that only stands as the source of a general claim ("According to Dr. X, what does smoking do to …") is not one.
+- learns: in one sentence, what the reader understands or can do after learning this card; "" when it is nothing beyond the episode, the setup or the saying itself.
+- gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?), a surprising link with no how or why, a result with no size where everything hangs on the size, a vague word in place of what is meant, a thing the question points at that the card doesn't say; "" when nothing.
+- obvious: true when the answer follows from the question itself or anybody would guess it.
+- terms: the technical terms the card uses and doesn't explain. A term alone is no reason to remove a card whose answer is useful as it stands.
+- keep: false when learns is ""; when there is a stranger; when about is setup; when about is saying and the claim said isn't itself asked plainly; when obvious; or when the gaps leave the reader with nothing they can use. An episode is kept only when the question is about the effect of something the reader could do or that happens to people in general, and the answer gives that effect concretely (a size, a before and after). Otherwise true.
+- reason: why, in a few words.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCARDS:\n\n${e.cards
+      .map(
+        (c) =>
+          `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}${c.terms ? `\nTERMS: ${c.terms}` : ''}`,
+      )
+      .join('\n\n')}${remarksBlock(e.remarks)}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['verdicts'],
+    properties: {
+      verdicts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: [
+            'id',
+            'about',
+            'stranger',
+            'learns',
+            'gaps',
+            'obvious',
+            'terms',
+            'keep',
+            'reason',
+          ],
+          properties: {
+            id: { type: 'string' },
+            about: { type: 'string', enum: WORTH_ABOUT },
+            stranger: { type: 'string' },
+            learns: { type: 'string' },
+            gaps: { type: 'string' },
+            obvious: { type: 'boolean' },
+            terms: { type: 'array', items: { type: 'string' } },
+            keep: { type: 'boolean' },
+            reason: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'card_worth',
+  parseAnswer: (raw) => {
+    const r = raw as { verdicts?: unknown };
+    if (!r || !Array.isArray(r.verdicts)) return null;
+    const verdicts: WorthVerdict[] = [];
+    for (const v of r.verdicts as Record<string, unknown>[]) {
+      if (!v || typeof v.id !== 'string' || typeof v.keep !== 'boolean') continue;
+      verdicts.push({
+        id: v.id,
+        about: WORTH_ABOUT.includes(v.about as WorthAbout) ? (v.about as WorthAbout) : 'general',
+        stranger: str(v.stranger),
+        learns: str(v.learns),
+        gaps: str(v.gaps),
+        obvious: v.obvious === true,
+        terms: Array.isArray(v.terms)
+          ? (v.terms.filter((t) => typeof t === 'string') as string[])
+          : [],
+        keep: v.keep,
+        reason: str(v.reason),
+      });
+    }
+    return { verdicts };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 32_000,
+    timeoutSeconds: 1200,
+    effort: EFFORT,
+    stream: true,
+    expectedOutputTokens: 6_000,
+  },
+};
+
 export const CARD_SPECS = [
   READ_SPEC,
   READ_CHAPTER_SPEC,
@@ -1245,4 +1468,6 @@ export const CARD_SPECS = [
   JUDGE_SPEC,
   JUDGE_CHAPTER_SPEC,
   REWRITE_SPEC,
+  IDEA_WRITE_SPEC,
+  WORTH_SPEC,
 ] as AiStageSpec<unknown, ModelRole>[];

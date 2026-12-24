@@ -46,6 +46,7 @@ import type {
   RewriteEvidence,
   WriteEvidence,
 } from './specs';
+import type { Remark } from './specs';
 import type { Card, Fact, Importance, LeftOut } from './types';
 
 export interface BookMeta {
@@ -81,6 +82,10 @@ export interface CardOptions {
   until: 'facts' | 'cards' | null;
   /** Only these chapters (null = the whole book): the measuring step's samples. */
   onlyChapters: number[] | null;
+  /** Ideas first: one card per thing worth knowing, a chapter's facts in one request (the setup sets it). */
+  ideas: boolean;
+  /** What the reader said about earlier cards: the writer and the worth check get them. */
+  remarks: Remark[];
 }
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
   windowChars: 60_000,
@@ -96,6 +101,8 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   rewriteRounds: 2,
   until: null,
   onlyChapters: null,
+  ideas: false,
+  remarks: [],
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -923,7 +930,12 @@ export function checkWritten(
       const example = inBooksWords(w.example, source) ? w.example : '';
       const { places, missing } = placesOf(
         book,
-        notInSource([w.front, w.back, w.explanation, example, w.context].join('\n'), source),
+        notInSource(
+          [w.front, w.back, w.explanation, example, w.context, o.ideas ? (w.terms ?? '') : '']
+            .join('\n')
+            .replace(/: \?(;|$)/gm, '$1'),
+          source,
+        ),
         cited,
       );
       if (missing.length) {
@@ -947,7 +959,8 @@ export function checkWritten(
         explanation: w.explanation,
         example,
         // A card of facts without a topic has no shared whole to describe.
-        context: topics.length ? w.context : '',
+        context: topics.length || o.ideas ? w.context : '',
+        ...(o.ideas ? { terms: w.terms ?? '' } : {}),
         cites,
         mentions: places,
         quote: from.quote,
@@ -1017,7 +1030,8 @@ function judgeCard(c: Card, other: OtherAnswers): JudgeCard {
     back: c.back,
     explanation: c.explanation,
     example: c.example,
-    context: c.context,
+    // The judge reads the terms line with the context: every statement of it is found in the book.
+    context: c.terms ? `${c.context}\nTERMS: ${c.terms}`.trim() : c.context,
     other: a.answer,
     otherStatus: a.status,
   };
@@ -1298,7 +1312,13 @@ export function decideCards(
       if (again) out.recheckedKept++;
       if (v.extras === 'beyond') {
         out.extrasCleared++;
-        out.kept.push({ ...c, explanation: '', example: '', context: '' });
+        out.kept.push({
+          ...c,
+          explanation: '',
+          example: '',
+          context: '',
+          ...(c.terms === undefined ? {} : { terms: '' }),
+        });
       } else out.kept.push(c);
     }
   }

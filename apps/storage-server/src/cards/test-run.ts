@@ -44,8 +44,9 @@ import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
 import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
-import { CARD_SETUPS, runCards, type CardRun, type CardSetup } from './engine';
+import { CARD_SETUPS, judgeWorth, runCards, type CardRun, type CardSetup } from './engine';
 import { DEFAULT_CARD_OPTIONS, type CardOptions } from './pipeline';
+import type { Remark, WorthCard, WorthVerdict } from './specs';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
 
 export const CARDS_FEATURE = 'cards';
@@ -79,6 +80,7 @@ export function cardsListing(
     `- refused facts worded again: ${r.reworded.refused} facts, ${r.reworded.statements} new statements checked, ${r.reworded.supported} supported (${r.reworded.saved} facts saved): ${r.cross.facts} facts for the writer`,
     `- second check: ${r.standing.checked} facts checked against their chapter, ${r.standing.off} found off, ${r.standing.statements} new statements, ${r.standing.kept} kept (${r.standing.saved} facts saved); ${r.standing.unnamed} facts where the chapter's clause names nobody and more than one fits`,
     `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
+    `- worth check: ${r.worth.judged} cards read alone, ${r.worth.removed} removed (${r.worth.noVerdict} without a verdict); terms used and not explained: ${r.worth.terms.join(', ') || 'none'}`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks (${r.written.examplesCleared} kept without an example line that wasn't the book's own words)`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept), ${r.checked.extrasCleared} kept without their extra lines`,
@@ -108,6 +110,7 @@ export function cardsListing(
     if (c.explanation) lines.push('', `Explanation: ${c.explanation}`);
     if (c.example) lines.push('', `Example: ${c.example}`);
     if (c.context) lines.push('', `Context: ${c.context}`);
+    if (c.terms) lines.push('', `Terms: ${c.terms}`);
     lines.push(
       '',
       `> ${c.quote.replace(/\s+/g, ' ')}`,
@@ -184,10 +187,15 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   }
   // --again-chars 0: the second look at the whole chapter at once, as before (stored answers).
   const againChars = option(rest, '--again-chars');
-  const o: CardOptions =
-    againChars === null
-      ? DEFAULT_CARD_OPTIONS
-      : { ...DEFAULT_CARD_OPTIONS, readAgainChars: Number(againChars) };
+  // --remarks <json>: what the reader said about earlier cards ([{front, back, kept, remark}]).
+  const remarksFile = option(rest, '--remarks');
+  const o: CardOptions = {
+    ...DEFAULT_CARD_OPTIONS,
+    ...(againChars === null ? {} : { readAgainChars: Number(againChars) }),
+    ...(remarksFile ? { remarks: JSON.parse(readFileSync(remarksFile, 'utf8')) as Remark[] } : {}),
+  };
+  // --worth <json>: only the worth check, on cards given ({groups: [{name, cards, remarks}]}).
+  const worthFile = option(rest, '--worth');
   const warnings: string[] = [];
   const script = await readBookScript(file, {
     importOptions: countImportOptions(parseCountsConfig(env, warnings)),
@@ -241,13 +249,14 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
               ...(conf.factChecker ? [conf.factChecker] : []),
               ...(conf.standing ? [conf.standing] : []),
               ...(conf.cover ? [conf.cover] : []),
+              ...(conf.worth ? [conf.worth] : []),
               conf.writer,
               conf.checker,
               ...(conf.pairer ? [conf.pairer] : []),
             ]),
           ]
     ).map((r) => modelOfRole(r));
-    const what = job ? `compare-${job}` : setup;
+    const what = job ? `compare-${job}` : worthFile ? `${setup}-worth` : setup;
     const missing = [...new Set(models.map((m) => providerOf(m)))].filter((p) => !core.key(p));
     if (missing.length) {
       console.error(
@@ -343,6 +352,36 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     const base = path.join(out, `${path.basename(file).replace(/\.[^.]+$/, '')}-${what}`);
     mkdirSync(out, { recursive: true });
     try {
+      if (worthFile) {
+        if (!conf.worth) throw new Error(`the setup "${setup}" has no worth check`);
+        const groups = (
+          JSON.parse(readFileSync(worthFile, 'utf8')) as {
+            groups: { name: string; cards: WorthCard[]; remarks: Remark[] }[];
+          }
+        ).groups;
+        const refusals: { stage: string; model: string }[] = [];
+        const verdicts: WorthVerdict[] = [];
+        for (const g of groups) {
+          const got = await judgeWorth(
+            deps,
+            theBook,
+            g.cards,
+            conf.worth,
+            `worth-test|${g.name}`,
+            { ...o, remarks: g.remarks },
+            refusals,
+            progress,
+          );
+          verdicts.push(...got.values());
+        }
+        const text = JSON.stringify({ title, setup, verdicts, refusals }, null, 1);
+        writeFileSync(path.join(out, 'worth.json'), text);
+        end('done', null, text);
+        console.log(
+          `[${clock()}] Done: ${verdicts.length} cards judged. The copy has spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}.\n${path.join(out, 'worth.json')}`,
+        );
+        return 0;
+      }
       if (job) {
         const results = (
           await compareModels(
