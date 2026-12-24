@@ -89,8 +89,11 @@
   on:click={openDialog}
 >
   <Fa icon={faBookOpenReader} />
-  <span class="min-w-0 flex-1">Opens in</span>
-  <span class="text-sm font-normal text-c-muted" data-testid="details-reader-choice-value">
+  <span class="flex-1 whitespace-nowrap">Opens in</span>
+  <span
+    class="whitespace-nowrap text-sm font-normal text-c-muted"
+    data-testid="details-reader-choice-value"
+  >
     {choice ? shown(choice, facts) : ''}
   </span>
 </button>
