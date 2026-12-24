@@ -1016,6 +1016,20 @@ export class LibraryApi {
     return (await this.get(`/groups?${params.toString()}`, options)).json();
   }
 
+  /** "Did you mean": the search to offer for one that found nothing in this list, or null. */
+  async suggestion(
+    query: BookListQuery,
+    tab: GroupBy | null,
+    options?: RequestOptions
+  ): Promise<string | null> {
+    const params = listParams(query);
+    if (tab) params.set('tab', tab);
+    const answer = (await (
+      await this.get(`/books/suggestion?${params.toString()}`, options)
+    ).json()) as { query: string | null };
+    return answer.query;
+  }
+
   /** Search suggestions (search palette step 1): names containing `text`, with book counts. */
   async names(query: NameListQuery, options?: RequestOptions): Promise<NameCount[]> {
     const params = new URLSearchParams({ field: query.field, text: query.text });
