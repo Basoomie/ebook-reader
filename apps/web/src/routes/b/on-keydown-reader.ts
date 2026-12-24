@@ -8,7 +8,11 @@ import {
   ReaderImageGalleryAvailableKeybind,
   type ReaderImageGalleryKeybindMap
 } from '$lib/components/book-reader/book-reader-image-gallery/book-reader-image-gallery';
-import type { AutoScroller, PageManager } from '$lib/components/book-reader/types';
+import {
+  turnPageByUser,
+  type AutoScroller,
+  type PageManager
+} from '$lib/components/book-reader/types';
 import {
   BookReaderAvailableKeybind,
   type BookReaderKeybindMap
@@ -52,10 +56,10 @@ export function onKeydownReader(
       multiplierOffsetFn(-1);
       return true;
     case BookReaderAvailableKeybind.NEXT_PAGE:
-      pageManager?.nextPage();
+      turnPageByUser(pageManager, 1);
       return true;
     case BookReaderAvailableKeybind.PREV_PAGE:
-      pageManager?.prevPage();
+      turnPageByUser(pageManager, -1);
       return true;
     case BookReaderAvailableKeybind.PREV_CHAPTER:
       changeChapter(isVertical ? 1 : -1);

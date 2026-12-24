@@ -15,6 +15,7 @@
    * weekly and monthly stats messages, off by default) with its "no reading" choice and,
    * per message, whether it compares with the previous period.
    */
+  import DiscordStatusSettings from '$lib/components/settings/discord-status-settings.svelte';
   import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
@@ -568,6 +569,10 @@
         </div>
       </SettingsGroup>
     {/each}
+  {/if}
+
+  {#if connection}
+    <DiscordStatusSettings {connection} />
   {/if}
 </div>
 

@@ -2253,3 +2253,78 @@ html.eink .c-nav-badge {
   border: var(--c-border-width) solid var(--c-line);
   border-radius: 10px;
 }
+
+/* The page curl (lib/components/book-reader/page-curl): the browser's picture of the page
+   being left lies over the real page. These rules apply only while a page is turning. */
+.ttu-page-curl-back,
+.ttu-page-curl-shade {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.ttu-page-curl-back {
+  view-transition-name: ttu-page-curl-back;
+}
+
+.ttu-page-curl-shade {
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.24) 0,
+    rgb(0 0 0 / 0.09) 7px,
+    transparent 14px,
+    rgb(255 253 245 / 0.55) 28px,
+    transparent 70px,
+    rgb(0 0 0 / 0.05) 100%
+  );
+  view-transition-name: ttu-page-curl-shade;
+}
+
+html.ttu-page-curl-dark .ttu-page-curl-shade {
+  background: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.4) 0,
+    rgb(0 0 0 / 0.15) 7px,
+    transparent 14px,
+    rgb(255 255 255 / 0.1) 28px,
+    transparent 70px
+  );
+}
+
+html.ttu-page-curl::view-transition {
+  pointer-events: none;
+}
+
+html.ttu-page-curl::view-transition-group(*),
+html.ttu-page-curl::view-transition-image-pair(*),
+html.ttu-page-curl::view-transition-old(*),
+html.ttu-page-curl::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+  transform-origin: 0 0;
+}
+
+html.ttu-page-curl::view-transition-group(root) {
+  z-index: 1;
+}
+
+html.ttu-page-curl::view-transition-group(ttu-page-curl-back) {
+  z-index: 2;
+  filter: drop-shadow(0 0 5px rgb(60 40 10 / 0.3));
+}
+
+html.ttu-page-curl-dark::view-transition-group(ttu-page-curl-back) {
+  filter: drop-shadow(0 0 5px rgb(0 0 0 / 0.6));
+}
+
+html.ttu-page-curl::view-transition-group(ttu-page-curl-shade) {
+  z-index: 3;
+}
+
+/* With the curl on, a finger may pull a corner up or down too. */
+.ttu-page-held {
+  touch-action: none !important;
+}

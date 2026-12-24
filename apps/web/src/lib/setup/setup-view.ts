@@ -78,6 +78,12 @@ const CARD_KINDS: CardKind[] = [
     why: 'Alerts and the daily digest go to Discord or your email once a channel works.'
   },
   {
+    key: 'discord-status',
+    ids: /^discord-status-/,
+    title: 'Finish setting up the Discord status',
+    why: 'The PC worker hands the book you are reading to Discord’s app on the PC, under your own Discord application.'
+  },
+  {
     key: 'hardcover',
     ids: /^hardcover-/,
     title: 'Finish setting up Hardcover shelf sync',

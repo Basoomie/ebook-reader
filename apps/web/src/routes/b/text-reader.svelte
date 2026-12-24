@@ -42,10 +42,11 @@
   } from '@fortawesome/free-solid-svg-icons';
   import BookReader from '$lib/components/book-reader/book-reader.svelte';
   import { fontSwapsIn$, serverFonts } from '$lib/fonts/server-fonts-browser';
-  import type {
-    AutoScroller,
-    BookmarkManager,
-    PageManager
+  import {
+    turnPageByUser,
+    type AutoScroller,
+    type BookmarkManager,
+    type PageManager
   } from '$lib/components/book-reader/types';
   import MessageDialog from '$lib/components/message-dialog.svelte';
   import StyleSheetRenderer from '$lib/components/style-sheet-renderer.svelte';
@@ -92,6 +93,7 @@
     zenMode$,
     mouseDragPageTurn$,
     mouseDragThreshold$,
+    pageTurnAnimation$,
     swipeThreshold$,
     jumpHistoryLimit$,
     einkMode$,
@@ -3003,11 +3005,12 @@
 
     swallowClicksUntil = now + 400;
 
-    if (decision === 'next') {
-      pageManager.nextPage();
-    } else {
-      pageManager.prevPage();
+    // The page curl followed this drag and has turned the page, or put it back.
+    if (pageManager.dragTaken?.()) {
+      return;
     }
+
+    turnPageByUser(pageManager, decision === 'next' ? 1 : -1, ev.clientY);
   }
 
   function onReaderPointerCancel(ev: PointerEvent) {
@@ -4582,13 +4585,17 @@
 {#if $enableTapEdgeToFlip$ && isPaginated && !$skipKeyDownListener$}
   <button
     class="fixed left-0 z-10 w-5"
-    on:click={$verticalMode$ ? () => pageManager?.nextPage() : () => pageManager?.prevPage()}
+    class:ttu-page-held={$pageTurnAnimation$ === 'curl' && !$einkMode$}
+    data-ttu-page-edge
+    on:click={(ev) => turnPageByUser(pageManager, $verticalMode$ ? 1 : -1, ev.clientY || undefined)}
     style:height={tapButtonHeight}
     style:top={tapButtonTop}
   />
   <button
     class="fixed right-0 z-10 w-5"
-    on:click={$verticalMode$ ? () => pageManager?.prevPage() : () => pageManager?.nextPage()}
+    class:ttu-page-held={$pageTurnAnimation$ === 'curl' && !$einkMode$}
+    data-ttu-page-edge
+    on:click={(ev) => turnPageByUser(pageManager, $verticalMode$ ? -1 : 1, ev.clientY || undefined)}
     style:height={tapButtonHeight}
     style:top={tapButtonTop}
   />

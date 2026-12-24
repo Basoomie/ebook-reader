@@ -57,6 +57,8 @@
   import { AutoStartGate } from '$lib/components/book-reader/book-reading-tracker/tracker-auto';
   import { longPressHandler } from '$lib/functions/long-press-handler';
   import { randomId } from '$lib/functions/secure-context';
+  import type { NowReadingReporter } from '$lib/discord-status/now-reading';
+  import { reporterForBook } from '$lib/discord-status/reporter-for-book';
   import { getDateKey } from '$lib/functions/statistic-util';
   import { PageTimer, pagesLeft, turnCount } from '$lib/picture-reader/page-timer';
   import { resolveBottomBar } from '$lib/reader-toolbar/toolbar-layout';
@@ -627,6 +629,11 @@
   let recorder: SessionRecorder | null = null;
   let timer: PageTimer | null = null;
   let timerPaused = true;
+  /** The Discord status (docs/design/discord-status.md): this visit's figures and reporter. */
+  let nowReading: NowReadingReporter | null = null;
+  let visitSeconds = 0;
+  let visitChars = 0;
+  let visitPages = 0;
   let timerIdle = false;
   let autoStart: AutoStartGate | undefined;
   let timerInterval: ReturnType<typeof setInterval> | undefined;
@@ -669,16 +676,23 @@
         dayKey: dayKeyAt,
         idleSeconds: () => Number(trackerIdleTime$.getValue()) || 0,
         rollBackIdle: () => !!adjustStatisticsAfterIdleTime$.getValue(),
-        add: (day, seconds, chars, at, turned) => rec.add(day, seconds, chars, at, turned),
+        add: (day, seconds, chars, at, turned) => {
+          rec.add(day, seconds, chars, at, turned);
+          visitSeconds = Math.max(0, visitSeconds + seconds);
+          visitChars = Math.max(0, visitChars + chars);
+          visitPages = Math.max(0, visitPages + turned);
+        },
         seal: (at) => void rec.seal(at),
         changed: () => {
           timerPaused = made.paused;
           timerIdle = made.pausedByIdle;
           if (made.paused) void rec.flush();
+          tellNowReading();
         }
       });
       recorder = rec;
       timer = made;
+      nowReading = reporterForBook(localId, entryTitle, (message) => logger.warn(message));
       const guard = Number(trackerAutostartTime$.getValue()) || 0;
       autoStart = guard > 0 ? new AutoStartGate(guard * 1000) : undefined;
       // The page the book opens at is no page turn: the settle time starts here.
@@ -689,10 +703,22 @@
     }
   }
 
+  function tellNowReading() {
+    if (!timer) return;
+    nowReading?.observe({
+      seconds: visitSeconds,
+      chars: visitChars,
+      pages: visitPages,
+      wordRatio: null,
+      paused: timer.paused
+    });
+  }
+
   function onTimerTick() {
     if (!timer || !recorder) return;
     try {
       timer.tick();
+      tellNowReading();
       const now = Date.now();
       if (!timer.paused && now - lastTimerSave > 10_000) {
         lastTimerSave = now;
@@ -772,7 +798,10 @@
     const hidden = document.visibilityState === 'hidden';
     if (trackerAutoPause$.getValue() === TrackerAutoPause.MODERATE) autoPause(hidden);
     // A hidden page ends the session, as in the text reader (it may never come back).
-    if (hidden) void sealTimerSession();
+    if (hidden) {
+      void sealTimerSession();
+      nowReading?.hidden();
+    }
   }
 
   function onTimerBlur() {
@@ -800,6 +829,7 @@
     } catch (error) {
       timerWarn(error);
     }
+    nowReading?.end();
     await sealTimerSession();
   }
 
@@ -1278,6 +1308,7 @@
   on:pagehide={() => {
     onHidden();
     void sealTimerSession();
+    nowReading?.end();
   }}
 />
 

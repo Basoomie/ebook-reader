@@ -521,6 +521,15 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     description:
       'Some problems fix themselves (the PC starting up, a helper restarting). These alert only after they have lasted this long.'
   },
+  {
+    id: 'discord-status',
+    tab: 'Notifications',
+    jp: '読書中の表示',
+    title: 'Discord status',
+    description:
+      'Shows the book you are reading as “Playing” on your Discord profile. Discord’s app must be open on the PC that runs the PC worker.',
+    keywords: 'playing activity rich presence'
+  },
   // Diagnostics
   {
     id: 'diag-device',
@@ -1047,6 +1056,22 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'Keeps a narrow strip at the left and right of the page that turns it when tapped.',
     keywords: 'tap flip margin'
+  },
+  {
+    id: 'page-turn-animation',
+    section: 'reader-pages',
+    title: 'Page turn animation',
+    description:
+      'Page curl: the page folds over like paper, and follows your finger when you drag it. Off: the next page shows at once.',
+    keywords: 'curl flip effect transition paper'
+  },
+  {
+    id: 'page-curl-duration',
+    section: 'reader-pages',
+    title: 'Page curl time',
+    description: 'How long a page takes to turn over.',
+    keywords: 'speed animation curl',
+    parent: 'page-turn-animation'
   },
   {
     id: 'swipe-threshold',
@@ -2150,6 +2175,58 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'notify-general',
     title: 'Finished jobs',
     description: 'Subtitles and audiobooks made on the PC, merges on the NAS.'
+  },
+  {
+    id: 'discord-status-on',
+    section: 'discord-status',
+    title: 'Show what I’m reading on Discord',
+    description:
+      'The book, your speed and the time of this session, from any device, while the PC is on with Discord open. Anyone who can see your Discord activity sees it.',
+    keywords: 'playing rich presence'
+  },
+  {
+    id: 'discord-status-id',
+    section: 'discord-status',
+    title: 'Discord application ID',
+    keywords: 'playing rich presence developer'
+  },
+  {
+    id: 'discord-status-title',
+    section: 'discord-status',
+    title: 'Show the title',
+    description: 'A book whose cover is blurred shows “Reading” in place of its title.'
+  },
+  {
+    id: 'discord-status-speed',
+    section: 'discord-status',
+    title: 'Show the speed',
+    description: 'Characters an hour, words a minute, or pages in the picture reader.'
+  },
+  {
+    id: 'discord-status-speed-after',
+    section: 'discord-status',
+    title: 'Speed shows after',
+    description: 'The first minutes of a session jump around.'
+  },
+  {
+    id: 'discord-status-pause',
+    section: 'discord-status',
+    title: 'Hide after a pause of',
+    description: 'A dictionary lookup pauses the timer too, so a short pause keeps the status.'
+  },
+  {
+    id: 'discord-status-update',
+    section: 'discord-status',
+    title: 'Update every',
+    description:
+      'How often a device reports while you read. At most half of “Forget a silent device after”.'
+  },
+  {
+    id: 'discord-status-expire',
+    section: 'discord-status',
+    title: 'Forget a silent device after',
+    description:
+      'When a book closes without a word, or an e-reader goes to sleep. At least twice “Update every”.'
   },
 
   // Diagnostics

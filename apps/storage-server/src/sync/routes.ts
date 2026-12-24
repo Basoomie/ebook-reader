@@ -54,7 +54,14 @@ export function createSyncRouter(
     frozenKinds = [],
     onRefused,
     onApplied,
-  }: { frozenKinds?: string[]; onRefused?: RefusedListener; onApplied?: AppliedListener } = {},
+    discordStatusOn = () => false,
+  }: {
+    frozenKinds?: string[];
+    onRefused?: RefusedListener;
+    onApplied?: AppliedListener;
+    /** Whether this user's readers report what is read (src/discord-status). */
+    discordStatusOn?: (userId: string) => boolean;
+  } = {},
 ): Router {
   const router = express.Router();
   // WP12: kinds devices may no longer change. Only device pushes are refused here;
@@ -173,6 +180,8 @@ export function createSyncRouter(
       cursor: encodeCursor(state.epoch, result.rev),
       more: result.more,
       serverTime: Date.now(),
+      // Every device hears of the switch here, so with it off a reader asks nothing.
+      discordStatus: discordStatusOn(user.id),
     });
   });
 
