@@ -61,8 +61,8 @@ describe("the character counter's pending books in windows", () => {
        VALUES (?, ?, 'calibre', ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
     );
     const count = db.prepare(
-      `INSERT INTO char_counts (book_id, status, characters, source_key, spec, attempts, counted_at)
-       VALUES (?, 'ok', 1, ?, ?, 1, 1)`,
+      `INSERT INTO char_counts (book_id, status, characters, source_key, spec, attempts, counted_at, text_language)
+       VALUES (?, 'ok', 1, ?, ?, 1, 1, '')`,
     );
     const svc = new CharCountService({
       db,
