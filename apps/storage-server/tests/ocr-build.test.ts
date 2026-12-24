@@ -22,6 +22,7 @@ import { setCatalogTimeZone } from '../src/catalog/search-sql';
 const clock = { now: Date.UTC(2026, 11, 2, 10) };
 import { checkUpload, OcrCheckError, OcrStore } from '../src/ocr/ocr-store';
 import { countText, NOT_JAPANESE } from '../src/ocr/ocr-text';
+import { hangLimits } from './helpers/limits';
 import { GUIN, HITSUJI, SPY, jobEnv, type Track } from './helpers/worker-env';
 
 const track: Track = { envs: [], services: [] };
@@ -286,7 +287,7 @@ async function pcEnv(mode = 'ok') {
     },
   } as never);
   const s: WorkerSettings = {
-    ...DEFAULTS,
+    ...hangLimits(DEFAULTS),
     serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     workDir: path.join(work, 'work'),

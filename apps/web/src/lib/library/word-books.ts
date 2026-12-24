@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { unitOfLanguage, wordRatio, type CountUnit } from './count-unit';
+import { isTextless, unitOfLanguage, wordRatio, type CountUnit } from './count-unit';
 
 /**
  * English library part G: the books this device knows count in words, by book id, with their
@@ -102,7 +102,7 @@ export function readerWordsOf(
   chars: number
 ): { ratio: number; total: number } | null {
   if (!language) return null;
-  if (unitOfLanguage(language, languages) === 'chars') {
+  if (isTextless(book?.characters) || unitOfLanguage(language, languages) === 'chars') {
     noteBookUnit(bookId, 'chars', null, null);
     return null;
   }
@@ -122,6 +122,7 @@ export function needsWords(
 ): boolean {
   return (
     !!book?.characters &&
+    !isTextless(book.characters) &&
     typeof book.words !== 'number' &&
     !!language &&
     unitOfLanguage(language, languages) === 'words'

@@ -376,7 +376,7 @@ export function aggregateGroups(
       addedAt,
       chars,
       cs,
-      countsInWords(units, language, fromPages === 1),
+      countsInWords(units, language, fromPages === 1, chars),
       words,
     ]);
   }
@@ -775,7 +775,7 @@ function scopedData(
     }
     row.n += 1;
     if (r.added > row.newest) row.newest = r.added;
-    addCount(row, countsInWords(units, r.lang, r.ocr === 1), r.chars, r.words, r.cs);
+    addCount(row, countsInWords(units, r.lang, r.ocr === 1, r.chars), r.chars, r.words, r.cs);
     list.push({ id: r.id as string, seriesId: r.sid, seriesIndex: r.sidx, addedAt: r.added });
     // A group is listed when one of its books matches (and, with a name term, its name).
     if (r.hit && (!byName || gid === null || namedHits.has(gid))) hits.add(gid);

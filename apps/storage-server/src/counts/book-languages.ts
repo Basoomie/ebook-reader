@@ -74,6 +74,7 @@ interface Row {
   language: string | null;
   word_count: number | null;
   from_pages: number;
+  chars: number | null;
   text: string | null;
   text_wanted: number;
   words: number | null;
@@ -81,7 +82,7 @@ interface Row {
 }
 
 /** Books looked at in one turn of the event loop. */
-const SLICE = 200;
+const SLICE = 100;
 
 /** The users' marks by book; the newest of two users' is the last word. */
 function marksOf(db: Database.Database, bookId?: string): Map<string, string> {
@@ -173,6 +174,7 @@ export class BookLanguages {
     return this.db
       .prepare(
         `SELECT b.id, b.languages, b.language, b.word_count, b.char_count_ocr AS from_pages,
+                b.char_count AS chars,
                 c.text_language AS text, IFNULL(${SQL_TEXT_WANTED}, 0) AS text_wanted,
                 CASE WHEN c.status = 'ok' AND c.word_spec = ? THEN c.words END AS words,
                 c.status IS 'error' AS failed
@@ -189,7 +191,8 @@ export class BookLanguages {
       // Its text comes first: until then everything about it stays.
       const language =
         r.text_wanted && !mark ? r.language : decideBookLanguage(mark, r.languages, r.text);
-      const inWords = this.wordSpec !== null && countsInWords(units, language, r.from_pages === 1);
+      const inWords =
+        this.wordSpec !== null && countsInWords(units, language, r.from_pages === 1, r.chars);
       const words = inWords && !r.failed ? (r.words ?? r.word_count) : null;
       if (language !== r.language || words !== r.word_count)
         changes.push({ id: r.id, language, words });

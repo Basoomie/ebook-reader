@@ -6,7 +6,8 @@
  * global setting `wordCountLanguages` (the web app's `lib/library/count-unit.ts`: a JSON list of
  * primary language subtags, English by default); every other book counts in characters. A book
  * with no known language follows the setting "Books with no known language". A picture book whose
- * length was read off its pages (char_count_ocr) has no word count and stays in characters.
+ * length was read off its pages (char_count_ocr) has no word count and stays in characters, and so
+ * does a book with next to no text of its own (MIN_WORD_BOOK_CHARS).
  * The library a book is in is never looked at (the user, 2026-12-22).
  *
  * The count service counts words for every book some user has set to count in words (one user in
@@ -70,18 +71,29 @@ export function countingWordUnits(db: Database.Database): WordUnits {
   };
 }
 
-/** Whether a book counts in words. */
+/**
+ * A book with fewer characters is pictures: nothing in it to count in words, nor to check its tag
+ * against. Japanese comics tagged English would say "1 word" (131 books of 0 to 2 characters on
+ * the live library, the next one has 131: 2026-12-23). The web app's `lib/library/count-unit.ts`
+ * has the same number.
+ */
+export const MIN_WORD_BOOK_CHARS = 20;
+
+/** Whether a book counts in words. `chars` is null while it isn't counted. */
 export function countsInWords(
   units: WordUnits,
   language: string | null,
   fromPages: boolean,
+  chars: number | null,
 ): boolean {
-  if (fromPages) return false;
+  if (fromPages || (chars !== null && chars < MIN_WORD_BOOK_CHARS)) return false;
   return language === null ? units.unknown : units.languages.has(language);
 }
 
 /** The same in SQL for books aliased as `b`, with wordUnitParams(units). */
-export const SQL_COUNTS_IN_WORDS = `(b.char_count_ocr = 0 AND CASE WHEN b.language IS NULL
+const SQL_HAS_TEXT = `b.char_count_ocr = 0
+  AND IFNULL(b.char_count, ${MIN_WORD_BOOK_CHARS}) >= ${MIN_WORD_BOOK_CHARS}`;
+export const SQL_COUNTS_IN_WORDS = `(${SQL_HAS_TEXT} AND CASE WHEN b.language IS NULL
   THEN @unknownInWords ELSE b.language IN (SELECT value FROM json_each(@wordLanguages)) END)`;
 
 export function wordUnitParams(units: WordUnits) {
@@ -104,7 +116,7 @@ const settingSql = (key: string, fallback: string) =>
  */
 export function wordBookSql(): string {
   const defaults = JSON.stringify(DEFAULT_WORD_LANGUAGES);
-  return `(b.char_count_ocr = 0
+  return `(${SQL_HAS_TEXT}
     AND IFNULL(b.language, (SELECT lower(substr(u.v, 1, instr(replace(u.v, '_', '-') || '-', '-') - 1))
                               FROM (SELECT ${settingSql(UNKNOWN_LANGUAGE_KEY, DEFAULT_UNKNOWN_LANGUAGE)} AS v) u))
      IN (SELECT lower(je.value) FROM json_each((

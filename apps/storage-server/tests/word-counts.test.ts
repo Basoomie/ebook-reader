@@ -322,6 +322,21 @@ describe('a book’s own language decides its unit', () => {
     ]);
   });
 
+  it('leaves a book with next to no text in characters: pictures have no words', async () => {
+    const s = await setup();
+    const pictures = englishEpub('Comic', ['<p>P</p>', '<p>J</p>']);
+    await s.ja.addBook({ title: 'Comic tagged English', cover: 'none', epub: pictures });
+    await s.e.indexer.tick();
+    s.tag('Comic tagged English', ['eng']);
+    await s.count();
+    const comic = await s.book('Comic tagged English');
+    expect(comic).toMatchObject({ language: 'en', countUnit: 'chars', wordCount: null });
+    expect(comic.charCount).toBeLessThan(20);
+    // The search worker's own SQL agrees.
+    expect(await s.titles({ q: 'chars:<20' })).toContain('Comic tagged English');
+    expect(await s.titles({ q: 'words:<20' })).not.toContain('Comic tagged English');
+  });
+
   it('follows the user’s mark as soon as it is synced, and back', async () => {
     const s = await setup();
     await s.mark('日本語の本', 'en');

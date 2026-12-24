@@ -85,6 +85,8 @@ export class CharCountService {
   readonly wordSpec: string | null;
   readonly counter: CounterInfo;
   private readonly languages: BookLanguages;
+  /** Counted books that could not be read again (keepCount), by the source tried. */
+  private readonly notReadAgain = new Map<string, string>();
   private readonly db: Database.Database;
   private readonly opts: CharCountServiceOptions;
   private readonly log: (message: string) => void;
@@ -357,6 +359,10 @@ export class CharCountService {
             while (!this.stopped && !pass.halt) {
               const src = queue.shift();
               if (!src) return;
+              if (this.notReadAgain.get(src.bookId) === countSourceKey(src)) {
+                this.processed++;
+                continue;
+              }
               // The same file as the one counted: keep the count (no counter, no slot).
               const identity = await this.identityOf(src);
               if (identity && this.keepIfUnchanged(src, identity)) {
@@ -375,7 +381,7 @@ export class CharCountService {
                 return;
               }
               if (isStopped(outcome)) return;
-              this.record(src, outcome, identity);
+              if (outcome.ok || !this.keepCount(src)) this.record(src, outcome, identity);
               this.processed++;
               if (outcome.ok) {
                 pass.counted++;
@@ -492,6 +498,22 @@ export class CharCountService {
   /** A book read for its language gets its words with it: it may turn out to count in them. */
   private asksWords(src: CountSource): boolean {
     return this.wordSpec !== null && !!(src.words || src.text);
+  }
+
+  /**
+   * A book read again only for its language or its words, and the read failed (a slow disk, a
+   * file away for a moment): its count stays as it is, and it is tried again after a restart.
+   * Without this a failed read took a counted book's length away (found 2026-12-23).
+   */
+  private keepCount(src: CountSource): boolean {
+    if (!src.text && !src.words) return false;
+    const key = countSourceKey(src);
+    const previous = getCountRecord(this.db, src.bookId);
+    if (previous?.status !== 'ok' || previous.spec !== this.spec || previous.sourceKey !== key) {
+      return false;
+    }
+    this.notReadAgain.set(src.bookId, key);
+    return true;
   }
 
   /** Stores one outcome and updates books.char_count in the same transaction. */

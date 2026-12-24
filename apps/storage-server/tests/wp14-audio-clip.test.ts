@@ -15,6 +15,7 @@ import type { AudioScanService } from '../src/audio/scan-service';
 import { type AudioClipConfig, DEFAULT_AUDIO_CLIP, parseAudioConfig } from '../src/config';
 import { audioEnv, treeDiff, treeHashes, write } from './helpers/audio-fixtures';
 import type { IndexerEnv } from './helpers/indexer-env';
+import { hangLimits } from './helpers/limits';
 import { makeTempDir } from './helpers/spawn-server';
 import { watchWaits } from './helpers/timers';
 import { until } from './helpers/wait';
@@ -112,7 +113,7 @@ async function clipEnv({
   const logs: string[] = [];
   env.audio.clips = new ClipService({
     config: {
-      ...DEFAULT_AUDIO_CLIP,
+      ...hangLimits(DEFAULT_AUDIO_CLIP),
       ...(fake ? { ffmpegPath: process.execPath } : {}),
       ...config,
     },

@@ -110,6 +110,8 @@ describe('the device’s word books', () => {
     expect(needsWords({ ...book, words: 300 }, 'en', ['en'])).toBe(false);
     expect(needsWords(book, 'ja', ['en'])).toBe(false);
     expect(needsWords({ characters: 0 }, 'en', ['en'])).toBe(false);
+    expect(needsWords({ characters: 2 }, 'en', ['en'])).toBe(false);
+    expect(readerWordsOf({ characters: 2, words: 1 }, 'p', 'en', ['en'], 2)).toBeNull();
   });
 });
 
@@ -127,6 +129,10 @@ describe('the offline Library’s unit', () => {
     expect(unit({ language: null })).toBe('chars');
     expect(unit({ language: null }, { unknownLanguage: 'en' })).toBe('words');
     expect(unit({ language: 'en', charCountEstimated: true })).toBe('chars');
+    // Next to no text: pictures. Not counted yet: by its language.
+    expect(unit({ language: 'en', charCount: 2 })).toBe('chars');
+    expect(unit({ language: 'en', charCount: 131 })).toBe('words');
+    expect(unit({ language: 'en', charCount: null })).toBe('words');
   });
 
   it('keeps the stored unit of a copy from before languages were sent', () => {

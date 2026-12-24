@@ -28,7 +28,7 @@ import type {
   GroupTile
 } from '$lib/library/types';
 import type { BookState } from '$lib/sync/book-state';
-import { unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
+import { isTextless, unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
 import type { LocalRecord } from '$lib/sync/sync-db';
 import { summaryOf } from './copies';
 import { fieldNames, groupNameMatches, matchesQuery, type MatchContext } from './match';
@@ -145,8 +145,8 @@ export function groupLengths(
 export function offlineUnitOf(data: OfflineData): (book: CatalogBook) => CountUnit {
   const words = data.wordLanguages ?? ['en'];
   return (book) => {
-    // A picture book whose length was read off its pages has no words.
-    if (book.charCountEstimated) return 'chars';
+    // A picture book has no words: its length was read off its pages, or it has next to none.
+    if (book.charCountEstimated || isTextless(book.charCount)) return 'chars';
     // A copy stored before the server sent languages keeps the unit it was stored with.
     if (book.language === undefined) return book.countUnit ?? 'chars';
     return unitOfLanguage(book.language ?? data.unknownLanguage ?? 'ja', words);

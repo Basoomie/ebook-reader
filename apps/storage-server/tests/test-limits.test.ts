@@ -68,4 +68,16 @@ describe('time limits in tests', () => {
     expect(HANG_MS).toBeLessThan(TEST_HANG_MS);
     expect(TEST_HANG_MS).toBeGreaterThanOrEqual(3_600_000);
   });
+
+  it.runIf(process.platform === 'win32')(
+    'asks Windows again for a free port it stumbled over',
+    () => {
+      // tools/vitest-free-port.mjs, loaded into this worker by vitest.config.ts.
+      const { TCP } = (
+        process as unknown as { binding(n: string): { TCP: typeof Object } }
+      ).binding('tcp_wrap');
+      const socket = TCP.prototype as unknown as Record<'listen' | 'connect', { name: string }>;
+      expect([socket.listen.name, socket.connect.name]).toEqual(['askAgain', 'askAgain']);
+    },
+  );
 });
