@@ -6,38 +6,19 @@
    */
 
   /**
-   * Season 2 Phase 12: Settings > Anki, "Sentence audio read by TTS": the voice and model the
-   * PC reads Enrich's sentence with when a book has no audiobook (one choice for every book;
-   * a book's page can choose its own). Off until a voice is chosen (decided with the user,
-   * 2026-11-15).
+   * Season 2 Phase 12: Settings > Anki, "Sentence audio read by TTS": where the voice for books
+   * without an audiobook is chosen. The choice itself is in Settings > Audiobooks, "Default
+   * voice per language" (one place for every use of the voice; it was here until 2026-12-24).
    */
-  import { onMount } from 'svelte';
-  import PcVoiceChoice from '$lib/components/audio/pc-voice-choice.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
-  import { LibraryApi } from '$lib/library/api';
-  import { getLibraryStore } from '$lib/library/library-db';
-  import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
-
-  let api: LibraryApi | null = null;
-  let loaded = false;
-
-  onMount(async () => {
-    try {
-      const connection = await getLibraryStore().getConnection();
-      if (connection) {
-        const timeout = Math.max(0, Number($libraryRequestTimeoutSeconds$) || 0);
-        api = new LibraryApi(connection.serverUrl, connection.token, timeout);
-      }
-    } finally {
-      loaded = true;
-    }
-  });
+  import { pagePath } from '$lib/data/env';
+  import { settingsTabHref } from '$lib/settings/settings-tab';
 </script>
 
-<SettingRow id="anki-pc-audio" layout="stack" shared testid="anki-pc-audio">
-  {#if api}
-    <PcVoiceChoice {api} testid="anki-pc-voice" />
-  {:else if loaded}
-    <p class="text-sm text-c-muted">Connect this device to the library server first.</p>
-  {/if}
+<SettingRow id="anki-pc-audio" layout="stack" testid="anki-pc-audio">
+  <a
+    class="c-link inline-flex min-h-[2.75rem] items-center"
+    href="{settingsTabHref(pagePath, 'Audiobooks')}#s-audio-default-voices"
+    data-testid="anki-pc-audio-link">Choose the voice in Settings > Audiobooks</a
+  >
 </SettingRow>

@@ -52,6 +52,8 @@ export interface ModelRef {
   source: string;
   revision: string;
   label: string;
+  /** The program for other languages' voices; absent: Irodori (Japanese). */
+  engine?: 'audiocpp';
 }
 
 /** The voice map, v1: one narrator (jobs queued before session 4). */
@@ -88,6 +90,8 @@ export interface VoiceMapV2 {
    * voice reads the narration.
    */
   speakers?: { characters: number; quotes: number; narrator: boolean };
+  /** The language read; absent: Japanese. */
+  language?: string;
 }
 
 export type StoredVoiceMap = VoiceMapV1 | VoiceMapV2;
@@ -251,11 +255,23 @@ export function workerSegments(
 }
 
 /** The voices the PC needs for a map: key → clip and seed (the roles' and the characters'). */
-export function workerVoices(map: VoiceMapV2): Record<string, { sha256: string; seed: number }> {
-  const out: Record<string, { sha256: string; seed: number }> = {};
+export interface WorkerVoice {
+  sha256: string;
+  seed: number;
+  /** What is said in the clip (only for a model of another language than Japanese). */
+  words?: string;
+}
+
+export function workerVoices(
+  map: VoiceMapV2,
+  words?: (voiceId: string) => string | null,
+): Record<string, WorkerVoice> {
+  const out: Record<string, WorkerVoice> = {};
   for (const key of usedKeys(map)) {
     const v = map.voices[key];
-    if (v?.sha256) out[key] = { sha256: v.sha256, seed: v.seed };
+    if (!v?.sha256) continue;
+    out[key] = { sha256: v.sha256, seed: v.seed };
+    if (map.model.engine && v.voiceId) out[key].words = words?.(v.voiceId) ?? undefined;
   }
   return out;
 }

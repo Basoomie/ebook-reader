@@ -38,7 +38,7 @@ export type { EpubHtmlImportOptions, BookScript, BookText };
 export async function bookScriptForServer(
   epub: Blob,
   options: EpubHtmlImportOptions = defaultEpubImportOptions,
-  scriptOptions: { maxSentence?: number } = {}
+  scriptOptions: { maxSentence?: number; language?: string } = {}
 ): Promise<BookScript> {
   return bookScriptEpubBlob(epub, options, scriptOptions);
 }

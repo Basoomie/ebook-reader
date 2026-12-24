@@ -20,7 +20,7 @@
  *   out nothing and a running audiobook makes way at once (subtitle-jobs.ts). Paused or
  *   stopped, the voice stays loaded for the keep time (Settings > Audiobooks), counted from
  *   the last use.
- * - Voice and model: the book's PC voice, else the one for every book (Settings > Anki), as
+ * - Voice and model: the book's PC voice, else the one for every book (Settings > Audiobooks), as
  *   for Enrich's clips; the seed is the book's (seedFor), so it sounds like the book's
  *   preview and clips.
  * - A session whose device stops asking for READ_ALOUD_DEVICE_IDLE_SECONDS ends; a batch the
@@ -60,9 +60,11 @@ import {
   usesSeveralVoices,
   type VoiceMapV2,
   type WorkerSegment,
+  type WorkerVoice,
   workerSegments,
   workerVoices,
 } from './voice-map';
+import { audioLanguage, whyNot } from './book-language';
 import type { VoiceChoiceService } from './tts-voice-choice';
 
 /** Most sentences in one batch, and batches waiting for the PC at once. */
@@ -173,11 +175,13 @@ export interface SessionView {
 export interface LiveAssignment {
   session: {
     id: string;
-    model: { source: string; revision: string };
-    voice: { sha256: string };
+    model: { source: string; revision: string; engine?: 'audiocpp' };
+    /** 1.8.0 (engine 'audiocpp' only). */
+    language?: string;
+    voice: { sha256: string; words?: string };
     seed: number;
     /** Session 4 (worker 1.3.0+): every voice by key; segments name these keys. */
-    voices: Record<string, { sha256: string; seed: number }>;
+    voices: Record<string, WorkerVoice>;
     pauses: Pauses;
   };
   batch: {
@@ -267,7 +271,9 @@ export class ReadAloudService implements ReadAloudGate {
   /** Whether the PC's program can read this session (its voices). */
   private pcReadsSession(s: Session): boolean {
     return (
-      !usesSeveralVoices(s.map) || versionAtLeast(this.jobs.workerVersion(), VOICES_WORKER_VERSION)
+      this.jobs.voiceWait(s.map.model.engine, s.map.language) === null &&
+      (!usesSeveralVoices(s.map) ||
+        versionAtLeast(this.jobs.workerVersion(), VOICES_WORKER_VERSION))
     );
   }
 
@@ -287,27 +293,39 @@ export class ReadAloudService implements ReadAloudGate {
   // ---------------------------------------------------------------- the device
 
   /** Starts read-aloud for a book (null: a book outside the library); takes over any other. */
-  async open(userId: string, input: { bookId?: unknown; pauses?: unknown }): Promise<SessionView> {
+  async open(
+    userId: string,
+    input: { bookId?: unknown; pauses?: unknown; language?: unknown },
+  ): Promise<SessionView> {
     const bookId = typeof input.bookId === 'string' && input.bookId !== '' ? input.bookId : null;
     if (bookId !== null && !this.bookExists(userId, bookId)) {
       throw new JobRequestError(404, 'not_found', 'No such book');
     }
     if (bookId !== null) this.tts.assertReadable(userId, bookId);
+    // A book outside the library: the language its device says (none: Japanese, as before).
+    const language = bookId
+      ? audioLanguage(this.db, userId, bookId)
+      : typeof input.language === 'string'
+        ? input.language
+        : 'ja';
+    const why = whyNot(language, 'tts');
+    if (why) throw new JobRequestError(409, 'language_not_supported', why);
     const choice = bookId
       ? this.choices.resolve(userId, bookId)
-      : this.choices.resolveGlobal(userId);
+      : this.choices.resolveGlobal(userId, language);
     if (!choice) {
       throw new JobRequestError(
         409,
         'voice_choice_off',
         bookId
-          ? 'No PC voice is chosen: choose one for this book, or in Settings > Anki'
-          : 'No PC voice is chosen: choose one in Settings > Anki',
+          ? 'No PC voice is chosen: choose one for this book, or in Settings > Audiobooks'
+          : 'No PC voice is chosen: choose one in Settings > Audiobooks',
       );
     }
     const from = bookId
       ? (this.choices.forBook(userId, bookId).effective?.from ?? 'global')
       : 'global';
+    this.tts.assertWords(choice.model, [choice.voice, choice.dialogue], true);
     if (this.session) await this.end(this.session, 'takeover');
     const now = this.now();
     const pauses = { ...parsePauses(input.pauses), chapterMs: 0 };
@@ -317,6 +335,7 @@ export class ReadAloudService implements ReadAloudGate {
       bookId ?? 'read-aloud',
       pauses,
       choice.dialogue,
+      language,
     );
     const clips = new Map([[choice.voice.sha256, this.voices.clipRelative(choice.voice.id)]]);
     if (choice.dialogue) {
@@ -387,9 +406,12 @@ export class ReadAloudService implements ReadAloudGate {
   ): Promise<{ seq: number }> {
     const s = this.own(userId, id);
     const sentences = parseSentences(input.sentences);
-    const fixed = await this.tts.applyFixes(userId, s.bookId, [
-      { index: 0, title: '', startCharacter: 0, characters: 0, sentences } as ScriptChapter,
-    ]);
+    const fixed = await this.tts.applyFixes(
+      userId,
+      s.bookId,
+      [{ index: 0, title: '', startCharacter: 0, characters: 0, sentences } as ScriptChapter],
+      s.map.language ?? 'ja',
+    );
     // The session may have ended while the fixes ran.
     if (this.session !== s) this.own(userId, id);
     // Session 5: each quote in its speaker's voice (looked up per batch: corrections apply
@@ -607,13 +629,23 @@ export class ReadAloudService implements ReadAloudGate {
   // ---------------------------------------------------------------- inside
 
   private assignment(s: Session, b: Batch | null): LiveAssignment {
+    const { engine } = s.map.model;
+    const voices = workerVoices(s.map, (id) => this.voices.byId(id)?.words ?? null);
     return {
       session: {
         id: s.id,
-        model: { source: s.model.source, revision: s.model.revision },
-        voice: { sha256: s.voice.sha256 },
+        model: {
+          source: s.model.source,
+          revision: s.model.revision,
+          ...(engine ? { engine } : {}),
+        },
+        ...(engine ? { language: s.map.language } : {}),
+        voice: {
+          sha256: s.voice.sha256,
+          ...(engine ? { words: voices[s.map.roles.narration]?.words } : {}),
+        },
         seed: s.seed,
-        voices: workerVoices(s.map),
+        voices,
         pauses: s.pauses,
       },
       batch: b

@@ -386,6 +386,15 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     keywords: 'recording describe'
   },
   {
+    id: 'audio-default-voices',
+    tab: 'Audiobooks',
+    jp: '既定の声',
+    title: 'Default voice per language',
+    description:
+      'The voice the PC reads with: Read aloud, audiobooks made on the PC, and Anki’s sentence audio for a book without an audiobook. Off until you choose one. A book’s page can choose its own.',
+    keywords: 'tts dialogue model english japanese sentence audio'
+  },
+  {
     id: 'audio-pauses',
     tab: 'Audiobooks',
     jp: '間',
@@ -398,7 +407,8 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     tab: 'Audiobooks',
     jp: 'モデル',
     title: 'Voice models',
-    description: 'The speech models the PC can read a book with. You choose one per book.',
+    description:
+      'The speech models the PC can read a book with. Each reads certain languages; a book is only offered models that read its language.',
     keywords: 'tts irodori hugging face'
   },
   {
@@ -416,7 +426,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '読み方',
     title: 'Pronunciation fixes',
     description:
-      'How text-to-speech reads a word, in every book. A book’s own list (on its page) wins over this one, and the book’s own furigana wins over both.',
+      'How text-to-speech reads a word, in every book of a language. A book’s own list (on its page) wins over this one, and the book’s own furigana wins over both.',
     keywords: 'reading furigana'
   },
   // Anki
@@ -1987,7 +1997,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'anki-audio',
     title: 'Sentence audio read by TTS',
     description:
-      'For a book without an audiobook, the PC reads the sentence with this TTS voice, and the audio is added to the card once the PC has read it (it waits under Waiting sentence audio on the device you used). The pronunciation fixes in Audiobooks apply; a book’s page can choose its own voice.',
+      'For a book without an audiobook, the PC reads the sentence with its default voice for the book’s language, and the audio is added to the card once the PC has read it (it waits under Waiting sentence audio on the device you used). The pronunciation fixes in Audiobooks apply; a book’s page can choose its own voice.',
     keywords: 'voice model dialogue'
   },
   { id: 'anki-note-type', section: 'anki-fields', title: 'Note type' },

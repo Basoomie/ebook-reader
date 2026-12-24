@@ -75,7 +75,7 @@ function withoutJapanese(display: string[], at: number): boolean {
 }
 
 /** Whether the full stop at `i` ends a sentence: a space and a new start after it. */
-function isFullStop(display: string[], i: number): boolean {
+export function isFullStop(display: string[], i: number): boolean {
   if (display[i] !== '.') return false;
   let next = i + 1;
   while (next < display.length && CLOSERS.test(display[next])) next += 1;

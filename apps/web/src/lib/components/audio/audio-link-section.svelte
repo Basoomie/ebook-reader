@@ -138,6 +138,9 @@
   $: noSubtitles = voiceChoices?.language?.noSubtitles ?? null;
   $: noTts = voiceChoices?.language?.noTts ?? null;
   $: if (noTts) canMakeAudiobook = false;
+  $: noSpeakers = voiceChoices?.language?.noSpeakers ?? null;
+  $: if (noSpeakers) characterCount = null;
+  $: languageCode = voiceChoices?.language?.code ?? 'ja';
   $: languageOfBook = voiceChoices?.language?.name ?? 'this language';
   let jobPanel: AudiobookJobPanel | undefined;
   /** The PC can make an audiobook (bound up from the job panel). */
@@ -940,21 +943,27 @@
                 {link}
                 {audioEnabled}
                 choice={voiceChoices.effective}
+                language={languageCode}
+                hasSpeakers={!noSpeakers}
                 compact={open !== 'tts'}
                 busy={busy || merging}
                 on:linked={onMade}
               />
               <!-- Session 5: who speaks each quote, and each character's voice -->
-              <BookSpeakersPanel
-                {api}
-                {bookId}
-                compact={open !== 'tts'}
-                bind:count={characterCount}
-              />
+              {#if !noSpeakers}
+                <BookSpeakersPanel
+                  {api}
+                  {bookId}
+                  compact={open !== 'tts'}
+                  bind:count={characterCount}
+                />
+              {/if}
               <BookPronunciationPanel
                 {api}
                 {bookId}
                 {link}
+                language={languageCode}
+                languageLabel={languageOfBook}
                 compact={open !== 'tts'}
                 bind:count={fixCount}
               />

@@ -77,7 +77,7 @@ export async function countEpubBlob(
 export async function bookScriptEpubBlob(
   epub: Blob,
   options: EpubHtmlImportOptions = defaultEpubImportOptions,
-  scriptOptions: { maxSentence?: number } = {}
+  scriptOptions: { maxSentence?: number; language?: string } = {}
 ): Promise<BookScript> {
   const document = prepareNode(true);
   const { elementHtml, sections, characters } = await countEpub(epub, document, options, {

@@ -87,6 +87,8 @@ export interface TtsConfig {
   previewSeconds: number;
   /** Longest sentence sent to the model in one piece (characters). */
   maxSentence: number;
+  /** The same for a language with spaces between its words. */
+  maxSpacedSentence: number;
   /** Largest voice clip that can be uploaded (MB). */
   voiceClipMaxMb: number;
   /** Shortest and longest voice clip (seconds; the models use at most 120 s). */
@@ -126,6 +128,7 @@ export const DEFAULT_TTS: TtsConfig = {
   chapterMaxMb: 500,
   previewSeconds: 60,
   maxSentence: 120,
+  maxSpacedSentence: 400,
   voiceClipMaxMb: 50,
   voiceClipMinSeconds: 3,
   voiceClipMaxSeconds: 120,
@@ -951,6 +954,7 @@ export function parseTtsConfig(env: Env, warnings: string[]): TtsConfig {
     chapterMaxMb: num('TTS_CHAPTER_MAX_MB', t.chapterMaxMb, 1, 100_000, false),
     previewSeconds: num('TTS_PREVIEW_SECONDS', t.previewSeconds, 5, 3600, false),
     maxSentence: num('TTS_MAX_SENTENCE', t.maxSentence, 20, 1000, true),
+    maxSpacedSentence: num('TTS_MAX_SPACED_SENTENCE', t.maxSpacedSentence, 60, 3000, true),
     voiceClipMaxMb: num('VOICE_CLIP_MAX_MB', t.voiceClipMaxMb, 1, 10_000, false),
     voiceClipMinSeconds: minSeconds,
     voiceClipMaxSeconds: Math.max(

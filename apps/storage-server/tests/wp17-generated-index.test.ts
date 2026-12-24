@@ -63,7 +63,7 @@ describe('migration 15', () => {
           n: number;
         }
       ).n,
-    ).toBe(4);
+    ).toBe(7); // 4 Japanese, 3 English (migration 49)
     db.close();
   });
 });

@@ -10,11 +10,16 @@
    * (decided with the user: chosen per book, list editable). A model is added by its
    * Hugging Face name; the server records its current version, so it can't change under a
    * book later. The PC downloads a model once (shared by every Windows account) and
-   * deletes its files after it is removed here. The default is chosen first on a book page.
+   * deletes its files after it is removed here. Each language's default is chosen first.
    */
   import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
-  import { modelSourceText } from '$lib/audio/tts-text';
+  import {
+    languageName,
+    modelDefaultFor,
+    modelLanguages,
+    modelSourceText
+  } from '$lib/audio/tts-text';
   import type { TtsModel } from '$lib/audio/tts-types';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { removeTtsModelCopy } from '$lib/confirm/confirm-copy';
@@ -35,6 +40,9 @@
     started = true;
     void load();
   }
+
+  $: several = new Set(models.flatMap(modelLanguages)).size > 1;
+  const names = (codes: string[]) => codes.map(languageName).join(', ');
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
@@ -111,15 +119,24 @@
               <div class="s-item-main">
                 <div class="flex flex-wrap items-center gap-2 font-mincho text-[15px] font-bold">
                   {m.label}
-                  {#if m.isDefault}<span class="c-count font-sans">Default</span>{/if}
+                  {#if modelDefaultFor(m).length}<span
+                      class="c-count font-sans"
+                      data-testid="tts-model-is-default"
+                      >{several ? `Default for ${names(modelDefaultFor(m))}` : 'Default'}</span
+                    >{/if}
                 </div>
                 {#if m.note}
                   <div class="text-sm" data-testid="tts-model-note">{m.note}</div>
                 {/if}
+                {#if several}
+                  <div class="text-sm" data-testid="tts-model-languages">
+                    Reads {names(modelLanguages(m))}
+                  </div>
+                {/if}
                 <div class="break-all text-xs text-c-muted">{modelSourceText(m)}</div>
               </div>
               <div class="s-item-actions">
-                {#if !m.isDefault}
+                {#if modelLanguages(m).some((l) => !modelDefaultFor(m).includes(l))}
                   <button
                     class="c-btn c-btn-secondary c-btn-sm"
                     data-testid="tts-model-default"

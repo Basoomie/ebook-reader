@@ -25,6 +25,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { statFile } from '../calibre/source-fs';
+import { audioLanguage } from './book-language';
 import { getLink } from './audio-links';
 import { clipText, type ClipSentence, squeeze } from './sentence-text';
 import { JobRequestError, type SubtitleJobService, type WorkerJob } from './subtitle-jobs';
@@ -157,15 +158,15 @@ export class SentenceAudioService implements SentenceJobHooks {
         'The book has an audiobook: its sentence audio comes from it',
       );
     }
+    this.tts.assertReadable(userId, bookId);
     const choice = this.choices.resolve(userId, bookId);
     if (!choice) {
       throw new JobRequestError(
         409,
         'voice_choice_off',
-        'Sentence audio from the PC is off: choose a voice in Settings > Anki',
+        'Sentence audio from the PC is off: choose a voice in Settings > Audiobooks',
       );
     }
-    this.tts.assertReadable(userId, bookId);
     const script = await this.tts.bookScript(userId, bookId);
     const found = clipText(
       script.chapters.flatMap((c) => c.sentences),
@@ -177,7 +178,15 @@ export class SentenceAudioService implements SentenceJobHooks {
     ]);
     const sentences = fixed.chapters[0].sentences as ClipSentence[];
     const pauses = { ...parsePauses(input.pauses), chapterMs: 0 };
-    const params = this.tts.voiceMap(choice.voice, choice.model, bookId, pauses, choice.dialogue);
+    this.tts.assertWords(choice.model, [choice.voice, choice.dialogue]);
+    const params = this.tts.voiceMap(
+      choice.voice,
+      choice.model,
+      bookId,
+      pauses,
+      choice.dialogue,
+      audioLanguage(this.db, userId, bookId),
+    );
     // Session 5: every voiced character of the book is in a clip's map (not only the ones
     // this clip needs), so the book's clips still share one job.
     this.tts.speakers?.extend(userId, bookId, params);

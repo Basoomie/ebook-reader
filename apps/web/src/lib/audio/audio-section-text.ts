@@ -43,7 +43,7 @@ export function ttsVoiceText(choices: BookVoiceChoices | null): string {
   const dialogue = e.dialogueVoiceId
     ? `, dialogue ${e.dialogueVoiceName ?? 'a deleted voice'}`
     : '';
-  const from = e.from === 'global' ? ' (from Settings > Anki)' : '';
+  const from = e.from === 'global' ? ' (from Settings > Audiobooks)' : '';
   return `TTS voice: ${voice}${dialogue}${from}`;
 }
 

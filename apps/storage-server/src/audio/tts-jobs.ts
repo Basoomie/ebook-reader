@@ -60,6 +60,7 @@ import {
   type VoiceRef,
   voicesLabel,
   workerSegments,
+  type WorkerVoice,
   workerVoices,
 } from './voice-map';
 import { type AudioWriter, safeBaseName } from './audio-write';
@@ -70,6 +71,7 @@ import {
   type ScriptChapter,
   type ScriptReader,
 } from './book-script';
+import { sayEnglish } from './say-english';
 import { buildConcatList, shortenPaths } from './merge-service';
 import type { AudioScanService } from './scan-service';
 import {
@@ -120,14 +122,17 @@ export const TWO_VOICES_UPDATE =
 /** What the worker gets for a TTS job when it claims it. */
 export interface TtsClaim {
   kind: WorkerJobKind;
-  model: { source: string; revision: string };
+  /** `engine` 'audiocpp' (1.8.0): the program for other languages' voices; absent: Irodori. */
+  model: { source: string; revision: string; engine?: 'audiocpp' };
+  /** The language to read (engine 'audiocpp' only). */
+  language?: string;
   /** The reference clip to copy (GET …/voice), or null (a described voice sample). */
-  voice: { sha256: string; seconds: number } | null;
+  voice: { sha256: string; seconds: number; words?: string } | null;
   /**
    * Session 4 (worker 1.3.0+): every voice the job reads with, by key (GET …/voice?sha=),
    * with its seed. A sentence's segments name these keys; 'narration' reads the rest.
    */
-  voices: Record<string, { sha256: string; seed: number }>;
+  voices: Record<string, WorkerVoice>;
   /** A voice description (voice samples only). */
   caption: string | null;
   seed: number;
@@ -246,6 +251,12 @@ export function fixesNote(fixes: FixSummary | undefined): string {
   return ` ${n} pronunciation ${n === 1 ? 'fix' : 'fixes'} (${fixes!.places} ${fixes!.places === 1 ? 'place' : 'places'}).`;
 }
 
+/** Keeps the space around a run: runs read by one voice are joined again (voice-map.ts). */
+function said(reading: string): string {
+  const [, before, text, after] = /^(\s*)([^]*?)(\s*)$/u.exec(reading)!;
+  return before + sayEnglish(text) + after;
+}
+
 /** A seed that stays the same for a book and voice, so a preview sounds like the book. */
 export function seedFor(bookId: string, voiceKey: string): number {
   return (
@@ -290,8 +301,9 @@ export function voiceRef(
 export function buildVoiceMap(
   narration: VoiceRef,
   dialogue: VoiceRef | null,
-  model: { id: number; source: string; revision: string; label: string },
+  model: { id: number; source: string; revision: string; label: string; engine?: string },
   pauses: Pauses,
+  language = 'ja',
 ): VoiceMapV2 {
   const two = !!dialogue && dialogue.sha256 !== narration.sha256;
   return {
@@ -299,8 +311,15 @@ export function buildVoiceMap(
     voices: two ? { narration, dialogue: dialogue! } : { narration },
     roles: { narration: 'narration', dialogue: two ? 'dialogue' : 'narration' },
     dialogueRule: DIALOGUE_RULE,
-    model: { id: model.id, source: model.source, revision: model.revision, label: model.label },
+    model: {
+      id: model.id,
+      source: model.source,
+      revision: model.revision,
+      label: model.label,
+      ...(model.engine === 'audiocpp' ? { engine: 'audiocpp' as const } : {}),
+    },
     pauses,
+    ...(language === 'ja' ? {} : { language }),
   };
 }
 
@@ -312,17 +331,21 @@ export function previewFrom(
   chapter: ScriptChapter,
   seconds: number,
   withDialogue: boolean,
+  language = 'ja',
 ): ScriptChapter['sentences'] {
+  // Characters read in a second: three times as many letters as Japanese characters.
+  const rate = language === 'ja' ? 5 : 15;
   if (withDialogue) {
     const first = chapter.sentences.findIndex((s) => s.parts?.length);
     if (first > 2) {
       return previewSentences(
         { ...chapter, sentences: chapter.sentences.slice(first - 2) },
         seconds,
+        rate,
       );
     }
   }
-  return previewSentences(chapter, seconds);
+  return previewSentences(chapter, seconds, rate);
 }
 
 export class TtsJobService {
@@ -423,6 +446,11 @@ export class TtsJobService {
   /** The ffmpeg/ffprobe settings (the sentence-audio service encodes its clips with them). */
   get toolPaths(): { ffmpegPath: string; ffprobePath: string } {
     return { ffmpegPath: this.tools.ffmpegPath, ffprobePath: this.tools.ffprobePath };
+  }
+
+  /** An idle PC hears at once that there is something new for it. */
+  wake(): void {
+    this.jobs.notify();
   }
 
   async stop(): Promise<void> {
@@ -529,21 +557,28 @@ export class TtsJobService {
   }
 
   /** The book's script (cached for a while; also used by sentence-audio.ts). */
-  async bookScript(userId: string, bookId: string): Promise<BookScript> {
+  async bookScript(
+    userId: string,
+    bookId: string,
+    language = audioLanguage(this.db, userId, bookId),
+  ): Promise<BookScript> {
     const file = this.epubFile(userId, bookId);
     if (!file) {
       throw new JobRequestError(409, 'no_epub', "This book's EPUB is not available on the server");
     }
     const st = await statFile(file);
-    const key = `${file}|${st?.size}|${st?.mtimeMs}`;
+    // A language no voice reads: the script as it always was (never read aloud).
+    const spaced = language !== 'ja' && !whyNot(language, 'tts');
+    const key = `${file}|${st?.size}|${st?.mtimeMs}|${spaced ? language : 'ja'}`;
     const cached = this.chapterCache.get(key);
     if (cached && this.now() - cached.at < 10 * 60_000) return cached.script;
     let script: BookScript;
     try {
       script = await this.readScript(file, {
         importOptions: this.importOptions,
-        maxSentence: this.config.maxSentence,
+        maxSentence: spaced ? this.config.maxSpacedSentence : this.config.maxSentence,
         timeoutMs: this.config.scriptTimeoutSeconds * 1000,
+        ...(spaced ? { language } : {}),
       });
     } catch (err) {
       throw new JobRequestError(422, 'unreadable', this.plain((err as Error).message));
@@ -581,8 +616,9 @@ export class TtsJobService {
     userId: string,
     bookId: string | null,
     chapters: ScriptChapter[],
+    language = bookId ? audioLanguage(this.db, userId, bookId) : 'ja',
   ): Promise<{ chapters: ScriptChapter[]; summary: FixSummary | null }> {
-    const entries = this.fixes ? this.fixes.entriesFor(userId, bookId) : [];
+    const entries = this.fixes ? this.fixes.entriesFor(userId, bookId, language) : [];
     const sentences = chapters.flatMap((c) => c.sentences);
     const results = entries.length ? await this.runFixes(entries, sentences) : null;
     let i = 0;
@@ -594,7 +630,15 @@ export class TtsJobService {
         const r = results?.[i++];
         const fixed = r?.reading === undefined ? s : { ...s, reading: r.reading };
         const segments = sentenceSegments(s, r?.hits ?? []);
-        return segments ? { ...fixed, segments } : fixed;
+        if (language !== 'en') return segments ? { ...fixed, segments } : fixed;
+        // What the voice is given only: the text shown stays the book's.
+        return {
+          ...fixed,
+          reading: said(fixed.reading),
+          ...(segments
+            ? { segments: segments.map((g) => ({ ...g, reading: said(g.reading) })) }
+            : {}),
+        };
       }),
     }));
     if (!this.fixes) return { chapters: out, summary: null };
@@ -627,7 +671,7 @@ export class TtsJobService {
   }> {
     if (!this.fixes) throw new JobRequestError(503, 'tts_off', 'Pronunciation fixes are off');
     const script = await this.bookScript(userId, bookId);
-    const entries = this.fixes.entriesFor(userId, bookId);
+    const entries = this.fixes.entriesFor(userId, bookId, audioLanguage(this.db, userId, bookId));
     const sentences = script.chapters.flatMap((c) => c.sentences);
     const results = entries.length
       ? await this.runFixes(entries, sentences)
@@ -675,16 +719,23 @@ export class TtsJobService {
   // ---------------------------------------------------------------- starting jobs
 
   /** Throws for a book in a language no voice reads yet: it is never read as Japanese. */
-  assertReadable(userId: string, bookId: string): void {
-    const why = whyNot(audioLanguage(this.db, userId, bookId), 'tts');
+  assertReadable(userId: string, bookId: string, feature: 'tts' | 'speakers' = 'tts'): void {
+    const why = whyNot(audioLanguage(this.db, userId, bookId), feature);
     if (why) throw new JobRequestError(409, 'language_not_supported', why);
   }
 
-  private chooseModel(modelId: unknown): TtsModel {
+  private chooseModel(modelId: unknown, language: string): TtsModel {
     const model =
-      typeof modelId === 'number' ? this.models.get(modelId) : this.models.defaultModel();
+      typeof modelId === 'number' ? this.models.get(modelId) : this.models.defaultModel(language);
     if (!model || model.removedAt !== null) {
       throw new JobRequestError(409, 'no_model', 'Choose a model from the list in Settings');
+    }
+    if (!model.languages.includes(language)) {
+      throw new JobRequestError(
+        409,
+        'model_language',
+        `${model.label} can't read ${languageLabel(language)}: choose another model`,
+      );
     }
     return model;
   }
@@ -707,6 +758,25 @@ export class TtsJobService {
     if (!voice)
       throw new JobRequestError(409, 'no_dialogue_voice', 'Choose the dialogue voice again');
     return voice;
+  }
+
+  /**
+   * A model that needs the clips' words: refuses when the PC couldn't write one's down; one it
+   * hasn't yet waits for the PC (prepareClaim), or is told at once (`now`, read-aloud).
+   */
+  assertWords(model: TtsModel, voices: ({ id: string } | null)[], now = false): void {
+    if (model.engine === 'irodori') return;
+    for (const v of voices) {
+      const problem = v ? this.voices?.wordsProblem(v) : null;
+      if (problem && problem.waiting) this.jobs.notify();
+      if (problem && (now || !problem.waiting)) {
+        throw new JobRequestError(
+          409,
+          problem.waiting ? 'voice_words_waiting' : 'voice_words',
+          problem.message,
+        );
+      }
+    }
   }
 
   private activeFor(userId: string, bookId: string, kind: WorkerJobKind): WorkerJob | null {
@@ -807,12 +877,14 @@ export class TtsJobService {
       sha256: string;
       description: string | null;
     } | null = null,
+    language = 'ja',
   ): VoiceMapV2 {
     return buildVoiceMap(
       voiceRef(voice, bookId),
       dialogue ? voiceRef(dialogue, bookId) : null,
       model,
       pauses,
+      language,
     );
   }
 
@@ -835,9 +907,10 @@ export class TtsJobService {
         `The server has no audiobooks folder for books in ${languageLabel(language)}`,
       );
     }
-    const model = this.chooseModel(input.modelId);
+    const model = this.chooseModel(input.modelId, language);
     const voice = this.chooseVoice(userId, input.voiceId, model);
     const dialogue = this.chooseDialogueVoice(userId, input.dialogueVoiceId);
+    this.assertWords(model, [voice, dialogue]);
     if (this.activeFor(userId, bookId, 'generate_audiobook')) {
       throw new JobRequestError(409, 'busy', 'An audiobook is being made for this book already');
     }
@@ -847,7 +920,7 @@ export class TtsJobService {
     const map = this.withSpeakers(
       userId,
       bookId,
-      this.voiceMap(voice, model, bookId, parsePauses(input.pauses), dialogue),
+      this.voiceMap(voice, model, bookId, parsePauses(input.pauses), dialogue, language),
       fixed.chapters,
     );
     const id = this.insertJob({
@@ -892,10 +965,12 @@ export class TtsJobService {
     },
   ): Promise<WorkerJob> {
     this.assertReadable(userId, bookId);
-    const model = this.chooseModel(input.modelId);
+    const language = audioLanguage(this.db, userId, bookId);
+    const model = this.chooseModel(input.modelId, language);
     const voice = this.chooseVoice(userId, input.voiceId, model);
     const dialogue = this.chooseDialogueVoice(userId, input.dialogueVoiceId);
-    const map = this.voiceMap(voice, model, bookId, parsePauses(input.pauses), dialogue);
+    this.assertWords(model, [voice, dialogue]);
+    const map = this.voiceMap(voice, model, bookId, parsePauses(input.pauses), dialogue, language);
     // Session 5: the character voices count as more than one voice (the preview then starts
     // just before the chapter's first dialogue).
     this.speakers?.extend(userId, bookId, map);
@@ -905,7 +980,12 @@ export class TtsJobService {
     const fixed = await this.applyFixes(userId, bookId, [
       {
         ...chapter,
-        sentences: previewFrom(chapter, this.config.previewSeconds, usesSeveralVoices(map)),
+        sentences: previewFrom(
+          chapter,
+          this.config.previewSeconds,
+          usesSeveralVoices(map),
+          language,
+        ),
       },
     ]);
     this.speakers?.assign(userId, bookId, fixed.chapters[0].sentences, map, { prune: true });
@@ -944,9 +1024,10 @@ export class TtsJobService {
       typeof input.description === 'string' ? input.description.trim().slice(0, 300) : '';
     if (!name) throw new JobRequestError(400, 'invalid_name', 'Give the voice a name');
     if (!description) throw new JobRequestError(400, 'invalid_description', 'Describe the voice');
-    let model = this.chooseModel(input.modelId);
+    // Only Japanese models take a description.
+    let model = this.chooseModel(input.modelId, 'ja');
     if (model.supportsDescription === false) {
-      const other = this.models.list().find((m) => m.supportsDescription !== false);
+      const other = this.models.list('ja').find((m) => m.supportsDescription !== false);
       if (!other)
         throw new JobRequestError(
           409,
@@ -1067,6 +1148,9 @@ export class TtsJobService {
     ) {
       return { wait: TWO_VOICES_UPDATE };
     }
+    const wait = this.jobs.voiceWait(params.model.engine, params.language);
+    if (wait) return { wait };
+    const words = (voiceId: string) => this.voices?.byId(voiceId)?.words ?? null;
     let voice: TtsClaim['voice'] = null;
     for (const key of usedKeys(params)) {
       const ref = params.voices[key];
@@ -1081,6 +1165,12 @@ export class TtsJobService {
       if (!v) return { error: `${what} of this job was deleted` };
       if (v.sha256 !== ref.sha256) return { error: `${what} of this job changed` };
       if (key === params.roles.narration) voice = { sha256: v.sha256, seconds: v.clipSeconds };
+      if (params.model.engine) {
+        const problem = this.voices?.wordsProblem(v);
+        if (problem)
+          return problem.waiting ? { wait: problem.message } : { error: problem.message };
+        if (voice && key === params.roles.narration) voice.words = v.words!;
+      }
     }
     const narration = narrationVoice(params);
     if (
@@ -1092,9 +1182,14 @@ export class TtsJobService {
     return {
       tts: {
         kind: job.kind,
-        model: { source: params.model.source, revision: params.model.revision },
+        model: {
+          source: params.model.source,
+          revision: params.model.revision,
+          ...(params.model.engine ? { engine: params.model.engine } : {}),
+        },
+        ...(params.model.engine ? { language: params.language } : {}),
         voice,
-        voices: workerVoices(params),
+        voices: workerVoices(params, words),
         caption: job.kind === 'voice_sample' ? narration.description : null,
         seed: narration.seed,
         // A sentence clip ends where its last sentence ends (the server cuts it there).

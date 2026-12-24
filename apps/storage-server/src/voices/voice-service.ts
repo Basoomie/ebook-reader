@@ -5,6 +5,9 @@
  *   card forbids cloning a voice without its owner's consent).
  * - 'design': a voice made on the PC from a written description ("Describe a voice") and
  *   kept by the user; its sample is the fixed reference, so a whole book keeps one voice.
+ * Each voice has the language spoken in its clip. The voices of other languages than Japanese copy
+ * a clip only together with its words (`words`): the PC writes them down when it is idle
+ * (`wordless`, `heard`), and the user can correct them.
  * Every clip is converted to 48 kHz mono WAV with ffmpeg and must be voiceClipMinSeconds..
  * voiceClipMaxSeconds long. Files live in DATA_DIR/.uploads/voices (voice-store.ts).
  */
@@ -12,6 +15,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import type { TtsConfig } from '../config';
+import { canDo } from '../audio/book-language';
 import { probeFile, runTool } from '../audio/tool-run';
 import { VoiceStore } from './voice-store';
 
@@ -27,6 +31,12 @@ export interface Voice {
   sha256: string;
   consentAt: number | null;
   createdAt: number;
+  /** The language spoken in the clip. */
+  language: string;
+  /** What is said in the clip (null: not written down), whether the PC should, why it couldn't. */
+  words: string | null;
+  wordsWanted: boolean;
+  wordsError: string | null;
 }
 
 interface VoiceRow {
@@ -42,6 +52,10 @@ interface VoiceRow {
   sha256: string;
   consent_at: number | null;
   created_at: number;
+  language: string;
+  words: string | null;
+  words_wanted: number;
+  words_error: string | null;
 }
 
 const toVoice = (r: VoiceRow): Voice => ({
@@ -56,7 +70,14 @@ const toVoice = (r: VoiceRow): Voice => ({
   sha256: r.sha256,
   consentAt: r.consent_at,
   createdAt: r.created_at,
+  language: r.language,
+  words: r.words,
+  wordsWanted: r.words_wanted === 1,
+  wordsError: r.words_error,
 });
+
+/** Most characters of a clip's words (two minutes of fast speech). */
+const MAX_WORDS = 4000;
 
 export class VoiceRequestError extends Error {
   constructor(
@@ -88,6 +109,25 @@ export function parseVoiceName(raw: unknown): string {
     );
   }
   return name;
+}
+
+export function parseVoiceLanguage(raw: unknown): string {
+  if (typeof raw !== 'string' || !canDo(raw, 'tts')) {
+    throw new VoiceRequestError(400, 'invalid_language', 'Choose the language spoken in the clip');
+  }
+  return raw;
+}
+
+function parseWords(raw: unknown): string {
+  const words = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if (!words || words.length > MAX_WORDS) {
+    throw new VoiceRequestError(
+      400,
+      'invalid_words',
+      `Type what is said in the clip (at most ${MAX_WORDS.toLocaleString('en-US')} characters)`,
+    );
+  }
+  return words;
 }
 
 export class VoiceService {
@@ -197,7 +237,17 @@ export class VoiceService {
 
   private async insert(
     userId: string,
-    fields: Omit<Voice, 'id' | 'clipSeconds' | 'size' | 'sha256' | 'createdAt'>,
+    fields: Omit<
+      Voice,
+      | 'id'
+      | 'clipSeconds'
+      | 'size'
+      | 'sha256'
+      | 'createdAt'
+      | 'words'
+      | 'wordsWanted'
+      | 'wordsError'
+    >,
     wav: string,
     seconds: number,
   ): Promise<Voice> {
@@ -213,8 +263,8 @@ export class VoiceService {
       this.db
         .prepare(
           `INSERT INTO tts_voices (id, user_id, name, kind, description, model_source, seed,
-             clip_seconds, size, sha256, consent_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             clip_seconds, size, sha256, consent_at, created_at, language, words_wanted)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -229,6 +279,8 @@ export class VoiceService {
           committed.sha256,
           fields.consentAt,
           this.now(),
+          fields.language,
+          fields.language === 'ja' ? 0 : 1,
         );
     } catch (err) {
       await this.store.remove(id).catch(() => undefined);
@@ -242,7 +294,7 @@ export class VoiceService {
   async addClip(
     userId: string,
     upload: string,
-    input: { name?: unknown; consent?: unknown },
+    input: { name?: unknown; consent?: unknown; language?: unknown },
   ): Promise<Voice> {
     try {
       const name = parseVoiceName(input.name);
@@ -253,6 +305,7 @@ export class VoiceService {
           'Confirm that this is your own voice or that its owner agreed',
         );
       }
+      const language = input.language === undefined ? 'ja' : parseVoiceLanguage(input.language);
       this.checkNameFree(userId, name);
       const { wav, seconds } = await this.convert(upload);
       return await this.insert(
@@ -264,6 +317,7 @@ export class VoiceService {
           modelSource: null,
           seed: null,
           consentAt: this.now(),
+          language,
         },
         wav,
         seconds,
@@ -291,10 +345,75 @@ export class VoiceService {
         modelSource: input.modelSource,
         seed: input.seed,
         consentAt: null,
+        language: 'ja',
       },
       wav,
       seconds,
     );
+  }
+
+  /** Corrects a clip's words, or (null) asks the PC to write them down again. */
+  setWords(userId: string, id: string, raw: unknown): Voice | null {
+    if (!this.get(userId, id)) return null;
+    const words = raw === null ? null : parseWords(raw);
+    this.db
+      .prepare(
+        'UPDATE tts_voices SET words = ?, words_wanted = ?, words_error = NULL WHERE id = ? AND user_id = ?',
+      )
+      .run(words, words === null ? 1 : 0, id, userId);
+    return this.get(userId, id);
+  }
+
+  /**
+   * Why a voice can't be copied by a model that needs the clip's words, or null. A voice whose
+   * words were never needed (a Japanese one) is put on the PC's list now.
+   */
+  wordsProblem(voice: Pick<Voice, 'id'>): { waiting: boolean; message: string } | null {
+    const v = this.byId(voice.id);
+    if (!v || v.words) return null;
+    if (v.wordsError)
+      return {
+        waiting: false,
+        message: `The PC couldn't write down what is said in the voice "${v.name}": type it in Settings > Audiobooks > Voices`,
+      };
+    if (!v.wordsWanted)
+      this.db.prepare('UPDATE tts_voices SET words_wanted = 1 WHERE id = ?').run(v.id);
+    return {
+      waiting: true,
+      message: `The PC first writes down what is said in the voice "${v.name}" (about a minute)`,
+    };
+  }
+
+  /** The clips whose words the PC should write down, oldest first. */
+  wordless(): Voice[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM tts_voices WHERE words_wanted = 1 AND words IS NULL AND words_error IS NULL
+           ORDER BY created_at, id`,
+        )
+        .all() as VoiceRow[]
+    ).map(toVoice);
+  }
+
+  /** What the PC heard in a clip, or why it couldn't. The user's own words are never replaced. */
+  heard(id: string, input: { words?: unknown; error?: unknown }): boolean {
+    let words: string | null = null;
+    let error: string | null = null;
+    try {
+      if (input.words === undefined) throw new Error(String(input.error ?? 'no words'));
+      words = parseWords(input.words);
+    } catch (err) {
+      error = (err as Error).message.slice(0, 300);
+    }
+    const saved = this.db
+      .prepare(
+        `UPDATE tts_voices SET words = ?, words_error = ?, words_wanted = 0
+         WHERE id = ? AND words IS NULL AND words_wanted = 1`,
+      )
+      .run(words, error, id).changes;
+    if (saved) this.log(`Voices: words of a clip ${words ? 'written down' : `failed: ${error}`}`);
+    return saved > 0;
   }
 
   async remove(userId: string, id: string): Promise<boolean> {

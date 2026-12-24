@@ -325,7 +325,7 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
     const gone = await t.queue(HITSUJI, { text: LOOKUP });
     expect(gone.body.error).toMatchObject({
       code: 'bad_choice',
-      message: 'The chosen voice was deleted: choose again in Settings > Anki',
+      message: 'The chosen voice was deleted: choose again in Settings > Audiobooks',
     });
     expect((await t.choose({ voiceId: t.voice.id, modelId: DEFAULT_MODEL })).body.error.code).toBe(
       'no_voice',
@@ -346,7 +346,7 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
   it('never reads a book in a language no voice reads yet, wherever it is started', async () => {
     const t = await setup();
     await t.choose({ voiceId: t.voice.id, modelId: DEFAULT_MODEL });
-    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    t.e.db.prepare(`UPDATE books SET languages = '["deu"]'`).run();
     const post = (url: string, body: object) =>
       request(t.app).post(`/api/v1${url}`).set(t.auth).send(body);
     const book = `/books/${t.bookId(HITSUJI)}`;
@@ -361,7 +361,9 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
       const res = await post(url, body);
       expect(res.body.error, url).toMatchObject({
         code: 'language_not_supported',
-        message: "Text-to-speech can't read books in English yet.",
+        message: url.endsWith('/speakers/run')
+          ? "Your PC can't work out who speaks in books in German yet."
+          : "Text-to-speech can't read books in German yet.",
       });
     }
     expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM worker_jobs').get()).toEqual({ n: 0 });
@@ -375,7 +377,13 @@ describe.skipIf(!HAS_FFMPEG)('sentence audio from the PC (Season 2 Phase 12)', (
       book: null,
       global: null,
       effective: null,
-      language: { name: 'Japanese', noSubtitles: null, noTts: null },
+      language: {
+        code: 'ja',
+        name: 'Japanese',
+        noSubtitles: null,
+        noTts: null,
+        noSpeakers: null,
+      },
     });
     await t.choose({ voiceId: t.voice.id, modelId: DEFAULT_MODEL });
     const set = await request(t.app)

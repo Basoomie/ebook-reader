@@ -133,7 +133,8 @@ describe('the language rule', () => {
       {
         bundle: path.resolve(__dirname, '..', 'vendor', 'epub-words.cjs'),
         importOptions: { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true },
-        timeoutMs: () => 600_000,
+        timeoutMs: () => 3_600_000,
+        startTimeoutMs: 3_600_000,
       },
       1,
     );

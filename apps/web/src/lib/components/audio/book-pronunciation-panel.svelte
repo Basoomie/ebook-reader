@@ -34,6 +34,9 @@
   export let api: LibraryApi;
   export let bookId: string;
   export let link: AudioLink | null;
+  /** The book's language. */
+  export let language = 'ja';
+  export let languageLabel = 'Japanese';
   /** The Text-to-speech row is closed: only the "made before the fixes changed" note. */
   export let compact = false;
   /** Bound up: this book's fixes, null until known. */
@@ -83,7 +86,7 @@
     try {
       const [mine, all] = await Promise.all([
         api.pronunciationFixes(id),
-        api.pronunciationFixes(null).catch(() => null)
+        api.pronunciationFixes(null, language).catch(() => null)
       ]);
       if (destroyed || id !== bookId) return;
       book = mine;
@@ -147,8 +150,10 @@
     </div>
     {#if open}
       <p class="mt-2 max-w-3xl text-sm text-c-muted">
-        They win over the fixes in Settings, and the book's own furigana wins over both. A word is
-        fixed wherever it appears, the longer fix first. Audiobooks already made stay as they are.
+        {language === 'ja'
+          ? "They win over the fixes in Settings, and the book's own furigana wins over both. A word is fixed wherever it appears, the longer fix first."
+          : 'They win over the fixes in Settings. A word is fixed wherever it stands as a whole word, in capitals too, the longer fix first.'}
+        Audiobooks already made stay as they are.
       </p>
       {#if checking}
         <p class="mt-2 text-sm" role="status" data-testid="book-pron-fixes-checking">
@@ -163,6 +168,7 @@
       <PronunciationFixList
         {api}
         {bookId}
+        {language}
         entries={book.entries}
         limits={book.limits}
         {checks}
@@ -170,11 +176,14 @@
         emptyText="No fixes for this book yet."
         on:changed={changed}
       />
-      <h3 class="mt-5 text-sm font-medium">From Settings, used in every book</h3>
+      <h3 class="mt-5 text-sm font-medium">
+        From Settings, used in every {language === 'ja' ? '' : `${languageLabel} `}book
+      </h3>
       {#if check}
         <PronunciationFixList
           {api}
           bookId={null}
+          {language}
           entries={shownGlobal}
           {checks}
           readonly

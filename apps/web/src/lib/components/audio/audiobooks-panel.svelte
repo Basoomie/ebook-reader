@@ -32,6 +32,7 @@
     subtitleView
   } from '$lib/audio/audio-link';
   import type { AudioLinkListEntry, AudioStatus } from '$lib/audio/audio-types';
+  import type { LanguageVoice } from '$lib/audio/tts-types';
   import { pagePath } from '$lib/data/env';
   import { LibraryApi, LibraryApiError } from '$lib/library/api';
   import { plural } from '$lib/library/format';
@@ -47,6 +48,7 @@
 
   let connection: LibraryConnection | null | undefined;
   let api: LibraryApi | undefined;
+  let voiceLanguages: LanguageVoice[] = [];
   let status: AudioStatus | null = null;
   let links: AudioLinkListEntry[] = [];
   let loading = true;
@@ -352,10 +354,10 @@
     <!-- WP16/WP17: the PC, its voices and models; Season 2 Phase 12: speakers and fixes. -->
     {#if api && status?.enabled}
       <GpuWorkerSection {api} />
-      <VoicesSection {api} />
+      <VoicesSection {api} bind:inUse={voiceLanguages} />
       <TtsModelsSection {api} />
       <SpeakerModelsSection {api} />
-      <PronunciationFixesSection {api} />
+      <PronunciationFixesSection {api} inUse={voiceLanguages} />
     {/if}
   {/if}
 </div>

@@ -48,8 +48,12 @@
   export let link: AudioLink | null;
   export let audioEnabled: boolean;
   export let busy = false;
-  /** The book's TTS voice (its own, else the one in Settings > Anki); null = none chosen. */
+  /** The book's TTS voice (its own, else the one in Settings > Audiobooks); null = none chosen. */
   export let choice: BookVoiceChoices['effective'] = null;
+  /** The book's language: how long its text takes to read. */
+  export let language = 'ja';
+  /** The PC can work out who speaks in it: its characters may have voices of their own. */
+  export let hasSpeakers = true;
   /** The Text-to-speech row is closed: only a running job's status shows. */
   export let compact = false;
   /** Bound up: the PC can make audiobooks (worker, voices and models set up). */
@@ -154,6 +158,11 @@
   $: voiced = speakers ? speakers.characters.filter((c) => !c.hidden && c.voiceId).length : 0;
 
   async function loadSpeakers() {
+    if (!hasSpeakers) {
+      speakers = null;
+      speakersKnown = false;
+      return;
+    }
     try {
       speakers = await api.speakers(bookId, unsureBelow());
       speakersKnown = true;
@@ -449,7 +458,10 @@
             <p class="text-sm" data-testid="audiobook-job-length">
               {chapters.chapters.length === 1
                 ? '1 chapter'
-                : `${chapters.chapters.length} chapters`}, {audioLengthText(chapters.characters)}.
+                : `${chapters.chapters.length} chapters`}, {audioLengthText(
+                chapters.characters,
+                language
+              )}.
             </p>
             <label class="grid gap-1 text-sm">
               <span class="text-c-muted">Preview from</span>
