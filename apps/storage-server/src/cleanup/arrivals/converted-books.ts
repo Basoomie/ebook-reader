@@ -211,6 +211,72 @@ export function novelRecordOnImport(
   return !OF_THE_FILE.has(field) && (breadcrumbs ?? []).join(' ').includes('ライトノベル');
 }
 
+/** A title without its form: 「夏目友人帳 2巻」, 「夏目友人帳: 2」 and 「夏目友人帳（2）」 are one. */
+const formless = (t: string): string =>
+  t
+    .normalize('NFKC')
+    .replace(/第?(\d+)巻/gu, '$1')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .toLowerCase();
+
+interface NameProposal {
+  field: string;
+  old: unknown;
+  new: unknown;
+}
+
+/**
+ * The names an imported picture book already has right, which stage 4 leaves as they are. Its
+ * title, people and series were identified by its pages before it was added; asked under its own
+ * title, the models and Amazon only offered another way to write them (the 226 books looked up
+ * again, live Preview 2026-12-24):
+ * - a title that says the same in another form (「ゆるゆり 1」 as 「ゆるゆり: 1」);
+ * - people that drop one the book has (とらドラ！ 7 without 竹宮ゆゆこ, ハルヒ without ツガノガク), and
+ *   the sort name that goes with them;
+ * - an illustrator who is already the book's author (a comic's artist);
+ * - a series name that takes the book away from the others of its series (17 of 桜蘭高校ホスト部's 18
+ *   to 「桜蘭高校ホスト部(クラブ)」, 13 left behind). `mates`: how many other books hold its series.
+ * A name added, a number and a book alone in its series are proposed as for any book.
+ */
+export function importNamesKept<T extends NameProposal>(
+  proposals: readonly T[],
+  book: { authors: readonly string[] },
+  mates: number,
+): T[] {
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => formless(`${x}`)) : []);
+  const own = new Set(names(book.authors));
+  const drops = proposals.some(
+    (x) => x.field === 'authors' && names(x.old).some((a) => !names(x.new).includes(a)),
+  );
+  return proposals.filter((x) => {
+    if (x.field === 'title') return formless(`${x.old ?? ''}`) !== formless(`${x.new ?? ''}`);
+    if (x.field === 'authors' || x.field === 'author_sort') return !drops;
+    if (x.field === 'illustrator') {
+      const added = names(x.new).filter((n) => !names(x.old).includes(n));
+      return !added.some((n) => own.has(n));
+    }
+    if (x.field === 'series') {
+      const name = (v: unknown) => (v as { name?: string | null } | null)?.name ?? null;
+      return !(mates > 0 && name(x.old) && name(x.new) !== name(x.old));
+    }
+    return true;
+  });
+}
+
+/**
+ * The shops of a 読書メーター listing's store list that an imported picture book doesn't take: no
+ * record says which edition their link opens. Of the 199 ebookjapan pages read for the 226 books
+ * (2026-12-24) 14 were another: the colour edition (約束のネバーランド, かぐや様), the novel's bundle
+ * (狼と香辛料 1), volume 3 for volume 1, an unrelated comic (とらドラ！ 8); honto and Rakuten refuse to be
+ * read and U-NEXT's page names no book. The ISBN (openBD) and BOOK☆WALKER (its page) are proven.
+ */
+const UNPROVEN_STORES = new Set(['ebookjapan', 'honto', 'rakuten', 'unext']);
+
+/** Whether a store's link from a 読書メーター listing is left off this book. */
+export function storeHeldOnImport(kind: ConvertedKind | null | undefined, store: string): boolean {
+  return kind === 'import' && UNPROVEN_STORES.has(store);
+}
+
 const SPECIAL_EDITION = /特装版|限定版|特別版|小冊子付|同梱/gu;
 
 /**
