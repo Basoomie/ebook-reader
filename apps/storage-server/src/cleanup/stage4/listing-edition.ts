@@ -5,20 +5,15 @@
  * file, with 朝日ノベルズ' ISBN; 邪魔 新装版 with the first edition's), and sometimes a listing that
  * is not its content at all (クローズ 新装版 1 → the first edition's volume 1).
  *
- * Two answers, holds only:
- * - link: the listing is not this book, so nothing of it is taken;
- * - ids: the listing is the same work's other edition. The user's decision 1 of 2026-11-25 lets a
- *   book link to it (editions of one work share the listing readers log), but its ISBN and store
- *   ids are that edition's (the user, 2026-11-28: the same id only on the same book).
+ * Such a listing gives the book nothing, neither its link nor its store ids (the user, 2026-12-23:
+ * "Hold it too"; the link was kept until then, by decision 1 of 2026-11-25).
  * Held only where the difference is proven (the zero-regressions rule); what is not proven stays as
  * stage 4 decided it. Nothing is held where the listing's store list names an id the book holds or
  * an ISBN its own pages print: then it is the book's own.
  */
 import { otherSplit } from '../series-links/natively-series';
 import { printedIsbns } from '../shared-ids/rules';
-import { creditNames } from '../wrong-volume/kind';
-import { foldName } from '../wrong-volume/author';
-import { revisedEdition, translatedBook } from './bookmeter-listing';
+import { revisedEdition } from './bookmeter-listing';
 import { compareIds, isbn13Of } from './bookmeter-proof';
 import { otherImprint } from './imprint';
 import type { StoreIds } from './store-links';
@@ -26,7 +21,6 @@ import type { StoreIds } from './store-links';
 export interface ListingEditionBook {
   /** The book's own titles: Calibre's and the file's (never a store's, which may be another's). */
   titles: string[];
-  authors: string[];
   /** Calibre's publisher and the file's data; heard only where the pages and Amazon say nothing. */
   publishers: string[];
   /** The title of the Amazon record stage 4 identified as the book, or null. */
@@ -42,13 +36,6 @@ export interface ListingEditionBook {
 export interface EditionListing {
   title: string;
   pages: number | null;
-  /** The people openBD's record of the listing's ISBN credits (null: not read). */
-  isbnCredits: string[] | null;
-}
-
-export interface ListingEdition {
-  link: string | null;
-  ids: string | null;
 }
 
 const nfkc = (s: string) => s.normalize('NFKC');
@@ -243,35 +230,6 @@ function otherPages(pictures: number | null, pages: number | null): boolean {
   return r < 0.95 || r > 1.12;
 }
 
-/** A name for comparing: brackets go first (a folded name loses what stands in them), old kanji as new. */
-const nameOf = (n: string) =>
-  foldName(nfkc(n).replace(/[()]/gu, ' ').replace(/澁/gu, '渋').replace(/彥/gu, '彦'));
-
-/**
- * The listing's ISBN is another translator's text: its record names Japanese people, none of whom
- * the book credits (東方見聞録: 長澤和俊's translation, 青木富太郎's ISBN). Where neither the authors nor a
- * printed 「…訳」 line name anybody Japanese its own pages are asked; otherwise not, since an afterword names the earlier
- * translators (未来のイヴ). A shared family or given name is no proof (澁澤龍彦 / 渋沢, 竜彦).
- */
-function otherTranslator(book: ListingEditionBook, credits: string[] | null): boolean {
-  if (!credits || !book.authors.length || !translatedBook({ authors: [book.authors[0]] }))
-    return false;
-  const isJapanese = (n: string) => /[\p{Script=Han}\p{Script=Hiragana}]/u.test(n);
-  const theirs = creditNames(credits).filter(isJapanese).map(nameOf);
-  if (!theirs.length) return false;
-  // The translator the file prints on a line of its own: 「高野優訳」, 「…／高野優［訳］」.
-  const printed = [
-    ...nfkc(book.text).matchAll(/(?:^|\/)\s*([^\s/、。「」()[\]]{2,10})\s*[[(]?訳[\])]?\s*$/gmu),
-  ];
-  const mine = [...book.authors, ...printed.map((m) => m[1])].filter(isJapanese).map(nameOf);
-  if (mine.length)
-    return !theirs.some((t) =>
-      mine.some((m) => m.slice(0, 2) === t.slice(0, 2) || m.slice(-2) === t.slice(-2)),
-    );
-  const own = nameOf(book.text);
-  return !theirs.some((t) => own.includes(t));
-}
-
 /**
  * The file says it was made from the very edition the listing names: 女体リコール 〈新装版〉, 「徳間文庫
  * 『女体リコール』(2004年8月刊)を底本としています」, and the listing 「女体リコール (徳間文庫)」.
@@ -303,14 +261,12 @@ const NOT_THE_BOOK: [string, RegExp][] = [
   ['another language’s edition', /韓国語版|中国語版|繁体字版|簡体字版|English Edition/iu],
 ];
 
+/** Why the listing is not the book's own edition, or null (not proven). */
 export function listingEdition(
   book: ListingEditionBook,
   listing: EditionListing,
   stores: StoreIds,
-): ListingEdition {
-  const none: ListingEdition = { link: null, ids: null };
-  const link = (why: string): ListingEdition => ({ link: why, ids: why });
-  const ids = (why: string): ListingEdition => ({ link: null, ids: why });
+): string | null {
   const isbn = isbn13Of(stores.isbn);
   const { agree } = compareIds(book.identifiers, {
     stores,
@@ -318,43 +274,35 @@ export function listingEdition(
     amazon: null,
   });
   const printed = printedIsbns(book.text);
-  if (agree.length || (isbn && printed.includes(isbn))) return none;
+  if (agree.length || (isbn && printed.includes(isbn))) return null;
   // 「愛蔵版コミックス」 is a label (集英社), no edition.
   const plain = (t: string) => nfkc(t).replace(/愛蔵版コミックス/gu, '');
   const own = plain(book.titles.join(' '));
   const title = plain(listing.title);
 
   for (const [what, re] of NOT_THE_BOOK)
-    if (re.test(title) && !re.test(own)) return link(`The 読書メーター listing is ${what}`);
+    if (re.test(title) && !re.test(own)) return `The 読書メーター listing is ${what}`;
 
   // A collected edition and other volumes: 【合本版 1-3】 and 【全7巻 合本版】; a 合本版 and one volume's
-  // listing, known by the store ids it names (the 合本版's own listing may leave the word out).
+  // listing (or the whole work's in one volume), known by the store ids it names (the 合本版's own
+  // listing may leave the word out).
   const mine = book.titles.map(collected).find((x) => x !== null) ?? null;
   const theirs = collected(title);
-  if (mine && theirs && mine !== theirs)
-    return link('The 読書メーター listing collects other volumes');
-  if (mine !== null && theirs === null && (isbn || stores.bookwalker)) {
-    // 上下合本版: a listing that names no part is the whole work (白鳥異伝, 598 pages in one volume).
-    const parts = /上[・、]?(?:中[・、]?)?下/u;
-    if (
-      parts.test(own) &&
-      !/[上中下]\s*(?:巻|\)|$)/u.test(title.replace(/\([^)]*(?:文庫|ノベルス)[^)]*\)/gu, '').trim())
-    )
-      return ids('The 読書メーター listing is the whole work in one volume, the book its 合本版');
-    return link('The book is a collected edition, the 読書メーター listing one volume');
-  }
+  if (mine && theirs && mine !== theirs) return 'The 読書メーター listing collects other volumes';
+  if (mine !== null && theirs === null && (isbn || stores.bookwalker))
+    return 'The book is a collected edition, the 読書メーター listing one volume';
 
   // A revised edition keeps its own listing, never the earlier edition's (the user, 2026-12-22).
   const revised = revisedEdition(own);
   const theirRevised = revisedEdition(title);
   if (revised.some((w) => !theirRevised.includes(w)))
-    return link(`The book is the ${revised.join('、')}, the 読書メーター listing is not`);
+    return `The book is the ${revised.join('、')}, the 読書メーター listing is not`;
 
   // 新装版, 文庫版…: the collected editions are judged above.
   const cut = (t: string) => t.replace(/合[本冊]版/gu, '');
   const split = otherSplit(cut(own), cut(title));
   if (book.comic && split && otherPages(book.pictures, listing.pages))
-    return link('The 読書メーター listing is an edition cut into other volumes');
+    return 'The 読書メーター listing is an edition cut into other volumes';
 
   const label = amazonLabel(book);
   const houses = new Set([...printedHouses(book.text), ...(label ? [label] : [])]);
@@ -364,12 +312,8 @@ export function listingEdition(
       if (h) houses.add(h);
     }
   const theirHouse = houseOfIsbn(isbn) ?? houseOfLabel(listing.title);
-  if (theirHouse && houses.size && !houses.has(theirHouse)) {
-    const why = `The 読書メーター listing is ${theirHouse}’s edition, the book ${[...houses].join('・')}’s`;
-    return otherTranslator(book, listing.isbnCredits)
-      ? link(`${why}, by another translator`)
-      : ids(why);
-  }
+  if (theirHouse && houses.size && !houses.has(theirHouse))
+    return `The 読書メーター listing is ${theirHouse}’s edition, the book ${[...houses].join('・')}’s`;
 
   // Edition words the book's own title prints and the listing's lacks prove it. Words on the listing
   // alone need a second sign: a store leaves them out of the book's title (パン屋再襲撃's file is made
@@ -377,16 +321,17 @@ export function listingEdition(
   const listingOnly = split && !otherSplit(cut(title), `${cut(title)} ${cut(own)}`);
   const moreRevised = theirRevised.some((w) => !revised.includes(w));
   if (split && !listingOnly && !madeFrom(book.text, listing.title))
-    return ids('The 読書メーター listing is another edition (新装版, 文庫版 …)');
+    return 'The 読書メーター listing is another edition (新装版, 文庫版 …)';
   if (
     (listingOnly || moreRevised) &&
     ((isbn && printed.length > 0) || otherImprint(book.amazonTitle, listing.title))
   )
-    return ids('The 読書メーター listing is another edition by its title and its imprint or ISBN');
+    return 'The 読書メーター listing is another edition by its title and its imprint or ISBN';
 
-  if (isbn && isAozora(book.text))
-    return ids('The file is a free 青空文庫 text, the ISBN a print edition’s');
-  return none;
+  // Without an ISBN its label says so, unless a publisher made the file from that text.
+  if ((isbn || (theirHouse && !houses.size)) && isAozora(book.text))
+    return 'The file is a free 青空文庫 text, the 読書メーター listing a publisher’s edition';
+  return null;
 }
 
 function isAozora(text: string): boolean {

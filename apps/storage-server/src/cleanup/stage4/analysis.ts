@@ -149,8 +149,7 @@ import { cleanDescription } from './desc';
 import { pageAuthor, pageForm, pageOtherForm, type PageForm } from '../wrong-volume/author';
 import { openbdRecord, readerChars } from '../wrong-volume/openbd';
 import { MANGA_FORMATS } from '../format-gate';
-import { listingEdition, type ListingEdition } from './listing-edition';
-import { isbn13Of } from './bookmeter-proof';
+import { listingEdition } from './listing-edition';
 import { absorbNativelyPage, IdKinds } from '../wrong-volume/id-kind';
 import { amazonKind, type KindBookPeople } from '../wrong-volume/kind';
 import { bookKind, isbnMisfit } from '../wrong-volume/rules';
@@ -518,6 +517,11 @@ const storeIdMap = (stores: StoreIds | null | undefined): Record<string, string>
       (e): e is [string, string] => LISTING_STORE_KEYS.has(e[0]) && !!e[1],
     ),
   );
+/** Everything the accepted listing gives: its own id and its store list's. */
+const listingIdMap = (ev: OnlineEvidence): Record<string, string> => ({
+  bookmeter: ev.bookmeter.accepted!.id,
+  ...storeIdMap(ev.bookmeter.stores),
+});
 
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -2970,10 +2974,10 @@ export class Stage4Analysis {
             url: ev.cover.url,
           }
         : null;
-    // Another edition's listing gives no store id, and one that is not the book no link either.
+    // Another edition's listing gives the book neither its link nor its store ids.
     const edition = this.listingEdition(p.libraryId, book, ref.file, ev, record, decision);
-    const accepted = edition.link ? null : ev.bookmeter.accepted;
-    const stores = edition.ids ? {} : (ev.bookmeter.stores ?? {});
+    const accepted = edition ? null : ev.bookmeter.accepted;
+    const stores = edition ? {} : (ev.bookmeter.stores ?? {});
     const asin =
       (decision.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
       book.identifiers.amazon_jp ??
@@ -2989,15 +2993,7 @@ export class Stage4Analysis {
       record,
       decision,
       bookmeter: accepted ? { id: accepted.id, stores } : null,
-      heldListing: edition.ids
-        ? {
-            why: edition.ids,
-            ids: {
-              ...(edition.link ? { bookmeter: ev.bookmeter.accepted!.id } : {}),
-              ...storeIdMap(ev.bookmeter.stores),
-            },
-          }
-        : null,
+      heldListing: edition ? { why: edition, ids: listingIdMap(ev) } : null,
       natively: this.nativelyFor(asin, isbn),
       readings,
       cover,
@@ -3032,12 +3028,13 @@ export class Stage4Analysis {
     ev: OnlineEvidence,
     record: ReturnType<Stage4Analysis['record']>,
     decision: ReturnType<typeof decideStage4>,
-  ): ListingEdition {
+  ): string | null {
     const id = ev.bookmeter.accepted?.id;
-    // A match asked again was proven, or marked right by a review (bookmeter-reask.ts).
-    if (!id || ev.bookmeter.reask?.applied) return { link: null, ids: null };
+    // A match asked again that a review marked right is the book's (bookmeter-reask.ts).
+    const again = ev.bookmeter.reask;
+    if (!id || (again?.applied && again.reviewed?.right)) return null;
     const hit = bookmeterAnswers(ev).find((h) => h.id === id);
-    if (!hit) return { link: null, ids: null };
+    if (!hit) return null;
     const stores = ev.bookmeter.stores ?? {};
     const own = Object.fromEntries(
       evidenceStoreIds(
@@ -3048,13 +3045,11 @@ export class Stage4Analysis {
         null,
       ).filter((e): e is [string, string] => !!e[1] && e[0] !== 'bookwalker'),
     );
-    const isbn = isbn13Of(stores.isbn);
     const str = (v: unknown): string[] =>
       (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string' && x !== '');
     return listingEdition(
       {
         titles: [book.title, ...str(file.opf_title)],
-        authors: book.authors,
         publishers: [...str(book.publisher), ...str(file.publishers)],
         amazonTitle: decision.trace.amazonIdentified
           ? ((ev.amazon.product?.title as string | null | undefined) ?? null)
@@ -3067,7 +3062,6 @@ export class Stage4Analysis {
       {
         title: hit.title,
         pages: hit.pages ?? null,
-        isbnCredits: isbn ? (openbdRecord(this.db, isbn)?.credits ?? null) : null,
       },
       stores,
     );
@@ -3085,9 +3079,9 @@ export class Stage4Analysis {
   }
 
   /**
-   * The store ids of the book's first 読書メーター listing when it is another edition's: every card
-   * asks before it adds an id (heldElsewhere), so none adds from the same store list what stage 4
-   * held (Store links in a series: ミニスカ宇宙海賊's 朝日ノベルズ ISBNs).
+   * The ids of the book's first 読書メーター listing, its own included, when it is another
+   * edition's: every card asks before it adds an id (heldElsewhere), so none adds what stage 4 held
+   * (Store links in a series: ミニスカ宇宙海賊's 朝日ノベルズ ISBNs).
    */
   private otherEditionIds(libraryId: string, uuid: string): Record<string, string> {
     const book = this.book(uuid);
@@ -3095,8 +3089,20 @@ export class Stage4Analysis {
     const ev = this.loadOnline(libraryId, uuid);
     if (!book || !ref?.file || !ev?.bookmeter.accepted) return {};
     const record = this.record(book, ref.file, ev);
-    const e = this.listingEdition(libraryId, book, ref.file, ev, record, decideStage4(record));
-    return e.ids ? storeIdMap(ev.bookmeter.stores) : {};
+    const other = this.listingEdition(libraryId, book, ref.file, ev, record, decideStage4(record));
+    return other ? listingIdMap(ev) : {};
+  }
+
+  /** Whether the match found by asking again waits for a review: not proven, or another edition's. */
+  private reaskUnproven(libraryId: string, book: Stage2Book, ev: OnlineEvidence): boolean {
+    const x = ev.bookmeter.reask!;
+    if (!reaskProven(x, book.identifiers, book.title, book.authors)) return true;
+    const file = this.loadRef(libraryId, book.uuid)?.file;
+    if (!file) return true;
+    const { hits, listing, accepted, stores } = x;
+    const asked = { ...ev, bookmeter: { ...ev.bookmeter, hits, listing, accepted, stores } };
+    const record = this.record(book, file, asked);
+    return !!this.listingEdition(libraryId, book, file, asked, record, decideStage4(record));
   }
 
   private creditsCache: {
@@ -3519,7 +3525,7 @@ export class Stage4Analysis {
     let edition: Record<string, string> | null = null;
     return (key, value) => {
       if (away(key, value)) return true;
-      if (LISTING_STORE_KEYS.has(key)) {
+      if (key === 'bookmeter' || LISTING_STORE_KEYS.has(key)) {
         edition ??= this.otherEditionIds(libraryId, uuid);
         if (edition[key] === value) return true;
       }
@@ -5515,7 +5521,7 @@ export class Stage4Analysis {
       if (finished) {
         // Only a match proven the book's is written without a person looking; any other waits for
         // a review whatever the hold (the first look's review, 2026-12-23: 10 of 222 wrong).
-        x.unproven = !reaskProven(x, book.identifiers, book.title, book.authors);
+        x.unproven = this.reaskUnproven(p.libraryId, book, ev);
         if (x.unproven) r.unproven = (r.unproven ?? 0) + 1;
         if (x.unproven || (x.oneOff && hold)) {
           x.held = true;
@@ -5542,10 +5548,11 @@ export class Stage4Analysis {
     book: Stage2Book,
   ): Promise<void> {
     const x = ev.bookmeter.reask!;
-    if (x.unproven === undefined) {
-      x.unproven = !reaskProven(x, book.identifiers, book.title, book.authors);
+    if (!x.unproven && !x.reviewed) {
+      const was = x.unproven;
+      x.unproven = this.reaskUnproven(p.libraryId, book, ev);
       if (x.unproven) r.unproven = (r.unproven ?? 0) + 1;
-      this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
+      if (x.unproven !== was) this.saveEvidence(p.libraryId, uuid, ONLINE_KIND, ev);
     }
     if (x.reviewed && !x.reviewed.right) {
       x.held = false;
