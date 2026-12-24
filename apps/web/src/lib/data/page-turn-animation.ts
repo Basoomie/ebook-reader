@@ -6,6 +6,12 @@
 
 export type PageTurnAnimation = 'off' | 'curl';
 
+/** The choices as Settings and the reader's Appearance panel show them. */
+export const PAGE_TURN_OPTIONS: { id: PageTurnAnimation; text: string }[] = [
+  { id: 'off', text: 'Off' },
+  { id: 'curl', text: 'Page curl' }
+];
+
 /** How long the page curl may take (ms). */
 export const PAGE_CURL_DURATION = { min: 150, max: 1500, default: 450 };
 
