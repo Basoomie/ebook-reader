@@ -10,7 +10,7 @@
  */
 import type Database from 'better-sqlite3';
 import { getLibrary, listLibraries, type Library } from '../calibre/libraries';
-import { bookLanguageNow, languageSettled } from '../counts/book-languages';
+import { bookLanguageNow, languageProven } from '../counts/book-languages';
 import {
   DEFAULT_UNKNOWN_LANGUAGE,
   primaryLanguage,
@@ -94,9 +94,9 @@ export function audioLibraries(
 
 /**
  * What is suggested for a book: `rank` over its language's folders, by its language's rules.
- * - Where the language has no folder, or the book's text could still prove its tag wrong (not
- *   read yet), the other folders are looked in too, but only for this very title or volume, so a
- *   wrong tag hides nothing.
+ * - Where the language has no folder, or only a tag says it (the text not read yet, or too short
+ *   to prove anything), the other folders are looked in too, but only for this very title or
+ *   volume, so a wrong tag hides nothing.
  * - A picture-only book gets only this very title or volume too: a scanned novel finds its
  *   recording, an art book of a series doesn't get the series' novels.
  */
@@ -117,7 +117,7 @@ export function suggestions<T extends { score: number; tier: string }>(
     list.filter((s) => SAME_BOOK.has(s.tier) || (byVolume && (s.score === 80 || s.score === 70)));
   const { libraries, matched } = audioLibraries(db, language, bookId);
   const found = matched ? rank(libraries, language) : [];
-  if (found.length > 0 || (matched && languageSettled(db, bookId)))
+  if (found.length > 0 || (matched && languageProven(db, bookId, language)))
     return pictures ? same(found) : found;
   // Each folder by the rules of its own recordings' language (English: also the author).
   const seen = new Set(matched ? libraries.map((l) => l.id) : []);

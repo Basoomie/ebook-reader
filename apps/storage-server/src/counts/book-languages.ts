@@ -121,6 +121,15 @@ export function languageSettled(db: Database.Database, bookId: string): boolean 
   return row != null && row.text !== null;
 }
 
+/** Whether the user's mark or the book's own text says `language`, not only its tag. */
+export function languageProven(db: Database.Database, bookId: string, language: string): boolean {
+  if (marksOf(db, bookId).has(bookId)) return true;
+  const row = db
+    .prepare('SELECT text_language AS text FROM char_counts WHERE book_id = ?')
+    .get(bookId) as { text: string | null } | undefined;
+  return row?.text === language;
+}
+
 export class BookLanguages {
   private seen = '';
 
