@@ -11,7 +11,7 @@
  * (server-words/build.ts). A test fails when the committed file is not what this build produces.
  */
 
-import { build, type Plugin } from 'esbuild';
+import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -26,21 +26,6 @@ export const serverSubtitlesOutput = path.resolve(
 );
 
 const entry = 'src/lib/server/epub/server-subtitles.ts';
-
-/** Resolves SvelteKit's `$lib/...` imports to `src/lib/...`. */
-const libAlias: Plugin = {
-  name: 'lib-alias',
-  setup(pluginBuild) {
-    pluginBuild.onResolve({ filter: /^\$lib(\/|$)/ }, (args) => {
-      const rest = args.path.slice('$lib'.length).replace(/^\//, '');
-
-      return pluginBuild.resolve(`./${rest}`, {
-        kind: args.kind,
-        resolveDir: path.join(webRoot, 'src', 'lib')
-      });
-    });
-  }
-};
 
 export interface ServerSubtitlesBuild {
   /** The complete file content, header included. */
@@ -67,7 +52,9 @@ export async function buildServerSubtitles(): Promise<ServerSubtitlesBuild> {
     write: false,
     metafile: true,
     logLevel: 'silent',
-    plugins: [libAlias]
+    // esbuild's own alias, never a plugin: a file reached both ways then came out differently
+    // about once in 100 builds, and the test that compares the committed file refused a push.
+    alias: { $lib: './src/lib' }
   });
   const body = result.outputFiles[0].text;
   const buildId = createHash('sha256').update(body).digest('hex').slice(0, 16);

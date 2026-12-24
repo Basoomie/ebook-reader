@@ -23,6 +23,7 @@ import { memoryLogger } from '../../gpu-worker/src/log';
 import { speakerArgs, speakerModelPath } from '../../gpu-worker/src/speakers';
 import { Worker } from '../../gpu-worker/src/worker';
 import type { BookScript } from '../src/audio/book-script';
+import { hangLimits } from './helpers/limits';
 import { HAS_FFMPEG, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, type Track } from './helpers/worker-env';
@@ -116,7 +117,7 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
   const workDir = path.join(makeTempDir('spk-work'), 'work');
   const modelsDir = path.join(makeTempDir('spk-models'), 'ttsu reader speakers');
   const s: WorkerSettings = {
-    ...DEFAULTS,
+    ...hangLimits(DEFAULTS),
     serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     workDir,

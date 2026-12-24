@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server subtitle reader, bundled from the web app
  * EPUB import and word pairing (apps/web/src/lib/server/epub/server-subtitles.ts).
  * Rebuild with `pnpm build:server-subtitles` in apps/web after changing that code.
- * build: 13858c6ba7689c12
+ * build: 66f4bae870f6e6c1
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -14363,7 +14363,7 @@ function isKiwiBrowser() {
 }
 
 // src/lib/functions/file-loaders/epub/extract-epub.ts
-var import_path_browserify = __toESM(require_path_browserify());
+var import_path_browserify = __toESM(require_path_browserify(), 1);
 initZipSettings();
 function decodeHref(href) {
   try {
@@ -14536,7 +14536,7 @@ function getTextNodeOrGaijiNodes(node, filterFn) {
 }
 
 // src/lib/functions/file-loaders/epub/generate-epub-html.ts
-var import_path_browserify2 = __toESM(require_path_browserify());
+var import_path_browserify2 = __toESM(require_path_browserify(), 1);
 var prependValue = "ttu-";
 var controlCharactersRegex = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/gim;
 var htmlHexEntitiesRegex = /&#x([0-9A-Fa-f]+);/gim;
