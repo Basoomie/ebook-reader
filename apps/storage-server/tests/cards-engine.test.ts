@@ -802,6 +802,17 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     }
     if (name === 'card_terms') {
       const ids = [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => m[1]);
+      if (u.includes('Definitions'))
+        return {
+          terms: [
+            {
+              term: 'nasal breathing',
+              titles: ['Nasal breathing'],
+              cards: [ids[0]],
+              taught: ids[0],
+            },
+          ],
+        };
       const term = (t: string, titles: string[]) => ({
         term: t,
         titles,
@@ -826,6 +837,7 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           page:
             {
               'nasal cavity': 'Nasal cavity',
+              'nasal breathing': 'Nasal breathing',
               turbinate: 'Turbinate',
               sinus: u.includes('"Paranasal') ? 'Paranasal sinuses' : 'Sinus',
             }[m[2]] ?? '',
@@ -838,6 +850,10 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         })),
       };
     }
+    if (name === 'term_verdicts' && u.includes('MEANING: It filters and warms it.'))
+      return {
+        verdicts: [{ id: 't0', wrong: 'that is what it does', sense: 'same', verdict: 'wrong' }],
+      };
     if (name === 'term_verdicts')
       return {
         verdicts: [...u.matchAll(/^TERM (\S+): (.*)$/gm)].map((m) => ({
@@ -1007,10 +1023,12 @@ describe('a run through the shared layer', () => {
     );
     expect(log.calls.some((c) => c.schema === 'rewritten_cards')).toBe(true);
     // No article, a sentence not in the article, a refused meaning: none is shown, each is named.
-    // What is left is tried once more, with what a search finds and the reason it failed.
+    // What is left is tried three times more, with what a search finds and the reason it failed.
     expect(asked).toEqual([
       ['Nasal cavity', 'Nose', 'Miasma', 'Turbinate', 'Sinus'],
       ['Miasma', 'Turbinate', 'Sinus', 'Paranasal sinuses'],
+      ['Miasma', 'Turbinate'],
+      ['Miasma', 'Turbinate'],
     ]);
     expect(log.calls.filter((c) => c.schema === 'term_meanings')[1].user).toContain(
       'OFF: its meaning failed the check: that is another thing',
@@ -1022,6 +1040,35 @@ describe('a run through the shared layer', () => {
       same: 0,
       cards: 2,
       missing: ['miasma', 'turbinate'],
+    });
+  });
+
+  it('a definition the book gives that the article calls wrong gives way to the standard one', async () => {
+    const { runner } = env({ calls: [] });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'defs', title: 'Definitions' },
+      { ...CARD_SETUPS.ideas, factChecker: 'opus' },
+      'ideas',
+      { ...OPTIONS, onlyChapters: [0] },
+      () => {},
+      {
+        pages: async (titles) =>
+          new Map(
+            titles.map((t) => [
+              t,
+              { site: 'Wikipedia', title: t, url: t, text: `The ${t} is an air-filled space.` },
+            ]),
+          ),
+        search: async () => [],
+      },
+    );
+    expect(run.cards.map((c) => [c.front, c.back])).toEqual([
+      ['What is a nasal breathing?', 'What a nasal breathing is, in plain words.'],
+    ]);
+    expect(run.leftOut.find((l) => l.step === 'term')).toMatchObject({
+      text: 'What does breathing through the nose do to the air?',
+      why: expect.stringContaining('that is what it does'),
     });
   });
 

@@ -59,6 +59,7 @@ import {
 import {
   cleanTerms,
   checkDefined,
+  BOOK_SOURCE,
   bookSource,
   defineEvidence,
   type OpenTerm,
@@ -1480,6 +1481,9 @@ async function wordTerms(
   return { terms: out, open };
 }
 
+/** How often a term without a meaning is tried again, each time with what was wrong. */
+const TERM_TRIES = 3;
+
 /** The terms still without a meaning: more articles through a search, and the book's own lines. */
 export async function explainAgain(
   d: EngineDeps,
@@ -1487,6 +1491,8 @@ export async function explainAgain(
   book: CardBook,
   cards: Card[],
   open: OpenTerm[],
+  /** Terms explained already: the article of one inside this term (hypertension) is read too. */
+  known: CardTerm[],
   roles: { definer: ModelRole; checker: ModelRole },
   lookup: TermLookup,
   label: string,
@@ -1500,7 +1506,15 @@ export async function explainAgain(
   for (const x of open)
     terms.push({
       ...x.found,
-      titles: [...new Set([...x.found.titles, ...(await lookup.search(x.found.term))])],
+      titles: [
+        ...new Set([
+          ...known
+            .filter((k) => evidenceForm(x.found.term).includes(evidenceForm(k.term)))
+            .map((k) => k.sourceTitle),
+          ...x.found.titles,
+          ...(await lookup.search(x.found.term)),
+        ]),
+      ],
     });
   const pages = await lookup.pages([...new Set(terms.flatMap((t) => t.titles))]);
   progress('looking terms up again (Wikipedia)', open.length, open.length);
@@ -1525,7 +1539,7 @@ export async function explainAgain(
   // Every term's own book passages count as the page titled "THE BOOK".
   const first = [...books.values()][0];
   if (first) all.push(first);
-  return wordTerms(d, b, terms, evidence, all, off, roles, `${label}|again`, o, refusals, progress);
+  return wordTerms(d, b, terms, evidence, all, off, roles, label, o, refusals, progress);
 }
 
 /** The check of the terms' meanings against their articles. */
@@ -1957,6 +1971,8 @@ export async function runCards(
   // 6b. A term of a kept card still without a meaning is tried again, and so is one the reading
   // of the cards alone found unexplained.
   let missing: OpenTerm[] = [];
+  /** The book's definition cards a term's own card stands in for. */
+  const replaced = new Map<string, Card>();
   if (conf.terms && lookup && kept.length) {
     const on = (term: string) =>
       kept
@@ -1986,21 +2002,73 @@ export async function runCards(
         meaning: '',
       });
     }
-    const more = await explainAgain(
-      dd,
-      b,
-      book,
-      kept,
-      open,
-      conf.terms,
-      lookup,
-      `${tag}|${roles.join('+')}`,
-      o,
-      refusals,
-      progress,
-    );
-    missing = more.open;
-    explained.terms.push(...more.terms);
+    missing = open;
+    for (let round = 1; round <= TERM_TRIES && missing.length; round++) {
+      const more = await explainAgain(
+        dd,
+        b,
+        book,
+        kept,
+        missing,
+        round === 1
+          ? []
+          : explained.terms.map((t) => t.term).filter((t) => t.sourceTitle !== BOOK_SOURCE),
+        conf.terms,
+        lookup,
+        `${tag}|${roles.join('+')}|again${round === 1 ? '' : round}`,
+        o,
+        refusals,
+        progress,
+      );
+      missing = more.open;
+      explained.terms.push(...more.terms);
+    }
+    // A card of the book's that asks only what the term is must agree with the article too: a
+    // definition is right or wrong. A wrong one gives way to the term's own card.
+    const defines = explained.terms.flatMap((t) => {
+      const c = kept.find((k) => k.id === t.taught && k.reverse);
+      return c && t.term.sourceTitle !== BOOK_SOURCE ? [{ t, c }] : [];
+    });
+    if (defines.length) {
+      const pages = await lookup.pages(defines.map((x) => x.t.term.sourceTitle));
+      const evidence = defineEvidence(
+        b.title,
+        book,
+        kept,
+        defines.map(({ t, c }) => ({
+          term: t.term.term,
+          titles: [t.term.sourceTitle],
+          cards: [c.id],
+          taught: '',
+        })),
+        pages,
+      );
+      const verdicts = await checkMeanings(
+        dd,
+        b,
+        evidence.terms.map((t, i) => ({ ...t, meaning: defines[i].c.back })),
+        conf.terms.checker,
+        `${tag}|${roles.join('+')}|own`,
+        refusals,
+        progress,
+      );
+      evidence.terms.forEach((e, i) => {
+        const v = verdicts.get(e.id);
+        if (v?.verdict === 'right' && v.sense === 'same') return;
+        const { t, c } = defines[i];
+        kept = kept.filter((k) => k.id !== c.id);
+        replaced.set(c.id, c);
+        t.taught = '';
+        leftOut.push({
+          step: 'term',
+          why: `the book's description of the term is off, its own card has the standard meaning: ${v?.wrong || 'no verdict on it'}`,
+          text: c.front,
+          back: c.back,
+          cites: c.cites,
+          chapter: c.chapter,
+        });
+      });
+    }
     kept = withTerms(kept, explained.terms);
     leftOut.push(
       ...missing.map((x) => ({
@@ -2018,7 +2086,7 @@ export async function runCards(
   let taught = 0;
   let same = 0;
   for (const t of explained.terms) {
-    const on = t.cards.map((id) => keptById.get(id)).find((c) => !!c);
+    const on = t.cards.map((id) => keptById.get(id) ?? replaced.get(id)).find((c) => !!c);
     if (!on) continue;
     if (keptById.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
