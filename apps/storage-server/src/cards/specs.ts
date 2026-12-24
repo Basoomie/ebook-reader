@@ -1356,7 +1356,7 @@ export interface WorthVerdict {
 
 export const WORTH_SPEC: AiStageSpec<WorthEvidence, ModelRole> = {
   stage: 'cards.worth',
-  promptVersion: `w1.0.${EFFORT}`,
+  promptVersion: `w1.1.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You decide whether flashcards made from a non-fiction book are worth a reader's time. You see each card exactly as the reader will, months after reading, without the book: the question, the answer and the card's extra lines. You do not have the book; whether the card is true to it is checked elsewhere. Judge only whether it is worth studying and can be understood alone.
 
@@ -1368,10 +1368,10 @@ For each card fill in these, in this order:
 - about: what the question asks for. general: how something works, what is true in general, what causes what, what a term means, a figure about the world, what to do. episode: what happened to, or was done or felt by, a particular person, patient, animal or group, the author included. setup: how a study, test or story was arranged, or what somebody planned or did next. saying: that a person or an old text said, warned or advised something.
 - stranger: a person or group the question is about, or that the reader must know to understand it, whom a reader wouldn't know and the card doesn't introduce; "" when there is none. A name that only stands as the source of a general claim ("According to Dr. X, what does smoking do to …") is not one.
 - learns: in one sentence, what the reader understands or can do after learning this card; "" when it is nothing beyond the episode, the setup or the saying itself.
-- gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?), a surprising link with no how or why, a result with no size where everything hangs on the size, a vague word in place of what is meant, a thing the question points at that the card doesn't say; "" when nothing.
+- gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?), a surprising link with no how or why, a result with no size where everything hangs on the size, a vague word in place of what is meant, a thing the question points at that the card doesn't say, a measure, unit or condition (a wattage, a zone, a dose, a score) whose meaning the card doesn't give, a thing the question is about that the card never explains when the answer only describes how that thing behaves or changes, numbers from one subject or one moment with nothing to say what they show; "" when nothing. Ask yourself what the reader would say back: "what is that?", "is that good or bad?", "so what?". Each such question the card leaves open is a gap.
 - obvious: true when the answer follows from the question itself or anybody would guess it.
-- terms: the technical terms the card uses and doesn't explain. A term alone is no reason to remove a card whose answer is useful as it stands.
-- keep: false when learns is ""; when there is a stranger; when about is setup; when about is saying and the claim said isn't itself asked plainly; when obvious; or when the gaps leave the reader with nothing they can use. An episode is kept only when the question is about the effect of something the reader could do or that happens to people in general, and the answer gives that effect concretely (a size, a before and after). Otherwise true.
+- terms: the technical terms the card uses and doesn't explain. An unexplained term alone is no reason to remove a card whose answer by itself tells the reader something concrete about their body, their life or what to do (what a condition causes, what a substance does for them). What a term means, or what a name translates to, is worth a card as it stands.
+- keep: false when learns is ""; when there is a stranger; when about is setup; when about is saying and the claim said isn't itself asked plainly; when obvious; or when gaps is not empty: a gap you named is the reader's "so what?", and a card that leaves it open is removed, however concrete its numbers are. An episode is kept only when the question is about the effect of something the reader could do or that happens to people in general, the answer gives that effect concretely (a size, a before and after), and the card says what was done in words the reader understands. Otherwise true.
 - reason: why, in a few words.`,
   userText: (e) =>
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCARDS:\n\n${e.cards
