@@ -127,9 +127,11 @@ import {
   convertedKindOf,
   convertedKinds,
   importGuess,
+  importNamesKept,
   importPick,
   novelRecordOnImport,
   specialEditionListing,
+  storeHeldOnImport,
   placeholderLookups,
 } from '../arrivals/converted-books';
 import {
@@ -1037,7 +1039,9 @@ export class Stage4Analysis {
     const series = this.extras?.get(book.calibreId)?.series ?? null;
     let who: KindBookPeople | null = null;
     const whoOf = () => (who ??= this.kindOfBook(libraryId, book));
+    const converted = convertedKindOf(this.db, book.uuid);
     return (key, v) => {
+      if (storeHeldOnImport(converted, key)) return true;
       if (key === 'isbn') {
         const r = openbdRecord(this.db, v);
         if (!r) return false;
@@ -3005,7 +3009,14 @@ export class Stage4Analysis {
     // Another edition's listing gives the book neither its link nor its store ids.
     const edition = this.listingEdition(p.libraryId, book, ref.file, ev, record, decision);
     const accepted = edition ? null : ev.bookmeter.accepted;
-    const stores = edition ? {} : (ev.bookmeter.stores ?? {});
+    const converted = convertedKindOf(this.db, uuid);
+    const stores = edition
+      ? {}
+      : Object.fromEntries(
+          Object.entries(ev.bookmeter.stores ?? {}).filter(
+            ([k]) => !storeHeldOnImport(converted, k),
+          ),
+        );
     const asin =
       (decision.trace.amazonIdentified ? (ev.amazon.product?.asin as string | null) : null) ??
       book.identifiers.amazon_jp ??
@@ -3047,11 +3058,15 @@ export class Stage4Analysis {
     });
     return {
       proposals:
-        convertedKindOf(this.db, uuid) === 'import'
-          ? proposals.filter(
-              (x) =>
-                !importGuess(x) &&
-                !novelRecordOnImport(x.field, record.amazon?.product?.breadcrumbs),
+        converted === 'import'
+          ? importNamesKept(
+              proposals.filter(
+                (x) =>
+                  !importGuess(x) &&
+                  !novelRecordOnImport(x.field, record.amazon?.product?.breadcrumbs),
+              ),
+              book,
+              this.othersInSeries(book),
             )
           : proposals,
       decision,
@@ -3214,6 +3229,14 @@ export class Stage4Analysis {
       if (c.n >= min && c.n >= share * mates) out.push(c.name);
     }
     return out;
+  }
+
+  /** How many other books of this library Calibre holds in the book's series. */
+  private othersInSeries(book: Stage2Book): number {
+    const series = this.extras?.get(book.calibreId)?.series ?? null;
+    if (!series) return 0;
+    this.seriesTables();
+    return Math.max(0, (this.creditsCache?.bySeries.get(series)?.books ?? 1) - 1);
   }
 
   private mergedCache: {

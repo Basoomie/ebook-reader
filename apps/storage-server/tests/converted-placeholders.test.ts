@@ -30,10 +30,12 @@ import {
   convertedUuids,
   formatPlaceholder,
   importGuess,
+  importNamesKept,
   importPick,
   novelRecordOnImport,
   placeholderLookups,
   specialEditionListing,
+  storeHeldOnImport,
 } from '../src/cleanup/arrivals/converted-books';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { imageFacts } from '../src/cleanup/file-metadata';
@@ -824,5 +826,50 @@ describe('an imported comic never takes the novel or a special edition (2026-12-
     expect(specialEditionListing(listing, stores, book('ゆるゆり 10 特装版'))).toBe(false);
     expect(specialEditionListing(listing, stores, book('ゆるゆり 10', stores))).toBe(false);
     expect(specialEditionListing('ゆるゆり 11', stores, book('ゆるゆり 11'))).toBe(false);
+  });
+});
+
+describe('an imported comic keeps the names it already has right (live Preview, 2026-12-24)', () => {
+  const kept = (x: { field: string; old: unknown; new: unknown }[], authors: string[], mates = 5) =>
+    importNamesKept(x, { authors }, mates).map((p) => p.field);
+  it('a title written another way is no change; another title is', () => {
+    for (const [a, b] of [
+      ['ゆるゆり 1', 'ゆるゆり: 1'],
+      ['夏目友人帳 2巻', '夏目友人帳 2'],
+      ['その男、沼につき。 1', 'その男、沼につき。（1）'],
+    ])
+      expect(kept([{ field: 'title', old: a, new: b }], [])).toEqual([]);
+    expect(kept([{ field: 'title', old: 'ゆるゆり 1', new: 'ゆるゆり 11' }], [])).toEqual([
+      'title',
+    ]);
+  });
+  it('people: one is never dropped, nor its sort name; one is added', () => {
+    const sort = { field: 'author_sort', old: 'a', new: 'b' };
+    const own = ['竹宮ゆゆこ', '絶叫'];
+    expect(kept([{ field: 'authors', old: own, new: ['絶叫'] }, sort], own)).toEqual([]);
+    expect(
+      kept([{ field: 'authors', old: ['支倉凍砂'], new: ['支倉凍砂', '小梅けいと'] }, sort], []),
+    ).toEqual(['authors', 'author_sort']);
+    const ill = { field: 'illustrator', old: [], new: ['ツガノガク'] };
+    expect(kept([ill], ['谷川流', 'ツガノガク'])).toEqual([]);
+    expect(kept([ill], ['谷川流'])).toEqual(['illustrator']);
+  });
+  it('takes the ISBN and BOOK☆WALKER of a listing, no shop link that nothing proves', () => {
+    const stores = ['isbn', 'bookwalker', 'ebookjapan', 'honto', 'rakuten', 'unext'];
+    const kept = (kind: 'import' | 'placeholder' | null) =>
+      stores.filter((s) => !storeHeldOnImport(kind, s));
+    expect(kept('import')).toEqual(['isbn', 'bookwalker']);
+    expect(kept('placeholder')).toEqual(stores);
+    expect(kept(null)).toEqual(stores);
+  });
+  it('a series name never takes the book from the others of its series', () => {
+    const s = (name: string | null, index: number) => ({ name, index });
+    const p = [
+      { field: 'series', old: s('桜蘭高校ホスト部', 1), new: s('桜蘭高校ホスト部(クラブ)', 1) },
+    ];
+    expect(kept(p, [], 17)).toEqual([]);
+    expect(kept(p, [], 0)).toEqual(['series']);
+    expect(kept([{ field: 'series', old: s('A', 1), new: s('A', 2) }], [], 9)).toEqual(['series']);
+    expect(kept([{ field: 'series', old: s(null, 1), new: s('A', 2) }], [], 0)).toEqual(['series']);
   });
 });

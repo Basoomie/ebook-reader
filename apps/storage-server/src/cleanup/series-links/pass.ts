@@ -35,6 +35,7 @@
  * Never: a key the book has is changed, a book whose identifiers are the user's is touched, a
  * change the user undid is made again, a value another book holds is added (unless one book).
  */
+import { convertedKindOf, storeHeldOnImport } from '../arrivals/converted-books';
 import { isEmptyLook } from '../pipeline/empty-look';
 import type Database from 'better-sqlite3';
 import { proposalCountsByPrefix, proposalCountsByState } from '../proposal-counts';
@@ -594,7 +595,8 @@ export class SeriesLinksPass {
       this.db.transaction(() => {
         for (const b of list) {
           const own = ids.get(b.bid) ?? {};
-          const want = STORE_KINDS.filter((k) => has(k) && !own[k]);
+          const kind = convertedKindOf(this.db, b.u);
+          const want = STORE_KINDS.filter((k) => has(k) && !own[k] && !storeHeldOnImport(kind, k));
           if (want.length && own.bookmeter && !this.isYours(b.u)) {
             put.run(this.key, b.u, b.cid, 'isbn', sid, `${own.bookmeter}|${want.join(',')}`, now);
             p.select.isbn++;
