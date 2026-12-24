@@ -107,6 +107,7 @@
   } from '$lib/picture-reader/settings';
   import {
     PAGE_CURL_DURATION,
+    PAGE_TURN_OPTIONS,
     clampPageCurlDuration,
     pageCurlBlock,
     type PageTurnAnimation
@@ -480,11 +481,6 @@
     { id: 'rtl', text: 'Right to left' },
     { id: 'ltr', text: 'Left to right' }
   ];
-  const optionsForPageTurnAnimation: ToggleOption<PageTurnAnimation>[] = [
-    { id: 'off', text: 'Off' },
-    { id: 'curl', text: 'Page curl' }
-  ];
-
   // Why pages still turn at once on this device although the page curl is on.
   $: pageCurlBlockedBy = !browser
     ? ''
@@ -797,7 +793,7 @@
       </SettingRow>
       <SettingRow id="page-turn-animation" tags={['pages']} let:labelId>
         <SettingChoice
-          options={optionsForPageTurnAnimation}
+          options={PAGE_TURN_OPTIONS}
           bind:value={pageTurnAnimation}
           labelledby={labelId}
           testid="settings-page-turn-animation"
