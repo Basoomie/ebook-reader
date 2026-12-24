@@ -58,6 +58,16 @@ export interface PictureOpenAnswer {
   outcome?: OpenOutcome;
   /** The book goes on to today's reader; called with the copy it opened. */
   afterText?(localId: number): Promise<void>;
+  /**
+   * The book is set back to today's reader and its entry here has no text: the id of that
+   * entry, which the download fills (open-calibre-book.ts `fillingEntry`).
+   */
+  fillEntry?: number;
+  /**
+   * Today's reader did not open the book (no connection, refused, cancelled): everything is
+   * as it was, and this is how the book opens in the picture reader meanwhile.
+   */
+  notOpened?(): Promise<OpenOutcome>;
 }
 
 const SWITCH_HINT =
@@ -112,7 +122,7 @@ export async function openInPictureReader(
       deps.api.book(book.id, { signal }),
       deps.api.pages(book.id, { signal })
     ]);
-  } catch {
+  } catch (error) {
     // The server answered that it cannot give this book's pages: say so. Anything else (no
     // connection, cancelled) is the caller's to show, as for any book.
     if (error instanceof LibraryApiError && error.kind === 'server' && !signal.aborted) {
@@ -206,10 +216,12 @@ export async function openInPictureReader(
 }
 
 /**
- * The book was read in the picture reader here and is set back: its pages are removed. An
- * entry without text goes too (today's reader then downloads the book as it always did); a
- * copy from today's reader that was still here is kept. The place is carried to the copy
- * today's reader opens, when it is newer than that copy's own.
+ * The book was read in the picture reader here and is set back. **Nothing is removed before
+ * today's reader has its copy**: the download may fail (no connection), and until it worked
+ * the book still opens from its pages. An entry without text is filled by the download (the
+ * same entry, `fillEntry`); a copy from today's reader that was still here opens as it is.
+ * Only then (`afterText`) the place is carried to that copy, when it is newer than the copy's
+ * own, and the pages go.
  */
 async function leavePictureReader(
   bookId: string,
@@ -217,17 +229,30 @@ async function leavePictureReader(
   deps: PictureOpenDeps
 ): Promise<PictureOpenAnswer> {
   const entry = await deps.getLocalBook(here.localId);
+  const link = await deps.links.getLink(bookId);
   const place = here.place;
   const fraction = place ? pageFraction(place.page, here.pages.length) : 0;
-  await deps.removePages(bookId);
-  deps.noteDoor(here.localId, false);
-  if (entry?.isPlaceholder) await deps.removeEntry(here.localId);
   return {
+    ...(entry?.isPlaceholder ? { fillEntry: here.localId } : {}),
     async afterText(localId) {
-      if (!place || fraction <= 0) return;
-      const own = await deps.textPlace(localId);
-      if (own && own.savedAt >= place.savedAt) return;
-      await deps.setTextPlace(localId, fraction);
+      if (place && fraction > 0) {
+        const own = await deps.textPlace(localId);
+        if (!own || own.savedAt < place.savedAt) await deps.setTextPlace(localId, fraction);
+      }
+      await deps.removePages(bookId);
+      deps.noteDoor(here.localId, false);
+      if (localId !== here.localId && entry?.isPlaceholder) {
+        // The copy got an entry of its own (the file's title is not the library's): the
+        // one without text goes, unless something filled it meanwhile.
+        const still = await deps.getLocalBook(here.localId);
+        if (still?.isPlaceholder) await deps.removeEntry(here.localId);
+      }
+    },
+    async notOpened() {
+      // Today's path forgets the link of an entry without text before it downloads.
+      if (link && entry && !(await deps.links.getLink(bookId))) await deps.links.putLink(link);
+      if (entry) deps.noteDoor(here.localId, true);
+      return { status: 'opened', localId: here.localId, how: 'cached' };
     }
   };
 }

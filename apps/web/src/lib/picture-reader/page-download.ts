@@ -239,8 +239,16 @@ export class PageDownloads {
   async part(bookId: string, part: Part): Promise<StoredPart> {
     const stored = await this.deps.store.getPart(bookId, part);
     if (stored !== undefined) return stored;
+    // The background download may be fetching this very part: its fetch is shared, and it
+    // ends when that download is paused or stopped. The page is then fetched for itself.
+    const shared = this.fetching.has(`${bookId}|${partKey(part)}`);
     try {
-      return await this.fetchPart(bookId, part);
+      try {
+        return await this.fetchPart(bookId, part);
+      } catch (error) {
+        if (!(shared && error instanceof PartError && error.reason === 'network')) throw error;
+        return await this.fetchPart(bookId, part);
+      }
     } catch (error) {
       if (error instanceof PartError && error.reason === 'changed') {
         if (await this.checkList(bookId).catch(() => false)) throw new PageListChanged();
@@ -269,9 +277,6 @@ export class PageDownloads {
       return false;
     }
     const pages = storedPages(list);
-    const place = book.place
-      ? { ...book.place, page: carriedPage(book.place.page, book.pages.length, pages.length) }
-      : null;
     const next = await this.deps.store.replaceList(
       bookId,
       {
@@ -281,7 +286,12 @@ export class PageDownloads {
         contents: list.contents ?? [],
         listAt: this.deps.now()
       },
-      place
+      // From the record as it is when the list is stored: a place saved while the server
+      // was asked is the one carried.
+      (now) =>
+        now.place
+          ? { ...now.place, page: carriedPage(now.place.page, now.pages.length, pages.length) }
+          : null
     );
     if (next) this.setView(bookId, { book: next });
     return true;

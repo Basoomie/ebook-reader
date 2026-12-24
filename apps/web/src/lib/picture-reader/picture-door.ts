@@ -15,7 +15,7 @@
  */
 export const PICTURE_DOOR_KEY = 'pictureBookLocalIds';
 
-type DoorStorage = Pick<Storage, 'getItem' | 'setItem'>;
+type DoorStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
 
 /** The ids kept, or null when the list was never written here. */
 export function readDoor(storage: DoorStorage | undefined): Set<number> | null {
@@ -34,7 +34,13 @@ export function writeDoor(storage: DoorStorage | undefined, ids: Iterable<number
   try {
     storage?.setItem(PICTURE_DOOR_KEY, JSON.stringify([...new Set(ids)].sort((a, b) => a - b)));
   } catch {
-    // Storage that can't be written: the door asks the store each time instead.
+    // Storage that can't be written: an older list must not stay (it would send a picture
+    // book to today's reader), so it goes and the door asks the store each time instead.
+    try {
+      storage?.removeItem?.(PICTURE_DOOR_KEY);
+    } catch {
+      // Nothing more can be done here; the reader itself gives a book back that is not its.
+    }
   }
 }
 

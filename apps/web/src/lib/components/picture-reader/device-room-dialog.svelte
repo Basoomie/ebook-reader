@@ -180,8 +180,8 @@
     {#if copy && !copy.complete}
       <p>
         “{copy.title}” still needs <strong>{formatBytes(needs)}</strong> to be saved on this device
-        ({copy.partsDone} of {copy.parts} parts are here). Until then it reads from the library server
-        while the server can be reached.
+        ({formatBytes(copy.bytesDone)} of {formatBytes(copy.size)} are here). Until then it reads from
+        the library server while the server can be reached.
       </p>
     {:else if copy}
       <p>“{copy.title}” is saved on this device.</p>

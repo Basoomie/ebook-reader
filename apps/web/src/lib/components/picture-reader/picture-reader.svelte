@@ -152,6 +152,12 @@
   $: direction = book?.direction ?? directionOf($pictureReaderDirection$);
   $: fit = fitOf($pictureReaderFit$);
   $: scrolls = fitScrolls(fit);
+  // The swipe helper sets the stage's touch handling once; it follows the page here: where a
+  // picture scrolls sideways the finger moves it, everywhere else (a text page too, which
+  // only scrolls up and down) a sideways swipe is the reader's.
+  $: if (stage) {
+    stage.style.touchAction = scrolls.sideways && shown?.kind !== 'text' ? 'auto' : 'pan-y';
+  }
   $: ahead = pagesAheadOf($pictureReaderPagesAhead$);
   $: pageCount = pages.length;
   $: contents = book?.contents ?? [];
@@ -199,6 +205,8 @@
     if (!(value instanceof Blob)) throw new PartError('server');
     const again = urls.get(key);
     if (again) return again;
+    // The reader was left meanwhile: its URLs are dropped already, none is made anew.
+    if (destroyed) throw new PartError('network');
     const url = URL.createObjectURL(value);
     urls.set(key, url);
     return url;
@@ -338,9 +346,13 @@
   }
 
   let lastSwipe = 0;
+  /** The click that closed the top bar, seen before the page under it gets it. */
+  let closedBarBy: MouseEvent | null = null;
 
   function onSwipe(event: CustomEvent<{ direction: string }>) {
-    if ($skipKeyDownListener$ || scrolls.sideways || shown?.kind === 'text') return;
+    // A text page scrolls only up and down, so a swipe sideways turns it in every fit.
+    if ($skipKeyDownListener$ || (scrolls.sideways && shown?.kind !== 'text')) return;
+    if (shown?.kind === 'text' && window.getSelection()?.toString()) return;
     const by = turnForSwipe(event.detail.direction, direction);
     if (!by) return;
     lastSwipe = Date.now();
@@ -348,17 +360,25 @@
   }
 
   function onStageClick(event: MouseEvent) {
-    // The click that ends a swipe is not a tap.
+    // The click that ends a swipe is not a tap, and the tap that closed the top bar (a tap
+    // outside it) only closes it.
+    if (event === closedBarBy) return;
     if (Date.now() - lastSwipe < 400 || $skipKeyDownListener$) return;
     if (blurred) {
       blurred = false;
       return;
     }
-    // Picking words on a text page (for a dictionary) is not a tap either.
-    if (shown?.kind === 'text' && window.getSelection()?.toString()) return;
+    // On a text page a tap on the words is left to the words (picking them, a dictionary
+    // that looks up on a tap): only a tap beside or between them turns the page or shows
+    // the bar. A swipe and the keys turn it from anywhere.
+    if (shown?.kind === 'text') {
+      if (window.getSelection()?.toString()) return;
+      const on = event.target instanceof Element ? event.target : null;
+      if (on?.closest('p, h1, h2, h3, h4, h5, h6, ruby, a, img')) return;
+    }
     const zone = tapZone(event.clientX, window.innerWidth);
     if (zone === 'middle') {
-      if (shown?.kind !== 'text') showHeader = !showHeader;
+      showHeader = !showHeader;
       return;
     }
     turn(turnForTap(zone, direction));
@@ -817,23 +837,32 @@
   async function open() {
     let record: PictureBook | undefined;
     let entryTitle: string | undefined;
-    try {
-      const [found, entry] = await Promise.all([
-        store.getByLocalId(localId),
-        database.getData(localId)
-      ]);
-      record = found;
-      entryTitle = entry?.title;
-    } catch (error) {
-      logger.warn(`Picture reader: ${(error as Error)?.message ?? error}`);
+    let unread = true;
+    // A store that does not answer is asked once more: that is not "no pages here".
+    for (let attempt = 0; attempt < 2 && unread && !destroyed; attempt++) {
+      try {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, 400));
+        const [found, entry] = await Promise.all([
+          store.getByLocalId(localId),
+          database.getData(localId)
+        ]);
+        record = found;
+        entryTitle = entry?.title;
+        unread = false;
+      } catch (error) {
+        logger.warn(`Picture reader: ${(error as Error)?.message ?? error}`);
+      }
     }
     if (destroyed) return;
     if (!record || entryTitle === undefined || !record.pages.length) {
-      // Not a picture book on this device after all: the door shows today's reader.
-      try {
-        noteDoor(window.localStorage, localId, false);
-      } catch {
-        // The door asks the store again next time.
+      // Not a picture book on this device after all: the door shows today's reader. Only a
+      // store that was read takes the book off the door's list.
+      if (!unread) {
+        try {
+          noteDoor(window.localStorage, localId, false);
+        } catch {
+          // The door asks the store again next time.
+        }
       }
       dispatch('notHere', localId);
       return;
@@ -1069,7 +1098,10 @@
   <div
     class="elevation-4 writing-horizontal-tb fixed inset-x-0 top-0 z-10 w-full"
     transition:fly|local={{ y: -300, easing: quintInOut, duration: $einkMode$ ? 0 : 400 }}
-    use:clickOutside={() => (showHeader = false)}
+    use:clickOutside={(event) => {
+      showHeader = false;
+      closedBarBy = event;
+    }}
   >
     <PictureReaderHeader
       hasChapterData={contents.length > 0 || bookmarks.length > 0}

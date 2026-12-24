@@ -577,4 +577,37 @@ describe('a picture book’s pages on this device', () => {
       place: { page: 2, savedAt: 9 }
     });
   });
+
+  it('carries the place saved while the server was asked for the new list', async () => {
+    const pages = manga(6);
+    const server = new PageServer(pages);
+    const t = setup(server);
+    await t.open(1);
+    server.version = 'bbbbbbbbbbbbbbbb';
+    const list = server.list;
+    // The reader saves page 5 while the list is on its way.
+    t.deps.list = async () => {
+      await t.store.update(BOOK, (b) => ({ ...b, place: { page: 5, savedAt: 50 } }));
+      return list();
+    };
+    expect(await t.downloads.checkList(BOOK)).toBe(true);
+    expect((await t.store.get(BOOK))!.place).toEqual({ page: 5, savedAt: 50 });
+  });
+
+  it('fetches the page for the reader when the download it shared the fetch with is paused', async () => {
+    const server = new PageServer(manga(3));
+    const t = setup(server);
+    const book = await t.open(0);
+    let asked: Promise<unknown> | null = null;
+    server.onRequest = async (n) => {
+      if (n !== 1) return;
+      // The reader asks for the page the download is fetching, then the user presses Pause.
+      asked = t.downloads.part(BOOK, book.pages[0].part);
+      await t.downloads.stop(BOOK);
+    };
+    await t.downloads.start(BOOK, 0);
+    const value = (await asked!) as Blob;
+    expect(value.size).toBe(book.pages[0].part.bytes);
+    expect(pageNumbers(server)).toEqual(['0', '0']);
+  });
 });

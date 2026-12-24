@@ -4,7 +4,7 @@
    * reader this book opens in, and, for a book read in the picture reader on this device,
    * how much of it is saved here for reading without the library server.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { dialogManager } from '$lib/data/dialog-manager';
   import { logger } from '$lib/data/logger';
   import { formatBytes } from '$lib/diagnostics/diagnostics-text';
@@ -12,6 +12,7 @@
   import type { PictureBook } from '$lib/picture-reader/picture-db';
   import {
     BOOK_READERS,
+    BOOK_READER_KIND,
     BOOK_READER_LABELS,
     bookReaderOf,
     getBookReader,
@@ -124,7 +125,26 @@
     if (again === 'retry' && !destroyed) start();
   }
 
-  onDestroy(() => (destroyed = true));
+  // A choice made on another device shows here as soon as the sync brings it.
+  let stopWatching: (() => void) | undefined;
+  onMount(() => {
+    void engine()
+      .then((sync) => {
+        if (destroyed) return;
+        stopWatching = sync.onRemoteChange((records) => {
+          const mine = records.find((r) => r.kind === BOOK_READER_KIND && r.id === bookId);
+          if (!mine || busy) return;
+          choice = mine.deletedAt === null ? bookReaderOf(mine.data?.reader) : 'auto';
+          known = true;
+        });
+      })
+      .catch(() => undefined);
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    stopWatching?.();
+  });
 </script>
 
 <section class="mt-12" aria-labelledby="details-reader" data-testid="details-reader">

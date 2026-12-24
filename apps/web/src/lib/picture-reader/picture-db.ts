@@ -225,13 +225,20 @@ export class PictureStore {
       await tx.done;
       return book;
     }
-    await parts.put(value, row);
-    const next: PictureBook = had
-      ? book
-      : { ...book, partsDone: book.partsDone + 1, bytesDone: book.bytesDone + part.bytes };
-    if (!had) await books.put(next);
-    await tx.done;
-    return next;
+    try {
+      await parts.put(value, row);
+      const next: PictureBook = had
+        ? book
+        : { ...book, partsDone: book.partsDone + 1, bytesDone: book.bytesDone + part.bytes };
+      if (!had) await books.put(next);
+      await tx.done;
+      return next;
+    } catch (error) {
+      // Why the transaction stopped (a full device) is its own error; a request of it only
+      // says "aborted". Nobody else waits for the transaction's end.
+      tx.done.catch(() => undefined);
+      throw tx.error ?? error;
+    }
   }
 
   /**
@@ -241,7 +248,8 @@ export class PictureStore {
   async replaceList(
     bookId: string,
     list: Pick<PictureBook, 'version' | 'direction' | 'pages' | 'contents' | 'listAt'>,
-    place: PictureBookPlace | null
+    /** The place for the new list, from the record as it is now (never from an older read). */
+    placeOf: (book: PictureBook) => PictureBookPlace | null
   ): Promise<PictureBook | undefined> {
     const tx = (await this.db).transaction(['books', 'parts'], 'readwrite');
     const books = tx.objectStore('books');
@@ -263,7 +271,7 @@ export class PictureStore {
       ...book,
       ...list,
       ...counts,
-      place,
+      place: placeOf(book),
       complete: counts.partsDone === counts.parts,
       completedAt: counts.partsDone === counts.parts ? (book.completedAt ?? list.listAt) : null
     };

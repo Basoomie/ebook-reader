@@ -133,12 +133,42 @@ export async function openCalibreBook(
   // Picture reader: the one branch before the download. A book set to the picture reader
   // opens there; every other book takes the path below, unchanged.
   const pictures = deps.pictures ? await deps.pictures(book, signal, onStage) : null;
-  if (pictures?.outcome) return pictures.outcome;
-  const outcome = await openInTextReader(book, deps, signal, onStage);
-  if (pictures?.afterText && outcome.status === 'opened') {
-    await pictures.afterText(outcome.localId).catch(() => {});
+  if (!pictures) return openInTextReader(book, deps, signal, onStage);
+  if (pictures.outcome) return pictures.outcome;
+
+  // A book set back from the picture reader. Its pages stay until today's reader has its
+  // copy: when that copy can't be had now, the book opens from its pages as it did before.
+  const textDeps =
+    pictures.fillEntry === undefined ? deps : fillingEntry(deps, book.id, pictures.fillEntry);
+  let outcome: OpenOutcome;
+  try {
+    outcome = await openInTextReader(book, textDeps, signal, onStage);
+  } catch (error) {
+    if (pictures.notOpened && !signal.aborted) return pictures.notOpened();
+    throw error;
+  }
+  if (outcome.status === 'opened') {
+    await pictures.afterText?.(outcome.localId).catch(() => {});
+  } else {
+    await pictures.notOpened?.().catch(() => {});
   }
   return outcome;
+}
+
+/**
+ * For a book set back from the picture reader: its entry without text (`localId`) counts as
+ * this book's own, so the download fills that entry, keeping its id, instead of refusing a
+ * title that is taken. Every other title is answered as before.
+ */
+function fillingEntry(deps: OpenDeps, bookId: string, localId: number): OpenDeps {
+  return {
+    ...deps,
+    migratedBookId: async (title) => {
+      const entry = await deps.getLocalBookByTitle(title);
+      if (entry?.id === localId) return bookId;
+      return deps.migratedBookId ? deps.migratedBookId(title) : null;
+    }
+  };
 }
 
 async function openInTextReader(

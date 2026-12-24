@@ -22,6 +22,8 @@
   let notPictures = new Set<number>();
   let PictureReader: ComponentType<SvelteComponent> | null = null;
   let loadError = '';
+  /** How long the first read of the picture books' list may take before today's reader shows. */
+  const DOOR_WAIT_MS = 2000;
 
   $: id = browser ? Number($page.url.searchParams.get('id')) : Number.NaN;
   // Read again for every book: one may have been opened in the picture reader meanwhile.
@@ -38,6 +40,11 @@
     void ids.then((found) => {
       pictureIds = found;
     });
+    // A store that does not answer must never keep a text book from opening: after a moment
+    // today's reader shows, and a late answer still takes a picture book to its reader.
+    setTimeout(() => {
+      pictureIds ??= new Set();
+    }, DOOR_WAIT_MS);
   }
 
   async function loadPictureReader() {

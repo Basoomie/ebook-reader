@@ -220,7 +220,7 @@ describe('opening a book in the picture reader', () => {
     expect((await t.pictures.get(BOOK))?.localId).toBe(42);
   });
 
-  it('set back to today’s reader: the pages and the empty entry go, and the place is carried', async () => {
+  it('set back to today’s reader: nothing goes before that reader has its copy', async () => {
     const t = setup('pictures', 101);
     await t.open();
     await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 25, savedAt: 900 } }));
@@ -228,16 +228,55 @@ describe('opening a book in the picture reader', () => {
     t.calls.length = 0;
     const answer = await t.open();
     expect(answer?.outcome).toBeUndefined();
-    expect(t.calls).toEqual(['removePages', 'removeEntry']);
+    // The entry without text is the one the download fills; nothing is removed yet.
+    expect(answer?.fillEntry).toBe(41);
+    expect(t.calls).toEqual([]);
+    expect(await t.pictures.get(BOOK)).toBeDefined();
+    expect([...readDoor(t.storage)!]).toEqual([41]);
+
+    // No copy could be had (no connection): the link today's path dropped is back, and the
+    // book opens from its pages at its place.
+    const link = t.links.get(BOOK)!;
+    t.links.delete(BOOK);
+    expect(await answer!.notOpened!()).toEqual({ status: 'opened', localId: 41, how: 'cached' });
+    expect(t.links.get(BOOK)).toEqual(link);
+    expect((await t.pictures.get(BOOK))?.place).toEqual({ page: 25, savedAt: 900 });
+    expect(t.calls).toEqual([]);
+
+    // The download filled the entry: the place is carried first, then the pages go.
+    t.local.set(41, { id: 41, title: TARGET.title, characters: 0, isPlaceholder: false });
+    await answer!.afterText!(41);
+    expect(t.calls).toEqual(['setTextPlace 41 0.250', 'removePages']);
     expect(await t.pictures.get(BOOK)).toBeUndefined();
     expect([...readDoor(t.storage)!]).toEqual([]);
-    // Today's reader then downloads the book as it always did, and gets the place.
-    await answer!.afterText!(60);
-    expect(t.calls).toEqual(['removePages', 'removeEntry', 'setTextPlace 60 0.250']);
+    expect(t.local.has(41)).toBe(true);
+  });
+
+  it('set back, and the copy got an entry of its own: the one without text goes', async () => {
+    const t = setup('pictures', 101);
+    await t.open();
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 25, savedAt: 900 } }));
+    t.state.choice = 'text';
+    t.calls.length = 0;
+    const answer = await t.open();
     // A newer place of that copy's own is kept.
-    t.textPlaces.set(61, { fraction: 0.9, savedAt: 901 });
-    await answer!.afterText!(61);
-    expect(t.calls).toHaveLength(3);
+    t.textPlaces.set(60, { fraction: 0.9, savedAt: 901 });
+    await answer!.afterText!(60);
+    expect(t.calls).toEqual(['removePages', 'removeEntry']);
+    expect(t.local.has(41)).toBe(false);
+  });
+
+  it('set back, and saving the place fails: the pages stay', async () => {
+    const t = setup('pictures', 101);
+    await t.open();
+    await t.pictures.update(BOOK, (b) => ({ ...b, place: { page: 25, savedAt: 900 } }));
+    t.state.choice = 'text';
+    const answer = await t.open();
+    t.deps.setTextPlace = async () => {
+      throw new Error('the device’s store is closed');
+    };
+    await expect(answer!.afterText!(41)).rejects.toThrow();
+    expect(await t.pictures.get(BOOK)).toBeDefined();
   });
 
   it('removes nothing when the book’s switch cannot be read', async () => {
@@ -267,9 +306,12 @@ describe('opening a book in the picture reader', () => {
     t.state.choice = 'auto';
     t.calls.length = 0;
     const answer = await t.open();
+    expect(t.calls).toEqual([]);
+    expect(answer?.fillEntry).toBeUndefined();
+    await answer!.afterText!(7);
     expect(t.calls).toEqual(['removePages']);
     expect(t.local.has(7)).toBe(true);
-    expect(answer?.afterText).toBeTypeOf('function');
+    expect(await t.pictures.get(BOOK)).toBeUndefined();
   });
 });
 
@@ -318,6 +360,89 @@ describe('the one branch in opening a library book', () => {
     });
     expect(seen).toEqual([7]);
   });
+
+  it('set back with no connection: the book opens from its pages, nothing is handed over', async () => {
+    const seen: string[] = [];
+    const signal = new AbortController().signal;
+    const leaving = {
+      afterText: async () => void seen.push('afterText'),
+      notOpened: async () => {
+        seen.push('notOpened');
+        return { status: 'opened', localId: 41, how: 'cached' } as const;
+      },
+      fillEntry: 41
+    };
+    const offline = {
+      pictures: async () => leaving,
+      store: { getLink: async () => undefined },
+      getLocalBook: async () => undefined,
+      api: {
+        book: async () => {
+          throw new LibraryApiError('unreachable', 'The library server cannot be reached.');
+        }
+      }
+    } as unknown as OpenDeps;
+    expect(await openCalibreBook(TARGET, offline, signal)).toEqual({
+      status: 'opened',
+      localId: 41,
+      how: 'cached'
+    });
+    expect(seen).toEqual(['notOpened']);
+
+    // Refused by today's path: its message is shown, and the pages stay.
+    seen.length = 0;
+    const refused = {
+      ...offline,
+      api: { book: async () => ({ title: TARGET.title, sources: [] }) }
+    } as unknown as OpenDeps;
+    expect(await openCalibreBook(TARGET, refused, signal)).toMatchObject({ status: 'refused' });
+    expect(seen).toEqual(['notOpened']);
+  });
+
+  it('set back: the entry without text is filled, keeping its id', async () => {
+    const asked: string[] = [];
+    const signal = new AbortController().signal;
+    let filled = false;
+    const entry = () => ({ id: 41, title: '漫画 1', characters: 0, isPlaceholder: !filled });
+    const deps = {
+      pictures: async () => ({
+        fillEntry: 41,
+        afterText: async (id: number) => void asked.push(`afterText ${id}`)
+      }),
+      store: {
+        getLink: async () => undefined,
+        getLinksForLocalId: async () => [],
+        putLink: async () => void asked.push('putLink')
+      },
+      getLocalBook: async () => entry(),
+      getLocalBookByTitle: async (title: string) => (title === '漫画 1' ? entry() : undefined),
+      api: {
+        book: async () => ({
+          title: TARGET.title,
+          libraryId: 'lib',
+          sources: [{ kind: 'calibre', calibreUuid: 'u', calibreId: 5, fileSize: 10 }]
+        }),
+        downloadFile: async () => ({ blob: new Blob(['x']), etag: 'e' })
+      },
+      loadEpub: async () => ({ title: '漫画 1', characters: 1200 }),
+      migratedBookId: async () => null,
+      saveNewBook: async () => {
+        throw new Error('a second entry was made');
+      },
+      fillPlaceholder: async () => {
+        filled = true;
+        asked.push('fill');
+        return 41;
+      },
+      confirmExisting: async () => false,
+      calibreLibraryUuid: async () => 'lib-uuid'
+    } as unknown as OpenDeps;
+    expect(await openCalibreBook(TARGET, deps, signal)).toMatchObject({
+      status: 'opened',
+      localId: 41
+    });
+    expect(asked).toEqual(['fill', 'putLink', 'afterText 41']);
+  });
 });
 
 describe('the door’s list', () => {
@@ -352,6 +477,22 @@ describe('the door’s list', () => {
     broken.setItem(PICTURE_DOOR_KEY, '{"a":1}');
     expect(readDoor(broken)).toBeNull();
     expect([...(await doorIds(undefined, async () => [1]))]).toEqual([1]);
+  });
+});
+
+describe('the door’s list when it cannot be written', () => {
+  it('does not keep an older list that lacks the book', () => {
+    const data = new Map<string, string>([[PICTURE_DOOR_KEY, '[3]']]);
+    const full = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+      removeItem: (k: string) => void data.delete(k)
+    };
+    noteDoor(full, 9, true);
+    // No list: the door asks the store, which knows the book.
+    expect(readDoor(full)).toBeNull();
   });
 });
 
