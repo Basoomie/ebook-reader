@@ -119,7 +119,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const proven = { ...daily, listed: { ...daily.listed, proof: 153 }, written: 150 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...proven, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match is listed below and not written.'
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(/^New books so far: 153 matches proven twice, 150 of them written; 748 /);
     expect(dailyListed(status({ daily: proven }))).toBe(901);
@@ -139,7 +139,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const both = { ...daily, listed: { ...daily.listed, proof: 153, plain: 461 }, written: 600 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...both, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match is listed below and not written.'
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(
       /^New books so far: 153 matches proven twice and 461 of the same title, number and author, 600 of them written; 748 /

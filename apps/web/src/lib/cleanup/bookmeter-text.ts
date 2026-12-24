@@ -370,7 +370,7 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
             : d.writes === 'card-not-on'
               ? 'is written by itself only while this card is On; now it is listed'
               : 'is listed: that rule changed since it was checked, and writes again once checked'
-        }. Every other match is listed below and not written.`
+        }. Every other match, and one whose listing may be another edition’s, is listed below and not written.`
   ];
   if (!d) return out;
   const listed = d.listed.rules + d.listed.ai + d.listed.second;
