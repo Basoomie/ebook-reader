@@ -16,6 +16,7 @@ import {
   pictureRefs,
   readBookPages,
   resolveRef,
+  textBlocks,
   textChars,
 } from '../src/pages/book-pages';
 import { pictureRule } from '../src/pages/picture-rule';
@@ -184,6 +185,44 @@ describe('a book’s pages, read from its EPUB', () => {
     ).toBe('吾輩は猫である。&𠮷'.length - 1);
   });
 
+  it('reads a text page as lines of words, never as markup', () => {
+    const none = () => undefined;
+    expect(textBlocks('<html><head><title>題</title></head><body></body></html>', none)).toEqual(
+      [],
+    );
+    // Nested blocks, a table, a list, and text straight in the body.
+    expect(
+      textBlocks(
+        '<body>前<div><p>一</p><ul><li>二</li><li>三</li></ul></div>' +
+          '<table><tr><td>四</td><td>五</td></tr></table>後</body>',
+        none,
+      ).map((b) => (b.kind === 'text' ? b.runs.join('') : '')),
+    ).toEqual(['前', '一', '二', '三', '四五', '後']);
+    // Spaces are squeezed, entities read, emphasis kept as plain words, comments dropped.
+    expect(textBlocks('<p>  A &amp;\n  <b>B</b>&#x3042;<!-- <p>x</p> -->  </p>', none)).toEqual([
+      { kind: 'text', runs: ['A & Bあ'] },
+    ]);
+    // Ruby with fallback brackets; a ruby without a reading is plain words.
+    expect(
+      textBlocks('<p><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby><ruby>字</ruby></p>', none),
+    ).toEqual([{ kind: 'text', runs: [{ rb: '漢', rt: 'かん' }, '字'] }]);
+    // An SVG's words are no text (as in the count); its picture is the page's.
+    expect(
+      textBlocks(
+        '<p>上</p><svg><title>t</title><text>x</text><image xlink:href="a.jpg"/></svg><p>下</p>',
+        (ref) => (ref === 'a.jpg' ? 0 : undefined),
+      ),
+    ).toEqual([
+      { kind: 'text', runs: ['上'] },
+      { kind: 'picture', k: 0 },
+      { kind: 'text', runs: ['下'] },
+    ]);
+    // A picture that is not one of the page's (a missing file) is left out.
+    expect(textBlocks('<p><img src="gone.jpg"/>字</p>', none)).toEqual([
+      { kind: 'text', runs: ['字'] },
+    ]);
+  });
+
   it('gives every kind of page its place: pictures, several on one page, text, a bare picture', async () => {
     const shape = manga(3, {
       nav: `<html><body><nav epub:type="toc"><ol>
@@ -215,7 +254,13 @@ describe('a book’s pages, read from its EPUB', () => {
     ]);
     const first = got.pages[0];
     expect(first).toMatchObject({ kind: 'picture', bytes: 301, spread: 'right' });
-    expect(got.pages[5]).toEqual({ kind: 'text', doc: 'OEBPS/after.xhtml', chars: 6 });
+    expect(got.pages[5]).toEqual({
+      kind: 'text',
+      doc: 'OEBPS/after.xhtml',
+      crc32: expect.any(Number),
+      bytes: expect.any(Number),
+      chars: 6,
+    });
     expect(got.pages[6]).toMatchObject({ doc: null, bytes: 600, spread: 'center' });
     expect(got.facts).toEqual({
       docs: 8,
@@ -247,7 +292,17 @@ describe('a book’s pages, read from its EPUB', () => {
       ],
       files: { 'img/1.jpg': image(1, 400) },
     });
-    expect(story.pages).toEqual([{ kind: 'text', doc: 'OEBPS/s.xhtml', chars: 11, pictures: 1 }]);
+    expect(story.pages).toEqual([
+      {
+        kind: 'text',
+        doc: 'OEBPS/s.xhtml',
+        crc32: expect.any(Number),
+        bytes: expect.any(Number),
+        chars: 11,
+        pictures: 1,
+        shows: [{ path: 'OEBPS/img/1.jpg', crc32: expect.any(Number), bytes: 400 }],
+      },
+    ]);
     expect(story.facts).toMatchObject({
       docs: 1,
       singleDocs: 0,
@@ -267,7 +322,7 @@ describe('a book’s pages, read from its EPUB', () => {
     });
     const got = await pagesOf(shape);
     expect(got.pages).toHaveLength(21);
-    expect(got.pages[4]).toEqual({
+    expect(got.pages[4]).toMatchObject({
       kind: 'text',
       doc: 'OEBPS/text/p5.xhtml',
       chars: 2,
@@ -474,7 +529,14 @@ describe('a book’s pages, asked for by a device', () => {
     expect(res.body.facts).toMatchObject({ docs: 11, singleDocs: 10, textDocs: 1, chars: 3 });
     const pages = res.body.pages as ListedPage[];
     expect(pages.map((p) => p.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(pages[10]).toEqual({ n: 10, kind: 'text', chars: 3 });
+    expect(pages[10]).toEqual({
+      n: 10,
+      kind: 'text',
+      url: expect.stringContaining(`/pages/${res.body.version}/10?`),
+      crc32: expect.any(Number),
+      bytes: expect.any(Number),
+      chars: 3,
+    });
     // No path inside the file is sent: the picture is known by its checksum and size.
     expect(Object.keys(pages[0]).sort()).toEqual(['bytes', 'crc32', 'kind', 'n', 'url']);
 
@@ -492,8 +554,13 @@ describe('a book’s pages, asked for by a device', () => {
     expect((await request(e.app).get(`${bare}/0`)).status).toBe(401);
     expect((await request(e.app).get(`${bare}/0?u=someone&s=00`)).status).toBe(401);
     expect((await request(e.app).get(`${bare}/0`).set(auth)).status).toBe(200);
-    // A text page has no picture; neither has a page past the end.
-    expect((await request(e.app).get(`${bare}/10`).set(auth)).status).toBe(404);
+    // A text page gives its words; it has no picture of its own, and no page lies past the end.
+    const words = await request(e.app).get(pages[10].url!);
+    expect(words.status).toBe(200);
+    expect(words.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(words.body).toEqual({ kind: 'text', blocks: [{ kind: 'text', runs: ['おわり'] }] });
+    expect((await request(e.app).get(`${bare}/10/0`).set(auth)).status).toBe(404);
+    expect((await request(e.app).get(`${bare}/0/0`).set(auth)).status).toBe(404);
     expect((await request(e.app).get(`${bare}/11`).set(auth)).status).toBe(404);
     // Another book's signature does not open this one.
     const other = idOf('小説');
@@ -508,6 +575,61 @@ describe('a book’s pages, asked for by a device', () => {
 
     // Asking for a list keeps the book's facts.
     expect(e.pages.facts(id)).toMatchObject({ status: 'ok', singleDocs: 10, complete: true });
+    expect(e.logs.filter((l) => l.startsWith('ERROR'))).toEqual([]);
+  });
+
+  it('gives a text page its words in order and the pictures that stand among them', async () => {
+    const shape = manga(10);
+    shape.spine.push({
+      id: 'after',
+      href: 'text/after.xhtml',
+      body:
+        '<h2>あとがき</h2>' +
+        '<p>読んでくれて<ruby>有難<rt>ありがと</rt></ruby>う。<br/>また来月。</p>' +
+        '<script>alert(1)</script><div><img src="../img/ex.png" onerror="x()" alt="絵"/></div>' +
+        '<p onclick="x()">奥付 &amp; <a href="http://example.com/">出版社</a></p>' +
+        '<p> </p><p><img src="../img/ex.jpg"/><img src="../img/1.jpg"/></p>',
+    });
+    // The page names ex.png where the file holds ex.webp (as two books of the library do).
+    shape.files['img/ex.webp'] = image(77, 500);
+    const { e, auth, idOf } = await env({ 漫画: shape });
+    const id = idOf('漫画');
+    const res = await request(e.app).get(`/api/v1/books/${id}/pages`).set(auth);
+    const page = res.body.pages[10] as {
+      kind: string;
+      url: string;
+      pictures: number;
+      shows: { url: string; crc32: number; bytes: number }[];
+    };
+    expect(page).toMatchObject({ kind: 'text', pictures: 2 });
+    expect(page.shows.map((x) => x.bytes)).toEqual([500, 301]);
+    // No path inside the file is sent for a text page's pictures either.
+    expect(Object.keys(page.shows[0]).sort()).toEqual(['bytes', 'crc32', 'url']);
+
+    const words = await request(e.app).get(page.url);
+    expect(words.status).toBe(200);
+    expect(words.body.blocks).toEqual([
+      { kind: 'text', level: 2, runs: ['あとがき'] },
+      { kind: 'text', runs: ['読んでくれて', { rb: '有難', rt: 'ありがと' }, 'う。'] },
+      { kind: 'text', runs: ['また来月。'] },
+      { kind: 'picture', k: 0 },
+      { kind: 'text', runs: ['奥付 & 出版社'] },
+      // ex.jpg is the same one picture under another extension; 1.jpg is the page's second.
+      { kind: 'picture', k: 0 },
+      { kind: 'picture', k: 1 },
+    ]);
+    // Nothing of the file's markup reaches a device: no tag, no attribute, no script.
+    expect(JSON.stringify(words.body)).not.toMatch(/<|onerror|onclick|alert|href|example\.com/);
+
+    const first = await request(e.app).get(page.shows[0].url).buffer(true);
+    expect(first.status).toBe(200);
+    expect(first.headers['content-type']).toBe('image/webp');
+    expect(Buffer.compare(first.body as Buffer, shape.files['img/ex.webp'] as Buffer)).toBe(0);
+    const second = await request(e.app).get(page.shows[1].url).buffer(true);
+    expect(Buffer.compare(second.body as Buffer, shape.files['img/1.jpg'] as Buffer)).toBe(0);
+    const bare = `/api/v1/books/${id}/pages/${res.body.version}`;
+    expect((await request(e.app).get(`${bare}/10/0`)).status).toBe(401);
+    expect((await request(e.app).get(`${bare}/10/2`).set(auth)).status).toBe(404);
     expect(e.logs.filter((l) => l.startsWith('ERROR'))).toEqual([]);
   });
 

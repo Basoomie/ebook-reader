@@ -153,6 +153,9 @@ export function parsePositionId(id: string): { bookId: string; deviceId: string 
   return { bookId: parts[0], deviceId: parts[1] };
 }
 
+/** A page list is never longer than the page route's six digits. */
+const MAX_PAGE_COUNT = 999_999;
+
 const positionKind: KindSpec = {
   policy: () => 'owner',
   ownerOf: (id) => parsePositionId(id)?.deviceId ?? null,
@@ -164,9 +167,31 @@ const positionKind: KindSpec = {
       throw new RecordError('unknown_book', `No book ${parsed.bookId}`);
     }
     if (deleted) return { bookId: parsed.bookId, data: {} };
-    const { charPos, progress, readThroughId } = requireObject(data);
+    const { charPos, progress, readThroughId, page, pageCount } = requireObject(data);
     if (typeof charPos !== 'number' || !Number.isInteger(charPos) || charPos < 0) {
       throw new RecordError('invalid_data', 'charPos must be a whole number >= 0');
+    }
+    // Picture reader: the place of a picture book is a page (from 0) of so many pages. Both
+    // or neither; a text book's place has neither, and is stored exactly as before.
+    const paged = page !== undefined && page !== null;
+    if (paged || (pageCount !== undefined && pageCount !== null)) {
+      if (
+        typeof pageCount !== 'number' ||
+        !Number.isInteger(pageCount) ||
+        pageCount < 1 ||
+        pageCount > MAX_PAGE_COUNT
+      ) {
+        throw new RecordError(
+          'invalid_data',
+          `pageCount must be a whole number from 1 to ${MAX_PAGE_COUNT}`,
+        );
+      }
+      if (typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page >= pageCount) {
+        throw new RecordError(
+          'invalid_data',
+          'page must be a whole number from 0, below pageCount',
+        );
+      }
     }
     if (progress !== null && (typeof progress !== 'number' || !(progress >= 0 && progress <= 1))) {
       throw new RecordError('invalid_data', 'progress must be null or from 0 to 1');
@@ -180,7 +205,12 @@ const positionKind: KindSpec = {
     }
     return {
       bookId: parsed.bookId,
-      data: { charPos, progress, readThroughId: readThroughId ?? null },
+      data: {
+        charPos,
+        progress,
+        readThroughId: readThroughId ?? null,
+        ...(paged ? { page, pageCount } : {}),
+      },
     };
   },
 };
@@ -378,6 +408,8 @@ const migrationKind: KindSpec = {
 
 export const BOOK_STATUSES = ['unread', 'reading', 'completed', 'dropped'] as const;
 export const BOOK_BLURS = ['inherit', 'always', 'never'] as const;
+/** Picture reader: which reader a book opens in ('auto' = the rule decides). */
+export const BOOK_READERS = ['auto', 'pictures', 'text'] as const;
 export const READ_THROUGH_ORIGINS = ['start-over', 'completion'] as const;
 const MAX_READ_THROUGH_NUMBER = 9999;
 
@@ -1718,6 +1750,8 @@ export const DEFAULT_KINDS: KindRegistry = {
     if (v === null || (typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) return v;
     throw new RecordError('invalid_data', 'language must be a language code or null');
   }),
+  // Picture reader: the book's own switch, "This book opens in".
+  'book-reader': perBookKind('reader', (v) => oneOf(v, BOOK_READERS, 'reader')),
   'read-through': readThroughKind,
   'tag-blur': tagBlurKind,
   'blur-rule': blurRuleKind,

@@ -41,6 +41,9 @@ import {
   type PageFacts,
   readBookPages,
   type ReadPagesOptions,
+  resolveRef,
+  type TextBlock,
+  textBlocks,
 } from './book-pages';
 
 export const PAGES_DIRNAME = 'pages';
@@ -60,6 +63,12 @@ export type PageListAnswer =
 
 export type PagePictureAnswer =
   | { ok: true; type: string; data: Buffer }
+  | { ok: false; problem: PageProblem | 'changed' | 'no_page' | 'unreadable'; message?: string };
+
+/** One page as a device asks for it: a picture's bytes, or a text page's words. */
+export type PageAnswer =
+  | { ok: true; kind: 'picture'; type: string; data: Buffer }
+  | { ok: true; kind: 'text'; blocks: TextBlock[] }
   | { ok: false; problem: PageProblem | 'changed' | 'no_page' | 'unreadable'; message?: string };
 
 export interface StoredFacts extends PageFacts {
@@ -110,14 +119,23 @@ interface Source {
 /** Where each picture page's bytes are in the file (server only; never sent). */
 type Place = Pick<ZipEntryInfo, 'method' | 'flags' | 'compressedSize' | 'localHeaderOffset'>;
 
+/** A text page: where its document lies, and each picture it shows. */
+interface TextPlace {
+  doc: Place;
+  shows: Place[];
+}
+
 interface CachedList {
   rule: number;
   bytes: number;
   mtimeNs: string;
   list: BookPages;
-  /** One per page; null for a text page. */
-  places: (Place | null)[];
+  /** One per page: a picture's place, or a text page's. */
+  places: (Place | TextPlace)[];
 }
+
+const isTextPlace = (place: Place | TextPlace | undefined): place is TextPlace =>
+  !!place && 'doc' in place;
 
 interface PendingRow extends AddedCursor {
   kind: 'calibre' | 'upload';
@@ -226,14 +244,17 @@ export class PageService {
         mtimeNs: src.identity.mtimeNs,
         list,
         places: list.pages.map((p) => {
-          if (p.kind !== 'picture') return null;
-          const e = byName.get(p.path)!;
-          return {
-            method: e.method,
-            flags: e.flags,
-            compressedSize: e.compressedSize,
-            localHeaderOffset: e.localHeaderOffset,
+          const place = (name: string): Place => {
+            const e = byName.get(name)!;
+            return {
+              method: e.method,
+              flags: e.flags,
+              compressedSize: e.compressedSize,
+              localHeaderOffset: e.localHeaderOffset,
+            };
           };
+          if (p.kind === 'picture') return place(p.path);
+          return { doc: place(p.doc), shows: (p.shows ?? []).map((x) => place(x.path)) };
         }),
       };
     } finally {
@@ -297,13 +318,17 @@ export class PageService {
     }
   }
 
-  /** One page's picture, of the list version the device holds. */
-  async picture(
+  /**
+   * One page of the list version the device holds: a picture page's picture, or a text page's
+   * words (its lines and where its pictures stand; `shown` asks for one of those pictures).
+   */
+  async page(
     user: CatalogUser,
     bookId: string,
     version: string,
     n: number,
-  ): Promise<PagePictureAnswer> {
+    shown?: number,
+  ): Promise<PageAnswer> {
     const src = await this.source(user, bookId);
     if (!src.ok) return { ok: false, problem: src.problem };
     let cached: CachedList;
@@ -315,18 +340,68 @@ export class PageService {
     if (cached.list.version !== version) return { ok: false, problem: 'changed' };
     const page = cached.list.pages[n];
     const place = cached.places[n];
-    if (!page || page.kind !== 'picture' || !place) return { ok: false, problem: 'no_page' };
-    try {
-      const data = await readEntryBytes(
+    if (!page || !place) return { ok: false, problem: 'no_page' };
+    const read = (entry: { path: string; crc32: number; bytes: number }, at: Place) =>
+      readEntryBytes(
         src.file,
         src.opener,
-        { name: page.path, crc32: page.crc32, size: page.bytes, ...place },
+        { name: entry.path, crc32: entry.crc32, size: entry.bytes, ...at },
         MAX_PAGE_BYTES,
       );
-      return { ok: true, type: imageType(page.path), data };
+    try {
+      if (page.kind === 'picture') {
+        if (shown !== undefined || isTextPlace(place)) return { ok: false, problem: 'no_page' };
+        return {
+          ok: true,
+          kind: 'picture',
+          type: imageType(page.path),
+          data: await read(page, place),
+        };
+      }
+      if (!isTextPlace(place)) return { ok: false, problem: 'no_page' };
+      const shows = page.shows ?? [];
+      if (shown !== undefined) {
+        const picture = shows[shown];
+        const at = place.shows[shown];
+        if (!picture || !at) return { ok: false, problem: 'no_page' };
+        return {
+          ok: true,
+          kind: 'picture',
+          type: imageType(picture.path),
+          data: await read(picture, at),
+        };
+      }
+      const markup = (
+        await read({ path: page.doc, crc32: page.crc32, bytes: page.bytes }, place.doc)
+      ).toString('utf8');
+      // The file's own name of each picture, as the list found it (another extension included).
+      const stems = new Map<string, number>();
+      shows.forEach((x, k) => {
+        stems.set(x.path, k);
+        const stem = x.path.replace(/\.[^./]+$/, '');
+        if (!stems.has(stem)) stems.set(stem, k);
+      });
+      const blocks = textBlocks(markup, (ref) => {
+        const file = resolveRef(page.doc, ref);
+        return stems.get(file) ?? stems.get(file.replace(/\.[^./]+$/, ''));
+      });
+      return { ok: true, kind: 'text', blocks };
     } catch (err) {
       return { ok: false, problem: 'unreadable', message: (err as Error).message };
     }
+  }
+
+  /** One picture page's picture (the first form of `page`, kept for its callers). */
+  async picture(
+    user: CatalogUser,
+    bookId: string,
+    version: string,
+    n: number,
+  ): Promise<PagePictureAnswer> {
+    const answer = await this.page(user, bookId, version, n);
+    if (!answer.ok) return answer;
+    if (answer.kind !== 'picture') return { ok: false, problem: 'no_page' };
+    return { ok: true, type: answer.type, data: answer.data };
   }
 
   // ------------------------------------------------------------------------------ the facts

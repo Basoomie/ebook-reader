@@ -30,7 +30,7 @@ import { inflateRawSync } from 'zlib';
 import type { ZipEntryInfo, ZipFile } from '../migration/zip-read';
 
 /** Bump when the same file would give other pages or facts (stored facts are then read again). */
-export const PAGE_RULE_VERSION = 3;
+export const PAGE_RULE_VERSION = 4;
 
 /** As pages.py: a spine document larger than this is not read. */
 export const MAX_DOC_BYTES = 32 * 1024 * 1024;
@@ -66,13 +66,25 @@ export interface PicturePage {
   spread?: PageSpread;
 }
 
+/** A picture a text page shows beside its words. */
+export interface ShownPicture {
+  path: string;
+  crc32: number;
+  bytes: number;
+}
+
 export interface TextPage {
   kind: 'text';
   doc: string;
+  /** The document's own checksum and size, as the EPUB's directory records them. */
+  crc32: number;
+  bytes: number;
   /** Characters of text in the document (no spaces; ruby readings left out). */
   chars: number;
   /** The pictures the document shows beside its text, when it shows any. */
   pictures?: number;
+  /** Those pictures, in the document's order (a picture named again is listed once). */
+  shows?: ShownPicture[];
   spread?: PageSpread;
 }
 
@@ -271,6 +283,134 @@ export function textChars(markup: string): number {
     if (c < 0xdc00 || c > 0xdfff) n++;
   }
   return n;
+}
+
+/** A stretch of a text page's words: plain, or a word with its reading above it (ruby). */
+export type TextRun = string | { rb: string; rt: string };
+
+/**
+ * What a text page shows, in the document's order: lines of words (a heading says its level) and
+ * the page's pictures (`k` counts the page's `shows`). Words only, never the book's markup or
+ * styles: the reader draws them itself, so nothing of a book's file is ever run on a device.
+ */
+export type TextBlock =
+  | { kind: 'text'; level?: number; runs: TextRun[] }
+  | { kind: 'picture'; k: number };
+
+const TOKEN = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)\b([^>]*)>|([^<]+)/g;
+const BLOCK_TAGS = new Set(
+  (
+    'p div li tr blockquote section article header footer aside dt dd table ul ol dl figure ' +
+    'figcaption pre hr body br center address caption main nav'
+  ).split(' '),
+);
+/** Tags whose inside is no text of the page (as `textChars`). */
+const SKIPPED_TAGS = new Set(['script', 'style', 'title', 'rp', 'head']);
+const SRC = attr('src');
+const SVG_HREF = /\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/i;
+
+/**
+ * A text page's blocks. `pictureOf` gives the place in the page's `shows` of a picture the
+ * document names (undefined: not one of the page's pictures).
+ */
+export function textBlocks(
+  markup: string,
+  pictureOf: (ref: string) => number | undefined,
+): TextBlock[] {
+  const bodyAt = markup.search(/<body\b/i);
+  const body = bodyAt >= 0 ? markup.slice(bodyAt) : markup;
+  const blocks: TextBlock[] = [];
+  let runs: TextRun[] = [];
+  let level: number | undefined;
+  let skipping: string | null = null;
+  let svgDepth = 0;
+  let ruby: { rb: string; rt: string } | null = null;
+  let inRt = false;
+
+  const squeeze = (text: string) => text.replace(/[\s\u00a0]+/g, ' ');
+  const add = (text: string) => {
+    if (!text) return;
+    const last = runs[runs.length - 1];
+    if (typeof last === 'string') runs[runs.length - 1] = squeeze(last + text);
+    else runs.push(text);
+  };
+  const endRuby = () => {
+    if (!ruby) return;
+    const rb = ruby.rb.trim();
+    const rt = ruby.rt.trim();
+    if (rb && rt) runs.push({ rb, rt });
+    else add(rb);
+    ruby = null;
+    inRt = false;
+  };
+  const flush = () => {
+    endRuby();
+    if (typeof runs[0] === 'string') runs[0] = runs[0].replace(/^ /, '');
+    const end = runs.length - 1;
+    if (typeof runs[end] === 'string') runs[end] = (runs[end] as string).replace(/ $/, '');
+    const kept = runs.filter((r) => r !== '');
+    if (kept.length) blocks.push({ kind: 'text', ...(level ? { level } : {}), runs: kept });
+    runs = [];
+  };
+
+  for (const m of body.matchAll(TOKEN)) {
+    const tag = m[2]?.toLowerCase().replace(/^[\w-]+:/, '');
+    if (tag === undefined) {
+      // Words (m[4]); a comment has neither group.
+      if (m[4] === undefined || skipping || svgDepth > 0) continue;
+      const text = squeeze(unescapeXml(m[4]).replace(/[\u200b-\u200d\ufeff]/g, ''));
+      if (ruby) {
+        if (inRt) ruby.rt += text;
+        else ruby.rb += text;
+      } else add(text);
+      continue;
+    }
+    const closing = m[1] === '/';
+    const selfClosing = /\/\s*$/.test(m[3] ?? '');
+    if (skipping) {
+      if (closing && tag === skipping) skipping = null;
+      continue;
+    }
+    if (SKIPPED_TAGS.has(tag)) {
+      if (!closing && !selfClosing) skipping = tag;
+      continue;
+    }
+    if (tag === 'svg') {
+      if (closing) svgDepth = Math.max(0, svgDepth - 1);
+      else if (!selfClosing) svgDepth++;
+      if (svgDepth === 0 || !closing) flush();
+      continue;
+    }
+    if (tag === 'img' || tag === 'image') {
+      if (closing) continue;
+      const ref = (tag === 'img' ? SRC : SVG_HREF).exec(m[3] ?? '')?.[1];
+      const bare = ref?.trim().split('#')[0].split('?')[0];
+      const k = bare && IMAGE.test(bare) ? pictureOf(bare) : undefined;
+      if (k === undefined) continue;
+      flush();
+      blocks.push({ kind: 'picture', k });
+      continue;
+    }
+    if (svgDepth > 0) continue;
+    if (tag === 'ruby') {
+      endRuby();
+      if (!closing) ruby = { rb: '', rt: '' };
+      continue;
+    }
+    if (tag === 'rt') {
+      inRt = !closing && !!ruby;
+      continue;
+    }
+    const heading = /^h([1-6])$/.exec(tag);
+    if (heading) {
+      flush();
+      level = closing ? undefined : Number(heading[1]);
+      continue;
+    }
+    if (BLOCK_TAGS.has(tag)) flush();
+  }
+  flush();
+  return blocks;
 }
 
 function plainLabel(markup: string): string {
@@ -504,8 +644,15 @@ export async function readBookPages(
       pages.push({
         kind: 'text',
         doc: item.path,
+        crc32: entry.crc32,
+        bytes: entry.size,
         chars,
-        ...(shown.length ? { pictures: shown.length } : {}),
+        ...(shown.length
+          ? {
+              pictures: shown.length,
+              shows: shown.map((p) => ({ path: p.path, crc32: p.crc32, bytes: p.bytes })),
+            }
+          : {}),
         ...(spread ? { spread } : {}),
       });
       continue;
@@ -545,7 +692,9 @@ export function pagesVersion(pages: readonly BookPage[], direction: string | nul
     hash.update(
       p.kind === 'picture'
         ? `\np|${p.path}|${p.crc32}|${p.bytes}|${p.spread ?? ''}`
-        : `\nt|${p.doc}|${p.chars}|${p.pictures ?? 0}|${p.spread ?? ''}`,
+        : `\nt|${p.doc}|${p.crc32}|${p.bytes}|${(p.shows ?? [])
+            .map((x) => `${x.path}:${x.crc32}:${x.bytes}`)
+            .join(',')}|${p.spread ?? ''}`,
     );
   }
   return hash.digest('hex').slice(0, 16);

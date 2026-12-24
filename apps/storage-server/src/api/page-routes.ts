@@ -2,14 +2,18 @@
  * Picture reader, package 1: a book's pages (pages/page-service.ts).
  *
  * - GET /books/:id/pages (token): the book's page list. 200 {version, direction, pictureBook,
- *   facts, pages:[{n, kind:'picture', url, crc32, bytes, spread?} | {n, kind:'text', chars,
- *   spread?}], contents:[{label, page}]}. `pictureBook` is the rule's answer with your two numbers
- *   (pages/picture-rule.ts). `n` and `page` count from 0.
- * - GET /books/:id/pages/:version/:n: the picture of page n. A signed URL (a plain <img> can't
- *   send the token) or the token; the signature unlocks only this book's pages of this list
- *   version. Immutable (the version is in the path). 409 `changed` when the book's pages are
- *   no longer that version: ask for the list again; pages whose crc32 and bytes are the same
- *   are the same pictures.
+ *   facts, pages:[{n, kind:'picture', url, crc32, bytes, spread?} | {n, kind:'text', url, crc32,
+ *   bytes, chars, pictures?, shows?:[{url, crc32, bytes}], spread?}], contents:[{label, page}]}.
+ *   `pictureBook` is the rule's answer with your two numbers (pages/picture-rule.ts). `n` and
+ *   `page` count from 0.
+ * - GET /books/:id/pages/:version/:n: page n. A picture page: its picture. A text page: 200
+ *   {kind:'text', blocks:[{kind:'text', level?, runs:[string | {rb, rt}]} | {kind:'picture', k}]},
+ *   its words in order and where its pictures stand (never the book's markup). A signed URL (a
+ *   plain <img> can't send the token) or the token; the signature unlocks only this book's pages
+ *   of this list version. Immutable (the version is in the path). 409 `changed` when the book's
+ *   pages are no longer that version: ask for the list again; pages whose crc32 and bytes are
+ *   the same are the same pages.
+ * - GET /books/:id/pages/:version/:n/:k: picture k (from 0) of text page n's `shows`.
  * - GET /pages/status (token): how far the library-wide pass is.
  */
 import type Database from 'better-sqlite3';
@@ -37,10 +41,12 @@ export function pageUrl(
   bookId: string,
   version: string,
   n: number,
+  shown?: number,
 ): string {
   const key = getOrCreateSecret(db, THUMBNAIL_URL_SECRET);
   const s = sign(key, message(user.id, bookId, version));
-  return `/api/v1/books/${bookId}/pages/${version}/${n}?u=${encodeURIComponent(user.id)}&s=${s}`;
+  const part = shown === undefined ? `${n}` : `${n}/${shown}`;
+  return `/api/v1/books/${bookId}/pages/${version}/${part}?u=${encodeURIComponent(user.id)}&s=${s}`;
 }
 
 function sourceError(problem: PageProblem): ApiError {
@@ -94,8 +100,20 @@ export function createPageRouter(db: Database.Database, options: PageOptions): R
             : {
                 n,
                 kind: p.kind,
+                url: pageUrl(db, user, bookId, list.version, n),
+                crc32: p.crc32,
+                bytes: p.bytes,
                 chars: p.chars,
                 ...(p.pictures ? { pictures: p.pictures } : {}),
+                ...(p.shows
+                  ? {
+                      shows: p.shows.map((x, k) => ({
+                        url: pageUrl(db, user, bookId, list.version, n, k),
+                        crc32: x.crc32,
+                        bytes: x.bytes,
+                      })),
+                    }
+                  : {}),
                 ...(p.spread ? { spread: p.spread } : {}),
               },
         ),
@@ -138,22 +156,23 @@ function pageAuth(db: Database.Database): RequestHandler {
 export function pageImageRoute(db: Database.Database, options: PageOptions): Router {
   const router = express.Router();
   router.get(
-    '/books/:id/pages/:version([0-9a-f]{16})/:n(\\d{1,6})',
+    '/books/:id/pages/:version([0-9a-f]{16})/:n(\\d{1,6})/:k(\\d{1,4})?',
     pageAuth(db),
     asyncHandler(async (req, res) => {
       const user = res.locals.catalogUser as CatalogUser;
-      const answer = await service(options).picture(
+      const answer = await service(options).page(
         user,
         req.params.id,
         req.params.version,
         Number(req.params.n),
+        req.params.k === undefined ? undefined : Number(req.params.k),
       );
       if (!answer.ok) {
         if (answer.problem === 'changed') {
           throw new ApiError(409, 'changed', 'The book file changed; load the page list again');
         }
         if (answer.problem === 'no_page') {
-          throw new ApiError(404, 'not_found', 'No such page picture');
+          throw new ApiError(404, 'not_found', 'No such page');
         }
         if (answer.problem === 'unreadable') {
           throw new ApiError(422, 'unreadable', answer.message ?? 'The picture could not be read');
@@ -162,6 +181,10 @@ export function pageImageRoute(db: Database.Database, options: PageOptions): Rou
       }
       res.set('Cache-Control', 'private, max-age=31536000, immutable');
       res.set('X-Content-Type-Options', 'nosniff');
+      if (answer.kind === 'text') {
+        res.json({ kind: 'text', blocks: answer.blocks });
+        return;
+      }
       // A picture from a book is only ever shown as an image, never run (an SVG could hold a
       // script when opened by itself).
       res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");

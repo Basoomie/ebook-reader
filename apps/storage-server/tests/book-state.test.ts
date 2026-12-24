@@ -86,6 +86,41 @@ describe('book-show-with', () => {
   });
 });
 
+describe('book-reader', () => {
+  it('keeps which reader a book opens in, and reaches another device', async () => {
+    const t = setup();
+    const a = await t.device('A');
+    const b = await t.device('B');
+    const book = insertBook(t.db);
+    const at = Date.now();
+    const change = (reader: unknown, updatedAt = at) => ({
+      kind: 'book-reader',
+      id: book,
+      updatedAt,
+      data: { reader },
+    });
+    const results = await t.push(a.auth, [
+      change('pictures'),
+      change('manga'),
+      change(null),
+      { ...change('pictures'), id: randomUUID() },
+    ]);
+    expect(results.map((r) => r.error?.code ?? r.status)).toEqual([
+      'applied',
+      'invalid_data',
+      'invalid_data',
+      'unknown_book',
+    ]);
+    const kept = async (auth: typeof a.auth) =>
+      (await t.pull(auth)).filter((r) => r.kind === 'book-reader').map((r) => r.data);
+    expect(await kept(b.auth)).toEqual([{ reader: 'pictures' }]);
+    await t.push(b.auth, [change('text', at + 1)]);
+    expect(await kept(a.auth)).toEqual([{ reader: 'text' }]);
+    await t.push(a.auth, [change('auto', at + 2)]);
+    expect(await kept(b.auth)).toEqual([{ reader: 'auto' }]);
+  });
+});
+
 describe('book-status, book-favorite, book-blur', () => {
   it('validates ids and payloads', async () => {
     const t = setup();
