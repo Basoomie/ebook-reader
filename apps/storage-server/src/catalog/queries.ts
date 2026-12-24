@@ -490,7 +490,7 @@ export function collectionMemberSql(userId: string, collectionId: string): SqlCo
   };
 }
 
-type ListFilter = Pick<
+export type ListFilter = Pick<
   ListBooksOptions,
   'libraryId' | 'query' | 'scope' | 'group' | 'collection' | 'includeMissing'
 >;
@@ -612,6 +612,30 @@ export function planIds(
       return { ids: (raw as { id: string }[]).map((r) => r.id) };
     },
   };
+}
+
+/**
+ * Whether one of `ids` is in the list (did-you-mean.ts): the list's own conditions on those books
+ * only, never a walk of the library. `by`: a tab's groups, so the book must be in one of them.
+ */
+export function listHasAnyOf(
+  db: Database.Database,
+  user: CatalogUser,
+  opts: ListFilter,
+  ids: string[],
+  by?: GroupBy,
+): boolean {
+  const { conds } = listConditions(db, user, opts);
+  conds.push({ sql: 'b.id IN (SELECT value FROM json_each(?))', params: [JSON.stringify(ids)] });
+  if (by === 'author' || by === 'tag') {
+    const links = by === 'author' ? 'book_authors' : 'book_tags';
+    conds.push({ sql: `EXISTS (SELECT 1 FROM ${links} x WHERE x.book_id = b.id)`, params: [] });
+  }
+  return (
+    db
+      .prepare(`SELECT 1 ${SQL_BOOK_FROM} WHERE ${conds.map((c) => c.sql).join(' AND ')} LIMIT 1`)
+      .get(...conds.flatMap((c) => c.params)) !== undefined
+  );
 }
 
 /** planBooks run on this connection (regexes unprotected; the API uses SearchRunner). */

@@ -378,7 +378,12 @@
 
   function entryNote(entry: StatEntry): string {
     if (entry.source === 'frozen') return '';
-    if (entry.source === 'completion') return 'Characters added by Complete Book';
+    if (entry.source === 'completion') {
+      // A picture book's completion adds pages, a text book's characters.
+      return entry.pages !== undefined
+        ? 'Pages added by Complete Book'
+        : 'Characters added by Complete Book';
+    }
     return entry.startedAt ? `${formatClock(entry.startedAt)}–${formatClock(entry.endedAt)}` : '';
   }
 
