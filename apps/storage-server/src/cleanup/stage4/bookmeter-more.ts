@@ -63,6 +63,7 @@ import {
 } from './bookmeter-proof';
 import { pagesFar, pagesUnknown, type FilePictures } from './bookmeter-pages';
 import { plainMatch } from './bookmeter-plain';
+import { otherRelease } from './bookmeter-release';
 import { chosenDecision, judge, mainTitle, type Check, type Gold } from './bookmeter-rules';
 import type { FetchQueue } from './queue';
 import {
@@ -1956,7 +1957,9 @@ export class BookmeterMore {
         body: byId.get(c.id) ?? null,
       }));
       const proof = proveMatch(f.book.identifiers, sameBookInput(f), cands);
-      if (!proof) continue;
+      // An id the book holds can be another release's (bookmeter-release.ts): not proven then.
+      const titles = [f.book.title, f.input.chosen?.opfTitle ?? ''];
+      if (!proof || otherRelease(titles, proof.hit.title)) continue;
       pr.proven++;
       const chosen: BmHit = {
         ...plainHit(proof.hit),

@@ -38,8 +38,12 @@ import {
 // 793 listed matches the rule takes 461, each read, none wrong; 217 are written (ids added only)
 // and 244 stay listed, two copies of one volume matching the one listing (the batch planner gives
 // a store record to one book only).
-export const BM_PROOF_RULES_VERSION = 3 as number;
-export const BM_PROOF_APPROVED_VERSION = 3 as number;
+// Version 4 (2026-12-23): a proven listing that is another release of the work (bookmeter-release.ts:
+// a single chapter, a collected, split or colour edition, or a title that goes on in other words)
+// is not proven. Holds only: of the 158 matches written under versions 1 to 3 it holds none; the
+// whole-library look that found the need for it is in .claude/rules/cleanup-one-pipeline.md.
+export const BM_PROOF_RULES_VERSION = 4 as number;
+export const BM_PROOF_APPROVED_VERSION = 4 as number;
 
 /** The same-book check's failures the rule allows: only the title's wording. */
 const ALLOWED: ReadonlySet<SameFail> = new Set(['title']);

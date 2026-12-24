@@ -1596,12 +1596,12 @@ describe('More Bookmeter coverage: the pass', () => {
   const near = (
     uuid: string,
     id: number,
-    o: Partial<Book> & { listing: string; by: string; more?: string },
+    o: Partial<Book> & { listing: string; by: string; more?: string; whole?: string },
   ) => {
     const page = searchPage([
       {
         id: o.listing,
-        whole: `${o.title ?? `竜の本 ${id}`}${o.more ?? ''} (MF文庫J)`,
+        whole: `${o.whole ?? `${o.title ?? `竜の本 ${id}`}${o.more ?? ''}`} (MF文庫J)`,
         authors: [o.by],
       },
     ]);
@@ -1626,7 +1626,7 @@ describe('More Bookmeter coverage: the pass', () => {
       }
       fetchAll((url) =>
         url.includes('external_book_stores')
-          ? bw && url.includes('/71/')
+          ? bw && /\/7[13]\//.test(url)
             ? JSON.stringify({
                 resources: [{ alphabet_name: 'bookwalker', url: `https://bookwalker.jp/de${bw}/` }],
               })
@@ -1667,6 +1667,14 @@ describe('More Bookmeter coverage: the pass', () => {
     };
     // k: proven by its listing's own store list; m: accepted by the AI check only.
     near('k', 30, { listing: '71', by: '伊上 円', more: ' 竜の血', ids: { bookwalker: BW } });
+    // c1: another edition under a subtitle of its own, holding the listing's id.
+    near('c1', 33, {
+      title: '竜の本 33 白き山の王の物語',
+      whole: '竜の本 33 赤い空と青い海',
+      listing: '73',
+      by: '伊上 円',
+      ids: { bookwalker: BW },
+    });
     near('m', 31, { listing: '72', by: '永嶋 恵美' });
     runner.answers.set(`${LIB}:m`, { primary: 'yes', secondary: 'yes' });
     // s: the book's own title, number and author; the same for the others, which must not be written:
@@ -1711,6 +1719,7 @@ describe('More Bookmeter coverage: the pass', () => {
     expect(m?.proposal?.state).toBe('listed');
     expect(m?.proposal?.added.bookmeter).toBe('72');
     expect(runner.evidence.has(`${LIB}:k`)).toBe(false);
+    expect(runner.evidence.has(`${LIB}:c1`)).toBe(true); // not proven: another release
 
     // Its spot check allows no wrong one, and On writes under this run's own id.
     expect(p.spotCounts().size).toBe(2);
