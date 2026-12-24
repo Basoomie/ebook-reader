@@ -120,6 +120,12 @@ const CARD_KINDS: CardKind[] = [
     why: 'A book left on “Automatic” opens in the picture reader only once the server has looked at its pages. This is set on the NAS, not in the app.',
     how: 'In the NAS’s Docker settings for the ttsu-storage container, set PAGES_BACKGROUND to true, then restart the container. It then looks at every book once, newest first, and at new books as they arrive.',
     copy: 'PAGES_BACKGROUND=true'
+  },
+  {
+    key: 'voices',
+    ids: /^voices-/,
+    title: 'Finish setting up the voices',
+    why: 'The PC reads books aloud with them.'
   }
 ];
 

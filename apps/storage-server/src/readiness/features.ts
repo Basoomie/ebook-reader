@@ -69,6 +69,7 @@ export const FEATURE_IDS = [
   'discord-status',
   'audiobooks',
   'pc',
+  'voices',
   'cleanup',
   'audiobook-cleanup',
   'pictures',
@@ -592,6 +593,74 @@ function pc(d: ReadinessDeps): FeatureReadiness {
   });
 }
 
+/**
+ * The PC's voices (Read aloud, audiobooks made on the PC, Anki's sentence audio), a default voice
+ * per language. A language counts once it has a voice or a default voice; others are optional.
+ */
+function voices(d: ReadinessDeps): FeatureReadiness {
+  const { voices: presets, voiceChoices, jobs } = d.audio;
+  const needed: Missing[] = [];
+  const optional: Missing[] = [];
+  const voicesHref = '/settings?tab=audiobooks#s-audio-voices';
+  const defaultHref = '/settings?tab=audiobooks#s-audio-default-voices';
+  let inUse = false;
+  if (!presets || !voiceChoices || !jobs) {
+    optional.push({
+      id: 'voices-off',
+      text: 'Text-to-speech is off on this server (no audiobooks folder).',
+    });
+  } else {
+    const all = presets.list(d.userId);
+    for (const l of voiceChoices.globals(d.userId)) {
+      const own = all.filter((v) => v.language === l.language);
+      if (own.length === 0 && !l.choice) {
+        optional.push({
+          id: `voices-none-${l.language}`,
+          text: `No ${l.name} voice yet: add a recording to have ${l.name} books read aloud.`,
+          href: voicesHref,
+        });
+        continue;
+      }
+      inUse = true;
+      if (!l.choice)
+        optional.push({
+          id: `voices-default-${l.language}`,
+          text: `No default voice for ${l.name}: until you choose one, only books with a voice of their own are read.`,
+          href: defaultHref,
+        });
+      else if (l.choice.problem)
+        needed.push({
+          id: `voices-choice-${l.language}`,
+          text: `The default voice for ${l.name} can’t be used (${l.choice.problem}): choose again.`,
+          href: defaultHref,
+        });
+      // Japanese's program is part of the PC's own state (`pc`).
+      const waits = l.language === 'ja' ? null : jobs.voiceWait('audiocpp', l.language);
+      if (waits)
+        needed.push({
+          id: `voices-program-${l.language}`,
+          text: `${waits}.`,
+          href: '/settings?tab=audiobooks#s-audio-pc',
+        });
+      for (const v of own.filter((x) => x.wordsError && !x.words))
+        needed.push({
+          id: `voices-words-${v.id}`,
+          text: `The PC couldn’t write down what is said in “${v.name}”: type the words.`,
+          href: voicesHref,
+        });
+    }
+  }
+  return feature({
+    id: 'voices',
+    name: 'Text-to-speech',
+    what: 'The PC reads books aloud: Read aloud, whole audiobooks, and sentence audio for Anki.',
+    href: defaultHref,
+    inUse,
+    needed,
+    optional,
+  });
+}
+
 function cleanupFeature(d: ReadinessDeps): FeatureReadiness {
   const svc = d.cleanup.service;
   if (!svc)
@@ -812,6 +881,7 @@ export function readiness(d: ReadinessDeps): FeatureReadiness[] {
     'discord-status': discordStatus,
     audiobooks,
     pc,
+    voices,
     cleanup: cleanupFeature,
     'audiobook-cleanup': audiobookCleanup,
     pictures,

@@ -108,8 +108,11 @@ describe.skipIf(!HAS_FFMPEG)('voices and models', () => {
 
   it('lists the starting models, adds one pinned to its revision, removes one', async () => {
     const t = await ttsEnv();
+    // The Japanese ones (the others: english-voices.test.ts).
     const list = async () =>
-      (await request(t.app).get('/api/v1/tts/models').set(t.auth)).body.models;
+      (await request(t.app).get('/api/v1/tts/models').set(t.auth)).body.models.filter(
+        (m: { languages: string[] }) => m.languages.includes('ja'),
+      );
     const start = await list();
     expect(start.map((m: { source: string }) => m.source)).toEqual([
       'Aratako/Irodori-TTS-v4.1-Small',

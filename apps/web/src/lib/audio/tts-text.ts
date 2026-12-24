@@ -11,10 +11,13 @@
 
 import { timeAgo } from './audio-link';
 import type { GpuWorkerStatus, SubtitleJob } from './audio-types';
-import type { AudiobookJob, TtsModel, VoicePreset } from './tts-types';
+import type { AudiobookJob, LanguageVoice, TtsModel, VoicePreset } from './tts-types';
 
 /** Speech is about this many counted characters per second (measured, WP17 samples). */
 export const CHARS_PER_SECOND = 4.8;
+/** The same for languages written with spaces (English, measured on
+ *  the three voices kept: 12 to 16, by voice). */
+export const SPACED_CHARS_PER_SECOND = 14;
 
 export function ttsJobActive(job: AudiobookJob | null | undefined): boolean {
   return !!job && (job.state === 'queued' || job.state === 'running');
@@ -35,8 +38,9 @@ export function durationText(seconds: number): string {
 }
 
 /** The book's length read aloud, roughly. */
-export function audioLengthText(characters: number): string {
-  return `about ${durationText(characters / CHARS_PER_SECOND)} of audio`;
+export function audioLengthText(characters: number, language = 'ja'): string {
+  const rate = language === 'ja' ? CHARS_PER_SECOND : SPACED_CHARS_PER_SECOND;
+  return `about ${durationText(characters / rate)} of audio`;
 }
 
 /** Why a waiting job waits (any kind of job on the PC). */
@@ -176,14 +180,50 @@ export function isTtsJob(job: SubtitleJob | AudiobookJob): job is AudiobookJob {
   return job.kind !== 'sync_subtitles';
 }
 
-/** "Your recording · 24 s" / "Described · 21 s". */
-export function voiceDetails(v: VoicePreset): string {
-  return `${v.kind === 'clip' ? 'Your recording' : 'Described'} · ${Math.round(v.clipSeconds)} s`;
+/** "Your recording · 24 s" / "Described · 21 s"; `language` in front when there are several. */
+export function voiceDetails(v: VoicePreset, language = ''): string {
+  const made = `${v.kind === 'clip' ? 'Your recording' : 'Described'} · ${Math.round(v.clipSeconds)} s`;
+  return language ? `${language} · ${made}` : made;
 }
 
+const JAPANESE = ['ja'];
+
+/** "English"; the code itself when it has no name. */
+export function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export const voiceLanguage = (v: Pick<VoicePreset, 'language'>) => v.language ?? 'ja';
+export const modelLanguages = (m: Pick<TtsModel, 'languages'>) => m.languages ?? JAPANESE;
+export const modelDefaultFor = (m: Pick<TtsModel, 'defaultFor' | 'isDefault'>) =>
+  m.defaultFor ?? (m.isDefault ? JAPANESE : []);
+
+/**
+ * The languages the voice settings speak of: those with a voice or a default voice. Another
+ * language the PC could read takes no room until the user has a voice for it.
+ */
+export function languagesInUse(all: LanguageVoice[], voices: VoicePreset[]): LanguageVoice[] {
+  return all.filter((l) => l.choice || voices.some((v) => voiceLanguage(v) === l.language));
+}
+
+/** The quote marks the dialogue voice reads, as the book prints them. */
+export const quoteMarks = (language: string) => (language === 'ja' ? '「」' : '“ ”');
+
 /** Models that can copy a voice preset (unknown counts as yes). */
-export const modelsForVoices = (models: TtsModel[]) =>
-  models.filter((m) => m.supportsClip !== false);
+export const modelsForVoices = (models: TtsModel[], language = 'ja') => {
+  const usable = models.filter(
+    (m) => m.supportsClip !== false && modelLanguages(m).includes(language)
+  );
+  // The language's default first (the server's list is Japanese's order).
+  return [
+    ...usable.filter((m) => modelDefaultFor(m).includes(language)),
+    ...usable.filter((m) => !modelDefaultFor(m).includes(language))
+  ];
+};
 
 /** Models that can make a voice from a description (unknown counts as yes). */
 export const modelsForDescriptions = (models: TtsModel[]) =>

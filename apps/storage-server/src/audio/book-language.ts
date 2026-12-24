@@ -26,18 +26,28 @@ interface LanguageEntry {
   subtitles?: SubtitleMaker;
   /** The PC's voices, sentence and dialogue rules can read it. */
   tts?: true;
+  /** The PC can work out who speaks in it (voices per character). */
+  speakers?: true;
 }
 
 /** The languages measured so far. Everything not named here is refused, by name. */
 export const AUDIO_LANGUAGES: Readonly<Record<string, LanguageEntry>> = {
-  ja: { subtitles: { language: null }, tts: true },
-  en: { subtitles: { language: 'en' } },
+  ja: { subtitles: { language: null }, tts: true, speakers: true },
+  en: { subtitles: { language: 'en' }, tts: true },
 };
 
 export type AudioFeature = keyof LanguageEntry;
 
 /** The first program on the PC that is told a book's language (WORKER_VERSION, gpu-worker). */
 export const LANGUAGE_WORKER_VERSION = '1.6.0';
+
+/** The languages the PC's voices can read, Japanese first. */
+export function voiceLanguages(): string[] {
+  return Object.keys(AUDIO_LANGUAGES).filter((l) => canDo(l, 'tts'));
+}
+
+/** The first program on the PC with voices for languages other than Japanese. */
+export const VOICE_LANGUAGE_WORKER_VERSION = '1.8.0';
 
 /** The book's language as a short code ('ja', 'en', 'grc'). */
 export function audioLanguage(db: Database.Database, userId: string, bookId: string): string {
@@ -64,8 +74,10 @@ export function languageLabel(language: string): string {
 export function whyNot(language: string, feature: AudioFeature): string | null {
   if (canDo(language, feature)) return null;
   const name = languageLabel(language);
-  return feature === 'subtitles'
-    ? `Your PC can't make subtitles for books in ${name} yet. You can still choose a subtitle file.`
+  if (feature === 'subtitles')
+    return `Your PC can't make subtitles for books in ${name} yet. You can still choose a subtitle file.`;
+  return feature === 'speakers'
+    ? `Your PC can't work out who speaks in books in ${name} yet.`
     : `Text-to-speech can't read books in ${name} yet.`;
 }
 

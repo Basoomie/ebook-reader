@@ -18,6 +18,7 @@
     einkMode$,
     followSystemTheme$,
     lightTheme$,
+    pageTurnAnimation$,
     theme$,
     viewMode$
   } from '$lib/data/store';
@@ -44,6 +45,8 @@
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { availableThemes } from '$lib/data/theme-option';
+  import { PAGE_TURN_OPTIONS, pageCurlBlock } from '$lib/data/page-turn-animation';
+  import { supportsPageCurl } from './page-curl/page-curl';
   import { ViewMode } from '$lib/data/view-mode';
   import CopyGroups from '$lib/components/settings/copy-groups.svelte';
   import type { DeviceSettings } from '$lib/sync/copy-device-settings';
@@ -119,6 +122,12 @@
     { id: ViewMode.Paginated, text: 'Pages' },
     { id: ViewMode.Continuous, text: 'Scroll' }
   ];
+  // Why pages still turn at once on this device although the page curl is on.
+  $: pageCurlBlockedBy = pageCurlBlock({
+    supported: supportsPageCurl(),
+    eink: $einkMode$,
+    reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  });
   // Same four styles as Settings > Reader, with plain names.
   const optionsForFurigana = [
     { id: FuriganaStyle.Partial, text: 'Faint' },
@@ -395,7 +404,20 @@
     <div data-testid="appearance-view">
       <ButtonToggleGroup archive options={optionsForView} bind:selectedOptionId={$viewMode$} />
     </div>
+    {#if $viewMode$ === ViewMode.Paginated}
+      <span>Page turn animation</span>
+      <div data-testid="appearance-page-turn">
+        <ButtonToggleGroup
+          archive
+          options={PAGE_TURN_OPTIONS}
+          bind:selectedOptionId={$pageTurnAnimation$}
+        />
+      </div>
+    {/if}
   </div>
+  {#if $viewMode$ === ViewMode.Paginated && $pageTurnAnimation$ === 'curl' && pageCurlBlockedBy}
+    <p class="mt-1 text-sm" data-testid="appearance-page-curl-blocked">{pageCurlBlockedBy}</p>
+  {/if}
 
   <h3 class="mt-4 mb-1 font-medium">Copy from another device</h3>
   <p class="mb-2 text-sm">Pick a device, then what to copy: a language on its own, or the theme.</p>

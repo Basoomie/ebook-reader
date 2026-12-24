@@ -87,7 +87,7 @@ export async function pcVoiceChosen(
 
 /** The banner's reason when the PC could read the sentence but no voice is chosen. */
 export const CHOOSE_PC_VOICE =
-  'the book has no linked audiobook (to have the PC read it, choose a voice in Settings > Anki)';
+  'the book has no linked audiobook (to have the PC read it, choose a voice in Settings > Audiobooks)';
 
 const apiCode = (error: unknown) => (error instanceof LibraryApiError ? error.code : undefined);
 

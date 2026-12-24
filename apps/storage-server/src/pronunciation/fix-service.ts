@@ -90,16 +90,19 @@ export class FixService {
     return this.runner.timeoutSeconds;
   }
 
-  /** One list: the book's (bookId) or the global one (null), in the order it is applied. */
-  list(userId: string, bookId: string | null): FixView[] {
+  /**
+   * One list: the book's (bookId) or a language's for every book (null), in the order it is
+   * applied.
+   */
+  list(userId: string, bookId: string | null, language = 'ja'): FixView[] {
     const rows = (
       bookId === null
         ? this.db
             .prepare(
               `SELECT * FROM pronunciation_fixes WHERE user_id = ? AND book_id IS NULL
-                 ORDER BY created_at, id`,
+                 AND language = ? ORDER BY created_at, id`,
             )
-            .all(userId)
+            .all(userId, language)
         : this.db
             .prepare(
               `SELECT * FROM pronunciation_fixes WHERE user_id = ? AND book_id = ?
@@ -111,8 +114,12 @@ export class FixService {
   }
 
   /** Both lists that apply to a book (the global one only when bookId is null). */
-  entriesFor(userId: string, bookId: string | null): FixView[] {
-    return [...(bookId ? this.list(userId, bookId) : []), ...this.list(userId, null)];
+  entriesFor(userId: string, bookId: string | null, language = 'ja'): FixView[] {
+    const entries = [
+      ...(bookId ? this.list(userId, bookId) : []),
+      ...this.list(userId, null, language),
+    ];
+    return language === 'ja' ? entries : entries.map((e) => ({ ...e, whole: true }));
   }
 
   get(userId: string, id: number): FixView | null {
@@ -138,14 +145,22 @@ export class FixService {
     kind: string,
     match: string,
     except: number | null,
+    language: string,
   ): boolean {
     const row = this.db
       .prepare(
         `SELECT id FROM pronunciation_fixes WHERE user_id = ? AND book_id IS ? AND kind = ?
-           AND match = ? AND id IS NOT ?`,
+           AND match = ? AND id IS NOT ? AND (book_id IS NOT NULL OR language = ?)`,
       )
-      .get(userId, bookId, kind, match, except) as { id: number } | undefined;
+      .get(userId, bookId, kind, match, except, language) as { id: number } | undefined;
     return Boolean(row);
+  }
+
+  private languageOf(id: number): string {
+    return this.db
+      .prepare('SELECT language FROM pronunciation_fixes WHERE id = ?')
+      .pluck()
+      .get(id) as string;
   }
 
   private duplicateError(kind: string): FixRequestError {
@@ -160,12 +175,16 @@ export class FixService {
     userId: string,
     bookId: string | null,
     input: { kind: unknown; match: unknown; reading: unknown },
+    language = 'ja',
   ): FixView {
     const entry = this.check(input);
     const count = (
       this.db
-        .prepare('SELECT COUNT(*) AS n FROM pronunciation_fixes WHERE user_id = ? AND book_id IS ?')
-        .get(userId, bookId) as { n: number }
+        .prepare(
+          `SELECT COUNT(*) AS n FROM pronunciation_fixes WHERE user_id = ? AND book_id IS ?
+             AND (book_id IS NOT NULL OR language = ?)`,
+        )
+        .get(userId, bookId, language) as { n: number }
     ).n;
     if (count >= FIX_LIMITS.entriesPerList) {
       throw new FixRequestError(
@@ -174,16 +193,17 @@ export class FixService {
         `A list can have at most ${FIX_LIMITS.entriesPerList} fixes`,
       );
     }
-    if (this.duplicate(userId, bookId, entry.kind, entry.match, null))
+    if (this.duplicate(userId, bookId, entry.kind, entry.match, null, language))
       throw this.duplicateError(entry.kind);
     const now = this.now();
     const id = Number(
       this.db
         .prepare(
-          `INSERT INTO pronunciation_fixes (user_id, book_id, kind, match, reading, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO pronunciation_fixes (user_id, book_id, kind, match, reading, created_at, updated_at, language)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(userId, bookId, entry.kind, entry.match, entry.reading, now, now).lastInsertRowid,
+        .run(userId, bookId, entry.kind, entry.match, entry.reading, now, now, language)
+        .lastInsertRowid,
     );
     return this.get(userId, id)!;
   }
@@ -200,7 +220,7 @@ export class FixService {
       match: input.match ?? old.match,
       reading: input.reading ?? old.reading,
     });
-    if (this.duplicate(userId, old.bookId, entry.kind, entry.match, id))
+    if (this.duplicate(userId, old.bookId, entry.kind, entry.match, id, this.languageOf(id)))
       throw this.duplicateError(entry.kind);
     this.db
       .prepare(

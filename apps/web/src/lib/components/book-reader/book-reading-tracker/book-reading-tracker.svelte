@@ -36,6 +36,8 @@
   import { sharedPopupWatch } from '$lib/dictionary/popup-watch';
   import { lazyRecorderDeps, SessionRecorder } from '$lib/stats/session-recorder';
   import { randomId } from '$lib/functions/secure-context';
+  import { startCoverRecorder } from '$lib/discord-status/cover-recorder';
+  import { discordStatusOn$ } from '$lib/discord-status/settings';
   import { reporterForBook } from '$lib/discord-status/reporter-for-book';
   import { parseStatSessionId } from '$lib/stats/stat-records';
   import type { StatsApi } from '$lib/sync/sync-service';
@@ -366,7 +368,7 @@
 
   $: tellNowReading($isTrackerPaused$);
 
-  $: if (visibilityState === 'hidden') nowReading.hidden();
+  $: nowReading.setHidden(visibilityState === 'hidden');
 
   $: updateMenuStatsForPausedState($isTrackerMenuOpen$);
 
@@ -405,6 +407,16 @@
   $: followPopups($trackerAutoPause$ !== TrackerAutoPause.OFF && !$trackerPopupDetection$);
 
   onMount(init);
+
+  // Temporary, see cover-recorder.ts.
+  onMount(() => {
+    try {
+      return discordStatusOn$.getValue() ? startCoverRecorder() : undefined;
+    } catch ({ message }: any) {
+      logger.warn(`Cover recorder: ${message}`);
+      return undefined;
+    }
+  });
 
   onDestroy(() => {
     stopPopupChanges?.();

@@ -15,6 +15,17 @@ import type { PageManager } from '../types';
 export class PageManagerPaginated implements PageManager {
   private translateX = 0;
 
+  /** The page curl is showing another page of the section (see peek). */
+  private beforePeek: { scrollPos: number; transform: string } | undefined;
+
+  /** Set by the reader: the user's own page turns, with the page curl when it is on. */
+  turnByUser: ((step: 1 | -1, y?: number) => void) | undefined;
+
+  dragTaken: (() => boolean) | undefined;
+
+  /** Set by the reader: the page is about to move. */
+  beforeMove: (() => void) | undefined;
+
   private sectionData: Map<string, SectionWithProgress> = new Map();
 
   constructor(
@@ -74,6 +85,7 @@ export class PageManagerPaginated implements PageManager {
   }
 
   flipPage(multiplier: 1 | -1) {
+    this.beforeMove?.();
     const scrollSizeProp = this.verticalMode ? 'scrollHeight' : 'scrollWidth';
     const viewportSize = this.verticalMode ? this.height : this.width;
 
@@ -123,7 +135,69 @@ export class PageManagerPaginated implements PageManager {
     this.scrollOrTranslateToPos(newValue, maxValue, viewportSize, isUser);
   }
 
+  /** Where flipPage would go inside this section; undefined at its start or end. */
+  private peekTarget(step: 1 | -1): { pos: number; translate: boolean } | undefined {
+    const viewportSize = this.verticalMode ? this.height : this.width;
+    const offset = viewportSize + this.pageGap;
+
+    if (this.translateX) {
+      return step < 0 ? { pos: -this.translateX - offset, translate: false } : undefined;
+    }
+
+    const maxValue = this.scrollEl[this.verticalMode ? 'scrollHeight' : 'scrollWidth'];
+    const currentValue = this.virtualScrollPos$.getValue();
+    const newValue = currentValue + offset * step;
+    const newValueCeil = Math.ceil(newValue);
+
+    if (newValueCeil < 0) return currentValue !== 0 ? { pos: 0, translate: false } : undefined;
+    if (newValueCeil >= maxValue) return undefined;
+
+    return {
+      pos: newValue,
+      translate: !this.verticalMode && newValue + viewportSize > maxValue
+    };
+  }
+
+  canPeek(step: 1 | -1) {
+    return !!this.peekTarget(step);
+  }
+
+  /**
+   * Shows the next or previous page of the section without turning to it: the place, the
+   * counts and everything that follows a page change stay on the page being read. endPeek
+   * puts it back; a turn made afterwards starts from there.
+   */
+  peek(step: 1 | -1) {
+    const target = this.peekTarget(step);
+    if (!target || this.beforePeek) return;
+
+    this.beforePeek = {
+      scrollPos: this.scrollEl[this.verticalMode ? 'scrollTop' : 'scrollLeft'],
+      transform: this.contentEl.style.transform
+    };
+
+    if (target.translate) {
+      this.contentEl.style.transform = `translateX(${-target.pos}px)`;
+      return;
+    }
+
+    this.contentEl.style.removeProperty('transform');
+    this.scrollEl.scrollTo({ [this.verticalMode ? 'top' : 'left']: target.pos });
+  }
+
+  endPeek() {
+    const before = this.beforePeek;
+    if (!before) return;
+
+    this.beforePeek = undefined;
+    this.contentEl.style.removeProperty('transform');
+    this.scrollEl.scrollTo({ [this.verticalMode ? 'top' : 'left']: before.scrollPos });
+    if (before.transform) this.contentEl.style.transform = before.transform;
+  }
+
   scrollTo(scrollPos: number, isUser: boolean) {
+    this.beforeMove?.();
+
     const scrollSizeProp = this.verticalMode ? 'scrollHeight' : 'scrollWidth';
     const viewportSize = this.verticalMode ? this.height : this.width;
     this.scrollOrTranslateToPos(scrollPos, this.scrollEl[scrollSizeProp], viewportSize, isUser);

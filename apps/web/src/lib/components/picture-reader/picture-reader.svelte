@@ -798,10 +798,8 @@
     const hidden = document.visibilityState === 'hidden';
     if (trackerAutoPause$.getValue() === TrackerAutoPause.MODERATE) autoPause(hidden);
     // A hidden page ends the session, as in the text reader (it may never come back).
-    if (hidden) {
-      void sealTimerSession();
-      nowReading?.hidden();
-    }
+    if (hidden) void sealTimerSession();
+    nowReading?.setHidden(hidden);
   }
 
   function onTimerBlur() {

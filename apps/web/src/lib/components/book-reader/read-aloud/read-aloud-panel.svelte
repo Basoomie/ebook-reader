@@ -154,12 +154,14 @@
     <p data-testid="read-aloud-voice">
       {view.voice}
       <span class="text-sm"
-        >({view.voiceFrom === 'book' ? "this book's TTS voice" : 'from Settings > Anki'})</span
+        >({view.voiceFrom === 'book'
+          ? "this book's TTS voice"
+          : 'from Settings > Audiobooks'})</span
       >
     </p>
   {:else}
     <p class="text-sm">
-      The book's TTS voice, else the one in Settings > Anki (the same voice Enrich uses).
+      The book's TTS voice, else the one in Settings > Audiobooks (the same voice Enrich uses).
     </p>
   {/if}
   {#if api && bookId}
@@ -181,7 +183,7 @@
       >
     {/if}
   {:else if view.needsVoice}
-    <p class="mt-2 text-sm">Choose a TTS voice in Settings > Anki.</p>
+    <p class="mt-2 text-sm">Choose a TTS voice in Settings > Audiobooks.</p>
   {/if}
 
   {#if !highlightSupported}

@@ -226,7 +226,13 @@ describe('migration 23', () => {
       "INSERT INTO tts_voice_choices (user_id, book_id, voice_id, model_id, updated_at) VALUES ('u1', NULL, 'v', 1, 5)",
     ).run();
     expect(migrate(db)).toBe(LATEST_SCHEMA_VERSION);
-    expect(db.prepare('SELECT * FROM tts_voice_choices').all()).toEqual([
+    expect(
+      db
+        .prepare(
+          'SELECT user_id, book_id, voice_id, model_id, updated_at, dialogue_voice_id FROM tts_voice_choices',
+        )
+        .all(),
+    ).toEqual([
       {
         user_id: 'u1',
         book_id: null,

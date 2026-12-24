@@ -55,6 +55,7 @@ import type {
   SentencePc,
   TtsModel,
   TtsPauses,
+  LanguageVoice,
   VoiceChoice,
   VoiceList,
   VoicePreset
@@ -1821,10 +1822,18 @@ export class LibraryApi {
     file: Blob,
     name: string,
     consent: boolean,
-    options: UploadOptions = {}
+    options: UploadOptions & { language?: string } = {}
   ): Promise<{ voice: VoicePreset }> {
     const qs = new URLSearchParams({ name, consent: consent ? '1' : '0' });
+    if (options.language) qs.set('language', options.language);
     return this.sendWithProgress(`/voices?${qs}`, file, 'application/octet-stream', options);
+  }
+
+  /** The words spoken in a voice's clip, as the user typed them. */
+  async setVoiceWords(id: string, words: string, options?: RequestOptions): Promise<VoicePreset> {
+    const path = `/voices/${encodeURIComponent(id)}`;
+    const response = await this.sendJson('PATCH', path, { words }, options);
+    return ((await response.json()) as { voice: VoicePreset }).voice;
   }
 
   async deleteVoice(id: string, options?: RequestOptions): Promise<void> {
@@ -2028,24 +2037,32 @@ export class LibraryApi {
 
   // ---- Season 2 Phase 12: Enrich's sentence audio read by the PC, and the PC voice
 
-  /** The PC voice for every book (Settings > Anki); null = sentence audio from the PC is off. */
-  async voiceChoice(options?: RequestOptions): Promise<VoiceChoice | null> {
-    return (
-      (await (await this.get('/tts/voice-choice', options)).json()) as {
-        choice: VoiceChoice | null;
-      }
-    ).choice;
+  /** The PC voice for every book, one per language the PC can read; `choice` null = off. */
+  async languageVoices(options?: RequestOptions): Promise<LanguageVoice[]> {
+    const body = (await (await this.get('/tts/voice-choice', options)).json()) as {
+      choice: VoiceChoice | null;
+      languages?: LanguageVoice[];
+    };
+    // An older server: Japanese only.
+    return body.languages ?? [{ language: 'ja', name: 'Japanese', choice: body.choice }];
   }
 
   async setVoiceChoice(
+    language: string,
     choice: { voiceId: string; dialogueVoiceId?: string | null; modelId: number } | null,
     options?: RequestOptions
   ): Promise<VoiceChoice | null> {
     if (!choice) {
-      await this.sendJson('DELETE', '/tts/voice-choice', undefined, options);
+      const path = `/tts/voice-choice?language=${encodeURIComponent(language)}`;
+      await this.sendJson('DELETE', path, undefined, options);
       return null;
     }
-    const response = await this.sendJson('PUT', '/tts/voice-choice', choice, options);
+    const response = await this.sendJson(
+      'PUT',
+      '/tts/voice-choice',
+      { ...choice, language },
+      options
+    );
     return ((await response.json()) as { choice: VoiceChoice | null }).choice;
   }
 
@@ -2113,13 +2130,18 @@ export class LibraryApi {
 
   // ---- Season 2 Phase 12 session 3: live read-aloud with the PC voice
 
-  /** Starts read-aloud for a library book (null: a book outside the library). */
+  /**
+   * Starts read-aloud for a library book (null: a book outside the library, whose `language`
+   * only this device knows).
+   */
   async startReadAloud(
     bookId: string | null,
     pauses: TtsPauses,
+    language: string,
     options?: RequestOptions
   ): Promise<ReadAloudSession> {
-    const response = await this.post('/read-aloud/sessions', { bookId, pauses }, options);
+    const body = bookId ? { bookId, pauses } : { bookId, pauses, language };
+    const response = await this.post('/read-aloud/sessions', body, options);
     return ((await response.json()) as { session: ReadAloudSession }).session;
   }
 
@@ -2185,9 +2207,15 @@ export class LibraryApi {
 
   // ---- Season 2 Phase 12: pronunciation fixes for the PC voices
 
-  /** A book's list (bookId), or the global one (null). */
-  async pronunciationFixes(bookId: string | null, options?: RequestOptions): Promise<FixList> {
-    const qs = bookId ? `?bookId=${encodeURIComponent(bookId)}` : '';
+  /** A book's list (bookId), or the one for every book in `language` (null). */
+  async pronunciationFixes(
+    bookId: string | null,
+    language = 'ja',
+    options?: RequestOptions
+  ): Promise<FixList> {
+    const qs = bookId
+      ? `?bookId=${encodeURIComponent(bookId)}`
+      : `?language=${encodeURIComponent(language)}`;
     try {
       return await (await this.get(`/pronunciation-fixes${qs}`, options)).json();
     } catch (error) {
@@ -2213,11 +2241,12 @@ export class LibraryApi {
   async addPronunciationFix(
     bookId: string | null,
     fix: FixInput,
+    language = 'ja',
     options: RequestOptions = {}
   ): Promise<PronunciationFix> {
     const response = await this.post(
       '/pronunciation-fixes',
-      { ...fix, ...(bookId ? { bookId } : {}) },
+      { ...fix, ...(bookId ? { bookId } : { language }) },
       { timeoutSeconds: 120, ...options }
     );
     return ((await response.json()) as { entry: PronunciationFix }).entry;

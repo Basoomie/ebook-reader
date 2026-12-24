@@ -11,7 +11,12 @@
    * asks to confirm it is their voice or its owner agreed, as the model's terms require) or
    * a voice described in words: the PC makes a short sample, the user listens and keeps it
    * or tries again. Also the pauses used in made audiobooks (for every device).
+   *
+   * Each voice has a language. One in another language than Japanese is copied together with
+   * the words of its clip: the PC writes them down, and the user can correct them here.
+   * Under the voices: the default voice of each language that has one.
    */
+  import PcVoiceChoice from '$lib/components/audio/pc-voice-choice.svelte';
   import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingField from '$lib/components/settings/setting-field.svelte';
@@ -27,19 +32,31 @@
   import {
     audiobookJobText,
     jobVoices,
+    languageName,
+    languagesInUse,
     modelsForDescriptions,
     ttsJobActive,
-    voiceDetails
+    voiceDetails,
+    voiceLanguage
   } from '$lib/audio/tts-text';
-  import type { AudiobookJob, TtsModel, VoiceList, VoicePreset } from '$lib/audio/tts-types';
+  import type {
+    AudiobookJob,
+    LanguageVoice,
+    TtsModel,
+    VoiceList,
+    VoicePreset
+  } from '$lib/audio/tts-types';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { deleteVoiceCopy } from '$lib/confirm/confirm-copy';
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
   import { onDestroy } from 'svelte';
 
   export let api: LibraryApi;
+  /** Bound up: the languages with a voice or a default voice (the fixes have a list for each). */
+  export let inUse: LanguageVoice[] = [];
 
   const POLL_MS = 2000;
+  const WORDS_POLL_MS = 5000;
 
   // The server's order first (as the list was), or by name.
   const voiceSorts: ListSort<VoicePreset>[] = [
@@ -49,11 +66,13 @@
 
   let list: VoiceList | null = null;
   let models: TtsModel[] = [];
+  let languages: LanguageVoice[] = [];
   let worker: GpuWorkerStatus | null = null;
   let error = '';
   let started = false;
   let destroyed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let wordsTimer: ReturnType<typeof setTimeout> | undefined;
   let now = Date.now();
 
   // Playing a voice
@@ -64,10 +83,18 @@
   let file: File | null = null;
   let fileInput: HTMLInputElement;
   let clipName = '';
+  let clipLanguage = 'ja';
   let consent = false;
   let uploading = false;
   let uploadProgress = 0;
   let uploadError = '';
+
+  // The words of a clip, being corrected
+  let wordsOf = '';
+  let wordsText = '';
+  let wordsSaving = false;
+  let wordsSaved = '';
+  let wordsError = '';
 
   // Describe a voice
   let describeName = '';
@@ -85,11 +112,15 @@
   }
   $: describeModels = modelsForDescriptions(models);
   $: if (describeModelId === null && describeModels.length) describeModelId = describeModels[0].id;
+  $: inUse = languagesInUse(languages, list?.voices ?? []);
+  $: voicesKey = (list?.voices ?? []).map((v) => `${v.id}${v.words ? 1 : 0}`).join();
+  $: severalLanguages = inUse.some((l) => l.language !== 'ja');
   $: sampleActive = ttsJobActive(sample);
 
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
+    clearTimeout(wordsTimer);
     if (playUrl) URL.revokeObjectURL(playUrl);
     if (sampleUrl) URL.revokeObjectURL(sampleUrl);
   });
@@ -103,15 +134,18 @@
 
   async function load() {
     try {
-      const [v, m, w, s] = await Promise.all([
+      const [v, m, w, s, l] = await Promise.all([
         api.voices(),
         api.ttsModels().catch(() => ({ available: false, models: [] })),
         api.gpuWorker().catch(() => null),
-        api.latestVoiceSample().catch(() => null)
+        api.latestVoiceSample().catch(() => null),
+        api.languageVoices().catch(() => [])
       ]);
       if (destroyed) return;
       list = v;
       models = m.models;
+      languages = l;
+      watchWords();
       worker = w;
       now = Date.now();
       // An unkept sample from the last day comes back (to keep it or try again).
@@ -126,6 +160,49 @@
       error = '';
     } catch (err) {
       if (!destroyed) error = describe(err);
+    }
+  }
+
+  /** The default voices as they are now (one was chosen, or its voice deleted). */
+  async function loadDefaults() {
+    languages = await api.languageVoices().catch(() => languages);
+  }
+
+  /** Asks again while the PC writes a clip's words down. */
+  function watchWords() {
+    clearTimeout(wordsTimer);
+    if (destroyed || !list?.voices.some((v) => v.wordsWaiting)) return;
+    wordsTimer = setTimeout(() => {
+      void api
+        .voices()
+        .then((v) => {
+          if (!destroyed) list = v;
+        })
+        .catch(() => undefined)
+        .finally(watchWords);
+    }, WORDS_POLL_MS);
+  }
+
+  function editWords(v: VoicePreset) {
+    wordsOf = v.id;
+    wordsText = v.words ?? '';
+    wordsError = '';
+    wordsSaved = '';
+  }
+
+  async function saveWords(v: VoicePreset) {
+    if (wordsSaving || !wordsText.trim()) return;
+    wordsSaving = true;
+    wordsError = '';
+    try {
+      const saved = await api.setVoiceWords(v.id, wordsText.trim());
+      if (list) list = { ...list, voices: list.voices.map((x) => (x.id === v.id ? saved : x)) };
+      wordsOf = '';
+      wordsSaved = v.id;
+    } catch (err) {
+      wordsError = describe(err);
+    } finally {
+      wordsSaving = false;
     }
   }
 
@@ -190,6 +267,7 @@
       await api.deleteVoice(v.id);
       if (playingId === v.id) playingId = '';
       list = await api.voices();
+      await loadDefaults();
     } catch (err) {
       error = describe(err);
     }
@@ -202,11 +280,13 @@
     uploadProgress = 0;
     try {
       await api.uploadVoice(file, clipName.trim(), consent, {
+        language: clipLanguage,
         onProgress: (sent: number, total: number) => {
           uploadProgress = total ? sent / total : 0;
         }
       });
       list = await api.voices();
+      watchWords();
       file = null;
       clipName = '';
       consent = false;
@@ -269,6 +349,8 @@
     }
   }
 
+  const shortWords = (words: string) => (words.length > 90 ? `${words.slice(0, 88)}…` : words);
+
   function onFile(ev: Event) {
     const input = ev.currentTarget as HTMLInputElement;
     file = input.files?.[0] ?? null;
@@ -304,7 +386,9 @@
             <li class="s-item" data-testid="voice" data-name={v.name}>
               <div class="s-item-main">
                 <div class="s-item-title font-mincho text-[15px]">{v.name}</div>
-                <div class="s-item-meta" data-testid="voice-details">{voiceDetails(v)}</div>
+                <div class="s-item-meta" data-testid="voice-details">
+                  {voiceDetails(v, severalLanguages ? languageName(voiceLanguage(v)) : '')}
+                </div>
                 {#if v.description}
                   <div class="s-item-meta">“{v.description}”</div>
                 {/if}
@@ -325,6 +409,70 @@
                   Delete…
                 </button>
               </div>
+              {#if voiceLanguage(v) !== 'ja' || v.words || v.wordsWaiting || v.wordsError}
+                <div class="w-full text-sm" data-testid="voice-words">
+                  {#if wordsOf === v.id}
+                    <label class="grid gap-1">
+                      <span class="text-c-muted">What is said in the recording, word for word</span>
+                      <textarea
+                        class="c-input min-h-[7rem] py-2 text-base"
+                        lang={voiceLanguage(v)}
+                        maxlength="4000"
+                        bind:value={wordsText}
+                        data-testid="voice-words-text"
+                      />
+                      <span class="text-c-muted"
+                        >Every word of it: with a part missing, the voice rambles or skips text.</span
+                      >
+                    </label>
+                    {#if wordsError}
+                      <p class="c-notice mt-2" role="alert" data-testid="voice-words-error">
+                        {wordsError}
+                      </p>
+                    {/if}
+                    <div class="mt-2 flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        data-testid="voice-words-save"
+                        disabled={wordsSaving || !wordsText.trim()}
+                        on:click={() => saveWords(v)}
+                      >
+                        {wordsSaving ? 'Saving…' : 'Save the words'}
+                      </button>
+                      <button
+                        class="c-btn c-btn-ghost c-btn-sm"
+                        data-testid="voice-words-cancel"
+                        on:click={() => (wordsOf = '')}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  {:else}
+                    <p role="status" data-testid="voice-words-state">
+                      {#if v.words}
+                        <span class="text-c-muted"
+                          >{wordsSaved === v.id ? 'Saved. It says:' : 'It says:'}</span
+                        >
+                        <span lang={voiceLanguage(v)}>“{shortWords(v.words)}”</span>
+                      {:else if v.wordsWaiting}
+                        The PC will write down what is said in it, when it is on and free. Then it
+                        can read with this voice.
+                      {:else}
+                        The PC couldn't write down what is said in it{v.wordsError
+                          ? ` (${v.wordsError})`
+                          : ''}. Type it in, so the PC can read with this voice.
+                      {/if}
+                    </p>
+                    <button
+                      class="c-link min-h-[2.75rem]"
+                      data-testid="voice-words-edit"
+                      on:click={() => editWords(v)}
+                    >
+                      {v.words ? 'Correct the words' : 'Type the words'}
+                    </button>
+                  {/if}
+                </div>
+              {/if}
               {#if playingId === v.id && playUrl}
                 <!-- svelte-ignore a11y-media-has-caption -->
                 <audio class="w-full" controls autoplay src={playUrl} data-testid="voice-audio" />
@@ -361,6 +509,20 @@
             data-testid="voice-name"
           />
         </label>
+        {#if languages.length > 1}
+          <label class="grid gap-1 text-sm">
+            <span class="text-c-muted">Language spoken in it</span>
+            <select
+              class="c-input block w-full text-base sm:w-80"
+              bind:value={clipLanguage}
+              data-testid="voice-language"
+            >
+              {#each languages as l (l.language)}
+                <option value={l.language}>{l.name}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         <label class="flex items-start gap-3 text-sm">
           <input
             type="checkbox"
@@ -393,7 +555,7 @@
       <summary id="setting-voice-describe">Describe a voice</summary>
       <div class="s-fold-body">
         <p class="text-sm text-c-muted">
-          Write what the voice should sound like, in Japanese works best (e.g.
+          For Japanese books. Write what the voice should sound like, in Japanese works best (e.g.
           「落ち着いた声の大人の女性が、丁寧に本を朗読している。」). The PC makes a short sample;
           keep it if you like it, or try again for another one.
         </p>
@@ -501,6 +663,24 @@
     </details>
   {/if}
 </SettingsGroup>
+
+{#if list?.available && inUse.length}
+  <SettingsGroup id="audio-default-voices" testid="default-voices">
+    {#each inUse as l (l.language)}
+      <SettingRow title={l.name} layout="stack" shared testid="default-voice-{l.language}">
+        <!-- A voice added or deleted, or its words written down: the lists are read again. -->
+        {#key voicesKey}
+          <PcVoiceChoice
+            {api}
+            language={l.language}
+            testid="default-voice-choice-{l.language}"
+            on:changed={loadDefaults}
+          />
+        {/key}
+      </SettingRow>
+    {/each}
+  </SettingsGroup>
+{/if}
 
 {#if list?.available}
   <SettingsGroup id="audio-pauses" testid="tts-pauses">

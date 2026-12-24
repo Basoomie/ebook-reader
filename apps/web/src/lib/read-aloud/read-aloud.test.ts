@@ -52,6 +52,7 @@ describe('the script built on the device', () => {
         result.elementHtml,
         result.sections ?? [],
         result.characters,
+        'ja',
         root.ownerDocument!
       );
       expect(script.lines.length, book).toBeGreaterThan(0);
@@ -77,7 +78,7 @@ describe('the script built on the device', () => {
   it('keeps the furigana runs and finds where to start', () => {
     const html =
       '<div id="a"><p>「<ruby>漢字<rt>かんじ</rt></ruby>を読む。」</p><p>次の文。三つ目！</p></div>';
-    const script = ReadAloudScript.build(html, [], 0, doc);
+    const script = ReadAloudScript.build(html, [], 0, 'ja', doc);
     expect(script.lines.map((l) => [l.text, l.reading, l.position, l.end])).toEqual([
       ['「漢字を読む。」', '「かんじを読む。」', 0, 5],
       ['次の文。', '次の文。', 5, 8],
@@ -94,9 +95,18 @@ describe('the script built on the device', () => {
 
   it('keeps the dialogue runs the server reads with the dialogue voice (session 4)', () => {
     const html = '<div id="a"><p>「行こう」と彼は言った。</p><p>地の文。</p></div>';
-    const script = ReadAloudScript.build(html, [], 0, doc);
+    const script = ReadAloudScript.build(html, [], 0, 'ja', doc);
     expect(script.lines[0].parts).toEqual([{ start: 0, end: 5, role: 'dialogue', quote: 0 }]);
     expect(script.lines[1].parts).toBeUndefined();
+  });
+
+  it('cuts an English book by its own rule, with “ ” as the dialogue', () => {
+    const page = '<div id="ttu-c1"><p>“Go,” said Dr. Hill. She went.</p></div>';
+    const script = ReadAloudScript.build(page, [], 0, 'en', doc);
+    expect(script.lines.map((l) => l.text.trim())).toEqual(['“Go,” said Dr. Hill.', 'She went.']);
+    expect(script.lines[0].parts).toMatchObject([{ start: 0, end: 5, role: 'dialogue' }]);
+    // The next line starts where this one ends, so the voice can follow and skip.
+    expect(script.lines[1].position).toBe(script.lines[0].end);
   });
 });
 
@@ -400,7 +410,7 @@ const fakeWindow = {
 
 function setup(lineCount = 20, extra: Partial<ReadAloudHost> = {}) {
   const html = `<div id="a">${Array.from({ length: lineCount }, (_, i) => `<p>文${'あ'.repeat(i % 3)}${i}です。</p>`).join('')}</div>`;
-  const script = ReadAloudScript.build(html, [], 0, doc);
+  const script = ReadAloudScript.build(html, [], 0, 'ja', doc);
   const api = new FakeApi();
   const views: ReadAloudView[] = [];
   const lines: (number | null)[] = [];
@@ -408,6 +418,7 @@ function setup(lineCount = 20, extra: Partial<ReadAloudHost> = {}) {
   const host: ReadAloudHost = {
     api: () => api as never,
     bookId: () => 'book',
+    language: () => 'ja',
     script: async () => script,
     pauses: () => ({ sentenceMs: 300, paragraphMs: 700, chapterMs: 0 }),
     speed: () => 1,
@@ -592,7 +603,7 @@ describe('the read-aloud controller', () => {
 
   it('sends each sentence with its dialogue runs', async () => {
     const html = '<div id="a"><p>「行こう」と彼は言った。</p><p>地の文。</p></div>';
-    const script = ReadAloudScript.build(html, [], 0, doc);
+    const script = ReadAloudScript.build(html, [], 0, 'ja', doc);
     const t = setup(2, { script: async () => script });
     await t.controller.play();
     await until(() => t.api.sent.length >= 1);

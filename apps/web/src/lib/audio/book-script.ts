@@ -26,6 +26,9 @@
  *   dialogue voice (see `dialogueSpans` for the rule). Absent: all narration. Each run names
  *   its quote (`quote`, the quote's number in the book), the same on every sentence of a quote
  *   that spans sentences: per-character voices attribute a speaker to a quote.
+ *
+ * A book in a language with spaces between its words (`language`, not Japanese) is cut and its
+ * dialogue found by spaced-script.ts; without `language` everything is as described above.
  */
 
 import {
@@ -33,6 +36,7 @@ import {
   buildBookTextIndex,
   SENTENCE_END
 } from '$lib/components/book-reader/book-search';
+import { spacedDialogue, spacedRanges } from '$lib/audio/spaced-script';
 import type { Section } from '$lib/data/database/books-db/versions/v3/books-db-v3';
 
 /**
@@ -43,6 +47,8 @@ export const BOOK_SCRIPT_VERSION = 3;
 /** The dialogue rule `parts` were made with (recorded in each job's voice map). */
 export const DIALOGUE_RULE_VERSION = 1;
 export const DEFAULT_MAX_SENTENCE = 120;
+/** The same for a language with spaces: about as long to say. */
+export const DEFAULT_MAX_SPACED_SENTENCE = 400;
 
 /**
  * A run of `text` that `reading` replaces by the book's furigana: UTF-16 offsets
@@ -428,80 +434,83 @@ function elementSentences(
   element: Element,
   offset: number,
   maxSentence: number,
-  quotes: { next: number }
+  quotes: { next: number },
+  spaced: boolean
 ): { sentences: ScriptSentence[]; total: number } {
   const index = buildBookTextIndex(element, true);
   const { display, countBefore, nodeAt } = index;
   const sentences: ScriptSentence[] = [];
-  const spans = dialogueSpans(display);
+  const spans = spaced ? spacedDialogue(display) : dialogueSpans(display);
   const firstQuote = quotes.next;
 
   quotes.next += spans.length;
 
-  for (const sentence of sentenceRanges(display)) {
-    for (const range of splitLong(sentence, display, maxSentence)) {
-      let a = range.start;
-      let b = range.end;
+  const ranges = spaced
+    ? spacedRanges(display, maxSentence)
+    : sentenceRanges(display).flatMap((s) => splitLong(s, display, maxSentence));
 
-      while (a < b && /\s/u.test(display[a])) a += 1;
-      while (b > a && /\s/u.test(display[b - 1])) b -= 1;
+  for (const range of ranges) {
+    let a = range.start;
+    let b = range.end;
 
-      if (a >= b) continue;
+    while (a < b && /\s/u.test(display[a])) a += 1;
+    while (b > a && /\s/u.test(display[b - 1])) b -= 1;
 
-      const text = display.slice(a, b).join('');
+    if (a >= b) continue;
 
-      if (!SPEAKABLE.test(text.replace(new RegExp(GAIJI_MARK, 'gu'), ''))) {
-        // Nothing to say (e.g. ＊＊＊). Still ends a paragraph for the pause before.
-        if (range.paragraphEnd && sentences.length) {
-          sentences[sentences.length - 1].paragraphEnd = true;
-        }
+    const text = display.slice(a, b).join('');
+
+    if (!SPEAKABLE.test(text.replace(new RegExp(GAIJI_MARK, 'gu'), ''))) {
+      // Nothing to say (e.g. ＊＊＊). Still ends a paragraph for the pause before.
+      if (range.paragraphEnd && sentences.length) {
+        sentences[sentences.length - 1].paragraphEnd = true;
+      }
+      continue;
+    }
+
+    let reading = '';
+    let lastRuby: Element | null = null;
+    const runs: RubyRun[] = [];
+    let at = 0;
+
+    for (let k = a; k < b; k++) {
+      const ch = display[k];
+      const from = at;
+
+      at += ch.length;
+
+      if (ch === GAIJI_MARK) {
+        lastRuby = null;
         continue;
       }
 
-      let reading = '';
-      let lastRuby: Element | null = null;
-      const runs: RubyRun[] = [];
-      let at = 0;
+      const ruby = rubyOf(nodeAt[k], element);
+      const rt = ruby ? rubyReading(ruby) : '';
 
-      for (let k = a; k < b; k++) {
-        const ch = display[k];
-        const from = at;
-
-        at += ch.length;
-
-        if (ch === GAIJI_MARK) {
-          lastRuby = null;
-          continue;
-        }
-
-        const ruby = rubyOf(nodeAt[k], element);
-        const rt = ruby ? rubyReading(ruby) : '';
-
-        if (ruby && rt) {
-          if (ruby !== lastRuby) {
-            reading += rt;
-            runs.push({ start: from, end: at, rt });
-          } else {
-            runs[runs.length - 1].end = at;
-          }
-          lastRuby = ruby;
+      if (ruby && rt) {
+        if (ruby !== lastRuby) {
+          reading += rt;
+          runs.push({ start: from, end: at, rt });
         } else {
-          reading += ch;
-          lastRuby = null;
+          runs[runs.length - 1].end = at;
         }
+        lastRuby = ruby;
+      } else {
+        reading += ch;
+        lastRuby = null;
       }
-
-      const parts = sentenceParts(display, a, b, spans, (i) => firstQuote + i);
-
-      sentences.push({
-        text,
-        reading,
-        ruby: runs,
-        position: offset + countBefore[a],
-        paragraphEnd: range.paragraphEnd,
-        ...(parts ? { parts } : {})
-      });
     }
+
+    const parts = sentenceParts(display, a, b, spans, (i) => firstQuote + i);
+
+    sentences.push({
+      text,
+      reading,
+      ruby: runs,
+      position: offset + countBefore[a],
+      paragraphEnd: range.paragraphEnd,
+      ...(parts ? { parts } : {})
+    });
   }
 
   return { sentences, total: index.total };
@@ -516,8 +525,17 @@ export function bookScriptFromHtml(
   sections: Section[],
   characters: number,
   document: Document,
-  { maxSentence = DEFAULT_MAX_SENTENCE }: { maxSentence?: number } = {}
+  {
+    language,
+    maxSentence
+  }: {
+    /** The book's language; absent or 'ja': Japanese. */
+    language?: string;
+    maxSentence?: number;
+  } = {}
 ): BookScript {
+  const spaced = language !== undefined && language !== 'ja';
+  const longest = maxSentence ?? (spaced ? DEFAULT_MAX_SPACED_SENTENCE : DEFAULT_MAX_SENTENCE);
   const container = document.createElement('div');
 
   container.innerHTML = elementHtml;
@@ -544,7 +562,7 @@ export function bookScriptFromHtml(
     const sentences: ScriptSentence[] = [];
 
     for (const part of chapter.parts) {
-      const result = elementSentences(part, offset, maxSentence, quotes);
+      const result = elementSentences(part, offset, longest, quotes, spaced);
 
       sentences.push(...result.sentences);
       offset += result.total;

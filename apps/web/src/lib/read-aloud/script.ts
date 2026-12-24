@@ -50,9 +50,11 @@ export class ReadAloudScript {
     elementHtml: string,
     sections: Section[],
     characters: number,
+    /** The book's language ('ja', 'en'): how its sentences and dialogue are cut. */
+    language: string,
     doc: Document = document.implementation.createHTMLDocument('')
   ): ReadAloudScript {
-    const script = bookScriptFromHtml(elementHtml, sections, characters, doc);
+    const script = bookScriptFromHtml(elementHtml, sections, characters, doc, { language });
     const lines: ReadAloudLine[] = [];
 
     for (const chapter of script.chapters) {

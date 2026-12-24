@@ -149,7 +149,11 @@ import {
 // its file never name: 8番出口's dead listing id, ヰタ・セクスアリス, 父と子, 阿Q正伝, 夢十夜), and a
 // picture file on a light novel's Amazon record with a comic of its title listed keeps its format
 // in review without the record's ids (今日から俺はロリのヒモ!). Holds only.
-export const STAGE4_RULES_VERSION = 39;
+// 40 (2026-12-24, converted books decided again): an imported picture book keeps the title, people
+// and series it already has right against another way to write them, and takes no shop link of a
+// 読書メーター listing that nothing proves (converted-books.ts importNamesKept, storeHeldOnImport).
+// Holds only, on imports only.
+export const STAGE4_RULES_VERSION = 40;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

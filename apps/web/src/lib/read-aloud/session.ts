@@ -15,7 +15,7 @@ import { endedText, waitingText } from './text';
  * 2026-11-14/16). The controller on the reader page:
  *
  * - builds the book's sentences on this device (script.ts) and starts a session on the
- *   server (the book's PC voice, else the one in Settings > Anki);
+ *   server (the book's PC voice, else the one in Settings > Audiobooks);
  * - keeps "Read ahead" seconds of audio asked for: the first batch is one sentence (so the
  *   voice starts in seconds once the PC has the model loaded), the next three, then eight;
  *   at most two batches wait at the PC;
@@ -60,7 +60,9 @@ export interface ReadAloudHost {
   api(): LibraryApi | null;
   /** The library book id, or null for a book outside the library. */
   bookId(): string | null;
-  script(): Promise<ReadAloudScript>;
+  /** The book's language now (the user can set it while the book is open). */
+  language(): string;
+  script(language: string): Promise<ReadAloudScript>;
   pauses(): TtsPauses;
   speed(): number;
   aheadSeconds(): number;
@@ -92,6 +94,7 @@ const MAX_IN_FLIGHT = 2;
 export class ReadAloudController {
   private player: ReadAloudPlayer | null = null;
   private script: ReadAloudScript | null = null;
+  private scriptLanguage = '';
   private sessionId: string | null = null;
   private session: ReadAloudSession | null = null;
   private pc: ReadAloudPc | null = null;
@@ -374,7 +377,11 @@ export class ReadAloudController {
   }
 
   private async loadScript(): Promise<ReadAloudScript> {
-    this.script ??= await this.host.script();
+    const language = this.host.language();
+    if (!this.script || this.scriptLanguage !== language) {
+      this.script = await this.host.script(language);
+      this.scriptLanguage = language;
+    }
     return this.script;
   }
 
@@ -419,7 +426,11 @@ export class ReadAloudController {
         this.refresh();
         return;
       }
-      const session = await api.startReadAloud(this.host.bookId(), this.host.pauses());
+      const session = await api.startReadAloud(
+        this.host.bookId(),
+        this.host.pauses(),
+        this.host.language()
+      );
       if (this.destroyed) {
         void api.stopReadAloud(session.id).catch(() => undefined);
         return;
@@ -445,7 +456,7 @@ export class ReadAloudController {
     this.needsVoice = e?.code === 'voice_choice_off' || e?.code === 'bad_choice';
     this.status =
       e?.code === 'voice_choice_off'
-        ? 'Choose a TTS voice for this book (or one for every book in Settings > Anki).'
+        ? 'Choose a TTS voice for this book (or one for every book in Settings > Audiobooks).'
         : e?.kind === 'unreachable' || e?.kind === 'timeout'
           ? "The library server can't be reached. Read-aloud needs it and the PC."
           : (e?.message ?? String(error));

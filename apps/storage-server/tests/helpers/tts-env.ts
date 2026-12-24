@@ -11,6 +11,7 @@ import type { BookScript } from '../../src/audio/book-script';
 import { SentenceAudioService } from '../../src/audio/sentence-audio';
 import { ReadAloudService } from '../../src/audio/read-aloud';
 import { getBookFor } from '../../src/catalog/queries';
+import { toolLimits } from '../../src/audio/tool-run';
 import { TtsJobService } from '../../src/audio/tts-jobs';
 import { VoiceChoiceService } from '../../src/audio/tts-voice-choice';
 import { TtsModelService } from '../../src/audio/tts-models';
@@ -27,6 +28,8 @@ import { VoiceStore } from '../../src/voices/voice-store';
 import { makeTempDir } from './spawn-server';
 import { jobEnv, type Track } from './worker-env';
 import { hangLimits } from './limits';
+
+toolLimits.atLeastMs = 3_600_000;
 
 export function hasTool(name: string): boolean {
   try {

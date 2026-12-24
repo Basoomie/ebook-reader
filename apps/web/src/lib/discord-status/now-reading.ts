@@ -9,8 +9,8 @@ import type { NowReading } from './discord-status-api';
 /**
  * Tells the server what is being read, for the Discord status (docs/design/discord-status.md).
  * One per open book. A timer hands over its "Current Session" as often as it likes; this sends
- * when reading starts, on a pause that lasts, on resuming after one, on leaving, and otherwise
- * every `updateSeconds`. Off: it asks nothing. Never throws and is never waited for: it can't
+ * when reading starts, on a pause that lasts, on resuming after one, on leaving (the screen going
+ * off or another app or tab in front included), and otherwise every `updateSeconds`. Off: it asks nothing. Never throws and is never waited for: it can't
  * touch the timer or the statistics. Nothing is kept or sent again later.
  */
 
@@ -51,6 +51,8 @@ export class NowReadingReporter {
   private sentAt = 0;
   private intervalMs = FIRST_INTERVAL_MS;
   private busy = false;
+  /** The page isn't on screen: nothing shows until it is back, even if the timer runs on. */
+  private away = false;
   /** The server doesn't want this visit's reports (off, or another user's status). */
   private refused = false;
   private pauseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -60,6 +62,7 @@ export class NowReadingReporter {
 
   /** The timer's figures now. Cheap: called every second. */
   observe(figures: ReadingFigures): void {
+    if (this.away) return;
     try {
       this.latest = figures;
       if (this.refused || !this.deps.on()) {
@@ -81,9 +84,14 @@ export class NowReadingReporter {
     }
   }
 
-  /** The page went to the background, where a timer may never fire: a pause is told at once. */
-  hidden(): void {
-    if (this.pauseTimer !== undefined) this.settlePause();
+  /**
+   * The page left the screen (the device sleeps, another app or tab) or came back. Leaving is told
+   * at once, as an end: a sleeping device may never get to say anything more.
+   */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.away) return;
+    this.away = hidden;
+    if (hidden) this.end();
   }
 
   /** The book closes (or the page does). Reading on afterwards starts it again. */
@@ -130,7 +138,8 @@ export class NowReadingReporter {
       }
     } catch (error) {
       // Not told; a start is tried again after the interval like any update.
-      this.told = before === 'nothing' && this.latest ? 'running' : before;
+      if (this.latest === null) this.told = 'nothing';
+      else this.told = before === 'nothing' ? 'running' : before;
       this.warn(error);
     } finally {
       this.busy = false;
