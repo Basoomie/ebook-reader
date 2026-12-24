@@ -23,6 +23,7 @@ import { waitIsNote, waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
 import { writeDecisions, type DecisionRow } from '../ai-decide/values';
 import { convertedKinds } from '../arrivals/converted-books';
+import { convertedRelooked } from '../stage4/relook';
 import { recordMarks } from '../marks';
 import { getSettings } from '../settings';
 import {
@@ -702,11 +703,14 @@ export class Stage5 {
   ): { calibre_uuid: string; calibre_id: number; labeled: number }[] {
     const key = `${p4.analysisId}|${p4.finishedAt}`;
     if (this.list?.key !== key) {
-      const rows = this.db
-        .prepare(
-          `SELECT calibre_uuid, calibre_id, labeled FROM stage4_books WHERE analysis_id = ? AND state = 'proposed'`,
-        )
-        .all(p4.analysisId) as { calibre_uuid: string; calibre_id: number; labeled: number }[];
+      const relooked = convertedRelooked(this.db, p4.libraryId);
+      const rows = (
+        this.db
+          .prepare(
+            `SELECT calibre_uuid, calibre_id, labeled FROM stage4_books WHERE analysis_id = ? AND state = 'proposed'`,
+          )
+          .all(p4.analysisId) as { calibre_uuid: string; calibre_id: number; labeled: number }[]
+      ).filter((r) => !relooked.has(r.calibre_uuid));
       rows.sort((a, b) => a.calibre_id - b.calibre_id);
       this.list = { key, rows };
     }
@@ -722,7 +726,8 @@ export class Stage5 {
    * A picture book a run converted and identified (manga part C, `converted`) is decided from the
    * catalogs alone (its Calibre series and authors, identified by its pages): its stored stage-4
    * records and answers came from calibre's placeholder title "in", as rules 29 found; the formats
-   * pass's placeholder conversions are left out.
+   * pass's placeholder conversions are left out. One stage 4 has since looked up again under its
+   * own title (convertedRelooked) is stage 4's own book now and stays here all the same.
    */
   private arrivalsBooks(p4: Stage4Progress): ArrivalBook[] {
     const own = this.books(p4);
@@ -730,16 +735,29 @@ export class Stage5 {
     if (this.arrivalsList?.key !== key) {
       const inside = new Set(own.map((b) => b.calibre_uuid));
       const converted = convertedKinds(this.db);
+      const relooked = convertedRelooked(this.db, p4.libraryId);
       const seen = new Map<string, ArrivalBook>();
       for (const r of this.db
         .prepare(
-          `SELECT calibre_uuid, calibre_id, labeled FROM stage4_books
-           WHERE library_id = ? AND state = 'proposed' AND analysis_id LIKE 'arrivals:%'`,
+          `SELECT calibre_uuid, calibre_id, labeled, analysis_id FROM stage4_books
+           WHERE library_id = ? AND state = 'proposed'
+             AND (analysis_id LIKE 'arrivals:%' OR analysis_id = ?)`,
         )
-        .all(p4.libraryId) as { calibre_uuid: string; calibre_id: number; labeled: number }[]) {
+        .all(p4.libraryId, p4.analysisId) as {
+        calibre_uuid: string;
+        calibre_id: number;
+        labeled: number;
+        analysis_id: string;
+      }[]) {
+        if (r.analysis_id === p4.analysisId && !relooked.has(r.calibre_uuid)) continue;
         const kind = converted.get(r.calibre_uuid);
         if (inside.has(r.calibre_uuid) || kind === 'placeholder') continue;
-        seen.set(r.calibre_uuid, { ...r, converted: kind === 'import' });
+        seen.set(r.calibre_uuid, {
+          calibre_uuid: r.calibre_uuid,
+          calibre_id: r.calibre_id,
+          labeled: r.labeled,
+          converted: kind === 'import',
+        });
       }
       const rows = [...seen.values()].sort((a, b) => a.calibre_id - b.calibre_id);
       this.arrivalsList = { key, rows };
