@@ -158,8 +158,10 @@ export interface BookForLinks {
   identifiers?: Record<string, string>;
   /** Calibre's language codes ("jpn", "eng"); missing from older servers. */
   languages?: string[];
-  /** 'words' for a book of a library counted in words (English books part G). */
+  /** The unit its length is shown in (English books part G). */
   countUnit?: 'chars' | 'words';
+  /** Whether its library is an English one; older servers and copies say it by `countUnit`. */
+  englishLibrary?: boolean;
 }
 
 /**
@@ -191,12 +193,13 @@ export const ENGLISH_BOOK_LINKS: readonly (Omit<LinkDef, 'id' | 'defaultPlace'> 
 ] as const);
 
 /**
- * Whether a book gets the English links: a book of a library counted in words (an English
- * library, part G) whose first language, if any, is English. A book of a Japanese library never
+ * Whether a book gets the English links: a book of an English library whose first language, if any, is English. A book of a Japanese library never
  * does, whatever its language (its links stay as they were).
  */
-export function isEnglishBook(book: Pick<BookForLinks, 'languages' | 'countUnit'>): boolean {
-  if (book.countUnit !== 'words') return false;
+export function isEnglishBook(
+  book: Pick<BookForLinks, 'languages' | 'countUnit' | 'englishLibrary'>
+): boolean {
+  if (!(book.englishLibrary ?? book.countUnit === 'words')) return false;
   const first = (book.languages ?? [])[0]?.toLowerCase() ?? '';
   return first === '' || first === 'eng' || first === 'en' || first.startsWith('en-');
 }

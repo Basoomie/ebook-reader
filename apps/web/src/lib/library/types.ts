@@ -61,15 +61,22 @@ export interface CatalogBook {
    */
   charCountEstimated?: boolean;
   /**
-   * English library part G (ttsu.db 40): a word book's word count (its library counts in words);
+   * English library part G (ttsu.db 40): a word book's word count (its language counts in words);
    * null for other books and before it is counted. Missing from older servers and offline copies.
    */
   wordCount?: number | null;
   /**
-   * The unit the book's length and reading are shown in for this user ('words': its library's
+   * The unit the book's length and reading are shown in for this user ('words': its own
    * language is in wordCountLanguages). Missing from older servers: characters.
    */
   countUnit?: 'chars' | 'words';
+  /**
+   * The book's own language as the server decided it (ttsu.db 47: your mark, Calibre's tag
+   * checked against the text), null when none is known. Missing from older servers and copies.
+   */
+  language?: string | null;
+  /** The book's library gets the English stores' links (book-links/links.ts). */
+  englishLibrary?: boolean;
   missing: boolean;
   /** Relative, signed thumbnail URL (works in a plain <img>), or null. */
   thumbnail: string | null;

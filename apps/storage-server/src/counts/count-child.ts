@@ -14,8 +14,8 @@ interface CounterModule {
   countEpubForServer(
     epub: unknown,
     options: ChildRequest['options'],
-    countOptions?: { words?: boolean },
-  ): Promise<{ characters: number; words?: number }>;
+    countOptions?: { words?: boolean; language?: boolean },
+  ): Promise<{ characters: number; words?: number; textLanguage?: string }>;
 }
 
 const MAX_MESSAGE = 500;
@@ -58,10 +58,10 @@ async function handle(req: ChildRequest): Promise<void> {
     return;
   }
   try {
-    const { characters, words } = await counter.countEpubForServer(
+    const { characters, words, textLanguage } = await counter.countEpubForServer(
       source.blob,
       req.options,
-      req.words ? { words: true } : {},
+      { language: true, ...(req.words ? { words: true } : {}) },
     );
     send({
       type: 'result',
@@ -69,6 +69,7 @@ async function handle(req: ChildRequest): Promise<void> {
       ok: true,
       characters,
       ...(req.words && typeof words === 'number' ? { words } : {}),
+      ...(typeof textLanguage === 'string' ? { text: textLanguage } : {}),
       bytesRead: source.bytesRead(),
       durationMs: Date.now() - started,
     });

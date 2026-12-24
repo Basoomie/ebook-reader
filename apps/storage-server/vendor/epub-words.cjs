@@ -3,7 +3,7 @@
  * EPUB import and word rule (apps/web/src/lib/server/epub/server-words.ts).
  * Rebuild with `pnpm build:server-words` in apps/web after changing that code.
  * word-count-version: 1
- * build: 602fa42486e40a5b
+ * build: 2c6104b7f870a45d
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -14364,7 +14364,7 @@ function isKiwiBrowser() {
 }
 
 // src/lib/functions/file-loaders/epub/extract-epub.ts
-var import_path_browserify = __toESM(require_path_browserify());
+var import_path_browserify = __toESM(require_path_browserify(), 1);
 initZipSettings();
 function decodeHref(href) {
   try {
@@ -14537,7 +14537,7 @@ function getTextNodeOrGaijiNodes(node, filterFn) {
 }
 
 // src/lib/functions/file-loaders/epub/generate-epub-html.ts
-var import_path_browserify2 = __toESM(require_path_browserify());
+var import_path_browserify2 = __toESM(require_path_browserify(), 1);
 var prependValue = "ttu-";
 var controlCharactersRegex = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/gim;
 var htmlHexEntitiesRegex = /&#x([0-9A-Fa-f]+);/gim;

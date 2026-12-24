@@ -22,6 +22,7 @@ import { overallProgress, parseTtsLine, ttsArgs } from '../../gpu-worker/src/tts
 import { engineArgs } from '../../gpu-worker/src/engine';
 import { Worker } from '../../gpu-worker/src/worker';
 import type { BookScript } from '../src/audio/book-script';
+import { hangLimits } from './helpers/limits';
 import { HAS_FFMPEG, SCRIPT, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, SPY, type Track } from './helpers/worker-env';
@@ -112,7 +113,7 @@ async function workerEnv(
   const workDir = path.join(makeTempDir('wp17-work'), 'work');
   const modelsDir = path.join(makeTempDir('wp17-models'), 'ttsu reader tts');
   const s: WorkerSettings = {
-    ...DEFAULTS,
+    ...hangLimits(DEFAULTS),
     serverUrl: `http://127.0.0.1:${port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     workDir,
@@ -241,7 +242,10 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
       }),
     ]);
     const served = t.served();
-    expect(served.map((r) => r.op)).toEqual(['load', 'read', 'read']);
+    expect(
+      served.map((r) => r.op),
+      JSON.stringify(t.log.lines),
+    ).toEqual(['load', 'read', 'read']);
     expect(served[0]).toMatchObject({
       model: { source: 'Aratako/Irodori-TTS-v4.1-Small' },
       precision: 'bf16',

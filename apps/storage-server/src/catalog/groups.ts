@@ -17,7 +17,7 @@
  */
 import type Database from 'better-sqlite3';
 import { SQL_COUNT_SOURCE_KEY } from '../counts/count-records';
-import { countingWordLibraryIds } from '../counts/word-units';
+import { countingWordUnits, countsInWords } from '../counts/word-units';
 import { catalogVersion } from './catalog-version';
 import { parseOrThrow, usesRegex } from './query-parser';
 import {
@@ -214,7 +214,7 @@ function newRow(gid: number | null): GroupRow {
 
 /**
  * Adds one book's count to its group: a character book to the characters, a word book (`word`,
- * its library counts in words) to the words. A word book is counted once its words are.
+ * its language counts in words) to the words. A word book is counted once its words are.
  */
 function addCount(
   row: GroupRow,
@@ -334,13 +334,14 @@ export function aggregateGroups(
   >,
 ): GroupRow[] {
   const spec = opts.countSpec ?? null;
-  const wordLibs = new Set(countingWordLibraryIds(db));
+  const units = countingWordUnits(db);
   const key = JSON.stringify([
     opts.by,
     opts.libraryId ?? '',
     !!opts.includeMissing,
     spec,
-    [...wordLibs],
+    [...units.languages],
+    units.unknown,
     opts.by === 'tag' ? (opts.tagLabels ?? DEFAULT_TAG_LABEL_MODE) : '',
     opts.by === 'tag' ? (opts.labelLang ?? '') : '',
   ]);
@@ -356,21 +357,28 @@ export function aggregateGroups(
   // GROUP BY over the joined rows (227k tag links on 65k books) sorts them all and
   // took ~0.9 s for tags on the PC; this takes a fraction of that (WP7a benchmark).
   const base = joinConds(visibilitySql(opts));
-  type AggBook = [number | null, number, number | null, string, string, number | null];
+  type AggBook = [number | null, number, number | null, string, boolean, number | null];
   const books = new Map<string, AggBook>();
-  for (const [id, seriesId, addedAt, chars, cs, libraryId, words] of db
+  for (const [id, seriesId, addedAt, chars, cs, language, fromPages, words] of db
     .prepare(
-      `SELECT b.id, b.series_id, b.added_at, b.char_count, ${COUNT_STATE} AS cs, b.library_id,
-              b.word_count
+      `SELECT b.id, b.series_id, b.added_at, b.char_count, ${COUNT_STATE} AS cs, b.language,
+              b.char_count_ocr, b.word_count
          ${SQL_BOOK_FROM}
          LEFT JOIN char_counts c ON c.book_id = b.id
          ${base.sql}`,
     )
     .raw()
     .iterate(spec, spec, ...base.params) as IterableIterator<
-    [string, number | null, number, number | null, string, string, number | null]
+    [string, number | null, number, number | null, string, string | null, number, number | null]
   >) {
-    books.set(id, [seriesId, addedAt, chars, cs, libraryId, words]);
+    books.set(id, [
+      seriesId,
+      addedAt,
+      chars,
+      cs,
+      countsInWords(units, language, fromPages === 1, chars),
+      words,
+    ]);
   }
   const byGroup = new Map<number | null, GroupRow>();
   const addTo = (gid: number | null, book: AggBook) => {
@@ -381,7 +389,7 @@ export function aggregateGroups(
     }
     row.n += 1;
     if (book[1] > row.newest) row.newest = book[1];
-    addCount(row, wordLibs.has(book[4]), book[2], book[5], book[3]);
+    addCount(row, book[4], book[2], book[5], book[3]);
   };
   if (opts.by === 'series') {
     for (const book of books.values()) addTo(book[0], book);
@@ -689,9 +697,9 @@ function planScopedGroups(
   // Tags (kind 2): the labels whose term has a label matching the search (one tag across
   // languages; a guarded label's own group is named only by its own name).
   const nameRows = names.sql
-    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}` +
+    ? `UNION ALL SELECT 1, NULL, gn.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM ${g.table} gn ${names.sql}` +
       (viaTerm.sql
-        ? ` UNION ALL SELECT 2, NULL, t.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+        ? ` UNION ALL SELECT 2, NULL, t.id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
               FROM term_labels l JOIN term_labels o ON o.term = l.term
               JOIN tags t ON t.name = l.label ${viaTerm.sql}`
         : '')
@@ -699,7 +707,7 @@ function planScopedGroups(
   return {
     sql: `SELECT 0 AS kind, b.id AS id, b.series_id AS sid, b.series_index AS sidx,
                  b.added_at AS added, b.char_count AS chars, ${COUNT_STATE} AS cs, ${hitSql} AS hit,
-                 b.library_id AS lib, b.word_count AS words
+                 b.language AS lang, b.char_count_ocr AS ocr, b.word_count AS words
             ${SQL_BOOK_FROM}
             LEFT JOIN char_counts c ON c.book_id = b.id
             ${where.sql}
@@ -727,7 +735,8 @@ interface ScopedRaw {
   chars: number | null;
   cs: string;
   hit: number;
-  lib: string | null;
+  lang: string | null;
+  ocr: number;
   words: number | null;
 }
 
@@ -740,7 +749,7 @@ function scopedData(
 ): ScopedData {
   const books = new Map<string, ScopedRaw>();
   const namedHits = new Set<number | null>();
-  const wordLibs = new Set(countingWordLibraryIds(db));
+  const units = countingWordUnits(db);
   const labels = opts.by === 'tag' ? labelTags(db) : null;
   for (const r of raw) {
     if (r.kind === 0) {
@@ -766,7 +775,7 @@ function scopedData(
     }
     row.n += 1;
     if (r.added > row.newest) row.newest = r.added;
-    addCount(row, r.lib !== null && wordLibs.has(r.lib), r.chars, r.words, r.cs);
+    addCount(row, countsInWords(units, r.lang, r.ocr === 1, r.chars), r.chars, r.words, r.cs);
     list.push({ id: r.id as string, seriesId: r.sid, seriesIndex: r.sidx, addedAt: r.added });
     // A group is listed when one of its books matches (and, with a name term, its name).
     if (r.hit && (!byName || gid === null || namedHits.has(gid))) hits.add(gid);

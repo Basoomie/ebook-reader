@@ -31,6 +31,7 @@ import {
 } from '../../gpu-worker/src/worker';
 import type { AudioScanService } from '../src/audio/scan-service';
 import type { WorkerConfig } from '../src/config';
+import { hangLimits } from './helpers/limits';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, HITSUJI_FOLDER, jobEnv, type JobEnv, SPY } from './helpers/worker-env';
@@ -214,7 +215,7 @@ async function workerEnv(
   process.env.FAKE_DOCKER_STATE = state;
   const workDir = path.join(makeTempDir('wp16-work'), 'work');
   const s: WorkerSettings = {
-    ...DEFAULTS,
+    ...hangLimits(DEFAULTS),
     serverUrl: `http://127.0.0.1:${port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     cacheDir: path.join(makeTempDir('wp16-cache'), 'Sync Cache 同期'),

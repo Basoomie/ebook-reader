@@ -14,12 +14,16 @@ paths:
   - 'apps/web/src/lib/components/book-reader/language-picker.svelte'
   - 'apps/storage-server/src/reader-language/**'
   - 'apps/web/src/lib/functions/book-data-loader/**'
+  - 'apps/web/src/lib/library/count-unit.ts'
+  - 'apps/web/src/lib/library/word-books.ts'
+  - 'apps/storage-server/src/counts/book-languages.ts'
+  - 'apps/storage-server/src/counts/word-units.ts'
   - 'apps/web/src/lib/functions/file-loaders/epub/epub-language.ts'
 ---
 
 # Reading in several languages
 
-Built in steps (steps 1-6 of 7: Japanese, English and any language the user adds have settings of their own; the user marks a book's language).
+Built in steps (all 7 done: Japanese, English and any language the user adds have settings of their own; the user marks a book's language; words or characters follow it).
 
 - **The reader takes its look settings from `lib/reader-language/book-look.ts`, never from the store** (a test fails otherwise). Each one follows the open book's language. The Settings pages and copying between devices use the store: the device's own values.
 - **A theme's font, second font and size are laid over the own values while it is the active theme, and never written into them** (`theme-look.ts`; the user, 2026-12-22: "Colours, plus an optional font and size per language, used only while the theme is on"). They are changed only in the theme: the Appearance panel and Settings lock exactly those and show "Set by theme X" with Edit theme. E-ink mode sets the theme aside, font and size too.
@@ -41,3 +45,14 @@ Built in steps (steps 1-6 of 7: Japanese, English and any language the user adds
 - **Settings › Reader › Languages is the only place in Settings for what is set per language** (the user, 2026-12-23: option A, after 11 settings stood twice and the Edit windows explained nothing). Pick a language (`language-section.ts`), its rows are below (`language-look-rows.svelte`), then what every language shares. Every row once, each with an explanation: `language-section.test.ts` fails otherwise. A row only some languages have is named in `hasLanguageRow`, so Search settings can turn to one that has it.
 - **Copying from another device is by group** (`lib/sync/copy-groups.ts`, one component `copy-groups.svelte` in the Appearance panel and Settings › Data; the user, 2026-12-22: "copy only the english to my ereader and phone without resetting my other settings or japanese settings"): each language, the theme, and in Data all other settings. A new per-device setting lands in "All other settings" by itself; one that changes a language's look goes in `BOOK_LOOK_KEYS`, one that fits a screen also in `SCREEN_KEYS`. Size, page margin, text limit and columns are copied only with their own tick. A language only this device has is never touched. A device that never synced `languageLooks` (undefined, not null) offers Japanese only and the panel says why.
 - A page margin that leaves the text less than a third of this device's page is left out and named: 420 px from the PC left a phone's page blank, without a way to reach the settings (2026-12-23).
+
+## Words or characters (step 7, `docs/design/reader-languages.md` section 18)
+
+- **A book counts in words when its own language is in "Languages counted in words", never by its library.** The server keeps the language in `books.language` (`counts/book-languages.ts`, ttsu.db 47), decided by the reader's rule; the reader uses the language the book was opened with (`readerWordsOf`), so a mark switches the open book at once.
+- The text's answer (`char_counts.text_language`) comes with every count. Until a book whose tag isn't Japanese, or that counts in words, has been read for it, its language and unit stay: by the tag alone 13 English books of english-library would have fallen to characters (2026-12-23). `EPUB_COUNT_VERSION` and `WORD_COUNT_VERSION` stay: no count changes.
+- `books.word_count` is set only for a word book (the length sort and the stats messages tell the units apart by it). A picture book stays in characters: its length was read off its pages, or it has fewer than 20 characters (`MIN_WORD_BOOK_CHARS`, the same number in the web app's `count-unit.ts`). 131 Japanese comics tagged English hold 0 to 2 characters and would have said "1 word"; the next book has 131 (2026-12-23).
+- `BookLanguages.refresh` looks at every book in slices of 100 and at none when no figure, mark or setting changed.
+- A pass that writes tens of thousands of books pauses the server for the database's own checkpoints (75 ms on the PC) however small the slice: migration 47 fills in the books tagged Japanese itself, and the first pass then writes 165 books (longest pause 4 ms).
+- A counted book read again only for its language or words keeps its count when that read fails (`keepCount`; tried again after a restart). Without it _Designing Data-Intensive Applications_ lost its length to a slow disk (2026-12-23).
+- In a series' length, books without one never add a unit of their own (`formatGroupLength`).
+- The English store links still follow the library (`englishLibrary` in the answers), on purpose: they were left as they were.

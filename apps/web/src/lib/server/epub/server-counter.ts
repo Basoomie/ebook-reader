@@ -74,6 +74,8 @@ export interface ServerCountResult {
   sections: Section[];
   /** English library part G: the book's words (get-word-count.ts), only when asked for. */
   words?: number;
+  /** What the text proves about its language ('' nothing), only when asked for. */
+  textLanguage?: 'ja' | 'en' | '';
 }
 
 /**
@@ -84,14 +86,19 @@ export interface ServerCountResult {
 export async function countEpubForServer(
   epub: Blob,
   options: EpubHtmlImportOptions = defaultEpubImportOptions,
-  countOptions: { words?: boolean } = {}
+  countOptions: { words?: boolean; language?: boolean } = {}
 ): Promise<ServerCountResult> {
-  const { characters, sections, words } = await countEpubBlob(
+  const { characters, sections, words, textLanguage } = await countEpubBlob(
     epub,
     options,
     { imageData: false, missingFiles: 'skip-files' },
     countOptions
   );
 
-  return words === undefined ? { characters, sections } : { characters, sections, words };
+  return {
+    characters,
+    sections,
+    ...(words === undefined ? {} : { words }),
+    ...(textLanguage === undefined ? {} : { textLanguage })
+  };
 }

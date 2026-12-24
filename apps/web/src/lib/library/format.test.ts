@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatGroupChars,
+  formatGroupLength,
   groupCount,
   groupTitle,
   illustratorQuery,
@@ -31,6 +32,21 @@ describe('group wording', () => {
     );
     expect(formatGroupChars({ total: 0, counted: 0, pending: 3, failed: 0 })).toBe('Counting…');
     expect(formatGroupChars({ total: 0, counted: 0, pending: 0, failed: 2 })).toBe('');
+  });
+
+  it('keeps characters and words apart, and books without a length out of the way', () => {
+    const none = { total: 0, counted: 0, pending: 0, failed: 0 };
+    const some = { ...none, total: 500, counted: 2 };
+    expect(formatGroupLength({ chars: some })).toBe('500 chars');
+    expect(formatGroupLength({ chars: none, words: some })).toBe('500 words');
+    expect(formatGroupLength({ chars: some, words: some })).toBe('500 chars · 500 words');
+    expect(formatGroupLength({ chars: some, words: { ...none, counted: 1 } })).toBe('500 chars');
+    expect(formatGroupLength({ chars: some, words: { ...none, failed: 1 } })).toBe(
+      "500+ chars · 1 couldn't be counted"
+    );
+    expect(formatGroupLength({ chars: { ...none, failed: 1 }, words: some })).toBe(
+      "500+ words · 1 couldn't be counted"
+    );
   });
 
   it('names groups and counts their books', () => {
