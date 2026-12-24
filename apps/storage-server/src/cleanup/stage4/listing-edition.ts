@@ -256,6 +256,22 @@ function amazonLabel(book: ListingEditionBook): string | null {
     : null;
 }
 
+/**
+ * The publishers the file says brought the work out before it (「この作品は昭和二十四年七月河出書房より
+ * 刊行された。」, 新潮文庫's closing line in 仮面の告白): as Calibre's publisher such a name is the first
+ * edition's, not the file's.
+ */
+function earlierHouses(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const m of nfkc(text).matchAll(
+    /([^\s、。「」()]{2,40}?)(?:より|から)[^。]{0,12}刊行さ?れ/gu,
+  )) {
+    const h = houseOf(m[1].replace(/^.*[年月日はに]/u, ''));
+    if (h) found.add(h);
+  }
+  return found;
+}
+
 const NOT_THE_BOOK: [string, RegExp][] = [
   ['a free preview', /無料|試し読み|お試し版|立ち読み版|体験版/u],
   ['another language’s edition', /韓国語版|中国語版|繁体字版|簡体字版|English Edition/iu],
@@ -306,11 +322,13 @@ export function listingEdition(
 
   const label = amazonLabel(book);
   const houses = new Set([...printedHouses(book.text), ...(label ? [label] : [])]);
-  if (!houses.size)
+  if (!houses.size) {
+    const before = earlierHouses(book.text);
     for (const p of book.publishers) {
       const h = houseOf(p);
-      if (h) houses.add(h);
+      if (h && !before.has(h)) houses.add(h);
     }
+  }
   const theirHouse = houseOfIsbn(isbn) ?? houseOfLabel(listing.title);
   if (theirHouse && houses.size && !houses.has(theirHouse))
     return `The 読書メーター listing is ${theirHouse}’s edition, the book ${[...houses].join('・')}’s`;
@@ -334,7 +352,10 @@ export function listingEdition(
   return null;
 }
 
+/**
+ * The file's own line that 青空文庫 made it. Not its address alone (本当は怖い世界の童謡 cites a page of
+ * it), nor its text format (箱はマのつく水の底！, 角川ビーンズ文庫's book typed 「のテキスト形式で」).
+ */
 function isAozora(text: string): boolean {
-  const t = nfkc(text);
-  return t.includes('青空文庫作成ファイル') || t.includes('aozora.gr.jp');
+  return /青空文庫\s*\(https?:\/\/www\.aozora\.gr\.jp\/?\)\s*で作られ/u.test(nfkc(text));
 }

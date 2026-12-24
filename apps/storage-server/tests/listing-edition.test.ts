@@ -57,6 +57,18 @@ describe('another publisher’s edition', () => {
     ).toContain('新潮社');
   });
 
+  it('believes no publisher the file names as the first edition’s (仮面の告白, 新潮文庫)', () => {
+    const b = book({
+      titles: ['仮面の告白'],
+      publishers: ['河出書房'],
+      text: 'この作品は昭和二十四年七月河出書房より刊行された。',
+    });
+    expect(judge(b, '仮面の告白 (新潮文庫)', { isbn: '9784101050010' })).toBeNull();
+    expect(judge({ ...b, text: '' }, '仮面の告白 (新潮文庫)', { isbn: '9784101050010' })).toContain(
+      '新潮社',
+    );
+  });
+
   it('believes no Amazon record of another title (潮騒 on 「潮音 第一巻 (文春e-book)」)', () => {
     const b = book({
       titles: ['潮騒'],
@@ -177,6 +189,21 @@ describe('collected editions, previews and free texts', () => {
     const own = { ...b, text: `${b.text} 発行所 株式会社岩波書店` };
     expect(judge(own, '高瀬舟 (岩波文庫)')).toBeNull();
     expect(judge(b, '植物記')).toBeNull();
+  });
+
+  it('a book that only names 青空文庫 is none of its texts', () => {
+    const typed = book({
+      titles: ['箱はマのつく水の底！'],
+      text: '底本：「宝はマのつく土の中！」角川ビーンズ文庫\n青空文庫ファイル：\nこのファイルはインターネットの図書館、青空文庫（http://www.aozora.gr.jp/）のテキスト形式で作られました。',
+    });
+    expect(
+      judge(typed, '箱はマのつく水の底! (角川ビーンズ文庫)', { isbn: '9784044452162' }),
+    ).toBeNull();
+    const cites = book({
+      titles: ['本当は怖い世界の童謡'],
+      text: '参考 http://www.aozora.gr.jp/cards/001529/files/546_21324.html\n発行所　株式会社G.B.',
+    });
+    expect(judge(cites, '本当は怖い世界の童謡', { isbn: '9784901841962' })).toBeNull();
   });
 
   it('holds nothing where the file prints the listing’s ISBN', () => {
