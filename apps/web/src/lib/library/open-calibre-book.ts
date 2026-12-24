@@ -106,6 +106,8 @@ export type OpenTarget = Pick<CatalogBook, 'id' | 'title'> & {
   authors?: readonly { name: string }[];
   /** The server's word on the book's pages (CatalogBook.pictureBook); only "Automatic" reads it. */
   pictureBook?: boolean;
+  /** The book's tags (the cleanup's picture labels among them); only "Automatic" reads them. */
+  tags?: readonly string[];
 };
 
 const authorNames = (authors: readonly { name: string }[] | undefined) =>

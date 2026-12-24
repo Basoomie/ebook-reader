@@ -11,11 +11,14 @@ import type { SyncEngine } from '$lib/sync/sync-engine';
  * id = the server's book id, data { reader }. Synced like the book's other switches; a book
  * without a record is Automatic.
  *
- * "Automatic" (stop 3) follows the rule once it is switched on (Settings › Reader › Picture
- * books, `pictureBooksAutomatic`): a book whose own pages the server calls a picture book
- * opens in the picture reader, unless it has notes or highlights (the picture reader cannot
- * show them yet). With the rule off, as it starts, Automatic opens every book in the text
- * reader, exactly as before. `readerFor` is the whole decision.
+ * "Automatic" (stop 3; the user's option C, 2026-12-24) once it is switched on (Settings ›
+ * Reader › Picture books, `pictureBooksAutomatic`): a book the cleanup labelled as a picture
+ * book (`PICTURE_LABELS`) opens in the picture reader, and so does an unlabelled one whose
+ * pages the server looked at and calls a picture book. The server's word on the book's own
+ * file always wins over the label (it is the check made when a book is opened), and a book
+ * with notes or highlights stays in the text reader (the picture reader cannot show them
+ * yet). With the switch off, as it starts, Automatic opens every book in the text reader,
+ * exactly as before. `readerFor` is the whole decision.
  */
 export const BOOK_READER_KIND = 'book-reader';
 
@@ -34,12 +37,22 @@ export const BOOK_READER_HINTS: Record<Exclude<BookReader, 'auto'>, string> = {
   text: 'The text reader, as every book opened before.'
 };
 
+/** The cleanup's labels for books made of pictures (Calibre tags; it moves them to the manga library). */
+export const PICTURE_LABELS: readonly string[] = ['マンガ', '画像のみ'];
+
+/** Whether the book carries one of the cleanup's picture labels (undefined: its tags are not known). */
+export function hasPictureLabel(tags: readonly string[] | undefined): boolean | undefined {
+  return tags ? tags.some((tag) => PICTURE_LABELS.includes(tag)) : undefined;
+}
+
 /** What "Automatic" needs to know of a book, each as far as it is known. */
 export interface AutomaticFacts {
   /** The rule's switch on this device (null: it could not be read). */
   ruleOn: boolean | null;
-  /** The server's word on the book's own pages (undefined: nothing is known yet). */
+  /** The server's word on the book's own pages (undefined: it has not looked at them). */
   pictureBook: boolean | undefined;
+  /** Whether the cleanup labelled it a picture book (undefined: its tags are not known). */
+  labelled?: boolean | undefined;
   /** Whether the book has notes or highlights (null: they could not be read). */
   hasNotes: boolean | null;
 }
@@ -55,9 +68,21 @@ export function readerFor(choice: BookReader, facts: AutomaticFacts): ReaderDeci
   if (facts.ruleOn === false) return 'text';
   if (facts.ruleOn === null) return 'unknown';
   if (facts.pictureBook === false) return 'text';
+  // Neither labelled nor looked at: nothing says it is a picture book. 'unknown', not 'text',
+  // so a book whose pages are on this device is never taken back on a missing word.
+  if (facts.pictureBook === undefined && facts.labelled !== true) return 'unknown';
   if (facts.hasNotes === true) return 'text';
-  if (facts.pictureBook === undefined || facts.hasNotes === null) return 'unknown';
+  if (facts.hasNotes === null) return 'unknown';
   return 'pictures';
+}
+
+/**
+ * Whether "Automatic" sends the book to the picture reader on its label alone: its file is
+ * then checked when it is opened (open-picture-book.ts), and stays in the text reader when
+ * the picture reader cannot show it.
+ */
+export function onLabelAlone(facts: AutomaticFacts): boolean {
+  return facts.ruleOn === true && facts.pictureBook === undefined && facts.labelled === true;
 }
 
 /** The line under "Automatic" in the choice dialog: what it does for this book, and why. */
@@ -66,12 +91,19 @@ export function automaticHint(facts: AutomaticFacts): string {
     return 'The text reader, for every book, until “Open picture books in the picture reader” is switched on in Settings › Reader › Picture books.';
   }
   const rule = 'Picture books open in the picture reader, every other book in the text reader.';
-  if (facts.pictureBook === false) return `${rule} This book: the text reader.`;
-  if (facts.pictureBook === undefined) {
-    return `${rule} This book: the text reader for now (the server has not looked at its pages yet).`;
+  if (facts.pictureBook === false) {
+    return facts.labelled === true
+      ? `${rule} This book: the text reader, because its file has no pages the picture reader can show.`
+      : `${rule} This book: the text reader.`;
+  }
+  if (facts.pictureBook === undefined && facts.labelled !== true) {
+    return `${rule} This book: the text reader (it is not labelled as manga).`;
   }
   if (facts.hasNotes === true) {
     return `${rule} This book: the text reader, because it has notes or highlights, which the picture reader cannot show yet.`;
+  }
+  if (facts.pictureBook === undefined) {
+    return `${rule} This book: the picture reader, because it is labelled as manga. Its file is checked when it opens.`;
   }
   return `${rule} This book: the picture reader.`;
 }

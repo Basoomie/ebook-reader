@@ -26,6 +26,8 @@
   export let title = '';
   /** The server's word on the book's pages (CatalogBook.pictureBook), for "Automatic". */
   export let pictureBook: boolean | undefined = undefined;
+  /** The book's tags (the cleanup's picture labels among them), for "Automatic". */
+  export let tags: readonly string[] | undefined = undefined;
   /** Closes the menu this row sits in. */
   export let close: () => void = () => undefined;
 
@@ -35,13 +37,19 @@
 
   // "Automatic" names the reader it comes to for this book, when that is known.
   let facts: AutomaticFacts | null = null;
-  $: void automaticFacts({ id: bookId, pictureBook }).then(
+  $: void automaticFacts({ id: bookId, pictureBook, tags }).then(
     (now) => (facts = { ...now, ruleOn: $pictureBooksAutomatic$ })
   );
   function shown(reader: BookReader, known: AutomaticFacts | null): string {
     if (reader !== 'auto' || !known) return BOOK_READER_LABELS[reader];
     const comes = readerFor('auto', known);
-    if (comes === 'unknown') return BOOK_READER_LABELS.auto;
+    if (comes === 'unknown') {
+      // Neither labelled nor looked at by the server: such a book opens in the text reader.
+      const plainText =
+        known.ruleOn === true && known.pictureBook === undefined && known.labelled !== true;
+      if (!plainText) return BOOK_READER_LABELS.auto;
+      return `${BOOK_READER_LABELS.auto}: ${BOOK_READER_LABELS.text.toLowerCase()}`;
+    }
     return `${BOOK_READER_LABELS.auto}: ${BOOK_READER_LABELS[comes].toLowerCase()}`;
   }
 
@@ -76,6 +84,7 @@
       bookId,
       title,
       pictureBook,
+      tags,
       known: facts
     });
   }

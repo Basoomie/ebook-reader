@@ -11,7 +11,13 @@ import type { OpenOutcome, OpenStage, OpenTarget } from '$lib/library/open-calib
 import { placeAfterReturn, type LastPlace } from './last-place';
 import { pageAtFraction, pageFraction, storedPages } from './page-list';
 import { countParts, type PictureBook, type PictureStore } from './picture-db';
-import { readerFor, type BookReader, type ReaderDecision } from './reader-choice';
+import {
+  hasPictureLabel,
+  onLabelAlone,
+  readerFor,
+  type BookReader,
+  type ReaderDecision
+} from './reader-choice';
 
 /**
  * Opening a library book in the picture reader (docs/design/picture-reader.md 5.3), and
@@ -97,28 +103,46 @@ export async function decideReader(
   book: OpenTarget,
   deps: Pick<PictureOpenDeps, 'reader' | 'ruleOn' | 'hasNotes'>
 ): Promise<ReaderDecision> {
+  return (await decide(book, deps)).decision;
+}
+
+/**
+ * The decision, and how it was reached: `automatic` when the book's own choice is Automatic,
+ * `unchecked` when Automatic sends it to the picture reader on the cleanup's label alone (the
+ * server has not looked at its file yet: `openInPictureReader` checks it).
+ */
+async function decide(
+  book: OpenTarget,
+  deps: Pick<PictureOpenDeps, 'reader' | 'ruleOn' | 'hasNotes'>
+): Promise<{ decision: ReaderDecision; automatic: boolean; unchecked: boolean }> {
   let choice: BookReader;
   try {
     choice = await deps.reader(book.id);
   } catch {
-    return 'unknown';
+    return { decision: 'unknown', automatic: false, unchecked: false };
   }
-  if (choice !== 'auto') return choice;
+  if (choice !== 'auto') return { decision: choice, automatic: false, unchecked: false };
   let ruleOn: boolean | null;
   try {
     ruleOn = deps.ruleOn();
   } catch {
     ruleOn = null;
   }
+  const labelled = hasPictureLabel(book.tags);
   let hasNotes: boolean | null = false;
-  if (ruleOn === true && book.pictureBook === true) {
+  if (
+    ruleOn === true &&
+    (book.pictureBook === true || (book.pictureBook === undefined && labelled === true))
+  ) {
     try {
       hasNotes = await deps.hasNotes(book.id);
     } catch {
       hasNotes = null;
     }
   }
-  return readerFor(choice, { ruleOn, pictureBook: book.pictureBook, hasNotes });
+  const facts = { ruleOn, pictureBook: book.pictureBook, labelled, hasNotes };
+  const decision = readerFor(choice, facts);
+  return { decision, automatic: true, unchecked: decision === 'pictures' && onLabelAlone(facts) };
 }
 
 /**
@@ -132,7 +156,7 @@ export async function openInPictureReader(
   onStage: (stage: OpenStage) => void = () => {}
 ): Promise<PictureOpenAnswer | null> {
   const here = await deps.pictures.get(book.id);
-  const decision = await decideReader(book, deps);
+  const { decision, automatic, unchecked } = await decide(book, deps);
   // 'unknown' (the book's switch could not be read, or "Automatic" has no word on its pages
   // yet): nothing is ever removed or fetched on a guess. A book whose pages are here opens
   // there as it did last time, any other book as it always did.
@@ -160,6 +184,11 @@ export async function openInPictureReader(
       deps.api.pages(book.id, { signal })
     ]);
   } catch (error) {
+    // "Automatic" chose the picture reader and the pages can't be had now (no connection, or
+    // the server cannot give them): the book opens in the text reader as it always did, from
+    // its copy on this device when there is one. Nothing was changed. Only a book set to the
+    // picture reader itself says why it can't open.
+    if (automatic && !signal.aborted) return null;
     // The server answered that it cannot give this book's pages: say so. Anything else (no
     // connection, cancelled) is the caller's to show, as for any book.
     if (error instanceof LibraryApiError && error.kind === 'server' && !signal.aborted) {
@@ -169,6 +198,10 @@ export async function openInPictureReader(
   }
   if (signal.aborted) return { outcome: { status: 'cancelled' } };
   const pages = storedPages(list);
+  // The check when a book is opened: the label sent it here, and its own file says it is no
+  // picture book (no pages, a whole book in a few documents, mostly text). It stays in the
+  // text reader; the server keeps that answer, so the book's row says so from then on.
+  if (unchecked && (!pages.length || list.pictureBook === false)) return null;
   if (!pages.length) {
     return refused(`This book's file has no pages the picture reader can show. ${SWITCH_HINT}`);
   }

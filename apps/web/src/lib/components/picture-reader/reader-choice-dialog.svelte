@@ -10,6 +10,7 @@
   import { automaticFacts } from '$lib/picture-reader/picture-books';
   import {
     automaticHint,
+    hasPictureLabel,
     BOOK_READERS,
     BOOK_READER_HINTS,
     BOOK_READER_LABELS,
@@ -26,6 +27,8 @@
   export let title = '';
   /** The server's word on the book's pages (CatalogBook.pictureBook), for "Automatic". */
   export let pictureBook: boolean | undefined = undefined;
+  /** The book's tags (the cleanup's picture labels among them), for "Automatic". */
+  export let tags: readonly string[] | undefined = undefined;
   /** What the menu row already knows of the book, so the line under Automatic does not change after opening. */
   export let known: AutomaticFacts | null = null;
   export let resolver: (arg0: BookReader | undefined) => void;
@@ -34,9 +37,10 @@
   let facts: AutomaticFacts = known ?? {
     ruleOn: $pictureBooksAutomatic$,
     pictureBook,
+    labelled: hasPictureLabel(tags),
     hasNotes: false
   };
-  $: void automaticFacts({ id: bookId, pictureBook }).then(
+  $: void automaticFacts({ id: bookId, pictureBook, tags }).then(
     (now) => (facts = { ...now, ruleOn: $pictureBooksAutomatic$ })
   );
   const hintOf = (reader: BookReader, known: AutomaticFacts) =>

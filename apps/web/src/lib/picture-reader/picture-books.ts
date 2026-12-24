@@ -22,6 +22,7 @@ import { getPictureStore, type PictureBook } from './picture-db';
 import {
   bookHasNotes,
   getBookReader,
+  hasPictureLabel,
   type AutomaticFacts,
   type BookReader,
   type ReaderDecision
@@ -202,14 +203,15 @@ export function readerDecision(book: OpenTarget): Promise<ReaderDecision> {
 
 /** What "Automatic" knows of a book now, for the words that explain it. Never rejects. */
 export async function automaticFacts(
-  book: Pick<OpenTarget, 'id' | 'pictureBook'>
+  book: Pick<OpenTarget, 'id' | 'pictureBook' | 'tags'>
 ): Promise<AutomaticFacts> {
   const ruleOn = decisionDeps.ruleOn();
+  const labelled = hasPictureLabel(book.tags);
   let hasNotes: boolean | null = false;
-  if (ruleOn && book.pictureBook === true) {
+  if (ruleOn && (book.pictureBook === true || (book.pictureBook === undefined && labelled))) {
     hasNotes = await decisionDeps.hasNotes(book.id).catch(() => null);
   }
-  return { ruleOn, pictureBook: book.pictureBook, hasNotes };
+  return { ruleOn, pictureBook: book.pictureBook, labelled, hasNotes };
 }
 
 function toInfo(book: BooksDbBookData | undefined): LocalBookInfo | undefined {

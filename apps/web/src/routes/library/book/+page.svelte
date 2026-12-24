@@ -1068,6 +1068,7 @@
                     bookId={book.id}
                     title={book.title}
                     pictureBook={book.pictureBook}
+                    tags={book.tags}
                     {close}
                   />
                 {/if}
