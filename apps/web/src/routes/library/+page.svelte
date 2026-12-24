@@ -26,6 +26,7 @@
     volumeOneText
   } from '$lib/library/store-ratings';
   import LibraryBookRow from '$lib/components/library/library-book-row.svelte';
+  import NothingFound from '$lib/components/library/nothing-found.svelte';
   import LibraryConnect from '$lib/components/library/library-connect.svelte';
   import LibraryGroupCard from '$lib/components/library/library-group-card.svelte';
   import LibraryGroupMenu from '$lib/components/library/library-group-menu.svelte';
@@ -308,6 +309,8 @@
   let nextCursor: string | null = null;
   let loading = false;
   let loadError = '';
+  /** The search to offer when this one found nothing ("Did you mean"); '' = none. */
+  let didYouMean = '';
   /** WP19a: loading the next page failed ("Couldn't load more · Retry"). */
   let moreError = '';
   /** WP19a: the list's sort and what the Sort menu offers here. */
@@ -1594,6 +1597,7 @@
       defaultSort(sortContext, { books: $librarySort$, groups: $libraryGroupSort$ });
     queryInput = appliedQuery;
     queryError = '';
+    didYouMean = '';
     selected = new Set();
     dropStaleSideCounts();
     // WP19b: Home's search button opens the Library with the search box focused.
@@ -1633,6 +1637,32 @@
     return `${offline ? 'offline:' : ''}${$page.url.pathname}${$page.url.search}`;
   }
 
+  /**
+   * "Did you mean": only when the search found nothing, after the empty page shows. An extra:
+   * without an answer (offline, an older server) the page stays as it is.
+   */
+  async function loadDidYouMean(controller: AbortController) {
+    if (!api || offline || !appliedQuery || books.length || groups.length) return;
+    if (loadError || queryError || controller.signal.aborted) return;
+    const filter = collectionFilter();
+    if (collectionId !== null && !filter) return;
+    const by = TABS.find((t) => t.id === tab)?.by ?? null;
+    try {
+      const other = await api.suggestion(
+        {
+          q: appliedQuery,
+          ...(filter ?? { library: appliedLibrary || undefined }),
+          group: group ?? undefined
+        },
+        by && group === null ? by : null,
+        { signal: controller.signal }
+      );
+      if (listController === controller && !controller.signal.aborted) didYouMean = other ?? '';
+    } catch (error) {
+      logger.warn(`Library: no "Did you mean": ${(error as Error).message}`);
+    }
+  }
+
   async function restoreSnapshot(): Promise<boolean> {
     const snap = takeListSnapshot<ListState>(snapshotKey());
     if (!snap) return false;
@@ -1642,6 +1672,8 @@
     moreError = '';
     ({ books, groups, nextCursor, resultCount, listConsumed } = snap.data);
     if (group) void loadGroupInfo(new AbortController().signal);
+    listController = new AbortController();
+    void loadDidYouMean(listController);
     await tick();
     window.scrollTo(0, snap.scrollY);
     return true;
@@ -1895,6 +1927,7 @@
     loading = true;
     loadError = '';
     moreError = '';
+    if (reset) didYouMean = '';
     try {
       // The server only knows book-state changes that reached it.
       if (reset) staleNote = false;
@@ -1992,7 +2025,10 @@
       groups = [];
       nextCursor = null;
     } finally {
-      if (listController === controller) loading = false;
+      if (listController === controller) {
+        loading = false;
+        if (reset) void loadDidYouMean(controller);
+      }
     }
   }
 
@@ -2505,6 +2541,17 @@
       opening = null;
     }
   }
+
+  $: didYouMeanHref = didYouMean
+    ? urlFor({
+        tab,
+        group,
+        q: didYouMean,
+        lib: appliedLibrary,
+        sort: addressSort(),
+        collection: collectionId
+      })
+    : '';
 
   $: emptyText = appliedQuery
     ? `Nothing matches "${appliedQuery}".`
@@ -3214,7 +3261,7 @@
             {/each}
           </div>
         {:else if !loading && !loadError}
-          <p class="py-8 text-c-muted">{emptyText}</p>
+          <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
         {/if}
       {:else if showingGroups}
         {#if groups.length}
@@ -3263,7 +3310,7 @@
             {/each}
           </ul>
         {:else if !loading && !loadError}
-          <p class="py-8 text-c-muted">{emptyText}</p>
+          <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
         {/if}
       {:else if books.length}
         <!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -3355,7 +3402,7 @@
           {/each}
         </ul>
       {:else if !loading && !loadError && !queryError}
-        <p class="py-8 text-c-muted">{emptyText}</p>
+        <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
       {/if}
 
       <!-- WP19a: the next page loads when the end comes near; the button is the fallback

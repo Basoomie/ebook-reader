@@ -19,6 +19,7 @@ import type Database from 'better-sqlite3';
 import type { Worker } from 'worker_threads';
 import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresAnswer, type FiguresJob } from './series-figures';
+import { suggestionCandidates, type Candidate, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewAnswer, type OverviewJob } from './overview';
 import { ownCode, startOwnWorker } from '../own-code';
 
@@ -116,6 +117,25 @@ export class SearchRunner {
         () => void this.stopWorker(new Error('counting the Overview took too long')),
       );
       worker.postMessage({ id, overview: job });
+    });
+  }
+
+  /** "Did you mean" for a search that found nothing (did-you-mean.ts), best first. */
+  suggestions(job: SuggestionJob, timeoutMs = FIGURES_TIMEOUT_MS): Promise<Candidate[]> {
+    if (!this.opts.file) {
+      return Promise.resolve().then(() => suggestionCandidates(this.opts.db, job));
+    }
+    if (this.closed) return Promise.reject(new Error('the search runner is closed'));
+    const worker = this.ensureWorker();
+    const id = this.nextId++;
+    return new Promise<Candidate[]>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.startTimer(
+        id,
+        timeoutMs,
+        () => void this.stopWorker(new Error('looking for a similar search took too long')),
+      );
+      worker.postMessage({ id, suggestions: job });
     });
   }
 
