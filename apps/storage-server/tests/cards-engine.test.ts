@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CallInput, CallResult, ProviderClient } from '../src/ai/providers';
 import { AiRunner } from '../src/ai/runner';
 import type { BookScript } from '../src/audio/book-script';
-import { CardBook, chapterWindows, mergeRanges, pooledPassages } from '../src/cards/book';
+import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
 import { compareModels } from '../src/cards/compare';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
@@ -146,28 +146,6 @@ describe('the book text for the cards', () => {
     ]);
     expect(chapterWindows(book, 300)).toEqual([[0], [1, 2]]);
     expect(chapterWindows(book, 100_000)).toEqual([[0, 1, 2]]);
-  });
-});
-
-describe('the passages of one request', () => {
-  it('hold each piece of the book once, and every card gets the numbers of its own', () => {
-    const book = new CardBook(SCRIPT, 'en');
-    const at = (q: string) => {
-      const { chapter, start, end } = book.find(q, 15)!;
-      return { chapter, start, end };
-    };
-    const nose = at('Breathing through the nose filters');
-    const plugged = at('the author plugged his nose for ten days');
-    const perfect = at('The perfect breath is 5.5 seconds in');
-    const { passages, of } = pooledPassages(
-      book,
-      [[nose], [perfect, plugged], [plugged], [{ ...perfect, chars: 3 }]],
-      60,
-    );
-    // The two places of chapter 0 overlap with their surroundings: one passage, sent once.
-    expect(passages).toHaveLength(2);
-    expect(passages[0]).toContain('filters and warms the air! In the Stanford experiment');
-    expect(of).toEqual([[1], [1, 2], [1], [2]]);
   });
 });
 

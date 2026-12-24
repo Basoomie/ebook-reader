@@ -19,7 +19,7 @@
  */
 import { createHash } from 'crypto';
 import { evidenceForm } from '../ai/evidence-check';
-import { passagesOf, pooledPassages, type CardBook, type Span } from './book';
+import { passagesOf, type CardBook } from './book';
 import type {
   AnswerEvidence,
   AnswerStatus,
@@ -775,15 +775,18 @@ function batches<T>(list: T[], size: number): T[][] {
   return out;
 }
 
-/** The places a card rests on: its facts' quotes, and where its other names and numbers stand. */
-function cardSpans(c: Card, byId: Map<string, Fact>, o: CardOptions): Span[] {
-  return [
-    ...c.cites.map((id) => {
-      const { chapter, start, end } = byId.get(id)!;
-      return { chapter, start, end };
-    }),
-    ...c.mentions.map((m) => ({ ...m, chars: o.mentionChars })),
-  ];
+function cardPassages(book: CardBook, c: Card, byId: Map<string, Fact>, o: CardOptions): string[] {
+  return passagesOf(
+    book,
+    [
+      ...c.cites.map((id) => {
+        const { chapter, start, end } = byId.get(id)!;
+        return { chapter, start, end };
+      }),
+      ...c.mentions.map((m) => ({ ...m, chars: o.mentionChars })),
+    ],
+    o.passageChars,
+  );
 }
 
 export function answerParts(
@@ -794,21 +797,17 @@ export function answerParts(
   o: CardOptions,
 ): { key: string; evidence: AnswerEvidence }[] {
   const byId = new Map(facts.map((f) => [f.id, f]));
-  return batches(cards, o.perRequest).map((part, i) => {
-    const { passages, of } = pooledPassages(
-      book,
-      part.map((c) => cardSpans(c, byId, o)),
-      o.passageChars,
-    );
-    return {
-      key: `a${i}`,
-      evidence: {
-        title,
-        passages,
-        questions: part.map((c, k) => ({ id: c.id, front: c.front, passages: of[k] })),
-      },
-    };
-  });
+  return batches(cards, o.perRequest).map((part, i) => ({
+    key: `a${i}`,
+    evidence: {
+      title,
+      questions: part.map((c) => ({
+        id: c.id,
+        front: c.front,
+        passages: cardPassages(book, c, byId, o),
+      })),
+    },
+  }));
 }
 
 export type OtherAnswers = Map<string, { status: AnswerStatus; answer: string }>;
@@ -840,21 +839,16 @@ export function judgeParts(
   return batches(
     cards.filter((c) => other.has(c.id)),
     o.perRequest,
-  ).map((part, i) => {
-    const { passages, of } = pooledPassages(
-      book,
-      part.map((c) => cardSpans(c, byId, o)),
-      o.passageChars,
-    );
-    return {
-      key: `j${i}`,
-      evidence: {
-        title,
-        passages,
-        cards: part.map((c, k) => ({ ...judgeCard(c, other), passages: of[k] })),
-      },
-    };
-  });
+  ).map((part, i) => ({
+    key: `j${i}`,
+    evidence: {
+      title,
+      cards: part.map((c) => ({
+        ...judgeCard(c, other),
+        passages: cardPassages(book, c, byId, o),
+      })),
+    },
+  }));
 }
 
 /** A refused card, its line in `leftOut`, and what was off in full (the other reader's answers too). */

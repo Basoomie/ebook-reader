@@ -208,7 +208,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     const conf = CARD_SETUPS[setup];
     const models = (
       job
-        ? [...compared, ...(job === 'rewrite' ? [CARD_SETUPS.best.checker] : [])]
+        ? [...compared, ...(job === 'rewrite' ? [CARD_SETUPS.best.checker] : [])] // the rewritten cards' checker
         : [
             ...new Set([
               ...conf.read,
@@ -296,9 +296,17 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     mkdirSync(out, { recursive: true });
     try {
       if (job) {
-        const results = (await compareModels(deps, theBook, job, models, input, o, progress)).map(
-          ({ asked, ...r }) => ({ ...r, costs: askedMetrics(cdb, asked) }),
-        );
+        const results = (
+          await compareModels(
+            deps,
+            theBook,
+            job,
+            compared.map((r) => modelOfRole(r)),
+            input,
+            o,
+            progress,
+          )
+        ).map(({ asked, ...r }) => ({ ...r, costs: askedMetrics(cdb, asked) }));
         const text = JSON.stringify({ title, job, options: o, input, results }, null, 1);
         writeFileSync(`${base}.json`, text);
         end('done', null, text);

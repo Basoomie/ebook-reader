@@ -726,9 +726,7 @@ function extraTexts(c: { explanation: string; example: string; context: string }
 
 export interface AnswerEvidence {
   title: string;
-  /** Every passage of the request once; a question names its own by number (from 1). */
-  passages: string[];
-  questions: { id: string; front: string; passages: number[] }[];
+  questions: { id: string; front: string; passages: string[] }[];
 }
 
 export type AnswerStatus = 'answered' | 'not_in_passage' | 'unclear_question' | 'several_answers';
@@ -745,12 +743,12 @@ function passageBlock(passages: string[]): string {
 
 export const ANSWER_SPEC: AiStageSpec<AnswerEvidence, ModelRole> = {
   stage: 'cards.answer',
-  promptVersion: `${CHANGED_VERSION}.${EFFORT}`,
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `You get numbered passages from a non-fiction book, then questions about it, each with the numbers of its passages. Answer each question from its own passages alone, as briefly as the passages allow, in the book's language. Use nothing you know from elsewhere, even when you know the answer.
+  system: `You get questions about a non-fiction book, each with passages from the book. Answer each question from its passages alone, as briefly as the passages allow, in the book's language. Use nothing you know from elsewhere, even when you know the answer.
 status: answered (the passages answer it); not_in_passage (they don't: leave the answer empty); unclear_question (the question can't be understood on its own: it points at something it doesn't name); several_answers (the passages give several different right answers to it: give them all).`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${passageBlock(e.passages)}\n\n---\n\nTHE QUESTIONS:\n\n${e.questions.map((q) => `QUESTION ${q.id}: ${q.front}\nITS PASSAGES: ${q.passages.join(', ')}`).join('\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.questions.map((q) => `QUESTION ${q.id}: ${q.front}\n${passageBlock(q.passages)}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -821,9 +819,7 @@ export interface JudgeCard {
 }
 export interface JudgeEvidence {
   title: string;
-  /** Every passage of the request once; a card names its own by number (from 1). */
-  passages: string[];
-  cards: (JudgeCard & { passages: number[] })[];
+  cards: (JudgeCard & { passages: string[] })[];
 }
 export interface JudgeVerdict {
   id: string;
@@ -907,12 +903,12 @@ function parseJudge(raw: unknown): Record<string, unknown> | null {
 
 export const JUDGE_SPEC: AiStageSpec<JudgeEvidence, ModelRole> = {
   stage: 'cards.judge',
-  promptVersion: `${CHANGED_VERSION}.${EFFORT}`,
+  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `You check flashcards made from a non-fiction book. You get numbered passages from the book, then the cards. For each card you get its question, its answer, its extra texts, the answer another reader gave from its passages alone, and the numbers of its passages (a short one may be there only to show who or what a name on the card is). Judge a card from its own passages.
+  system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book (a short one may be there only to show who or what a name on the card is).
 ${JUDGE_RULES}`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${passageBlock(e.passages)}\n\n---\n\nTHE CARDS:\n\n${e.cards.map((c) => `${judgeCardBlock(c)}\nITS PASSAGES: ${c.passages.join(', ')}`).join('\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.cards.map((c) => `${judgeCardBlock(c)}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
   schema: judgeSchema,
   schemaName: 'card_verdicts',
   parseAnswer: parseJudge,
