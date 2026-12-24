@@ -107,6 +107,19 @@ describe('fromPublisher: an anti-harem blurb', () => {
   });
 });
 
+describe('fromPublisher: 百合 in a name', () => {
+  const yuri = (description: string) =>
+    catalogTerms({ categories: [], description, wikiGenre: null, mal: null, ani: null }).has(
+      'yuri',
+    );
+  it('is no genre (夜王 6, 犬火の兄弟); the word itself is', () => {
+    expect(yuri('沙耶と小百合…二人の女の人生とそれぞれの派閥の行く末が絡み合い')).toBe(false);
+    expect(yuri('『ライカの星』の吉田真百合が次に挑むのは、兄弟の悲しき')).toBe(false);
+    expect(yuri('海辺の町を舞台にした青春百合漫画の第3巻です。')).toBe(true);
+    expect(yuri('原百合子が描く百合アンソロジー')).toBe(true);
+  });
+});
+
 describe('catalogTerms: school', () => {
   it("never from MyAnimeList and AniList (クレヨンしんちゃん's kindergarten)", () => {
     const t = catalogTerms({

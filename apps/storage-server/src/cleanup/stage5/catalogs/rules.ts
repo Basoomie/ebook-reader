@@ -45,6 +45,8 @@ const DESCRIPTION_WORDS: Rule[] = [
   [/[にへ]転生|転生(し|す|さ|者|先|後|前|二|回|ライフ|生活|物語|ファンタジー)/, ['reincarnation']],
   [/ハーレム/, ['harem']],
 ];
+/** A person's name that holds 百合 (夜王 6's 小百合, the author 吉田真百合, 百合若大臣): no genre. */
+const YURI_IN_A_NAME = /[小早真紗茉]百合|百合[子香恵絵奈若]/gu;
 /** The category every manga carries; it says nothing about the story. */
 const GENERIC_CATEGORY = /コミック・ラノベ・BL|コミック・アニメ・BL/;
 
@@ -118,7 +120,7 @@ export function fromPublisher(
   const cats = categories.filter((c) => !GENERIC_CATEGORY.test(c)).join(' ');
   // A blurb that calls the book anti-harem names a harem only to set it apart (霜月さんはモブが好き:
   // 「アンチハーレム青春ラブコメ」, the harem is another character's): none of its ハーレム count.
-  const raw = (description ?? '').replace(/『[^』]*』/g, '');
+  const raw = (description ?? '').replace(/『[^』]*』/g, '').replace(YURI_IN_A_NAME, '');
   const desc = /アンチハーレム/.test(raw) ? raw.replace(/ハーレム/g, '') : raw;
   return new Set([...fromWords(WORDS, cats), ...fromWords(DESCRIPTION_WORDS, desc)]);
 }
