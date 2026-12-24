@@ -185,14 +185,34 @@ const idsOf = (v: unknown): Record<string, string> => {
   return o;
 };
 
+/** The store ids that say two Calibre books are copies of one book (one of them held alike). */
+const COPY_IDS = ['isbn', 'amazon_jp', 'bookwalker'];
+
+/**
+ * Copies of one book whose shared 読書メーター listing moves (the Bookmeter links card): every one
+ * of them holds the same listing now, and the same ISBN, Amazon or BOOK☆WALKER id, and no two
+ * hold different ISBNs. Moving them together gives no book a record it didn't share before.
+ */
+export function copiesMove(olds: readonly unknown[]): boolean {
+  const ids = olds.map(idsOf);
+  const same = (k: string) => !!ids[0]?.[k] && ids.every((o) => o[k] === ids[0][k]);
+  if (ids.length < 2 || !same('bookmeter') || !COPY_IDS.some(same)) return false;
+  return new Set(ids.map((o) => o.isbn).filter(Boolean)).size <= 1;
+}
+
 /**
  * Rules 28, across the books of a library: one store record never goes to two books (six
  * 「今日から俺はロリのヒモ!」 files with no number each took volume 1's Amazon, ISBN, RanobeDB and
  * 読書メーター ids, its number and its description). A store id the proposals would add to two
  * or more books holds every record value of those books; a person a page of the work credits
  * only with design (エイルン's 合本: メカデザイン) is not added to the work's other volumes either.
+ * `listingMoves` (the Bookmeter links card's own changes): copies of one book that share their
+ * listing already may move to the better one together (copiesMove).
  */
-export function crossBookHolds(rows: readonly OpenProposal[]): Map<number, string> {
+export function crossBookHolds(
+  rows: readonly OpenProposal[],
+  opts: { listingMoves?: boolean } = {},
+): Map<number, string> {
   const holders = new Map<string, Set<string>>();
   for (const r of rows) {
     if (r.field !== 'identifiers') continue;
@@ -207,7 +227,14 @@ export function crossBookHolds(rows: readonly OpenProposal[]): Map<number, strin
   }
   const shared = new Map<string, string>();
   for (const [key, s] of holders)
-    if (s.size > 1)
+    if (
+      s.size > 1 &&
+      !(
+        opts.listingMoves &&
+        key.startsWith('bookmeter:') &&
+        copiesMove(rows.filter((r) => r.field === 'identifiers' && s.has(r.uuid)).map((r) => r.old))
+      )
+    )
       for (const u of s) if (!shared.has(u)) shared.set(u, `${key} (${s.size} books)`);
   const design = new Set<string>();
   for (const r of rows) {

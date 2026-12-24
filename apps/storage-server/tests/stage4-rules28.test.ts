@@ -154,6 +154,23 @@ describe('rules 28: across books', () => {
     expect([...withAuthors.keys()].sort()).toEqual([1, 2, 4, 5, 7]);
   });
 
+  it('copies of one book move off the listing they share together, only for the Bookmeter links card', () => {
+    // 真夜中ハートチューン 4, twice in manga-library (439 and 2860, 2026-12-23).
+    const move = (id: number, uuid: string, old: Record<string, string>): OpenProposal => ({
+      ...ids(id, uuid, { ...old, bookmeter: '21950439' }),
+      old,
+    });
+    const a = { bookmeter: '22033530', isbn: '9784065357774', amazon_jp: 'B0D6679RK9' };
+    const held = (b: Record<string, string>) =>
+      crossBookHolds([move(1, 'a', a), move(2, 'b', b)], { listingMoves: true }).size;
+    expect(held({ ...a, jdcn: '06A0' })).toBe(0);
+    expect(crossBookHolds([move(1, 'a', a), move(2, 'b', a)]).size).toBe(2);
+    // Another listing before, another ISBN, or nothing else in common: still held.
+    expect(held({ ...a, bookmeter: '1' })).toBe(2);
+    expect(held({ ...a, isbn: '9784065387061' })).toBe(2);
+    expect(held({ bookmeter: a.bookmeter })).toBe(2);
+  });
+
   it("a person a page of the work credits only with design isn't added to other volumes", () => {
     const rows: OpenProposal[] = [
       {

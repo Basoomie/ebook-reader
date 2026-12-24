@@ -627,6 +627,7 @@ export class Stage2Batches {
   /**
    * Rules 28 (stage 4): the automatic proposals about to be planned that would give one store
    * record to two or more books are held for review (rules28.ts crossBookHolds), and left out.
+   * The Bookmeter links card's plan moves copies of one book off the listing they share together.
    */
   private holdCrossBook<
     R extends {
@@ -637,7 +638,7 @@ export class Stage2Batches {
       new_json: string | null;
       evidence_json: string | null;
     },
-  >(rows: R[]): R[] {
+  >(rows: R[], analysisId?: string): R[] {
     const holds = crossBookHolds(
       rows.map((r) => ({
         id: r.id,
@@ -648,6 +649,7 @@ export class Stage2Batches {
         new: r.new_json ? (JSON.parse(r.new_json) as unknown) : null,
         evidence: r.evidence_json ? (JSON.parse(r.evidence_json) as Record<string, unknown>) : null,
       })),
+      { listingMoves: analysisId?.startsWith('bookmeter-listing:') },
     );
     if (!holds.size) return rows;
     const hold = this.db.prepare(
@@ -731,7 +733,7 @@ export class Stage2Batches {
     }[];
     // Rules 28: one store record never goes to two books, also when a book was proposed again
     // after the series step's own hold (new arrivals).
-    if (this.stage === 4) rows = this.holdCrossBook(rows);
+    if (this.stage === 4) rows = this.holdCrossBook(rows, opts.analysisId);
     if (this.stage === 5 && rows.length > 0 && !isMangaLibrary(this.db, libraryId))
       arrivalManga = await this.arrivalMangaCache.books(
         this.db,
