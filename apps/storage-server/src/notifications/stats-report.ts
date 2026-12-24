@@ -195,13 +195,26 @@ export function periodSummary(input: StatsInput, period: StatsPeriod): StatsSumm
 
 const MINUS = '−';
 
-export type LineKey = 'chars' | 'seconds' | 'speed' | 'lookups' | 'words' | 'wordSpeed';
+export type LineKey =
+  | 'chars'
+  | 'seconds'
+  | 'speed'
+  | 'lookups'
+  | 'words'
+  | 'wordSpeed'
+  | 'pages'
+  | 'pageSpeed';
 export const LINE_KEYS: LineKey[] = ['chars', 'seconds', 'speed', 'lookups'];
 /**
  * English library part G: the lines of books counted in words, after Speed, only when the period
  * has word reading (the characters lines are then the character books' alone).
  */
 export const WORD_LINE_KEYS: LineKey[] = ['words', 'wordSpeed'];
+/**
+ * Picture reader: the lines of reading counted in pages, before Lookups, only when the period
+ * has any (a message without it is exactly as before).
+ */
+export const PAGE_LINE_KEYS: LineKey[] = ['pages', 'pageSpeed'];
 const LINE_LABEL: Record<LineKey, string> = {
   chars: 'Characters',
   seconds: 'Reading time',
@@ -209,12 +222,21 @@ const LINE_LABEL: Record<LineKey, string> = {
   lookups: 'Lookups',
   words: 'Words',
   wordSpeed: 'Words per minute',
+  pages: 'Pages',
+  pageSpeed: 'Pages an hour',
 };
 
-/** The message's lines: the word lines only when the period has word reading. */
+/** The message's lines: the word and page lines only when the period has such reading. */
 export function lineKeys(current: StatsSummary): LineKey[] {
-  if (current.words === undefined) return LINE_KEYS;
-  return ['chars', 'seconds', 'speed', ...WORD_LINE_KEYS, 'lookups'];
+  if (current.words === undefined && current.pages === undefined) return LINE_KEYS;
+  return [
+    'chars',
+    'seconds',
+    'speed',
+    ...(current.words === undefined ? [] : WORD_LINE_KEYS),
+    ...(current.pages === undefined ? [] : PAGE_LINE_KEYS),
+    'lookups',
+  ];
 }
 
 /**
@@ -236,11 +258,12 @@ export function formatValue(key: LineKey, value: number): string {
   if (key === 'seconds') return stats.formatDuration(value);
   if (key === 'speed') return value ? `${stats.formatNumber(value)} / h` : '–';
   if (key === 'wordSpeed') return value ? `${stats.formatNumber(value)} wpm` : '–';
+  if (key === 'pageSpeed') return value ? `${stats.formatNumber(value)} pages / h` : '–';
   return stats.formatNumber(value);
 }
 
 export function changeOf(key: LineKey, cur: number, prev: number): Change {
-  if ((key === 'speed' || key === 'wordSpeed') && (!cur || !prev)) {
+  if ((key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed') && (!cur || !prev)) {
     return !cur ? { kind: 'none' } : { kind: 'speed-new' };
   }
   const diff = cur - prev;
@@ -253,7 +276,9 @@ export function changeOf(key: LineKey, cur: number, prev: number): Change {
         ? `${stats.formatNumber(Math.abs(diff))} / h`
         : key === 'wordSpeed'
           ? `${stats.formatNumber(Math.abs(diff))} wpm`
-          : stats.formatNumber(Math.abs(diff));
+          : key === 'pageSpeed'
+            ? `${stats.formatNumber(Math.abs(diff))} pages / h`
+            : stats.formatNumber(Math.abs(diff));
   if (!prev) return { kind: 'new', sign, amount };
   const pct = (Math.abs(diff) / prev) * 100;
   return { kind: 'percent', sign, amount, percent: pct < 1 ? '<1' : String(Math.round(pct)) };
@@ -312,7 +337,7 @@ export function previousTitle(period: StatsPeriod, previous: StatsPeriod): strin
 }
 
 export function noReading(s: StatsSummary): boolean {
-  return s.chars === 0 && s.seconds === 0 && s.lookups === 0;
+  return s.chars === 0 && s.seconds === 0 && s.lookups === 0 && !s.pages;
 }
 
 export function statsLink(period: StatsPeriod): string {

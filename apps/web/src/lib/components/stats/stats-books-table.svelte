@@ -39,12 +39,13 @@
   );
   const dispatch = createEventDispatcher<{ pick: string }>();
 
-  type Key = 'title' | 'seconds' | 'chars' | 'words' | 'speed' | 'lookups';
+  type Key = 'title' | 'seconds' | 'chars' | 'words' | 'pages' | 'speed' | 'lookups';
   const COLUMNS: { key: Key; label: string; wide?: boolean }[] = [
     { key: 'title', label: 'Book' },
     { key: 'seconds', label: 'Time' },
     { key: 'chars', label: 'Characters' },
     { key: 'words', label: 'Words' },
+    { key: 'pages', label: 'Pages' },
     { key: 'speed', label: 'Speed', wide: true },
     { key: 'lookups', label: 'Lookups', wide: true }
   ];
@@ -53,13 +54,37 @@
    * book's speed is words per minute, its characters "–".
    */
   $: hasWords = rows.some((r) => r.words !== undefined);
-  $: columns = hasWords ? COLUMNS : COLUMNS.filter((c) => c.key !== 'words');
+  /**
+   * Picture reader: the Pages column only when a book read there is listed; such a book's speed
+   * is pages an hour, its characters those of its pages' text ("–" without any).
+   */
+  $: hasPages = rows.some((r) => r.pages !== undefined);
+  $: columns = COLUMNS.filter(
+    (c) => (hasWords || c.key !== 'words') && (hasPages || c.key !== 'pages')
+  );
   const valueOf = (r: StatsBookRow, key: Exclude<Key, 'title'>) =>
     key === 'words'
       ? (r.words ?? -1)
-      : key === 'speed' && r.wordSpeed !== undefined
-        ? r.wordSpeed
-        : r[key];
+      : key === 'pages'
+        ? (r.pages ?? -1)
+        : key === 'speed' && r.pageSpeed !== undefined
+          ? r.pageSpeed
+          : key === 'speed' && r.wordSpeed !== undefined
+            ? r.wordSpeed
+            : key === 'chars' && r.pages !== undefined
+              ? (r.pageChars ?? 0)
+              : r[key];
+
+  /** A book's speed in its own unit: pages an hour, words per minute, or characters an hour. */
+  function speedText(row: StatsBookRow): string {
+    if (row.pageSpeed !== undefined) {
+      return row.pageSpeed ? `${formatNumber(row.pageSpeed)} pages / h` : '–';
+    }
+    if (row.wordSpeed !== undefined) {
+      return row.wordSpeed ? `${formatNumber(row.wordSpeed)} wpm` : '–';
+    }
+    return row.speed ? formatNumber(row.speed) : '–';
+  }
 
   let sortKey: Key = 'seconds';
   let descending = true;
@@ -199,7 +224,13 @@
             <td class="c-num">{formatDuration(row.seconds)}</td>
             <td class="c-num">
               <span class="inline-flex items-center justify-end gap-2">
-                {row.words !== undefined ? '–' : formatNumber(row.chars)}
+                {row.pages !== undefined
+                  ? row.pageChars
+                    ? formatNumber(row.pageChars)
+                    : '–'
+                  : row.words !== undefined
+                    ? '–'
+                    : formatNumber(row.chars)}
                 <span
                   class="c-share hidden sm:inline-block"
                   style:width="{Math.round((row.chars / maxChars) * 48)}px"
@@ -212,15 +243,12 @@
                 >{row.words !== undefined ? formatNumber(row.words) : '–'}</td
               >
             {/if}
-            <td class="c-num c-wide"
-              >{row.wordSpeed !== undefined
-                ? row.wordSpeed
-                  ? `${formatNumber(row.wordSpeed)} wpm`
-                  : '–'
-                : row.speed
-                  ? formatNumber(row.speed)
-                  : '–'}</td
-            >
+            {#if hasPages}
+              <td class="c-num" data-testid="stats-book-pages"
+                >{row.pages !== undefined ? formatNumber(row.pages) : '–'}</td
+              >
+            {/if}
+            <td class="c-num c-wide">{speedText(row)}</td>
             <td class="c-num c-wide">{formatNumber(row.lookups)}</td>
           </tr>
         {:else}

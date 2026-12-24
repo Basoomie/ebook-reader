@@ -16,8 +16,11 @@ import {
   type StatsPeriod
 } from '$lib/stats/periods';
 import {
+  emptyPageTotals,
   emptyWordTotals,
+  pageSpeed,
   wordSpeed,
+  type PageTotals,
   type StatsSummary,
   type StatsView,
   type WordTotals
@@ -132,13 +135,17 @@ export type SummaryKey =
   | 'daysRead'
   /** English library part G: books counted in words (absent from a summary without them). */
   | 'words'
-  | 'wordSpeed';
+  | 'wordSpeed'
+  /** Picture reader: pages (absent from a summary without reading there). */
+  | 'pages'
+  | 'pageSpeed';
 
 /** How a total is written on its tile. */
 export function formatSummaryValue(key: SummaryKey, value: number): string {
   if (key === 'seconds') return formatDuration(value);
   if (key === 'speed') return value ? `${formatNumber(value)} / h` : '–';
   if (key === 'wordSpeed') return value ? `${formatNumber(value)} wpm` : '–';
+  if (key === 'pageSpeed') return value ? `${formatNumber(value)} pages / h` : '–';
   return formatNumber(value);
 }
 
@@ -162,7 +169,7 @@ export function changeLine(
 ): string | null {
   const cur = summaryValue(current, key);
   const prev = summaryValue(previous, key);
-  if ((key === 'speed' || key === 'wordSpeed') && (!cur || !prev)) {
+  if ((key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed') && (!cur || !prev)) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
@@ -175,7 +182,9 @@ export function changeLine(
         ? `${formatNumber(Math.abs(diff))} / h`
         : key === 'wordSpeed'
           ? `${formatNumber(Math.abs(diff))} wpm`
-          : formatNumber(Math.abs(diff));
+          : key === 'pageSpeed'
+            ? `${formatNumber(Math.abs(diff))} pages / h`
+            : formatNumber(Math.abs(diff));
   if (!prev) return `${sign}${amount} vs ${against} (none then)`;
   const percent = (Math.abs(diff) / prev) * 100;
   const pct = percent < 1 ? '<1' : String(Math.round(percent));
@@ -185,7 +194,15 @@ export function changeLine(
 // ---------------------------------------------------------------------------------
 // Charts
 
-export type ChartMeasure = 'chars' | 'time' | 'speed' | 'lookups' | 'words' | 'wordSpeed';
+export type ChartMeasure =
+  | 'chars'
+  | 'time'
+  | 'speed'
+  | 'lookups'
+  | 'words'
+  | 'wordSpeed'
+  | 'pages'
+  | 'pageSpeed';
 
 export const CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
   { measure: 'chars', label: 'Characters' },
@@ -203,8 +220,16 @@ export const WORD_CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
   { measure: 'wordSpeed', label: 'Words per minute' }
 ];
 
+/** Picture reader: the measures offered only when the reading shown has pages read there. */
+export const PAGE_CHART_MEASURES: { measure: ChartMeasure; label: string }[] = [
+  { measure: 'pages', label: 'Pages' },
+  { measure: 'pageSpeed', label: 'Pages an hour' }
+];
+
 export function chartMeasureFromParam(value: string | null): ChartMeasure {
-  return [...CHART_MEASURES, ...WORD_CHART_MEASURES].some((m) => m.measure === value)
+  return [...CHART_MEASURES, ...WORD_CHART_MEASURES, ...PAGE_CHART_MEASURES].some(
+    (m) => m.measure === value
+  )
     ? (value as ChartMeasure)
     : 'chars';
 }
@@ -213,9 +238,14 @@ export function chartMeasureFromParam(value: string | null): ChartMeasure {
 export function measureOf(
   totals: StatTotals,
   measure: ChartMeasure,
-  words?: WordTotals | null
+  words?: WordTotals | null,
+  pages?: PageTotals | null
 ): number | null {
   switch (measure) {
+    case 'pages':
+      return pages?.pages ?? 0;
+    case 'pageSpeed':
+      return pages && pages.speedSeconds > 0 ? pageSpeed(pages) : null;
     case 'words':
       return Math.round(words?.words ?? 0);
     case 'wordSpeed':
@@ -237,6 +267,7 @@ export function formatMeasure(measure: ChartMeasure, value: number | null): stri
   if (measure === 'time') return formatDuration(value);
   if (measure === 'speed') return `${formatNumber(value)} / h`;
   if (measure === 'wordSpeed') return `${formatNumber(value)} wpm`;
+  if (measure === 'pageSpeed') return `${formatNumber(value)} pages / h`;
   return formatNumber(value);
 }
 
@@ -318,6 +349,26 @@ function sumWordDays(days: Map<string, WordTotals>, keys: string[]): WordTotals 
   return out;
 }
 
+function addPagesInto(sum: PageTotals, p: PageTotals | undefined) {
+  if (!p) return;
+  sum.pages += p.pages;
+  sum.chars += p.chars;
+  sum.speedSeconds += p.speedSeconds;
+  sum.speedPages += p.speedPages;
+}
+
+/** Picture reader: the page totals of some days (null when none of them has any). */
+function sumPageDays(days: Map<string, PageTotals>, keys: string[]): PageTotals | null {
+  let out: PageTotals | null = null;
+  for (const key of keys) {
+    const p = days.get(key);
+    if (!p) continue;
+    out ??= emptyPageTotals();
+    addPagesInto(out, p);
+  }
+  return out;
+}
+
 function addWordsInto(sum: WordTotals, w: WordTotals | undefined) {
   if (!w) return;
   sum.words += w.words;
@@ -351,8 +402,14 @@ export function periodChart(
   if (c.state === 'future') return null;
   const days = view.heatmapDays;
   const wordDays = view.heatmapWords ?? new Map<string, WordTotals>();
+  const pageDays = view.heatmapPages ?? new Map<string, PageTotals>();
   const value = (keys: string[]) =>
-    measureOf(sumDays(days, keys), measure, sumWordDays(wordDays, keys));
+    measureOf(
+      sumDays(days, keys),
+      measure,
+      sumWordDays(wordDays, keys),
+      sumPageDays(pageDays, keys)
+    );
   const curFrom = c.period.from as string;
   const prevFrom = c.previous.from as string;
   const buckets: ChartBucket[] = [];
@@ -415,6 +472,8 @@ export function periodChart(
   const prevSum = emptyTotals();
   const curWords = emptyWordTotals();
   const prevWords = emptyWordTotals();
+  const curPages = emptyPageTotals();
+  const prevPages = emptyPageTotals();
   for (let i = 0; i < length; i += 1) {
     const cur = curDays[i] ?? null;
     const prev = prevDays[i] ?? null;
@@ -423,12 +482,14 @@ export function periodChart(
     if (cur && cur <= today) {
       addInto(curSum, days.get(cur));
       addWordsInto(curWords, wordDays.get(cur));
-      running.current.push(measureOf(curSum, measure, curWords));
+      addPagesInto(curPages, pageDays.get(cur));
+      running.current.push(measureOf(curSum, measure, curWords, curPages));
     } else running.current.push(null);
     if (prev) {
       addInto(prevSum, days.get(prev));
       addWordsInto(prevWords, wordDays.get(prev));
-      running.previous.push(measureOf(prevSum, measure, prevWords));
+      addPagesInto(prevPages, pageDays.get(prev));
+      running.previous.push(measureOf(prevSum, measure, prevWords, prevPages));
     } else running.previous.push(null);
     const tickDay = cur ?? prev;
     running.ticks.push(tickDay ? runningTick(c.kind, tickDay) : '');

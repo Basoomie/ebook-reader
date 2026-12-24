@@ -145,7 +145,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '漫画',
     title: 'Picture books',
     description:
-      'For manga and other books made of pictures, read in the picture reader. A book opens there when its own page says so: “This book opens in”, under Reader.',
+      'For manga and other books made of pictures, read in the picture reader. A book opens there when it is set to: “Opens in” in the ⋯ menu on the book’s page, or “Open in the picture reader” in the reader’s menu.',
     keywords: 'manga comic picture image pages picture reader'
   },
   // Library (calibre-metadata-display.md): Look, Book page, Links, Downloading books.
@@ -1771,7 +1771,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'stats-tracker',
     title: 'Count the rest of the book when finished',
     description:
-      'Adds the characters between your place and the end of the book to the statistics.',
+      'Adds the characters (in the picture reader: the pages) between your place and the end of the book to the statistics.',
     keywords: 'update on completion',
     parent: 'stats-enabled'
   },

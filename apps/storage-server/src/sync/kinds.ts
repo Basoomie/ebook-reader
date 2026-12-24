@@ -1002,6 +1002,8 @@ export const STAT_SESSION_SOURCES = ['tracker', 'completion'] as const;
 const MAX_SESSION_SECONDS = 2 * 86_400;
 const MAX_SESSION_CHARS = 10_000_000;
 const MAX_SESSION_LOOKUPS = 1_000_000;
+/** Picture reader: pages one session may claim (a book's list holds far fewer). */
+const MAX_SESSION_PAGES = 1_000_000;
 
 /** id <bookId>:<deviceId>:<sessionUuid> (the book is in the id, like highlights). */
 export function parseStatSessionId(
@@ -1038,6 +1040,9 @@ function timestamp(value: unknown, field: string): number {
  *   readThroughId  the book's current read-through when it started (null = the first)
  *   source         tracker | completion ("Complete Book" adding the characters left:
  *                  characters only, never time or speed)
+ *   pages          picture reader only (docs/design/picture-reader.md section 7): pages
+ *                  turned. A session that has it is counted in pages; one without it is
+ *                  stored exactly as before.
  */
 const statSessionKind: KindSpec = {
   policy: () => 'owner',
@@ -1065,6 +1070,8 @@ const statSessionKind: KindSpec = {
     if (source === 'completion' && (seconds !== 0 || lookups !== 0)) {
       throw new RecordError('invalid_data', 'a completion session has characters only');
     }
+    const pages =
+      obj.pages === undefined ? undefined : boundedWhole(obj.pages, 'pages', MAX_SESSION_PAGES);
     const readThroughId = obj.readThroughId ?? null;
     if (readThroughId !== null) {
       const rt = typeof readThroughId === 'string' ? parseReadThroughId(readThroughId) : null;
@@ -1084,6 +1091,7 @@ const statSessionKind: KindSpec = {
         readThroughId,
         source,
         closed: bool(obj.closed, 'closed'),
+        ...(pages === undefined ? {} : { pages }),
       },
     };
   },
@@ -1128,8 +1136,12 @@ const statSessionFixKind: KindSpec = {
       out.seconds = boundedWhole(obj.seconds, 'seconds', MAX_SESSION_SECONDS);
     }
     if (obj.chars !== undefined) out.chars = boundedWhole(obj.chars, 'chars', MAX_SESSION_CHARS);
+    if (obj.pages !== undefined) out.pages = boundedWhole(obj.pages, 'pages', MAX_SESSION_PAGES);
     if (!Object.keys(out).length) {
-      throw new RecordError('invalid_data', 'a fix needs excluded, deleted, seconds or chars');
+      throw new RecordError(
+        'invalid_data',
+        'a fix needs excluded, deleted, seconds, chars or pages',
+      );
     }
     return { bookId: parsed.bookId, data: out };
   },

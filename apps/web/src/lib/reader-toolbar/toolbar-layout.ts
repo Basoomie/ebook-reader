@@ -31,7 +31,9 @@ export interface BottomEntry {
  * "Defaults").
  *
  * A button added in a later version goes at the END of this list as `hidden` (decision 7),
- * so no device's bar changes on its own.
+ * so no device's bar changes on its own. The one exception is `otherReader` (picture reader,
+ * decision 16: the user asked for the book's choice of reader in the reader's menu): it is a
+ * menu entry on every device, also where the stored list is older than it.
  */
 export const TOP_DEFAULT: readonly TopEntry[] = Object.freeze([
   { id: 'toc', place: 'bar' },
@@ -61,7 +63,8 @@ export const TOP_DEFAULT: readonly TopEntry[] = Object.freeze([
   { id: 'bookStatus', place: 'hidden' },
   { id: 'addToCollection', place: 'hidden' },
   { id: 'zen', place: 'hidden' },
-  { id: 'library', place: 'hidden' }
+  { id: 'library', place: 'hidden' },
+  { id: 'otherReader', place: 'menu' }
 ] as const satisfies readonly { id: string; place: TopPlace }[]);
 
 export type TopId =
@@ -92,7 +95,8 @@ export type TopId =
   | 'bookStatus'
   | 'addToCollection'
   | 'zen'
-  | 'library';
+  | 'library'
+  | 'otherReader';
 
 export const TOP_IDS: readonly TopId[] = TOP_DEFAULT.map(({ id }) => id);
 
@@ -138,8 +142,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * What the top bar shows from a stored list: known ids in stored order (an id counts the
  * first time it appears), unknown ids and invalid places ignored, and every known id the
- * list lacks added at the end as hidden (decision 7). Anything but an array reads as the
- * defaults. The menu button, the readout and the gap are never menu entries: 'menu' reads
+ * list lacks added at the end as hidden (decision 7; an id whose default place is the menu
+ * is added in the menu). Anything but an array reads as the defaults. The menu button, the readout and the gap are never menu entries: 'menu' reads
  * as 'bar' for them.
  */
 export function resolveTopBar(stored: unknown): TopEntry[] {
@@ -163,8 +167,8 @@ export function resolveTopBar(stored: unknown): TopEntry[] {
     });
   }
 
-  for (const id of TOP_IDS) {
-    if (!seen.has(id)) result.push({ id, place: 'hidden' });
+  for (const { id, place } of TOP_DEFAULT) {
+    if (!seen.has(id)) result.push({ id, place: place === 'menu' ? 'menu' : 'hidden' });
   }
 
   return result;

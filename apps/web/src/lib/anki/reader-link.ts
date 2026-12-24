@@ -30,11 +30,22 @@ export function pageLinkPath(bookId: string, page: number): string {
   return `${OPEN_ROUTE}?book=${encodeURIComponent(bookId)}&page=${n + 1}`;
 }
 
+/**
+ * Picture reader (decision 16): `/open?book=<library id>&reader=pictures|text` sets the
+ * reader the book opens in from now on and opens it there, at the place it was left. The
+ * readers' own "Open in the picture reader" / "Open in the text reader" lead here.
+ */
+export function readerSwitchPath(bookId: string, reader: 'pictures' | 'text'): string {
+  return `${OPEN_ROUTE}?book=${encodeURIComponent(bookId)}&reader=${reader}`;
+}
+
 export interface ReaderLinkTarget {
   bookId: string;
   position: number;
   /** Picture reader: the page to open, from 0. Only when the address names one. */
   page?: number;
+  /** The reader to set for the book before it is opened. Only when the address names one. */
+  reader?: 'pictures' | 'text';
 }
 
 /** The target of an /open address's query, or null when it names no book. */
@@ -49,11 +60,13 @@ export function parseReaderLink(search: string | URLSearchParams): ReaderLinkTar
   const raw = Number(params.get('pos'));
   const pageRaw = Number(params.get('page'));
   const page = params.has('page') && Number.isInteger(pageRaw) && pageRaw >= 1;
+  const reader = params.get('reader');
 
   return {
     bookId,
     position: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0,
-    ...(page ? { page: pageRaw - 1 } : {})
+    ...(page ? { page: pageRaw - 1 } : {}),
+    ...(reader === 'pictures' || reader === 'text' ? { reader } : {})
   };
 }
 

@@ -27,6 +27,8 @@ import {
  * - revert() applies a tracker-history revert; for a session already sealed in
  *   this visit it writes a `stat-session-fix` with the corrected numbers.
  * - addCompletion() writes a sealed completion session (characters only).
+ * - The picture reader passes `pages` to add() and addCompletion(): its sessions then
+ *   carry `pages` (kept with the same debt rule). A text session never has the field.
  *
  * Never throws: every failure is reported through `warn` and as `false`.
  */
@@ -53,6 +55,8 @@ interface Session {
   endedAt: number;
   seconds: number;
   chars: number;
+  /** Picture reader sessions only: pages turned. */
+  pages?: number;
   lookups: number;
   source: StatSessionSource;
   closed: boolean;
@@ -108,6 +112,7 @@ export class SessionRecorder {
   private sealed: Session[] = [];
   private charDebt = 0;
   private secondDebt = 0;
+  private pageDebt = 0;
   private debtDay: string | null = null;
   private target: Promise<SessionTarget | null> | null = null;
   private chain: Promise<boolean> = Promise.resolve(true);
@@ -122,27 +127,31 @@ export class SessionRecorder {
 
   /** The open session's numbers, for display. */
   get openSession(): Readonly<
-    Pick<Session, 'day' | 'seconds' | 'chars' | 'lookups' | 'startedAt'>
+    Pick<Session, 'day' | 'seconds' | 'chars' | 'pages' | 'lookups' | 'startedAt'>
   > | null {
     return this.open;
   }
 
-  add(day: string, seconds: number, chars: number, at: number): void {
+  /** `pages` (the picture reader only): pages turned, back as a negative number. */
+  add(day: string, seconds: number, chars: number, at: number, pages?: number): void {
     try {
       const s = finite(Math.round(seconds));
       const c = finite(Math.round(chars));
-      if (!s && !c) return;
+      const p = pages === undefined ? 0 : finite(Math.round(pages));
+      if (!s && !c && !p) return;
       if (this.open && this.open.day !== day) this.sealOpen(at);
       if (this.debtDay !== day) {
         this.charDebt = 0;
         this.secondDebt = 0;
+        this.pageDebt = 0;
         this.debtDay = day;
       }
       if (!this.open) {
         // Only reading opens a session (a pure backwards move doesn't).
-        if (s <= 0 && c <= 0) {
+        if (s <= 0 && c <= 0 && p <= 0) {
           this.charDebt += Math.max(0, -c);
           this.secondDebt += Math.max(0, -s);
+          this.pageDebt += Math.max(0, -p);
           return;
         }
         this.open = {
@@ -152,6 +161,7 @@ export class SessionRecorder {
           endedAt: at,
           seconds: 0,
           chars: 0,
+          ...(pages === undefined ? {} : { pages: 0 }),
           lookups: 0,
           source: 'tracker',
           closed: false,
@@ -168,6 +178,13 @@ export class SessionRecorder {
         this.secondDebt
       );
       [session.chars, this.charDebt] = SessionRecorder.apply(session.chars, c, this.charDebt);
+      if (pages !== undefined) {
+        [session.pages, this.pageDebt] = SessionRecorder.apply(
+          session.pages ?? 0,
+          p,
+          this.pageDebt
+        );
+      }
       session.endedAt = Math.max(session.endedAt, at);
       session.dirty = true;
     } catch (error) {
@@ -235,10 +252,14 @@ export class SessionRecorder {
     return this.flush();
   }
 
-  /** "Complete Book" adding the characters left: a sealed session with characters only. */
-  addCompletion(day: string, chars: number, at: number): Promise<boolean> {
-    const c = finite(Math.round(chars));
-    if (c > 0) {
+  /**
+   * "Complete Book" adding the characters left: a sealed session with characters only (in
+   * the picture reader: the pages left, and the characters of their text).
+   */
+  addCompletion(day: string, chars: number, at: number, pages?: number): Promise<boolean> {
+    const c = Math.max(0, finite(Math.round(chars)));
+    const p = pages === undefined ? 0 : Math.max(0, finite(Math.round(pages)));
+    if (c > 0 || p > 0) {
       this.sealed.push({
         sessionId: this.deps.newId(),
         day,
@@ -246,6 +267,7 @@ export class SessionRecorder {
         endedAt: at,
         seconds: 0,
         chars: c,
+        ...(pages === undefined ? {} : { pages: p }),
         lookups: 0,
         source: 'completion',
         closed: true,
@@ -346,7 +368,8 @@ export class SessionRecorder {
       lookups: s.lookups,
       readThroughId: s.readThroughId ?? null,
       source: s.source,
-      closed: s.closed
+      closed: s.closed,
+      ...(s.pages === undefined ? {} : { pages: s.pages })
     };
     return this.deps.put(STAT_SESSION_KIND, id, { ...data }, target.bookId);
   }
