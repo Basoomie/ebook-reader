@@ -329,6 +329,21 @@ describe('a book’s pages, read from its EPUB', () => {
     expect(got.facts).toMatchObject({ docs: 4, singleDocs: 3, emptyDocs: 1 });
   });
 
+  it('counts a picture a page names again once (the converter’s zoomed corners)', async () => {
+    const shape = manga(3);
+    const plain = await pagesOf(shape);
+    // Each page names its own picture five times, as Kindle Comic Converter writes them.
+    for (const doc of shape.spine) doc.body = doc.body + doc.body.repeat(4);
+    const repeated = await pagesOf(shape);
+    expect(repeated.pages).toEqual(plain.pages);
+    expect(repeated.facts).toMatchObject({ docs: 3, singleDocs: 3, multiDocs: 0, picturePages: 3 });
+
+    // Two different pictures in one page are still two.
+    shape.spine[0].body = img('../img/1.jpg') + img('../img/2.jpg') + img('../img/1.jpg');
+    const two = await pagesOf(shape);
+    expect(two.facts).toMatchObject({ singleDocs: 2, multiDocs: 1, picturePages: 4 });
+  });
+
   it('reads the contents from the NCX when there is no nav file', async () => {
     const got = await pagesOf(
       manga(4, {

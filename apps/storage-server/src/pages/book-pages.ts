@@ -30,7 +30,7 @@ import { inflateRawSync } from 'zlib';
 import type { ZipEntryInfo, ZipFile } from '../migration/zip-read';
 
 /** Bump when the same file would give other pages or facts (stored facts are then read again). */
-export const PAGE_RULE_VERSION = 2;
+export const PAGE_RULE_VERSION = 3;
 
 /** As pages.py: a spine document larger than this is not read. */
 export const MAX_DOC_BYTES = 32 * 1024 * 1024;
@@ -477,10 +477,15 @@ export async function readBookPages(
       'utf8',
     );
     const shown: PicturePage[] = [];
+    // A picture the document names again is the same page, not another one: files made by Kindle
+    // Comic Converter name the page's picture once to show it and four times more for its
+    // zoomed corners.
+    const named = new Set<string>();
     for (const ref of pictureRefs(markup)) {
       const file = resolveRef(item.path, ref);
       const picture = pictureAt(file);
-      if (!picture) continue;
+      if (!picture || named.has(picture.name)) continue;
+      named.add(picture.name);
       shown.push({
         kind: 'picture',
         doc: item.path,
