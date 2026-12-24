@@ -80,8 +80,8 @@ export function cardsListing(
     `- second check: ${r.standing.checked} facts checked against their chapter, ${r.standing.off} found off, ${r.standing.statements} new statements, ${r.standing.kept} kept (${r.standing.saved} facts saved)`,
     `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
-    `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
-    `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept)`,
+    `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks (${r.written.examplesCleared} kept without an example line that wasn't the book's own words)`,
+    `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept), ${r.checked.extrasCleared} kept without their extra lines`,
     `- quotes: ${r.quotesShown} of ${r.kept} kept cards carry the passage the check found their answer in`,
   );
   if (costs) {

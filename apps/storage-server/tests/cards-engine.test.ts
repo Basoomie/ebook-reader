@@ -18,7 +18,10 @@ import { compareModels } from '../src/cards/compare';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
 import {
   chapterParts,
+  checkWritten,
+  decideCards,
   DEFAULT_CARD_OPTIONS,
+  inBooksWords,
   namesIn,
   notInSource,
   numbersIn,
@@ -27,7 +30,7 @@ import {
   withShownQuotes,
   writeGroups,
 } from '../src/cards/pipeline';
-import { CARD_MODELS, cardModelForTask, CARD_SPECS } from '../src/cards/specs';
+import { CARD_MODELS, cardModelForTask, CARD_SPECS, type JudgeVerdict } from '../src/cards/specs';
 import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
@@ -273,6 +276,100 @@ describe('writing requests and the quote on a card', () => {
     // Invented, or from a chapter the card doesn't rest on: the writer's quote stays.
     for (const q of ['his blood pressure doubled within the ten days', FACTS.perfect.quote, ''])
       expect(shown(q)).toEqual({ shown: 0, cards: [card] });
+  });
+
+  it('an example line is the book’s own words or it is not shown; a card off only in its extra lines stays without them', () => {
+    const source =
+      'they offer a clear reflection of what happens to our own species: after just a few months, faces grew long, slack-jawed, and glazed over.';
+    expect(inBooksWords('After just a few months, faces grew long … and glazed over', source)).toBe(
+      true,
+    );
+    // The writer's own sentence says whose faces; the book doesn't.
+    expect(inBooksWords('After just a few months, the monkeys’ faces grew long.', source)).toBe(
+      false,
+    );
+    expect(inBooksWords('', source)).toBe(false);
+
+    const book = new CardBook(SCRIPT, 'en');
+    const f = {
+      ...fact('f', 0),
+      start: 0,
+      end: 50,
+      importance: 2,
+      quote: 'q',
+      position: 0,
+    } as Fact;
+    const written = (example: string) =>
+      checkWritten(
+        [
+          {
+            cards: [
+              {
+                kind: 'finding',
+                front: 'What does breathing through the nose do to the air?',
+                back: 'It filters and warms it.',
+                cites: ['f'],
+                quote_from: 'f',
+                explanation: '',
+                example,
+                context: '',
+              },
+            ],
+            no_card: [],
+          },
+        ],
+        [f],
+        book,
+        { title: 'Breath', author: 'James Nestor' } as never,
+        DEFAULT_CARD_OPTIONS,
+      );
+    expect(written('the author plugged his nose for ten days')).toMatchObject({
+      examplesCleared: 0,
+      cards: [{ example: 'the author plugged his nose for ten days' }],
+    });
+    // Not the book's words, with a number the book doesn't have: the card stays, the line goes.
+    expect(written('The author plugged his own nose for 12 days')).toMatchObject({
+      examplesCleared: 1,
+      leftOut: [],
+      cards: [{ example: '', back: 'It filters and warms it.' }],
+    });
+
+    const card = {
+      id: 'c',
+      front: 'q',
+      back: 'a',
+      explanation: 'why',
+      example: 'ex',
+      context: 'whole',
+      cites: ['f'],
+      chapter: 0,
+    } as Card;
+    const verdict = (extras: 'ok' | 'beyond'): JudgeVerdict => ({
+      id: 'c',
+      shows: '',
+      wrong: '',
+      limits: 'kept',
+      speaker: 'kept',
+      answer: 'same',
+      extras,
+      question: 'ok',
+    });
+    const decide = (chapter: 'ok' | 'beyond') =>
+      decideCards(
+        [card],
+        new Map([['c', { status: 'answered' as const, answer: 'a' }]]),
+        new Map([['c', verdict('beyond')]]),
+        new Map([['c', verdict(chapter)]]),
+      );
+    // The passages didn't show the extra lines, the whole chapter does: they stay.
+    expect(decide('ok')).toMatchObject({ kept: [card], extrasCleared: 0, refused: [] });
+    // The chapter doesn't either: the question and answer are right, the lines go.
+    expect(decide('beyond')).toMatchObject({
+      kept: [{ id: 'c', front: 'q', back: 'a', explanation: '', example: '', context: '' }],
+      extrasCleared: 1,
+      refused: [],
+      leftOut: [],
+    });
   });
 });
 

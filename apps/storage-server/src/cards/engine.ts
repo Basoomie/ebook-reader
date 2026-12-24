@@ -201,8 +201,17 @@ export interface CardRunReport {
     noCard: number;
     unusedFacts: number;
     passedCode: number;
+    /** Example lines not in the book's own words: the card is kept without the line. */
+    examplesCleared: number;
   };
-  checked: { answered: number; judged: number; rechecked: number; recheckedKept: number };
+  checked: {
+    answered: number;
+    judged: number;
+    rechecked: number;
+    recheckedKept: number;
+    /** Cards kept without their extra lines, which said more than the book (first check only). */
+    extrasCleared: number;
+  };
   /** Refused cards written again: how many, the new cards checked, those kept, and the cards saved by one. */
   rewritten: { refused: number; cards: number; kept: number; saved: number };
   kept: number;
@@ -1426,12 +1435,14 @@ export async function runCards(
         noCard: code.noCard,
         unusedFacts: code.unused.length,
         passedCode: code.cards.length,
+        examplesCleared: code.examplesCleared,
       },
       checked: {
         answered: other.size,
         judged: verdicts.size,
         rechecked: decided.rechecked,
         recheckedKept: decided.recheckedKept,
+        extrasCleared: decided.extrasCleared,
       },
       rewritten: {
         refused: decided.refused.length,

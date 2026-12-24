@@ -677,14 +677,14 @@ const CARD_RULES = `Every card:
 - asks for one thing and has one right answer, which its cited facts state. A fact that holds two things gets two cards: everything a fact says that is worth remembering is asked by a card, never only mentioned in an explanation or a context.
 - front: a question or prompt that is understood without the book open, months later: it names its subject; never "the study", "the experiment in this chapter", "the author's friend" or "this technique" without saying which. It doesn't give the answer away and can't be answered with yes or no.
 - back: the answer alone, as short as it can be while complete (a few words to two sentences). It doesn't repeat the question.
-- uses only what its cited facts say.
+- uses only what its cited facts say, and settles nothing they leave open: when a fact doesn't say whose, who, how many, how long, when or where, no text of the card says it either. A fact's "symptoms eased" is not "her symptoms eased within weeks"; things a fact lists without counting them are not "the three causes".
 - never asks where something stands in a list (which was named first, what was listed after X), unless the facts give the order as the steps of a procedure.
 ${NEVER_INVENT}
 - A result, claim or study names its source in the front ("According to <the author>, …", or the researcher the fact names): the card states what the book says, and a book can be wrong. Name a person only for what the fact gives as theirs.
 - The front keeps the claim's limits too: a question about what "some" did doesn't ask what all did.
 - cites: the ids of the facts the card rests on (at least one), every fact whose content it uses, in any of its texts. quote_from: the one cited id whose quote best shows the answer.
 - explanation: the why or how, only when a cited fact gives it and the back doesn't already say it; else "".
-- example: the book's own example, only when a cited fact gives one; else "".
+- example: the book's own example in the book's own words, only when a cited fact's QUOTE gives one: a sentence or part of one copied from that QUOTE exactly, nothing added, changed or put in front of it (join two parts with "…"); else "". Never an example in your own words.
 - context: only for cards made from facts that share a topic: one or two sentences describing the whole (the study, the procedure, the comparison, the model), from those facts alone, the same text on every card of that topic; else "". It tells something: who did what, to whom, and how. A line that only names the subject ("These facts concern …") or only repeats the card is no context: then "". It is shown folded away on the back, never with the question, so the front must still stand without it.
 
 The shape follows the kind of the facts:
@@ -703,7 +703,7 @@ function factBlock(f: WriteEvidence['facts'][number]): string {
 
 export const WRITE_SPEC: AiStageSpec<WriteEvidence, ModelRole> = {
   stage: 'cards.write',
-  promptVersion: `c1.5.${EFFORT}`,
+  promptVersion: `c1.8.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You turn checked facts from a non-fiction book into flashcards for spaced repetition. Each fact has an id, its chapter, kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
 
@@ -778,7 +778,7 @@ export interface RewriteAnswer {
 
 export const REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   stage: 'cards.rewrite',
-  promptVersion: `c1.6.${EFFORT}`,
+  promptVersion: `c1.8.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked against the book, and these were refused. For each you get the card, what the check found off, and the checked facts it rests on, with the book's own words (the quote). Write each again so that nothing is off any more and it still asks for what the refused card asked for. You have only these facts, not the book.
 
@@ -929,7 +929,7 @@ export interface MoreEvidence {
 
 export const MORE_SPEC: AiStageSpec<MoreEvidence, ModelRole> = {
   stage: 'cards.write-more',
-  promptVersion: `c1.6.${EFFORT}`,
+  promptVersion: `c1.8.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Checked facts from a non-fiction book were turned into flashcards for spaced repetition, and part of what some facts say is asked by no card. For each such fact you get the fact with the book's own words (the quote), the cards that exist for it (ALREADY ASKED) and what no card asks (NOT ASKED). Write one card for each NOT ASKED line: its answer is what that line says and no existing card asks. A line with a list is one card whose answer names the items together ("Genetics, diet and the amount of daily exercise."); what a fact rules out is asked as that ("Which three things did … find mattered less than …?"); a caution is asked as that ("What does … warn about …?"). Never ask again what an existing card asks. Give no card only when the line can't be asked with one clear answer. You have only these facts, not the book.
 
@@ -1079,7 +1079,7 @@ const JUDGE_RULES = `For each card fill in these, in this order, only from the b
 - limits: compare all of the card's texts with the book word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like, and for every condition (when, for whom, how long). kept: the card has them as the book does. changed: it drops one, adds one, or says of a whole group what the book says of some of it. A question that says "one reason" or "some" keeps the limit for its answer.
 - speaker: whose statement, finding or advice is it in the book? kept: the card gives it to the same person, or to the book or its author when the book says it in its own voice. changed: the card gives it to someone else, such as a person quoted nearby, or turns what someone did into what they advised.
 - answer: same (the text states the card's answer to this question, every detail as the card has it: numbers, units, names, who said or found it, conditions, how strongly it is put); differs (the text says otherwise about any detail); beyond (the card's answer says something the text doesn't show).
-- extras: ok (the explanation, example and context say only what the text shows, or are empty); beyond (any of them says something the text doesn't show, or says it differently).
+- extras: read the explanation, the example and the context one statement at a time and find each in the text: who or what it is about, how many, how long, when, where. ok (they say only what the text shows, or are empty); beyond (any of them says something the text doesn't show, says it differently, or settles what the text leaves open: it names whose or who where the text doesn't, counts what the text doesn't count, or gives a time or place the text gives for something else).
 - question: ok; unclear (it can't be understood without the book open: it points at something it doesn't name); several (the text gives more than one different right answer to it; the other reader's answer shows what else fits); gives_away (its wording reveals the answer, or it can be answered with yes or no).`;
 
 function judgeCardBlock(c: JudgeCard): string {
@@ -1141,7 +1141,7 @@ function parseJudge(raw: unknown): Record<string, unknown> | null {
 
 export const JUDGE_SPEC: AiStageSpec<JudgeEvidence, ModelRole> = {
   stage: 'cards.judge',
-  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  promptVersion: `c1.8.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book (a short one may be there only to show who or what a name on the card is).
 ${JUDGE_RULES}`,
@@ -1170,7 +1170,7 @@ export interface JudgeChapterEvidence {
 
 export const JUDGE_CHAPTER_SPEC: AiStageSpec<JudgeChapterEvidence, ModelRole> = {
   stage: 'cards.judge-chapter',
-  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  promptVersion: `c1.8.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check flashcards made from one chapter of a non-fiction book. You get the whole chapter and, for each card, its question, its answer, its extra texts and the answer another reader gave from short passages alone. What a card says may be spread over the chapter.
 ${JUDGE_RULES}`,

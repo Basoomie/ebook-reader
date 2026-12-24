@@ -767,6 +767,20 @@ export function notInSource(text: string, source: string): string[] {
   return [...missing];
 }
 
+/**
+ * Whether a line is the book's own words: each of its parts (an "…" joins parts) stands whole in
+ * the source, punctuation and case aside. An example in the writer's words can settle what the
+ * book leaves open ("the monkeys' faces grew long" for the book's "faces grew long").
+ */
+export function inBooksWords(text: string, source: string): boolean {
+  const form = evidenceForm(source);
+  const parts = text
+    .split(/…|\.{3}/)
+    .map(evidenceForm)
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((p) => form.includes(p));
+}
+
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Where a word or number stands whole in a chapter, nearest to `near`; null when it doesn't. */
@@ -849,6 +863,8 @@ export interface WrittenCheck {
   noCard: number;
   /** Facts neither on a card nor under no_card. */
   unused: string[];
+  /** Cards whose example line was not the book's own words: kept without it. */
+  examplesCleared: number;
   leftOut: LeftOut[];
 }
 
@@ -861,7 +877,14 @@ export function checkWritten(
   o: CardOptions,
 ): WrittenCheck {
   const byId = new Map(facts.map((f) => [f.id, f]));
-  const out: WrittenCheck = { cards: [], written: 0, noCard: 0, unused: [], leftOut: [] };
+  const out: WrittenCheck = {
+    cards: [],
+    written: 0,
+    noCard: 0,
+    unused: [],
+    examplesCleared: 0,
+    leftOut: [],
+  };
   const used = new Set<string>();
   const seen = new Set<string>();
   for (const answer of answers) {
@@ -896,9 +919,11 @@ export function checkWritten(
       const source = [...passagesOf(book, cited, o.passageChars), meta.title, meta.author].join(
         '\n',
       );
+      // An example is the book's own words or it is not shown.
+      const example = inBooksWords(w.example, source) ? w.example : '';
       const { places, missing } = placesOf(
         book,
-        notInSource([w.front, w.back, w.explanation, w.example, w.context].join('\n'), source),
+        notInSource([w.front, w.back, w.explanation, example, w.context].join('\n'), source),
         cited,
       );
       if (missing.length) {
@@ -911,6 +936,7 @@ export function checkWritten(
         continue;
       }
       seen.add(key);
+      if (w.example && !example) out.examplesCleared++;
       const from = cites.includes(w.quote_from) ? byId.get(w.quote_from)! : cited[0];
       const topics = [...new Set(cited.map((f) => f.topic).filter(Boolean))];
       out.cards.push({
@@ -919,7 +945,7 @@ export function checkWritten(
         front: w.front,
         back: w.back,
         explanation: w.explanation,
-        example: w.example,
+        example,
         // A card of facts without a topic has no shared whole to describe.
         context: topics.length ? w.context : '',
         cites,
@@ -1166,6 +1192,8 @@ export interface Decided {
   /** Cards judged again against their chapter, and those it kept. */
   rechecked: number;
   recheckedKept: number;
+  /** Cards right in question and answer whose extra lines said more than the book: kept without them. */
+  extrasCleared: number;
 }
 
 /**
@@ -1201,7 +1229,9 @@ export function withShownQuotes(
  * Which cards stay. A card stays when the second reader could answer its question from the
  * passages and the judge found its answer the same as the book's, its extras within the book and
  * its question clear with one answer; or when the passages were too narrow and the whole chapter
- * shows all of that. A card that changes how far a claim goes, or whose it is, never stays.
+ * shows all of that. A card that changes how far a claim goes, or whose it is, never stays. A card
+ * whose only fault is in its explanation, example or context stays without those lines: its
+ * question and answer are the book's, and everything worth remembering has a card of its own.
  */
 export function decideCards(
   cards: Card[],
@@ -1209,7 +1239,14 @@ export function decideCards(
   verdicts: Map<string, JudgeVerdict>,
   chapterVerdicts: Map<string, JudgeVerdict>,
 ): Decided {
-  const out: Decided = { kept: [], leftOut: [], refused: [], rechecked: 0, recheckedKept: 0 };
+  const out: Decided = {
+    kept: [],
+    leftOut: [],
+    refused: [],
+    rechecked: 0,
+    recheckedKept: 0,
+    extrasCleared: 0,
+  };
   for (const c of cards) {
     const a = other.get(c.id);
     const first = verdicts.get(c.id);
@@ -1247,8 +1284,6 @@ export function decideCards(
     else if (v.speaker === 'changed') drop('judge', `it names the wrong person${what}`);
     else if (v.answer === 'beyond')
       drop('judge', `its answer says more than the book shows${what}`);
-    else if (v.extras === 'beyond')
-      drop('judge', `its explanation, example or context says more than the book shows${what}`);
     else if (v.question === 'unclear')
       drop('judge', `its question can't be understood without the book${what}`);
     else if (v.question === 'several')
@@ -1261,7 +1296,10 @@ export function decideCards(
       drop('answer', 'the second reader found several right answers');
     else {
       if (again) out.recheckedKept++;
-      out.kept.push(c);
+      if (v.extras === 'beyond') {
+        out.extrasCleared++;
+        out.kept.push({ ...c, explanation: '', example: '', context: '' });
+      } else out.kept.push(c);
     }
   }
   return out;
