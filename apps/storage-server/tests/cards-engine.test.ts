@@ -580,7 +580,20 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
             voice: held ? 'held' : 'book',
             later: held ? 'Olsson called it “miserable.”' : '',
             link: 'none',
-            off: held ? 'It gives as true what was only held.' : all ? 'One man, not all.' : '',
+            // The form decides: a clause that names nobody where two fit is off, with off left empty.
+            whose: all
+              ? [
+                  {
+                    thing: 'plugged his nose',
+                    says: 'every volunteer',
+                    words: 'plugged his nose',
+                    named: '',
+                    others: ['Olsson', 'the volunteers'],
+                    open: true,
+                  },
+                ]
+              : [],
+            off: held ? 'It gives as true what was only held.' : '',
           };
         }),
       };
@@ -1165,7 +1178,14 @@ describe('a run through the shared layer', () => {
     expect(texts).not.toContain(FACTS.nose.text);
     // The plugged-nose fact was worded again, and the second check found the new wording off too.
     expect(texts.some((t) => t.includes('plugged his nose'))).toBe(false);
-    expect(run.report.standing).toEqual({ checked: 4, off: 2, statements: 2, kept: 1, saved: 1 });
+    expect(run.report.standing).toEqual({
+      checked: 4,
+      off: 2,
+      statements: 2,
+      kept: 1,
+      saved: 1,
+      unnamed: 1,
+    });
     const left = run.leftOut.filter((l) => l.why.includes('second check'));
     expect(left.map((l) => l.text)).toEqual([FACTS.plugged.text]);
     // The chapter's own words that take the point back go to the rewording.

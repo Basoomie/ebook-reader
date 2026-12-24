@@ -448,24 +448,35 @@ export interface StandEvidence {
 }
 export type StandVoice = 'book' | 'person' | 'held';
 const STAND_VOICES: StandVoice[] = ['book', 'person', 'held'];
+/** One thing a statement says happened to, was done by or belongs to someone, and the chapter's clause for it. */
+export interface StandWhose {
+  thing: string;
+  says: string;
+  words: string;
+  named: string;
+  others: string[];
+  open: boolean;
+}
 export interface StandVerdict {
   id: string;
   voice: StandVoice;
   later: string;
   link: string;
+  whose: StandWhose[];
   off: string;
 }
 
 export const STAND_SPEC: AiStageSpec<StandEvidence, ModelRole> = {
   stage: 'cards.stand',
-  promptVersion: `c1.8.${EFFORT}`,
+  promptVersion: `c1.9.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You get one whole chapter of a non-fiction book and statements about what it says. Each was already compared with the passage it was taken from. You check what a single passage can't show: whose statement it is, whether the chapter stands by it, and whether the chapter makes the links the statement makes. The statements become flashcards that the reader learns as what the book says, so one that gives a rejected teaching as the book's view, or a reason the book never gives, teaches something wrong.
 For each statement fill in these, in this order, only from the chapter, never from what you know:
 - voice: how the chapter tells it. book: in the book's own voice, as something it holds. person: as what a named person, group or study says, found or did, and the statement says whose it is. held: as what someone was taught, believed, assumed or claimed, or as the common or older view: the chapter reports it without holding it itself ("the doctor had been taught that …", "for decades it was thought that …"). Sentences that follow such an opening and spell the teaching out belong to it, even when they no longer repeat "he was taught".
 - later: the words anywhere else in the chapter that take the point back, reject it, correct it or limit it ("That turned out to be wrong.", "none of it was true", "but only in …"), copied exactly, at most about 30 words; "" when the chapter has none.
 - link: when the statement joins two things (a reason or cause: "because", "so", "which makes", "therefore", "in order to"; a comparison; an order in time), the chapter's words that join the same two things the same way, copied exactly; "none" when the statement joins nothing; "" when the chapter states both things but doesn't join them that way.
-- off: what the statement has differently from the chapter, in one sentence; "" when nothing. It is off when: voice is held, or later isn't empty, and the statement still gives the point as true or as the book's or its author's own view, without saying that it was taught or believed or that the book corrects or limits it; it gives the point to another person than the chapter does, or to a person what the book says itself; link is ""; it drops or adds a limit ("some", "often", "may", "about") or a condition against the chapter's words; it gives a unit, a rate or a span of time the chapter doesn't give for that point ("per day", "each week", "a year": a count the chapter gives for a whole period is not a count per day); it says whose, who, when or where something happened where the chapter's own sentence leaves that open and can be read more than one way (the chapter's "symptoms eased", after it has spoken of both the patients and the volunteers, is not "the patients' symptoms eased"; naming the person or thing a "he", "she", "it" or "they" plainly stands for is not off); or the chapter opens the passage by saying whose account it is or when it holds ("By some accounts, …", "Legend has it that …", "In winter, …"), the sentences after that opening still belong to it, and the statement gives the point as plain or general fact without it.
+- whose: one entry for each thing the statement says happened to, was done by or belongs to a named person, group, kind of creature or thing: at most three, the ones the statement is about; [] when it names none. thing: the statement's words for what happened. says: who or what the statement says it was. words: the chapter's clause that tells that thing, copied exactly: only the clause, from the comma, colon or dash before it to the one after it, not the whole sentence. named: the word or words inside that clause that say who or what, copied (a "he", "she", "it", "they" or "their" counts); "" when the clause itself has none. others: every person, group or kind of creature that the clause's sentence and the sentence before it name, each in the chapter's words, whether or not you take the clause to be about it. open: true when named is "" and the clause as written could be about more than one of the others (a clause after a colon or a comparison takes up what stands just before it as readily as the subject of its sentence); else false.
+- off: what the statement has differently from the chapter, in one sentence; "" when nothing. It is off when: voice is held, or later isn't empty, and the statement still gives the point as true or as the book's or its author's own view, without saying that it was taught or believed or that the book corrects or limits it; it gives the point to another person than the chapter does, or to a person what the book says itself; link is ""; it drops or adds a limit ("some", "often", "may", "about") or a condition against the chapter's words; it gives a unit, a rate or a span of time the chapter doesn't give for that point ("per day", "each week", "a year": a count the chapter gives for a whole period is not a count per day); a whose entry has open true: the statement then says whose it was where the chapter leaves that open (the chapter's "symptoms eased", after it has spoken of both the patients and the volunteers, is not "the patients' symptoms eased"; naming the person or thing a "he", "she", "it" or "they" plainly stands for is not off); it says when or where something happened where the chapter leaves that open; or the chapter opens the passage by saying whose account it is or when it holds ("By some accounts, …", "Legend has it that …", "In winter, …"), the sentences after that opening still belong to it, and the statement gives the point as plain or general fact without it.
 A statement that already tells the point the way the chapter does ("She had been taught that …", "In the conventional view, …") is not off. Don't call a statement off for leaving out a detail or a caveat the chapter gives elsewhere: only for saying something the chapter doesn't.
 Give every id you got exactly once, as it is written.`,
   userText: (e) =>
@@ -480,12 +491,28 @@ Give every id you got exactly once, as it is written.`,
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'voice', 'later', 'link', 'off'],
+          required: ['id', 'voice', 'later', 'link', 'whose', 'off'],
           properties: {
             id: { type: 'string' },
             voice: { type: 'string', enum: STAND_VOICES },
             later: { type: 'string' },
             link: { type: 'string' },
+            whose: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['thing', 'says', 'words', 'named', 'others', 'open'],
+                properties: {
+                  thing: { type: 'string' },
+                  says: { type: 'string' },
+                  words: { type: 'string' },
+                  named: { type: 'string' },
+                  others: { type: 'array', items: { type: 'string' } },
+                  open: { type: 'boolean' },
+                },
+              },
+            },
             off: { type: 'string' },
           },
         },
@@ -506,6 +533,16 @@ Give every id you got exactly once, as it is written.`,
           voice: v.voice as StandVoice,
           later: str(v.later),
           link: str(v.link),
+          whose: (Array.isArray(v.whose) ? (v.whose as Record<string, unknown>[]) : [])
+            .filter((w) => w && typeof w === 'object')
+            .map((w) => ({
+              thing: str(w.thing),
+              says: str(w.says),
+              words: str(w.words),
+              named: str(w.named),
+              others: Array.isArray(w.others) ? w.others.map((x) => str(x)).filter(Boolean) : [],
+              open: w.open === true,
+            })),
           off: str(v.off),
         })),
     };

@@ -190,7 +190,15 @@ export interface CardRunReport {
   /** Refused facts worded again: how many, the new statements checked, those supported, and the facts saved by one. */
   reworded: { refused: number; statements: number; supported: number; saved: number };
   /** The second check: facts checked, found off, the new statements, those kept, and the facts saved by one. */
-  standing: { checked: number; off: number; statements: number; kept: number; saved: number };
+  /** unnamed: facts where the chapter's clause names nobody and more than one was just named (counted, not refused for it). */
+  standing: {
+    checked: number;
+    off: number;
+    statements: number;
+    kept: number;
+    saved: number;
+    unnamed: number;
+  };
   /** The cover check: facts looked at, those with something no card asks, and the cards added. */
   cover: { facts: number; missing: number; cards: number };
   written: {
@@ -617,6 +625,7 @@ export async function stand(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  unnamed?: Set<string>,
 ): Promise<Map<string, string>> {
   const ids = facts.map((x) => x.id);
   const seen = new Map<string, StandVerdict>();
@@ -650,8 +659,18 @@ export async function stand(
       `no verdict for ${open().length} facts`,
     );
   const off = new Map<string, string>();
-  for (const v of seen.values())
-    if (v.off) off.set(v.id, v.later ? `${v.off} Elsewhere the chapter says: "${v.later}"` : v.off);
+  for (const v of seen.values()) {
+    // The check copied the chapter's clause and found it names nobody where more than one fits:
+    // that decides, whatever it then wrote under off.
+    const open = v.whose.find((w) => w.open && !w.named);
+    const why =
+      v.off ||
+      (open
+        ? `It says "${open.says}" for "${open.thing}"; the chapter's words "${open.words}" don't say who or what, and it has just named: ${open.others.join('; ')}.`
+        : '');
+    if (why) off.set(v.id, v.later ? `${why} Elsewhere the chapter says: "${v.later}"` : why);
+    if (v.whose.some((w) => !w.named && w.others.length > 1)) unnamed?.add(v.id);
+  }
   return off;
 }
 
@@ -678,7 +697,8 @@ export async function checkStanding(
   leftOut: LeftOut[];
   counts: CardRunReport['standing'];
 }> {
-  const off = await stand(d, b, book, facts, role, label, o, refusals, progress);
+  const unnamed = new Set<string>();
+  const off = await stand(d, b, book, facts, role, label, o, refusals, progress, unnamed);
   const flagged = facts.filter((f) => off.has(f.id));
   const ids = flagged.map((x) => x.id);
   const byId = new Map(flagged.map((x) => [x.id, x]));
@@ -763,6 +783,7 @@ export async function checkStanding(
       statements: next.length,
       kept: good.size,
       saved: saved.length,
+      unnamed: unnamed.size,
     },
   };
 }
@@ -1273,6 +1294,7 @@ export async function runCards(
     statements: 0,
     kept: 0,
     saved: 0,
+    unnamed: 0,
   };
   if (conf.standing && facts.length) {
     const r = await checkStanding(
