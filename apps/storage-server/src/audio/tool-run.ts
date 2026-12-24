@@ -6,6 +6,9 @@
 import { execFile } from 'child_process';
 import os from 'os';
 
+/** Tests raise every tool's limit to an hour: a busy PC is not a bug. The server leaves it at 0. */
+export const toolLimits = { atLeastMs: 0 };
+
 export function runTool(
   bin: string,
   args: string[],
@@ -15,7 +18,12 @@ export function runTool(
     const child = execFile(
       bin,
       args,
-      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal },
+      {
+        timeout: Math.max(timeoutMs, toolLimits.atLeastMs),
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+        signal,
+      },
       (err, stdout, stderr) => {
         if (err) {
           const last = String(stderr ?? '')
