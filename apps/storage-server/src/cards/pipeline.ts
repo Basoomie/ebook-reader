@@ -640,6 +640,94 @@ export function numbersIn(text: string): string[] {
   return (text.normalize('NFKC').match(NUMBER) ?? []).map(numberForm);
 }
 
+const UNIT_WORDS = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+];
+const TEN_WORDS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const SCALE_WORDS: Record<string, number> = { thousand: 1000, million: 1_000_000 };
+
+/**
+ * The numbers a text spells out in English words, as digits: a book writes "Forty-five percent of
+ * adults" and a card "45 percent". Other languages give none.
+ */
+export function spelledNumbersIn(text: string): string[] {
+  const out: string[] = [];
+  let total = 0;
+  let cur = 0;
+  let last: 'none' | 'unit' | 'ten' | 'hundred' | 'scale' | 'and' = 'none';
+  const close = () => {
+    if (last !== 'none') out.push(String(total + cur));
+    total = 0;
+    cur = 0;
+    last = 'none';
+  };
+  // Punctuation ends a number ("a hundred, twenty of them"); a hyphen doesn't ("forty-five").
+  const words =
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[a-z]+|[.,;:!?()]/g) ?? [];
+  words.forEach((w, i) => {
+    const unit = UNIT_WORDS.indexOf(w);
+    const ten = TEN_WORDS.indexOf(w);
+    if (unit >= 0) {
+      const joins =
+        (last === 'ten' && unit > 0 && unit < 10) ||
+        last === 'hundred' ||
+        last === 'scale' ||
+        last === 'and';
+      if (!joins) close();
+      cur += unit;
+      last = 'unit';
+    } else if (ten >= 0) {
+      if (!(last === 'hundred' || last === 'scale' || last === 'and')) close();
+      cur += (ten + 2) * 10;
+      last = 'ten';
+    } else if (w === 'hundred') {
+      if ((last === 'unit' || last === 'ten') && cur > 0 && cur < 100) cur *= 100;
+      else {
+        close();
+        if (words[i - 1] !== 'a') return;
+        cur = 100;
+      }
+      last = 'hundred';
+    } else if (w in SCALE_WORDS) {
+      if (last !== 'none' && last !== 'and' && cur > 0) {
+        total += cur * SCALE_WORDS[w];
+        cur = 0;
+      } else {
+        close();
+        if (words[i - 1] !== 'a') return;
+        total = SCALE_WORDS[w];
+      }
+      last = 'scale';
+    } else if (w === 'and' && (last === 'hundred' || last === 'scale')) {
+      last = 'and';
+    } else close();
+  });
+  close();
+  return out;
+}
+
 const WORD = /\p{L}[\p{L}\p{M}\p{N}'’-]*/gu;
 /** What may stand before a word that starts a sentence (so its capital says nothing). */
 const SENTENCE_START = /(?:^|[.!?:…\n]|\[…\])[\s"'“‘(（[\]]*$/u;
@@ -672,7 +760,7 @@ export function namesIn(text: string): string[] {
  */
 export function notInSource(text: string, source: string): string[] {
   const form = evidenceForm(source);
-  const numbers = new Set(numbersIn(source));
+  const numbers = new Set([...numbersIn(source), ...spelledNumbersIn(source)]);
   const missing = new Set<string>();
   for (const n of numbersIn(text.replace(LIST_NUMBER, ''))) if (!numbers.has(n)) missing.add(n);
   for (const w of namesIn(text)) if (!form.includes(evidenceForm(w))) missing.add(w);

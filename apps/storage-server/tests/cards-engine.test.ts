@@ -23,6 +23,7 @@ import {
   notInSource,
   numbersIn,
   placesOf,
+  spelledNumbersIn,
   withShownQuotes,
   writeGroups,
 } from '../src/cards/pipeline';
@@ -190,6 +191,20 @@ describe('numbers and names must stand in the cited passages', () => {
     expect(notInSource('It rose 15 points, said Huberman.', source)).toEqual(['15', 'Huberman']);
     // A step list's own numbering is not a number of the book.
     expect(notInSource('The steps:\n1. Breathe\n2) […]', source)).toEqual([]);
+  });
+
+  it('a number the book spells out in words is the same number in digits', () => {
+    expect(
+      spelledNumbersIn(
+        'Forty-five percent, a quarter; two hundred and fifty people, four thousand, a hundred, twenty-one, no one. Hundreds came, and nine',
+      ),
+    ).toEqual(['45', '250', '4000', '100', '21', '1', '9']);
+    const source =
+      'Forty-five percent of adults snore occasionally, and a quarter snore constantly.';
+    expect(notInSource('What share of adults snore occasionally? 45 percent.', source)).toEqual([]);
+    expect(notInSource('What share of adults snore occasionally? 46 percent.', source)).toEqual([
+      '46',
+    ]);
   });
 
   it('a name or number outside the passages: found in the book it is shown to the checks, else missing', () => {
