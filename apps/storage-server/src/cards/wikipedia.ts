@@ -12,6 +12,9 @@ interface Page {
   extract?: string;
   pageprops?: Record<string, string>;
 }
+interface Answer {
+  query?: { pages?: Page[]; search?: { title: string }[] };
+}
 
 export function wikipediaLookup(
   lang: string,
@@ -19,19 +22,16 @@ export function wikipediaLookup(
   o: { pauseMs?: number; tries?: number; fetchImpl?: typeof fetch } = {},
 ): TermLookup {
   const { pauseMs = 1500, tries = 5, fetchImpl = fetch } = o;
-  const cache: Record<string, SourcePage | null> = existsSync(cacheFile)
-    ? (JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<string, SourcePage | null>)
+  const cache: Record<string, SourcePage | null | string[]> = existsSync(cacheFile)
+    ? (JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<string, SourcePage | null | string[]>)
     : {};
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const one = async (title: string): Promise<SourcePage | null> => {
+  const ask = async (what: string, params: Record<string, string>): Promise<Answer> => {
     const url = `https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({
       action: 'query',
       format: 'json',
       formatversion: '2',
-      redirects: '1',
-      prop: 'extracts|pageprops',
-      explaintext: '1',
-      titles: title,
+      ...params,
     })}`;
     let why = '';
     for (let n = 1; n <= tries; n++) {
@@ -49,28 +49,48 @@ export function wikipediaLookup(
         await wait(Math.min(60, Number(res.headers.get('retry-after')) || 0) * 1000);
         continue;
       }
-      const p = ((await res.json()) as { query?: { pages?: Page[] } }).query?.pages?.[0];
-      if (!p || p.missing || !p.extract || (p.pageprops && 'disambiguation' in p.pageprops))
-        return null;
-      return {
-        site: 'Wikipedia',
-        title: p.title,
-        url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
-        text: p.extract,
-      };
+      return (await res.json()) as Answer;
     }
     // A refused request is never "no such article".
-    throw new Error(`Wikipedia did not answer for "${title}": ${why}`);
+    throw new Error(`Wikipedia did not answer for "${what}": ${why}`);
   };
-  return async (titles) => {
-    const out = new Map<string, SourcePage | null>();
-    for (const t of new Set(titles)) {
-      if (!(t in cache)) {
-        cache[t] = await one(t);
-        writeFileSync(cacheFile, JSON.stringify(cache));
-      }
-      out.set(t, cache[t]);
+  const one = async (title: string): Promise<SourcePage | null> => {
+    const a = await ask(title, {
+      redirects: '1',
+      prop: 'extracts|pageprops',
+      explaintext: '1',
+      titles: title,
+    });
+    const p = a.query?.pages?.[0];
+    if (!p || p.missing || !p.extract || (p.pageprops && 'disambiguation' in p.pageprops))
+      return null;
+    return {
+      site: 'Wikipedia',
+      title: p.title,
+      url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
+      text: p.extract,
+    };
+  };
+  const kept = async <T extends SourcePage | null | string[]>(
+    key: string,
+    get: () => Promise<T>,
+  ) => {
+    if (!(key in cache)) {
+      cache[key] = await get();
+      writeFileSync(cacheFile, JSON.stringify(cache));
     }
-    return out;
+    return cache[key] as T;
+  };
+  return {
+    pages: async (titles) => {
+      const out = new Map<string, SourcePage | null>();
+      for (const t of new Set(titles)) out.set(t, await kept(t, () => one(t)));
+      return out;
+    },
+    search: (term) =>
+      kept(`search:${term}`, async () => {
+        const a = await ask(term, { list: 'search', srsearch: term, srlimit: '3' });
+        return (a.query?.search ?? []).map((x) => x.title);
+      }),
   };
 }

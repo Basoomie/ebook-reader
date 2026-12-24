@@ -1714,6 +1714,22 @@ export const DEFINE_SPEC: AiStageSpec<DefineEvidence, ModelRole> = {
   request: WORTH_SPEC.request,
 };
 
+/** The terms the first try left without a meaning, with more articles and the book's own lines. */
+export const DEFINE_AGAIN_SPEC: AiStageSpec<
+  { title: string; terms: (DefineEvidence['terms'][number] & { off: string })[] },
+  ModelRole
+> = {
+  ...DEFINE_SPEC,
+  stage: 'cards.define-again',
+  system: `${DEFINE_SPEC.system}
+
+These terms are tried a second time: OFF says what was wrong the first time, and the meaning that was refused, if any. Correct exactly that; where the article is said to be out of date or too narrow on a detail, leave that detail out.
+- An article on the same thing under another name, or a paragraph of an article on the wider thing, will do when it says what this term means in the sense the cards use.
+- The article titled "THE BOOK" is the book itself, its passages joined with "…". Use it when no other article explains the term in the cards' sense (a term of the book's own, a named method or scale): the quote then stands in one passage, and the meaning says only what the book says.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\nOFF: ${t.off}\n${t.sources.map((x) => `ARTICLE "${x.title}":\n${x.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
+};
+
 export interface DefineCheckEvidence {
   title: string;
   terms: (DefineEvidence['terms'][number] & { meaning: string })[];
@@ -1800,5 +1816,6 @@ export const CARD_SPECS = [
   APPLY_SPEC,
   TERMS_SPEC,
   DEFINE_SPEC,
+  DEFINE_AGAIN_SPEC,
   DEFINE_CHECK_SPEC,
 ] as AiStageSpec<unknown, ModelRole>[];

@@ -59,7 +59,10 @@ import {
 import {
   cleanTerms,
   checkDefined,
+  bookSource,
   defineEvidence,
+  type OpenTerm,
+  type SourcePage,
   termCard,
   termsLine,
   type TermLookup,
@@ -67,10 +70,12 @@ import {
 import {
   APPLY_SPEC,
   DEFINE_CHECK_SPEC,
+  DEFINE_AGAIN_SPEC,
   DEFINE_SPEC,
   IDEA_REWRITE_SPEC,
   TERMS_SPEC,
   type DefineAnswer,
+  type DefineEvidence,
   type DefineCheckEvidence,
   type DefineVerdict,
   type FoundTerm,
@@ -253,7 +258,15 @@ export interface CardRunReport {
   /** How-to facts found elsewhere in the book: given, with a quote from the book, kept by the checks. */
   apply: { given: number; quoted: number; kept: number };
   /** Terms on the cards: listed, already asked by a card, explained, own cards made, left without a meaning. */
-  terms: { listed: number; taught: number; explained: number; cards: number; missing: string[] };
+  terms: {
+    listed: number;
+    taught: number;
+    explained: number;
+    /** Terms an article explains that has a card already, under another word. */
+    same: number;
+    cards: number;
+    missing: string[];
+  };
   written: {
     /** Writing requests, and those with no usable answer (asked again as two halves). */
     requests: number;
@@ -1331,8 +1344,8 @@ export async function explainTerms(
   refusals: CardRunReport['refusals'],
   progress: Progress,
 ): Promise<{
-  terms: { term: CardTerm; cards: string[]; taught: string }[];
-  leftOut: LeftOut[];
+  terms: Explained[];
+  open: OpenTerm[];
   listed: number;
 }> {
   const found: FoundTerm[] = [];
@@ -1364,24 +1377,63 @@ export async function explainTerms(
   const terms = cleanTerms(found, cards);
   const titles = [...new Set(terms.flatMap((t) => t.titles))];
   progress('looking the terms up (Wikipedia)', 0, titles.length);
-  const pages = await lookup(titles);
+  const pages = await lookup.pages(titles);
   progress('looking the terms up (Wikipedia)', titles.length, titles.length);
   const evidence = defineEvidence(b.title, book, cards, terms, pages);
+  const r = await wordTerms(
+    d,
+    b,
+    terms,
+    evidence,
+    [...pages.values()],
+    new Map(),
+    roles,
+    label,
+    o,
+    refusals,
+    progress,
+  );
+  return { ...r, listed: terms.length };
+}
+
+type Explained = { term: CardTerm; cards: string[]; taught: string; again?: boolean };
+
+/** Meanings worded from the evidence's articles, found there by the program, then checked. */
+async function wordTerms(
+  d: EngineDeps,
+  b: CardBookInput,
+  terms: FoundTerm[],
+  evidence: DefineEvidence,
+  pages: (SourcePage | null)[],
+  /** What was wrong the first time, by term id: the terms are tried again. */
+  off: Map<string, string>,
+  roles: { definer: ModelRole; checker: ModelRole },
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ terms: Explained[]; open: OpenTerm[] }> {
   const answers: DefineAnswer['terms'] = [];
   const PER = 10;
+  const again = off.size > 0;
   const parts = [];
   for (let i = 0; i < evidence.terms.length; i += PER)
     parts.push({
       key: `${b.key}|${label}|define${i / PER}`,
-      evidence: { title: b.title, terms: evidence.terms.slice(i, i + PER) },
+      evidence: {
+        title: b.title,
+        terms: evidence.terms
+          .slice(i, i + PER)
+          .map((t) => (again ? { ...t, off: off.get(t.id) ?? '' } : t)),
+      },
     });
   await askAll(
     d,
-    DEFINE_SPEC,
+    (again ? DEFINE_AGAIN_SPEC : DEFINE_SPEC) as typeof DEFINE_SPEC,
     roles.definer,
     parts,
     refusals,
-    `wording the terms from their articles (${roles.definer})`,
+    `wording the terms from their articles${again ? ', second try' : ''} (${roles.definer})`,
     progress,
     (a) => answers.push(...(a as unknown as DefineAnswer).terms),
   );
@@ -1406,23 +1458,74 @@ export async function explainTerms(
     refusals,
     progress,
   );
-  const leftOut = [...checked.leftOut];
-  const out: { term: CardTerm; cards: string[]; taught: string }[] = [];
+  const out: Explained[] = [];
+  const open: OpenTerm[] = [];
   terms.forEach((t, i) => {
-    const m = checked.terms.get(`t${i}`);
-    if (!m) return;
-    const v = verdicts.get(`t${i}`);
-    if (v?.verdict === 'right' && v.sense === 'same')
-      out.push({ term: m, cards: t.cards, taught: t.taught });
+    const id = `t${i}`;
+    const m = checked.terms.get(id);
+    const v = verdicts.get(id);
+    if (m && v?.verdict === 'right' && v.sense === 'same')
+      out.push({ term: m, cards: t.cards, taught: t.taught, ...(again ? { again } : {}) });
     else
-      leftOut.push({
-        step: 'term',
-        why: v ? `its meaning failed the check: ${v.wrong || 'another sense'}` : 'no verdict on it',
-        text: t.term,
-        back: m.meaning,
+      open.push({
+        found: t,
+        off: !m
+          ? (checked.dropped.get(id) ?? 'no answer for it')
+          : v
+            ? `its meaning failed the check: ${v.wrong || 'another sense'}`
+            : 'no verdict on it',
+        meaning: m?.meaning ?? '',
       });
   });
-  return { terms: out, leftOut, listed: terms.length };
+  return { terms: out, open };
+}
+
+/** The terms still without a meaning: more articles through a search, and the book's own lines. */
+export async function explainAgain(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  open: OpenTerm[],
+  roles: { definer: ModelRole; checker: ModelRole },
+  lookup: TermLookup,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ terms: Explained[]; open: OpenTerm[] }> {
+  if (!open.length) return { terms: [], open: [] };
+  const terms: FoundTerm[] = [];
+  progress('looking terms up again (Wikipedia)', 0, open.length);
+  for (const x of open)
+    terms.push({
+      ...x.found,
+      titles: [...new Set([...x.found.titles, ...(await lookup.search(x.found.term))])],
+    });
+  const pages = await lookup.pages([...new Set(terms.flatMap((t) => t.titles))]);
+  progress('looking terms up again (Wikipedia)', open.length, open.length);
+  const evidence = defineEvidence(b.title, book, cards, terms, pages);
+  const all: (SourcePage | null)[] = [...pages.values()];
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const books = new Map<string, SourcePage>();
+  evidence.terms.forEach((t, i) => {
+    const own = bookSource(book, t.term, byId.get(terms[i].cards[0])!.chapter);
+    // Titles found twice (a redirect) are given once.
+    t.sources = t.sources.filter((s, k) => t.sources.findIndex((y) => y.title === s.title) === k);
+    if (!own) return;
+    books.set(t.id, own);
+    t.sources.push({ title: own.title, text: own.text });
+  });
+  const off = new Map(
+    open.map((x, i) => [
+      `t${i}`,
+      `${x.off}${x.meaning ? ` (the refused meaning: ${x.meaning})` : ''}`,
+    ]),
+  );
+  // Every term's own book passages count as the page titled "THE BOOK".
+  const first = [...books.values()][0];
+  if (first) all.push(first);
+  return wordTerms(d, b, terms, evidence, all, off, roles, `${label}|again`, o, refusals, progress);
 }
 
 /** The check of the terms' meanings against their articles. */
@@ -1456,6 +1559,16 @@ export async function checkMeanings(
     },
   );
   return out;
+}
+
+/** The cards with their terms' meanings; a card that asks what a term is doesn't explain it again. */
+function withTerms(cards: Card[], terms: Explained[]): Card[] {
+  return cards.map((c) => {
+    const glossary = terms
+      .filter((t) => t.cards.includes(c.id) && t.taught !== c.id)
+      .map((t) => t.term);
+    return { ...c, glossary, terms: termsLine(glossary) };
+  });
 }
 
 /** One setup on one book. */
@@ -1775,7 +1888,7 @@ export async function runCards(
   );
 
   // 5b. The terms the cards use, each explained from an article.
-  let explained: Awaited<ReturnType<typeof explainTerms>> = { terms: [], leftOut: [], listed: 0 };
+  let explained: Awaited<ReturnType<typeof explainTerms>> = { terms: [], open: [], listed: 0 };
   if (conf.terms && lookup && kept.length) {
     explained = await explainTerms(
       dd,
@@ -1789,14 +1902,7 @@ export async function runCards(
       refusals,
       progress,
     );
-    leftOut.push(...explained.leftOut);
-    kept = kept.map((c) => {
-      // A card that asks what the term is doesn't explain it a second time.
-      const glossary = explained.terms
-        .filter((t) => t.cards.includes(c.id) && t.taught !== c.id)
-        .map((t) => t.term);
-      return { ...c, glossary, terms: termsLine(glossary) };
-    });
+    kept = withTerms(kept, explained.terms);
   }
 
   // 6. The worth check: each kept card read alone. A card with no verdict is not kept.
@@ -1848,14 +1954,75 @@ export async function runCards(
     kept = stay;
     worth.terms = [...terms].sort();
   }
-  // 6b. Every explained term gets a card of its own, once, unless a kept card already asks it.
+  // 6b. A term of a kept card still without a meaning is tried again, and so is one the reading
+  // of the cards alone found unexplained.
+  let missing: OpenTerm[] = [];
+  if (conf.terms && lookup && kept.length) {
+    const on = (term: string) =>
+      kept
+        .filter((c) =>
+          evidenceForm([c.front, c.back, c.context, c.action ?? ''].join(' ')).includes(
+            evidenceForm(term),
+          ),
+        )
+        .map((c) => c.id);
+    const have = new Set(explained.terms.map((t) => evidenceForm(t.term.term)));
+    const ids = new Set(kept.map((c) => c.id));
+    const open = explained.open
+      .map((x) => ({
+        ...x,
+        found: { ...x.found, cards: x.found.cards.filter((id) => ids.has(id)) },
+      }))
+      // A kept card that asks what the term is explains it.
+      .filter((x) => x.found.cards.length && !ids.has(x.found.taught));
+    const listed = new Set(open.map((x) => evidenceForm(x.found.term)));
+    for (const term of worth.terms) {
+      const form = evidenceForm(term);
+      if (!form || have.has(form) || listed.has(form) || !on(term).length) continue;
+      listed.add(form);
+      open.push({
+        found: { term, titles: [], cards: on(term), taught: '' },
+        off: 'nothing on the card explains it',
+        meaning: '',
+      });
+    }
+    const more = await explainAgain(
+      dd,
+      b,
+      book,
+      kept,
+      open,
+      conf.terms,
+      lookup,
+      `${tag}|${roles.join('+')}`,
+      o,
+      refusals,
+      progress,
+    );
+    missing = more.open;
+    explained.terms.push(...more.terms);
+    kept = withTerms(kept, explained.terms);
+    leftOut.push(
+      ...missing.map((x) => ({
+        step: 'term' as const,
+        why: x.off,
+        text: x.found.term,
+        back: x.meaning,
+      })),
+    );
+  }
+
+  // 6c. Every explained term gets a card of its own, once, unless a kept card already asks it.
   const own: Card[] = [];
   const keptById = new Map(kept.map((c) => [c.id, c]));
   let taught = 0;
+  let same = 0;
   for (const t of explained.terms) {
     const on = t.cards.map((id) => keptById.get(id)).find((c) => !!c);
     if (!on) continue;
     if (keptById.has(t.taught)) taught++;
+    // Two words one article explains (orthodontist, orthodontics) are one card.
+    else if (!t.again && own.some((c) => c.outside!.url === t.term.url)) same++;
     else own.push(termCard(t.term, on));
   }
   const quoted = withShownQuotes(
@@ -1921,8 +2088,9 @@ export async function runCards(
         listed: explained.listed,
         taught,
         explained: explained.terms.length,
+        same,
         cards: own.length,
-        missing: explained.leftOut.map((l) => l.text),
+        missing: missing.map((x) => x.found.term),
       },
       written: {
         requests: written.requests,

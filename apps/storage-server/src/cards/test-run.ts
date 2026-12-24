@@ -83,7 +83,7 @@ export function cardsListing(
     `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
     `- worth check: ${r.worth.judged} cards read alone, ${r.worth.removed} removed (${r.worth.noVerdict} without a verdict); terms used and not explained: ${r.worth.terms.join(', ') || 'none'}`,
     `- how-to facts from the whole book: ${r.apply.given} given, ${r.apply.quoted} with a quote from the book, ${r.apply.kept} kept by both checks`,
-    `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card); without a meaning: ${r.terms.missing.join(', ') || 'none'}`,
+    `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card, ${r.terms.same} the same article as another term); without a meaning: ${r.terms.missing.join(', ') || 'none'}`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks (${r.written.examplesCleared} kept without an example line that wasn't the book's own words)`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept), ${r.checked.extrasCleared} kept without their extra lines`,
@@ -117,7 +117,7 @@ export function cardsListing(
     if (c.terms) lines.push('', `Terms: ${c.terms}`);
     if (c.references) lines.push('', `References: ${c.references}`);
     if (c.reverse) lines.push('', `Also asked in reverse, answer: ${c.reverse}`);
-    if (c.outside) lines.push('', `Not from the book: ${c.outside.source}, ${c.outside.url}`);
+    if (c.outside) lines.push('', `Its answer comes from: ${c.outside.source} ${c.outside.url}`);
     lines.push(
       '',
       `> ${c.quote.replace(/\s+/g, ' ')}`,

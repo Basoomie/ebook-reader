@@ -824,7 +824,11 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         terms: list.map((m) => ({
           id: m[1],
           page:
-            { 'nasal cavity': 'Nasal cavity', turbinate: 'Turbinate', sinus: 'Sinus' }[m[2]] ?? '',
+            {
+              'nasal cavity': 'Nasal cavity',
+              turbinate: 'Turbinate',
+              sinus: u.includes('"Paranasal') ? 'Paranasal sinuses' : 'Sinus',
+            }[m[2]] ?? '',
           quote:
             m[2] === 'turbinate'
               ? 'a sentence the article does not have'
@@ -838,9 +842,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
       return {
         verdicts: [...u.matchAll(/^TERM (\S+): (.*)$/gm)].map((m) => ({
           id: m[1],
-          wrong: m[2] === 'sinus' ? 'that is another thing' : '',
+          wrong: m[2] === 'sinus' && !u.includes('"Paranasal') ? 'that is another thing' : '',
           sense: 'same',
-          verdict: m[2] === 'sinus' ? 'wrong' : 'right',
+          verdict: m[2] === 'sinus' && !u.includes('"Paranasal') ? 'wrong' : 'right',
         })),
       };
     if (name === 'card_worth')
@@ -960,7 +964,7 @@ describe('a run through the shared layer', () => {
       url: `https://en.wikipedia.org/wiki/${title}`,
       text: `The ${title} is an air-filled space.\n\n== More ==\nOther text.`,
     });
-    const asked: string[] = [];
+    const asked: string[][] = [];
     const run = await runCards(
       { runner, pump: pumpOf(runner), runId: 'r1' },
       INPUT,
@@ -968,9 +972,12 @@ describe('a run through the shared layer', () => {
       'ideas',
       { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
       () => {},
-      async (titles) => {
-        asked.push(...titles);
-        return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
+      {
+        pages: async (titles) => {
+          asked.push(titles);
+          return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
+        },
+        search: async (t) => (t === 'sinus' ? ['Paranasal sinuses'] : []),
       },
     );
     // A made-up quote and a wrong step never reach the writer; the right step does.
@@ -978,12 +985,14 @@ describe('a run through the shared layer', () => {
     expect(run.cards.map((c) => c.front)).toEqual([
       'What does breathing through the nose do to the air?',
       'What is a nasal cavity?',
+      'What is a sinus?',
     ]);
     const [idea, own] = run.cards;
     expect(idea).toMatchObject({
       action: 'Sit up straight in a quiet room.',
       reverse: 'nasal breathing',
-      terms: 'nasal cavity: What a nasal cavity is, in plain words',
+      terms:
+        'nasal cavity: What a nasal cavity is, in plain words; sinus: What a sinus is, in plain words',
     });
     expect(idea.outside).toBeUndefined();
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
@@ -998,13 +1007,21 @@ describe('a run through the shared layer', () => {
     );
     expect(log.calls.some((c) => c.schema === 'rewritten_cards')).toBe(true);
     // No article, a sentence not in the article, a refused meaning: none is shown, each is named.
-    expect(asked).toEqual(['Nasal cavity', 'Nose', 'Miasma', 'Turbinate', 'Sinus']);
+    // What is left is tried once more, with what a search finds and the reason it failed.
+    expect(asked).toEqual([
+      ['Nasal cavity', 'Nose', 'Miasma', 'Turbinate', 'Sinus'],
+      ['Miasma', 'Turbinate', 'Sinus', 'Paranasal sinuses'],
+    ]);
+    expect(log.calls.filter((c) => c.schema === 'term_meanings')[1].user).toContain(
+      'OFF: its meaning failed the check: that is another thing',
+    );
     expect(run.report.terms).toEqual({
       listed: 4,
       taught: 0,
-      explained: 1,
-      cards: 1,
-      missing: ['miasma', 'turbinate', 'sinus'],
+      explained: 2,
+      same: 0,
+      cards: 2,
+      missing: ['miasma', 'turbinate'],
     });
   });
 
@@ -1021,16 +1038,16 @@ describe('a run through the shared layer', () => {
     ];
     const fetchImpl = (async () => (answers[n++] ?? answers[0])()) as unknown as typeof fetch;
     const look = wikipediaLookup('en', file, { pauseMs: 0, tries: 2, fetchImpl });
-    const got = await look(['Sleep apnea', 'Rhesus']);
+    const got = await look.pages(['Sleep apnea', 'Rhesus']);
     expect(got.get('Sleep apnea')).toMatchObject({
       url: 'https://en.wikipedia.org/wiki/Sleep_apnea',
       text: 'A disorder.',
     });
     expect(got.get('Rhesus')).toBeNull();
     // Kept: nothing is asked twice. Refused to the end: an error, not a missing article.
-    await wikipediaLookup('en', file, { pauseMs: 0, tries: 2, fetchImpl })(['Sleep apnea']);
+    await wikipediaLookup('en', file, { pauseMs: 0, tries: 2, fetchImpl }).pages(['Sleep apnea']);
     expect(n).toBe(3);
-    await expect(look(['Dental arch'])).rejects.toThrow('did not answer');
+    await expect(look.pages(['Dental arch'])).rejects.toThrow('did not answer');
   });
 
   it('two readers: only what the book says, checked twice, becomes a card; the rest is left out with its reason', async () => {

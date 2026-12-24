@@ -9,7 +9,7 @@ import { evidenceForm } from '../ai/evidence-check';
 import type { CardBook } from './book';
 import { cardId, notInSource, reverseName } from './pipeline';
 import type { DefineAnswer, DefineEvidence, FoundTerm } from './specs';
-import type { Card, CardTerm, LeftOut } from './types';
+import type { Card, CardTerm } from './types';
 
 export interface SourcePage {
   /** The site's name as the card shows it. */
@@ -18,8 +18,15 @@ export interface SourcePage {
   url: string;
   text: string;
 }
-/** Fetches articles by title; null = no such article, or a page that only lists meanings. */
-export type TermLookup = (titles: string[]) => Promise<Map<string, SourcePage | null>>;
+export interface TermLookup {
+  /** Articles by title; null = no such article, or a page that only lists meanings. */
+  pages(titles: string[]): Promise<Map<string, SourcePage | null>>;
+  /** Titles of the articles a search for the term finds, best first. */
+  search(term: string): Promise<string[]>;
+}
+
+/** The book as a source of a term's meaning, for a term no article explains. */
+export const BOOK_SOURCE = 'THE BOOK';
 
 const INTRO_CHARS = 2500;
 const MORE_CHARS = 3000;
@@ -53,6 +60,22 @@ export function bookLines(book: CardBook, term: string, chapter: number, most = 
     if (out.length >= most) break;
   }
   return out;
+}
+
+/** The book's own lines on a term, from the whole book, as a source. */
+export function bookSource(book: CardBook, term: string, chapter: number): SourcePage | null {
+  const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
+  const lines = order.flatMap((c) => bookLines(book, term, c)).slice(0, 5);
+  return lines.length
+    ? { site: 'The book', title: BOOK_SOURCE, url: '', text: lines.join(' … ') }
+    : null;
+}
+
+/** A term still without a meaning: what was tried, and what was wrong with it. */
+export interface OpenTerm {
+  found: FoundTerm;
+  off: string;
+  meaning: string;
 }
 
 /** One entry per term (whatever its case), only with cards that exist. */
@@ -101,22 +124,22 @@ export function defineEvidence(
 export interface CheckedTerms {
   /** Meanings that rest on a sentence of their source, by the evidence's term id. */
   terms: Map<string, CardTerm>;
-  leftOut: LeftOut[];
+  /** Why a term has none, by the evidence's term id. */
+  dropped: Map<string, string>;
 }
 
 /** The program's own check: the sentence is in the article, and the meaning's numbers are too. */
 export function checkDefined(
   e: DefineEvidence,
   answers: DefineAnswer['terms'],
-  pages: Map<string, SourcePage | null>,
+  pages: (SourcePage | null)[],
   minForm: number,
 ): CheckedTerms {
-  const out: CheckedTerms = { terms: new Map(), leftOut: [] };
-  const byTitle = new Map([...pages.values()].flatMap((p) => (p ? [[p.title, p] as const] : [])));
+  const out: CheckedTerms = { terms: new Map(), dropped: new Map() };
+  const byTitle = new Map(pages.flatMap((p) => (p ? [[p.title, p] as const] : [])));
   for (const t of e.terms) {
     const a = answers.find((x) => x.id === t.id);
-    const drop = (why: string) =>
-      out.leftOut.push({ step: 'term', why, text: t.term, back: a?.meaning ?? '' });
+    const drop = (why: string) => out.dropped.set(t.id, why);
     if (!t.sources.length) {
       drop('no article found for it');
       continue;
