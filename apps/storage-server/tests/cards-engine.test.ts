@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CallInput, CallResult, ProviderClient } from '../src/ai/providers';
 import { AiRunner } from '../src/ai/runner';
 import type { BookScript } from '../src/audio/book-script';
-import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
+import { CardBook, chapterWindows, mergeRanges, pooledPassages } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
 import { compareModels } from '../src/cards/compare';
 import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
@@ -146,6 +146,28 @@ describe('the book text for the cards', () => {
     ]);
     expect(chapterWindows(book, 300)).toEqual([[0], [1, 2]]);
     expect(chapterWindows(book, 100_000)).toEqual([[0, 1, 2]]);
+  });
+});
+
+describe('the passages of one request', () => {
+  it('hold each piece of the book once, and every card gets the numbers of its own', () => {
+    const book = new CardBook(SCRIPT, 'en');
+    const at = (q: string) => {
+      const { chapter, start, end } = book.find(q, 15)!;
+      return { chapter, start, end };
+    };
+    const nose = at('Breathing through the nose filters');
+    const plugged = at('the author plugged his nose for ten days');
+    const perfect = at('The perfect breath is 5.5 seconds in');
+    const { passages, of } = pooledPassages(
+      book,
+      [[nose], [perfect, plugged], [plugged], [{ ...perfect, chars: 3 }]],
+      60,
+    );
+    // The two places of chapter 0 overlap with their surroundings: one passage, sent once.
+    expect(passages).toHaveLength(2);
+    expect(passages[0]).toContain('filters and warms the air! In the Stanford experiment');
+    expect(of).toEqual([[1], [1, 2], [1], [2]]);
   });
 });
 
@@ -319,6 +341,10 @@ interface StandIn {
   badWording?: boolean;
   /** The reader words the refused step 3 again: first still wrong, then right; one quote is made up. */
   rewords?: boolean;
+  /** The second look at chapter 1 finds two steps, repeats a listed fact and makes one up. */
+  secondLook?: boolean;
+  /** The refused "all people" card is written again: first still so, then right. */
+  rewrites?: boolean;
   shortIds?: boolean;
   leavesOut?: boolean;
 }
@@ -360,6 +386,42 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           .map((ch) => ({ chapter: ch, none: per[ch] ? '' : 'not_content', items: per[ch] ?? [] })),
       };
     }
+    if (name === 'missed_facts') {
+      const items =
+        o.secondLook && u.includes('=== Chapter 1:')
+          ? [FACTS.perfect, FACTS.sit, FACTS.invented, FACTS.relax]
+          : [];
+      return { none: items.length ? '' : 'nothing_worth_remembering', items };
+    }
+    if (name === 'rewritten_cards')
+      return {
+        cards: [...u.matchAll(/^REFUSED (\S+)\nQUESTION: (.*)\n[^]*?^FACTS:\n(\S+) /gm)].map(
+          (m) => {
+            const again = m[2].includes('once more');
+            const front = again
+              ? 'In the Stanford experiment, by what average did blood pressure rise?'
+              : 'What did all people in the experiment do, once more?';
+            return {
+              id: m[1],
+              cards:
+                o.rewrites && m[2].includes('all people')
+                  ? [
+                      {
+                        kind: 'finding',
+                        front,
+                        back: again ? '13 points.' : 'Plug the nose.',
+                        cites: [m[3]],
+                        quote_from: m[3],
+                        explanation: '',
+                        example: '',
+                        context: '',
+                      },
+                    ]
+                  : [],
+            };
+          },
+        ),
+      };
     if (name === 'pairs') {
       const list = (s: string) => [...s.matchAll(/^(\S+) \[ch \d+\] (.*)$/gm)];
       const [a, b] = u.split('LIST B:').map(list);
@@ -582,7 +644,8 @@ const INPUT: CardBookInput = {
   script: SCRIPT,
 };
 // Two reading requests per reader: chapter 0, then chapters 1 and 2.
-const OPTIONS = { windowChars: 300, minQuoteForm: 15 };
+// The second look and the rewriting of refused cards have tests of their own.
+const OPTIONS = { windowChars: 300, minQuoteForm: 15, readAgain: false, rewriteRounds: 0 };
 
 let pumps: Pump[] = [];
 afterEach(() => {
@@ -832,6 +895,78 @@ describe('a run through the shared layer', () => {
     // Only the first chapter: nothing of the others is read.
     const first = await run(false, 2, [0]);
     expect(new Set(first.facts.map((f) => f.chapter))).toEqual(new Set([0]));
+  });
+
+  it('a second look adds what the first list missed, with a quote from the book and nothing twice', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { secondLook: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      CARD_SETUPS.opus,
+      'opus',
+      { ...OPTIONS, readAgain: true },
+    );
+    const texts = run.facts.filter((f) => f.chapter === 1).map((f) => f.text);
+    expect(texts).toEqual([FACTS.perfect.text, FACTS.sit.text, FACTS.relax.text]);
+    expect(new Set(run.facts.map((f) => f.id)).size).toBe(run.facts.length);
+    expect(run.report.read.opus.secondLook).toBe(2);
+    expect(run.cards.map((c) => c.back)).toContain('Relax the shoulders.');
+    // It is told what is listed; a chapter that isn't the book's content isn't read again.
+    const looks = log.calls.filter((c) => c.schema === 'missed_facts');
+    expect(looks).toHaveLength(2);
+    expect(looks.some((c) => c.user.includes(`- ${FACTS.perfect.text}`))).toBe(true);
+  });
+
+  it('a refused card is written again and kept only once the whole check passes it', async () => {
+    const run = async (rewrites: boolean, rewriteRounds: number) => {
+      const { runner } = env({ calls: [] }, { rewrites });
+      return runCards(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        INPUT,
+        CARD_SETUPS.two,
+        'two',
+        { ...OPTIONS, rewriteRounds },
+      );
+    };
+    const all = (r: { leftOut: { text: string }[] }) =>
+      r.leftOut.filter((l) => l.text.includes('all people')).map((l) => l.text);
+    const none = await run(false, 2);
+    expect(all(none)).toEqual(['What did all people in the experiment do?']);
+    // One round: still refused, so nothing new is kept and the card stays left out.
+    const once = await run(true, 1);
+    expect(once.cards).toEqual(none.cards);
+    expect(all(once)).toEqual(all(none));
+    const twice = await run(true, 2);
+    const added = twice.cards.filter((c) => !none.cards.some((x) => x.id === c.id));
+    expect(added.map((c) => c.back)).toEqual(['13 points.']);
+    expect(all(twice)).toEqual([]);
+    expect(twice.report.rewritten).toMatchObject({ kept: 1, saved: 1 });
+    expect(twice.report.kept).toBe(twice.cards.length);
+  });
+
+  it('a run stopped after a step asks nothing further, and goes on from the stored answers', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const run = (until: 'facts' | 'cards' | null) =>
+      runCards({ runner, pump: pumpOf(runner), runId: 'r1' }, INPUT, CARD_SETUPS.opus, 'opus', {
+        ...OPTIONS,
+        until,
+      });
+    const asked = () => new Set(log.calls.map((c) => c.schema));
+    const facts = await run('facts');
+    expect(facts.facts).toHaveLength(4);
+    expect(asked().has('cards')).toBe(false);
+    const cards = await run('cards');
+    expect(cards.cards.length).toBeGreaterThan(2);
+    expect(asked().has('answers')).toBe(false);
+    const before = log.calls.length;
+    await run(null);
+    // Only the two card checks (and the chapter check) are new.
+    expect(log.calls.slice(before).map((c) => c.schema)).toEqual(
+      expect.arrayContaining(['answers', 'card_verdicts']),
+    );
+    expect(log.calls.slice(before).some((c) => c.schema === 'cards')).toBe(false);
   });
 
   it('a book with nothing worth a card gives none, says so per chapter, and writes nothing', async () => {

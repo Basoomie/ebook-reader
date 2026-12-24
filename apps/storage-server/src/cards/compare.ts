@@ -7,6 +7,7 @@
  *   facts  checks given facts against the book (passage, then chapter)
  *   check  checks given cards (answers, judges, judges again against the chapter)
  *   write  given facts into cards (the code checks included)
+ *   rewrite  given refused cards again (`off`: what was off), checked by the setup "best"'s checker
  *
  * Test-only: `cli cards test-run <epub> --compare <job> --models a,b,…`.
  */
@@ -14,8 +15,10 @@ import type { ModelRole } from '../summaries/specs';
 import type { Asked, EngineDeps } from '../summaries/engine';
 import { CardBook } from './book';
 import {
+  CARD_SETUPS,
   checkCards,
   readBook,
+  rewriteRefused,
   support,
   writeFacts,
   type CardBookInput,
@@ -25,16 +28,18 @@ import {
 import { checkWritten, type CardOptions } from './pipeline';
 import type { Card, Fact } from './types';
 
-export type CompareJob = 'read' | 'facts' | 'check' | 'write';
-export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write'];
+export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'rewrite';
+export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write', 'rewrite'];
 
 export interface CompareInput {
   /** read: the chapters, each asked on its own. */
   chapters?: number[];
   /** facts, write: the facts; check: the facts the cards cite. */
   facts?: Fact[];
-  /** check: the cards. */
+  /** check, rewrite: the cards. */
   cards?: Card[];
+  /** rewrite: per card id, what the check found off. */
+  off?: Record<string, string>;
 }
 
 export interface Compared {
@@ -93,6 +98,27 @@ async function one(
       verdicts: Object.fromEntries(r.verdicts),
       chapterVerdicts: Object.fromEntries(r.chapterVerdicts),
     };
+  }
+  if (job === 'rewrite') {
+    const cards = input.cards ?? [];
+    const r = await rewriteRefused(
+      d,
+      b,
+      book,
+      cards.map((card) => {
+        const off = input.off?.[card.id] ?? '';
+        return { card, off, left: { step: 'judge', why: off, text: card.front } };
+      }),
+      [],
+      facts,
+      model,
+      CARD_SETUPS.best.checker,
+      label,
+      o,
+      refusals,
+      progress,
+    );
+    return { cards: r.cards, rewrites: r.rewrites, saved: [...r.saved] };
   }
   const w = await writeFacts(d, b, book, facts, model, label, o, progress);
   return {

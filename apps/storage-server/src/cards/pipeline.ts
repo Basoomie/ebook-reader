@@ -19,7 +19,7 @@
  */
 import { createHash } from 'crypto';
 import { evidenceForm } from '../ai/evidence-check';
-import { passagesOf, type CardBook } from './book';
+import { passagesOf, pooledPassages, type CardBook, type Span } from './book';
 import type {
   AnswerEvidence,
   AnswerStatus,
@@ -30,6 +30,7 @@ import type {
   NoItems,
   PairEvidence,
   RawFact,
+  ReadAgainEvidence,
   ReadAnswer,
   ReadChapterEvidence,
   ReadEvidence,
@@ -38,6 +39,7 @@ import type {
   Verdict,
   WriteAnswer,
   RewordEvidence,
+  RewriteEvidence,
   WriteEvidence,
 } from './specs';
 import type { Card, Fact, Importance, LeftOut } from './types';
@@ -63,6 +65,12 @@ export interface CardOptions {
   factsPerWrite: number;
   /** How often a refused fact is worded again and checked again (0 = left out at once). */
   rewordRounds: number;
+  /** Whether the reader looks at each chapter a second time, for what its list misses. */
+  readAgain: boolean;
+  /** How often a refused card is written again and checked again (0 = left out at once). */
+  rewriteRounds: number;
+  /** Stop after this step (the measuring step tries steps alone); null = the whole run. */
+  until: 'facts' | 'cards' | null;
   /** Only these chapters (null = the whole book): the measuring step's samples. */
   onlyChapters: number[] | null;
 }
@@ -74,6 +82,9 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   perRequest: 30,
   factsPerWrite: 60,
   rewordRounds: 2,
+  readAgain: true,
+  rewriteRounds: 2,
+  until: null,
   onlyChapters: null,
 };
 
@@ -107,6 +118,33 @@ export function readChapterEvidence(
     author: meta.author,
     contents: contentsOf(book),
     chapter: { index: c.index, title: c.title, text: c.text },
+  };
+}
+
+export function readAgainEvidence(
+  meta: BookMeta,
+  book: CardBook,
+  chapter: number,
+  facts: Fact[],
+): ReadAgainEvidence {
+  return {
+    ...readChapterEvidence(meta, book, chapter),
+    listed: facts.filter((f) => f.chapter === chapter).map((f) => f.text),
+  };
+}
+
+/** The second look's facts beside the first's: their own ids ("<role>:<ch>:+<n>"), none twice. */
+export function addSecondLook(first: ReadCheck, second: ReadCheck): ReadCheck {
+  const seen = new Set(first.facts.map((f) => evidenceForm(f.text)));
+  const more = second.facts
+    .filter((f) => !seen.has(evidenceForm(f.text)))
+    .map((f) => ({ ...f, id: f.id.replace(/:(\d+)$/, ':+$1') }));
+  return {
+    ...first,
+    facts: inBookOrder([...first.facts, ...more]),
+    extracted: first.extracted + second.extracted,
+    quoteNotFound: first.quoteNotFound + second.quoteNotFound,
+    leftOut: [...first.leftOut, ...second.leftOut],
   };
 }
 
@@ -737,18 +775,15 @@ function batches<T>(list: T[], size: number): T[][] {
   return out;
 }
 
-function cardPassages(book: CardBook, c: Card, byId: Map<string, Fact>, o: CardOptions): string[] {
-  return passagesOf(
-    book,
-    [
-      ...c.cites.map((id) => {
-        const { chapter, start, end } = byId.get(id)!;
-        return { chapter, start, end };
-      }),
-      ...c.mentions.map((m) => ({ ...m, chars: o.mentionChars })),
-    ],
-    o.passageChars,
-  );
+/** The places a card rests on: its facts' quotes, and where its other names and numbers stand. */
+function cardSpans(c: Card, byId: Map<string, Fact>, o: CardOptions): Span[] {
+  return [
+    ...c.cites.map((id) => {
+      const { chapter, start, end } = byId.get(id)!;
+      return { chapter, start, end };
+    }),
+    ...c.mentions.map((m) => ({ ...m, chars: o.mentionChars })),
+  ];
 }
 
 export function answerParts(
@@ -759,17 +794,21 @@ export function answerParts(
   o: CardOptions,
 ): { key: string; evidence: AnswerEvidence }[] {
   const byId = new Map(facts.map((f) => [f.id, f]));
-  return batches(cards, o.perRequest).map((part, i) => ({
-    key: `a${i}`,
-    evidence: {
-      title,
-      questions: part.map((c) => ({
-        id: c.id,
-        front: c.front,
-        passages: cardPassages(book, c, byId, o),
-      })),
-    },
-  }));
+  return batches(cards, o.perRequest).map((part, i) => {
+    const { passages, of } = pooledPassages(
+      book,
+      part.map((c) => cardSpans(c, byId, o)),
+      o.passageChars,
+    );
+    return {
+      key: `a${i}`,
+      evidence: {
+        title,
+        passages,
+        questions: part.map((c, k) => ({ id: c.id, front: c.front, passages: of[k] })),
+      },
+    };
+  });
 }
 
 export type OtherAnswers = Map<string, { status: AnswerStatus; answer: string }>;
@@ -801,13 +840,63 @@ export function judgeParts(
   return batches(
     cards.filter((c) => other.has(c.id)),
     o.perRequest,
-  ).map((part, i) => ({
-    key: `j${i}`,
+  ).map((part, i) => {
+    const { passages, of } = pooledPassages(
+      book,
+      part.map((c) => cardSpans(c, byId, o)),
+      o.passageChars,
+    );
+    return {
+      key: `j${i}`,
+      evidence: {
+        title,
+        passages,
+        cards: part.map((c, k) => ({ ...judgeCard(c, other), passages: of[k] })),
+      },
+    };
+  });
+}
+
+/** A refused card, its line in `leftOut`, and what was off in full (the other reader's answers too). */
+export interface RefusedCard {
+  card: Card;
+  left: LeftOut;
+  off: string;
+}
+
+/** Refused cards to write again, with the facts they rest on. */
+export function rewriteParts(
+  meta: BookMeta,
+  refused: RefusedCard[],
+  facts: Fact[],
+  o: CardOptions,
+): { key: string; evidence: RewriteEvidence }[] {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  return batches(refused, o.perRequest).map((part, i) => ({
+    key: `c${i}`,
     evidence: {
-      title,
-      cards: part.map((c) => ({
-        ...judgeCard(c, other),
-        passages: cardPassages(book, c, byId, o),
+      title: meta.title,
+      author: meta.author,
+      cards: part.map(({ card: c, off }) => ({
+        id: c.id,
+        front: c.front,
+        back: c.back,
+        explanation: c.explanation,
+        example: c.example,
+        context: c.context,
+        off,
+        facts: c.cites.map((id) => {
+          const f = byId.get(id)!;
+          return {
+            id: f.id,
+            chapter: f.chapter,
+            kind: f.kind,
+            topic: f.topic,
+            importance: f.importance,
+            text: f.text,
+            quote: f.quote,
+          };
+        }),
       })),
     },
   }));
@@ -855,6 +944,7 @@ export function judgeChapterParts(
 export interface Decided {
   kept: Card[];
   leftOut: LeftOut[];
+  refused: RefusedCard[];
   /** Cards judged again against their chapter, and those it kept. */
   rechecked: number;
   recheckedKept: number;
@@ -901,19 +991,23 @@ export function decideCards(
   verdicts: Map<string, JudgeVerdict>,
   chapterVerdicts: Map<string, JudgeVerdict>,
 ): Decided {
-  const out: Decided = { kept: [], leftOut: [], rechecked: 0, recheckedKept: 0 };
+  const out: Decided = { kept: [], leftOut: [], refused: [], rechecked: 0, recheckedKept: 0 };
   for (const c of cards) {
     const a = other.get(c.id);
     const first = verdicts.get(c.id);
-    const drop = (step: LeftOut['step'], why: string) =>
-      out.leftOut.push({
+    const drop = (step: LeftOut['step'], why: string) => {
+      const left: LeftOut = {
         step,
         why,
         text: c.front,
         back: c.back,
         cites: c.cites,
         chapter: c.chapter,
-      });
+      };
+      out.leftOut.push(left);
+      const read = a?.answer ? `; another reader answered it from the book: ${a.answer}` : '';
+      out.refused.push({ card: c, left, off: `${why}${read}` });
+    };
     if (!a) {
       drop('answer', 'the second reader gave no answer');
       continue;
@@ -933,13 +1027,16 @@ export function decideCards(
     if (v.answer === 'differs') drop('judge', `the book says otherwise${what}`);
     else if (v.limits === 'changed') drop('judge', `it goes further than the book${what}`);
     else if (v.speaker === 'changed') drop('judge', `it names the wrong person${what}`);
-    else if (v.answer === 'beyond') drop('judge', 'its answer says more than the book shows');
+    else if (v.answer === 'beyond')
+      drop('judge', `its answer says more than the book shows${what}`);
     else if (v.extras === 'beyond')
-      drop('judge', 'its explanation, example or context says more than the book shows');
+      drop('judge', `its explanation, example or context says more than the book shows${what}`);
     else if (v.question === 'unclear')
-      drop('judge', "its question can't be understood without the book");
-    else if (v.question === 'several') drop('judge', 'its question has several right answers');
-    else if (v.question === 'gives_away') drop('judge', 'its question gives the answer away');
+      drop('judge', `its question can't be understood without the book${what}`);
+    else if (v.question === 'several')
+      drop('judge', `its question has several right answers${what}`);
+    else if (v.question === 'gives_away')
+      drop('judge', `its question gives the answer away${what}`);
     else if (a.status === 'unclear_question')
       drop('answer', "the second reader couldn't understand the question on its own");
     else if (a.status === 'several_answers')

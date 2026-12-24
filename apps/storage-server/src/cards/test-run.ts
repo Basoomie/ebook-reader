@@ -5,9 +5,13 @@
  *
  *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
  *                      [--lang en] [--setup two|mixed|opus|best] [--chapters 2,4] [--budget <usd>] [--look]
- *   … --compare read|facts|check|write --models <a,b,…> [--chapters 2,4] [--input <json>]
+ *                      [--until facts|cards] [--batch <a,b,…>]
+ *   … --compare read|facts|check|write|rewrite --models <a,b,…> [--chapters 2,4] [--input <json>]
  *
  * --chapters makes cards from those chapters only (a sample of the measuring step).
+ * --until stops after the checked facts, or after the written cards: a step tried alone.
+ * --batch asks those models in batches (half the price, an answer within a day). What is stored
+ * is not asked again, so the same run can go on in batches where a run with --until stopped.
  * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
  * its { facts, cards }.
 
@@ -35,7 +39,7 @@ import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
 import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
 import { CARD_SETUPS, runCards, type CardRun, type CardSetup } from './engine';
-import { DEFAULT_CARD_OPTIONS } from './pipeline';
+import { DEFAULT_CARD_OPTIONS, type CardOptions } from './pipeline';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
 
 export const CARDS_FEATURE = 'cards';
@@ -62,11 +66,12 @@ export function cardsListing(
   );
   for (const [role, x] of Object.entries(r.read))
     lines.push(
-      `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept; nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]${x.missedChapters.length ? `; chapters asked again alone [${x.missedChapters.join(', ')}]${x.windowsUnusable ? ` (${x.windowsUnusable} reading requests gave no usable answer)` : ''}` : ''}`,
+      `- ${role} (${x.model}): ${x.extracted} facts given, ${x.quoteNotFound} without a quote from the book, ${x.facts} kept (${x.secondLook} from the second look); nothing worth remembering in chapters [${x.nothing.join(', ')}], not content [${x.notContent.join(', ')}]${x.missedChapters.length ? `; chapters asked again alone [${x.missedChapters.join(', ')}]${x.windowsUnusable ? ` (${x.windowsUnusable} reading requests gave no usable answer)` : ''}` : ''}`,
     );
   lines.push(
     `- cross-check: ${r.cross.confirmed} found by both (${r.cross.confirmedFirst} kept in the first reader's wording, ${r.cross.confirmedSecond} in the second's, ${r.cross.confirmedOut} left out), ${r.cross.checked} by one (${r.cross.supported} supported, ${r.cross.partly} partly, ${r.cross.notSupported} not, ${r.cross.noVerdict} no verdict)`,
     `- refused facts worded again: ${r.reworded.refused} facts, ${r.reworded.statements} new statements checked, ${r.reworded.supported} supported (${r.reworded.saved} facts saved): ${r.cross.facts} facts for the writer`,
+    `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
     `- written in ${r.written.requests} requests (${r.written.unusable} unusable, asked again in halves): ${r.written.cards} cards (${r.written.noCard} facts made no card, ${r.written.unusedFacts} facts not used), ${r.written.passedCode} passed the code checks`,
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept)`,
     `- quotes: ${r.quotesShown} of ${r.kept} kept cards carry the passage the check found their answer in`,
@@ -132,6 +137,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     console.error(`--compare needs a job (${COMPARE_JOBS.join(', ')}) and --models <a,b,…>.`);
     return 1;
   }
+  const until = (option(rest, '--until') ?? null) as CardOptions['until'];
+  if (until && !['facts', 'cards'].includes(until)) {
+    console.error('--until takes facts or cards.');
+    return 1;
+  }
+  const batched = (option(rest, '--batch') ?? '').split(',').filter(Boolean).map(modelOfRole);
   const inputFile = option(rest, '--input');
   const input: CompareInput = {
     ...(inputFile ? (JSON.parse(readFileSync(inputFile, 'utf8')) as CompareInput) : {}),
@@ -139,7 +150,13 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   };
   if (
     job &&
-    !(job === 'read' ? input.chapters : job === 'check' ? input.cards : input.facts)?.length
+    !(
+      job === 'read'
+        ? input.chapters
+        : job === 'check' || job === 'rewrite'
+          ? input.cards
+          : input.facts
+    )?.length
   ) {
     console.error('--compare read needs --chapters; the other jobs need --input <json>.');
     return 1;
@@ -191,7 +208,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     const conf = CARD_SETUPS[setup];
     const models = (
       job
-        ? compared
+        ? [...compared, ...(job === 'rewrite' ? [CARD_SETUPS.best.checker] : [])]
         : [
             ...new Set([
               ...conf.read,
@@ -224,7 +241,10 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     };
     const before = keepCap();
     core.updateSettings({
-      modes: { ...core.settings().modes, ...Object.fromEntries(models.map((m) => [m, 'direct'])) },
+      modes: {
+        ...core.settings().modes,
+        ...Object.fromEntries(models.map((m) => [m, batched.includes(m) ? 'batch' : 'direct'])),
+      },
     });
     if (before >= budget) {
       console.error(`Not started: this copy has spent ${usd(before)} of its ${usd(budget)}.`);
@@ -296,7 +316,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
         theBook,
         conf,
         setup,
-        { ...o, onlyChapters: input.chapters?.length ? input.chapters : null },
+        { ...o, until, onlyChapters: input.chapters?.length ? input.chapters : null },
         progress,
       );
       const costs = askedMetrics(cdb, run.asked);

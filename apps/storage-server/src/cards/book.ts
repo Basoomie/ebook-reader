@@ -165,22 +165,45 @@ export function mergeRanges(ranges: [number, number][]): [number, number][] {
  * The passages of several spans, as text: one per merged range, chapters in order. `chars` before
  * and after each span, or the span's own.
  */
-export function passagesOf(
+export function passagesOf(book: CardBook, spans: Span[], chars: number): string[] {
+  return pooledPassages(book, [spans], chars).passages;
+}
+
+export interface Span {
+  chapter: number;
+  start: number;
+  end: number;
+  chars?: number;
+}
+
+/**
+ * The passages of several lists of spans, each piece of text once, and per list the numbers (from
+ * 1) of the passages that hold its spans: cards of one chapter share most of their text, and
+ * giving each its own copy sent the same words almost six times (measured 2026-12-23).
+ */
+export function pooledPassages(
   book: CardBook,
-  spans: { chapter: number; start: number; end: number; chars?: number }[],
+  lists: Span[][],
   chars: number,
-): string[] {
+): { passages: string[]; of: number[][] } {
+  const range = (s: Span) => book.passage(s.chapter, s.start, s.end, s.chars ?? chars);
   const byChapter = new Map<number, [number, number][]>();
-  for (const s of spans)
-    byChapter.set(s.chapter, [
-      ...(byChapter.get(s.chapter) ?? []),
-      book.passage(s.chapter, s.start, s.end, s.chars ?? chars),
-    ]);
-  const out: string[] = [];
-  for (const ch of [...byChapter.keys()].sort((a, b) => a - b))
-    for (const [a, b] of mergeRanges(byChapter.get(ch)!))
-      out.push(book.chapters[ch].text.slice(a, b));
-  return out;
+  for (const s of lists.flat())
+    byChapter.set(s.chapter, [...(byChapter.get(s.chapter) ?? []), range(s)]);
+  const merged = [...byChapter.keys()]
+    .sort((a, b) => a - b)
+    .flatMap((ch) => mergeRanges(byChapter.get(ch)!).map(([a, b]) => ({ ch, a, b })));
+  return {
+    passages: merged.map((m) => book.chapters[m.ch].text.slice(m.a, m.b)),
+    of: lists.map((spans) => {
+      const own = new Set<number>();
+      for (const s of spans) {
+        const [a, b] = range(s);
+        own.add(merged.findIndex((m) => m.ch === s.chapter && m.a <= a && b <= m.b) + 1);
+      }
+      return [...own].sort((x, y) => x - y);
+    }),
+  };
 }
 
 /** Chapters grouped in order into windows of at most `maxChars` (a longer chapter stands alone). */

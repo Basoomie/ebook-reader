@@ -4,10 +4,12 @@
  * asking again with the same evidence is answered from the store, so a stopped run that starts
  * again asks nothing twice), with the cards' own steps:
  *
- *   read (each reader, the book in windows of chapters) → the quote check → cross-check (pairs,
+ *   read (each reader, the book in windows of chapters, then each chapter a second time for what
+ *   the list misses) → the quote check → cross-check (pairs,
  *   then every fact against the book; refused facts are worded again and checked again) → write
- *   (facts into cards) → the code checks → a second reader answers each question from the passages alone → the judge (and the whole chapter for
- *   cards the passages didn't show whole).
+ *   (facts into cards) → the code checks → a second reader answers each question from the passages
+ *   alone → the judge (and the whole chapter for cards the passages didn't show whole) → refused
+ *   cards are written again and checked again.
  *
  * Test-only for now (docs/design/anki-cards.md "The measuring step").
  */
@@ -17,6 +19,7 @@ import { ask, Refused, Unusable, type Asked, type EngineDeps } from '../summarie
 import { modelOfRole, type ModelRole } from '../summaries/specs';
 import { CardBook, chapterWindows } from './book';
 import {
+  addSecondLook,
   answerParts,
   checkRead,
   checkWritten,
@@ -29,10 +32,12 @@ import {
   judgeParts,
   needsChapter,
   pairEvidence,
+  readAgainEvidence,
   readChapterEvidence,
   readEvidence,
   rewordedFacts,
   rewordParts,
+  rewriteParts,
   supportChapterParts,
   secondWordings,
   supportParts,
@@ -44,15 +49,18 @@ import {
   type Decided,
   type OtherAnswers,
   type ReadCheck,
+  type RefusedCard,
 } from './pipeline';
 import {
   ANSWER_SPEC,
   JUDGE_CHAPTER_SPEC,
   JUDGE_SPEC,
   PAIR_SPEC,
+  READ_AGAIN_SPEC,
   READ_CHAPTER_SPEC,
   READ_SPEC,
   REWORD_SPEC,
+  REWRITE_SPEC,
   SUPPORT_CHAPTER_SPEC,
   SUPPORT_SPEC,
   WRITE_SPEC,
@@ -62,6 +70,7 @@ import {
   type RawFact,
   type ReadAnswer,
   type RewordAnswer,
+  type RewriteAnswer,
   type Verdict,
   type WriteAnswer,
 } from './specs';
@@ -143,6 +152,8 @@ export interface CardRunReport {
       missedChapters: number[];
       /** Reading requests with no usable answer (cut off at the length limit, …): their chapters were asked alone. */
       windowsUnusable: number;
+      /** Facts the second look added. */
+      secondLook: number;
       nothing: number[];
       notContent: number[];
     }
@@ -171,6 +182,8 @@ export interface CardRunReport {
     passedCode: number;
   };
   checked: { answered: number; judged: number; rechecked: number; recheckedKept: number };
+  /** Refused cards written again: how many, the new cards checked, those kept, and the cards saved by one. */
+  rewritten: { refused: number; cards: number; kept: number; saved: number };
   kept: number;
   /** Kept cards whose quote is the passage the judge found the answer in. */
   quotesShown: number;
@@ -185,6 +198,8 @@ export interface CardRun {
   leftOut: LeftOut[];
   /** Every refused fact and new wording, with what the check said of it. */
   rewordings: Rewording[];
+  /** Every refused card, and what it became. */
+  rewrites: Rewrite[];
   report: CardRunReport;
   asked: Asked[];
 }
@@ -196,6 +211,16 @@ export interface Rewording {
   text: string;
   off: string;
   became: { id: string; text: string; supported: boolean }[];
+}
+
+/** One card the check refused, and the cards written for it in the next round. */
+export interface Rewrite {
+  id: string;
+  round: number;
+  front: string;
+  back: string;
+  off: string;
+  became: { id: string; front: string; back: string; kept: boolean; why: string }[];
 }
 
 export type Progress = (step: string, done: number, total: number) => void;
@@ -243,7 +268,7 @@ export async function readBook(
   role: ModelRole,
   o: CardOptions,
   progress: Progress,
-): Promise<ReadCheck & { windowsUnusable: number }> {
+): Promise<ReadCheck & { windowsUnusable: number; secondLook: number }> {
   let done = 0;
   let windowsUnusable = 0;
   const step = `reading (${role})`;
@@ -289,7 +314,41 @@ export async function readBook(
       model,
       `chapters ${checked.unread.join(', ')} unread`,
     );
-  return { ...checked, windowsUnusable };
+  if (!o.readAgain) return { ...checked, windowsUnusable, secondLook: 0 };
+
+  // The second look, chapter by chapter: what the first list misses. One without an answer stops
+  // the run, like an unread chapter.
+  const chapters = given.filter((ch) => !checked.notContent.includes(ch));
+  let looked = 0;
+  progress(`${step}, second look`, 0, chapters.length);
+  const more = await Promise.all(
+    chapters.map(async (ch) => {
+      const a = await ask(
+        d,
+        READ_AGAIN_SPEC,
+        role,
+        `${b.key}#${ch}`,
+        readAgainEvidence(b, book, ch, checked.facts),
+      );
+      progress(`${step}, second look`, ++looked, chapters.length);
+      const { none, items } = usable(a, READ_AGAIN_SPEC.stage) as unknown as {
+        none: NoItems;
+        items: RawFact[];
+      };
+      return { chapter: ch, none, items };
+    }),
+  );
+  const second = checkRead(
+    role,
+    model,
+    book,
+    [{ chapters: more }],
+    new Map(),
+    o.minQuoteForm,
+    chapters,
+  );
+  const both = addSecondLook(checked, second);
+  return { ...both, windowsUnusable, secondLook: both.facts.length - checked.facts.length };
 }
 
 /** The asked id an answer means: the id itself, or the only one it is the end of ("11:30" of "x:11:30"). */
@@ -606,6 +665,127 @@ export async function checkCards(
   };
 }
 
+/**
+ * Refused cards, written again by `writer` from their facts and what the check found off. A new
+ * card goes through the code checks and the whole card check like any other; what is refused again
+ * goes round again (`rewriteRounds`).
+ */
+export async function rewriteRefused(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  refused: RefusedCard[],
+  /** Cards already kept: a new card that is one of them is not needed. */
+  kept: Card[],
+  facts: Fact[],
+  writer: ModelRole,
+  checker: ModelRole,
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{
+  cards: Card[];
+  rewrites: Rewrite[];
+  saved: Set<string>;
+  /** New cards refused to the end, of cards another new card saved. */
+  lost: RefusedCard[];
+  verdicts: Map<string, JudgeVerdict>;
+}> {
+  const out = {
+    cards: [] as Card[],
+    rewrites: [] as Rewrite[],
+    saved: new Set<string>(),
+    lost: [] as RefusedCard[],
+    verdicts: new Map<string, JudgeVerdict>(),
+  };
+  const have = new Set(kept.map((c) => c.id));
+  const origin = new Map(refused.map((x) => [x.card.id, x.card.id]));
+  let open = refused;
+  for (let round = 1; round <= o.rewriteRounds && open.length; round++) {
+    const became = new Map<
+      string,
+      { card: Card | null; front: string; back: string; why: string }[]
+    >();
+    const next: Card[] = [];
+    await askAll(
+      d,
+      REWRITE_SPEC,
+      writer,
+      rewriteParts(b, open, facts, o).map((p) => ({
+        ...p,
+        key: `${b.key}|${label}|r${round}|${p.key}`,
+      })),
+      refusals,
+      `writing refused cards again, round ${round} (${writer})`,
+      progress,
+      (a) => {
+        for (const x of (a as unknown as RewriteAnswer).cards) {
+          const from = open.find((y) => y.card.id === x.id);
+          if (!from || became.has(x.id)) continue;
+          const own = facts.filter((f) => from.card.cites.includes(f.id));
+          const code = checkWritten([{ cards: x.cards, no_card: [] }], own, book, b, o);
+          became.set(x.id, [
+            ...code.leftOut.map((l) => ({
+              card: null,
+              front: l.text,
+              back: l.back ?? '',
+              why: l.why,
+            })),
+            ...code.cards.map((card) => ({ card, front: card.front, back: card.back, why: '' })),
+          ]);
+          for (const c of code.cards) {
+            if (have.has(c.id)) continue;
+            have.add(c.id);
+            origin.set(c.id, origin.get(x.id)!);
+            next.push(c);
+          }
+        }
+      },
+    );
+    const checked = await checkCards(
+      d,
+      b,
+      book,
+      next,
+      facts,
+      checker,
+      `${label}|r${round}`,
+      o,
+      refusals,
+      progress,
+    );
+    for (const c of next) {
+      const v = checked.chapterVerdicts.get(c.id) ?? checked.verdicts.get(c.id);
+      if (v) out.verdicts.set(c.id, v);
+    }
+    for (const c of checked.decided.kept) {
+      out.cards.push(c);
+      out.saved.add(origin.get(c.id)!);
+    }
+    const why = new Map(checked.decided.refused.map((x) => [x.card.id, x.off]));
+    const good = new Set(checked.decided.kept.map((c) => c.id));
+    for (const x of open)
+      out.rewrites.push({
+        id: x.card.id,
+        round,
+        front: x.card.front,
+        back: x.card.back,
+        off: x.off,
+        became: (became.get(x.card.id) ?? []).map((y) => ({
+          id: y.card?.id ?? '',
+          front: y.front,
+          back: y.back,
+          kept: !!y.card && good.has(y.card.id),
+          why: y.card ? (why.get(y.card.id) ?? '') : y.why,
+        })),
+      });
+    open = checked.decided.refused;
+  }
+  if (o.rewriteRounds) out.lost = open.filter((x) => out.saved.has(origin.get(x.card.id)!));
+  return out;
+}
+
 /** One setup on one book. */
 export async function runCards(
   d: EngineDeps,
@@ -632,7 +812,7 @@ export async function runCards(
   const leftOut: LeftOut[] = [];
 
   // 1. Read: every reader, side by side. A reader that refuses is out for the whole book.
-  const read: Record<string, ReadCheck & { windowsUnusable: number }> = {};
+  const read: Record<string, ReadCheck & { windowsUnusable: number; secondLook: number }> = {};
   const roles: ModelRole[] = [];
   await Promise.all(
     conf.read.map(async (role) => {
@@ -774,7 +954,7 @@ export async function runCards(
     dd,
     b,
     book,
-    facts,
+    o.until === 'facts' ? [] : facts,
     writer,
     `${tag}|${roles.join('+')}`,
     o,
@@ -786,11 +966,12 @@ export async function runCards(
   // 4. The cards' checks, by the checker (the writer checks its own when the checker refused to read).
   const checker =
     conf.read.includes(conf.checker) && !roles.includes(conf.checker) ? roles[0] : conf.checker;
+  const toCheck = o.until ? [] : code.cards;
   const { decided, other, verdicts, chapterVerdicts } = await checkCards(
     dd,
     b,
     book,
-    code.cards,
+    toCheck,
     facts,
     checker,
     `${tag}|${roles.join('+')}|${checker}`,
@@ -798,20 +979,44 @@ export async function runCards(
     refusals,
     progress,
   );
-  leftOut.push(...decided.leftOut);
-  const quoted = withShownQuotes(
+
+  // 5. Refused cards are written again before they are left out.
+  const second = await rewriteRefused(
+    dd,
+    b,
     book,
+    decided.refused,
     decided.kept,
     facts,
-    (id) => chapterVerdicts.get(id) ?? verdicts.get(id),
+    writer,
+    checker,
+    `${tag}|${roles.join('+')}|${checker}`,
+    o,
+    refusals,
+    progress,
+  );
+  const savedCards = new Set(
+    decided.refused.filter((x) => second.saved.has(x.card.id)).map((x) => x.left),
+  );
+  leftOut.push(...decided.leftOut.filter((l) => !savedCards.has(l)));
+  leftOut.push(...second.lost.map((x) => x.left));
+  const kept = [...decided.kept, ...second.cards].sort(
+    (x, y) => x.chapter - y.chapter || x.position - y.position,
+  );
+  const quoted = withShownQuotes(
+    book,
+    kept,
+    facts,
+    (id) => second.verdicts.get(id) ?? chapterVerdicts.get(id) ?? verdicts.get(id),
     o.minQuoteForm,
   );
 
   return {
     facts,
-    cards: quoted.cards,
+    cards: o.until === 'cards' ? code.cards : quoted.cards,
     leftOut,
     rewordings,
+    rewrites: second.rewrites,
     asked,
     report: {
       setup: tag,
@@ -829,6 +1034,7 @@ export async function runCards(
             facts: read[r].facts.length,
             missedChapters: read[r].missedChapters,
             windowsUnusable: read[r].windowsUnusable,
+            secondLook: read[r].secondLook,
             nothing: read[r].nothing,
             notContent: read[r].notContent,
           },
@@ -866,7 +1072,13 @@ export async function runCards(
         rechecked: decided.rechecked,
         recheckedKept: decided.recheckedKept,
       },
-      kept: decided.kept.length,
+      rewritten: {
+        refused: decided.refused.length,
+        cards: second.rewrites.reduce((n, x) => n + x.became.length, 0),
+        kept: second.cards.length,
+        saved: second.saved.size,
+      },
+      kept: kept.length,
       quotesShown: quoted.shown,
       leftOut: leftOut.length,
       refusals,
