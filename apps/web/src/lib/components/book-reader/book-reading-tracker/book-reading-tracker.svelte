@@ -366,7 +366,7 @@
 
   $: tellNowReading($isTrackerPaused$);
 
-  $: if (visibilityState === 'hidden') nowReading.hidden();
+  $: nowReading.setHidden(visibilityState === 'hidden');
 
   $: updateMenuStatsForPausedState($isTrackerMenuOpen$);
 

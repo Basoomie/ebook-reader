@@ -2222,7 +2222,8 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     id: 'discord-status-pause',
     section: 'discord-status',
     title: 'Hide after a pause of',
-    description: 'A dictionary lookup pauses the timer too, so a short pause keeps the status.'
+    description:
+      'A dictionary lookup pauses the timer too, so a short pause keeps the status. Turning the screen off or going to another app or tab hides it at once.'
   },
   {
     id: 'discord-status-update',
@@ -2236,7 +2237,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'discord-status',
     title: 'Forget a silent device after',
     description:
-      'When a book closes without a word, or an e-reader goes to sleep. At least twice “Update every”.'
+      'When a device goes without a word: no connection, or asleep before it could tell. At least twice “Update every”.'
   },
 
   // Diagnostics
