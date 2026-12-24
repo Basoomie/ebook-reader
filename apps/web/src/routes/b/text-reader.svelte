@@ -154,6 +154,7 @@
   import BookmarkNameDialog from '$lib/components/book-reader/bookmark-name-dialog.svelte';
   import { ReturnMarker } from '$lib/components/book-reader/return-marker';
   import { bookmarkPlaceAt, defaultBookmarkName } from '$lib/notes/bookmarks';
+  import { readerSwitchPath } from '$lib/anki/reader-link';
   import { takePendingJump } from '$lib/notes/pending-jump';
   import {
     isHighlightColor,
@@ -4260,6 +4261,10 @@
       on:domainHintClick={onDomainHintClick}
       on:homeClick={() => leaveReader(mergeEntries.HOME.routeId)}
       on:libraryClick={() => leaveReader(mergeEntries.LIBRARY.routeId)}
+      on:otherReaderClick={() => {
+        // Picture reader, decision 16: this book opens in the picture reader from now on.
+        if (stateBookId) leaveReader(readerSwitchPath(stateBookId, 'pictures'), false);
+      }}
       on:zenClick={toggleZen}
       on:searchClick={openSearch}
       on:notesClick={() => openNotes()}

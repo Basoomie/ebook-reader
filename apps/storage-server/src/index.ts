@@ -1,3 +1,6 @@
+// First: the health answerer is up while the rest of the program loads (health/answerer.ts).
+import './health/start';
+import { databaseUnavailable, startStep, startUpDone } from './health/answerer';
 import type { CatalogOptions } from './api/catalog-routes';
 import { AiCore } from './ai/core';
 import { startSummaryTest } from './summaries/test-start';
@@ -82,6 +85,7 @@ import { SeriesArrivals } from './series-arrivals/service';
 // Every console line is also kept (secrets removed) for the bug report (WP18).
 captureConsole(serverLogs);
 
+startStep('reading the settings');
 let loaded: LoadedConfig;
 try {
   loaded = loadConfig(process.env);
@@ -107,12 +111,14 @@ configureSnapshotCopy({
   trySeconds: config.calibre.copyTrySeconds,
 });
 
+startStep('opening ttsu.db');
 // If the database can't be opened, the server still starts and /api/v1 reports the
 // reason (health answers 503).
 const database = initDatabase(config.dbDir, config.dataRoot);
 // Manga part E: the OCR settings (the counter reads the picture-book threshold).
 const ocrSettings = database.ok ? new OcrSettingsStore(database.db) : null;
 if (!database.ok) console.error(`Error: database unavailable: ${database.error}`);
+if (!database.ok) databaseUnavailable();
 
 // The shared AI layer (book summaries session 1): the provider keys and settings, the model
 // checks, the batch tests and the one monthly spending limit, in ttsu.db. Works without
@@ -120,6 +126,7 @@ if (!database.ok) console.error(`Error: database unavailable: ${database.error}`
 const aiCore = database.ok ? new AiCore({ db: database.db, dbDir: config.dbDir }) : null;
 aiCore?.start();
 
+startStep('opening cleanup.db');
 // The Calibre library cleanup (WP20a): its own database beside ttsu.db. Optional: when it
 // can't open, only the cleanup routes are off. Opening it the first time after the shared AI
 // layer moves its AI keys, settings and spending to ttsu.db first (cleanup/ai-move.ts).
@@ -127,6 +134,7 @@ const cleanupDb = database.ok ? initCleanupDatabase(config.dbDir, { mainDb: data
 if (cleanupDb && !cleanupDb.ok) console.error(`Error: library cleanup is off: ${cleanupDb.error}`);
 const cleanupOptions: CleanupOptions = { service: null, error: 'the database is unavailable' };
 
+startStep('setting up notifications and snapshots');
 // Notifications (N1): Discord and Gmail. Optional: when it can't start, everything else runs.
 let notifications: NotificationService | null = null;
 if (database.ok) {
@@ -173,6 +181,7 @@ if (database.ok) {
   }
 }
 
+startStep('setting up the library cleanup');
 // Calibre indexer and thumbnails (WP2). Optional: when CALIBRE_DIR is unset or
 // unusable, the catalog routes report it and everything else works.
 let indexer: CalibreIndexer | null = null;
@@ -374,6 +383,7 @@ if (database.ok && config.calibre.dir) {
   }
 }
 
+startStep('setting up the library services and the indexer');
 // The Natively level (2026-11-24): the server reads linked books' levels from Natively.
 // NATIVELY_LEVELS=0 turns it off; NATIVELY_BASE_URL points it at a stand-in (e2e).
 const natively =
@@ -591,6 +601,7 @@ const search = database.ok
   : null;
 catalog.search = search;
 
+startStep('setting up audiobooks');
 // Audiobook index and streaming (WP15): optional. WP15f: merged files are the only thing
 // ever written into the audiobooks folder, through src/audio/audio-write.ts.
 let audio: AudioScanService | null = null;
@@ -902,6 +913,7 @@ if (reviews) {
   }
 }
 
+startStep('building the routes');
 const app = createApp({
   config,
   database,
@@ -943,6 +955,7 @@ const app = createApp({
   hardcover,
   reviews,
 });
+startStep('starting the services');
 cleanup?.start();
 natively?.start();
 editions?.start();
@@ -955,7 +968,9 @@ cleanupOptions.audio?.start();
 for (const a of Object.values(cleanupOptions.audioLibraries ?? {})) a.start();
 notifications?.start();
 
+startStep('opening the port');
 app.listen(config.port, () => {
+  startUpDone();
   console.log(`ttsu storage server running on port ${config.port}`);
   console.log(`Data root: ${config.dataRoot}`);
   console.log(

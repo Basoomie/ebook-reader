@@ -224,3 +224,21 @@ describe('pairDevice', () => {
     await expect(bad).rejects.toMatchObject({ kind: 'server', code: 'invalid_code' });
   });
 });
+
+describe('"Did you mean"', () => {
+  it('asks with the list as it is and gives the search or null', async () => {
+    const urls: string[] = [];
+    let query: string | null = 'science';
+    const api = new LibraryApi('http://s', 't', 0, async (input) => {
+      urls.push(String(input));
+      return json(200, { query });
+    });
+    expect(await api.suggestion({ q: 'sxience', library: 'lib' }, 'author')).toBe('science');
+    query = null;
+    expect(await api.suggestion({ q: 'sxience', scope: 'tag:x' }, null)).toBeNull();
+    expect(urls).toEqual([
+      'http://s/api/v1/books/suggestion?q=sxience&library=lib&tab=author',
+      'http://s/api/v1/books/suggestion?q=sxience&scope=tag%3Ax'
+    ]);
+  });
+});

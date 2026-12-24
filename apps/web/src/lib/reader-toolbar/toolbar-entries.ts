@@ -8,6 +8,7 @@ import {
   faArrowLeft,
   faArrowRight,
   faBars,
+  faBookOpenReader,
   faCrosshairs,
   faExpand,
   faFlag,
@@ -52,7 +53,8 @@ export type HeaderEvent =
   | 'jumpForwardClick'
   | 'ankiEnrichClick'
   | 'pacerClick'
-  | 'readAloudClick';
+  | 'readAloudClick'
+  | 'otherReaderClick';
 
 /** One control: its name (the menu's label), tooltip, icon and the event it sends. */
 export interface ToolbarAction {
@@ -135,7 +137,15 @@ export const TOOLBAR_ACTIONS: Partial<Record<TopId, ToolbarAction>> = {
   bookStatus: fromMerged(mergeEntries.BOOK_STATUS, 'bookStateClick'),
   addToCollection: fromMerged(mergeEntries.ADD_TO_COLLECTION, 'addToCollectionClick'),
   zen: fromMerged(mergeEntries.ZEN_MODE, 'zenClick'),
-  library: fromMerged(mergeEntries.LIBRARY, 'libraryClick')
+  library: fromMerged(mergeEntries.LIBRARY, 'libraryClick'),
+  // Picture reader, decision 16. The text reader's words; the picture reader shows its own
+  // ("Open in the text reader").
+  otherReader: {
+    label: 'Open in the picture reader',
+    title: 'Open this book in the picture reader, from now on',
+    icon: faBookOpenReader,
+    event: 'otherReaderClick'
+  }
 };
 
 export const JUMP_BACK: ToolbarAction = {

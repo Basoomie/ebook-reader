@@ -22,6 +22,7 @@ import {
   GroupBy,
   GroupRef,
   InvalidCursorError,
+  listHasAnyOf,
   listLibrariesFor,
   MAX_LOOKUP_IDS,
   planBooks,
@@ -31,8 +32,9 @@ import {
   PlannedQuery,
   verifyThumbnailUrl,
 } from '../catalog/queries';
-import { catalogVersion } from '../catalog/catalog-version';
+import { bookListVersion, catalogVersion } from '../catalog/catalog-version';
 import { BOOK_SORT_KEYS, GROUP_SORT_KEYS, parseBookSort, parseGroupSort } from '../catalog/sort';
+import { asksForSuggestion } from '../catalog/did-you-mean';
 import { InvalidQueryError } from '../catalog/query-parser';
 import { catalogTimeZone, setCatalogTimeZone } from '../catalog/search-sql';
 import { overviewFor, type OverviewData } from '../catalog/overview';
@@ -312,6 +314,34 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
       await figuresFor(user.id, filter);
       try {
         res.json(await run(planIds(db, user, filter)));
+      } catch (err) {
+        searchErrors(err);
+      }
+    }),
+  );
+
+  // "Did you mean" (did-you-mean.ts): the page asks only when its search found nothing. The
+  // text work is the search worker's; a candidate is offered only when this list has a book for it.
+  router.get(
+    '/books/suggestion',
+    asyncHandler(async (req, res) => {
+      const user = askingUser(res);
+      const filter = listFilter(req);
+      const tab = req.query.tab === undefined ? undefined : groupBy(req.query.tab);
+      try {
+        if (!asksForSuggestion(filter.query, filter.scope, tab)) {
+          res.json({ query: null });
+          return;
+        }
+        await figuresFor(user.id, filter);
+        const found = await (catalog.search ?? fallbackRunner).suggestions({
+          query: filter.query!,
+          version: bookListVersion(db),
+        });
+        const best = found.find((c) =>
+          listHasAnyOf(db, user, { ...filter, query: c.query }, c.ids, tab),
+        );
+        res.json({ query: best?.query ?? null });
       } catch (err) {
         searchErrors(err);
       }

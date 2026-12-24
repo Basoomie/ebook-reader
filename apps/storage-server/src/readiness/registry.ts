@@ -62,6 +62,7 @@ export const STORES = [
   'ocr',
   'summaries',
   'notifications',
+  'discordStatus',
 ] as const;
 export type StoreId = (typeof STORES)[number];
 
@@ -878,6 +879,75 @@ const NOTIFICATIONS: SettingEntry[] = [
   },
 ];
 
+const DISCORD_STATUS: SettingEntry[] = [
+  {
+    key: 'discordStatus.enabled',
+    label: 'Show what I’m reading on Discord',
+    role: 'optional',
+    startsAs: 'Off',
+    why: 'Anyone who can see your Discord activity sees it; off until you want it.',
+    href: row('notifications', 'discord-status-on'),
+    features: ['discord-status'],
+  },
+  {
+    key: 'discordStatus.applicationId',
+    label: 'Discord application ID',
+    role: 'needed',
+    startsAs: 'Empty',
+    why: 'Only you can make the application on Discord’s developer page. It isn’t a secret.',
+    href: row('notifications', 'discord-status-id'),
+    features: ['discord-status'],
+  },
+  {
+    key: 'discordStatus.title',
+    label: 'Show the title',
+    role: 'works',
+    why: 'A book whose cover your rules blur shows “Reading” in place of its title.',
+    href: row('notifications', 'discord-status-title'),
+  },
+  {
+    key: 'discordStatus.showSpeed',
+    label: 'Show the speed',
+    role: 'works',
+    why: 'Your characters an hour (words a minute, or pages) this session.',
+    href: row('notifications', 'discord-status-speed'),
+  },
+  {
+    key: 'discordStatus.speedAfterMinutes',
+    label: 'Speed shows after (minutes)',
+    role: 'works',
+    why: 'In the first minutes the number jumps around.',
+    href: row('notifications', 'discord-status-speed-after'),
+  },
+  {
+    key: 'discordStatus.hideAfterPauseMinutes',
+    label: 'Hide after a pause of (minutes)',
+    role: 'works',
+    why: 'A dictionary lookup pauses the timer too: a short pause keeps the status.',
+    href: row('notifications', 'discord-status-pause'),
+  },
+  {
+    key: 'discordStatus.updateSeconds',
+    label: 'Update every (seconds)',
+    role: 'works',
+    why: 'Often enough for the speed, seldom enough for an e-reader’s battery.',
+    href: row('notifications', 'discord-status-update'),
+  },
+  {
+    key: 'discordStatus.expireSeconds',
+    label: 'Forget a silent device after (seconds)',
+    role: 'works',
+    why: 'A closed book or a sleeping e-reader doesn’t show for long.',
+    href: row('notifications', 'discord-status-expire'),
+  },
+  {
+    key: 'discordStatus.ownerId',
+    label: 'Whose reading shows',
+    role: 'internal',
+    why: 'The user who switched it on; the server fills it in.',
+  },
+];
+
 /** Every server setting, by store. */
 export const SERVER_SETTINGS: Record<StoreId, SettingEntry[]> = {
   cleanup: CLEANUP,
@@ -890,6 +960,7 @@ export const SERVER_SETTINGS: Record<StoreId, SettingEntry[]> = {
   ocr: OCR,
   summaries: SUMMARIES,
   notifications: NOTIFICATIONS,
+  discordStatus: DISCORD_STATUS,
 };
 
 export const ALL_SETTINGS: SettingEntry[] = STORES.flatMap((s) => SERVER_SETTINGS[s]);

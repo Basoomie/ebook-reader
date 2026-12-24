@@ -36,6 +36,7 @@
   import { sharedPopupWatch } from '$lib/dictionary/popup-watch';
   import { lazyRecorderDeps, SessionRecorder } from '$lib/stats/session-recorder';
   import { randomId } from '$lib/functions/secure-context';
+  import { reporterForBook } from '$lib/discord-status/reporter-for-book';
   import { parseStatSessionId } from '$lib/stats/stat-records';
   import type { StatsApi } from '$lib/sync/sync-service';
   import {
@@ -303,6 +304,9 @@
   const popups = sharedPopupWatch(document, (message) => logger.warn(message));
   let stopPopupChanges: (() => void) | null = null;
 
+  /** The Discord status (docs/design/discord-status.md); told, never waited for. */
+  const nowReading = reporterForBook(bookLocalId, bookTitle, (message) => logger.warn(message));
+
   const readingTracker$ = isTrackerPaused$.pipe(
     switchMap((isPaused) => {
       if (isPaused) {
@@ -325,6 +329,7 @@
       return interval(1000);
     }),
     tap(processTicks),
+    tap(() => tellNowReading($isTrackerPaused$)),
     reduceToEmptyString()
   );
 
@@ -358,6 +363,10 @@
   $: handleVisibilityChange(visibilityState);
 
   $: sealSessionWhenHidden(visibilityState);
+
+  $: tellNowReading($isTrackerPaused$);
+
+  $: if (visibilityState === 'hidden') nowReading.hidden();
 
   $: updateMenuStatsForPausedState($isTrackerMenuOpen$);
 
@@ -404,7 +413,19 @@
     isTrackerPausedByIdle$.next(false);
     lookupCounter?.stop();
     void sealSession();
+    nowReading.end();
   });
+
+  /** The menu's "Current Session" as it stands. */
+  function tellNowReading(paused: boolean) {
+    nowReading.observe({
+      seconds: sessionStatistics.readingTime,
+      chars: sessionStatistics.charactersRead,
+      pages: null,
+      wordRatio,
+      paused
+    });
+  }
 
   function createRecorder(): SessionRecorder | null {
     try {
@@ -955,7 +976,10 @@
 <svelte:window
   on:blur={handleBlur}
   on:focus={handleFocus}
-  on:pagehide={() => void sealSession()}
+  on:pagehide={() => {
+    void sealSession();
+    nowReading.end();
+  }}
   on:resize={() => (lastResizeAt = Date.now())}
 />
 <svelte:document bind:visibilityState />

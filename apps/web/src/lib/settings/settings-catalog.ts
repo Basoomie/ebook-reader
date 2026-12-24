@@ -145,7 +145,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '漫画',
     title: 'Picture books',
     description:
-      'For manga and other books made of pictures, read in the picture reader. A book opens there when its own page says so: “This book opens in”, under Reader.',
+      'For manga and other books made of pictures, read in the picture reader. A book opens there when it is set to: “Opens in” in the ⋯ menu on the book’s page, or “Open in the picture reader” in the reader’s menu.',
     keywords: 'manga comic picture image pages picture reader'
   },
   // Library (calibre-metadata-display.md): Look, Book page, Links, Downloading books.
@@ -530,6 +530,15 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Wait before an alert',
     description:
       'Some problems fix themselves (the PC starting up, a helper restarting). These alert only after they have lasted this long.'
+  },
+  {
+    id: 'discord-status',
+    tab: 'Notifications',
+    jp: '読書中の表示',
+    title: 'Discord status',
+    description:
+      'Shows the book you are reading as “Playing” on your Discord profile. Discord’s app must be open on the PC that runs the PC worker.',
+    keywords: 'playing activity rich presence'
   },
   // Diagnostics
   {
@@ -1781,7 +1790,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'stats-tracker',
     title: 'Count the rest of the book when finished',
     description:
-      'Adds the characters between your place and the end of the book to the statistics.',
+      'Adds the characters (in the picture reader: the pages) between your place and the end of the book to the statistics.',
     keywords: 'update on completion',
     parent: 'stats-enabled'
   },
@@ -2160,6 +2169,55 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'notify-general',
     title: 'Finished jobs',
     description: 'Subtitles and audiobooks made on the PC, merges on the NAS.'
+  },
+  {
+    id: 'discord-status-on',
+    section: 'discord-status',
+    title: 'Show what I’m reading on Discord',
+    description:
+      'The book, your speed and the time of this session, from any device, while the PC is on with Discord open. Anyone who can see your Discord activity sees it.',
+    keywords: 'playing rich presence'
+  },
+  {
+    id: 'discord-status-id',
+    section: 'discord-status',
+    title: 'Discord application ID',
+    keywords: 'playing rich presence developer'
+  },
+  {
+    id: 'discord-status-title',
+    section: 'discord-status',
+    title: 'Show the title',
+    description: 'A book whose cover is blurred shows “Reading” in place of its title.'
+  },
+  {
+    id: 'discord-status-speed',
+    section: 'discord-status',
+    title: 'Show the speed',
+    description: 'Characters an hour, words a minute, or pages in the picture reader.'
+  },
+  {
+    id: 'discord-status-speed-after',
+    section: 'discord-status',
+    title: 'Speed shows after',
+    description: 'The first minutes of a session jump around.'
+  },
+  {
+    id: 'discord-status-pause',
+    section: 'discord-status',
+    title: 'Hide after a pause of',
+    description: 'A dictionary lookup pauses the timer too, so a short pause keeps the status.'
+  },
+  {
+    id: 'discord-status-update',
+    section: 'discord-status',
+    title: 'Update every'
+  },
+  {
+    id: 'discord-status-expire',
+    section: 'discord-status',
+    title: 'Forget a silent device after',
+    description: 'When a book closes without a word, or an e-reader goes to sleep.'
   },
 
   // Diagnostics

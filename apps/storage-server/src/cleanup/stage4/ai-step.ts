@@ -21,7 +21,7 @@ import { waitIsNote, waitNeedsUser, waitText } from '../../ai/waits';
 import { runSpend } from '../../ai/spend';
 import { dropOtherItems, itemDesigns, valueCounts, writeDecisions } from '../ai-decide/values';
 import { getSettings, stage4Bar } from '../settings';
-import { convertedKinds } from '../arrivals/converted-books';
+import { convertedKinds, placeholderLookups } from '../arrivals/converted-books';
 import { pauseField, resumeField } from '../stage2-gate';
 import { MANGA_FORMATS, setMangaPause } from '../format-gate';
 import { getStage, pauseStage, resumeStage, updateStage } from '../stages';
@@ -616,28 +616,32 @@ export class Stage4Ai {
       // stored answers and the run's design, and proposed under stage 4's own analysis (as the
       // runs' proposeExisting does): a rules deploy had never reached them (6,208 + 632 books on
       // 2026-12-05, このすば 3 among them). Never asked again: the evidence and question steps
-      // keep the analysis's own books. A converted book a run added is left out: its stored
-      // answers were looked up from calibre's placeholder title ("in"), and the guesses they
-      // gave (フルーツバスケット 4 as "In These Words 4") were withdrawn once
-      // (withdrawPlaceholderProposals); deciding them again would offer those guesses again.
+      // keep the analysis's own books. The converted books are decided with them (2026-12-24, the
+      // user's "Yes, fix the cause"), one the manga move brought here under the other library's
+      // analysis id too. Only one whose stored lookups were made under the converter's title
+      // ("in": フルーツバスケット 4 as "In These Words 4") is held out until it has been looked up
+      // again under its own (analysis.ts convertedLookupsStep).
+      const converted = withArrivals ? convertedKinds(this.db) : null;
       const rows = (
         withArrivals
           ? this.db
               .prepare(
                 `SELECT calibre_uuid, calibre_id, labeled, analysis_id FROM stage4_books
-                 WHERE library_id = ? AND state = 'proposed'
-                   AND (analysis_id = ? OR analysis_id LIKE 'arrivals:%')`,
+                 WHERE library_id = ? AND state = 'proposed'`,
               )
-              .all(p.libraryId, p.analysisId)
+              .all(p.libraryId)
           : this.db
               .prepare(
                 `SELECT calibre_uuid, calibre_id, labeled, analysis_id FROM stage4_books WHERE analysis_id = ? AND state = 'proposed'`,
               )
               .all(p.analysisId)
       ) as { calibre_uuid: string; calibre_id: number; labeled: number; analysis_id: string }[];
-      const converted = withArrivals ? convertedKinds(this.db) : null;
       const unique = rows
-        .filter((r) => r.analysis_id === p.analysisId || !converted?.has(r.calibre_uuid))
+        .filter((r) =>
+          converted?.has(r.calibre_uuid)
+            ? !placeholderLookups(this.deps.analysis.loadOnline(p.libraryId, r.calibre_uuid))
+            : r.analysis_id === p.analysisId || r.analysis_id.startsWith('arrivals:'),
+        )
         .map(({ calibre_uuid, calibre_id, labeled }) => ({ calibre_uuid, calibre_id, labeled }));
       unique.sort((a, b) => a.calibre_id - b.calibre_id);
       this.list = { key, rows: unique };

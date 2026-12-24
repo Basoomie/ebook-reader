@@ -31,13 +31,19 @@ function setup() {
   book.run(ML, 'arr', 2, 'arrivals:52'); // added by a new-arrivals run
   book.run(ML, 'old', 3, 'arrivals:7'); // another run's book, its stage 4 not proposed
   book.run(ML, 'cv', 4, 'arrivals:33'); // a picture book run 33 converted and identified
+  // Another one, which stage 4 has looked up again under its own title: stage 4's own book now.
+  book.run(ML, 'cv2', 5, 'a4');
+  db.prepare(
+    `INSERT INTO stage4_relook (library_id, calibre_uuid, reason, created_at, done_at, outcome)
+     VALUES (?, 'cv2', 'converted-lookups', 1, 2, 'reopened')`,
+  ).run(ML);
   db.prepare(
     `INSERT INTO calibre_arrival_files (id, pair_key, rel_path, size, mtime_ms, first_seen_at, seen_at, kind, unit_id)
-     VALUES (1, 'manga', 'x', 1, 0, 0, 0, 'epub', 7)`,
+     VALUES (1, 'manga', 'x', 1, 0, 0, 0, 'epub', 7), (2, 'manga', 'y', 1, 0, 0, 0, 'epub', 8)`,
   ).run();
   db.prepare(
     `INSERT INTO calibre_arrival_batch_items (batch_id, file_id, position, state, calibre_uuid, updated_at)
-     VALUES (1, 1, 0, 'added', 'cv', 1)`,
+     VALUES (1, 1, 0, 'added', 'cv', 1), (1, 2, 1, 'added', 'cv2', 1)`,
   ).run();
   db.prepare(`UPDATE stage4_books SET state = 'read' WHERE calibre_uuid = 'old'`).run();
 
@@ -63,11 +69,11 @@ function setup() {
   const runner = {
     register: () => undefined,
     evidenceOf: (_: unknown, k: string) =>
-      k.endsWith(':own') || k.endsWith(':arr') || k.endsWith(':cv')
+      k.endsWith(':own') || k.endsWith(':arr') || /:cv2?$/.test(k)
         ? {
             ...evidence('FAIRY TAIL（36）'),
             // A converted book's store record came from the placeholder title: never read.
-            ...(k.endsWith(':cv')
+            ...(/:cv2?$/.test(k)
               ? {
                   evidence: {
                     ...evidence('FAIRY TAIL（36）').evidence,
@@ -104,6 +110,7 @@ function setup() {
           [1, { series: 'FAIRY TAIL', comments: null }],
           [2, { series: 'FAIRY TAIL', comments: null }],
           [4, { series: 'FAIRY TAIL', comments: null }],
+          [5, { series: 'FAIRY TAIL', comments: null }],
         ]),
     } as unknown as ConstructorParameters<typeof Stage5>[0]['analysis'],
     stage4Ai: { progress: () => ({ finishedAt: 1 }) } as unknown as ConstructorParameters<
@@ -149,10 +156,14 @@ describe("stage 5 decides the new arrivals' books again", () => {
     // The converted picture book: the catalogs alone (no harem, romcom or BL from its record),
     // and the models never asked for it.
     expect(own(db, 'cv')).toEqual({ terms: ['action', 'adventure', 'fantasy'], design: 'E' });
-    expect(asked.filter((a) => a.startsWith('cv:'))).toEqual([]);
+    expect(own(db, 'cv2')).toEqual({ terms: ['action', 'adventure', 'fantasy'], design: 'E' });
+    expect(asked.filter((a) => /^cv2?:/.test(a))).toEqual([]);
+    // Nor put on the list of books the models are asked about.
+    const books = (s5 as unknown as { books: (p: unknown) => { calibre_uuid: string }[] }).books;
+    expect(books.call(s5, p4).map((b) => b.calibre_uuid)).toEqual(['own']);
     expect(asked).toContain('arr:upgradePrimary');
     expect(asked.filter((a) => a.startsWith('arr:') && !a.includes('upgrade'))).toEqual([]);
-    expect(p.decided).toBe(3);
+    expect(p.decided).toBe(4);
   });
 });
 

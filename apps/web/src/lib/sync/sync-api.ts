@@ -33,6 +33,8 @@ export interface PullResponse {
   cursor: string;
   more: boolean;
   serverTime: number;
+  /** Whether readers report what is read, for the Discord status (lib/discord-status/). */
+  discordStatus?: boolean;
 }
 
 export interface RegisterResponse {
@@ -52,7 +54,8 @@ export class SyncApi implements SyncTransport {
     readonly serverUrl: string,
     private readonly token: string,
     readonly timeoutSeconds = 0,
-    private readonly fetchImpl: typeof fetch = (...args) => fetch(...args)
+    private readonly fetchImpl: typeof fetch = (...args) => fetch(...args),
+    private readonly onDiscordStatus: (on: unknown) => void = () => {}
   ) {}
 
   private async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -76,11 +79,13 @@ export class SyncApi implements SyncTransport {
     return this.request('POST', '/sync', { changes });
   }
 
-  pull(cursor: string | undefined, limit?: number): Promise<PullResponse> {
+  async pull(cursor: string | undefined, limit?: number): Promise<PullResponse> {
     const params = new URLSearchParams();
     if (cursor) params.set('cursor', cursor);
     if (limit) params.set('limit', String(limit));
     const qs = params.toString();
-    return this.request('GET', `/sync${qs ? `?${qs}` : ''}`);
+    const response = await this.request<PullResponse>('GET', `/sync${qs ? `?${qs}` : ''}`);
+    this.onDiscordStatus(response.discordStatus);
+    return response;
   }
 }

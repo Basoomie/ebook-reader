@@ -10,6 +10,7 @@ import Database from 'better-sqlite3';
 import { parentPort, workerData } from 'worker_threads';
 import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresJob } from './series-figures';
+import { suggestionCandidates, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewJob } from './overview';
 
 interface Job {
@@ -18,6 +19,7 @@ interface Job {
   params?: unknown[];
   figures?: FiguresJob;
   overview?: OverviewJob;
+  suggestions?: SuggestionJob;
 }
 
 const db = new Database((workerData as { file: string }).file, {
@@ -41,6 +43,10 @@ function statement(sql: string): Database.Statement {
 
 parentPort!.on('message', (job: Job) => {
   try {
+    if (job.suggestions) {
+      parentPort!.postMessage({ id: job.id, rows: suggestionCandidates(db, job.suggestions) });
+      return;
+    }
     if (job.overview) {
       parentPort!.postMessage({ id: job.id, figures: computeOverview(db, job.overview) });
       return;

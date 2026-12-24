@@ -150,11 +150,13 @@ export function goalProgress(goal: StatGoal, period: StatsPeriod, input: GoalInp
             ? (summary.wordSpeed ?? 0)
             : summary.speed;
   const wordSeconds = summary.wordSeconds ?? 0;
+  // Picture reader: its time is no part of the characters an hour either.
+  const pageSeconds = summary.pageSeconds ?? 0;
   const speedSeconds =
     goal.metric === 'wordSpeed'
       ? wordSeconds
       : goal.metric === 'speed'
-        ? summary.seconds - wordSeconds
+        ? summary.seconds - wordSeconds - pageSeconds
         : summary.seconds;
   const counted =
     (goal.metric !== 'speed' && goal.metric !== 'wordSpeed') ||

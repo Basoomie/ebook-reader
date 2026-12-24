@@ -36,6 +36,8 @@
   export let hasBookmarkData: boolean;
   /** The book is in the library catalog, so it has a status. */
   export let hasBookState = false;
+  /** The book's pages are read: the overview of all pages can open. */
+  export let hasPages = false;
 
   const dispatch = createEventDispatcher<Record<HeaderEvent, void>>();
 
@@ -52,7 +54,12 @@
   /** The picture reader's own tooltips where the text reader's would be wrong here. */
   const TITLES: Partial<Record<TopId, { label: string; title: string }>> = {
     jump: { label: 'Jump to page', title: 'Jump to a page' },
-    toc: { label: 'Contents and bookmarks', title: 'Chapters and bookmarks' }
+    toc: { label: 'Contents and bookmarks', title: 'Chapters and bookmarks' },
+    images: { label: 'All pages', title: 'All pages of this book, small' },
+    otherReader: {
+      label: 'Open in the text reader',
+      title: 'Open this book in the text reader, from now on'
+    }
   };
 
   let availability: Record<TopId, boolean>;
@@ -65,7 +72,7 @@
     returnMarker: false,
     speed: false,
     gap: true,
-    images: false,
+    images: hasPages,
     jump: true,
     addBookmark: true,
     pacer: false,
@@ -84,7 +91,8 @@
     bookStatus: hasBookState,
     addToCollection: hasBookState,
     zen: true,
-    library: true
+    library: true,
+    otherReader: hasBookState
   };
 
   $: visible = visibleTopBar(resolveTopBar($readerToolbar$), (id) => availability[id]);

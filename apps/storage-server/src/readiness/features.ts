@@ -7,6 +7,7 @@ import type { AudioOptions } from '../audio/routes';
 import { readBookmeterSettings } from '../bookmeter/settings';
 import type { CleanupOptions } from '../cleanup/routes';
 import { getSettings } from '../cleanup/settings';
+import { discordHelperEverSeen, readDiscordStatusSettings } from '../discord-status/settings';
 import type { HardcoverSync } from '../hardcover/service';
 import type { NotificationService } from '../notifications/service';
 import { readRatingSettings } from '../ratings/settings';
@@ -65,6 +66,7 @@ export const FEATURE_IDS = [
   'bookmeter',
   'hardcover',
   'notifications',
+  'discord-status',
   'audiobooks',
   'pc',
   'voices',
@@ -480,6 +482,41 @@ function notifications(d: ReadinessDeps): FeatureReadiness {
   });
 }
 
+function discordStatus(d: ReadinessDeps): FeatureReadiness {
+  const s = readDiscordStatusSettings(d.db);
+  const missing: Missing[] = [];
+  if (!s.applicationId)
+    missing.push({
+      id: 'discord-status-id',
+      text: 'Paste your Discord application ID.',
+      href: '/settings?tab=notifications#setting-discord-status-id',
+    });
+  if (!discordHelperEverSeen(d.db))
+    missing.push({
+      id: 'discord-status-pc',
+      text: 'Update and start the PC worker: it hands the status to Discord on the PC.',
+      href: '/settings?tab=notifications#s-discord-status',
+    });
+  return feature({
+    id: 'discord-status',
+    name: 'Discord status',
+    what: 'Shows the book you are reading as your Discord status, from any device.',
+    href: '/settings?tab=notifications#s-discord-status',
+    inUse: s.enabled,
+    needed: s.enabled ? missing : [],
+    optional: s.enabled
+      ? []
+      : [
+          ...missing,
+          {
+            id: 'discord-status-on',
+            text: 'The Discord status is off.',
+            href: '/settings?tab=notifications#setting-discord-status-on',
+          },
+        ],
+  });
+}
+
 function audiobooks(d: ReadinessDeps): FeatureReadiness {
   const href = '/settings?tab=audiobooks';
   const needed: Missing[] = [];
@@ -802,6 +839,7 @@ export function readiness(d: ReadinessDeps): FeatureReadiness[] {
     bookmeter,
     hardcover,
     notifications,
+    'discord-status': discordStatus,
     audiobooks,
     pc,
     voices,

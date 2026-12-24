@@ -133,6 +133,8 @@
    * words: then the Words tiles, the chart's word measures and the table's Words column show.
    */
   $: hasWords = view.summary.words !== undefined || view.heatmapWords.size > 0;
+  // Picture reader: the Pages figures show only when the reading shown has pages read there.
+  $: hasPages = view.summary.pages !== undefined || view.heatmapPages.size > 0;
   // Phase 11: a week, month or year beside the one before it (same rules as the totals).
   $: measure = chartMeasureFromParam(params.get('measure'));
   $: comparison = periodComparison(period, todayKey, weekStart);
@@ -238,6 +240,8 @@
     'speed',
     'words',
     'wordSpeed',
+    'pages',
+    'pageSpeed',
     'booksCompleted',
     'lookups',
     'daysRead'
@@ -251,6 +255,9 @@
     // English library part G: shown only when the reading shown has books counted in words.
     { key: 'words', label: 'Words', id: 'words' },
     { key: 'wordSpeed', label: 'Words per minute', id: 'word-speed' },
+    // Picture reader: shown only when the reading shown has pages read there.
+    { key: 'pages', label: 'Pages', id: 'pages' },
+    { key: 'pageSpeed', label: 'Pages an hour', id: 'page-speed' },
     { key: 'booksCompleted', label: 'Books completed', id: 'completed' },
     { key: 'lookups', label: 'Dictionary lookups', id: 'lookups' },
     { key: 'daysRead', label: 'Days read', id: 'days' }
@@ -266,6 +273,8 @@
         return summary.speed ? `${formatNumber(summary.speed)} / h` : '–';
       case 'words':
       case 'wordSpeed':
+      case 'pages':
+      case 'pageSpeed':
         return formatSummaryValue(key, summary[key] ?? 0);
       case 'lookups':
         return formatNumber(summary.lookups);
@@ -369,11 +378,19 @@
 
   function entryNote(entry: StatEntry): string {
     if (entry.source === 'frozen') return '';
-    if (entry.source === 'completion') return 'Characters added by Complete Book';
+    if (entry.source === 'completion') {
+      // A picture book's completion adds pages, a text book's characters.
+      return entry.pages !== undefined
+        ? 'Pages added by Complete Book'
+        : 'Characters added by Complete Book';
+    }
     return entry.startedAt ? `${formatClock(entry.startedAt)}–${formatClock(entry.endedAt)}` : '';
   }
 
-  async function correct(entry: StatEntry, value: { seconds: number; chars: number }) {
+  async function correct(
+    entry: StatEntry,
+    value: { seconds: number; chars: number; pages?: number }
+  ) {
     actionError = '';
     if (!(await stats.correctSession(entry.id, value))) {
       actionError = 'The correction could not be saved.';
@@ -399,7 +416,10 @@
       deleteSessionCopy({
         title: bookTitle(entry.bookId),
         when: `${formatDay(entry.day, currentYear)}${clock ? `, ${clock}` : ''}`,
-        numbers: `${formatDuration(entry.seconds)} · ${formatNumber(entry.chars)} characters`
+        numbers:
+          entry.pages !== undefined
+            ? `${formatDuration(entry.seconds)} · ${formatNumber(entry.pages)} pages`
+            : `${formatDuration(entry.seconds)} · ${formatNumber(entry.chars)} characters`
       })
     );
     if (!confirmed) return;
@@ -750,7 +770,7 @@
   {:else}
     <!-- Totals -->
     <dl class="c-tiles" data-testid="stats-summary" aria-label="Totals for {label}">
-      {#each TILES.filter((t) => hasWords || (t.key !== 'words' && t.key !== 'wordSpeed')) as tile (tile.key)}
+      {#each TILES.filter((t) => (hasWords || (t.key !== 'words' && t.key !== 'wordSpeed')) && (hasPages || (t.key !== 'pages' && t.key !== 'pageSpeed'))) as tile (tile.key)}
         <div class="c-tile-box">
           <dt class="text-xs font-semibold uppercase tracking-wider text-c-muted">{tile.label}</dt>
           <dd class="c-tile-value" data-testid="stats-total-{tile.id}">
@@ -800,6 +820,7 @@
           {measure}
           today={todayKey}
           {hasWords}
+          {hasPages}
           on:measure={(ev) => navigate({ measure: ev.detail })}
         />
       {:else if comparison?.state === 'future'}

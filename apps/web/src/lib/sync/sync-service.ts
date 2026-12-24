@@ -14,7 +14,12 @@ import { getDateKey } from '$lib/functions/statistic-util';
 import { ReplicationSaveBehavior } from '$lib/functions/replication/replication-options';
 import { canUseWebLocks, randomId } from '$lib/functions/secure-context';
 import { getLibraryStore } from '$lib/library/library-db';
-import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
+import { libraryCoverBlur$, libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
+import { coverBlurDefault, type BlurBook } from '$lib/library/cover-blur';
+import { DiscordStatusApi } from '$lib/discord-status/discord-status-api';
+import { noteDiscordStatus } from '$lib/discord-status/settings';
+import type { NowReadingDeps } from '$lib/discord-status/now-reading';
+import { titleHidden } from '$lib/discord-status/title-hidden';
 import { MigrationApi } from '$lib/migration/api';
 import {
   applyChanges as applyBookmeterChanges,
@@ -283,7 +288,16 @@ async function getTransport(): Promise<SyncApi | null> {
   const key = `${connection.serverUrl}\n${connection.token}\n${timeout}`;
   // One transport per connection, so the engine registers the device once.
   if (transport?.key !== key) {
-    transport = { key, api: new SyncApi(connection.serverUrl, connection.token, timeout) };
+    transport = {
+      key,
+      api: new SyncApi(
+        connection.serverUrl,
+        connection.token,
+        timeout,
+        undefined,
+        noteDiscordStatus
+      )
+    };
   }
   return transport.api;
 }
@@ -1358,6 +1372,62 @@ export function statsRecorderDeps(localId: number, title: string): RecordSideDep
   };
 }
 
+/**
+ * What the Discord status needs of an open book (lib/discord-status/now-reading.ts). `hidden`
+ * unless everything the cover rules look at could be read: a title is never shown by mistake.
+ */
+export function nowReadingDeps(
+  localId: number,
+  title: string
+): Pick<NowReadingDeps, 'book' | 'send'> {
+  let details: BlurBook | null = null;
+  let api: DiscordStatusApi | null = null;
+  let id: string | null = null;
+  return {
+    async book() {
+      id ??= await bookIdForLocalBook(localId, title);
+      if (!id) return { bookId: null, hidden: true };
+      const bookId = id;
+      try {
+        details ??= (await (await connectedLibraryApi())?.book(bookId)) ?? null;
+        if (!details) return { bookId, hidden: true };
+        const engine = await getSyncEngine();
+        const [records, rules, collections, audio] = await Promise.all([
+          engine.getForBook(bookId),
+          getCoverRules(engine),
+          getCollectionsView(collectionsDeps),
+          getAudioOfflineStore().getAll()
+        ]);
+        return {
+          bookId,
+          hidden: titleHidden({
+            book: details,
+            state: bookStateFrom(bookId, records),
+            rules,
+            fallback: coverBlurDefault(libraryCoverBlur$.getValue()),
+            collections: collections.collections,
+            items: collections.items,
+            onDevice: true,
+            audioOnDevice: audio.some((c) => c.complete && c.bookId === bookId)
+          })
+        };
+      } catch (error) {
+        warn(`Discord status: ${(error as Error)?.message ?? error}`);
+        return { bookId, hidden: true };
+      }
+    },
+    async send(report) {
+      // The end is sent while the page closes: with the last report's connection, nothing awaited.
+      if (report.ended && api) return api.nowReading(report);
+      const c = await getLibraryStore().getConnection();
+      if (!c) return { on: false, updateSeconds: 60 };
+      const timeout = Math.max(0, Number(libraryRequestTimeoutSeconds$.getValue()) || 0);
+      api = new DiscordStatusApi(c.serverUrl, c.token, timeout);
+      return api.nowReading(report);
+    }
+  };
+}
+
 /** Statistics from the local mirror (works offline). Never throws. */
 export function statsApi() {
   return {
@@ -1565,10 +1635,12 @@ export function statsApi() {
       return putFix(sessionId, { deleted: true });
     },
     /** Replaces a session's numbers (undo: clearFix). */
-    correctSession(sessionId: string, numbers: { seconds: number; chars: number }) {
+    correctSession(sessionId: string, numbers: { seconds: number; chars: number; pages?: number }) {
       return putFix(sessionId, {
         seconds: Math.max(0, Math.round(numbers.seconds)),
-        chars: Math.max(0, Math.round(numbers.chars))
+        chars: Math.max(0, Math.round(numbers.chars)),
+        // Picture reader sessions only.
+        ...(numbers.pages === undefined ? {} : { pages: Math.max(0, Math.round(numbers.pages)) })
       });
     },
     /** Removes a session's correction or exclusion. */

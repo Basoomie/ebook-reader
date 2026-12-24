@@ -132,6 +132,8 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 
 1.5.4 (measured on 6 real manga, every page's text the same): each manga's pages are read by two manga-ocr readers at once (`ocrMokuroReaders`), and while a manga is read the server may hand out a book of text pages to read beside it on the processor (the reader's OCR settings, `scansBesideManga`).
 
+1.7.0: the worker also hands the Discord status to Discord's app on this PC (the reader's **Settings > Notifications > Discord status**, off until switched on there). Nothing to set here; it runs beside the jobs and never holds one.
+
 ## Settings (`config.json`)
 
 | Key                      | Default                                   | Meaning                                                          |
