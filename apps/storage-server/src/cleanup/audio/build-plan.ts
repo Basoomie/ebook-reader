@@ -63,6 +63,8 @@ export interface PlanCopyGroup {
   outcome: 'auto' | 'review';
   role: 'keep' | 'drop' | 'review';
   rank: number;
+  /** In a review group: the copy (id) this one is byte-identical to. */
+  identicalTo?: number | null;
 }
 
 export interface PlanCopy {
@@ -344,9 +346,18 @@ export function droppedCopies(
     if (chosenCopy) {
       kept = [chosenCopy];
       why = 'your choice on the review page';
-    } else if (decision === 'keep_all' || g.kind !== 'group' || g.outcome !== 'auto') {
+    } else if (decision === 'keep_all' || g.kind !== 'group') {
       kept = members;
       why = '';
+    } else if (g.outcome !== 'auto') {
+      // Nothing here is proven but its byte-identical copies (stage 3): each content stays once.
+      for (const m of members)
+        if (m.group?.role === 'drop') {
+          const twin = m.group.identicalTo;
+          const keep = members.find((x) => x.id === twin);
+          if (keep) droppedBy.set(m.key, { kept: keep.key, why: 'byte-identical copy' });
+        }
+      continue;
     } else {
       kept = members.filter((m) => m.group?.role === 'keep');
       why = 'proven duplicate';

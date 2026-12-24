@@ -59,7 +59,7 @@ import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
 import type { BookTextRead, BookWordsPut } from './subtitle-text';
 import type { WorkerConfig } from '../config';
-import { assertNotHeld, isHeld } from './audio-hold';
+import { assertNotHeld, getHold, isHeld } from './audio-hold';
 import { getAudioFolderByRelPath, listSubtitleFiles, type AudioFolder } from './audio-index';
 import { getLink, resolveLink, saveLink } from './audio-links';
 import { type AudioWriter, subtitleNameCandidates } from './audio-write';
@@ -277,6 +277,8 @@ export interface WorkerStatus {
   ttsImage: string | null;
   /** What keeps the worker from working, as it reported it (e.g. Docker not running). */
   problem: string | null;
+  /** The audiobook folders are being moved: jobs of these kinds wait (null: none does). */
+  hold: { since: number; kinds: string[] } | null;
   /** The user's queued and running jobs, oldest first. */
   jobs: WorkerJob[];
   /** Read-aloud: how long the PC keeps its voice loaded after the last use (minutes). */
@@ -789,6 +791,7 @@ export class SubtitleJobService {
         )
         .all(userId) as JobRow[]
     ).map(toJob);
+    const hold = getHold(this.db, 'switch');
     return {
       online:
         s.last_seen_at !== null && this.now() - s.last_seen_at <= this.config.offlineSeconds * 1000,
@@ -798,6 +801,7 @@ export class SubtitleJobService {
       image: s.image,
       ttsImage: s.tts_image,
       problem: s.problem,
+      hold: hold ? { since: hold.since, kinds: [...ALL_KINDS] } : null,
       jobs,
       keepLoadedMinutes: this.keepLoadedMinutes(),
       engine: this.engine(),

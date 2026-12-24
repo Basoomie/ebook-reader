@@ -331,7 +331,7 @@ export function loadClassifyInputs(
   const groupOf = new Map<number, PlanCopyGroup>();
   for (const r of db
     .prepare(
-      `SELECT m.copy_id, m.rank, m.role, g.id, g.group_key, g.kind, g.outcome
+      `SELECT m.copy_id, m.rank, m.role, json_extract(m.against_json, '$.identicalTo') AS identical_to, g.id, g.group_key, g.kind, g.outcome
        FROM audio_dup_members m JOIN audio_dup_groups g ON g.id = m.group_id
        WHERE g.analysis_id = ?`,
     )
@@ -339,6 +339,7 @@ export function loadClassifyInputs(
     copy_id: number;
     rank: number;
     role: PlanCopyGroup['role'];
+    identical_to: number | null;
     id: number;
     group_key: string;
     kind: PlanCopyGroup['kind'];
@@ -351,6 +352,7 @@ export function loadClassifyInputs(
       outcome: r.outcome,
       role: r.role,
       rank: r.rank,
+      identicalTo: r.identical_to,
     });
   const copies = new Map<string, PlanCopy>();
   for (const r of db

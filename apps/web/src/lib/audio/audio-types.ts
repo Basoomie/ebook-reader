@@ -163,6 +163,8 @@ export interface GpuWorkerStatus {
   /** WP17: the TTS program's image the PC reported. */
   ttsImage?: string | null;
   problem?: string | null;
+  /** The library's audiobook folders are being moved: jobs of these kinds wait. */
+  hold?: { since: number; kinds: string[] } | null;
   /** The user's waiting and running jobs (WP17: of every kind). */
   jobs?: (SubtitleJob | AudiobookJob)[];
   /** Season 2 Phase 12 session 3: how long the PC keeps its voice loaded (minutes). */

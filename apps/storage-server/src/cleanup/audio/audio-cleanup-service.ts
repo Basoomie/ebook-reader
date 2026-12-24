@@ -1367,6 +1367,14 @@ export class AudioCleanupService {
     void this.tick();
   }
 
+  /** Puts back the library changes of a daily run that stopped half-way, then finishes the run. */
+  arrivalsUndoChanges() {
+    if (!this.stage7) throw new Error('The audiobook folders are not set up');
+    const out = this.stage7.undoChanges();
+    void this.tick();
+    return out;
+  }
+
   arrivalsCsv(): string {
     return this.stage7?.planCsv() ?? '';
   }

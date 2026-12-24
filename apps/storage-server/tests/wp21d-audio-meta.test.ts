@@ -15,7 +15,7 @@ import { EvidenceBuilder } from '../src/cleanup/audio/meta-evidence';
 import { cleanStoreTitle, metaRules, recordAuthors } from '../src/cleanup/audio/meta-rules';
 import { sameBookSeries } from '../src/cleanup/audio/meta-decide';
 import { CORRECTIONS } from '../src/cleanup/audio/meta-corrections';
-import { META_SYSTEM, metaUserText } from '../src/cleanup/audio/meta-prompt';
+import { META_PROMPT_VERSION, META_SYSTEM, metaUserText } from '../src/cleanup/audio/meta-prompt';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { startAiStandin } from './helpers/ai-standin';
@@ -597,6 +597,86 @@ describe('stage 5 through the service', () => {
       .slice(-13);
     expect(asked()).toBe(n + 13);
     expect(later.every((c: { model: string }) => c.model === 'gpt-6.1-sol')).toBe(true);
+  });
+
+  it('a library book keeps the answers it was built from when another copy of it joins (run 57)', async () => {
+    const volume = (key: string, n: string, asin: string): SeedUnit => ({
+      key,
+      name: `月の影 影の海（${n}）\u3000十二国記 [${asin}]`,
+      path: `Discord/moved/月の影 影の海（${n}）\u3000十二国記 [${asin}].m4b`,
+      minutes: 450,
+      labeled: false,
+      cls: 'auto',
+      record: {
+        ...liveCases().find((u) => u.key === 'u:homo')!.record!,
+        id: asin,
+        title: `月の影 影の海（${n}）\u3000十二国記`,
+        authors: ['小野 不由美'],
+        narrators: ['羽飼 まり'],
+        series: [{ name: '十二国記', sequence: n === '上' ? '2' : '3', sort: '2', id: 'S9' }],
+      } as SeedUnit['record'],
+    });
+    const { env: e, db } = await makeStage([
+      ...liveCases(),
+      volume('u:new-jo', '上', 'B0DQ3MNKMR'),
+      volume('u:new-ge', '下', 'B0DQ3BM8KW'),
+    ]);
+    // Both were built from answers without the series in the title; the second book's title was
+    // changed since.
+    const book = db.prepare(
+      `INSERT INTO audio_library_books (library, folder, base_folder, area, origin_ref, unit_key, files_json, metadata, decided, updated_at)
+       SELECT 'japanese', ?, ?, 'main', ?, ?, json_array(json_object('fileId', id, 'name', 'a.m4b')), ?, ?, 1
+       FROM audio_files WHERE rel_path LIKE ?`,
+    );
+    const ask = db.prepare(
+      `INSERT INTO ai_requests (stage, item_key, role, provider, model, prompt_version, evidence_hash, state, answer_json, created_at, answered_at)
+       VALUES ('audio5', ?, ?, ?, ?, ?, 'old', 'answered', ?, 1, 1)`,
+    );
+    for (const [n, asin, now] of [
+      ['上', 'B0DQ3MNKMR', '月の影 影の海（上）'],
+      ['下', 'B0DQ3BM8KW', '月の影 影の海（下） 十二国記'],
+    ]) {
+      const decided = JSON.stringify({
+        title: now,
+        authors: ['小野不由美'],
+        narrators: ['羽飼まり'],
+      });
+      book.run(`japanese/${n}`, `japanese/${n}`, n, `u:old-${n}`, decided, decided, `%${asin}%`);
+      const answer = JSON.stringify({
+        record: `audible:${asin}`,
+        title: `月の影 影の海（${n}）`,
+        authors: ['小野不由美'],
+        narrators: ['羽飼まり'],
+        series: [{ name: '十二国記', position: n === '上' ? 2 : 3, label: null }],
+        drama: false,
+        confidence: {},
+      });
+      ask.run(
+        `u:old-${n}`,
+        'primary',
+        'anthropic',
+        'claude-haiku-5-5',
+        META_PROMPT_VERSION,
+        answer,
+      );
+      ask.run(`u:old-${n}`, 'secondary', 'openai', 'gpt-6-luna', META_PROMPT_VERSION, answer);
+    }
+    e.service.aiCore.updateSettings({
+      modes: { 'claude-haiku-5-5': 'direct', 'gpt-6-luna': 'direct' },
+      spendLimitUsd: 1,
+    });
+    e.audio!.setMode(5, 'analyse');
+    await untilDone(e);
+    const asked = (key: string) =>
+      (
+        db.prepare('SELECT COUNT(*) AS n FROM ai_requests WHERE item_key = ?').get(key) as {
+          n: number;
+        }
+      ).n;
+    expect(value(db, 'u:new-jo', 'title').value).toBe('月の影 影の海（上）');
+    expect(asked('u:new-jo')).toBe(0);
+    expect(value(db, 'u:new-ge', 'title').value).toBe('月の影 影の海（下） 十二国記');
+    expect(asked('u:new-ge')).toBe(2);
   });
 
   it('pauses on the page when the spending limit is reached and goes on when it is raised', async () => {

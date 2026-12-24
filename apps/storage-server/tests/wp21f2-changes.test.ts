@@ -1022,7 +1022,9 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     },
   };
 
-  async function setup(opts: { absRewrites?: boolean; pSeriesSelf?: boolean } = {}) {
+  async function setup(
+    opts: { absRewrites?: boolean; pSeriesSelf?: boolean; aMovesTo?: string } = {},
+  ) {
     const dir = makeTempDir('wp21f2-run');
     const data = path.join(dir, 'data');
     const roots = {
@@ -1261,7 +1263,7 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
           bookmarks: [{ libraryItemId: 'i1', time: 30 }],
         });
       if (u.pathname === '/api/libraries/lib1/scan' && method === 'POST') {
-        items[0].relPath = '作者/本A';
+        items[0].relPath = opts.aMovesTo ?? '作者/本A';
         if (opts.pSeriesSelf) items[1].relPath = '作者/本P/Vol 1 - 本P';
         // As ABS 2.37.1 does: its scan rewrites every book's metadata.json (its own form).
         if (opts.absRewrites)
@@ -1400,6 +1402,76 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     expect(
       fs.readdirSync(path.join(t.roots.library, '作者')).filter((n) => n.startsWith('.ttsu-move')),
     ).toEqual([]);
+  });
+
+  it('a name taken on disk since the walk is seen before anything is held; the book gets the next name', async () => {
+    const t = await setup({ aMovesTo: '作者/本A (2)' });
+    // A book folder the walk doesn't know (run 57: the same run had just built it).
+    const other = path.join(t.roots.library, '作者', '本A');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'other.m4b'), 'another recording');
+    const c = await drive(t, 'on', 1);
+    expect(c.error).toBeNull();
+    expect(fs.readdirSync(other)).toEqual(['other.m4b']);
+    expect(fs.readdirSync(path.join(t.roots.library, '作者', '本A (2)')).sort()).toEqual([
+      'metadata.json',
+      '本A.m4b',
+    ]);
+    expect(t.reader.held('switch')).toBe(false);
+  });
+
+  it('undo: a run stopped half-way is put back exactly, the reader is released, the ledger stays', async () => {
+    const t = await setup({ aMovesTo: '作者/シリーズ/Vol 3 - 本A' });
+    const before = tree(t.roots.library);
+    const ledger = () => t.db.prepare('SELECT * FROM audio_library_books ORDER BY id').all();
+    const c = t.changes.start('on');
+    let first: unknown = null;
+    let paused = '';
+    const run = async (until: () => boolean) => {
+      for (let i = 0; i < 300 && !until(); i++) {
+        const r = await t.changes.step(1, c, () => false);
+        if (c.phase === 'hold') {
+          // The next book's name is taken between the plan and the move.
+          first ??= ledger();
+          const at = path.join(t.roots.library, '作者', '本A');
+          if (!c.undone && !fs.existsSync(at)) fs.mkdirSync(at);
+        }
+        if (typeof r === 'object') {
+          paused = r.pause;
+          return;
+        }
+        if (r === 'done') return;
+        const b = t.changes.claim(1, c);
+        if (b) t.changes.report(b.id, (await t.worker.process(b as never)) as never);
+      }
+    };
+    await run(() => false);
+    expect(paused).toMatch(/Something is already there/);
+    expect(t.reader.held('switch')).toBe(true);
+    expect(tree(t.roots.library)).not.toEqual(before);
+    fs.rmdirSync(path.join(t.roots.library, '作者', '本A'));
+    const out = t.changes.undo(1, c);
+    expect(out.metadata).toBeGreaterThan(0);
+    expect(() => t.changes.undo(1, c)).toThrow();
+    paused = '';
+    await run(() => c.phase === 'done');
+    expect(paused).toBe('');
+    expect(c.phase).toBe('done');
+    // Audiobookshelf may have read the half-done state: it looks again.
+    expect(t.calls.filter((x) => x.startsWith('POST'))).toEqual(['POST /api/libraries/lib1/scan']);
+    // Every file and folder is as before (the metadata.json bytes; the links and folders' names).
+    const bytesOnly = (o: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(o).map(([k, v]) => [k, k.endsWith('metadata.json') ? v.split('|')[2] : v]),
+      );
+    expect(bytesOnly(tree(t.roots.library))).toEqual(bytesOnly(before));
+    expect(t.reader.held('switch')).toBe(false);
+    const stable = (rows: unknown) =>
+      (rows as Record<string, unknown>[]).map((r) => [r.id, r.folder, r.metadata, r.decided]);
+    expect(stable(ledger())).toEqual(stable(first));
+    expect(
+      t.env.db.prepare(`SELECT folder_rel_path FROM audio_links WHERE book_id = 'book-a'`).get(),
+    ).toEqual({ folder_rel_path: 'japanese/作者/シリーズ/Vol 3 - 本A' });
   });
 
   it('Preview plans every change and writes nothing; On makes them, remaps the link, and ABS keeps the items', async () => {

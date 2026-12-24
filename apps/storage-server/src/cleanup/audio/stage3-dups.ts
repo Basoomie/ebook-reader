@@ -1642,6 +1642,17 @@ export class AudioStage3 {
   // -------------------------------------------------------------------------------------------
   // decide
 
+  /** The torrent files that are links in the library now (by inode, stage 1's walk). */
+  private libraryLinks(): Set<number> {
+    const rows = this.deps.db
+      .prepare(
+        `SELECT t.id FROM audio_files t WHERE t.library = ? AND t.root = 'torrents' AND t.gone_at IS NULL
+           AND t.ino IN (SELECT ino FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL)`,
+      )
+      .all(this.library.key, this.library.key) as { id: number }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
   private decideStep(p: AudioStage3Progress): number {
     const db = this.deps.db;
     const s = getSettings(db).audiobooks;
@@ -1668,6 +1679,35 @@ export class AudioStage3 {
     const brandingOf = (k: LoadedCopy) => {
       const i = brandingCandidates.findIndex((c) => c.k === k);
       return { start: i >= 0 && verified.start.has(i), end: i >= 0 && verified.end.has(i) };
+    };
+    // A group that is not proven whole: the copies proven against the library's own copy still
+    // are (a new download that differs took an older proof away, and the book's title with it:
+    // 白銀の墟 玄の月（二）, 2026-12-19). Read from the comparisons already made; nothing is read
+    // from disk for it, and the other groups' branding is decided without it.
+    const inLibrary = this.libraryLinks();
+    const linkedCopy = (c: LoadedCopy) => c.files.some((f) => inLibrary.has(f.id));
+    const provenWithLibrary = (members: LoadedCopy[], distinct: LoadedCopy[]): LoadedCopy[] => {
+      const linked = members.filter(linkedCopy);
+      if (linked.length !== 1) return [];
+      const own = distinct.find((c) => sameContent(c, linked[0]))!;
+      const near = distinct.filter((x) => {
+        if (x === own) return true;
+        const k = this.keeperOf([own, x]);
+        return this.frameCheck(k, k === own ? x : own)?.contained === true;
+      });
+      if (near.length < 2) return [];
+      const k = this.keeperOf(near);
+      const first = near
+        .filter((x) => x !== k)
+        .map((x) => this.frameCheck(k, x))
+        .find((r) => r?.contained && r.middleExtra === 0 && r.startExtra + r.endExtra > 0);
+      const own2 = first ? { group: -1, k, start: first.startExtra, end: first.endExtra } : null;
+      const v = own2 ? this.brandingVerified([own2, ...brandingCandidates]) : null;
+      const proof = this.proveGroup(near, () => ({
+        start: v?.start.has(0) ?? false,
+        end: v?.end.has(0) ?? false,
+      }));
+      return 'keep' in proof ? near : [];
     };
     const groupRows: {
       key: string;
@@ -1737,6 +1777,14 @@ export class AudioStage3 {
         }
       }
       const outcome: 'auto' | 'review' = review ? 'review' : 'auto';
+      const repeats =
+        outcome === 'review'
+          ? identicalRepeats(
+              members,
+              linkedCopy,
+              comp.conflict ? [] : provenWithLibrary(members, distinct),
+            )
+          : new Map<LoadedCopy, LoadedCopy>();
       groupRows.push({
         key: groupKey(members.map((m) => m.key)),
         kind: 'group',
@@ -1752,8 +1800,11 @@ export class AudioStage3 {
         ranks: order.map((c, i) => ({
           c,
           rank: i,
-          role: outcome === 'review' ? 'review' : i === 0 ? 'keep' : 'drop',
-          against: against.get(c.key) ?? null,
+          role:
+            outcome === 'review' ? (repeats.has(c) ? 'drop' : 'review') : i === 0 ? 'keep' : 'drop',
+          against: repeats.has(c)
+            ? { identicalTo: repeats.get(c)!.id }
+            : (against.get(c.key) ?? null),
         })),
       });
     }
@@ -2035,14 +2086,53 @@ function distinctContents(members: LoadedCopy[]): LoadedCopy[] {
   return out.map((o) => canonical(members.filter((m) => sameContent(m, o))));
 }
 
-function sameContent(a: LoadedCopy, b: LoadedCopy): boolean {
+function sameContent(a: IdentityCopy, b: IdentityCopy): boolean {
   if (a === b) return true;
   if (a.files.length !== b.files.length || a.files.length === 0) return false;
   return a.files.every((f, i) => f.sha256 !== null && f.sha256 === b.files[i].sha256);
 }
 
+/**
+ * The repeats in a group whose copies are not all proven, each with the copy that stands for it:
+ * byte-identical is proof there too, so each content stays once (two downloads of the same files
+ * gave two new books each, 2026-12-19). The copy already in the library stands for its content;
+ * where two of them are books of the library already, both stay as they are. `near`: the contents
+ * proven the same recording as the library's one copy; they go with it.
+ */
+export function identicalRepeats<T extends IdentityCopy>(
+  members: T[],
+  inLibrary: (c: T) => boolean,
+  near: T[] = [],
+): Map<T, T> {
+  const out = new Map<T, T>();
+  const seen = new Set<T>();
+  const own = members.find(inLibrary);
+  if (own && near.length)
+    for (const m of members)
+      if (near.some((x) => sameContent(m, x))) {
+        seen.add(m);
+        if (m !== own) out.set(m, own);
+      }
+  for (const c of members) {
+    if (seen.has(c)) continue;
+    const same = members.filter((m) => sameContent(m, c));
+    for (const m of same) seen.add(m);
+    const linked = same.filter(inLibrary);
+    if (linked.length >= 2) continue;
+    const keep = linked[0] ?? canonical(same);
+    for (const m of same) if (m !== keep) out.set(m, keep);
+  }
+  return out;
+}
+
+type IdentityCopy = {
+  key: string;
+  asins: string[];
+  files: { rel: string; sha256: string | null }[];
+};
+
 /** Among identical copies: the one with an ASIN in its name, then the first by path. */
-function canonical(list: LoadedCopy[]): LoadedCopy {
+function canonical<T extends IdentityCopy>(list: T[]): T {
   return [...list].sort(
     (x, y) =>
       Number(y.asins.length > 0) - Number(x.asins.length > 0) ||

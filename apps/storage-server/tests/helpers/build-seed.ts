@@ -39,6 +39,8 @@ export interface SeedCopy {
     outcome: 'auto' | 'review';
     role: 'keep' | 'drop' | 'review';
     rank: number;
+    /** In a review group: the key of the (earlier) copy it is byte-identical to. */
+    identicalTo?: string;
   };
 }
 
@@ -177,8 +179,9 @@ export function seedBuild(
      VALUES (?, ?, ?, 'identical', '[]', 0, ?)`,
   );
   const member = db.prepare(
-    `INSERT INTO audio_dup_members (group_id, copy_id, rank, role) VALUES (?, ?, ?, ?)`,
+    `INSERT INTO audio_dup_members (group_id, copy_id, rank, role, against_json) VALUES (?, ?, ?, ?, ?)`,
   );
+  const copyIds = new Map<string, number>();
   for (const c of seed.copies) {
     const id = Number(
       copy.run(
@@ -192,13 +195,21 @@ export function seedBuild(
         c.excluded ? 1 : 0,
       ).lastInsertRowid,
     );
+    copyIds.set(c.key, id);
     if (c.group) {
       let gid = groups.get(c.group.key);
       if (gid === undefined) {
         gid = Number(group.run(IDS.s3, c.group.key, c.group.kind, c.group.outcome).lastInsertRowid);
         groups.set(c.group.key, gid);
       }
-      member.run(gid, id, c.group.rank, c.group.role);
+      const twin = c.group.identicalTo;
+      member.run(
+        gid,
+        id,
+        c.group.rank,
+        c.group.role,
+        twin ? JSON.stringify({ identicalTo: copyIds.get(twin) }) : null,
+      );
     }
   }
   const decision = db.prepare(

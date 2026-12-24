@@ -9,7 +9,7 @@
  * voices, in everyday words (no "TTS", "job" or "voice map" on screen).
  */
 
-import { timeAgo } from './audio-link';
+import { holdWaitText, timeAgo } from './audio-link';
 import type { GpuWorkerStatus, SubtitleJob } from './audio-types';
 import type { AudiobookJob, LanguageVoice, TtsModel, VoicePreset } from './tts-types';
 
@@ -45,11 +45,13 @@ export function audioLengthText(characters: number, language = 'ja'): string {
 
 /** Why a waiting job waits (any kind of job on the PC). */
 export function ttsWaitText(
-  job: { id: number },
+  job: { id: number; kind?: string },
   worker: GpuWorkerStatus | null,
   now: number
 ): string {
   if (!worker || !worker.available) return 'Waiting for the PC…';
+  const held = holdWaitText({ kind: job.kind ?? '' }, worker, now);
+  if (held) return held;
   if (worker.paused) return 'Waiting: the PC is paused (Settings > Audiobooks).';
   if (!worker.online) {
     return worker.lastSeenAt
