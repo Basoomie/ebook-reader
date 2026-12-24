@@ -70,6 +70,10 @@ export function sayEnglish(text: string): string {
     /(?:\bhttps?:\/\/|\bwww\.)[^\s<>()“”"]*[^\s<>()“”".,;:!?'’]|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|gov)\b(?:\/[^\s<>()“”"]*[^\s<>()“”".,;:!?'’])?/gi,
     address,
   );
+  // Signs the models leave out, or read as something else ("× 4%": "like pi 4 percent").
+  out = out
+    .replace(/(\d%?)\s*×\s*(?=[\d$£€¥])/g, '$1 times ')
+    .replace(/^\s*=\s*(?=[\d$£€¥])/, 'equals ');
   out = out.replace(
     /([$£€¥])\s?(\d[\d,]*)(?:\.(\d+))?(\s(?:hundred|thousand|million|billion|trillion)\b)?/g,
     (_all, sign: string, whole: string, part: string | undefined, big: string | undefined) => {
@@ -81,14 +85,18 @@ export function sayEnglish(text: string): string {
       return part ? `${whole}.${part} ${many}` : `${whole} ${unit}`;
     },
   );
+  // "C’mon" with a curly apostrophe was read "Simon"; with a straight one it is right.
+  out = out.replace(/\b(c)’(mon)\b/gi, "$1'$2");
   out = capitals(out);
   // Brackets: a short pause, as a reader makes; none beside other punctuation.
-  out = out
-    .replace(/\s*[([{]\s*/g, ', ')
-    .replace(/\s*[)\]}]/g, ', ')
-    .replace(/,\s*(?=[.,;:!?…—”"’])/g, '')
-    .replace(/([“‘(—]\s*|^\s*|[.,;:!?…]\s*), /g, '$1')
-    .replace(/,\s*$/, '')
-    .replace(/[ \t]{2,}/g, ' ');
+  if (/[()[\]{}]/.test(out)) {
+    out = out
+      .replace(/\s*[([{]\s*/g, ', ')
+      .replace(/\s*[)\]}]/g, ', ')
+      .replace(/,\s*(?=[.,;:!?…—”"’])/g, '')
+      .replace(/([“‘(—]\s*|^\s*|[.,;:!?…]\s*), /g, '$1')
+      .replace(/,\s*$/, '')
+      .replace(/[ \t]{2,}/g, ' ');
+  }
   return out.trim();
 }

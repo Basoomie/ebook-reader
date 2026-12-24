@@ -310,6 +310,17 @@ def read_sentences(model, sentences, *, clip, words, seed, pauses, last_gap_ms, 
             raise ValueError("Choose a voice: this model can only copy one")
         if not (w or "").strip():
             raise ValueError("This voice has no words yet: add what is said in its clip")
+    # All of one voice, then the next: a model studies the clip again at every change of voice.
+    # One chapter with 4 changes, back to back: Qwen3 read 1.4 to 1.5 times faster this way
+    # (measured 2026-12-24).
+    order = list(dict.fromkeys(u[2] for u in units))
+    sounds, done = {}, 0
+    for k, (_, text, c, w, sd) in sorted(enumerate(units), key=lambda x: order.index(x[1][2])):
+        if text:
+            sounds[k] = model.say(text, c, w, sd)
+        done += 1
+        if on_progress:
+            on_progress(done, len(units))
     out = array.array("h")
     cues, spoken = [], []
     rate = None
@@ -321,10 +332,9 @@ def read_sentences(model, sentences, *, clip, words, seed, pauses, last_gap_ms, 
     for i, s in enumerate(sentences):
         start, parts = None, []
         while k < len(units) and units[k][0] == i:
-            _, text, c, w, sd = units[k]
-            k += 1
+            text = units[k][1]
             if text:
-                got, r = model.say(text, c, w, sd)
+                got, r = sounds.pop(k)
                 if rate is None:
                     rate = r
                 elif r != rate:
@@ -335,8 +345,7 @@ def read_sentences(model, sentences, *, clip, words, seed, pauses, last_gap_ms, 
                     silence(int(pauses.get("dialogueMs", 150)))
                 out.extend(got)
                 parts.append(text)
-            if on_progress:
-                on_progress(k, len(units))
+            k += 1
         r = rate or OUT_RATE
         if start is None:
             start = len(out)

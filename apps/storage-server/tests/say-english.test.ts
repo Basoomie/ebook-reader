@@ -20,6 +20,10 @@ describe('an English sentence as the voice is given it', () => {
       'See https://www.my-site.com/about_us/.',
       'See my dash site dot com slash about underscore us.',
     ],
+    ['“C’mon,” he said. Don’t c’mon me.', "“C'mon,” he said. Don’t c'mon me."],
+    ['$1,500 × 4%', '1,500 dollars times 4%'],
+    ['= $5.00 monthly income', 'equals 5 dollars monthly income'],
+    ['If x = 5, stop.', 'If x = 5, stop.'],
     ['Write to me@site.org, please.', 'Write to me at site dot org, please.'],
   ])('%s', (text, said) => {
     expect(sayEnglish(text)).toBe(said);
