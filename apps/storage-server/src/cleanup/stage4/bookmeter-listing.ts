@@ -57,6 +57,7 @@ import { otherSplit } from '../series-links/natively-series';
 import { compareIds, listingIds } from './bookmeter-proof';
 import { listingText, sameBook } from './bookmeter-same';
 import { nfkc } from './ref-text';
+import { listingPagePublisher, ownPublisher } from './listing-publisher';
 import type { FetchQueue } from './queue';
 import {
   BOOKMETER_AUTHOR_SEARCH_KEY,
@@ -141,7 +142,7 @@ const NEW_PREFIX = `${ANALYSIS_PREFIX}new:`;
  * spot check under is this one (bookmeter_listing_state.approved_rules);
  * tests/pipeline-p3.test.ts pins the rule files to it.
  */
-export const BL_RULES_VERSION = 7;
+export const BL_RULES_VERSION = 8;
 
 /** Calibre's マンガ and 画像のみ tags, for decideListing. */
 /** A 読書メーター listing another, different book of the library holds (see `decideListing`). */
@@ -179,7 +180,45 @@ export interface BlDecision {
   listings: number;
   /** How the pick was found to be this book: the checks' tier or the same-book form. */
   via?: BookListing['via'] | null;
+  /** A more registered listing left alone: another publisher's edition, or not proven otherwise. */
+  otherPublisher?: BlListing;
 }
+
+type ListingOpts = {
+  mangaTag?: boolean;
+  pictureTag?: boolean;
+  /**
+   * The listing another book of the library holds that is not this book by the shared ids' own
+   * test (`Stage4Analysis.heldElsewhere`: one series number, stage 3's text answer, the title
+   * with editions aside), as stage 4, More Bookmeter matches and store links already refuse it.
+   */
+  held?: (id: string) => boolean;
+  /**
+   * Whether a listing is proven the edition's own by its stored store list
+   * (`BookmeterListings.soldFor`): true when a store sells it and it names no id against the
+   * book's own, false when it names no store (a listing a reader made, 読書メーター's
+   * 「オリジナル本」) or another book's id, null when a list it needs was never read. Asked only
+   * before a revised edition is put on its edition's listing whatever the counts.
+   */
+  sold?: (id: string) => boolean | null;
+  /**
+   * A 「[N巻] …」 listing's own page (`BookmeterListings.audioFor`, bookmeter-rules.ts
+   * `listingPageAudio`): KADOKAWA's, 小学館's and Kラノベブックス' own e-book listings are titled as
+   * Audible titles its audiobooks (2026-12-22). A listing whose page proves it a book's is judged
+   * like any other; one whose page is not read yet stays an audiobook's, as before.
+   */
+  audio?: ListingAudio;
+  /**
+   * Whether a listing is the book's own publisher's edition (listing-publisher.ts, by the
+   * listings' own pages; `BookmeterListings.publisherFor`): false when it is not proven so, null
+   * while a page it needs is not read. Asked only about a listing the link would move to.
+   */
+  publisher?: (
+    pick: BlListing,
+    saved: BlListing | null,
+    guard: BookmeterGuard | null,
+  ) => boolean | null;
+};
 
 const listingOf = (h: BookmeterHit): BlListing => ({
   id: h.id,
@@ -200,31 +239,7 @@ export function decideListing(
   saved: string,
   hits: BookmeterHit[],
   book: BookmeterBook,
-  opts: {
-    mangaTag?: boolean;
-    pictureTag?: boolean;
-    /**
-     * The listing another book of the library holds that is not this book by the shared ids' own
-     * test (`Stage4Analysis.heldElsewhere`: one series number, stage 3's text answer, the title
-     * with editions aside), as stage 4, More Bookmeter matches and store links already refuse it.
-     */
-    held?: (id: string) => boolean;
-    /**
-     * Whether a listing is proven the edition's own by its stored store list
-     * (`BookmeterListings.soldFor`): true when a store sells it and it names no id against the
-     * book's own, false when it names no store (a listing a reader made, 読書メーター's
-     * 「オリジナル本」) or another book's id, null when a list it needs was never read. Asked only
-     * before a revised edition is put on its edition's listing whatever the counts.
-     */
-    sold?: (id: string) => boolean | null;
-    /**
-     * A 「[N巻] …」 listing's own page (`BookmeterListings.audioFor`, bookmeter-rules.ts
-     * `listingPageAudio`): KADOKAWA's, 小学館's and Kラノベブックス' own e-book listings are titled as
-     * Audible titles its audiobooks (2026-12-22). A listing whose page proves it a book's is judged
-     * like any other; one whose page is not read yet stays an audiobook's, as before.
-     */
-    audio?: ListingAudio;
-  } = {},
+  opts: ListingOpts = {},
 ): BlDecision {
   if (opts.audio) book = { ...book, listingAudio: opts.audio };
   // A comic: Calibre's マンガ tag (stage 4 decides many tagged manga a picture book,
@@ -292,53 +307,72 @@ export function decideListing(
     : listings;
   const edition = revisedEdition(titles);
   const named = edition.length > 0 ? own.filter((l) => namesEdition(l.hit.title, edition)) : [];
-  const pool = edition.length > 0 && named.length > 0 ? named : own;
-  const offEdition = named.length > 0 && !!savedHit && !namesEdition(savedHit.title, edition);
-  const taken = pool.map((l) => l.hit);
-  const best = mostRegistered(taken);
-  const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
-    state,
-    saved: savedHit ? listingOf(savedHit) : null,
-    pick: pick ? listingOf(pick) : null,
-    savedGuard,
-    listings: taken.length,
-    via: pick ? (listings.find((l) => l.hit === pick)?.via ?? null) : null,
-  });
-  if (!best) return out(savedGuard ? 'adaptation' : 'keep', null);
-  if (best.id === saved) return out('keep', best);
-  // Never a listing another book of the library holds (2026-12-22: 三国志 02 桃園の巻, ゴマブックス'
-  // digital part of 11, had been moved to 「三国志 (2) (吉川英治歴史時代文庫 34)」, the listing the
-  // library's own 三国志（二） of that 8-volume edition holds: an edition split another way prints
-  // the same number). Held only: the book keeps its saved listing, nothing else is picked.
-  if (opts.held?.(best.id)) return out('keep', savedHit);
-  // No listing names the book's revised edition: never another edition's in its place.
-  if (edition.length > 0 && named.length === 0 && savedHit && savedGuard === null)
-    return out('keep', savedHit);
-  // Whatever the counts, so only to a listing its store list proves: one a reader made up may be
-  // titled anything (新版 放浪記 and 新版 遠野物語's, 26 and 6 registered, 2026-12-22), one that
-  // names another Kindle id or ISBN than the book's may be a later revision (改訂第２版), and one
-  // whose list was never read is not proven either. The most registered of the edition's that
-  // passes; else the book stays where it is.
-  if (offEdition) {
-    let rest = taken;
-    for (let pick: BookmeterHit | null = best; pick; pick = mostRegistered(rest)) {
-      const at = pick;
-      if (opts.held?.(at.id)) break;
-      const sold = opts.sold ? opts.sold(at.id) : true;
-      if (sold === true) return out('change', at);
-      if (sold === null) break;
-      rest = rest.filter((h) => h !== at);
-    }
-    return out('keep', savedHit);
+  const whole = edition.length > 0 && named.length > 0 ? named : own;
+  // A link never moves to another publisher's edition (the user, 2026-12-24: "Keep its own
+  // listing"; 青春の源流 of 角川文庫 was offered 講談社's hardcover): the next most registered
+  // listing is judged in its place, and with none left the book keeps the one it has. Undecided
+  // while a page the proof needs is not read: the book keeps its listing until it is.
+  let refused: BlListing | undefined;
+  for (let pool = whole; ; ) {
+    const d = pickFrom(pool);
+    if (d.state !== 'change' || !d.pick || !opts.publisher)
+      return refused ? { ...d, otherPublisher: refused } : d;
+    const own = opts.publisher(d.pick, d.saved, savedGuard);
+    if (own) return refused ? { ...d, otherPublisher: refused } : d;
+    refused ??= d.pick;
+    if (own === null) return { ...d, state: 'keep', pick: d.saved, otherPublisher: refused };
+    const id = d.pick.id;
+    pool = pool.filter((l) => l.hit.id !== id);
   }
-  // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
-  // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
-  // imprint too) is left for a listing that credits one of the book's authors it does not (the
-  // artist of the comic of a novel); without that it is judged by registrations like any other.
-  if (savedGuard && (savedGuard !== 'novel' || !savedHit || creditsMore(best, savedHit, book)))
-    return out('change', best);
-  if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
-  return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+
+  function pickFrom(pool: BookListing[]): BlDecision {
+    const offEdition = named.length > 0 && !!savedHit && !namesEdition(savedHit.title, edition);
+    const taken = pool.map((l) => l.hit);
+    const best = mostRegistered(taken);
+    const out = (state: BlDecision['state'], pick: BookmeterHit | null): BlDecision => ({
+      state,
+      saved: savedHit ? listingOf(savedHit) : null,
+      pick: pick ? listingOf(pick) : null,
+      savedGuard,
+      listings: taken.length,
+      via: pick ? (listings.find((l) => l.hit === pick)?.via ?? null) : null,
+    });
+    if (!best) return out(savedGuard ? 'adaptation' : 'keep', null);
+    if (best.id === saved) return out('keep', best);
+    // Never a listing another book of the library holds (2026-12-22: 三国志 02 桃園の巻, ゴマブックス'
+    // digital part of 11, had been moved to 「三国志 (2) (吉川英治歴史時代文庫 34)」, the listing the
+    // library's own 三国志（二） of that 8-volume edition holds: an edition split another way prints
+    // the same number). Held only: the book keeps its saved listing, nothing else is picked.
+    if (opts.held?.(best.id)) return out('keep', savedHit);
+    // No listing names the book's revised edition: never another edition's in its place.
+    if (edition.length > 0 && named.length === 0 && savedHit && savedGuard === null)
+      return out('keep', savedHit);
+    // Whatever the counts, so only to a listing its store list proves: one a reader made up may be
+    // titled anything (新版 放浪記 and 新版 遠野物語's, 26 and 6 registered, 2026-12-22), one that
+    // names another Kindle id or ISBN than the book's may be a later revision (改訂第２版), and one
+    // whose list was never read is not proven either. The most registered of the edition's that
+    // passes; else the book stays where it is.
+    if (offEdition) {
+      let rest = taken;
+      for (let pick: BookmeterHit | null = best; pick; pick = mostRegistered(rest)) {
+        const at = pick;
+        if (opts.held?.(at.id)) break;
+        const sold = opts.sold ? opts.sold(at.id) : true;
+        if (sold === true) return out('change', at);
+        if (sold === null) break;
+        rest = rest.filter((h) => h !== at);
+      }
+      return out('keep', savedHit);
+    }
+    // The saved listing is a comic, an adaptation or an audiobook's: the book's own listing. A
+    // comic's saved listing set aside as a novel's only for its imprint (「双葉文庫」 is a comic
+    // imprint too) is left for a listing that credits one of the book's authors it does not (the
+    // artist of the comic of a novel); without that it is judged by registrations like any other.
+    if (savedGuard && (savedGuard !== 'novel' || !savedHit || creditsMore(best, savedHit, book)))
+      return out('change', best);
+    if (!savedHit || regOf(savedHit) < 0 || regOf(best) < 0) return out('unseen', best);
+    return out(regOf(best) > regOf(savedHit) ? 'change' : 'keep', best);
+  }
 }
 
 /**
@@ -1239,6 +1273,159 @@ export class BookmeterListings {
     return body ? listingPageAudio(body) : null;
   };
 
+  /**
+   * `decideListing`'s `publisher` for one book (listing-publisher.ts), from the listings' own pages
+   * (`book:<id>`, the key `audioFor` shares). A page not read yet is asked for and its request
+   * noted in `asked`: the book waits for it (`decideBook`). A page 読書メーター does not have
+   * names no publisher.
+   */
+  private publisherFor(f: BookmeterFacts, asked: number[]): NonNullable<ListingOpts['publisher']> {
+    const page = (l: BlListing): { title: string; publisher: string } | null => {
+      const r = this.deps.queue.enqueue(
+        {
+          site: 'bookmeter',
+          key: `book:${l.id}`,
+          url: bookmeterUrl(l.id),
+          priority: BL_PRIORITY - 1,
+        },
+        null,
+      );
+      if (r.state === 'gone') return { title: l.title, publisher: '' };
+      const body = r.state === 'done' ? this.deps.queue.readAnswer(r.id) : null;
+      if (body) return { title: l.title, publisher: listingPagePublisher(body) };
+      asked.push(r.id);
+      return null;
+    };
+    const own = f.input.own ?? [];
+    const book = {
+      // bookmeterOwnTexts: the file's front pages and colophon are the last two.
+      text: own.slice(3).filter(Boolean).join('\n'),
+      storeTitles: f.storeTitles,
+      publisher: typeof f.book.publisher === 'string' ? f.book.publisher : null,
+    };
+    return (pick, saved, guard) => {
+      const p = page(pick);
+      // A saved listing that is not this book's at all says nothing about its publisher.
+      const s = saved && guard === null ? page(saved) : null;
+      if (!p || (saved && guard === null && !s)) return null;
+      return ownPublisher(book, s, p);
+    };
+  }
+
+  /**
+   * One book decided from its stored answers and its author's pages (`fresh`), and its row
+   * written. While a listing's page the decision needs is not read, the book stays open and waits
+   * for it (a waiter under its own uuid): a book left with an unread page would be decided "keep"
+   * and, by the daily pass, never looked at again.
+   */
+  private decideBook(
+    p: BlProgress,
+    lib: string,
+    b: { uuid: string; calibreId: number; labeled: boolean; saved: string },
+    f: BookmeterFacts,
+    author: string | null,
+    fresh: BookmeterHit[] | null,
+  ): void {
+    const asked: number[] = [];
+    const stored = this.answersOf(f, null);
+    const d = decideListing(b.saved, fresh ? mergeAnswers([stored, fresh]) : stored, f.input, {
+      ...mangaOf(f),
+      held: heldListing(this.deps.analysis, lib, b.uuid),
+      sold: this.soldFor(f.book.identifiers, b.saved),
+      audio: this.audioFor,
+      publisher: this.publisherFor(f, asked),
+    });
+    if (!asked.length) {
+      this.putBook(lib, b.uuid, b.calibreId, b.labeled, b.saved, d.state, d, author);
+      if (author) p.search.decided = (p.search.decided ?? 0) + 1;
+      return;
+    }
+    this.putBook(lib, b.uuid, b.calibreId, b.labeled, b.saved, 'search', null);
+    // Out of the author's open books (`decideWalked`) until its pages are read.
+    this.db
+      .prepare(
+        'UPDATE bookmeter_listing_books SET author = NULL WHERE library_id = ? AND calibre_uuid = ?',
+      )
+      .run(this.k(lib), b.uuid);
+    for (const id of new Set(asked)) {
+      const st = this.db.prepare('SELECT state FROM fetch_requests WHERE id = ?').get(id) as {
+        state: string;
+      };
+      // Read before but its cached file is gone, or refused earlier: asked again.
+      if (st.state === 'done' || st.state === 'failed')
+        this.deps.queue.requeue(id, BL_PRIORITY - 1);
+      this.db
+        .prepare(
+          `INSERT INTO bookmeter_listing_waiters (request_id, library_id, calibre_uuid, ready)
+           VALUES (?, ?, ?, 0) ON CONFLICT DO UPDATE SET ready = 0`,
+        )
+        .run(id, this.k(lib), b.uuid);
+    }
+  }
+
+  /** A listing's page a book waited for came back: the book is decided once it waits for none. */
+  private pageBack(
+    p: BlProgress,
+    lib: string,
+    w: { request_id: number; waiter: string; rstate: string },
+  ): void {
+    const db = this.db;
+    if (w.rstate === 'failed') {
+      // Refused: asked again after a while; the book stays open.
+      p.search.failed++;
+      this.deps.queue.requeue(
+        w.request_id,
+        BL_PRIORITY - 1,
+        Date.now(),
+        Date.now() + refusedWaitMs(2),
+      );
+      db.prepare(
+        'UPDATE bookmeter_listing_waiters SET ready = 0 WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
+      ).run(w.request_id, this.k(lib), w.waiter);
+      return;
+    }
+    db.prepare(
+      'DELETE FROM bookmeter_listing_waiters WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
+    ).run(w.request_id, this.k(lib), w.waiter);
+    const more = db
+      .prepare('SELECT 1 FROM bookmeter_listing_waiters WHERE library_id = ? AND calibre_uuid = ?')
+      .get(this.k(lib), w.waiter);
+    const row = db
+      .prepare(
+        `SELECT calibre_id, labeled, saved_id FROM bookmeter_listing_books
+         WHERE library_id = ? AND calibre_uuid = ? AND state = 'search'`,
+      )
+      .get(this.k(lib), w.waiter) as
+      | { calibre_id: number; labeled: number; saved_id: string }
+      | undefined;
+    if (more || !row) return;
+    const b = {
+      uuid: w.waiter,
+      calibreId: row.calibre_id,
+      labeled: row.labeled === 1,
+      saved: row.saved_id,
+    };
+    const f = this.deps.analysis.bookmeterFacts(lib, b.uuid);
+    if (!f) {
+      this.putBook(lib, b.uuid, b.calibreId, b.labeled, b.saved, 'nofacts', null);
+      return;
+    }
+    const author = bookmeterAuthor(f.input.authors);
+    const walk = author
+      ? (db
+          .prepare('SELECT pages FROM bookmeter_author_walks WHERE library_id = ? AND author = ?')
+          .get(this.k(lib), author) as { pages: number } | undefined)
+      : undefined;
+    this.decideBook(
+      p,
+      lib,
+      b,
+      f,
+      author,
+      author && walk ? this.authorHits(author, walk.pages) : null,
+    );
+  }
+
   /** A stored Bookmeter answer by its queue key (null when never fetched or gone). */
   private stored(key: string): BookmeterHit[] | null {
     const r = this.db
@@ -1385,13 +1572,7 @@ export class BookmeterListings {
         if (!author) {
           // No author to walk: the stored searches are all there is (counted on the card).
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(b.saved, stored, f.input, {
-            ...mangaOf(f),
-            held: heldListing(a, lib, b.uuid),
-            sold: this.soldFor(f.book.identifiers, b.saved),
-            audio: this.audioFor,
-          });
-          this.putBook(lib, b.uuid, b.calibreId, labeled, b.saved, d.state, d);
+          this.decideBook(p, lib, { ...b, labeled }, f, null, null);
           return;
         }
         // What a better listing must beat: the saved listing's count (unknown: walk to the cap).
@@ -1444,10 +1625,7 @@ export class BookmeterListings {
     for (const w of ready) {
       if (performance.now() - t0 > SLICE_MS) break;
       if (!w.waiter.startsWith(AUTHOR_WAITER)) {
-        // A book's own search from a run of version 2: nothing waits on it now.
-        db.prepare(
-          'DELETE FROM bookmeter_listing_waiters WHERE request_id = ? AND library_id = ? AND calibre_uuid = ?',
-        ).run(w.request_id, this.k(lib), w.waiter);
+        db.transaction(() => this.pageBack(p, lib, w))();
         continue;
       }
       const author = w.waiter.slice(AUTHOR_WAITER.length);
@@ -1587,13 +1765,8 @@ export class BookmeterListings {
         const author = bookmeterAuthor(f.input.authors);
         if (!author) {
           p.search.noAuthor = (p.search.noAuthor ?? 0) + 1;
-          const d = decideListing(saved, stored, f.input, {
-            ...mangaOf(f),
-            held: heldListing(a, lib, r.u),
-            sold: this.soldFor(f.book.identifiers, saved),
-            audio: this.audioFor,
-          });
-          this.putBook(lib, r.u, book.calibreId, labeled, saved, d.state, d);
+          const one = { uuid: r.u, calibreId: book.calibreId, labeled, saved };
+          this.decideBook(p, lib, one, f, null, null);
           continue;
         }
         const savedHit = stored.find((h) => h.id === saved);
@@ -1698,14 +1871,13 @@ export class BookmeterListings {
         ah = this.authorHits(r.author, r.pages);
         pages.set(r.author, ah);
       }
-      const d = decideListing(r.saved_id, mergeAnswers([this.answersOf(f, null), ah]), f.input, {
-        ...mangaOf(f),
-        held: heldListing(this.deps.analysis, lib, r.calibre_uuid),
-        sold: this.soldFor(f.book.identifiers, r.saved_id),
-        audio: this.audioFor,
-      });
-      this.putBook(lib, r.calibre_uuid, r.calibre_id, r.labeled === 1, r.saved_id, d.state, d);
-      p.search.decided = (p.search.decided ?? 0) + 1;
+      const b = {
+        uuid: r.calibre_uuid,
+        calibreId: r.calibre_id,
+        labeled: r.labeled === 1,
+        saved: r.saved_id,
+      };
+      this.decideBook(p, lib, b, f, r.author, ah);
     }
     return n;
   }
