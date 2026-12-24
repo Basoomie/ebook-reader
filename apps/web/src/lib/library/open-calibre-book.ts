@@ -13,6 +13,7 @@ import {
 } from '$lib/library/decide-open';
 import type { CalibreLink, LibraryStore } from '$lib/library/library-db';
 import type { CatalogBook } from '$lib/library/types';
+import type { PictureOpenAnswer } from '$lib/picture-reader/open-picture-book';
 
 /**
  * Opens a Calibre book (WP6, interim option): download the EPUB, run it
@@ -60,6 +61,16 @@ export interface OpenDeps {
    * into this device's rows before the reader opens (whispersync-reader.ts). Never rejects.
    */
   prepareCopy?(copy: NewCopy, signal: AbortSignal): Promise<void>;
+  /**
+   * Picture reader: asked before anything else. Null for every book that has nothing to do
+   * with the picture reader (then nothing here changes); an outcome when the book opens
+   * there; `afterText` when a book read there goes back to this reader.
+   */
+  pictures?(
+    book: OpenTarget,
+    signal: AbortSignal,
+    onStage: (stage: OpenStage) => void
+  ): Promise<PictureOpenAnswer | null>;
   now?: () => number;
 }
 
@@ -118,6 +129,23 @@ export async function openCalibreBook(
   deps: OpenDeps,
   signal: AbortSignal,
   onStage: (stage: OpenStage) => void = () => {}
+): Promise<OpenOutcome> {
+  // Picture reader: the one branch before the download. A book set to the picture reader
+  // opens there; every other book takes the path below, unchanged.
+  const pictures = deps.pictures ? await deps.pictures(book, signal, onStage) : null;
+  if (pictures?.outcome) return pictures.outcome;
+  const outcome = await openInTextReader(book, deps, signal, onStage);
+  if (pictures?.afterText && outcome.status === 'opened') {
+    await pictures.afterText(outcome.localId).catch(() => {});
+  }
+  return outcome;
+}
+
+async function openInTextReader(
+  book: OpenTarget,
+  deps: OpenDeps,
+  signal: AbortSignal,
+  onStage: (stage: OpenStage) => void
 ): Promise<OpenOutcome> {
   const now = deps.now ?? Date.now;
   try {

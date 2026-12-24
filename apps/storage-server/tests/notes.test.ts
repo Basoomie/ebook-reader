@@ -249,6 +249,52 @@ describe('bookmark kind (WP11b)', () => {
     ...extra,
   });
 
+  it('keeps the page of a bookmark made in the picture reader, and refuses a page past the book', async () => {
+    const t = await setup();
+    const book = insertBook(t.db);
+    const at = Date.now();
+    const id = `${book}:${randomUUID()}`;
+    const paged = (page: unknown, pageCount: unknown) => ({
+      kind: 'bookmark',
+      id: `${book}:${randomUUID()}`,
+      updatedAt: at,
+      data: bookmark({ pos: 0, text: '', before: '', after: '', page, pageCount }),
+    });
+    const results = await t.push([
+      { ...paged(56, 200), id },
+      paged(200, 200),
+      paged(-1, 200),
+      paged(3, undefined),
+      paged(undefined, 200),
+      paged(1.5, 200),
+      paged(0, 0),
+    ]);
+    expect(codes(results)).toEqual([
+      'applied',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+    ]);
+    const row = t.db
+      .prepare(`SELECT data FROM sync_records WHERE kind = 'bookmark' AND id = ?`)
+      .get(id) as { data: string };
+    expect(JSON.parse(row.data)).toMatchObject({ page: 56, pageCount: 200, name: '猫の名前' });
+    // A bookmark without a page is stored exactly as before: no page fields at all.
+    const plainId = `${book}:${randomUUID()}`;
+    await t.push([{ kind: 'bookmark', id: plainId, updatedAt: at, data: bookmark() }]);
+    const plain = t.db
+      .prepare(`SELECT data FROM sync_records WHERE kind = 'bookmark' AND id = ?`)
+      .get(plainId) as {
+      data: string;
+    };
+    expect(Object.keys(JSON.parse(plain.data)).sort()).toEqual(
+      ['after', 'before', 'chapter', 'createdAt', 'name', 'pos', 'text'].sort(),
+    );
+  });
+
   it('validates ids and payloads, trims the name, keeps the book on deletion', async () => {
     const t = await setup();
     const book = insertBook(t.db);

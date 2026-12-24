@@ -841,6 +841,8 @@ export const MAX_BOOKMARK_NAME = 200;
  * name, chapter, createdAt }: a named place in a book, separate from the reading position
  * (a bookmark never moves it). `text` is the start of the text at `pos` and, with its
  * context, finds the place again in a changed copy of the book. Belongs to the book.
+ * Picture reader (package 1): a bookmark made there also names its page, { page, pageCount }
+ * (page from 0, below pageCount), like a place; a bookmark without them is as before.
  */
 const bookmarkKind: KindSpec = {
   policy: () => 'lww',
@@ -867,10 +869,32 @@ const bookmarkKind: KindSpec = {
         name,
         chapter: optionalString(obj.chapter, 'chapter', MAX_CHAPTER_NAME),
         createdAt: createdAt(obj.createdAt),
+        ...bookmarkPage(obj.page, obj.pageCount),
       },
     };
   },
 };
+
+/** A picture-reader bookmark's page and page count, or nothing for a bookmark without them. */
+function bookmarkPage(page: unknown, pageCount: unknown): { page?: number; pageCount?: number } {
+  const none = (v: unknown) => v === undefined || v === null;
+  if (none(page) && none(pageCount)) return {};
+  if (
+    typeof pageCount !== 'number' ||
+    !Number.isInteger(pageCount) ||
+    pageCount < 1 ||
+    pageCount > MAX_PAGE_COUNT
+  ) {
+    throw new RecordError(
+      'invalid_data',
+      `pageCount must be a whole number from 1 to ${MAX_PAGE_COUNT}`,
+    );
+  }
+  if (typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page >= pageCount) {
+    throw new RecordError('invalid_data', 'page must be a whole number from 0, below pageCount');
+  }
+  return { page, pageCount };
+}
 
 // ---------------------------------------------------------------------------
 // WP13: custom fonts

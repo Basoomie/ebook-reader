@@ -20,9 +20,21 @@ export function readerLinkPath(bookId: string, position: number): string {
   return `${OPEN_ROUTE}?book=${encodeURIComponent(bookId)}&pos=${pos}`;
 }
 
+/**
+ * Picture reader: `/open?book=<library id>&page=<page>` opens a book read there at a page.
+ * The address counts pages from 1, as the reader shows them.
+ */
+export function pageLinkPath(bookId: string, page: number): string {
+  const n = Math.max(0, Math.round(Number.isFinite(page) ? page : 0));
+
+  return `${OPEN_ROUTE}?book=${encodeURIComponent(bookId)}&page=${n + 1}`;
+}
+
 export interface ReaderLinkTarget {
   bookId: string;
   position: number;
+  /** Picture reader: the page to open, from 0. Only when the address names one. */
+  page?: number;
 }
 
 /** The target of an /open address's query, or null when it names no book. */
@@ -35,8 +47,14 @@ export function parseReaderLink(search: string | URLSearchParams): ReaderLinkTar
   }
 
   const raw = Number(params.get('pos'));
+  const pageRaw = Number(params.get('page'));
+  const page = params.has('page') && Number.isInteger(pageRaw) && pageRaw >= 1;
 
-  return { bookId, position: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0 };
+  return {
+    bookId,
+    position: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0,
+    ...(page ? { page: pageRaw - 1 } : {})
+  };
 }
 
 /**

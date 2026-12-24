@@ -231,6 +231,11 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   bookRatingParts: d('Array'),
   // The English stores (Goodreads, Amazon US) this device hides (2026-12-08).
   bookRatingPartsHiddenEn: d('Array'),
+  // lib/picture-reader/settings.ts (per device; picture reader package 1): the page direction
+  // of a book whose file states none, the fit, and the pages made ready ahead.
+  pictureReaderDirection: d('String'),
+  pictureReaderFit: d('String'),
+  pictureReaderPagesAhead: d('Number'),
   // lib/library/rating-sort-settings.ts: the Rating sort within each language or by the stars
   // (every device; the server reads it).
   ratingSortAcrossLanguages: g('String'),

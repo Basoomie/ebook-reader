@@ -17,6 +17,8 @@ export interface PendingJump {
   highlightId: string | null;
   /** The stored position, used when the highlight can't be placed on this device. */
   position: number;
+  /** Picture reader: the page to open (from 0), for a book read there. */
+  page?: number;
 }
 
 const KEY = 'ttu-pending-jump';

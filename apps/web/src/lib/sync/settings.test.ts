@@ -63,7 +63,9 @@ const SETTINGS_FILES = [
   // Hide the Audiobook section for chosen libraries or tags (2026-12-04)
   'lib/audio/audiobook-hide.ts',
   // The Rating sort across languages (English books' ratings, 2026-12-08)
-  'lib/library/rating-sort-settings.ts'
+  'lib/library/rating-sort-settings.ts',
+  // The picture reader (2026-12-23)
+  'lib/picture-reader/settings.ts'
 ];
 
 /** Keys and value types declared with writable*LocalStorageSubject()('key', ...). */
@@ -171,8 +173,9 @@ describe('settings registry', () => {
         2 +
         1 +
         1 +
-        1
-    ); // + libraryTitleMode (titles under covers: show, hide, truncate), + editionSwitchPlace (editions, 2026-12-08), + reviewSourcesEnglish (English books' reviews, 2026-12-08), + bookRatingPartsHiddenEn (English books' ratings, 2026-12-08), + 2 What readers say (readersSayPanel, readersSayBookPage; 2026-12-06), + pacerWordsPerMinute (English library part G, 2026-12-03), + 3 book reviews (reviewSources, reviewAmazonSummary, reviewStrip; 2026-12-02), + 3 Overview (libraryOverviewSections, libraryOverviewGenreSort, libraryOverviewAuthorSort; 2026-11-28), + bookRatingParts (store ratings, 2026-11-25), + cleanupLibrariesAs (manga part B), + searchPaletteCtrlK (search palette step 2), + 2 library theme picks (libraryLightTheme, libraryDarkTheme; 2026-11-24), + 2 collection views (collectionGroupsAs, collectionSectionsBy), + 2 summary layouts (summaryCharacterLayout, summaryRelationshipLayout; book summaries session 4), + 3 Calibre editing (bookEditAs, seriesEditAs, bookRatingEmpty), + 4 book links (bookLinks, bookLinksPlacement, bookLinksMoreAs, bookLinksSearch), + libraryServerCheckSeconds, + 8 pacer (Phase 10), + bookIllustrationsPosition (Season 2 §6), + 2 on-track dot (Season 2 §9), + 4 read-aloud (Phase 12), + 2 Notes sorts (notesBookSort, notesHighlightSort), + 2 select-mode downloads (libraryBulkDownloadMode, libraryDownloadConfirmGb), + libraryCoverBlur (Hidden covers), + readerToolbar and readerBottomBar - the 3 bottom-bar switches they replace (reader toolbars session 1)
+        1 +
+        3
+    ); // + 3 picture reader (pictureReaderDirection, pictureReaderFit, pictureReaderPagesAhead; 2026-12-23), + libraryTitleMode (titles under covers: show, hide, truncate), + editionSwitchPlace (editions, 2026-12-08), + reviewSourcesEnglish (English books' reviews, 2026-12-08), + bookRatingPartsHiddenEn (English books' ratings, 2026-12-08), + 2 What readers say (readersSayPanel, readersSayBookPage; 2026-12-06), + pacerWordsPerMinute (English library part G, 2026-12-03), + 3 book reviews (reviewSources, reviewAmazonSummary, reviewStrip; 2026-12-02), + 3 Overview (libraryOverviewSections, libraryOverviewGenreSort, libraryOverviewAuthorSort; 2026-11-28), + bookRatingParts (store ratings, 2026-11-25), + cleanupLibrariesAs (manga part B), + searchPaletteCtrlK (search palette step 2), + 2 library theme picks (libraryLightTheme, libraryDarkTheme; 2026-11-24), + 2 collection views (collectionGroupsAs, collectionSectionsBy), + 2 summary layouts (summaryCharacterLayout, summaryRelationshipLayout; book summaries session 4), + 3 Calibre editing (bookEditAs, seriesEditAs, bookRatingEmpty), + 4 book links (bookLinks, bookLinksPlacement, bookLinksMoreAs, bookLinksSearch), + libraryServerCheckSeconds, + 8 pacer (Phase 10), + bookIllustrationsPosition (Season 2 §6), + 2 on-track dot (Season 2 §9), + 4 read-aloud (Phase 12), + 2 Notes sorts (notesBookSort, notesHighlightSort), + 2 select-mode downloads (libraryBulkDownloadMode, libraryDownloadConfirmGb), + libraryCoverBlur (Hidden covers), + readerToolbar and readerBottomBar - the 3 bottom-bar switches they replace (reader toolbars session 1)
     expect(keysWithScope('local')).toHaveLength(8); // + summaryViewLang (book summaries session 4) + descriptionViewLang (session 4b)
   });
 

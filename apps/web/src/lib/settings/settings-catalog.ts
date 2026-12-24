@@ -155,6 +155,15 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     description:
       'Play and speed are set inside a book: open the menu at the top and tap Read aloud (key V).'
   },
+  {
+    id: 'reader-pictures',
+    tab: 'Reader',
+    jp: '漫画',
+    title: 'Picture books',
+    description:
+      'For manga and other books made of pictures, read in the picture reader. A book opens there when its own page says so: “This book opens in”, under Reader.',
+    keywords: 'manga comic picture image pages picture reader'
+  },
   // Library (calibre-metadata-display.md): Look, Book page, Links, Downloading books.
   {
     id: 'library-appearance',
@@ -1247,6 +1256,32 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     title: 'Wait after a dictionary lookup',
     description:
       'Read-aloud pauses while a dictionary popup is open and goes on this long after it closes. 0: it stays paused until you play it again.'
+  },
+
+  // Reader › Picture books (picture reader package 1)
+  {
+    id: 'picture-direction',
+    section: 'reader-pictures',
+    title: 'Page direction when the book does not say',
+    description:
+      'Most books say which way their pages turn. For one that does not: right to left, as manga read, or left to right.',
+    keywords: 'rtl ltr right to left manga direction'
+  },
+  {
+    id: 'picture-fit',
+    section: 'reader-pictures',
+    title: 'Fit',
+    description:
+      'How a page is fitted to the screen. Whole page shows all of it; with the others the page is moved by scrolling, and the wheel and a sideways drag no longer turn it.',
+    keywords: 'fit width height original size zoom whole page'
+  },
+  {
+    id: 'picture-ahead',
+    section: 'reader-pictures',
+    title: 'Pages loaded ahead',
+    description:
+      'How many pages after the one shown are made ready, so a turn shows at once. More uses more memory.',
+    keywords: 'preload ahead memory'
   },
 
   // Data

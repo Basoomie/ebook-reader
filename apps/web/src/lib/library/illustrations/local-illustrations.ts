@@ -39,7 +39,9 @@ export async function localGallery(bookId: string): Promise<LocalGallery | null>
   const [localId] = localIdsOfBook(links, new Set(keys), bookId);
   if (localId === undefined) return null;
   const data = await database.getData(localId);
-  if (!data) return null;
+  // An entry without text (a picture book read in the picture reader) holds no pictures:
+  // the book page then shows the library server's, as for a book that is not on the device.
+  if (!data || !data.elementHtml) return null;
 
   // An inert document: nothing in it loads or runs.
   const doc = new DOMParser().parseFromString('<!DOCTYPE html><body></body>', 'text/html');

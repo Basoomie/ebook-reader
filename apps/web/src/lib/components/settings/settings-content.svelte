@@ -99,6 +99,17 @@
   import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
   import { ratingSortAcrossLanguages$ } from '$lib/library/rating-sort-settings';
   import { readAloudAheadSeconds$, readAloudLookupResume$ } from '$lib/read-aloud/settings';
+  import {
+    PAGES_AHEAD_MAX,
+    PICTURE_FITS,
+    PICTURE_FIT_LABELS,
+    pagesAheadOf,
+    pictureReaderDirection$,
+    pictureReaderFit$,
+    pictureReaderPagesAhead$,
+    type PictureFit
+  } from '$lib/picture-reader/settings';
+  import type { PageDirection } from '$lib/picture-reader/page-list';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { BlurMode } from '$lib/data/blur-mode';
   import { dialogManager } from '$lib/data/dialog-manager';
@@ -495,6 +506,16 @@
   const optionsForOnTrackRule: ToggleOption<'pace' | 'share'>[] = ON_TRACK_RULES.map((r) => ({
     id: r.rule,
     text: r.label
+  }));
+
+  // Picture reader package 1.
+  const optionsForPictureDirection: ToggleOption<PageDirection>[] = [
+    { id: 'rtl', text: 'Right to left' },
+    { id: 'ltr', text: 'Left to right' }
+  ];
+  const optionsForPictureFit: ToggleOption<PictureFit>[] = PICTURE_FITS.map((id) => ({
+    id,
+    text: PICTURE_FIT_LABELS[id]
   }));
 
   const optionsForAppOpen: ToggleOption<AppOpenTarget>[] = [
@@ -1322,6 +1343,40 @@
             data-testid="settings-read-aloud-lookup-resume"
             value={$readAloudLookupResume$}
             on:change={(e) => readAloudLookupResume$.next(nonNegative(e, 1))}
+          />
+        </SettingField>
+      </SettingRow>
+    </SettingsGroup>
+
+    <!-- Picture reader package 1: manga and picture books (this device). -->
+    <SettingsGroup id="reader-pictures">
+      <SettingRow id="picture-direction" let:labelId>
+        <SettingChoice
+          options={optionsForPictureDirection}
+          bind:value={$pictureReaderDirection$}
+          labelledby={labelId}
+          testid="settings-picture-direction"
+        />
+      </SettingRow>
+      <SettingRow id="picture-fit" let:labelId>
+        <SettingChoice
+          options={optionsForPictureFit}
+          bind:value={$pictureReaderFit$}
+          labelledby={labelId}
+          testid="settings-picture-fit"
+        />
+      </SettingRow>
+      <SettingRow id="picture-ahead" let:labelId>
+        <SettingField unit="pages">
+          <input
+            type="number"
+            step="1"
+            min="0"
+            max={PAGES_AHEAD_MAX}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-ahead"
+            value={$pictureReaderPagesAhead$}
+            on:change={(e) => pictureReaderPagesAhead$.next(pagesAheadOf(e.currentTarget.value))}
           />
         </SettingField>
       </SettingRow>
