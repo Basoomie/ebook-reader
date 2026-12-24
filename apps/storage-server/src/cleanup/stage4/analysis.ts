@@ -127,6 +127,9 @@ import {
   convertedKindOf,
   convertedKinds,
   importGuess,
+  importPick,
+  novelRecordOnImport,
+  specialEditionListing,
   placeholderLookups,
 } from '../arrivals/converted-books';
 import {
@@ -2202,7 +2205,7 @@ export class Stage4Analysis {
         }
         const cands = parseAmazonSearch(body);
         ev.amazon.search_candidates = cands;
-        const pick = pickByVolume(ev.query.title, cands.slice(0, 6), tb);
+        const pick = this.amazonPick(book.uuid, ev, cands.slice(0, 6));
         if (!pick) {
           close('amazon');
           break;
@@ -2226,7 +2229,7 @@ export class Stage4Analysis {
         // An empty page (another format: 「ハリー・ポッターと炎のゴブレット」 bare, no title read):
         // the next search result instead.
         if (body && !ev.amazon.product?.title && ev.amazon.picked_from_search) {
-          const next = this.nextAmazon(ev, this.requestKey(requestId));
+          const next = this.nextAmazon(book.uuid, ev, this.requestKey(requestId));
           if (next) {
             delete ev.amazon.product;
             ev.requests['amazon-dp'] = q.enqueue(
@@ -3045,7 +3048,11 @@ export class Stage4Analysis {
     return {
       proposals:
         convertedKindOf(this.db, uuid) === 'import'
-          ? proposals.filter((x) => !importGuess(x))
+          ? proposals.filter(
+              (x) =>
+                !importGuess(x) &&
+                !novelRecordOnImport(x.field, record.amazon?.product?.breadcrumbs),
+            )
           : proposals,
       decision,
     };
@@ -3067,6 +3074,11 @@ export class Stage4Analysis {
     const hit = bookmeterAnswers(ev).find((h) => h.id === id);
     if (!hit) return null;
     const stores = ev.bookmeter.stores ?? {};
+    if (
+      convertedKindOf(this.db, book.uuid) === 'import' &&
+      specialEditionListing(hit.title, stores, book)
+    )
+      return 'The 読書メーター listing is a special edition the book’s title does not name';
     const own = Object.fromEntries(
       evidenceStoreIds(
         decision,
@@ -5822,12 +5834,26 @@ ${f?.colophon_text ?? ''}`,
   }
 
   /** The next Amazon search result after an empty product page (AMAZON_EMPTY_TRIES at most). */
-  private nextAmazon(ev: OnlineEvidence, emptyAsin: string | null): [string, string] | null {
+  private nextAmazon(
+    uuid: string,
+    ev: OnlineEvidence,
+    emptyAsin: string | null,
+  ): [string, string] | null {
     if (emptyAsin) ev.amazon.empty = [...(ev.amazon.empty ?? []), emptyAsin];
     const empty = new Set(ev.amazon.empty ?? []);
     if (empty.size >= AMAZON_EMPTY_TRIES) return null;
     const cands = (ev.amazon.search_candidates ?? []).slice(0, 6).filter((c) => !empty.has(c[0]));
-    return pickByVolume(ev.query.title, cands, ev.query.text_book);
+    return this.amazonPick(uuid, ev, cands);
+  }
+
+  /** The Amazon search result that is the book. */
+  private amazonPick(
+    uuid: string,
+    ev: OnlineEvidence,
+    cands: [string, string][],
+  ): [string, string] | null {
+    const pick = convertedKindOf(this.db, uuid) === 'import' ? importPick : pickByVolume;
+    return pick(ev.query.title, cands, ev.query.text_book);
   }
 
   /**
@@ -6062,8 +6088,8 @@ ${f?.colophon_text ?? ''}`,
         // The page the book has is empty (the bare-titled result of another format): the next.
         const pick =
           cur && !cur.title && old
-            ? this.nextAmazon(ev, old)
-            : pickByVolume(qt, ev.amazon.search_candidates.slice(0, 6), tb);
+            ? this.nextAmazon(r.calibre_uuid, ev, old)
+            : this.amazonPick(r.calibre_uuid, ev, ev.amazon.search_candidates.slice(0, 6));
         if (
           pick &&
           pick[0] !== old &&

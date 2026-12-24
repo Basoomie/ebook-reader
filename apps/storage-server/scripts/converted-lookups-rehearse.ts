@@ -10,7 +10,7 @@
  *     --db <working cleanup.db under .tmp-e2e> --main <ttsu.db copy> --cache <folder with
  *     calibre/<library>.db> --books <the Calibre libraries' folder, read only> --fetch-cache
  *     <CACHE_DIR/cleanup, read only> --local-cache <folder under .tmp-e2e> --sites <a,b,...>
- *     --library <id> --out <report.json>
+ *     --library <id> --out <report.json> [--again <uuid,uuid>: listed again first]
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -20,6 +20,7 @@ import { getSettings } from '../src/cleanup/settings';
 import { getStage } from '../src/cleanup/stages';
 import { Stage4Ai } from '../src/cleanup/stage4/ai-step';
 import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analysis';
+import { askRelook, CONVERTED_LOOKUPS_REASON } from '../src/cleanup/stage4/relook';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { cleanupAi } from './lib/cleanup-ai';
 
@@ -147,6 +148,8 @@ async function main() {
   const open = db.prepare(
     `SELECT COUNT(*) AS n FROM stage4_books WHERE analysis_id = ? AND state IN ('read', 'waiting', 'ready')`,
   );
+  if (process.argv.includes('--again'))
+    for (const u of arg('again').split(',')) askRelook(db, lib, u, CONVERTED_LOOKUPS_REASON);
   let said = 0;
   for (;;) {
     // A look at Bookmeter again (bookmeter-reask.ts) is its own daily work, not this rehearsal's.

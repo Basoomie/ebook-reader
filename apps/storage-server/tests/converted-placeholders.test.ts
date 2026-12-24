@@ -30,7 +30,10 @@ import {
   convertedUuids,
   formatPlaceholder,
   importGuess,
+  importPick,
+  novelRecordOnImport,
   placeholderLookups,
+  specialEditionListing,
 } from '../src/cleanup/arrivals/converted-books';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { imageFacts } from '../src/cleanup/file-metadata';
@@ -786,5 +789,40 @@ describe('stage 4 on an imported picture book', () => {
       expect(x(f, 'auto', 'ai:rules_guess')).toBe(false);
     }
     expect(x('identifiers', 'review', 'ai:rules_guess')).toBe(false);
+  });
+});
+
+describe('an imported comic never takes the novel or a special edition (2026-12-24)', () => {
+  // The real answers of Amazon's search for the manga とらドラ！5.
+  const five: [string, string][] = [
+    ['B00GOO61V8', 'とらドラ5！ とらドラ！ (電撃文庫)'],
+    ['B00FMI2UPI', 'とらドラ！(5) (電撃コミックス)'],
+    ['B0GWYSNXKB', 'とらドラ！(12) (電撃コミックス)'],
+    ['B00GOO62CQ', 'とらドラ！ (電撃文庫)'],
+  ];
+  it('picks the comic volume of the same number over the novel', () => {
+    expect(importPick('とらドラ！5', five, false)?.[0]).toBe('B00FMI2UPI');
+    // Without that comic volume in the results the pick stands, and its record is held.
+    expect(importPick('とらドラ！5', [five[0], five[2]], false)?.[0]).toBe('B00GOO61V8');
+    expect(
+      importPick('のんのんびより 1', [['A', 'のんのんびより 1 (MFコミックス)']], false)?.[0],
+    ).toBe('A');
+  });
+  it('holds what rests on a light novel record, never the form', () => {
+    const novel = ['本', 'コミック・ラノベ・BL', 'ライトノベル'];
+    for (const f of ['identifiers', 'authors', 'description', 'series', 'cover'])
+      expect(novelRecordOnImport(f, novel)).toBe(true);
+    for (const f of ['format', 'kind']) expect(novelRecordOnImport(f, novel)).toBe(false);
+    expect(novelRecordOnImport('identifiers', ['Kindle本', 'マンガ'])).toBe(false);
+    expect(novelRecordOnImport('identifiers', null)).toBe(false);
+  });
+  it('holds a special edition listing the title does not name, unless its ids are the book’s', () => {
+    const listing = 'ゆるゆり (10) 特装版 (IDコミックス 百合姫コミックス)';
+    const stores = { isbn: '9784758072526' };
+    const book = (title: string, identifiers = {}) => ({ title, identifiers });
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10'))).toBe(true);
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10 特装版'))).toBe(false);
+    expect(specialEditionListing(listing, stores, book('ゆるゆり 10', stores))).toBe(false);
+    expect(specialEditionListing('ゆるゆり 11', stores, book('ゆるゆり 11'))).toBe(false);
   });
 });
