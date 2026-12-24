@@ -147,6 +147,7 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
   const FILES = [
     'stage4/bookmeter-proof.ts',
     'stage4/bookmeter-plain.ts',
+    'stage4/bookmeter-release.ts',
     'stage4/bookmeter-same.ts',
     'stage4/bookmeter-rules.ts',
     'stage4/store-links.ts',
@@ -161,6 +162,8 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
     // Re-pinned 2026-12-22: audioListing takes an optional page check (a 「[N巻] …」 listing whose
     // own page proves it a book's); the two-proof rule passes none, so no decision changes.
     3: 'fd7c980e85dd016e',
+    // bookmeter-release.ts joined (holds only).
+    4: 'd6a0537afcc26226',
   };
 
   it('its files are those of its version', () => {
@@ -171,6 +174,6 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
   });
 
   it('writes only under the approved version', () => {
-    expect(BM_PROOF_APPROVED_VERSION).toBe(3);
+    expect(BM_PROOF_APPROVED_VERSION).toBe(4);
   });
 });

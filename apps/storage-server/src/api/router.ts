@@ -14,6 +14,7 @@ import {
 } from './catalog-routes';
 import { ApiError, errorHandler, notFound, sendError } from './errors';
 import { createIllustrationRouter, illustrationImageRoute } from './illustration-routes';
+import { createPageRouter, pageImageRoute } from './page-routes';
 import { seedPlannedCollections } from '../collections/seed';
 import { createMigrationRouter } from '../migration/routes';
 import { MigrationService } from '../migration/service';
@@ -267,6 +268,8 @@ export function createApiRouter({
     router.get('/books/:id/thumbnail', thumbnailAuth(db), thumbnailHandler(db, catalog));
     // The book page's illustrations (Season 2 §6): signed URL or token, like thumbnails.
     router.use(illustrationImageRoute(db, catalog));
+    // The picture reader's page pictures (2026-12-23): signed URL or token, the same way.
+    router.use(pageImageRoute(db, catalog));
     // Audio streams: signed URL or token (an <audio> element can't send the token, WP15).
     router.use(audioStreamRoute(db, audio));
     // A prepared bulk-download ZIP: its unguessable address is the permission (a plain
@@ -302,6 +305,7 @@ export function createApiRouter({
     router.use(createCatalogRouter(db, catalog));
     router.use(createBulkDownloadRouter(db, catalog, audio, bulkDownloads));
     router.use(createIllustrationRouter(db, catalog));
+    router.use(createPageRouter(db, catalog));
     router.use(createAudioRouter(db, audio));
     router.use(createAudioLinkRouter(db, audio));
     router.use(createMergeRouter(db, audio));

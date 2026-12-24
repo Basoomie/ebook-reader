@@ -19,6 +19,9 @@ import type {
   MissingPagesQuestion,
   OpenDeps
 } from '$lib/library/open-calibre-book';
+import { openInPictureReader } from '$lib/picture-reader/open-picture-book';
+import { bookReaderOf, browserPictureDeps } from '$lib/picture-reader/picture-books';
+import { opensInPictureReader } from '$lib/picture-reader/reader-choice';
 import { legacyBookIdForTitle } from '$lib/sync/book-ids';
 
 function toInfo(book: BooksDbBookData | undefined): LocalBookInfo | undefined {
@@ -88,6 +91,22 @@ export function browserOpenDeps(
       saveLikeManualImport(content, signal, ReplicationSaveBehavior.Overwrite),
     confirmPlaceholder,
     confirmMissingPages,
+    // Picture reader: never in the way of opening a book in today's reader.
+    pictures: async (book, signal, onStage) => {
+      try {
+        return await openInPictureReader(
+          book,
+          browserPictureDeps(api, store, calibreLibraryUuid),
+          signal,
+          onStage
+        );
+      } catch (error) {
+        // A book set to the picture reader says what went wrong; any other book opens in
+        // today's reader as if this step did not exist.
+        if (opensInPictureReader(await bookReaderOf(book.id))) throw error;
+        return null;
+      }
+    },
     // Its whispersync data before the reader opens (no "Newer audiobook data" reload).
     prepareCopy: async (copy, signal) => {
       try {

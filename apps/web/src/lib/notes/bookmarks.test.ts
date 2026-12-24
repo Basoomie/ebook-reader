@@ -107,6 +107,31 @@ describe('bookmark service', () => {
     expect((await getBookmarks(BOOK, d)).map((b) => b.name)).toEqual(['猫の場所', '後']);
   });
 
+  it('keeps the page of a bookmark made in the picture reader; any other is as before', async () => {
+    const d = await deps();
+    const paged = await addBookmark(
+      BOOK,
+      { pos: 0, text: '', before: '', after: '', page: 56, pageCount: 200 },
+      '見開き',
+      '三',
+      d
+    );
+    await renameBookmark(paged.id, '見開きの絵', d);
+    const undo = await removeBookmark(paged.id, d);
+    await undo();
+    expect((await getBookmarks(BOOK, d))[0]).toMatchObject({
+      name: '見開きの絵',
+      page: 56,
+      pageCount: 200,
+      chapter: '三'
+    });
+    const plain = await addBookmark(BOOK, bookmarkPlaceAt(index(HTML), 5), '猫', null, d);
+    const stored = (await d.engine.get('bookmark', plain.id))!.data!;
+    expect('page' in stored || 'pageCount' in stored).toBe(false);
+    const read = (await getBookmarks(BOOK, d)).find((b) => b.id === plain.id)!;
+    expect('page' in read || 'pageCount' in read).toBe(false);
+  });
+
   it('refuses empty or too long names and writes no position records', async () => {
     const d = await deps();
     const place = bookmarkPlaceAt(index(HTML), 5);

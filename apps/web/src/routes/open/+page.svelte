@@ -33,8 +33,16 @@
   let opening = false;
   const controller = new AbortController();
 
+  /** Picture reader: the page the link names (from 0), for a book read there. */
+  let linkPage: number | undefined;
+
   async function go(bookId: string, position: number, localId: number) {
-    setPendingJump({ bookId, highlightId: null, position });
+    setPendingJump({
+      bookId,
+      highlightId: null,
+      position,
+      ...(linkPage !== undefined ? { page: linkPage } : {})
+    });
     await goto(`${pagePath}/b?id=${localId}`, { replaceState: true });
   }
 
@@ -55,6 +63,8 @@
       message = "This link doesn't name a book.";
       return;
     }
+
+    linkPage = target.page;
 
     try {
       const store = getLibraryStore();

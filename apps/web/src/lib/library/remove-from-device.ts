@@ -46,7 +46,7 @@ export async function removeFromThisDevice(book: { id: string; title: string }):
   if (!localIds.length) return false;
 
   // Season 2 Phase 9: the book's downloaded audio goes with it (decided 2026-11-14).
-  const { removeAudio, storedAudio } = await import('$lib/audio/offline/audio-offline');
+  const { storedAudio } = await import('$lib/audio/offline/audio-offline');
   const audio = await storedAudio(book.id);
   const confirmed = await confirmDestructive({
     ...removeFromDeviceCopy(book.title, audio ? formatBytes(audio.size) : undefined),
@@ -54,11 +54,48 @@ export async function removeFromThisDevice(book: { id: string; title: string }):
     confirmTestid: 'remove-device-confirm-button'
   });
   if (!confirmed) return false;
+  await removeCopies(book.id, localIds, !!audio);
+  return true;
+}
 
+/**
+ * The words of the question `removeFromThisDevice` asks, for a place that asks it inside a
+ * dialog of its own (the picture reader's "Room on this device").
+ */
+export async function removeFromDeviceQuestion(book: { id: string; title: string }) {
+  const { storedAudio } = await import('$lib/audio/offline/audio-offline');
+  const audio = await storedAudio(book.id);
+  return removeFromDeviceCopy(book.title, audio ? formatBytes(audio.size) : undefined);
+}
+
+/**
+ * Removes the book from this device without asking: for a caller that has asked already.
+ * Resolves to false when the book has no copy here. Rejects when the removal failed.
+ */
+export async function removeFromThisDeviceNow(book: { id: string }): Promise<boolean> {
+  const [links, keys] = await Promise.all([
+    getLibraryStore().getAllLinks(),
+    database.db.then((db) => db.getAllKeys('data'))
+  ]);
+  const localIds = localIdsOfBook(links, new Set(keys), book.id);
+  if (!localIds.length) return false;
+  const { storedAudio } = await import('$lib/audio/offline/audio-offline');
+  await removeCopies(book.id, localIds, !!(await storedAudio(book.id)));
+  return true;
+}
+
+async function removeCopies(bookId: string, localIds: number[], audio: boolean): Promise<void> {
+  const book = { id: bookId };
   for (const localId of localIds) {
     await database.removeBookFromDevice(localId);
   }
-  if (audio) await removeAudio(book.id);
+  if (audio) {
+    const { removeAudio } = await import('$lib/audio/offline/audio-offline');
+    await removeAudio(book.id);
+  }
+  // Picture reader: the book's pages go with it (never rejects; a book without pages: nothing).
+  const { removePictureBook } = await import('$lib/picture-reader/picture-books');
+  await removePictureBook(book.id);
   // Season 2 §2: the offline Library lists only books on this device (never rejects).
   try {
     const { removeOfflineCopy } = await import('$lib/library/offline/offline-source');
@@ -73,5 +110,4 @@ export async function removeFromThisDevice(book: { id: string; title: string }):
   } catch {
     // The next app start publishes the list again.
   }
-  return true;
 }

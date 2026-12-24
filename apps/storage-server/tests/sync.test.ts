@@ -282,6 +282,41 @@ describe('push', () => {
       bookId: book,
       data: { charPos: 10, progress: null, readThroughId: null },
     });
+    // A text book's place is stored exactly as before the picture reader.
+    expect(rec.data).toEqual({ charPos: 10, progress: null, readThroughId: null });
+  });
+
+  it("keeps a picture book's page with its place, both or neither", async () => {
+    const t = setup();
+    const a = await t.device('A');
+    const book = insertBook(t.db);
+    const id = `${book}:${a.id}`;
+    let at = Date.now();
+    const push = async (data: unknown) =>
+      (await t.push(a.auth, [{ kind: 'position', id, updatedAt: (at += 1), data }])).body
+        .results[0];
+    const place = { charPos: 0, progress: 0.5 };
+    for (const bad of [
+      { page: 3 },
+      { pageCount: 10 },
+      { page: -1, pageCount: 10 },
+      { page: 10, pageCount: 10 },
+      { page: 1.5, pageCount: 10 },
+      { page: '3', pageCount: 10 },
+      { page: 0, pageCount: 0 },
+      { page: 0, pageCount: 1_000_000 },
+    ]) {
+      expect((await push({ ...place, ...bad })).error?.code, JSON.stringify(bad)).toBe(
+        'invalid_data',
+      );
+    }
+    expect((await push({ ...place, page: 9, pageCount: 10 })).status).toBe('applied');
+    const kept = async () =>
+      (await t.pull(a.auth)).body.records.find((r: any) => r.kind === 'position').data;
+    expect(await kept()).toEqual({ ...place, readThroughId: null, page: 9, pageCount: 10 });
+    // null means none, as from a device that sends every field.
+    expect((await push({ ...place, page: null, pageCount: null })).status).toBe('applied');
+    expect(await kept()).toEqual({ ...place, readThroughId: null });
   });
 
   it('clamps timestamps from a clock far ahead to the server time', async () => {

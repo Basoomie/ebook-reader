@@ -47,6 +47,7 @@
   import { libraryFilter$ } from '$lib/library/settings';
   import BookIllustrations from '$lib/components/library/book-illustrations.svelte';
   import BookStateDialog from '$lib/components/library/book-state-dialog.svelte';
+  import PictureBookSection from '$lib/components/picture-reader/picture-book-section.svelte';
   import CoverImage from '$lib/components/library/cover-image.svelte';
   import DropdownMenu from '$lib/components/dropdown-menu.svelte';
   import LibraryBookCard from '$lib/components/library/library-book-card.svelte';
@@ -1205,6 +1206,9 @@
         bind:link={audioLink}
       />
     {/if}
+
+    <!-- Picture reader: which reader the book opens in, and its pages on this device. -->
+    <PictureBookSection bookId={book.id} />
 
     <!-- Manga part E: the text read off a picture book's pages. -->
     {#if api && !offline && (book.tags.includes('マンガ') || book.tags.includes('画像のみ') || book.charCountEstimated)}

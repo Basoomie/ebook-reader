@@ -29,6 +29,7 @@ import type {
   SpeakerQuoteItem
 } from '$lib/audio/speakers/speaker-types';
 import type { ServerIllustrationList } from '$lib/library/illustrations/types';
+import type { ServerPageList } from '$lib/picture-reader/page-list';
 import type {
   AudioCandidates,
   AudioFolderDetail,
@@ -1380,6 +1381,14 @@ export class LibraryApi {
    */
   async illustrations(id: string, options?: RequestOptions): Promise<ServerIllustrationList> {
     return (await this.get(`/books/${encodeURIComponent(id)}/illustrations`, options)).json();
+  }
+
+  /**
+   * Picture reader: the book's pages as the server reads them from its file. Page addresses
+   * are signed and relative (`absolute()` them).
+   */
+  async pages(id: string, options?: RequestOptions): Promise<ServerPageList> {
+    return (await this.get(`/books/${encodeURIComponent(id)}/pages`, options)).json();
   }
 
   /** The book's full-size cover image as stored (not the thumbnail), for the Download menu. */

@@ -24,6 +24,7 @@
     bookmeterLines,
     dailyListed,
     spotLine,
+    spotMaxText,
     type BookmeterMatch,
     type BookmeterMode,
     type BookmeterSource,
@@ -60,6 +61,9 @@
   $: batchLines = aiBatchLines(status);
   $: dailyLines = bookmeterDailyLines(status);
   $: dailyCount = dailyListed(status);
+  $: canLookAgain =
+    !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
+  $: onReady = !!status && (status.spotPassed || !!status.emptyLook);
 
   async function refresh() {
     clearTimeout(timer);
@@ -93,6 +97,22 @@
     busy = true;
     try {
       status = await api.setBookmeterMode(mode);
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function lookAgain() {
+    if (busy) return;
+    error = '';
+    busy = true;
+    try {
+      status = await api.bookmeterAgain();
+      spot = null;
+      matches = null;
+      daily = null;
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -173,9 +193,9 @@
             class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
             role="radio"
             aria-checked={status.mode === mode}
-            disabled={busy || (mode === 'on' && status.mode !== 'on' && !status.spotPassed)}
-            title={mode === 'on' && !status.spotPassed
-              ? 'On needs the spot check first (every book marked, at most 1 wrong)'
+            disabled={busy || (mode === 'on' && status.mode !== 'on' && !onReady)}
+            title={mode === 'on' && !onReady
+              ? `On needs the spot check first (every book marked, ${spotMaxText(status)} wrong)`
               : undefined}
             on:click={() => setMode(mode)}
             data-testid="bookmeter-mode-{mode}">{BOOKMETER_MODE_LABELS[mode]}</button
@@ -371,6 +391,16 @@
           {/if}
         </div>
       </details>
+    {/if}
+    {#if canLookAgain}
+      <div>
+        <button
+          class="c-btn c-btn-ghost c-btn-sm"
+          disabled={busy}
+          on:click={lookAgain}
+          data-testid="bookmeter-again">Look again from the start</button
+        >
+      </div>
     {/if}
   {/if}
 </div>

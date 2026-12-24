@@ -19,6 +19,8 @@ import { NotesError, type NotesDeps, type Undo } from './notes-service';
  * position: making, renaming or using one never saves the place. `text` is the start of
  * the text at `pos`; with its context it finds the place again in a changed copy of the
  * book (per device, never written back), like a highlight.
+ * A bookmark made in the picture reader also names its page: `page` (from 0) and the
+ * `pageCount` it was counted in, with `pos` 0 and no text.
  */
 export const BOOKMARK_KIND = 'bookmark';
 
@@ -37,6 +39,9 @@ export interface BookmarkPlace {
   text: string;
   before: string;
   after: string;
+  /** Picture reader: the page (from 0) and the number of pages it was counted in. */
+  page?: number;
+  pageCount?: number;
 }
 
 export interface BookmarkItem extends BookmarkPlace {
@@ -78,8 +83,21 @@ export function bookmarkFrom(record: LocalRecord): BookmarkItem | undefined {
     name,
     chapter: typeof d.chapter === 'string' ? d.chapter : null,
     createdAt: num(d.createdAt, record.updatedAt),
-    updatedAt: record.updatedAt
+    updatedAt: record.updatedAt,
+    ...pageOf(d)
   };
+}
+
+function pageOf(d: Record<string, unknown>): { page?: number; pageCount?: number } {
+  const { page, pageCount } = d;
+  return typeof page === 'number' &&
+    typeof pageCount === 'number' &&
+    Number.isInteger(page) &&
+    Number.isInteger(pageCount) &&
+    page >= 0 &&
+    page < pageCount
+    ? { page, pageCount }
+    : {};
 }
 
 /** A book's bookmarks in book order. */
@@ -228,7 +246,8 @@ function bookmarkData(item: Omit<BookmarkItem, 'id' | 'bookId' | 'updatedAt'>) {
     after: item.after,
     name: item.name,
     chapter: item.chapter,
-    createdAt: item.createdAt
+    createdAt: item.createdAt,
+    ...pageOf(item as unknown as Record<string, unknown>)
   };
 }
 

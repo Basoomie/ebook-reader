@@ -41,6 +41,21 @@ async function outsideReader(): Promise<void> {
 }
 
 /**
+ * Whether a stored book still needs its word count. A book without text (a picture book's
+ * entry, read in the picture reader; a placeholder) has no words to count and gets none.
+ */
+export function needsWordCount(
+  book: { words?: number; language?: string; elementHtml?: string },
+  languages: readonly string[]
+): boolean {
+  return (
+    typeof book.words !== 'number' &&
+    !!book.elementHtml &&
+    unitOfLanguage(book.language ?? 'ja', languages) === 'words'
+  );
+}
+
+/**
  * One stored book's words, counted in an idle moment and kept with it; undefined when they can't
  * be counted. The reader asks for the open book when its language counts in words and its copy
  * has no word count (its own tag says another language, or it was marked). Never rejects.
@@ -51,6 +66,8 @@ export async function countWordsOf(id: number): Promise<number | undefined> {
     const db = await database.db;
     const book = await db.get('data', id);
     if (!book || typeof book.words === 'number') return book?.words;
+    // A book without text (a picture book's entry) has no words to count.
+    if (!book.elementHtml) return undefined;
     const words = countHtmlWords(book.elementHtml, document);
     // Read again inside the write so a change made meanwhile is kept.
     const tx = db.transaction('data', 'readwrite');
@@ -78,10 +95,7 @@ export async function fillDeviceWordCounts(): Promise<void> {
     let cursor = await db.transaction('data').store.openCursor();
     while (cursor) {
       const book = cursor.value;
-      if (
-        typeof book.words !== 'number' &&
-        unitOfLanguage(book.language ?? 'ja', languages) === 'words'
-      ) {
+      if (needsWordCount(book, languages)) {
         todo.push(book.id);
       }
       cursor = await cursor.continue();

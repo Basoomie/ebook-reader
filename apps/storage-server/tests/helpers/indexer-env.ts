@@ -11,6 +11,7 @@ import { ThumbnailService } from '../../src/thumbnails/thumbnails';
 import { UploadService } from '../../src/uploads/service';
 import { UploadStore } from '../../src/uploads/upload-store';
 import { IllustrationService, type ListReader } from '../../src/catalog/illustrations';
+import { PageService } from '../../src/pages/page-service';
 import { countImportOptions } from '../../src/counts/counter-bundle';
 import type { AudioOptions } from '../../src/audio/routes';
 import { testCalibreConfig, testConfig } from './test-app';
@@ -28,6 +29,8 @@ export interface IndexerEnv {
   uploads: UploadService | null;
   /** The book page's illustrations (Season 2 §6). */
   illustrations: IllustrationService;
+  /** The picture reader's pages (2026-12-23). */
+  pages: PageService;
   logs: string[];
   token: () => string;
   close: () => Promise<void>;
@@ -87,6 +90,16 @@ export function makeIndexerEnv(
     log,
     logError,
   });
+  const pages = new PageService({
+    db,
+    cacheDir: calibre.cacheDir,
+    calibreDir: () => calibreDir,
+    uploads: uploadStore,
+    background: calibre.pagesBackground,
+    pauseMs: calibre.pagesPauseMs,
+    log,
+    logError,
+  });
   const indexer = new CalibreIndexer({
     db,
     config: calibre,
@@ -94,6 +107,7 @@ export function makeIndexerEnv(
     dataRoot: config.dataRoot,
     thumbnails,
     counts,
+    pages,
     log,
     logError,
   });
@@ -112,6 +126,7 @@ export function makeIndexerEnv(
         onAdded: () => {
           thumbnails.wake();
           counts.wake();
+          pages.wake();
         },
         log,
         logError,
@@ -132,6 +147,7 @@ export function makeIndexerEnv(
     version: '9.9.9-test',
     catalog: {
       illustrations,
+      pages,
       thumbnails,
       counts,
       indexer: indexer.status,
@@ -153,12 +169,14 @@ export function makeIndexerEnv(
     config,
     uploads: uploadService,
     illustrations,
+    pages,
     logs,
     token: () => createToken(db, listUsers(db)[0].id, 'test').token,
     close: async () => {
       await indexer.stop();
       await thumbnails.stop();
       await counts.stop();
+      await pages.stop();
       await search.close();
       uploadService?.stop();
       db.close();

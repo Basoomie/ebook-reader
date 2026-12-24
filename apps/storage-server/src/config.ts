@@ -388,6 +388,13 @@ export interface CalibreConfig {
    * is stopped after this long, and the book page says it couldn't read them.
    */
   illustrationsTimeoutSeconds: number;
+  /**
+   * The picture reader's pass (src/pages/): false = a book's page facts are only learned when a
+   * device asks for its pages.
+   */
+  pagesBackground: boolean;
+  /** Pause between two books of that pass (ms): it reads one book at a time. */
+  pagesPauseMs: number;
 }
 
 export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'> = {
@@ -406,6 +413,11 @@ export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'
   thumbPerSecond: 8,
   thumbBackground: true,
   illustrationsTimeoutSeconds: 120,
+  // Off until its cost on the NAS is known (2026-12-24: the first deploy had the live server
+  // stopped for failing its health check twice within minutes of starting; the pass was running
+  // the first time). A book set to the picture reader gets its page list when it is opened.
+  pagesBackground: false,
+  pagesPauseMs: 50,
 };
 
 export const DEFAULT_SNAPSHOT_TIME: SnapshotTime = { hour: 3, minute: 0 };
@@ -567,6 +579,8 @@ export function parseCalibreConfig(env: Env, warnings: string[]): CalibreConfig 
     thumbConcurrency: num('THUMB_CONCURRENCY', d.thumbConcurrency, 1, 8, true),
     thumbPerSecond: num('THUMB_PER_SECOND', d.thumbPerSecond, 0, 1000),
     thumbBackground: bool('THUMB_BACKGROUND', d.thumbBackground),
+    pagesBackground: bool('PAGES_BACKGROUND', d.pagesBackground),
+    pagesPauseMs: num('PAGES_PAUSE_MS', d.pagesPauseMs, 0, 60000, true),
     illustrationsTimeoutSeconds: num(
       'ILLUSTRATIONS_TIMEOUT_SECONDS',
       d.illustrationsTimeoutSeconds,

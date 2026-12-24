@@ -119,7 +119,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const proven = { ...daily, listed: { ...daily.listed, proof: 153 }, written: 150 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...proven, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match is listed below and not written.'
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(/^New books so far: 153 matches proven twice, 150 of them written; 748 /);
     expect(dailyListed(status({ daily: proven }))).toBe(901);
@@ -139,7 +139,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const both = { ...daily, listed: { ...daily.listed, proof: 153, plain: 461 }, written: 600 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...both, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match is listed below and not written.'
+      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(
       /^New books so far: 153 matches proven twice and 461 of the same title, number and author, 600 of them written; 748 /
@@ -216,6 +216,23 @@ describe('More Bookmeter matches: the card text', () => {
     s.progress.propose.otherCut = 46;
     expect(bookmeterLines(s)).toContain(
       "46 not listed: the listing's page count is far from the book's file (another edition's volume), or it gives none in a series where that happened."
+    );
+  });
+
+  it('a look again: its steps, what it leaves alone and lists, and a spot check without a wrong one', () => {
+    const s = status({ spotMaxWrong: 0, spot: { size: 50, right: 0, wrong: 0, open: 50 } });
+    s.progress.again = true;
+    s.progress.counts.earlier = 12;
+    s.progress.propose = { proposed: 3, held: 0, nothing: 0, yours: 0, listed: 40, reviewed: 5 };
+    s.bar = { phase: 'proof', done: 10, total: 20, leftMs: null, measured: false };
+    expect(bookmeterBar(s)?.label).toMatch(/^Step 2 of 6: .*\(10 of 20\)$/);
+    const lines = bookmeterLines(s).join('\n');
+    expect(lines).toContain('12 this card wrote a match to before (or you undid it)');
+    expect(lines).toContain('40 listed, not written');
+    expect(lines).toContain('5 not written: a review found');
+    expect(spotLine(s)).toContain('every book marked and none wrong');
+    expect(spotLine({ ...s, spot: { size: 50, right: 49, wrong: 1, open: 0 } })).toContain(
+      'One was wrong: On stays off'
     );
   });
 

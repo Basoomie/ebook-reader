@@ -146,7 +146,7 @@ describe('a theme with a font or a size', () => {
 
 describe('the reader’s code', () => {
   const FILES = [
-    'src/routes/b/+page.svelte',
+    'src/routes/b/text-reader.svelte',
     'src/lib/components/book-reader/appearance-panel.svelte',
     'src/lib/components/book-reader/book-reader-paginated/book-reader-paginated.svelte',
     'src/lib/components/book-reader/pacer/pacer-panel.svelte',

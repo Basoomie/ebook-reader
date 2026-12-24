@@ -95,12 +95,7 @@ import {
 } from './stage4/fetch-slots';
 import { BookArrivals } from './arrivals/run';
 import { arrivalsHeldBooks } from './arrivals/held-books';
-import {
-  BookmeterMore,
-  bookmeterAnalysisId,
-  bookmeterBar,
-  stage4Finished,
-} from './stage4/bookmeter-more';
+import { BookmeterMore, bookmeterBar, stage4Finished } from './stage4/bookmeter-more';
 import { SeriesPairs, seriesPairsAnalysisId } from './series-pairs/pass';
 import { InheritPass } from './inherit/pass';
 import { PlaceholderPass } from './placeholders/pass';
@@ -3366,7 +3361,7 @@ export class CleanupService {
     const p = st.progress;
     const lib = target;
     const interval = getSettings(this.db).fetch.sites.bookmeter.intervalSeconds;
-    const runId = bookmeterAnalysisId(p.run);
+    const runId = pass.aiRunId(p);
     const aiBatches = p.phase === 'ai' ? pass.openAiBatches() : [];
     const proposals = lib ? pass.proposalCounts(lib, p.run) : {};
     const written = (proposals.applied ?? 0) + (proposals.skipped ?? 0);
@@ -3397,6 +3392,9 @@ export class CleanupService {
       proposals,
       spot: pass.spotCounts(),
       spotPassed: pass.spotPassed(),
+      // Wrong marks its spot check allows, and whether a look that listed nothing stands in for it.
+      spotMaxWrong: pass.maxWrong(),
+      emptyLook: pass.emptyLook(),
       daily: P.bookmeterNew?.daily() ?? null,
       aiBatches,
       batchStallMinutes: this.aiRunner.settings().batchStallMinutes,

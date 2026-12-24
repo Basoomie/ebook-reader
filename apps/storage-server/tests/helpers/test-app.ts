@@ -62,6 +62,9 @@ export function testCalibreConfig(overrides: Partial<CalibreConfig> = {}): Calib
     settleSeconds: 0,
     requireReadonly: false,
     thumbPerSecond: 0,
+    // The picture reader's pass runs only in its own tests.
+    pagesBackground: false,
+    pagesPauseMs: 0,
     ...overrides,
   };
 }

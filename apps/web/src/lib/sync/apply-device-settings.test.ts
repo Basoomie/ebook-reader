@@ -27,6 +27,11 @@ import {
 import { liveStorageSettings } from '$lib/data/internal/writable-storage-subject';
 import { localStorage } from '$lib/data/window/local-storage';
 import { homeRows$ } from '$lib/home/settings';
+import {
+  pictureReaderDirection$,
+  pictureReaderFit$,
+  pictureReaderPagesAhead$
+} from '$lib/picture-reader/settings';
 import { LINKS_DEFAULT, resolveLinks } from '$lib/book-links/link-layout';
 import {
   bookLinks$,
@@ -63,7 +68,10 @@ const KEYS = [
   'bookLinks',
   'bookLinksPlacement',
   'bookLinksMoreAs',
-  'bookLinksSearch'
+  'bookLinksSearch',
+  'pictureReaderDirection',
+  'pictureReaderFit',
+  'pictureReaderPagesAhead'
 ];
 
 beforeEach(() => {
@@ -174,6 +182,32 @@ describe('applyDeviceSettings', () => {
     expect(readerBottomBar$.getValue()).toEqual(BOTTOM_DEFAULT);
     expect(localStorage.getItem('readerBottomBar') ?? null).toBeNull();
     expect(shown('readAloud')).toBe(false);
+  });
+
+  it('copies the picture reader’s direction, fit and pages loaded ahead, live', () => {
+    const changed = applyDeviceSettings({
+      pictureReaderDirection: 'ltr',
+      pictureReaderFit: 'width',
+      pictureReaderPagesAhead: '7'
+    });
+    expect(changed.sort()).toEqual([
+      'pictureReaderDirection',
+      'pictureReaderFit',
+      'pictureReaderPagesAhead'
+    ]);
+    expect(pictureReaderDirection$.getValue()).toBe('ltr');
+    expect(pictureReaderFit$.getValue()).toBe('width');
+    expect(pictureReaderPagesAhead$.getValue()).toBe(7);
+
+    // Never set on the other device: back to this app's defaults.
+    applyDeviceSettings({
+      pictureReaderDirection: null,
+      pictureReaderFit: null,
+      pictureReaderPagesAhead: null
+    });
+    expect(pictureReaderDirection$.getValue()).toBe('rtl');
+    expect(pictureReaderFit$.getValue()).toBe('page');
+    expect(pictureReaderPagesAhead$.getValue()).toBe(3);
   });
 
   it('copies the book page’s links list and its three settings', () => {
