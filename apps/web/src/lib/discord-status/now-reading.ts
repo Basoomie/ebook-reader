@@ -53,6 +53,8 @@ export class NowReadingReporter {
   private busy = false;
   /** The page isn't on screen: nothing shows until it is back, even if the timer runs on. */
   private away = false;
+  /** An e-reader's cover was closed; it may not hide the page. Ends with the next touch or key. */
+  private covered = false;
   /** The server doesn't want this visit's reports (off, or another user's status). */
   private refused = false;
   private pauseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +64,7 @@ export class NowReadingReporter {
 
   /** The timer's figures now. Cheap: called every second. */
   observe(figures: ReadingFigures): void {
-    if (this.away) return;
+    if (this.away || this.covered) return;
     try {
       this.latest = figures;
       if (this.refused || !this.deps.on()) {
@@ -92,6 +94,19 @@ export class NowReadingReporter {
     if (hidden === this.away) return;
     this.away = hidden;
     if (hidden) this.end();
+    else this.covered = false;
+  }
+
+  /** An e-reader's cover closed: told as an end, whether or not the page is hidden too. */
+  coverClosed(): void {
+    if (this.covered) return;
+    this.covered = true;
+    if (!this.away) this.end();
+  }
+
+  /** The device is in use: a touch or a key. */
+  used(): void {
+    this.covered = false;
   }
 
   /** The book closes (or the page does). Reading on afterwards starts it again. */
