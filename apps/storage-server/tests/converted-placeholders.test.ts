@@ -769,6 +769,11 @@ describe('stage 4 looks the listed books up again (stage4/relook.ts)', () => {
     // No write to wait for: it is looked up again at the next step.
     expect(relookWaitsFor(db, LIB, 'tainted', CONVERTED_LOOKUPS_REASON).done).toBe(true);
     expect(analysis.relookPending(LIB)).toBe(true);
+    // The check every card makes before it adds an id: no shop link on the converted book.
+    Object.assign(analysis, { holdersOf: () => [], otherEditionIds: () => ({}) });
+    const held = (u: string, key: string) => analysis.heldElsewhere(LIB, u)(key, '1');
+    expect([held('sound', 'honto'), held('sound', 'isbn')]).toEqual([true, false]);
+    expect(held('plain', 'honto')).toBe(false);
   });
 });
 

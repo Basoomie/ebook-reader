@@ -1039,9 +1039,7 @@ export class Stage4Analysis {
     const series = this.extras?.get(book.calibreId)?.series ?? null;
     let who: KindBookPeople | null = null;
     const whoOf = () => (who ??= this.kindOfBook(libraryId, book));
-    const converted = convertedKindOf(this.db, book.uuid);
     return (key, v) => {
-      if (storeHeldOnImport(converted, key)) return true;
       if (key === 'isbn') {
         const r = openbdRecord(this.db, v);
         if (!r) return false;
@@ -3589,7 +3587,10 @@ export class Stage4Analysis {
   heldElsewhere(libraryId: string, uuid: string): (key: string, value: string) => boolean {
     const away = this.chosenAway(libraryId, uuid);
     let edition: Record<string, string> | null = null;
+    // Every card asks here before it adds an id, so none adds an imported comic a shop link.
+    const converted = convertedKindOf(this.db, uuid);
     return (key, value) => {
+      if (storeHeldOnImport(converted, key)) return true;
       if (away(key, value)) return true;
       if (key === 'bookmeter' || LISTING_STORE_KEYS.has(key)) {
         edition ??= this.otherEditionIds(libraryId, uuid);
